@@ -11,11 +11,18 @@ import pytest
 
 import command_matcher
 from command_matcher import match_transcript
-from rule_patterns import CompiledRule, parse_pattern, rule_anchor_words
+from rule_patterns import (
+    CompiledPattern,
+    CompiledRule,
+    parse_pattern,
+    rule_anchor_words,
+)
 
 
 def _rule(rule_id: str, pattern: str) -> CompiledRule:
-    return CompiledRule(id=rule_id, pattern=pattern, elements=parse_pattern(pattern))
+    return CompiledRule(
+        id=rule_id, patterns=(CompiledPattern(pattern, parse_pattern(pattern)),)
+    )
 
 
 _TURN_RULE = _rule(

@@ -13,6 +13,7 @@ from __future__ import annotations
 import command_matcher
 from command_matcher import match_transcript
 from rule_patterns import (
+    CompiledPattern,
     CompiledRule,
     LegacyProbeResult,
     compile_rules,
@@ -23,13 +24,19 @@ from vocabulary import FREE_SPEECH_GUARD
 
 
 def _rule(rule_id: str, pattern: str) -> CompiledRule:
-    return CompiledRule(id=rule_id, pattern=pattern, elements=parse_pattern(pattern))
+    return CompiledRule(
+        id=rule_id, patterns=(CompiledPattern(pattern, parse_pattern(pattern)),)
+    )
 
 
 #: Every rule `config/rules/flight.lua` ships, `(id, pattern)` -- the
 #: `category` argument `when.speech` also takes plays no part in
 #: matching (`server.py`'s own comment on why `compile_rules` never
-#: reads it), so it is omitted here.
+#: reads it), so it is omitted here. **Still single-pattern strings**
+#: (`[[BL-17]]` multi-pattern stage) -- no shipped `flight.lua` rule
+#: gained a second pattern in Stage 1-4; `_rule`/`compile_rules` below
+#: wrap each one in a one-element tuple at the call site instead of
+#: changing this table's own shape.
 _FLIGHT_RULE_PATTERNS: tuple[tuple[str, str], ...] = (
     ("turn_heading_relative", "turn <direction:left|right> <degrees:angle>"),
     # `[[BL-B129]]` D6: this entry had drifted from the real shipped
@@ -39,7 +46,7 @@ _FLIGHT_RULE_PATTERNS: tuple[tuple[str, str], ...] = (
     # anchor duplicating this literal) was undiscovered until D3's
     # implementation. Corrected to the real string.
     ("turn_heading", "<verb:turn|fly> heading <heading_deg:heading>"),
-    ("level_flight", "level flight"),
+    ("level_flight", "level <form:flight|off>"),
     ("set_speed", "speed <speed_target:speed_target>"),
     ("speed_step", "<verb:slow|speed> <direction:down|up>"),
     (
@@ -48,7 +55,7 @@ _FLIGHT_RULE_PATTERNS: tuple[tuple[str, str], ...] = (
     ),
     ("altitude_step", "<direction:climb|descend> <amount_m:quantity>"),
     ("hold_altitude", "hold altitude"),
-    ("level_off", "level off"),
+    ("level_off", "stop turn"),
     ("hvrt_translate_left", "left"),
     ("hvrt_translate_right", "right"),
     ("hvrt_translate_forward", "forward"),
@@ -126,7 +133,9 @@ def test_the_real_shipped_pattern_set_rejects_exactly_the_known_collisions() -> 
     exactly the kind of change that must be looked at, not silently
     absorbed by a looser assertion."""
     accepted, rejected = compile_rules(
-        list(_FLIGHT_RULE_PATTERNS), _real_legacy_probe, FREE_SPEECH_GUARD
+        [(rid, (pattern,)) for rid, pattern in _FLIGHT_RULE_PATTERNS],
+        _real_legacy_probe,
+        FREE_SPEECH_GUARD,
     )
     assert {r.id for r in rejected} == _EXPECTED_REJECTED_IDS
     assert {rule.id for rule in accepted} == {
@@ -212,6 +221,23 @@ class TestLevelFlight:
         assert match_transcript("level flight", rules=_FLIGHT_RULES).token == (
             "level_flight"
         )
+
+    def test_level_off_phrasing_resolves_to_level_flight_not_level_off(self) -> None:
+        """ "level off" is `level_flight`'s own second wording
+        (`"level <form:flight|off>"`), not `level_off`'s -- that rule's
+        real pattern is "stop turn" (`TestPlainPhrases.test_level_off`).
+        This is the exact collision `[[BL-17]]`'s own Stage 5 U25 proof
+        measured when it tried adding "level off" as a second pattern to
+        `level_off`: both rules resolve this wording at ratio 1.0, which
+        is why that trial pattern was reverted rather than kept
+        (`plans/speech-rules/plan-multi-pattern.md`'s own U25 entry).
+        Corrected 2026-12-11 (`plans/speech-rules/review-multi-pattern.md`
+        Required Fix 3) -- this fixture used to read
+        `("level_off", "level off")`, which does not match the real file
+        and hid exactly this collision from this test module."""
+        result = match_transcript("level off", rules=_FLIGHT_RULES)
+        assert result.token == "level_flight"
+        assert result.slots == {"form": "off"}
 
 
 class TestSetSpeed:
@@ -381,7 +407,15 @@ class TestPlainPhrases:
         assert "altitude" in rule_words(hold_altitude)
 
     def test_level_off(self) -> None:
-        assert match_transcript("level off", rules=_FLIGHT_RULES).token == "level_off"
+        """ "stop turn" is `level_off`'s own -- and only -- real wording
+        (`config/rules/flight.lua`); "level off" resolves to the
+        *different* command `level_flight` instead
+        (`TestLevelFlight.test_level_off_phrasing_resolves_to_level_
+        flight_not_level_off`). Corrected 2026-12-11
+        (`plans/speech-rules/review-multi-pattern.md` Required Fix 3) --
+        this fixture used to read `("level_off", "level off")`."""
+        result = match_transcript("stop turn", rules=_FLIGHT_RULES)
+        assert result.token == "level_off"
 
 
 class TestHaveControls:

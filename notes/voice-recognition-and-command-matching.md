@@ -183,3 +183,18 @@
   for the same reason, as a one-line declared list feeding matching, the STT hint, and the
   readback together. A new slot type inherits exactness by default; fuzziness is opted into only
   when the value really is drawn from a small named set.
+
+- **A word-set alternative can collide with a plain literal naming the same word, invisibly to
+  anyone reading either rule by itself.** `[[BL-17]]` multi-pattern's own proof case: adding
+  "level off" as a second pattern to `level_off` ("stop turn") collided exactly with the unrelated
+  `level_flight` rule's pattern `"level <form:flight|off>"` — its second word-set alternative *is*
+  the literal "off," so "level off" resolves at ratio 1.0 against both rules at once. Scanning
+  `level_flight`'s own first literal ("level") against other rules' first literals misses this,
+  because the collision is hiding inside a word-set's alternatives, not in either rule's visible
+  surface form. A hand test-fixture (`test_flight_rules_matching.py`'s own stand-in patterns) can
+  also hide this: if the fixture's copy of `level_flight` is written as the plain literal "level
+  flight" instead of the real word-set, it never accepts "level off" at all, so the fixture's own
+  collision check passes clean while the real shipped rule set collides. The only way to catch
+  this class of collision is running the real rule file through the real collision check
+  (`tools/check_rules.py` against the live rule set), not reasoning about two rules' literals in
+  isolation and not trusting a hand-maintained test fixture to still mirror the shipped grammar.

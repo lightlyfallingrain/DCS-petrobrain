@@ -5752,9 +5752,10 @@ def _push_rules(
     crew_console: CrewConsole,
 ) -> None:
     """`PUT /rules` (D1/D2) -- pushes `rule_runtime.rule_set`'s full
-    `(id, pattern, category)` set (`category` added D16, for Stage 3c's
-    benefit -- the gate check itself never reads it back off the wire),
-    updates `rule_runtime.adapter_accepted_version` and `crew_console.
+    `(id, patterns, category)` set (`category` added D16, for Stage 3c's
+    benefit -- the gate check itself never reads it back off the wire;
+    `patterns` D21/D25, `[[BL-17]]` multi-pattern stage), updates
+    `rule_runtime.adapter_accepted_version` and `crew_console.
     enabled_rule_ids`/`rule_categories` (loaded cleanly **and** accepted,
     D4) from the response, and -- if the adapter rejected anything (a
     collision, bad grammar, an unknown slot type, D9) -- prints the same
@@ -5768,7 +5769,8 @@ def _push_rules(
     trying" posture every other audio-adapter call in this file has."""
     try:
         result = audio_client.put_rules(
-            rule_runtime.rule_set.version, rule_runtime.rule_set.ids_and_patterns()
+            rule_runtime.rule_set.version,
+            rule_runtime.rule_set.ids_and_pattern_lists(),
         )
     except AudioAdapterError as exc:
         logger.warning("PUT /rules failed (will retry): %s", exc)
@@ -8287,8 +8289,8 @@ def main() -> None:
         rules_ctx = ActionContext(console=CrewConsole(store=ContactStore()))
         rule_set = _load_rules(args.rules_dir, rules_sandbox, rules_ctx)
         print(f"loaded {len(rule_set.rules)} rule(s) from {args.rules_dir}:")
-        for rule_id, pattern, category in sorted(rule_set.ids_and_patterns()):
-            print(f"  {rule_id} [{category}]: {pattern}")
+        for rule_id, patterns, category in sorted(rule_set.ids_and_pattern_lists()):
+            print(f"  {rule_id} [{category}]: {' | '.join(patterns)}")
         for failure in rule_set.failures:
             where = (
                 f" (rule {failure.rule_id!r})" if failure.rule_id is not None else ""
@@ -8298,7 +8300,7 @@ def main() -> None:
             push_client = AudioAdapterClient(base_url=args.audio_adapter_url)
             try:
                 result = push_client.put_rules(
-                    rule_set.version, rule_set.ids_and_patterns()
+                    rule_set.version, rule_set.ids_and_pattern_lists()
                 )
             except AudioAdapterError as exc:
                 print(f"PUT /rules failed: {exc}")

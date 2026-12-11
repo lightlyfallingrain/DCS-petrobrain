@@ -47,12 +47,27 @@ when.speech("turn_heading_relative", "turn <direction:left|right> [<degrees:angl
   end)
 ```
 
-`when.speech(id, pattern, category, handler)`:
+`when.speech(id, pattern | patterns, category, handler)`:
 
 - `id` — the command token. Shown in `--speech-log`, the command-map, and (once ported) BR-2's
   brain allowlist.
-- `pattern` — the grammar below. One pattern per rule; two rules that could both match the same
-  wording are both disabled at load/push time (see "Failures" below).
+- `pattern` / `patterns` — the grammar below, as either a single string or a Lua array of
+  strings, so one rule can list several near-synonymous phrasings for the same command and
+  handler:
+
+  ```lua
+  when.speech("mark_here",
+    { "mark here", "mark this position", "remember this location", "mark current position" },
+    "always",
+    function(s) ... end)
+  ```
+
+  The highest-scoring pattern wins when more than one of a rule's own patterns matches the same
+  utterance; a tie between two of a rule's own patterns breaks by declaration order and is never
+  flagged ambiguous (it is the same command either way). Two *different* rules that could both
+  match the same wording are still both disabled at load/push time (see "Failures" below) — one
+  rule's own patterns never disable each other, since the collision check only ever compares two
+  distinct rules.
 - `category` — **required**, one of the names in "Categories" below. Decides, before this
   handler ever runs, whether the rule may execute at all (e.g. "unable, not flying" when
   Petrovich has no controls). A missing or unrecognised category is a bad `when.speech` call —
