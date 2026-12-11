@@ -17,6 +17,16 @@ the mission record yet (Stage 2, not built); this is the view-only edit, backed 
 world-model lookup (`GET /mgrs_to_position`, the MGRS→position inverse) and a new
 mission-interpreter endpoint (`POST /missions/{key}/nav-recompute`).
 
+**Folded in 2026-12-11 (MI-9 follow-up, `feature/mi-snail-grid`, not a new milestone):** a
+**MGRS | Snail** switch at the top of the Navigation plan card. It changes which coordinate
+format the whole table shows and accepts, remembered per browser (`localStorage`) — never both
+columns at once. Snail is the Soviet "snail" grid reference on the MGRS 100 km square: a 3×3
+clockwise spiral, split recursively (1 top-left … 9 centre), shown and typed in its short form,
+e.g. `"CU 5-8-2"` (the zone+100km-square letters, from context, are dropped from the display —
+the full form `"37S CU 5-8-2"` is accepted on input too). See `body-layer/ROADMAP/BL-17.md`'s
+"Snail references, spoken" note for where this is headed next (spoken form, later stage,
+`[[BL-B155]]`) — nothing spoken is built yet.
+
 ## Restart required
 
 Both services gained new routes this feature needs — **restart both** before testing, even if
@@ -24,7 +34,8 @@ they're already running from an earlier build:
 
 - **world-model API** gained `GET /mgrs_to_position`.
 - **mission-interpreter** gained `POST /missions/{key}/nav-recompute` and `run_id` on
-  `GET /brief/current`.
+  `GET /brief/current`; `nav-recompute` now also accepts `defined_by: "snail"` rows
+  (2026-12-11, MI-9 follow-up).
 
 ## Commands — run from `main`, from the repo root's `run-scripts/` directory
 
@@ -107,6 +118,21 @@ edit against.
     re-trigger the collector) **and reload the brief page.** Expected: the earlier edits are
     **gone** — a new MI run of the same file does not bring back stale edits (this is the
     `run_id` behaviour, U1).
+12. **Click the "Snail" button of the MGRS | Snail switch, top of the Navigation plan card.**
+    Expected: every row's position column switches from the MGRS string (e.g.
+    `"37S BV 51234 33456"`) to a short snail reference (e.g. `"BV 5-8-2"` — the digit group
+    length is whatever depth that row was stored/typed at). Switching back to MGRS restores the
+    MGRS text exactly as it read before. Reload the page: the mode you left it in is still
+    selected (remembered per browser).
+13. **With Snail selected, retype a waypoint's position as a short snail reference** — e.g.
+    `"CU 5-8-2"` (just the 100 km square letters and 1-9 digit groups, no zone/band — taken from
+    the previous row's own context, the same context rule MGRS shorthand already uses). Expected:
+    after the same short pause, course/distance to that waypoint and the next recompute, same as
+    typing MGRS. Also try the full form with zone+band, e.g. `"37S CU 5-8-2"`.
+14. **With Snail selected, type an unsupported form** — a digit outside 1-9 (e.g. `"CU 5-0-8"`),
+    or a short reference on the very first editable row with no prior row to take zone/band
+    context from. Expected: refused with a visible per-row error, same as an unsupported MGRS
+    shorthand (Test Case 5) — never a guessed zone/square.
 
 ## Edge Cases to Probe
 
@@ -122,9 +148,9 @@ edit against.
 
 ## Pass Criteria
 
-The feature passes if all eleven test cases produce the expected result and the three edge cases
-behave sanely (an error is visible rather than silent, nothing crashes the page, no regression in
-the read-only numbers once Edit/Done is toggled with no changes).
+The feature passes if all fourteen test cases produce the expected result and the three edge
+cases behave sanely (an error is visible rather than silent, nothing crashes the page, no
+regression in the read-only numbers once Edit/Done is toggled with no changes).
 
 ## Known, accepted gaps (not defects to report)
 

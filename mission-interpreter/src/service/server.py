@@ -186,7 +186,8 @@ def _optional_number(value: Any, index: int, field: str) -> float | None:
 def _parse_nav_edit_waypoints(data: Any) -> list[NavEditWaypoint]:
     """The request body of `POST /missions/{key}/nav-recompute`: a JSON
     array of `{"place_name": str | null, "mgrs": str | null,
-    "defined_by": "mgrs" | "leg" (optional, default "mgrs"),
+    "defined_by": "mgrs" | "leg" | "snail" (optional, default "mgrs"),
+    "snail": str | null,
     "course_deg": number | null, "distance_km": number | null}`, the
     pilot's whole current non-WP0 waypoint list in order. Raises
     `ValueError` (caller turns this into a `400`) on any other shape."""
@@ -210,8 +211,13 @@ def _parse_nav_edit_waypoints(data: Any) -> list[NavEditWaypoint]:
         if mgrs is not None and not isinstance(mgrs, str):
             raise ValueError(f"waypoint {index}: mgrs must be a string")
         defined_by = item.get("defined_by", "mgrs")
-        if defined_by not in ("mgrs", "leg"):
-            raise ValueError(f"waypoint {index}: defined_by must be 'mgrs' or 'leg'")
+        if defined_by not in ("mgrs", "leg", "snail"):
+            raise ValueError(
+                f"waypoint {index}: defined_by must be 'mgrs', 'leg' or 'snail'"
+            )
+        snail = item.get("snail")
+        if snail is not None and not isinstance(snail, str):
+            raise ValueError(f"waypoint {index}: snail must be a string")
         course_deg = _optional_number(item.get("course_deg"), index, "course_deg")
         distance_km = _optional_number(item.get("distance_km"), index, "distance_km")
         waypoints.append(
@@ -221,6 +227,7 @@ def _parse_nav_edit_waypoints(data: Any) -> list[NavEditWaypoint]:
                 defined_by=defined_by,
                 course_deg=course_deg,
                 distance_km=distance_km,
+                snail=snail,
             )
         )
     return waypoints
