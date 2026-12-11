@@ -42,7 +42,7 @@ local function run(name, opts, goal, dur)
             rpm_min = math.min(rpm_min, p.rpm)
             if st.speed_goal_flown_mps then goalmax = math.max(goalmax, st.speed_goal_flown_mps * 3.6) end
             if t280 == nil and v <= 281.0 then t280 = p.t end
-            local lines = st.lines
+            local lines = st.dbg_lines
             if type(lines) == "table" and lines.stall then stall_min = math.min(stall_min, lines.stall) end
         end)
         local p = r.plant

@@ -576,7 +576,8 @@ class TestDecideCarriedValueSpeech:
 
     def test_a_voice_take_edge_is_never_this_announcement(self) -> None:
         """`mode_cause == "take"` (a voice take) never carries anything
-        from mode 2 -- only `"unpark"` does."""
+        from mode 2 -- only `"unpark"` does. (Its one line, amendment 13's
+        D13-3 take over the bound, needs a measured speed; none here.)"""
         prev = FlightAuthorityState(fd_mode="off", mode_n=1)
         new = FlightAuthorityState(
             fd_mode="m1", mode_n=2, mode_cause="take", ias_kmh=0.0
