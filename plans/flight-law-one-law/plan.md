@@ -6461,11 +6461,11 @@ is silent there by its fade.
 **The lowering's sink bound (U105, *"keep the descend rate within limit"*; main-loop note after the plan check of
 2026-12-11, alignment Finding 1).** The downward side of `line_ped` is bounded on the result, not only gated by
 the band: while `line_ped < 0`, it is scaled by `sink_room = clamp((sink_max(V) − sink_now) ÷ sink_fade, 0, 1)`,
-where `sink_max(V)` is the sink bound by speed the height plan already uses (2.5 m/s at hover) and `sink_fade`
+where `sink_max(V)` is the sink bound by speed the height plan already uses (2.0 m/s at hover, the old law's `vrs_tight_max_descent_mps`; built and reviewed 2026-12-11) and `sink_fade`
 **0.5 m/s** (first cut). So the lowering stops before the sink reaches the limit, whatever the pedal asks.
 Built as part of D14-7, with a test: a pedal on its stop in a hover never brings a sink over `sink_max(V)` in
 the toy, and with `sink_room` forced to 1 the same case passes it (counterfactual). Card 12 row B6's "sink never
-over 2.5 m/s" then checks a built bound.
+over 2.0 m/s" then checks a built bound.
 
 *D14-8. Speed up for control (answers 3, 4, a, b; U104).* **One trigger:** under 60 km/h IAS, for
 `yaw_out_s` **1.0 s** (first cut, range 0.5 to 2 s) without a break: pedal left at or under 0.05 **and** one
@@ -6651,7 +6651,7 @@ this, so the card **compares**: part A is today's law, part B the one law on the
 | B3 A climb in the hover | as A4 | the nose within 5° of its heading throughout; `ol_lim` reads `ped` if the pedal comes within 0.15 of its stop; no speed-up; height reached and held within 10 % |
 | B4 Out and in | as A5 | height within 10 %; heading within 5° on the way out and 2° at rest; pedal never on its stop for more than 1 s; times no more than 1.3 times part A's (**first cut**) |
 | B5 The pedal line, provoked | hover; `ped_stop_test 0.08` (0.04 of pedal left); "altitude 550" | the collective does not rise past the line; the nose within 5°; nothing said. Then `ped_stop_test 0` |
-| B6 Speed-up for control, provoked (hand near the controls; written for U105 as recommended) | hover at 500 m AGL; `ped_stop_test 0.12` (the pedal reads on its stop); nothing commanded | the pedal line brings the collective down, sink never over 2.5 m/s; as the height reaches the bottom of its band (450 m) the trigger fires, before 440 m: *"Unable to maintain hover. Speed six zero."*, the speed goal 60 km/h; 60 km/h within 15 s of the line; the nose asked down no more than 12° at no more than 6 °/s; height back inside 10 % within 30 s; real pedal never on its real stop. Then `ped_stop_test 0`, "speed 0". If U105 is answered "never lower", nothing fires at this height (he holds and a climb waits): the row then checks only that, and the speed-up is proven on the bench, test (cs) |
+| B6 Speed-up for control, provoked (hand near the controls; written for U105 as recommended) | hover at 500 m AGL; `ped_stop_test 0.12` (the pedal reads on its stop); nothing commanded | the pedal line brings the collective down, sink never over 2.0 m/s; as the height reaches the bottom of its band (450 m) the trigger fires, before 440 m: *"Unable to maintain hover. Speed six zero."*, the speed goal 60 km/h; 60 km/h within 15 s of the line; the nose asked down no more than 12° at no more than 6 °/s; height back inside 10 % within 30 s; real pedal never on its real stop. Then `ped_stop_test 0`, "speed 0". If U105 is answered "never lower", nothing fires at this height (he holds and a climb waits): the row then checks only that, and the speed-up is proven on the bench, test (cs) |
 | B7 Slow descent (only on the user's word; from 800 m AGL) | at 0 and at 30 km/h: "altitude 700" | sink never over 2.5 m/s at 0 km/h and 3.5 m/s at 30 km/h (the bound by speed plus 0.5 m/s); no growth of the sink at a held collective |
 | B8 **The user's rows** | (a) front seat, he hovers 60 s at 500 m AGL: is it good? (b) a hover at about 30 m radar height over flat ground, 30 s, then "heading" 45° either way; (c) "altitude 300 barometric" from the hover | the user's own judgement, in his words, written to `docs/acceptance/`; (b) height within 3 m; (c) the readback names barometric and the height is flown on it |
 
