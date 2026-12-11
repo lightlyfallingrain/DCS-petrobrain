@@ -48,6 +48,13 @@ So:
 
 > *""beyond range" -> beyond 9K113 range or limits, beyond player bubble, hidden by terrain"*
 
+Clarified the same day (user, verbatim): *"beyond the player bubble … -> beyound *Petrobrain*
+player bubble."* … *"it should be 10 km radius from own ship. 9K113 has an exception to that.
+that was set back when building scanning"*. In code: `perception.association.
+PLAYER_BUBBLE_RADIUS_M` = 10 000 m from ownship, with `[[BL-B64]]` Stage 2's directional
+exemption — the 9K113 sight's cone (`SightCone`) reaches out to the optic's own `range_cap_m`.
+Reuse both; do not invent a second radius.
+
 So "unable, beyond range" covers three cases: the mark area is beyond the 9K113's range or
 outside its limits (gimbal/field — e.g. behind); it is beyond the player bubble; or it is hidden
 by terrain. Note for the planner: terrain visibility must come from DCS's own line of sight (the
