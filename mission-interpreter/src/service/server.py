@@ -174,9 +174,20 @@ def _theatre_from_understanding(understanding: Mapping[str, Any]) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _optional_number(value: Any, index: int, field: str) -> float | None:
+    """`None`, or a JSON number (not a bool) as a float; else `ValueError`."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError(f"waypoint {index}: {field} must be a number")  # noqa: TRY004
+    return float(value)
+
+
 def _parse_nav_edit_waypoints(data: Any) -> list[NavEditWaypoint]:
     """The request body of `POST /missions/{key}/nav-recompute`: a JSON
-    array of `{"place_name": str | null, "mgrs": str | null}`, the
+    array of `{"place_name": str | null, "mgrs": str | null,
+    "defined_by": "mgrs" | "leg" (optional, default "mgrs"),
+    "course_deg": number | null, "distance_km": number | null}`, the
     pilot's whole current non-WP0 waypoint list in order. Raises
     `ValueError` (caller turns this into a `400`) on any other shape."""
     if not isinstance(data, list):
@@ -198,7 +209,20 @@ def _parse_nav_edit_waypoints(data: Any) -> list[NavEditWaypoint]:
             raise ValueError(f"waypoint {index}: place_name must be a string")
         if mgrs is not None and not isinstance(mgrs, str):
             raise ValueError(f"waypoint {index}: mgrs must be a string")
-        waypoints.append(NavEditWaypoint(place_name=place_name, mgrs=mgrs))
+        defined_by = item.get("defined_by", "mgrs")
+        if defined_by not in ("mgrs", "leg"):
+            raise ValueError(f"waypoint {index}: defined_by must be 'mgrs' or 'leg'")
+        course_deg = _optional_number(item.get("course_deg"), index, "course_deg")
+        distance_km = _optional_number(item.get("distance_km"), index, "distance_km")
+        waypoints.append(
+            NavEditWaypoint(
+                place_name=place_name,
+                mgrs=mgrs,
+                defined_by=defined_by,
+                course_deg=course_deg,
+                distance_km=distance_km,
+            )
+        )
     return waypoints
 
 

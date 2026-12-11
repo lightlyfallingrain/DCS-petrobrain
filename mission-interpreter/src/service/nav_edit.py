@@ -23,10 +23,21 @@ argument skips a failed row entirely (its shorthand-completion context
 is never updated on failure), so a bad row does not also break every
 *later* row's own shorthand parsing, only its own leg and the leg
 touching it. `wp0` (the stored route's own first point, never itself
-editable) seeds both trackers for row 1."""
+editable) seeds both trackers for row 1.
+
+**A row can instead be placed by its arriving leg** (2026-12-11, user:
+"set course and distance (edit the fields) -> MGRS calculated"):
+`defined_by == "leg"` puts it `distance_km` along `course_deg` (true,
+the same planar DCS-grid convention as `leg_bearing_distance_m`, of
+which this is the inverse) from the previous row's resolved position,
+and its MGRS is looked up there. So a leg-defined row moves when the row
+before it moves; an MGRS-defined row stays put and only its own leg
+changes. A leg-defined row after a failed row fails too (nothing to
+measure from)."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -45,6 +56,16 @@ class NavEditWaypoint:
 
     place_name: str | None
     mgrs: str | None
+    #: "mgrs" (default) or "leg" -- which the pilot last set this row by.
+    defined_by: str = "mgrs"
+    course_deg: float | None = None
+    distance_km: float | None = None
+
+
+#: Longest leg a pilot can type, km -- a first cut, sized to the largest
+#: DCS theatre's span rather than measured; a sane-values bound so a
+#: typo cannot place a waypoint thousands of km away.
+MAX_LEG_KM = 1000.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,7 +140,10 @@ def recompute_nav_table(
     prev_xy: tuple[float, float] | None = (wp0_x, wp0_y)
 
     for position_index, waypoint in enumerate(waypoints, start=1):
-        resolved = _resolve_waypoint(waypoint, context_mgrs, world_client)
+        if waypoint.defined_by == "leg":
+            resolved = _resolve_leg_waypoint(waypoint, prev_xy, world_client)
+        else:
+            resolved = _resolve_waypoint(waypoint, context_mgrs, world_client)
         if resolved.error is not None or resolved.x is None or resolved.y is None:
             rows.append(
                 NavEditRow(
@@ -186,6 +210,62 @@ def _resolve_waypoint(
         place_name = _lookup_place_name(world_client, x, y)
 
     return _Resolved(x, y, full_mgrs, place_name, None)
+
+
+def _resolve_leg_waypoint(
+    waypoint: NavEditWaypoint,
+    prev_xy: tuple[float, float] | None,
+    world_client: WorldModelClient,
+) -> _Resolved:
+    course = waypoint.course_deg
+    distance_km = waypoint.distance_km
+    if course is None or distance_km is None:
+        return _Resolved(
+            None, None, None, waypoint.place_name, "course and distance both needed"
+        )
+    if not (math.isfinite(course) and 0.0 <= course <= 360.0):
+        return _Resolved(
+            None, None, None, waypoint.place_name, f"course {course:g} is not 0-360°"
+        )
+    if not (math.isfinite(distance_km) and 0.0 < distance_km <= MAX_LEG_KM):
+        return _Resolved(
+            None,
+            None,
+            None,
+            waypoint.place_name,
+            f"distance {distance_km:g} km is not 0-{MAX_LEG_KM:g} km",
+        )
+    if prev_xy is None:
+        return _Resolved(
+            None,
+            None,
+            None,
+            waypoint.place_name,
+            "previous waypoint has no position to measure from",
+        )
+
+    distance_m = distance_km * 1000.0
+    x = prev_xy[0] + distance_m * math.cos(math.radians(course))
+    y = prev_xy[1] + distance_m * math.sin(math.radians(course))
+    try:
+        mgrs = resolve_wp0_mgrs(world_client, x, y)
+    except WorldModelClientError as exc:
+        return _Resolved(None, None, None, waypoint.place_name, str(exc))
+    if mgrs is None:
+        return _Resolved(
+            None, None, None, waypoint.place_name, "position outside the built map"
+        )
+    # Same theatre-bounds refusal a typed MGRS gets (`/mgrs_to_position`
+    # refuses a point well outside the built region), not a second rule.
+    try:
+        world_client.get_mgrs_to_position(mgrs)
+    except WorldModelClientError as exc:
+        return _Resolved(None, None, None, waypoint.place_name, str(exc))
+
+    place_name = waypoint.place_name
+    if place_name is None or not place_name.strip():
+        place_name = _lookup_place_name(world_client, x, y)
+    return _Resolved(x, y, mgrs, place_name, None)
 
 
 def resolve_wp0_mgrs(world_client: WorldModelClient, x: float, y: float) -> str | None:
