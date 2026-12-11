@@ -400,3 +400,14 @@ So:
   definition says; partly hidden circles scan as planned. Within U3's budget: if the probes needed
   for this check cannot all be had at once, start the scan and let D4 decide ("partly hidden"),
   never refuse on missing probes.
+
+### Amendment 3 (user, 2026-12-11)
+
+User, verbatim, on the closing line when nothing was found: *"when nothing found: "Mark N scan
+complete, no contancts, keeping an eye on it""*. So the end-of-scan lines are:
+
+- something was reported: "Mark N scan complete, keeping an eye on it."
+- nothing found: "Mark N scan complete, no contacts, keeping an eye on it." (replaces "mark N
+  clear")
+- nothing found, part of the circle hidden: open; main-loop interim reading "Mark N scan complete,
+  partly hidden, no contacts, keeping an eye on it." until the user says otherwise.
