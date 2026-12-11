@@ -410,7 +410,7 @@ manoeuvre to the next: where the controls rest is simply where they are when not
 
 **Amendment 14, 2026-12-11 (Stage 7), in place of the items below:**
 
-1. Look at **Diagrams 14 to 17** (1.25 (2)) and answer **U104**, **U105** and **U106**.
+1. ~~Look at **Diagrams 14 to 17** (1.25 (2)) and answer **U104**, **U105** and **U106**.~~ Answered 2026-12-11.
 2. Then the build (1.25 (3)), its review and the plan check, and **card 12** (1.25 (7)), branch
    `feature/bl-b154-one-law`: `git checkout feature/bl-b154-one-law` in the root. Two mission starts: part A
    without the flag file (today's law, the reference), part B with it.
@@ -1083,7 +1083,12 @@ near hover; the right pedal running out; the adjustable pedal stops at take and 
 
 ### Decisions Requiring User Input
 
-**Amendment 14 (2026-12-11): U104, U105 and U106 are open; 1.25 (11) and Part 2's list have them.**
+**Amendment 14 answered 2026-12-11 (user, verbatim):** *"U104 - keep 60 / U105 - yes, but keep the descend rate
+within limit / U106 - ok"*. So: after a speed-up for control he holds 60 km/h until the player gives a speed
+(D14-8 as recommended); with the right pedal on its stop and height in hand he lowers the collective inside the
+10 % band while speeding up, and the sink stays inside the sink bound by speed (D14-7: the lowering is bounded
+by the existing sink bound, card 12 row B6's "sink never over 2.5 m/s" is that bound at hover); the hover words
+stay "Unable, not ready." in mode 1 and come with `[[BL-B144]]`. (Main-loop note.)
 
 **U103 answered 2026-12-11 (user, verbatim):** *"U103 - yes"*. So D13-3 and test (cj) are built: on a take more
 than 5 km/h above the 280 km/h bound he says *"Speed two eight zero."* once.
