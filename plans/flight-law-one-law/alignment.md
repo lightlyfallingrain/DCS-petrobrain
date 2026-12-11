@@ -1748,3 +1748,116 @@ control input — but the plan's silence here is the same shape the parked-mecha
 
 - None — U103 is answered and OL15 traces cleanly. The link-dependency gap above is a documentation note, not
   a decision point.
+
+## Amendment 14, 2026-12-11
+
+DCS World video game add-on; the simulated Mi-24P. Checked against `plans/flight-law-one-law/plan.md` section
+1.25 (Stage 7, slow flight and hover) at `9cc81f45`, the "Explore answers, 2026-12-11" block (1.24), the
+Decisions block's "Amendment 14 answered 2026-12-11" note (U104, U105, U106), and the goal check's OL10, OL11,
+OL12. No code is changed by this pass (design only); `aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua`
+was read at this tip to check how `M.collective_rates` actually combines its lines (confirmed: `up` is the
+minimum of `left`/`rpm`/`stall`, each a bound on the collective's own rate of change, resolved before any
+height-plan reference — not a sink-rate bound on the aircraft).
+
+**Verdict:** CONCERNS. The stage faithfully carries today's law's content and the user's explore answers into
+the one law, each piece traced to its source with no silent narrowing. One user decision (U105) is answered
+with an addition the recommended text did not contain, and the plan's own gloss on that addition asserts an
+equivalence the mechanism's structure does not establish.
+
+| expectation | stage | status |
+|---|---|---|
+| Decision: carry today's law's slow-flight/hover content behind λ, no second law, no hover mode | 1.25 (1); Diagrams 14, 15 | met — three ways weighed, C chosen and built; every inherited item is a read with file:line, not a re-derivation |
+| Answer 1 (stability: pitch, bank, yaw, alt; ground speed per the goal) | D14-9 | met — pitch/bank flown by the same solve as at speed; card 12's B1 is the first measurement of whether that solve's cells hold under 50 km/h |
+| Answer 2 (height reference: radar by default, barometric if said) | not contradicted; existing altitude-reference behaviour is unchanged by this stage | met — nothing in 1.25 touches `alt_goal_ref`; Co-moving Fields (4) lists it as unchanged across every transition this stage adds |
+| Answer 3 (nose to heading; if unable, speed up) / Answer 4 (leaving a hover: speed up for control) | D14-8; Diagram 16 | met — one trigger, one action, matches the verbatim answers and their follow-ups (a, b) exactly: straight ahead, 60 km/h, no special case |
+| Answer 5 / "everything slow: use the older behaviour as reference" | 1.25 (1)'s "Inherited as it is" and "Re-expressed" tables | met — every item in both tables cites the specific line in today's law it is read from, not a paraphrase |
+| Answer 6 (acceleration: use older model as reference) | D14-3 | met — the one law's 0.8 m/s² (U80) and today's law's 1.4 m/s² are blended by λ, not replaced; reckoned times are stated as reckoned, not claimed as measured |
+| Answer 7 (slow descent: rarely) / c (stops switch; main-loop note on the switch) | D14-10; row B7 | met — B7 kept but flown only on the user's word, last; D14-10 is read as already built, with one gap named and tested (cw) |
+| Hover-command questions of 2026-11-29 (`[[BL-B144]]`) | 1.25 (5) | met, narrowed correctly — each of the 8 questions is answered from today's law's actual code (a grep, not an assumption) or named "no answer" and parked to `[[BL-B144]]`, per U106 |
+| U104 (after speed-up, hold 60 km/h until the player gives a speed) | D14-8 | met verbatim |
+| U105 (lower the collective a little while speeding up, inside the height band) | D14-7 `hold` factor | met for the "inside the band" half; **the added half ("keep the descend rate within limit") is not built as a named bound — see Finding 1** |
+| U106 (ship without "hold"/"move"/"move up-down" in mode 1; ask with `[[BL-B144]]`) | 1.25 (5), (10) | met |
+| OL10 (at rest: level, wings level, ball centred; near-hover reading is zero drift, not zero bank, per Finding 5 of the goal check) | D14-4; Diagram 15 "W" node | met — the sideways sum is drift-hold weighted `(1-λ)` plus the turn's bank weighted λ, the same split Finding 5 settled, not re-opened |
+| OL11 (two paces; slow flight gentler at either pace; hover 45° within 10 s) | D14-5; D14-3 | met — reckoned 45° in about 8.6 s, inside the 10 s bound; the goal-jerk schedule is already gentler than today's at rest, not a new number |
+| OL12 (±10 %, temporarily; a sustained offset fails) | D14-7's `hold`; B1/B2/B3/B4 go criteria | met — every go criterion in card 12 part B reuses the existing 10 % band, not a new tolerance |
+
+### Findings
+
+1. **U105's "keep the descend rate within limit" is answered with a height-band gate, not a rate bound, and
+   the plan's own gloss on this asserts an equivalence the code's structure does not show.** Lens: world truth.
+   - Assumption (stated in the Decisions block, main-loop note): *"the lowering is bounded by the existing sink
+     bound, card 12 row B6's 'sink never over 2.5 m/s' is that bound at hover"* — i.e. that D14-7's forced
+     lowering of the collective is already governed by the height row's existing "sink bound by speed" table
+     (2 m/s at rest, 1.25 (1), "already in the one law's height row... nothing to build").
+   - In the sim: `M.collective_rates` (read at `9cc81f45`, `flight_law_one.lua:294`–`:313`) resolves `up` as the
+     **minimum of three rate-of-change lines** (`left`, `rpm`, `stall`) on the collective itself, independent
+     of what the height plan's own vertical-rate reference asked for. D14-7 adds `line_ped` as a fourth such
+     line, gated only by `hold` (height inside its 10 % band) and `fade` (under 80 km/h). None of these four
+     lines is a bound on the *resulting* vertical speed of the aircraft — the sink-bound-by-speed table (2 m/s
+     at rest) is a property of the height plan's own reference, computed upstream of `collective_rates`, and
+     D14-7 can push the collective down by up to `c_pace` beyond whatever that reference asked, because the
+     pedal line's whole purpose is to override the height plan's demand when the pedal is exhausted.
+   - The pilot would see: the collective easing down near a hover at a rate set by `k_ped` and `c_pace` (two
+     first cuts, D14-11), with no stated ceiling on how fast that easing may descend him — only a flown go
+     criterion (B6: "sink never over 2.5 m/s") that exists to *discover* the number, not a built bound that
+     *guarantees* it. If B6 fails, there is no named constant to tighten; `k_ped` and `c_pace` would need
+     re-deriving from a different starting point.
+   - Grounded in: the user's own words (*"yes, but keep the descend rate within limit"*), D14-7's text (which
+     names only `hold`, not a rate), `M.collective_rates`'s read structure above, and this plan's own precedent
+     (D10-1/D10-2's ground-slow-down and D9-5's floor-need are each a named, bounded rate — `ground_slow_time_s`,
+     `perf_slow_accel_mps2` — not an emergent one).
+   - Suggests: either (a) add a named bound — a new constant, e.g. a maximum sink while `line_ped` is active,
+     read the same way `vrs_max_descent_mps`/`vrs_tight_max_descent_mps` already are, with B6's 2.5 m/s as its
+     first-cut value — or (b) if the height row's sink-by-speed table is meant to already cover this, show the
+     path: where in `step_wanted`/`step_pedal_pre` the pedal line's effect is capped by that reference rather
+     than applied to the collective directly. Either closes the gap between what U105 asked for and what is
+     named as built; right now only a card result will tell us which is true.
+
+2. **D14-8's new spoken line shares amendment 13's own disclosed link-dependency gap, again undisclosed.**
+   Lens: non-obvious case (an echo of the amendment-13 check's Finding 1, same shape, a second line).
+   - Assumption: a new voice line built in this amendment behaves independently of amendment 11's link-loss
+     disclosure and amendment 13's own finding about it.
+   - In the sim: *"Unable to maintain hover. Speed six zero."* (D14-8) depends on body-layer receiving the
+     `pedal_binding` status field to speak it, exactly as D13-3's *"Speed two eight zero."* depends on the
+     mirrored speed goal — both silent if the link is down when the condition fires, the same gap amendment 11
+     disclosed only for the urgent line.
+   - The pilot would see: nothing said on a speed-up that happened while the link was down, indistinguishable
+     from the no-op case.
+   - Grounded in: 1.21's text; amendment 13's own Finding 1, which asked for exactly this kind of note and was
+     not carried forward to this amendment's Risks list (1.25 (9) does not mention it).
+   - Suggests: one line in 1.25 (9) or D14-8 itself, as amendment 13's finding recommended for D13-3 — now two
+     lines share the same documented gap, which is the easiest place for a reader to miss it twice.
+
+### Whole-plan check — 2026-12-11 (amendments 11, 12a, 13, 14)
+
+| amendment | earlier decision/mechanism touched | meaning changed in flight? | finding |
+|---|---|---|---|
+| 14 (D14-8, speed-up to 60 km/h, writes the stored goal) | 13 (D13-1, 280 km/h bound on the stored goal) | no — 60 km/h is far inside 280; the bound still applies first, in `step_references`, as 13's own whole-plan check established for 12a's lift | none |
+| 14 (D12-10's speed lift to 135 km/h, reused as-is near hover per D14-1) | 14 (D14-8, speed-up to 60 km/h) | **yes, disclosed by the plan itself** — Risk (9): "a hover in front of rising ground can be lifted toward 135 km/h ... on top of the speed-up to 60 km/h. Both raise the same goal; the larger wins." Checked: the two write different things (D12-10 the *flown* goal, D14-8 the *stored* goal, the same split 13's check used for 12a) and both are bounded (60, 135), so no runaway — the BL-16 "needed means needed" shape (an uncapped branch fed a routine goal) does not appear here | none — correctly disclosed and bounded |
+| 14 (D12-1, parked at 100–135 km/h, amendment 12a's open question: does Stage 7's `left_yaw` cover it) | 12a (D12-1 parked; amendment-12a check's Question 2) | no new behaviour, but **the open question is now answered in writing** — 1.25 (1) Decision REVISED and 1.25 (10) both state no yaw cell is built in this stage and the at-speed case stays open, with card 12's A3 named as the next measurement | none — the amendment-12a whole-plan check's own open question is closed with disclosure, not left to be inferred |
+| 14 (D14-10, read as already built; D14-7, the pedal line, new) | 11 (D11-1, link-lost hand-back; the pedal-stops switch) | no — D14-10 is unchanged, tested (cw) for the exact link-lost edge amendment 11's diagram names; D14-7 reads only local pedal/stop state, no link dependency | none |
+| 14 (D14-8, new speech line) | 11 (disclosed link-silence of the urgent line); 13 (D13-3, same gap, disclosed) | no behaviour change, but the same undisclosed-twice pattern as 13's own check flagged | Finding 2 above (minor) |
+
+**Checking "the pedal line" and "speed-up for control" against their own names, per the BL-16 retro's step 3:**
+`pedal_left` (D14-7's input) is derived only from the pedal's real position and its learnt stop — no routine
+goal is wired into it, and `hold` (the height-band gate) narrows when it may act rather than widening it. The
+trigger in D14-8 reads only pedal left, heading error, height-band position and the floor's own need — again
+no routine goal feeds a protective branch. Neither mechanism has the BL-16 shape (an uncapped protective
+branch fed by a routine want). What is unresolved is narrower and already named in Finding 1: whether the
+*rate* at which the protective line may lower the collective is itself bounded, not whether its *trigger* is
+contaminated by routine state.
+
+**Why this is CONCERNS, not MISALIGNED:** the gap in Finding 1 is a missing bound on a mechanism's own
+magnitude, not a wrong design or a hidden behaviour — the card that would surface it (B6) is already written
+into this same amendment, and the plan's history on this exact feature (amendments 9, 10, 12a) treats "name
+the bound once card N measures it" as the normal next step, not a blocker. Finding 2 is documentation-only,
+as amendment 13's matching finding was.
+
+### Questions for the user
+
+- U105 asked whether he may lower the collective while speeding up, and you added "keep the descend rate
+  within limit." The plan's D14-7 only gates the lowering to inside the 10 % height band; no constant bounds
+  its *rate*, and the main-loop's note that the existing sink-by-speed table already covers this does not
+  match how `M.collective_rates` is structured (the pedal line and the height plan's sink bound are two
+  separate mechanisms). Should the Implementer add a named sink-rate cap to D14-7 itself (first cut: B6's
+  2.5 m/s), or is "inside the 10 % band" the limit you meant, with the rate left to whatever that produces?
