@@ -1137,3 +1137,38 @@ None — the code this change touches in `chartlines.py`/`fit_chart.py` was eith
 docstring rewritten to describe the new behaviour directly (not pruned-and-kept), since the old
 text ("Verdicts ... stay empty here", "this loop does not act on them itself") was simply false
 once Stage 2.4 landed.
+
+### Main-loop experiment after Stage 2.4 (2026-12-11)
+
+Scratch run (`scratchpad/exp1`, not committed) on the live clicks, with two changes.
+
+1. **The near-Cyprus off-grid border approximated as 36N, 29-33E** (`p36:29..p36:32` forced to seam).
+   P01/P02 split into 10 rectangular sheets that match the tint blocks:
+   - 36-40N: 29-32E, 32-39E, 39-42E;
+   - 32-36N: 30-32E, 32-39E, 39-42E;
+   - 30-32N: 30-32E, 32-35E, 35-39E, 39-42E.
+   So the "oversized sheets" in the 2.4 report came from the off-grid border missing from the model,
+   not from weak seam detection.
+2. **Contested seam samples left out instead of blocking the sheet** (`unresolved=[]`). Every
+   sheet still reads "bad". Leave-one-line-out held-out medians:
+
+| sheet | held-out median | held-out max |
+|---|---|---|
+| 36-40N 29-32E | 108 m | 317 m |
+| 36-40N 32-39E | 146 m | 496 m |
+| 32-36N 39-42E | 118 m | 4.4 km |
+| 32-36N 30-32E | 206 m | 6.3 km |
+| 32-36N 32-39E | 227 m | 1.2 km |
+| 36-40N 39-42E | 910 m | 1.8 km |
+| 30-32N small sheets | 0.6-111 km | (extrapolation: too few lines to hold one out) |
+
+Reading:
+- Even the large sheets with hundreds of controls do not hold one affine better than about
+  110-230 m. The paper is not a single affine piece.
+- On the small sheets, leaving out a whole line turns the check into an extrapolation, so it
+  measures nothing.
+
+Candidate (for the user's decision): a per-cell warp anchored on the measured 1° lines. Every cell
+is bounded by measured traces, so the error left inside a cell is only the paper distortion
+between lines about 90 km apart. Each cell takes its own side of a seam, from the jogs already
+measured.
