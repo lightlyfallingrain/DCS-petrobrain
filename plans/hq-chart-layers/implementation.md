@@ -801,3 +801,21 @@ only to capture this correctly, not to correct the drawn position itself.
 None — every comment edited in this stage described code this stage's own change touched
 directly (the calibration.py module docstring's clicks/revisions paragraphs, the server.py
 calibration-routes paragraph), and none of it was stale before the edit; nothing was cut.
+
+### User session #1 on Stage 2.3 (2026-12-11)
+
+32 clicks after a reset: 13 seam toggles, 19 crossing taps (38-39N, 30-40E).
+
+- User: *"Yellow dots are generally well aligned. There's little offset but not very much."*
+  Tap minus predicted crossing: 1-12 px (27-391 m), in no common direction. That is consistent
+  with tap noise around a good prediction, so the 19 taps confirm the prediction to about 10 px.
+  They carry little position information.
+- **Change for the next run (user):** *"yellow dots need different approach. Click those that are
+  off by significant amount. change color so they can be told apart."* So the tap on a crossing
+  dot becomes an "off" flag and the dot recolours. Then the user places the real crossing. An
+  untapped dot counts as accepted.
+- Paper borders set by the user (latest click wins per edge):
+  - seam: p32:33 and p32:34 (32N, 33-35E); m32:36 (32E); m39:33, m39:34, m39:37, m39:38 (39E);
+  - not a seam: m33:36, m33:37 (33E); m39:39.
+  m33:36, m33:37 and m39:39 each went seam then not_seam. That is the toggle cycle, so the
+  user's intent is to be confirmed.
