@@ -772,6 +772,19 @@ def test_the_slow_flight_fields_are_read_from_the_laws_own_trace() -> None:
     assert tool.slow_flight_report([{"t": 0.0, "ol_ped_left": 0.1}]) == []
 
 
+def test_the_sideslip_at_rest_in_use_is_read_beside_the_learnt_one() -> None:
+    """1.26 D15-7, card 12 B1: `ol_beta_use` from 18.8 deg (80 km/h) down to 5.3 deg (40 km/h)
+    beside the learnt 18.8 deg throughout. A trace without `ol_beta_use` gives no line."""
+    rows: list[tool.Record] = [
+        {"t": 0.5 * i, "ol_beta_use": 18.8 - 1.35 * i, "ol_beta_rest": 18.8}
+        for i in range(11)
+    ]
+    assert tool.beta_use_report(rows) == [
+        "sideslip at rest in use (D15-6): 5.3 to 18.8 deg; learnt 18.8 to 18.8 deg"
+    ]
+    assert tool.beta_use_report([{"t": 0.0, "ol_beta_rest": 18.8}]) == []
+
+
 def _leg_rows(*, with_ground_field: bool) -> list[tool.Record]:
     """A recorded leg at 200 km/h (55.6 m/s), "altitude 100" held level at 200 m of sea-level
     height over flat ground at 100 m that rises 30 m between 3000 m and 3300 m (the 30 m rise of

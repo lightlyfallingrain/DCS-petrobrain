@@ -39,6 +39,8 @@ JSON lines (`trace.jsonl`; rows with `"kind": "trace"` or no `kind` at all):
   (`ol_ped_left`), the pedal line's lowest and the seconds it was under the full pace
   (`ol_line_ped`), the largest wanted yaw rate (`ol_yaw_star`), the speed-up clock's largest
   (`ol_yaw_out`) and the drift hold's largest ask (`ol_drift`);
+- **the sideslip at rest in use** (plan 1.26 D15-7, card 12 B1): `ol_beta_use`'s range beside the
+  learnt `ol_beta_rest`'s;
 - **movements by size** (`--movements`): each control's movements in the run definition of the
   architect's `stickpace.py`, to read beside the pilot's table in plan section 1.12;
 - **the ground** (`--ground`, plan 1.19 (5), test (be)): the recorded leg (the ground under the
@@ -1196,6 +1198,23 @@ def slow_flight_report(session: Sequence[Record]) -> list[str]:
     ]
 
 
+def beta_use_report(session: Sequence[Record]) -> list[str]:
+    """Amendment 15 (plan 1.26 D15-6, D15-7, card 12 B1): the sideslip at rest every reader holds
+    (`ol_beta_use`, deg, lambda x the learnt one) beside the learnt one (`ol_beta_rest`), each as
+    its range. A trace flown before amendment 15 has no field and gives no line."""
+    uses = [x for r in session if (x := num(r, "ol_beta_use")) is not None]
+    if not uses:
+        return []
+    rests = [x for r in session if (x := num(r, "ol_beta_rest")) is not None]
+    rest = f"{min(rests):.1f} to {max(rests):.1f} deg" if rests else "-"
+    return [
+        (
+            f"sideslip at rest in use (D15-6): {min(uses):.1f} to {max(uses):.1f} deg;"
+            f" learnt {rest}"
+        )
+    ]
+
+
 def _climb_line(climb: Sequence[Record]) -> str:
     """One climb of `best_climb_report`."""
     t0, t1 = num(climb[0], "t"), num(climb[-1], "t")
@@ -1872,6 +1891,7 @@ def report(
         lines.extend(best_climb_report(session))
         lines.extend(speed_goal_report(session))
         lines.extend(slow_flight_report(session))
+        lines.extend(beta_use_report(session))
         if with_movements:
             for label, name in (
                 ("ck_p", "stick"),

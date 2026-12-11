@@ -5681,8 +5681,10 @@ end
 -- mutually exclusive per frame") -- duplicated rather than factored out
 -- of `learn_write_bias`, which this amendment leaves otherwise untouched.
 local function pedal_ceiling_gate(p_meas, intended, t, profile)
-    local ceiling_positive = fc_pedal_ceiling.positive or profile.pedal_ceiling_seed_positive
-    local ceiling_negative = fc_pedal_ceiling.negative or profile.pedal_ceiling_seed_negative
+    local ceiling_positive = fc_pedal_ceiling.positive
+        or flight_profile.ACTIVE.pedal_ceiling_seed_positive
+    local ceiling_negative = fc_pedal_ceiling.negative
+        or flight_profile.ACTIVE.pedal_ceiling_seed_negative
     local ceiling = p_meas >= 0.0 and ceiling_positive or math.abs(ceiling_negative)
     if math.abs(p_meas) < (ceiling - profile.pedal_ceiling_margin) then
         return false
@@ -5718,7 +5720,8 @@ end
 local function learn_pedal_ceiling(p_meas, dt, profile)
     local k = math.min(1.0, dt / profile.pedal_ceiling_tau_s)
     if p_meas >= 0.0 then
-        local cur = fc_pedal_ceiling.positive or profile.pedal_ceiling_seed_positive
+        local cur = fc_pedal_ceiling.positive
+        or flight_profile.ACTIVE.pedal_ceiling_seed_positive
         fc_pedal_ceiling.positive = law_clamp(
             cur + k * (p_meas - cur),
             profile.pedal_ceiling_bound_lo, profile.pedal_ceiling_bound_hi)
@@ -5887,11 +5890,15 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
     -- ceiling`/`fc_write_bias.pedals`'s own merge into `measured`, the
     -- same spot `measured.lambda` already is, so `law_update` stays
     -- pure (reads only `measured`, never these module locals directly).
-    -- Set unconditionally, NOT gated on `fc_est.primed` above -- the
-    -- ceiling is seeded from the profile the moment the module loads,
-    -- never `nil`, unlike the estimator fields.
+    -- Set unconditionally, NOT gated on `fc_est.primed` above. The learnt
+    -- ceiling is empty until the pedal has once been pinned, so the
+    -- profile's seed stands in here (plan 1.26 D15-1; card 12 flew a whole
+    -- flight on an empty one), the same expression `pedal_ceiling_gate`
+    -- uses. The trace's `p_ceil+` still reads the learner itself.
     measured.pedal_ceiling_positive = fc_pedal_ceiling.positive
+        or flight_profile.ACTIVE.pedal_ceiling_seed_positive
     measured.pedal_ceiling_negative = fc_pedal_ceiling.negative
+        or flight_profile.ACTIVE.pedal_ceiling_seed_negative
     measured.write_bias_pedals = fc_write_bias.pedals
     -- M3 (`plans/flight-lift-vector/plan.md`, section E) -- project the
     -- fresh grid into `{d, T}` (along-nose distance, bare-ground ASL

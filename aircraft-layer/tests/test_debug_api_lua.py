@@ -594,8 +594,9 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     # `lift_span_mps`), and 8 of amendment 14 (1.25 D14-11: `min_take_ias_kmh`, `k_ped`,
     # `ped_fade_to_kmh`, `yaw_out_s`, `yaw_out_heading_deg`, `yaw_up_accel_mps2`,
     # `hover_yaw_accel_deg_s2`, `ped_stop_test`; its `k_yaw_rate_i` and `k_drift_hold` are
-    # top-level values, `ONE_LAW_SHARED_KEYS`).
-    assert len(keys) == 42
+    # top-level values, `ONE_LAW_SHARED_KEYS`), and 3 of amendment 15 (1.26 D15-7:
+    # `yaw_out_fast_s`, `ped_margin_floor`, `slip_rest_blend`).
+    assert len(keys) == 45
     script = f"""
 local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-24P"].one_law
 for _, name in ipairs({{ {", ".join(repr(k[0]) for k in keys)} }}) do
@@ -648,3 +649,37 @@ out(tostring(flight_profile.ACTIVE.one_law.k_yaw_rate_i))
     assert "one_law__k_drift_hold must be from 0.1 to 0.9" in lines[4]
     assert lines[5] in ("0", "0.0") and lines[6] == "0.12" and lines[7] == "0.05"
     assert lines[8] == "nil"
+
+
+def test_amendment_15s_keys_are_settable_inside_their_bounds(tmp_path: Path) -> None:
+    """BL-B154 amendment 15 (plan 1.26 D15-7, card 12, testing aid): `ped_margin_floor` (U107)
+    to 0.05 and not past it, `slip_rest_blend` (U108) to 0, `yaw_out_fast_s` to 0.5 and not past
+    1.0."""
+    lines = _run(
+        tmp_path,
+        """
+flight_profile.ACTIVE.one_law = { ped_margin_floor = 0.0, slip_rest_blend = 1, yaw_out_fast_s = 0.2 }
+local function set(key, value)
+    M.handle_profile_command('{"op":"debug_profile","key":"one_law__' .. key .. '","value":'
+        .. value .. '}', 3.0)
+    acks()
+end
+set("ped_margin_floor", "0.05")
+set("ped_margin_floor", "0.06")
+set("slip_rest_blend", "0")
+set("yaw_out_fast_s", "0.5")
+set("yaw_out_fast_s", "1.5")
+out(flight_profile.ACTIVE.one_law.ped_margin_floor)
+out(flight_profile.ACTIVE.one_law.slip_rest_blend)
+out(flight_profile.ACTIVE.one_law.yaw_out_fast_s)
+""",
+        flag=True,
+    )
+    assert "profile set: one_law__ped_margin_floor" in lines[0]
+    assert "one_law__ped_margin_floor must be from 0 to 0.05" in lines[1].replace(
+        ".0 ", " "
+    )
+    assert "profile set: one_law__slip_rest_blend" in lines[2]
+    assert "profile set: one_law__yaw_out_fast_s" in lines[3]
+    assert "one_law__yaw_out_fast_s must be from 0 to 1" in lines[4].replace(".0 ", " ")
+    assert lines[5] == "0.05" and lines[6] in ("0", "0.0") and lines[7] == "0.5"

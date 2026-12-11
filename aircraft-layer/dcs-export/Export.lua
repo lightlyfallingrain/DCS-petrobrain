@@ -344,7 +344,17 @@ creating/deleting the flag file.
 -- `flight_control.lua` (the speed-up's goal mirrored to the desired state,
 -- `ped_stop_test` reset at a take) and `debug_api.lua` (card 12's keys). No
 -- wire field changes; same reason.
-local EXPORT_SCRIPT_VERSION = "2026-12-11b"
+--
+-- `"2026-12-11c"` (BL-B154 amendment 15, plan 1.26 D15-1 to D15-7, card 12's
+-- fix): `flight_law_one.lua` (the right pedal's stop read through one
+-- function with the seed, a missing stop no pedal content, the speed-up's
+-- fast clauses, the floor's pedal margin, a player's speed-up kept unshared,
+-- the speed and heading plans' release, one sideslip at rest for every
+-- reader, the trace field `ol_beta_use` the card confirms the export by),
+-- `flight_profile.lua` (three constants), `flight_control.lua` (the seam
+-- hands the seed while no stop is learnt) and `debug_api.lua` (three keys).
+-- No wire field changes; same reason.
+local EXPORT_SCRIPT_VERSION = "2026-12-11c"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 

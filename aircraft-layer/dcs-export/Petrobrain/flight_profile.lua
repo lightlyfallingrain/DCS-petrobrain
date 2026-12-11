@@ -1718,6 +1718,26 @@ M.PROFILES["Mi-24P"] = {
         yaw_out_s = 1.0,
         yaw_out_heading_deg = 5.0,
         yaw_up_accel_mps2 = 1.7,
+        -- Amendment 15 (plan 1.26 D15-2): with the pedal short and the
+        -- height under its band and sinking, the sink past its bound by
+        -- speed, or the floor binding, the speed-up fires after this many
+        -- seconds, not `yaw_out_s`: "at once", less a flicker of one or two
+        -- samples (the law steps about 27 times a second, measured). Shorter
+        -- may fire on a gust. First cut. Range 0 to 1.0 s.
+        yaw_out_fast_s = 0.2,
+        -- D15-3 (U107, the recommended answer): while the floor's or the
+        -- ground's need binds, the pedal line closes at this much right pedal
+        -- left instead of `pedal_ceiling_margin` 0.05, so the floor may spend
+        -- the pedal's last 0.05 (about 0.13 of collective, 0.7 m/s^2 of lift,
+        -- reckoned) and never more: 0 is the stop itself. 0.05 is "no
+        -- release". Range 0 to 0.05.
+        ped_margin_floor = 0.0,
+        -- D15-6 (U108, the recommended answer): 1 holds one sideslip at rest,
+        -- lambda x the learnt one, for the steered heading, the pedals and
+        -- the drift hold, so the nose rests on the heading at every speed
+        -- under 80 km/h; 0 is the law of amendment 14 (the learnt rest
+        -- everywhere: 4 deg to 4.5 deg off at 60 and 40 km/h on card 12).
+        slip_rest_blend = 1,
         -- Testing aid only, never set here (card 12): the law reads the
         -- right pedal's stop this much nearer than learnt, 0 to 0.15, so the
         -- pedal line and the speed-up can be provoked with real pedal still

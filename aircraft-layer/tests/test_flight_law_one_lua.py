@@ -6106,7 +6106,7 @@ print(L.trace_fields(step(100, with_cfg({ ground_ahead = 0 }))))
     on, off, none = (
         dict(t.split("=", 1) for t in out[i * n : (i + 1) * n]) for i in range(3)
     )
-    assert [t.split("=", 1)[0] for t in out[n - 11 : n - 8]] == [
+    assert [t.split("=", 1)[0] for t in out[n - 12 : n - 9]] == [
         "ol_lift_w",
         "ol_lift",
         "ol_open",
@@ -6531,7 +6531,8 @@ def test_ci_a_non_finite_goal_or_limit_flies_the_speed_plan() -> None:
 
 
 def test_the_trace_carries_the_speed_goal_flown() -> None:
-    """1.23 D13-2: the trace line carries `ol_goal_spd` (last before amendment 14's seven fields),
+    """1.23 D13-2: the trace line carries `ol_goal_spd` (last before amendment 14's seven fields
+    and amendment 15's one),
     the speed goal flown in m/s: nil on the take's state (before the first step), 77.7778 (280
     km/h) one step after a take at 290 km/h."""
     out = _run(
@@ -6543,9 +6544,9 @@ print(L.trace_fields(L.update(st, 0.038, m, LIMITS, P)))
 """
     )
     n = len(out) // 2
-    assert out[n - 8] == "ol_goal_spd=nil"
-    assert out[2 * n - 8].split("=", 1)[0] == "ol_goal_spd"
-    assert float(out[2 * n - 8].split("=", 1)[1]) == pytest.approx(
+    assert out[n - 9] == "ol_goal_spd=nil"
+    assert out[2 * n - 9].split("=", 1)[0] == "ol_goal_spd"
+    assert float(out[2 * n - 9].split("=", 1)[1]) == pytest.approx(
         280.0 / 3.6, abs=1e-4
     )
 
@@ -6896,7 +6897,7 @@ def test_cp_a_lambda_sweep_from_rest_is_finite_and_the_heading_plan_is_calm_at_r
     the same row at λ 1, is the bank's turn at 1 m/s (over 100 deg/s) and 195 deg/s^3 times the
     low-speed schedule's 0.3 (the plan's 195 is before the schedule). The
     steered heading at 0 km/h is the nose's, with the sideslip 15 deg off where the take found
-    it. `drift_hold`: -0.3 m/s^2 per m/s of drift, at most what 5 deg of bank gives, 0 for a
+    it (the offset is 10 deg since amendment 15: at λ 0 the rest in use is 0 deg). `drift_hold`: -0.3 m/s^2 per m/s of drift, at most what 5 deg of bank gives, 0 for a
     missing sideways ground speed."""
     out = _run(
         """
@@ -6933,7 +6934,9 @@ print(tostring(ok), show(row.v_hi), show(-row.v_lo), show(row.j_max), show(row1.
     assert v1 > 100.0 and j1 == pytest.approx(3.4 * 180.0 / math.pi * 0.3, abs=0.01)
     assert psi_s == pytest.approx(psi, abs=1e-9)
     beta_off, d1, d10, dm10, dnan = _nums(out[8:13])
-    assert abs(beta_off) > 10.0
+    # 1.26 D15-6: at λ 0 the sideslip at rest in use is 0 deg, so the offset is the sideslip
+    # itself (10 deg; 15 deg off the take's rest before amendment 15).
+    assert beta_off == pytest.approx(10.0, abs=1e-9)
     cap = 9.81 * math.tan(math.radians(5.0))
     assert (
         d1 == pytest.approx(-0.3)
@@ -6984,7 +6987,7 @@ print(table.concat(trims, " "), show(o0.pedals), show(o1.pedals))
 def test_cq_the_pedal_line() -> None:
     """(cq), D14-7: 0.27 /s at 0.118 of pedal left, 0 at 0.05; negative on the stop only while
     the height is inside its band (`hold` above 0); the full pace (0.4 /s) at 80 km/h whatever
-    the pedal; 0 for a missing pedal reading under 60 km/h; no step anywhere on a sweep of pedal
+    the pedal; no line (nil) for a missing pedal reading (1.26 D15-1); no step anywhere on a sweep of pedal
     left and speed. `sink_room`: 1 well under the sink bound, 0 at it, and 0 with the vertical
     speed or acceleration missing (no lowering)."""
     out = _run(
@@ -7022,7 +7025,8 @@ print(show(room(0.0, 0.0)), show(room(-2.0, 0.0)), show(room(-1.0, -0.3)), show(
     assert got[2] == pytest.approx(-0.28, abs=1e-9)
     assert got[3] == 0.0 and got[4] == 0.0
     assert got[5] == pytest.approx(0.4) and got[6] == pytest.approx(0.4)
-    assert _nums(out[7:9]) == [0.0, pytest.approx(0.2)]
+    # 1.26 D15-1 (of D14-7): a missing pedal left is no line at all, not "no raise".
+    assert out[7:9] == ["nil", "nil"]
     # The largest change between neighbours 0.005 of pedal or 0.5 km/h apart: k_ped x 0.005, or
     # the pace over the 20 km/h fade per 0.5 km/h.
     assert _nums(out[9:10])[0] <= 0.021
@@ -7177,12 +7181,18 @@ one("back", hover_m({ psi_dot_deg_s = 1.0, r_deg_s = 1.0 }), 0.99, 1)
 
 
 def test_ct_a_missing_reading_makes_its_own_clause_false() -> None:
-    """(ct) for the speed-up, D14-8: from a clock at 0.99 s with each clause otherwise met, the
-    yaw rate missing (the nose clause), the vertical speed missing (the height clause) and the
-    learnt stop missing (no pedal left: nothing) each fire nothing, as do NaN in their place."""
+    """(ct) for the speed-up, D14-8, as changed by (dc) (1.26 D15-1): from a clock at 0.99 s with
+    each clause otherwise met, the yaw rate missing (the nose clause) and the vertical speed
+    missing (the height clause) each fire nothing, as do NaN in their place. The learnt stop
+    missing or NaN: the profile's seed (0.678, the stop given here) stands in, so the nose
+    clause fires as with it present. The seed taken out of the profile as well: no pedal
+    content, nothing fires. *Superseded: "the learnt stop missing fires nothing" (D14-7's
+    "missing means no pedal").*"""
     cases = _s6(
         _CS_UNIT
         + """
+local NOSEED = {} for k, v in pairs(P) do NOSEED[k] = v end
+NOSEED.pedal_ceiling_seed_positive = nil
 for _, bad in ipairs({ { "nil", nil }, { "nan", NAN } }) do
     local x = bad[2]
     one("rate_" .. bad[1], hover_m({ psi_dot_deg_s = x or NAN, r_deg_s = x or NAN }), 0.99, 1)
@@ -7193,13 +7203,17 @@ for _, bad in ipairs({ { "nil", nil }, { "nan", NAN } }) do
         end)
     local m = hover_m()
     m.pedal_ceiling_positive = x
-    one("stop_" .. bad[1], m, 0.99, 1)
+    one("seed_" .. bad[1], m, 0.99, 1)
+    one("stop_" .. bad[1], m, 0.99, 1, nil, NOSEED)
 end
 """
     )
-    assert len(cases) == 6
+    assert len(cases) == 8
     for name, case in cases.items():
-        assert case["fired"] == "false", (name, case)
+        if name.startswith("seed_"):
+            assert case["fired"] == "true", (name, case)
+        else:
+            assert case["fired"] == "false", (name, case)
 
 
 def test_cs_the_speed_up_on_the_toy() -> None:
@@ -7331,7 +7345,7 @@ print()
 
 
 def test_the_trace_carries_the_slow_flight_fields() -> None:
-    """1.25 D14-12: the trace line ends with `ol_lam`, `ol_vm`, `ol_ped_left`, `ol_line_ped`,
+    """1.25 D14-12: the trace line ends (before amendment 15's `ol_beta_use`) with `ol_lam`, `ol_vm`, `ol_ped_left`, `ol_line_ped`,
     `ol_yaw_star`, `ol_yaw_out`, `ol_drift`. One step in a hover: λ 0, `v_m` the forward ground
     speed, pedal left 0.228, the pedal line 0.4 /s (4 x 0.178, bounded to the pace), the drift
     hold's ask for 1 m/s of drift -0.3 m/s^2; at 200 km/h with `slow` 0 λ is 1 and the pedal
@@ -7348,7 +7362,7 @@ print(L.trace_fields(L.update(take(measured_at(), OFF), 0.038, measured_at(), LI
 """
     )
     n = len(out) // 2
-    names = [t.split("=", 1)[0] for t in out[n - 7 : n]]
+    names = [t.split("=", 1)[0] for t in out[n - 8 : n - 1]]
     assert names == [
         "ol_lam",
         "ol_vm",
@@ -7358,12 +7372,529 @@ print(L.trace_fields(L.update(take(measured_at(), OFF), 0.038, measured_at(), LI
         "ol_yaw_out",
         "ol_drift",
     ]
-    hover = dict(t.split("=", 1) for t in out[n - 7 : n])
+    hover = dict(t.split("=", 1) for t in out[n - 8 : n - 1])
     assert float(hover["ol_lam"]) == 0.0
     assert float(hover["ol_vm"]) == pytest.approx(0.5)
     assert float(hover["ol_ped_left"]) == pytest.approx(0.228)
     assert float(hover["ol_line_ped"]) == pytest.approx(0.4)
     assert float(hover["ol_drift"]) == pytest.approx(-0.3)
-    off = dict(t.split("=", 1) for t in out[2 * n - 7 : 2 * n])
+    off = dict(t.split("=", 1) for t in out[2 * n - 8 : 2 * n - 1])
     assert float(off["ol_lam"]) == 1.0
     assert off["ol_line_ped"] == "nil" and off["ol_drift"] == "nil"
+
+
+# ---------------------------------------------------------------------------------------------
+# Amendment 15 (plan 1.26, D15-1 to D15-7): what card 12's first flight found. Tests (cy) to
+# (dd); (cx) is in `test_flight_control_one_law_seam.py`.
+
+#: The rest ladder: 150, 100, 80, 60, 40 and 0 km/h, `leg` s each, from 150 km/h at 500 m.
+#: Prints, per rest (the end of its leg): the forward ground speed (km/h), the height (m), the
+#: nose against the heading goal (deg) and whether the pedal line was the collective's limit.
+_LADDER = """
+local LADDER = { 150, 100, 80, 60, 40, 0 }
+function ladder(name, so, leg, law)
+    local n_leg = math.floor(leg / 0.038 + 0.5)
+    local out = { "CASE", name }
+    local hmin, hmax = math.huge, -math.huge
+    local leg_i = 1
+    local r = T.run_case(law or L, S, P, hov({ v_kmh = 150, c = 0.3, d = -0.2 }, so), stored(150),
+        leg * #LADDER + 1.0, function(p, st)
+            local i = math.floor(p.steps / n_leg) + 1
+            if i ~= leg_i and LADDER[i] ~= nil then
+                leg_i = i
+                st.speed_goal_mps = LADDER[i] / 3.6
+            end
+            local agl = T.agl(p)
+            hmin, hmax = math.min(hmin, agl), math.max(hmax, agl)
+            if p.steps % n_leg == n_leg - 1 then
+                local k = LADDER[leg_i]
+                out[#out + 1] = "v" .. k .. "=" .. show(T.ground_speeds(p) * 3.6)
+                out[#out + 1] = "h" .. k .. "=" .. show(agl)
+                out[#out + 1] = "e" .. k .. "=" .. show((p.psi - st.heading_goal_deg + 180.0) % 360.0 - 180.0)
+                out[#out + 1] = "lim" .. k .. "=" .. tostring(st.lim_reason)
+                out[#out + 1] = "pl" .. k .. "=" .. show(st.ped_left)
+            end
+        end)
+    out[#out + 1] = "hb=" .. tostring(r.handback)
+    out[#out + 1] = "hmin=" .. show(hmin)
+    out[#out + 1] = "hmax=" .. show(hmax)
+    print(table.concat(out, " "))
+end
+"""
+
+
+def test_cy_the_rest_ladder_with_no_learnt_stop() -> None:
+    """(cy), 1.26 D15-1: the toy hands the law no learnt stop for the whole run (`learnt =
+    false`; its real stop stays 0.678, the seed): at every rest of 150, 100, 80, 60, 40 and 0 km/h
+    the height is inside 10 % of 500 m, the speed within 3 km/h, right pedal left a number and the
+    pedal line not the collective's limit. 40 s legs: in 20 s the toy is still at 4.5 km/h of the
+    stop from 40 km/h (the speed plan's 0.42 m/s^2 at rest, D14-3).
+
+    The toy has no sideslip at rest (its fin weathervanes the nose onto the air), so the heading
+    rows here are no proof of D15-6; (dd) proves its fixed point and card 12 B1 the flight.
+
+    Counterfactual (the base law of amendment 14, `9e751bcd`, its missing stop read as "no
+    raise", rebuilt here by overriding `pedal_stop` and `line_ped`): the line is the limit from
+    80 km/h down, and the 0 km/h rest ends at 40.5 km/h (the speed plan stopped; recorded on the
+    base law with 40 s legs: 40.5 km/h, the height down to 491.6 m)."""
+    cases = _s7(
+        _LADDER
+        + """
+ladder("build", { learnt = false }, 40.0)
+local L0 = dofile(LAW_PATH)
+L0.pedal_stop = function(m) local v = m.pedal_ceiling_positive
+    if type(v) == "number" and v == v then return v end return nil end
+local line_ped = L0.line_ped
+L0.line_ped = function(left, kmh, hold, room, cfg, profile, floor)
+    return line_ped(left or profile.pedal_ceiling_margin, kmh, hold, room, cfg, profile, floor)
+end
+ladder("base", { learnt = false }, 40.0, L0)
+"""
+    )
+    build, base = cases["build"], cases["base"]
+    print("ladder, no learnt stop:", build)
+    assert build["hb"] == "nil", build
+    assert 450.0 <= _f(build, "hmin") and _f(build, "hmax") <= 550.0, build
+    for kmh in (150, 100, 80, 60, 40, 0):
+        assert _f(build, f"v{kmh}") == pytest.approx(kmh, abs=3.0), (kmh, build)
+        assert 450.0 <= _f(build, f"h{kmh}") <= 550.0, (kmh, build)
+        assert build[f"pl{kmh}"] != "nil", (kmh, build)
+        assert build[f"lim{kmh}"] != "ped", (kmh, build)
+        assert abs(_f(build, f"e{kmh}")) <= 2.0, (kmh, build)
+    print("the base law:", base)
+    assert base["lim60"] == "ped" and base["pl60"] == "nil", base
+    assert _f(base, "v0") > 30.0, base
+
+
+#: The no-exit property's unit (D15-2): a state at rest or slow with the pedal read on its stop
+#: (0.65 of right pedal, 0.028 left of 0.678, the line shut), the heading held on the nose, the
+#: clock at 0; `n` steps. Prints the step it fired on (nil: not), the stored goal (km/h), the
+#: floor's and the ground's binding, the pedal line (/s) and the collective's command.
+_CZ_UNIT = """
+local function slow_m(kmh, over)
+    local v = kmh / 3.6
+    local o = { ias_mps = v, v_t_mps = v, v_g = v, v_g_f = v, v_g_r = 0.0, lambda = T.lambda(v, P),
+        pedal_ceiling_positive = 0.678, psi_deg = 100.0, psi_dot_deg_s = 0.0, r_deg_s = 0.0,
+        h_m = 500.0, asl_m = 600.0, w_mps = 0.0, pitch_deg = 0.0 }
+    for k, x in pairs(over or {}) do o[k] = x end
+    return measured_at(o)
+end
+local CMD = { pitch = 0.05, roll = -0.02, collective = 0.40, pedals = 0.65 }
+function fire(name, m, goal_kmh, alt_goal, n, profile, m_after, k_before)
+    profile = profile or P
+    local st = L.init_at_take(m, LIMITS, CMD, nil, profile)
+    st.heading_goal_deg = 100.0
+    st.ref_hdg = { x = 100.0, v = 0.0, a = 0.0 }
+    st.speed_goal_mps = goal_kmh / 3.6
+    st.yaw_goal_seen = st.speed_goal_mps
+    st.alt_goal_m = alt_goal
+    st.yaw_out = 0.0
+    local at = nil
+    for i = 1, n do
+        local mi = m
+        if m_after ~= nil and i > k_before then mi = m_after end
+        st = L.update(st, 0.038, mi, LIMITS, profile)
+        if st.speed_up_now and at == nil then at = i end
+    end
+    print("CASE " .. name .. " at=" .. tostring(at) .. " stored=" .. show(st.speed_goal_mps * 3.6)
+        .. " fb=" .. tostring(st.floor_binding) .. " tb=" .. tostring(st.terrain_binding)
+        .. " line=" .. show(st.dbg_line_ped) .. " c=" .. show(st.cmd.c) .. " clock=" .. show(st.yaw_out))
+end
+-- The three fast clauses, each alone: the height under its band and sinking (goal 600 m at
+-- 500 m, sinking 0.5 m/s); the sink 0.3 m/s past its bound by speed (in band); the floor
+-- binding (30 m, sinking 1.7 m/s: inside the band, under the sink bound, the floor's need binds).
+function clause_m(clause, kmh)
+    local bound = -L.height_plan_row(kmh, LIMITS, P).v_lo
+    if clause == "low" then return slow_m(kmh, { w_mps = -0.5 }), 600.0 end
+    if clause == "sink" then return slow_m(kmh, { w_mps = -(bound + 0.3) }), 500.0 end
+    return slow_m(kmh, { h_m = 30.0, asl_m = 130.0, w_mps = -1.7 }), 30.0
+end
+"""
+
+
+def test_cz_a_pedal_no_raise_never_stands_alone() -> None:
+    """(cz), 1.26 D15-2: with the pedal known on its stop and the line shut, each of the height
+    under its band and sinking, the sink past its bound by speed and the floor binding fires the
+    speed-up within 0.2 s plus two steps (8 steps of 0.038 s), swept over IAS 0 to 59 km/h and
+    stored goals 0 to 59 km/h: no run stays longer with the line shut, a clause true and nothing
+    fired. Counterfactual: with `yaw_out_fast_s` at `yaw_out_s` (1.0 s) none fires in 8 steps.
+    Before amendment 15 the sink clause did not exist (it never fired, at any time)."""
+    calls = []
+    for clause in ("low", "sink", "floor"):
+        for kmh in (0, 10, 25, 40, 50, 59):
+            for goal in (0, 20, 40, 59):
+                name = f"{clause}_{kmh}_{goal}"
+                calls.append(
+                    f'do local m, a = clause_m("{clause}", {kmh}); fire("{name}", m, {goal}, a, 8) end'
+                )
+                if goal == 0:
+                    calls.append(
+                        f'do local m, a = clause_m("{clause}", {kmh}); fire("{name}_slow", m, '
+                        f"{goal}, a, 8, with_cfg({{ yaw_out_fast_s = 1.0 }})) end"
+                    )
+    cases = _s7(_CZ_UNIT + "\n".join(calls) + "\n")
+    assert len(cases) == 3 * 6 * 5
+    for name, case in cases.items():
+        if name.endswith("_slow"):
+            assert case["at"] == "nil", (name, case)
+            continue
+        assert case["at"] != "nil" and int(case["at"]) <= 8, (name, case)
+        assert _f(case, "stored") == pytest.approx(60.0, abs=1e-9), (name, case)
+        if name.startswith("floor"):
+            assert case["fb"] == "true", (name, case)
+
+
+def test_cz_not_fired_for_a_tenth_of_a_second_and_the_floor_spends_the_last_margin() -> (
+    None
+):
+    """(cz), not fired: each fast clause for 2 steps (0.076 s, under 0.1 s) and then gone: nothing
+    fires in the next 10 steps and the clock is back at 0. And D15-3 (U107): at the floor with the
+    pedal 0.028 from its stop, `ped_margin_floor` 0.0 lets the collective rise (the line 4 x
+    0.028 = 0.112 /s); 0.05 does not (the line negative: no raise)."""
+    calls = []
+    for clause in ("low", "sink", "floor"):
+        calls.append(
+            f'do local m, a = clause_m("{clause}", 0); local q = slow_m(0, {{}}); '
+            f'fire("short_{clause}", m, 0, a, 12, nil, q, 2) end'
+        )
+    calls.append(
+        'do local m, a = clause_m("floor", 0); fire("m0", m, 0, a, 1); '
+        'fire("m5", m, 0, a, 1, with_cfg({ ped_margin_floor = 0.05 })) end'
+    )
+    cases = _s7(_CZ_UNIT + "\n".join(calls) + "\n")
+    for clause in ("low", "sink", "floor"):
+        case = cases[f"short_{clause}"]
+        assert case["at"] == "nil" and _f(case, "clock") == 0.0, (clause, case)
+    m0, m5 = cases["m0"], cases["m5"]
+    assert m0["fb"] == "true" and m5["fb"] == "true", (m0, m5)
+    assert _f(m0, "line") == pytest.approx(4.0 * 0.028, abs=1e-9), m0
+    assert _f(m5, "line") < 0.0, m5
+    assert _f(m0, "c") > 0.40 > _f(m5, "c"), (m0, m5)
+
+
+def test_cz_the_lines_own_lowering_does_not_set_the_sink_clause_off() -> None:
+    """(cz), not fired: the pedal line's own lowering holds the sink at its bound by speed (the
+    bound read at the toy's IAS); the sink never passes it, and the speed-up fires on the
+    band's bottom (450 m), not on the sink. Card 12 B6's case, `ped_stop_test` 0.15."""
+    cases = _s7(
+        """
+local over, fired_h = -math.huge, nil
+s7("b6", hov({ d = -0.56 }), nil, 40.0, with_cfg({ ped_stop_test = 0.15 }), nil, function(p, st)
+    if fired_h ~= nil then return end
+    over = math.max(over, -p.w + L.height_plan_row(p.V * 3.6, LIMITS, P).v_lo)
+    if st.speed_up_now then fired_h = T.agl(p) end
+end)
+print("CASE past over=" .. show(over) .. " h=" .. show(fired_h))
+"""
+    )
+    past = cases["past"]
+    assert _f(past, "over") <= 0.0, past
+    assert 445.0 <= _f(past, "h") <= 450.0, past
+
+
+def test_da_the_players_speed_up_keeps_its_share_with_the_line_shut() -> None:
+    """(da), 1.26 D15-4: at 40 km/h with the pedal read 0.03 from its stop (`ped_stop_test` 0.1)
+    and the height in its band, "speed 100" 3 s in: the speed-up's forward share is kept
+    (`slack.f` 0 while the pedal line is the limit), the nose is asked down within 2 s and the
+    speed reaches 90 km/h by 30 s, the height inside 10 %. Counterfactual (D15-4 taken out,
+    recorded on a scratch copy of the law): the forward acceleration asked is 0 and the speed
+    stays at 39.9 km/h for good, the height down to 469 m."""
+    cases = _s7(
+        """
+local th0, t_dn, sf_max, lim_ped = nil, nil, 0.0, 0
+s7("da", hov({ v_kmh = 40, d = -0.56, c = 0.35 }), stored(40), 30.0, with_cfg({ ped_stop_test = 0.1 }),
+    nil, function(p, st)
+        if p.steps == 79 then st.speed_goal_mps = 100 / 3.6; th0 = st.dbg_theta_star end
+        if p.steps > 79 then
+            if st.lim_reason == "ped" then
+                lim_ped = lim_ped + 1
+                sf_max = math.max(sf_max, st.slack.f)
+            end
+            if t_dn == nil and st.dbg_theta_star < th0 - 1.0 then t_dn = p.t - 79 * 0.038 end
+        end
+    end)
+print("CASE da2 t_dn=" .. show(t_dn) .. " sf_max=" .. show(sf_max) .. " lim_ped=" .. lim_ped)
+"""
+    )
+    case, extra = cases["da"], cases["da2"]
+    print("da:", extra, "speed at the end", case["gs_end"])
+    assert case["hb"] == "nil", case
+    assert _f(extra, "lim_ped") > 0, extra
+    assert _f(extra, "sf_max") == 0.0, extra
+    assert _f(extra, "t_dn") <= 2.0, extra
+    assert _f(case, "gs_end") >= 90.0, case
+    assert _f(case, "hmin") >= 450.0, case
+
+
+#: (db)'s unit: a state whose plan waits (ahead of the aircraft the way it is going) and a new
+#: goal the other way; `n` steps with the aircraft standing still. Prints the plan's rate at the
+#: end and the clock.
+_DB_UNIT = """
+function spd_case(name, profile, n)
+    profile = profile or P
+    local v = 40 / 3.6
+    local m = measured_at({ ias_mps = v, v_t_mps = v, v_g = v, v_g_f = v, v_g_r = 0.0,
+        lambda = T.lambda(v, profile), pedal_ceiling_positive = 0.678, pitch_deg = 0.0 })
+    local st = L.init_at_take(m, LIMITS, COMMAND, nil, profile)
+    -- Stopped 3.2 m/s ahead going down (wait 0), the goal now above.
+    st.ref_spd = { x = v - 3.2, v = -0.2, a = 0.0 }
+    st.speed_goal_mps = 100 / 3.6
+    st.yaw_goal_seen = st.speed_goal_mps
+    for _ = 1, n do st = L.update(st, 0.038, m, LIMITS, profile) end
+    print("CASE " .. name .. " v=" .. show(st.ref_spd.v) .. " wait=" .. show(st.dbg_wait_spd))
+end
+function hdg_case(name, profile, n, turn)
+    profile = profile or P
+    local m = measured_at({ psi_deg = 100.0, pedal_ceiling_positive = 0.678 })
+    local st = L.init_at_take(m, LIMITS, COMMAND, nil, profile)
+    -- 6 deg ahead of the nose turning right at 1 deg/s (wait 0); the goal set left, or the turn
+    -- reversed.
+    st.ref_hdg = { x = 106.0, v = 1.0, a = 0.0 }
+    st.bank_hold_deg = nil
+    if turn then
+        st.turn_mode, st.turn_goal_deg_s, st.heading_goal_deg = true, -3.0, nil
+    else
+        st.turn_mode, st.heading_goal_deg = false, 80.0
+    end
+    for _ = 1, n do st = L.update(st, 0.038, m, LIMITS, profile) end
+    print("CASE " .. name .. " v=" .. show(st.ref_hdg.v) .. " wait=" .. show(st.dbg_wait))
+end
+"""
+
+
+def test_db_a_reversed_goal_turns_a_waiting_plan_round() -> None:
+    """(db), 1.26 D15-5 (the height plan's D9-7 release for the other two): the speed plan stopped
+    3.2 m/s ahead going down (at -0.2 m/s^2) with the goal set above, and the heading plan 6 deg
+    ahead turning right (1 deg/s) with the goal set left or the turn reversed: within 1 s (26
+    steps) the plan's rate points at the new goal. With `slow` 0 (as built): the rate keeps its
+    old sign. The release is on the first step; the turn-round itself runs at the plan's own
+    bounds, so nothing steps: from -0.2 m/s^2 at 40 km/h it takes 0.76 s (from -0.5, 1.41 s),
+    from 1 deg/s at 200 km/h 0.76 s (from 2 deg/s, 1.06 s; bench)."""
+    cases = _s7(
+        _DB_UNIT
+        + """
+local OFF = with_cfg({ slow = 0 })
+spd_case("spd", nil, 26)
+spd_case("spd_off", OFF, 26)
+hdg_case("hdg", nil, 26, false)
+hdg_case("hdg_off", OFF, 26, false)
+hdg_case("turn", nil, 26, true)
+hdg_case("turn_off", OFF, 26, true)
+"""
+    )
+    assert _f(cases["spd"], "v") > 0.0, cases["spd"]
+    assert _f(cases["spd_off"], "v") < 0.0, cases["spd_off"]
+    for name in ("hdg", "turn"):
+        assert _f(cases[name], "v") < 0.0, (name, cases[name])
+        assert _f(cases[f"{name}_off"], "v") > 0.0, (name, cases[f"{name}_off"])
+
+
+def test_dc_a_missing_learnt_stop_flies_as_with_it_and_no_stop_at_all_is_no_pedal_content() -> (
+    None
+):
+    """(dc), (ct) changed by 1.26 D15-1: in (ct)'s hover (5 m/s side wind, `ped_stop_test` 0.17),
+    the learnt stop missing or NaN for one step at 3 s and for 2 s from 6 s: the run is the same
+    as with it present, bit for bit (the seed, 0.678, is the toy's stop). New case, the seed
+    taken out of the profile as well and the toy handing no learnt stop, 12 s in a hover: right
+    pedal left is empty on every step, the pedal line is never the limit, nothing fires, every
+    command finite, the height inside 10 %."""
+    cases = _s7(
+        """
+local function run(name, bad, profile, so)
+    local tm = T.measured
+    local rows = {}
+    T.measured = function(p, sig, prof)
+        local m = tm(p, sig, prof)
+        local n = p.steps
+        if bad ~= "none" and (n == 79 or (n >= 158 and n < 211)) then
+            m.pedal_ceiling_positive = (bad == "nan") and NAN or nil
+        end
+        return m
+    end
+    local pl_seen, lim_ped = false, 0
+    s7(name, hov({}, so or { wind_e = 5.0 }), nil, 12.0, profile or with_cfg({ ped_stop_test = 0.17 }), nil,
+        function(p, st, cmd)
+            rows[#rows + 1] = string.format("%.17g %.17g %.17g %.17g", cmd.s, cmd.l, cmd.c, cmd.d)
+            if st.ped_left ~= nil then pl_seen = true end
+            if st.lim_reason == "ped" then lim_ped = lim_ped + 1 end
+        end)
+    T.measured = tm
+    print("CASE " .. name .. "_x digest=" .. #table.concat(rows, "|") .. ":" .. tostring(rows[#rows])
+        :gsub(" ", "_") .. " pl_seen=" .. tostring(pl_seen) .. " lim_ped=" .. lim_ped)
+    return table.concat(rows, "|")
+end
+local a = run("none", "none")
+local b = run("nil", "nil")
+local c = run("nan", "nan")
+print("CASE same nil=" .. tostring(a == b) .. " nan=" .. tostring(a == c))
+local NOSEED = with_cfg({ ped_stop_test = 0.17 })
+NOSEED.pedal_ceiling_seed_positive = nil
+run("noseed", "none", NOSEED, { wind_e = 5.0, learnt = false })
+"""
+    )
+    assert cases["same"]["nil"] == "true" and cases["same"]["nan"] == "true", cases[
+        "same"
+    ]
+    assert cases["none_x"]["pl_seen"] == "true"
+    noseed, extra = cases["noseed"], cases["noseed_x"]
+    assert extra["pl_seen"] == "false" and extra["lim_ped"] == "0", extra
+    assert noseed["hb"] == "nil" and noseed["finite"] == "true", noseed
+    assert _f(noseed, "fired_n") == 0, noseed
+    assert 450.0 <= _f(noseed, "hmin") and _f(noseed, "hmax") <= 550.0, noseed
+
+
+def test_dd_the_sideslip_at_rest_is_lambda_times_the_learnt_one() -> None:
+    """(dd), 1.26 D15-6: `beta_rest_used` is λ x the sideslip at rest, bounded to `beta_max_deg`
+    (20), 0 deg for a non-finite input; with `slip_rest_blend` 0 or `slow` 0 the sideslip at rest
+    itself. The drift hold's goal is the forward ground speed x tan of it."""
+    out = _run(
+        """
+local OFF = with_cfg({ slip_rest_blend = 0 }).one_law
+local SLOW0 = with_cfg({ slow = 0 }).one_law
+for _, x in ipairs({ { 18.8, 0.0 }, { 18.8, 0.283 }, { 18.8, 0.62 }, { 18.8, 1.0 }, { 25.0, 1.0 },
+    { -30.0, 0.9 }, { NAN, 0.5 }, { 18.8, NAN }, { math.huge, 0.5 } }) do
+    io.write(show(L.beta_rest_used(x[1], x[2], CFG)), " ")
+end
+io.write(show(L.beta_rest_used(18.8, 0.283, OFF)), " ", show(L.beta_rest_used(18.8, 0.283, SLOW0)), " ")
+print(show(L.drift_hold(1.0, P, 10.0, 5.0)), show(L.drift_hold(1.0, P, NAN, 5.0)),
+    show(L.drift_hold(1.0, P, 10.0, NAN)))
+"""
+    )
+    got = _nums(out[0:9])
+    assert got[0] == 0.0
+    assert got[1] == pytest.approx(0.283 * 18.8)
+    assert got[2] == pytest.approx(0.62 * 18.8)
+    assert got[3] == pytest.approx(18.8)
+    assert got[4] == pytest.approx(20.0)
+    assert got[5] == pytest.approx(-20.0)
+    assert got[6:9] == [0.0, 0.0, 0.0]
+    assert _nums(out[9:11]) == [pytest.approx(18.8), pytest.approx(18.8)]
+    goal = 10.0 * math.tan(math.radians(5.0))
+    assert _nums(out[11:14]) == [
+        pytest.approx(-0.3 * (1.0 - goal)),
+        pytest.approx(-0.3),
+        pytest.approx(-0.3),
+    ]
+
+
+#: (dd)'s fixed point: at `kmh`, the sideslip at rest (the learnt one) `rest`, the aircraft at
+#: rest in the law's own sense: the sideslip at `beta_use`, the sideways ground speed at its goal,
+#: the nose on the heading `psi` off by `off`, no rates. One step; prints the wanted yaw rate
+#: (deg/s), the sideslip pedal's movement, the hover yaw loop's share is in the pedal movement
+#: before the collective (`dd_pre`, here the sideslip's and the turn's), the sideways
+#: acceleration asked (m/s^2) and the sideslip at rest in use.
+_DD_UNIT = """
+function rest_case(name, kmh, rest, profile, beta, off)
+    profile = profile or P
+    local cfg = profile.one_law
+    local v = kmh / 3.6
+    local lam = T.lambda(v, profile)
+    local use = L.beta_rest_used(rest, lam, cfg)
+    beta = beta or use
+    local m = measured_at({ ias_mps = v, v_t_mps = v, v_g = v, v_g_f = v,
+        v_g_r = v * math.tan(beta * math.pi / 180.0), lambda = lam, sideslip_deg = beta,
+        sideslip_valid = true, pedal_ceiling_positive = 0.678, psi_deg = 100.0 + (off or 0.0),
+        pitch_deg = 0.0 })
+    local st = L.init_at_take(m, LIMITS, COMMAND, nil, profile)
+    local fn = st.beta_fn
+    st.beta_trim = rest - fn
+    st.beta_rest = rest
+    st.beta_off = beta - use
+    st.beta_rejoin = false
+    st.slip_p = L.slip_pedal(beta, use, cfg)
+    st.heading_goal_deg = 100.0
+    st.ref_hdg = { x = 100.0, v = 0.0, a = 0.0 }
+    st.speed_goal_mps = v
+    st.yaw_goal_seen = v
+    st.ref_spd = { x = v, v = 0.0, a = 0.0 }
+    local nx = L.update(st, 0.038, m, LIMITS, profile)
+    print("CASE " .. name .. " yaw=" .. show(nx.dbg_yaw_star) .. " slip=" .. show(nx.dbg_slip_dd)
+        .. " a_r=" .. show(nx.dbg_a_r) .. " use=" .. show(nx.dbg_beta_use) .. " lam=" .. show(lam)
+        .. " psi_s=" .. show(nx.dbg_psi_s))
+end
+"""
+
+
+def test_dd_the_rest_state_is_a_fixed_point_at_every_speed() -> None:
+    """(dd), 1.26 D15-6: with the learnt sideslip at rest 18.8 deg (card 12's), the sideslip at
+    `beta_use`, the sideways ground speed at its goal, the nose on the heading and no rates, at
+    0, 25, 40, 60, 80 and 100 km/h: the wanted yaw rate 0 deg/s, the sideslip pedal's movement 0
+    and the sideways acceleration asked 0. Counterfactual, `slip_rest_blend` 0 in card 12's 40
+    km/h state (sideslip 2.4 deg, the nose 4 deg left of the heading): the wanted yaw rate is 2.6
+    deg/s (the flight's `ol_yaw_star`), and the rest state above is not a fixed point there."""
+    calls = [f'rest_case("k{k}", {k}, 18.8)' for k in (0, 25, 40, 60, 80, 100)]
+    calls.append(
+        'rest_case("cf", 40, 18.8, with_cfg({ slip_rest_blend = 0 }), 2.4, -4.0)'
+    )
+    calls.append(
+        'rest_case("cf_rest", 40, 18.8, with_cfg({ slip_rest_blend = 0 }), '
+        "L.beta_rest_used(18.8, T.lambda(40 / 3.6, P), CFG))"
+    )
+    cases = _s7(_DD_UNIT + "\n".join(calls) + "\n")
+    for k in (0, 25, 40, 60, 80, 100):
+        case = cases[f"k{k}"]
+        print(k, "km/h:", case)
+        assert _f(case, "yaw") == pytest.approx(0.0, abs=1e-9), (k, case)
+        assert _f(case, "slip") == pytest.approx(0.0, abs=1e-9), (k, case)
+        assert _f(case, "a_r") == pytest.approx(0.0, abs=1e-9), (k, case)
+    assert _f(cases["k0"], "use") == 0.0
+    assert _f(cases["k100"], "use") == pytest.approx(18.8)
+    cf = cases["cf"]
+    print("counterfactual:", cf)
+    assert _f(cf, "yaw") == pytest.approx(2.6, abs=0.15), cf
+    assert abs(_f(cases["cf_rest"], "yaw")) > 0.5, cases["cf_rest"]
+
+
+def test_dd_a_take_under_80_kmh_starts_on_the_sideslip_at_rest_in_use() -> None:
+    """(dd), the take as a reader of D15-6 ("one sideslip at rest for every reader"): after a take
+    at 40 and 60 km/h with a 10 deg sideslip, the first step's steered heading is where the take
+    started the heading plan (no step), and the sideslip pedal's position needs no catching up
+    (its movement is the integral term alone, `k_slip_pedal` x dt x the offset). Bench, the take
+    on the learnt rest while the step reads λ x it: the steered heading steps by 1.98 deg at 40
+    km/h and the first step asks 0.6 deg/s of yaw where the build asks 0.012."""
+    out = _run(
+        """
+for _, kmh in ipairs({ 40, 60 }) do
+    local v = kmh / 3.6
+    local lam = T.lambda(v, P)
+    local m = measured_at({ ias_mps = v, v_t_mps = v, v_g = v, v_g_f = v, v_g_r = 0.0, lambda = lam,
+        sideslip_deg = 10.0, sideslip_valid = true, pedal_ceiling_positive = 0.678, pitch_deg = 0.0 })
+    local st = L.init_at_take(m, LIMITS, COMMAND, nil, P)
+    st.speed_goal_mps, st.yaw_goal_seen = v, v
+    local nx = L.update(st, 0.038, m, LIMITS, P)
+    local off = 10.0 - nx.dbg_beta_use
+    io.write(show(nx.dbg_psi_s - st.ref_hdg.x), " ", show(nx.dbg_slip_dd + 0.038 * CFG.k_slip_pedal * off),
+        " ", show(nx.dbg_beta_use - lam * st.beta_rest), " ", show(lam), " ")
+end
+print()
+"""
+    )
+    got = _nums(out)
+    for i in (0, 4):
+        assert got[i] == pytest.approx(0.0, abs=1e-9), got
+        assert got[i + 1] == pytest.approx(0.0, abs=1e-12), got
+        assert got[i + 2] == pytest.approx(0.0, abs=1e-12), got
+        assert 0.0 < got[i + 3] < 1.0, got
+
+
+def test_the_trace_carries_the_sideslip_at_rest_in_use() -> None:
+    """1.26 D15-7: the trace line ends with `ol_beta_use` (deg): at λ 0 it is 0 deg, at 200
+    km/h the sideslip at rest itself."""
+    out = _run(
+        """
+local m = measured_at({ ias_mps = 0.0, v_t_mps = 0.0, v_g = 0.0, v_g_f = 0.0, v_g_r = 0.0, lambda = 0.0,
+    pedal_ceiling_positive = 0.678, sideslip_deg = 5.0, sideslip_valid = true })
+local st = L.init_at_take(m, LIMITS, COMMAND, nil, P)
+print(L.trace_fields(L.update(st, 0.038, m, LIMITS, P)))
+local m2 = measured_at({ sideslip_deg = 3.0, sideslip_valid = true })
+local nx = L.update(take(m2), 0.038, m2, LIMITS, P)
+print(L.trace_fields(nx), show(nx.beta_rest))
+"""
+    )
+    n = (len(out) - 1) // 2
+    assert out[n - 1].split("=", 1)[0] == "ol_beta_use"
+    assert float(out[n - 1].split("=", 1)[1]) == 0.0
+    assert out[2 * n - 1].split("=", 1)[0] == "ol_beta_use"
+    assert float(out[2 * n - 1].split("=", 1)[1]) == pytest.approx(
+        float(out[-1]), abs=1e-4
+    )

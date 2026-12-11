@@ -22,6 +22,13 @@ toy, not by reading:
 5. Gating a take's own measurement (the sideslip trim) on a new condition changed what the take starts with and
    showed up as a roll step 3 steps later; a take rule the plan does not mention stays as built.
 
+6. (Amendment 15, 2026-12-11) **"One value for every reader" includes `init_at_take`.** The plan listed the
+   step's readers of the sideslip at rest; the take's `beta_off`/`slip_p` also read it, and the whole bench stayed
+   green with the take on the old value (a 2° steered-heading step at 40 km/h). Grep the take for every field a
+   "shared meaning" change touches, and mutate it to see whether anything is watching.
+7. A plan's "the plan turns round within 1 s" is bounded by the plan's own jerk at that speed: the release is
+   immediate, the turn-round is not. Pick the fixture's rate so the stated time holds, and record the rest.
+
 **Why:** 1 and 2 would have shipped a speed-up that never sped up and a sink bound that was not one, both
 passing every unit test of the pure functions.
 **How to apply:** for any one-law mechanism that changes a goal or bounds a control, run it closed-loop on the

@@ -497,3 +497,85 @@ def test_the_speed_up_goes_to_the_desired_state_and_a_take_clears_the_stop_test(
     ias, ups = desired.split()[1:3]
     assert int(ups) >= 3
     assert float(ias) == 60.0
+
+
+#: Amendment 15 (plan 1.26 D15-1, test (cx)): a stand-in one law that prints the right stop the
+#: seam hands it at the take and on every update, with the stop never learnt (`fc_pedal_ceiling`
+#: empty: the pedal never pinned).
+_STOP_SEEN_LAW = """
+flight_law_one = {
+    init_at_take = function(measured, limits, command, seed, profile)
+        print("TAKE " .. tostring(measured.pedal_ceiling_positive) .. " "
+            .. tostring(measured.pedal_ceiling_negative))
+        return {}
+    end,
+    update = function(state, dt, measured, limits, profile)
+        print("SEEN " .. tostring(measured.pedal_ceiling_positive) .. " "
+            .. tostring(measured.pedal_ceiling_negative))
+        return {}
+    end,
+    outputs = function(state, measured, profile)
+        return { pitch = 0.0, roll = 0.0, pedals = 0.0, collective = 0.0 }
+    end,
+}
+ap_seat = "pilot"
+ap_parked = false
+heading_rad = 0.0
+ias_mps = 200.0 / 3.6
+flight_control.run_flight_control(0.0)
+flight_control.request_take(1, 0.0)
+for i = 1, 10 do flight_control.run_flight_control(i * 0.05) end
+print("SEED " .. tostring(flight_profile.ACTIVE.pedal_ceiling_seed_positive) .. " "
+    .. tostring(flight_profile.ACTIVE.pedal_ceiling_seed_negative))
+"""
+
+
+def test_cx_the_seam_hands_the_one_law_the_seed_while_no_stop_is_learnt() -> None:
+    """(cx), 1.26 D15-1: with the pedal never pinned the learnt stop is empty, and the seam now
+    hands the profile's seed (the expression `pedal_ceiling_gate` already uses), at the take and
+    on every step. Card 12 flew a whole flight on the empty value."""
+    lines = module._run(_NEW_MODULES + _STOP_SEEN_LAW, patches=_ONE_LAW_ARMED)
+    seed = next(line for line in lines if line.startswith("SEED ")).split()[1:]
+    seen = [line.split()[1:] for line in lines if line.startswith(("TAKE ", "SEEN "))]
+    assert len(seen) > 2
+    assert all(pair == seed for pair in seen), (seed, seen[:3])
+    assert "nil" not in seed
+
+
+#: The real one law at 40 km/h (`min_take_ias_kmh` 0, card 12 part B's key), the stop never
+#: learnt, the trace on.
+_REAL_ONE_LAW_40 = _REAL_ONE_LAW.replace(
+    "ias_mps = 200.0 / 3.6\n",
+    "ias_mps = 40.0 / 3.6\nflight_profile.ACTIVE.one_law.min_take_ias_kmh = 0.0\n",
+    1,
+)
+
+
+def test_cx_the_one_law_at_40_kmh_reads_pedal_left_from_the_seed() -> None:
+    """(cx), through `flight_control.lua`'s real path: the one law at 40 km/h with no learnt stop
+    has right pedal left on every row (the seed, 0.678, less its pedal), the pedal line is not
+    the collective's limit, and the trace's `p_ceil+` still reads the learner: empty."""
+    assert _REAL_ONE_LAW_40 != _REAL_ONE_LAW
+    lines = module._run(
+        _NEW_MODULES + _SIGNAL_MOCKS + _REAL_ONE_LAW_40,
+        patches={
+            **_ONE_LAW_ARMED,
+            "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
+                "local FLIGHT_TRACE_ENABLED = true"
+            ),
+            "flight_trace_log(format_trace_line(": "print(format_trace_line(",
+        },
+    )
+    active = [line for line in lines if line.startswith("t=") and " law=one " in line]
+    assert len(active) > 10, lines[:3]
+    lams = []
+    for line in active:
+        values = dict(module.TestFlightTraceLineS12Fields._pairs(line))
+        assert values["p_ceil+"] == "nil", line
+        assert values["ol_ped_left"] != "nil", line
+        assert 0.0 < float(values["ol_ped_left"]) <= 0.678 + 1.0, line
+        assert values["ol_lim"] != "ped", line
+        if values["ol_lam"] != "nil":
+            lams.append(float(values["ol_lam"]))
+    # The slow-flight content is in play (λ under 1 at 40 km/h).
+    assert lams and max(lams) < 1.0

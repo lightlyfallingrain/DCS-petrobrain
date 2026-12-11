@@ -393,6 +393,12 @@ local ONE_LAW_KEYS = {
     yaw_up_accel_mps2 = { 1.0, 2.5 },
     hover_yaw_accel_deg_s2 = { 2.0, 8.0 },
     ped_stop_test = { 0.0, 0.15 },
+    -- Amendment 15 (plan 1.26 D15-7), card 12: the fast clauses' time, the
+    -- pedal margin the floor may spend (U107) and the sideslip-at-rest blend
+    -- (U108; 0 is the law of amendment 14).
+    yaw_out_fast_s = { 0.0, 1.0 },
+    ped_margin_floor = { 0.0, 0.05 },
+    slip_rest_blend = { 0, 1 },
 }
 
 -- The one value the one law reads from the profile's own top level that a

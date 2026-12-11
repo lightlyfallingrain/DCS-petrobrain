@@ -188,6 +188,20 @@ This is a **live-process/networked service, not an offline batch pipeline** — 
   `k_drift_hold`. The toy takes `slow` (a ground velocity apart from the nose, wind, a tail that loses its effect
   under 60 km/h, a pedal stop, the collective's torque) and hands lambda and the ground speeds in every case. The
   replay tool prints the slow-flight fields. Export `2026-12-11b`.
+  **Amendment 15** (plan 1.26, D15-1 to D15-7, card 12's fix): the learnt right pedal stop is empty until the
+  pedal has once been pinned, so the seam hands the profile's seed (`pedal_ceiling_seed_positive`, 0.678) and the
+  one law reads the stop through `pedal_stop` (learnt, else seed, else nil); a stop still unknown is no pedal
+  content (no line, no trigger), never "pedal on its stop". The speed-up for control has a fourth clause, the
+  sink past its bound by speed, and fires after `yaw_out_fast_s` (0.2 s) on the height, sink or floor clause
+  (`yaw_out_s` stays for the nose alone); while the floor's or the ground's need binds the pedal line closes at
+  `ped_margin_floor` (0.0, U107: the pedal's last 0.05, never past the stop) instead of 0.05. A speed-up keeps its
+  forward share while the pedal line is the collective's limit, whoever asked; the speed and heading plans do not
+  wait while their own rate points away from their goal (D9-7's release, `slow` on). One sideslip at rest for the
+  steered heading, the pedals, the drift hold and the take: lambda x the learnt one (`beta_rest_used`, behind
+  `slip_rest_blend` 1, U108; 0 is amendment 14), the drift hold asking for the drift that sideslip gives. Trace
+  `ol_beta_use`; in-flight keys `yaw_out_fast_s` (0 to 1), `ped_margin_floor` (0 to 0.05), `slip_rest_blend` (0 or
+  1). The toy takes `slow.learnt = false` (no learnt stop handed); the replay tool prints `ol_beta_use` beside
+  `ol_beta_rest`. Export `2026-12-11c`.
 
 ## Commands
 

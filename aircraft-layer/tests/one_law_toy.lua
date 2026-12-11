@@ -105,7 +105,9 @@ What it is, and every choice in it (implementation-stage1.md lists them):
   (deg/s^2 per deg of sideslip, 1.0), fin_kmh (the tail's effect is full at
   this IAS and falls in a straight line to none at rest, 60), side_drag (/s,
   0.1), relief (right pedal the fin takes off the tail rotor at its full
-  effect, 0.25: the pedal gets room back with speed) }. Under the first point of `alpha_level_table` (50 km/h) the level
+  effect, 0.25: the pedal gets room back with speed), learnt (false: the law is
+  handed no learnt stop at all, as `flight_control.lua`'s learner before the
+  pedal has once been pinned; plan 1.26 (4); the plant keeps `stop`) }. Under the first point of `alpha_level_table` (50 km/h) the level
   nose falls in a straight line to 0 at rest, so it acts as drag both ways.
   The toy then keeps a ground velocity apart from its heading, which is the
   nose's: the air is the ground velocity less the wind, IAS the air along the
@@ -116,7 +118,8 @@ What it is, and every choice in it (implementation-stage1.md lists them):
   the air by its effect, and
   the pedal cannot pass `stop`. No growth term (`sigma_const` 0 unless
   given). The law is handed lambda, the ground speeds, the nose's heading and
-  rate, the sideslip and `stop` as the learnt right stop.
+  rate, the sideslip and `stop` as the learnt right stop (unless `learnt` is
+  false).
 --]]
 
 local T = {}
@@ -265,6 +268,7 @@ function T.new(opts)
             wind_n = o.wind_n or 0.0, wind_e = o.wind_e or 0.0, stop = o.stop or 0.678,
             n_d = o.n_d or 35.0, n_r = o.n_r or 0.5, kap = o.kap or 0.37, n_b = o.n_b or 1.0,
             fin_kmh = o.fin_kmh or 60.0, side_drag = o.side_drag or 0.1, relief = o.relief or 0.25,
+            learnt = o.learnt ~= false,
         }
         -- The start's speed is the ground speed along the nose.
         p.vn = p.V * math.cos(p.psi * RAD)
@@ -684,7 +688,9 @@ function T.measured(p, sig, profile)
         m.v_g = math.sqrt(p.vn * p.vn + p.ve * p.ve)
         m.r_deg_s = p.r or 0.0
         m.sideslip_deg, m.sideslip_valid = p.beta or 0.0, true
-        m.pedal_ceiling_positive = p.slow.stop
+        if p.slow.learnt then
+            m.pedal_ceiling_positive = p.slow.stop
+        end
     end
     local n = p.nose
     if n ~= nil then
