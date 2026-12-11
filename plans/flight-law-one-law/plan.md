@@ -5760,7 +5760,9 @@ body-layer, `decide_carried_value_speech` (the existing U2 line, same wording, n
 into mode 1 by a take, with no speed commanded and the measured speed more than `TAKE_OVER_CAP_SAID_KMH` above
 `MAX_IAS_KMH`, he says *"Speed two eight zero."* `TAKE_OVER_CAP_SAID_KMH` **5 km/h** (**first cut**, declared
 through `tuning.py`, range 0 to 20 km/h: under it the difference is inside a hold's own wander and the line
-would be noise). A missing or non-finite measured speed: no line. Nothing in the law reads it.
+would be noise). A missing or non-finite measured speed: no line. Nothing in the law reads it. Like the urgent line (amendment 11), it needs
+the link to body-layer: with the link down he hands back after 5 s and says nothing. (Main-loop note, from the
+plan check 2026-12-11.)
 
 *Looked at and not built.*
 
