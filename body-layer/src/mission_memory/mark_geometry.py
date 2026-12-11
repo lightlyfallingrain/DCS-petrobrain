@@ -44,6 +44,26 @@ _THEATRE_UTM_ZONES: dict[str, tuple[int, ...]] = {
     "Kola": (32, 33, 34, 35, 36, 37, 38),
 }
 
+#: The MGRS band letter(s) each theatre's built region spans -- latitude-
+#: only (an 8-degree stripe; band is a pure function of latitude, not
+#: longitude), computed directly from each theatre's own already-
+#: published WGS84 bounding box, the same sources `_THEATRE_UTM_ZONES`
+#: above cites. **Review fix (`plans/set-mark/review.md` Required Fix
+#: 1)**: `resolve_snail` used to fix band to ownship's own current
+#: position on the false premise that every theatre sits well inside one
+#: band; checked directly via `dcs_coords.mgrs.wgs84_to_mgrs` against each
+#: theatre's bound, both Afghanistan (lat 29.7358-38.4958) and Syria (lat
+#: 31.194762-37.999037) straddle the band boundary at 32 degrees N (band
+#: R, 24-32N, meets band S, 32-40N); Caucasus (lat 40.8298-45.7123) and
+#: Kola (lat 64.1203-71.0246) each sit entirely inside one band (T and W
+#: respectively).
+_THEATRE_MGRS_BANDS: dict[str, tuple[str, ...]] = {
+    "Syria": ("R", "S"),
+    "Afghanistan": ("R", "S"),
+    "Caucasus": ("T",),
+    "Kola": ("W",),
+}
+
 
 def point_in_built_region(x: float, z: float, region: Region) -> bool:
     """Whether `(x, z)` falls inside `region`'s own built extent."""
@@ -100,13 +120,19 @@ def resolve_snail(
     region: Region,
 ) -> tuple[float, float] | None:
     """D7 (REVISED, Amendment 1): try the two-letter square's reference
-    in every `(zone, band)` `_THEATRE_UTM_ZONES[theatre]` covers -- the
-    band is the one ownship's own current position resolves to, since
-    these theatres each span well under one 8-degree MGRS band (D6's own
-    finding); only the zone genuinely varies. Keep the in-bounds
-    candidates (`point_in_built_region`); none in bounds -> `None`
-    ("unable, not on this map"); exactly one -> it; more than one
-    (D6: only reachable on Kola) -> the candidate nearest ownship.
+    in every `(zone, band)` pair `_THEATRE_UTM_ZONES[theatre]` x
+    `_THEATRE_MGRS_BANDS[theatre]` covers -- band cannot be fixed to
+    ownship's own current band (review fix, `plans/set-mark/review.md`
+    Required Fix 1): Afghanistan and Syria genuinely span two MGRS bands
+    (R/S, split around 32 degrees N), so a pilot naming a square on the
+    far side of that boundary from ownship would otherwise never see it
+    tried. Keep the in-bounds candidates (`point_in_built_region`); none
+    in bounds -> `None` ("unable, not on this map"); exactly one -> it;
+    more than one (D6: zone duplicates reachable on Kola; a band the
+    square letters do not actually belong to can resolve to the same
+    cell as the real band, via `mgrs_to_wgs84`'s own nearest-cycle
+    fallback -- confirmed by direct computation, not assumed) -> the
+    candidate nearest ownship.
 
     `letter1`/`letter2` are expected already resolved to single letters
     (the Lua grammar's own phonetic-alphabet word is mapped onto a
@@ -126,17 +152,24 @@ def resolve_snail(
         ownship_lat, ownship_lon = dcs_to_wgs84(theatre, ownship_x, ownship_z)
     except ValueError:
         return None
-    band = wgs84_to_mgrs(ownship_lat, ownship_lon).split()[0][-1]
+    ownship_band = wgs84_to_mgrs(ownship_lat, ownship_lon).split()[0][-1]
+    # Ownship's own current band is always tried (it covers every theatre
+    # that sits inside one band, and any test/synthetic geometry whose
+    # band does not match this table), unioned with every band this
+    # theatre's built region is actually known to span -- the fix for the
+    # band-crossing case this function used to miss.
+    bands = {ownship_band} | set(_THEATRE_MGRS_BANDS.get(theatre, ()))
 
     candidates: list[tuple[float, float]] = []
     for zone in zones:
-        ref = f"{zone}{band} {letter1.upper()}{letter2.upper()} {digits}"
-        try:
-            x, z = snail_to_dcs(theatre, ref)
-        except ValueError:
-            continue
-        if point_in_built_region(x, z, region):
-            candidates.append((x, z))
+        for band in bands:
+            ref = f"{zone}{band} {letter1.upper()}{letter2.upper()} {digits}"
+            try:
+                x, z = snail_to_dcs(theatre, ref)
+            except ValueError:
+                continue
+            if point_in_built_region(x, z, region):
+                candidates.append((x, z))
 
     if not candidates:
         return None

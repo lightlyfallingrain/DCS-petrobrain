@@ -89,7 +89,8 @@ except three places, each flagged below with the exact departure and why.
 3. **`MARK_MAX_DISTANCE_M` is an ordinary module constant in `audio-adapter`, not a `tuning.*`
    declaration.** That loader exists only in body-layer; per root `CLAUDE.md`'s own instruction,
    flagged here as wanting the mechanism if audio-adapter ever grows one, rather than inventing a
-   second loader.
+   second loader. The value itself (1,000,000 m) is the accepted-value item (U27), not a
+   self-invented ceiling.
 
 ### Known gaps, surfaced rather than built around
 
@@ -237,3 +238,41 @@ in a file this fix round never touched otherwise — found only by running the *
 suite before declaring done, not the targeted/fast selection. Flagging per this role's own standing
 instruction on scoping verification to the containing mechanism rather than the edited line: a
 shared normalization function has call sites well outside the one grammar being fixed.
+
+### Review-fix round (`plans/set-mark/review.md`, 2026-12-11)
+
+Three Required Fixes, all applied as stated.
+
+1. **`resolve_snail`'s band-crossing gap (the genuine correctness bug).** The old code derived a
+   single MGRS band from ownship's own current position and tried every zone at that one band —
+   wrong on the stated premise ("these theatres each span well under one 8-degree MGRS band"),
+   which the reviewer disproved for Afghanistan by direct computation. Re-ran that same computation
+   (`dcs_coords.mgrs.wgs84_to_mgrs` against each theatre's own published WGS84 bound) before
+   touching the code, independently of the reviewer's own numbers, and it **also shows Syria
+   crossing the same R/S boundary at 32°N** (lat 31.194762–37.999037) — not flagged in
+   `review.md`, which only checked Caucasus/Kola explicitly and inferred Afghanistan was the one
+   exception. Fixed both: added `_THEATRE_MGRS_BANDS` (Syria/Afghanistan: `("R", "S")`; Caucasus:
+   `("T",)`; Kola: `("W",)`), and `resolve_snail` now tries the union of ownship's own dynamically
+   computed band **and** every band that table names for the theatre — not a replacement of the
+   dynamic computation, because dropping it outright (my first attempt) broke the existing
+   `test_resolve_snail_kola_duplicate_zone_case_nearest_ownship_wins` control fixture, whose
+   synthetic ownship position sits at a real band ("T") the theatre's own geography never actually
+   reaches; the test's own control values only make sense if `resolve_snail` still tries whatever
+   band ownship's position itself resolves to, in addition to the theatre's real band(s). Added
+   `test_resolve_snail_afghanistan_cross_band_case_south_to_north`/`_north_to_south` (both
+   directions across the boundary); the existing Caucasus cross-zone and Kola nearest-ownship tests
+   stayed green, confirmed by running the full file, not just the new tests.
+2. **`body-layer/CLAUDE.md`'s stale `mark_target` deferral claim.** Struck `mark_target` from the
+   "Every positional readback is deferred..." paragraph's list (the `~~strikethrough~~` +
+   "Superseded `<date>`" form `docs/PROCESS.md`'s "Superseding a decision" convention and
+   `BL-19.md`'s own Stage 5 fix already used, not a silent delete) and added the pointer: it now
+   dispatches through the Lua-rule engine, which has no `_speak_or_defer` equivalent, and is spoken
+   in queue order instead — accepted by the main loop, kept from overlapping by `SpeechWorker`'s own
+   FIFO rather than this mechanism.
+3. **U27 ledger gap.** Added "(U27)" to the `MARK_MAX_DISTANCE_M` departure sentence (§3 above).
+   `.claude/scripts/accepted-items-ledger.sh plans/set-mark` now reports U26/U27/U28, all three.
+
+**Checks (this round).** `ruff format` reformatted one file (the two new test functions' line
+length), `ruff check`/`mypy src` clean (103 source files), `fast-tests.sh body-layer` 3394
+passed / 4 xfailed, `tools/check_rules.py` `ok: 4 rule file(s) checked`. audio-adapter untouched
+this round — no re-run needed.

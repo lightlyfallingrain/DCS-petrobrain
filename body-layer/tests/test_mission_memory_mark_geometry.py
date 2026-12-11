@@ -160,6 +160,63 @@ def test_resolve_snail_caucasus_cross_zone_case() -> None:
     assert result == (expected_x, expected_z)
 
 
+def test_resolve_snail_afghanistan_cross_band_case_south_to_north() -> None:
+    """Required Fix 1 (`plans/set-mark/review.md`): Afghanistan genuinely
+    spans two MGRS bands (R, 24-32N; S, 32-40N), split around 32 degrees
+    N. Ownship sits south of the boundary (band R) naming a square north
+    of it (band S) -- `resolve_snail` must still find it, even though it
+    is not ownship's own band."""
+    ownship_lat, ownship_lon = 30.0, 65.0  # band R
+    ownship_x, ownship_z = wgs84_to_dcs("Afghanistan", ownship_lat, ownship_lon)
+
+    target_lat, target_lon = 34.0, 65.0  # band S
+    target_x, target_z = wgs84_to_dcs("Afghanistan", target_lat, target_lon)
+
+    from dcs_coords.snail import dcs_to_snail, snail_to_dcs
+
+    ref = dcs_to_snail("Afghanistan", target_x, target_z, depth=3)
+    zone_band, square, digits = ref.split()
+    assert zone_band.endswith("S"), "fixture must land in band S"
+    letter1, letter2 = square[0], square[1]
+    expected_x, expected_z = snail_to_dcs("Afghanistan", ref)
+
+    region = _huge_region(
+        "Afghanistan", (ownship_x + target_x) / 2, (ownship_z + target_z) / 2
+    )
+    result = resolve_snail(
+        "Afghanistan", letter1, letter2, digits, ownship_x, ownship_z, region
+    )
+
+    assert result == (expected_x, expected_z)
+
+
+def test_resolve_snail_afghanistan_cross_band_case_north_to_south() -> None:
+    """The reverse direction of the case above: ownship sits north of the
+    32-degree-N boundary (band S) naming a square south of it (band R)."""
+    ownship_lat, ownship_lon = 34.0, 65.0  # band S
+    ownship_x, ownship_z = wgs84_to_dcs("Afghanistan", ownship_lat, ownship_lon)
+
+    target_lat, target_lon = 30.0, 65.0  # band R
+    target_x, target_z = wgs84_to_dcs("Afghanistan", target_lat, target_lon)
+
+    from dcs_coords.snail import dcs_to_snail, snail_to_dcs
+
+    ref = dcs_to_snail("Afghanistan", target_x, target_z, depth=3)
+    zone_band, square, digits = ref.split()
+    assert zone_band.endswith("R"), "fixture must land in band R"
+    letter1, letter2 = square[0], square[1]
+    expected_x, expected_z = snail_to_dcs("Afghanistan", ref)
+
+    region = _huge_region(
+        "Afghanistan", (ownship_x + target_x) / 2, (ownship_z + target_z) / 2
+    )
+    result = resolve_snail(
+        "Afghanistan", letter1, letter2, digits, ownship_x, ownship_z, region
+    )
+
+    assert result == (expected_x, expected_z)
+
+
 def test_resolve_snail_kola_duplicate_zone_case_nearest_ownship_wins() -> None:
     """D6's own finding: Kola's zones 32/38 share both the column-group
     and row-letter parity, so the same letters+digits can be a genuine
