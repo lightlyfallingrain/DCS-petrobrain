@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from belief.contacts import ContactStore
 from belief.enrichment import EnrichmentContext, semantic_facts_for
-from coordinates import dcs_to_wgs84
+from dcs_coords import dcs_to_wgs84
 from mission_memory.entries import Entry, EntryPosition, MarkPayload, PhaseInfo
 from mission_memory.store import MissionMemory
 from perception.geometry import GeoPosition

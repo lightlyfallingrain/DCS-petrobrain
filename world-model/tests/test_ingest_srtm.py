@@ -4,7 +4,7 @@ Reuses `test_ingest_probe.py`'s pattern: a small synthetic grid (not a real
 41x41+ full-theatre grid) plus tiny uniform-value `SrtmTile`s, so expected
 per-cell values are hand-verifiable without needing a real multi-megabyte
 `.hgt` file. The tiles' `sw_lat`/`sw_lon`/`span_deg` cover the real lat/lon
-envelope of the test grid's DCS points (via `coordinates.dcs_to_wgs84
+envelope of the test grid's DCS points (via `dcs_coords.dcs_to_wgs84
 ("Syria", ...)`, a real transform -- only the tile *sample values* are
 synthetic).
 """

@@ -46,9 +46,12 @@ if [ -z "$PYTEST" ]; then
 fi
 PY="$(dirname "$PYTEST")/python"
 
-# body-layer imports world-model in-process; every other subproject needs only its own src.
+# body-layer imports world-model in-process; world-model and body-layer both import the shared
+# dcs-coords library (plans/hq-chart-layers/plan.md Stage 1); every other subproject needs only
+# its own src.
 PP="src"
-[ "$SUB" = "body-layer" ] && PP="src:../world-model/src"
+[ "$SUB" = "world-model" ] && PP="src:../dcs-coords/src"
+[ "$SUB" = "body-layer" ] && PP="src:../world-model/src:../dcs-coords/src"
 
 # Parallel when pytest-xdist is importable in this venv.
 XDIST=""

@@ -58,7 +58,7 @@ dependency (see the plan's "What changed from the deferred plan").
 The clip bbox was derived once from `syria-full`'s own padded DCS-space region corners
 (`build.region.REGIONS["syria-full"]`, itself already padded +30 km/side against DCS's own
 point-cloud extent uncertainty — see that registry entry's comment) via
-`coordinates.dcs_to_wgs84`, plus a further +0.3 degree pad (~30-33 km at these latitudes) so the
+`dcs_coords.dcs_to_wgs84`, plus a further +0.3 degree pad (~30-33 km at these latitudes) so the
 extract's own edge is never flush with the region it needs to cover. Reproducible with
 `tools/derive_m9_osm_clip_bbox.py`; the fixed numbers from that run are:
 

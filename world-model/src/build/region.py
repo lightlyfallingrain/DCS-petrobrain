@@ -25,7 +25,7 @@ registry pattern from `coordinates/` and `raster/`.
 
 from dataclasses import dataclass
 
-from coordinates import dcs_to_wgs84
+from dcs_coords import dcs_to_wgs84
 
 
 @dataclass(frozen=True)

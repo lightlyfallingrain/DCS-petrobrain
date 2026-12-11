@@ -1,4 +1,4 @@
-"""Composes `coordinates.wgs84_to_dcs` + `raster.registration.dcs_to_tile_pixel`
+"""Composes `dcs_coords.wgs84_to_dcs` + `raster.registration.dcs_to_tile_pixel`
 against the OSM fixture's Gemerek town node, extending
 `tests/test_raster_registration.py::test_held_out_control_point_gemerek`'s
 control-point pattern to a real OSM-sourced coordinate rather than a
@@ -16,7 +16,7 @@ control-point-test pattern rather than inventing a new one."
 
 import pytest
 
-from coordinates import wgs84_to_dcs
+from dcs_coords import wgs84_to_dcs
 from raster.registration import dcs_to_tile_pixel
 
 _THEATRE = "Syria"

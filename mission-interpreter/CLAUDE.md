@@ -14,6 +14,11 @@ the plan this subproject was built from, and `docs/concept/MISSION_INTERPRETER.m
 - Python 3.11+, fully type-hinted, `mypy --strict` (`pyproject.toml`).
 - Formatter/linter: `ruff format` / `ruff check`.
 - Test runner: `pytest`.
+- **Coordinate math: the shared `dcs_coords` library, in-process** (user direction, 2026-12-11) —
+  every MGRS <-> DCS position conversion goes through `src/coords/`, never a world-model call;
+  world-model is asked only for world data (place names, settlements). Imported by relative path
+  (`../dcs-coords/src` on `PYTHONPATH`, `mypy_path`, pytest `pythonpath`; `dcs-coords/CLAUDE.md`),
+  so the venv needs `pyproj`. No region-bounds refusal on a converted position (user D1 "c").
 - **`.miz`/Lua-table parsing: vendored pydcs `dcs.lua` subpackage (MI-1 / Decision 1)**. `.miz`
   mission files are Lua tables with no official ED schema (community-reverse-engineered, see
   `research/`). Rather than hand-roll a Lua-table parser or depend on the full `pydcs` package

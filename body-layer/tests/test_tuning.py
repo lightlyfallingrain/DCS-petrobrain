@@ -506,9 +506,12 @@ def test_reviewer_repro_scan_decay_coupling_does_not_crash_the_process(
     world_model_src = (
         Path(__file__).resolve().parent.parent.parent / "world-model" / "src"
     )
+    dcs_coords_src = (
+        Path(__file__).resolve().parent.parent.parent / "dcs-coords" / "src"
+    )
     env = {
         "PETROBRAIN_TUNING": str(tuning_file),
-        "PYTHONPATH": f"{body_layer_src}:{world_model_src}",
+        "PYTHONPATH": f"{body_layer_src}:{world_model_src}:{dcs_coords_src}",
         "PATH": "/usr/bin:/bin",
     }
     script = (
@@ -555,9 +558,12 @@ def test_a_real_constant_resolves_an_override_in_a_fresh_process(
     world_model_src = (
         Path(__file__).resolve().parent.parent.parent / "world-model" / "src"
     )
+    dcs_coords_src = (
+        Path(__file__).resolve().parent.parent.parent / "dcs-coords" / "src"
+    )
     env = {
         "PETROBRAIN_TUNING": str(tuning_file),
-        "PYTHONPATH": f"{body_layer_src}:{world_model_src}",
+        "PYTHONPATH": f"{body_layer_src}:{world_model_src}:{dcs_coords_src}",
         "PATH": "/usr/bin:/bin",
     }
     result = subprocess.run(
@@ -586,9 +592,12 @@ def test_a_rejected_value_in_a_fresh_process_leaves_the_code_default_in_force(
     world_model_src = (
         Path(__file__).resolve().parent.parent.parent / "world-model" / "src"
     )
+    dcs_coords_src = (
+        Path(__file__).resolve().parent.parent.parent / "dcs-coords" / "src"
+    )
     env = {
         "PETROBRAIN_TUNING": str(tuning_file),
-        "PYTHONPATH": f"{body_layer_src}:{world_model_src}",
+        "PYTHONPATH": f"{body_layer_src}:{world_model_src}:{dcs_coords_src}",
         "PATH": "/usr/bin:/bin",
     }
     result = subprocess.run(
@@ -627,9 +636,12 @@ def test_lowres_override_below_the_resolution_floor_is_rejected(
     world_model_src = (
         Path(__file__).resolve().parent.parent.parent / "world-model" / "src"
     )
+    dcs_coords_src = (
+        Path(__file__).resolve().parent.parent.parent / "dcs-coords" / "src"
+    )
     env = {
         "PETROBRAIN_TUNING": str(tuning_file),
-        "PYTHONPATH": f"{body_layer_src}:{world_model_src}",
+        "PYTHONPATH": f"{body_layer_src}:{world_model_src}:{dcs_coords_src}",
         "PATH": "/usr/bin:/bin",
     }
     result = subprocess.run(

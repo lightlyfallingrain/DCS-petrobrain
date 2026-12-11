@@ -1,9 +1,12 @@
 """Tests for `service.nav_edit.recompute_nav_table` (`plans/
 mi-brief-nav-edit/plan.md`, Implementation Plan step 3) -- a clean edit,
 a bad row that doesn't cascade to later rows, a blank-Place lookup, and
-an out-of-theatre/unparseable refusal. Exercised against a real
-loopback `http.server` double (mirrors `test_world_model_client.py`'s
-own pattern), not a mocked `WorldModelClient`."""
+an unparseable refusal, and course/distance-defined rows. MGRS <-> DCS
+position is converted in-process by `dcs_coords` on a real theatre
+(user, 2026-12-11), so expected MGRS values are real grid references;
+world-model is only asked for place names, via a real loopback
+`http.server` double (mirrors `test_world_model_client.py`'s own
+pattern), not a mocked `WorldModelClient`."""
 
 from __future__ import annotations
 
@@ -11,37 +14,22 @@ import json
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 import pytest
 
 from service.nav_edit import NavEditWaypoint, recompute_nav_table
 from world_enrich.world_model_client import WorldModelClient
 
-_THEATRE = "TestTheatre"
+_THEATRE = "Syria"
 
-#: `mgrs` query value -> response body (or `None` for a 400 "refused").
-_MGRS_TO_POSITION: dict[str, dict[str, float] | None] = {
-    "37S BV 10000 10000": {"x": 100.0, "z": 200.0},
-    "37S BV 99999 99999": None,  # the deliberately "out of theatre" row
-    "37S BV 10000 20000": {"x": 500.0, "z": 600.0},
-    "37S BV 10000 00000": {"x": 100.0, "z": 0.0},
-}
-
-#: `(x, z)` query values -> `/describe_position` response body.
-_DESCRIBE_POSITION: dict[tuple[float, float], dict[str, object]] = {
-    (0.0, 0.0): {"mgrs": "37S BV 00000 00000"},
-    # Leg-defined rows: 0.1 km on 000° from WP0; 0.1 km on 090° from WP0
-    # lands on a point world-model then refuses as outside the region.
-    (100.0, 0.0): {"mgrs": "37S BV 10000 00000"},
-    (0.0, 100.0): {"mgrs": "37S BV 99999 99999"},
-    (100.0, 200.0): {
-        "mgrs": "37S BV 10000 10000",
-        "nearest_settlement": {"name": "Jablah", "distance_m": 50.0},
-        "inside_settlement": None,
-        "nearest_airfield": None,
-        "nearest_runway": None,
-    },
+#: Every `/describe_position` answer -- only place names are asked of
+#: world-model now; any coordinate gets the same nearby settlement.
+_DESCRIBE_POSITION: dict[str, object] = {
+    "nearest_settlement": {"name": "Jablah", "distance_m": 50.0},
+    "inside_settlement": None,
+    "nearest_airfield": None,
+    "nearest_runway": None,
 }
 
 
@@ -49,20 +37,8 @@ def _make_handler() -> type[BaseHTTPRequestHandler]:
     class _Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
-            params = {k: v[0] for k, v in parse_qs(parsed.query).items()}
             if parsed.path == "/describe_position":
-                key = (float(params["x"]), float(params["z"]))
-                body = _DESCRIBE_POSITION.get(key, {"mgrs": None})
-                self._respond(200, body)
-            elif parsed.path == "/mgrs_to_position":
-                mgrs = params.get("mgrs", "")
-                body = _MGRS_TO_POSITION.get(mgrs)
-                if body is None:
-                    self._respond(
-                        400, {"error": f"MGRS {mgrs!r} outside the built region"}
-                    )
-                else:
-                    self._respond(200, body)
+                self._respond(200, _DESCRIBE_POSITION)
             else:
                 self._respond(404, {"error": "not found"})
 
@@ -95,29 +71,27 @@ def world_client() -> Iterator[WorldModelClient]:
 
 
 _WP0 = {"index": 0, "x": 0.0, "y": 0.0, "place_name": "Home Base"}
-#: WP0's own resolved MGRS -- the real caller (`service.server`) now
-#: resolves this once (`resolve_wp0_mgrs`) and threads it in, rather
-#: than `recompute_nav_table` re-deriving it on every call (see that
-#: function's own docstring); matches `_DESCRIBE_POSITION[(0.0, 0.0)]`.
-_WP0_MGRS = "37S BV 00000 00000"
+#: WP0's own resolved MGRS -- the real caller (`service.server`) resolves
+#: this once (`resolve_wp0_mgrs`) and threads it in; DCS (0, 0) on Syria.
+_WP0_MGRS = "36S YD 64649 79320"
 
 
 def test_clean_edit_computes_leg_and_blank_place_lookup(
     world_client: WorldModelClient,
 ) -> None:
-    waypoints = [NavEditWaypoint(place_name=None, mgrs="37S BV 10000 10000")]
+    waypoints = [NavEditWaypoint(place_name=None, mgrs="36S YD 70000 80000")]
 
     rows = recompute_nav_table(waypoints, _WP0, world_client, _WP0_MGRS)
 
     assert len(rows) == 2
     assert rows[0].index == 0
     assert rows[0].place_name == "Home Base"
-    assert rows[0].mgrs == "37S BV 00000 00000"
+    assert rows[0].mgrs == _WP0_MGRS
     assert rows[0].error is None
 
     row1 = rows[1]
     assert row1.error is None
-    assert row1.mgrs == "37S BV 10000 10000"
+    assert row1.mgrs == "36S YD 70000 80000"
     # Blank Place looked up from the world model (within 400 m).
     assert row1.place_name == "Jablah"
     assert row1.true_bearing_deg is not None
@@ -138,9 +112,10 @@ def test_edit_to_done_with_nothing_typed_is_the_callers_job(
 
 def test_bad_row_does_not_cascade_to_later_rows(world_client: WorldModelClient) -> None:
     waypoints = [
-        NavEditWaypoint(place_name=None, mgrs="37S BV 10000 10000"),  # resolves
-        NavEditWaypoint(place_name="Typed Name", mgrs="BV 99999 99999"),  # refused
-        NavEditWaypoint(place_name="Named", mgrs="10000 20000"),  # digits-only
+        NavEditWaypoint(place_name=None, mgrs="36S YD 70000 80000"),  # resolves
+        # I is never an MGRS letter -- refused by the conversion.
+        NavEditWaypoint(place_name="Typed Name", mgrs="IJ 99999 99999"),
+        NavEditWaypoint(place_name="Named", mgrs="70000 90000"),  # digits-only
     ]
 
     rows = recompute_nav_table(waypoints, _WP0, world_client, _WP0_MGRS)
@@ -161,7 +136,7 @@ def test_bad_row_does_not_cascade_to_later_rows(world_client: WorldModelClient) 
     # actually resolved), not row 2 -- so it still resolves even though
     # its immediate predecessor failed.
     assert row3.error is None
-    assert row3.mgrs == "37S BV 10000 20000"
+    assert row3.mgrs == "36S YD 70000 90000"
     assert row3.place_name == "Named"
 
     # But row 3's *leg* is blank -- it touches the failed row 2, so no
@@ -174,7 +149,7 @@ def test_bad_row_does_not_cascade_to_later_rows(world_client: WorldModelClient) 
 def test_typed_place_name_is_never_overwritten_by_a_lookup(
     world_client: WorldModelClient,
 ) -> None:
-    waypoints = [NavEditWaypoint(place_name="My Own Name", mgrs="37S BV 10000 10000")]
+    waypoints = [NavEditWaypoint(place_name="My Own Name", mgrs="36S YD 70000 80000")]
 
     rows = recompute_nav_table(waypoints, _WP0, world_client, _WP0_MGRS)
 
@@ -217,18 +192,19 @@ def test_leg_defined_row_gets_its_mgrs_from_course_and_distance(
     rows = recompute_nav_table([_leg(0.0, 0.1)], _WP0, world_client, _WP0_MGRS)
 
     assert rows[1].error is None
-    assert rows[1].mgrs == "37S BV 10000 00000"
+    assert rows[1].mgrs == "36S YD 64643 79419"
     assert rows[1].true_bearing_deg == pytest.approx(0.0)
     assert rows[1].distance_m == pytest.approx(100.0)
 
 
-def test_leg_defined_row_refused_outside_the_region(
+def test_leg_defined_row_far_away_is_not_refused(
     world_client: WorldModelClient,
 ) -> None:
-    rows = recompute_nav_table([_leg(90.0, 0.1)], _WP0, world_client, _WP0_MGRS)
-    assert rows[1].mgrs is None
-    assert rows[1].error is not None
-    assert "outside" in rows[1].error
+    """No region-bounds refusal any more (user decision D1 "c",
+    2026-12-11): a leg ending 900 km east is converted like any other."""
+    rows = recompute_nav_table([_leg(90.0, 900.0)], _WP0, world_client, _WP0_MGRS)
+    assert rows[1].error is None
+    assert rows[1].mgrs == "38S ND 68353 59283"
 
 
 @pytest.mark.parametrize(

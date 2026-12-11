@@ -707,6 +707,19 @@ def test_nav_recompute_invalid_key_format_is_400(
     assert status == 400
 
 
+@pytest.fixture
+def test_theatre_projected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MGRS <-> position is converted in-process by `dcs_coords` (user,
+    2026-12-11), which needs a registered projection; the synthetic
+    mission's `TestTheatre` borrows Syria's for these tests."""
+    from dcs_coords.projections import THEATRE_PROJECTIONS
+
+    monkeypatch.setitem(
+        THEATRE_PROJECTIONS, "TestTheatre", THEATRE_PROJECTIONS["Syria"]
+    )
+
+
+@pytest.mark.usefixtures("test_theatre_projected")
 def test_nav_recompute_after_full_run_returns_rows(
     running_server: tuple[str, ReadingStore, RunManager],
     synthetic_miz_bytes: bytes,
@@ -720,7 +733,7 @@ def test_nav_recompute_after_full_run_returns_rows(
     status, rows = _post_json(
         base_url,
         f"/missions/{synthetic_key}/nav-recompute",
-        [{"place_name": "Custom", "mgrs": "37S BV 10000 10000"}],
+        [{"place_name": "Custom", "mgrs": "36S YD 70000 80000"}],
     )
 
     assert status == 200
@@ -728,7 +741,7 @@ def test_nav_recompute_after_full_run_returns_rows(
     assert rows[0]["index"] == 0
     assert rows[1]["index"] == 1
     assert rows[1]["place_name"] == "Custom"
-    assert rows[1]["mgrs"] == "37S BV 10000 10000"
+    assert rows[1]["mgrs"] == "36S YD 70000 80000"
     assert rows[1]["error"] is None
     assert isinstance(rows[1]["true_bearing_deg"], (int, float))
     assert isinstance(rows[1]["distance_m"], (int, float))
@@ -772,15 +785,16 @@ def test_nav_recompute_rejects_an_oversized_waypoint_array(
     assert "error" in body
 
 
-def test_nav_recompute_second_call_does_not_re_resolve_wp0(
+@pytest.mark.usefixtures("test_theatre_projected")
+def test_nav_recompute_asks_world_model_for_no_coordinates(
     running_server: tuple[str, ReadingStore, RunManager],
     synthetic_miz_bytes: bytes,
     synthetic_key: str,
 ) -> None:
-    """Performance review finding 1: WP0's MGRS is immutable for the
-    life of a run -- a second `/nav-recompute` for the same key must not
-    cost a second `describe_position` round trip for it. A new `PUT` of
-    the same key (a new run, Decision U1) must re-resolve."""
+    """WP0's MGRS (and every row's) is converted in-process by
+    `dcs_coords` now (user, 2026-12-11) -- a recompute with no rows to
+    name makes no world-model call at all; the per-run WP0 cache stays
+    but no longer saves a round trip."""
     from conftest import _WorldModelHandler
 
     base_url, _, _ = running_server
@@ -788,19 +802,11 @@ def test_nav_recompute_second_call_does_not_re_resolve_wp0(
     _post(base_url, f"/readings/{synthetic_key}/full")
     _wait_for_terminal_state(base_url, synthetic_key)
 
-    status, _ = _post_json(base_url, f"/missions/{synthetic_key}/nav-recompute", [])
+    count_before = _WorldModelHandler.describe_position_count
+    status, rows = _post_json(base_url, f"/missions/{synthetic_key}/nav-recompute", [])
     assert status == 200
-    count_after_first = _WorldModelHandler.describe_position_count
-    assert count_after_first > 0
-
-    status, _ = _post_json(base_url, f"/missions/{synthetic_key}/nav-recompute", [])
-    assert status == 200
-    assert _WorldModelHandler.describe_position_count == count_after_first
-
-    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
-    status, _ = _post_json(base_url, f"/missions/{synthetic_key}/nav-recompute", [])
-    assert status == 200
-    assert _WorldModelHandler.describe_position_count > count_after_first
+    assert rows[0]["mgrs"] is not None
+    assert _WorldModelHandler.describe_position_count == count_before
 
 
 def test_brief_current_lists_no_images_for_the_default_fixture(

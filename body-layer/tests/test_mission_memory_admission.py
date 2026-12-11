@@ -452,9 +452,9 @@ def test_nullable_everything_contact_still_produces_a_valid_entry() -> None:
 def test_registered_theatre_populates_lat_lon_from_believed_position() -> None:
     """Decision 8's first claim: `lat`/`lon` are `dcs_to_wgs84` applied to
     the believed `x`/`z` -- exercised here against "Syria", a theatre
-    actually registered in `coordinates.projections.THEATRE_PROJECTIONS`,
+    actually registered in `dcs_coords.projections.THEATRE_PROJECTIONS`,
     which every other admission test skips by passing `theatre=None`."""
-    from coordinates import dcs_to_wgs84
+    from dcs_coords import dcs_to_wgs84
 
     contact = _contact(confidence=GROUP_ENTRY_CONFIDENCE_FLOOR + 0.1, x=1000.0, z=500.0)
     store = _store_with(contact)

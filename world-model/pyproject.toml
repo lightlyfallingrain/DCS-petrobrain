@@ -35,7 +35,7 @@ dependencies = [
 [tool.mypy]
 python_version = "3.11"
 strict = true
-mypy_path = "src:tests"
+mypy_path = "src:tests:../dcs-coords/src"
 
 [[tool.mypy.overrides]]
 # scipy ships no bundled type stubs; its PyPI-published `scipy-stubs`
@@ -53,22 +53,25 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "../dcs-coords/src"]
 
 [tool.ruff.lint.isort]
 # Ruff's isort auto-detects first-party packages from a `src` root relative
 # to wherever it resolves the project root to be. When invoked with paths
 # from the repo root (e.g. `ruff check world-model/src world-model/tests`,
 # the canonical command per world-model/CLAUDE.md), that resolution differs
-# from invoking with cwd=world-model/, causing local packages (`coordinates`,
-# `raster`, `control_points`) to flip between "first-party" and "third-party"
+# from invoking with cwd=world-model/, causing local packages (`raster`,
+# `control_points`) to flip between "first-party" and "third-party"
 # import-sort buckets depending on invocation cwd -- the root cause of a
 # recurring I001 finding across M1/M2 sessions (see
 # world-model/research/2026-09-03-m2-rastercharts-recon.md session 12 and
 # plans/m2-raster-understanding/implementation.md). Declaring these
 # explicitly makes the classification invocation-cwd-independent.
+# `dcs_coords` moved out to its own library (`plans/hq-chart-layers/plan.md`
+# Stage 1) but is still imported in-process across that seam, the same
+# reason body-layer's own `known-first-party` lists it.
 known-first-party = [
-    "coordinates",
+    "dcs_coords",
     "raster",
     "control_points",
     "elevation",

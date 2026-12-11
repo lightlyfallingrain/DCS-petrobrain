@@ -3,7 +3,7 @@
 
 Not part of the pipeline. Loads a cached Overpass response (via
 `osm.load_features`), runs each feature's WGS84 coordinates through
-`coordinates.wgs84_to_dcs` then `raster.registration.dcs_to_tile_pixel`
+`dcs_coords.wgs84_to_dcs` then `raster.registration.dcs_to_tile_pixel`
 (the same chain M1/M2 already validated -- see
 `world-model/research/2026-09-03-m1-coordinate-transform-verification.md`
 and `.../2026-09-03-m2-rastercharts-recon.md`), draws the transformed
@@ -30,10 +30,11 @@ from pathlib import Path
 
 _WORLD_MODEL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_WORLD_MODEL_ROOT / "src"))
+sys.path.insert(0, str(_WORLD_MODEL_ROOT.parent / "dcs-coords" / "src"))
 
 from PIL import Image, ImageDraw, ImageFont
 
-from coordinates import wgs84_to_dcs
+from dcs_coords import wgs84_to_dcs
 from osm import load_features
 from raster import TileId, load_tile, parse_tile_filename
 from raster.registration import dcs_to_tile_pixel, get_registration

@@ -6,7 +6,7 @@ vertex/edge, polygon wound both ways) -- see
 
 import pytest
 
-from coordinates import wgs84_to_dcs
+from dcs_coords import wgs84_to_dcs
 from geometry import (
     bbox_of,
     bearing_deg,

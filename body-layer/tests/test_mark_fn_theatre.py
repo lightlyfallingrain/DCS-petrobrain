@@ -10,7 +10,7 @@ binding -- the same trap `_speech_log_sink`'s own docstring describes for
 
 Confirms the fix the direct way: construct the closure once, call it twice
 with `runner.theatre` changed in between, and check the recorded mark's
-`lat`/`lon` (derived from `theatre` via `coordinates.dcs_to_wgs84`) changed
+`lat`/`lon` (derived from `theatre` via `dcs_coords.dcs_to_wgs84`) changed
 with it -- proof the closure is reading `runner.theatre` at call time, not
 at construction time."""
 

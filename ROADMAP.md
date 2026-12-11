@@ -83,6 +83,7 @@ has no roadmap (Launcher).
 | Raster Chart Viewer | Accepted standalone tool | RC-3 mouse buttons stage (2026-12-10, merged `558917a3`), live-accepted in a browser | `#needs-flight` on `main`: chart/top bar from URL (U56), MGRS grid overlay (U50-U55), snail grid (U57-U59), map buttons removed (U49), ruler MGRS-grid scale check, tier-gating reappear, harppi touch Shift-drags (H20/H21, TBD) | [`raster-chart-viewer/ROADMAP/`](raster-chart-viewer/ROADMAP/raster-chart-viewer-roadmap.md) |
 | Wingbrain | Roadmap only, no code | — | WB-1 wingman-control recon (last in `X-T29`) | [`wingbrain/ROADMAP/`](wingbrain/ROADMAP/wingbrain-roadmap.md) |
 | Launcher | Done helper; no roadmap of its own (user direction) | `X-B40` text-UI launcher | — | [`todo/backlog/X-B40.md`](todo/backlog/X-B40.md) |
+| dcs-coords | New shared library (2026-12-11); no roadmap of its own, scoped by `raster-chart-viewer`'s RC-4 plan | world-model/body-layer/mission-interpreter all migrated off their own coordinate math onto it (`refactor/dcs-coords`, DoD'd against tip `2259f527`) | RC-4's own Stage 2+ (Syria 32m chart fit), once `feature/hq-chart-layers` merges | [`plans/dcs-coords-refactor/review.md`](plans/dcs-coords-refactor/review.md) |
 
 ## Visual status
 

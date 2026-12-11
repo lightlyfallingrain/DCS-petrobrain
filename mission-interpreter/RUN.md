@@ -56,7 +56,7 @@ second terminal:
 
 ```zsh
 cd world-model
-PYTHONPATH=src .venv/bin/python -m api \
+PYTHONPATH=src:../dcs-coords/src .venv/bin/python -m api \
   --db data/world-model/syria-full.sqlite \
   --theatre Syria
 ```
@@ -68,7 +68,7 @@ was built for**; the store cannot tell you.
 
 ```zsh
 cd mission-interpreter
-PYTHONPATH=src .venv/bin/python -m player_intent.main \
+PYTHONPATH=src:../dcs-coords/src .venv/bin/python -m player_intent.main \
   "path/to/Mission.miz" \
   --emit-compact out/mission-compact.json
 ```
@@ -126,7 +126,7 @@ or directly:
 
 ```zsh
 cd mission-interpreter
-PYTHONPATH=src .venv/bin/python -m service \
+PYTHONPATH=src:../dcs-coords/src .venv/bin/python -m service \
   --readings-dir ~/dcs-petrobrain-mission-readings \
   --world-model-url http://127.0.0.1:7792 \
   --ollama-model inkling-2-mini:latest
@@ -199,4 +199,4 @@ unparseable for those fields and the run degraded rather than failed. Rerun, or
 try a different `--ollama-model`.
 
 **`ModuleNotFoundError: No module named 'miz'`** (or `player_intent`) —
-`PYTHONPATH=src` is missing.
+`PYTHONPATH=src:../dcs-coords/src` is missing (`dcs_coords`, the shared coordinate library, is imported by relative path).

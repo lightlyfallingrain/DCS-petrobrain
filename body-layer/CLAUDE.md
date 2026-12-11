@@ -39,8 +39,10 @@ transport into that dispatcher — removed entirely by `BL-B96`
 - Python 3.11+, fully type-hinted, `mypy --strict` (`pyproject.toml`). Stdlib for almost all of
   body-layer's own code (`urllib.request` for the aircraft-layer HTTP client, `json`, `math`),
   consistent with `aircraft-layer/`'s and `world-model/`'s dependency policy. The one genuinely
-  transitive dependency (`pyproj`, see next point) comes in through world-model's `query`/
-  `coordinates` packages. **`lupa` is the one direct, non-transitive dependency this subproject
+  transitive dependency (`pyproj`, see next point) comes in through world-model's `query`
+  package and the shared `dcs_coords` library (`dcs-coords/`, moved out of world-model's own
+  `src/coordinates/` by `plans/hq-chart-layers/plan.md` Stage 1). **`lupa` is the one direct,
+  non-transitive dependency this subproject
   declares** (`[[BL-17]]`, `plans/speech-rules/plan.md`, U7 — user-approved 2026-11-17): rule
   files (`config/rules/*.lua`) run inside a sandboxed Lua 5.4 interpreter, the deterministic
   "fixed wording" fast path for spoken commands. `src/rules/sandbox.py` is the only module that
@@ -48,8 +50,9 @@ transport into that dispatcher — removed entirely by `BL-B96`
   version verified in `research/2026-11-17-lupa-sandbox.md`.
 - **World-model seam: in-process Python import, not HTTP** (`plans/body-layer/plan.md` §1,
   narrowed to "same box always" by `plans/pb1-perception-logger/plan.md` decision 3). `mypy_path`
-  and `pytest`'s `pythonpath` both include `../world-model/src` alongside this subproject's own
-  `src`, so `perception.geometry` can `from query.describe import describe_position` directly.
+  and `pytest`'s `pythonpath` both include `../world-model/src` and `../dcs-coords/src` alongside
+  this subproject's own `src`, so `perception.geometry` can
+  `from query.describe import describe_position` directly.
   If body-layer is ever run on a box that did not build the world-model `.sqlite` it reads, the
   user is responsible for copying the built file over manually — not a sync mechanism this
   subproject implements.
@@ -113,17 +116,17 @@ theatre than `--theatre`, is a startup error (`parser.error`), not a silent defa
 wrong-projection run. From `cd body-layer`:
 
 ```sh
-PYTHONPATH=src:../world-model/src .venv/bin/python -m body --aircraft-layer-url http://<aircraft-layer-host>:7791 --audio-adapter-url http://127.0.0.1:7795 --world-model-dir <dir-of-full-theatre-stores>
+PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python -m body --aircraft-layer-url http://<aircraft-layer-host>:7791 --audio-adapter-url http://127.0.0.1:7795 --world-model-dir <dir-of-full-theatre-stores>
 ```
 
 (Or `source .venv/bin/activate` first, then drop the `.venv/bin/` prefix.) Plain `python -m
 logger` (no venv) fails with `ModuleNotFoundError: No module named 'pyproj'` once it reaches the
 world-model import chain.
 
-Omitting `../world-model/src` from `PYTHONPATH` fails immediately at startup with
-`ModuleNotFoundError: No module named 'coordinates'` (the world-model seam, imported
-transitively via `perception.association`), not a delayed failure once a poll needs elevation
-data — both path entries are required from the first line.
+Omitting `../dcs-coords/src` from `PYTHONPATH` fails immediately at startup with
+`ModuleNotFoundError: No module named 'dcs_coords'` (`perception.association`'s direct import of
+the shared coordinate library, `plans/hq-chart-layers/plan.md` Stage 1), not a delayed failure
+once a poll needs elevation data — all three path entries are required from the first line.
 
 **The crew pipeline is the only thing `body.py` does — there is no mode flag to select it.**
 (`BL-B96`, `plans/default-crew-pipeline/plan.md`.) Both perception sources are built at
@@ -306,7 +309,7 @@ always available via `--print-tuning`, which also works standalone (without
 `--aircraft-layer-url`) so it can be checked without launching anything:
 
 ```sh
-PYTHONPATH=src:../world-model/src .venv/bin/python -m body --print-tuning
+PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python -m body --print-tuning
 ```
 
 **Regenerating `config/defaults.toml`:** never hand-edit it — `tools/generate_defaults.py --write`

@@ -19,7 +19,7 @@ import numpy as np
 
 from build.ingest_terrain import EXTRACTOR_VERSION, ingest_terrain, tiles_for_region
 from build.region import RegionDefinition
-from coordinates import wgs84_to_dcs
+from dcs_coords import wgs84_to_dcs
 from store.models import StoredFeature
 from terrain.features import (
     DEFAULT_CHAIKIN_ITERATIONS,

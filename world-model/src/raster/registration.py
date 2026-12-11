@@ -80,7 +80,7 @@ THEATRE_RASTER_REGISTRATIONS: dict[str, RasterRegistration] = {
         default_level="00",
         source=(
             "Empirical fit from 3 real-world control points (Sivas, "
-            "Kahramanmaras, Hama) run through coordinates.wgs84_to_dcs and "
+            "Kahramanmaras, Hama) run through dcs_coords.wgs84_to_dcs and "
             "compared against by-eye tile/pixel positions on the 64maa00 "
             "sheet, cross-checked against the chart's own printed "
             "lat/lon graticule (agreement within ~1%) -- see "

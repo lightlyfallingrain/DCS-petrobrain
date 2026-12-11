@@ -2,7 +2,7 @@
 `named_place` / `water` / `coastline` / `settlement` / `landcover` features,
 clipped to a region -- `plans/osm-landcover-optimization/plan.md` Design D2.
 
-Every vertex goes through `coordinates.wgs84_to_dcs` (`confidence="confirmed"`
+Every vertex goes through `dcs_coords.wgs84_to_dcs` (`confidence="confirmed"`
 per M1) -- `src/raster/` is never consulted, so this layer's positional
 uncertainty is M1's ~1.0-1.3 km terrain-art residual, not M3's ~5 km figure
 (see `plans/m5-first-persistent-model/plan.md` "Explicit non-dependency").
@@ -98,7 +98,7 @@ drop.
 from dataclasses import dataclass, field
 from typing import Any
 
-from coordinates import wgs84_to_dcs
+from dcs_coords import wgs84_to_dcs
 from geometry import (
     Point,
     distance_point_point,

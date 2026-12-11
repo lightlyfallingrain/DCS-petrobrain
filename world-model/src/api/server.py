@@ -21,7 +21,7 @@ to one theatre's `.sqlite`, see `world-model/CLAUDE.md`'s "one SQLite file
 per region" decision). Every route that takes a `theatre` query param
 validates it against this bound `theatre` and answers `400` on a
 mismatch, rather than silently querying with the wrong projection
-(`describe_position` calls `coordinates.dcs_to_wgs84(theatre, ...)`
+(`describe_position` calls `dcs_coords.dcs_to_wgs84(theatre, ...)`
 internally -- a caller passing the wrong theatre string against this
 process would otherwise get a plausible-looking but wrong lat/lon with no
 indication anything went wrong).
@@ -34,7 +34,7 @@ read-only (`file:...?mode=ro`, the same URI form `body-layer/src/
 perception/geometry.py`'s `open_world_model` uses), caches it by theatre
 name, and applies the identical two guards body-layer's own
 `_maybe_switch_theatre` runs before trusting a store: `theatre` must be a
-known key of `coordinates.projections.THEATRE_PROJECTIONS` (closes the
+known key of `dcs_coords.projections.THEATRE_PROJECTIONS` (closes the
 path-injection/SQLite-URI-injection class described in the security
 memory `project_mission_theatre_field_unsanitized_into_path_and_sqlite_uri`
 -- `theatre` here is as untrusted as the LAN caller sending it, so it is
@@ -106,9 +106,9 @@ from types import TracebackType
 from typing import Any, Self
 from urllib.parse import parse_qs, urlparse
 
-from coordinates import wgs84_to_dcs
-from coordinates.mgrs import mgrs_to_wgs84
-from coordinates.projections import THEATRE_PROJECTIONS
+from dcs_coords import wgs84_to_dcs
+from dcs_coords.mgrs import mgrs_to_wgs84
+from dcs_coords.projections import THEATRE_PROJECTIONS
 from query.describe import describe_position
 from query.line_of_sight import line_of_sight_clear
 from query.search import find_place_by_name
@@ -352,7 +352,7 @@ class _TheatreConnectionCache:
         if theatre not in THEATRE_PROJECTIONS:
             return (
                 f"theatre {theatre!r} is not a known theatre -- no entry in "
-                "coordinates.projections.THEATRE_PROJECTIONS"
+                "dcs_coords.projections.THEATRE_PROJECTIONS"
             )
 
         db_path = self._world_model_dir / f"{theatre.lower()}-full.sqlite"
