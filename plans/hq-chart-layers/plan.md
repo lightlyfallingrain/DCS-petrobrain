@@ -1083,6 +1083,9 @@ Each stage ends with checks. The user can look from Stage 2.2 on.
 5. **Stage 2.5: runtime fit and the navaid gate.**
    - `build_runtime_pieces` and the `chartfit.py` regions.
    - The `sheets.py` polyline split.
+   - **Before any fallback to U18's 10-navaid floor:** review the AIRPORT_HOMER (NDB) crops for
+     qualifying symbols (`stage2-gate-run4-progress.md` lists them as not yet reviewed, e.g. the
+     Damascus "NDB ABYAD" box). Plan check 2026-12-11: U18's recommendation was "homers first".
    - `navaid-gate`: the page shows a 3 km search ring per gate navaid, never the predicted point
      (U15). The user taps the printed symbol, and the residual is compared with the U6/U7 bar.
    - `PUT fits` on a pass.
