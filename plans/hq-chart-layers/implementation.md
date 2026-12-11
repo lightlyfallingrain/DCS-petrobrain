@@ -819,3 +819,84 @@ calibration-routes paragraph), and none of it was stale before the edit; nothing
   - not a seam: m33:36, m33:37 (33E); m39:39.
   m33:36, m33:37 and m39:39 each went seam then not_seam. That is the toggle cycle, so the
   user confirmed the line data ("line data is ok") and had the 19 dot taps deleted.
+
+### Crossing-dot rework (2026-12-11)
+
+User (2026-12-11): *"Yellow dots are generally well aligned. There's little offset but not very
+much."* ... *"yellow dots need different approach. Click those that are off by significant amount.
+change color so they can be told apart."* A tap on a dot carries no position information (measured
+1-12 px of noise in no common direction, session #1); the old "tap on the dot records an anchor at
+the tap px" interaction was recording tap noise, not a correction.
+
+**New interaction, Hand mode, Calibrate on:**
+1. Tap a predicted crossing dot -> it flags off (red ring; nothing sent). 2. The next tap
+anywhere -- hit or not -- places the real crossing there (`POST .../clicks` `anchor`, labelled from
+the flagged dot's own predicted lat/lon) and clears the flag; the placed point draws as a cyan
+cross with a thin line back to the prediction. 3. Tapping the same flagged dot again cancels the
+flag instead; a drag (pan) does neither. 4. A dot with a crossing-labelling click on record for its
+lat/lon draws in the "corrected" colour (green) with its placed marker, derived from the clicks
+list every poll, so it survives a reload and an Undo. 5. An untouched dot (still amber) means
+accepted; nothing is sent for it. 6. "Reset dots" deletes every `anchor` click after a `confirm()`;
+seam toggles are untouched.
+
+**Point 6 (a tap on a seam line must not toggle while flagged):** handled structurally, not by a
+special case. `decideTap(moved, flagged, hit, chartPx)` is the single pure decision for a release
+(`static/calibration.js`): when `flagged !== null` it only ever asks "is this hit the *same*
+flagged crossing?" (-> cancel) and otherwise returns `place` -- `hit.kind` is never read again, so
+a seam segment under the tap is indistinguishable from empty space. The unflagged branch (`flag`/
+`toggle_seam`/no-op) is unreachable while a dot is flagged, by construction, not by an added guard.
+
+### Files Changed
+- `raster-chart-viewer/static/calibration.js` -- pure core: `parseClick` (and `clicks` added to
+  `parseResults`'s output, parsed unconditionally -- the store serves `clicks` whenever anything
+  changed, independent of whether `results` itself is null, so this is parsed before, not inside,
+  the `results`-only early return); `crossingClickFor`, `crossingVisual` (the dot's colour:
+  flagged/corrected/untouched); `decideTap` (the one release decision, see above); `anchorClickIds`
+  (what "Reset dots" deletes). DOM: `state.flagged`; `redraw` draws the three dot states (flagged
+  ring, corrected dot + cross + connector line, untouched amber, unchanged); `handleTap` rebuilt
+  around `decideTap`; `onCalibRelease` no longer gates on `moved` itself (passed through to
+  `decideTap`, the single place that decision is made); `resetDots` (one `DELETE .../clicks/<id>`
+  per `anchor` click, `Promise.all`, no bulk route); `renderButtons` gained the reset button's
+  disabled state, and `poll()` now calls `renderButtons()` on every update, not only `sendClick`'s
+  own callback, so it reflects clicks another tab or the tool itself made.
+- `raster-chart-viewer/static/index.html` -- a "Reset dots" button (`#calib-reset-dots-btn`),
+  wired as `resetDotsButton`.
+- `raster-chart-viewer/tests/js/calibration.test.mjs` -- `parseResults` keeping/dropping clicks of
+  every kind and parsing them with `results: null`; `crossingClickFor` (latest wins, a different
+  crossing or kind never matches); `crossingVisual` (corrected vs. untouched from the clicks list,
+  and flagged taking precedence over an existing correction); `decideTap`'s five transitions (flag
+  -> place, flag -> cancel including the different-crossing case, drag ignored even while flagged,
+  flagged precedence over a seam hit, and the unflagged seam-toggle/no-op baseline); `anchorClickIds`.
+
+### Tests Added
+- `tests/js/calibration.test.mjs`: 11 new tests (listed above); `node --test` 29/29 in this file,
+  287/287 across the suite. Verified as live rather than tautological: temporarily removed the
+  `moved` short-circuit and the flagged-precedence check from `decideTap`, confirmed exactly
+  "a drag is ignored..." and "a flagged dot takes precedence..." went red for that reason (`not ok
+  26`/`27`), then restored and re-confirmed the file's checksum and a clean 29/29 run.
+
+### Checks
+- raster-chart-viewer (no `.venv` in this worktree; used the main checkout's per the task's
+  fallback instruction, `PYTHONPATH` from `pyproject.toml`): `ruff format --check .` pass (53
+  files); `ruff check .` pass; `mypy --strict src` pass (14 files); `pytest tests -q` 296 passed, 1
+  skipped (pre-existing pyproj-missing skip, unrelated to this change); `node --test
+  tests/js/*.test.mjs` 287 passed; `node --check` on `calibration.js`, `drawing.js` and the
+  extracted inline `<script>` of `index.html`.
+- No Python source changed, so the Python checks above have nothing of this change to catch --
+  run anyway per DoD, all pass.
+
+### Notable Discoveries
+- The store already serves the full `clicks` array on every `GET` whenever anything changed
+  (`CalibrationStore.get`), unconditionally of `results` -- no server change was needed for the
+  "derive the corrected colour from the clicks list" requirement, confirming the plan's own
+  "no server change should be needed" expectation for this stage.
+- `parseResults`'s pre-existing shape nested all per-poll parsing inside the `results`-truthy
+  branch; `clicks` parsing had to move outside that branch; a reviewer re-checking this diff
+  should confirm `parsed.clicks` is non-empty in the `results: null`/`chart_changed: true` case
+  too (covered by its own test above), since that is exactly the case the old nesting would have
+  silently dropped.
+
+### Comments pruned
+None. The two comment blocks directly touched by this change (the module header's interaction
+summary, and the `undoStack`/`onTierOpened` provenance notes) were about code this change itself
+replaced, so they were rewritten rather than pruned; nothing else nearby needed revisiting.

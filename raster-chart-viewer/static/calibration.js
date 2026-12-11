@@ -9,16 +9,27 @@
 // calibrate`) measured and pushed to the server, plus a small marker at every predicted graticule
 // crossing; "lines" adds every other whole-degree graticule edge. While Calibrate is on *and*
 // drawing.js reports hand mode (`isHandMode`), a tap -- not a drag, which still pans -- on a
-// visible segment toggles its seam override (auto -> seam -> not_seam -> auto); a tap nearer a
-// crossing marker records an anchor click there, labelled from that crossing's own predicted
-// lat/lon. Both are `POST .../clicks`; "Undo" undoes the most recent one this page made
-// (`DELETE .../clicks/<id>`). Neither this file nor the store fits anything from a click -- that
-// is Stage 2.4's job; this stage only has to make the click land correctly.
+// visible segment toggles its seam override (auto -> seam -> not_seam -> auto).
+//
+// Crossing-dot rework (user feedback 2026-12-11: a tap on a dot carries no position information,
+// measured at 1-12 px of tap noise in no common direction): a tap on a predicted crossing dot
+// never itself records a position. It only flags the dot off (recoloured, nothing sent); the next
+// tap anywhere -- hit or not, including a seam line underneath, which this takes precedence over
+// -- places the real crossing there (`POST .../clicks` `anchor`) and clears the flag. Tapping the
+// same flagged dot again cancels the flag instead. A dot with an `anchor` click already on record
+// (any kind labelling that lat/lon, in fact) draws in a third, "corrected" colour with its placed
+// marker and a thin line back to the prediction -- derived each poll from the clicks list, so it
+// survives a reload and an Undo removing it. "Reset dots" (`DELETE .../clicks/<id>`, once per
+// `anchor` click; no bulk route) clears every placed crossing but leaves seam toggles alone.
+// `POST`/`DELETE .../clicks` is still "Undo"'s own route, and undoes the most recent click this
+// page itself made. Neither this file nor the store fits anything from a click -- that is Stage
+// 2.4's job; this stage only has to make the click land correctly.
 //
 // Two layers, the same split as hq-sheets.js:
 //   - a pure core (`parseResults`, `segmentStyle`, `sheetStyle`, `projectPath`, `isUpdating`,
-//     `hitTest`, `isTap`, `nextOverride`) with no DOM, exported for `node --test`. It holds no
-//     fitting logic and no lat/lon maths; every label comes from the server.
+//     `hitTest`, `isTap`, `nextOverride`, `crossingClickFor`, `crossingVisual`, `decideTap`,
+//     `anchorClickIds`) with no DOM, exported for `node --test`. It holds no fitting logic and no
+//     lat/lon maths; every label comes from the server.
 //   - DOM wiring (`createController`): its own `#calib-overlay` canvas, projected with
 //     `imageToViewerElementCoordinates` as drawing.js does (image coordinates are chart px on the
 //     32m tier, pixel i spanning [i, i+1), the same convention the tool measures in), and a 3 s poll
@@ -53,6 +64,22 @@
   // the verdict fills, so it reads as "a tap target" rather than part of the measured sheet map.
   var CROSSING_MARKER_COLOR = "rgba(255, 200, 0, 0.9)";
   var CROSSING_MARKER_RADIUS_PX = 4;
+  // Crossing-dot rework: three more colours, each told apart from amber and from each other --
+  // a flagged dot is a red ring (no fill, so it never reads as "placed"); a corrected dot (one
+  // with an anchor click on record) fills green; its placed marker is a cyan cross, joined to the
+  // prediction by a thin line in the same cyan.
+  var FLAGGED_RING_COLOR = "rgba(220, 30, 30, 0.95)";
+  var FLAGGED_RING_RADIUS_PX = CROSSING_MARKER_RADIUS_PX + 3;
+  var CORRECTED_DOT_COLOR = "rgba(20, 190, 110, 0.95)";
+  var PLACED_MARKER_COLOR = "rgba(0, 220, 220, 0.95)";
+  var PLACED_CONNECTOR_COLOR = "rgba(0, 220, 220, 0.55)";
+  var PLACED_MARKER_RADIUS_PX = CROSSING_MARKER_RADIUS_PX + 1;
+
+  // Click kinds that label a lat/lon crossing rather than an edge (calibration.py's own
+  // `_CROSSING_CLICK_KINDS`) -- what "a dot that has an anchor click on record" (crossing-dot
+  // rework point 4) looks for among the stored clicks.
+  var CROSSING_CLICK_KINDS = ["seed", "anchor", "check", "navaid"];
+  var ALL_CLICK_KINDS = ["seed", "anchor", "check", "seam_toggle", "navaid"];
 
   // Stage 2.3: a press that moves more than this many screen px before release is a drag (still
   // pans), not a tap -- same slop convention as the page's own middle-click detection
@@ -144,10 +171,33 @@
     return { lat: raw.lat, lon: raw.lon, px: [raw.px[0], raw.px[1]] };
   }
 
+  // One stored click from `body.clicks` -- the store's own validated record (`calibration.py`'s
+  // `parse_click_request` already ran server-side), parsed defensively anyway since it crossed a
+  // boundary. `lat`/`lon` are only present (and only trusted) on a crossing-labelling kind; a
+  // `seam_toggle` click never carries them, which is exactly what tells `crossingClickFor` apart
+  // from it.
+  function parseClick(raw) {
+    if (!raw || typeof raw !== "object" || typeof raw.id !== "string") {
+      return null;
+    }
+    if (ALL_CLICK_KINDS.indexOf(raw.kind) === -1 || !isFinitePoint(raw.px)) {
+      return null;
+    }
+    var click = { id: raw.id, kind: raw.kind, px: [raw.px[0], raw.px[1]] };
+    if (CROSSING_CLICK_KINDS.indexOf(raw.kind) !== -1) {
+      if (typeof raw.lat !== "number" || raw.lat % 1 !== 0 || typeof raw.lon !== "number" || raw.lon % 1 !== 0) {
+        return null;
+      }
+      click.lat = raw.lat;
+      click.lon = raw.lon;
+    }
+    return click;
+  }
+
   // The server's `GET .../calibration/<terrain>/<tier>` body -> what the overlay draws, or null for
-  // a body that is not one (no revision). Bad segments/sheets/crossings are dropped one by one,
-  // never the whole map. A body with only revisions (nothing changed since `since`) comes back with
-  // `changed: false` and nothing to replace.
+  // a body that is not one (no revision). Bad segments/sheets/crossings/clicks are dropped one by
+  // one, never the whole map. A body with only revisions (nothing changed since `since`) comes back
+  // with `changed: false` and nothing to replace.
   function parseResults(body) {
     if (!body || typeof body !== "object" || !isFiniteNumber(body.revision)) {
       return null;
@@ -160,8 +210,18 @@
       basedOnClicksRevision: null,
       segments: [],
       sheets: [],
-      crossings: []
+      crossings: [],
+      // The store serves `clicks` unconditionally whenever anything changed (`CalibrationStore.
+      // get`), independent of whether `results` itself is null -- so these are parsed before the
+      // `results`-only early return below, never nested inside it.
+      clicks: []
     };
+    (Array.isArray(body.clicks) ? body.clicks : []).forEach(function (raw) {
+      var click = parseClick(raw);
+      if (click) {
+        out.clicks.push(click);
+      }
+    });
     var results = body.results;
     if (!out.changed || !results || typeof results !== "object") {
       return out;
@@ -334,6 +394,89 @@
     return null;
   }
 
+  // Crossing-dot rework -----------------------------------------------------------------------
+
+  // The most recent click in `clicks` (parsed, `parseResults`' own shape) that labels this
+  // `lat`/`lon` crossing, or null. Clicks are server-appended in order (`CalibrationStore.
+  // add_click`), so the last match is the newest -- an earlier one at the same crossing (a stale
+  // `seed`/`check` from before this rework, say) is superseded rather than ambiguous.
+  function crossingClickFor(clicks, lat, lon) {
+    var found = null;
+    (clicks || []).forEach(function (click) {
+      if (click && typeof click.lat === "number" && click.lat === lat && click.lon === lon) {
+        found = click;
+      }
+    });
+    return found;
+  }
+
+  // What one predicted crossing dot looks like right now: `{state: "flagged"|"corrected"|
+  // "untouched", anchorPx}` (`anchorPx` only set for "corrected"). `flagged` is `state.flagged`
+  // from the controller (`{lat, lon}` or null) -- client-only and never derived from `clicks`,
+  // since flagging itself sends nothing to the server (point 1). It is checked first, so
+  // re-flagging an already-corrected dot (to replace its placed point) still shows as flagged.
+  function crossingVisual(crossing, clicks, flagged) {
+    if (flagged !== null && flagged.lat === crossing.lat && flagged.lon === crossing.lon) {
+      return { state: "flagged", anchorPx: null };
+    }
+    var click = crossingClickFor(clicks, crossing.lat, crossing.lon);
+    if (click) {
+      return { state: "corrected", anchorPx: click.px };
+    }
+    return { state: "untouched", anchorPx: null };
+  }
+
+  // The one decision a validated release makes (plan "Crossing-dot rework"), pure: whether the
+  // press moved past the tap slop (`moved` -- a drag still pans and decides nothing here, so this
+  // is checked first and unconditionally), whether a dot is currently flagged off awaiting its
+  // real crossing (`flagged`: `{lat, lon}` or null), the nearest hit among the segments and
+  // crossings currently drawn (`hit`, from `hitTest` -- always computed against both, even while
+  // flagged, so tapping the *same* flagged dot again is distinguishable from tapping anything
+  // else), and the chart-px point of the tap itself (`chartPx`). Returns one of:
+  //   null                                           -- a drag, or an unflagged tap that hit nothing
+  //   {action: "cancel"}                              -- tapped the flagged dot again
+  //   {action: "place", lat, lon, px}                 -- any other tap while a dot is flagged --
+  //                                                       this is checked before `hit.kind` is ever
+  //                                                       read again, so a seam underneath never
+  //                                                       toggles (point 6)
+  //   {action: "flag", lat, lon}                       -- tapped an untouched/corrected crossing dot
+  //   {action: "toggle_seam", edge, override, px}       -- tapped a seam segment, nothing flagged
+  function decideTap(moved, flagged, hit, chartPx) {
+    if (moved) {
+      return null;
+    }
+    if (flagged !== null) {
+      if (hit && hit.kind === "crossing" && hit.candidate.crossing.lat === flagged.lat && hit.candidate.crossing.lon === flagged.lon) {
+        return { action: "cancel" };
+      }
+      return { action: "place", lat: flagged.lat, lon: flagged.lon, px: chartPx };
+    }
+    if (!hit) {
+      return null;
+    }
+    if (hit.kind === "crossing") {
+      return { action: "flag", lat: hit.candidate.crossing.lat, lon: hit.candidate.crossing.lon };
+    }
+    return {
+      action: "toggle_seam",
+      edge: hit.candidate.seg.id,
+      override: nextOverride(hit.candidate.seg.override),
+      px: chartPx
+    };
+  }
+
+  // The ids of every `anchor` click in `clicks` -- what "Reset dots" deletes (one `DELETE
+  // .../clicks/<id>` per id; seam toggles, which are a different kind, are left alone).
+  function anchorClickIds(clicks) {
+    return (clicks || [])
+      .filter(function (click) {
+        return click && click.kind === "anchor";
+      })
+      .map(function (click) {
+        return click.id;
+      });
+  }
+
   var core = {
     parseResults: parseResults,
     isUpdating: isUpdating,
@@ -342,7 +485,11 @@
     projectPath: projectPath,
     isTap: isTap,
     hitTest: hitTest,
-    nextOverride: nextOverride
+    nextOverride: nextOverride,
+    crossingClickFor: crossingClickFor,
+    crossingVisual: crossingVisual,
+    decideTap: decideTap,
+    anchorClickIds: anchorClickIds
   };
 
   if (typeof document !== "undefined" && typeof window !== "undefined") {
@@ -352,7 +499,8 @@
 
     // options: viewer (OpenSeadragon), canvas (#calib-overlay), viewerElement (#viewer),
     // toggleButton ("Calibrate"), linesButton ("lines"), undoButton ("Undo", optional -- no
-    // undo stack without one), statusElement (optional), baseUrl (optional, defaults to the
+    // undo stack without one), resetDotsButton ("Reset dots", optional -- without one, every
+    // placed crossing stays), statusElement (optional), baseUrl (optional, defaults to the
     // page's own origin), drawingController (optional -- `isHandMode()`; without one, taps are
     // never captured, same as if hand mode were never active). Returns
     // `{onTierOpened(terrain, tier)}`.
@@ -376,7 +524,11 @@
         // elsewhere (the tool's seed/anchor clicks, or another tab's taps).
         undoStack: [],
         // The press currently tracked for tap-vs-drag, or null between presses.
-        press: null
+        press: null,
+        // Crossing-dot rework: the predicted crossing currently flagged off and awaiting its real
+        // position (`{lat, lon}`), or null. Client-only -- flagging sends nothing to the server
+        // (point 1), so this never survives a reload and is cleared on every terrain/tier switch.
+        flagged: null
       };
 
       function available() {
@@ -453,6 +605,37 @@
         ctx.setLineDash([]);
         state.data.crossings.forEach(function (crossing) {
           var p = toScreen(crossing.px);
+          var visual = crossingVisual(crossing, state.data.clicks, state.flagged);
+          if (visual.state === "flagged") {
+            ctx.beginPath();
+            ctx.arc(p[0], p[1], FLAGGED_RING_RADIUS_PX, 0, Math.PI * 2);
+            ctx.strokeStyle = FLAGGED_RING_COLOR;
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+            return;
+          }
+          if (visual.state === "corrected") {
+            var markerP = toScreen(visual.anchorPx);
+            ctx.beginPath();
+            ctx.moveTo(p[0], p[1]);
+            ctx.lineTo(markerP[0], markerP[1]);
+            ctx.strokeStyle = PLACED_CONNECTOR_COLOR;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(p[0], p[1], CROSSING_MARKER_RADIUS_PX, 0, Math.PI * 2);
+            ctx.fillStyle = CORRECTED_DOT_COLOR;
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(markerP[0] - PLACED_MARKER_RADIUS_PX, markerP[1] - PLACED_MARKER_RADIUS_PX);
+            ctx.lineTo(markerP[0] + PLACED_MARKER_RADIUS_PX, markerP[1] + PLACED_MARKER_RADIUS_PX);
+            ctx.moveTo(markerP[0] + PLACED_MARKER_RADIUS_PX, markerP[1] - PLACED_MARKER_RADIUS_PX);
+            ctx.lineTo(markerP[0] - PLACED_MARKER_RADIUS_PX, markerP[1] + PLACED_MARKER_RADIUS_PX);
+            ctx.strokeStyle = PLACED_MARKER_COLOR;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            return;
+          }
           ctx.beginPath();
           ctx.arc(p[0], p[1], CROSSING_MARKER_RADIUS_PX, 0, Math.PI * 2);
           ctx.fillStyle = CROSSING_MARKER_COLOR;
@@ -514,6 +697,7 @@
             }
             state.since = parsed.revision;
             setStatus(describe());
+            renderButtons();
             redraw();
           })
           .catch(function () {
@@ -545,6 +729,10 @@
         }
         if (options.undoButton) {
           options.undoButton.disabled = !available() || !state.on || state.undoStack.length === 0;
+        }
+        if (options.resetDotsButton) {
+          var anchorCount = state.data ? anchorClickIds(state.data.clicks).length : 0;
+          options.resetDotsButton.disabled = !available() || !state.on || anchorCount === 0;
         }
       }
 
@@ -595,6 +783,46 @@
           });
       }
 
+      // Crossing-dot rework point 7 ("I had to ask for a reset twice today"): delete every placed
+      // crossing (every `anchor` click) after a confirm(). One `DELETE .../clicks/<id>` per id --
+      // there is no bulk route, and this adds none (no server change needed); seam toggles are a
+      // different click kind and are never touched. Any id about to be deleted is also dropped
+      // from the undo stack, so "Undo" never re-targets a click this just removed.
+      function resetDots() {
+        if (!state.data) {
+          return;
+        }
+        var ids = anchorClickIds(state.data.clicks);
+        if (ids.length === 0) {
+          return;
+        }
+        if (!window.confirm("Delete all " + ids.length + " placed crossing" + (ids.length === 1 ? "" : "s") + "? Seam toggles are kept.")) {
+          return;
+        }
+        state.flagged = null;
+        state.undoStack = state.undoStack.filter(function (id) {
+          return ids.indexOf(id) === -1;
+        });
+        renderButtons();
+        Promise.all(
+          ids.map(function (id) {
+            var url =
+              baseUrl +
+              "/api/v1/calibration/" +
+              encodeURIComponent(state.terrain) +
+              "/" +
+              encodeURIComponent(state.tier) +
+              "/clicks/" +
+              encodeURIComponent(id);
+            return fetch(url, { method: "DELETE" }).catch(function () {
+              // A LAN hiccup on one id: the rest still go through; a dot left over is reset again.
+            });
+          })
+        ).then(function () {
+          poll();
+        });
+      }
+
       // Stage 2.3: the one tap target under `screenPoint`, built from `state.data`'s own
       // chart-px geometry projected fresh (never cached -- the viewport can have moved since the
       // last redraw). Only segments currently drawn (`segmentStyle(...).visible`) are candidates:
@@ -613,16 +841,14 @@
         return hitTest(screenPoint, segmentCandidates, crossingCandidates);
       }
 
-      // A tap (not a drag) lands: toggle the nearest visible segment's seam override, or record an
-      // anchor click at the nearest crossing, labelled from that crossing's own predicted lat/lon
-      // (plan "What the user clicks": "nothing is typed"). No-op off the mosaic, or with nothing
-      // within HIT_RADIUS_SCREEN_PX.
-      function handleTap(screenPoint) {
+      // One release, validated (`decideTap`): toggle the nearest visible segment's seam override,
+      // flag a predicted crossing dot off, place the real crossing for an already-flagged dot
+      // (`POST .../clicks` `anchor`, labelled from that dot's own predicted lat/lon -- nothing is
+      // typed), or cancel the flag. `moved` is the press's own tap-vs-drag verdict; passed through
+      // rather than filtered out above `decideTap` is the single place that decision is made. No-op
+      // off the mosaic.
+      function handleTap(screenPoint, moved) {
         if (!state.data) {
-          return;
-        }
-        var hit = hitTarget(screenPoint);
-        if (!hit) {
           return;
         }
         var imagePoint = viewer.viewport.viewerElementToImageCoordinates(new OpenSeadragon.Point(screenPoint[0], screenPoint[1]));
@@ -630,16 +856,28 @@
         if (!isFinitePoint(chartPx)) {
           return;
         }
-        if (hit.kind === "segment") {
-          sendClick({
-            kind: "seam_toggle",
-            edge: hit.candidate.seg.id,
-            override: nextOverride(hit.candidate.seg.override),
-            px: chartPx
-          });
-        } else {
-          sendClick({ kind: "anchor", lat: hit.candidate.crossing.lat, lon: hit.candidate.crossing.lon, px: chartPx });
+        var hit = hitTarget(screenPoint);
+        var decision = decideTap(moved, state.flagged, hit, chartPx);
+        if (!decision) {
+          return;
         }
+        if (decision.action === "cancel") {
+          state.flagged = null;
+          redraw();
+          return;
+        }
+        if (decision.action === "flag") {
+          state.flagged = { lat: decision.lat, lon: decision.lon };
+          redraw();
+          return;
+        }
+        if (decision.action === "place") {
+          state.flagged = null;
+          redraw();
+          sendClick({ kind: "anchor", lat: decision.lat, lon: decision.lon, px: decision.px });
+          return;
+        }
+        sendClick({ kind: "seam_toggle", edge: decision.edge, override: decision.override, px: decision.px });
       }
 
       // Stage 2.3: tap capture rides the same OpenSeadragon canvas-press/-drag/-release events
@@ -679,9 +917,7 @@
         }
         var press = state.press;
         state.press = null;
-        if (!press.moved) {
-          handleTap(press.screen);
-        }
+        handleTap(press.screen, press.moved);
       }
 
       if (options.toggleButton) {
@@ -701,6 +937,9 @@
       if (options.undoButton) {
         options.undoButton.addEventListener("click", undo);
       }
+      if (options.resetDotsButton) {
+        options.resetDotsButton.addEventListener("click", resetDots);
+      }
       viewer.addHandler("canvas-press", onCalibPress);
       viewer.addHandler("canvas-drag", onCalibDrag);
       viewer.addHandler("canvas-release", onCalibRelease);
@@ -715,6 +954,8 @@
             // A click's id is scoped to its own (terrain, tier) store -- undoing it after
             // switching away would 404 harmlessly, but there is nothing to undo *here* either.
             state.undoStack = [];
+            // A flagged dot is scoped to this (terrain, tier)'s own crossings too.
+            state.flagged = null;
           }
           state.terrain = terrain;
           state.tier = tier;

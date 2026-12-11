@@ -283,6 +283,7 @@
   <button id="calib-btn" class="toolbar-toggle" type="button" title="Show the measured paper sheets of the 32 m chart">Calibrate</button>
   <button id="calib-lines-btn" class="toolbar-toggle" type="button" title="Also show every whole-degree line, not only sheet borders">lines</button>
   <button id="calib-undo-btn" class="toolbar-toggle" type="button" title="Undo the last calibration tap made on this page">Undo</button>
+  <button id="calib-reset-dots-btn" class="toolbar-toggle" type="button" title="Delete every placed crossing (anchor click); seam toggles are kept">Reset dots</button>
   <span id="calib-status"></span>
   <span id="status"></span>
 </div>
@@ -430,6 +431,7 @@ var calibrationController = PetrobrainCalibration.createController({
   toggleButton: document.getElementById("calib-btn"),
   linesButton: document.getElementById("calib-lines-btn"),
   undoButton: document.getElementById("calib-undo-btn"),
+  resetDotsButton: document.getElementById("calib-reset-dots-btn"),
   statusElement: document.getElementById("calib-status"),
   drawingController: drawingController,
   initiallyOn: pageParams.get("calibrate") === "1",

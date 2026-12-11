@@ -1,9 +1,11 @@
 // Paper-sheet calibration overlay (plan `plans/hq-chart-layers/plan.md`, "Stage 2, revised
-// (U10/U11)", Stage 2.2): unit tests for calibration.js's pure core -- parsing the server's
-// `GET /api/v1/calibration/<terrain>/<tier>` body, the edge and sheet styling, and projecting a
-// trace through an injected viewport transform. No DOM; `createController` is DOM-gated and
-// untested here, the same convention as the rest of this suite. Video game add-on context -- an
-// overlay on DCS World's own RasterCharts, nothing here touches real hardware.
+// (U10/U11)", Stage 2.2/2.3, and the crossing-dot rework that followed user feedback 2026-12-11):
+// unit tests for calibration.js's pure core -- parsing the server's
+// `GET /api/v1/calibration/<terrain>/<tier>` body (including the clicks list), the edge and sheet
+// styling, projecting a trace through an injected viewport transform, and the flag/place/cancel
+// tap decision. No DOM; `createController` is DOM-gated and untested here, the same convention as
+// the rest of this suite. Video game add-on context -- an overlay on DCS World's own RasterCharts,
+// nothing here touches real hardware.
 //
 // Run with: node --test raster-chart-viewer/tests/js/*.test.mjs
 import { test } from "node:test";
@@ -214,4 +216,124 @@ test("hitTest picks the nearer of a segment and a crossing when they are not tie
   var farCrossing = { id: "y", screenPx: [50, 24] };
   var hit2 = Calibration.hitTest([50, 0], [seg], [farCrossing]);
   assert.equal(hit2.kind, "segment"); // 20 px vs 24 px
+});
+
+// --- Crossing-dot rework: parsed clicks, derived colour, and the tap decision ---------------
+
+function click(overrides) {
+  return Object.assign({ id: "c1", kind: "anchor", lat: 36, lon: 37, px: [10, 20] }, overrides || {});
+}
+
+function crossingHit(crossing) {
+  return { kind: "crossing", candidate: { crossing: crossing }, distPx: 1 };
+}
+
+function segmentHit(seg) {
+  return { kind: "segment", candidate: { seg: seg }, distPx: 1 };
+}
+
+test("parseResults keeps a well-formed click of every kind, drops a malformed one", function () {
+  var parsed = Calibration.parseResults(
+    body(null, {
+      clicks: [
+        click({ id: "a", kind: "anchor" }),
+        click({ id: "b", kind: "seam_toggle", lat: undefined, lon: undefined }),
+        click({ id: "c", kind: "seed" }),
+        click({ id: "d", kind: "check" }),
+        click({ id: "e", kind: "navaid" }),
+        click({ id: "f", kind: "anchor", px: [NaN, 1] }), // non-finite px
+        click({ id: "g", kind: "anchor", lat: 36.5 }), // fractional lat on a crossing kind
+        { id: "h", kind: "bogus", px: [1, 2] }, // unknown kind
+        click({ id: "i", kind: "seam_toggle" }) // edge click never carries lat/lon anyway
+      ]
+    })
+  );
+  assert.deepEqual(
+    parsed.clicks.map(function (c) {
+      return c.id;
+    }),
+    ["a", "b", "c", "d", "e", "i"]
+  );
+});
+
+test("parseResults parses clicks even when results is null (chart changed, or none yet)", function () {
+  var parsed = Calibration.parseResults(body(null, { clicks: [click()] }));
+  assert.equal(parsed.clicks.length, 1);
+  assert.equal(parsed.sheets.length, 0);
+});
+
+test("crossingClickFor: the latest matching click wins, a different crossing or kind is ignored", function () {
+  var clicks = [
+    click({ id: "old", lat: 36, lon: 37, px: [1, 1] }),
+    click({ id: "other-crossing", lat: 36, lon: 38, px: [2, 2] }),
+    click({ id: "new", lat: 36, lon: 37, px: [3, 3] })
+  ];
+  var found = Calibration.crossingClickFor(clicks, 36, 37);
+  assert.equal(found.id, "new");
+  assert.equal(Calibration.crossingClickFor(clicks, 1, 1), null);
+});
+
+test("crossingVisual: the dot colour is derived from the clicks list", function () {
+  var crossing = { lat: 36, lon: 37, px: [100, 100] };
+  var untouched = Calibration.crossingVisual(crossing, [], null);
+  assert.equal(untouched.state, "untouched");
+  var withOtherClick = Calibration.crossingVisual(crossing, [click({ lat: 36, lon: 38 })], null);
+  assert.equal(withOtherClick.state, "untouched"); // a click on a different crossing never colours this one
+  var corrected = Calibration.crossingVisual(crossing, [click({ lat: 36, lon: 37, px: [55, 66] })], null);
+  assert.equal(corrected.state, "corrected");
+  assert.deepEqual(corrected.anchorPx, [55, 66]);
+});
+
+test("crossingVisual: a flagged dot reads flagged even with a correction already on record", function () {
+  var crossing = { lat: 36, lon: 37, px: [100, 100] };
+  var visual = Calibration.crossingVisual(crossing, [click({ lat: 36, lon: 37 })], { lat: 36, lon: 37 });
+  assert.equal(visual.state, "flagged");
+  var otherFlagged = Calibration.crossingVisual(crossing, [], { lat: 1, lon: 2 });
+  assert.equal(otherFlagged.state, "untouched"); // flagged elsewhere does not touch this dot
+});
+
+test("decideTap: flag an untouched crossing dot, then place its real crossing on the next tap", function () {
+  var crossing = { lat: 36, lon: 37 };
+  var flagDecision = Calibration.decideTap(false, null, crossingHit(crossing), [10, 20]);
+  assert.deepEqual(flagDecision, { action: "flag", lat: 36, lon: 37 });
+  var placeDecision = Calibration.decideTap(false, { lat: 36, lon: 37 }, null, [30, 40]);
+  assert.deepEqual(placeDecision, { action: "place", lat: 36, lon: 37, px: [30, 40] });
+});
+
+test("decideTap: tapping the flagged dot again cancels the flag", function () {
+  var flagged = { lat: 36, lon: 37 };
+  var decision = Calibration.decideTap(false, flagged, crossingHit({ lat: 36, lon: 37 }), [30, 40]);
+  assert.deepEqual(decision, { action: "cancel" });
+  // Hitting a *different* crossing while flagged still places, never flags the new one.
+  var placeInstead = Calibration.decideTap(false, flagged, crossingHit({ lat: 1, lon: 2 }), [30, 40]);
+  assert.deepEqual(placeInstead, { action: "place", lat: 36, lon: 37, px: [30, 40] });
+});
+
+test("decideTap: a drag is ignored, even while a dot is flagged and lands back on it", function () {
+  var flagged = { lat: 36, lon: 37 };
+  assert.equal(Calibration.decideTap(true, flagged, crossingHit(flagged), [30, 40]), null);
+  assert.equal(Calibration.decideTap(true, null, segmentHit({ id: "m37:35", override: null }), [30, 40]), null);
+  assert.equal(Calibration.decideTap(true, null, null, [30, 40]), null);
+});
+
+test("decideTap: a flagged dot takes precedence over a seam line underneath", function () {
+  var flagged = { lat: 36, lon: 37 };
+  var decision = Calibration.decideTap(false, flagged, segmentHit({ id: "m37:35", override: null }), [30, 40]);
+  assert.deepEqual(decision, { action: "place", lat: 36, lon: 37, px: [30, 40] });
+});
+
+test("decideTap: unflagged, a seam hit toggles and a miss is a no-op", function () {
+  var toggled = Calibration.decideTap(false, null, segmentHit({ id: "m37:35", override: null }), [30, 40]);
+  assert.deepEqual(toggled, { action: "toggle_seam", edge: "m37:35", override: "seam", px: [30, 40] });
+  assert.equal(Calibration.decideTap(false, null, null, [30, 40]), null);
+});
+
+test("anchorClickIds: only the anchor clicks, seam toggles and other kinds left out", function () {
+  var clicks = [
+    click({ id: "a", kind: "anchor" }),
+    click({ id: "b", kind: "seam_toggle" }),
+    click({ id: "c", kind: "seed" }),
+    click({ id: "d", kind: "anchor" })
+  ];
+  assert.deepEqual(Calibration.anchorClickIds(clicks), ["a", "d"]);
 });
