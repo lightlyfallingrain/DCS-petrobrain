@@ -1672,3 +1672,79 @@ in the places that state U95/U97 and A1, not a wrong design choice.
   home is Stage 7's `left_yaw`, which is scoped to slow flight and hover. Should Stage 7's entry say explicitly
   whether that cell will also cover the at-speed case (100–135 km/h) that card 10 row 2 is testing cautiously,
   or does the pedal line (D12-1) need its own stage/card number instead of riding on Stage 7?
+
+## Amendment 13, 2026-12-11
+
+Checked against `plans/flight-law-one-law/plan.md` section 1.23 (Stage 6, 250–280 km/h) at the branch tip,
+U103 ("U103 - yes", answered 2026-12-11), and the Decisions block's "Amendment 13, 2026-12-08 (open)" note.
+The expectation checked is **OL15** — *"He never aims above 280 km/h IAS, whatever set it, a take at 290
+included; excess returns slowly and smoothly"* — which this goal check's own text already marked as having
+"no home but here" for the one unbuilt case (an unspoken take).
+
+**Verdict:** ALIGNED.
+
+| expectation | stage | status |
+|---|---|---|
+| OL15: never aims above 280 km/h, whatever set it | 1.23 (3) D13-1, `M.speed_goal_bounded` read by `step_references` (every step, every source), `init_at_take` (a take's seed), `in_band_speed` | met — one function, three readers, no second copy of the bound (grepped at `a97bf591`: the stored goal's only writers are `init_at_take` and the shared `law_apply_goal`). Test (ce) sweeps every source (stored goal, take, unpark seed, the break's speed goal, `speed_lift` with ground asking) and pins "at or under 280 km/h on every step," with a counterfactual that fails if the bound line is removed |
+| OL15: a take at 290 km/h included | 1.23 (3), (4), (5) row 6; test (cf) | met — `init_at_take` stores the bounded 280 km/h goal from the take's first step; test (cf) takes at 290, 300 and 320 km/h; card 11 row 6 flies it live, the user holding 285–295 km/h before handing over |
+| OL15: excess returns slowly and smoothly | D13-1 (`ref_spd` row: "starts at the speed flown... reaches the bound by its own S-curve, so no control steps") | met — the existing `speed_accel_cap_mps2` (0.8 m/s², U80) is reused, not a new pace; bench measured 290→281 km/h in 5.7 s, nose 4.6° up at most, no control step; card 11's go criteria (row 6) pin the same shape in flight (slowing at no more than 0.8 m/s², not under 275 km/h after) |
+| OL15's own "not built" gap (an unspoken take is uncapped today) | D13-1 | met — the bound is on `init_at_take` itself, so it applies to the speed flown at the moment of hand-over regardless of whether a speed was ever spoken; this is the exact case the 2026-12-04 goal check flagged as homeless |
+| U103 (does he say the speed on a take above the bound) | D13-3, test (cj); body-layer `decide_carried_value_speech`, `TAKE_OVER_CAP_SAID_KMH` | met — answered yes 2026-12-11, built behind the answer, reuses the existing unpark line verbatim, gated at 5 km/h above the bound (declared through `tuning.py`, range stated), fires once, and is silent on a missing/non-finite measured speed |
+
+### How amendment 13 interacts with amendment 12a (the 135 km/h floor and lift)
+
+Amendment 12a's D9-6 (the ground's floor, now 135 km/h) and D12-10 (the ground's speed lift, raising toward
+`best_climb_kmh` = 135 km/h) both write `speed_goal_flown_mps`, never `speed_goal_mps` (the stored goal).
+Amendment 13's D13-1 bounds the stored goal first, in `step_references`'s first line, before either of those
+reads it. The plan states the two cannot collide algebraically — D9-6 only lowers, D12-10 only raises toward
+135 km/h, and 135 is far inside the 280 km/h ceiling — and 1.23 (1)'s own table says so in as many words
+("neither can pass the bound"). Test (ce) exercises this directly: `speed_lift` on with a command of
+100 km/h and `best_climb_kmh` at 280 km/h on ground that asks, checked against the same 280 km/h bound. No
+finding: the two bounds sit on opposite, non-overlapping ends of the speed range, and the plan proves rather
+than asserts the non-interaction.
+
+### How amendment 13 interacts with amendment 11 (link-lost hand-back)
+
+Amendment 11's D11-1 hands back control (`release_take("link_lost")`) when a take is active and the lease
+from body-layer is stale for more than `link_lost_handback_s` (5 s). Amendment 13's bound lives entirely in
+`flight_law_one.lua` on the aircraft-layer side and reads no link-dependent state (`cfg`, `limits`, the
+stored goal are all local); D11-1 reads only the lease timestamp. The two mechanisms do not share a variable
+or a branch, and neither changes what the other means.
+
+One scenario is worth naming rather than treating as covered by silence: card 11 row 6 has the user hand
+over above 280 km/h, which starts the bounded S-curve deceleration (up to 15 s, D13-1/test (cf)). If the
+link drops for more than 5 s during that window, D11-1 fires mid-deceleration and hands back to the player
+while the aircraft is still slowing toward 280 km/h. This is not a defect — the controls are mid-S-curve, not
+mid-step (D13-1's own "no control steps" holds throughout), and OL17 already covers what a hand-back may do
+to the nose and bank, independent of what speed change is in progress. It is the same shape amendment 11
+already disclosed for the urgent line ("cannot be heard with the link down... said here so nobody expects to
+hear it"): D13-3's new *"Speed two eight zero"* line depends on the same link to be spoken at all, and 1.23's
+own Risks (6) does not name this parallel. Not a finding against OL15 or U103 — the line is cosmetic, not a
+control input — but the plan's silence here is the same shape the parked-mechanism findings in the amendment
+12a check were raised for, so it is flagged as a one-line gap rather than let through as "obviously fine."
+
+| amendment | earlier decision/mechanism touched | meaning changed in flight? | finding |
+|---|---|---|---|
+| 13 (D13-1, the 280 km/h bound on `speed_goal_mps`) | 12a's D9-6/D12-10 (135 km/h floor and lift on `speed_goal_flown_mps`) | no — different field, non-overlapping ranges, proven and tested (ce) | none |
+| 13 (D13-1) | 11's D11-1 (link-lost hand-back on the lease timestamp) | no — no shared state; a take above 280 is just one more "take active" case D11-1 already covers generically | none |
+| 13 (D13-3, the new speech line) | 11's own disclosed limitation (the urgent line is silent with the link down) | no behaviour change, but the same limitation now applies to a second line without being named alongside it | Finding 1 below (minor) |
+
+### Findings
+
+1. **D13-3's speech line shares the urgent line's link-dependency, undisclosed.** Lens: non-obvious case.
+   - Assumption: a new voice line added in body-layer behaves independently of amendment 11's link-loss
+     disclosure, which named only the existing urgent line ("You have controls!").
+   - In the sim: if the link is down when the player hands over above 280 km/h, body-layer cannot receive the
+     telemetry that would trigger *"Speed two eight zero"* any more than it could speak the urgent line — the
+     same silent gap, on a second line.
+   - The pilot would see: nothing said, same as if the link were healthy and the take were under 5 km/h above
+     the bound — indistinguishable from the ordinary "no line needed" case, which is the point of the urgent
+     line's own disclosure ("said here so nobody expects to hear it").
+   - Grounded in: 1.21's own text; D13-3's text, which does not mention the link at all.
+   - Suggests: one line in 1.23 (6) or in D13-3 itself, noting the line is link-dependent like the urgent line
+     — cheap, and keeps the two disclosures in the same place a reader would look for them.
+
+### Questions for the user
+
+- None — U103 is answered and OL15 traces cleanly. The link-dependency gap above is a documentation note, not
+  a decision point.
