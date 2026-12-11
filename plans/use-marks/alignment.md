@@ -210,3 +210,75 @@ The four concerns were reported to the user in the same message as things the pl
 a bounded scan that ends by itself and resumes the previous scan (build on "look", not the
 sector-scan task); "clear" only for ground he could see; a heading goal that follows the mark;
 and no aiming back at the mark once it is passed.
+
+## Plan check — 2026-12-11
+
+**Verdict:** CONCERNS. The four named concerns from the goal check are each explicitly addressed
+by name in the plan (table below), and every settled answer and Amendment 1 item traces to a
+Decision. Two narrow points are worth the user's word before Implementer, neither large enough to
+call the plan misaligned.
+
+| expectation | stage | status |
+|---|---|---|
+| E1 — scan mark at once, circle stays on the ground as aircraft moves | D1 (wedge recomputed every poll from live ownship position); Stage 3 | met |
+| E2 — "unable, beyond range" / "unable, no mark N" at once, carries on | D2 (reach check); Amendment 1 (no-mark wording); Stage 3 tests | met, see Finding 2 on the terrain clause |
+| E3 — scan ends by itself, resumes previous scan unprompted | Finding 1 → D1/Stage 3 ("resumes previous state on completion exactly like look") | met |
+| E4 — reports what it found: contacts, or "mark N clear"; "clear" only for ground seen | D4 (probe tri-state → clear / partly hidden); Amendment 1 wording | met for the honesty condition, see Finding 1 on the ordering |
+| E5 — a found contact does not end the scan; reports, then finishes the circle | diagram (`found contact → report once, keep sweeping → …`) | met |
+| E6 — revisit speaks only on something new, never repeats "mark N clear" | D7 (`reported_contact_ids`; revisit's own speech branch has no clear/partly-hidden wording) | met |
+| E7 — watch goes quiet when out of reach, resumes quietly, never an unprompted "unable" | D6 ("skipped silently… quietly reattempted next cycle, no 'unable'") | met |
+| E8 — turns the short way, compensates wind, holds height/speed, still voice-changeable | D8 (deadband re-issue, `test_fly_to_mark_compensates_drift_before_overflight`, `test_fly_to_mark_turns_short_way`); heading-only by construction | met |
+| E9 — after overflight, holds straight on, under control, no turn-back or orbit | Finding 4 → D8 ("declares CPA… speaks 'over mark N' once, clears the goal, and issues no further heading") | met |
+| E10 — new heading/turn/level-off/"I have controls" ends it; new height/speed does not | Co-moving Fields table (every rule-facing heading/turn/level-off method and both handover paths clear `mark_flight_goal`; no height/speed setter appears in that list) | met, lightly tested — see note below |
+| E11 — scan and fly-to-mark neither start nor stop one another | Stage 6 test (`test_scan_and_fly_to_mark_run_together`); explore notes Q6 ("possible, but as different commands") | met |
+
+### Findings
+
+1. **"Mark N clear" is not suppressed by an earlier contact report in the same scan.** Lens: the
+   pilot would see.
+   - E4 reads as an "or": contacts reported, **or** "mark 5 clear" — the natural cockpit reading
+     is that "clear" means nothing was found.
+   - In the sim: the plan's own diagram allows both — `found contact → report once, keep
+     sweeping → … → fully visible → "mark N clear"` has no branch that skips the clear/partly-
+     hidden line once a contact has already been reported this scan. D4's wording rule is a pure
+     function of the probe tri-state, not of whether a contact was found.
+   - Grounded in: this is inherited, not introduced — `optic_policy._advance_bounded_look`
+     (`body-layer/src/belief/optic_policy.py:2483-2494`) sets `point_clear_label` unconditionally
+     on reaching `POINT_SWEEP_COUNT`, regardless of a contact found mid-sweep; today's "look"
+     already says "<where> clear" after reporting a contact there. The field's own docstring says
+     "nothing found," but nothing in the code enforces that reading.
+   - Suggests: since the plan explicitly mirrors "look" (D3), this will carry over unchanged
+     unless flagged. Worth one line from the user, since "mark N clear" right after "tank, mark
+     5" is the kind of sentence a pilot would ask "wait, which is it?" about.
+
+2. **The Settled "hidden by terrain" cause of "unable, beyond range" is folded into the scan
+   itself, not checked before starting one.** Lens: the envelope.
+   - `alignment.md`'s Settled section names terrain-hiding as one of three causes of "unable,
+     beyond range," alongside range/limits and the player bubble — all three answered as co-equal
+     in the same sentence (Q-R, explore-notes).
+   - In the plan: D2's `reach()` — the gate that actually produces "unable, beyond range" — checks
+     only geometry (eye range, sight envelope/bubble/cone). Terrain visibility is only ever
+     discovered afterwards, by D4's probe sampling during the scan, and even a circle **fully**
+     hidden by terrain comes out as "mark N partly hidden, nothing seen" (D4: "any `False` →
+     partly hidden," no separate wording for all-hidden), never "unable, beyond range."
+   - This is the plan's own resolution of an open assumption the goal check explicitly flagged
+     ("A circle partly in reach… scan the part he can see. Would not: judging by the centre point
+     alone") — and it is arguably the better behaviour: attempting the scan and reporting
+     honestly beats refusing a place the pilot can plainly see on the map because the centre
+     happens to be behind a ridge. But D2 does not say, the way it does for Q1, that this refines
+     the Settled "hidden by terrain" clause — it is silent on the point rather than stating the
+     departure.
+   - Suggests: one line from the user confirming this reading — a terrain-hidden mark is always
+     attempted and reported ("clear" / "partly hidden"), never refused up front with "unable,
+     beyond range" regardless of how completely it is hidden.
+
+### Questions for the user
+
+1. If a tank is found and reported mid-scan, and the rest of the circle turns out fully visible,
+   should Petrovich still say "mark 5 clear" afterwards, or only when nothing was found at all?
+   *(Today's "look" already does this; carrying it into "scan mark" unchanged is the default
+   unless you say otherwise.)*
+2. A mark that is entirely behind a ridge — never visible for a single probe — comes back as
+   "mark 5 partly hidden, nothing seen," the same wording as half-hidden, never "unable, beyond
+   range." Is that the behaviour you want for a fully-hidden mark, or should "unable, beyond
+   range" still apply when nothing in the circle can be seen?
