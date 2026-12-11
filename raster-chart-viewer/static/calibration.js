@@ -16,7 +16,8 @@
 // never itself records a position. It only flags the dot off (recoloured, nothing sent); the next
 // tap anywhere -- hit or not, including a seam line underneath, which this takes precedence over
 // -- places the real crossing there (`POST .../clicks` `anchor`) and clears the flag. Tapping the
-// same flagged dot again cancels the flag instead. A dot with an `anchor` click already on record
+// flagged dot itself again places its crossing right there (for one printed under its dot); Esc
+// cancels a flag. A dot with an `anchor` click already on record
 // (any kind labelling that lat/lon, in fact) draws in a third, "corrected" colour with its placed
 // marker and a thin line back to the prediction -- derived each poll from the clicks list, so it
 // survives a reload and an Undo removing it. "Reset dots" (`DELETE .../clicks/<id>`, once per
@@ -534,8 +535,13 @@
   // flagged, so tapping the *same* flagged dot again is distinguishable from tapping anything
   // else), and the chart-px point of the tap itself (`chartPx`). Returns one of:
   //   null                                           -- a drag, or an unflagged tap that hit nothing
-  //   {action: "cancel"}                              -- tapped the flagged dot again
-  //   {action: "place", lat, lon, px}                 -- any other tap while a dot is flagged --
+  //   {action: "place", lat, lon, px}                 -- any tap while a dot is flagged, the
+  //                                                       flagged dot itself included: a crossing
+  //                                                       printed right under its dot is placed by
+  //                                                       tapping the dot again (user, 2026-12-11:
+  //                                                       a tap that close "is not registered as
+  //                                                       click away from dot"). Esc cancels a flag
+  //                                                       (keydown listener), not a tap --
   //                                                       this is checked before `hit.kind` is ever
   //                                                       read again, so a seam underneath never
   //                                                       toggles (point 6)
@@ -546,9 +552,6 @@
       return null;
     }
     if (flagged !== null) {
-      if (hit && hit.kind === "crossing" && hit.candidate.crossing.lat === flagged.lat && hit.candidate.crossing.lon === flagged.lon) {
-        return { action: "cancel" };
-      }
       return { action: "place", lat: flagged.lat, lon: flagged.lon, px: chartPx };
     }
     if (!hit) {
@@ -985,7 +988,8 @@
       // One release, validated (`decideTap`): toggle the nearest visible segment's seam override,
       // flag a predicted crossing dot off, place the real crossing for an already-flagged dot
       // (`POST .../clicks` `anchor`, labelled from that dot's own predicted lat/lon -- nothing is
-      // typed), or cancel the flag. `moved` is the press's own tap-vs-drag verdict; passed through
+      // typed). Esc cancels a flag (the keydown listener below). `moved` is the press's own
+      // tap-vs-drag verdict; passed through
       // rather than filtered out above `decideTap` is the single place that decision is made. No-op
       // off the mosaic.
       function handleTap(screenPoint, moved) {
@@ -1002,11 +1006,6 @@
         if (!decision) {
           return;
         }
-        if (decision.action === "cancel") {
-          state.flagged = null;
-          redraw();
-          return;
-        }
         if (decision.action === "flag") {
           state.flagged = { lat: decision.lat, lon: decision.lon };
           redraw();
@@ -1020,6 +1019,15 @@
         }
         sendClick({ kind: "seam_toggle", edge: decision.edge, override: decision.override, px: decision.px });
       }
+
+      // Esc drops a flagged dot without placing anything. A tap never cancels, since a tap on the
+      // flagged dot itself places its crossing there (`decideTap`).
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && state.flagged !== null) {
+          state.flagged = null;
+          redraw();
+        }
+      });
 
       // Stage 2.3: tap capture rides the same OpenSeadragon canvas-press/-drag/-release events
       // drawing.js listens to (module comment above) -- never a raw DOM pointer listener, and

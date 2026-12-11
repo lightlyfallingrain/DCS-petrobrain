@@ -409,13 +409,12 @@ test("decideTap: flag an untouched crossing dot, then place its real crossing on
   assert.deepEqual(placeDecision, { action: "place", lat: 36, lon: 37, px: [30, 40] });
 });
 
-test("decideTap: tapping the flagged dot again cancels the flag", function () {
+test("decideTap: tapping the flagged dot itself places its crossing at the tap", function () {
   var flagged = { lat: 36, lon: 37 };
   var decision = Calibration.decideTap(false, flagged, crossingHit({ lat: 36, lon: 37 }), [30, 40]);
-  assert.deepEqual(decision, { action: "cancel" });
-  // Hitting a *different* crossing while flagged still places, never flags the new one.
-  var placeInstead = Calibration.decideTap(false, flagged, crossingHit({ lat: 1, lon: 2 }), [30, 40]);
-  assert.deepEqual(placeInstead, { action: "place", lat: 36, lon: 37, px: [30, 40] });
+  assert.deepEqual(decision, { action: "place", lat: 36, lon: 37, px: [30, 40] });
+  var otherDot = Calibration.decideTap(false, flagged, crossingHit({ lat: 1, lon: 2 }), [31, 41]);
+  assert.deepEqual(otherDot, { action: "place", lat: 36, lon: 37, px: [31, 41] });
 });
 
 test("decideTap: a drag is ignored, even while a dot is flagged and lands back on it", function () {
