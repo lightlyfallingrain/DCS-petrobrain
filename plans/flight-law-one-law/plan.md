@@ -6458,6 +6458,15 @@ does for a missing `left`. One-sided: with the left pedal on its stop a lower co
 so that side gives no line. At 100 km/h and up D12-1 stays parked as the user decided (2026-12-08); this line
 is silent there by its fade.
 
+**The lowering's sink bound (U105, *"keep the descend rate within limit"*; main-loop note after the plan check of
+2026-12-11, alignment Finding 1).** The downward side of `line_ped` is bounded on the result, not only gated by
+the band: while `line_ped < 0`, it is scaled by `sink_room = clamp((sink_max(V) − sink_now) ÷ sink_fade, 0, 1)`,
+where `sink_max(V)` is the sink bound by speed the height plan already uses (2.5 m/s at hover) and `sink_fade`
+**0.5 m/s** (first cut). So the lowering stops before the sink reaches the limit, whatever the pedal asks.
+Built as part of D14-7, with a test: a pedal on its stop in a hover never brings a sink over `sink_max(V)` in
+the toy, and with `sink_room` forced to 1 the same case passes it (counterfactual). Card 12 row B6's "sink never
+over 2.5 m/s" then checks a built bound.
+
 *D14-8. Speed up for control (answers 3, 4, a, b; U104).* **One trigger:** under 60 km/h IAS, for
 `yaw_out_s` **1.0 s** (first cut, range 0.5 to 2 s) without a break: pedal left at or under 0.05 **and** one
 of (a) the nose more than `yaw_out_heading_deg` **5°** (first cut; the same 5° card 10 used) left of the
@@ -6691,6 +6700,9 @@ density are ignored; B8 (b) reads a low hover as flown), the collective and peda
 
 **(9) Risks and unknowns**
 
+- **"Unable to maintain hover. Speed six zero." needs the link to body-layer**, like the urgent line
+  (amendment 11) and *"Speed two eight zero."* (D13-3): with the link down he hands back after 5 s and says
+  nothing. (Main-loop note, plan check 2026-12-11, Finding 2.)
 - **The stick's and the lift's cells are unmeasured under 50 km/h.** The solve has flown from 100 km/h up.
   If card 12 part A3 shows the cells off by more than the 0.7 to 1.5 window, part B waits for the fitted
   values; that is a one-value change per cell, as functions of speed.
