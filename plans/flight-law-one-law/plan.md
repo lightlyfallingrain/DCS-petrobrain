@@ -6118,6 +6118,13 @@ pedal-stop line of amendment 12; its rest ladder gives Stage 8 the numbers to ju
 when the old law goes; and answers 1, 2 and 11 decide whether `[[BL-B144]]` is a separate build or part of
 Stage 7.
 
+**Explore answers, 2026-12-11 (user, verbatim; questions 1 to 4 of 1.24).**
+
+1. *"stability in pitch, bank, yaw, alt. Ground speed 0 or whatever user set goals require."*
+2. *"default: radar alt. If player specifies 'barometric' then barometric alt. -> normal altitude behaviour"*
+3. *"nose to user set heading. If unable to maintain, speed up for control."*
+4. *"speed up for control"*
+
 ### 2. What is not a rule any more
 
 By the inventory's section 5 groups (114 rules; the break's own rules already left with the simple break).
