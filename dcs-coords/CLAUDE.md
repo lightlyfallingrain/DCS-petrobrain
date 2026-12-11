@@ -72,6 +72,9 @@ dcs-coords` first — then use `-e ".[arrays]"`.)
   re-derived; see `world-model/research/` for the dated findings behind each entry.
 - `src/dcs_coords/mgrs.py` — `wgs84_to_mgrs`, `mgrs_to_wgs84`, `wgs84_to_utm`/`utm_to_wgs84` (the
   forced-zone pair a chart fit needs near a zone boundary).
+- `src/dcs_coords/snail.py` — snail grid references on the MGRS 100 km squares (user, 2026-12-11):
+  `dcs_to_snail`/`snail_to_dcs`, `mgrs_to_snail`/`snail_to_mgrs`; 3 x 3 clockwise spiral, origin the
+  square's south-west corner, a reference names its cell's centre.
 - `src/dcs_coords/arrays.py` — `dcs_to_wgs84_array`, the one numpy-dependent module.
 - `tests/` — control-point/round-trip tests against independently known references, not against
   the code's own output. World-model-specific integration tests (e.g. `describe_position` carrying
