@@ -378,3 +378,25 @@ The diagrams were published for review with the main loop's one correction and f
   scan that gets too few probes reports "partly hidden" rather than waiting.
 - **Fly-to-mark readback:** "Turning to mark N, heading HHH" (digits spoken as elsewhere), once,
   at the start.
+
+### Amendment 2 (plan-check findings, user answers 2026-12-11)
+
+Asked (plan check, `alignment.md` "Plan check"): (1) after a contact was reported during the scan,
+does it still end "mark N clear"? suggestion: no closing line; (2) whole circle hidden by terrain:
+suggestion: check terrain before starting and answer "unable, beyond range" when none of the circle
+is visible, "partly hidden" only for a partly hidden circle. User, verbatim:
+
+> *"1 - "Mark N scan complete, keeping an eye on it"*
+> *2 - approved"*
+
+So:
+
+- **Closing line after a scan in which he reported something:** "Mark N scan complete, keeping an
+  eye on it." (main-loop reading: this replaces the suggested silence; a scan that found nothing
+  still ends "mark N clear" or "mark N partly hidden, nothing seen", both settled earlier). Do not
+  inherit `optic_policy._advance_bounded_look`'s unconditional clear label for the mark scan.
+- **Terrain is part of the reach check, before the scan starts** (D2 widened): when none of the
+  circle is visible by DCS line of sight, "unable, beyond range" at once, as the settled Q-R
+  definition says; partly hidden circles scan as planned. Within U3's budget: if the probes needed
+  for this check cannot all be had at once, start the scan and let D4 decide ("partly hidden"),
+  never refuse on missing probes.
