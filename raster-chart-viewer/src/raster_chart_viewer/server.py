@@ -438,7 +438,9 @@ def _make_handler(
         def _read_json_body(self, max_bytes: int = BODY_MAX_BYTES) -> Any:
             """Reads and parses the request body, applying the same
             bounds every HQ route needs: a `Content-Length` that is
-            missing, not an integer, or over `BODY_MAX_BYTES` is 400
+            missing, not an integer, or over `max_bytes` (default
+            `BODY_MAX_BYTES`; the calibration results route passes its own
+            larger cap) is 400
             (never read unboundedly); `NaN`/`Infinity`/`-Infinity`
             tokens are refused by `_reject_json_constants`, the same
             400 path as malformed JSON. Returns `None` and has already
