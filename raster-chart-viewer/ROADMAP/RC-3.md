@@ -639,6 +639,13 @@
   the top bar. Checks: `node --test` 243/243, `test_server.py` 13/13, headless page loads against a
   live server (Syria 64m without the bar, Kola). **Live:** `#needs-flight` on `main`.
 
+  ## Snail grid overlay — DONE 2026-12-11, merged to main as `78fa2827`
+
+  `feature/rc3-snail-grid`, lightweight workflow. `toolbox-spec.md` U57-U59: the MGRS grid tool's
+  100 km square split into 3x3 major (thick) and 9x9 sub-squares (thin), red guidelines, black
+  edge, no labels, no edge ticks; a variant of `grid.js`, below the MGRS grid in the toolbox.
+  Checks: `node --test` 243/243; headless renders. **Live:** `#needs-flight` on `main`.
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
