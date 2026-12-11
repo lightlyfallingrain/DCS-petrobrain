@@ -215,3 +215,82 @@ examine, not a plan deviation from an answered expectation.
 None beyond what the goal check already carries forward (the Kola duplicate-zone case, R3; the
 F10-ruler-north question, Finding 4) — neither blocks this plan, both are already named and
 accepted as v1 limitations.
+
+## Plan check — Amendment 2 — 2026-12-11
+
+**Verdict:** CONCERNS
+
+Two amendments now on file (Amendment 1, Amendment 2), plus U28 and three implementer departures
+recorded in `implementation.md`. Per-amendment trace and the whole-plan interaction check both
+below. The one real concern is a disclosed implementer departure, not an amendment itself: the
+mark readback skips the busy-channel deferral `body-layer/CLAUDE.md` names `mark_target` for by
+name — correctly flagged, test-pinned, and already "recommended accepting" by the main loop, but
+it is a cockpit-audible risk the goal check never saw and the user has not yet been asked about
+directly.
+
+| expectation | stage | status |
+|---|---|---|
+| E1 | Stage 3 ring buffer/`ownship_at_or_before`, U28's fallback chain (`t_ptt_release_wall` → `t_wall` → live sample) | met — "close enough" (user, 2026-12-11) answers the goal check's own latency-drift concern directly; D1's `y=None` unaffected |
+| E2 | D4/Stage 4 `offset_from_mark`, Amendment 2 Fix 1+2 | met, strengthened — Amendment 1's digit-concatenation/decimal distinction was *unreachable* before Amendment 2 (a literal "." was stripped before any slot saw it, and a bearing+distance digit run with no separator could never match at all); both are now the real, tested behaviour rather than a documented-but-broken rule |
+| E3 | D7 (REVISED), Stage 4 `resolve_snail` | met — untouched by either amendment |
+| E4 | D2, Stage 5 `marks.lua` (`"mark " .. digits(r.index) .. "."`,  all five forms) | met on content; **see Finding 1** on delivery — content is right, but the readback is no longer deferred while `CalloutScheduler.busy_until_sim` is modeled busy, for any of the five forms, where `mark_target` previously was |
+| E5 | D9, `unable()` reasons, Amendment 2's two grammar fixes both land as "say again" (non-match), not "unable" | met — a malformed decimal or an unseparated bearing+distance run that still fails to parse is "not understood," matching E5's split; the two now-working forms are matched, not mis-sorted into the wrong failure |
+| E6 | `MissionMemory.append`'s index-minting invariant, unchanged | met |
+| E7 | D2/D3, Stage 5 port, implementer departure 1 (`mark.target_referent`) | met, and the departure is itself in service of E7: the plan's own illustrative Lua snippet would have silently dropped "mark it"/"mark that" (`[[BL-B102]]`'s referent form), which is exactly an old wording ceasing to work. Verified wired end to end: `command_matcher._parse_mark_slots` → `MatchResult(token="mark_target", slots={"referent": True, ...})` → `handle_command`'s `elif token in self.enabled_rule_ids` → `_handle_rule` → Lua's `if s.referent then mark.target_referent(...)` → `CrewConsole.mark_referent_target_id` → `_resolve_referent_target`. Not a dead end (checked against the BL-16 HVRT-unreachable shape in memory) |
+| E8 | D1 | met |
+
+### Findings
+
+1. **The mark readback is no longer deferred under a busy callout channel, for all five forms.**
+   Lens: crew sense / the pilot would see.
+   - **Assumption:** D2's "one readback, `mark N`" is about content; nothing in the goal check or
+     plan says anything about *when* it is allowed to speak.
+   - **In the sim:** `body-layer/CLAUDE.md` (line 176) names `mark_target` explicitly in its list of
+     readbacks deferred while `CalloutScheduler.busy_until_sim` is modeled busy. Stage 5 moved
+     `mark_target` (and the four other mark forms) onto the "always"-category Lua-rule dispatch
+     branch in `handle_command`, which has no generic deferral equivalent — only
+     `flight_control*`/`flight_handover` categories get one (`pending_flight_readback_lines`), per
+     the implementer's own disclosure.
+   - **The pilot would see:** he says "mark 5" while Petrovich is mid-sentence on something else
+     (a scan report, a contact callout) and the two lines either overlap, talk over each other, or
+     the mark readback gets dropped by whatever TTS-concurrency behaviour exists — he may not
+     reliably hear "mark 5" at all, which is exactly the content E4 says must reach him.
+   - **Grounded in:** `implementation.md`'s own "Known gaps" entry, which names the CLAUDE.md
+     paragraph, the test that pins the gap
+     (`test_mark_rule_dispatch_is_not_deferred_by_the_busy_channel`), and the main loop's own note
+     that it is "recommended accepting."
+   - **Suggests:** this is a real, if probably infrequent, cockpit regression from
+     `mark_target`'s pre-BL-19 behaviour, correctly surfaced rather than built around. It is not a
+     reason to block the plan — the fix (a generic deferral path for `"always"`-category rules) is
+     a materially bigger change than this plan asked for, exactly as the implementer says — but it
+     is the kind of thing only the user can accept for a mark readback specifically, since a missed
+     or overlapped "mark N" is worse for a mark than for most other readbacks: there is no retry
+     word ("say again" undoes a misheard command, but nothing asks Petrovich to repeat a dropped
+     answer here).
+
+### Questions for the user
+
+- Petrovich's "mark N" answer can now be spoken while he is already talking (overlapping or
+  talked over), for all five mark forms — this previously could not happen for `mark_target`.
+  Acceptable for now, with a backlog item for a generic deferral path on `"always"`-category rules,
+  or does a mark readback specifically need to wait its turn before BL-19 ships?
+
+## Whole-plan check — 2026-12-11
+
+**Verdict:** CONCERNS (same finding as above; no new interaction-shaped defect found)
+
+| amendment / mechanism | earlier decision touched | meaning changed? | finding |
+|---|---|---|---|
+| Amendment 1 — distance digit-concatenation ("1 5 km" = 15,000 m; "point"/"." = decimal) | Stage 1's original distance slot | narrows an ambiguous spec to one rule | none — self-contained |
+| Amendment 1 — D7 revised (enumerate every theatre `(zone, band)` for snail) | D6's zone-collision finding, D7 original (ownship-zone-only) | yes — supersedes D7, correctly struck not deleted | none — resolves a real cross-zone bug (Caucasus Kobuleti/Kutaisi), tested |
+| U26/U27 (Amendment 1) | D9 (dynamic unable), Stage 1's distance ceiling | no — both confirm the plan's own recommendation | none |
+| U28 (mid-Stage-3, "close enough") | the goal check's own open assumption on PTT-release timing precision | loosens precision requirement from "exact" to "a few seconds" | none — directly answers a named concern, not a new one |
+| Amendment 2 Fix 1 — `normalize_for_match` rewrites a genuine decimal dot to "point" | Amendment 1's distance semantics (was spec-only, unreachable) | makes Amendment 1 real | none — regression-tested against the pre-existing "1.8.0" bearing-chain case |
+| Amendment 2 Fix 2 — `_consume_heading` truncates to 3 digits + splices remainder; `match_pattern_with_ratio` copies its word list | D5 ("heading slot type reused unchanged"), every other caller of the `heading` slot (`turn_heading_relative`, `scan_bearing_deg`, etc.) | yes, mechanically — a shared slot-consuming function used well outside this feature now behaves differently on an adjacent digit run | **caught by the implementer, not by this check**: a first attempt (widening the bearing-digit explosion to also fire after "heading") broke `test_heading_alone_without_the_verb_does_not_match`, found only by running the *full* audio-adapter suite, not the fast/targeted set. The shipped fix avoids that path entirely and the full suite now passes. No open finding, but this is the one place in this plan where "amendment touches a shared mechanism outside its own feature" actually happened — exactly the shape the whole-plan check exists to catch, and it was caught before this check ran |
+| Implementer departure 1 — `mark.target_referent` | U26 ("no new pronoun/referent handling" for `mark_target`) | no — U26's own wording already assumed the referent case is "covered separately"; this departure builds that separate coverage, consistent with U26 rather than against it | none |
+| Implementer departure 3 (known gap) — mark readback skips busy-channel deferral | `body-layer/CLAUDE.md`'s named deferral list (`mark_target` specifically), E4 | yes — a documented existing behaviour for `mark_target` is now absent for all five mark forms | **Finding 1 above** |
+
+No BL-16-shaped compounding defect (two separately-sound mechanisms combining into an unbounded or
+mis-scoped protective branch) was found — this plan has no protective/routine branch split to
+begin with. The one genuine cross-mechanism risk (Amendment 2 Fix 2 touching the shared `heading`
+slot) was already caught and closed by the implementer's own full-suite run before this check.
