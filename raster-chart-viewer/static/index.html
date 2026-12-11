@@ -288,7 +288,8 @@
   <canvas id="harppi-preview" class="tool-preview"></canvas>
   <canvas id="rose-preview" class="tool-preview"></canvas>
   <canvas id="grid-preview" class="tool-preview" title="MGRS grid overlay, 100 km (Shift- or right-drag to turn it)"></canvas>
-  <canvas id="clear-tools-btn" class="trash-pick" title="Clear tools: remove every ruler, harppi, rose and grid from the map"></canvas>
+  <canvas id="snail-preview" class="tool-preview" title="Snail grid overlay, 100 km in 9 x 9 (Shift- or right-drag to turn it)"></canvas>
+  <canvas id="clear-tools-btn" class="trash-pick" title="Clear tools: remove every ruler, harppi, rose and grid overlays from the map"></canvas>
 </div>
 
 <script src="openseadragon/openseadragon.min.js"></script>
@@ -480,12 +481,14 @@ var roseController = PetrobrainRose.createController({
 // U50 (user, 2026-12-10: "Add one map tool: MGRS grid overlay"; "put this below rose"): a
 // 100 km square with 10 km lines, labelled, turnable, never resized. grid.js owns it.
 var gridController = PetrobrainGrid.createController({ viewer: viewer, manager: chartTools });
+// U57: the snail grid -- the same tool, 100 km split into 3 x 3 major and 9 x 9 sub-squares.
+var snailController = PetrobrainGrid.createController({ viewer: viewer, manager: chartTools, variant: "snail" });
 
 // RC-3: the toolbox (toolbox-spec.md T1-T3) -- the box only so far, floating over the chart.
 // T8: the harppi and rose pictures at the bottom of the box, redrawn whenever the box is laid
 // out, the config is loaded, or the pen colour changes.
 function drawToolPreviews() {
-  if (typeof rulerController === "undefined" || typeof harppiController === "undefined" || typeof roseController === "undefined" || typeof gridController === "undefined") {
+  if (typeof rulerController === "undefined" || typeof harppiController === "undefined" || typeof roseController === "undefined" || typeof gridController === "undefined" || typeof snailController === "undefined") {
     return; // not built yet (a mode change during start-up)
   }
   drawingController.drawPenPickers();
@@ -493,6 +496,7 @@ function drawToolPreviews() {
   harppiController.drawPreview(document.getElementById("harppi-preview"));
   roseController.drawPreview(document.getElementById("rose-preview"));
   gridController.drawPreview(document.getElementById("grid-preview"));
+  snailController.drawPreview(document.getElementById("snail-preview"));
   PetrobrainToolbox.drawTrashBin(document.getElementById("clear-tools-btn")); // T18
 }
 // T10: pressing a picture takes that tool out, as its button does (T7).
@@ -500,6 +504,7 @@ chartTools.addSpawnSource("ruler", document.getElementById("ruler-preview"));
 chartTools.addSpawnSource("harppi", document.getElementById("harppi-preview"));
 chartTools.addSpawnSource("rose", document.getElementById("rose-preview"));
 chartTools.addSpawnSource("grid", document.getElementById("grid-preview"));
+chartTools.addSpawnSource("snail", document.getElementById("snail-preview"));
 var toolbox = PetrobrainToolbox.createToolbox({
   element: document.getElementById("toolbox"),
   areaElement: document.getElementById("chart-area"),
@@ -874,6 +879,7 @@ function openTier(terrain, tier, keepView) {
       harppiController.onTierOpened(terrain, tier);
       roseController.onTierOpened(terrain, tier);
       gridController.onTierOpened(terrain, tier);
+      snailController.onTierOpened(terrain, tier);
       renderLayers();
       setStatus(terrain + " / " + tier);
     })

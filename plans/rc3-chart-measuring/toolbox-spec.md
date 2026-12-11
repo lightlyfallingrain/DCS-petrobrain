@@ -296,3 +296,13 @@ out, instead of fixed km sizes.
   unknown names fall back to the default with a console warning; the terrain menu follows);
   `?toolbar=0` (also false/no/off/hide) hides the top bar and moves the chart and layer bar up.
   E.g. `/?terrain=Syria&tier=32m&toolbar=0`.
+
+- **U57 — snail grid overlay** (user, 2026-12-11: *"add another grid overlay tool: take the MGRS
+  grid tool, copy and modify to fix the soviet snail grid system ... use MGRS squares as the
+  basis; split them into 9 major squares; split each major square into 9 sub-squares; in
+  practice: horizontal and vertical symmetry, thick guidelines divide section into 3 parts, thin
+  guidelines divide into 9 parts ... no labels"*). Kind `snail`: the MGRS grid tool's 100 km
+  square, frame, grab, turn and 1/5 km edge ticks, with thick lines at the thirds (33.3 km) and
+  thin lines at the ninths (11.1 km), no labels. Built as a variant of `grid.js`
+  (`createController({variant: "snail"})`) rather than a copied file, so the two cannot drift.
+  The edge ticks were kept (a km scale, not labels). Toolbox: below the MGRS grid.
