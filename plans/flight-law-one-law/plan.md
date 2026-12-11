@@ -6138,6 +6138,19 @@ adjustable pedal stops), and questions 5 to 7:
 - 6. *"acceleration, use older model as reference"*
 - 7. *"rarely"*
 
+Remaining questions (descent, SAU, weather; the open hover-command questions of 2026-11-29):
+
+- SAU: *"only if needed, try to get to it without"*
+- Weather: *"ingore"*
+- Descent: *"use older law as reference"*
+- And, for everything slow: *"The older law (on 'main' branch) did hover and slow speed behaviour well. Use that
+  as reference. That way you get many questions answered already."* (Main-loop note: so the hover-command
+  questions of 2026-11-29 (move down's floor, "speed 0" holding the spot, which spot "hold" keeps, combining
+  moves, park/unpark during a move, hover words above 25 km/h) are answered by what today's law does on
+  `main`; amendment 14 reads them off the code and states each, and asks only where today's law has no answer.
+  "Move up" with little right pedal and a held low hover at the pedal stop: speed up straight ahead to 60 km/h
+  (a, 3, 4).)
+
 ### 2. What is not a rule any more
 
 By the inventory's section 5 groups (114 rules; the break's own rules already left with the simple break).
