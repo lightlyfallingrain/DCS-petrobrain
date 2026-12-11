@@ -8,6 +8,7 @@ import math
 
 import pytest
 
+from raster_chart_viewer import chartfit_solve
 from raster_chart_viewer.chartfit_solve import (
     SQUARE_HOLDOUT_SANE_MEDIAN_M,
     AffineParams,
@@ -305,22 +306,22 @@ def _report_with_median_max(
     return ResidualReport(per_point=per_point, overall=overall, by_sheet={}, by_kind={})
 
 
-def test_gate_verdict_passes_within_u6_bounds() -> None:
-    report = _report_with_median_max(median_m=80.0, max_m=150.0, n=12, n_sheets=4)
+def test_gate_verdict_passes_within_u21_bounds() -> None:
+    report = _report_with_median_max(median_m=663.0, max_m=1735.0, n=12, n_sheets=4)
     verdict = gate_verdict(report)
     assert verdict.passed
     assert isinstance(verdict, GateVerdict)
 
 
 def test_gate_verdict_fails_on_median_over_threshold() -> None:
-    report = _report_with_median_max(median_m=150.0, max_m=150.0, n=12, n_sheets=4)
+    report = _report_with_median_max(median_m=1100.0, max_m=1100.0, n=12, n_sheets=4)
     verdict = gate_verdict(report)
     assert not verdict.passed
     assert "median" in verdict.reason
 
 
 def test_gate_verdict_fails_on_max_over_threshold() -> None:
-    report = _report_with_median_max(median_m=50.0, max_m=250.0, n=12, n_sheets=4)
+    report = _report_with_median_max(median_m=500.0, max_m=2500.0, n=12, n_sheets=4)
     verdict = gate_verdict(report)
     assert not verdict.passed
     assert "max" in verdict.reason
@@ -671,3 +672,37 @@ def test_fit_navaid_against_square_residual_matches_known_offset() -> None:
     fit = fit_navaid_against_square(result, navaid_px, actual_xz)
     assert math.isclose(fit.residual_dx_m, 100.0, abs_tol=1e-4)
     assert math.isclose(fit.residual_m, 100.0, abs_tol=1e-4)
+
+
+def _navaid_miss(
+    sheet: str, dx_px: float, dy_px: float
+) -> chartfit_solve.PointResidual:
+    return chartfit_solve.PointResidual(
+        point_id=f"N{dx_px}{dy_px}",
+        kind="navaid",
+        sheet=sheet,
+        predicted_px=(1000.0, 1000.0),
+        actual_px=(1000.0 + dx_px, 1000.0 + dy_px),
+        residual_m=math.hypot(dx_px, dy_px) * 32.0,
+    )
+
+
+def test_sheet_shifts_flags_a_sheet_whose_navaids_all_miss_one_way() -> None:
+    # U21: three navaids each ~700 m east -> shifted; three scattered -> not.
+    points = [
+        _navaid_miss("A", 22.0, 1.0),
+        _navaid_miss("A", 21.0, -2.0),
+        _navaid_miss("A", 23.0, 3.0),
+        _navaid_miss("B", 22.0, 0.0),
+        _navaid_miss("B", -22.0, 1.0),
+        _navaid_miss("B", 0.0, 22.0),
+    ]
+    shifts = chartfit_solve.sheet_shifts(points, 32.0)
+    assert shifts["A"].shifted
+    assert shifts["A"].shift_m == pytest.approx(704.0, abs=5.0)
+    assert not shifts["B"].shifted
+
+
+def test_sheet_shifts_needs_three_points_on_a_sheet() -> None:
+    points = [_navaid_miss("A", 22.0, 0.0), _navaid_miss("A", 22.0, 0.0)]
+    assert not chartfit_solve.sheet_shifts(points, 32.0)["A"].shifted

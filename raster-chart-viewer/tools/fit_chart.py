@@ -2145,29 +2145,34 @@ def render_navaid_gate_svg(
 
 
 def _sheet_coherence(
-    per_point: list[chartfit_solve.PointResidual], median_threshold_m: float
+    per_point: list[chartfit_solve.PointResidual],
+    median_threshold_m: float,
+    metres_per_px: float,
 ) -> dict[str, dict[str, Any]]:
     """U19: a sheet whose own navaids read coherently worse than at
-    least one other sheet's -- the signal the plan describes ("one
-    paper sheet's navaids are coherently off while others pass") is
-    this sheet individually failing the median bar while some other
-    sheet, with its own points, individually clears it. Detection only:
-    this tool cannot re-tap for the user, so a flagged sheet is
-    reported for a human to re-click and re-run, never auto-retried."""
-    by_sheet: dict[str, list[float]] = {}
+    least one other sheet's -- this sheet individually failing the
+    median bar while some other sheet clears it (`flagged`). U21 adds
+    `shifted`: the sheet's navaids all miss the same way (see
+    `chartfit_solve.sheet_shifts`), which fails the gate. Detection only: this tool
+    cannot re-tap for the user, so a flagged sheet is reported for a
+    human to look at, never auto-retried."""
+    by_sheet: dict[str, list[chartfit_solve.PointResidual]] = {}
     for pr in per_point:
-        by_sheet.setdefault(pr.sheet, []).append(pr.residual_m)
+        by_sheet.setdefault(pr.sheet, []).append(pr)
     stats = {
-        sheet: chartfit_solve.ResidualStats.from_values(values)
-        for sheet, values in by_sheet.items()
+        sheet: chartfit_solve.ResidualStats.from_values([p.residual_m for p in prs])
+        for sheet, prs in by_sheet.items()
     }
+    shifts = chartfit_solve.sheet_shifts(per_point, metres_per_px)
     any_clears = any(s.median_m <= median_threshold_m for s in stats.values())
     return {
         sheet: {
             "n": s.n,
             "median_m": s.median_m,
             "max_m": s.max_m,
+            "shift_m": shifts[sheet].shift_m,
             "flagged": any_clears and s.median_m > median_threshold_m,
+            "shifted": shifts[sheet].shifted,
         }
         for sheet, s in stats.items()
     }
@@ -2247,7 +2252,7 @@ def cmd_navaid_gate_report(
             )
         )
 
-    coherence = _sheet_coherence(per_point, median_threshold_m)
+    coherence = _sheet_coherence(per_point, median_threshold_m, metres_per_px)
     by_sheet_stats = {
         sheet: chartfit_solve.ResidualStats.from_values(
             [r["residual_m"] for r in results if r["sheet"] == sheet]
@@ -2270,6 +2275,17 @@ def cmd_navaid_gate_report(
         min_points=min_points,
         min_sheets=min_sheets,
     )
+    shifted = sorted(sheet for sheet, c in coherence.items() if c["shifted"])
+    if verdict.passed and shifted:
+        # U21: one sheet's navaids all missing the same way fails the gate
+        # even when the overall numbers clear the coarse bar.
+        verdict = replace(
+            verdict,
+            passed=False,
+            reason="navaids on sheet(s) "
+            + ", ".join(shifted)
+            + " all miss the same way",
+        )
 
     output = {
         "verdict": {
@@ -2475,8 +2491,14 @@ def _build_parser() -> argparse.ArgumentParser:
     navaid_gate.add_argument(
         "--ring-radius-m", type=float, default=NAVAID_GATE_RING_RADIUS_M
     )
-    navaid_gate.add_argument("--median-threshold-m", type=float, default=100.0)
-    navaid_gate.add_argument("--max-threshold-m", type=float, default=200.0)
+    navaid_gate.add_argument(
+        "--median-threshold-m",
+        type=float,
+        default=chartfit_solve.GATE_MEDIAN_THRESHOLD_M,
+    )
+    navaid_gate.add_argument(
+        "--max-threshold-m", type=float, default=chartfit_solve.GATE_MAX_THRESHOLD_M
+    )
     navaid_gate.add_argument("--min-points", type=int, default=12)
     navaid_gate.add_argument("--min-sheets", type=int, default=4)
     navaid_gate.add_argument("--report-out", type=Path, default=None)

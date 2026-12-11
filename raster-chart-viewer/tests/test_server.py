@@ -668,7 +668,7 @@ def test_put_fit_gate_not_passed_is_409_and_not_written(
         hq_server,
         "PUT",
         "/api/v1/fits/Syria/32m",
-        body=_fit_body(accept_median_m=250.0),
+        body=_fit_body(accept_median_m=1500.0),
     )
     assert status == 409
     assert body["error"] == "gate_not_passed"

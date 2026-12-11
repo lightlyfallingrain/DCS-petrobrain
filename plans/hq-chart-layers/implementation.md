@@ -1911,3 +1911,27 @@ minimums) neither writes nor PUTs anything.
   a symbol against where DCS places the beacon, not the fit. AKR is the extreme case: printed
   7 km from the DCS TACAN.
 - Open for the user: what the gate should test instead.
+
+### On hold, 2026-12-12 — where to resume
+
+The user put RC-4 on hold after U21. State at the hold:
+- **Built (U21):** `chartfit_solve.GATE_MEDIAN_THRESHOLD_M`/`GATE_MAX_THRESHOLD_M` are
+  1000/2000, and the server's `PUT /fits` re-check uses them. `chartfit_solve.sheet_shifts` is
+  the one-way-miss check, and `fit_chart.py navaid-gate --report` fails on a shifted sheet. Tests
+  updated or added; ruff and mypy clean.
+- **Not done:** re-run `navaid-gate --report` on the 19 taps. Against the new bar they should
+  pass (663/1735 m, 8 sheets), unless the shift check flags a sheet. A pass `PUT`s the fit live.
+- **The live data lives in the scratchpad**, and a reboot can clear it:
+  `/tmp/claude-1000/s/762382018130/scratchpad/state` (clicks, including the 19 navaid taps, plus
+  the per-cell results), `.../gate/candidate.json` and `.../gate/report.json`. If it is gone, the
+  user's graticule clicks and navaid taps must be redone.
+- **Pre-existing test failures, under a newer pytest only** (the scratch fitvenv):
+  `test_chartfit.py::test_split_segment_*` (2) and `test_sheets.py::test_add_marks_polyline_within_one_piece_gains_no_split_point`
+  fail with "pytest.approx() does not support nested data structures". `test_sheets.py` fails the
+  same way without the U21 change. Not seen under the subproject venv's pytest.
+- **Still owed before merge:**
+  - keep `navaid_gate` across a `calibrate --watch` rebuild (defect above);
+  - code review of 2.4/2.4b/seam-anchors/2.5/U21;
+  - performance and security for [2.4, 2.5];
+  - merge `main` in (keep `main`'s `URL_PARAMS`);
+  - DoD, merge, Stage 2.6 clean-up, Stage 5.

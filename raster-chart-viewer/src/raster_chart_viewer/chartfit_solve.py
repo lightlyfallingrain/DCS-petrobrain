@@ -366,10 +366,63 @@ def compute_residuals(
 #: trusts a caller's own claim that its gate passed (root `CLAUDE.md`,
 #: "code owns truth"), the same reasoning `paper_sheets._anchor_control`
 #: already applies to a click crossing the tool's own HTTP boundary.
-GATE_MEDIAN_THRESHOLD_M = 100.0
-GATE_MAX_THRESHOLD_M = 200.0
+#:
+#: U21 (user, 2026-12-12) replaced U6's 100 m / 200 m bar: the first live
+#: run showed the 1:1M chart prints navaid symbols 0.3-1.7 km from where
+#: DCS places them, scattered in every direction, while the graticule fits
+#: to ~23 m. The navaid check is now a coarse one -- median at most
+#: 1000 m, every point at most 2000 m (a first cut, from that run's
+#: 663 m / 1735 m) -- plus no sheet whose navaids all miss one way
+#: (`fit_chart.py`'s `_sheet_coherence`). The accuracy claim rests on the
+#: per-cell graticule fit instead.
+GATE_MEDIAN_THRESHOLD_M = 1000.0
+GATE_MAX_THRESHOLD_M = 2000.0
 GATE_MIN_POINTS = 12
 GATE_MIN_SHEETS = 4
+
+
+#: U21: a sheet whose navaids all miss the same way is a fit problem, not
+#: print scatter. Flagged when at least `SHIFT_MIN_POINTS` navaids on it
+#: have a mean miss vector of at least `SHIFT_MIN_M` that is at least
+#: `SHIFT_MIN_RATIO` of their mean miss length (1.0 = all exactly the same
+#: way). First cut: on the first live run the misses averaged to a 188 m
+#: vector over 19 navaids that missed by 663 m (median).
+SHIFT_MIN_POINTS = 3
+SHIFT_MIN_M = 500.0
+SHIFT_MIN_RATIO = 0.7
+
+
+@dataclass(frozen=True, slots=True)
+class SheetShift:
+    n: int
+    shift_m: float  # length of the mean miss vector (actual - predicted)
+    mean_m: float  # mean miss length
+    shifted: bool
+
+
+def sheet_shifts(
+    per_point: list[PointResidual], metres_per_px: float
+) -> dict[str, SheetShift]:
+    """U21: per sheet, whether its points all miss the same way."""
+    by_sheet: dict[str, list[PointResidual]] = {}
+    for pr in per_point:
+        by_sheet.setdefault(pr.sheet, []).append(pr)
+    out: dict[str, SheetShift] = {}
+    for sheet, prs in by_sheet.items():
+        n = len(prs)
+        mx = sum(p.actual_px[0] - p.predicted_px[0] for p in prs) / n * metres_per_px
+        my = sum(p.actual_px[1] - p.predicted_px[1] for p in prs) / n * metres_per_px
+        shift_m = math.hypot(mx, my)
+        mean_m = sum(p.residual_m for p in prs) / n
+        out[sheet] = SheetShift(
+            n=n,
+            shift_m=shift_m,
+            mean_m=mean_m,
+            shifted=n >= SHIFT_MIN_POINTS
+            and shift_m >= SHIFT_MIN_M
+            and shift_m >= SHIFT_MIN_RATIO * mean_m,
+        )
+    return out
 
 
 @dataclass(frozen=True, slots=True)

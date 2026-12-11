@@ -1237,3 +1237,27 @@ This replaces Stage 2.4's per-sheet affine as the fitted model:
   treated as if the border were at 36N, and `user-borders.json` stays a note only.
 - The Stage 2.5 gate (navaids, median ≤ 100 m, max ≤ 200 m) is unchanged and remains the
   acceptance.
+
+#### U21 (user, 2026-12-12): the navaid check is coarse; accuracy rests on the graticule
+
+The first live navaid gate failed: 19 navaids on 8 sheets, median 663 m, max 1735 m. The misses
+are scattered, with a mean vector of only 188 m. The graticule fits to ~23 m. So the gap is
+mostly where the 1:1M chart prints a symbol against where DCS places the beacon, not the fit
+(`implementation.md`, "Stage 2.5 navaid gate, first live run").
+
+Offered: (A) accept on the graticule, and keep the navaid taps as a coarse check; (B) first test
+Damascus against runway ends. User:
+> *"A. the airport position and therefore runway locations are known to be not at their real
+> positions, not much use trying them."*
+
+- The gate bar becomes median ≤ 1000 m and max ≤ 2000 m (first cut), still ≥ 12 navaids on ≥ 4
+  sheets. A sheet with ≥ 3 navaids that all miss one way (mean vector ≥ 500 m and ≥ 0.7 of the
+  mean miss) also fails it. This replaces U6's 100 m / 200 m for navaids.
+- The ~100 m accuracy claim rests on the per-cell graticule fit (held-out sides).
+- Airfields and runways are no check either: DCS airfield positions are known not to match the
+  real ones.
+- Open: Damascus. ABD, DAM and DAL all miss ~700 m toward 108-118°. With 7 navaids on that sheet
+  this does not trip the shift check.
+
+**On hold (user, 2026-12-12): "hold the map calibration. Write finding down and leave to wait. We
+will come back to this."**
