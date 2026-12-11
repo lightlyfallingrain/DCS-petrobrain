@@ -138,3 +138,70 @@ whole tree (outside `.venv`/`tests`) for every `CompiledRule(`/`.elements`/`rule
 found. Did not re-run `tools/phrase_bench.py` itself (needs a whisper binary/model and a recorded
 corpus neither available in this environment) — its brokenness was confirmed by reading, not by
 executing it.
+
+---
+
+### Fix-round review
+
+Reviewed `4f6a52f6` (diff `8abcb251..4f6a52f6`) against `implementation-multi-pattern.md`'s
+"Review-fix round" log entry, which claims all three Required Fixes above are addressed.
+
+- **Required Fix 1** — addressed, and the new tests are real proofs, not vacuous passes. Checked
+  each one individually:
+  - `TestMatchRuleWithRatio`: the higher-ratio-wins case uses a measured fuzzy ratio (0.875 mean)
+    against an exact match (1.0) so the winner is forced by the scoring, not by iteration order;
+    the two declaration-order tests use the *same* two patterns in opposite declared order and get
+    the opposite slot result (`{"verb": "mark"}` vs `{}`), which is exactly the pair needed to rule
+    out "later pattern always wins" as an alternative explanation — the review asked for this
+    specifically and it is what landed.
+  - `TestCompileRules`'s three additions: the self-collision-exclusion test uses two *identical*
+    patterns on one rule with no other rule present — if `compile_rules` ever offered a rule
+    against itself, this would score an exact tie and reject, so acceptance is a real proof of
+    D23, not a tautology. The bad-pattern-at-index-1 test asserts `"pattern 1" in
+    rejected[0].reason`, and `rule_patterns.py:1362` (`f"bad grammar in pattern {i}: {exc}"`)
+    confirms that string is what the production code actually emits for that index, not what the
+    test assumes it emits. The cross-rule collision test (`mark_here`'s second pattern "scan left"
+    vs. `scan_left_other`'s only pattern "scan left") is an exact-ratio collision and asserts both
+    ids end up in `rejected` — D23's other half.
+  - Ran `test_rule_patterns.py` in isolation and confirmed all pass; mutation-checked by hand that
+    `test_a_bad_pattern_at_index_1_...` would fail if the index in the rejection reason were wrong
+    (reading the production f-string directly rather than trusting the test's own assumption).
+- **Required Fix 2** — addressed. `phrase_bench.py`'s docstring now documents
+  `ids_and_pattern_lists()` and the `compile_rules` call wraps `r[1]` in `tuple(...)`, matching
+  `RuleSet`'s actual current method name and `compile_rules`'s `list[tuple[str, tuple[str,
+  ...]]]` signature. Confirmed by `py_compile` and `--help`, both clean, in this review's own run
+  (not re-trusting the log's claim).
+- **Required Fix 3** — addressed, and correctly: diffed the new `_FLIGHT_RULE_PATTERNS` entries
+  against the real `body-layer/config/rules/flight.lua` directly (`level_flight`'s pattern is
+  literally `"level <form:flight|off>"` at line 67, `level_off`'s is literally `"stop turn"` at
+  line 189) — the fixture now matches the shipped file exactly, not just more closely. The new
+  `test_level_off_phrasing_resolves_to_level_flight_not_level_off` and the rewritten
+  `test_level_off` together demonstrate the actual collision this stage introduced (U25) inside
+  this test module, where it was previously hidden by the stale fixture — exactly what the review
+  asked to see.
+- The optional signature-drift note was also added to the implementation log, one line, as
+  suggested (not required, just confirming it didn't get dropped).
+- Re-ran everything the fix round claims: `ruff format --check`/`ruff check` clean in both
+  subprojects (two pre-existing unformatted research `.md` files in `body-layer/research/`,
+  `2026-10-05-security-audit.md` and `2026-11-17-lupa-sandbox.md`, flagged by `ruff format
+  --check .` — confirmed via `git log` these are untouched by this branch, last touched by the
+  Stage 0 lupa-spike commit `f1b1f7f4`, so pre-existing and out of this review's scope, not a new
+  defect from the fix round); `mypy --strict src` clean in both; `fast-tests.sh audio-adapter`
+  (435 passed, 1 skipped) and `fast-tests.sh body-layer` (3074 passed, 4 xfailed) clean;
+  `tools/check_rules.py` standalone and `--adapter-python` against the real audio-adapter venv
+  both `ok: 3 rule file(s) checked`.
+
+No new Required Fixes from this round. No Optional Refinements beyond what is already on file
+above.
+
+### Verdict (fix round)
+
+APPROVED
+
+### Review Confidence (fix round)
+
+Full read of the fix-round diff (`8abcb251..4f6a52f6`), re-ran the full check set named in the
+task (format/lint/mypy/fast-tests for both subprojects, `check_rules.py`), and independently
+verified each fix's claim against the actual production source (the rejection-reason f-string, the
+real `flight.lua` lines, `RuleSet`'s current method name) rather than trusting the implementation
+log's account.
