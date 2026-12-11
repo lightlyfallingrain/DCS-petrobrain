@@ -15,6 +15,7 @@ from that check, not invented.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from typing import Any
 
@@ -1181,30 +1182,37 @@ def test_friendly_ground_relevant_near_route_not_relevant_far() -> None:
         raw={},
     )
 
-    raw = _with_extra_red_groups(_rescue_angels_mission(), pan, saa)
+    raw = _with_extra_red_groups(_caucasus_rescue_angels(), pan, saa)
     facts = _build_facts(raw, client=_FakeWorldModelClientWithMgrs())
 
     by_name = {g.name: g for g in facts.friendly_ground}
     assert by_name["PAN"].relevant is True
     assert by_name["PAN"].unit_type == "BTR-82A"
     assert by_name["PAN"].nearest_waypoint_index == 0
-    assert by_name["PAN"].mgrs == "MGRS(103128.5859375,82819.5390625)"
+    assert by_name["PAN"].mgrs == "36T XS 82336 01243"
     assert by_name["SAA"].relevant is False
+
+
+def _caucasus_rescue_angels() -> RawMission:
+    """The fixture on a real, registered theatre: MGRS is converted
+    in-process by `dcs_coords` now (user, 2026-12-11), which needs the
+    theatre's projection -- `TestTheatre` has none, so it yields no MGRS."""
+    return dataclasses.replace(_rescue_angels_mission(), theatre="Caucasus")
 
 
 def test_nav_leg_carries_destination_mgrs() -> None:
     """Plan Stage 6: `NavLeg.to_mgrs` is the leg's destination waypoint's
-    own MGRS, from `describe_position`. 2026-12-08 late follow-up:
+    own MGRS, converted in-process (`coords`). 2026-12-08 late follow-up:
     `from_mgrs` is the same lookup against the leg's own *origin*
     waypoint -- the page's per-waypoint nav rows
     (`schema.pilot_brief_page._nav_table`) need each waypoint's own
     position, not only where each leg ends."""
     facts = _build_facts(
-        _rescue_angels_mission(), client=_FakeWorldModelClientWithMgrs()
+        _caucasus_rescue_angels(), client=_FakeWorldModelClientWithMgrs()
     )
 
-    assert facts.nav_table[0].to_mgrs == "MGRS(136185.90912865,64335.566100338)"
-    assert facts.nav_table[0].from_mgrs == "MGRS(103128.5859375,82819.5390625)"
+    assert facts.nav_table[0].to_mgrs == "36T XS 63852 34300"
+    assert facts.nav_table[0].from_mgrs == "36T XS 82336 01243"
 
 
 class _CountingWorldModelClient(_FakeWorldModelClientWithMgrs):
@@ -1255,7 +1263,7 @@ def test_nav_table_and_friendly_ground_mgrs_make_no_extra_describe_position_call
         ),
         raw={},
     )
-    raw = _with_extra_red_groups(_rescue_angels_mission(), pan)
+    raw = _with_extra_red_groups(_caucasus_rescue_angels(), pan)
     own_side = find_ownship_side(raw)
     crew_available = filter_crew_available(raw, own_side)
     client = _CountingWorldModelClient()

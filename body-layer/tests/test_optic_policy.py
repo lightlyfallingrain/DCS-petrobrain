@@ -3345,9 +3345,12 @@ class TestSightStallCooldown:
         world_model_src = (
             Path(__file__).resolve().parent.parent.parent / "world-model" / "src"
         )
+        dcs_coords_src = (
+            Path(__file__).resolve().parent.parent.parent / "dcs-coords" / "src"
+        )
         env = {
             "PETROBRAIN_TUNING": str(tuning_file),
-            "PYTHONPATH": f"{body_layer_src}:{world_model_src}",
+            "PYTHONPATH": f"{body_layer_src}:{world_model_src}:{dcs_coords_src}",
             "PATH": "/usr/bin:/bin",
         }
         script = (

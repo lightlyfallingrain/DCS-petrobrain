@@ -3,12 +3,19 @@ name = "dcs-mission-interpreter"
 version = "0.1.0"
 description = "Understands one DCS mission (.miz + briefing + world model + player intent), offline/pre-mission"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    # `dcs_coords` (../dcs-coords, imported by relative path, never
+    # installed) needs pyproj; declared here explicitly, same
+    # "transitive-but-explicit" rule body-layer's pyproject states.
+    # Added 2026-12-11 (user-approved) when MI's coordinate math moved
+    # off world-model onto the shared library.
+    "pyproj>=3.6",
+]
 
 [tool.mypy]
 python_version = "3.11"
 strict = true
-mypy_path = "src:tests"
+mypy_path = "src:tests:../dcs-coords/src"
 
 # The vendored pydcs `dcs.lua` subpackage (Decision 1, see
 # `src/_vendor/dcs_lua/__init__.py`) is third-party code we did not write --
@@ -23,7 +30,7 @@ ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src", "tests"]
+pythonpath = ["src", "tests", "../dcs-coords/src"]
 
 [tool.ruff]
 extend-exclude = ["src/_vendor"]
@@ -33,4 +40,4 @@ extend-exclude = ["src/_vendor"]
 # for the same reason (ruff's isort auto-detection of first-party packages
 # depends on invocation cwd, which recurs across this repo's subprojects --
 # see world-model/pyproject.toml's comment on this for the full history).
-known-first-party = ["miz", "filter", "_vendor", "world_enrich", "schema", "synth", "player_intent", "runtime", "nav_edit"]
+known-first-party = ["miz", "filter", "_vendor", "world_enrich", "schema", "synth", "player_intent", "runtime", "nav_edit", "coords", "dcs_coords"]

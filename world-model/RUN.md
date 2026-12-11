@@ -34,7 +34,8 @@ brew install osmium-tool          # macOS
 ```
 
 Native Windows: use `.venv\Scripts\python` instead of `.venv/bin/python`, and `^` instead of `\`
-for line continuation. No `PYTHONPATH` is needed; the `tools/` scripts add `src` themselves.
+for line continuation. No `PYTHONPATH` is needed; the `tools/` scripts add `src` (and the shared
+`dcs-coords/src` library) themselves.
 
 ---
 
@@ -374,7 +375,7 @@ Kabul (`describe_position.py ... Afghanistan --latlon 34.5456 69.2075`): resolve
 area (nearest named places include "Kabul" city/town, "Bibi Mahroo hill"; nearest navaids
 include the real Kabul TACAN/VOR-DME; elevation 1792.2 m against Kabul's real ~1,791 m).
 
-**Projection status:** `coordinates.projections.THEATRE_PROJECTIONS["Afghanistan"]` is
+**Projection status:** `dcs_coords.projections.THEATRE_PROJECTIONS["Afghanistan"]` is
 `confidence="provisional"` (beacon-fit only, no pydcs source exists, not yet confirmed against
 a live `coord.LOtoLL` probe) -- see that registry entry's `source` field for the upgrade path.
 Positions and distances above are internally consistent but should be read with that caveat

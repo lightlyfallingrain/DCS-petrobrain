@@ -286,7 +286,7 @@ def sun_elevation_deg(
     since 00:00 of the mission's start day -- still climbing past 86400
     across midnight, handled below as ordinary day rollover through the
     Julian day, not a modulo) and ownship `lat_deg`/`lon_deg`
-    (`world-model`'s `coordinates.dcs_to_wgs84`). See module docstring
+    (the shared `dcs_coords.dcs_to_wgs84`). See module docstring
     for the formula's source, accuracy and timezone convention.
 
     Raises `ValueError` if `abs_time_s` is non-finite (NaN/Infinity), or

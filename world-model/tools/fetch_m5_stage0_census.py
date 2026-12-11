@@ -28,8 +28,9 @@ from typing import Any
 
 _WORLD_MODEL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_WORLD_MODEL_ROOT / "src"))
+sys.path.insert(0, str(_WORLD_MODEL_ROOT.parent / "dcs-coords" / "src"))
 
-from coordinates import dcs_to_wgs84
+from dcs_coords import dcs_to_wgs84
 from osm.overpass import BBox, fetch_bbox
 
 _THEATRE = "Syria"

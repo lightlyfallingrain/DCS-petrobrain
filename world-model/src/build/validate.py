@@ -50,7 +50,7 @@ import sqlite3
 import statistics
 from dataclasses import dataclass, field
 
-from coordinates import dcs_to_wgs84
+from dcs_coords import dcs_to_wgs84
 from elevation.dcs_grid import DcsElevationSample
 from elevation.dem import SrtmTile, select_tile
 from query import describe_position

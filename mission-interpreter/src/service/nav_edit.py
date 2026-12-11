@@ -42,10 +42,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from coords import mgrs_to_position, position_to_mgrs
 from nav_edit.mgrs_input import complete_mgrs
 from schema.briefing_facts import _route_point_name, leg_bearing_distance_m
 from world_enrich.schema import WorldRef
-from world_enrich.world_model_client import WorldModelClient, WorldModelClientError
+from world_enrich.world_model_client import WorldModelClient
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,13 +110,11 @@ def recompute_nav_table(
     see the module docstring for why it is never itself editable.
 
     `wp0_mgrs` is WP0's own already-resolved MGRS string (or `None`),
-    computed by the caller via `resolve_wp0_mgrs` -- WP0 cannot change
-    for the life of a `(mission_key, run_id)`, so re-deriving it via a
-    fresh `describe_position` call on every recompute was a wholly
-    wasted ~140-500 ms round trip on every edit
-    (`plans/mi-brief-nav-edit/performance-review.md`, finding 1); the
-    caller (`service.server`) caches this once per key on `RunManager`
-    instead of this function re-resolving it each time."""
+    computed by the caller via `resolve_wp0_mgrs` and cached once per key
+    on `RunManager` (`plans/mi-brief-nav-edit/performance-review.md`,
+    finding 1, when it was a world-model round trip; since 2026-12-11 it
+    is an in-process `dcs_coords` conversion, so the cache is now cheap
+    rather than load-bearing)."""
     wp0_x = float(wp0["x"])
     wp0_y = float(wp0["y"])
     wp0_raw_place_name = wp0.get("place_name")
@@ -201,9 +200,11 @@ def _resolve_waypoint(
         )
 
     try:
-        x, y = world_client.get_mgrs_to_position(full_mgrs)
-    except WorldModelClientError as exc:
-        return _Resolved(None, None, None, waypoint.place_name, str(exc))
+        x, y = mgrs_to_position(world_client.theatre, full_mgrs)
+    except ValueError as exc:
+        return _Resolved(
+            None, None, None, waypoint.place_name, f"could not place MGRS: {exc}"
+        )
 
     place_name = waypoint.place_name
     if place_name is None or not place_name.strip():
@@ -247,20 +248,11 @@ def _resolve_leg_waypoint(
     distance_m = distance_km * 1000.0
     x = prev_xy[0] + distance_m * math.cos(math.radians(course))
     y = prev_xy[1] + distance_m * math.sin(math.radians(course))
-    try:
-        mgrs = resolve_wp0_mgrs(world_client, x, y)
-    except WorldModelClientError as exc:
-        return _Resolved(None, None, None, waypoint.place_name, str(exc))
+    mgrs = resolve_wp0_mgrs(world_client, x, y)
     if mgrs is None:
         return _Resolved(
-            None, None, None, waypoint.place_name, "position outside the built map"
+            None, None, None, waypoint.place_name, "position has no MGRS grid square"
         )
-    # Same theatre-bounds refusal a typed MGRS gets (`/mgrs_to_position`
-    # refuses a point well outside the built region), not a second rule.
-    try:
-        world_client.get_mgrs_to_position(mgrs)
-    except WorldModelClientError as exc:
-        return _Resolved(None, None, None, waypoint.place_name, str(exc))
 
     place_name = waypoint.place_name
     if place_name is None or not place_name.strip():
@@ -269,16 +261,12 @@ def _resolve_leg_waypoint(
 
 
 def resolve_wp0_mgrs(world_client: WorldModelClient, x: float, y: float) -> str | None:
-    """`WP0`'s own MGRS string, for display and as the shorthand-
-    completion context for row 1 -- resolved the same way `schema.
-    briefing_facts._mgrs_from_world_ref` reads it (`describe_position`'s
-    own `mgrs` field), since WP0 was never passed through MI-2's
-    enrichment with a pre-resolved `world_ref` here (this endpoint is
-    called independently of any full MI run). `None` if the field is
-    absent -- same posture `_mgrs_from_world_ref` already takes."""
-    position = world_client.get_describe_position(x, y)
-    mgrs = position.get("mgrs")
-    return mgrs if isinstance(mgrs, str) and mgrs else None
+    """A position's own MGRS string -- WP0's for display and as row 1's
+    shorthand-completion context, and a leg-defined row's. Converted
+    in-process (`coords.position_to_mgrs`), not asked of world-model;
+    `world_client` supplies only the theatre. `None` when the point has
+    no MGRS."""
+    return position_to_mgrs(world_client.theatre, x, y)
 
 
 def _lookup_place_name(

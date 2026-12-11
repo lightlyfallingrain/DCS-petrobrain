@@ -206,35 +206,39 @@ def test_legend_colour_names_for_real_mission_colours() -> None:
 
 
 class _FakeWorld:
-    def __init__(self, response: dict[str, object]) -> None:
-        self.response = response
+    """Only the theatre: the area's MGRS is converted in-process by the
+    shared `dcs_coords` library now, never asked of world-model (user,
+    2026-12-11) -- any `describe_position` call is recorded as a failure."""
+
+    def __init__(self, theatre: str) -> None:
+        self.theatre = theatre
         self.calls: list[tuple[float, float]] = []
 
     def get_describe_position(self, x: float, z: float) -> dict[str, object]:
         self.calls.append((x, z))
-        return self.response
+        return {}
 
 
-def test_with_mgrs_looks_up_the_area_anchor() -> None:
+def test_with_mgrs_converts_the_area_anchor_locally() -> None:
     from player_intent.main import _with_mgrs
 
-    world = _FakeWorld({"mgrs": "37S CA 32269 07977"})
+    world = _FakeWorld("Syria")
     candidate = LegendColourCandidate(
         fill_color="0x00000032", nearest_label=None, anchor=(100.0, 200.0)
     )
 
     result = _with_mgrs(candidate, world)  # type: ignore[arg-type]
 
-    assert world.calls == [(100.0, 200.0)]
-    assert result.mgrs == "37S CA 32269 07977"
+    assert world.calls == []
+    assert result.mgrs == "36S YD 64842 79431"
 
 
-def test_with_mgrs_leaves_candidate_without_anchor_or_old_world_model() -> None:
+def test_with_mgrs_leaves_candidate_without_anchor_or_known_theatre() -> None:
     from player_intent.main import _with_mgrs
 
     no_anchor = LegendColourCandidate(fill_color="0x00000032", nearest_label=None)
-    assert _with_mgrs(no_anchor, _FakeWorld({})) is no_anchor  # type: ignore[arg-type]
-    old_world = LegendColourCandidate(
+    assert _with_mgrs(no_anchor, _FakeWorld("Syria")) is no_anchor  # type: ignore[arg-type]
+    unknown_theatre = LegendColourCandidate(
         fill_color="0x00000032", nearest_label=None, anchor=(1.0, 2.0)
     )
-    assert _with_mgrs(old_world, _FakeWorld({})).mgrs is None  # type: ignore[arg-type]
+    assert _with_mgrs(unknown_theatre, _FakeWorld("NoSuchTheatre")).mgrs is None  # type: ignore[arg-type]

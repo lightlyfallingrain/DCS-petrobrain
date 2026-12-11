@@ -11,7 +11,7 @@ Addresses: the collector is `DCS_COLLECTOR_IP` and audio-adapter
 `AUDIO_ADAPTER_IP`, from the environment or else from the repo's
 `run-scripts/petrobrain.env` (never a literal IP); body-layer is loopback.
 
-    PYTHONPATH=src:../world-model/src .venv/bin/python tools/dbg.py <command>
+    PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python tools/dbg.py <command>
 
 Normal command path (Petrovich hears it as a spoken command):
     say "you have controls"          say "heading two seven zero"

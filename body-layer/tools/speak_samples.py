@@ -20,10 +20,10 @@ world-model seam, and that pulls in `pyproj`, which only exists in
 `body-layer/.venv` (see `body-layer/CLAUDE.md`, "Running the live logger").
 
     # print the table
-    PYTHONPATH=src:../world-model/src .venv/bin/python tools/speak_samples.py
+    PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python tools/speak_samples.py
 
     # print and speak (audio-adapter must be running on --target local)
-    PYTHONPATH=src:../world-model/src .venv/bin/python tools/speak_samples.py --speak
+    PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python tools/speak_samples.py --speak
 
 Stdlib only, like the rest of this subproject.
 """

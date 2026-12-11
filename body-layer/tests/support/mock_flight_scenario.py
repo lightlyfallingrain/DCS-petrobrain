@@ -40,7 +40,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from coordinates import dcs_to_wgs84
+from dcs_coords import dcs_to_wgs84
 
 Frame = dict[str, Any]
 
@@ -148,7 +148,7 @@ def build_scenario_frames(
     """Integrate `legs` from `ownship_start` into a frame list, one frame
     at `t_sim=0` (the start state) plus one frame per poll tick of every
     leg thereafter. Each placed unit's fixed DCS x/z is converted to
-    lat/lon once (`coordinates.dcs_to_wgs84`, the same real-geometry
+    lat/lon once (`dcs_coords.dcs_to_wgs84`, the same real-geometry
     convention `mock_flight_canonical.json`'s own derivation used), since
     every unit here is stationary. `petrovich_indication` is left absent
     on every frame (`None` once served) -- these scenarios exercise the

@@ -26,6 +26,20 @@ approved / U3 - approved / diagrams ok").
   - `world-model/src/api/server.py` — `GET /mgrs_to_position`, wired into both handler factories;
     refuses (`400`) a resolved position more than 20 km outside the built region's own bbox
     (`feature_layer_bbox` reuse, U2 — a first cut, not independently measured).
+
+    **Superseded 2026-12-11 by `refactor/dcs-coords`** (DoD-passed against tip `2259f527`, cherry-
+    picking `hq-chart-layers` Stage 1's shared `dcs-coords` library onto `main`, then migrating
+    MI's own coordinate conversion onto it too): mission-interpreter's `coords/mgrs_to_position`
+    path now goes through `dcs-coords` in-process and carries **no region-bounds refusal at all**
+    — U2's 20 km-outside-region check was dropped along with the world-model call that applied it,
+    by explicit user decision (D1 "c", `plans/dcs-coords-refactor/review.md`, reconfirmed
+    2026-12-11: *"I will notice a waypoint with course and distance way off what I expect. Keep as
+    is."*). `world-model`'s own `/mgrs_to_position` endpoint is unchanged and still applies its
+    20 km refusal — only MI's in-process path lost it. Consequence (not re-litigated; security.md
+    confirmed it stays a display-quality issue, not a NaN/Inf or crash one): a mistyped MGRS
+    zone/band/square, or a chain of leg-defined rows built from one, can place a waypoint
+    arbitrarily far from the theatre with a finite, plausible-looking course/distance in the nav
+    table and no error row. Worth re-reading before Stage 2 designs how a sent route is trusted.
   - `mission-interpreter/src/nav_edit/mgrs_input.py` — `complete_mgrs`: exactly the three
     5+5-digit shorthand forms named in the explore notes; anything else refused, never guessed at
     (U3).

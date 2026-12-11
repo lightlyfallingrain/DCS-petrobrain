@@ -6,7 +6,7 @@ guess.** `towns.lua`'s lat/lon values are DCS-shipped data (so `provenance
 external source), but *what those coordinates actually represent* is an
 open question this plan carries as risk and does not resolve: are they
 DCS's in-game label positions (positional uncertainty near 0, since
-`coordinates.wgs84_to_dcs` is confirmed to sub-centimetre accuracy), or a
+`dcs_coords.wgs84_to_dcs` is confirmed to sub-centimetre accuracy), or a
 real-world gazetteer coordinate a terrain artist pasted in (uncertainty on
 the order of the ~1.0-1.3 km M1 terrain-art placement residual)? See
 `plans/m5-first-persistent-model/plan.md`'s "towns.lua positional semantics
@@ -25,7 +25,7 @@ with a larger matched sample can tighten this without changing the ingest
 shape.
 """
 
-from coordinates import wgs84_to_dcs
+from dcs_coords import wgs84_to_dcs
 from dcs_data.towns import TownEntry
 from store.models import StoredFeature
 

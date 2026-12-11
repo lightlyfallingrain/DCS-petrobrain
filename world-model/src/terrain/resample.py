@@ -6,7 +6,7 @@ Replaces `build.ingest_srtm.ingest_srtm_grid`'s per-cell Python loop
 for this module's own, much finer-grained (~90m) lattice, where a tile's
 worth of cells (~1.5M for a 1x1 degree window at that spacing) would make
 the per-cell loop the dominant pipeline cost. The whole lattice's DCS x/z
--> lat/lon conversion is one `coordinates.dcs_to_wgs84_array` call;
+-> lat/lon conversion is one `dcs_coords.arrays.dcs_to_wgs84_array` call;
 bilinear sampling from each covering tile's own `array('h')` buffer
 (reshaped once to a 2-D numpy array) is a handful of vectorised
 fancy-indexing operations, not a per-point `SrtmTile.height_at` call. Not
@@ -17,7 +17,7 @@ restated over arrays.
 import numpy as np
 import numpy.typing as npt
 
-from coordinates import dcs_to_wgs84_array
+from dcs_coords.arrays import dcs_to_wgs84_array
 from elevation.dem import SrtmTile
 
 # Mirrors `elevation.dem._VOID` -- the `.hgt` void marker. Duplicated

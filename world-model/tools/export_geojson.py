@@ -5,7 +5,7 @@ This is the tool that replaces "make the storage file a GeoPackage" (see
 `plans/m5-first-persistent-model/plan.md`'s "Key decision: spatial storage"
 -- GeoJSON in plain WGS84 sidesteps the `+axis=neu` custom-SRS ambiguity a
 GPKG would carry). Every vertex is converted DCS x/z -> WGS84 via
-`coordinates.dcs_to_wgs84` (`confidence="confirmed"`). GeoJSON feature
+`dcs_coords.dcs_to_wgs84` (`confidence="confirmed"`). GeoJSON feature
 `properties` carry the full provenance/confidence/uncertainty payload, not
 just geometry -- the point of this exporter is to let a human eyeball
 *and* audit the model, not just its shape.
@@ -28,8 +28,9 @@ from typing import Any
 
 _WORLD_MODEL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_WORLD_MODEL_ROOT / "src"))
+sys.path.insert(0, str(_WORLD_MODEL_ROOT.parent / "dcs-coords" / "src"))
 
-from coordinates import dcs_to_wgs84
+from dcs_coords import dcs_to_wgs84
 from store.models import StoredFeature
 from store.reader import all_features, load_only_region
 

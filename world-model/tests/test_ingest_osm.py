@@ -10,7 +10,7 @@ operates in DCS space, so the test builds its region window the same way
 half-extent in metres), rather than asserting on opaque literal numbers.
 
 Area/ring tests instead build exact-area rings **in DCS space first**, then
-round-trip each corner through `coordinates.dcs_to_wgs84` to get the lat/lon
+round-trip each corner through `dcs_coords.dcs_to_wgs84` to get the lat/lon
 `OsmRing` input `_ingest_ring`/`_ingest_area` expect -- a `wgs84_to_dcs` <->
 `dcs_to_wgs84` round trip is numerically lossless (inverse pyproj
 transforms), so this gives exact, predictable control over the resulting
@@ -38,7 +38,7 @@ from build.ingest_osm import (
     _select_name,
     ingest_osm,
 )
-from coordinates import dcs_to_wgs84, wgs84_to_dcs
+from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
 from geometry import Point, point_in_polygon, ring_area_m2
 from osm.features import OsmArea, OsmFeatureSet, OsmNode, OsmRing, OsmWay
 from store.models import StoredFeature

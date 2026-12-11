@@ -26,7 +26,7 @@ import pytest
 from build import pipeline
 from build.pipeline import build_region
 from build.region import RegionDefinition
-from coordinates import dcs_to_wgs84
+from dcs_coords import dcs_to_wgs84
 from dcs_data.towns import TownEntry
 from store.reader import grid_provenance, load_full_grid
 

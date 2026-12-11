@@ -21,8 +21,9 @@ from pathlib import Path
 
 _WORLD_MODEL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_WORLD_MODEL_ROOT / "src"))
+sys.path.insert(0, str(_WORLD_MODEL_ROOT.parent / "dcs-coords" / "src"))
 
-from coordinates import wgs84_to_dcs
+from dcs_coords import wgs84_to_dcs
 from query import describe_position
 
 

@@ -22,7 +22,7 @@ from build import pipeline
 from build.ingest_osm import CLASSIFIER_VERSION, OsmIngestStats
 from build.pipeline import build_region
 from build.region import RegionDefinition
-from coordinates import dcs_to_wgs84
+from dcs_coords import dcs_to_wgs84
 from dcs_data.towns import TownEntry
 from osm.features import OsmWay
 from osm_cache.hashing import sha256_file

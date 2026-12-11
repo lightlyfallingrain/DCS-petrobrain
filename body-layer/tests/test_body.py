@@ -82,7 +82,7 @@ from body import (
     _warn_live_los_coverage_gap_once,
     main,
 )
-from coordinates import dcs_to_wgs84
+from dcs_coords import dcs_to_wgs84
 from mission_memory.admission import FiredOnTracker, LostContactTracker
 from mission_memory.store import MissionMemory
 from perception import association

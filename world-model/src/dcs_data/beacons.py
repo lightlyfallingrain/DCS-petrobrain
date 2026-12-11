@@ -31,7 +31,7 @@ beacons.py spec):
 - **`positionGeo` is parsed and kept, but must never position or validate
   anything.** DCS ships both `position` (DCS-native) and `positionGeo`
   (lat/lon) for the same beacon; using `positionGeo` to check
-  `coordinates.wgs84_to_dcs` would test DCS against itself -- the exact
+  `dcs_coords.wgs84_to_dcs` would test DCS against itself -- the exact
   circularity `world-model/research/2026-09-03-m1-coordinate-transform-verification.md`
   Finding 2 warns about. Geometry always comes from `position`.
 

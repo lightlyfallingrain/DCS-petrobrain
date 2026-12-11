@@ -31,7 +31,8 @@ import numpy as np
 import numpy.typing as npt
 
 from build.region import RegionDefinition
-from coordinates import dcs_to_wgs84_array, wgs84_to_dcs
+from dcs_coords import wgs84_to_dcs
+from dcs_coords.arrays import dcs_to_wgs84_array
 from elevation.dem import SrtmTile, srtm_tile_sw_corner
 from store.models import StoredFeature
 from terrain.features import (

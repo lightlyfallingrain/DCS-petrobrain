@@ -30,7 +30,7 @@ tests (per the project's "real DCS files are gitignored, test fixtures must
 be hardcoded literals" rule). The control-point test below is the one part
 of Stage 4 that *is* pinnable in CI: it needs only `tests/control_points.py`
 -- an independent, non-DCS-derived source (published real-world ARPs) -- and
-`describe_position`'s pure `coordinates.dcs_to_wgs84` call, not any store
+`describe_position`'s pure `dcs_coords.dcs_to_wgs84` call, not any store
 content.
 
 M8 adds the probe-then-base fallback control-point test
@@ -367,7 +367,7 @@ def test_describe_position_control_point_latakia_arp(tmp_path: Path) -> None:
     art placement error is real and expected, not something to hide).
     Store content is irrelevant to this check (see module docstring) --
     an empty-but-valid store is enough since `lat`/`lon` come purely from
-    `coordinates.dcs_to_wgs84`."""
+    `dcs_coords.dcs_to_wgs84`."""
     conn = open_for_build(tmp_path / "control_point_fixture.sqlite")
     try:
         oslk = next(cp for cp in CONTROL_POINTS if cp.name.startswith("Bassel"))
@@ -392,7 +392,7 @@ def test_describe_position_control_points_spread_across_theatre(
     theatre" coverage `plans/m7-full-theatre-pipeline/plan.md` Stage 1
     calls for. Store content is irrelevant here too (see the module
     docstring and the Latakia-only test above) -- `lat`/`lon` come purely
-    from `coordinates.dcs_to_wgs84`, so an empty-but-valid store answers
+    from `dcs_coords.dcs_to_wgs84`, so an empty-but-valid store answers
     for any point regardless of theatre location."""
     conn = open_for_build(tmp_path / "control_points_fixture.sqlite")
     try:

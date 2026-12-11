@@ -4,7 +4,7 @@ Plan Stage 3): a per-request theatre swap over two small fixture regions,
 an unknown theatre, a registered-but-unbuilt theatre, a built-region
 mismatch, and the path-injection class from the security memory
 `project_mission_theatre_field_unsanitized_into_path_and_sqlite_uri` --
-checked against the real `coordinates.projections.THEATRE_PROJECTIONS`
+checked against the real `dcs_coords.projections.THEATRE_PROJECTIONS`
 registry, before any path or SQLite URI is ever built.
 
 Mirrors `test_api.py`'s fixture-store-building pattern (`store.writer`
@@ -23,8 +23,8 @@ from pathlib import Path
 import pytest
 
 from api.server import WorldModelAPIServer
-from coordinates import dcs_to_wgs84
-from coordinates.mgrs import wgs84_to_mgrs
+from dcs_coords import dcs_to_wgs84
+from dcs_coords.mgrs import wgs84_to_mgrs
 from store.models import Region, StoredFeature
 from store.writer import insert_features, insert_region, open_for_build
 

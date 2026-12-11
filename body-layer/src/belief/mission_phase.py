@@ -87,7 +87,7 @@ class TaggedTheatre:
     `Tagged[str]` envelope (multi-theatre-afghanistan plan, Stage 5) --
     `value` is the plain DCS theatre name (e.g. `"Afghanistan"`), matched
     exactly against `body.py`'s derived store path and
-    `coordinates.projections.THEATRE_PROJECTIONS`'s registry keys."""
+    `dcs_coords.projections.THEATRE_PROJECTIONS`'s registry keys."""
 
     value: str
     epistemic_status: str

@@ -11,7 +11,7 @@ is computed independently per axis (not forced square), and the registered
 import pytest
 
 from build.region import REGIONS, RegionDefinition
-from coordinates import dcs_to_wgs84
+from dcs_coords import dcs_to_wgs84
 
 
 def test_square_via_classmethod_sets_both_extents_equal() -> None:

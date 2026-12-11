@@ -44,7 +44,7 @@ from belief.events import CONTACT_FIRING_SEEN, CONTACT_LOST
 from belief.mission_phase import MissionPhaseInfo
 from belief.speech import cardinality_phrase
 from belief.threat import envelope_for
-from coordinates import dcs_to_wgs84
+from dcs_coords import dcs_to_wgs84
 from mission_memory.entries import (
     AirDefencePayload,
     CompositionItem,
