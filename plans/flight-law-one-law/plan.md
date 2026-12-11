@@ -6653,14 +6653,14 @@ this, so the card **compares**: part A is today's law, part B the one law on the
 | B5 The pedal line, provoked | hover; `ped_stop_test 0.08` (0.04 of pedal left); "altitude 550" | the collective does not rise past the line; the nose within 5°; nothing said. Then `ped_stop_test 0` |
 | B6 Speed-up for control, provoked (hand near the controls; written for U105 as recommended) | hover at 500 m AGL; `ped_stop_test 0.12` (the pedal reads on its stop); nothing commanded | the pedal line brings the collective down, sink never over 2.0 m/s; as the height reaches the bottom of its band (450 m) the trigger fires, before 440 m: *"Unable to maintain hover. Speed six zero."*, the speed goal 60 km/h; 60 km/h within 15 s of the line; the nose asked down no more than 12° at no more than 6 °/s; height back inside 10 % within 30 s; real pedal never on its real stop. Then `ped_stop_test 0`, "speed 0". If U105 is answered "never lower", nothing fires at this height (he holds and a climb waits): the row then checks only that, and the speed-up is proven on the bench, test (cs) |
 | B7 Slow descent (only on the user's word; from 800 m AGL) | at 0 and at 30 km/h: "altitude 700" | sink never over 2.5 m/s at 0 km/h and 3.5 m/s at 30 km/h (the bound by speed plus 0.5 m/s); no growth of the sink at a held collective |
-| B8 **The user's rows** | (a) front seat, he hovers 60 s at 500 m AGL: is it good? (b) a hover at about 30 m radar height over flat ground, 30 s, then "heading" 45° either way; (c) "altitude 300 barometric" from the hover | the user's own judgement, in his words, written to `docs/acceptance/`; (b) height within 3 m; (c) the readback names barometric and the height is flown on it |
+| B8 **The user's rows** | (a) front seat, he hovers 60 s at 500 m AGL: is it good? (b) a hover at about 30 m radar height over flat ground, 30 s, then "heading" 45° either way; (c) "altitude 300 barometric" from the hover | the user's own judgement, in their words, written to `docs/acceptance/`; (b) height within 3 m; (c) the readback names barometric and the height is flown on it |
 
 Printed for every row of both parts: pedal left's lowest, the largest yaw rate, the largest sink, control
 left's lowest, `ol_lam`.
 
 *Guards.* The tool's own (nose beyond ±30°, bank beyond 60°, under 300 m AGL; a manoeuvre starts only
 settled, at or above 400 m AGL). **Tool additions, a testing aid (light path, main loop), needed before the
-card:** (1) the sink guard under 50 km/h becomes 5 m/s (15 m/s today, `flight_test.py:68`); (2) a yaw-rate
+card:** (1) the sink guard follows the old law's sink limit by speed plus 2 m/s (4 m/s at hover, 6 m/s from 25 to 50 km/h, 10 m/s at 80 km/h, ramping to 15 m/s at 120 km/h; user, 2026-12-11: *"the old law had a gradual change from 8 ms/ to 5 to ~3. Check that and use the same approach."*; built, `guard_sink_mps`); (2) a yaw-rate
 guard, 30 °/s for 1 s; (3) the pedal within 0.03 of its learnt stop for 3 s ends rows A4, B3 and B5;
 (4) `ped_stop_test` and `min_take_ias_kmh` in the in-flight keys; (5) the rows above print pedal left.
 The law's own hand-backs stay behind them (yaw 40 °/s for 2 s; under 40 km/h sinking over 6 m/s). Order is
