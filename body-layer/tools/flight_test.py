@@ -66,6 +66,16 @@ STICK = ("pitch", "roll", "pedals")
 GUARD_PITCH_DEG = 30.0
 GUARD_BANK_DEG = 60.0
 GUARD_SINK_MPS = 15.0
+#: Hover guards (BL-B154 Stage 7, card 12; testing aid): under
+#: `GUARD_SLOW_KMH` of ground speed the sink limit is `GUARD_SLOW_SINK_MPS`
+#: (vortex ring is not sought); a yaw rate over `GUARD_YAW_DEG_S` for
+#: `GUARD_YAW_S`, or the pedal on its learnt stop (`pedal_binding`) for
+#: `GUARD_PEDAL_S`, also ends the manoeuvre. First cuts, plan 1.25 (7).
+GUARD_SLOW_KMH = 50.0
+GUARD_SLOW_SINK_MPS = 5.0
+GUARD_YAW_DEG_S = 30.0
+GUARD_YAW_S = 1.0
+GUARD_PEDAL_S = 3.0
 #: The floor the guard and the collector's hold/pulse safety use, metres AGL.
 #: 300 by default; the top-level `--floor M` sets it, 0 for none (user,
 #: 2026-12-06: *"ok to modify flight tool to allow any altitude"*, for the
@@ -444,16 +454,28 @@ class Guard:
             raise Aborted(self.tripped)
 
     def _run(self) -> None:
+        yaw_since: float | None = None
+        pedal_since: float | None = None
         while not self._stop.is_set():
             try:
                 r = latest()
                 why = None
+                now = time.time()
+                slow = (r.get("vg") or 1e9) * 3.6 < GUARD_SLOW_KMH
+                sink = GUARD_SLOW_SINK_MPS if slow else GUARD_SINK_MPS
+                yaw = abs(r.get("psidot") or 0.0) > GUARD_YAW_DEG_S
+                yaw_since = (yaw_since or now) if yaw else None
+                pedal_since = (pedal_since or now) if r.get("pedal_binding") else None
                 if abs(r["pitch"]) > GUARD_PITCH_DEG:
                     why = f"nose {r['pitch']:+.0f} deg"
                 elif abs(r["bank"]) > GUARD_BANK_DEG:
                     why = f"bank {r['bank']:+.0f} deg"
-                elif r["v_u"] < -GUARD_SINK_MPS:
-                    why = f"sinking {r['v_u']:.0f} m/s"
+                elif r["v_u"] < -sink:
+                    why = f"sinking {r['v_u']:.1f} m/s"
+                elif yaw_since is not None and now - yaw_since >= GUARD_YAW_S:
+                    why = f"yaw rate {r['psidot']:+.0f} deg/s"
+                elif pedal_since is not None and now - pedal_since >= GUARD_PEDAL_S:
+                    why = "pedal on its stop for 3 s"
                 elif (r.get("m_agl") or 1e9) < self.floor:
                     why = f"{r['m_agl']:.0f} m AGL"
                 elif (r.get("ias") or 1e9) < self.min_ias:
