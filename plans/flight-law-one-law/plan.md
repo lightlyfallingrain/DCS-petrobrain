@@ -394,7 +394,7 @@ manoeuvre to the next: where the controls rest is simply where they are when not
 
 **Amendment 13, 2026-12-08 (Stage 6), in place of the items below:**
 
-1. Answer **U103**.
+1. ~~Answer **U103**.~~ Answered yes, 2026-12-11.
 2. Then a small build (1.23 (3)), its review and the plan check, and **card 11** (1.23 (5)), branch
    `feature/bl-b154-one-law`: `git checkout feature/bl-b154-one-law` in the root. Flown at 700 m over the sea.
    On row 3 (the raise at 270 km/h) keep a hand near the collective: if the nose passes 15° up and is still
@@ -1052,6 +1052,9 @@ it on a climb the aircraft turned out not to hold (U102). That ground was alread
 **What you will notice (amendment 12).** *Parked 2026-12-08 (amendment 12a): the first two sentences stand as the finding; nothing from "Now the collective stops rising" onward is built.* The three break-offs in the 100 km/h climb were not the rotor protection: the right pedal was on its stop, the nose went up to 57° off and he slid sideways, and the collective came down because the roll stick was running out (1.22 (1)). Now the collective stops rising when the right pedal is nearly used up and eases down if it reaches the stop, so at 100 km/h he climbs with the collective a little under its top, slower than 12 m/s, nose held. At 140 km/h and above nothing changes. Separately, when the rotor sags under 88 % he now does what you described: the collective comes down by 20 % of its travel in about a second, he watches the rotor for 3 s (1 s: no longer falling; 2 s: still not falling; 3 s: rising or recovered), takes another 20 % if a check fails, and then brings the collective back slowly (about 2 % of travel a second, slower near the value that made it sag) until the rotor settles at 89 %. That value is forgotten when the climb is over (3 m/s or less). A rotor that keeps falling whatever he lowers is an engine out, and that is not handled. In ordinary flight the rotor sits at 88.5 % to 89.6 % with the collective at its top and none of this happens.
 
 ### Decisions Requiring User Input
+
+**U103 answered 2026-12-11 (user, verbatim):** *"U103 - yes"*. So D13-3 and test (cj) are built: on a take more
+than 5 km/h above the 280 km/h bound he says *"Speed two eight zero."* once.
 
 **Amendment 12a answered 2026-12-08 (user, verbatim):** *"U101 - keep option A, no need to compare / U102 - yes /
 The goal here is to avoid the rotor RPM drop. Very steep terrain avoidance remains Players responsibility."* So:
