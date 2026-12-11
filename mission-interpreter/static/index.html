@@ -106,6 +106,7 @@
   /* Gray, not the title teal (2026-12-11, user: "make edit buttons
      gray"); darkens on hover so it still reads as a button. */
   button.nav-btn:hover { color: var(--ink); border-color: var(--muted); }
+  .sec-buttons { display: flex; gap: 6px; }
   table.nav-table input.nav-num { width: 5em; text-align: right; }
   table.nav-table input {
     font-family: var(--mono); font-size: 13px; width: 100%;
@@ -652,7 +653,7 @@ function runNavRecompute(page) {
   }).then(function (recomputed) {
     // Drop a response older than the latest one already applied -- see
     // `navRecomputeLatestApplied`'s own comment above.
-    if (seq < navRecomputeLatestApplied) { return; }
+    if (seq < navRecomputeLatestApplied || !navEditState) { return; }
     navRecomputeLatestApplied = seq;
     navEditState.recomputed = recomputed;
     // A row placed by course/distance shows (and keeps) the MGRS that
@@ -678,6 +679,19 @@ function runNavRecompute(page) {
 
 function runNavRecomputeNow(page) {
   runNavRecompute(page);
+}
+
+// Back to the mission file's own plan: edits and stored state dropped,
+// edit mode left, any recompute still in flight ignored.
+function onNavReset(page) {
+  if (navRecomputeAbortController) { navRecomputeAbortController.abort(); }
+  navRecomputeSeq += 1;
+  navRecomputeLatestApplied = navRecomputeSeq;
+  navPendingInput = {};
+  navEditState = null;
+  navEditMode = false;
+  try { window.localStorage.removeItem(navStorageKey(page)); } catch (e) { /* nothing stored */ }
+  renderNavCard(page);
 }
 
 function onNavEditToggle(page) {
@@ -1057,14 +1071,34 @@ function saveBriefEdits(page) {
   }
 }
 
-// A section whose header carries its own Edit/Done button, top right.
-// `renderBody(editMode, redraw)` returns the body node.
-function editableSection(title, renderBody) {
+// Reset button, left of Edit (2026-12-11, user: "left of 'edit' button,
+// add 'reset' button. It resets values to mission file defaults,
+// removing user changes."). Asks first, since the edits are gone for
+// good; does nothing when there is nothing to reset.
+function resetButton(title, hasEdits, clearEdits) {
+  var btn = el("button", { type: "button", class: "nav-btn", text: "Reset" });
+  btn.addEventListener("click", function () {
+    if (!hasEdits()) { return; }
+    if (!window.confirm("Reset " + title + " to the mission file? Your changes are lost.")) {
+      return;
+    }
+    clearEdits();
+  });
+  return btn;
+}
+
+// A section whose header carries its own Reset and Edit/Done buttons,
+// top right. `renderBody(editMode, redraw)` returns the body node;
+// `edits` is `{has(), clear()}` over this section's stored edits.
+function editableSection(title, renderBody, edits) {
   var sec = el("div", { class: "sec" });
   var header = el("div", { class: "sec-header" });
   header.appendChild(el("h2", { text: title }));
   var btn = el("button", { type: "button", class: "nav-btn", text: "Edit" });
-  header.appendChild(btn);
+  var buttons = el("span", { class: "sec-buttons" });
+  buttons.appendChild(resetButton(title, edits.has, function () { edits.clear(); redraw(); }));
+  buttons.appendChild(btn);
+  header.appendChild(buttons);
   sec.appendChild(header);
   var body = el("div", {});
   sec.appendChild(body);
@@ -1098,7 +1132,18 @@ function textSection(page, id, title, initialLines, renderOriginal, mono) {
       saveBriefEdits(page);
     });
     return ta;
-  });
+  }, sectionEdits(page, id));
+}
+
+function sectionEdits(page, id) {
+  return {
+    has: function () { return Object.prototype.hasOwnProperty.call(briefEdits, id); },
+    clear: function () {
+      delete briefEdits[id];
+      delete briefDrafts[id];
+      saveBriefEdits(page);
+    }
+  };
 }
 
 function tableSubRowsFresh(subs) {
@@ -1224,7 +1269,7 @@ function tableSection(page, id, title, subs, renderOriginal) {
       wrap.appendChild(renderEditSubTable(page, id, sub, state, redraw));
     });
     return wrap;
-  });
+  }, sectionEdits(page, id));
 }
 
 function render(page) {
@@ -1307,7 +1352,12 @@ function render(page) {
   navHeader.appendChild(el("h2", { text: "Navigation plan" }));
   var navToggleBtn = el("button", { type: "button", id: "nav-edit-toggle", class: "nav-btn", text: "Edit" });
   navToggleBtn.addEventListener("click", function () { onNavEditToggle(page); });
-  navHeader.appendChild(navToggleBtn);
+  var navButtons = el("span", { class: "sec-buttons" });
+  navButtons.appendChild(resetButton("Navigation plan",
+    function () { return navEditState !== null; },
+    function () { onNavReset(page); }));
+  navButtons.appendChild(navToggleBtn);
+  navHeader.appendChild(navButtons);
   navSec.appendChild(navHeader);
   navSec.appendChild(el("div", { id: "nav-table-container" }));
   navCard.appendChild(navSec);
