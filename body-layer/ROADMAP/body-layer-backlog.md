@@ -194,7 +194,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B154]] — Mode 1: one flight law from the required changes, instead of a stack of rules (paused 2026-12-04; Stage 0 built on its branch, waits for a flight)
 - [[BL-B155]] — Say a location aloud as a snail reference (Petrovich and the player, voice recognition), later stage
 - [[BL-B156]] — mark_geometry's UTM round-trip has no isfinite/range guard of its own; correct today only because an unrelated bound comparison happens to reject NaN/Inf (BL-19 security deep analysis) (done, `feature/bl19-set-mark` review-fix round 3)
-- [[BL-B157]] — "say again" repeats the last message the pilot heard in full at ICS press (in progress, `feature/say-again-repeat`)
+- [[BL-B157]] — "say again" repeats the last message the pilot heard in full at ICS press (first build done 2026-12-12, `#needs-flight`; "heard in full" determination split to BL-B158)
 - [[BL-B158]] — "say again": know which message the pilot heard in full at ICS press (split out of BL-B157, later)
 
 **Brain-layer backlog items moved out of this index on 2026-10-17** (user direction: *"Put brain

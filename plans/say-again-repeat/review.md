@@ -47,6 +47,12 @@ None.
   branch with its own try/except is effectively a test/legacy path and this is a theoretical edge
   case, not a live one — worth a one-line note in Risks if `[[BL-B158]]` revisits this area, not a
   blocker here.
+  **Rejected by the user at DoD, 2026-12-12** — put to the user as a candidate consideration for
+  `[[BL-B158]]`. User, verbatim: *"BL-B158 - reject, network topology outages or service not
+  running are out of scope."* Our reading, stated on the user's behalf: the rejection is scoped to
+  this one outage/unreachable-service case, not to `[[BL-B158]]` itself, which stays open for its
+  own "heard in full at ICS press" item. See `body-layer/ROADMAP/BL-B158.md` for the recorded
+  rejection.
 - `body-layer/ROADMAP/BL-B157.md` still reads `#status/in-progress`/`[~]` — expected at this point
   (DoD/merge update it), flagging only so it isn't mistaken for an oversight.
 
