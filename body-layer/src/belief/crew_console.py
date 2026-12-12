@@ -167,6 +167,7 @@ from belief.flight_control import (
     release_controls,
     take_controls,
 )
+from belief.mark_flight import MarkFlightGoal, decide_mark_flight
 from belief.optic_policy import (
     POINT_DISTANCE_BAND_HALF_KM,
     POINT_READY_TIMEOUT_S,
@@ -2322,6 +2323,15 @@ class CrewConsole:
     _ever_enabled_rule_ids: frozenset[str] = field(
         default_factory=frozenset, repr=False
     )
+    #: `[[BL-20]]` D8 -- "fly to mark N"'s own standing, mode-agnostic
+    #: goal. Written by `fly_to_mark` (creation) and `body.py`'s per-poll
+    #: driver (`drain_mark_flight`, which calls `belief.mark_flight.
+    #: decide_mark_flight` and writes the result back here); cleared by
+    #: every rule-facing heading/turn/level-off method and both handover
+    #: paths (the Co-moving Fields table in `plans/use-marks/plan.md`) --
+    #: `None` whenever no fly-to-mark is standing, including the common
+    #: case where none was ever asked for.
+    mark_flight_goal: MarkFlightGoal | None = field(default=None, repr=False)
     #: `[[BL-17]]` D6/U13 -- set (or re-set) by `body.py` every time a
     #: rule load/reload has at least one load-time failure. **Re-armed by
     #: every reload that has failures**, unlike `config_error_pending`: a
@@ -4715,6 +4725,86 @@ class CrewConsole:
         )
         return contact_id
 
+    def fly_to_mark(
+        self,
+        mark_index: int,
+        world_center: tuple[float, float],
+        ownship: OwnshipState,
+        now_sim: float,
+    ) -> dict[str, object]:
+        """`[[BL-20]]` D6/D8's own dispatch for "fly to mark N" --
+        `mark.fly_to`'s own body. `world_center`/`ownship` are already
+        resolved by the caller (`body._mark_ops_fn`'s `fly_to` closure),
+        per the import-direction wall (`mission_memory`/mark position
+        resolution stays on the `body.py` side). Has-controls is already
+        checked by the rule's own `"flight_control"` category gate
+        before this is ever called (D16's "the gate owns the whole-
+        category precondition" posture -- the same reason
+        `increment_ai_heading` carries no `current is None` check of its
+        own any more).
+
+        The first heading is issued synchronously, here, not left for
+        the next poll's driver -- the Co-moving Fields table's own
+        "`mark_flight_goal` ... Must hold true after: non-None;
+        ...transition ... carries the first heading" row. The rare
+        degenerate case (the mark is already within `MARK_FLIGHT_CPA_
+        THRESHOLD_M`) answers `already_there=True` instead of starting a
+        goal at all -- nothing to fly to."""
+        goal = MarkFlightGoal(mark_index=mark_index, world_center=world_center)
+        new_goal, heading_deg, _says = decide_mark_flight(ownship, goal, now_sim)
+        self.mark_flight_goal = new_goal
+        if new_goal is None or heading_deg is None:
+            return {"ok": True, "heading_deg": 0, "already_there": True}
+        self._drive_mark_flight_heading(heading_deg)
+        return {
+            "ok": True,
+            "heading_deg": round(heading_deg) % 360,
+            "already_there": False,
+        }
+
+    def _drive_mark_flight_heading(self, deg: float) -> None:
+        """D8's own internal, non-speaking heading setter -- mode-
+        dispatched the same way `set_heading`/`axes_set_heading` are,
+        but writing the one-shot transition field directly rather than
+        going through either public, rule-facing method, so this
+        driver's own write can never trip its own Co-moving-Fields clear
+        (every rule-facing method clears `mark_flight_goal` *first*,
+        before setting its own transition -- see each one's own
+        docstring update)."""
+        if self.flight_mode() == "axes":
+            self.flight_control_goal_transition = FlightControlGoalRequest(
+                heading_deg=deg
+            )
+        else:
+            self.ai_pilot_goal_transition = AiPilotGoalRequest(
+                param="heading", heading_deg=deg
+            )
+
+    def drain_mark_flight(self, now_sim: float) -> list[str]:
+        """`body.py`'s per-poll driver for D8's own standing goal --
+        called once per poll, alongside the other `drain_*` hooks. A
+        true no-op whenever `mark_flight_goal` is `None`. Re-issues a
+        heading only past the deadband (`decide_mark_flight`'s own
+        job); speaks "Over mark N." exactly once, the poll the
+        overflight is declared, then clears the goal (E9: holds
+        whatever heading was last commanded, under ordinary control --
+        enforced simply by this function never being called again for
+        that goal)."""
+        goal = self.mark_flight_goal
+        if goal is None or self.enrichment is None:
+            return []
+        new_goal, heading_deg, says = decide_mark_flight(
+            self.enrichment.ownship, goal, now_sim
+        )
+        self.mark_flight_goal = new_goal
+        if heading_deg is not None:
+            self._drive_mark_flight_heading(heading_deg)
+        if says is None:
+            return []
+        lines = [says]
+        self._print(lines, now_sim)
+        return lines
+
     def _active_attack_target_task(self) -> PendingIntent | None:
         """The currently active `attack_target` task, or `None` -- shared
         by `_handle_step`/`_handle_engage`/`drain_attack_run`/
@@ -5218,6 +5308,9 @@ class CrewConsole:
             or state.held_speed is not None
         )
         leveling_off = state.align_phase == "launch_aligned"
+        # `[[BL-20]]` D8 Co-moving Fields -- a voice heading/turn/level-off
+        # command always ends a standing "fly to mark N" first.
+        self.mark_flight_goal = None
         self.ai_pilot_level_flight_transition = True
         return {"ok": True, "reason": None, "leveling_off": leveling_off}
 
@@ -5239,6 +5332,7 @@ class CrewConsole:
         user-visible narrowing, not a silent one.
         Returns an action result, never a readback -- the rule writes
         its own (D4/U4)."""
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.ai_pilot_goal_transition = AiPilotGoalRequest(
             param="heading", heading_deg=float(deg)
         )
@@ -5271,6 +5365,7 @@ class CrewConsole:
         current = self.parked_flight_state.held_heading
         assert current is not None
         target = (current + delta_deg) % 360.0
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.ai_pilot_goal_transition = AiPilotGoalRequest(
             param="heading", heading_deg=target
         )
@@ -5435,6 +5530,7 @@ class CrewConsole:
         (D16/D18): the `"flight_control_heading"` category gate owns it."""
         current = self.parked_flight_state.held_heading
         assert current is not None
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.ai_pilot_goal_transition = AiPilotGoalRequest(
             param="heading", heading_deg=current
         )
@@ -5470,7 +5566,16 @@ class CrewConsole:
         align`); F-P7's own "a break always wins" logic (dropping any
         outstanding heading goal, ending any alignment) lives in
         `decide_ai_pilot_wheel`, not here -- this method only ever
-        carries the intent to `body.py`."""
+        carries the intent to `body.py`.
+
+        **`mark_flight_goal` cleared here too** (review fix, `plans/
+        use-marks/review-fly.md` Required Fix 1): F-P7's "a break
+        always wins" in `decide_ai_pilot_wheel` drops the outstanding
+        *AiPilotWheelGoal* the break interrupts, but never touched
+        this separate field, so a standing "fly to mark N" could
+        re-fight the break on the very next poll (E10: any new heading
+        or turn command ends the flight to the mark)."""
+        self.mark_flight_goal = None
         self.ai_pilot_cbtm_transition = "break_left" if sign < 0 else "break_right"
         return {"ok": True, "reason": None}
 
@@ -5478,7 +5583,9 @@ class CrewConsole:
         """Stage P3+P4's `flight.cbtm_break_away` action -- "break
         away" (two long-left presses, `BREAK_AWAY_GAP_S` apart, Lua's
         own job). Same no-refusal/F-P7 division of labour as `cbtm_
-        break` above."""
+        break` above, including clearing `mark_flight_goal` (review
+        fix, `plans/use-marks/review-fly.md` Required Fix 1)."""
+        self.mark_flight_goal = None
         self.ai_pilot_cbtm_transition = "break_away"
         return {"ok": True, "reason": None}
 
@@ -5504,9 +5611,17 @@ class CrewConsole:
         not ready" when not even in hover (the precondition), per the
         pilot's own answer -- `_ai_pilot_hvrt_ready`'s own finer check,
         unaffected by the `"flight_control"` category gate (which only
-        ever checks `has_controls`)."""
+        ever checks `has_controls`).
+
+        **`mark_flight_goal` cleared here too** (review fix, `plans/
+        use-marks/review-fly.md` fix-round: "every hover command ends
+        fly-to-mark"): hovering near a mark is the pilot taking over the
+        approach, the same reasoning as `cbtm_break`'s own clear -- a
+        standing "fly to mark N" otherwise re-fights the translate the
+        very next poll the bearing drifts past the deadband (E10)."""
         if not self._ai_pilot_hvrt_ready():
             return {"ok": False, "reason": "NOT_READY"}
+        self.mark_flight_goal = None
         self.ai_pilot_hvrt_transition = direction
         return {"ok": True, "reason": None}
 
@@ -5524,13 +5639,20 @@ class CrewConsole:
         recovery left would be unparking (E-P10) and re-parking. A bare
         "Hold" with nothing outstanding still needs the hover precondition
         (there is nothing to cancel, so the readiness check is what
-        explains why "Hold" alone does nothing here)."""
+        explains why "Hold" alone does nothing here).
+
+        **`mark_flight_goal` cleared on both success paths** (review fix,
+        `plans/use-marks/review-fly.md` fix-round: "every hover command
+        ends fly-to-mark"), same reasoning as `hvrt_translate`'s own
+        clear above."""
         goal = self.parked_flight_state.goal
         if goal is not None and goal.hvrt_direction is not None:
+            self.mark_flight_goal = None
             self.ai_pilot_hvrt_transition = "hold"
             return {"ok": True, "reason": None}
         if not self._ai_pilot_hvrt_ready():
             return {"ok": False, "reason": "NOT_READY"}
+        self.mark_flight_goal = None
         self.ai_pilot_hvrt_transition = "hold"
         return {"ok": True, "reason": None}
 
@@ -5538,9 +5660,15 @@ class CrewConsole:
         """`[[BL-17]]` Stage 4's shared body for the two `flight.hvrt_
         step_*` actions, extracted from the pre-rules `_handle_hvrt_step`
         (deleted) -- "up"/"down," the 2 m HVRT altitude tap, no hold
-        semantics at all (plan vocabulary table)."""
+        semantics at all (plan vocabulary table).
+
+        **`mark_flight_goal` cleared here too** (review fix, `plans/
+        use-marks/review-fly.md` fix-round: "every hover command ends
+        fly-to-mark"), same reasoning as `hvrt_translate`'s own clear
+        above."""
         if not self._ai_pilot_hvrt_ready():
             return {"ok": False, "reason": "NOT_READY"}
+        self.mark_flight_goal = None
         self.ai_pilot_hvrt_step_transition = direction
         return {"ok": True, "reason": None}
 
@@ -5634,6 +5762,7 @@ class CrewConsole:
             flying_axes=self.flight_authority_state.fd_mode in ("taking", "m1"),
         )
         if result.get("acted"):
+            self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
             self.pending_release_says = "You have controls."
             self.flight_control_transition = "release"
         return result
@@ -5645,6 +5774,7 @@ class CrewConsole:
         continuous`'s own job (there is no overlay body to dispatch to
         at all, unlike every other `_by_mode`-wrapped action -- see that
         wrapper's own docstring)."""
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.flight_control_goal_transition = FlightControlGoalRequest(turn=sign)
         return {"ok": True, "reason": None}
 
@@ -5657,6 +5787,7 @@ class CrewConsole:
         current = self._axes_current_heading()
         assert current is not None
         target = (current + delta_deg) % 360.0
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.flight_control_goal_transition = FlightControlGoalRequest(
             heading_deg=target
         )
@@ -5666,6 +5797,7 @@ class CrewConsole:
         """BL-16 mode 1 Decision 21's axes body for `flight.set_heading`
         -- "heading &lt;deg&gt;", the absolute form. "Shortest way" is
         `Export.lua`'s own shaper's job (M2), not encoded here."""
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.flight_control_goal_transition = FlightControlGoalRequest(
             heading_deg=float(deg)
         )
@@ -5680,6 +5812,7 @@ class CrewConsole:
         is what starts holding one."""
         measured = self.flight_control_state.measured_heading
         assert measured is not None
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.flight_control_goal_transition = FlightControlGoalRequest(turn=0)
         return {"ok": True, "heading_deg": round(measured) % 360}
 
@@ -5694,6 +5827,7 @@ class CrewConsole:
         read."""
         altitude, altitude_ref = self._axes_current_altitude()
         speed = self._axes_current_speed()
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.flight_control_goal_transition = FlightControlGoalRequest(
             turn=0,
             altitude_m=clamp_altitude(altitude, altitude_ref or "agl")
@@ -5799,11 +5933,17 @@ class CrewConsole:
         all), not `"flight_control_heading"`'s own hold-until-known
         gate -- so a break commanded in the one-poll gap right after a
         take, before `fc_measured_heading` has ever been reported, is
-        reachable here and must degrade gracefully rather than crash."""
+        reachable here and must degrade gracefully rather than crash.
+
+        **`mark_flight_goal` cleared here too** (review fix, `plans/
+        use-marks/review-fly.md` Required Fix 1) -- same "a break is a
+        turn command and ends the flight to the mark" (E10) reasoning
+        as `cbtm_break`'s own clear, for mode 1's axes body."""
         current = self._axes_current_heading()
         if current is None:
             return {"ok": False, "reason": "NOT_READY"}
         target = (current + sign * 90.0) % 360.0
+        self.mark_flight_goal = None
         self.flight_control_goal_transition = FlightControlGoalRequest(
             heading_deg=target, turn_rate_deg_s=sign * rate_deg_s
         )
@@ -5818,11 +5958,14 @@ class CrewConsole:
         mechanism -- "nothing the pilot sees should be a pause
         halfway," and this mechanism has no pause to remove. Same
         `current is None` -> `NOT_READY` posture as `axes_break_turn`
-        above, for the same reason."""
+        above, for the same reason, including clearing
+        `mark_flight_goal` (review fix, `plans/use-marks/review-fly.md`
+        Required Fix 1)."""
         current = self._axes_current_heading()
         if current is None:
             return {"ok": False, "reason": "NOT_READY"}
         target = (current - 180.0) % 360.0
+        self.mark_flight_goal = None
         self.flight_control_goal_transition = FlightControlGoalRequest(
             heading_deg=target, turn_rate_deg_s=-rate_deg_s
         )

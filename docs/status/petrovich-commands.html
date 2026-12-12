@@ -39,7 +39,7 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-11. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
+  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-12. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
 </header>
 
 <div class="legend">
@@ -181,17 +181,17 @@ flowchart LR
   T4(["cancel / cancel task"]) --> T4a["drop current task"]
   RC(["radio check"])
   GM(["good"]) --> TOD["morning · day · evening · night"] --> PV(["petrovich"])
-  MK(["mark"]) --> MH["here / this position / current position  ⟵ new"]
+  MK(["mark"]) --> MH["here / this position / current position"]
   MK --> MT["target"]
   MK --> MI["it / that"]
   RM(["remember"]) --> RL["this location"]
   RM --> RT["target"]
   MH & MT & MI & RL & RT --> MKa["“Mark 3.”"]
-  SM(["set mark from  ⟵ new"]) --> SMo["mark · waypoint"] --> SMn["N"] --> SMb["bearing · heading"] --> SMd["3 digits, grid north"]
+  SM(["set mark from"]) --> SMo["mark · waypoint"] --> SMn["N"] --> SMb["bearing · heading"] --> SMd["3 digits, grid north"]
   SMd -.-> SMk(["distance"]) --> SMv["1 5 = 15 · 1 point 5 = 1.5"]
   SMd --> SMv
   SMv --> SMu["kilometers · meters"] --> SMa["“Mark 4.”<br/>“Unable, no mark 9.” · waypoint: “Unable, no waypoints yet.”"]
-  SS(["set mark snail  ⟵ new"]) --> SSl["charlie uniform<br/>(two phonetic letters)"] --> SSd["5 dash 1 dash 6<br/>(1 to 4 digits, 1–9)"] --> SSa["“Mark 5.” · cell centre<br/>“Unable, not on this map.”"]
+  SS(["set mark snail"]) --> SSl["charlie uniform<br/>(two phonetic letters)"] --> SSd["5 dash 1 dash 6<br/>(1 to 4 digits, 1–9)"] --> SSa["“Mark 5.” · cell centre<br/>“Unable, not on this map.”"]
   BR(["briefing · ready for briefing · do briefing"]) --> BRa["“Unable, no briefing yet.”<br/>(walk-through not built)"]
   FI(["fence in"]) --> FIa["“Fence in.”<br/>(checks not built yet)"]
   FO(["fence out"]) --> FOa["“Fence out.”<br/>(checks not built yet)"]
@@ -221,6 +221,7 @@ flowchart LR
   BT(["break turn"]) --> BTd["left · right"]
   BA(["break away"])
   AG(["align · align for launch"]) --> AGa["AI-pilot mode only"]
+  FM(["fly to mark  ⟵ new"]) --> FMn["N"] --> FMa["“Turning to mark 6, heading 2 3 0.”<br/>steers to it, keeps height and speed<br/>“Over mark 6.” then straight on<br/>any heading, turn, break or hover command ends it"]
   </pre></div>
 </section>
 
@@ -339,9 +340,10 @@ flowchart LR
   "rule:hvrt_step_up": 10,
   "rule:hvrt_step_down": 10,
   "rule:you_have_controls": 9,
-  "rule:i_have_controls": 9
+  "rule:i_have_controls": 9,
+  "rule:fly_to_mark": 9
  },
- "rules_sha256": "d8e51dcbe6df3e157729457603bd2ef99d37306c20ab908f010d53f14bf9b283"
+ "rules_sha256": "4c76ccfd28aa1225bfa8ccd0fb1f53dd7d8d3660d76833384df347440c18b603"
 }
 </script>
 </div>
