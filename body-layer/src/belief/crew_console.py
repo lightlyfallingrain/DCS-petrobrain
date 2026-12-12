@@ -6451,7 +6451,16 @@ class CrewConsole:
         -- silently continuing against a vanished target is the one thing
         that would make §4's silence lie -- and the standing task is
         cancelled too (unlike `disengage`, there is no longer a selection
-        left to keep)."""
+        left to keep).
+
+        **Paused, not cancelled, while Petrovich is pilot and flying**
+        (`[[BL-B123]]` Stage 6, U3: "keep the target, continue guidance
+        with o'clock. If player hands over controls ... stop guidance"):
+        `self.current_crew_state().seat == "pilot" and ....has_controls`
+        suppresses the print exactly like a scheduler-occupancy
+        suppression does -- target, run state and `last_spoken_*` are
+        all preserved untouched, and emission resumes the first tick his
+        hands are free again."""
         if state is None:
             return state
         target_task = self._active_attack_target_task()
@@ -6486,7 +6495,18 @@ class CrewConsole:
         )
         if speech is None:
             return new_state
-        if now_sim >= self.scheduler.busy_until_sim:
+        # `[[BL-B123]]` Stage 6 (U3: "pause, not cancel") -- Petrovich is
+        # pilot and flying, so his hands (and the overlay's own alignment)
+        # are busy; the run's target and state are kept exactly as this
+        # tick's own `new_state`/`state` split already preserves for a
+        # scheduler-occupancy suppression immediately below, not ended.
+        # Reusing that same "revert to `state`, not `new_state`" branch
+        # means the comparison baseline never moves while suppressed, so
+        # the first tick after his hands are free again recomputes fresh
+        # rather than replaying a stale remembered line.
+        crew_state = self.current_crew_state()
+        pilot_hands_busy = crew_state.seat == "pilot" and crew_state.has_controls
+        if now_sim >= self.scheduler.busy_until_sim and not pilot_hands_busy:
             self._print(
                 [speech.text],
                 now_sim,

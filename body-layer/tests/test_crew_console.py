@@ -16,7 +16,7 @@ import socket
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Self, cast
 
 import pytest
@@ -7011,6 +7011,82 @@ def test_drain_attack_run_reoffers_the_line_once_the_channel_frees() -> None:
     assert output.getvalue() == "A bit right.\n"
     assert freed_state is not None
     assert freed_state.last_spoken_text == "A bit right."
+
+
+def test_drain_attack_run_pauses_while_pilot_seat_and_flying() -> None:
+    """`[[BL-B123]]` Stage 6 (U3: "pause, not cancel") -- `seat ==
+    "pilot" and has_controls` suppresses the print exactly like a busy
+    scheduler does: nothing printed, state carried forward unchanged
+    (not `new_state`), so the baseline has not moved. Mirrors
+    `test_drain_attack_run_reoffers_the_line_once_the_channel_frees`'s
+    own busy-then-free shape, one clock hour at a time."""
+    ownship = _ownship(x=0.0, z=0.0)
+    store = ContactStore()
+    contact_id = "CONTACT_1"
+    store._contacts[contact_id] = _attack_run_contact_off_boresight(
+        contact_id, ownship_at_observation=ownship
+    )
+    tasks = TaskStore()
+    assert attack_target_task(store, tasks, contact_id, now_sim=0.0) is not None
+
+    import io
+
+    output = io.StringIO()
+    console = CrewConsole(store=store, tasks=tasks, output=output)
+    console.on_ground = False
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+    console.flight_authority_state = replace(
+        console.flight_authority_state, fd_mode="m1"
+    )
+    assert console.current_crew_state().seat == "pilot"
+    assert console.current_crew_state().has_controls is True
+
+    paused_state = console.drain_attack_run(
+        AttackRunState(), now_sim=0.0, ownship=ownship
+    )
+
+    assert output.getvalue() == ""
+    assert paused_state == AttackRunState()
+
+
+def test_drain_attack_run_resumes_once_hands_are_free_again() -> None:
+    """The companion resume case -- once `has_controls` goes back to
+    `False` (seat still pilot), the very next tick speaks normally,
+    with the geometry never having moved."""
+    ownship = _ownship(x=0.0, z=0.0)
+    store = ContactStore()
+    contact_id = "CONTACT_1"
+    store._contacts[contact_id] = _attack_run_contact_off_boresight(
+        contact_id, ownship_at_observation=ownship
+    )
+    tasks = TaskStore()
+    assert attack_target_task(store, tasks, contact_id, now_sim=0.0) is not None
+
+    import io
+
+    output = io.StringIO()
+    console = CrewConsole(store=store, tasks=tasks, output=output)
+    console.on_ground = False
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+    console.flight_authority_state = replace(
+        console.flight_authority_state, fd_mode="m1"
+    )
+
+    paused_state = console.drain_attack_run(
+        AttackRunState(), now_sim=0.0, ownship=ownship
+    )
+    assert output.getvalue() == ""
+
+    console.flight_authority_state = replace(
+        console.flight_authority_state, fd_mode="off"
+    )
+    assert console.current_crew_state().has_controls is False
+
+    resumed_state = console.drain_attack_run(paused_state, now_sim=0.1, ownship=ownship)
+
+    assert output.getvalue() == "A bit right.\n"
+    assert resumed_state is not None
+    assert resumed_state.last_spoken_text == "A bit right."
 
 
 def test_drain_attack_run_first_utterance_after_engage_survives_a_busy_channel(
