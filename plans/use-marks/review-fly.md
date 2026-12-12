@@ -77,6 +77,83 @@ exists anywhere in `src/`, `tests/`, or `config/rules/` — the only `world_cent
 
 APPROVED WITH MINOR FIXES
 
+### Fix-round review
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; nothing in this check touches real hardware.
+
+Reviewed the fix round addressed in commit `873b3b68`, logged in `plans/use-marks/
+implementation-fly.md` "Review-fix round" — Required Fix 1 (the four CBTM/axes break methods not
+clearing a standing `mark_flight_goal`).
+
+**Required Fix 1 — confirmed fixed, all four sites.** `self.mark_flight_goal = None` is now the
+first line of `cbtm_break`/`cbtm_break_away` (`crew_console.py:5578`/`5588`) and
+`axes_break_turn`/`axes_break_away` (`:5925`/`5947`), each with a docstring addition naming the
+review fix and citing E10. One test per site in `TestMarkFlightGoalCoMovingFields`
+(`test_fly_to_mark.py`): `test_cbtm_break_clears_it`, `test_cbtm_break_away_clears_it`,
+`test_axes_break_turn_clears_it`, `test_axes_break_away_clears_it` — all four read and all four
+correctly construct a live `MarkFlightGoal`, call the method, assert `None`.
+
+**Mutation proof, re-run independently** (not just trusted from the implementation note):
+reverted `cbtm_break`'s own clear line, ran `test_cbtm_break_clears_it` — failed for the stated
+reason (`MarkFlightGoal(mark_index=6, ...) is None` assertion, the field still holding the live
+goal instead of `None`), restored the line, `shasum` of `crew_console.py` matched pre-mutation
+exactly, and all 20 tests in `test_fly_to_mark.py` pass again. Matches the implementation note's
+own account.
+
+**HVRT translate/hold/step — a second required fix, found by tracing the wire, not by running the
+test suite.** The implementer's own flag ("flagging rather than fixing it... worth a look") turns
+out to be a real, reachable conflict, not a benign gap:
+
+`drain_mark_flight` is called unconditionally every poll (`body.py:7682`, no mode or `ai_mode`
+gate) for as long as `mark_flight_goal` is non-`None`. Nothing clears that field on entering
+`HVR`/`HVRT`, nor does `hvrt_translate` itself (confirmed by reading `_ai_pilot_hvrt_ready` and
+`hvrt_translate`/`hvrt_hold`/`hvrt_step` — none touch `mark_flight_goal`), and
+`AiPilotWheelGoal`'s own docstring already states `active_param` and `hvrt_direction` **can be
+simultaneously set** — a standing heading goal and an HVRT translate are not mutually exclusive by
+construction, mode 2's prior "can't happen" assumption was reviewed-fixed away for exactly this
+reason. So a standing "fly to mark N" can still be live while the aircraft is hovering and
+translating. When `decide_mark_flight` next decides to re-issue a heading past the deadband (the
+realistic trigger: a hover-and-translate close to a mark is the bearing-sensitivity worst case —
+tiny lateral drift swings the bearing by tens of degrees), `_drive_mark_flight_heading` writes
+`ai_pilot_goal_transition`, which `_apply_ai_pilot_wheel_goal` applies through `set_parked_
+heading` → `request_goal`. `request_goal`'s own docstring states its rule plainly: "speaking any
+new heading... goal clears an outstanding translate direction... a spoken flight goal always takes
+the wheel back from an HVRT translate." The mark-flight driver's automatic re-issue is not a
+spoken command, the pilot never asked for anything, but it is indistinguishable from one to this
+arbitration logic — so the hover slide silently ends, with no voice command, no readback, nothing
+the pilot did to explain it.
+
+Reproduced directly (not just traced): built a `CrewConsole` in mode 2, parked and in `"HVRT"`,
+called `hvrt_translate("left")` and applied it (`hvrt_direction == "left"` confirmed on the
+resulting `AiPilotWheelGoal`); set a live `mark_flight_goal` with the ownship 2000 m from the mark
+(past `MARK_FLIGHT_CPA_THRESHOLD_M`, no `last_issued_heading_deg` yet so the first-poll re-issue
+fires unconditionally); called `drain_mark_flight`, then `_apply_ai_pilot_wheel_goal` exactly as
+`body.py`'s poll loop would. Result: `hvrt_direction` is `None` after the second apply — the
+translate is gone, the exact CBTM-break pattern this round already fixed, now on the HVRT channel.
+
+This is a **required fix**, not optional, for the same reasons Required Fix 1 was: E10's own
+"any new heading or turn command... ends the flight to the mark" says the mark-flight side should
+yield to a deliberate player action, not silently override it, and root `CLAUDE.md`'s "sane values,
+always" ordering (aircraft limits/controllability, then a protective need, then the routine
+profile) puts a player's own close-in hover inspection above the routine "fly to mark" goal that
+got him there. The fix belongs in the same shape as Required Fix 1: clear `mark_flight_goal` in
+`hvrt_translate`/`hvrt_hold`/`hvrt_step` (or, if the main loop judges `hvrt_hold`/`hvrt_step` lower
+risk the same way `cbtm_align`/`cbtm_align_for_launch` were judged not required, say so explicitly
+for each — but `hvrt_translate` itself must clear it, since that is the one that actually starts
+the condition this fight depends on).
+
 ### Review Confidence
 
-Full read.
+Full read for the port-fidelity portion (unchanged from the original review); this fix-round pass
+re-read every changed line in `crew_console.py` around the four fixed sites, re-ran the
+implementer's mutation proof independently, and traced + reproduced the HVRT conflict directly
+rather than only reading the implementer's note about it. Did not re-read `mark_flight.py`,
+`body.py`'s unrelated slices, or the test files beyond `test_fly_to_mark.py`, since nothing in the
+fix round touched them — consistent with the original review's own "port fidelity: confirmed"
+finding, re-verified via the merge-contents check above rather than a second full pass.
+
+### Verdict (fix-round)
+
+REQUIRED FIXES — the four-site clear (Required Fix 1) is correctly done and verified; the HVRT
+translate/hold/step gap is a new required fix, found during this pass, not yet addressed.
