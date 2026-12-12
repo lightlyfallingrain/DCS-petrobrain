@@ -38,8 +38,15 @@ if [ -z "$SUB" ] || [ ! -d "$SUB/tests" ]; then
 fi
 shift
 
-PYTEST="$SUB/.venv/bin/pytest"
-[ -x "$PYTEST" ] || PYTEST=$(command -v pytest || true)
+# Absolute path, always. A worktree has no .venv (git-ignored), so fall back to the main checkout's
+# (via --git-common-dir, no absolute path written here), then PATH. Before 2026-12-12 the PATH
+# fallback was prefixed with $ROOT below, which made every worktree run fail at the smoke step.
+MAIN=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)
+PYTEST=""
+for cand in "$ROOT/$SUB/.venv/bin/pytest" "$MAIN/$SUB/.venv/bin/pytest"; do
+    if [ -x "$cand" ]; then PYTEST="$cand"; break; fi
+done
+[ -n "$PYTEST" ] || PYTEST=$(command -v pytest || true)
 if [ -z "$PYTEST" ]; then
     echo "fast-tests: no pytest for $SUB (expected $SUB/.venv/bin/pytest)" >&2
     exit 2
@@ -60,7 +67,7 @@ if [ -x "$PY" ] && "$PY" -c "import xdist" >/dev/null 2>&1; then XDIST="-n auto"
 if [ "$FULL" = "1" ]; then
     echo "fast-tests: $SUB full suite ${XDIST:+(parallel)}"
     # shellcheck disable=SC2086
-    (cd "$SUB" && PYTHONPATH="$PP" "$ROOT/$PYTEST" tests -q $XDIST)
+    (cd "$SUB" && PYTHONPATH="$PP" "$PYTEST" tests -q $XDIST)
     exit $?
 fi
 
@@ -75,7 +82,7 @@ CHANGED=$(printf '%s\n' "$CHANGED" | grep "^$SUB/" || true)
 
 # 1. Smoke.
 echo "fast-tests: $SUB smoke (collect all)"
-(cd "$SUB" && PYTHONPATH="$PP" "$ROOT/$PYTEST" tests -q --collect-only -p no:cacheprovider >/dev/null 2>&1)
+(cd "$SUB" && PYTHONPATH="$PP" "$PYTEST" tests -q --collect-only -p no:cacheprovider >/dev/null 2>&1)
 SMOKE=$?
 if [ "$SMOKE" -ne 0 ]; then
     echo "fast-tests: $SUB smoke FAILED -- collection error; rerun to see it:"
@@ -114,7 +121,7 @@ PAR=""
 [ "$COUNT" -gt 4 ] && PAR="$XDIST"
 echo "fast-tests: $SUB $COUNT targeted test file(s), -m 'not slow' ${PAR:+(parallel)}"
 # shellcheck disable=SC2086
-(cd "$SUB" && PYTHONPATH="$PP" "$ROOT/$PYTEST" $SELECTED -q -m "not slow" $PAR)
+(cd "$SUB" && PYTHONPATH="$PP" "$PYTEST" $SELECTED -q -m "not slow" $PAR)
 RC=$?
 # pytest exit 5 = "no tests collected" (e.g. every selected test is slow): not a failure.
 [ "$RC" -eq 5 ] && { echo "fast-tests: $SUB selected tests are all slow-marked; covered by --full"; exit 0; }
