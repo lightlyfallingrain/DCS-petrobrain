@@ -3647,6 +3647,318 @@ def test_unknown_token_returns_nothing_and_logs_a_warning(
     assert any("not_a_real_token" in record.message for record in caplog.records)
 
 
+# -- say again (`[[BL-B157]]`, `plans/say-again-repeat/plan.md`) ------------
+
+
+def test_say_again_repeats_latest_started_message() -> None:
+    console = CrewConsole(store=ContactStore())
+    console._print(["Contact, BMP-2, two o'clock.", "Range two thousand."], now_sim=0.0)
+
+    lines = console.handle_command("say_again", now_sim=1.0)
+
+    assert lines == ["Contact, BMP-2, two o'clock.", "Range two thousand."]
+
+
+def test_say_again_with_nothing_said_yet_is_unable() -> None:
+    console = CrewConsole(store=ContactStore())
+
+    lines = console.handle_command("say_again", now_sim=0.0)
+
+    assert lines == ["Unable."]
+
+
+def test_say_again_does_not_repeat_its_own_say_again_prompt() -> None:
+    """Alignment answer 2: his own last "Say again?" is not what a later
+    "say again" repeats -- `_print`'s own `lines != [render_say_again().
+    text]` exclusion."""
+    console = CrewConsole(store=ContactStore())
+    lines = console.handle_transcript(
+        "garbled",
+        confidence=1.0,
+        token=None,
+        match_ratio=0.0,
+        verb_anchored=True,
+        ambiguous=False,
+        now_sim=0.0,
+    )
+    assert lines == ["Say again?"]
+
+    repeat = console.handle_command("say_again", now_sim=1.0)
+
+    assert repeat == ["Unable."]
+
+
+def test_say_again_while_silenced_is_unable_silence_and_does_not_end_silence() -> None:
+    """Answer 8 (amended 2026-12-12, D4 reversed): "Unable, silence." is
+    itself spoken despite `silenced` -- the one stated exception -- and
+    silence is not ended by it (unlike every other command)."""
+    speech_client = FakeSpeechClient()
+    console = CrewConsole(
+        store=ContactStore(),
+        speech_client=speech_client,  # type: ignore[arg-type]
+        silenced=True,
+    )
+
+    lines = console.handle_command("say_again", now_sim=0.0)
+
+    assert lines == ["Unable, silence."]
+    assert console.silenced is True
+    assert speech_client.pushed == [("Unable, silence.", False)]
+
+
+def test_say_again_does_not_reset_one_shot_command_state() -> None:
+    """E4 -- "say again" changes nothing else. Checked against real
+    one-shot fields `_reset_one_shot_command_state` would otherwise
+    clear, set to real (non-default) literal values first."""
+    console = CrewConsole(store=ContactStore())
+    console.last_command_target_contact_id = "CONTACT_1"
+    console.attack_run_transition = "engage"
+    console.observ_transition = "on"
+    console.weapon_safety_transition = "armed"
+    console.flight_control_transition = "take"
+
+    console.handle_command("say_again", now_sim=0.0)
+
+    assert console.last_command_target_contact_id == "CONTACT_1"
+    assert console.attack_run_transition == "engage"
+    assert console.observ_transition == "on"
+    assert console.weapon_safety_transition == "armed"
+    assert console.flight_control_transition == "take"
+
+
+def test_say_again_does_not_touch_task_or_flight_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """E4 -- a standing `scan_area` task survives a "say again" dispatch
+    untouched, and `commands_handled` (the player-command counter `_note_
+    player_command` drives) is not incremented for it (D2)."""
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(),
+        tasks=tasks,
+        enrichment=_enrichment_context(monkeypatch),
+    )
+    console.on_ground = False
+    console.handle_command("scan_ahead", now_sim=0.0)
+    assert len(tasks.tasks) == 1
+    handled_before = console.commands_handled
+
+    console.handle_command("say_again", now_sim=5.0)
+
+    assert len(tasks.tasks) == 1
+    assert console.commands_handled == handled_before
+
+
+def test_say_again_repeats_in_progress_message_order() -> None:
+    """Answer 7's ordering falls out of `SpeechWorker.enqueue`'s own FIFO
+    append for free (plan "What exists today"): a routine repeat never
+    calls `interrupt()`, so it simply joins the back of the queue behind
+    whatever is already there. Observational -- this fake has no real
+    in-flight/queued distinction, so it only pins the one guarantee the
+    mechanism actually gives (append order, no interrupt), not a timing
+    contract."""
+    speech_worker = FakeSpeechWorker()
+    console = CrewConsole(store=ContactStore(), speech_worker=speech_worker)  # type: ignore[arg-type]
+    console._print(["First message."], now_sim=0.0)
+    # Models a routine callout drained and queued ahead of the repeat.
+    speech_worker.enqueue("Queued callout.", False, None, None)
+
+    console.handle_command("say_again", now_sim=1.0)
+
+    assert [item[0] for item in speech_worker.enqueued] == [
+        "First message.",
+        "Queued callout.",
+        "First message.",
+    ]
+    assert speech_worker.interrupt_calls == 0
+
+
+def test_say_again_of_urgent_message_is_itself_urgent() -> None:
+    """Answer 10 -- the repeat of an urgent message is itself urgent."""
+    speech_worker = FakeSpeechWorker()
+    console = CrewConsole(store=ContactStore(), speech_worker=speech_worker)  # type: ignore[arg-type]
+    console._print(["Threat, SA-8!"], now_sim=0.0, bypass_gate=True)
+
+    console.handle_command("say_again", now_sim=1.0)
+
+    line, urgent, _corr, _fields = speech_worker.enqueued[-1]
+    assert line == "Threat, SA-8!"
+    assert urgent is True
+
+
+def test_say_again_reopens_pending_confirmation_from_band(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Answer 6 -- a repeated confirm-band question can still be
+    answered, with the full window again."""
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(),
+        tasks=tasks,
+        enrichment=_enrichment_context(monkeypatch),
+    )
+    console.on_ground = False
+    confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
+    lines = console.handle_transcript(
+        "scan ahead",
+        confidence=confidence_mid,
+        token="scan_ahead",
+        match_ratio=1.0,
+        verb_anchored=True,
+        ambiguous=False,
+        now_sim=0.0,
+    )
+    assert lines == ["Scan ahead, confirm?"]
+
+    repeat = console.handle_transcript(
+        "say again",
+        confidence=1.0,
+        token="say_again",
+        match_ratio=1.0,
+        verb_anchored=True,
+        ambiguous=False,
+        now_sim=5.0,
+    )
+    assert repeat == ["Scan ahead, confirm?"]
+    assert console._pending_confirmation is not None
+    assert console._pending_confirmation.pending_since_sim == 5.0
+
+    affirm_lines = console.handle_transcript(
+        "yes",
+        confidence=0.9,
+        token=None,
+        match_ratio=0.0,
+        verb_anchored=False,
+        ambiguous=False,
+        now_sim=5.5,
+    )
+    assert affirm_lines != []
+    assert len(tasks.tasks) == 1
+
+
+def test_say_again_reopens_observ_off_confirm() -> None:
+    """The OBSERV-off confirm flow (`_handle_point`), the second covered
+    call site D3 names -- its own "Need observ, confirm?" question
+    reaches `last_message.confirm` through `handle_command`'s shared
+    tail call, not `_act_on_voice_decision`'s confirm branch."""
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.on_ground = False
+    console.sight_ready = True
+
+    lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
+    assert lines == ["Need observ, confirm?"]
+
+    repeat = console.handle_command("say_again", now_sim=5.0)
+    assert repeat == ["Need observ, confirm?"]
+    assert console._pending_confirmation is not None
+    assert console._pending_confirmation.observ_request == {"clock": 2}
+    assert console._pending_confirmation.pending_since_sim == 5.0
+
+    affirm_lines = console.handle_transcript(
+        "yes",
+        confidence=0.9,
+        token=None,
+        match_ratio=0.0,
+        verb_anchored=False,
+        ambiguous=False,
+        now_sim=5.5,
+    )
+    assert affirm_lines == []
+    assert console.observ_transition == "on"
+    assert console.pending_point_request is not None
+    assert console.pending_point_request.slots == {"clock": 2}
+
+
+def test_say_again_after_committed_confirm_has_no_confirm_to_reopen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A later "say again", on a later message, must not resurrect an
+    already-committed confirmation."""
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(),
+        tasks=tasks,
+        enrichment=_enrichment_context(monkeypatch),
+    )
+    console.on_ground = False
+    confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
+    console.handle_transcript(
+        "scan ahead",
+        confidence=confidence_mid,
+        token="scan_ahead",
+        match_ratio=1.0,
+        verb_anchored=True,
+        ambiguous=False,
+        now_sim=0.0,
+    )
+    console.handle_transcript(
+        "yes",
+        confidence=0.9,
+        token=None,
+        match_ratio=0.0,
+        verb_anchored=False,
+        ambiguous=False,
+        now_sim=1.0,
+    )
+    assert len(tasks.tasks) == 1
+
+    console.handle_command("report_all", now_sim=2.0)
+
+    repeat = console.handle_command("say_again", now_sim=3.0)
+
+    assert console._pending_confirmation is None
+    assert repeat != ["Scan ahead, confirm?"]
+
+
+def test_say_again_is_read_only_wrt_last_message() -> None:
+    """Two consecutive "say again"s both repeat the *original* message,
+    not the first repeat's own echo; a genuine new message spoken after
+    silence ends is still reachable afterwards."""
+    console = CrewConsole(store=ContactStore())
+    console._print(["Original message."], now_sim=0.0)
+
+    first_repeat = console.handle_command("say_again", now_sim=1.0)
+    second_repeat = console.handle_command("say_again", now_sim=2.0)
+    assert first_repeat == ["Original message."]
+    assert second_repeat == ["Original message."]
+
+    console.silenced = True
+    console.handle_command("say_again", now_sim=3.0)
+    console.silenced = False
+
+    third_repeat = console.handle_command("say_again", now_sim=4.0)
+    assert third_repeat == ["Original message."]
+
+
+def test_say_again_skips_messages_suppressed_by_silence() -> None:
+    """Scope change from the plan check (E7): a line never actually
+    handed to speech must never become what a later "say again" repeats.
+    While silenced, several routine lines are `_print`'d (and printed to
+    `output`) but never voiced; once silence ends, "say again" must still
+    repeat the last message that *was* voiced, before silence began --
+    not one of the suppressed ones."""
+    speech_client = FakeSpeechClient()
+    console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
+    console._print(["Heard before silence."], now_sim=0.0)
+    assert console.last_message is not None
+    assert console.last_message.lines == ["Heard before silence."]
+
+    console.silenced = True
+    console._print(["Suppressed callout one."], now_sim=1.0)
+    console._print(["Suppressed callout two."], now_sim=2.0)
+    # Neither suppressed line overwrote `last_message`.
+    assert console.last_message.lines == ["Heard before silence."]
+    console.silenced = False
+
+    lines = console.handle_command("say_again", now_sim=3.0)
+
+    assert lines == ["Heard before silence."]
+    assert speech_client.pushed == [
+        ("Heard before silence.", False),
+        ("Heard before silence.", False),
+    ]
+
+
 def test_report_all_with_no_contacts_says_clear(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

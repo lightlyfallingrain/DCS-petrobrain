@@ -86,6 +86,13 @@ as nothing does not. See `_handle_silence`'s own docstring for the full
 account, including why `self.silenced` gates `_print`'s `speech_client` push
 alone, never `output`.
 
+**One stated exception (`[[BL-B157]]`, amended 2026-12-12):** "say again"
+while silenced is answered with "Unable, silence." spoken aloud, via
+`_print`'s `override_silence` parameter -- the pilot's own direct answer to
+his own "say again", scoped to that one call site. It does not end silence
+and no other line is let through; see `_handle_say_again`'s and `_print`'s
+own docstrings.
+
 **On the ground, Petrovich does not scan** (`plans/radio-check/plan.md`,
 `[[BL-B82]]`, user direction 2026-10-19, replacing the `plans/
 spu8-intercom/plan.md` Stage 5 on-ground silence default above). The gate
@@ -872,6 +879,30 @@ class PendingPointRequest:
     requested_sim: float
 
 
+@dataclass(frozen=True, slots=True)
+class LastSpokenMessage:
+    """`[[BL-B157]]`'s "say again" repeat target -- the latest message
+    `_print` recorded (every call that produced at least one line is one
+    logical message, the same granularity `_print`'s own `mentions`
+    param already uses). First build repeats the latest *started*
+    message, not "heard in full" -- `[[BL-B158]]`, deferred.
+
+    `confirm` carries a snapshot of the `PendingConfirmation` this
+    message *was*, if it was a confirm question, captured once at the
+    moment it was first spoken (`_handle_say_again`'s own docstring/plan
+    Decision D3) -- never read back from `self._pending_confirmation` at
+    repeat time, since that field is already cleared by the time a
+    "say again" reaches `handle_command` (any transcript inside the
+    confirm window clears it unconditionally). Safe to hold a plain
+    reference: nothing in this codebase mutates a `PendingConfirmation`
+    object in place, only replaces or clears it wholesale."""
+
+    lines: list[str]
+    urgent: bool
+    confirm: PendingConfirmation | None
+    mentions: list[Mention] | None
+
+
 #: `descriptor_verdict`'s three outcomes. Named rather than booleans
 #: because the middle one is the whole point: an unclassified contact is
 #: neither a match nor a mismatch, and collapsing it onto either is what
@@ -1104,9 +1135,11 @@ def _describe_token_for_confirm(
 #: both speak by calling `_print` themselves, inside their own handler,
 #: rather than through `handle_command`'s shared tail call; see
 #: `_handle_stop_talking`'s and `_handle_silence`'s own docstrings).
-#: Excludes `wake_petrovich`/`cancel_nevermind`/`say_again` (handled above
+#: Excludes `wake_petrovich`/`cancel_nevermind` (handled above
 #: `handle_command` entirely, per the module docstring -- this method
-#: never even sees those three tokens) and `scan_bearing_deg`/
+#: never even sees those two tokens). `[[BL-B157]]`: `say_again` **is**
+#: a member -- it now has real dispatch behaviour here (an early branch,
+#: not the generic `elif` chain), via `_handle_say_again`. `scan_bearing_deg`/
 #: `report_bearing_deg` are included even though a missing
 #: `slots["bearing_degrees"]` degrades them to a "say again" line rather
 #: than raising, matching every other graceful-degradation branch in this
@@ -1131,6 +1164,10 @@ DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
         "scan_bearing_deg",
         "report_bearing_deg",
         "report_all",
+        # `[[BL-B157]]` (D1) -- an early branch in `handle_command`, ahead
+        # of the generic `elif` chain (`_handle_say_again` always returns
+        # a non-empty line: the repeat, "Unable, silence.", or "Unable.").
+        "say_again",
         # The slotted crew query (`plans/crew-query-path/plan.md`). Like
         # `scan_bearing_deg`/`report_bearing_deg` above it is included even
         # though every slot is optional: a zero-slot `report` is a legal
@@ -1868,6 +1905,16 @@ class CrewConsole:
     #: directly instead (carried on the deferred entry, not through this
     #: field) -- see that method's own docstring.
     _pending_mentions: list[Mention] | None = field(default=None, repr=False)
+    #: `[[BL-B157]]` -- "say again"'s repeat target: the latest message
+    #: `_print` actually handed to speech (see `_print`'s own docstring
+    #: for why recording is gated the same way the speech push itself
+    #: is -- a line suppressed by `silenced` was never heard, so it must
+    #: never become what a later "say again" repeats, E7). `None` until
+    #: the first qualifying `_print` call of a mission. Not in `reset_for_
+    #: new_mission`'s "survives" list, so a mission restart resets it to
+    #: `None` for free -- a message from the mission that just ended is
+    #: not something "say again" should still reach for.
+    last_message: LastSpokenMessage | None = field(default=None, repr=False)
     #: `plans/brain-tool-calls/plan.md` R6 -- the brain turn (`BrainTurn.
     #: utterance_id`, i.e. `_brain_turns`' own key) currently dispatching
     #: through `handle_command`, if any. Set by `_handle_brain_command`
@@ -2052,6 +2099,12 @@ class CrewConsole:
     #: are still chosen, rendered and consumed at the scheduler's own
     #: pace -- **suppressed, not deferred**: nothing is held back to be
     #: dumped the moment silence ends, it is simply never voiced.
+    #: **`[[BL-B157]]` adds one stated exception** (amended 2026-12-12):
+    #: `_handle_say_again`'s own "Unable, silence." line, pushed via
+    #: `_print`'s `override_silence=True` -- the pilot's direct answer to
+    #: his own "say again", and nothing else. `silenced` itself is not
+    #: cleared by it (`_handle_say_again` returns before `handle_command`'s
+    #: own `self.silenced = False` reset would otherwise run).
     silenced: bool = field(default=False, repr=False)
 
     #: `BL-15` Stage 3 -- set by `body._enter_refusal_mode` when a
@@ -2383,7 +2436,7 @@ class CrewConsole:
         `commands_handled`, `last_command_target_contact_id`,
         `attack_run_transition`, `observ_transition`,
         `weapon_safety_transition`, `where_is_it_slots`, `_referent_memory`,
-        `_pending_mentions`, `on_ground`, `sight_ready`,
+        `_pending_mentions`, `last_message`, `on_ground`, `sight_ready`,
         `enrichment`, `refused`, `_positional_reply_overflow_
         warned`, `altimeter_qnh_failed_pending`, `pending_rule_dispatch`)
         resets to its declared
@@ -3756,13 +3809,21 @@ class CrewConsole:
         canonical "what has real behaviour here" set -- `test_crew_console.
         py` asserts every member either returns a non-empty result or is a
         documented no-op (`stop_talking`). `wake_petrovich`/
-        `cancel_nevermind`/`say_again` are never passed to this method at
+        `cancel_nevermind` are never passed to this method at
         all (handled above it, per the module docstring); an unrecognized
         token (including a genuinely unknown one) is now **logged**, not
         silently swallowed -- the failure mode this milestone exists to fix
         was silence: a recognised token reaching this method and doing
         nothing was indistinguishable, from the cockpit, from not having
         been heard at all.
+
+        **`say_again` is dispatched here too, but first and apart from the
+        rest** (`[[BL-B157]]`, `plans/say-again-repeat/plan.md` D1/D2) --
+        see the early branch immediately below. It skips `_note_player_
+        command`/`_reset_one_shot_command_state`/`ptt_release_wall`/the
+        `self.silenced = False` reset entirely: "say again" asks Petrovich
+        to repeat himself, not to command anything, so none of this
+        method's per-dispatch state changes for it (E4).
 
         `correlation_id` (Stage 3, `plans/voice-latency-instrumentation/
         plan.md`) identifies which recognised transcript produced this
@@ -3780,6 +3841,13 @@ class CrewConsole:
         refusal = self._refusal_response(now_sim, correlation_id=correlation_id)
         if refusal is not None:
             return refusal
+        # `[[BL-B157]]` D1/D2 -- checked before `_note_player_command`/
+        # `_reset_one_shot_command_state`/`ptt_release_wall`/the silence
+        # reset below, on purpose: "say again" must not count as a command
+        # for any of those, and must not end silence (E4, alignment answer
+        # 8). `_handle_say_again` returns a non-empty list on every branch.
+        if token == "say_again":
+            return self._handle_say_again(now_sim, correlation_id=correlation_id)
         self._note_player_command()
         self._reset_one_shot_command_state()
         # `plans/set-mark/plan.md` Stage 3 -- set on every dispatch (not
@@ -3995,13 +4063,114 @@ class CrewConsole:
             logger.warning("no dispatch behaviour for command token %r", token)
             return []
         if not deferred_flight_readback:
+            # `[[BL-B157]]` D3 -- scoped to this one call site: nothing
+            # else can run between a handler creating a fresh
+            # `PendingConfirmation` (the OBSERV-off confirm flow, via
+            # `_handle_point`) and this same tail call within one
+            # synchronous `handle_command` invocation, so a timestamp match
+            # unambiguously means "this dispatch is the one that just
+            # asked." Do not generalise this check to any other call site
+            # (plan Risks: an unrelated message drained in the same poll
+            # could be mis-tagged there).
+            confirm = (
+                self._pending_confirmation
+                if self._pending_confirmation is not None
+                and self._pending_confirmation.pending_since_sim == now_sim
+                else None
+            )
             self._print(
                 lines,
                 now_sim,
                 bypass_gate=bypass_gate,
                 correlation_id=correlation_id,
                 mentions=self._pending_mentions,
+                confirm=confirm,
             )
+        return lines
+
+    def _handle_say_again(
+        self, now_sim: float, correlation_id: str | None
+    ) -> list[str]:
+        """`say_again` (`[[BL-B157]]`, `plans/say-again-repeat/plan.md`) --
+        repeats `self.last_message`, the latest message `_print` actually
+        handed to speech. First build: the latest *started* message, not
+        "heard in full" (`[[BL-B158]]`, deferred).
+
+        **While silenced** (D4, amended 2026-12-12): answers "Unable,
+        silence." and this one line *is* spoken, via `_print`'s
+        `override_silence=True` -- the project's absolute-silence
+        invariant gains exactly this one stated exception (see the module
+        docstring and `silenced`'s own field docstring). Silence itself is
+        left on (this method never reaches `handle_command`'s own
+        `self.silenced = False` reset -- it is called instead of falling
+        through to it, per `handle_command`'s early branch).
+
+        **Nothing to repeat yet**: answers plain "Unable." (alignment
+        answer 3).
+
+        **Every branch calls `_print` with `record_as_last_message=
+        False`** -- "say again" is a *read* of `self.last_message`, never
+        a write to it. This is what keeps "Unable, silence."/"Unable."
+        from clobbering the real content behind them (silence ending, or a
+        later genuine message, still leaves the *original* content
+        repeatable) and keeps a chain of several consecutive "say again"s
+        idempotent, each repeating the same original message rather than
+        the previous repeat's own echo.
+
+        **Confirm re-arm (D3)**: if the repeated message was a confirm
+        question (`last.confirm` set, captured once when `_print` first
+        spoke it), a fresh `PendingConfirmation` is planted with `now_sim`
+        as its `pending_since_sim` -- the pilot gets the full answer
+        window again (alignment answer 6), and any `_confirmation_expired_
+        sim` late-answer grace from an earlier, now-superseded question is
+        cleared with it. Known gap (D3): a brain-reply-driven confirm
+        (`_handle_brain_confirm`'s `CONFIRM <token>`, `_handle_brain_ask`'s
+        single-survivor pick) is not wired to this snapshot -- repeating
+        one replays the text correctly but does not re-arm the window.
+
+        **Urgency/ordering fall out of `_print`/`SpeechWorker` for free**:
+        replaying with the recorded `urgent` flag as `bypass_gate` makes
+        the repeat of an urgent message itself urgent (alignment answer
+        10); a routine repeat is simply appended to the FIFO behind
+        whatever is already queued/playing (answer 7) -- no new ordering
+        code needed here."""
+        if self.silenced:
+            lines = [render_unable("SILENCED").text]
+            self._print(
+                lines,
+                now_sim,
+                correlation_id=correlation_id,
+                record_as_last_message=False,
+                override_silence=True,
+            )
+            return lines
+        last = self.last_message
+        if last is None:
+            lines = [render_unable("NOTHING_TO_REPEAT").text]
+            self._print(
+                lines,
+                now_sim,
+                correlation_id=correlation_id,
+                record_as_last_message=False,
+            )
+            return lines
+        confirm: PendingConfirmation | None = None
+        if last.confirm is not None:
+            self._pending_confirmation = replace(
+                last.confirm, pending_since_sim=now_sim
+            )
+            self._confirmation_expired_sim = None
+            confirm = self._pending_confirmation
+        lines = list(last.lines)
+        self._print(
+            lines,
+            now_sim,
+            bypass_gate=last.urgent,
+            correlation_id=correlation_id,
+            mentions=last.mentions,
+            confirm=confirm,
+            record_as_last_message=False,
+        )
         return lines
 
     def _believed_air_defence(self, facts: dict[str, object]) -> bool:
@@ -7759,8 +7928,24 @@ class CrewConsole:
             # from the previous one -- the pilot is answering this one now.
             self._confirmation_expired_sim = None
             lines = [render_confirm_request(description).text]
-        else:  # "say_again"
-            lines = [render_say_again().text]
+            # `[[BL-B157]]` D3 -- `self._pending_confirmation` was just
+            # constructed three lines above, in this same function: an
+            # unambiguous snapshot for a later "say again" to re-arm.
+            self._print(
+                lines,
+                now_sim,
+                correlation_id=correlation_id,
+                confirm=self._pending_confirmation,
+            )
+            return lines
+        # else: "say_again" (the confirm-band's own low-confidence
+        # disposition -- "did you really say that?" -- a different thing
+        # from the `say_again` *command token* `handle_command` dispatches;
+        # see the module docstring). Never recorded as `last_message`
+        # (`_print`'s own `lines != [render_say_again().text]` exclusion,
+        # alignment answer 2): a later "say again" command must not echo
+        # this prompt back.
+        lines = [render_say_again().text]
         self._print(lines, now_sim, correlation_id=correlation_id)
         return lines
 
@@ -8127,6 +8312,9 @@ class CrewConsole:
         attack_run_fields: dict[str, object] | None = None,
         correlation_id: str | None = None,
         mentions: list[Mention] | None = None,
+        confirm: PendingConfirmation | None = None,
+        record_as_last_message: bool = True,
+        override_silence: bool = False,
     ) -> None:
         """Prints each line to `output` (unchanged) and, when
         `speech_client` is configured, pushes the same
@@ -8229,7 +8417,47 @@ class CrewConsole:
         for a silenced line. Without `speech_worker` configured, this
         method's speech branch is the pre-existing synchronous
         `speech_client.push_speech` call below, byte-for-byte
-        unchanged."""
+        unchanged.
+
+        **`[[BL-B157]]`'s `last_message` recording.** `record_as_last_
+        message` (default `True`) lets a caller mark its own call as not
+        eligible -- `_handle_say_again` passes `False` on every branch,
+        since "say again" is a *read* of `self.last_message`, never a
+        write to it (plan Design section: this is what keeps "Unable,
+        silence."/"Unable, nothing to repeat." from clobbering the real
+        content behind them, and keeps a chain of several consecutive
+        "say again"s idempotent). `confirm`, when set, is the
+        `PendingConfirmation` this message *was* (the confirm band's own
+        question, or the OBSERV-off confirm flow's), captured once here
+        so a later "say again" can re-arm it (`_handle_say_again`'s own
+        docstring) -- `None` for every ordinary line.
+
+        **Recording is gated the same way the speech push itself is**
+        (`not self.silenced`, or `override_silence` for the one line that
+        uses it): a line `_print` never actually handed to speech was
+        never heard, and must never become what a later "say again"
+        repeats (player expectation E7, `plans/say-again-repeat/
+        alignment.md`). `override_silence` exists for exactly one caller,
+        `_handle_say_again`'s own "Unable, silence." line -- the
+        project's "absolute silence" invariant above gains this one
+        stated exception (amended 2026-12-12: the pilot's direct answer
+        to his own "say again" is spoken even while silenced; silence
+        itself stays on, and `record_as_last_message=False` on that same
+        call keeps the exception from also overwriting the real content
+        behind it). Do not generalise `override_silence` to any other
+        call site without the same review this one exception had."""
+        if (
+            record_as_last_message
+            and lines
+            and (not self.silenced or override_silence)
+            and lines != [render_say_again().text]
+        ):
+            self.last_message = LastSpokenMessage(
+                lines=list(lines),
+                urgent=bypass_gate,
+                confirm=confirm,
+                mentions=mentions,
+            )
         if lines and mentions:
             self._referent_memory.record(mentions, now_sim)
         for line in lines:
@@ -8240,12 +8468,14 @@ class CrewConsole:
             push_duration_s: float | None = None
             deferred_to_worker = False
             if self.speech_worker is not None:
-                if not self.silenced:
+                if not self.silenced or override_silence:
                     self.speech_worker.enqueue(
                         line, bypass_gate, correlation_id, attack_run_fields
                     )
                     deferred_to_worker = True
-            elif self.speech_client is not None and not self.silenced:
+            elif self.speech_client is not None and (
+                not self.silenced or override_silence
+            ):
                 push_sent_wall = time.time()
                 t0 = time.monotonic()
                 try:
