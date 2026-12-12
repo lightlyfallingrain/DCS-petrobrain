@@ -102,10 +102,11 @@ answer 2, both already settled by the user, so `investigator` was not invoked.
 - `body-layer/src/body.py` — `_apply_active_gaze` (or its neighbour, the function that already sets
   `source.optic`/`source.scan_plan` per poll) also sets `source.station`; the two other hardcoded
   `COCKPIT_MASKS[STATION_CO_PILOT]` reads (expected-area-look evidence, `--eyesight-view`'s rear
-  cutoff) read the current station instead; `run_once`'s optic-clamp condition widens from `if
-  flying` to `if flying or seat != "copilot"`; the `advance_effectors(...)` call site passes the
+  cutoff) read the current station instead; `run_once`'s sight-not-ready cap (sight tier →
+  binoculars) also applies when `seat != "copilot"`, the BL-16 flying clamp unchanged (Stage 3,
+  amended for U4); the `advance_effectors(...)` call site passes the
   current role instead of relying on the module constant; one new gate on `attack_run` speech
-  while `has_controls and seat == "pilot"` (U3 settles the exact shape).
+  while `has_controls and seat == "pilot"` (U3: pause, not cancel).
 - `body-layer/src/belief/effector_engine.py` — `advance()`/`_sequence_for()` take a `role: str`
   parameter instead of reading the module-level `PETROVICH_ROLE` constant directly (default kept
   for every existing call site that does not pass one, so every test stays byte-identical).
@@ -126,8 +127,8 @@ flowchart TB
     end
     subgraph Gates["What the seat gates"]
         mask["cockpit_mask station\n(STATION_CO_PILOT | STATION_PILOT)"]
-        optic["optic clamp:\nflying OR seat != copilot\n-> UNAIDED_OPTIC"]
-        cmd["sight-family commands:\nobserv_on, point, launch,\nengage(missiles)\n-> 'unable' if seat != copilot"]
+        optic["optics:\npilot seat -> no 9K113 (binoculars ok)\nflying -> naked eye only"]
+        cmd["sight-family commands:\nobserv on/off, point, launch,\nengage(missiles)\n-> 'Unable.' if seat != copilot"]
         role["effector-engine role\n(sequence lookup key)"]
     end
     subgraph Effects["Downstream, already built"]
@@ -178,11 +179,11 @@ left to be found by someone constructing the diverged case by hand.
 |---|---|---|---|
 | `CrewState.seat` | external (`player_seat`, DCS camera) | player moves pilot seat → operator seat | `seat == "pilot"`; next poll's `current_crew_state()` reflects it (never cached across polls) |
 | `CrewState.seat` | external | player moves operator seat → pilot seat | `seat == "copilot"` |
-| `ConsolePerceptionRunner.optic` | internal (`run_once`'s clamp) | `seat` becomes `"pilot"` (any `has_controls`) | optic clamped to `UNAIDED_OPTIC`; `is_sight_tier` is `False`; `sight_head.advance_sight_head` receives `desired_body_az_deg=None` this and every subsequent poll until `seat` returns to `"copilot"` |
-| sight-family commands' gate | internal (new, this plan) | `seat` becomes `"pilot"` | `observ_on`/`point`/`launch`/`engage(missiles)` all answer `render_unable(...)`; `observ_off` behaviour per U-question |
+| `ConsolePerceptionRunner.optic` | internal (`run_once`'s clamp) | `seat` becomes `"pilot"` | a sight tier is capped to `BINOCULAR_OPTIC` (then to `UNAIDED_OPTIC` if `has_controls`, unchanged BL-16 clamp); `is_sight_tier` is `False`; `sight_head.advance_sight_head` receives `desired_body_az_deg=None` this and every subsequent poll until `seat` returns to `"copilot"` |
+| sight-family commands' gate | internal (new, this plan) | `seat` becomes `"pilot"` | `observ_on`/`observ_off`/`point`/`launch`/`engage(missiles)` all answer bare "Unable." (U1, U2) |
 | effector-engine role | internal (`advance_effectors`'s new `role` arg) | `seat` becomes `"pilot"` | `_sequence_for` looks up `(AIRCRAFT, "pilot", trigger)`; every currently-shipped `.md` file (all `petrovich-role: copilot`) stops matching any trigger while this holds, a true no-op rather than a wrong-role write |
-| attack-run spoken output | internal (new, this plan) | `seat == "pilot"` AND `has_controls` becomes `True` | alignment-word emission is suppressed (U3 decides whether the target/run state itself is preserved or cleared) |
-| attack-run spoken output | internal | `has_controls` returns to `False` while `seat == "pilot"` | emission resumes (if U3's answer is "pause, not cancel") |
+| attack-run spoken output | internal (new, this plan) | `seat == "pilot"` AND `has_controls` becomes `True` | alignment-word emission is suppressed; target and run state preserved (U3: pause) |
+| attack-run spoken output | internal | `has_controls` returns to `False` while `seat == "pilot"` | emission resumes (U3: pause) |
 | cockpit-mask station | internal (new, this plan) | `seat` toggles either direction | naked-eye `check_visibility`, the expected-area-look evidence check, and `--eyesight-view`'s rear-cutoff readout all read `COCKPIT_MASKS[STATION_PILOT or STATION_CO_PILOT]` matching the *current* seat, not whichever one happened to be hardcoded |
 
 ### Implementation Plan
@@ -205,21 +206,28 @@ left to be found by someone constructing the diverged case by hand.
    station with synthetic masks (mirrors `test_cockpit_mask.py`'s existing posture of never testing
    against `COCKPIT_MASKS`'s real shipped numbers).
 
-3. **Sight unreachable outside the copilot seat.** Widen `run_once`'s existing clamp condition
-   from `if flying and optic_decision.optic is not UNAIDED_OPTIC` to `if (flying or seat !=
-   "copilot") and ...` — `seat` added as a new keyword to `run_once`, default `"copilot"` (true
-   no-op for every existing caller/test, same posture `flying`'s own default already has); `body.py`
-   passes `current_crew_state().seat`. No change to `attack_run.py` or `sight_head.py` — the
-   existing two-consumer split (speech vs. slew) does the rest for free. **Testable without DCS**:
-   unit test that `run_once(flying=False, seat="pilot")` never selects a sight-tier optic even when
-   `decide_optic` would otherwise choose one.
+3. **Sight unreachable outside the copilot seat; binoculars kept (U4).** *Amended 2026-12-12 by the
+   main loop after U4 = yes — the original text widened the flying clamp, which would also have
+   taken binoculars away in the pilot seat.* `run_once` already has a **sight-not-ready cap**
+   (`body.py` ~L1468: a sight-tier optic chosen while the head will not be `free` is capped to
+   `BINOCULAR_OPTIC`). Widen *that* cap's condition to `... and (not head_will_be_free or seat !=
+   "copilot")`. The BL-16 flying clamp (`if flying ... → UNAIDED_OPTIC`) stays exactly as it is
+   and still runs after it, so flying in either seat remains naked eye only. Result: pilot seat,
+   not flying → binoculars; pilot seat, flying → naked eye; never a sight tier. `seat` is a new
+   keyword on `run_once`, default `"copilot"` (true no-op for every existing caller/test, same
+   posture `flying`'s own default already has); `body.py` passes `current_crew_state().seat`. No
+   change to `attack_run.py` or `sight_head.py` — the existing two-consumer split (speech vs. slew)
+   does the rest. **Testable without DCS**: `run_once(flying=False, seat="pilot")` with
+   `decide_optic` choosing a sight tier yields `BINOCULAR_OPTIC`; `run_once(flying=True,
+   seat="pilot")` yields `UNAIDED_OPTIC`.
 
 4. **Sight-family commands answer "unable" from the pilot seat.** One new `_UNABLE_TEMPLATES` entry
    (U2 settles wording); a shared one-line check (`self.current_crew_state().seat != "copilot"`) at
-   the top of `_handle_observ_on`, `_handle_point`, `_handle_launch`, and the `weapon == "missiles"`
-   branch, in the same style the existing `GUIDANCE_NOT_READY` check already uses right next to each
-   of them. `_handle_observ_off` is left as today (U1 below is a different question; whether
-   `observ_off` itself is gated is folded into U2's scope note). **Testable without DCS**: one
+   the top of `_handle_observ_on`, `_handle_observ_off` (U1: OBSERV is a copilot-seat switch —
+   copilot only, both directions), `_handle_point`, `_handle_launch`, and the `weapon ==
+   "missiles"` branch, in the same style the existing `GUIDANCE_NOT_READY` check already uses right
+   next to each of them. Spoken reply is bare **"Unable."** (U2) — a reason-less entry in
+   `_UNABLE_TEMPLATES`/`render_unable`, not a new convention. **Testable without DCS**: one
    `handle_command` test per gated token with `seat="pilot"`, asserting the exact unable text and
    that no effector write / sight-head mutation occurs.
 
@@ -230,11 +238,11 @@ left to be found by someone constructing the diverged case by hand.
    when `role="pilot"` is passed, using the existing fixture sequence files.
 
 6. **Attack-run speech pauses once Petrovich is actually flying as pilot.** One new condition in
-   `attack_run.decide()` (or the `body.py` call site draining its output — U3 decides which,
-   depending on U3's "pause vs. cancel" answer): suppress alignment-word emission while `seat ==
+   `attack_run.decide()` or the `body.py` call site draining its output (U3 answered "pause": run
+   state is kept, so the gate belongs where words are emitted, not where the run ends): suppress alignment-word emission while `seat ==
    "pilot" and has_controls`. **Testable without DCS**: a `test_attack_run.py` case stepping
    `decide()` across the has_controls edge with `seat="pilot"` fixed, asserting emission stops then
-   resumes (or the run clears, per U3).
+   resumes, with the target unchanged.
 
 7. **Flight test.** Everything above is unit-testable against fakes; the one thing that cannot be —
    whether `apw_seat`/`player_seat` actually reports the camera seat reliably across a live seat
@@ -245,11 +253,8 @@ left to be found by someone constructing the diverged case by hand.
 
 ### Risks & Unknowns
 
-- **`_handle_observ_off`'s own gating is genuinely unsettled** (U1) — the user's words ("any 9K113
-  related command 'unable'") read as blanket, but `observ_off`'s own existing design deliberately
-  has no readiness gate at all; blocking it from the pilot seat could leave OBSERV stuck on with no
-  voice path to clear it, since no automatic seat-swap cleanup sequence exists (point 6: none is
-  being built now).
+- **`observ_off` gated too (U1, settled).** The stuck-on worry dissolves: when Petrovich is pilot
+  the player sits in the copilot seat, so OBSERV is under the player's own hand.
 - **Placeholder rear-seat mask is a real, if small, detection-accuracy risk** until the user
   measures it — flagged in code per Stage 2, not hidden.
 - **BL-17's own vocabulary-narrowing-by-seat (D17) has zero consumers of `CrewState.seat` today** —
@@ -270,6 +275,12 @@ state, not yet wired to anything) gains its one missing input — the next BL-17
 directly rather than waiting on this milestone. Nothing here narrows or complicates it further.
 
 ### Decisions Requiring User Input
+
+**Answered 2026-12-12 (user, verbatim):** *"U1 - OBSERV is a copilot seat switch - copilot only /
+U2 - just "unable" / U3 - pause / U4 - yes"*. So: U1 `observ_off` is gated like `observ_on`; U2
+the reply is bare "Unable."; U3 the attack run pauses (target and run state kept, o'clock calls
+resume when his hands are free); U4 binoculars allowed in the pilot seat when not flying (Stage 3
+amended accordingly). Questions as originally posed:
 
 - **U1: Is `observ_off` also seat-gated, or does it stay ungated (today's "no gating at all"
   posture) so a player can still talk Petrovich out of OBSERV if a seat swap leaves it stuck on?**
