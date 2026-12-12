@@ -5196,7 +5196,15 @@ class CrewConsole:
         # `atgm_run_state` ever created (`body.py`'s engage-apply block
         # never runs, since `attack_run_transition` is never set) --
         # never accepted and silently never engaging. Only `"missiles"`
-        # is gated: guns/rockets need no guidance unit at all.
+        # is gated: guns/rockets need no guidance unit at all -- the
+        # ASP-17V is the pilot's own sight, ungated here (`project_
+        # asp17v_not_petrovichs`).
+        if weapon == "missiles" and self.current_crew_state().seat != "copilot":
+            # `[[BL-B123]]` Stage 4, U3 -- the 9K113 is unreachable outside
+            # the copilot seat, checked ahead of the readiness gate below
+            # for the same reason `_handle_point`'s own seat check runs
+            # first: the readiness refusal would not be the real reason.
+            return [render_unable("PILOT_SEAT").text]
         if weapon == "missiles" and not self.sight_ready:
             return [render_unable("GUIDANCE_NOT_READY").text]
         descriptor, clock, sector, relative, band = self._parse_target_slots(slots)
@@ -5386,7 +5394,14 @@ class CrewConsole:
         completes, drained by `body.py`'s `CrewConsole.
         drain_effector_speech` call, not this handler. The readiness
         refusal above is unchanged: it never reaches the sequence at
-        all."""
+        all.
+
+        **Seat-gated** (`[[BL-B123]]` Stage 4, U1: "OBSERV is a copilot
+        seat switch -- copilot only"): checked before the readiness gate
+        above, same bare "Unable." every other 9K113-family command
+        answers from the pilot seat."""
+        if self.current_crew_state().seat != "copilot":
+            return [render_unable("PILOT_SEAT").text]
         if not self.sight_ready:
             return [render_unable("GUIDANCE_NOT_READY").text]
         self.observ_transition = "on"
@@ -5400,7 +5415,14 @@ class CrewConsole:
         calls it. **No readiness gate** (plan §3: "OBSERV OFF needs no
         gating and no sequence"). **Returns `[]`** (`[[BL-B119]]`, same
         shape as `_handle_observ_on`) -- "Observ off." is the `observ-off`
-        sequence file's own `petrovich-says` cell now."""
+        sequence file's own `petrovich-says` cell now.
+
+        **Seat-gated too** (`[[BL-B123]]` Stage 4, U1, settled): when
+        Petrovich is pilot the player sits in the copilot seat, so OBSERV
+        is under the player's own hand -- the stuck-on worry the plan's
+        own U1 question raised dissolves rather than needing a carve-out."""
+        if self.current_crew_state().seat != "copilot":
+            return [render_unable("PILOT_SEAT").text]
         self.observ_transition = "off"
         return []
 
@@ -6756,7 +6778,14 @@ class CrewConsole:
         an explicit `look` is itself the pilot's own OBSERV-on decision,
         so OBSERV already on dispatches immediately; OBSERV off asks via
         the confirm band (`PendingConfirmation.observ_request`, see
-        `handle_transcript`'s own affirm branch) rather than refusing."""
+        `handle_transcript`'s own affirm branch) rather than refusing.
+
+        **Seat-gated first** (`[[BL-B123]]` Stage 4, U3: "any 9K113
+        related command 'unable'") -- the 9K113 is unreachable outside
+        the copilot seat, checked ahead of every other refusal here since
+        none of them would even be the real reason."""
+        if self.current_crew_state().seat != "copilot":
+            return [render_unable("PILOT_SEAT").text]
         if self.attack_run_engaged:
             return [render_unable("ATTACK_RUN_ENGAGED").text]
         if slots is None:
@@ -6976,13 +7005,21 @@ class CrewConsole:
         )
 
     def _handle_launch(self) -> list[str]:
-        """Testing aid (2026-11-28) -- "launch" presses Fire Shturm
-        (`_LAUNCH_DEVICE`/`_LAUNCH_CMD`, no clickable element, no arg) for
-        `_LAUNCH_PRESS_S`, then releases. Press/sleep/release runs on a
-        daemon thread so the caller's thread never blocks; the release is
-        sent in a `finally` so a failed or interrupted hold never leaves the
-        button down. Not an effector-sequence row: this exists only to test
-        whether the write lands at all."""
+        """ "launch" presses Fire Shturm (`_LAUNCH_DEVICE`/`_LAUNCH_CMD`, no
+        clickable element, no arg) for `_LAUNCH_PRESS_S`, then releases.
+        Press/sleep/release runs on a daemon thread so the caller's thread
+        never blocks; the release is sent in a `finally` so a failed or
+        interrupted hold never leaves the button down. Not an
+        effector-sequence row: this started as a write-lands-at-all
+        testing aid, but `[[BL-B153]]` (2026-12-01) found only the copilot
+        can press launch outside ED's own AI -- a required command now,
+        not a probe.
+
+        **Seat-gated** (`[[BL-B123]]` Stage 4, U3) -- the pilot seat
+        cannot press Fire Shturm either, same bare "Unable." every other
+        9K113-family command answers from there."""
+        if self.current_crew_state().seat != "copilot":
+            return [render_unable("PILOT_SEAT").text]
         client = self.aircraft_client
         if client is None:
             return ["Unable, no aircraft link."]

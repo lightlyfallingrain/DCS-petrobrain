@@ -6123,6 +6123,45 @@ def test_engage_missiles_refused_when_guidance_unit_not_ready(
     assert [task for task in tasks.tasks if task.kind == "attack_target"] == []
 
 
+def test_engage_missiles_refused_from_the_pilot_seat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` Stage 4 (U3) -- seat-gated ahead of the readiness
+    gate: a ready guidance unit in the pilot seat still answers bare
+    "Unable.", and nothing (target resolution, task registration,
+    `attack_run_transition`/`attack_run_weapon`) starts."""
+    store = ContactStore()
+    store.ingest(
+        [
+            _observation_for_follow(
+                obs_id="OBS_ARMOR",
+                t_sim=0.0,
+                classification_raw="OP_ARMORED",
+                classification_level=2,
+                clock=2,
+                range_m=1500.0,
+            )
+        ],
+        now_sim=0.0,
+    )
+    store.tick(now_sim=0.0)
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.sight_ready = True
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command(
+        "engage", now_sim=0.0, slots={"descriptor": "armor", "weapon": "missiles"}
+    )
+
+    assert lines == ["Unable."]
+    assert console.attack_run_transition is None
+    assert console.attack_run_weapon is None
+    assert [task for task in tasks.tasks if task.kind == "attack_target"] == []
+
+
 def test_engage_missiles_dispatches_when_guidance_unit_ready(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -6485,6 +6524,32 @@ def test_observ_off_needs_no_readiness() -> None:
     assert console.observ_transition == "off"
 
 
+def test_observ_on_refused_from_the_pilot_seat() -> None:
+    """`[[BL-B123]]` Stage 4 (U1, U2) -- seat-gated ahead of the readiness
+    gate: a ready head in the pilot seat still answers bare "Unable.",
+    and `observ_transition` is never set."""
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.sight_ready = True
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command("observ_on", now_sim=0.0)
+
+    assert lines == ["Unable."]
+    assert console.observ_transition is None
+
+
+def test_observ_off_refused_from_the_pilot_seat() -> None:
+    """`[[BL-B123]]` Stage 4 (U1, settled: OBSERV off is seat-gated too)
+    -- "Unable.", `observ_transition` never set."""
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command("observ_off", now_sim=0.0)
+
+    assert lines == ["Unable."]
+    assert console.observ_transition is None
+
+
 def test_observ_off_signals_the_poll_loop() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     lines = console.handle_command("observ_off", now_sim=0.0)
@@ -6597,6 +6662,25 @@ def test_point_during_attack_run_is_refused() -> None:
 
     assert lines == ["Unable, attack run."]
     assert console.pending_point_request is None
+
+
+def test_point_refused_from_the_pilot_seat() -> None:
+    """`[[BL-B123]]` Stage 4 (U3) -- seat-gated ahead of every other
+    `_handle_point` refusal, including a fully sighting, non-attack-run
+    state: bare "Unable.", no pending confirmation. (`point_request_
+    transition` is unconditionally set to `"clear"` by `handle_command`
+    itself before token-specific dispatch, for any member of
+    `_POINT_LOOK_SUPERSEDING_TOKENS` -- a pre-existing, harmless no-op
+    this seat gate does not change, not a sign the request started.)"""
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.on_ground = False
+    console.sight_phase_is_sighting = True
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
+
+    assert lines == ["Unable."]
+    assert console._pending_confirmation is None
 
 
 def test_point_observ_off_asks_then_yes_queues_the_deferred_look() -> None:
