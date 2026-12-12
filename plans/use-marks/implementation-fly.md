@@ -210,3 +210,46 @@ here, "fly to mark" the routine one).
   - `_drive_mark_flight_heading` itself (the mark-flight driver's own write, called from
     `fly_to_mark`/`drain_mark_flight`) intentionally never clears the goal it is driving — its own
     docstring already states this.
+
+### Review-fix round 2
+
+`plans/use-marks/review-fly.md` fix-round: the HVRT gap the previous round flagged but did not fix
+turned out to be a second required fix, found and reproduced by the Reviewer tracing the wire
+(`request_goal`'s own "a spoken flight goal always takes the wheel back from an HVRT translate"
+rule, which does not distinguish a deliberate player command from the mark-flight driver's own
+automatic re-issue) rather than by running the test suite. Reproduced: a running "fly to mark N"
+re-issues a heading goal through the same transition field `request_goal` treats as a spoken
+command, so a standing mark-flight goal silently ends a hover translate the pilot started — no
+voice command, no readback, nothing the pilot did to explain it.
+
+**Main-loop decision, stated so it can be challenged: every hover command ends fly-to-mark.** That
+is `hvrt_translate`, `hvrt_hold` and `hvrt_step` (up/down) — the only HVRT-family actions that
+exist; mode 1 (`axes_*`) has no HVRT equivalent, so there is nothing to clear there. The reason:
+hovering near a mark is the pilot taking over the approach, and a heading goal that could reawaken
+during a hover is the same fight as the break-turn case Required Fix 1 already closed — root
+`CLAUDE.md`'s "sane values, always" ordering (aircraft limits/controllability, then a protective
+need, then the routine profile) puts the pilot's own close-in hover inspection above the routine
+"fly to mark" goal that got him there, and E10's "any new heading or turn command... ends the
+flight to the mark" says the mark-flight side should yield, not silently override.
+
+- [x] `self.mark_flight_goal = None` added to `hvrt_translate` (one success path, after the
+  `_ai_pilot_hvrt_ready` gate), `hvrt_hold` (both success paths — the early "already translating,
+  cancel it" branch and the ordinary ready-gated branch), and `hvrt_step` (after the gate) —
+  `body-layer/src/belief/crew_console.py`. Placed after each method's own readiness/refusal check,
+  not before it, so a refused call (`"NOT_READY"`) never clears a live goal it did nothing to.
+- [x] One test per site added to `TestMarkFlightGoalCoMovingFields` (`test_fly_to_mark.py`):
+  `test_hvrt_translate_clears_it`, `test_hvrt_hold_clears_it`, `test_hvrt_step_clears_it`.
+- [x] End-to-end test reproducing the reviewer's case, through the real poll-loop path
+  (`ConsolePerceptionRunner`/`body._apply_ai_pilot_wheel_goal`), not just the pure method:
+  `TestHvrtTranslateEndsMarkFlight.test_translate_survives_a_standing_fly_to_mark` — mode 2,
+  parked, a standing "fly to mark 6" 2000 m out, `hvrt_translate("left")` called (ends the goal and
+  starts the translate), applied through `_apply_ai_pilot_wheel_goal` (`hvrt_direction == "left"`),
+  then `drain_mark_flight` (now a true no-op, the goal already gone) and a second apply — the
+  translate survives (`hvrt_direction` still `"left"`) because the goal was ended before the drain
+  ever ran, not after.
+- [x] Mutation check (independent, not just trusted from the account above): reverted
+  `hvrt_translate`'s own clear line, ran `test_hvrt_translate_clears_it` and
+  `test_translate_survives_a_standing_fly_to_mark` — both failed for the stated reason
+  (`mark_flight_goal` still held the live `MarkFlightGoal` instead of `None`), restored the line,
+  `shasum` of `crew_console.py` matched pre-mutation exactly, and all 24 tests in
+  `test_fly_to_mark.py` pass again (confirmed by name in unfiltered `-v` output, not a `-k` run).

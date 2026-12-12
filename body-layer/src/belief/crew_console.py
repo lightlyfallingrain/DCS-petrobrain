@@ -5611,9 +5611,17 @@ class CrewConsole:
         not ready" when not even in hover (the precondition), per the
         pilot's own answer -- `_ai_pilot_hvrt_ready`'s own finer check,
         unaffected by the `"flight_control"` category gate (which only
-        ever checks `has_controls`)."""
+        ever checks `has_controls`).
+
+        **`mark_flight_goal` cleared here too** (review fix, `plans/
+        use-marks/review-fly.md` fix-round: "every hover command ends
+        fly-to-mark"): hovering near a mark is the pilot taking over the
+        approach, the same reasoning as `cbtm_break`'s own clear -- a
+        standing "fly to mark N" otherwise re-fights the translate the
+        very next poll the bearing drifts past the deadband (E10)."""
         if not self._ai_pilot_hvrt_ready():
             return {"ok": False, "reason": "NOT_READY"}
+        self.mark_flight_goal = None
         self.ai_pilot_hvrt_transition = direction
         return {"ok": True, "reason": None}
 
@@ -5631,13 +5639,20 @@ class CrewConsole:
         recovery left would be unparking (E-P10) and re-parking. A bare
         "Hold" with nothing outstanding still needs the hover precondition
         (there is nothing to cancel, so the readiness check is what
-        explains why "Hold" alone does nothing here)."""
+        explains why "Hold" alone does nothing here).
+
+        **`mark_flight_goal` cleared on both success paths** (review fix,
+        `plans/use-marks/review-fly.md` fix-round: "every hover command
+        ends fly-to-mark"), same reasoning as `hvrt_translate`'s own
+        clear above."""
         goal = self.parked_flight_state.goal
         if goal is not None and goal.hvrt_direction is not None:
+            self.mark_flight_goal = None
             self.ai_pilot_hvrt_transition = "hold"
             return {"ok": True, "reason": None}
         if not self._ai_pilot_hvrt_ready():
             return {"ok": False, "reason": "NOT_READY"}
+        self.mark_flight_goal = None
         self.ai_pilot_hvrt_transition = "hold"
         return {"ok": True, "reason": None}
 
@@ -5645,9 +5660,15 @@ class CrewConsole:
         """`[[BL-17]]` Stage 4's shared body for the two `flight.hvrt_
         step_*` actions, extracted from the pre-rules `_handle_hvrt_step`
         (deleted) -- "up"/"down," the 2 m HVRT altitude tap, no hold
-        semantics at all (plan vocabulary table)."""
+        semantics at all (plan vocabulary table).
+
+        **`mark_flight_goal` cleared here too** (review fix, `plans/
+        use-marks/review-fly.md` fix-round: "every hover command ends
+        fly-to-mark"), same reasoning as `hvrt_translate`'s own clear
+        above."""
         if not self._ai_pilot_hvrt_ready():
             return {"ok": False, "reason": "NOT_READY"}
+        self.mark_flight_goal = None
         self.ai_pilot_hvrt_step_transition = direction
         return {"ok": True, "reason": None}
 

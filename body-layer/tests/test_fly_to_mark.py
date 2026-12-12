@@ -9,14 +9,16 @@ nothing here touches real hardware.
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
-from belief.ai_pilot_wheel import AiPilotGoalRequest
+from belief.ai_pilot_wheel import AiPilotGoalRequest, ParkedFlightState
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 from belief.flight_control import FlightControlGoalRequest
 from belief.mark_flight import MARK_FLIGHT_CPA_THRESHOLD_M, MarkFlightGoal
+from body import ConsolePerceptionRunner, _apply_ai_pilot_wheel_goal
 from perception.source import OwnshipState
 
 
@@ -208,6 +210,44 @@ class TestMarkFlightGoalCoMovingFields:
         console.axes_break_away(45.0)
         assert console.mark_flight_goal is None
 
+    def test_hvrt_translate_clears_it(self) -> None:
+        """Review-fix round 2, `plans/use-marks/review-fly.md` fix-round
+        -- every hover command ends fly-to-mark (main-loop decision):
+        hovering near a mark is the pilot taking over the approach, the
+        same reasoning as `cbtm_break`'s own clear."""
+        console = _console_mode2()
+        console.parked_flight_state = replace(
+            console.parked_flight_state, ai_mode="HVR"
+        )
+        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        result = console.hvrt_translate("left")
+        assert result["ok"] is True
+        assert console.mark_flight_goal is None
+
+    def test_hvrt_hold_clears_it(self) -> None:
+        """Same review fix as `test_hvrt_translate_clears_it`, for
+        "Hold" -- both of its success paths clear the goal."""
+        console = _console_mode2()
+        console.parked_flight_state = replace(
+            console.parked_flight_state, ai_mode="HVRT"
+        )
+        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        result = console.hvrt_hold()
+        assert result["ok"] is True
+        assert console.mark_flight_goal is None
+
+    def test_hvrt_step_clears_it(self) -> None:
+        """Same review fix as `test_hvrt_translate_clears_it`, for the
+        2 m HVRT altitude tap."""
+        console = _console_mode2()
+        console.parked_flight_state = replace(
+            console.parked_flight_state, ai_mode="HVRT"
+        )
+        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        result = console.hvrt_step("up")
+        assert result["ok"] is True
+        assert console.mark_flight_goal is None
+
     def test_i_have_controls_clears_it(self) -> None:
         console = _console_mode1()
         console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
@@ -227,3 +267,65 @@ class TestMarkFlightGoalCoMovingFields:
             console.flight_authority_state, fd_mode="m1"
         )
         assert console.mark_flight_goal is not None
+
+
+class _FakeAircraftClient:
+    """A minimal `write_ai_pilot_goal`/`write_flight` double, local to
+    this file rather than imported from `test_body_ai_pilot_wheel.py` --
+    no existing precedent in this subproject for sharing a test double
+    across test files (see that file's own `_RecordingSpeechClient`)."""
+
+    def write_ai_pilot_goal(self, *args: Any, **kwargs: Any) -> None:
+        pass
+
+    def write_flight(self, *args: Any) -> None:
+        pass
+
+
+class TestHvrtTranslateEndsMarkFlight:
+    """End-to-end review-fix round 2: the reviewer's own repro
+    (`plans/use-marks/review-fly.md` fix-round) -- mode 2, parked, HVRT
+    translating left, with a standing "fly to mark N" 2000 m out --
+    through the real `_apply_ai_pilot_wheel_goal`/`drain_mark_flight`
+    poll-loop path. Before the fix, `drain_mark_flight`'s automatic
+    re-issue (first-poll, no `last_issued_heading_deg` yet, so it fires
+    unconditionally) silently ended the translate. With the fix,
+    `hvrt_translate` ends the standing mark-flight goal at the moment
+    the hover command starts, so the later drain is a no-op and the
+    translate survives."""
+
+    def test_translate_survives_a_standing_fly_to_mark(self) -> None:
+        client = _FakeAircraftClient()
+        runner = ConsolePerceptionRunner(
+            aircraft_client=client,  # type: ignore[arg-type]
+            last_t_sim=0.0,
+            parked_flight_state=replace(
+                ParkedFlightState(parked_active=True), ai_mode="HVR"
+            ),
+        )
+        console = _console_mode2()
+        console.parked_flight_state = runner.parked_flight_state
+        console.mark_flight_goal = MarkFlightGoal(
+            mark_index=6, world_center=(0.0, 2000.0)
+        )
+
+        result = console.hvrt_translate("left")
+        assert result["ok"] is True
+        assert console.mark_flight_goal is None
+
+        _apply_ai_pilot_wheel_goal(runner, console, client)  # type: ignore[arg-type]
+        goal = runner.parked_flight_state.goal
+        assert goal is not None
+        assert goal.hvrt_direction == "left"
+
+        # The poll loop would hand the console the same `parked_flight_
+        # state` the apply above just updated, then drain mark-flight.
+        console.parked_flight_state = runner.parked_flight_state
+        lines = console.drain_mark_flight(1.0)
+        assert lines == []
+        assert console.mark_flight_goal is None
+
+        _apply_ai_pilot_wheel_goal(runner, console, client)  # type: ignore[arg-type]
+        goal = runner.parked_flight_state.goal
+        assert goal is not None
+        assert goal.hvrt_direction == "left"
