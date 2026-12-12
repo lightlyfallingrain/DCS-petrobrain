@@ -257,7 +257,7 @@ from belief.voice_commands import (
     classify_yes_no,
 )
 from connection_reporter import ConnectionReporter
-from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT
+from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT, STATION_PILOT
 from perception.gaze import (
     RELATIVE_SECTORS,
     SECTOR_WEDGE_DEG,
@@ -6482,6 +6482,11 @@ class CrewConsole:
             self._print([render_lost_contact().text], now_sim)
             return None
         group = self.store.group_for_contact(contact.id)
+        # `[[BL-B123]]` -- read once, reused below both to pick the
+        # station the mask-test gate (inside `decide`) applies and to
+        # decide whether to pause emission entirely (Stage 6).
+        crew_state = self.current_crew_state()
+        station = STATION_PILOT if crew_state.seat == "pilot" else STATION_CO_PILOT
         new_state, speech = decide_attack_run(
             state,
             now_sim=now_sim,
@@ -6492,6 +6497,7 @@ class CrewConsole:
             vertical=vertical,
             guidance_floor=guidance_floor,
             sun_elevation_deg=sun_elevation_deg,
+            station=station,
         )
         if speech is None:
             return new_state
@@ -6504,7 +6510,6 @@ class CrewConsole:
         # means the comparison baseline never moves while suppressed, so
         # the first tick after his hands are free again recomputes fresh
         # rather than replaying a stale remembered line.
-        crew_state = self.current_crew_state()
         pilot_hands_busy = crew_state.seat == "pilot" and crew_state.has_controls
         if now_sim >= self.scheduler.busy_until_sim and not pilot_hands_busy:
             self._print(
@@ -6657,6 +6662,7 @@ class CrewConsole:
                 if attack_run_state is not None
                 else AttackRunState(last_contact_id=contact.id)
             )
+            query_seat = self.current_crew_state().seat
             speech = query_attack_run(
                 state,
                 now_sim=now_sim,
@@ -6664,6 +6670,10 @@ class CrewConsole:
                 contact=contact,
                 group=group,
                 resolving_optic=resolving_optic,
+                # `[[BL-B123]]` -- same station derivation `drain_attack_
+                # run` uses, so "where is it?" answers the mask test
+                # consistently with the standing run's own guidance.
+                station=STATION_PILOT if query_seat == "pilot" else STATION_CO_PILOT,
             )
             lines = [speech.text]
         else:
@@ -7337,7 +7347,15 @@ class CrewConsole:
         currently-live contacts match"."""
         assert self.enrichment is not None
         heading = self.enrichment.ownship.heading_true_deg
-        rear_cutoff_deg = COCKPIT_MASKS[STATION_CO_PILOT].rear_cutoff_deg
+        # `[[BL-B123]]` -- the rear-hemisphere label reads the mask for
+        # whichever station Petrovich currently occupies, not always the
+        # co-pilot's.
+        report_station = (
+            STATION_PILOT
+            if self.current_crew_state().seat == "pilot"
+            else STATION_CO_PILOT
+        )
+        rear_cutoff_deg = COCKPIT_MASKS[report_station].rear_cutoff_deg
         direction_label: str | None = None
         rear_hemisphere = False
         # The *where* wedge, as `(absolute center, half-width)` in true

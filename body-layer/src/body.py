@@ -1621,7 +1621,10 @@ class ConsolePerceptionRunner:
         # `record()`/`from_percept()`), never a live callback into
         # world-model.
         self.store.tick(
-            ownship.t_sim, ownship=ownship, group_trace_sink=self.group_trace_sink
+            ownship.t_sim,
+            ownship=ownship,
+            station=self.station,
+            group_trace_sink=self.group_trace_sink,
         )
         self.tasks.tick(self.store, ownship.t_sim)
         # `plans/expected-area-look/plan.md` Pass 2 -- once per poll,

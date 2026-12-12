@@ -59,28 +59,64 @@ Discoveries").
 has_controls` — target, run state and `last_spoken_*` are all preserved untouched, and emission
 resumes the first tick his hands are free again.
 
+**Post-Stage-6 follow-up (main-loop decision, same day)** — the three latent hardcoded
+`COCKPIT_MASKS[STATION_CO_PILOT]` reads this run's own Notable Discovery 1 found (see the superseded
+text below) are now threaded too, so no hardcode of that form remains anywhere outside
+`cockpit_mask.py`'s own defaults (`grep -rn "COCKPIT_MASKS\[STATION_CO_PILOT\]" src/` returns
+nothing):
+- `belief.contacts.ContactStore.tick`/`_callout_may_speak` gained `station: str =
+  STATION_CO_PILOT`, threaded to the one `_callout_may_speak` call site inside `tick`.
+  `body.run_once`'s `self.store.tick(...)` call now passes `station=self.station`.
+- `belief.attack_run._no_look_cause`/`_current_alignment`/`decide`/`query` all gained `station: str
+  = STATION_CO_PILOT`, threaded through the shared `_current_alignment` helper both `decide` and
+  `query` call. `crew_console.drain_attack_run`/`drain_where_is_it` each derive `station` from
+  `self.current_crew_state().seat` and pass it through (`drain_attack_run` computes it once,
+  reusing the same read for Stage 6's pause gate immediately below).
+- `crew_console._report_scope`'s rear-hemisphere label derivation now reads
+  `COCKPIT_MASKS[STATION_PILOT if self.current_crew_state().seat == "pilot" else
+  STATION_CO_PILOT]` instead of always the co-pilot's.
+
+Every new parameter still defaults to `STATION_CO_PILOT`, so the default case is unchanged.
+
 ### Deviation from the plan, with reason
 
-None beyond the two deliberate amendments already recorded in `plan.md` itself (Stage 3's U4
-widening, Stage 4/6's U1-U3 wording) — those were made by the main loop before this Implementer run
-started and are not deviations introduced here.
+The two deliberate amendments already recorded in `plan.md` itself (Stage 3's U4 widening, Stage
+4/6's U1-U3 wording) were made by the main loop before this Implementer run started and are not
+deviations introduced here.
+
+**One real deviation, main-loop directed mid-run**: the plan's own Affected Files section named
+only "the two other hardcoded `COCKPIT_MASKS[STATION_CO_PILOT]` reads in `body.py`" as Stage 2's
+scope. This run found three further hardcoded reads the plan did not name
+(`belief/contacts.py`/`belief/attack_run.py`/`belief/crew_console.py`, detailed in the superseded
+Notable Discovery 1 below) and initially left them unthreaded as a flagged known gap, per the
+plan's stated scope. The main loop then directed threading all three in this same branch rather
+than deferring them — "a known silent disagreement between the detection gate and these three once
+the real rear mask lands is the exact failure the plan's co-moving table exists to prevent" — so
+the "Post-Stage-6 follow-up" paragraph above is now this run's actual Stage 2 scope, superseding
+the plan's own undercount.
 
 ### Files Changed
 - `body-layer/src/belief/crew_state.py` — docstring: `seat` is real, not a stub.
 - `body-layer/src/belief/crew_console.py` — `current_crew_state()` derives `seat`; seat gates on
   `_handle_observ_on`/`_handle_observ_off`/`_handle_point`/`_handle_launch`/`_handle_engage`'s
-  missiles branch; `drain_attack_run`'s pause gate.
+  missiles branch; `drain_attack_run`'s pause gate and `station` derivation (shared);
+  `drain_where_is_it`'s own `station` derivation; `_report_scope`'s rear-hemisphere mask selection.
 - `body-layer/src/belief/speech.py` — `_UNABLE_TEMPLATES["PILOT_SEAT"]`.
+- `body-layer/src/belief/contacts.py` — `ContactStore.tick`/`_callout_may_speak` take `station`.
+- `body-layer/src/belief/attack_run.py` — `_no_look_cause`/`_current_alignment`/`decide`/`query`
+  all take `station`.
 - `body-layer/src/perception/cockpit_mask.py` — `STATION_PILOT`, placeholder `_PILOT_MASK`.
 - `body-layer/src/perception/visibility.py` — `check_visibility(station=...)`.
 - `body-layer/src/perception/naked_eye_source.py` — `NakedEyePerceptionSource.station` field.
 - `body-layer/src/belief/effector_engine.py` — `advance`/`_sequence_for` take `role`.
 - `body-layer/src/body.py` — `ConsolePerceptionRunner.station`; `run_once(seat=...)`;
-  `_apply_active_gaze(station=...)`; the two hardcoded mask reads; `advance_effectors(role=...)`.
+  `_apply_active_gaze(station=...)`; the two hardcoded mask reads; `advance_effectors(role=...)`;
+  `self.store.tick(..., station=self.station)`.
 - Test files: `test_crew_console.py`, `test_crew_console_launch.py`, `test_cockpit_mask.py`,
   `test_visibility.py`, `test_naked_eye_source.py` (field-coverage bucket only),
-  `test_effector_engine.py`, `test_body.py` (new tests plus mechanical `run_once`/`advance`
-  fake-signature updates and one fixture correction — see "Notable Discoveries").
+  `test_effector_engine.py`, `test_contacts.py`, `test_attack_run.py`, `test_body.py` (new tests
+  plus mechanical `run_once`/`advance` fake-signature updates and one fixture correction — see
+  "Notable Discoveries").
 
 ### Tests Added
 - `TestCurrentCrewStateSeat` (3) — seat derivation from `player_seat`.
@@ -98,31 +134,37 @@ started and are not deviations introduced here.
   `test_role_defaults_to_copilot_a_true_no_op`.
 - `test_drain_attack_run_pauses_while_pilot_seat_and_flying` /
   `..._resumes_once_hands_are_free_again`.
+- `test_drain_attack_run_passes_the_current_seats_station` — `drain_attack_run` derives `station`
+  from seat, verified via a `decide_attack_run` spy.
+- `test_range_crossing_station_selects_which_mask_the_callout_gate_applies` (`test_contacts.py`) —
+  `ContactStore.tick(station=...)` reaches `_callout_may_speak`'s mask lookup, via a monkeypatched
+  synthetic mask (never the shipped numbers).
+- `test_no_look_cause_station_selects_which_mask_applies` (`test_attack_run.py`) — same proof for
+  `_no_look_cause`.
+- `test_report_bearing_s_rear_cutoff_uses_the_pilot_seats_own_mask` — `_report_scope`'s
+  rear-hemisphere check uses the pilot-seat mask once the player is in the front seat.
 
 ### Checks
 (body-layer only touched)
 - `ruff format --check`: pass
 - `ruff check`: pass
 - `mypy src` (strict, run from inside `body-layer`): pass, 104 source files
-- `pytest` full suite (`.claude/scripts/fast-tests.sh body-layer`, parallel via xdist): 3455 passed,
+- `pytest` full suite (`.claude/scripts/fast-tests.sh body-layer`, parallel via xdist): 3854 passed,
   4 xfailed
 
 ### Notable Discoveries
 
-1. **The plan's own "two other hardcoded `COCKPIT_MASKS[STATION_CO_PILOT]` reads in `body.py`"
-   undercounted the set.** `grep` found three more outside `body.py`: `belief/contacts.py`'s
-   `_callout_may_speak` (the callout-observability grace gate), `belief/attack_run.py`'s tier-1
-   "masked" check, and `belief/crew_console.py`'s rear-hemisphere report-label derivation. All three
-   currently read the same numbers `STATION_PILOT`'s placeholder entry copies from
-   `STATION_CO_PILOT`, so there is **no observable behaviour difference yet**. Once the user's real
-   rear-seat measurement replaces the placeholder, these three will silently keep using the
-   co-pilot's numbers for a player in the pilot seat while the naked-eye detection gate (now
-   correctly station-aware) disagrees with them. Left unthreaded here — fixing all three would mean
-   widening `ContactStore.tick`'s `ownship`-carrying call chain, `AttackRunState.decide`, and
-   `CrewConsole`'s report path with a `station`/`seat` parameter each, which is beyond this plan's
-   stated Affected Files. **Recommend a follow-up BL-B123 stage or backlog item** once the real
-   mask measurement lands, since that is the moment the gap becomes observable rather than
-   theoretical.
+1. **(Superseded by the "Post-Stage-6 follow-up" above — kept for the record of what was found and
+   why it mattered.)** The plan's own "two other hardcoded `COCKPIT_MASKS[STATION_CO_PILOT]` reads
+   in `body.py`" undercounted the set. `grep` found three more outside `body.py`: `belief/
+   contacts.py`'s `_callout_may_speak` (the callout-observability grace gate), `belief/
+   attack_run.py`'s tier-1 "masked" check (reached through the shared `_current_alignment` helper
+   both `decide` and `query` call), and `belief/crew_console.py`'s rear-hemisphere report-label
+   derivation. All three currently read the same numbers `STATION_PILOT`'s placeholder entry copies
+   from `STATION_CO_PILOT`, so there was no observable behaviour difference at the time this was
+   first found — flagged as a known gap, then the main loop directed threading all three in this
+   same branch rather than deferring them (see "Deviation from the plan, with reason" above). All
+   three are now threaded; `grep -rn "COCKPIT_MASKS\[STATION_CO_PILOT\]" src/` returns nothing.
 
 2. **`advance_effectors`'s `role` needed a *fresh* read, not the pre-poll `CrewState` the `flying`
    clamp deliberately uses.** `run_once(seat=...)` intentionally reads `CrewState` *before* this

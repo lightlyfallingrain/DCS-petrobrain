@@ -4185,6 +4185,32 @@ def test_report_bearing_s_just_past_rear_cutoff_cannot_see_it(
     ]
 
 
+def test_report_bearing_s_rear_cutoff_uses_the_pilot_seats_own_mask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` -- `_report_scope`'s rear-hemisphere check reads
+    `COCKPIT_MASKS[STATION_PILOT]` while Petrovich is pilot, not always
+    the co-pilot's. Heading 49 (just past the co-pilot's 130-degree
+    cutoff, per `test_report_bearing_s_just_past_rear_cutoff_cannot_see_
+    it` just above) still answers "clear" once a synthetic, more
+    permissive `STATION_PILOT` mask is swapped in and the player moves
+    to the front seat -- the selection happens, not merely that some
+    mask is consulted."""
+    import belief.crew_console as crew_console_module
+    from perception.cockpit_mask import STATION_PILOT, OcclusionMask
+
+    permissive = OcclusionMask(breakpoints=((0.0, 90.0),), rear_cutoff_deg=200.0)
+    monkeypatch.setitem(crew_console_module.COCKPIT_MASKS, STATION_PILOT, permissive)
+
+    console = CrewConsole(
+        store=ContactStore(),
+        enrichment=_enrichment_context_with_heading(monkeypatch, 49.0),
+    )
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    assert console.handle_command("report_bearing_s", now_sim=0.0) == ["South, clear."]
+
+
 def test_report_bearing_deg_quantises_onto_the_nearest_sector(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -7011,6 +7037,43 @@ def test_drain_attack_run_reoffers_the_line_once_the_channel_frees() -> None:
     assert output.getvalue() == "A bit right.\n"
     assert freed_state is not None
     assert freed_state.last_spoken_text == "A bit right."
+
+
+def test_drain_attack_run_passes_the_current_seats_station(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` -- `drain_attack_run` derives `station` from
+    `current_crew_state().seat` and passes it to `decide_attack_run`,
+    not always `STATION_CO_PILOT`."""
+    import belief.crew_console as crew_console_module
+    from perception.cockpit_mask import STATION_CO_PILOT, STATION_PILOT
+
+    ownship = _ownship(x=0.0, z=0.0)
+    store = ContactStore()
+    contact_id = "CONTACT_1"
+    store._contacts[contact_id] = _attack_run_contact_off_boresight(
+        contact_id, ownship_at_observation=ownship
+    )
+    tasks = TaskStore()
+    assert attack_target_task(store, tasks, contact_id, now_sim=0.0) is not None
+
+    captured: list[object] = []
+    real_decide = crew_console_module.decide_attack_run
+
+    def spy_decide(*args: object, **kwargs: object) -> object:
+        captured.append(kwargs["station"])
+        return real_decide(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(crew_console_module, "decide_attack_run", spy_decide)
+    console = CrewConsole(store=store, tasks=tasks)
+    console.on_ground = False
+
+    console.drain_attack_run(AttackRunState(), now_sim=0.0, ownship=ownship)
+    assert captured == [STATION_CO_PILOT]
+
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+    console.drain_attack_run(AttackRunState(), now_sim=1.0, ownship=ownship)
+    assert captured == [STATION_CO_PILOT, STATION_PILOT]
 
 
 def test_drain_attack_run_pauses_while_pilot_seat_and_flying() -> None:

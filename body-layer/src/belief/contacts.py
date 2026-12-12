@@ -201,7 +201,12 @@ _EVENT_ID_PREFIX = "EVENT"
 _AREA_ID_PREFIX = "AREA"
 
 
-def _callout_may_speak(contact: Contact, ownship: OwnshipState, now_sim: float) -> bool:
+def _callout_may_speak(
+    contact: Contact,
+    ownship: OwnshipState,
+    now_sim: float,
+    station: str = STATION_CO_PILOT,
+) -> bool:
     """`plans/sortie-2026-09-26-fixes/plan.md` Stage 1 (Fix A). Updates
     `contact.last_observable_sim`'s bookkeeping against the contact's
     *current true* bearing (the same primitive `perception.visibility`
@@ -232,7 +237,10 @@ def _callout_may_speak(contact: Contact, ownship: OwnshipState, now_sim: float) 
     full grace window.
 
     Only ever called with `ownship` non-`None` -- `tick`'s two calling
-    blocks are both already gated on that."""
+    blocks are both already gated on that.
+
+    `station` (`[[BL-B123]]`) selects `COCKPIT_MASKS[station]` -- defaults
+    to `STATION_CO_PILOT`, a true no-op for every pre-existing caller."""
     observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
     body_direction = body_relative_direction(
         observer,
@@ -241,9 +249,9 @@ def _callout_may_speak(contact: Contact, ownship: OwnshipState, now_sim: float) 
         pitch_deg=ownship.pitch_deg,
         bank_deg=ownship.bank_deg,
     )
-    co_pilot_mask = COCKPIT_MASKS[STATION_CO_PILOT]
+    station_mask = COCKPIT_MASKS[station]
     observable = is_visible(
-        co_pilot_mask, body_direction.azimuth_deg, body_direction.elevation_deg
+        station_mask, body_direction.azimuth_deg, body_direction.elevation_deg
     )
     if observable:
         contact.last_observable_sim = now_sim
@@ -1754,6 +1762,7 @@ class ContactStore:
         now_sim: float,
         ownship: OwnshipState | None = None,
         *,
+        station: str = STATION_CO_PILOT,
         group_trace_sink: Callable[[Mapping[str, object]], None] | None = None,
     ) -> None:
         """Materialise lifecycle, classification, *and* attention events
@@ -1792,6 +1801,11 @@ class ContactStore:
         range-crossing block a no-op (see that block's own docstring). Not
         threaded into any of the five pre-existing blocks above, which have
         no use for ownship position.
+
+        `station` (`[[BL-B123]]`) is passed straight through to
+        `_callout_may_speak`'s own `COCKPIT_MASKS[station]` lookup --
+        defaults to `STATION_CO_PILOT`, a true no-op for every
+        pre-existing caller.
 
         **`group_trace_sink` (BL-12 Stage 1, amendment A4) drives the
         eighth block alone** -- passed straight to `belief.groups.
@@ -1925,7 +1939,7 @@ class ContactStore:
             # true no-op, matching this block's pre-fix behaviour exactly,
             # since there is no bearing to check without ownship.
             observable_or_grace = (
-                _callout_may_speak(contact, ownship, now_sim)
+                _callout_may_speak(contact, ownship, now_sim, station)
                 if ownship is not None
                 else True
             )
