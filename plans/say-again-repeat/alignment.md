@@ -195,3 +195,70 @@ So:
 10. **The repeat of an urgent call is itself urgent** — the user answered "yes" to "is the repeat
     of an urgent threat call itself urgent, interrupting?", which **replaces the suggestion** (no).
     Item 7's order holds for ordinary messages; an urgent message's repeat goes out urgently.
+
+## Plan check — 2026-12-12
+
+**Verdict:** CONCERNS
+
+| expectation | stage | status |
+|---|---|---|
+| E1 (heard in full at ICS press) | Goal section + Second-order effect | deferred → [[BL-B158]] — BL-B158.md itself states the same "heard in full" determination as its own scope; first build repeats the latest *started* message instead, by the user's own 2026-12-12 answer |
+| E2 (finish in-progress message, then repeat) | `_handle_say_again` + existing `SpeechWorker` FIFO (non-urgent lines append behind what's playing/queued) | met |
+| E3 (same words, no new composition) | `_handle_say_again`: `lines = list(last.lines)` | met |
+| E4 (no other state touched) | `handle_command` early branch before `_note_player_command`/`_reset_one_shot_command_state`/`self.silenced = False`; D1/D2 | met |
+| E5 (repeated confirm question is answerable) | D3 — `LastSpokenMessage.confirm` snapshot at first-spoken time, re-armed in `_handle_say_again` | met, narrowed — D3's own "Known gap" excludes brain-reply-driven confirms (`_handle_brain_confirm`/`_handle_brain_ask`); repeating one of those replays the text but cannot be answered. Disclosed in Risks, not hidden. |
+| E6 (always an audible answer, never silence) | `render_unable("SILENCED"/"NOTHING_TO_REPEAT")`, Amendment 1 (D4 reversed: "Unable, silence." is spoken) | met |
+| E7 (a line he never heard — suppressed by silence, dropped, abandoned — is never what gets repeated) | `_print`'s new `record_as_last_message` write | **contradicted** |
+
+### Findings
+
+1. **A line suppressed by silence can still become the thing "say again" hands back** — lens
+   Purpose / Crew sense.
+   - Assumption: recording `self.last_message` inside `_print` is safe to do unconditionally,
+     because "say again" itself already refuses while silenced (`if self.silenced: ... "Unable,
+     silence."`).
+   - In the sim: `self.silenced` gates `speech_worker.enqueue`/`speech_client.push_speech` only
+     (`_print`'s own docstring, `crew_console.py:8169-8178`) — `output`/console text, and by the
+     plan's own text, `last_message`-recording, are untouched by it. Several ordinary callouts can
+     be `_print`'d (and thus recorded as `last_message`) while silence is up, none of them
+     audible.
+   - The pilot would see: he silences Petrovich for the radio exchange, several callouts happen
+     underneath, silence ends, and before anything new is said he says "say again" — and hears one
+     of exactly those callouts read back to him, word for word, as if it had been "heard in full."
+     That is precisely the case E7 and the Why ("nothing Petrovich reports is lost just because the
+     pilot was busy — but also never a line he never heard at all") were written to exclude; `_print`
+     itself even distinguishes this ("suppressed, not deferred... nothing backs up to be dumped once
+     silence ends", `crew_console.py:8180-8185`) for the scheduler, but the new `last_message` write
+     does not follow the same rule.
+   - Grounded in: `crew_console.py:8169-8233` (silence gates push only), the plan's own
+     `_print`/`record_as_last_message` description (plan.md "Affected files").
+   - Suggests: gate the `last_message` write on `not self.silenced` too (or on the branch that
+     actually attempts/succeeds the push), the same condition the speech push itself already uses.
+2. **A dropped-by-overflow line is the same shape, lower odds** — lens World truth.
+   - `SpeechWorker`'s bounded FIFO is drop-oldest-on-overflow (`speech_worker.py:16,113-120,235-277`).
+     A line recorded as `last_message` can be the exact one later evicted from the queue before it
+     plays — "dropped," E7's own named case — if the queue backs up after it was printed.
+   - Grounded in: `_MAX_QUEUE_LEN = 64`, drop-oldest-on-overflow comment.
+   - Suggests: same fix direction as Finding 1 covers most of this in practice (silence is the
+     common, reachable path; overflow is rare per `body-layer/CLAUDE.md`'s own "ordinary callout
+     traffic never comes close"), but worth a one-line Risks entry either way so it is not
+     rediscovered as a surprise.
+
+Both findings are about one thing: `last_message` should record what was actually delivered
+toward the pilot's ears, not what `_print` merely attempted. The fix is local to the few lines the
+plan already describes adding to `_print`; it does not change `_handle_say_again`, D1-D5, or any
+test already on the checklist except widening
+`test_say_again_while_silenced_is_unable_silence_and_does_not_end_silence` (or a new test) to also
+assert that a routine line printed *during* silence is not later repeatable once silence ends.
+
+Everything else traces cleanly: `[[BL-B158]]` is a genuine clean swap-in (the plan's own
+"Second-order effect" section is correct that the dataclass shape leaves room for a
+`finished_playing_sim` field without reshaping `_handle_say_again`, the confirm re-arm, or replay
+ordering/urgency), and the brain-confirm gap D3 accepts is stated honestly — the plan says plainly
+what happens (plain repeat, no re-armed window), not "not supported" or silence.
+
+### Questions for the user
+
+None — the E7 gap has one clear fix (gate the `last_message` write the same way the speech push
+itself is already gated) and no tradeoff that needs your call. Recommend sending this back to
+Architect as a required amendment before Implementer starts.
