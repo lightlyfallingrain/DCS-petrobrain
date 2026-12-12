@@ -149,8 +149,9 @@ the plan's own undercount.
 - `ruff format --check`: pass
 - `ruff check`: pass
 - `mypy src` (strict, run from inside `body-layer`): pass, 104 source files
-- `pytest` full suite (`.claude/scripts/fast-tests.sh body-layer`, parallel via xdist): 3854 passed,
-  4 xfailed
+- `pytest` fast set (`.claude/scripts/fast-tests.sh body-layer`, not the full suite): 3854 passed,
+  4 xfailed. Full suite (`fast-tests.sh --full body-layer`, run by Reviewer at `0e0fe6f3`): 4163
+  passed, 4 xfailed. (Corrected by the main loop per `review.md` Required Fix 1.)
 
 ### Notable Discoveries
 
