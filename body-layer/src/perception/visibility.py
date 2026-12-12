@@ -787,6 +787,7 @@ def check_visibility(
     forest: ForestOcclusion | None = None,
     emitter: Emitter | None = None,
     light_factor: tuple[float, float, float] = (1.0, 1.0, 1.0),
+    station: str = STATION_CO_PILOT,
 ) -> VisibilityResult | None:
     """Run `candidate` through all six gates: gaze, cockpit mask, per-optic
     field of view (`plans/detection-cones-slice1/plan.md`), angular-radius
@@ -796,6 +797,11 @@ def check_visibility(
     DB-touching checks (terrain LOS, forest), mirroring
     `association.associate()`'s own cheap-before-expensive ordering; gaze
     goes first among the cheap ones (module docstring, gate 0).
+
+    `station` (`[[BL-B123]]`) selects which crew station's occlusion mask
+    the cockpit-mask gate applies -- `COCKPIT_MASKS[station]`. Defaults to
+    `STATION_CO_PILOT`, today's only station and the one every existing
+    caller/test keeps getting without passing an opinion.
 
     `forest` (`perception.forest.ForestOcclusion`, `plans/
     forest-occlusion/plan.md` Stage 1) defaults to `None` -- a true no-op,
@@ -1011,9 +1017,9 @@ def check_visibility(
         _record(GateOutcome.GAZE)
         return None
 
-    co_pilot_mask = COCKPIT_MASKS[STATION_CO_PILOT]
+    station_mask = COCKPIT_MASKS[station]
     if not is_visible(
-        co_pilot_mask, body_direction.azimuth_deg, body_direction.elevation_deg
+        station_mask, body_direction.azimuth_deg, body_direction.elevation_deg
     ):
         _record(GateOutcome.COCKPIT_MASK)
         return None

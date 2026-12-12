@@ -2509,6 +2509,30 @@ def test_apply_active_gaze_sets_scan_plan_only_on_naked_eye_sources() -> None:
     assert not hasattr(fake, "scan_plan")
 
 
+def test_apply_active_gaze_sets_station_default_copilot() -> None:
+    """`[[BL-B123]]` -- `station` defaults to `STATION_CO_PILOT`, a true
+    no-op for every pre-existing caller that passes no opinion."""
+    from perception.cockpit_mask import STATION_CO_PILOT
+
+    naked_eye = _naked_eye_source()
+
+    _apply_active_gaze([naked_eye], TaskStore())
+
+    assert naked_eye.station == STATION_CO_PILOT
+
+
+def test_apply_active_gaze_sets_station_from_argument() -> None:
+    """`[[BL-B123]]` -- passing `station=STATION_PILOT` reaches the
+    naked-eye source's own `station` field."""
+    from perception.cockpit_mask import STATION_PILOT
+
+    naked_eye = _naked_eye_source()
+
+    _apply_active_gaze([naked_eye], TaskStore(), station=STATION_PILOT)
+
+    assert naked_eye.station == STATION_PILOT
+
+
 def test_apply_active_gaze_resets_to_free_scan_when_nothing_is_pending() -> None:
     naked_eye = _naked_eye_source()
     naked_eye.scan_plan = ScanPlan(commanded_sector="ahead", command_t_sim=0.0)
@@ -3785,6 +3809,97 @@ def test_run_once_flying_clamps_the_optic_to_naked_eye(
     assert runner.optic is UNAIDED_OPTIC
 
 
+def test_run_once_pilot_seat_caps_sight_to_binoculars_not_flying(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` Stage 3 (U4 = yes) -- `run_once(flying=False,
+    seat="pilot")` must cap a chosen sight-tier optic to
+    `BINOCULAR_OPTIC`, the same cap value the sight-not-ready test above
+    pins, never all the way down to `UNAIDED_OPTIC` -- binoculars stay
+    available in the pilot seat while not flying."""
+    import body as body_module
+    from belief.optic_policy import OpticDecision, OpticState
+    from perception.optics import BINOCULAR_OPTIC
+
+    telemetry = _console_telemetry_dict()
+    telemetry["altitude_agl_m"] = 500.0  # airborne
+    aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
+    runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
+    runner.guidance_unit_state = GuidanceUnitState(
+        observ_observed=True, align_observed=True
+    )
+
+    def fake_decide_optic(
+        state: OpticState, **_kwargs: object
+    ) -> tuple[OpticState, OpticDecision]:
+        return state, OpticDecision(optic=SIGHT_WIDE_OPTIC)
+
+    monkeypatch.setattr(body_module, "decide_optic", fake_decide_optic)
+
+    runner.run_once(flying=False, seat="pilot")
+
+    assert runner.optic is BINOCULAR_OPTIC
+
+
+def test_run_once_pilot_seat_flying_still_caps_to_naked_eye(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` Stage 3 -- the pre-existing BL-16 flying clamp is
+    unchanged and still runs after the seat cap: pilot seat AND flying
+    together yield `UNAIDED_OPTIC`, never binoculars."""
+    import body as body_module
+    from belief.optic_policy import OpticDecision, OpticState
+    from perception.optics import UNAIDED_OPTIC
+
+    telemetry = _console_telemetry_dict()
+    telemetry["altitude_agl_m"] = 500.0  # airborne
+    aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
+    runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
+    runner.guidance_unit_state = GuidanceUnitState(
+        observ_observed=True, align_observed=True
+    )
+
+    def fake_decide_optic(
+        state: OpticState, **_kwargs: object
+    ) -> tuple[OpticState, OpticDecision]:
+        return state, OpticDecision(optic=SIGHT_WIDE_OPTIC)
+
+    monkeypatch.setattr(body_module, "decide_optic", fake_decide_optic)
+
+    runner.run_once(flying=True, seat="pilot")
+
+    assert runner.optic is UNAIDED_OPTIC
+
+
+def test_run_once_copilot_seat_default_sight_unaffected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` Stage 3 -- `seat` defaults to `"copilot"`, a true
+    no-op: a ready head still reaches the sight tier exactly as before
+    this parameter existed."""
+    import body as body_module
+    from belief.optic_policy import OpticDecision, OpticState
+
+    telemetry = _console_telemetry_dict()
+    telemetry["altitude_agl_m"] = 500.0  # airborne
+    aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
+    runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
+    runner.guidance_unit_state = GuidanceUnitState(
+        observ_observed=True, align_observed=True
+    )
+
+    def fake_decide_optic(
+        state: OpticState, **_kwargs: object
+    ) -> tuple[OpticState, OpticDecision]:
+        return state, OpticDecision(optic=SIGHT_WIDE_OPTIC)
+
+    monkeypatch.setattr(body_module, "decide_optic", fake_decide_optic)
+
+    runner.run_once(flying=False)
+
+    assert runner.optic is SIGHT_WIDE_OPTIC
+
+
 def test_run_once_resets_the_believed_sight_aim_to_boresight_on_observed_observ_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -4637,7 +4752,7 @@ def test_crew_text_poll_loop_survives_a_raising_poll_and_keeps_going(
     # poll-count spin loop is exactly the shape that goes flaky under load.
     recovered = threading.Event()
 
-    def flaky_run_once(flying: bool = False) -> None:
+    def flaky_run_once(flying: bool = False, seat: str = "copilot") -> None:
         calls.append(len(calls))
         if len(calls) == 1:
             raise RuntimeError("simulated dispatch failure inside the poll body")
@@ -4957,7 +5072,7 @@ def test_crew_text_poll_loop_passes_the_used_optic_not_the_guidance_grant(
         phase=OpticPhase.GLASSING, phase_started_sim=0.0, guidance_optic=None
     )
     runner.attack_run_state = AttackRunState()
-    monkeypatch.setattr(runner, "run_once", lambda flying=False: None)
+    monkeypatch.setattr(runner, "run_once", lambda flying=False, seat="copilot": None)
 
     captured: dict[str, object] = {}
     done = threading.Event()
@@ -5042,7 +5157,7 @@ def _run_one_atgm_poll(
     monkeypatch: pytest.MonkeyPatch,
     done: threading.Event,
 ) -> None:
-    monkeypatch.setattr(runner, "run_once", lambda flying=False: None)
+    monkeypatch.setattr(runner, "run_once", lambda flying=False, seat="copilot": None)
     stop_event = threading.Event()
     poll_thread = threading.Thread(
         target=_run_crew_text_poll_loop,
@@ -5263,7 +5378,7 @@ def _drive_where_is_it_spy(
     conn = open_for_build(db_path)
     conn.close()
 
-    monkeypatch.setattr(runner, "run_once", lambda flying=False: None)
+    monkeypatch.setattr(runner, "run_once", lambda flying=False, seat="copilot": None)
     calls: list[object] = []
     done = threading.Event()
 
@@ -5410,7 +5525,7 @@ def test_crew_text_poll_loop_resets_belief_on_mission_restart(
     )
     assert runner.tasks.tasks  # pre-condition: not already empty
 
-    monkeypatch.setattr(runner, "run_once", lambda flying=False: None)
+    monkeypatch.setattr(runner, "run_once", lambda flying=False, seat="copilot": None)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -5884,7 +5999,9 @@ def test_crew_text_poll_loop_warns_on_the_live_los_coverage_gap_once(
     calls: list[int] = []
     second_poll_done = threading.Event()
 
-    def counting_run_once(flying: bool = False) -> list[Observation]:
+    def counting_run_once(
+        flying: bool = False, seat: str = "copilot"
+    ) -> list[Observation]:
         result = real_run_once()
         calls.append(len(calls))
         if len(calls) >= 2:
