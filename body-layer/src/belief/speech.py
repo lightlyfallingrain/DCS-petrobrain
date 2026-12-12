@@ -559,6 +559,17 @@ _UNABLE_TEMPLATES: dict[str, str] = {
     # D10 -- "from waypoint N" parses but always answers this, deferred to
     # `[[BL-B143]]`.
     "NO_WAYPOINTS": "Unable, no waypoints yet.",
+    # `[[BL-B157]]` -- "say again" while silenced (D4, amended 2026-12-12:
+    # spoken aloud despite silence -- the one stated exception, see
+    # `belief.crew_console`'s module docstring). Distinct wording from the
+    # bare "Unable." below so the pilot knows *why* nothing more came back.
+    "SILENCED": "Unable, silence.",
+    # `[[BL-B157]]` -- "say again" before anything has ever been printed
+    # this mission. Same text the unrecognised-reason fallback below
+    # already produces; declared explicitly so the reason-to-wording
+    # mapping for this command is self-documenting rather than relying on
+    # the fallback.
+    "NOTHING_TO_REPEAT": "Unable.",
 }
 
 
