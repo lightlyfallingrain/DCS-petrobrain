@@ -312,3 +312,29 @@ out, instead of fixed km sizes.
 
 - **U59** (user, 2026-12-11: *"make the guidelines red so they stand out"*): the snail grid's
   inner lines, thick and thin, are red; the square's edge stays black.
+
+- **U60 — two-finger touch on every tool** (user, 2026-12-12: *"I'd like to be able to rotate the
+  tools on touch screens. First finger press on tool -> move mode. Second finger on the tool ->
+  rotate. press points keep following fingers -> natural feeling rotate "grab the tool and move
+  it". Same for other tools. With harppi pressing on left and right arm lets user adjust range
+  freely. Very much the existing funtionality, just adjusted for touch screen and two finger
+  usage."*).
+  - A second finger landing **on the same tool** that the first finger is dragging makes a
+    two-finger gesture: the tool turns and moves so that both press points stay under their
+    fingers. The finger distance is free, so the tool never resizes.
+  - **Harppi:** one finger on the needle arm and one on the pen arm sets the spread too, with both
+    grabbed spots staying under their fingers. This is H3, now built. Two fingers on one arm, on
+    the hinge, or on the scale band move it rigidly like any tool.
+  - When one finger lifts, the other carries on moving the tool.
+  - A second finger **off** the tool keeps U18: the tool gesture is dropped, and the finger pans or
+    pinch-zooms the map.
+  - Touch and pen only; the mouse is unchanged.
+
+- **U61 — harppi scale arc and head** (user, 2026-12-12: *"harppi: - the scale arc - mouse right
+  click&drag = change scale - touch ui press and drag = change scale - head - drag = move harppi,
+  not rotate. touch and mouse."*).
+  - **Scale arc (H27):** a right-button drag, or a touch drag, along the scale band sets the
+    spread. The reading follows the pointer round the arc, while the needle and the bearing stay
+    put. A plain left-button drag still moves the harppi (H24).
+  - **Head (H26):** the hinge block and grip move the harppi with mouse, touch and right-drag
+    alike; they no longer swing it.
