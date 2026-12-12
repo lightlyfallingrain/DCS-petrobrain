@@ -253,6 +253,11 @@ left to be found by someone constructing the diverged case by hand.
 
 ### Risks & Unknowns
 
+- **ASP-17V read access (settled 2026-11-17: "read yes, write no") is not built here, deliberately.**
+  No stage reads it, and none writes it: the scope is flying and looking around (explore point 6),
+  and the user rated its value low. If a later pilot-seat Lua rule needs it, it goes in there.
+  Nothing in this plan makes it an effector. (Main loop, 2026-12-12, after plan-aligner's finding.)
+
 - **`observ_off` gated too (U1, settled).** The stuck-on worry dissolves: when Petrovich is pilot
   the player sits in the copilot seat, so OBSERV is under the player's own hand.
 - **Placeholder rear-seat mask is a real, if small, detection-accuracy risk** until the user
