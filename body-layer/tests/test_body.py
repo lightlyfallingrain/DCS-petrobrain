@@ -8977,7 +8977,17 @@ class TestResolveExpectedAreaChecks:
 # triggers for when Player changes to pilot seat / copilot seat") --
 # through the real poll loop. Synthetic one-row sequences, same two
 # switches as the mission-start section above: `SEAT_COPILOT` writes
-# `observ`, `SEAT_PILOT` writes `weapon_safety`. -------------------------
+# `observ`, `SEAT_PILOT` writes `weapon_safety`.
+#
+# `[[BL-B123]]` Stage 5 -- each fixture file's own `petrovich_role` now
+# matches the role Petrovich actually has when its trigger fires:
+# `SEAT_PILOT` (player moves into the rear/pilot seat) means Petrovich
+# becomes copilot, so that file is role `"copilot"` (matching every real
+# shipped `seat-pilot.md`); `SEAT_COPILOT` (player moves to the front
+# seat) means Petrovich becomes pilot, so that file is role `"pilot"` --
+# unlike every real shipped file (no `seat-copilot.md` exists yet), but
+# this fixture's whole point is proving the trigger-dispatch mechanism
+# works for *some* role, not standing in for production content. -------
 
 
 def _effector_config_with_seat_sequences() -> tuple[
@@ -8985,13 +8995,13 @@ def _effector_config_with_seat_sequences() -> tuple[
 ]:
     sequences, registry = _fixture_effector_config()
     merged = dict(sequences)
-    for trigger, effector, value, arg in (
-        (EffectorTrigger.SEAT_COPILOT, "observ", "on", 886),
-        (EffectorTrigger.SEAT_PILOT, "weapon_safety", "armed", 673),
+    for trigger, role, effector, value, arg in (
+        (EffectorTrigger.SEAT_COPILOT, "pilot", "observ", "on", 886),
+        (EffectorTrigger.SEAT_PILOT, PETROVICH_ROLE, "weapon_safety", "armed", 673),
     ):
-        merged[(AIRCRAFT, PETROVICH_ROLE, trigger.value)] = SequenceFile(
+        merged[(AIRCRAFT, role, trigger.value)] = SequenceFile(
             aircraft=AIRCRAFT,
-            petrovich_role=PETROVICH_ROLE,
+            petrovich_role=role,
             trigger=trigger.value,
             rows=(
                 SwitchRow(

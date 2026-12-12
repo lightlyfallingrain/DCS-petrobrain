@@ -7240,6 +7240,17 @@ def _run_crew_text_poll_loop(
                             aircraft_client,
                             effector_sequences_by_key,
                             effector_registry_entries,
+                            # `[[BL-B123]]` Stage 5 -- a *fresh* read, not
+                            # `_crew_state_before_poll` above: that one is
+                            # deliberately the previous poll's seat (the
+                            # `flying` clamp's own lag), but the
+                            # `SEAT_PILOT`/`SEAT_COPILOT` triggers just
+                            # fired a few lines up already reflect *this*
+                            # poll's own `parked_flight_state` update, and
+                            # the role lookup must agree with them or a
+                            # seat-change trigger fires the same poll its
+                            # own sequence file's role would not yet match.
+                            role=crew_console.current_crew_state().seat,
                         )
                         # `[[BL-B119]]`: whatever `advance_effectors` just
                         # reported as completed this poll (own rows
