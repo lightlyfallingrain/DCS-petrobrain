@@ -16,13 +16,14 @@ import socket
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Self, cast
 
 import pytest
 
 from aircraft_client import AircraftLayerError
 from belief import enrichment as enrichment_module
+from belief.ai_pilot_wheel import ParkedFlightState
 from belief.attack_run import AttackRunState
 from belief.attention import RelativeSector, Sector
 from belief.audio_client import AudioAdapterError
@@ -4184,6 +4185,32 @@ def test_report_bearing_s_just_past_rear_cutoff_cannot_see_it(
     ]
 
 
+def test_report_bearing_s_rear_cutoff_uses_the_pilot_seats_own_mask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` -- `_report_scope`'s rear-hemisphere check reads
+    `COCKPIT_MASKS[STATION_PILOT]` while Petrovich is pilot, not always
+    the co-pilot's. Heading 49 (just past the co-pilot's 130-degree
+    cutoff, per `test_report_bearing_s_just_past_rear_cutoff_cannot_see_
+    it` just above) still answers "clear" once a synthetic, more
+    permissive `STATION_PILOT` mask is swapped in and the player moves
+    to the front seat -- the selection happens, not merely that some
+    mask is consulted."""
+    import belief.crew_console as crew_console_module
+    from perception.cockpit_mask import STATION_PILOT, OcclusionMask
+
+    permissive = OcclusionMask(breakpoints=((0.0, 90.0),), rear_cutoff_deg=200.0)
+    monkeypatch.setitem(crew_console_module.COCKPIT_MASKS, STATION_PILOT, permissive)
+
+    console = CrewConsole(
+        store=ContactStore(),
+        enrichment=_enrichment_context_with_heading(monkeypatch, 49.0),
+    )
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    assert console.handle_command("report_bearing_s", now_sim=0.0) == ["South, clear."]
+
+
 def test_report_bearing_deg_quantises_onto_the_nearest_sector(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -6122,6 +6149,45 @@ def test_engage_missiles_refused_when_guidance_unit_not_ready(
     assert [task for task in tasks.tasks if task.kind == "attack_target"] == []
 
 
+def test_engage_missiles_refused_from_the_pilot_seat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` Stage 4 (U3) -- seat-gated ahead of the readiness
+    gate: a ready guidance unit in the pilot seat still answers bare
+    "Unable.", and nothing (target resolution, task registration,
+    `attack_run_transition`/`attack_run_weapon`) starts."""
+    store = ContactStore()
+    store.ingest(
+        [
+            _observation_for_follow(
+                obs_id="OBS_ARMOR",
+                t_sim=0.0,
+                classification_raw="OP_ARMORED",
+                classification_level=2,
+                clock=2,
+                range_m=1500.0,
+            )
+        ],
+        now_sim=0.0,
+    )
+    store.tick(now_sim=0.0)
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.sight_ready = True
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command(
+        "engage", now_sim=0.0, slots={"descriptor": "armor", "weapon": "missiles"}
+    )
+
+    assert lines == ["Unable."]
+    assert console.attack_run_transition is None
+    assert console.attack_run_weapon is None
+    assert [task for task in tasks.tasks if task.kind == "attack_target"] == []
+
+
 def test_engage_missiles_dispatches_when_guidance_unit_ready(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -6484,6 +6550,32 @@ def test_observ_off_needs_no_readiness() -> None:
     assert console.observ_transition == "off"
 
 
+def test_observ_on_refused_from_the_pilot_seat() -> None:
+    """`[[BL-B123]]` Stage 4 (U1, U2) -- seat-gated ahead of the readiness
+    gate: a ready head in the pilot seat still answers bare "Unable.",
+    and `observ_transition` is never set."""
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.sight_ready = True
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command("observ_on", now_sim=0.0)
+
+    assert lines == ["Unable."]
+    assert console.observ_transition is None
+
+
+def test_observ_off_refused_from_the_pilot_seat() -> None:
+    """`[[BL-B123]]` Stage 4 (U1, settled: OBSERV off is seat-gated too)
+    -- "Unable.", `observ_transition` never set."""
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command("observ_off", now_sim=0.0)
+
+    assert lines == ["Unable."]
+    assert console.observ_transition is None
+
+
 def test_observ_off_signals_the_poll_loop() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     lines = console.handle_command("observ_off", now_sim=0.0)
@@ -6596,6 +6688,25 @@ def test_point_during_attack_run_is_refused() -> None:
 
     assert lines == ["Unable, attack run."]
     assert console.pending_point_request is None
+
+
+def test_point_refused_from_the_pilot_seat() -> None:
+    """`[[BL-B123]]` Stage 4 (U3) -- seat-gated ahead of every other
+    `_handle_point` refusal, including a fully sighting, non-attack-run
+    state: bare "Unable.", no pending confirmation. (`point_request_
+    transition` is unconditionally set to `"clear"` by `handle_command`
+    itself before token-specific dispatch, for any member of
+    `_POINT_LOOK_SUPERSEDING_TOKENS` -- a pre-existing, harmless no-op
+    this seat gate does not change, not a sign the request started.)"""
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.on_ground = False
+    console.sight_phase_is_sighting = True
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
+
+    assert lines == ["Unable."]
+    assert console._pending_confirmation is None
 
 
 def test_point_observ_off_asks_then_yes_queues_the_deferred_look() -> None:
@@ -6926,6 +7037,119 @@ def test_drain_attack_run_reoffers_the_line_once_the_channel_frees() -> None:
     assert output.getvalue() == "A bit right.\n"
     assert freed_state is not None
     assert freed_state.last_spoken_text == "A bit right."
+
+
+def test_drain_attack_run_passes_the_current_seats_station(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` -- `drain_attack_run` derives `station` from
+    `current_crew_state().seat` and passes it to `decide_attack_run`,
+    not always `STATION_CO_PILOT`."""
+    import belief.crew_console as crew_console_module
+    from perception.cockpit_mask import STATION_CO_PILOT, STATION_PILOT
+
+    ownship = _ownship(x=0.0, z=0.0)
+    store = ContactStore()
+    contact_id = "CONTACT_1"
+    store._contacts[contact_id] = _attack_run_contact_off_boresight(
+        contact_id, ownship_at_observation=ownship
+    )
+    tasks = TaskStore()
+    assert attack_target_task(store, tasks, contact_id, now_sim=0.0) is not None
+
+    captured: list[object] = []
+    real_decide = crew_console_module.decide_attack_run
+
+    def spy_decide(*args: object, **kwargs: object) -> object:
+        captured.append(kwargs["station"])
+        return real_decide(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(crew_console_module, "decide_attack_run", spy_decide)
+    console = CrewConsole(store=store, tasks=tasks)
+    console.on_ground = False
+
+    console.drain_attack_run(AttackRunState(), now_sim=0.0, ownship=ownship)
+    assert captured == [STATION_CO_PILOT]
+
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+    console.drain_attack_run(AttackRunState(), now_sim=1.0, ownship=ownship)
+    assert captured == [STATION_CO_PILOT, STATION_PILOT]
+
+
+def test_drain_attack_run_pauses_while_pilot_seat_and_flying() -> None:
+    """`[[BL-B123]]` Stage 6 (U3: "pause, not cancel") -- `seat ==
+    "pilot" and has_controls` suppresses the print exactly like a busy
+    scheduler does: nothing printed, state carried forward unchanged
+    (not `new_state`), so the baseline has not moved. Mirrors
+    `test_drain_attack_run_reoffers_the_line_once_the_channel_frees`'s
+    own busy-then-free shape, one clock hour at a time."""
+    ownship = _ownship(x=0.0, z=0.0)
+    store = ContactStore()
+    contact_id = "CONTACT_1"
+    store._contacts[contact_id] = _attack_run_contact_off_boresight(
+        contact_id, ownship_at_observation=ownship
+    )
+    tasks = TaskStore()
+    assert attack_target_task(store, tasks, contact_id, now_sim=0.0) is not None
+
+    import io
+
+    output = io.StringIO()
+    console = CrewConsole(store=store, tasks=tasks, output=output)
+    console.on_ground = False
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+    console.flight_authority_state = replace(
+        console.flight_authority_state, fd_mode="m1"
+    )
+    assert console.current_crew_state().seat == "pilot"
+    assert console.current_crew_state().has_controls is True
+
+    paused_state = console.drain_attack_run(
+        AttackRunState(), now_sim=0.0, ownship=ownship
+    )
+
+    assert output.getvalue() == ""
+    assert paused_state == AttackRunState()
+
+
+def test_drain_attack_run_resumes_once_hands_are_free_again() -> None:
+    """The companion resume case -- once `has_controls` goes back to
+    `False` (seat still pilot), the very next tick speaks normally,
+    with the geometry never having moved."""
+    ownship = _ownship(x=0.0, z=0.0)
+    store = ContactStore()
+    contact_id = "CONTACT_1"
+    store._contacts[contact_id] = _attack_run_contact_off_boresight(
+        contact_id, ownship_at_observation=ownship
+    )
+    tasks = TaskStore()
+    assert attack_target_task(store, tasks, contact_id, now_sim=0.0) is not None
+
+    import io
+
+    output = io.StringIO()
+    console = CrewConsole(store=store, tasks=tasks, output=output)
+    console.on_ground = False
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+    console.flight_authority_state = replace(
+        console.flight_authority_state, fd_mode="m1"
+    )
+
+    paused_state = console.drain_attack_run(
+        AttackRunState(), now_sim=0.0, ownship=ownship
+    )
+    assert output.getvalue() == ""
+
+    console.flight_authority_state = replace(
+        console.flight_authority_state, fd_mode="off"
+    )
+    assert console.current_crew_state().has_controls is False
+
+    resumed_state = console.drain_attack_run(paused_state, now_sim=0.1, ownship=ownship)
+
+    assert output.getvalue() == "A bit right.\n"
+    assert resumed_state is not None
+    assert resumed_state.last_spoken_text == "A bit right."
 
 
 def test_drain_attack_run_first_utterance_after_engage_survives_a_busy_channel(
@@ -8658,6 +8882,29 @@ class TestCurrentCrewStateCommandsReady:
         console = CrewConsole(store=ContactStore())
         console.commands_ready = False
         assert console.current_crew_state().commands_ready is False
+
+
+class TestCurrentCrewStateSeat:
+    """`[[BL-B123]]` Stage 1 -- `current_crew_state().seat` derives from
+    `self.parked_flight_state.player_seat`: `"pilot"` (player in the rear
+    seat) or `None` (unknown/pre-mission-start) both mean Petrovich is
+    `"copilot"` -- today's long-standing default, unchanged; `"operator"`
+    (player in the front seat) means Petrovich is `"pilot"`."""
+
+    def test_defaults_copilot_when_player_seat_unknown(self) -> None:
+        console = CrewConsole(store=ContactStore())
+        assert console.parked_flight_state.player_seat is None
+        assert console.current_crew_state().seat == "copilot"
+
+    def test_copilot_when_player_in_pilot_seat(self) -> None:
+        console = CrewConsole(store=ContactStore())
+        console.parked_flight_state = ParkedFlightState(player_seat="pilot")
+        assert console.current_crew_state().seat == "copilot"
+
+    def test_pilot_when_player_in_operator_seat(self) -> None:
+        console = CrewConsole(store=ContactStore())
+        console.parked_flight_state = ParkedFlightState(player_seat="operator")
+        assert console.current_crew_state().seat == "pilot"
 
 
 class TestBrainCommandsAreRealDispatchTokens:

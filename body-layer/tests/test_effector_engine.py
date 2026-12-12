@@ -327,6 +327,40 @@ def test_e1_successful_read_runs_rows_the_same_poll() -> None:
     assert client.read_calls == [[761, 773, 885, 955]]
 
 
+def test_role_other_than_copilot_does_not_fire_a_copilot_sequence() -> None:
+    """`[[BL-B123]]` Stage 5 -- `advance(role="pilot")` looks up `(AIRCRAFT,
+    "pilot", trigger)` instead of the default `(AIRCRAFT, PETROVICH_ROLE,
+    trigger)`. Every shipped (and this fixture's own) sequence file
+    carries `petrovich-role: copilot`, so passing `role="pilot"`
+    correctly finds nothing -- a true no-op, not a wrong-role write, over
+    the exact same fixture `test_cold_takeoff_writes_four_switches_in_
+    order_with_spacing` below exercises with the default role."""
+    client = _FakeAircraftClient()
+    client.read_values = {773: 0.0, 761: 0.0, 885: 0.0, 955: 0.0}
+    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
+
+    state = advance(state, 0.0, _client(client), _SEQUENCES, _REGISTRY, role="pilot")
+
+    assert client.writes == []
+    # The trigger fired but found no matching sequence -- cleared, not
+    # left pending forever (same "no sequence file loaded" path a bad
+    # config takes).
+    assert EffectorTrigger.TAKEOFF not in state.runs
+
+
+def test_role_defaults_to_copilot_a_true_no_op() -> None:
+    """The companion positive case -- omitting `role` entirely must
+    still find and run the copilot sequence exactly as before this
+    parameter existed."""
+    client = _FakeAircraftClient()
+    client.read_values = {773: 0.0, 761: 0.0, 885: 0.0, 955: 0.0}
+    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
+
+    state = advance(state, 0.0, _client(client), _SEQUENCES, _REGISTRY)
+
+    assert client.writes == [(6, 3028, 1.0)]
+
+
 def test_cold_takeoff_writes_four_switches_in_order_with_spacing() -> None:
     client = _FakeAircraftClient()
     client.read_values = {773: 0.0, 761: 0.0, 885: 0.0, 955: 0.0}

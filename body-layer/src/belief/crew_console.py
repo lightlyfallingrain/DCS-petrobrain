@@ -257,7 +257,7 @@ from belief.voice_commands import (
     classify_yes_no,
 )
 from connection_reporter import ConnectionReporter
-from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT
+from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT, STATION_PILOT
 from perception.gaze import (
     RELATIVE_SECTORS,
     SECTOR_WEDGE_DEG,
@@ -3591,8 +3591,9 @@ class CrewConsole:
         (`_handle_rule`/`drain_pending_rule_dispatch`) and (Stage 3c)
         the decision to push `PUT /crew_state` must read the same
         computed value within one poll (plan's "Co-moving Fields"
-        table). `seat`/`hands_free`/`eyes_free` are named stubs pending
-        `[[BL-B123]]` -- see `CrewState`'s own docstring for why.
+        table). `seat` is derived from `self.parked_flight_state.
+        player_seat` (`[[BL-B123]]`); `hands_free`/`eyes_free` remain
+        named stubs -- see `CrewState`'s own docstring for why.
 
         **BL-16 Stage 2 (`plans/flight-desired-state/plan.md`): `has_
         controls`/`held_*` read the one `flight_authority_state` mirror
@@ -3616,12 +3617,19 @@ class CrewConsole:
         channel, not about `flight_authority_state`."""
         authority = self.flight_authority_state
         has_controls = authority.fd_mode in ("taking", "m1", "m2")
+        player_seat = self.parked_flight_state.player_seat
+        if player_seat == "operator":
+            seat: Literal["pilot", "copilot"] = "pilot"
+        else:
+            # "pilot" (player in the rear seat) or None (unknown/pre-start)
+            # both mean Petrovich is copilot -- today's long-standing default.
+            seat = "copilot"
         return CrewState(
             has_controls=has_controls,
             held_heading=authority.heading_deg,
             held_altitude=authority.alt_m,
             held_speed=authority.ias_kmh,
-            seat="copilot",
+            seat=seat,
             hands_free=not has_controls,
             eyes_free=True,
             commands_ready=self.commands_ready,
@@ -5188,7 +5196,15 @@ class CrewConsole:
         # `atgm_run_state` ever created (`body.py`'s engage-apply block
         # never runs, since `attack_run_transition` is never set) --
         # never accepted and silently never engaging. Only `"missiles"`
-        # is gated: guns/rockets need no guidance unit at all.
+        # is gated: guns/rockets need no guidance unit at all -- the
+        # ASP-17V is the pilot's own sight, ungated here (`project_
+        # asp17v_not_petrovichs`).
+        if weapon == "missiles" and self.current_crew_state().seat != "copilot":
+            # `[[BL-B123]]` Stage 4, U3 -- the 9K113 is unreachable outside
+            # the copilot seat, checked ahead of the readiness gate below
+            # for the same reason `_handle_point`'s own seat check runs
+            # first: the readiness refusal would not be the real reason.
+            return [render_unable("PILOT_SEAT").text]
         if weapon == "missiles" and not self.sight_ready:
             return [render_unable("GUIDANCE_NOT_READY").text]
         descriptor, clock, sector, relative, band = self._parse_target_slots(slots)
@@ -5378,7 +5394,14 @@ class CrewConsole:
         completes, drained by `body.py`'s `CrewConsole.
         drain_effector_speech` call, not this handler. The readiness
         refusal above is unchanged: it never reaches the sequence at
-        all."""
+        all.
+
+        **Seat-gated** (`[[BL-B123]]` Stage 4, U1: "OBSERV is a copilot
+        seat switch -- copilot only"): checked before the readiness gate
+        above, same bare "Unable." every other 9K113-family command
+        answers from the pilot seat."""
+        if self.current_crew_state().seat != "copilot":
+            return [render_unable("PILOT_SEAT").text]
         if not self.sight_ready:
             return [render_unable("GUIDANCE_NOT_READY").text]
         self.observ_transition = "on"
@@ -5392,7 +5415,14 @@ class CrewConsole:
         calls it. **No readiness gate** (plan §3: "OBSERV OFF needs no
         gating and no sequence"). **Returns `[]`** (`[[BL-B119]]`, same
         shape as `_handle_observ_on`) -- "Observ off." is the `observ-off`
-        sequence file's own `petrovich-says` cell now."""
+        sequence file's own `petrovich-says` cell now.
+
+        **Seat-gated too** (`[[BL-B123]]` Stage 4, U1, settled): when
+        Petrovich is pilot the player sits in the copilot seat, so OBSERV
+        is under the player's own hand -- the stuck-on worry the plan's
+        own U1 question raised dissolves rather than needing a carve-out."""
+        if self.current_crew_state().seat != "copilot":
+            return [render_unable("PILOT_SEAT").text]
         self.observ_transition = "off"
         return []
 
@@ -6421,7 +6451,16 @@ class CrewConsole:
         -- silently continuing against a vanished target is the one thing
         that would make §4's silence lie -- and the standing task is
         cancelled too (unlike `disengage`, there is no longer a selection
-        left to keep)."""
+        left to keep).
+
+        **Paused, not cancelled, while Petrovich is pilot and flying**
+        (`[[BL-B123]]` Stage 6, U3: "keep the target, continue guidance
+        with o'clock. If player hands over controls ... stop guidance"):
+        `self.current_crew_state().seat == "pilot" and ....has_controls`
+        suppresses the print exactly like a scheduler-occupancy
+        suppression does -- target, run state and `last_spoken_*` are
+        all preserved untouched, and emission resumes the first tick his
+        hands are free again."""
         if state is None:
             return state
         target_task = self._active_attack_target_task()
@@ -6443,6 +6482,11 @@ class CrewConsole:
             self._print([render_lost_contact().text], now_sim)
             return None
         group = self.store.group_for_contact(contact.id)
+        # `[[BL-B123]]` -- read once, reused below both to pick the
+        # station the mask-test gate (inside `decide`) applies and to
+        # decide whether to pause emission entirely (Stage 6).
+        crew_state = self.current_crew_state()
+        station = STATION_PILOT if crew_state.seat == "pilot" else STATION_CO_PILOT
         new_state, speech = decide_attack_run(
             state,
             now_sim=now_sim,
@@ -6453,10 +6497,21 @@ class CrewConsole:
             vertical=vertical,
             guidance_floor=guidance_floor,
             sun_elevation_deg=sun_elevation_deg,
+            station=station,
         )
         if speech is None:
             return new_state
-        if now_sim >= self.scheduler.busy_until_sim:
+        # `[[BL-B123]]` Stage 6 (U3: "pause, not cancel") -- Petrovich is
+        # pilot and flying, so his hands (and the overlay's own alignment)
+        # are busy; the run's target and state are kept exactly as this
+        # tick's own `new_state`/`state` split already preserves for a
+        # scheduler-occupancy suppression immediately below, not ended.
+        # Reusing that same "revert to `state`, not `new_state`" branch
+        # means the comparison baseline never moves while suppressed, so
+        # the first tick after his hands are free again recomputes fresh
+        # rather than replaying a stale remembered line.
+        pilot_hands_busy = crew_state.seat == "pilot" and crew_state.has_controls
+        if now_sim >= self.scheduler.busy_until_sim and not pilot_hands_busy:
             self._print(
                 [speech.text],
                 now_sim,
@@ -6607,6 +6662,7 @@ class CrewConsole:
                 if attack_run_state is not None
                 else AttackRunState(last_contact_id=contact.id)
             )
+            query_seat = self.current_crew_state().seat
             speech = query_attack_run(
                 state,
                 now_sim=now_sim,
@@ -6614,6 +6670,10 @@ class CrewConsole:
                 contact=contact,
                 group=group,
                 resolving_optic=resolving_optic,
+                # `[[BL-B123]]` -- same station derivation `drain_attack_
+                # run` uses, so "where is it?" answers the mask test
+                # consistently with the standing run's own guidance.
+                station=STATION_PILOT if query_seat == "pilot" else STATION_CO_PILOT,
             )
             lines = [speech.text]
         else:
@@ -6748,7 +6808,14 @@ class CrewConsole:
         an explicit `look` is itself the pilot's own OBSERV-on decision,
         so OBSERV already on dispatches immediately; OBSERV off asks via
         the confirm band (`PendingConfirmation.observ_request`, see
-        `handle_transcript`'s own affirm branch) rather than refusing."""
+        `handle_transcript`'s own affirm branch) rather than refusing.
+
+        **Seat-gated first** (`[[BL-B123]]` Stage 4, U3: "any 9K113
+        related command 'unable'") -- the 9K113 is unreachable outside
+        the copilot seat, checked ahead of every other refusal here since
+        none of them would even be the real reason."""
+        if self.current_crew_state().seat != "copilot":
+            return [render_unable("PILOT_SEAT").text]
         if self.attack_run_engaged:
             return [render_unable("ATTACK_RUN_ENGAGED").text]
         if slots is None:
@@ -6968,13 +7035,21 @@ class CrewConsole:
         )
 
     def _handle_launch(self) -> list[str]:
-        """Testing aid (2026-11-28) -- "launch" presses Fire Shturm
-        (`_LAUNCH_DEVICE`/`_LAUNCH_CMD`, no clickable element, no arg) for
-        `_LAUNCH_PRESS_S`, then releases. Press/sleep/release runs on a
-        daemon thread so the caller's thread never blocks; the release is
-        sent in a `finally` so a failed or interrupted hold never leaves the
-        button down. Not an effector-sequence row: this exists only to test
-        whether the write lands at all."""
+        """ "launch" presses Fire Shturm (`_LAUNCH_DEVICE`/`_LAUNCH_CMD`, no
+        clickable element, no arg) for `_LAUNCH_PRESS_S`, then releases.
+        Press/sleep/release runs on a daemon thread so the caller's thread
+        never blocks; the release is sent in a `finally` so a failed or
+        interrupted hold never leaves the button down. Not an
+        effector-sequence row: this started as a write-lands-at-all
+        testing aid, but `[[BL-B153]]` (2026-12-01) found only the copilot
+        can press launch outside ED's own AI -- a required command now,
+        not a probe.
+
+        **Seat-gated** (`[[BL-B123]]` Stage 4, U3) -- the pilot seat
+        cannot press Fire Shturm either, same bare "Unable." every other
+        9K113-family command answers from there."""
+        if self.current_crew_state().seat != "copilot":
+            return [render_unable("PILOT_SEAT").text]
         client = self.aircraft_client
         if client is None:
             return ["Unable, no aircraft link."]
@@ -7272,7 +7347,15 @@ class CrewConsole:
         currently-live contacts match"."""
         assert self.enrichment is not None
         heading = self.enrichment.ownship.heading_true_deg
-        rear_cutoff_deg = COCKPIT_MASKS[STATION_CO_PILOT].rear_cutoff_deg
+        # `[[BL-B123]]` -- the rear-hemisphere label reads the mask for
+        # whichever station Petrovich currently occupies, not always the
+        # co-pilot's.
+        report_station = (
+            STATION_PILOT
+            if self.current_crew_state().seat == "pilot"
+            else STATION_CO_PILOT
+        )
+        rear_cutoff_deg = COCKPIT_MASKS[report_station].rear_cutoff_deg
         direction_label: str | None = None
         rear_hemisphere = False
         # The *where* wedge, as `(absolute center, half-width)` in true

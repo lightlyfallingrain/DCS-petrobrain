@@ -1392,6 +1392,53 @@ def test_default_gaze_is_none_and_does_not_narrow_the_cockpit_envelope() -> None
     )
 
 
+def test_station_selects_which_cockpit_mask_applies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` -- `station` (default `STATION_CO_PILOT`, a true
+    no-op) selects `COCKPIT_MASKS[station]`. Two distinct synthetic masks
+    (one admitting the candidate's direction, one rejecting it) prove the
+    *selection* happens, not merely that some mask was consulted."""
+    from perception.cockpit_mask import (
+        STATION_CO_PILOT,
+        STATION_PILOT,
+        OcclusionMask,
+    )
+
+    permissive = OcclusionMask(breakpoints=((0.0, 90.0),), rear_cutoff_deg=200.0)
+    restrictive = OcclusionMask(breakpoints=((0.0, 0.0),), rear_cutoff_deg=10.0)
+    monkeypatch.setitem(visibility.COCKPIT_MASKS, STATION_CO_PILOT, permissive)
+    monkeypatch.setitem(visibility.COCKPIT_MASKS, STATION_PILOT, restrictive)
+
+    ownship = _ownship()
+    # Dead astern (azimuth 180) -- admitted under `permissive`'s 200 deg
+    # rear cutoff, rejected under `restrictive`'s 10 deg one.
+    rear = _candidate("Infantry", x=-500.0, z=0.0)
+
+    assert (
+        check_visibility(
+            ownship,
+            rear,
+            _FAKE_CONN,
+            _THEATRE,
+            optic=_MASK_ONLY_OPTIC,
+            station=STATION_CO_PILOT,
+        )
+        is not None
+    )
+    assert (
+        check_visibility(
+            ownship,
+            rear,
+            _FAKE_CONN,
+            _THEATRE,
+            optic=_MASK_ONLY_OPTIC,
+            station=STATION_PILOT,
+        )
+        is None
+    )
+
+
 def test_bypassed_gaze_still_respects_the_cockpit_mask() -> None:
     """The bypass invariant (plan hard part 4): `perception.gaze.gaze_for`
     returning `None` for a peripheral-stimulus candidate is handed to this

@@ -287,7 +287,12 @@ from mission_memory.mark_geometry import offset_from_mark, resolve_snail
 from mission_memory.store import MissionMemory
 from mission_reading_client import MissionInterpreterClient
 from perception.association import PLAYER_BUBBLE_RADIUS_M, SightCone
-from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT, is_visible
+from perception.cockpit_mask import (
+    COCKPIT_MASKS,
+    STATION_CO_PILOT,
+    STATION_PILOT,
+    is_visible,
+)
 from perception.detection_trace import DetectionTrace, DetectionTraceCollector
 from perception.forest import ForestOcclusion
 from perception.gaze import (
@@ -825,6 +830,13 @@ class ConsolePerceptionRunner:
     #: the decision.
     optic: Optic = UNAIDED_OPTIC
 
+    #: Which crew station's cockpit mask this poll's naked-eye source
+    #: used (`[[BL-B123]]`), kept visible the same way `optic` is above --
+    #: `run_once`'s own `expected-area-look` evidence check and
+    #: `--eyesight-view`'s rear-cutoff readout both read this rather than
+    #: re-deriving it from `seat`.
+    station: str = STATION_CO_PILOT
+
     #: `plans/dcs-driven-los/plan.md` (X-B29) -- the `(hour, fov_half_deg)`
     #: pair last actually pushed via `POST /command/look_direction`, or
     #: `None` before the first poll. "Pushed on change" (plan SS9b) is
@@ -1122,7 +1134,9 @@ class ConsolePerceptionRunner:
         # restart).
         self._los_cache = None
 
-    def run_once(self, *, flying: bool = False) -> list[Observation]:
+    def run_once(
+        self, *, flying: bool = False, seat: Literal["pilot", "copilot"] = "copilot"
+    ) -> list[Observation]:
         """Poll ownship telemetry once, poll every source for observations
         as of that telemetry's `t_sim`, ingest+tick them into `store`, and
         print one minimal contact/observation-count line. Returns an empty
@@ -1150,7 +1164,18 @@ class ConsolePerceptionRunner:
         Naked-eye scanning/contact/threat calls continue unaffected (A5,
         settled); only binoculars/the 9K113 are denied. Defaults
         `False`, a true no-op for every pre-existing caller (test
-        fixtures included)."""
+        fixtures included).
+
+        `seat` (`[[BL-B123]]` Stage 3, U4 = yes) is `CrewConsole.
+        current_crew_state().seat`, read by the caller the same way
+        `flying` is. Widens the pre-existing sight-not-ready cap just
+        below (`not head_will_be_free`) to also fire whenever `seat !=
+        "copilot"` -- caps a chosen sight tier to `BINOCULAR_OPTIC`, not
+        `UNAIDED_OPTIC`, so binoculars stay available in the pilot seat
+        when not flying. The `flying` clamp above is unchanged and still
+        runs after this cap, so flying in either seat remains naked-eye
+        only. Defaults `"copilot"`, a true no-op for every pre-existing
+        caller."""
         telemetry = self.aircraft_client.get_telemetry_latest()
         if telemetry is None:
             return []
@@ -1473,7 +1498,10 @@ class ConsolePerceptionRunner:
                 SIGHT_WIDE_OPTIC,
                 SIGHT_NARROW_OPTIC,
             )
-            and not head_will_be_free
+            # `[[BL-B123]]` Stage 3 (U4 = yes): the sight is also
+            # unreachable outside the copilot seat -- widened here, not a
+            # second clamp, so binoculars (not naked-eye) remain the cap.
+            and (not head_will_be_free or seat != "copilot")
         ):
             optic_decision = replace(optic_decision, optic=BINOCULAR_OPTIC)
         # BL-16 (U6, answered 2026-11-18: "no optics while Petrovich
@@ -1486,6 +1514,7 @@ class ConsolePerceptionRunner:
         if flying and optic_decision.optic is not UNAIDED_OPTIC:
             optic_decision = replace(optic_decision, optic=UNAIDED_OPTIC)
         self.optic = optic_decision.optic
+        self.station = STATION_PILOT if seat == "pilot" else STATION_CO_PILOT
         is_sight_tier = optic_decision.optic in (SIGHT_WIDE_OPTIC, SIGHT_NARROW_OPTIC)
         # `plans/9k113-sight/plan.md` §15a: `last_t_sim` still holds the
         # *previous* poll's own `t_sim` here (it is updated later in this
@@ -1555,6 +1584,7 @@ class ConsolePerceptionRunner:
             # `[[BL-B124]]` Stage 4 -- resolves `source.light_factor`
             # against *this* poll's already-decided `optic_decision.optic`.
             sun_elevation_deg=sun_elevation_deg,
+            station=self.station,
         )
         if updated_optic_state is not None:
             self.optic_state = updated_optic_state
@@ -1591,7 +1621,10 @@ class ConsolePerceptionRunner:
         # `record()`/`from_percept()`), never a live callback into
         # world-model.
         self.store.tick(
-            ownship.t_sim, ownship=ownship, group_trace_sink=self.group_trace_sink
+            ownship.t_sim,
+            ownship=ownship,
+            station=self.station,
+            group_trace_sink=self.group_trace_sink,
         )
         self.tasks.tick(self.store, ownship.t_sim)
         # `plans/expected-area-look/plan.md` Pass 2 -- once per poll,
@@ -2130,7 +2163,7 @@ def _resolve_expected_area_checks(
         )
 
         inside_mask = is_visible(
-            COCKPIT_MASKS[STATION_CO_PILOT], a_look.azimuth_deg, a_look.elevation_deg
+            COCKPIT_MASKS[runner.station], a_look.azimuth_deg, a_look.elevation_deg
         )
 
         profile = profile_for(a.last_class_raw)
@@ -2839,6 +2872,7 @@ def _apply_active_gaze(
     sight_head_body_az_deg: float | None = None,
     sight_head_body_el_deg: float | None = None,
     sun_elevation_deg: float | None = None,
+    station: str = STATION_CO_PILOT,
 ) -> OpticState | None:
     """Assigns the resolved scan plan and optic onto whichever `sources`
     entry is a `NakedEyePerceptionSource` -- a true no-op for every other
@@ -2891,7 +2925,13 @@ def _apply_active_gaze(
     Also assigns `source.gaze_centre_elevation_deg` (`[[BL-B67]]` Stage 2)
     -- `sight_cone.azimuth_deg`'s own missing elevation sibling, from the
     same `actual_aim_elevation_deg` read, same `sight_cone is not None`
-    guard."""
+    guard.
+
+    `station` (`[[BL-B123]]`) is assigned onto `source.station` in the
+    same loop as `source.optic` below -- which crew station's cockpit
+    mask the naked-eye channel's `check_visibility` call applies this
+    poll. Defaults to `STATION_CO_PILOT`, a true no-op for every
+    pre-existing caller."""
     resolved_plan = scan_plan if scan_plan is not None else _active_gaze(tasks)
     optic = decision.optic if decision is not None else UNAIDED_OPTIC
     updated_state = optic_state
@@ -3016,6 +3056,7 @@ def _apply_active_gaze(
             source.gaze_centre_elevation_deg = gaze_centre_elevation_deg
             source.suppressed_until_sim = suppressed_until_sim
             source.light_factor = light_factor
+            source.station = station
     return updated_state
 
 
@@ -3229,7 +3270,7 @@ def _render_eyesight_frame(
     ownship = runner.last_ownship_state
     observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
     gaze = _resolve_active_gaze(runner)
-    rear_cutoff_deg = COCKPIT_MASKS[STATION_CO_PILOT].rear_cutoff_deg
+    rear_cutoff_deg = COCKPIT_MASKS[runner.station].rear_cutoff_deg
     return render_eyesight_frame(
         gaze=gaze,
         optic_name=runner.optic.name,
@@ -6411,7 +6452,11 @@ def _run_crew_text_poll_loop(
                 # `sight_lock_seen_before_poll` above already accepts:
                 # this poll's own flight-control dispatch (which could
                 # change it) has not run yet.
-                runner.run_once(flying=crew_console.current_crew_state().has_controls)
+                _crew_state_before_poll = crew_console.current_crew_state()
+                runner.run_once(
+                    flying=_crew_state_before_poll.has_controls,
+                    seat=_crew_state_before_poll.seat,
+                )
                 if runner.optic_state.point_clear_label is not None:
                     # `plans/9k113-scan-procedure/plan-stage2.md` -- a
                     # bounded `look <o'clock>`/`look <compass>` just
@@ -7198,6 +7243,17 @@ def _run_crew_text_poll_loop(
                             aircraft_client,
                             effector_sequences_by_key,
                             effector_registry_entries,
+                            # `[[BL-B123]]` Stage 5 -- a *fresh* read, not
+                            # `_crew_state_before_poll` above: that one is
+                            # deliberately the previous poll's seat (the
+                            # `flying` clamp's own lag), but the
+                            # `SEAT_PILOT`/`SEAT_COPILOT` triggers just
+                            # fired a few lines up already reflect *this*
+                            # poll's own `parked_flight_state` update, and
+                            # the role lookup must agree with them or a
+                            # seat-change trigger fires the same poll its
+                            # own sequence file's role would not yet match.
+                            role=crew_console.current_crew_state().seat,
                         )
                         # `[[BL-B119]]`: whatever `advance_effectors` just
                         # reported as completed this poll (own rows

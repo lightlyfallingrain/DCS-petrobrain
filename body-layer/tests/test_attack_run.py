@@ -969,6 +969,30 @@ def test_no_look_cause_masked_behind_the_cockpit_mask() -> None:
     assert _no_look_cause(_ownship(), contact, now_sim=0.0) == "masked"
 
 
+def test_no_look_cause_station_selects_which_mask_applies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` -- `station` (default `STATION_CO_PILOT`, a true
+    no-op) reaches `COCKPIT_MASKS[station]`. A permissive synthetic mask
+    swapped in for `STATION_PILOT` turns the same dead-astern geometry
+    the test above pins as `"masked"` under the default into a live
+    look -- the selection happens, not merely that some mask is
+    consulted."""
+    import belief.attack_run as attack_run_module
+    from perception.cockpit_mask import STATION_PILOT, OcclusionMask
+
+    permissive = OcclusionMask(breakpoints=((0.0, 90.0),), rear_cutoff_deg=200.0)
+    monkeypatch.setitem(attack_run_module.COCKPIT_MASKS, STATION_PILOT, permissive)
+
+    contact = _contact_at(bearing_deg=180.0, range_m=1000.0)
+
+    assert _no_look_cause(_ownship(), contact, now_sim=0.0) == "masked"
+    assert (
+        _no_look_cause(_ownship(), contact, now_sim=0.0, station=STATION_PILOT)
+        != "masked"
+    )
+
+
 def test_no_look_cause_obstructed_only_on_a_fresh_false_verdict() -> None:
     """§8/F2: `"obstructed"` fires only on `live_los_clear is False` with
     a verdict fresher than `ATTACK_TARGET_LOS_MAX_AGE_S` -- `None` (no
