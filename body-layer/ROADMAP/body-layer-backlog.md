@@ -195,6 +195,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B155]] — Say a location aloud as a snail reference (Petrovich and the player, voice recognition), later stage
 - [[BL-B156]] — mark_geometry's UTM round-trip has no isfinite/range guard of its own; correct today only because an unrelated bound comparison happens to reject NaN/Inf (BL-19 security deep analysis) (done, `feature/bl19-set-mark` review-fix round 3)
 - [[BL-B157]] — "say again" repeats the last message the pilot heard in full at ICS press (in progress, `feature/say-again-repeat`)
+- [[BL-B158]] — "say again": know which message the pilot heard in full at ICS press (split out of BL-B157, later)
 
 **Brain-layer backlog items moved out of this index on 2026-10-17** (user direction: *"Put brain
 milestone and backlog items under brain layer in folder. Same logic as other layers."*). `BR-B1`,
