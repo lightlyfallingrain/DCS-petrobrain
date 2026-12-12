@@ -646,6 +646,17 @@
   edge, no labels, no edge ticks; a variant of `grid.js`, below the MGRS grid in the toolbox.
   Checks: `node --test` 243/243; headless renders. **Live:** `#needs-flight` on `main`.
 
+  ## Two-finger touch, harppi scale arc and head — DONE 2026-12-12, merged to main as `339e2dd9`
+
+  `feature/rc3-touch-rotate`, lightweight workflow. `toolbox-spec.md` U60-U61:
+  - a second finger on the tool being dragged turns and moves it, with both press points
+    following the fingers;
+  - harppi: one finger on each arm sets the spread (H3); a right drag or touch drag on the scale
+    arc sets the spread; the head moves the harppi.
+
+  Checks: `node --test` 254/254; headless-Chrome synthetic touch and mouse checks.
+  **Live:** `#needs-flight` on `main` (a real touch screen).
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined
