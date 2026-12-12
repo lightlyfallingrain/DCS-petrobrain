@@ -63,10 +63,16 @@ from dataclasses import dataclass
 from itertools import pairwise
 from typing import Final
 
-#: Petrovich's own seat -- the only station this project currently models
-#: (D6). A future pilot/wingman perspective (`todo/todo.md`'s parked
-#: "wingman brain") would add a second key here, not restructure this type.
+#: Petrovich's own seat when he is copilot -- the first station this
+#: project modelled (D6). A future wingman perspective (`todo/todo.md`'s
+#: parked "wingman brain") would add a further key here, not restructure
+#: this type.
 STATION_CO_PILOT: Final[str] = "co_pilot"
+
+#: Petrovich's seat when the player occupies the front (operator) seat
+#: and he is pilot (`[[BL-B123]]`). See `_PILOT_MASK`'s own comment --
+#: these numbers are a placeholder, not a measurement.
+STATION_PILOT: Final[str] = "pilot"
 
 
 @dataclass(frozen=True, slots=True)
