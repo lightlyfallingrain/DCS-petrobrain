@@ -3591,8 +3591,9 @@ class CrewConsole:
         (`_handle_rule`/`drain_pending_rule_dispatch`) and (Stage 3c)
         the decision to push `PUT /crew_state` must read the same
         computed value within one poll (plan's "Co-moving Fields"
-        table). `seat`/`hands_free`/`eyes_free` are named stubs pending
-        `[[BL-B123]]` -- see `CrewState`'s own docstring for why.
+        table). `seat` is derived from `self.parked_flight_state.
+        player_seat` (`[[BL-B123]]`); `hands_free`/`eyes_free` remain
+        named stubs -- see `CrewState`'s own docstring for why.
 
         **BL-16 Stage 2 (`plans/flight-desired-state/plan.md`): `has_
         controls`/`held_*` read the one `flight_authority_state` mirror
@@ -3616,12 +3617,19 @@ class CrewConsole:
         channel, not about `flight_authority_state`."""
         authority = self.flight_authority_state
         has_controls = authority.fd_mode in ("taking", "m1", "m2")
+        player_seat = self.parked_flight_state.player_seat
+        if player_seat == "operator":
+            seat: Literal["pilot", "copilot"] = "pilot"
+        else:
+            # "pilot" (player in the rear seat) or None (unknown/pre-start)
+            # both mean Petrovich is copilot -- today's long-standing default.
+            seat = "copilot"
         return CrewState(
             has_controls=has_controls,
             held_heading=authority.heading_deg,
             held_altitude=authority.alt_m,
             held_speed=authority.ias_kmh,
-            seat="copilot",
+            seat=seat,
             hands_free=not has_controls,
             eyes_free=True,
             commands_ready=self.commands_ready,

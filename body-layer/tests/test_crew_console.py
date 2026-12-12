@@ -23,6 +23,7 @@ import pytest
 
 from aircraft_client import AircraftLayerError
 from belief import enrichment as enrichment_module
+from belief.ai_pilot_wheel import ParkedFlightState
 from belief.attack_run import AttackRunState
 from belief.attention import RelativeSector, Sector
 from belief.audio_client import AudioAdapterError
@@ -8658,6 +8659,29 @@ class TestCurrentCrewStateCommandsReady:
         console = CrewConsole(store=ContactStore())
         console.commands_ready = False
         assert console.current_crew_state().commands_ready is False
+
+
+class TestCurrentCrewStateSeat:
+    """`[[BL-B123]]` Stage 1 -- `current_crew_state().seat` derives from
+    `self.parked_flight_state.player_seat`: `"pilot"` (player in the rear
+    seat) or `None` (unknown/pre-mission-start) both mean Petrovich is
+    `"copilot"` -- today's long-standing default, unchanged; `"operator"`
+    (player in the front seat) means Petrovich is `"pilot"`."""
+
+    def test_defaults_copilot_when_player_seat_unknown(self) -> None:
+        console = CrewConsole(store=ContactStore())
+        assert console.parked_flight_state.player_seat is None
+        assert console.current_crew_state().seat == "copilot"
+
+    def test_copilot_when_player_in_pilot_seat(self) -> None:
+        console = CrewConsole(store=ContactStore())
+        console.parked_flight_state = ParkedFlightState(player_seat="pilot")
+        assert console.current_crew_state().seat == "copilot"
+
+    def test_pilot_when_player_in_operator_seat(self) -> None:
+        console = CrewConsole(store=ContactStore())
+        console.parked_flight_state = ParkedFlightState(player_seat="operator")
+        assert console.current_crew_state().seat == "pilot"
 
 
 class TestBrainCommandsAreRealDispatchTokens:
