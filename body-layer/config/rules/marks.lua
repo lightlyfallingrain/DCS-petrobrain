@@ -94,3 +94,28 @@ when.speech(
     say("mark " .. digits(r.index) .. ".")
   end
 )
+
+-- `[[BL-20]]`, `plans/use-marks/plan.md` Stage 6 -- "fly to mark N",
+-- heading only. `"flight_control"` category -- the coarse, has-
+-- controls-only gate (Q7: "unable, not flying" is the settled answer,
+-- the same wording every other flight command already gives, not a
+-- new one); `mark.fly_to` itself computes the first heading and
+-- starts the standing goal, mode-agnostic (D8).
+when.speech(
+  "fly_to_mark",
+  "fly to mark <index:quantity>",
+  "flight_control",
+  function(s)
+    local e = mark.exists(s.index)
+    if not e.found then
+      say("unable, no mark " .. digits(s.index) .. ".")
+      return
+    end
+    local r = mark.fly_to(s.index)
+    if r.already_there then
+      say("over mark " .. digits(s.index) .. ".")
+    else
+      say("turning to mark " .. digits(s.index) .. ", heading " .. digits(r.heading_deg) .. ".")
+    end
+  end
+)

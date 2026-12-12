@@ -74,6 +74,8 @@ class MarkActionOps:
     from_mark: Callable[[int, int, int], dict[str, object]]
     from_waypoint: Callable[[int], dict[str, object]]
     snail: Callable[[str, str, str], dict[str, object]]
+    #: `[[BL-20]]` Stage 6 -- "fly to mark N".
+    fly_to: Callable[[int], dict[str, object]]
 
 
 @dataclass
@@ -738,6 +740,13 @@ def _mark_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
     return ctx.mark_ops.snail(letter1, letter2, digits)
 
 
+def _mark_fly_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`mark.fly_to(index) -> {"ok": ...}` (`[[BL-20]]` Stage 6)."""
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.fly_to(_int_arg(args, "index"))
+
+
 #: `mark.*` (`plans/set-mark/plan.md` Stage 2) -- the pilot-pinned,
 #: numbered crew reference point ("mark N" / "unable, <why>"). Every
 #: action delegates to `ActionContext.mark_ops`'s closures (built in
@@ -792,6 +801,11 @@ MARK_ACTIONS: tuple[Action, ...] = (
             ActionParam(name="digits", kind="str"),
         ),
         invoke=_mark_snail,
+    ),
+    Action(
+        name="fly_to",
+        params=(ActionParam(name="index", lo=1, hi=9999),),
+        invoke=_mark_fly_to,
     ),
 )
 
