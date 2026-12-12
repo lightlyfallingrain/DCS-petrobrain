@@ -157,3 +157,87 @@ finding, re-verified via the merge-contents check above rather than a second ful
 
 REQUIRED FIXES — the four-site clear (Required Fix 1) is correctly done and verified; the HVRT
 translate/hold/step gap is a new required fix, found during this pass, not yet addressed.
+
+### Fix-round 2 review
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; "fly to mark" steers the simulated co-pilot's game aircraft toward a numbered map point,
+nothing here touches real hardware.
+
+Reviewed the fix round addressed in commit `4420c333`, logged in `plans/use-marks/
+implementation-fly.md` "Review-fix round 2" — the HVRT translate/hold/step gap this role's own
+previous pass found and required a fix for. Main-loop decision stated in the implementation note:
+every hover command ends fly-to-mark, each clear placed after that command's own readiness check.
+
+**The three sites, all correct.** `hvrt_translate` (`crew_console.py:5624`), `hvrt_hold`
+(`:5650` and `:5655`, both success paths — the "cancel an outstanding translate" early return and
+the ordinary ready-gated branch), and `hvrt_step` (`:5671`) each carry `self.mark_flight_goal =
+None` placed after `_ai_pilot_hvrt_ready()`'s own gate (or, for `hvrt_hold`'s cancel path, after
+the "is a translate already outstanding" check), never before it — a refused `"NOT_READY"` call
+clears nothing it did nothing to, exactly as the implementation note states. Each carries a
+docstring line naming the review fix and citing the "every hover command ends fly-to-mark"
+decision.
+
+**Per-site tests — read, all three present and correctly shaped.**
+`test_hvrt_translate_clears_it`, `test_hvrt_hold_clears_it`, `test_hvrt_step_clears_it`
+(`test_fly_to_mark.py:213,227,239`) each set `ai_mode` to a value the readiness gate accepts
+(`"HVR"` for translate/step, `"HVRT"` for hold), plant a live `MarkFlightGoal`, call the method,
+assert `result["ok"] is True` and `mark_flight_goal is None`. `test_hvrt_hold_clears_it` only
+exercises the ordinary ready-gated branch, not the "cancel an outstanding translate" early
+return — a narrower gap than a missing test, since both paths are identical one-liners and the
+mutation proof below covers the one it does exercise; worth noting, not required.
+
+**End-to-end test through the real poll path — confirmed, and it is the real path.**
+`TestHvrtTranslateEndsMarkFlight.test_translate_survives_a_standing_fly_to_mark`
+(`test_fly_to_mark.py:297`) builds a real `ConsolePerceptionRunner`, calls `hvrt_translate("left")`
+on a `CrewConsole` sharing its `parked_flight_state`, applies through the real
+`body._apply_ai_pilot_wheel_goal`, then calls the real `drain_mark_flight` (now a true no-op since
+the goal is already gone) and applies a second time — `hvrt_direction` is still `"left"` after
+both applies. This is the reviewer's own reproduction from the previous round, now passing, through
+the actual production call chain (`ConsolePerceptionRunner`/`_apply_ai_pilot_wheel_goal`), not a
+restatement of the pure-method test above it.
+
+**Mutation proof — reproduced independently, not trusted from the note.** Removed
+`hvrt_translate`'s own clear line; `test_hvrt_translate_clears_it` and
+`test_translate_survives_a_standing_fly_to_mark` both failed for the stated reason
+(`MarkFlightGoal(mark_index=6, ...)` still live where `None` was asserted); restored the line;
+`shasum` of `crew_console.py` matched pre-mutation exactly
+(`4132bc4447a8902f1df38b93dc5742d9148ad180`); all 24 tests in `test_fly_to_mark.py` pass by name in
+unfiltered `-v` output.
+
+**Traced every remaining heading-goal writer, not just the file list.** Mapped all 33 write sites
+of `ai_pilot_goal_transition`/`flight_control_goal_transition`/`ai_pilot_cbtm_transition`/
+`ai_pilot_hvrt_transition`/`ai_pilot_hvrt_step_transition`/`ai_pilot_level_flight_transition` in
+`crew_console.py` to their enclosing methods and cross-checked against all 18 `mark_flight_goal =
+None` clear sites in that file plus the one in `body.py`'s forced-handover branch (19 total,
+matching 10 original + 4 Required-Fix-1 + 4 this round's lines across 3 methods + 1 forced-
+handover). Confirmed every heading/turn-writing method now clears it: `level_flight`,
+`set_heading`, `increment_ai_heading`, `level_off`, `release_controls`,
+`axes_turn_continuous`/`axes_increment_heading`/`axes_set_heading`/`axes_level_off`/
+`axes_level_flight` (original ten), `cbtm_break`/`cbtm_break_away`/`axes_break_turn`/
+`axes_break_away` (Required Fix 1), `hvrt_translate`/`hvrt_hold`/`hvrt_step` (this round). The
+writers that still do not clear it are the ones already judged not to need it and nothing new:
+`cbtm_align`/`cbtm_align_for_launch` (no competing heading write, named not-required in the
+original review) and every `set_speed*`/`*_altitude*` writer (writes a different field of the same
+`AiPilotGoalRequest`/`FlightControlGoalRequest`, never `heading_deg`/`turn`, consistent with E10
+naming only "heading or turn"). No unguarded heading/turn writer remains.
+
+**Checks** (independent run, this pass): `ruff format --check src tests` — 257 files already
+formatted. `ruff check src tests` — all checks passed. `cd body-layer && .venv/bin/mypy src` —
+no issues found in 104 source files. `.claude/scripts/fast-tests.sh body-layer` — 3025 passed, 4
+xfailed, no failures (the prior round's flaky `test_mission_reading_client.py` timing test did not
+recur this run). Targeted run of `test_fly_to_mark.py`/`test_mark_flight.py`/
+`test_rules_mark_action.py`/`test_rules_flight_actions.py` — 122 passed.
+
+### Review Confidence (fix-round 2)
+
+Full read of the three new clear sites, their docstrings, all six new/changed tests, and the
+end-to-end test's call chain. Re-ran the mutation proof independently rather than trusting the
+account in the implementation note. Traced every write site of the six transition fields by hand
+rather than sampling the ones the implementation note named. Did not re-read `mark_flight.py`,
+`body.py`'s unrelated slices, or the port-fidelity material already confirmed in the original
+review — nothing in this round touched them.
+
+### Verdict (fix-round 2)
+
+APPROVED
