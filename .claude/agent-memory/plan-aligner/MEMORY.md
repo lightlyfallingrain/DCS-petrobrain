@@ -1,5 +1,6 @@
 # Memory Index
 
+- [BL-B123 seats clean trace, ASP-17V homeless](project_bl_b123_seats_clean_trace_asp_deferred.md) — ALIGNED with goal check waived; check a plan's "open" U<n> against its own cited entry file first; a downgraded-importance fact can go unaddressed with no named home.
 - [BL-19 readback deferral regression disclosed](project_bl19_readback_deferral_regression_disclosed.md) — self-disclosed, test-pinned departure from a named CLAUDE.md convention still needs a direct user question, not a pass-through on "main loop recommended accepting."
 - [BL-B104 clean trace](project_bl_b104_clean_trace.md) — plan aligned cleanly because explore-notes pre-answered every open assumption before Architect wrote it.
 - [BL-B104 Stage 8 amendment](project_bl_b104_stage8_amendment.md) — growth-rate rule traced cleanly; review's Required Fix bar can quietly relax the user's own plural wording.
