@@ -33,10 +33,11 @@ questionable amount of realism at this coarseness -- see the plan's D5 for
 the full argument. The mechanism itself does not assume symmetry (nothing
 below stops a future per-side table); only the populated values do.
 
-**Per-station, not global (D6):** `COCKPIT_MASKS` is keyed by crew station
-even though only `STATION_CO_PILOT` (Petrovich's own seat) is populated --
+**Per-station, not global (D6):** `COCKPIT_MASKS` is keyed by crew station --
 retrofitting a station dimension later, through a gate that assumed one
-global mask, would cost far more than keying it now.
+global mask, would cost far more than keying it now. `STATION_PILOT`'s own
+entry is a placeholder pending a real rear-seat measurement
+(`[[BL-B123]]`, `_PILOT_MASK`'s own comment).
 
 **Upward visibility is deliberately not modelled.** There is no separate
 "maximum elevation above boresight" bound anywhere in this module -- nothing
@@ -152,9 +153,32 @@ _CO_PILOT_MASK: Final[OcclusionMask] = OcclusionMask(
     rear_cutoff_deg=130.0,
 )
 
-#: Per-station occlusion masks (D6). Only `STATION_CO_PILOT` is populated.
+#: **Placeholder -- not measured** (`[[BL-B123]]`, 2026-12-12). Petrovich's
+#: own seat (rear/pilot station) when the player occupies the front seat
+#: has a different glass/airframe silhouette than `_CO_PILOT_MASK`'s own,
+#: and the user has not yet measured it ("rear seat needs its own mask, I
+#: have to measure it" -- explore note point 2). A copy of
+#: `_CO_PILOT_MASK`'s own breakpoints stands in here rather than a wider-
+#: open guess, so this interim is at least as conservative as the measured
+#: front seat rather than silently more permissive -- same "structure now,
+#: numbers later" posture `_CO_PILOT_MASK`'s own screenshot-derived first
+#: pass used (module docstring). **Replace this whole block from a real
+#: rear-seat measurement; do not retune it from a screenshot.**
+_PILOT_MASK: Final[OcclusionMask] = OcclusionMask(
+    breakpoints=(
+        (0.0, 22.0),
+        (60.0, 22.0),
+        (90.0, 10.0),
+        (130.0, 0.0),
+    ),
+    rear_cutoff_deg=130.0,
+)
+
+#: Per-station occlusion masks (D6). `STATION_PILOT`'s entry is a
+#: placeholder -- see `_PILOT_MASK`'s own comment.
 COCKPIT_MASKS: Final[dict[str, OcclusionMask]] = {
     STATION_CO_PILOT: _CO_PILOT_MASK,
+    STATION_PILOT: _PILOT_MASK,
 }
 
 

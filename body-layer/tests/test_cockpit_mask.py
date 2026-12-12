@@ -13,7 +13,13 @@ from __future__ import annotations
 
 import pytest
 
-from perception.cockpit_mask import OcclusionMask, is_visible
+from perception.cockpit_mask import (
+    COCKPIT_MASKS,
+    STATION_CO_PILOT,
+    STATION_PILOT,
+    OcclusionMask,
+    is_visible,
+)
 
 # Round, easy-to-reason-about synthetic mask: 30 deg allowed straight ahead,
 # tapering linearly to 10 deg at 90 deg (abeam), then a rear cutoff at 120.
@@ -86,3 +92,12 @@ def test_max_depression_holds_flat_past_last_breakpoint_before_cutoff() -> None:
 
     assert mask.max_depression_deg(45.0) == pytest.approx(30.0)
     assert mask.max_depression_deg(119.0) == pytest.approx(30.0)
+
+
+def test_cockpit_masks_has_an_entry_for_both_stations() -> None:
+    """`[[BL-B123]]` Stage 2 -- a mechanism check only (both stations are
+    keyed), never a pin on either station's actual shipped numbers, per
+    this file's own module docstring."""
+    assert STATION_CO_PILOT in COCKPIT_MASKS
+    assert STATION_PILOT in COCKPIT_MASKS
+    assert isinstance(COCKPIT_MASKS[STATION_PILOT], OcclusionMask)
