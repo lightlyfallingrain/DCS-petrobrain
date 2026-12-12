@@ -29,6 +29,7 @@ def _fake_mark_ops(
     exists_found: bool = True,
     from_mark_result: dict[str, object] | None = None,
     snail_result: dict[str, object] | None = None,
+    fly_to_result: dict[str, object] | None = None,
 ) -> MarkActionOps:
     return MarkActionOps(
         here=lambda: {"ok": True, "index": here_index},
@@ -42,6 +43,11 @@ def _fake_mark_ops(
         ),
         from_waypoint=lambda origin_index: {"ok": False, "reason": "NO_WAYPOINTS"},
         snail=lambda letter1, letter2, digits: snail_result or {"ok": True, "index": 4},
+        # `[[BL-20]]`, `plans/use-marks/plan.md` Stage 6 -- this test
+        # file predates `mark.fly_to`; this fake exists only so
+        # `MarkActionOps`'s now-required field constructs, not because
+        # this file tests the action (`test_fly_to_mark.py` does).
+        fly_to=lambda index: fly_to_result or {"ok": False, "reason": "NOT_READY"},
     )
 
 

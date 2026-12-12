@@ -5491,6 +5491,22 @@ def _mark_ops_fn(
         assert isinstance(entry.payload, MarkPayload)
         return {"ok": True, "index": entry.payload.index}
 
+    def fly_to(index: int) -> dict[str, object]:
+        """`[[BL-20]]` Stage 6's `mark.fly_to` closure -- resolves the
+        mark's own position (the one thing only `body.py` has, per the
+        import-direction wall) and hands it, with this poll's live
+        ownship, to `CrewConsole.fly_to_mark`. Has-controls is already
+        checked by the rule's own `"flight_control"` category gate
+        before this is ever reached."""
+        if runner.enrichment is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        position = _origin_position(index)
+        if position is None:
+            return {"ok": False, "reason": "NO_SUCH_MARK"}
+        return console.fly_to_mark(
+            index, position, runner.enrichment.ownship, _mark_now_sim(runner)
+        )
+
     return MarkActionOps(
         here=here,
         target=target,
@@ -5499,6 +5515,7 @@ def _mark_ops_fn(
         from_mark=from_mark,
         from_waypoint=from_waypoint,
         snail=snail,
+        fly_to=fly_to,
     )
 
 
@@ -6705,6 +6722,12 @@ def _run_crew_text_poll_loop(
                             previous_flight_authority,
                             crew_console.flight_authority_state,
                         ):
+                            # `[[BL-20]]` D8 Co-moving Fields -- any
+                            # forced loss of the controls (an unpark mode
+                            # 1 physically cannot fly, Lua's own envelope
+                            # self-release) ends "fly to mark N" exactly
+                            # like "I have controls" does, same reasoning.
+                            crew_console.mark_flight_goal = None
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.CONTROLS_TO_PLAYER,
@@ -7654,6 +7677,9 @@ def _run_crew_text_poll_loop(
                     # and now confirmed on, once the sight phase actually
                     # reaches `SIGHTING`.
                     crew_console.drain_pending_point_request(runner.last_t_sim)
+                    # `[[BL-20]]` D8 -- advances "fly to mark N", same
+                    # per-poll hook point.
+                    crew_console.drain_mark_flight(runner.last_t_sim)
                     # `plans/brain-layer/plan.md` D2 -- drains whatever
                     # `brain_client.poll_replies()` has decided since the
                     # last poll. A true no-op for NullBrainClient and

@@ -169,3 +169,21 @@
   (`plans/flight-control/review-p2.md`'s re-review, Fix 2).
 
 - **A docstring claiming a tunable bound applies "unconditionally"/"regardless of X" is a per-branch claim, and per-key `lo`/`hi` bounds cannot verify it — this has now recurred three times under three different shapes.** X-T26 (`belief/decay.py`'s bare `assert OBSERVED_WINDOW_S < POSITION_HALF_LIFE_S`) and its recurrence on `9k113-narrow-search`/`BL-B85` (`SIGHT_STALL_COOLDOWN_S` reproducing the same import-time crash from one in-bounds key) were both *module-level assertions coupling two existing tunables*. `BL-B118`'s instance is the same failure in a cheaper-to-miss shape: two *new* constants in the same commit, where `ALTIMETER_QNH_MAX_STEP`'s own docstring said it "bounds any single write regardless of a bad gain estimate," but the clamp was wired into only one branch of an if/else — the no-gain-yet branch wrote `ALTIMETER_QNH_CALIBRATION_STEP` unclamped, and the two constants' declared `lo`/`hi` ranges (not just their defaults) could invert the intended ordering. All three instances were invisible to every test that ran at code defaults, and all three were caught by Reviewer, never earlier. Three occurrences in two months is a process signal, not a code-quality one: a plan that introduces (or extends) a tunable whose prose states a cross-branch or cross-key ordering should be required, at Architect or Implementer time, to either wire a `tuning._check_*_coupling` function or an inline clamp that makes the claim true by construction — not rediscovered by Reviewer reading every branch by hand each time (`plans/configurable-constants/plan.md`, `plans/9k113-narrow-search/`, `plans/bl16-qnh-mission-start/review.md`).
+
+- **A Co-moving Fields table built by enumerating "every rule the plan itself introduces" can miss
+  a pre-existing writer of the same shared field under a different name family, and even once the
+  named sites are fixed, the field's own re-issue can still trip an arbitration rule that lives on
+  a *different* field's write path.** BL-20 "fly to mark" (`plans/use-marks/review-fly.md`): the
+  plan's table covered `turn_*`/`heading_*`/`level_*` rules, so it missed that `cbtm_break`/
+  `axes_break_turn` (pre-existing, a different name family) wrote the same transition field
+  without clearing `mark_flight_goal` — found only by grepping every writer of the underlying wire
+  field directly, not by trusting the table's own rule list. Fixing those four sites still left a
+  second gap: `hvrt_translate`/`hvrt_hold`/`hvrt_step` didn't clear it either, judged low-risk
+  because "an HVRT translate isn't itself a heading/turn command" — true at the Python-field level,
+  but `mark_flight_goal`'s automatic re-issue goes through the same `ai_pilot_goal_transition` →
+  `request_goal` path a spoken heading command does, and `request_goal`'s own docstring states any
+  new heading clears an outstanding HVRT translate — so the mark-flight driver silently ended a
+  hover slide with no voice command and no readback. **General shape: audit a co-moving/standing
+  field two ways, not one** — grep every writer of the underlying wire channel (not just the rules
+  the plan names), and trace the field's own re-issue/driver forward through whatever applies it to
+  the end of the chain, checking for an arbitration rule stated on the *other* field's write path.
