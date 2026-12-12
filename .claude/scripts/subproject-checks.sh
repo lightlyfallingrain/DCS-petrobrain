@@ -2,7 +2,7 @@
 # subproject-checks.sh -- one command for a subproject's format/lint/type/test sequence, runnable
 # from the repo root OR any worktree.
 #
-#   .claude/scripts/subproject-checks.sh <subproject> [--verify] [changed-path ...]
+#   .claude/scripts/subproject-checks.sh <subproject> [--verify] [--js] [changed-path ...]
 #
 # Default mode formats (ruff format writes). --verify is read-only (ruff format --check), for an
 # intake check of work someone else committed. Tests are the fast set (fast-tests.sh).
@@ -19,10 +19,35 @@ SUB=${1:-}
 [ -n "$SUB" ] || { echo "usage: subproject-checks.sh <subproject> [--verify] [changed-path ...]" >&2; exit 2; }
 shift
 VERIFY=0
-if [ "${1:-}" = "--verify" ]; then VERIFY=1; shift; fi
+JS=0
+while :; do
+    case "${1:-}" in
+        --verify) VERIFY=1; shift ;;
+        --js) JS=1; shift ;;
+        *) break ;;
+    esac
+done
 
 TOP=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "not in a git tree" >&2; exit 2; }
 cd "$TOP" || exit 2
+
+# --js: browser JavaScript (raster-chart-viewer/static). Node's own checker and test runner, per
+# that subproject's CLAUDE.md: `node --check` on each changed .js, then every tests/js/*.test.mjs
+# (the glob form; a bare directory did not discover .mjs files on this Node version). No venv.
+if [ "$JS" = 1 ]; then
+    command -v node >/dev/null || { echo "node not on PATH" >&2; exit 2; }
+    fail=0
+    for f in "$@"; do
+        case "$f" in *.js) echo "== node --check $f"; node --check "$f" || fail=1 ;; esac
+    done
+    set -- "$SUB"/tests/js/*.test.mjs
+    if [ -e "$1" ]; then
+        echo "== node --test $SUB/tests/js"
+        node --test "$@" || fail=1
+    fi
+    if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED ($SUB, js)"; else echo "CHECKS FAILED ($SUB, js)"; fi
+    exit "$fail"
+fi
 [ -d "$SUB/src" ] || { echo "no such subproject with src/: $SUB" >&2; exit 2; }
 
 MAIN=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)

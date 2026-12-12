@@ -50,6 +50,19 @@ loop. Expect it to pay on medium-to-large stages with many mechanical parts.
 Limits are a **first cut** (2026-12-12), not a measurement. The index records each packet's
 outcome; revise these numbers from those outcomes, not from impressions.
 
+**Packet depth follows the tier — this is where the tokens are.** Trial 1 (RC-3 MGRS grid rebuild,
+`trial/opencode-mgrs-grid`, 2026-12-12): four packets written at L depth (formulas, literals, test
+values) came to ~370 lines for ~420 lines of code, and a cloud model built all four clean first
+time. At that depth Claude has nearly written the code. So:
+- **L packet** — full depth: formulas, literals, test values, quoted current code. Pays only when
+  the local model is the point (free, private, offline).
+- **C packet** — **≤ ~80 lines**: goal, why, file allowlist, *the existing file to copy the
+  pattern from*, the decided values the spec leaves open (sizes, names, strings, conventions such
+  as the rotation frame), named tests with their key assertions, checks, do-not, stop-if.
+  No formulas the pattern file already shows.
+- Prefer C for a capable cloud model even on mechanical work; reserve L depth for packets meant
+  for the local model.
+
 ## Split: `/opencode-handoff <feature> [stage]`
 
 1. **Preconditions.** `plans/<feature>/plan.md` exists; `alignment.md` shows Plan Aligner passed (or
@@ -84,7 +97,10 @@ outcome; revise these numbers from those outcomes, not from impressions.
    - per packet, in order: model to select, and the exact line
      `/implement plans/<feature>/handoff/<stage>-P<n>.md feature/<branch>`;
    - after each packet: come back with `/opencode-handoff intake <feature> <stage>-P<n>`
-     (or batch several L packets, then intake each);
+     (or batch several, then intake each);
+   - optional OpenCode pre-check per packet: `/review <packet path> <previous packet's result
+     sha>` (the base is the commit before *this* packet, not the stage's start, so the reviewer
+     sees one packet's diff);
    - which packets are K and that Claude does those itself (do them now, interleaved in order).
 
 ## Packet template
@@ -138,6 +154,9 @@ Run exactly this from the worktree root; it must end with `ALL CHECKS PASSED`:
 ```sh
 .claude/scripts/subproject-checks.sh <subproject> <changed paths...>
 ```
+(For browser JS — `raster-chart-viewer/static/*.js` — use `--js`, which runs `node --check` on the
+changed `.js` files and the `tests/js` suite; add an inline-script check by hand if the packet
+edits `index.html`.)
 A failure your change explains → fix it. One it does not explain → stop and ask.
 
 ## Done when
