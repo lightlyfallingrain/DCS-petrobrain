@@ -154,3 +154,44 @@ repeat.
 10. **Urgent lines**: if the last message you heard in full was an urgent threat call, is the
     repeat also spoken urgently, interrupting whatever he is saying? *Suggest: no. Repeat it in
     the normal order per Q7; a new urgent call still interrupts as it does today.*
+
+### Answers (user, 2026-12-12)
+
+Before these, on concern 1 (user, verbatim): *"Heard in full - first build just repeating latest
+started message. File "heard in full" determination for later."* → `[[BL-B158]]`.
+
+The ten questions were put with suggestions ("reply only where you disagree"). User, verbatim:
+
+> *"1 - what is several lines in this case?*
+> *  - for me eg. contact report is one message. I don't know if it is split to lines internally.*
+> *2 - "unable"*
+> *3 - "unable"*
+> *4 - as suggested*
+> *5 - as suggested*
+> *6 - yes*
+> *8 - "unable, silence"*
+> *9 - yes, but very unlikely case. Do not build.*
+> *10 - yes*
+> *7 - yes"*
+
+So:
+
+1. **A "message" is what the pilot hears as one message** — e.g. a contact report — however it is
+   split into lines internally. The repeat gives the whole message. (Main-loop reading: one
+   callout, or one reply to one command, is one message.)
+2. **His own last "Say again?" is not repeated:** "Say again" from the pilot then answers
+   "Unable." (main-loop reading of "unable").
+3. **Nothing to repeat yet:** "Unable."
+4. **Same words, no "I say again" prefix.**
+5. **After "stop" cut a line off, the repeat gives the line that was cut** (a deliberate departure
+   from the literal heard-in-full rule; with BL-B157's first build repeating the latest started
+   message, this is the same message anyway).
+6. **A repeated "Confirm …?" can be answered**, with the full answer window again.
+7. **Order:** the message in progress finishes, then the repeat, then lines that queued while he
+   held the trigger.
+8. **While silenced:** "Unable, silence." — "say again" does **not** end silence (replaces the
+   suggestion).
+9. **"Petrovich, say again" → the same repeat: agreed, but very unlikely — do not build.**
+10. **The repeat of an urgent call is itself urgent** — the user answered "yes" to "is the repeat
+    of an urgent threat call itself urgent, interrupting?", which **replaces the suggestion** (no).
+    Item 7's order holds for ordinary messages; an urgent message's repeat goes out urgently.
