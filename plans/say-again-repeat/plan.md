@@ -243,3 +243,19 @@ confirm re-arm, or the ordering/urgency replay, all of which are independent of 
 Building `last_message`/`LastSpokenMessage` now as a dataclass (rather than, say, a bare tuple)
 leaves room for `[[BL-B158]]` to add a `finished_playing_sim: float | None` field later without
 reshaping this change.
+
+### Amendment 1 (user, 2026-12-12)
+
+Put to the user: D4 — is "Unable, silence." spoken while he is silenced, given the absolute-silence
+rule? Suggestion: speak it; silence holds back everything except his direct answer to the pilot's
+"say again". D2 ("say again" does not count as a new command — no binocular lowering, no other
+per-command side effect) was stated as the main loop's default and not objected to. User,
+verbatim: *"2 - yes"* (to "should he speak 'Unable, silence'?").
+
+So:
+
+- **D4 reversed: "Unable, silence." is spoken.** The silence rule gains one stated exception: his
+  direct answer to the pilot's "say again" while silenced. Silence itself stays on; no other line
+  is let through. Update the silence docs/invariant where it is written, and test that nothing
+  else leaks.
+- **D2 stands.**
