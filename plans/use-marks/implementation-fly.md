@@ -165,3 +165,48 @@ transition fields (`feature/bl-b154-one-law` owns the law files themselves, unto
 - `.venv` is not checked in to this worktree (gitignored, per-subproject); ran checks via a
   temporary symlink to the main checkout's `body-layer/.venv` and `audio-adapter/.venv`, removed
   both before staging/committing, confirmed by `git status --porcelain`.
+
+### Review-fix round
+
+`plans/use-marks/review-fly.md` Required Fix 1: `cbtm_break`/`cbtm_break_away` (mode 2) and
+`axes_break_turn`/`axes_break_away` (mode 1) each write a heading goal through the same transition
+fields `drain_mark_flight` drives (`ai_pilot_goal_transition`/`flight_control_goal_transition`),
+but none of the four cleared `mark_flight_goal` first — a standing "fly to mark N" could re-fight a
+combat break on the very next poll, breaking E10 ("any new heading or turn command... ends the
+flight to the mark") and root `CLAUDE.md`'s "sane values, always" ordering (aircraft limits/
+controllability, then a protective need, then the routine profile — a break is the protective one
+here, "fly to mark" the routine one).
+
+- [x] `self.mark_flight_goal = None` added to all four methods
+  (`body-layer/src/belief/crew_console.py`), same one-line pattern as the other fourteen clear
+  sites (10 original + this fix's 4; `body.py`'s own forced-handover clear is the 15th site
+  overall, unaffected by this fix).
+- [x] One test per site added to `TestMarkFlightGoalCoMovingFields`
+  (`test_fly_to_mark.py`): `test_cbtm_break_clears_it`, `test_cbtm_break_away_clears_it`,
+  `test_axes_break_turn_clears_it`, `test_axes_break_away_clears_it`.
+- [x] Mutation check: removed the `cbtm_break` clear, confirmed
+  `test_cbtm_break_clears_it` fails for the stated reason (`mark_flight_goal` still holds the
+  `MarkFlightGoal` instead of `None`), restored the line, confirmed `shasum` of
+  `crew_console.py` matches pre-mutation and all 20 tests in the file pass again.
+- [x] **Grepped every writer of `ai_pilot_goal_transition`/`ai_pilot_cbtm_transition`/
+  `flight_control_goal_transition`/`ai_pilot_level_flight_transition`/`ai_pilot_hvrt_transition`**
+  in `crew_console.py` against every `mark_flight_goal = None` clear site. Found, beyond the four
+  fixed here:
+  - `cbtm_align`/`cbtm_align_for_launch` — do not clear it. Already named in the review as
+    lower-risk (they write no competing heading goal of their own) and explicitly **not**
+    required; left as-is, matching the review's own call.
+  - `hvrt_translate`/`hvrt_hold`/`hvrt_step` — do not clear it either, and are not mentioned by the
+    review at all. They only run while already in hover (`_ai_pilot_hvrt_ready`:
+    `ai_mode in ("HVR", "HVRT")`), so a HVRT translate is not itself a heading/turn command in
+    E10's sense and a hover is a narrower state than cruising to a mark — but this combination
+    (fly-to-mark goal standing while hovering, then translating) was not analysed by the plan or
+    the review, so flagging rather than fixing it: worth a look if HVRT and mark-flight are ever
+    found reachable together in practice.
+  - Every `set_speed*`/`*_altitude*` writer (`set_speed`, `set_speed_max`, `step_speed`,
+    `axes_set_speed`, `axes_set_speed_max`, `axes_step_speed`, `set_altitude`, `step_altitude`,
+    `hold_altitude`, `axes_set_altitude`, `axes_step_altitude`, `axes_hold_altitude`) writes no
+    heading field and does not clear it — consistent with the Co-moving Fields table, which only
+    lists heading/turn commands (E10 names "heading or turn," not speed or altitude).
+  - `_drive_mark_flight_heading` itself (the mark-flight driver's own write, called from
+    `fly_to_mark`/`drain_mark_flight`) intentionally never clears the goal it is driving — its own
+    docstring already states this.

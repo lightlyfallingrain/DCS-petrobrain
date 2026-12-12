@@ -133,6 +133,23 @@ class TestMarkFlightGoalCoMovingFields:
         console.level_flight()
         assert console.mark_flight_goal is None
 
+    def test_cbtm_break_clears_it(self) -> None:
+        """Review fix, `plans/use-marks/review-fly.md` Required Fix 1 --
+        a break turn (mode 2) must end a standing "fly to mark N" (E10:
+        any new heading or turn command ends it), not re-fight it on the
+        next poll."""
+        console = _console_mode2()
+        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.cbtm_break(1)
+        assert console.mark_flight_goal is None
+
+    def test_cbtm_break_away_clears_it(self) -> None:
+        """Same review fix as `test_cbtm_break_clears_it`, for "break away"."""
+        console = _console_mode2()
+        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.cbtm_break_away()
+        assert console.mark_flight_goal is None
+
     def test_axes_set_heading_clears_it(self) -> None:
         console = _console_mode1()
         console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
@@ -167,6 +184,28 @@ class TestMarkFlightGoalCoMovingFields:
         console = _console_mode1()
         console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
         console.axes_turn_continuous(1)
+        assert console.mark_flight_goal is None
+
+    def test_axes_break_turn_clears_it(self) -> None:
+        """Same review fix as `test_cbtm_break_clears_it`, for mode 1's
+        axes body (`flight.cbtm_break`)."""
+        console = _console_mode1()
+        console.flight_control_state = replace(
+            console.flight_control_state, measured_heading=0.0
+        )
+        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.axes_break_turn(1, 45.0)
+        assert console.mark_flight_goal is None
+
+    def test_axes_break_away_clears_it(self) -> None:
+        """Same review fix as `test_cbtm_break_clears_it`, for mode 1's
+        axes body (`flight.cbtm_break_away`)."""
+        console = _console_mode1()
+        console.flight_control_state = replace(
+            console.flight_control_state, measured_heading=0.0
+        )
+        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.axes_break_away(45.0)
         assert console.mark_flight_goal is None
 
     def test_i_have_controls_clears_it(self) -> None:

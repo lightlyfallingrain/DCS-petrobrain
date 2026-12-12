@@ -5566,7 +5566,16 @@ class CrewConsole:
         align`); F-P7's own "a break always wins" logic (dropping any
         outstanding heading goal, ending any alignment) lives in
         `decide_ai_pilot_wheel`, not here -- this method only ever
-        carries the intent to `body.py`."""
+        carries the intent to `body.py`.
+
+        **`mark_flight_goal` cleared here too** (review fix, `plans/
+        use-marks/review-fly.md` Required Fix 1): F-P7's "a break
+        always wins" in `decide_ai_pilot_wheel` drops the outstanding
+        *AiPilotWheelGoal* the break interrupts, but never touched
+        this separate field, so a standing "fly to mark N" could
+        re-fight the break on the very next poll (E10: any new heading
+        or turn command ends the flight to the mark)."""
+        self.mark_flight_goal = None
         self.ai_pilot_cbtm_transition = "break_left" if sign < 0 else "break_right"
         return {"ok": True, "reason": None}
 
@@ -5574,7 +5583,9 @@ class CrewConsole:
         """Stage P3+P4's `flight.cbtm_break_away` action -- "break
         away" (two long-left presses, `BREAK_AWAY_GAP_S` apart, Lua's
         own job). Same no-refusal/F-P7 division of labour as `cbtm_
-        break` above."""
+        break` above, including clearing `mark_flight_goal` (review
+        fix, `plans/use-marks/review-fly.md` Required Fix 1)."""
+        self.mark_flight_goal = None
         self.ai_pilot_cbtm_transition = "break_away"
         return {"ok": True, "reason": None}
 
@@ -5901,11 +5912,17 @@ class CrewConsole:
         all), not `"flight_control_heading"`'s own hold-until-known
         gate -- so a break commanded in the one-poll gap right after a
         take, before `fc_measured_heading` has ever been reported, is
-        reachable here and must degrade gracefully rather than crash."""
+        reachable here and must degrade gracefully rather than crash.
+
+        **`mark_flight_goal` cleared here too** (review fix, `plans/
+        use-marks/review-fly.md` Required Fix 1) -- same "a break is a
+        turn command and ends the flight to the mark" (E10) reasoning
+        as `cbtm_break`'s own clear, for mode 1's axes body."""
         current = self._axes_current_heading()
         if current is None:
             return {"ok": False, "reason": "NOT_READY"}
         target = (current + sign * 90.0) % 360.0
+        self.mark_flight_goal = None
         self.flight_control_goal_transition = FlightControlGoalRequest(
             heading_deg=target, turn_rate_deg_s=sign * rate_deg_s
         )
@@ -5920,11 +5937,14 @@ class CrewConsole:
         mechanism -- "nothing the pilot sees should be a pause
         halfway," and this mechanism has no pause to remove. Same
         `current is None` -> `NOT_READY` posture as `axes_break_turn`
-        above, for the same reason."""
+        above, for the same reason, including clearing
+        `mark_flight_goal` (review fix, `plans/use-marks/review-fly.md`
+        Required Fix 1)."""
         current = self._axes_current_heading()
         if current is None:
             return {"ok": False, "reason": "NOT_READY"}
         target = (current - 180.0) % 360.0
+        self.mark_flight_goal = None
         self.flight_control_goal_transition = FlightControlGoalRequest(
             heading_deg=target, turn_rate_deg_s=-rate_deg_s
         )
