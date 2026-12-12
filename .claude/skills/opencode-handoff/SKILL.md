@@ -43,7 +43,7 @@ loop. Expect it to pay on medium-to-large stages with many mechanical parts.
 
 | tier | goes to | fits when |
 |---|---|---|
-| **L** | local model (`ollama/inkling-2-mini`) | fully specified, mechanical: ≤ 2 files changed (one src + its test), ≤ ~120 added lines, ≤ 6 steps, current code quoted in the packet, every literal/signature/test value given |
+| **L** | local model (`ollama/inkling-2-mini`) — fallback only, when cloud is unavailable | fully specified, mechanical: ≤ 2 files changed (one src + its test), ≤ ~120 added lines, ≤ 6 steps, current code quoted in the packet, every literal/signature/test value given |
 | **C** | cloud model in OpenCode | ≤ 4 files, ≤ ~300 lines; needs reading a module, following a pattern across a few call sites, or fixing its own check failures with some judgement. Still zero open decisions |
 | **K** | keep in Claude | any open decision; aircraft-control law / anything under "Sane values, always"; threading/async/timing; DCS Lua/Export code (cannot be run on the Mac); a new cross-subproject seam; a behaviour constant whose bounds the plan does not state; a refactor spanning > 4 files; anything whose correctness needs flight knowledge |
 
@@ -60,8 +60,11 @@ time. At that depth Claude has nearly written the code. So:
   pattern from*, the decided values the spec leaves open (sizes, names, strings, conventions such
   as the rotation frame), named tests with their key assertions, checks, do-not, stop-if.
   No formulas the pattern file already shows.
-- Prefer C for a capable cloud model even on mechanical work; reserve L depth for packets meant
-  for the local model.
+- **Cloud is the default** (user, 2026-12-12, after trial 2: *"Inkling is very, very, very slow.
+  Will use cloud models by default, inkling only if cloud models not available."*). Write every
+  packet at C depth unless the user says cloud is unavailable. Inkling built trial G-P1 correctly
+  from the L packet, so L depth works; it is a fallback, not a plan. When cloud is out and the
+  stage is small, weigh writing L packets against Claude just building it.
 
 ## Split: `/opencode-handoff <feature> [stage]`
 
