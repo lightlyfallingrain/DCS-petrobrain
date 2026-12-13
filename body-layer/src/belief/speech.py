@@ -559,9 +559,8 @@ _UNABLE_TEMPLATES: dict[str, str] = {
     # one wording (alignment Q&A answer 3 already bundled the two cases).
     "OFF_MAP": "Unable, not on this map.",
     "NOT_ON_MAP": "Unable, not on this map.",
-    # D10 -- "from waypoint N" parses but always answers this, deferred to
-    # `[[BL-B143]]`.
-    "NO_WAYPOINTS": "Unable, no waypoints yet.",
+    # `[[BL-B143]]` -- a waypoint number not in the list.
+    "NO_SUCH_WAYPOINT": "Unable, no such waypoint.",
     # `[[BL-B157]]` -- "say again" while silenced (D4, amended 2026-12-12:
     # spoken aloud despite silence -- the one stated exception, see
     # `belief.crew_console`'s module docstring). Distinct wording from the

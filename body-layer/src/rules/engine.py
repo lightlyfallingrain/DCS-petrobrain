@@ -446,10 +446,14 @@ def _digits_readback(n: object) -> str:
 #: so a rule passes and receives coordinate objects, never bare numbers:
 #: `mark.add(c [, label])` -> `{index}`; `mark.get(n)` -> `nil` or
 #: `{index, coord, altitude, label, anchor}`; `mark.count()` -> a number.
+#: Likewise rewraps `waypoint.get` -> `nil` or `{index, coord, altitude,
+#: label, planned_altitude_m, planned_altitude_ref, speed_mps, tot,
+#: notes, action}` and `waypoint.count` -> a number (`waypoint.fly_to`
+#: is unwrapped).
 #: Runs in the trusted runtime (`RuleSandbox.trusted_function`) because it
 #: needs `setmetatable`, which rule files do not get.
 _COORD_PRELUDE = """
-function(conv, mark)
+function(conv, mark, waypoint)
   local Coord = {}
   Coord.__index = Coord
   Coord.__metatable = "coord"
@@ -497,6 +501,26 @@ function(conv, mark)
     end
     mark.count = function() return raw_count().count end
   end
+  if waypoint ~= nil then
+    local raw_get, raw_count = waypoint.get, waypoint.count
+    waypoint.get = function(index)
+      local r = raw_get(index)
+      if not r.found then return nil end
+      return {
+        index = r.index,
+        coord = new(r.x, r.z),
+        altitude = r.altitude,
+        label = r.label,
+        planned_altitude_m = r.planned_altitude_m,
+        planned_altitude_ref = r.planned_altitude_ref,
+        speed_mps = r.speed_mps,
+        tot = r.tot,
+        notes = r.notes,
+        action = r.action,
+      }
+    end
+    waypoint.count = function() return raw_count().count end
+  end
   return api
 end
 """
@@ -517,7 +541,7 @@ def _make_env_builder(
         shared[namespace] = _build_action_table(sandbox, actions, ctx)
     conversions = _build_action_table(sandbox, COORD_CONVERSIONS, ctx)
     install = sandbox.trusted_function(_COORD_PRELUDE)
-    shared["coord"] = install(conversions, shared.get("mark"))
+    shared["coord"] = install(conversions, shared.get("mark"), shared.get("waypoint"))
 
     def env_builder(
         file_label: str,

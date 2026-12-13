@@ -65,7 +65,7 @@ when.speech(
     if s.origin_kind == "waypoint" then
       -- D10 -- always answers "unable, no waypoints yet" (`RuleUnable`,
       -- raised by the action wrapper itself); nothing more to say here.
-      mark.from_waypoint(s.origin_index)
+      mark.from_waypoint(s.origin_index, s.bearing_deg, s.distance)
       return
     end
     local e = mark.exists(s.origin_index)

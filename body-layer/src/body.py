@@ -5878,9 +5878,11 @@ def _mark_ops_fn(
         queue_mark_elevation(runner, entry)
         return {"ok": True, "index": entry.payload.index}
 
-    def from_waypoint(origin_index: int) -> dict[str, object]:
-        # D10 -- deferred to `[[BL-B143]]`; always this one reason.
-        return {"ok": False, "reason": "NO_WAYPOINTS"}
+    def from_waypoint(
+        origin_index: int, bearing_deg: int, distance_m: int
+    ) -> dict[str, object]:
+        # Real closure: S3-P3; always this one reason until then.
+        return {"ok": False, "reason": "NO_SUCH_WAYPOINT"}
 
     def snail(letter1_word: str, letter2_word: str, digits: str) -> dict[str, object]:
         letter1 = _PHONETIC_ALPHABET.get(letter1_word)
