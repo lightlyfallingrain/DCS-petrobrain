@@ -307,17 +307,16 @@ from perception.gaze import (
     SIGHT_SECTOR_WEDGE_DEG,
     Gaze,
     ScanPlan,
-    SearchBox,
     _gaze_for_clock_hour,
     gaze_at,
     legs_within_wedge,
+    scan_point_box,
     sector_azimuth_span_deg,
     sector_legs_for,
 )
 from perception.geometry import (
     GeoPosition,
     alignment_direction,
-    bearing_deg,
     heading_relative_to_body_relative,
     open_world_model,
     range_m,
@@ -1646,32 +1645,6 @@ class ConsolePerceptionRunner:
         return observations
 
 
-def _scan_point_box(
-    observer: GeoPosition,
-    point: GeoPosition,
-    radius_m: float,
-    heading_true_deg: float,
-) -> SearchBox:
-    """The binocular search box for a `scan_point` task this poll: `point`
-    +- `radius_m` across the line of sight and +- `radius_m` along it.
-    Across becomes an azimuth half-width (`atan2(radius, range)`, so a box
-    seen from close up widens, up to 90 deg when ownship is over the
-    point); along becomes the range band `[range - radius, range +
-    radius]`, floored at 0. `search_pattern` itself caps the half-width
-    (`MAX_SEARCH_SECTOR_HALF_WIDTH_DEG`)."""
-    horizontal_m = math.hypot(point.x - observer.x, point.z - observer.z)
-    relative_deg = (
-        bearing_deg(observer, point) - heading_true_deg + 180.0
-    ) % 360.0 - 180.0
-    return SearchBox(
-        center_azimuth_deg=relative_deg,
-        half_width_deg=math.degrees(math.atan2(radius_m, horizontal_m)),
-        near_m=max(horizontal_m - radius_m, 0.0),
-        far_m=horizontal_m + radius_m,
-        height_m=observer.alt_m - point.alt_m,
-    )
-
-
 def _active_gaze(
     tasks: TaskStore,
     heading_true_deg: float = 0.0,
@@ -1822,7 +1795,7 @@ def _active_gaze(
                 elevation_deg=direction.elevation_deg,
             )
             box = (
-                _scan_point_box(observer, task.point, task.radius_m, heading_true_deg)
+                scan_point_box(observer, task.point, task.radius_m, heading_true_deg)
                 if task.radius_m is not None
                 else None
             )
@@ -2746,10 +2719,27 @@ def _sight_point_sweep(
     bounded_look` already gives an empty `steps` sequence."""
     if bounded_look is None:
         return []
+    if bounded_look.point is not None and bounded_look.radius_m is not None:
+        # Ground-point box (`BoundedSightLook.point`): rebuilt every poll
+        # from the current pose, the same box `_search_sweep` gives the
+        # binoculars for a `scan_point` task.
+        box = scan_point_box(
+            GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m),
+            bounded_look.point,
+            bounded_look.radius_m,
+            ownship.heading_true_deg,
+        )
+        center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
+        near_m, far_m, height_m = box.near_m, box.far_m, box.height_m
+    else:
+        center_deg, half_width_deg = (
+            bounded_look.center_azimuth_deg,
+            bounded_look.half_width_deg,
+        )
+        near_m, far_m = bounded_look.near_m, bounded_look.far_m
+        height_m = max(ownship.alt_agl_m, 0.0)
     regard = SIGHT_WIDE_OPTIC.regard_azimuth_half_deg or 0.0
-    in_span, _ = _split_sector_by_regard(
-        bounded_look.center_azimuth_deg, bounded_look.half_width_deg, regard
-    )
+    in_span, _ = _split_sector_by_regard(center_deg, half_width_deg, regard)
     if in_span is None:
         return []
     in_center_deg, in_half_width_deg = in_span
@@ -2759,9 +2749,9 @@ def _sight_point_sweep(
     steps = search_pattern(
         center_azimuth_deg=in_center_deg,
         sector_half_width_deg=in_half_width_deg,
-        near_m=bounded_look.near_m,
-        far_m=bounded_look.far_m,
-        altitude_agl_m=max(ownship.alt_agl_m, 0.0),
+        near_m=near_m,
+        far_m=far_m,
+        altitude_agl_m=height_m,
         fov_full_width_deg=fov_full_width_deg,
         max_half_width_deg=regard,
     )

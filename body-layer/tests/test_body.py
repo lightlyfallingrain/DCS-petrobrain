@@ -10265,3 +10265,34 @@ def test_scan_point_task_rejects_a_non_positive_radius() -> None:
             scan_point_task(
                 TaskStore(), GeoPosition(x=0.0, z=0.0, alt_m=0.0), bad, now_sim=0.0
             )
+
+
+def test_sight_point_sweep_ground_point_box_tracks_the_live_pose() -> None:
+    """A `BoundedSightLook` with the ground-point option sweeps the box
+    rebuilt from this poll's pose, not its request-time fixed fields
+    (here deliberately set outside the sight's regard)."""
+    bounded = BoundedSightLook(
+        center_azimuth_deg=120.0,
+        half_width_deg=15.0,
+        near_m=1_500.0,
+        far_m=8_000.0,
+        label="point",
+        point=GeoPosition(x=4000.0, z=0.0, alt_m=0.0),
+        radius_m=1000.0,
+    )
+    half = math.degrees(math.atan2(1000.0, 4000.0))
+    near_el = -math.degrees(math.atan2(500.0, 3000.0))
+    far_el = -math.degrees(math.atan2(500.0, 5000.0))
+
+    level = OwnshipState(t_sim=0.0, x=0.0, z=0.0, alt_m=500.0, heading_true_deg=0.0)
+    steps = _sight_point_sweep(bounded, level)
+    assert steps
+    for azimuth, elevation in steps:
+        assert -half - 1e-6 <= azimuth <= half + 1e-6
+        assert near_el - 1e-6 <= elevation <= far_el + 1e-6
+
+    turned = OwnshipState(t_sim=0.0, x=0.0, z=0.0, alt_m=500.0, heading_true_deg=30.0)
+    turned_steps = _sight_point_sweep(bounded, turned)
+    assert turned_steps
+    for azimuth, _ in turned_steps:
+        assert -30.0 - half - 1e-6 <= azimuth <= -30.0 + half + 1e-6

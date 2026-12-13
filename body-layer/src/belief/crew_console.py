@@ -107,6 +107,7 @@ it, while every other command -- including `radio_check`/`greeting`,
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
 import time
@@ -263,6 +264,7 @@ from perception.gaze import (
     SECTOR_WEDGE_DEG,
     clock_wedge_body_relative,
     compass_wedge_body_relative,
+    scan_point_box,
 )
 from perception.geometry import GeoPosition, angular_delta_deg, signed_angular_delta_deg
 from perception.optics import UNAIDED_OPTIC, Optic
@@ -6830,6 +6832,65 @@ class CrewConsole:
         )
         self._confirmation_expired_sim = None
         return [render_confirm_request("need observ").text]
+
+    def look_at_point(
+        self,
+        point: GeoPosition,
+        radius_m: float,
+        now_sim: float,
+        label: str = "point",
+    ) -> list[str]:
+        """Point the 9K113 at a ground box -- `point` +- `radius_m` across
+        and along the line of sight -- as a bounded sight look: the same
+        `BoundedSightLook` a `look <where>` starts (`_start_point`),
+        `POINT_SWEEP_COUNT` sweeps then "<label>, clear.", with the
+        `point`/`radius_m` option set so `body._sight_point_sweep` rebuilds
+        the box from the current pose every poll.
+
+        Same refusals as `_handle_point`, in the same order (seat, attack
+        run). **OBSERV must already be on**: a point cannot ride the
+        voice confirm band's `observ_request` slots, so OBSERV off answers
+        "Unable, guidance unit not ready." instead of asking. `point` must
+        come from the pilot or Petrovich's belief, never DCS truth.
+        Raises `ValueError` for a non-finite/non-positive `radius_m` or a
+        non-finite `point`."""
+        if not (math.isfinite(radius_m) and radius_m > 0.0):
+            raise ValueError(
+                f"look_at_point radius_m must be finite and > 0, got {radius_m}"
+            )
+        if not all(math.isfinite(v) for v in (point.x, point.z, point.alt_m)):
+            raise ValueError(f"look_at_point point must be finite, got {point}")
+        if self.current_crew_state().seat != "copilot":
+            return [render_unable("PILOT_SEAT").text]
+        if self.attack_run_engaged:
+            return [render_unable("ATTACK_RUN_ENGAGED").text]
+        if not self.sight_phase_is_sighting:
+            return [render_unable("GUIDANCE_NOT_READY").text]
+        if self.enrichment is not None:
+            ownship = self.enrichment.ownship
+            box = scan_point_box(
+                GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m),
+                point,
+                radius_m,
+                ownship.heading_true_deg,
+            )
+            center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
+            near_m, far_m = box.near_m, box.far_m
+        else:
+            # Recomputed from the live pose every poll regardless
+            # (`BoundedSightLook.point`) -- these only describe the box
+            # as of the request, and there is no pose to describe it from.
+            center_deg = half_width_deg = near_m = far_m = 0.0
+        self.point_request_transition = BoundedSightLook(
+            center_azimuth_deg=center_deg,
+            half_width_deg=half_width_deg,
+            near_m=near_m,
+            far_m=far_m,
+            label=label,
+            point=point,
+            radius_m=radius_m,
+        )
+        return [render_point_readback(label).text]
 
     def drain_pending_point_request(self, now_sim: float) -> list[str]:
         """Drains a `look <where>` deferred while OBSERV was off and now

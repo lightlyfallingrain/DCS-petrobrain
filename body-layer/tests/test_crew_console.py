@@ -9104,3 +9104,38 @@ class TestDrainBriefingLines:
         assert console.briefing_ready_pending is False
         assert console.briefing_questions_pending is False
         assert console.briefing_unable_pending is False
+
+
+def test_look_at_point_starts_a_ground_point_bounded_look() -> None:
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.on_ground = False
+    console.sight_phase_is_sighting = True
+    point = GeoPosition(x=4000.0, z=0.0, alt_m=0.0)
+
+    lines = console.look_at_point(point, 1000.0, now_sim=0.0)
+
+    assert lines == ["Point."]
+    look = console.point_request_transition
+    assert isinstance(look, BoundedSightLook)
+    assert look.point == point
+    assert look.radius_m == 1000.0
+    assert look.label == "point"
+
+
+def test_look_at_point_refuses_while_observ_is_off() -> None:
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.on_ground = False
+
+    lines = console.look_at_point(
+        GeoPosition(x=4000.0, z=0.0, alt_m=0.0), 1000.0, now_sim=0.0
+    )
+
+    assert lines == ["Unable, guidance unit not ready."]
+    assert console.point_request_transition is None
+
+
+def test_look_at_point_rejects_a_bad_radius() -> None:
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    for bad in (0.0, -5.0, math.nan, math.inf):
+        with pytest.raises(ValueError):
+            console.look_at_point(GeoPosition(x=0.0, z=0.0, alt_m=0.0), bad, 0.0)
