@@ -1,8 +1,8 @@
 """Video game add-on context: Petrobrain is a hobby add-on for the DCS World
 flight-simulation video game; nothing here touches real hardware.
 
-`plans/waypoints/plan.md` Stage 1 -- the mission waypoints at the waypoint
-stage of operations. Nothing calls this module yet; it is the record, the
+`plans/waypoints/plan.md` Stage 1 -- the mission waypoints Petrovich holds as
+reference points (`[[BL-B143]]`). It is the record, the
 thread-safe list, and the two ways in (mission-interpreter's JSON batch over
 HTTP, and the `.miz` route body-layer already loads via
 `belief.mission_phase`).
@@ -15,9 +15,8 @@ does not bump the generation: it fills in a height that belongs to the same
 waypoint set (DCS's own terrain answer arrives after the batch), so a reader
 that already snapshotted is not invalidated by it.
 
-Waypoint numbers start at **0** (WP0 is the mission start location), matching
-`belief.mission_phase.CompactRoutePoint.index`'s own numbering rather than
-DCS's 1-based route numbering.
+Waypoint numbers start at **0** (WP0 is the mission start location, then a
+running number; user, 2026-12-04: *"Ignore what F10 map says."*).
 
 `ground_y` is never read from the wire: a batch carries mission-interpreter's
 planned route, and the ground under each point is DCS's answer at the live
@@ -190,7 +189,8 @@ def _optional_text(item: dict[str, Any], field: str, index: int) -> str | None:
 
 
 class WaypointList:
-    """The mission's waypoints, replaced wholesale per mission reading and
+    """The mission's waypoints, replaced wholesale (the `.miz` route at
+    mission start, or the pilot's Send) and
     read every poll -- the one piece of state both threads touch, hence one
     lock around every method and an immutable tuple as the only stored
     shape."""
@@ -201,7 +201,7 @@ class WaypointList:
         self._generation = 0
 
     def clear(self) -> int:
-        """Drop every waypoint (a mission end or a failed reading). Returns
+        """Drop every waypoint (mission start, or MI's delete-all). Returns
         the new generation."""
         with self._lock:
             self._points = ()
