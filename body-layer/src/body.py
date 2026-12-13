@@ -307,6 +307,7 @@ from perception.gaze import (
     SIGHT_SECTOR_WEDGE_DEG,
     Gaze,
     ScanPlan,
+    SearchBox,
     _gaze_for_clock_hour,
     gaze_at,
     legs_within_wedge,
@@ -316,6 +317,7 @@ from perception.gaze import (
 from perception.geometry import (
     GeoPosition,
     alignment_direction,
+    bearing_deg,
     heading_relative_to_body_relative,
     open_world_model,
     range_m,
@@ -1644,6 +1646,32 @@ class ConsolePerceptionRunner:
         return observations
 
 
+def _scan_point_box(
+    observer: GeoPosition,
+    point: GeoPosition,
+    radius_m: float,
+    heading_true_deg: float,
+) -> SearchBox:
+    """The binocular search box for a `scan_point` task this poll: `point`
+    +- `radius_m` across the line of sight and +- `radius_m` along it.
+    Across becomes an azimuth half-width (`atan2(radius, range)`, so a box
+    seen from close up widens, up to 90 deg when ownship is over the
+    point); along becomes the range band `[range - radius, range +
+    radius]`, floored at 0. `search_pattern` itself caps the half-width
+    (`MAX_SEARCH_SECTOR_HALF_WIDTH_DEG`)."""
+    horizontal_m = math.hypot(point.x - observer.x, point.z - observer.z)
+    relative_deg = (
+        bearing_deg(observer, point) - heading_true_deg + 180.0
+    ) % 360.0 - 180.0
+    return SearchBox(
+        center_azimuth_deg=relative_deg,
+        half_width_deg=math.degrees(math.atan2(radius_m, horizontal_m)),
+        near_m=max(horizontal_m - radius_m, 0.0),
+        far_m=horizontal_m + radius_m,
+        height_m=observer.alt_m - point.alt_m,
+    )
+
+
 def _active_gaze(
     tasks: TaskStore,
     heading_true_deg: float = 0.0,
@@ -1782,16 +1810,23 @@ def _active_gaze(
             # ownship this poll -> nothing to steer by, skip it.
             if task.point is None or ownship is None:
                 continue
+            observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
             direction = alignment_direction(
-                GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m),
+                observer,
                 task.point,
                 heading_true_deg=heading_true_deg,
                 pitch_deg=ownship.pitch_deg,
             )
-            return ScanPlan.fixed_look_at(
+            look = ScanPlan.fixed_look_at(
                 azimuth_deg=direction.azimuth_deg,
                 elevation_deg=direction.elevation_deg,
             )
+            box = (
+                _scan_point_box(observer, task.point, task.radius_m, heading_true_deg)
+                if task.radius_m is not None
+                else None
+            )
+            return replace(look, search_box=box)
         if task.kind != "scan_area" or task.area is None:
             continue
         area = task.area
@@ -1866,6 +1901,16 @@ def _resolve_sector_scan(
       through unchanged, with no sector mechanism at all -- unaffected
       by this stage, same as every pre-Stage-1 caller."""
     if scan_plan.fixed_look is not None:
+        box = scan_plan.search_box
+        if box is not None:
+            # `scan_point`: only contacts inside the box (plus the usual
+            # half-binocular-field margin) may pull the binoculars off the
+            # box sweep. Heading-relative centre against body-relative
+            # believed azimuth -- the same approximation every named
+            # sector's wedge already makes.
+            half = box.half_width_deg + _SECTOR_MARGIN_DEG
+            wedge = (box.center_azimuth_deg - half, box.center_azimuth_deg + half)
+            return scan_plan, SCAN_CYCLE_PERIOD_S, wedge, 1
         return scan_plan, SCAN_CYCLE_PERIOD_S, None, 1
 
     if scan_plan.commanded_sector is not None:
@@ -2442,20 +2487,31 @@ def _search_sweep(
     geometry), but a binocular aim is a body-relative direction like any
     other (`perception.gaze.Gaze.center_azimuth_deg`'s own convention), so
     pitch and bank have to be applied before this leaves the function --
-    `_to_body_relative_steps`'s own docstring has the conversion."""
-    if scan_plan.commanded_sector is None:
-        return []
-    center_deg, half_width_deg = SECTOR_WEDGE_DEG[scan_plan.commanded_sector]
-    near_m, far_m = _SEARCH_BAND_M
+    `_to_body_relative_steps`'s own docstring has the conversion.
+
+    **A `scan_point` box (`ScanPlan.search_box`) is swept the same way**,
+    with the box's own centre, half-width and range band in place of a
+    named sector's, and the height above the point (not AGL under
+    ownship) setting each band's depression."""
     fov_full_width_deg = (BINOCULAR_OPTIC.fov_half_angle_deg or 0.0) * 2.0
     if fov_full_width_deg <= 0.0:
+        return []
+    box = scan_plan.search_box
+    if box is not None:
+        center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
+        near_m, far_m, height_m = box.near_m, box.far_m, box.height_m
+    elif scan_plan.commanded_sector is not None:
+        center_deg, half_width_deg = SECTOR_WEDGE_DEG[scan_plan.commanded_sector]
+        near_m, far_m = _SEARCH_BAND_M
+        height_m = max(ownship.alt_agl_m, 0.0)
+    else:
         return []
     steps = search_pattern(
         center_azimuth_deg=center_deg,
         sector_half_width_deg=half_width_deg,
         near_m=near_m,
         far_m=far_m,
-        altitude_agl_m=max(ownship.alt_agl_m, 0.0),
+        altitude_agl_m=height_m,
         fov_full_width_deg=fov_full_width_deg,
     )
     return _to_body_relative_steps(steps, ownship)

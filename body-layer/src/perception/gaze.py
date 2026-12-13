@@ -383,6 +383,22 @@ WORST_REVISIT_S: Final[float] = (
 
 
 @dataclass(frozen=True, slots=True)
+class SearchBox:
+    """An azimuth x range box the binocular search pattern sweeps --
+    `scan_point`'s ground point +- radius across (azimuth) and +- radius
+    along (distance), resolved against this poll's ownship pose.
+    `center_azimuth_deg` is heading-relative (same frame `search_pattern`
+    takes); `height_m` is ownship height above the point, which sets the
+    depression of each range band."""
+
+    center_azimuth_deg: float
+    half_width_deg: float
+    near_m: float
+    far_m: float
+    height_m: float
+
+
+@dataclass(frozen=True, slots=True)
 class ScanPlan:
     """What the naked-eye focus channel is currently doing -- a frozen
     value, never a state machine (hard part 1). `commanded_sector is None`
@@ -451,6 +467,11 @@ class ScanPlan:
     #: that answers with one direction *is* a fixed look, and nothing below
     #: has to learn that binoculars exist.
     fixed_look: Gaze | None = None
+
+    #: `scan_point` only: the box the binocular search sweeps (`body.
+    #: _search_sweep`), set alongside `fixed_look` (the naked eye stares at
+    #: the point, binoculars sweep the box around it). `None` otherwise.
+    search_box: SearchBox | None = None
 
     #: **`__post_init__` deliberately does not forbid `fixed_look`
     #: co-existing with `commanded_sector`/`commanded_legs`**

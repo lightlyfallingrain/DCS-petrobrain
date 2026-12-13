@@ -180,6 +180,10 @@ class PendingIntent:
     #: from the pilot or Petrovich's own belief, never DCS ground truth
     #: (no omniscience).
     point: GeoPosition | None = None
+    #: `scan_point` only -- the scan box half-size around `point`, metres,
+    #: applied both across (azimuth) and along (distance) the line of
+    #: sight. `None` for every other kind.
+    radius_m: float | None = None
 
 
 class TaskStore:
@@ -216,6 +220,7 @@ class TaskStore:
         contact_id: str | None = None,
         descriptor: str | None = None,
         point: GeoPosition | None = None,
+        radius_m: float | None = None,
     ) -> PendingIntent:
         """Mint a new `PendingIntent`, minting its `id` the same way
         `ContactStore._new_contact_id`/`_new_event_id`/`_new_area_id` mint
@@ -242,7 +247,7 @@ class TaskStore:
         `contact_id` has for `watch_contact`/`attack_target` -- `tools.
         attack_target_task` is its one caller.
 
-        `point` is meaningful only for `scan_point` -- `tools.
+        `point`/`radius_m` are meaningful only for `scan_point` -- `tools.
         scan_point_task` is its one caller."""
         task = PendingIntent(
             id=self._new_task_id(),
@@ -254,6 +259,7 @@ class TaskStore:
             reason=reason,
             descriptor=descriptor,
             point=point,
+            radius_m=radius_m,
         )
         self._tasks[task.id] = task
         return task

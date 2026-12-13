@@ -428,7 +428,7 @@ def test_scan_point_task_holds_its_point_and_never_resolves_via_tick() -> None:
     store = ContactStore()
     tasks = TaskStore()
     point = GeoPosition(x=1200.0, z=-3400.0, alt_m=250.0)
-    task = scan_point_task(tasks, point, now_sim=10.0)
+    task = scan_point_task(tasks, point, radius_m=500.0, now_sim=10.0)
 
     assert task.kind == "scan_point"
     assert task.point == point
@@ -450,7 +450,9 @@ def test_scan_point_task_is_cancellable_through_cancel_task() -> None:
 
     store = ContactStore()
     tasks = TaskStore()
-    task = scan_point_task(tasks, GeoPosition(x=0.0, z=0.0, alt_m=0.0), now_sim=0.0)
+    task = scan_point_task(
+        tasks, GeoPosition(x=0.0, z=0.0, alt_m=0.0), radius_m=500.0, now_sim=0.0
+    )
 
     assert cancel_task(store, tasks, task.id) is True
     assert tasks.get(task.id).status == "cancelled"  # type: ignore[union-attr]

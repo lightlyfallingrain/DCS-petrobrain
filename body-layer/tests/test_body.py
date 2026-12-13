@@ -10109,7 +10109,9 @@ def test_active_gaze_scan_point_fixes_the_look_on_the_point() -> None:
     from belief.tools import scan_point_task
 
     tasks = TaskStore()
-    scan_point_task(tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), now_sim=0.0)
+    scan_point_task(
+        tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), radius_m=500.0, now_sim=0.0
+    )
 
     look = _scan_point_plan(tasks).fixed_look
 
@@ -10122,7 +10124,9 @@ def test_active_gaze_scan_point_tracks_heading() -> None:
     from belief.tools import scan_point_task
 
     tasks = TaskStore()
-    scan_point_task(tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), now_sim=0.0)
+    scan_point_task(
+        tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), radius_m=500.0, now_sim=0.0
+    )
 
     look = _scan_point_plan(tasks, heading_true_deg=90.0).fixed_look
 
@@ -10134,7 +10138,9 @@ def test_active_gaze_scan_point_looks_down_at_a_ground_point() -> None:
     from belief.tools import scan_point_task
 
     tasks = TaskStore()
-    scan_point_task(tasks, GeoPosition(x=500.0, z=0.0, alt_m=0.0), now_sim=0.0)
+    scan_point_task(
+        tasks, GeoPosition(x=500.0, z=0.0, alt_m=0.0), radius_m=500.0, now_sim=0.0
+    )
 
     look = _scan_point_plan(tasks, alt_m=500.0).fixed_look
 
@@ -10147,7 +10153,9 @@ def test_active_gaze_newer_scan_command_wins_between_point_and_area() -> None:
     from belief.tools import scan_point_task
 
     tasks = TaskStore()
-    scan_point_task(tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), now_sim=0.0)
+    scan_point_task(
+        tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), radius_m=500.0, now_sim=0.0
+    )
     tasks.create(
         "scan_area",
         _relative_area("AREA_1", "left"),
@@ -10159,7 +10167,9 @@ def test_active_gaze_newer_scan_command_wins_between_point_and_area() -> None:
         commanded_sector="left", command_t_sim=1.0
     )
 
-    scan_point_task(tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), now_sim=2.0)
+    scan_point_task(
+        tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), radius_m=500.0, now_sim=2.0
+    )
     assert _scan_point_plan(tasks).fixed_look is not None
 
 
@@ -10168,9 +10178,90 @@ def test_active_gaze_scan_point_without_ownship_or_after_cancel_is_free_scan() -
 
     tasks = TaskStore()
     task = scan_point_task(
-        tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), now_sim=0.0
+        tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), radius_m=500.0, now_sim=0.0
     )
     assert _active_gaze(tasks) == FREE_SCAN_PLAN
 
     tasks.cancel(task.id)
     assert _scan_point_plan(tasks) == FREE_SCAN_PLAN
+
+
+def test_scan_point_box_is_point_plus_minus_radius_in_azimuth_and_distance() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(
+        tasks, GeoPosition(x=4000.0, z=0.0, alt_m=0.0), radius_m=1000.0, now_sim=0.0
+    )
+
+    box = _scan_point_plan(tasks, alt_m=500.0).search_box
+
+    assert box is not None
+    assert box.center_azimuth_deg == pytest.approx(0.0, abs=1e-9)
+    assert box.half_width_deg == pytest.approx(math.degrees(math.atan2(1000.0, 4000.0)))
+    assert (box.near_m, box.far_m) == pytest.approx((3000.0, 5000.0))
+    assert box.height_m == pytest.approx(500.0)
+
+
+def test_scan_point_box_floors_near_at_zero_over_the_point() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(
+        tasks, GeoPosition(x=300.0, z=0.0, alt_m=0.0), radius_m=1000.0, now_sim=0.0
+    )
+
+    box = _scan_point_plan(tasks).search_box
+
+    assert box is not None
+    assert box.near_m == 0.0
+    assert box.far_m == pytest.approx(1300.0)
+
+
+def test_search_sweep_covers_the_scan_point_box() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(
+        tasks, GeoPosition(x=4000.0, z=0.0, alt_m=0.0), radius_m=1000.0, now_sim=0.0
+    )
+    ownship = OwnshipState(t_sim=1.0, x=0.0, z=0.0, alt_m=500.0, heading_true_deg=0.0)
+    plan = _active_gaze(tasks, 0.0, ownship=ownship)
+
+    steps = body_module._search_sweep(plan, ownship)
+
+    half = math.degrees(math.atan2(1000.0, 4000.0))
+    near_el = -math.degrees(math.atan2(500.0, 3000.0))
+    far_el = -math.degrees(math.atan2(500.0, 5000.0))
+    assert steps
+    for azimuth, elevation in steps:
+        assert -half <= azimuth <= half
+        assert near_el - 1e-6 <= elevation <= far_el + 1e-6
+
+
+def test_resolve_sector_scan_limits_glass_targets_to_the_scan_point_box() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(
+        tasks, GeoPosition(x=0.0, z=4000.0, alt_m=0.0), radius_m=1000.0, now_sim=0.0
+    )
+    plan = _scan_point_plan(tasks)
+    from belief.optic_policy import OpticState
+
+    _, _, wedge, _ = body_module._resolve_sector_scan(plan, OpticState(), 1.0)
+
+    assert wedge is not None
+    lo, hi = wedge
+    assert lo < 90.0 < hi
+    assert lo > 0.0
+
+
+def test_scan_point_task_rejects_a_non_positive_radius() -> None:
+    from belief.tools import scan_point_task
+
+    for bad in (0.0, -1.0, math.nan, math.inf):
+        with pytest.raises(ValueError):
+            scan_point_task(
+                TaskStore(), GeoPosition(x=0.0, z=0.0, alt_m=0.0), bad, now_sim=0.0
+            )
