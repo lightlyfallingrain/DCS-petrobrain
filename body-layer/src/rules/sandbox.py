@@ -180,6 +180,16 @@ class RuleSandbox:
         itself."""
         return self._rt.table()
 
+    def trusted_function(self, source: str) -> Any:
+        """Evaluates `source` -- a Lua expression this codebase wrote,
+        never a rule file -- in the **unrestricted** runtime and returns
+        the resulting function. For small Lua-side adapters that need
+        something a rule's own `_ENV` deliberately lacks (`setmetatable`,
+        for `engine._COORD_PRELUDE`'s coordinate objects); the function
+        keeps its own trusted environment when a rule later calls it, and
+        the rule gains nothing it could not already do."""
+        return self._rt.eval(source)
+
     def table_from(self, data: Mapping[str, object]) -> Any:
         """A genuine Lua table built from a flat Python mapping (string
         keys, primitive values) -- the only way this codebase hands a

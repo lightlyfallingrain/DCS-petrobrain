@@ -199,8 +199,36 @@ Rules cannot catch the failure themselves.
 | `mark.from_mark(origin_index, bearing_deg, distance_m)` | ints — `origin_index` 1..9999, `bearing_deg` 0..359, `distance_m` 0..100000000 (the real ceiling is the audio-adapter grammar's own `MARK_MAX_DISTANCE_M`) | marks the point `distance_m` along `bearing_deg` (grid north of the origin mark's own UTM zone, D4) from mark `origin_index`; `unable("OFF_MAP")` if the result falls outside the loaded theatre |
 | `mark.from_waypoint(origin_index)` | int, 1..9999 | always `unable("NO_WAYPOINTS")` — deferred to `[[BL-B143]]` (D10) |
 | `mark.snail(letter1, letter2, digits)` | `letter1`/`letter2`: strings (phonetic-alphabet words); `digits`: string, dash-joined | marks the named snail cell's centre, tried across every UTM zone the loaded theatre spans (D7 REVISED); `unable("NOT_ON_MAP")` if no candidate is in bounds |
+| `mark.add(coord, label)` | `coord`: a coordinate from any `coord.*` constructor; `label` optional string | marks `coord` (anchor `"rule"`), the same write as a spoken mark; `r.index` is the new mark's number. Its DCS ground height is asked for at once and added when DCS answers (~1–2 s). `unable("OFF_MAP")` outside the loaded theatre |
+| `mark.get(index)` | int, 1..9999 | `nil` if there is no such mark, else `{index, coord, altitude, label, anchor}` — `coord` a coordinate object, `altitude` DCS's ground height in metres above sea level (`nil` until DCS has answered) |
+| `mark.count()` | — | how many marks exist this mission (a number) |
 | `point.scan(x, z, alt_m, radius_m)` | ints, metres — `x`/`z` DCS coordinates ±2,000,000, `alt_m` the point's altitude above sea level −500..9000, `radius_m` 1..50000 | naked eye + binoculars on a ground point: the eye stares at it, and with nothing worth a closer look the binoculars sweep the box point ±`radius_m` across and ±`radius_m` along the line of sight, rebuilt every poll as the aircraft moves. A **standing** scan — ends on "cancel scan"/"cancel task" or a newer scan command; an engaged attack run still takes the gaze first. `unable("ON_GROUND")` on the ground, like every scan command. Like every scan command it also **stops a running 9K113 look** — so a rule that wants both calls `point.scan` *before* `point.sight`. `r.task_id` is the task. Coordinates must come from the pilot or his own belief (a mark, a slot), never DCS truth |
 | `point.sight(x, z, alt_m, radius_m, label)` | the same four ints; `label` optional string (default `"point"`) | the 9K113 on the same box: a bounded sight look, two sweeps then "<label>, clear." — the same mechanism as "look two o'clock". `unable("PILOT_SEAT")` from the pilot seat, `unable("ATTACK_RUN_ENGAGED")` during an attack run, `unable("GUIDANCE_NOT_READY")` unless OBSERV is already on (no "need observ, confirm?" here). Only the part of the box inside the sight's ±60° field of regard is swept. Call it *after* `point.scan` when using both (see above) |
+
+### Coordinates
+
+A coordinate is built from any of four systems, and always held as DCS `x`/`z` (converted once,
+through `dcs_coords`, on the loaded theatre):
+
+| constructor | input |
+|---|---|
+| `coord.dcs(x, z)` | DCS metres |
+| `coord.latlon(lat, lon)` | WGS84 degrees (`lat` −90..90, `lon` −180..180) |
+| `coord.mgrs(ref)` | `"37S CU 12345 67890"` — 1 to 5 digit pairs |
+| `coord.snail(ref)` | `"37S CU 5-8-2"` — the **full** reference, zone and band included (the short `"CU 5-8-2"` form is ambiguous without ownship; `mark.snail` resolves that one) |
+
+A malformed reference, or one with no point on the loaded theatre, answers
+`unable("NOT_ON_MAP")`; without a loaded theatre, `unable("NOT_READY")`. Its getters:
+
+| getter | returns |
+|---|---|
+| `c:dcs()` | `x, z` — DCS metres |
+| `c:latlon()` | `lat, lon` — WGS84 degrees, on the loaded theatre's projection |
+| `c:mgrs()` | `"37S CU 12345 67890"` — 1 m MGRS, as the F10 map shows it |
+| `c:snail(depth)` | `"37S CU 5-8-2"` — snail reference, `depth` 1..10 (3 = 3.7 km cells) |
+
+The conversions round to whole metres. Without a loaded theatre they answer `unable("NOT_READY")`.
+`mark.add` takes only a coordinate built by a `coord.*` constructor; a plain `{x=…, z=…}` table is a rule error.
 
 An action that works returns a table with whatever fields its row above names (e.g.
 `r.altitude_m`) for the handler's readback. `effector.write`'s own failure reason is always

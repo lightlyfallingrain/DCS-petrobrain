@@ -28,7 +28,7 @@ from typing import Any, Final, NoReturn
 
 from belief.crew_console import CrewConsole
 from belief.speech import render_unable
-from rules.actions import MAX_SAY_LEN, Action, ActionContext
+from rules.actions import COORD_CONVERSIONS, MAX_SAY_LEN, Action, ActionContext
 from rules.gates import GATE_REGISTRY
 from rules.loader import RawRegistration, RuleLoadError, load_rules
 from rules.sandbox import RuleBudgetExceeded, RuleRuntimeError, RuleSandbox
@@ -251,6 +251,14 @@ def _make_action_wrapper(
                 continue
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 reject(f"{param.name} must be a number, got {value!r}")
+            if param.kind == "real":
+                if not math.isfinite(value) or not (param.lo <= value <= param.hi):
+                    reject(
+                        f"{param.name} must be a finite number in "
+                        f"{param.lo}..{param.hi}, got {value!r}"
+                    )
+                args[param.name] = float(value)
+                continue
             if isinstance(value, float) and not math.isfinite(value):
                 # A rule's own arithmetic can produce `nan`/`inf` (e.g. a
                 # division by a slot-derived zero) with no stdlib needed --
@@ -428,6 +436,72 @@ def _digits_readback(n: object) -> str:
     return CrewConsole._digit_readback(int(n))
 
 
+#: The Lua coordinate type (user direction, 2026-12-13): built from any
+#: of `coord.dcs(x, z)`, `coord.latlon(lat, lon)`, `coord.mgrs("37S CU
+#: 12345 67890")` or `coord.snail("37S CU 5-8-2")` (full reference, zone
+#: and band included) -- always held as DCS `x`/`z`; getters `c:dcs()` -> x, z; `c:latlon()` -> lat, lon;
+#: `c:mgrs()` -> "37S CU 12345 67890"; `c:snail(depth)` -> "37S CU 5-8-2".
+#: Conversions go through `actions.COORD_CONVERSIONS` (validated like any
+#: action, whole metres). Also rewraps `mark.add`/`mark.get`/`mark.count`
+#: so a rule passes and receives coordinate objects, never bare numbers:
+#: `mark.add(c [, label])` -> `{index}`; `mark.get(n)` -> `nil` or
+#: `{index, coord, altitude, label, anchor}`; `mark.count()` -> a number.
+#: Runs in the trusted runtime (`RuleSandbox.trusted_function`) because it
+#: needs `setmetatable`, which rule files do not get.
+_COORD_PRELUDE = """
+function(conv, mark)
+  local Coord = {}
+  Coord.__index = Coord
+  Coord.__metatable = "coord"
+  local function round(v) return math.floor(v + 0.5) end
+  local function new(x, z)
+    if type(x) ~= "number" or type(z) ~= "number" or x ~= x or z ~= z then
+      error("coord.dcs(x, z) needs two numbers", 2)
+    end
+    return setmetatable({ x = x, z = z }, Coord)
+  end
+  function Coord:dcs() return self.x, self.z end
+  function Coord:latlon()
+    local r = conv.latlon(round(self.x), round(self.z))
+    return r.lat, r.lon
+  end
+  function Coord:mgrs() return conv.mgrs(round(self.x), round(self.z)).mgrs end
+  function Coord:snail(depth)
+    return conv.snail(round(self.x), round(self.z), depth).snail
+  end
+  local function from(r) return new(r.x, r.z) end
+  local api = {
+    dcs = new,
+    latlon = function(lat, lon) return from(conv.from_latlon(lat, lon)) end,
+    mgrs = function(ref) return from(conv.from_mgrs(ref)) end,
+    snail = function(ref) return from(conv.from_snail(ref)) end,
+  }
+  if mark ~= nil then
+    local raw_add, raw_get, raw_count = mark.add, mark.get, mark.count
+    mark.add = function(c, label)
+      if getmetatable(c) ~= "coord" then
+        error("mark.add(coord, label) needs a coordinate from coord.dcs()", 2)
+      end
+      return raw_add(round(c.x), round(c.z), label)
+    end
+    mark.get = function(index)
+      local r = raw_get(index)
+      if not r.found then return nil end
+      return {
+        index = r.index,
+        coord = new(r.x, r.z),
+        altitude = r.altitude,
+        label = r.label,
+        anchor = r.anchor,
+      }
+    end
+    mark.count = function() return raw_count().count end
+  end
+  return api
+end
+"""
+
+
 def _make_env_builder(
     sandbox: RuleSandbox,
     action_namespaces: dict[str, tuple[Action, ...]],
@@ -441,6 +515,9 @@ def _make_env_builder(
     }
     for namespace, actions in action_namespaces.items():
         shared[namespace] = _build_action_table(sandbox, actions, ctx)
+    conversions = _build_action_table(sandbox, COORD_CONVERSIONS, ctx)
+    install = sandbox.trusted_function(_COORD_PRELUDE)
+    shared["coord"] = install(conversions, shared.get("mark"))
 
     def env_builder(
         file_label: str,

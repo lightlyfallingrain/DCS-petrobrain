@@ -259,7 +259,12 @@ from belief.sight_effector import sight_ready as guidance_unit_sight_ready
 from belief.sight_head import SightHead, advance_sight_head, head_body_direction
 from belief.speech_worker import SpeechWorker
 from belief.tasks import TaskStore
-from belief.terrain_ahead import TerrainGrid, build_terrain_relay, compose_terrain_grid
+from belief.terrain_ahead import (
+    MAX_TERRAIN_POINTS,
+    TerrainGrid,
+    build_terrain_relay,
+    compose_terrain_grid,
+)
 from belief.tool_api import BRAIN_TOOLS_BY_NAME, ToolContext, ToolObservation
 from belief_truth_log import BeliefTruthLogWriter
 from connection_reporter import ConnectionReporter
@@ -281,9 +286,13 @@ from group_trace_log import GroupTraceLogWriter
 from mission_memory import admission, marks
 from mission_memory import query as mission_memory_query
 from mission_memory.admission import FiredOnTracker, LostContactTracker
-from mission_memory.entries import MarkPayload
+from mission_memory.entries import Entry, MarkPayload
 from mission_memory.log import MissionMemoryLogWriter
-from mission_memory.mark_geometry import offset_from_mark, resolve_snail
+from mission_memory.mark_geometry import (
+    offset_from_mark,
+    point_in_built_region,
+    resolve_snail,
+)
 from mission_memory.store import MissionMemory
 from mission_reading_client import MissionInterpreterClient
 from perception.association import PLAYER_BUBBLE_RADIUS_M, SightCone
@@ -476,6 +485,26 @@ COMMAND_RESET_CONFIRM_TIMEOUT_S: Final[float] = tuning.real(
 _EXPECTED_AREA_HOLD_DEADLINE_S: Final[float] = (
     GLASS_BUDGET_PER_CYCLE_S + SCAN_CYCLE_PERIOD_S + 1.0
 )
+
+
+#: Mark elevation (user direction, 2026-12-13) -- how long a mark keeps
+#: asking DCS for its ground height before giving up (wall seconds). DCS
+#: answers about once a second, so this is many tries; past it the mark
+#: simply stays without a height rather than holding a terrain slot for
+#: the rest of the mission. Bookkeeping, not a behaviour tunable: it does
+#: not change what Petrovich sees, says or does.
+MARK_ELEVATION_GIVE_UP_S = 30.0
+
+
+@dataclass(frozen=True, slots=True)
+class PendingMarkHeight:
+    """One mark waiting for DCS's ground height: the mark entry as
+    written, its point rounded to the wire's whole metres, and when it
+    was first queued (wall clock, `MARK_ELEVATION_GIVE_UP_S`)."""
+
+    mark: Entry
+    point: tuple[int, int]
+    queued_wall: float
 
 
 @dataclass
@@ -875,6 +904,26 @@ class ConsolePerceptionRunner:
         default_factory=dict, init=False, repr=False
     )
     _terrain_seq: int = field(default=0, init=False, repr=False)
+
+    #: Mark elevation (user direction, 2026-12-13): marks still waiting
+    #: for DCS's own ground height, oldest first. Each poll their points
+    #: ride after the flight law's own grid on the same terrain-points
+    #: send (`_compose_and_relay_terrain`); `_terrain_mark_sent` remembers
+    #: which marks went out under which `seq` (same ring as
+    #: `_terrain_sent`), and answered heights land in
+    #: `_mark_heights_answered` until `_apply_mark_elevations` writes them
+    #: into mission memory. All three are `default_factory` fields, so a
+    #: mission reset's `__init__` re-run clears them -- a pending mark from
+    #: the previous mission must never be written into the next one.
+    _mark_heights_pending: list[PendingMarkHeight] = field(
+        default_factory=list, init=False, repr=False
+    )
+    _terrain_mark_sent: dict[int, tuple[PendingMarkHeight, ...]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    _mark_heights_answered: list[tuple[PendingMarkHeight, float]] = field(
+        default_factory=list, init=False, repr=False
+    )
 
     #: R1-b (`plans/flight-lift-vector/performance-m3.md`, finding 2) --
     #: `GET /line_of_sight/latest` is fetched by two independent call
@@ -4779,6 +4828,85 @@ def _apply_ai_pilot_wheel_goal(
 _TERRAIN_SENT_KEEP = 8
 
 
+def queue_mark_elevation(runner: ConsolePerceptionRunner, mark: Entry) -> None:
+    """Ask DCS for a just-written mark's ground height (user direction,
+    2026-12-13). The mark is already in mission memory and already read
+    back; its height is added later, when DCS answers
+    (`_apply_mark_elevations`). Does nothing for an entry without a
+    position."""
+    if mark.pos is None:
+        return
+    runner._mark_heights_pending.append(
+        PendingMarkHeight(
+            mark=mark,
+            point=(round(mark.pos.x), round(mark.pos.z)),
+            queued_wall=time.time(),
+        )
+    )
+
+
+def _pending_mark_heights_to_send(
+    runner: ConsolePerceptionRunner, free_slots: int, now_wall: float
+) -> tuple[PendingMarkHeight, ...]:
+    """Drops marks that have asked longer than `MARK_ELEVATION_GIVE_UP_S`,
+    then returns the oldest pending marks that fit in `free_slots`. A mark
+    stays pending (and is re-sent every poll) until its answer is written
+    or it gives up -- one send can be lost, the next one carries it."""
+    pending = runner._mark_heights_pending
+    kept = [r for r in pending if now_wall - r.queued_wall <= MARK_ELEVATION_GIVE_UP_S]
+    for dropped in pending:
+        if dropped not in kept:
+            logger.info(
+                "mark %s: no DCS ground height within %.0f s, left without one",
+                getattr(dropped.mark.payload, "index", "?"),
+                MARK_ELEVATION_GIVE_UP_S,
+            )
+    runner._mark_heights_pending = kept
+    return tuple(kept[: max(free_slots, 0)])
+
+
+def _collect_mark_heights(
+    runner: ConsolePerceptionRunner,
+    sent: tuple[PendingMarkHeight, ...],
+    heights: list[object],
+) -> None:
+    """Joins the answer's heights past the flight grid back to the marks
+    sent under the same `seq`, index by index. A missing or non-finite
+    height (the Hook's "unknown") leaves that mark pending for the next
+    try. An answered mark leaves the pending list and is queued for
+    `_apply_mark_elevations`."""
+    for request, height in zip(sent, heights):
+        if request not in runner._mark_heights_pending:
+            continue
+        if (
+            height is None
+            or isinstance(height, bool)
+            or not isinstance(height, (int, float))
+            or not math.isfinite(height)
+        ):
+            continue
+        runner._mark_heights_pending.remove(request)
+        runner._mark_heights_answered.append((request, float(height)))
+
+
+def _apply_mark_elevations(
+    runner: ConsolePerceptionRunner, memory: MissionMemory
+) -> None:
+    """Writes every answered mark height into mission memory
+    (`marks.add_mark_elevation`: a replacement mark, same index, that
+    strikes the original). Runs on the poll thread, after the terrain
+    answer was read."""
+    answered = runner._mark_heights_answered
+    runner._mark_heights_answered = []
+    for request, height in answered:
+        if marks.add_mark_elevation(memory, request.mark, height) is None:
+            logger.warning(
+                "mark %s: DCS ground height %.1f m not written",
+                getattr(request.mark.payload, "index", "?"),
+                height,
+            )
+
+
 def _compose_and_relay_terrain(
     runner: ConsolePerceptionRunner,
     aircraft_client: AircraftLayerClient,
@@ -4818,8 +4946,21 @@ def _compose_and_relay_terrain(
     while len(runner._terrain_sent) > _TERRAIN_SENT_KEEP:
         del runner._terrain_sent[min(runner._terrain_sent)]
 
+    # Mark elevation (2026-12-13) -- pending marks ride AFTER the flight
+    # law's own points, in the slots the grid leaves free. `grid` itself
+    # keeps only the law's points, so `build_terrain_relay`'s index-wise
+    # zip stops before them and the law never reads a mark as ground ahead.
+    mark_requests = _pending_mark_heights_to_send(
+        runner, MAX_TERRAIN_POINTS - len(grid.points), time.time()
+    )
+    runner._terrain_mark_sent[grid.seq] = mark_requests
+    while len(runner._terrain_mark_sent) > _TERRAIN_SENT_KEEP:
+        del runner._terrain_mark_sent[min(runner._terrain_mark_sent)]
+
     try:
-        aircraft_client.post_terrain_points(grid.seq, grid.points)
+        aircraft_client.post_terrain_points(
+            grid.seq, grid.points + tuple(r.point for r in mark_requests)
+        )
     except AircraftLayerError:
         logger.warning("terrain-points push failed (continuing)", exc_info=True)
 
@@ -4836,6 +4977,12 @@ def _compose_and_relay_terrain(
     heights = terrain_answer.get("heights")
     if not isinstance(heights, list):
         return ""
+    if answered_grid is not None:
+        _collect_mark_heights(
+            runner,
+            runner._terrain_mark_sent.get(answer_seq, ()),
+            heights[len(answered_grid.points) :],
+        )
     received_wall = los.get("received_wall_clock_s")
     if (
         isinstance(received_wall, bool)
@@ -5477,6 +5624,7 @@ def _mark_ops_fn(
             enrichment=runner.enrichment,
         )
         assert isinstance(entry.payload, MarkPayload)
+        queue_mark_elevation(runner, entry)
         return {"ok": True, "index": entry.payload.index}
 
     def _write_target(contact_id: str) -> dict[str, object]:
@@ -5494,6 +5642,7 @@ def _mark_ops_fn(
         if entry is None:
             return {"ok": False, "reason": "NO_SUCH_CONTACT"}
         assert isinstance(entry.payload, MarkPayload)
+        queue_mark_elevation(runner, entry)
         return {"ok": True, "index": entry.payload.index}
 
     def target() -> dict[str, object]:
@@ -5559,6 +5708,7 @@ def _mark_ops_fn(
             enrichment=runner.enrichment,
         )
         assert isinstance(entry.payload, MarkPayload)
+        queue_mark_elevation(runner, entry)
         return {"ok": True, "index": entry.payload.index}
 
     def from_waypoint(origin_index: int) -> dict[str, object]:
@@ -5601,6 +5751,7 @@ def _mark_ops_fn(
             enrichment=runner.enrichment,
         )
         assert isinstance(entry.payload, MarkPayload)
+        queue_mark_elevation(runner, entry)
         return {"ok": True, "index": entry.payload.index}
 
     def fly_to(index: int) -> dict[str, object]:
@@ -5619,6 +5770,59 @@ def _mark_ops_fn(
             index, position, runner.enrichment.ownship, _mark_now_sim(runner)
         )
 
+    def add(x: int, z: int, label: str | None) -> dict[str, object]:
+        """`mark.add(coord, label)` -- a mark at a rule-given point, same
+        write and same DCS-height request as every spoken mark. Refuses a
+        point outside the loaded region (`"OFF_MAP"`)."""
+        if runner.world_model_conn is None or runner.theatre is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        region = load_only_region(runner.world_model_conn)
+        if region is None or not point_in_built_region(x, z, region):
+            return {"ok": False, "reason": "OFF_MAP"}
+        entry = marks.mark_point(
+            memory,
+            float(x),
+            float(z),
+            _mark_now_sim(runner),
+            theatre=runner.theatre,
+            phase=None,
+            enrichment=runner.enrichment,
+            label=label,
+        )
+        assert isinstance(entry.payload, MarkPayload)
+        queue_mark_elevation(runner, entry)
+        return {"ok": True, "index": entry.payload.index}
+
+    def get(index: int) -> dict[str, object]:
+        # Newest first: a mark that has received its DCS ground height is
+        # a replacement entry with the same index.
+        for entry in reversed(memory.entries):
+            if (
+                entry.kind == "mark"
+                and isinstance(entry.payload, MarkPayload)
+                and entry.payload.index == index
+                and entry.pos is not None
+            ):
+                return {
+                    "ok": True,
+                    "found": True,
+                    "index": index,
+                    "x": entry.pos.x,
+                    "z": entry.pos.z,
+                    "altitude": entry.pos.y,
+                    "label": entry.payload.label,
+                    "anchor": entry.payload.anchor,
+                }
+        return {"ok": True, "found": False}
+
+    def count() -> dict[str, object]:
+        indices = {
+            entry.payload.index
+            for entry in memory.entries
+            if entry.kind == "mark" and isinstance(entry.payload, MarkPayload)
+        }
+        return {"ok": True, "count": len(indices)}
+
     return MarkActionOps(
         here=here,
         target=target,
@@ -5628,6 +5832,9 @@ def _mark_ops_fn(
         from_waypoint=from_waypoint,
         snail=snail,
         fly_to=fly_to,
+        add=add,
+        get=get,
+        count=count,
     )
 
 
@@ -5686,7 +5893,10 @@ def _lookup_memory_entry_fn(
                 index = int(handle[len("MARK_") :])
             except ValueError:
                 return None
-            for entry in memory.entries:
+            # Newest first: a mark that has received its DCS ground height
+            # is a replacement entry with the same index (`marks.
+            # add_mark_elevation`); the original it struck is history.
+            for entry in reversed(memory.entries):
                 if (
                     entry.kind == "mark"
                     and isinstance(entry.payload, MarkPayload)
@@ -6899,6 +7109,9 @@ def _run_crew_text_poll_loop(
                                 runner.command_reset_epoch,
                                 runner.last_t_sim,
                             )
+                            # Mark elevation (2026-12-13) -- DCS heights the
+                            # terrain answer just carried for pending marks.
+                            _apply_mark_elevations(runner, mission_memory)
                             # BL-16 Stage 3b (section 3a) -- "a change
                             # into off in the same read" suppresses only
                             # the *accepted* half of this read's own
@@ -9041,6 +9254,7 @@ def main() -> None:
         console=crew_console,
         request_effector_write=_request_effector_write,
         now_sim=lambda: crew_runner.last_t_sim,
+        theatre=lambda: crew_runner.theatre,
     )
     rule_runtime = RuleRuntime(
         sandbox=rules_sandbox,

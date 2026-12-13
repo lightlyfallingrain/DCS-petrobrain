@@ -27,10 +27,15 @@ does."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, cast
 
+from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
+from dcs_coords.mgrs import mgrs_to_wgs84, wgs84_to_mgrs
+from dcs_coords.snail import MAX_DEPTH as SNAIL_MAX_DEPTH
+from dcs_coords.snail import dcs_to_snail, snail_to_dcs
 from perception.geometry import GeoPosition
 
 if TYPE_CHECKING:
@@ -47,6 +52,11 @@ if TYPE_CHECKING:
 #: (the same cap `say()` already enforces)," but nothing enforced it
 #: until this fix.
 MAX_SAY_LEN: Final[int] = 500
+
+#: DCS `x`/`z` bound, metres -- generous for every theatre map (the same
+#: +-2,000,000 `point.*` already accepts). The real off-map check is the
+#: loaded region's own extent, inside the `mark.add` closure.
+_COORD_LIMIT_M: Final[int] = 2_000_000
 
 
 @dataclass(frozen=True)
@@ -78,6 +88,14 @@ class MarkActionOps:
     snail: Callable[[str, str, str], dict[str, object]]
     #: `[[BL-20]]` Stage 6 -- "fly to mark N".
     fly_to: Callable[[int], dict[str, object]]
+    #: Lua mark access (user direction, 2026-12-13): `mark.add(coord,
+    #: label)` / `mark.get(index)` / `mark.count()`. Optional so an older
+    #: construction site keeps working; a missing closure answers
+    #: `"NOT_READY"`. `add` takes whole-metre DCS `(x, z)` and an optional
+    #: label; `get` answers `{"ok": True, "found": False}` for no such mark.
+    add: Callable[[int, int, str | None], dict[str, object]] | None = None
+    get: Callable[[int], dict[str, object]] | None = None
+    count: Callable[[], dict[str, object]] | None = None
 
 
 @dataclass
@@ -124,6 +142,10 @@ class ActionContext:
     #: for a bare `ActionContext` (`--print-rules`) -- `point.scan` then
     #: answers `"NOT_READY"`.
     now_sim: Callable[[], float | None] | None = None
+    #: The loaded theatre's name, read live (a mission restart can switch
+    #: theatre) -- what `coord` conversions (lat/lon, MGRS, snail) project
+    #: on. `None` (or a `None` answer) makes them answer `"NOT_READY"`.
+    theatre: Callable[[], str | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -145,9 +167,11 @@ class ActionParam:
     `Action.__post_init__` enforces that ordering."""
 
     name: str
-    kind: Literal["int", "str"] = "int"
-    lo: int = 0
-    hi: int = 0
+    #: `"real"` (2026-12-13, `coord.latlon`) -- a finite number checked
+    #: against `lo`/`hi` and passed on as a `float`, not rounded.
+    kind: Literal["int", "str", "real"] = "int"
+    lo: float = 0
+    hi: float = 0
     optional: bool = False
 
 
@@ -756,6 +780,35 @@ def _mark_fly_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, objec
     return ctx.mark_ops.fly_to(_int_arg(args, "index"))
 
 
+def _mark_add(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`mark.add(coord, label)` -- the Lua side (`engine._COORD_PRELUDE`)
+    unwraps the coordinate into whole-metre `x`/`z` before this runs."""
+    label = args["label"]
+    assert label is None or isinstance(label, str)
+    if label is not None and len(label) > MAX_SAY_LEN:
+        label = label[:MAX_SAY_LEN]
+    if ctx.mark_ops is None or ctx.mark_ops.add is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.add(_int_arg(args, "x"), _int_arg(args, "z"), label)
+
+
+def _mark_get(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`mark.get(index)` -- `{"found": False}` for no such mark (the Lua
+    side turns that into `nil`), else the mark's `x`/`z`, `altitude`
+    (DCS ground height, absent until DCS has answered), `label`,
+    `anchor`."""
+    if ctx.mark_ops is None or ctx.mark_ops.get is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.get(_int_arg(args, "index"))
+
+
+def _mark_count(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`mark.count()` -- how many marks exist this mission."""
+    if ctx.mark_ops is None or ctx.mark_ops.count is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.count()
+
+
 #: `mark.*` (`plans/set-mark/plan.md` Stage 2) -- the pilot-pinned,
 #: numbered crew reference point ("mark N" / "unable, <why>"). Every
 #: action delegates to `ActionContext.mark_ops`'s closures (built in
@@ -774,6 +827,21 @@ def _mark_fly_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, objec
 #: guards, are the actual backstop (R5) regardless of this ceiling.
 MARK_ACTIONS: tuple[Action, ...] = (
     Action(name="here", params=(), invoke=_mark_here),
+    Action(
+        name="add",
+        params=(
+            ActionParam(name="x", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+            ActionParam(name="z", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+            ActionParam(name="label", kind="str", optional=True),
+        ),
+        invoke=_mark_add,
+    ),
+    Action(
+        name="get",
+        params=(ActionParam(name="index", lo=1, hi=9999),),
+        invoke=_mark_get,
+    ),
+    Action(name="count", params=(), invoke=_mark_count),
     Action(name="target", params=(), invoke=_mark_target),
     Action(
         name="target_referent",
@@ -856,8 +924,8 @@ _POINT_PARAMS: tuple[ActionParam, ...] = (
     # DCS x/z in metres -- generous for every theatre map (D5's "never
     # domain-tight" posture); alt_m is the point's altitude above sea
     # level, used as-is for every look angle.
-    ActionParam(name="x", lo=-2_000_000, hi=2_000_000),
-    ActionParam(name="z", lo=-2_000_000, hi=2_000_000),
+    ActionParam(name="x", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+    ActionParam(name="z", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
     ActionParam(name="alt_m", lo=-500, hi=9_000),
     ActionParam(name="radius_m", lo=1, hi=50_000),
 )
@@ -873,6 +941,148 @@ POINT_ACTIONS: tuple[Action, ...] = (
         name="sight",
         params=(*_POINT_PARAMS, ActionParam(name="label", kind="str", optional=True)),
         invoke=_point_sight,
+    ),
+)
+
+
+def _coord_theatre(ctx: ActionContext) -> str | None:
+    return ctx.theatre() if ctx.theatre is not None else None
+
+
+def _coord_latlon(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    try:
+        lat, lon = dcs_to_wgs84(theatre, _int_arg(args, "x"), _int_arg(args, "z"))
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return {"ok": True, "lat": lat, "lon": lon}
+
+
+def _coord_mgrs(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    try:
+        lat, lon = dcs_to_wgs84(theatre, _int_arg(args, "x"), _int_arg(args, "z"))
+        mgrs = wgs84_to_mgrs(lat, lon)
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return {"ok": True, "mgrs": mgrs}
+
+
+def _coord_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    try:
+        ref = dcs_to_snail(
+            theatre, _int_arg(args, "x"), _int_arg(args, "z"), _int_arg(args, "depth")
+        )
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return {"ok": True, "snail": ref}
+
+
+#: Longest MGRS/snail reference a rule may pass -- a 1 m MGRS is 18
+#: characters, a depth-10 snail 26; anything far longer is not one.
+_COORD_REF_MAX_LEN = 64
+
+
+def _dcs_result(theatre: str, lat: float, lon: float) -> dict[str, object]:
+    try:
+        x, z = wgs84_to_dcs(theatre, lat, lon)
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    if not (math.isfinite(x) and math.isfinite(z)):
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return {"ok": True, "x": x, "z": z}
+
+
+def _coord_from_latlon(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    lat, lon = args["lat"], args["lon"]
+    assert isinstance(lat, float) and isinstance(lon, float)
+    return _dcs_result(theatre, lat, lon)
+
+
+def _coord_ref_arg(args: dict[str, object]) -> str | None:
+    ref = args["ref"]
+    assert isinstance(ref, str)
+    return ref if len(ref) <= _COORD_REF_MAX_LEN else None
+
+
+def _coord_from_mgrs(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    ref = _coord_ref_arg(args)
+    if ref is None:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    try:
+        lat, lon = mgrs_to_wgs84(ref)
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return _dcs_result(theatre, lat, lon)
+
+
+def _coord_from_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    ref = _coord_ref_arg(args)
+    if ref is None:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    try:
+        x, z = snail_to_dcs(theatre, ref)
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    if not (math.isfinite(x) and math.isfinite(z)):
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return {"ok": True, "x": x, "z": z}
+
+
+_COORD_XZ: tuple[ActionParam, ...] = (
+    ActionParam(name="x", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+    ActionParam(name="z", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+)
+
+#: The conversions behind a Lua coordinate (`engine._COORD_PRELUDE`):
+#: `from_*` build one from lat/lon, MGRS or a full snail reference (into
+#: DCS `x`/`z`, the only form a coordinate holds); the rest are its
+#: getters. All through `dcs_coords`. **Not** in `ACTION_NAMESPACES`: a
+#: rule never calls these directly, only `coord.*` and a coordinate's
+#: own getters.
+COORD_CONVERSIONS: tuple[Action, ...] = (
+    Action(
+        name="from_latlon",
+        params=(
+            ActionParam(name="lat", kind="real", lo=-90.0, hi=90.0),
+            ActionParam(name="lon", kind="real", lo=-180.0, hi=180.0),
+        ),
+        invoke=_coord_from_latlon,
+    ),
+    Action(
+        name="from_mgrs",
+        params=(ActionParam(name="ref", kind="str"),),
+        invoke=_coord_from_mgrs,
+    ),
+    Action(
+        name="from_snail",
+        params=(ActionParam(name="ref", kind="str"),),
+        invoke=_coord_from_snail,
+    ),
+    Action(name="latlon", params=_COORD_XZ, invoke=_coord_latlon),
+    Action(name="mgrs", params=_COORD_XZ, invoke=_coord_mgrs),
+    Action(
+        name="snail",
+        params=(*_COORD_XZ, ActionParam(name="depth", lo=1, hi=SNAIL_MAX_DEPTH)),
+        invoke=_coord_snail,
     ),
 )
 
