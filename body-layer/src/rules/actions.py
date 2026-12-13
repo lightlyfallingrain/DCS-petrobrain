@@ -84,7 +84,7 @@ class MarkActionOps:
     target_referent: Callable[[str | None, int | None], dict[str, object]]
     exists: Callable[[int], dict[str, object]]
     from_mark: Callable[[int, int, int], dict[str, object]]
-    from_waypoint: Callable[[int], dict[str, object]]
+    from_waypoint: Callable[[int, int, int], dict[str, object]]
     snail: Callable[[str, str, str], dict[str, object]]
     #: `[[BL-20]]` Stage 6 -- "fly to mark N".
     fly_to: Callable[[int], dict[str, object]]
@@ -96,6 +96,25 @@ class MarkActionOps:
     add: Callable[[int, int, str | None], dict[str, object]] | None = None
     get: Callable[[int], dict[str, object]] | None = None
     count: Callable[[], dict[str, object]] | None = None
+
+
+@dataclass(frozen=True)
+class WaypointActionOps:
+    """`plans/waypoints/plan.md` Stage 3 -- the closures `WAYPOINT_ACTIONS`
+    call, built in `body.py` over the live mission waypoints (same
+    "closure built in `body.py`, held on `ActionContext`" shape as
+    `MarkActionOps`).
+
+    Raw `get` dict contract: `{"ok": True, "found": False}` for no such
+    waypoint, else `{"ok": True, "found": True, "index", "x", "z",
+    "altitude" (DCS ground height or None), "label",
+    "planned_altitude_m", "planned_altitude_ref", "speed_mps", "tot",
+    "notes", "action"}`. `fly_to` answers like `mark.fly_to`
+    (`heading_deg`, `already_there`) or the reason `"NO_SUCH_WAYPOINT"`."""
+
+    get: Callable[[int], dict[str, object]]
+    count: Callable[[], dict[str, object]]
+    fly_to: Callable[[int], dict[str, object]]
 
 
 @dataclass
@@ -135,6 +154,11 @@ class ActionContext:
     #: `--print-rules`'s own standalone load) -- every `mark.*` action
     #: degrades to `"NOT_READY"` rather than crashing in that case.
     mark_ops: MarkActionOps | None = None
+    #: `plans/waypoints/plan.md` Stage 3 -- the mission-waypoint
+    #: closures behind `waypoint.*`, built in `body.py` the same way
+    #: `mark_ops` is. `None` for a bare `ActionContext` -- every
+    #: `waypoint.*` action then answers `"NOT_READY"`.
+    waypoint_ops: WaypointActionOps | None = None
     #: The current sim time for an action that registers a task
     #: (`point.scan`) -- `runner.last_t_sim`, read live by a closure built
     #: in `body.py` (same posture as `_mark_now_sim`: actions run on the
@@ -752,13 +776,16 @@ def _mark_from_mark(ctx: ActionContext, args: dict[str, object]) -> dict[str, ob
 def _mark_from_waypoint(
     ctx: ActionContext, args: dict[str, object]
 ) -> dict[str, object]:
-    """D10 -- always `{"ok": false, "reason": "NO_WAYPOINTS"}` until
-    `[[BL-B143]]`; `ctx.mark_ops` is still consulted (rather than
-    hardcoding the stub here) so a later `[[BL-B143]]` build only has to
-    change the `body.py` closure, not this wrapper."""
+    """`mark.from_waypoint(origin_index, bearing_deg, distance_m)` --
+    an offset from a waypoint (`[[BL-B143]]`), like `_mark_from_mark`
+    but originating at a mission waypoint."""
     if ctx.mark_ops is None:
         return {"ok": False, "reason": "NOT_READY"}
-    return ctx.mark_ops.from_waypoint(_int_arg(args, "origin_index"))
+    return ctx.mark_ops.from_waypoint(
+        _int_arg(args, "origin_index"),
+        _int_arg(args, "bearing_deg"),
+        _int_arg(args, "distance_m"),
+    )
 
 
 def _mark_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
@@ -867,7 +894,11 @@ MARK_ACTIONS: tuple[Action, ...] = (
     ),
     Action(
         name="from_waypoint",
-        params=(ActionParam(name="origin_index", lo=1, hi=9999),),
+        params=(
+            ActionParam(name="origin_index", lo=0, hi=9999),
+            ActionParam(name="bearing_deg", lo=0, hi=359),
+            ActionParam(name="distance_m", lo=0, hi=1_000_000),
+        ),
         invoke=_mark_from_waypoint,
     ),
     Action(
@@ -883,6 +914,47 @@ MARK_ACTIONS: tuple[Action, ...] = (
         name="fly_to",
         params=(ActionParam(name="index", lo=1, hi=9999),),
         invoke=_mark_fly_to,
+    ),
+)
+
+
+def _waypoint_get(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`waypoint.get(index)` -- see `WaypointActionOps` for the raw
+    dict contract (the Lua side, `engine._COORD_PRELUDE`, rewraps it)."""
+    if ctx.waypoint_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.waypoint_ops.get(_int_arg(args, "index"))
+
+
+def _waypoint_count(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`waypoint.count()` -- how many waypoints the mission has."""
+    if ctx.waypoint_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.waypoint_ops.count()
+
+
+def _waypoint_fly_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`waypoint.fly_to(index)` -- like `mark.fly_to`."""
+    if ctx.waypoint_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.waypoint_ops.fly_to(_int_arg(args, "index"))
+
+
+#: `waypoint.*` (`plans/waypoints/plan.md` Stage 3) -- read-only access
+#: to the mission's waypoints (waypoint 0 is the mission start, hence
+#: `lo=0` where mark bounds are `lo=1`). No write action exists: only
+#: the mission interpreter sets waypoints.
+WAYPOINT_ACTIONS: tuple[Action, ...] = (
+    Action(
+        name="get",
+        params=(ActionParam(name="index", lo=0, hi=9999),),
+        invoke=_waypoint_get,
+    ),
+    Action(name="count", params=(), invoke=_waypoint_count),
+    Action(
+        name="fly_to",
+        params=(ActionParam(name="index", lo=0, hi=9999),),
+        invoke=_waypoint_fly_to,
     ),
 )
 
@@ -1092,5 +1164,6 @@ ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
     "flight": FLIGHT_ACTIONS,
     "effector": EFFECTOR_ACTIONS,
     "mark": MARK_ACTIONS,
+    "waypoint": WAYPOINT_ACTIONS,
     "point": POINT_ACTIONS,
 }

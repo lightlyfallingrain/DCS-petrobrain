@@ -30,7 +30,15 @@ def _fake_mark_ops(
     from_mark_result: dict[str, object] | None = None,
     snail_result: dict[str, object] | None = None,
     fly_to_result: dict[str, object] | None = None,
+    from_waypoint_calls: list[tuple[int, int, int]] | None = None,
 ) -> MarkActionOps:
+    def from_waypoint(
+        origin_index: int, bearing_deg: int, distance_m: int
+    ) -> dict[str, object]:
+        if from_waypoint_calls is not None:
+            from_waypoint_calls.append((origin_index, bearing_deg, distance_m))
+        return {"ok": True, "index": 4}
+
     return MarkActionOps(
         here=lambda: {"ok": True, "index": here_index},
         target=lambda: target_result or {"ok": True, "index": 2},
@@ -41,7 +49,7 @@ def _fake_mark_ops(
         from_mark=lambda origin_index, bearing_deg, distance_m: (
             from_mark_result or {"ok": True, "index": 3}
         ),
-        from_waypoint=lambda origin_index: {"ok": False, "reason": "NO_WAYPOINTS"},
+        from_waypoint=from_waypoint,
         snail=lambda letter1, letter2, digits: snail_result or {"ok": True, "index": 4},
         # `[[BL-20]]`, `plans/use-marks/plan.md` Stage 6 -- this test
         # file predates `mark.fly_to`; this fake exists only so
@@ -189,14 +197,21 @@ def test_snail_not_on_map_speaks_unable(tmp_path: Path) -> None:
     assert outcome.lines == ["Unable, not on this map."]
 
 
-def test_from_waypoint_always_unable_no_waypoints(tmp_path: Path) -> None:
-    ctx = ActionContext(console=_console(), mark_ops=_fake_mark_ops())
+def test_from_waypoint_passes_three_args(tmp_path: Path) -> None:
+    calls: list[tuple[int, int, int]] = []
+    ctx = ActionContext(
+        console=_console(), mark_ops=_fake_mark_ops(from_waypoint_calls=calls)
+    )
     sandbox = RuleSandbox()
-    rule_body = "local r = mark.from_waypoint(1)\nreturn"
+    rule_body = (
+        "local r = mark.from_waypoint(0, 90, 2000)\n"
+        'say("mark " .. digits(r.index) .. ".")'
+    )
     rule_set = _load(tmp_path, rule_body, ctx, sandbox)
     outcome = run_rule(rule_set, "probe_mark", None, sandbox)
     assert outcome.error is False
-    assert outcome.lines == ["Unable, no waypoints yet."]
+    assert outcome.lines == ["mark 4."]
+    assert calls == [(0, 90, 2000)]
 
 
 def test_mark_ops_none_degrades_every_action_to_not_ready(tmp_path: Path) -> None:

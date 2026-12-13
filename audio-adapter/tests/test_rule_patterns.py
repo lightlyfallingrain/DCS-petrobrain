@@ -995,6 +995,19 @@ class TestQuantitySlot:
         return match_pattern(elements, _words(text))
 
     @pytest.mark.parametrize(
+        "text",
+        ["scan waypoint zero", "scan waypoint oh", "scan waypoint 0"],
+    )
+    def test_waypoint_zero_is_index_zero(self, text: str) -> None:
+        """`[[BL-B143]]` -- waypoint 0 is the mission start location, so
+        "waypoint zero" (and a recognizer's "oh" or "0") must reach the
+        rule as index 0, not fail to match."""
+        elements = parse_pattern(
+            "scan waypoint <index:quantity> [radius <radius:distance>]"
+        )
+        assert match_pattern(elements, _words(text)) == {"index": 0}
+
+    @pytest.mark.parametrize(
         ("text", "value"),
         [
             ("three hundred twenty", 320),

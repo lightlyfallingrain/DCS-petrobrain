@@ -271,6 +271,43 @@ def test_unreadable_snail_is_refused(
     assert rows[1].mgrs is None and rows[1].snail is None
 
 
+def test_rows_carry_resolved_positions(
+    world_client: WorldModelClient,
+) -> None:
+    """Extended from the S2-P1 packet's packet-specified test.
+    Row 0 (WP0) gets x/y from wp0 dict; resolved rows get their own x/y."""
+    rows = recompute_nav_table(
+        [
+            NavEditWaypoint(place_name="Hama", mgrs="36S YD 64649 79320"),
+            NavEditWaypoint(place_name="Sukhoi", mgrs="36S YD 81000 91000"),
+        ],
+        _WP0,
+        world_client,
+        _WP0_MGRS,
+    )
+    assert (rows[0].x, rows[0].y) == (float(_WP0["x"]), float(_WP0["y"]))
+    assert isinstance(rows[1].x, float)
+    assert isinstance(rows[1].y, float)
+    # Their place names are carried through
+    assert rows[0].place_name == "Home Base"
+    assert rows[1].place_name == "Hama"
+
+
+def test_error_row_has_no_position(
+    world_client: WorldModelClient,
+) -> None:
+    """A row that cannot be resolved has x None and y None."""
+    rows = recompute_nav_table(
+        [NavEditWaypoint(place_name="Bad", mgrs="INVALID")],
+        _WP0,
+        world_client,
+        _WP0_MGRS,
+    )
+    assert rows[1].x is None
+    assert rows[1].y is None
+    assert rows[1].error is not None
+
+
 def test_typed_snail_deeper_than_shown_places_at_its_own_depth(
     world_client: WorldModelClient,
 ) -> None:

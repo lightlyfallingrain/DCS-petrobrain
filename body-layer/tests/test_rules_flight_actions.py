@@ -161,7 +161,8 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
     `mark_here`/`mark_target`/`set_mark_from`/`set_mark_snail` are
     `marks.lua`'s four rules (`plans/set-mark/plan.md` Stage 5);
     `fly_to_mark` is that same file's `[[BL-20]]` Stage 6 addition, and
-    `scan_mark` its 2026-12-13 one ("scan mark N [radius <distance>]")."""
+    `scan_mark` its 2026-12-13 one ("scan mark N [radius <distance>]").
+    `scan_waypoint`/`fly_to_waypoint` are `waypoints.lua`'s two rules (`plans/waypoints/plan.md` Stage 3, `[[BL-B143]]`)."""
     sandbox = RuleSandbox()
     ctx = ActionContext(console=CrewConsole(store=ContactStore()))
     rule_set = RuleSet.load(DEFAULT_RULES_DIR, sandbox, ACTION_NAMESPACES, ctx)
@@ -198,6 +199,8 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
         "set_mark_snail",
         "fly_to_mark",
         "scan_mark",
+        "scan_waypoint",
+        "fly_to_waypoint",
     }
 
 

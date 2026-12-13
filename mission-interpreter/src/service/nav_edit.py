@@ -82,11 +82,14 @@ MAX_LEG_KM = 1000.0
 class NavEditRow:
     """One recomputed row -- same shape `schema.pilot_brief_page.
     _nav_table` already produces (`index`/`place_name`/`true_bearing_deg`/
-    `distance_m`/`mgrs`) plus `error`. `error` is set, with every other
-    field but `index`/`place_name` left `None`, exactly when this row's
-    own position could not be resolved -- `static/index.html` renders
-    that distinctly from an ordinary blank cell (plan amendment, Finding
-    1: a dash alone does not say "refused", only "not computed")."""
+    `distance_m`/`mgrs`) plus `error` and the resolved planar position
+    `x`/`y` in DCS-native metres (metres above the origin, `x` = northing,
+    `y` = easting; see `world-model/research/2026-09-02-m1-coordinate-transform.md`).
+    `error` is set, with every other field but `index`/`place_name` left
+    `None`, exactly when this row's own position could not be resolved --
+    `static/index.html` renders that distinctly from an ordinary blank
+    cell (plan amendment, Finding 1: a dash alone does not say "refused",
+    only "not computed")."""
 
     index: int
     place_name: str | None
@@ -97,6 +100,10 @@ class NavEditRow:
     #: The position as a snail reference (`coords.SNAIL_DEPTH` levels, or
     #: as typed for a snail-defined row); `None` exactly when `mgrs` is.
     snail: str | None = None
+    #: DCS-native planar coordinates from resolution, `x` = northing, `y` =
+    #: easting; `None` when `error` is set.
+    x: float | None = None
+    y: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +149,8 @@ def recompute_nav_table(
             mgrs=wp0_mgrs,
             error=None,
             snail=position_to_snail(world_client.theatre, wp0_x, wp0_y),
+            x=wp0_x,
+            y=wp0_y,
         )
     ]
 
@@ -190,6 +199,8 @@ def recompute_nav_table(
                 error=None,
                 snail=resolved.snail
                 or position_to_snail(world_client.theatre, resolved.x, resolved.y),
+                x=resolved.x,
+                y=resolved.y,
             )
         )
         context_mgrs = resolved.mgrs
