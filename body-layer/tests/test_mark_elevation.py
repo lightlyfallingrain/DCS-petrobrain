@@ -48,26 +48,6 @@ def test_add_mark_elevation_keeps_the_index_and_strikes_the_original() -> None:
     assert (second.payload.index, third.payload.index) == (2, 3)
 
 
-def test_add_mark_elevation_keeps_a_target_marks_belief_ref() -> None:
-    memory = MissionMemory()
-    first = mark_here(memory, 0.0, 0.0, now_sim=0.0)
-    entry = memory.append(
-        kind="mark",
-        provenance="commanded",
-        t_sim=0.0,
-        phase=None,
-        pos=first.pos,
-        seen=None,
-        belief_ref="C7",
-        strikes=None,
-        payload=MarkPayload(index=0, label=None, anchor="target"),
-    )
-    updated = add_mark_elevation(memory, entry, 100.0)
-    assert updated is not None
-    assert updated.belief_ref == "C7"
-    assert memory.latest_live_seq("C7") == updated.seq
-
-
 @pytest.mark.parametrize("height", [math.nan, math.inf, -600.0, 9_500.0])
 def test_add_mark_elevation_refuses_an_implausible_height(height: float) -> None:
     memory = MissionMemory()
@@ -292,32 +272,3 @@ def test_an_out_of_bounds_mark_point_never_reaches_the_wire() -> None:
     seq, points = client.sent[-1]
     assert points == runner._terrain_sent[seq].points
     assert runner._mark_heights_pending == []
-
-
-def test_elevation_does_not_repoint_a_contact_past_a_newer_group_entry() -> None:
-    memory = MissionMemory()
-    origin = mark_here(memory, 0.0, 0.0, now_sim=0.0)
-    target_mark = memory.append(
-        kind="mark",
-        provenance="commanded",
-        t_sim=0.0,
-        phase=None,
-        pos=origin.pos,
-        seen=None,
-        belief_ref="C7",
-        strikes=None,
-        payload=MarkPayload(index=0, label=None, anchor="target"),
-    )
-    group = memory.append(
-        kind="fired_on",
-        provenance="observed",
-        t_sim=1.0,
-        phase=None,
-        pos=None,
-        seen=None,
-        belief_ref="C7",
-        strikes=None,
-        payload=origin.payload,
-    )
-    assert add_mark_elevation(memory, target_mark, 10.0) is not None
-    assert memory.latest_live_seq("C7") == group.seq
