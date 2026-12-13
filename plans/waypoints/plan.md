@@ -9,9 +9,10 @@ agents."*), so no Architect pass and no Plan Aligner pass; the goal check is
 Inputs: `body-layer/ROADMAP/BL-B143.md` (user answers 2026-12-13, verbatim),
 `plans/waypoints/alignment.md`, `mission-interpreter/ROADMAP/MI-9.md` Stage 2 outline.
 
-## Amendment 1 — 2026-12-13, user review of the first draft
+**The current design is "Design" and "Stages" below.** The amendments record how it got there, in
+the user's words; where an amendment and the design differ, the later amendment wins.
 
-User, verbatim:
+## Amendment 1 — 2026-12-13, user review of the first draft
 
 > *"Version numbers: no.*
 > *- MI can delete the whole waypoint set and batch send new set. That is all. No versioning, no
@@ -28,69 +29,76 @@ User, verbatim:
 >
 > *3 - ok"*
 
-What changed from the first draft:
-
-- **Direction reversed: MI pushes, body-layer receives.** body-layer gets two endpoints
-  (delete-all, set-batch); MI calls them. No waypoint poll in body-layer, no waypoint read endpoint
-  on MI.
-- **No run id, no revision, no stored copy in MI.** body-layer holds whatever was last set.
-- **Altitude and speed stay empty**, like time on target, notes and action. The route read is not
-  extended.
-- **Brief page unchanged.** No Send button and no new columns in this item, so the pilot-edited
-  route reaching Petrovich is **not** in this item (see open question Q1).
-- **No off-map handling.** The first draft's U3 is withdrawn.
-- Stage 3 (using waypoints) stands as drafted.
-
-## Amendment 2 — 2026-12-13, open questions answered
-
-User, verbatim, to the main loop's Q1–Q5:
+## Amendment 2 — 2026-12-13, open questions Q1–Q5
 
 > *"Q1 - yes, stage 2 / Q2 - nothing / Q3 - clear at restart / Q4 - as recommended / Q5 - bind to
 > LAN"*
 
-| | question | answer, as applied |
-|---|---|---|
-| Q1 | the pilot-edited route never reaches Petrovich in this item | intended; it stays **MI-9 Stage 2**, not absorbed here |
-| Q2 | acknowledgement after a send | **nothing**: no spoken line, no `route_updated` event, no `when.event`, in this item |
-| Q3 | stale list if MI is slow or down at a restart | body-layer **clears its list on its own mission-start event**, before the PUT |
-| Q4 | how MI finds body-layer | new `petrobrain.env` variable (body-layer host:port); a new small HTTP listener in body-layer, not the debug API |
-| Q5 | listener bind address | **LAN**, not localhost |
+Q1 asked whether the pilot-edited route reaching Petrovich was out of this item. The main loop read
+"yes, stage 2" as "stays on MI-9 Stage 2"; **the user meant this plan's Stage 2** (corrected in
+amendment 3). Q2: no acknowledgement, no event. Q3: body-layer clears its list at mission start.
+Q4: a `petrobrain.env` variable for body-layer's address and a new small listener in body-layer,
+not the debug API. Q5: the listener binds to the LAN.
+
+## Amendment 3 — 2026-12-13, what triggers a send
+
+Reading the code showed that body-layer only sends the `.miz` to MI when MI has no reading for that
+key, so "MI sends after the PUT" would never fire on a restart. User, verbatim:
+
+> *"MI sends when player pushes send -button. No other logic."*
+
+and, to the follow-up (1: the Send button is a brief-page change; 2: what Petrovich holds before
+the first Send):
+
+> *"1 - yes. I'll instruct that later. / 2 - second"*
+
+So:
+
+- **MI sends only on the pilot's Send.** MI gets one endpoint the page calls; MI resolves the page's
+  list and pushes it to body-layer. No send at mission start, no trigger from body-layer.
+- **The Send button itself is not built yet**: the user will give the page instructions later. This
+  plan builds everything behind it.
+- **Before the first Send, body-layer loads the `.miz` route it already holds** from today's
+  briefing fetch (`MissionReading.route`), at mission start and after a restart. A Send replaces
+  it. That is the "reset to DCS data" of the 2026-12-13 answers.
 
 ## What the pilot gets
 
 - From mission start, Petrovich knows the mission's route as **WP0..WPn** (WP0 = start location).
+- After Send on the brief page (button to come), he knows exactly the page's list. He says nothing.
 - He can use any waypoint the way he uses a mark: **"set mark from waypoint N, bearing B, D"**,
   **"scan waypoint N [radius R]"**, **"fly to waypoint N"** (heading only).
 - No spoken way to set, edit or delete a waypoint. He never tracks which waypoint is next.
 - After a DCS mission restart he is back on the mission file's route.
 
-## Design overview (diagrams)
+## Design
 
 ### Who owns what
 
 ```mermaid
 flowchart LR
-  subgraph MI["mission-interpreter (only writer)"]
-    RR[".miz route read<br/>WP0..n, x/z, place name"]
-    SEND["waypoint sender"]
-    RR --> SEND
+  subgraph MI["mission-interpreter"]
+    PAGE["Brief page<br/>Send button (later)"]
+    SW["POST /missions/{key}/send-waypoints<br/>resolve rows (nav-edit resolver)"]
+    SND["waypoint sender"]
+    PAGE --> SW --> SND
   end
-  subgraph BL["body-layer (holds the list)"]
-    API["HTTP: DELETE /waypoints<br/>POST /waypoints (batch)"]
-    WL["WaypointList (belief state)<br/>points + DCS ground height"]
-    TER["terrain relay<br/>(same as mark heights)"]
-    LUA["Lua rules (read-only)<br/>waypoint.get/count/fly_to<br/>mark.from_waypoint"]
+  subgraph BL["body-layer"]
+    API["waypoint listener (LAN)<br/>DELETE /waypoints<br/>POST /waypoints"]
+    WL["WaypointList (belief state)"]
+    RD["MissionReading.route<br/>(existing briefing fetch)"]
+    TER["terrain relay<br/>(mark heights)"]
+    LUA["Lua rules (read-only)"]
   end
-  SEND -->|"delete all, then set batch"| API --> WL
+  SND -->|"delete all, set batch"| API --> WL
+  RD -->|"mission start: load .miz route"| WL
   WL <-->|"land.getHeight per point"| TER
   WL --> LUA
 ```
 
-MI is the only writer (user: *"MI can delete / set flight waypoints ... user has no direct access"*).
-This is an HTTP/JSON call across the subproject boundary, the project's default seam; it is the
-first time MI calls body-layer (today body-layer only calls MI), so MI needs body-layer's address
-from `run-scripts/petrobrain.env`. Mission-phase anchoring (`belief.mission_phase`,
-`MissionReading.route`) is **not touched** (BL-B143).
+MI → body-layer is an HTTP/JSON call across the subproject boundary, the project's default seam. It
+is the first call in that direction (today body-layer only calls MI). Mission-phase anchoring
+(`belief.mission_phase`) is **not touched** (BL-B143).
 
 ### What happens when
 
@@ -99,72 +107,90 @@ sequenceDiagram
   participant DCS
   participant BL as body-layer
   participant MI
+  participant Page as Brief page
   DCS->>BL: mission start (BL-15)
-  BL->>MI: PUT /missions/{key} (existing)
-  MI->>MI: read .miz route
+  BL->>BL: clear waypoint list
+  BL->>MI: existing route fetch (unchanged)
+  MI-->>BL: route
+  BL->>BL: load .miz route as WP0..n, ask DCS ground heights
+  Page->>MI: Send (pilot)
+  MI->>MI: resolve rows; any row unresolved → refuse, nothing sent
   MI->>BL: DELETE /waypoints
   MI->>BL: POST /waypoints [WP0..n]
-  BL->>BL: replace list, ask DCS ground heights
-  Note over BL: pilot: "scan waypoint 2" → looks at ground at WP2
+  BL->>BL: replace list, ask DCS ground heights (silent)
   DCS->>BL: mission restart
-  BL->>BL: clear waypoint list (Q3)
-  BL->>MI: PUT /missions/{key}
-  MI->>BL: DELETE + POST (mission route again)
+  BL->>BL: clear; then .miz route again when the fetch answers
 ```
 
-### Waypoint record (mark structure + extra fields)
+### Wire format (MI → body-layer)
 
-| field | set from | notes |
-|---|---|---|
-| `index` | batch order, 0..n | WP0 = first route point (start location); 0-based everywhere |
-| `x`, `z` | MI | DCS-native, like a mark |
-| `ground_y` | **body-layer**, DCS `land.getHeight` | as a mark's; `None` until DCS answers |
-| `label` | MI `place_name` | same role as a mark's label |
-| `altitude_m`, `altitude_ref` | empty | field exists, not filled (user: *"leave empty"*) |
-| `speed_mps` | empty | field exists, not filled |
-| `tot` | empty | user: *"not used yet, leave empty"* |
-| `notes` | empty | user: *"start empty, for me to write"* |
-| `action` | empty | user: *"empty by default, my wording"* |
+`POST /waypoints`, body a JSON array in waypoint order; the array position is the waypoint number
+(index 0 = WP0):
+
+```json
+[{"x": -281000.0, "z": 647000.0, "label": "Hama",
+  "altitude_m": null, "altitude_ref": null, "speed_mps": null,
+  "tot": null, "notes": null, "action": null}]
+```
+
+- `x`, `z`: DCS-native metres, required, finite. (MI's own route calls the second coordinate `y`.)
+- `label`: string or null (MI's `place_name`).
+- `altitude_m`, `speed_mps`: number or null. `altitude_ref`: `"BARO"`, `"RADIO"` or null.
+  `tot`, `notes`, `action`: string or null. **MI sends null for all of them in this item.**
+- `DELETE /waypoints`: no body. Both answer `200 {"ok": true, "count": n}`; bad input `400`, list
+  unchanged.
+- Caps: 100 points, 1 MB body, strings cut at 200 characters.
+
+### Waypoint record
+
+| field | from the `.miz` route (mission start) | from Send | notes |
+|---|---|---|---|
+| `index` | route point index | array position | 0-based everywhere; WP0 = start location |
+| `x`, `z` | route point | MI-resolved row | DCS-native, like a mark |
+| `ground_y` | DCS `land.getHeight` | DCS `land.getHeight` | as a mark's; `None` until DCS answers |
+| `label` | `place_name` | row place name | same role as a mark's label |
+| `altitude_m`, `altitude_ref`, `speed_mps`, `tot`, `notes`, `action` | `None` | `None` (wire carries them) | fields exist, not filled |
 
 ### Co-moving fields
 
-| state | delete-all | set batch | height answer |
-|---|---|---|---|
-| `points` | emptied | replaced | — |
-| `ground_y` per point | gone | all `None`, all asked | filled |
-| pending height requests | dropped (generation +1) | new generation queued | removed |
-| a running scan / fly-to on a waypoint | keeps its own point (E9) | keeps its own point | — |
+| state | mission start (BL-15 reset) | `.miz` route arrives | DELETE | POST | height answer |
+|---|---|---|---|---|---|
+| `points` | emptied | set from route, **once per mission start** | emptied | replaced | — |
+| `ground_y` | gone | all asked | gone | all asked | filled |
+| generation | +1 | +1 | +1 | +1 | — |
+| pending height requests | old generation dropped | queued | dropped | queued | removed |
+| running scan / fly-to on a waypoint | keeps its own point (E9) | same | same | same | — |
 
-A set batch on a non-empty list is treated as delete-then-set, so one call is enough if MI skips
-the delete.
+"Once per mission start": a later reading update (the full reading arriving after the route) must
+not overwrite a list the pilot has already sent.
 
 ## Stages
 
-### Stage 1 — body-layer receives and holds the list (body-layer)
+### Stage 1 — body-layer holds the list (body-layer)
 
-- `belief/waypoints.py`: `WaypointList`: immutable points, `clear()`, `set_all(points)`,
-  `get(n)`, `count()`, a generation number. State, not mission memory (mission memory is
-  append-only observation history; a waypoint list is a replaced plan).
-- A small HTTP listener in body-layer, bound to the **LAN** address/port from `petrobrain.env`
-  (Q4, Q5), separate from the debug API: `DELETE /waypoints`, `POST /waypoints` (JSON list; finite
-  numbers, point cap, body cap, text fields length-capped). Malformed input → `400`, list unchanged.
-- On body-layer's own mission-start event (BL-15), clear the list before the PUT to MI (Q3), so a
-  slow or absent MI never leaves the previous mission's waypoints in place.
-- No acknowledgement and no event on a set (Q2).
-- Ground heights: generalise the mark elevation relay (`PendingMarkHeight`) to carry waypoint
-  points too; a new generation drops the old requests.
-- Log each delete and set (count, first/last point) the way mission-start is logged.
-- Checks: unit tests for the endpoints, set/clear, generation and heights.
+- `belief/waypoints.py`: `Waypoint`, `WaypointList` (thread-safe: the listener thread writes, the
+  poll thread reads), `parse_waypoint_batch` for the wire format.
+- `waypoint_api.py`: the LAN listener (`DELETE /waypoints`, `POST /waypoints`), same shape as
+  `debug_api.py`; on only with `--waypoint-api-host`, default port 7805.
+- `body.py` wiring: start the listener; clear the list at the BL-15 reset; load the `.miz` route
+  once per mission start; ground heights through the mark height relay, generation-checked; log
+  every clear and set.
+- `run-scripts/run-body-layer.sh`: `--waypoint-api-host $BODY_LAYER_IP` when set.
 
-### Stage 2 — MI sends the mission route (mission-interpreter)
+### Stage 2 — MI sends on the pilot's Send (mission-interpreter)
 
-- After a `PUT /missions/{key}` has read the route, MI sends delete-all then the batch (x/z,
-  place name; extra fields empty) to body-layer's address. Fire-and-forget with a short timeout;
-  a failure is logged, never fails the PUT.
-- body-layer address from `petrobrain.env` (new variable); no address → nothing sent, logged once.
-- Checks: MI unit tests with a fake body-layer endpoint.
+- `NavEditRow` gains `x`/`y` (resolved position, `None` on an error row), so the resolver already
+  used by `nav-recompute` also yields positions.
+- `service/waypoint_sender.py`: rows → wire format; `DELETE` then `POST` to body-layer, short
+  timeout; returns ok / error text.
+- `POST /missions/{key}/send-waypoints`: same request body as `nav-recompute` (the page's non-WP0
+  rows); resolves with WP0 from the stored route; **any unresolved row → `400`, nothing sent**;
+  body-layer unreachable → `502` with the reason; success → `200 {"ok": true, "count": n}`.
+- `--body-layer-url`; `run-scripts/run-mission-interpreter.sh` passes
+  `http://$BODY_LAYER_IP:7805` when set. No URL → the endpoint answers `503`.
+- The Send button: **later, on the user's instructions.**
 
-Stages 1 and 2 can be built in parallel once Stage 1's JSON shape is fixed.
+Stages 1 and 2 can be built in parallel: the wire format above is the contract.
 
 ### Stage 3 — using waypoints (body-layer rules and actions)
 
@@ -180,26 +206,33 @@ Stages 1 and 2 can be built in parallel once Stage 1's JSON shape is fixed.
   "no waypoints yet".
 - Check that the speech slot hears **"waypoint zero"** (audio-adapter quantity parsing).
 - Command map redraw (`/command-map`).
-- Checks: rule tests with a fake list, WP0 throughout.
+
+## Decisions taken by the main loop (local, reversible)
+
+- **A Send with any unresolved row is refused whole.** Sending a list with a hole would renumber
+  every later waypoint; the page already shows the error row.
+- **Port 7805, `BODY_LAYER_IP` env variable** (7803/7804 are body-layer's debug API and tools).
+- **The wire's array position is the waypoint number**; no `index` field to disagree with it.
 
 ## Risks
 
+- The page's Send button is not built; Stage 2 is testable only by `curl` until it is.
 - "Waypoint zero" recognition is unproven until Stage 3 checks it.
 - DCS ground height for ~10–20 points at once goes through the terrain channel that marks share;
-  a burst at mission start must not starve the flight law's own terrain points.
-- MI → body-layer is a new direction: body-layer gets its first non-debug inbound HTTP listener.
+  a burst must not starve the flight law's own terrain points.
+- body-layer gets its first non-debug inbound listener, on the LAN.
 
 ## Goal-check trace (`alignment.md`)
 
 | | how |
 |---|---|
-| E1 | Stage 2 sends the `.miz` route, WP0 first point |
-| E2 | **deferred to MI-9 Stage 2** (Q1) |
-| E3 | **deferred to MI-9 Stage 2**; this item says nothing on a set (Q2) |
+| E1 | Stage 1: `.miz` route loaded at mission start, WP0 first point |
+| E2 | Stage 2: Send replaces the whole list (button later) |
+| E3 | changed by the user: nothing is said on a set, at any time (Q2) |
 | E4 | Stage 3 `lo=0`, "unable, no waypoint N" |
 | E5 | Stage 1 ground height; Stage 3 scan uses `ground_y` only |
 | E6 | Stage 3 fly-to reuses the mark goal, no auto-advance |
-| E7 | Stage 1 clears on mission start (Q3); Stage 2 resends the `.miz` route on every PUT |
-| E8 | Stage 3 read-only Lua API; endpoints are MI's only |
+| E7 | Stage 1: clear at mission start, then the `.miz` route; a Send is never replayed |
+| E8 | Stage 3 read-only Lua API; only MI's Send writes |
 | E9 | Stage 3 fly-to and scan hold their start point |
 | E10 | Fields exist, empty, readable via `waypoint.get` |
