@@ -119,3 +119,45 @@ when.speech(
     end
   end
 )
+
+-- "scan mark N [radius <distance>]" (user, 2026-12-13): eyes on the
+-- mark, binoculars sweep a box of +-radius around it (`point.scan`, a
+-- standing scan -- "cancel scan" ends it). The look angle needs the
+-- mark's ground height, which DCS supplies ~1-2 s after the mark is set
+-- (`mark.get(...).altitude`); until then the scan is refused rather
+-- than aimed at a guessed height.
+local SCAN_MARK_DEFAULT_RADIUS_M = 500
+local SCAN_MARK_MAX_RADIUS_M = 50000 -- `point.scan`'s own radius ceiling
+
+when.speech(
+  "scan_mark",
+  "scan mark <index:quantity> [radius <radius:distance>]",
+  "always",
+  function(s)
+    local m = nil
+    if s.index >= 1 and s.index <= 9999 then
+      m = mark.get(s.index)
+    end
+    if m == nil then
+      say("unable, no mark " .. digits(s.index) .. ".")
+      return
+    end
+    if m.altitude == nil then
+      say("unable, mark " .. digits(s.index) .. " height not known yet.")
+      return
+    end
+    local radius = s.radius or SCAN_MARK_DEFAULT_RADIUS_M
+    if radius < 1 or radius > SCAN_MARK_MAX_RADIUS_M then
+      say("unable, radius out of range.")
+      return
+    end
+    local x, z = m.coord:dcs()
+    point.scan(
+      math.floor(x + 0.5),
+      math.floor(z + 0.5),
+      math.floor(m.altitude + 0.5),
+      math.floor(radius + 0.5)
+    )
+    say("scanning mark " .. digits(s.index) .. ".")
+  end
+)
