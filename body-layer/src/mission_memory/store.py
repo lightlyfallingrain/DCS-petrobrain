@@ -221,7 +221,14 @@ class MissionMemory:
             self._entries.append(entry)
             if strikes is not None:
                 self._struck_by[strikes] = seq
-            if belief_ref is not None:
+            if belief_ref is not None and (
+                replaced_mark_index is None
+                or self._latest_live.get(belief_ref) == strikes
+            ):
+                # A mark gaining its DCS height re-points the contact's
+                # latest entry only if that was the mark itself -- never
+                # over a group entry admission wrote for the same contact
+                # in between.
                 self._latest_live[belief_ref] = seq
             sink = self._sink
         # The sink write happens outside the lock -- file I/O should never
