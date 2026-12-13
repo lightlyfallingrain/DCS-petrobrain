@@ -140,8 +140,8 @@ Ahead:
   BL-17 2026-12-11; done for the three forms scoped — legacy fix, from-mark/waypoint
   bearing/distance, snail — `#needs-flight`; map-feature form and Petrovich-speaks-snail unbuilt)
 - [[BL-20]] — Use marks: scan around a mark (then keep it watched), fly to a mark (in progress —
-  fly to mark done 2026-12-12 on `main`, `#needs-flight`; scan mark paused on
-  `feature/bl20-use-marks`)
+  fly to mark done 2026-12-12 on `main`, `#needs-flight`; scan mark first cut — a Lua rule on
+  `point.scan` with DCS mark height — on `feature/scan-mark-rule`, watch/revisit still open)
 
 ## Backlog (body-layer)
 

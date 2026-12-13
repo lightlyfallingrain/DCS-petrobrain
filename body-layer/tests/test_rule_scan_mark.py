@@ -85,7 +85,7 @@ def test_scan_mark_default_radius() -> None:
     assert lines == ["scanning mark 3."]
     assert len(console.scans) == 1
     point, radius = console.scans[0]
-    assert (point.x, point.z, point.alt_m, radius) == (1000.0, -2001.0, 313.0, 500.0)
+    assert (point.x, point.z, point.alt_m, radius) == (1000.0, -2001.0, 313.0, 1000.0)
 
 
 def test_scan_mark_with_radius() -> None:

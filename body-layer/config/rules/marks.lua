@@ -126,7 +126,9 @@ when.speech(
 -- mark's ground height, which DCS supplies ~1-2 s after the mark is set
 -- (`mark.get(...).altitude`); until then the scan is refused rather
 -- than aimed at a guessed height.
-local SCAN_MARK_DEFAULT_RADIUS_M = 500
+-- 1 km by default -- the user's own number (`plans/use-marks/explore-notes.md`:
+-- "set default radius to 1 km, make it configurable"); edit it here.
+local SCAN_MARK_DEFAULT_RADIUS_M = 1000
 local SCAN_MARK_MAX_RADIUS_M = 50000 -- `point.scan`'s own radius ceiling
 
 when.speech(

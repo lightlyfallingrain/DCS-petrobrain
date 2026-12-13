@@ -673,8 +673,13 @@ Mission memory — the worth-remembering ledger (BL-8, `plans/bl8-mission-memory
   (Decision 3), driven by belief-state transitions once per poll, never by percepts or callouts.
   Holds the four tuning constants (`RESIGHT_MOVE_M`, `RESIGHT_MIN_INTERVAL_S`,
   `FIRED_ON_FOLD_WINDOW_S`, `GROUP_ENTRY_CONFIDENCE_FLOOR`).
-- `src/mission_memory/marks.py` — the commanded-mark path, `mark_here`/`mark_target`. Deliberately
-  does not share `admission.py`'s position-building helper — see that module's own docstring.
+- `src/mission_memory/marks.py` — the commanded-mark path (`mark_here`/`mark_target`/
+  `mark_offset`/`mark_snail`/`mark_point`), plus `add_mark_elevation`: DCS's ground height arrives
+  after the mark is set (`body.queue_mark_elevation` → the flight law's terrain-points send →
+  `_apply_mark_elevations`) and is written as a replacement mark, same index, that strikes the
+  original (`MissionMemory.append(keep_struck_mark_index=True)`). **A mark is not a contact**: a
+  target mark copies the contact's position and carries no `belief_ref`. Deliberately does not
+  share `admission.py`'s position-building helper — see that module's own docstring.
 - `src/mission_memory/query.py`, `src/mission_memory/tools.py` — the recall/query surface
   (`recall_memory`, `get_contact_history`'s memory-chain fold) and the brain-facing tool wrappers
   (`TOOL_SET` 15 → 17).
