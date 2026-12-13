@@ -1707,6 +1707,12 @@ def _active_gaze(
     commanded independently and coexist without this function needing to
     know a second kind exists.
 
+    **A `scan_point` task** (look at one fixed world location, `belief.
+    tasks.PendingIntent.point`) resolves to a `fixed_look_at` the same way
+    the attack-run branch does, recomputed from this poll's ownship pose.
+    It shares the "most recently created wins" rule with `scan_area`, so a
+    newer scan of either kind supersedes an older one.
+
     **Cones 2C sortie fix: honours any status except `"cancelled"`, not
     only `"pending"`.** `belief.tasks.TaskStore.tick` flips a `scan_area`
     task to `"succeeded"` the instant any contact is seen inside its area
@@ -1766,7 +1772,27 @@ def _active_gaze(
                     elevation_deg=direction.elevation_deg,
                 )
     for task in reversed(tasks.tasks):
-        if task.kind != "scan_area" or task.status == "cancelled" or task.area is None:
+        if task.status == "cancelled":
+            continue
+        if task.kind == "scan_point":
+            # Look at one fixed world location: same conversion as the
+            # attack-run branch above, recomputed every poll so the look
+            # stays on the point while the aircraft turns. Competes with
+            # `scan_area` on recency -- the newer scan command wins. No
+            # ownship this poll -> nothing to steer by, skip it.
+            if task.point is None or ownship is None:
+                continue
+            direction = alignment_direction(
+                GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m),
+                task.point,
+                heading_true_deg=heading_true_deg,
+                pitch_deg=ownship.pitch_deg,
+            )
+            return ScanPlan.fixed_look_at(
+                azimuth_deg=direction.azimuth_deg,
+                elevation_deg=direction.elevation_deg,
+            )
+        if task.kind != "scan_area" or task.area is None:
             continue
         area = task.area
         if area.relative_sector is not None:

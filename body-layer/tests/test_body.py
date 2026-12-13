@@ -10091,3 +10091,86 @@ class TestParseMissionClockDict:
         there."""
         bad = dict(_MISSION_CLOCK_NOON, abs_time_s=abs_time_s)
         assert _parse_mission_clock_dict(bad) is None
+
+
+# -- scan_point: look at one fixed world location. DCS x is north, z east. --
+
+
+def _scan_point_plan(
+    tasks: TaskStore, heading_true_deg: float = 0.0, alt_m: float = 500.0
+) -> ScanPlan:
+    ownship = OwnshipState(
+        t_sim=1.0, x=0.0, z=0.0, alt_m=alt_m, heading_true_deg=heading_true_deg
+    )
+    return _active_gaze(tasks, heading_true_deg, ownship=ownship)
+
+
+def test_active_gaze_scan_point_fixes_the_look_on_the_point() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), now_sim=0.0)
+
+    look = _scan_point_plan(tasks).fixed_look
+
+    assert look is not None
+    assert look.center_azimuth_deg == pytest.approx(90.0)
+    assert look.center_elevation_deg == pytest.approx(0.0)
+
+
+def test_active_gaze_scan_point_tracks_heading() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), now_sim=0.0)
+
+    look = _scan_point_plan(tasks, heading_true_deg=90.0).fixed_look
+
+    assert look is not None
+    assert look.center_azimuth_deg == pytest.approx(0.0, abs=1e-9)
+
+
+def test_active_gaze_scan_point_looks_down_at_a_ground_point() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(tasks, GeoPosition(x=500.0, z=0.0, alt_m=0.0), now_sim=0.0)
+
+    look = _scan_point_plan(tasks, alt_m=500.0).fixed_look
+
+    assert look is not None
+    assert look.center_azimuth_deg == pytest.approx(0.0, abs=1e-9)
+    assert look.center_elevation_deg == pytest.approx(-45.0)
+
+
+def test_active_gaze_newer_scan_command_wins_between_point_and_area() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), now_sim=0.0)
+    tasks.create(
+        "scan_area",
+        _relative_area("AREA_1", "left"),
+        created_sim=1.0,
+        deadline_sim=60.0,
+        reason="scan-area",
+    )
+    assert _scan_point_plan(tasks) == ScanPlan(
+        commanded_sector="left", command_t_sim=1.0
+    )
+
+    scan_point_task(tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), now_sim=2.0)
+    assert _scan_point_plan(tasks).fixed_look is not None
+
+
+def test_active_gaze_scan_point_without_ownship_or_after_cancel_is_free_scan() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    task = scan_point_task(
+        tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), now_sim=0.0
+    )
+    assert _active_gaze(tasks) == FREE_SCAN_PLAN
+
+    tasks.cancel(task.id)
+    assert _scan_point_plan(tasks) == FREE_SCAN_PLAN
