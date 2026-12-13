@@ -31,6 +31,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, cast
 
+from perception.geometry import GeoPosition
+
 if TYPE_CHECKING:
     from belief.crew_console import CrewConsole
 
@@ -115,6 +117,13 @@ class ActionContext:
     #: `--print-rules`'s own standalone load) -- every `mark.*` action
     #: degrades to `"NOT_READY"` rather than crashing in that case.
     mark_ops: MarkActionOps | None = None
+    #: The current sim time for an action that registers a task
+    #: (`point.scan`) -- `runner.last_t_sim`, read live by a closure built
+    #: in `body.py` (same posture as `_mark_now_sim`: actions run on the
+    #: dispatch thread with no `now_sim` passed down through Lua). `None`
+    #: for a bare `ActionContext` (`--print-rules`) -- `point.scan` then
+    #: answers `"NOT_READY"`.
+    now_sim: Callable[[], float | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -809,10 +818,69 @@ MARK_ACTIONS: tuple[Action, ...] = (
     ),
 )
 
+
+def _point_args(args: dict[str, object]) -> tuple[GeoPosition, float]:
+    point = GeoPosition(
+        x=float(_int_arg(args, "x")),
+        z=float(_int_arg(args, "z")),
+        alt_m=float(_int_arg(args, "alt_m")),
+    )
+    return point, float(_int_arg(args, "radius_m"))
+
+
+def _point_scan(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`point.scan(x, z, alt_m, radius_m)` -- naked eye and binoculars on
+    a ground point (`CrewConsole.scan_point`): eyes stare at the point,
+    binoculars sweep the box `point` +- `radius_m` across and along the
+    line of sight. A standing scan, ended by cancel or a newer scan."""
+    now = ctx.now_sim() if ctx.now_sim is not None else None
+    if now is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    point, radius_m = _point_args(args)
+    return ctx.console.scan_point(point, radius_m, now)
+
+
+def _point_sight(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`point.sight(x, z, alt_m, radius_m, label)` -- the 9K113 on the same
+    ground box (`CrewConsole.look_at_point`): a bounded sight look, two
+    sweeps then "<label>, clear.". OBSERV must already be on."""
+    point, radius_m = _point_args(args)
+    label = args["label"]
+    assert label is None or isinstance(label, str)
+    if label is not None and len(label) > MAX_SAY_LEN:
+        label = label[:MAX_SAY_LEN]
+    return ctx.console.look_at_point(point, radius_m, label=label or "point")
+
+
+_POINT_PARAMS: tuple[ActionParam, ...] = (
+    # DCS x/z in metres -- generous for every theatre map (D5's "never
+    # domain-tight" posture); alt_m is the point's altitude above sea
+    # level, used as-is for every look angle.
+    ActionParam(name="x", lo=-2_000_000, hi=2_000_000),
+    ActionParam(name="z", lo=-2_000_000, hi=2_000_000),
+    ActionParam(name="alt_m", lo=-500, hi=9_000),
+    ActionParam(name="radius_m", lo=1, hi=50_000),
+)
+
+#: `point.*` -- scan a ground point (DCS x/z, altitude above sea level)
+#: with a box of `radius_m` around it. `scan`: naked eye + binoculars
+#: (standing task). `sight`: the 9K113 (bounded look). Coordinates must
+#: come from the pilot or Petrovich's belief (a mark, a slot), never DCS
+#: ground truth.
+POINT_ACTIONS: tuple[Action, ...] = (
+    Action(name="scan", params=_POINT_PARAMS, invoke=_point_scan),
+    Action(
+        name="sight",
+        params=(*_POINT_PARAMS, ActionParam(name="label", kind="str", optional=True)),
+        invoke=_point_sight,
+    ),
+)
+
 #: namespace name -> the actions it exposes. `engine.py` builds one Lua
 #: table per entry and makes it a global visible to every rule file.
 ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
     "flight": FLIGHT_ACTIONS,
     "effector": EFFECTOR_ACTIONS,
     "mark": MARK_ACTIONS,
+    "point": POINT_ACTIONS,
 }

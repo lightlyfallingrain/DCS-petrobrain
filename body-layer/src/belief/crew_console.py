@@ -239,6 +239,7 @@ from belief.tools import (
     describe_contact,
     get_contacts,
     scan_area,
+    scan_point_task,
     set_attention,
     watch_contact_task,
 )
@@ -6833,39 +6834,58 @@ class CrewConsole:
         self._confirmation_expired_sim = None
         return [render_confirm_request("need observ").text]
 
+    def scan_point(
+        self, point: GeoPosition, radius_m: float, now_sim: float
+    ) -> dict[str, object]:
+        """`point.scan` rule action -- naked eye and binoculars: register a
+        standing `scan_point` task (`belief.tools.scan_point_task`). The
+        eye stares at `point`; with nothing worth a closer look the
+        binoculars sweep `point` +- `radius_m` across and along the line
+        of sight (`body._active_gaze`/`_search_sweep`). Ends on cancel or
+        a newer scan command. Returns an action result (`{"ok",
+        "reason"}`), never a readback -- the rule speaks its own.
+        `point` must come from the pilot or Petrovich's belief, never DCS
+        truth."""
+        if self.tasks is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        try:
+            task = scan_point_task(self.tasks, point, radius_m, now_sim)
+        except ValueError:
+            return {"ok": False, "reason": None}
+        return {"ok": True, "reason": None, "task_id": task.id}
+
     def look_at_point(
         self,
         point: GeoPosition,
         radius_m: float,
-        now_sim: float,
         label: str = "point",
-    ) -> list[str]:
-        """Point the 9K113 at a ground box -- `point` +- `radius_m` across
-        and along the line of sight -- as a bounded sight look: the same
-        `BoundedSightLook` a `look <where>` starts (`_start_point`),
-        `POINT_SWEEP_COUNT` sweeps then "<label>, clear.", with the
-        `point`/`radius_m` option set so `body._sight_point_sweep` rebuilds
-        the box from the current pose every poll.
+    ) -> dict[str, object]:
+        """`point.sight` rule action -- point the 9K113 at a ground box,
+        `point` +- `radius_m` across and along the line of sight, as a
+        bounded sight look: the same `BoundedSightLook` a `look <where>`
+        starts (`_start_point`), `POINT_SWEEP_COUNT` sweeps then
+        "<label>, clear.", with the `point`/`radius_m` option set so
+        `body._sight_point_sweep` rebuilds the box from the current pose
+        every poll. Returns an action result (`{"ok", "reason"}`), never
+        a readback -- the rule speaks its own.
 
         Same refusals as `_handle_point`, in the same order (seat, attack
-        run). **OBSERV must already be on**: a point cannot ride the
-        voice confirm band's `observ_request` slots, so OBSERV off answers
-        "Unable, guidance unit not ready." instead of asking. `point` must
-        come from the pilot or Petrovich's belief, never DCS truth.
-        Raises `ValueError` for a non-finite/non-positive `radius_m` or a
-        non-finite `point`."""
-        if not (math.isfinite(radius_m) and radius_m > 0.0):
-            raise ValueError(
-                f"look_at_point radius_m must be finite and > 0, got {radius_m}"
-            )
-        if not all(math.isfinite(v) for v in (point.x, point.z, point.alt_m)):
-            raise ValueError(f"look_at_point point must be finite, got {point}")
+        run). **OBSERV must already be on** (`GUIDANCE_NOT_READY`
+        otherwise): a point cannot ride the voice confirm band's
+        `observ_request` slots, so there is no "need observ, confirm?"
+        here. A non-finite/non-positive `radius_m` or non-finite `point`
+        fails with no reason. `point` must come from the pilot or
+        Petrovich's belief, never DCS truth."""
+        if not (math.isfinite(radius_m) and radius_m > 0.0) or not all(
+            math.isfinite(v) for v in (point.x, point.z, point.alt_m)
+        ):
+            return {"ok": False, "reason": None}
         if self.current_crew_state().seat != "copilot":
-            return [render_unable("PILOT_SEAT").text]
+            return {"ok": False, "reason": "PILOT_SEAT"}
         if self.attack_run_engaged:
-            return [render_unable("ATTACK_RUN_ENGAGED").text]
+            return {"ok": False, "reason": "ATTACK_RUN_ENGAGED"}
         if not self.sight_phase_is_sighting:
-            return [render_unable("GUIDANCE_NOT_READY").text]
+            return {"ok": False, "reason": "GUIDANCE_NOT_READY"}
         if self.enrichment is not None:
             ownship = self.enrichment.ownship
             box = scan_point_box(
@@ -6890,7 +6910,7 @@ class CrewConsole:
             point=point,
             radius_m=radius_m,
         )
-        return [render_point_readback(label).text]
+        return {"ok": True, "reason": None}
 
     def drain_pending_point_request(self, now_sim: float) -> list[str]:
         """Drains a `look <where>` deferred while OBSERV was off and now

@@ -9039,7 +9039,9 @@ def main() -> None:
     # above, for exactly this ordering reason.
     rules_sandbox = RuleSandbox()
     rules_ctx = ActionContext(
-        console=crew_console, request_effector_write=_request_effector_write
+        console=crew_console,
+        request_effector_write=_request_effector_write,
+        now_sim=lambda: crew_runner.last_t_sim,
     )
     rule_runtime = RuleRuntime(
         sandbox=rules_sandbox,
