@@ -9,7 +9,7 @@ sight limits, not derived from the cockpit).
 "mechanism and calibration never share a commit" rule, from BL-2.6):** this
 module is committed twice. The first commit lands this file's structure --
 `OcclusionMask`, its interpolation, `is_visible`, and the per-station
-`COCKPIT_MASKS` table wired into `visibility.py` -- with clearly-placeholder
+`COCKPIT_MASKS` table wired into `visibility.py` -- with clearly provisional
 numbers. The second commit only replaces those numbers with angles derived
 from real cockpit screenshots, plus a derivation note; no other line in
 this module changes between the two. `test_cockpit_mask.py` tests the
@@ -36,8 +36,7 @@ below stops a future per-side table); only the populated values do.
 **Per-station, not global (D6):** `COCKPIT_MASKS` is keyed by crew station --
 retrofitting a station dimension later, through a gate that assumed one
 global mask, would cost far more than keying it now. `STATION_PILOT`'s own
-entry is a placeholder pending a real rear-seat measurement
-(`[[BL-B123]]`, `_PILOT_MASK`'s own comment).
+entry is measured (2026-12-12) -- see `_PILOT_MASK`'s own comment.
 
 **Upward visibility is optional per station.** A mask may carry a
 `top_breakpoints` table: a maximum elevation above boresight per absolute
@@ -64,7 +63,7 @@ STATION_CO_PILOT: Final[str] = "co_pilot"
 
 #: Petrovich's seat when the player occupies the front (operator) seat
 #: and he is pilot (`[[BL-B123]]`). See `_PILOT_MASK`'s own comment --
-#: these numbers are a placeholder, not a measurement.
+#: measured (2026-12-12).
 STATION_PILOT: Final[str] = "pilot"
 
 
@@ -165,29 +164,40 @@ _CO_PILOT_MASK: Final[OcclusionMask] = OcclusionMask(
     rear_cutoff_deg=130.0,
 )
 
-#: **Placeholder -- not measured** (`[[BL-B123]]`, 2026-12-12). Petrovich's
-#: own seat (rear/pilot station) when the player occupies the front seat
-#: has a different glass/airframe silhouette than `_CO_PILOT_MASK`'s own,
-#: and the user has not yet measured it ("rear seat needs its own mask, I
-#: have to measure it" -- explore note point 2). A copy of
-#: `_CO_PILOT_MASK`'s own breakpoints stands in here rather than a wider-
-#: open guess, so this interim is at least as conservative as the measured
-#: front seat rather than silently more permissive -- same "structure now,
-#: numbers later" posture `_CO_PILOT_MASK`'s own screenshot-derived first
-#: pass used (module docstring). **Replace this whole block from a real
-#: rear-seat measurement; do not retune it from a screenshot.**
+#: **Measured from the pilot (rear) seat in DCS (user, 2026-12-12).**
+#: Reference: `plans/pilot-seat-mask/plan.md`. The user gave the LEFT side
+#: points of a horizontally symmetrical polygon (inside the polygon is
+#: window the pilot can see outside), mirrored here across the centreline
+#: -- the same symmetry as the front seat. Points verbatim (degrees
+#: azimuth left from boresight, degrees up (+) or down (-) from
+#: boresight): `0,-7 / 22,-12 / 31,-24 / 100,-11 / 90,+7 / 68,+24 /
+#: 0,+65`.
+#:
+#: The first four points are the window's bottom edge (`breakpoints`,
+#: with depression = -elevation); the last three plus `100,-11` are its
+#: top edge (`top_breakpoints`). The edges meet at 100 deg, which is the
+#: rear cutoff. The roof drops below the horizon past ~93 deg, so ground
+#: targets there are hidden from above. Straight ahead he sees only 7 deg
+#: down (front seat: 22 deg) because he sits behind and above the front
+#: cockpit. Retune from a fresh measurement, never from a screenshot.
 _PILOT_MASK: Final[OcclusionMask] = OcclusionMask(
     breakpoints=(
-        (0.0, 22.0),
-        (60.0, 22.0),
-        (90.0, 10.0),
-        (130.0, 0.0),
+        (0.0, 7.0),
+        (22.0, 12.0),
+        (31.0, 24.0),
+        (100.0, 11.0),
     ),
-    rear_cutoff_deg=130.0,
+    rear_cutoff_deg=100.0,
+    top_breakpoints=(
+        (0.0, 65.0),
+        (68.0, 24.0),
+        (90.0, 7.0),
+        (100.0, -11.0),
+    ),
 )
 
-#: Per-station occlusion masks (D6). `STATION_PILOT`'s entry is a
-#: placeholder -- see `_PILOT_MASK`'s own comment.
+#: Per-station occlusion masks (D6). `STATION_PILOT`'s entry is measured
+#: (2026-12-12) -- see `_PILOT_MASK`'s own comment.
 COCKPIT_MASKS: Final[dict[str, OcclusionMask]] = {
     STATION_CO_PILOT: _CO_PILOT_MASK,
     STATION_PILOT: _PILOT_MASK,
