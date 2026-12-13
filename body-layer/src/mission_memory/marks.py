@@ -313,3 +313,32 @@ def add_mark_elevation(
         payload=mark.payload,
         keep_struck_mark_index=True,
     )
+
+
+def mark_point(
+    memory: MissionMemory,
+    x: float,
+    z: float,
+    now_sim: float,
+    *,
+    theatre: str | None = None,
+    phase: PhaseInfo | None = None,
+    enrichment: EnrichmentContext | None = None,
+    label: str | None = None,
+) -> Entry:
+    """Mark a point a Lua rule gave (`mark.add`, 2026-12-13) -- `(x, z)`
+    already range-checked by the caller; the write half only, same shape
+    as `mark_offset`/`mark_snail`."""
+    return _write_mark(
+        memory,
+        x,
+        z,
+        0.0,
+        now_sim,
+        theatre=theatre,
+        phase=phase,
+        enrichment=enrichment,
+        label=label,
+        anchor="rule",
+        belief_ref=None,
+    )

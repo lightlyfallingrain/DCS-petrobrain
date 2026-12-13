@@ -288,7 +288,11 @@ from mission_memory import query as mission_memory_query
 from mission_memory.admission import FiredOnTracker, LostContactTracker
 from mission_memory.entries import Entry, MarkPayload
 from mission_memory.log import MissionMemoryLogWriter
-from mission_memory.mark_geometry import offset_from_mark, resolve_snail
+from mission_memory.mark_geometry import (
+    offset_from_mark,
+    point_in_built_region,
+    resolve_snail,
+)
 from mission_memory.store import MissionMemory
 from mission_reading_client import MissionInterpreterClient
 from perception.association import PLAYER_BUBBLE_RADIUS_M, SightCone
@@ -5766,6 +5770,59 @@ def _mark_ops_fn(
             index, position, runner.enrichment.ownship, _mark_now_sim(runner)
         )
 
+    def add(x: int, z: int, label: str | None) -> dict[str, object]:
+        """`mark.add(coord, label)` -- a mark at a rule-given point, same
+        write and same DCS-height request as every spoken mark. Refuses a
+        point outside the loaded region (`"OFF_MAP"`)."""
+        if runner.world_model_conn is None or runner.theatre is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        region = load_only_region(runner.world_model_conn)
+        if region is None or not point_in_built_region(x, z, region):
+            return {"ok": False, "reason": "OFF_MAP"}
+        entry = marks.mark_point(
+            memory,
+            float(x),
+            float(z),
+            _mark_now_sim(runner),
+            theatre=runner.theatre,
+            phase=None,
+            enrichment=runner.enrichment,
+            label=label,
+        )
+        assert isinstance(entry.payload, MarkPayload)
+        queue_mark_elevation(runner, entry)
+        return {"ok": True, "index": entry.payload.index}
+
+    def get(index: int) -> dict[str, object]:
+        # Newest first: a mark that has received its DCS ground height is
+        # a replacement entry with the same index.
+        for entry in reversed(memory.entries):
+            if (
+                entry.kind == "mark"
+                and isinstance(entry.payload, MarkPayload)
+                and entry.payload.index == index
+                and entry.pos is not None
+            ):
+                return {
+                    "ok": True,
+                    "found": True,
+                    "index": index,
+                    "x": entry.pos.x,
+                    "z": entry.pos.z,
+                    "altitude": entry.pos.y,
+                    "label": entry.payload.label,
+                    "anchor": entry.payload.anchor,
+                }
+        return {"ok": True, "found": False}
+
+    def count() -> dict[str, object]:
+        indices = {
+            entry.payload.index
+            for entry in memory.entries
+            if entry.kind == "mark" and isinstance(entry.payload, MarkPayload)
+        }
+        return {"ok": True, "count": len(indices)}
+
     return MarkActionOps(
         here=here,
         target=target,
@@ -5775,6 +5832,9 @@ def _mark_ops_fn(
         from_waypoint=from_waypoint,
         snail=snail,
         fly_to=fly_to,
+        add=add,
+        get=get,
+        count=count,
     )
 
 
@@ -9194,6 +9254,7 @@ def main() -> None:
         console=crew_console,
         request_effector_write=_request_effector_write,
         now_sim=lambda: crew_runner.last_t_sim,
+        theatre=lambda: crew_runner.theatre,
     )
     rule_runtime = RuleRuntime(
         sandbox=rules_sandbox,

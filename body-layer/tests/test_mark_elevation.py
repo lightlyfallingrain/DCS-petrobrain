@@ -225,3 +225,54 @@ def test_pending_marks_never_exceed_the_wire_cap() -> None:
     _compose_and_relay_terrain(runner, client, 1.0)  # type: ignore[arg-type]
     _, points = client.sent[-1]
     assert len(points) == MAX_TERRAIN_POINTS
+
+
+# -- body's Lua mark closures over a real store --------------------------
+
+
+def test_mark_ops_get_and_count_see_the_elevation_replacement(tmp_path: Any) -> None:
+    from typing import cast
+
+    from aircraft_client import AircraftLayerClient
+    from belief.contacts import ContactStore
+    from belief.crew_console import CrewConsole
+    from belief.enrichment import EnrichmentContext
+    from body import ConsolePerceptionRunner, _mark_ops_fn
+    from perception.geometry import open_world_model
+    from perception.source import OwnshipState
+    from store.writer import open_for_build
+
+    db_path = tmp_path / "region.sqlite"
+    open_for_build(db_path).close()
+    runner = ConsolePerceptionRunner(
+        aircraft_client=cast(AircraftLayerClient, object()), theatre="Syria"
+    )
+    runner.world_model_conn = open_world_model(db_path)
+    runner.enrichment = EnrichmentContext(
+        conn=runner.world_model_conn,
+        theatre="Syria",
+        ownship=OwnshipState(
+            t_sim=0.0, x=10.0, z=20.0, alt_m=100.0, heading_true_deg=0.0
+        ),
+    )
+    runner.last_t_sim = 0.0
+    memory = MissionMemory()
+    ops = _mark_ops_fn(memory, runner, CrewConsole(store=ContactStore()))
+    assert ops.get is not None and ops.count is not None and ops.add is not None
+
+    assert ops.here() == {"ok": True, "index": 1}
+    assert len(runner._mark_heights_pending) == 1
+    assert ops.get(1)["altitude"] is None
+
+    add_mark_elevation(memory, memory.entries[0], 250.0)
+    got = ops.get(1)
+    assert (got["found"], got["x"], got["z"], got["altitude"]) == (
+        True,
+        10.0,
+        20.0,
+        250.0,
+    )
+    assert ops.count() == {"ok": True, "count": 1}
+    assert ops.get(2) == {"ok": True, "found": False}
+    # An empty test store has no built region: a rule's point is off the map.
+    assert ops.add(0, 0, None) == {"ok": False, "reason": "OFF_MAP"}
