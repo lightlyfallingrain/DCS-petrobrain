@@ -1110,6 +1110,32 @@ def watch_contact_task(
     )
 
 
+def scan_point_task(
+    tasks: TaskStore,
+    point: GeoPosition,
+    now_sim: float,
+    reason: str = "scan_point",
+) -> PendingIntent:
+    """Register a standing task to look at one fixed world location
+    (`point`, DCS x/z plus altitude above sea level). Same shape as
+    `watch_contact_task`'s task -- no area, `deadline_sim=math.inf`, no
+    success/timeout lifecycle (`TaskStore.tick` skips it), ends only on
+    `cancel_task`. Registers no `AttentionArea` and marks no contact.
+
+    `point` must come from the pilot or Petrovich's own belief, never DCS
+    ground truth -- this is the no-omniscience boundary, not a convention.
+    Pure: does not itself turn his gaze; the gaze side reads the task."""
+    kind: TaskKind = "scan_point"
+    return tasks.create(
+        kind=kind,
+        area=None,
+        created_sim=now_sim,
+        deadline_sim=math.inf,
+        reason=reason,
+        point=point,
+    )
+
+
 def attack_target_task(
     store: ContactStore,
     tasks: TaskStore,

@@ -417,3 +417,40 @@ def test_tick_falls_back_to_captured_area_when_the_live_area_is_gone() -> None:
     resolved = tasks.get(task.id)
     assert resolved is not None
     assert resolved.status == "succeeded"
+
+
+def test_scan_point_task_holds_its_point_and_never_resolves_via_tick() -> None:
+    """A `scan_point` task (look at one fixed world location) carries its
+    `point`, no area and no contact, and -- like `watch_contact` -- has no
+    success/timeout lifecycle: `tick` leaves it `"pending"` forever."""
+    from belief.tools import scan_point_task
+
+    store = ContactStore()
+    tasks = TaskStore()
+    point = GeoPosition(x=1200.0, z=-3400.0, alt_m=250.0)
+    task = scan_point_task(tasks, point, now_sim=10.0)
+
+    assert task.kind == "scan_point"
+    assert task.point == point
+    assert task.area is None
+    assert task.contact_id is None
+
+    store.ingest(
+        [_observation(obs_id="OBS_1", t_sim=15.0, range_m=100.0)], now_sim=15.0
+    )
+    tasks.tick(store, now_sim=1.0e6)
+
+    resolved = tasks.get(task.id)
+    assert resolved is not None
+    assert resolved.status == "pending"
+
+
+def test_scan_point_task_is_cancellable_through_cancel_task() -> None:
+    from belief.tools import cancel_task, scan_point_task
+
+    store = ContactStore()
+    tasks = TaskStore()
+    task = scan_point_task(tasks, GeoPosition(x=0.0, z=0.0, alt_m=0.0), now_sim=0.0)
+
+    assert cancel_task(store, tasks, task.id) is True
+    assert tasks.get(task.id).status == "cancelled"  # type: ignore[union-attr]

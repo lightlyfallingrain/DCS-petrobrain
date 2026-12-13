@@ -97,12 +97,17 @@ from typing import Literal
 
 from belief.attention import AttentionArea, area_contains
 from belief.contacts import ContactStore
+from perception.geometry import GeoPosition
 
 #: `scan_area`'s trigger-and-check lifecycle, joined by `watch_contact`'s
 #: mark-and-hold lifecycle (`plans/watch-as-standing-mode/plan.md`). A
 #: `Literal` (not a bare `str`) so a future third kind is a type-checked,
 #: additive change, not a silent string-typo risk.
-TaskKind = Literal["scan_area", "watch_contact", "attack_target"]
+#:
+#: `"scan_point"` -- look at one fixed world location (`PendingIntent.
+#: point`). Same standing-mode shape as `watch_contact`: no area, no
+#: success/timeout lifecycle, ends only on an explicit cancel.
+TaskKind = Literal["scan_area", "watch_contact", "attack_target", "scan_point"]
 
 #: **`"cancelled"` is the only true terminal state (cones 2C sortie fix,
 #: `docs/concept/STATE_TRANSITIONS.md`'s "Modes" section).** `tick` still
@@ -170,6 +175,11 @@ class PendingIntent:
     #: create a new task, see `PendingIntent`'s own docstring on why
     #: `contact_id` itself is also mutated, not replaced).
     descriptor: str | None = None
+    #: `scan_point` only -- the fixed world location (DCS x/z, altitude
+    #: above sea level) to look at. `None` for every other kind. Must come
+    #: from the pilot or Petrovich's own belief, never DCS ground truth
+    #: (no omniscience).
+    point: GeoPosition | None = None
 
 
 class TaskStore:
@@ -205,6 +215,7 @@ class TaskStore:
         reason: str,
         contact_id: str | None = None,
         descriptor: str | None = None,
+        point: GeoPosition | None = None,
     ) -> PendingIntent:
         """Mint a new `PendingIntent`, minting its `id` the same way
         `ContactStore._new_contact_id`/`_new_event_id`/`_new_area_id` mint
@@ -229,7 +240,10 @@ class TaskStore:
         `descriptor` (`plans/attack-run/plan.md` Decision 6) is meaningful
         only for `attack_target`, the same one-kind-at-a-time posture
         `contact_id` has for `watch_contact`/`attack_target` -- `tools.
-        attack_target_task` is its one caller."""
+        attack_target_task` is its one caller.
+
+        `point` is meaningful only for `scan_point` -- `tools.
+        scan_point_task` is its one caller."""
         task = PendingIntent(
             id=self._new_task_id(),
             kind=kind,
@@ -239,6 +253,7 @@ class TaskStore:
             deadline_sim=deadline_sim,
             reason=reason,
             descriptor=descriptor,
+            point=point,
         )
         self._tasks[task.id] = task
         return task

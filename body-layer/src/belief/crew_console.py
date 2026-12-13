@@ -7545,6 +7545,8 @@ class CrewConsole:
             # speech" rule, same terse shape as `watch_contact`'s own
             # `"watch"` above.
             return "target"
+        if task.kind == "scan_point":
+            return "scan"
         if task.kind != "scan_area":
             return None
         area = task.area
