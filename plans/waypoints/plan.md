@@ -41,6 +41,21 @@ What changed from the first draft:
 - **No off-map handling.** The first draft's U3 is withdrawn.
 - Stage 3 (using waypoints) stands as drafted.
 
+## Amendment 2 — 2026-12-13, open questions answered
+
+User, verbatim, to the main loop's Q1–Q5:
+
+> *"Q1 - yes, stage 2 / Q2 - nothing / Q3 - clear at restart / Q4 - as recommended / Q5 - bind to
+> LAN"*
+
+| | question | answer, as applied |
+|---|---|---|
+| Q1 | the pilot-edited route never reaches Petrovich in this item | intended; it stays **MI-9 Stage 2**, not absorbed here |
+| Q2 | acknowledgement after a send | **nothing**: no spoken line, no `route_updated` event, no `when.event`, in this item |
+| Q3 | stale list if MI is slow or down at a restart | body-layer **clears its list on its own mission-start event**, before the PUT |
+| Q4 | how MI finds body-layer | new `petrobrain.env` variable (body-layer host:port); a new small HTTP listener in body-layer, not the debug API |
+| Q5 | listener bind address | **LAN**, not localhost |
+
 ## What the pilot gets
 
 - From mission start, Petrovich knows the mission's route as **WP0..WPn** (WP0 = start location).
@@ -92,6 +107,7 @@ sequenceDiagram
   BL->>BL: replace list, ask DCS ground heights
   Note over BL: pilot: "scan waypoint 2" → looks at ground at WP2
   DCS->>BL: mission restart
+  BL->>BL: clear waypoint list (Q3)
   BL->>MI: PUT /missions/{key}
   MI->>BL: DELETE + POST (mission route again)
 ```
@@ -129,8 +145,12 @@ the delete.
 - `belief/waypoints.py`: `WaypointList`: immutable points, `clear()`, `set_all(points)`,
   `get(n)`, `count()`, a generation number. State, not mission memory (mission memory is
   append-only observation history; a waypoint list is a replaced plan).
-- A small HTTP listener in body-layer: `DELETE /waypoints`, `POST /waypoints` (JSON list; finite
+- A small HTTP listener in body-layer, bound to the **LAN** address/port from `petrobrain.env`
+  (Q4, Q5), separate from the debug API: `DELETE /waypoints`, `POST /waypoints` (JSON list; finite
   numbers, point cap, body cap, text fields length-capped). Malformed input → `400`, list unchanged.
+- On body-layer's own mission-start event (BL-15), clear the list before the PUT to MI (Q3), so a
+  slow or absent MI never leaves the previous mission's waypoints in place.
+- No acknowledgement and no event on a set (Q2).
 - Ground heights: generalise the mark elevation relay (`PendingMarkHeight`) to carry waypoint
   points too; a new generation drops the old requests.
 - Log each delete and set (count, first/last point) the way mission-start is logged.
@@ -174,12 +194,12 @@ Stages 1 and 2 can be built in parallel once Stage 1's JSON shape is fixed.
 | | how |
 |---|---|
 | E1 | Stage 2 sends the `.miz` route, WP0 first point |
-| E2 | **not in this item**: no page Send (Q1) |
-| E3 | **open**: ack trigger (Q2) |
+| E2 | **deferred to MI-9 Stage 2** (Q1) |
+| E3 | **deferred to MI-9 Stage 2**; this item says nothing on a set (Q2) |
 | E4 | Stage 3 `lo=0`, "unable, no waypoint N" |
 | E5 | Stage 1 ground height; Stage 3 scan uses `ground_y` only |
 | E6 | Stage 3 fly-to reuses the mark goal, no auto-advance |
-| E7 | Stage 2 resends the `.miz` route on every PUT; restart ordering is Q3 |
+| E7 | Stage 1 clears on mission start (Q3); Stage 2 resends the `.miz` route on every PUT |
 | E8 | Stage 3 read-only Lua API; endpoints are MI's only |
 | E9 | Stage 3 fly-to and scan hold their start point |
 | E10 | Fields exist, empty, readable via `waypoint.get` |
