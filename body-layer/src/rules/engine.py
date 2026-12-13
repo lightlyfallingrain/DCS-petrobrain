@@ -251,6 +251,14 @@ def _make_action_wrapper(
                 continue
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 reject(f"{param.name} must be a number, got {value!r}")
+            if param.kind == "real":
+                if not math.isfinite(value) or not (param.lo <= value <= param.hi):
+                    reject(
+                        f"{param.name} must be a finite number in "
+                        f"{param.lo}..{param.hi}, got {value!r}"
+                    )
+                args[param.name] = float(value)
+                continue
             if isinstance(value, float) and not math.isfinite(value):
                 # A rule's own arithmetic can produce `nan`/`inf` (e.g. a
                 # division by a slot-derived zero) with no stdlib needed --
@@ -428,8 +436,10 @@ def _digits_readback(n: object) -> str:
     return CrewConsole._digit_readback(int(n))
 
 
-#: The Lua coordinate type (user direction, 2026-12-13): `coord.dcs(x, z)`
-#: builds one; getters `c:dcs()` -> x, z; `c:latlon()` -> lat, lon;
+#: The Lua coordinate type (user direction, 2026-12-13): built from any
+#: of `coord.dcs(x, z)`, `coord.latlon(lat, lon)`, `coord.mgrs("37S CU
+#: 12345 67890")` or `coord.snail("37S CU 5-8-2")` (full reference, zone
+#: and band included) -- always held as DCS `x`/`z`; getters `c:dcs()` -> x, z; `c:latlon()` -> lat, lon;
 #: `c:mgrs()` -> "37S CU 12345 67890"; `c:snail(depth)` -> "37S CU 5-8-2".
 #: Conversions go through `actions.COORD_CONVERSIONS` (validated like any
 #: action, whole metres). Also rewraps `mark.add`/`mark.get`/`mark.count`
@@ -459,7 +469,13 @@ function(conv, mark)
   function Coord:snail(depth)
     return conv.snail(round(self.x), round(self.z), depth).snail
   end
-  local api = { dcs = new }
+  local function from(r) return new(r.x, r.z) end
+  local api = {
+    dcs = new,
+    latlon = function(lat, lon) return from(conv.from_latlon(lat, lon)) end,
+    mgrs = function(ref) return from(conv.from_mgrs(ref)) end,
+    snail = function(ref) return from(conv.from_snail(ref)) end,
+  }
   if mark ~= nil then
     local raw_add, raw_get, raw_count = mark.add, mark.get, mark.count
     mark.add = function(c, label)

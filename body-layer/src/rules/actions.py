@@ -27,14 +27,15 @@ does."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, cast
 
-from dcs_coords import dcs_to_wgs84
-from dcs_coords.mgrs import wgs84_to_mgrs
+from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
+from dcs_coords.mgrs import mgrs_to_wgs84, wgs84_to_mgrs
 from dcs_coords.snail import MAX_DEPTH as SNAIL_MAX_DEPTH
-from dcs_coords.snail import dcs_to_snail
+from dcs_coords.snail import dcs_to_snail, snail_to_dcs
 from perception.geometry import GeoPosition
 
 if TYPE_CHECKING:
@@ -166,9 +167,11 @@ class ActionParam:
     `Action.__post_init__` enforces that ordering."""
 
     name: str
-    kind: Literal["int", "str"] = "int"
-    lo: int = 0
-    hi: int = 0
+    #: `"real"` (2026-12-13, `coord.latlon`) -- a finite number checked
+    #: against `lo`/`hi` and passed on as a `float`, not rounded.
+    kind: Literal["int", "str", "real"] = "int"
+    lo: float = 0
+    hi: float = 0
     optional: bool = False
 
 
@@ -982,16 +985,98 @@ def _coord_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, objec
     return {"ok": True, "snail": ref}
 
 
+#: Longest MGRS/snail reference a rule may pass -- a 1 m MGRS is 18
+#: characters, a depth-10 snail 26; anything far longer is not one.
+_COORD_REF_MAX_LEN = 64
+
+
+def _dcs_result(theatre: str, lat: float, lon: float) -> dict[str, object]:
+    try:
+        x, z = wgs84_to_dcs(theatre, lat, lon)
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    if not (math.isfinite(x) and math.isfinite(z)):
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return {"ok": True, "x": x, "z": z}
+
+
+def _coord_from_latlon(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    lat, lon = args["lat"], args["lon"]
+    assert isinstance(lat, float) and isinstance(lon, float)
+    return _dcs_result(theatre, lat, lon)
+
+
+def _coord_ref_arg(args: dict[str, object]) -> str | None:
+    ref = args["ref"]
+    assert isinstance(ref, str)
+    return ref if len(ref) <= _COORD_REF_MAX_LEN else None
+
+
+def _coord_from_mgrs(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    ref = _coord_ref_arg(args)
+    if ref is None:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    try:
+        lat, lon = mgrs_to_wgs84(ref)
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return _dcs_result(theatre, lat, lon)
+
+
+def _coord_from_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    ref = _coord_ref_arg(args)
+    if ref is None:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    try:
+        x, z = snail_to_dcs(theatre, ref)
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    if not (math.isfinite(x) and math.isfinite(z)):
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return {"ok": True, "x": x, "z": z}
+
+
 _COORD_XZ: tuple[ActionParam, ...] = (
     ActionParam(name="x", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
     ActionParam(name="z", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
 )
 
-#: The conversions behind a Lua coordinate's getters (`engine.
-#: _COORD_PRELUDE`). **Not** in `ACTION_NAMESPACES`: a rule never calls
-#: these directly, it calls `c:latlon()`/`c:mgrs()`/`c:snail(depth)` on a
-#: coordinate object, which round to whole metres and call these.
+#: The conversions behind a Lua coordinate (`engine._COORD_PRELUDE`):
+#: `from_*` build one from lat/lon, MGRS or a full snail reference (into
+#: DCS `x`/`z`, the only form a coordinate holds); the rest are its
+#: getters. All through `dcs_coords`. **Not** in `ACTION_NAMESPACES`: a
+#: rule never calls these directly, only `coord.*` and a coordinate's
+#: own getters.
 COORD_CONVERSIONS: tuple[Action, ...] = (
+    Action(
+        name="from_latlon",
+        params=(
+            ActionParam(name="lat", kind="real", lo=-90.0, hi=90.0),
+            ActionParam(name="lon", kind="real", lo=-180.0, hi=180.0),
+        ),
+        invoke=_coord_from_latlon,
+    ),
+    Action(
+        name="from_mgrs",
+        params=(ActionParam(name="ref", kind="str"),),
+        invoke=_coord_from_mgrs,
+    ),
+    Action(
+        name="from_snail",
+        params=(ActionParam(name="ref", kind="str"),),
+        invoke=_coord_from_snail,
+    ),
     Action(name="latlon", params=_COORD_XZ, invoke=_coord_latlon),
     Action(name="mgrs", params=_COORD_XZ, invoke=_coord_mgrs),
     Action(

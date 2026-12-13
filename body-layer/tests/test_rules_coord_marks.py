@@ -178,3 +178,49 @@ def test_snail_depth_out_of_range_is_a_rule_error(tmp_path: Path) -> None:
     )
     rule_set = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
     assert run_rule(rule_set, "probe", None, sandbox).error is True
+
+
+def test_coord_constructors_from_every_system_land_on_the_same_point(
+    tmp_path: Path,
+) -> None:
+    lat, lon = dcs_to_wgs84("Caucasus", _X, _Z)
+    mgrs = wgs84_to_mgrs(lat, lon)
+    lines = _run(
+        tmp_path,
+        f"local a = coord.latlon({lat!r}, {lon!r})\n"
+        f'local b = coord.mgrs("{mgrs}")\n'
+        "local ax, az = a:dcs()\n"
+        "local bx, bz = b:dcs()\n"
+        'say(string.format("%.0f %.0f", ax, az))\n'
+        'say(string.format("%.0f %.0f", bx, bz))\n'
+        "say(b:mgrs())",
+    )
+    assert lines[0] == f"{_X} {_Z}"
+    # MGRS is 1 m cells: the round trip lands within a metre.
+    bx, bz = (int(v) for v in lines[1].split())
+    assert abs(bx - _X) <= 1 and abs(bz - _Z) <= 1
+    assert lines[2] == mgrs
+
+
+def test_coord_snail_constructor_round_trips(tmp_path: Path) -> None:
+    ref = dcs_to_snail("Caucasus", _X, _Z, 3)
+    lines = _run(tmp_path, f'say(coord.snail("{ref}"):snail(3))')
+    assert lines == [ref]
+
+
+def test_coord_from_a_malformed_reference_is_unable(tmp_path: Path) -> None:
+    lines = _run(tmp_path, 'say(coord.mgrs("not a grid"):mgrs())')
+    assert lines == ["Unable, not on this map."]
+    lines = _run(tmp_path, 'say(coord.snail("CU 5-8-2"):mgrs())')
+    assert lines == ["Unable, not on this map."]
+
+
+def test_coord_latlon_out_of_range_is_a_rule_error(tmp_path: Path) -> None:
+    ctx = ActionContext(console=_console(), theatre=lambda: "Caucasus")
+    sandbox = RuleSandbox()
+    (tmp_path / "r.lua").write_text(
+        'when.speech("probe", "x", "always", function(s)\ncoord.latlon(95, 10)\nend)\n',
+        encoding="utf-8",
+    )
+    rule_set = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
+    assert run_rule(rule_set, "probe", None, sandbox).error is True
