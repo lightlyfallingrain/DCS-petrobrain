@@ -12,8 +12,8 @@ DCS World video game add-on. Packets for Stages 1–2 of `plans/waypoints/plan.m
 | S2-P2 | C | send-waypoints endpoint, `--body-layer-url` | S2-P1 | [x] | 7eca5500 | c13ed7bd | fixed-by-claude: committed before S2-P1 (history rebuilt, branch unpushed); no tests, lint failed, 503 check after the work |
 | S3-P1 | C | `waypoint` Lua namespace (get/count/fly_to), 3-arg `mark.from_waypoint`, `NO_SUCH_WAYPOINT` | — | [x] | c5ac1327 | 80dd4c0e | clean |
 | S3-P2 | C | Lua rules: scan / fly to waypoint, set mark from waypoint | S3-P1 | [x] | 80dd4c0e | c0cbd629 | clean |
-| S3-P3 | K | `body.py` closures: `waypoint_ops` (get/count/fly_to over `runner.waypoints`), real `from_waypoint`; fly-to arrival says "over waypoint N" (`MarkFlightGoal`/`fly_to_mark` gain a kind) | S3-P1 | [K] | | | |
-| S3-P4 | K | audio-adapter: "waypoint zero"/"oh" parse test; `/command-map` redraw | S3-P2 | [K] | | | |
+| S3-P3 | K | `body.py` closures: `waypoint_ops` (get/count/fly_to over `runner.waypoints`), real `from_waypoint`; fly-to arrival says "over waypoint N" (`MarkFlightGoal`/`fly_to_mark` gain a kind) | S3-P1 | [x] | 47e0d257 | b714b524 | Claude-built |
+| S3-P4 | K | audio-adapter: "waypoint zero"/"oh" parse test; `/command-map` redraw | S3-P2 | [x] | b714b524 | d75e5c92 | Claude-built; zero parses ("zero", "oh", "0"); command map redraw deferred to merge (map shows `main` only) |
 
 S1-P3 is Claude's: `body.py` is ~9000 lines, and the wiring touches the briefing reset order, the
 terrain-points channel the flight law shares, and thread hand-off.
