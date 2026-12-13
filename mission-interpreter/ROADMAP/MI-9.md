@@ -135,8 +135,14 @@ approved / U3 - approved / diagrams ok").
 
 ## Stage 2 — Send to Petrovich (outline only, not built)
 
-- [ ] **Stage 2 — send the edited, resolved waypoint list somewhere body-layer can read it, and
-  acknowledge it.** #status/open
+- [x] **Stage 2 — send the edited, resolved waypoint list somewhere body-layer can read it, and
+  acknowledge it.** #status/done #needs-flight — **built under `[[BL-B143]]`**, merged `edf8381a`
+  (2026-12-13), `plans/waypoints/plan.md`: the brief page's "Send to Petrovich" posts to
+  `POST /missions/{key}/send-waypoints`; MI resolves the rows and pushes them to body-layer (delete
+  all, then the set; transport shape (b)-reversed: MI calls body-layer, `--body-layer-url`).
+  Petrovich says "Commander, new waypoints received." once the intercom is open. Mission restart:
+  Petrovich reverts to the `.miz` route; the pilot sends again (user, 2026-12-13). Mission-phase
+  re-anchoring was left untouched. The outline below is kept as written.
 
   Outline from `plans/mi-brief-nav-edit/plan.md`'s "Stage 2 — outline, not to be built" section —
   nothing below is a decision, all of it is an open question for Stage 2's own plan:

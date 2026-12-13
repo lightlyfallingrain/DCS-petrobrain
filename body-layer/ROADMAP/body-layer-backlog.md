@@ -180,7 +180,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B140]] — Mode 2 "speed 250" resolves to MAX instead of the 250 step
 - [[BL-B141]] — One mission-wide running number for every command to the aircraft layer (BL-16 sub-item)
 - [[BL-B142]] — Mode 1 deceleration pitch profile like the pilot's (BL-16 sub-item, contingent)
-- [[BL-B143]] — Petrovich knows the mission waypoints (Mission Interpreter route) as reference points for scanning, marks and later "fly to"; no next-waypoint tracking — [~] in progress, `feature/waypoints` (2026-12-13)
+- [[BL-B143]] — Petrovich knows the mission waypoints (Mission Interpreter route) as reference points for scanning, marks and later "fly to"; no next-waypoint tracking — [x] done, merged `edf8381a` (2026-12-13), `#needs-flight`
 - [[BL-B144]] — Mode 1 hover commands: hold, translate, move up/down, pedal turn at hover (next after BL-16 merges)
 - [[BL-B145]] — Yaw-coupled regression for the controllability-first mechanism (BL-16 sub-item)
 - [[BL-B146]] — Mode 1 right break is wobbly (BL-16 follow-up, deferred by the user)
