@@ -1702,17 +1702,16 @@ def _active_gaze(
     it has nothing for this function to steer by.
 
     **Unaffected by `watch_contact` tasks** (`plans/watch-as-standing-mode/
-    plan.md`) -- the `kind == "scan_area"` check above already excludes
-    them, and a `watch_contact` task's `area` is `None` regardless (`belief.
-    tasks.PendingIntent`'s own docstring), so gaze and watch can be
-    commanded independently and coexist without this function needing to
-    know a second kind exists.
+    plan.md`) -- the loop below steers only by `scan_area` and
+    `scan_point` tasks and skips every other kind, so gaze and watch can
+    be commanded independently and coexist.
 
     **A `scan_point` task** (look at one fixed world location, `belief.
     tasks.PendingIntent.point`) resolves to a `fixed_look_at` the same way
-    the attack-run branch does, recomputed from this poll's ownship pose.
-    It shares the "most recently created wins" rule with `scan_area`, so a
-    newer scan of either kind supersedes an older one.
+    the attack-run branch does, recomputed from this poll's ownship pose,
+    plus a `search_box` (`perception.gaze.scan_point_box`) for the
+    binocular sweep. It shares the "most recently created wins" rule with
+    `scan_area`, so a newer scan of either kind supersedes an older one.
 
     **Cones 2C sortie fix: honours any status except `"cancelled"`, not
     only `"pending"`.** `belief.tasks.TaskStore.tick` flips a `scan_area`

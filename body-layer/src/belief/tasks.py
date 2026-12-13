@@ -6,7 +6,9 @@ Decision 2) as its third -- the exact same shape `watch_contact` already
 has (`area=None`, `deadline_sim=math.inf`, `contact_id=<selected target>`):
 a standing mode with no success/timeout lifecycle, ending only on an
 explicit cancel. `tools.attack_target_task` creates it; nothing else about
-this module changes for it.
+this module changes for it. `scan_point` is the fourth, same shape again
+(`area=None`, no lifecycle) plus a ground `point` and `radius_m` --
+`tools.scan_point_task` creates it, `body._active_gaze` steers by it.
 
 For a `scan_area` task, a `PendingIntent` is created when a scan is
 requested, and `tick` decides whether it has `succeeded` (a `belief.

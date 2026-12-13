@@ -10296,3 +10296,41 @@ def test_sight_point_sweep_ground_point_box_tracks_the_live_pose() -> None:
     assert turned_steps
     for azimuth, _ in turned_steps:
         assert -30.0 - half - 1e-6 <= azimuth <= -30.0 + half + 1e-6
+
+
+def test_scan_point_poll_loop_binoculars_search_the_box() -> None:
+    """End to end through `ConsolePerceptionRunner.run_once`: with a
+    `scan_point` task and nothing worth a closer look, the optic cycle
+    enters `SEARCHING` within one scan cycle, and every binocular search
+    step lies inside the point's box. Ownship (5000, 8000) at 350 m,
+    heading north; point 4 km north at sea level, radius 1 km."""
+    from belief.optic_policy import OpticPhase
+    from belief.tools import scan_point_task
+
+    telemetry = _telemetry_dict()
+    runner = ConsolePerceptionRunner(
+        aircraft_client=FakeAircraftClient(telemetry),  # type: ignore[arg-type]
+        sources=[FakeSource([])],
+    )
+    scan_point_task(
+        runner.tasks,
+        GeoPosition(x=9000.0, z=8000.0, alt_m=0.0),
+        1000.0,
+        now_sim=200.0,
+    )
+    half = math.degrees(math.atan2(1000.0, 4000.0))
+    near_el = -math.degrees(math.atan2(350.0, 3000.0))
+    far_el = -math.degrees(math.atan2(350.0, 5000.0))
+
+    searched_steps: list[tuple[float, float]] = []
+    for poll in range(30):
+        telemetry["dcs_model_time_s"] = 200.0 + poll
+        runner.run_once()
+        assert runner.scan_plan.search_box is not None
+        if runner.optic_state.phase is OpticPhase.SEARCHING:
+            searched_steps.extend(runner.optic_state.search_pattern_steps or ())
+
+    assert searched_steps, "binoculars never searched the box"
+    for azimuth, elevation in searched_steps:
+        assert -half - 1e-6 <= azimuth <= half + 1e-6
+        assert near_el - 1e-6 <= elevation <= far_el + 1e-6

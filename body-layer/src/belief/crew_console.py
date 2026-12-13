@@ -631,6 +631,12 @@ _LOOK_COMMAND_TOKENS: frozenset[str] = frozenset(
 #: mission-memory writes, no task-state change), and `silence` (gates
 #: `_print` only, named and settled 2026-10-25 -- the plan's one flagged
 #: case, not a default).
+#:
+#: **The `point.scan` Lua rule action clears it too** (`CrewConsole.
+#: scan_point`), being a scan like the tokens above -- set inside the
+#: action rather than via this set, since a rule's token is not a fixed
+#: command token. A rule wanting both calls `point.scan` before
+#: `point.sight`, so the sight's own start lands after the clear.
 _POINT_LOOK_SUPERSEDING_TOKENS: frozenset[str] = frozenset(
     set(_RELATIVE_SCAN_TOKENS)
     | set(_BEARING_SCAN_TOKENS)
@@ -3977,7 +3983,8 @@ class CrewConsole:
         elif token == "cancel_task":
             lines = self._handle_cancel_task()
         elif token == "cancel_scan":
-            lines = self._handle_cancel_task(kinds=("scan_area",))
+            # A point scan is a scan too -- "cancel scan" ends both kinds.
+            lines = self._handle_cancel_task(kinds=("scan_area", "scan_point"))
         elif token == "cancel_watch":
             lines = self._handle_cancel_task(kinds=("watch_contact",))
         elif token == "stop_talking":
@@ -6845,13 +6852,28 @@ class CrewConsole:
         a newer scan command. Returns an action result (`{"ok",
         "reason"}`), never a readback -- the rule speaks its own.
         `point` must come from the pilot or Petrovich's belief, never DCS
-        truth."""
+        truth.
+
+        Behaves like every voice scan command:
+
+        - **On the ground: `ON_GROUND`**, no task (`[[BL-B82]]`, the
+          `_LOOK_COMMAND_TOKENS` gate in `handle_command` -- perception is
+          not running, so the task could not be fulfilled).
+        - **Stops a running 9K113 bounded look** (`look two o'clock`, or
+          `point.sight`), the same `point_request_transition = "clear"`
+          every `_POINT_LOOK_SUPERSEDING_TOKENS` member sets. So a rule
+          wanting both calls `point.scan` *first*, then `point.sight` --
+          the sight's own start then lands after this clear and wins, the
+          same "clear then start" a second `look` already relies on."""
+        if self.on_ground:
+            return {"ok": False, "reason": "ON_GROUND"}
         if self.tasks is None:
             return {"ok": False, "reason": "NOT_READY"}
         try:
             task = scan_point_task(self.tasks, point, radius_m, now_sim)
         except ValueError:
             return {"ok": False, "reason": None}
+        self.point_request_transition = "clear"
         return {"ok": True, "reason": None, "task_id": task.id}
 
     def look_at_point(

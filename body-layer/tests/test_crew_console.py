@@ -9139,3 +9139,45 @@ def test_look_at_point_rejects_a_bad_radius() -> None:
         result = console.look_at_point(GeoPosition(x=0.0, z=0.0, alt_m=0.0), bad)
         assert result["ok"] is False
     assert console.point_request_transition is None
+
+
+def test_cancel_scan_also_ends_a_point_scan() -> None:
+    tasks = TaskStore()
+    console = CrewConsole(store=ContactStore(), tasks=tasks)
+    console.on_ground = False
+    result = console.scan_point(GeoPosition(x=4000.0, z=0.0, alt_m=0.0), 500.0, 0.0)
+    assert result["ok"] is True
+
+    lines = console.handle_command("cancel_scan", now_sim=1.0)
+
+    assert lines == ["Copy, stop scan."]
+    (task,) = tasks.tasks
+    assert task.kind == "scan_point"
+    assert task.status == "cancelled"
+
+
+def test_scan_point_on_the_ground_is_unable_and_registers_nothing() -> None:
+    tasks = TaskStore()
+    console = CrewConsole(store=ContactStore(), tasks=tasks)
+    console.on_ground = True
+
+    result = console.scan_point(GeoPosition(x=4000.0, z=0.0, alt_m=0.0), 500.0, 0.0)
+
+    assert result == {"ok": False, "reason": "ON_GROUND"}
+    assert tasks.tasks == []
+
+
+def test_scan_point_stops_a_running_sight_look_and_sight_after_scan_wins() -> None:
+    """`point.scan` supersedes a running 9K113 bounded look like every
+    voice scan command (`_POINT_LOOK_SUPERSEDING_TOKENS`); a `point.sight`
+    issued after it lands after the clear and starts its own look."""
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.on_ground = False
+    console.sight_phase_is_sighting = True
+    point = GeoPosition(x=4000.0, z=0.0, alt_m=0.0)
+
+    console.scan_point(point, 500.0, 0.0)
+    assert console.point_request_transition == "clear"
+
+    console.look_at_point(point, 500.0)
+    assert isinstance(console.point_request_transition, BoundedSightLook)
