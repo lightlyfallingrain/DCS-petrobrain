@@ -4955,7 +4955,16 @@ def _on_waypoints_changed(
     """`WaypointApiServer.on_change` -- runs on the listener thread after
     MI's delete or set (the pilot's Send). Marks the list as set for this
     mission, so the `.miz` route never overwrites it, and asks DCS for the
-    new points' ground heights. Says nothing (amendment 2, Q2)."""
+    new points' ground heights. Says nothing (amendment 2, Q2).
+
+    Only when `generation` is still the list's own: a mission start that
+    cleared the list between MI's write and this callback has already
+    moved on, and marking that new mission as "set" would stop its `.miz`
+    route from ever loading."""
+    current_generation, _ = runner.waypoints.snapshot()
+    if generation != current_generation:
+        logger.info("waypoints: %s from MI superseded by a mission start, ignored", op)
+        return
     runner.waypoints_set_this_mission = True
     if op == "set":
         queue_waypoint_elevations(runner)

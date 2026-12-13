@@ -100,6 +100,19 @@ def test_route_never_overwrites_a_send() -> None:
     assert wp0 is not None and wp0.label == "sent"
 
 
+def test_send_superseded_by_mission_start_does_not_block_the_route() -> None:
+    runner = _real_runner()
+    generation = runner.waypoints.set_all(
+        [Waypoint(index=0, x=5.0, z=6.0, label="sent")]
+    )
+    _clear_waypoints_for_mission_start(runner)  # lands before the callback
+    _on_waypoints_changed(runner, "set", generation, 1)
+    assert runner.waypoints_set_this_mission is False
+    _load_route_waypoints(runner, _reading(_route_point(0, 1.0, 2.0)))
+    wp0 = runner.waypoints.get(0)
+    assert wp0 is not None and wp0.label == "P0"
+
+
 def test_empty_or_missing_reading_loads_nothing() -> None:
     runner = _real_runner()
     _load_route_waypoints(runner, None)
