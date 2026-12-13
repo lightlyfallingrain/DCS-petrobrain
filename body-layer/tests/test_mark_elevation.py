@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from belief.terrain_ahead import MAX_TERRAIN_POINTS
+from belief.waypoints import WaypointList
 from body import (
     MARK_ELEVATION_GIVE_UP_S,
     _apply_mark_elevations,
@@ -117,6 +118,7 @@ def _runner() -> Any:
         _mark_heights_incoming=deque(),
         _terrain_mark_sent={},
         _mark_heights_answered=[],
+        waypoints=WaypointList(),
     )
 
 

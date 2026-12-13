@@ -266,6 +266,7 @@ from belief.terrain_ahead import (
     compose_terrain_grid,
 )
 from belief.tool_api import BRAIN_TOOLS_BY_NAME, ToolContext, ToolObservation
+from belief.waypoints import WaypointList, waypoints_from_route
 from belief_truth_log import BeliefTruthLogWriter
 from connection_reporter import ConnectionReporter
 from dcs_coords import dcs_to_wgs84
@@ -364,6 +365,8 @@ from sight_trace_writer import SightTraceWriter
 from speech_log import SpeechLogWriter
 from store.reader import load_only_region
 from tuning import render_print_tuning, render_startup_block, validate_against_defaults
+from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
+from waypoint_api import WaypointApiServer
 
 logger = logging.getLogger(__name__)
 
@@ -505,6 +508,23 @@ class PendingMarkHeight:
     mark: Entry
     point: tuple[int, int]
     queued_wall: float
+
+
+@dataclass(frozen=True, slots=True)
+class PendingWaypointHeight:
+    """One waypoint waiting for DCS's ground height (`plans/waypoints/
+    plan.md` Stage 1) -- same relay as `PendingMarkHeight`. `generation`
+    is the `WaypointList` generation the waypoint belongs to: a request
+    from a list that has since been cleared or replaced is dropped, never
+    written into the new one."""
+
+    generation: int
+    index: int
+    point: tuple[int, int]
+    queued_wall: float
+
+
+PendingHeight = PendingMarkHeight | PendingWaypointHeight
 
 
 @dataclass
@@ -649,6 +669,20 @@ class ConsolePerceptionRunner:
     #: briefing`'s own wiring, the sole source of `mission_phase_tracker`
     #: since U4 removed the startup-time `--mission-understanding` path).
     mission_reading: MissionReading | None = None
+    #: `plans/waypoints/plan.md` (`[[BL-B143]]`) -- the mission waypoints
+    #: Petrovich holds as reference points. **Preserved across a mission
+    #: reset** (`reset_for_new_mission` passes it back in): the waypoint
+    #: listener holds this same object, so a fresh one would leave the
+    #: listener writing into a list nothing reads. A mission start clears
+    #: it explicitly instead (`_clear_waypoints_for_mission_start`).
+    waypoints: WaypointList = field(default_factory=WaypointList)
+    #: Whether this mission's waypoint list has been set since the last
+    #: mission start -- by the `.miz` route (`_load_route_waypoints`) or by
+    #: MI's delete/set (`_on_waypoints_changed`, the listener thread; a
+    #: single bool store). Once set, a later reading update never
+    #: overwrites what the pilot sent. Not preserved: a reset makes it
+    #: `False` again.
+    waypoints_set_this_mission: bool = False
     #: The `perception.gaze.ScanPlan` this poll resolved (`_active_gaze`) --
     #: `FREE_SCAN_PLAN` until the first poll runs. A read, not new state:
     #: `run_once` already computes this every poll to hand it to
@@ -915,20 +949,20 @@ class ConsolePerceptionRunner:
     #: into mission memory. All three are `default_factory` fields, so a
     #: mission reset's `__init__` re-run clears them -- a pending mark from
     #: the previous mission must never be written into the next one.
-    _mark_heights_pending: list[PendingMarkHeight] = field(
+    _mark_heights_pending: list[PendingHeight] = field(
         default_factory=list, init=False, repr=False
     )
     #: Where `queue_mark_elevation` drops new requests. A mark can be set
     #: from the REPL thread as well as the poll thread, and only the poll
     #: thread touches `_mark_heights_pending`; `deque.append`/`popleft`
     #: are atomic, so this hand-off needs no lock.
-    _mark_heights_incoming: deque[PendingMarkHeight] = field(
+    _mark_heights_incoming: deque[PendingHeight] = field(
         default_factory=deque, init=False, repr=False
     )
-    _terrain_mark_sent: dict[int, tuple[PendingMarkHeight, ...]] = field(
+    _terrain_mark_sent: dict[int, tuple[PendingHeight, ...]] = field(
         default_factory=dict, init=False, repr=False
     )
-    _mark_heights_answered: list[tuple[PendingMarkHeight, float]] = field(
+    _mark_heights_answered: list[tuple[PendingHeight, float]] = field(
         default_factory=list, init=False, repr=False
     )
 
@@ -1170,6 +1204,9 @@ class ConsolePerceptionRunner:
             command_reset_unconfirmed_since_wall=self.command_reset_unconfirmed_since_wall,
             command_reset_warned=self.command_reset_warned,
             command_seq=self.command_seq,
+            # `plans/waypoints/plan.md` -- the listener holds this object;
+            # the mission start clears it instead of replacing it.
+            waypoints=self.waypoints,
         )
         self._last_look_direction = None
         self._last_scan_command_t_sim = None
@@ -4047,7 +4084,12 @@ def _maybe_start_mission_briefing(
     A no-op when `mission_reading_client is None` (`--mission-
     interpreter-url` omitted) -- `runner.briefing_state`/`mission_
     reading` are left exactly as whatever already set them (`_reset_
-    mission_state`'s `__init__` re-run, or the process-start default)."""
+    mission_state`'s `__init__` re-run, or the process-start default).
+
+    The waypoint list is cleared first, with or without an MI client
+    (`plans/waypoints/plan.md`): before the route fetch this call starts,
+    so the `.miz` route that fetch returns is what loads next."""
+    _clear_waypoints_for_mission_start(runner)
     if mission_reading_client is None:
         return
     event_key_raw = event.get("mission_key")
@@ -4132,6 +4174,7 @@ def _advance_mission_briefing(
     runner.briefing_state = new_state
     runner.mission_reading = new_reading
     _dispatch_briefing_events(mission_reading_client, crew_console, events)
+    _load_route_waypoints(runner, new_reading)
     if new_reading is not None and (
         runner.mission_phase_tracker is None
         or runner.mission_phase_tracker.data.route != new_reading.route
@@ -4857,13 +4900,79 @@ def queue_mark_elevation(runner: ConsolePerceptionRunner, mark: Entry) -> None:
     )
 
 
+def queue_waypoint_elevations(runner: ConsolePerceptionRunner) -> None:
+    """Ask DCS for the ground height of every waypoint in the list as it
+    now stands (`plans/waypoints/plan.md` Stage 1) -- same relay as marks,
+    tagged with the list's generation so an answer for a replaced list is
+    never written into the new one. Safe from the listener thread: it
+    only appends to `_mark_heights_incoming` (see that field)."""
+    generation, points = runner.waypoints.snapshot()
+    now_wall = time.time()
+    for point in points:
+        runner._mark_heights_incoming.append(
+            PendingWaypointHeight(
+                generation=generation,
+                index=point.index,
+                point=(round(point.x), round(point.z)),
+                queued_wall=now_wall,
+            )
+        )
+
+
+def _clear_waypoints_for_mission_start(runner: ConsolePerceptionRunner) -> None:
+    """A DCS mission (re)start (`plans/waypoints/plan.md` amendment 2, Q3:
+    *"clear at restart"*): empty the list before the route fetch starts,
+    so a slow or absent MI never leaves the previous mission's waypoints
+    in place. The `.miz` route is loaded again when it arrives
+    (`_load_route_waypoints`)."""
+    runner.waypoints.clear()
+    runner.waypoints_set_this_mission = False
+    logger.info("waypoints: cleared at mission start")
+
+
+def _load_route_waypoints(
+    runner: ConsolePerceptionRunner, reading: MissionReading | None
+) -> None:
+    """Load the `.miz` route as WP0..n once per mission start, when the
+    reading first carries one (amendment 3, answer 2). Never after the
+    pilot's Send has set the list, and never twice: a full reading that
+    arrives after the route must not overwrite a sent list."""
+    if runner.waypoints_set_this_mission or reading is None or not reading.route:
+        return
+    runner.waypoints.set_all(waypoints_from_route(reading.route))
+    runner.waypoints_set_this_mission = True
+    queue_waypoint_elevations(runner)
+    logger.info(
+        "waypoints: %d loaded from the mission route (key %s)",
+        runner.waypoints.count(),
+        reading.key,
+    )
+
+
+def _on_waypoints_changed(
+    runner: ConsolePerceptionRunner, op: str, generation: int, count: int
+) -> None:
+    """`WaypointApiServer.on_change` -- runs on the listener thread after
+    MI's delete or set (the pilot's Send). Marks the list as set for this
+    mission, so the `.miz` route never overwrites it, and asks DCS for the
+    new points' ground heights. Says nothing (amendment 2, Q2)."""
+    runner.waypoints_set_this_mission = True
+    if op == "set":
+        queue_waypoint_elevations(runner)
+    logger.info(
+        "waypoints: %s from MI, %d point(s), generation %d", op, count, generation
+    )
+
+
 def _pending_mark_heights_to_send(
     runner: ConsolePerceptionRunner, free_slots: int, now_wall: float
-) -> tuple[PendingMarkHeight, ...]:
-    """Drops marks that have asked longer than `MARK_ELEVATION_GIVE_UP_S`,
-    then returns the oldest pending marks that fit in `free_slots`. A mark
-    stays pending (and is re-sent every poll) until its answer is written
-    or it gives up -- one send can be lost, the next one carries it."""
+) -> tuple[PendingHeight, ...]:
+    """Drops marks and waypoints that have asked longer than
+    `MARK_ELEVATION_GIVE_UP_S`, and waypoints whose list has since been
+    cleared or replaced, then returns the oldest pending requests that fit
+    in `free_slots`. A request stays pending (and is re-sent every poll)
+    until its answer is written or it gives up -- one send can be lost, the
+    next one carries it."""
     incoming = runner._mark_heights_incoming
     while incoming:
         request = incoming.popleft()
@@ -4875,21 +4984,35 @@ def _pending_mark_heights_to_send(
             continue
         runner._mark_heights_pending.append(request)
     pending = runner._mark_heights_pending
-    kept = [r for r in pending if now_wall - r.queued_wall <= MARK_ELEVATION_GIVE_UP_S]
-    for dropped in pending:
-        if dropped not in kept:
+    current_generation, _ = runner.waypoints.snapshot()
+    kept: list[PendingHeight] = []
+    for request in pending:
+        if (
+            isinstance(request, PendingWaypointHeight)
+            and request.generation != current_generation
+        ):
+            continue
+        if now_wall - request.queued_wall > MARK_ELEVATION_GIVE_UP_S:
             logger.info(
-                "mark %s: no DCS ground height within %.0f s, left without one",
-                getattr(dropped.mark.payload, "index", "?"),
+                "%s: no DCS ground height within %.0f s, left without one",
+                _pending_height_name(request),
                 MARK_ELEVATION_GIVE_UP_S,
             )
+            continue
+        kept.append(request)
     runner._mark_heights_pending = kept
     return tuple(kept[: max(free_slots, 0)])
 
 
+def _pending_height_name(request: PendingHeight) -> str:
+    if isinstance(request, PendingWaypointHeight):
+        return f"waypoint {request.index}"
+    return f"mark {getattr(request.mark.payload, 'index', '?')}"
+
+
 def _collect_mark_heights(
     runner: ConsolePerceptionRunner,
-    sent: tuple[PendingMarkHeight, ...],
+    sent: tuple[PendingHeight, ...],
     heights: list[object],
 ) -> None:
     """Joins the answer's heights past the flight grid back to the marks
@@ -4916,11 +5039,24 @@ def _apply_mark_elevations(
 ) -> None:
     """Writes every answered mark height into mission memory
     (`marks.add_mark_elevation`: a replacement mark, same index, that
-    strikes the original). Runs on the poll thread, after the terrain
-    answer was read."""
+    strikes the original), and every answered waypoint height into
+    `runner.waypoints` (`WaypointList.set_ground_height`, which refuses a
+    stale generation or an implausible height). Runs on the poll thread,
+    after the terrain answer was read."""
     answered = runner._mark_heights_answered
     runner._mark_heights_answered = []
     for request, height in answered:
+        if isinstance(request, PendingWaypointHeight):
+            if not runner.waypoints.set_ground_height(
+                request.generation, request.index, height
+            ):
+                logger.info(
+                    "waypoint %d: DCS ground height %.1f m not written "
+                    "(list changed or height implausible)",
+                    request.index,
+                    height,
+                )
+            continue
         if marks.add_mark_elevation(memory, request.mark, height) is None:
             logger.warning(
                 "mark %s: DCS ground height %.1f m not written",
@@ -8916,6 +9052,22 @@ def main() -> None:
             "Defaults off, a true no-op when absent."
         ),
     )
+    parser.add_argument(
+        "--waypoint-api-host",
+        default=None,
+        help=(
+            "serve the waypoint API (DELETE/POST /waypoints, waypoint_api.py) "
+            "on this address, e.g. 0.0.0.0 for the LAN -- mission-interpreter's "
+            "Send writes the mission waypoints there (plans/waypoints/plan.md). "
+            "Default: off; Petrovich still loads the mission route's waypoints."
+        ),
+    )
+    parser.add_argument(
+        "--waypoint-api-port",
+        type=int,
+        default=WAYPOINT_API_DEFAULT_PORT,
+        help=f"waypoint API port (default: {WAYPOINT_API_DEFAULT_PORT})",
+    )
     args = parser.parse_args()
 
     # plans/configurable-constants/plan.md Stage 2: validate the override
@@ -9334,6 +9486,18 @@ def main() -> None:
         ),
         daemon=True,
     )
+    # `plans/waypoints/plan.md` Stage 1 -- MI's Send writes the waypoint
+    # list here. Opened before the poll thread so a bind failure stops
+    # start-up with its own error rather than leaving a half-started crew.
+    if args.waypoint_api_host is not None:
+        WaypointApiServer(
+            crew_runner.waypoints,
+            host=args.waypoint_api_host,
+            port=args.waypoint_api_port,
+            on_change=lambda op, generation, count: _on_waypoints_changed(
+                crew_runner, op, generation, count
+            ),
+        ).open()
     poll_thread.start()
     if said_log is not None:
 
