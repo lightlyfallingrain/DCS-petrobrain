@@ -39,7 +39,7 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-12. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
+  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-13. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
 </header>
 
 <div class="legend">
@@ -92,6 +92,9 @@ flowchart LR
   S --> CP["north … northwest"]
   S --> B(["bearing"]) --> D["three digits, 5° steps<br/>“three two zero”"]
   CS(["cancel scan / stop scan / stop scanning"])
+  PS(["scan mark · scan waypoint  ⟵ new"]) --> PSn["N (waypoint 0 = mission start)"] -.-> PSr(["radius"]) --> PSd["distance, default 1 km"]
+  PSn --> PSa["“Scanning waypoint 2.”<br/>eyes on the ground there, binoculars sweep around it<br/>“Unable, waypoint 2 height not known yet.”"]
+  PSd --> PSa
   </pre></div>
 </section>
 
@@ -172,7 +175,7 @@ flowchart LR
 
 <section>
   <h2><span class="n">8</span> Crew &amp; memory</h2>
-  <p class="note">Talk control, checks, numbered map marks (a later “scan near mark N” / “fly to mark N” will use them; a mark is a map point, no altitude), and the mission briefing, and the fence in / fence out calls (read back only for now; the checks come later). At a cold start he reads the mission himself and says “Briefing ready.”; the spoken walk-through comes later.</p>
+  <p class="note">Talk control, checks, numbered map marks (a mark is a map point; “scan mark N” and “fly to mark N” use them), mission waypoints (<span class="badge">new</span> WP0 is the mission start, then the route; from the mission file at start, or the brief page's “Send to Petrovich”, after which he says “Commander, new waypoints received.” — never set by voice), and the mission briefing, and the fence in / fence out calls (read back only for now; the checks come later). At a cold start he reads the mission himself and says “Briefing ready.”; the spoken walk-through comes later.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   T1(["stop"]) --> T1a["cuts off what he is saying"]
@@ -190,7 +193,7 @@ flowchart LR
   SM(["set mark from"]) --> SMo["mark · waypoint"] --> SMn["N"] --> SMb["bearing · heading"] --> SMd["3 digits, grid north"]
   SMd -.-> SMk(["distance"]) --> SMv["1 5 = 15 · 1 point 5 = 1.5"]
   SMd --> SMv
-  SMv --> SMu["kilometers · meters"] --> SMa["“Mark 4.”<br/>“Unable, no mark 9.” · waypoint: “Unable, no waypoints yet.”"]
+  SMv --> SMu["kilometers · meters"] --> SMa["“Mark 4.”<br/>“Unable, no mark 9.” · “Unable, no waypoint 9.”  ⟵ new"]
   SS(["set mark snail"]) --> SSl["charlie uniform<br/>(two phonetic letters)"] --> SSd["5 dash 1 dash 6<br/>(1 to 4 digits, 1–9)"] --> SSa["“Mark 5.” · cell centre<br/>“Unable, not on this map.”"]
   BR(["briefing · ready for briefing · do briefing"]) --> BRa["“Unable, no briefing yet.”<br/>(walk-through not built)"]
   FI(["fence in"]) --> FIa["“Fence in.”<br/>(checks not built yet)"]
@@ -221,7 +224,8 @@ flowchart LR
   BT(["break turn"]) --> BTd["left · right"]
   BA(["break away"])
   AG(["align · align for launch"]) --> AGa["AI-pilot mode only"]
-  FM(["fly to mark  ⟵ new"]) --> FMn["N"] --> FMa["“Turning to mark 6, heading 2 3 0.”<br/>steers to it, keeps height and speed<br/>“Over mark 6.” then straight on<br/>any heading, turn, break or hover command ends it"]
+  FM(["fly to mark"]) --> FMn["N"] --> FMa["“Turning to mark 6, heading 2 3 0.”<br/>steers to it, keeps height and speed<br/>“Over mark 6.” then straight on<br/>any heading, turn, break or hover command ends it"]
+  FW(["fly to waypoint  ⟵ new"]) --> FWn["N (0 = mission start)"] --> FWa["“Turning to waypoint 2, heading 0 4 5.”<br/>“Over waypoint 2.” then straight on<br/>never goes on to the next waypoint"]
   </pre></div>
 </section>
 
@@ -341,9 +345,12 @@ flowchart LR
   "rule:hvrt_step_down": 10,
   "rule:you_have_controls": 9,
   "rule:i_have_controls": 9,
-  "rule:fly_to_mark": 9
+  "rule:fly_to_mark": 9,
+  "rule:fly_to_waypoint": 9,
+  "rule:scan_mark": 3,
+  "rule:scan_waypoint": 3
  },
- "rules_sha256": "4c76ccfd28aa1225bfa8ccd0fb1f53dd7d8d3660d76833384df347440c18b603"
+ "rules_sha256": "a3eb17c674e016f0b826663c4ef4a0f2254b641499931742d2621ee5a00d4247"
 }
 </script>
 </div>
