@@ -310,6 +310,7 @@ from perception.gaze import (
     _gaze_for_clock_hour,
     gaze_at,
     legs_within_wedge,
+    scan_point_box,
     sector_azimuth_span_deg,
     sector_legs_for,
 )
@@ -1701,11 +1702,16 @@ def _active_gaze(
     it has nothing for this function to steer by.
 
     **Unaffected by `watch_contact` tasks** (`plans/watch-as-standing-mode/
-    plan.md`) -- the `kind == "scan_area"` check above already excludes
-    them, and a `watch_contact` task's `area` is `None` regardless (`belief.
-    tasks.PendingIntent`'s own docstring), so gaze and watch can be
-    commanded independently and coexist without this function needing to
-    know a second kind exists.
+    plan.md`) -- the loop below steers only by `scan_area` and
+    `scan_point` tasks and skips every other kind, so gaze and watch can
+    be commanded independently and coexist.
+
+    **A `scan_point` task** (look at one fixed world location, `belief.
+    tasks.PendingIntent.point`) resolves to a `fixed_look_at` the same way
+    the attack-run branch does, recomputed from this poll's ownship pose,
+    plus a `search_box` (`perception.gaze.scan_point_box`) for the
+    binocular sweep. It shares the "most recently created wins" rule with
+    `scan_area`, so a newer scan of either kind supersedes an older one.
 
     **Cones 2C sortie fix: honours any status except `"cancelled"`, not
     only `"pending"`.** `belief.tasks.TaskStore.tick` flips a `scan_area`
@@ -1766,7 +1772,34 @@ def _active_gaze(
                     elevation_deg=direction.elevation_deg,
                 )
     for task in reversed(tasks.tasks):
-        if task.kind != "scan_area" or task.status == "cancelled" or task.area is None:
+        if task.status == "cancelled":
+            continue
+        if task.kind == "scan_point":
+            # Look at one fixed world location: same conversion as the
+            # attack-run branch above, recomputed every poll so the look
+            # stays on the point while the aircraft turns. Competes with
+            # `scan_area` on recency -- the newer scan command wins. No
+            # ownship this poll -> nothing to steer by, skip it.
+            if task.point is None or ownship is None:
+                continue
+            observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
+            direction = alignment_direction(
+                observer,
+                task.point,
+                heading_true_deg=heading_true_deg,
+                pitch_deg=ownship.pitch_deg,
+            )
+            look = ScanPlan.fixed_look_at(
+                azimuth_deg=direction.azimuth_deg,
+                elevation_deg=direction.elevation_deg,
+            )
+            box = (
+                scan_point_box(observer, task.point, task.radius_m, heading_true_deg)
+                if task.radius_m is not None
+                else None
+            )
+            return replace(look, search_box=box)
+        if task.kind != "scan_area" or task.area is None:
             continue
         area = task.area
         if area.relative_sector is not None:
@@ -1840,6 +1873,16 @@ def _resolve_sector_scan(
       through unchanged, with no sector mechanism at all -- unaffected
       by this stage, same as every pre-Stage-1 caller."""
     if scan_plan.fixed_look is not None:
+        box = scan_plan.search_box
+        if box is not None:
+            # `scan_point`: only contacts inside the box (plus the usual
+            # half-binocular-field margin) may pull the binoculars off the
+            # box sweep. Heading-relative centre against body-relative
+            # believed azimuth -- the same approximation every named
+            # sector's wedge already makes.
+            half = box.half_width_deg + _SECTOR_MARGIN_DEG
+            wedge = (box.center_azimuth_deg - half, box.center_azimuth_deg + half)
+            return scan_plan, SCAN_CYCLE_PERIOD_S, wedge, 1
         return scan_plan, SCAN_CYCLE_PERIOD_S, None, 1
 
     if scan_plan.commanded_sector is not None:
@@ -2416,20 +2459,31 @@ def _search_sweep(
     geometry), but a binocular aim is a body-relative direction like any
     other (`perception.gaze.Gaze.center_azimuth_deg`'s own convention), so
     pitch and bank have to be applied before this leaves the function --
-    `_to_body_relative_steps`'s own docstring has the conversion."""
-    if scan_plan.commanded_sector is None:
-        return []
-    center_deg, half_width_deg = SECTOR_WEDGE_DEG[scan_plan.commanded_sector]
-    near_m, far_m = _SEARCH_BAND_M
+    `_to_body_relative_steps`'s own docstring has the conversion.
+
+    **A `scan_point` box (`ScanPlan.search_box`) is swept the same way**,
+    with the box's own centre, half-width and range band in place of a
+    named sector's, and the height above the point (not AGL under
+    ownship) setting each band's depression."""
     fov_full_width_deg = (BINOCULAR_OPTIC.fov_half_angle_deg or 0.0) * 2.0
     if fov_full_width_deg <= 0.0:
+        return []
+    box = scan_plan.search_box
+    if box is not None:
+        center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
+        near_m, far_m, height_m = box.near_m, box.far_m, box.height_m
+    elif scan_plan.commanded_sector is not None:
+        center_deg, half_width_deg = SECTOR_WEDGE_DEG[scan_plan.commanded_sector]
+        near_m, far_m = _SEARCH_BAND_M
+        height_m = max(ownship.alt_agl_m, 0.0)
+    else:
         return []
     steps = search_pattern(
         center_azimuth_deg=center_deg,
         sector_half_width_deg=half_width_deg,
         near_m=near_m,
         far_m=far_m,
-        altitude_agl_m=max(ownship.alt_agl_m, 0.0),
+        altitude_agl_m=height_m,
         fov_full_width_deg=fov_full_width_deg,
     )
     return _to_body_relative_steps(steps, ownship)
@@ -2664,10 +2718,27 @@ def _sight_point_sweep(
     bounded_look` already gives an empty `steps` sequence."""
     if bounded_look is None:
         return []
+    if bounded_look.point is not None and bounded_look.radius_m is not None:
+        # Ground-point box (`BoundedSightLook.point`): rebuilt every poll
+        # from the current pose, the same box `_search_sweep` gives the
+        # binoculars for a `scan_point` task.
+        box = scan_point_box(
+            GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m),
+            bounded_look.point,
+            bounded_look.radius_m,
+            ownship.heading_true_deg,
+        )
+        center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
+        near_m, far_m, height_m = box.near_m, box.far_m, box.height_m
+    else:
+        center_deg, half_width_deg = (
+            bounded_look.center_azimuth_deg,
+            bounded_look.half_width_deg,
+        )
+        near_m, far_m = bounded_look.near_m, bounded_look.far_m
+        height_m = max(ownship.alt_agl_m, 0.0)
     regard = SIGHT_WIDE_OPTIC.regard_azimuth_half_deg or 0.0
-    in_span, _ = _split_sector_by_regard(
-        bounded_look.center_azimuth_deg, bounded_look.half_width_deg, regard
-    )
+    in_span, _ = _split_sector_by_regard(center_deg, half_width_deg, regard)
     if in_span is None:
         return []
     in_center_deg, in_half_width_deg = in_span
@@ -2677,9 +2748,9 @@ def _sight_point_sweep(
     steps = search_pattern(
         center_azimuth_deg=in_center_deg,
         sector_half_width_deg=in_half_width_deg,
-        near_m=bounded_look.near_m,
-        far_m=bounded_look.far_m,
-        altitude_agl_m=max(ownship.alt_agl_m, 0.0),
+        near_m=near_m,
+        far_m=far_m,
+        altitude_agl_m=height_m,
         fov_full_width_deg=fov_full_width_deg,
         max_half_width_deg=regard,
     )
@@ -8967,7 +9038,9 @@ def main() -> None:
     # above, for exactly this ordering reason.
     rules_sandbox = RuleSandbox()
     rules_ctx = ActionContext(
-        console=crew_console, request_effector_write=_request_effector_write
+        console=crew_console,
+        request_effector_write=_request_effector_write,
+        now_sim=lambda: crew_runner.last_t_sim,
     )
     rule_runtime = RuleRuntime(
         sandbox=rules_sandbox,

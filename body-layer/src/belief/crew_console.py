@@ -107,6 +107,7 @@ it, while every other command -- including `radio_check`/`greeting`,
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
 import time
@@ -238,6 +239,7 @@ from belief.tools import (
     describe_contact,
     get_contacts,
     scan_area,
+    scan_point_task,
     set_attention,
     watch_contact_task,
 )
@@ -263,6 +265,7 @@ from perception.gaze import (
     SECTOR_WEDGE_DEG,
     clock_wedge_body_relative,
     compass_wedge_body_relative,
+    scan_point_box,
 )
 from perception.geometry import GeoPosition, angular_delta_deg, signed_angular_delta_deg
 from perception.optics import UNAIDED_OPTIC, Optic
@@ -628,6 +631,12 @@ _LOOK_COMMAND_TOKENS: frozenset[str] = frozenset(
 #: mission-memory writes, no task-state change), and `silence` (gates
 #: `_print` only, named and settled 2026-10-25 -- the plan's one flagged
 #: case, not a default).
+#:
+#: **The `point.scan` Lua rule action clears it too** (`CrewConsole.
+#: scan_point`), being a scan like the tokens above -- set inside the
+#: action rather than via this set, since a rule's token is not a fixed
+#: command token. A rule wanting both calls `point.scan` before
+#: `point.sight`, so the sight's own start lands after the clear.
 _POINT_LOOK_SUPERSEDING_TOKENS: frozenset[str] = frozenset(
     set(_RELATIVE_SCAN_TOKENS)
     | set(_BEARING_SCAN_TOKENS)
@@ -3974,7 +3983,8 @@ class CrewConsole:
         elif token == "cancel_task":
             lines = self._handle_cancel_task()
         elif token == "cancel_scan":
-            lines = self._handle_cancel_task(kinds=("scan_area",))
+            # A point scan is a scan too -- "cancel scan" ends both kinds.
+            lines = self._handle_cancel_task(kinds=("scan_area", "scan_point"))
         elif token == "cancel_watch":
             lines = self._handle_cancel_task(kinds=("watch_contact",))
         elif token == "stop_talking":
@@ -6831,6 +6841,99 @@ class CrewConsole:
         self._confirmation_expired_sim = None
         return [render_confirm_request("need observ").text]
 
+    def scan_point(
+        self, point: GeoPosition, radius_m: float, now_sim: float
+    ) -> dict[str, object]:
+        """`point.scan` rule action -- naked eye and binoculars: register a
+        standing `scan_point` task (`belief.tools.scan_point_task`). The
+        eye stares at `point`; with nothing worth a closer look the
+        binoculars sweep `point` +- `radius_m` across and along the line
+        of sight (`body._active_gaze`/`_search_sweep`). Ends on cancel or
+        a newer scan command. Returns an action result (`{"ok",
+        "reason"}`), never a readback -- the rule speaks its own.
+        `point` must come from the pilot or Petrovich's belief, never DCS
+        truth.
+
+        Behaves like every voice scan command:
+
+        - **On the ground: `ON_GROUND`**, no task (`[[BL-B82]]`, the
+          `_LOOK_COMMAND_TOKENS` gate in `handle_command` -- perception is
+          not running, so the task could not be fulfilled).
+        - **Stops a running 9K113 bounded look** (`look two o'clock`, or
+          `point.sight`), the same `point_request_transition = "clear"`
+          every `_POINT_LOOK_SUPERSEDING_TOKENS` member sets. So a rule
+          wanting both calls `point.scan` *first*, then `point.sight` --
+          the sight's own start then lands after this clear and wins, the
+          same "clear then start" a second `look` already relies on."""
+        if self.on_ground:
+            return {"ok": False, "reason": "ON_GROUND"}
+        if self.tasks is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        try:
+            task = scan_point_task(self.tasks, point, radius_m, now_sim)
+        except ValueError:
+            return {"ok": False, "reason": None}
+        self.point_request_transition = "clear"
+        return {"ok": True, "reason": None, "task_id": task.id}
+
+    def look_at_point(
+        self,
+        point: GeoPosition,
+        radius_m: float,
+        label: str = "point",
+    ) -> dict[str, object]:
+        """`point.sight` rule action -- point the 9K113 at a ground box,
+        `point` +- `radius_m` across and along the line of sight, as a
+        bounded sight look: the same `BoundedSightLook` a `look <where>`
+        starts (`_start_point`), `POINT_SWEEP_COUNT` sweeps then
+        "<label>, clear.", with the `point`/`radius_m` option set so
+        `body._sight_point_sweep` rebuilds the box from the current pose
+        every poll. Returns an action result (`{"ok", "reason"}`), never
+        a readback -- the rule speaks its own.
+
+        Same refusals as `_handle_point`, in the same order (seat, attack
+        run). **OBSERV must already be on** (`GUIDANCE_NOT_READY`
+        otherwise): a point cannot ride the voice confirm band's
+        `observ_request` slots, so there is no "need observ, confirm?"
+        here. A non-finite/non-positive `radius_m` or non-finite `point`
+        fails with no reason. `point` must come from the pilot or
+        Petrovich's belief, never DCS truth."""
+        if not (math.isfinite(radius_m) and radius_m > 0.0) or not all(
+            math.isfinite(v) for v in (point.x, point.z, point.alt_m)
+        ):
+            return {"ok": False, "reason": None}
+        if self.current_crew_state().seat != "copilot":
+            return {"ok": False, "reason": "PILOT_SEAT"}
+        if self.attack_run_engaged:
+            return {"ok": False, "reason": "ATTACK_RUN_ENGAGED"}
+        if not self.sight_phase_is_sighting:
+            return {"ok": False, "reason": "GUIDANCE_NOT_READY"}
+        if self.enrichment is not None:
+            ownship = self.enrichment.ownship
+            box = scan_point_box(
+                GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m),
+                point,
+                radius_m,
+                ownship.heading_true_deg,
+            )
+            center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
+            near_m, far_m = box.near_m, box.far_m
+        else:
+            # Recomputed from the live pose every poll regardless
+            # (`BoundedSightLook.point`) -- these only describe the box
+            # as of the request, and there is no pose to describe it from.
+            center_deg = half_width_deg = near_m = far_m = 0.0
+        self.point_request_transition = BoundedSightLook(
+            center_azimuth_deg=center_deg,
+            half_width_deg=half_width_deg,
+            near_m=near_m,
+            far_m=far_m,
+            label=label,
+            point=point,
+            radius_m=radius_m,
+        )
+        return {"ok": True, "reason": None}
+
     def drain_pending_point_request(self, now_sim: float) -> list[str]:
         """Drains a `look <where>` deferred while OBSERV was off and now
         confirmed on (`plans/9k113-scan-procedure/plan-stage2.md`'s
@@ -7545,6 +7648,8 @@ class CrewConsole:
             # speech" rule, same terse shape as `watch_contact`'s own
             # `"watch"` above.
             return "target"
+        if task.kind == "scan_point":
+            return "scan"
         if task.kind != "scan_area":
             return None
         area = task.area
