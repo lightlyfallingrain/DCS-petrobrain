@@ -193,9 +193,15 @@ def mark_target(
     "callers must not invent a contact for an unknown id"). Takes
     `contact_id` rather than a raw `(x, z)` (unlike `mark_here`/
     `mark_offset`/`mark_snail` below) because it still needs the live
-    `Contact` for `uncertainty_m` (`position.radius_m()`) and
-    `belief_ref` -- `contact.last_alt_m` is simply never read any more
-    (D1)."""
+    `Contact` for `uncertainty_m` (`position.radius_m()`) --
+    `contact.last_alt_m` is never read (D1).
+
+    **A mark is not a contact** (user, 2026-12-13: "Separate mark and
+    contact. They are not the same thing."): the mark takes the contact's
+    position at this moment and nothing else -- `belief_ref` is `None`,
+    so the contact's own mission-memory chain (`admission`'s
+    `latest_entry`/strikes, `query.chain_for`) never sees the mark, and a
+    later sighting of the contact never strikes it."""
     contact = contacts.contact(contact_id)
     if contact is None:
         return None
@@ -210,7 +216,7 @@ def mark_target(
         enrichment=enrichment,
         label=label,
         anchor="target",
-        belief_ref=contact_id,
+        belief_ref=None,
     )
 
 
@@ -308,7 +314,7 @@ def add_mark_elevation(
         phase=mark.phase,
         pos=replace(mark.pos, y=elevation_m),
         seen=mark.seen,
-        belief_ref=mark.belief_ref,
+        belief_ref=None,
         strikes=mark.seq,
         payload=mark.payload,
         keep_struck_mark_index=True,

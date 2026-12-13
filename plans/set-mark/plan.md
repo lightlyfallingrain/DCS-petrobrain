@@ -90,6 +90,27 @@ flowchart TD
 
 ### Decisions
 
+- **D1 REVISED (2026-12-13) — a mark gets DCS's own ground height, after it is set.** User,
+  verbatim: *"Modify Set Mark functionality - when Mark is set, get's the terrain elevation at that
+  location from DCS. - save terrain elevation to Mark data."* and *"query from DCS along the flight
+  law poll. add to Mark data when DCS query returns"*. Why it changed: pointing the optics at a
+  mark needs the right look angle, and the angle error is height error / range (30 m off at 1 km
+  is 1.7°, a miss for the 9K113). The world-model store could not supply it: every built
+  `*-full.sqlite` elevation grid is SRTM at 500 m, not DCS's own terrain. Mechanism: the mark is
+  written `(x, z)`, `y=None`, read back at once as before; its point rides after the flight law's
+  terrain grid on `POST /command/terrain_points` (`land.getHeight` in the line-of-sight Hook), and
+  when DCS answers, `marks.add_mark_elevation` appends a replacement mark (same index, `y` = ground
+  height, metres above sea level) that strikes the original. Gives up after 30 s. The mark is still
+  a ground point, never an altitude the pilot gave. A grid of heights around a mark (steep ground)
+  was discussed and deferred: *"simple solution first. Just the mark elevation, no grid."*
+- **Mark ≠ contact (2026-12-13).** User: *"Separate mark and contact. They are not the same
+  thing."* `mark_target` copies the contact's position at that moment and writes
+  `belief_ref=None`; the contact's mission-memory chain never names a mark, and a later sighting
+  never strikes one.
+
+> Superseded in part by **D1 REVISED** above: a mark now gains `y` = DCS ground height after it is
+> set. Kept as written — the "a mark means the same thing however it was made" reasoning still holds.
+
 - **D1 — every mark kind is `(x, z)` only, `y=None`, always.** The 2026-12-11 answer ("Marks are
   x,z, not z[y]. No altitude") is written as a blanket statement about what a mark *is*, not
   scoped to "mark current position" alone. It is applied uniformly to `mark_here`, `mark_target`,

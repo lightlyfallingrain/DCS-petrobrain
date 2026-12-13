@@ -95,7 +95,8 @@ def test_mark_target_writes_the_targets_believed_position_with_no_altitude() -> 
     entry = mark_target(memory, contacts, contact.id, now_sim=0.0)
 
     assert entry is not None
-    assert entry.belief_ref == contact.id
+    # A mark is not a contact (2026-12-13): position only, no reference.
+    assert entry.belief_ref is None
     assert isinstance(entry.payload, MarkPayload)
     assert entry.payload.anchor == "target"
     assert entry.pos is not None
@@ -158,3 +159,37 @@ def test_mark_snail_writes_a_snail_anchored_entry_with_no_altitude() -> None:
     assert entry.payload.anchor == "snail"
     assert entry.pos is not None
     assert (entry.pos.x, entry.pos.z, entry.pos.y) == (7000.0, 8000.0, None)
+
+
+def test_a_target_mark_is_not_part_of_the_contacts_chain() -> None:
+    """A mark is not a contact (user, 2026-12-13): the contact's own
+    mission-memory chain never names the target mark, so a later sighting
+    entry for the contact neither compares against nor strikes it -- and
+    the mark can still gain its DCS height afterwards."""
+    from mission_memory.marks import add_mark_elevation
+    from mission_memory.query import chain_for
+
+    memory = MissionMemory()
+    contacts = ContactStore()
+    contact = _contact()
+    contacts._contacts[contact.id] = contact
+    mark = mark_target(memory, contacts, contact.id, now_sim=0.0)
+    assert mark is not None
+
+    assert memory.latest_entry(contact.id) is None
+    assert chain_for(memory, contact.id) == []
+    sighting = memory.append(
+        kind="fired_on",
+        provenance="observed",
+        t_sim=1.0,
+        phase=None,
+        pos=None,
+        seen=None,
+        belief_ref=contact.id,
+        strikes=None,
+        payload=mark.payload,
+    )
+    assert not memory.is_struck(mark.seq)
+    updated = add_mark_elevation(memory, mark, 42.0)
+    assert updated is not None and updated.belief_ref is None
+    assert memory.latest_live_seq(contact.id) == sighting.seq

@@ -918,6 +918,13 @@ class ConsolePerceptionRunner:
     _mark_heights_pending: list[PendingMarkHeight] = field(
         default_factory=list, init=False, repr=False
     )
+    #: Where `queue_mark_elevation` drops new requests. A mark can be set
+    #: from the REPL thread as well as the poll thread, and only the poll
+    #: thread touches `_mark_heights_pending`; `deque.append`/`popleft`
+    #: are atomic, so this hand-off needs no lock.
+    _mark_heights_incoming: deque[PendingMarkHeight] = field(
+        default_factory=deque, init=False, repr=False
+    )
     _terrain_mark_sent: dict[int, tuple[PendingMarkHeight, ...]] = field(
         default_factory=dict, init=False, repr=False
     )
@@ -4827,6 +4834,11 @@ def _apply_ai_pilot_wheel_goal(
 #: posture as `MAX_PROBE_POINTS`'s own protocol-constant status).
 _TERRAIN_SENT_KEEP = 8
 
+#: `aircraft-layer`'s `POST /command/terrain_points` coordinate bound
+#: (`api.server._TERRAIN_POINTS_COORD_ABS_MAX`) -- a protocol constant,
+#: duplicated across the subproject boundary like `MAX_TERRAIN_POINTS`.
+_TERRAIN_COORD_ABS_MAX = 2_000_000
+
 
 def queue_mark_elevation(runner: ConsolePerceptionRunner, mark: Entry) -> None:
     """Ask DCS for a just-written mark's ground height (user direction,
@@ -4836,7 +4848,7 @@ def queue_mark_elevation(runner: ConsolePerceptionRunner, mark: Entry) -> None:
     position."""
     if mark.pos is None:
         return
-    runner._mark_heights_pending.append(
+    runner._mark_heights_incoming.append(
         PendingMarkHeight(
             mark=mark,
             point=(round(mark.pos.x), round(mark.pos.z)),
@@ -4852,6 +4864,16 @@ def _pending_mark_heights_to_send(
     then returns the oldest pending marks that fit in `free_slots`. A mark
     stays pending (and is re-sent every poll) until its answer is written
     or it gives up -- one send can be lost, the next one carries it."""
+    incoming = runner._mark_heights_incoming
+    while incoming:
+        request = incoming.popleft()
+        x, z = request.point
+        # The collector refuses the WHOLE terrain-points post if any one
+        # point is out of bounds -- a bad mark must never cost the flight
+        # law its grid.
+        if abs(x) > _TERRAIN_COORD_ABS_MAX or abs(z) > _TERRAIN_COORD_ABS_MAX:
+            continue
+        runner._mark_heights_pending.append(request)
     pending = runner._mark_heights_pending
     kept = [r for r in pending if now_wall - r.queued_wall <= MARK_ELEVATION_GIVE_UP_S]
     for dropped in pending:

@@ -7,6 +7,7 @@ original."""
 from __future__ import annotations
 
 import math
+from collections import deque
 from types import SimpleNamespace
 from typing import Any
 
@@ -45,26 +46,6 @@ def test_add_mark_elevation_keeps_the_index_and_strikes_the_original() -> None:
     assert isinstance(second.payload, MarkPayload)
     assert isinstance(third.payload, MarkPayload)
     assert (second.payload.index, third.payload.index) == (2, 3)
-
-
-def test_add_mark_elevation_keeps_a_target_marks_belief_ref() -> None:
-    memory = MissionMemory()
-    first = mark_here(memory, 0.0, 0.0, now_sim=0.0)
-    entry = memory.append(
-        kind="mark",
-        provenance="commanded",
-        t_sim=0.0,
-        phase=None,
-        pos=first.pos,
-        seen=None,
-        belief_ref="C7",
-        strikes=None,
-        payload=MarkPayload(index=0, label=None, anchor="target"),
-    )
-    updated = add_mark_elevation(memory, entry, 100.0)
-    assert updated is not None
-    assert updated.belief_ref == "C7"
-    assert memory.latest_live_seq("C7") == updated.seq
 
 
 @pytest.mark.parametrize("height", [math.nan, math.inf, -600.0, 9_500.0])
@@ -133,6 +114,7 @@ def _runner() -> Any:
         _terrain_sent={},
         _los_cache=None,
         _mark_heights_pending=[],
+        _mark_heights_incoming=deque(),
         _terrain_mark_sent={},
         _mark_heights_answered=[],
     )
@@ -202,11 +184,13 @@ def test_a_mark_gives_up_after_the_limit() -> None:
     runner = _runner()
     client = _FakeClient()
     queue_mark_elevation(runner, mark_here(memory, 0.0, 0.0, now_sim=0.0))
-    request = runner._mark_heights_pending[0]
-    runner._mark_heights_pending[0] = type(request)(
-        mark=request.mark,
-        point=request.point,
-        queued_wall=request.queued_wall - MARK_ELEVATION_GIVE_UP_S - 1.0,
+    request = runner._mark_heights_incoming.popleft()
+    runner._mark_heights_incoming.append(
+        type(request)(
+            mark=request.mark,
+            point=request.point,
+            queued_wall=request.queued_wall - MARK_ELEVATION_GIVE_UP_S - 1.0,
+        )
     )
 
     _compose_and_relay_terrain(runner, client, 1.0)  # type: ignore[arg-type]
@@ -261,7 +245,7 @@ def test_mark_ops_get_and_count_see_the_elevation_replacement(tmp_path: Any) -> 
     assert ops.get is not None and ops.count is not None and ops.add is not None
 
     assert ops.here() == {"ok": True, "index": 1}
-    assert len(runner._mark_heights_pending) == 1
+    assert len(runner._mark_heights_incoming) == 1
     assert ops.get(1)["altitude"] is None
 
     add_mark_elevation(memory, memory.entries[0], 250.0)
@@ -276,3 +260,15 @@ def test_mark_ops_get_and_count_see_the_elevation_replacement(tmp_path: Any) -> 
     assert ops.get(2) == {"ok": True, "found": False}
     # An empty test store has no built region: a rule's point is off the map.
     assert ops.add(0, 0, None) == {"ok": False, "reason": "OFF_MAP"}
+
+
+def test_an_out_of_bounds_mark_point_never_reaches_the_wire() -> None:
+    memory = MissionMemory()
+    runner = _runner()
+    client = _FakeClient()
+    queue_mark_elevation(runner, mark_here(memory, 2_500_000.0, 0.0, now_sim=0.0))
+
+    _compose_and_relay_terrain(runner, client, 1.0)  # type: ignore[arg-type]
+    seq, points = client.sent[-1]
+    assert points == runner._terrain_sent[seq].points
+    assert runner._mark_heights_pending == []
