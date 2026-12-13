@@ -356,7 +356,12 @@ from pov_view import (
     pov_ground_truth_markers_from_trace,
 )
 from pov_view import render_frame as render_pov_frame
-from rules.actions import ACTION_NAMESPACES, ActionContext, MarkActionOps
+from rules.actions import (
+    ACTION_NAMESPACES,
+    ActionContext,
+    MarkActionOps,
+    WaypointActionOps,
+)
 from rules.engine import RuleSet, run_rule
 from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
@@ -5847,7 +5852,15 @@ def _mark_ops_fn(
     def from_mark(
         origin_index: int, bearing_deg: int, distance_m: int
     ) -> dict[str, object]:
-        origin = _origin_position(origin_index)
+        return _mark_offset_from(
+            _origin_position(origin_index), bearing_deg, distance_m
+        )
+
+    def _mark_offset_from(
+        origin: tuple[float, float] | None, bearing_deg: int, distance_m: int
+    ) -> dict[str, object]:
+        """The one offset-mark write `from_mark` and `from_waypoint` share
+        -- only the origin differs (a mark, or a mission waypoint)."""
         if origin is None or runner.world_model_conn is None or runner.theatre is None:
             return {"ok": False, "reason": "OFF_MAP"}
         region = load_only_region(runner.world_model_conn)
@@ -5881,8 +5894,12 @@ def _mark_ops_fn(
     def from_waypoint(
         origin_index: int, bearing_deg: int, distance_m: int
     ) -> dict[str, object]:
-        # Real closure: S3-P3; always this one reason until then.
-        return {"ok": False, "reason": "NO_SUCH_WAYPOINT"}
+        """`[[BL-B143]]` -- "set mark from waypoint N, bearing B, D": the
+        same offset as `from_mark`, from the waypoint's `x`/`z`."""
+        waypoint = runner.waypoints.get(origin_index)
+        if waypoint is None:
+            return {"ok": False, "reason": "NO_SUCH_WAYPOINT"}
+        return _mark_offset_from((waypoint.x, waypoint.z), bearing_deg, distance_m)
 
     def snail(letter1_word: str, letter2_word: str, digits: str) -> dict[str, object]:
         letter1 = _PHONETIC_ALPHABET.get(letter1_word)
@@ -6005,6 +6022,61 @@ def _mark_ops_fn(
         get=get,
         count=count,
     )
+
+
+def _waypoint_ops_fn(
+    runner: ConsolePerceptionRunner, console: CrewConsole
+) -> WaypointActionOps:
+    """Builds `ActionContext.waypoint_ops` (`plans/waypoints/plan.md`
+    Stage 3, `[[BL-B143]]`) -- read-only closures over `runner.waypoints`,
+    read live on every call (the list is replaced by MI's Send and cleared
+    at every mission start). No write closure exists: only MI sets
+    waypoints."""
+
+    def get(index: int) -> dict[str, object]:
+        waypoint = runner.waypoints.get(index)
+        if waypoint is None:
+            return {"ok": True, "found": False}
+        return {
+            "ok": True,
+            "found": True,
+            "index": waypoint.index,
+            "x": waypoint.x,
+            "z": waypoint.z,
+            # DCS ground height under the waypoint -- the height a look
+            # aims at. The planned flight altitude is its own field.
+            "altitude": waypoint.ground_y,
+            "label": waypoint.label,
+            "planned_altitude_m": waypoint.altitude_m,
+            "planned_altitude_ref": waypoint.altitude_ref,
+            "speed_mps": waypoint.speed_mps,
+            "tot": waypoint.tot,
+            "notes": waypoint.notes,
+            "action": waypoint.action,
+        }
+
+    def count() -> dict[str, object]:
+        return {"ok": True, "count": runner.waypoints.count()}
+
+    def fly_to(index: int) -> dict[str, object]:
+        """Heading only, no auto-advance (`[[BL-B143]]`: next-waypoint
+        tracking is the pilot's job). The goal keeps this point even if
+        the list changes while it runs. Has-controls is the rule's own
+        `"flight_control"` gate."""
+        if runner.enrichment is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        waypoint = runner.waypoints.get(index)
+        if waypoint is None:
+            return {"ok": False, "reason": "NO_SUCH_WAYPOINT"}
+        return console.fly_to_mark(
+            index,
+            (waypoint.x, waypoint.z),
+            runner.enrichment.ownship,
+            _mark_now_sim(runner),
+            kind="waypoint",
+        )
+
+    return WaypointActionOps(get=get, count=count, fly_to=fly_to)
 
 
 def _run_brain_tool_fn(
@@ -6739,6 +6811,7 @@ def _run_crew_text_poll_loop(
     # already has.
     if rule_runtime is not None:
         rule_runtime.ctx.mark_ops = _mark_ops_fn(mission_memory, runner, crew_console)
+        rule_runtime.ctx.waypoint_ops = _waypoint_ops_fn(runner, crew_console)
     # `plans/brain-tool-calls/plan.md` D2 -- same seam, same reason: the
     # brain's tool loop reaches `crew_console` on the REPL/brain thread,
     # and `belief.tool_api.ToolContext` needs a live `MissionMemory` for

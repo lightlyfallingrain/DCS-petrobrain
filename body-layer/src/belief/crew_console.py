@@ -4918,8 +4918,11 @@ class CrewConsole:
         world_center: tuple[float, float],
         ownship: OwnshipState,
         now_sim: float,
+        kind: Literal["mark", "waypoint"] = "mark",
     ) -> dict[str, object]:
         """`[[BL-20]]` D6/D8's own dispatch for "fly to mark N" --
+        and, with `kind="waypoint"`, "fly to waypoint N" (`[[BL-B143]]`,
+        same steering; `kind` only names the target in the arrival line) --
         `mark.fly_to`'s own body. `world_center`/`ownship` are already
         resolved by the caller (`body._mark_ops_fn`'s `fly_to` closure),
         per the import-direction wall (`mission_memory`/mark position
@@ -4937,7 +4940,9 @@ class CrewConsole:
         degenerate case (the mark is already within `MARK_FLIGHT_CPA_
         THRESHOLD_M`) answers `already_there=True` instead of starting a
         goal at all -- nothing to fly to."""
-        goal = MarkFlightGoal(mark_index=mark_index, world_center=world_center)
+        goal = MarkFlightGoal(
+            mark_index=mark_index, world_center=world_center, kind=kind
+        )
         new_goal, heading_deg, _says = decide_mark_flight(ownship, goal, now_sim)
         self.mark_flight_goal = new_goal
         if new_goal is None or heading_deg is None:
