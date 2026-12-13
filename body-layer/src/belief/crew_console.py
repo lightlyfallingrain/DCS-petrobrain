@@ -1428,6 +1428,14 @@ COMMAND_RESET_STALE_LINE: Final[str] = "System error, aircraft scripts out of da
 BRIEFING_READY_LINE: Final[str] = "Briefing ready."
 MISSION_QUESTIONS_LINE: Final[str] = "Mission questions, commander."
 UNABLE_BRIEFING_LINE: Final[str] = "Unable briefing."
+#: `[[BL-B143]]` (`plans/waypoints/plan.md`, amendment 4) -- spoken once
+#: after the brief page's "Send to Petrovich" has replaced his waypoints,
+#: held until the intercom is open (user, 2026-12-13: *"queue Petrovich
+#: to say "Commander, new waypoints received". (when ICS channel is
+#: active)"*). Same gating as the briefing lines above, and the same
+#: code-side exception to "wording lives in the rule file" (no event
+#: rules yet, `[[BL-B95]]`).
+WAYPOINTS_RECEIVED_LINE: Final[str] = "Commander, new waypoints received."
 
 #: BL-16 mode 1 Decision 22's own forced-handover/self-release wording
 #: ("You have controls!", reused for both Co-moving row 9a's unpark-take
@@ -2336,6 +2344,10 @@ class CrewConsole:
     briefing_ready_pending: bool = field(default=False, repr=False)
     briefing_questions_pending: bool = field(default=False, repr=False)
     briefing_unable_pending: bool = field(default=False, repr=False)
+    #: `[[BL-B143]]` -- set by the waypoint listener thread after MI's Send
+    #: (a single bool store), drained by `drain_waypoints_received` on the
+    #: poll thread. Not preserved across a mission (re)start.
+    waypoints_received_pending: bool = field(default=False, repr=False)
 
     #: `[[BL-17]]` (`plans/speech-rules/plan.md` D4) -- `body.py`'s own
     #: closure over its `RuleSandbox`/current `RuleSet`/`ActionContext`;
@@ -2847,6 +2859,19 @@ class CrewConsole:
             line=UNABLE_BRIEFING_LINE,
         ):
             self.briefing_unable_pending = False
+
+    def drain_waypoints_received(self, now_sim: float, *, intercom_open: bool) -> None:
+        """Speaks `WAYPOINTS_RECEIVED_LINE` the first poll `self.
+        waypoints_received_pending` and every gate in
+        `_drain_briefing_line` passes (intercom open, not silenced, not
+        refused, channel clear)."""
+        if self._drain_briefing_line(
+            now_sim,
+            intercom_open=intercom_open,
+            pending=self.waypoints_received_pending,
+            line=WAYPOINTS_RECEIVED_LINE,
+        ):
+            self.waypoints_received_pending = False
 
     def drain_effector_speech(self, now_sim: float, spoken: tuple[str, ...]) -> None:
         """Speaks every effector-sequence row's own `petrovich-says` line

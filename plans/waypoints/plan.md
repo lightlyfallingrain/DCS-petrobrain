@@ -62,10 +62,34 @@ So:
   briefing fetch (`MissionReading.route`), at mission start and after a restart. A Send replaces
   it. That is the "reset to DCS data" of the 2026-12-13 answers.
 
+## Amendment 4 — 2026-12-13, the Send button and the acknowledgement
+
+User, verbatim:
+
+> *"Add "Send to Petrovich" button in MI briefing page.*
+> *- It calls body layer*
+>   *- deletes current waypoints*
+>   *- sends the waypoints from the navigation plan*
+>
+> *When done, queue Petrovich to say "Commander, new waypoints received". (when ICS channel is
+> active)"*
+
+So:
+
+- **Brief page:** a "Send to Petrovich" button in the Navigation plan header. It sends the plan as the
+  page shows it (edited, or the mission's own if never edited) to `POST /missions/{key}/send-waypoints`.
+  MI resolves it and calls body-layer: delete all, then the batch. The button shows "Sending…", then
+  "Sent N waypoints"; a refusal or failure shows on the page's error line.
+- **Acknowledgement (replaces amendment 2's Q2 "nothing"):** after the set, body-layer queues
+  "Commander, new waypoints received." It is spoken once, when the intercom (ICS) is open and the
+  channel is clear, with the same gating as "Briefing ready." The mission-start route load still
+  says nothing. Nothing is queued for a delete alone, or for a Send that a mission start overtook.
+
 ## What the pilot gets
 
 - From mission start, Petrovich knows the mission's route as **WP0..WPn** (WP0 = start location).
-- After Send on the brief page (button to come), he knows exactly the page's list. He says nothing.
+- After "Send to Petrovich" on the brief page, he knows exactly the page's list and says
+  "Commander, new waypoints received." once the intercom is open (amendment 4).
 - He can use any waypoint the way he uses a mark: **"set mark from waypoint N, bearing B, D"**,
   **"scan waypoint N [radius R]"**, **"fly to waypoint N"** (heading only).
 - No spoken way to set, edit or delete a waypoint. He never tracks which waypoint is next.

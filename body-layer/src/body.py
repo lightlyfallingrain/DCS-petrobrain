@@ -4955,12 +4955,20 @@ def _load_route_waypoints(
 
 
 def _on_waypoints_changed(
-    runner: ConsolePerceptionRunner, op: str, generation: int, count: int
+    runner: ConsolePerceptionRunner,
+    op: str,
+    generation: int,
+    count: int,
+    *,
+    console: CrewConsole | None = None,
 ) -> None:
     """`WaypointApiServer.on_change` -- runs on the listener thread after
     MI's delete or set (the pilot's Send). Marks the list as set for this
     mission, so the `.miz` route never overwrites it, and asks DCS for the
-    new points' ground heights. Says nothing (amendment 2, Q2).
+    new points' ground heights. After the set (the second half of a Send)
+    it queues "Commander, new waypoints received." on `console`, spoken
+    by the poll thread once the intercom is open (amendment 4; this
+    replaces amendment 2's Q2 "nothing").
 
     Only when `generation` is still the list's own: a mission start that
     cleared the list between MI's write and this callback has already
@@ -4973,6 +4981,8 @@ def _on_waypoints_changed(
     runner.waypoints_set_this_mission = True
     if op == "set":
         queue_waypoint_elevations(runner)
+        if console is not None:
+            console.waypoints_received_pending = True
     logger.info(
         "waypoints: %s from MI, %d point(s), generation %d", op, count, generation
     )
@@ -7878,6 +7888,9 @@ def _run_crew_text_poll_loop(
                         crew_console.drain_briefing_unable(
                             runner.last_t_sim, intercom_open=intercom_open
                         )
+                        crew_console.drain_waypoints_received(
+                            runner.last_t_sim, intercom_open=intercom_open
+                        )
                         runner.attack_run_state = crew_console.drain_attack_run(
                             runner.attack_run_state,
                             runner.last_t_sim,
@@ -9579,7 +9592,7 @@ def main() -> None:
             host=args.waypoint_api_host,
             port=args.waypoint_api_port,
             on_change=lambda op, generation, count: _on_waypoints_changed(
-                crew_runner, op, generation, count
+                crew_runner, op, generation, count, console=crew_console
             ),
         ).open()
     poll_thread.start()
