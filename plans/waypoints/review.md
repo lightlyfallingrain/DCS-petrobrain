@@ -42,3 +42,33 @@ do it yourself."*), against `plans/waypoints/plan.md` (amendments 1–3), diff `
 
 `DEFAULT_PORT = 7805`, `MAX_BODY_BYTES`, `MAX_WAYPOINTS`, `MAX_TEXT_LEN`, `SEND_TIMEOUT_S` are protocol
 or bookkeeping values, not behaviour: plain literals, correctly outside `tuning.py`.
+
+# Stage 3 and amendment 4: review
+
+Reviewed by the main loop at the user's request (2026-12-13: *"do review of stage 3. Not perf or
+security."*), diff `7be2f5b8..02931931` against `plans/waypoints/plan.md` Stage 3 and amendment 4.
+
+**Verdict: APPROVED after one fix (rules README, applied in the review commit).**
+
+| plan item | where | status |
+|---|---|---|
+| read-only `waypoint.get/count/fly_to`, no write action | `rules/actions.py` `WAYPOINT_ACTIONS`, `engine.py` prelude, `_waypoint_ops_fn` | met; test asserts the action set |
+| 0-based everywhere | action bounds `lo=0`, Lua guards `>= 0`, `mark.from_waypoint` `lo=0` | met |
+| speech hears "waypoint zero" | audio-adapter test: "zero", "oh", "0" → 0 | met |
+| scan looks at ground height only, refused until known | `waypoints.lua` `scan_waypoint` uses `altitude` (= `ground_y`) | met |
+| set mark from waypoint N | `_mark_offset_from` shared with `from_mark` | met; offset checked against `offset_from_mark` |
+| fly to waypoint: heading only, no auto-advance, holds its point (E9) | `fly_to_mark(kind="waypoint")`, goal keeps `world_center` | met; arrival "Over waypoint N." |
+| "no waypoints yet" retired | `NO_SUCH_WAYPOINT` | met |
+| Send button sends the plan as shown | `onNavSend`, edited or fresh state; typed text commits on blur before the click | met (JS syntax-checked only) |
+| ack once, intercom open, after the set only | `drain_waypoints_received` via `_drain_briefing_line`; set-only, generation-checked | met |
+
+## Findings
+
+1. **Fixed — `config/rules/README.md` still documented `mark.from_waypoint` as the D10 stub and had
+   no `waypoint.*` rows.** Updated: the 3-argument `mark.from_waypoint`, `waypoint.get/count/fly_to`,
+   and the ground-height vs planned-altitude distinction.
+2. **Accepted — the Send button is untested in a browser** (no JS harness in this project).
+   `#needs-flight` covers it.
+3. **Carried — waypoint heights need the aircraft layer's reset confirmed** before "scan waypoint N"
+   works (Stage 1–2 review finding 5). "Height not known yet" is the answer until then.
+4. **At merge — command map redraw** (the map shows `main` only).
