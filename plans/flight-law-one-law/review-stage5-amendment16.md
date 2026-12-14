@@ -151,6 +151,45 @@ mechanical (`ruff format`) but is a hard gate per root `CLAUDE.md` "Verification
 fails on a touched file. Neither requires new design work or a return to Architect; both are
 narrow, same-file fixes that Reviewer can re-check quickly once applied.
 
+## Re-check (2026-12-14, commit `dcfef625` on top of `b8aa3c86`)
+
+Both required fixes applied in one commit. `git rev-parse HEAD` matched the dispatched sha,
+`git status --porcelain` clean, before and after this re-check.
+
+- **Fix 1 (trace fields)**: `M.trace_fields` now appends `ol_spare=%s ol_floor_f=%s` to its
+  format string and the matching `n(state.dbg_spare), n(state.dbg_floor_f)` to its argument list
+  — same append-at-the-end pattern every prior `ol_*` field uses. Re-ran a break through the toy
+  directly (not via any test) and regex-matched the live trace line myself:
+  `ol_spare=0.9993`, `ol_floor_f=100.0000` — both present, both sane values (spare near 1 at
+  level flight well clear of any line; floor in force at the break's 100 m clearance). The new
+  regression test (`test_the_trace_carries_ol_spare_and_ol_floor_f_in_a_break`) greps the real
+  trace line for both keys, not just that the upstream `dbg_*` locals exist — I independently
+  reproduced the commit's own claimed red/green check by removing the two appended tokens from
+  `M.trace_fields` (format string and argument list) and re-running that one test: it failed
+  (`has_spare == 'false'`), confirming it is not vacuous; restored the file and confirmed
+  `git status --porcelain` clean again.
+- **The four shifted-offset tests** (lift/open-end, speed-goal-flown, slow-flight,
+  sideslip-at-rest-in-use) each assert the field *name* at the new offset before reading its
+  value (e.g. `assert out[n - 3].split("=", 1)[0] == "ol_beta_use"`), so a wrong shift would fail
+  outright rather than silently reading the wrong column — this is self-checking, not just
+  corrected arithmetic trusted on faith. Ran the full `test_flight_law_one_lua.py` directly:
+  **607 passed, 16 xfailed** (606 + the one new regression test, matching the corrected log).
+- **`ruff format --check`**: re-ran on `tests/test_flight_law_one_lua.py` directly — "1 file
+  already formatted." Re-ran the whole-tree `ruff format --check .` in `aircraft-layer`: only the
+  pre-existing, untouched `research/2026-10-06-unit-id-join-reduce.py` remains flagged (confirmed
+  by `git diff` showing no change to that file in this branch) — not a regression, not newly in
+  scope.
+- **`fast-tests.sh aircraft-layer`**: re-ran directly — **2361 passed, 18 xfailed** (2360 + the
+  new regression test), matching the corrected log exactly.
+- **Implementation log's corrections**: `implementation-stage5.md` now states plainly that the
+  first pass's two claims (trace fields added; format check passed) were wrong, names Required
+  Fix 1/2 by number, and describes the red/green check and the offset-shift maintenance
+  accurately — matches what the diff actually shows, not a softened account.
+
+**Verdict: APPROVED.** Both required fixes are genuinely built, independently re-verified (not
+re-read from the commit message), and the log now matches the code. Clear to proceed to
+Security/DoD for this batch.
+
 ## Review Confidence
 
 Full read of section 1.27 (all ten subsections), `explore-stage5.md`, the amendment-16 section of
