@@ -365,8 +365,18 @@
     });
     (Array.isArray(results.cells) ? results.cells : []).forEach(function (raw) {
       var cell = parseCell(raw);
-      if (cell) {
+      if (!cell) {
+        return;
+      }
+      // A cell the picture is cut through comes once per side of the cut: one tint, the worse one.
+      var same = out.cells.filter(function (c) {
+        return c.cell[0] === cell.cell[0] && c.cell[1] === cell.cell[1];
+      })[0];
+      if (!same) {
         out.cells.push(cell);
+      } else if (VERDICTS.indexOf(cell.verdict) > VERDICTS.indexOf(same.verdict)) {
+        same.verdict = cell.verdict;
+        same.heldOutMedianM = cell.heldOutMedianM;
       }
     });
     (Array.isArray(results.crossings) ? results.crossings : []).forEach(function (raw) {

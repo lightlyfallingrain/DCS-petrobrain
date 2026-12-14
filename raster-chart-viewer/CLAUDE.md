@@ -76,40 +76,19 @@ least 500 m and at least 0.7 of the mean miss) also fails it even when the overa
 the bar (`chartfit_solve.sheet_shifts`). Airfield/runway positions are not a check -- DCS places
 them off their real-world positions (user, 2026-12-12).
 
-**The graticule fit's own accuracy is a chart-wide, non-seam corner-disagreement number, not a
-single "~N m" figure** -- a per-cell held-out check only ever scores a side against its own real
-samples, so it cannot see a corner two cells reach differently. **U20 correction 4 (2026-12-14)
-reads each cell's own corner directly from the chart** (`chartlines.read_corners`,
-`paper_sheets.resolve_corners` -- replacing U20 correction 3's extrapolate-then-pool
-`chartlines.crossing_measurements` outright) rather than extrapolating it from each side's own far
-chord. Verified on the real Syria 32m survey at the time: 99 of 102 interior whole-degree
-crossings resolved to a directly measured, cross-cell-consistent position, and the navaid gate's
-own median improved 663 m -> 525 m -- **but correction 4's own "corner reading is verified sound"
-and "the good-cell collapse is the single-bow model" were both wrong**, per the user's own check
-against the picture; **U20 correction 5 (2026-12-14)** found two real, separate causes:
+**How the fit is read** (U20 correction 6, 2026-12-14). `chartlines.py` surveys the chart once (cached)
+and says which cells share a paper sheet; `graticule.py` then reads every cell's corners, sides and
+minute ticks straight off the picture, starting from the rough per-cell fit (`rough_fits`, never the
+chart-wide projection: it is off by more than the distance to the next tick row in places). Where the
+picture itself is cut (`chartlines.detect_cuts`; Syria 32m: image row 24576) a cell gets one fit per
+side, each with a `clip`, and the runtime fit one piece per side.
 
-1. The shipped reader collapsed every corner search to its single top-scoring candidate before
-   `resolve_corners` ever voted, so a tick row, a road, a grid line or the wrong sheet's own line
-   could win outright with nothing left to recover with -- fixed by carrying every candidate
-   through (`CornerRead.xs`/`.ys`, `_vote` restored to the prototype's own multi-candidate,
-   distinct-member-count scoring), plus evidence-based splitting of a border group the stored label
-   says is `not_seam` but the picture shows is a real border (`paper_sheets._evidence_groups`).
-2. The chart picture itself is cut at image row 24576 -- a whole-mosaic scan join where meridians
-   step sideways and content repeats, independent of any seam -- which breaks the 13 cells across
-   row 32N-33N it crosses, which no corner-reading fix reaches. Detected generically
-   (`chartlines.detect_cuts`, stored on `Survey.cuts`, reported in `calibration_report`'s "image
-   cuts" section via `chartlines.cells_crossing_cut`); **splitting those 13 cells into their own
-   per-side pieces is not yet built** -- scoped out on cost/benefit, not attempted and abandoned.
-
-Full account, including a seeded-prior detour tried and reverted (a better prior only moved which
-side of an ambiguous vertex read wrong, never removed the ambiguity): `plans/hq-chart-layers
-/plan.md`'s dated "U20 correction 4"/"U20 correction 5" notes and `plans/hq-chart-layers
-/implementation.md`'s matching sections. **Chart-wide per-cell `good` count is still not the right
-summary of either correction** -- the collapse has three contributors (a corner now correctly
-pinned can itself newly fail a held-out check the way a genuine jog always could; the 13 cut-crossed
-cells; the open bow-model/verdict tension correction 4 already flagged), not separated out by this
-pass. Re-measure with `chartlines.corner_quality_report` (scored against `read_corners`'s own
-per-cell reads) rather than quoting a past held-out median as if it held everywhere.
+**Accuracy, Syria 32m** (measured against the picture, not between cells): along the whole-degree
+lines about 15 m typical; inside the cells, at the half-degree lines the fit never uses, 72 m
+typical and about 270 m for 90%. 113 of 136 cell parts are `good`; the report names the rest. `good`
+is median <= 50 m and **95% of stations** <= 150 m; the maximum is always reported beside it.
+**Judge a change by close-ups of the final fit drawn on the picture**, not by `good` counts or the
+navaid median: two earlier corner readers passed both while being up to 2.4 km off.
 
 ## Tech stack
 

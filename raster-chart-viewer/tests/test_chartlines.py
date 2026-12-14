@@ -15,16 +15,8 @@ import pytest
 from PIL import Image, ImageDraw
 
 from raster_chart_viewer.calibration import parse_results
-from raster_chart_viewer.chartfit_solve import ProjectionModel, initial_projection_model
-from raster_chart_viewer.paper_sheets import (
-    Cell,
-    CellFitResult,
-    CellModel,
-    EdgeCurve,
-    GridEdge,
-    Override,
-    ResidualStats,
-)
+from raster_chart_viewer.chartfit_solve import initial_projection_model
+from raster_chart_viewer.paper_sheets import GridEdge, Override
 
 SIZE = 1400
 #: One synthetic degree in px, and the crossing (36N, 36E) at the centre.
@@ -304,7 +296,6 @@ def test_survey_json_round_trips_its_cuts() -> None:
         survey.edges,
         survey.ends,
         survey.jogs,
-        survey.corners,
         (cl.Cut("row", 1024, 1.69),),
     )
     again = cl.survey_from_json(cl.survey_to_json(with_cut))
@@ -315,7 +306,7 @@ def test_survey_json_round_trips_its_cuts() -> None:
 def test_survey_from_json_refuses_a_non_finite_cut_score(bad: float) -> None:
     survey = _synthetic_survey(_graticule())
     raw = cl.survey_to_json(survey)
-    raw["cuts"] = [{"axis": "row", "at": 1024, "score": bad}]
+    raw["cuts"] = [["row", 1024, bad]]
     with pytest.raises(ValueError, match="non-finite"):
         cl.survey_from_json(raw)
 
@@ -407,214 +398,6 @@ def test_build_results_override_beats_automation_on_every_repeated_call() -> Non
         by_id = {s["id"]: s for s in parsed["segments"]}
         assert by_id["p36:35"]["state"] == "seam", f"iteration {iteration}"
         assert by_id["p36:35"]["auto"] != "seam", f"iteration {iteration}"
-
-
-# --------------------------------------------------------------------------
-# U20 correction 4 (`implementation.md`'s "corner reading"): `read_corners`/
-# `_read_corner`, on drawn synthetic crossings above; the desk-only
-# `corner_quality_report`, on hand-built ends dicts below -- a DCS World
-# video game add-on's chart calibration, nothing real-world.
-# --------------------------------------------------------------------------
-
-_DUMMY_MODEL = ProjectionModel(
-    "tmerc", 36.0, m11=32000.0, m12=0.0, m21=0.0, m22=-32000.0, tx=0.0, ty=0.0
-)
-
-
-def _survey_with_ends(ends: dict[str, cl.EdgeEnds]) -> cl.Survey:
-    return cl.Survey(
-        model=_DUMMY_MODEL,
-        size=(1, 1),
-        lat_range=(0, 1),
-        lon_range=(0, 1),
-        edges={key: [] for key in ends},
-        ends=ends,
-        jogs={},
-    )
-
-
-def test_read_corner_finds_a_drawn_crossing_despite_a_wrong_prior() -> None:
-    """`_read_corner`'s own re-centring (`CORNER_MAX_ITERATIONS`): a
-    prior ~45 px off the true corner in both axes -- well inside the
-    half-line search's own `CORNER_SEARCH_REACH_PX` (60) but nowhere
-    near the drawn crossing itself -- still converges on the true
-    corner, independently on each axis."""
-
-    def draw(d: ImageDraw.ImageDraw) -> None:
-        _vline(d, 500.0, 0, SIZE)
-        _hline(d, 500.0, 0, SIZE)
-
-    img = _render(draw)
-    source = cl.ImagePixelSource(img)
-    prior = (545.0, 455.0)
-    assert math.hypot(prior[0] - 500.0, prior[1] - 500.0) > 40.0
-    read = cl._read_corner(source, "black", prior, 0.0, 0.0, row_sign=1, col_sign=1)
-    assert read.x == pytest.approx(500.0, abs=1.0)
-    assert read.y == pytest.approx(500.0, abs=1.0)
-
-
-def test_read_corner_two_sheets_at_a_seam_get_independent_positions() -> None:
-    """Two cells sharing a corner with a seam between them (finding 1,
-    `implementation.md`'s "corner reading"): each paper sheet prints
-    its own meridian line at a slightly different x, the exact "double
-    line" a seam crossing shows. Each cell's own `_read_corner` call --
-    searching only *its own* side, `row_sign` picking which -- must
-    recover *its own* sheet's line, never a position pooled or
-    averaged between the two."""
-
-    def draw(d: ImageDraw.ImageDraw) -> None:
-        _vline(d, 500.0, 0, 500)  # north sheet's own meridian
-        _vline(d, 508.0, 500, SIZE)  # south sheet's own meridian, 8 px east
-        _hline(d, 500.0, 0, SIZE)  # the shared parallel, continuous
-
-    img = _render(draw)
-    source = cl.ImagePixelSource(img)
-    prior = (504.0, 500.0)
-    north = cl._read_corner(source, "black", prior, 0.0, 0.0, row_sign=-1, col_sign=1)
-    south = cl._read_corner(source, "black", prior, 0.0, 0.0, row_sign=1, col_sign=1)
-    assert north.x == pytest.approx(500.0, abs=1.0)
-    assert south.x == pytest.approx(508.0, abs=1.0)
-
-
-def test_read_corner_ignores_a_colored_road_near_the_line() -> None:
-    """`black_score` cancels a colored line's own chroma (a red road,
-    here) to near zero, so the half-line search locks onto the real
-    (black, chroma-uncancelled) meridian at x=500, not the road 20 px
-    west of it, well inside the search reach -- the one risk
-    `_dark_ridge`'s own docstring names for the prototype's cruder
-    raw-brightness ridge. The road sits on the *negative* (west) side
-    of the prior, scanned *before* the true line in `off` order, so a
-    ridge measure that failed to cancel its chroma would tie or beat
-    the real line and win outright, never merely place second."""
-
-    def draw(d: ImageDraw.ImageDraw) -> None:
-        _vline(d, 500.0, 0, SIZE)
-        d.rectangle(
-            (round(479 * SUPER), 0, round(481 * SUPER) - 1, SIZE * SUPER - 1),
-            fill=(180, 40, 40),
-        )
-
-    img = _render(draw)
-    source = cl.ImagePixelSource(img)
-    read = cl._read_corner(
-        source, "black", (500.0, 500.0), 0.0, 0.0, row_sign=1, col_sign=1
-    )
-    assert read.x == pytest.approx(500.0, abs=1.0)
-
-
-def test_read_corner_ignores_a_short_tick_near_the_line() -> None:
-    """A short tick mark -- a handful of px along the search length,
-    at a different offset than the real line -- never accumulates
-    `CORNER_SEARCH_MIN_SAMPLES`/`CORNER_PEAK_MIN_HIT_FRACTION`'s own
-    coverage the way a continuous printed line does, so the half-line
-    search still finds the real line, not the tick."""
-
-    def draw(d: ImageDraw.ImageDraw) -> None:
-        _vline(d, 500.0, 0, SIZE)
-        # Far short of `CORNER_SEARCH_LENGTH_PX` (64) coverage.
-        _vline(d, 540.0, 505, 515)
-
-    img = _render(draw)
-    source = cl.ImagePixelSource(img)
-    read = cl._read_corner(
-        source, "black", (520.0, 500.0), 0.0, 0.0, row_sign=1, col_sign=1
-    )
-    assert read.x == pytest.approx(500.0, abs=1.0)
-
-
-def test_read_corners_wires_row_and_col_sign_from_each_corner_offset() -> None:
-    """`read_corners`' own per-(cell, corner) orchestration: the model's
-    own prediction seeds the prior, and the signs derived from the
-    corner's `(d_lat, d_lon)` offset point the search into *this*
-    cell's own interior -- the one crossing drawn here is cell (35,
-    35)'s own NE corner, `(1, 1)`."""
-
-    def draw(d: ImageDraw.ImageDraw) -> None:
-        _vline(d, CENTRE, 0, SIZE)
-        _hline(d, CENTRE, 0, SIZE)
-
-    img = _render(draw)
-    source = cl.ImagePixelSource(img)
-    points = [
-        (predict(lat, lon), float(lat), float(lon))
-        for lat, lon in ((35, 35), (35, 37), (37, 35), (37, 37))
-    ]
-    model = initial_projection_model("tmerc", 36.0, points)
-    out = cl.read_corners(source, [(35, 35)], model)
-    read = out[((35, 35), (1, 1))]
-    assert read.x == pytest.approx(CENTRE, abs=1.0)
-    assert read.y == pytest.approx(CENTRE, abs=1.0)
-
-
-def _curve(a: tuple[float, float], b: tuple[float, float]) -> EdgeCurve:
-    return EdgeCurve(a, b, 0.0, 5)
-
-
-def test_corner_quality_report_flags_non_seam_disagreement_and_measured_gap() -> None:
-    """Two cells sharing corner (31, 31) with no seam at it, through
-    four distinct edges, whose own fitted corners disagree -- the
-    exact shape the bug report measured as '24 corners, 150 m-1.9 km'.
-    `corner_quality_report` must surface that disagreement and, given
-    a `crossing_measurements`-shaped point, how far each cell's own
-    corner sits from it; a seam corner must not appear at all."""
-    cell_a, cell_b = (30, 30), (31, 31)
-    corner_a = (100.0, 200.0)
-    corner_b = (104.0, 200.0)  # 4 px = 128 m at 32 m/px away from corner_a
-    model_a = CellModel(
-        cell_a,
-        south=_curve((90.0, 190.0), (90.0, 210.0)),
-        east=_curve((90.0, 210.0), (110.0, 210.0)),
-        north=_curve((90.0, 190.0), corner_a),
-        west=_curve((90.0, 190.0), (90.0, 210.0)),
-    )
-    model_b = CellModel(
-        cell_b,
-        south=_curve(corner_b, (104.0, 220.0)),
-        east=_curve((104.0, 220.0), (124.0, 220.0)),
-        north=_curve((124.0, 200.0), (124.0, 220.0)),
-        west=_curve((124.0, 200.0), corner_b),
-    )
-    empty = ResidualStats.from_values([])
-    fits: dict[Cell, CellFitResult] = {
-        cell_a: CellFitResult(cell_a, model_a, 4, empty, (), "good", "", None),
-        cell_b: CellFitResult(cell_b, model_b, 4, empty, (), "good", "", None),
-    }
-    report = cl.corner_quality_report(
-        fits, {}, {(31, 31): (102.0, 200.0)}, metres_per_px=32.0
-    )
-    entry = next(e for e in report if (e["lat"], e["lon"]) == (31, 31))
-    assert entry["cells"] == 2
-    assert entry["disagreement_m"] == pytest.approx(128.0)
-    # corner_a is 2 px / 64 m from the measured point, corner_b is also 2 px.
-    assert entry["measured_gap_m"] == pytest.approx(64.0)
-
-
-def test_corner_quality_report_excludes_seam_corners() -> None:
-    """A corner with a seam on any of its four incident edges is left
-    out of the report entirely, however much its cells disagree --
-    they are expected to, one position per sheet side."""
-    cell_a, cell_b = (30, 30), (31, 31)
-    model_a = CellModel(
-        cell_a,
-        south=_curve((90.0, 190.0), (90.0, 210.0)),
-        east=_curve((90.0, 210.0), (100.0, 200.0)),
-        north=_curve((90.0, 190.0), (110.0, 190.0)),
-        west=_curve((90.0, 190.0), (90.0, 210.0)),
-    )
-    model_b = CellModel(
-        cell_b,
-        south=_curve((500.0, 500.0), (104.0, 220.0)),
-        east=_curve((104.0, 220.0), (124.0, 220.0)),
-        north=_curve((124.0, 200.0), (124.0, 220.0)),
-        west=_curve((124.0, 200.0), (500.0, 500.0)),
-    )
-    empty = ResidualStats.from_values([])
-    fits: dict[Cell, CellFitResult] = {
-        cell_a: CellFitResult(cell_a, model_a, 4, empty, (), "good", "", None),
-        cell_b: CellFitResult(cell_b, model_b, 4, empty, (), "good", "", None),
-    }
-    report = cl.corner_quality_report(fits, {"m31:30": "seam"}, {}, metres_per_px=32.0)
-    assert all((e["lat"], e["lon"]) != (31, 31) for e in report)
 
 
 # --------------------------------------------------------------------------

@@ -1416,3 +1416,42 @@ only its own side's real samples -- is a materially larger, higher-risk build (1
 a new piece kind's worth of geometry, a new held-out mechanism) for a chart that is otherwise
 already in good shape; a follow-up item should scope it on its own once the bow-model/verdict
 question above is settled, since both touch the same per-cell fitting code.
+
+#### U20 correction 6 (2026-12-14): the reader is rebuilt, cut cells are split, and one bar changes
+
+Corrections 4 and 5 both reported the corner reading as working. It was not: after correction 5,
+37N 32E was still 2463 m off the printed crossing, and its claim that the comparison file
+`corner_pick.json` was at fault was wrong. Their code is removed, not patched.
+
+**Why they failed.** Both started the search from the chart-wide projection, which in places is
+further off than the search reaches. `tools/graticule.py` starts from the rough per-cell fit, which
+always has the right printed line nearest, and reads everything else off the picture: corners (the
+cells of one sheet vote), up to 22 stations per side, and the minute ticks.
+
+**The cut cells are built** (correction 5 had scoped them out). Each is read once per side of row
+24576; the ticks give the latitude the cut lies at. The strip up to about 1.2 minutes tall that the
+picture prints twice belongs to the part above the cut, so a point in its second copy maps back to
+the first.
+
+**Corners at a paper border** are placed by the ticks, because the parallel printed next to a border
+can be the neighbouring sheet's (up to 26 px, about 800 m).
+
+**The runtime lookup had a fault of its own.** A piece's polynomial inverse, evaluated far outside
+its cell, could land back inside it and win: about 1 in 200 picture points converted to ground up to
+1000 km away. `ChartFit.px_to_xz` now also requires the result to map forward to where it came from.
+
+**A U20 bar changes, for the user to overrule.** `good` was held-out median <= 50 m and *maximum*
+<= 150 m. The second is now 95% of the stations. The maximum was set for 15-50 traced samples per
+cell; there are now about 88, and the paper has local waves of 5-10 px that a smooth side cannot
+follow. Under the old wording 89 of 136 parts pass, under the new one 113. Both figures are in the
+report for every cell.
+
+**Result on Syria 32m:** 136 parts, 113 good, 23 flagged, 0 bad, all 136 in the runtime fit. Of the
+flagged, 11 are slivers at the chart's edge with fewer than 3 sides, 3 lie beside blank paper below
+the cut, and 9 have local waves. The worst is 32N 39E below the cut, where the printed meridian
+itself kinks about 25 px over 8 km. Navaid check (U21, coarse by design): median 534 m, max 1822 m,
+19 navaids on 8 sheets, pass.
+
+**Known limits.** A paper border nobody marked is found only where four cells meet; at the chart's
+edge it is reported as a doubt. The half-degree lines inside the cells are printed but unused; using
+them as extra sides would bring the 72 m down.

@@ -217,6 +217,16 @@ test("parseCell accepts a well-formed cell fit, with or without a held-out error
   );
 });
 
+test("parseResults shows a cell the picture is cut through once, by its worse part", function () {
+  var upper = Object.assign(rawCellFit(), { clip: [1, 0, 400] });
+  var lower = Object.assign(rawCellFit(), { clip: [1, 400, 900], verdict: "needs_click", held_out_median_m: 60 });
+  [[upper, lower], [lower, upper]].forEach(function (cells) {
+    assert.deepEqual(Calibration.parseResults({ results_revision: 1, revision: 1, clicks_revision: 1, results: { cells: cells } }).cells, [
+      { cell: [35, 37], verdict: "needs_click", heldOutMedianM: 60 }
+    ]);
+  });
+});
+
 test("parseCell refuses a bad cell, an unknown verdict, or a negative held-out error", function () {
   assert.equal(Calibration.parseCell({ cell: [35], verdict: "good" }), null);
   assert.equal(Calibration.parseCell({ cell: [35.5, 37], verdict: "good" }), null);

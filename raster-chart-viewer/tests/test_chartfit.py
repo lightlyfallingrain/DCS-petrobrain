@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 from pathlib import Path
@@ -223,6 +224,22 @@ def test_poly_piece_round_trips_px_to_xz_through_chartfit() -> None:
     px = fit.xz_to_px(3456.0, 7890.0)
     assert px is not None
     assert fit.px_to_xz(*px) == pytest.approx((3456.0, 7890.0))
+
+
+def test_an_inverse_that_folds_back_into_its_own_cell_is_not_believed() -> None:
+    """A polynomial inverse evaluated far outside its cell can land back in
+    it; on the Syria chart that put points 1,000 km away."""
+    exact = _exact_affine_poly_piece(_PIECE)
+    folded = dataclasses.replace(
+        exact, coeffs_x=(3456.0, 0.0, 0.0), coeffs_z=(7890.0, 0.0, 0.0)
+    )
+    inside = exact.forward(3456.0, 7890.0)
+    far = exact.forward(100.0, 200.0)
+    assert _fit(pieces=(folded,)).px_to_xz(*inside) == (3456.0, 7890.0)
+    assert _fit(pieces=(folded,)).px_to_xz(*far) is None
+    # The piece that does own the point still gets its turn.
+    both = _fit(pieces=(folded, exact)).px_to_xz(*far)
+    assert both == pytest.approx((100.0, 200.0))
 
 
 def test_poly_piece_forward_uses_its_own_normalization_not_the_inverses() -> None:

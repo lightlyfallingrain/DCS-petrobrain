@@ -101,6 +101,7 @@ sys.path.insert(0, str(_RC_ROOT / "src"))
 sys.path.insert(0, str(_RC_ROOT.parent / "dcs-coords" / "src"))
 
 import chartlines
+import graticule
 import navaid_beacons
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
 from dcs_coords.mgrs import utm_to_wgs84
@@ -856,23 +857,14 @@ def load_or_survey(
 
 def calibration_report(survey: chartlines.Survey, results: dict[str, Any]) -> str:
     """Plain-text summary: the jog grid, edge states, the paper sheets
-    (seam bookkeeping only, U20 -- no verdict of their own), every
-    image cut the survey found (U20 correction 5) and which cells it
-    crosses, and each cell's Stage 2.4b verdict/held-out error and
-    every requested click."""
+    (seam bookkeeping only, U20 -- no verdict of their own), every cut in
+    the picture, and each cell's verdict/held-out error and every requested
+    click."""
     lines: list[str] = []
     (lat0, lat1), (lon0, lon1) = survey.lat_range, survey.lon_range
     if survey.cuts:
-        lines.append(f"image cuts: {len(survey.cuts)}")
-        for cut in survey.cuts:
-            crossed = chartlines.cells_crossing_cut(
-                cut, survey.model, survey.lat_range, survey.lon_range
-            )
-            lines.append(
-                f"  {cut.axis} {cut.at} (score {cut.score}): "
-                f"crosses {len(crossed)} cell(s) {sorted(crossed)}"
-            )
-        lines.append("")
+        cuts = ", ".join(f"{c.axis} {c.at}" for c in survey.cuts)
+        lines += [f"the picture is cut at: {cuts}", ""]
     for attr, title in (
         ("meridian_px", "meridian jog at each crossing (col south - col north), px"),
         ("parallel_px", "parallel jog at each crossing (row east - row west), px"),
@@ -927,8 +919,10 @@ def calibration_report(survey: chartlines.Survey, results: dict[str, Any]) -> st
             if c["held_out_median_m"] is None
             else f", held-out {c['held_out_median_m']:.0f}/{c['held_out_max_m']:.0f}m"
         )
+        clip = c.get("clip")
+        part = "" if clip is None else f" [{'xy'[clip[0]]} {clip[1]:.0f}-{clip[2]:.0f}]"
         lines.append(
-            f"  ({lat},{lon}) sheet={c['sheet']}: {c['verdict']} "
+            f"  ({lat},{lon}){part} sheet={c['sheet']}: {c['verdict']} "
             f"n_sides={c['n_sides']}{held} -- {c['reason']}"
         )
     requests = cast("list[dict[str, Any]]", results.get("requested_clicks", []))
@@ -977,6 +971,7 @@ def cmd_calibrate_once(
                 f"({body.get('chart_fingerprint')} vs {fingerprint})"
             )
         clicks_revision = int(body["clicks_revision"])
+    pixels = chartlines.ChartPixelSource(source.grid, source.tiles, source.reader)
     results = chartlines.build_results(
         survey,
         {},
@@ -984,6 +979,7 @@ def cmd_calibrate_once(
         clicks_revision=clicks_revision,
         generated_at=datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
         metres_per_px=metres_per_px,
+        cell_fits=graticule.cell_fits(pixels, survey, {}, (), metres_per_px),
     )
     results = _carry_navaid_gate(results, body)
     report = calibration_report(survey, results)
@@ -1023,6 +1019,7 @@ def _calibrate_watch_loop(
     report_out: Path | None,
     metres_per_px: float,
     *,
+    pixels: chartlines.PixelSource,
     http_json: Callable[[str, str, Any], tuple[int, Any]],
     sleep: Callable[[float], None],
     max_iterations: int | None,
@@ -1030,13 +1027,10 @@ def _calibrate_watch_loop(
     """The polling body of `cmd_calibrate_watch`, split out so a test can
     drive it with a fake `http_json` and no real clock (`sleep`) or
     server -- `survey` is already loaded (minutes, the first pass only;
-    see `cmd_calibrate_watch`), so every iteration here is cheap: a
-    `GET`, the seam overrides from whichever `seam_toggle` clicks came
-    back (`paper_sheets.overrides_from_clicks`), `chartlines.
-    build_results` (which also re-derives Stage 2.4b's per-cell fit from
-    the same clicks -- `paper_sheets.fit_cells`, no re-survey) and a
-    `PUT` -- no re-localisation, which is why a click is answered in a
-    few seconds rather than the minutes the first pass takes. Stops
+    see `cmd_calibrate_watch`), so an iteration is a `GET`, the seam
+    overrides from whichever `seam_toggle` clicks came back
+    (`paper_sheets.overrides_from_clicks`), the graticule read off the
+    picture again (`graticule.cell_fits`, ~20 s for Syria 32m) and a `PUT`. Stops
     after `max_iterations` (`None` loops until interrupted, e.g. Ctrl+C)
     or the first response naming a different chart than `fingerprint`."""
     last_clicks_revision: int | None = None
@@ -1075,6 +1069,9 @@ def _calibrate_watch_loop(
                 timespec="seconds"
             ),
             metres_per_px=metres_per_px,
+            cell_fits=graticule.cell_fits(
+                pixels, survey, overrides, clicks_dicts, metres_per_px
+            ),
         )
         report = calibration_report(survey, results)
         print(report)
@@ -1115,6 +1112,7 @@ def cmd_calibrate_watch(
         base,
         report_out,
         metres_per_px,
+        pixels=chartlines.ChartPixelSource(source.grid, source.tiles, source.reader),
         http_json=_http_json,
         sleep=time.sleep,
         max_iterations=None,
@@ -1178,52 +1176,38 @@ def cmd_build_fit(
     if not isinstance(results, dict) or not isinstance(results.get("cells"), list):
         raise SystemExit(f"{base}: no calibration results yet -- run `calibrate` first")
 
-    cell_results: dict[paper_sheets.Cell, paper_sheets.CellFitResult] = {}
+    cell_results: list[paper_sheets.CellFitResult] = []
     for raw_cell in results["cells"]:
         cell: paper_sheets.Cell = (int(raw_cell["cell"][0]), int(raw_cell["cell"][1]))
         model_raw = raw_cell.get("model")
         model: paper_sheets.CellModel | None = None
-        if model_raw is not None:
-            sides = {
-                side: model_raw.get(side) for side in ("south", "east", "north", "west")
-            }
-            if all(s is not None for s in sides.values()):
-                model = paper_sheets.CellModel(
-                    cell=cell,
-                    south=paper_sheets.EdgeCurve(
-                        a_px=(sides["south"]["a_px"][0], sides["south"]["a_px"][1]),
-                        b_px=(sides["south"]["b_px"][0], sides["south"]["b_px"][1]),
-                        bow=sides["south"]["bow"],
-                        n_samples=sides["south"]["n"],
-                    ),
-                    east=paper_sheets.EdgeCurve(
-                        a_px=(sides["east"]["a_px"][0], sides["east"]["a_px"][1]),
-                        b_px=(sides["east"]["b_px"][0], sides["east"]["b_px"][1]),
-                        bow=sides["east"]["bow"],
-                        n_samples=sides["east"]["n"],
-                    ),
-                    north=paper_sheets.EdgeCurve(
-                        a_px=(sides["north"]["a_px"][0], sides["north"]["a_px"][1]),
-                        b_px=(sides["north"]["b_px"][0], sides["north"]["b_px"][1]),
-                        bow=sides["north"]["bow"],
-                        n_samples=sides["north"]["n"],
-                    ),
-                    west=paper_sheets.EdgeCurve(
-                        a_px=(sides["west"]["a_px"][0], sides["west"]["a_px"][1]),
-                        b_px=(sides["west"]["b_px"][0], sides["west"]["b_px"][1]),
-                        bow=sides["west"]["bow"],
-                        n_samples=sides["west"]["n"],
-                    ),
+        if model_raw is not None and all(
+            model_raw.get(side) is not None for side in paper_sheets.SIDES
+        ):
+            south, east, north, west = (
+                paper_sheets.EdgeCurve(
+                    a_px=(model_raw[side]["a_px"][0], model_raw[side]["a_px"][1]),
+                    b_px=(model_raw[side]["b_px"][0], model_raw[side]["b_px"][1]),
+                    bow=model_raw[side]["bow"],
+                    n_samples=model_raw[side]["n"],
+                    skew=model_raw[side].get("skew", 0.0),
                 )
-        cell_results[cell] = paper_sheets.CellFitResult(
-            cell=cell,
-            model=model,
-            n_sides=int(raw_cell.get("n_sides", 0)),
-            held_out=chartfit_solve.ResidualStats.from_values([]),
-            check_errors=(),
-            verdict=raw_cell.get("verdict") or "no_data",
-            reason=str(raw_cell.get("reason") or ""),
-            requested_click=None,
+                for side in paper_sheets.SIDES
+            )
+            model = paper_sheets.CellModel(cell, south, east, north, west)
+        clip = raw_cell.get("clip")
+        cell_results.append(
+            paper_sheets.CellFitResult(
+                cell=cell,
+                model=model,
+                n_sides=int(raw_cell.get("n_sides", 0)),
+                held_out=chartfit_solve.ResidualStats.from_values([]),
+                check_errors=(),
+                verdict=raw_cell.get("verdict") or "no_data",
+                reason=str(raw_cell.get("reason") or ""),
+                requested_click=None,
+                clip=None if clip is None else paper_sheets.Clip(*clip),
+            )
         )
 
     def latlon_to_xz(lat: float, lon: float) -> tuple[float, float]:
@@ -1244,7 +1228,7 @@ def cmd_build_fit(
         "pieces": list(pieces),
     }
     out_path.write_text(json.dumps(fit_doc, indent=2))
-    n_good = sum(1 for r in cell_results.values() if r.verdict == "good")
+    n_good = sum(1 for r in cell_results if r.verdict == "good")
     print(
         f"build-fit: {len(cell_results)} cells, {n_good} good, "
         f"{len(pieces)} runtime pieces written, {len(skipped)} skipped -> {out_path}"

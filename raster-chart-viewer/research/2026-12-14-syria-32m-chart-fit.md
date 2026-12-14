@@ -192,3 +192,22 @@ repair without a per-side-of-the-cut geometry this pass did not build** (scoped 
 cost/benefit, `plans/hq-chart-layers/plan.md`'s own note has the reasoning). The cut is now
 detected and recorded with every survey (`Survey.cuts`) and named in `calibration_report`'s own
 output, so it is visible rather than silently producing a wrong fit for those 13 cells.
+
+## Correction, 2026-12-14 (U20 correction 6): the section above is also superseded
+
+"The restored multi-candidate vote now lands on the real printed line at every one checked" did not
+hold: 37N 32E was still 2463 m off. The reader was rebuilt (`tools/graticule.py`) and the cut cells
+are now split. What is known about the Syria 32m picture itself:
+
+- **Minute ticks** stick out on one side of every whole-degree line, about 57.9 px per minute of
+  latitude (longitude: times cos(latitude)). The scale varies by up to about 0.8% between sheets and
+  sides of the cut.
+- **The cut** at row 24576 is the only one. Meridians 33E-41E step sideways by -40 to +59 px across
+  it, and up to 1.2 minutes of ground is printed twice. The ticks drift 2-3 px in the last few
+  minutes above it.
+- **At paper borders** the two sheets' parallels lie up to 26 px apart.
+- **Local distortions** of 5-10 px are common; the largest is meridian 39E just below the cut, about
+  25 px over 8 km.
+
+Accuracy of the resulting fit and the verdict counts: `plans/hq-chart-layers/plan.md`, "U20
+correction 6".

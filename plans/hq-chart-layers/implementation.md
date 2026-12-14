@@ -2378,3 +2378,24 @@ quality_report`'s own per-corner side/end choice rather than assuming a uniform 
 mapping. Kept here rather than as a code comment since it only matters to a future scratch script,
 never to the shipped functions themselves (they already use `_SIDES_FOR_CORNER`/`_cell_corners`
 consistently).
+
+### Main loop, 2026-12-14: the graticule reader rebuilt (U20 correction 6)
+
+Account and numbers: `plan.md`, "U20 correction 6". It corrects the two sections above: "corner
+reading verified sound" and "`corner_pick.json` is unreliable" were both wrong.
+
+**Added.** `tools/graticule.py` (reader, `cell_fits`); `chartlines.rough_fits` / `fit_states` and the
+`"dark"` layer; `paper_sheets.Clip`, `EdgeCurve.skew`, clipped runtime pieces; `clip` and `skew` in
+the results document (both optional, so older files still load). Survey cache version 4.
+
+**Removed.** Corrections 4 and 5's corner code in `chartlines.py` and `paper_sheets.py`, with its
+tests.
+
+**Checked on the real chart:** the final fit drawn over all 102 on-chart crossings, both sides of
+the cut at nine meridians, and eleven meridians at full length below it; 20,000 random points
+converted to ground and back; 1706 readings of half-degree lines the fit never saw.
+
+**Tests.** `tests/test_graticule.py` draws its own charts: wrong start, decoy lines, two sheets at a
+border, an unmarked border, ticks, a cut. Writing them found three faults the real chart had not
+shown: a tick spacing biased by 0.3%, a line missed after a poor first look, and the chart's outer
+edge taken for a paper border.

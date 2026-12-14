@@ -273,6 +273,11 @@ class PolyPiece:
 Piece = AffinePiece | PolyPiece
 
 
+#: How far, in ground metres, a piece's inverse may miss its own forward map
+#: and still be believed: four times the 5 m bar each direction is built to.
+_INVERSE_TOLERANCE_M = 20.0
+
+
 @dataclass(frozen=True, slots=True)
 class ChartFit:
     """One terrain/tier's chart <-> DCS fit, with the same
@@ -312,13 +317,21 @@ class ChartFit:
         """The inverse of `xz_to_px`: tries each piece's exact affine
         inverse and keeps the one that lands back inside that same
         piece's own valid region (a piece's forward map is only ever
-        trusted on its own box, so its inverse is checked the same way).
-        `None` if no piece's inverse lands in its own region."""
+        trusted on its own box, so its inverse is checked the same way)
+        and that maps forward to the point it came from: far outside its
+        own cell a polynomial inverse can fold back into that cell.
+        `None` if no piece passes both."""
         if not (math.isfinite(px) and math.isfinite(py)):
             return None
         for piece in self.pieces:
             x, z = piece.inverse_xz(px, py)
-            if math.isfinite(x) and math.isfinite(z) and piece.contains_xz(x, z):
+            if not (math.isfinite(x) and math.isfinite(z)):
+                continue
+            if not piece.contains_xz(x, z):
+                continue
+            back = piece.forward(x, z)
+            miss_px = math.hypot(back[0] - px, back[1] - py)
+            if miss_px <= _INVERSE_TOLERANCE_M * piece.local_scale_px_per_m():
                 return x, z
         return None
 

@@ -285,7 +285,7 @@ FIT_EXEMPT_SEAM_EDGES: frozenset[str] = frozenset(OFF_GRID_BORDER_EDGES)
 def edge_is_seam(key: str, states: Mapping[str, EdgeState]) -> bool:
     """Whether `key`'s edge is a seam for per-cell-fit purposes: the one
     definition `_cell_samples` reads for which side's samples a cell
-    may use, and `_sheet_groups` (U20 correction 4) reads for whether a
+    may use, and `sheet_groups` (U20 correction 4) reads for whether a
     vertex's incident cells share one paper sheet -- so the two can
     never silently disagree about what counts as a seam.
     `FIT_EXEMPT_SEAM_EDGES` is bookkeeping-only (module comment above)
@@ -294,6 +294,33 @@ def edge_is_seam(key: str, states: Mapping[str, EdgeState]) -> bool:
         "seam",
         "unsure",
     )
+
+
+def sheet_groups(
+    vertex: tuple[int, int], cells: set[Cell], states: Mapping[str, EdgeState]
+) -> list[set[Cell]]:
+    """`cells` (the up to 4 around whole-degree `vertex`), split into the
+    groups that share one paper sheet there: joined across an ordinary
+    edge, split at a seam (`edge_is_seam`)."""
+    lat, lon = vertex
+    nw, ne, sw, se = (lat, lon - 1), (lat, lon), (lat - 1, lon - 1), (lat - 1, lon)
+    links = (
+        (nw, ne, GridEdge("meridian", lon, lat).key),
+        (sw, se, GridEdge("meridian", lon, lat - 1).key),
+        (nw, sw, GridEdge("parallel", lat, lon - 1).key),
+        (ne, se, GridEdge("parallel", lat, lon).key),
+    )
+    groups: dict[Cell, set[Cell]] = {c: {c} for c in cells}
+    for a, b, key in links:
+        if a in groups and b in groups and not edge_is_seam(key, states):
+            merged = groups[a] | groups[b]
+            for c in merged:
+                groups[c] = merged
+    out: list[set[Cell]] = []
+    for g in groups.values():
+        if g not in out:
+            out.append(g)
+    return out
 
 
 def bookkeeping_states(
@@ -508,25 +535,6 @@ def edge_between(a: Corner, b: Corner) -> tuple[GridEdge, bool]:
 # side's own along-the-line corner is exactly the unreliable quantity
 # `_cell_corners` exists to fix, so a check that leans on it would be
 # circular.
-#
-# U20 correction 3 (2026-12-14, `implementation.md`, "Desk check, first
-# look"): even with both of the above, a different cell sharing a corner
-# through a different 1-degree edge of the same meridian/parallel -- no
-# seam anywhere between them -- could still intersect to a different
-# position: 24 such corners disagreed by 150 m-1.9 km. First fixed by
-# pooling a direct near-crossing measurement into each side's own
-# regression; that improved but did not resolve it (23 of the corners
-# stayed over 150 m, because the far-field chords it was pooled into are
-# still fit from samples well short of the crossing).
-#
-# U20 correction 4 (2026-12-14, `plan.md`'s own section): fixed properly
-# by reading each cell's own corner directly off the chart, along that
-# cell's own two sides only (`chartlines.read_corners`), voting across
-# whichever cells share one paper sheet there (`resolve_corners`), and
-# overriding `_cell_corners`' own intersection with that reading
-# wherever one exists (`fit_cells`'s own `given_corners` parameter) --
-# see `_cell_corners`'s own docstring for why this one, unlike the
-# post-hoc override correction 2 rejected, is safe.
 # --------------------------------------------------------------------------
 
 Verdict = Literal["good", "needs_click", "bad", "no_data"]
@@ -694,22 +702,28 @@ def _sheet_position_label(
     return ""
 
 
-def _requested_click_for_cell(
-    cell: Cell, missing: Sequence[Side], states: Mapping[str, EdgeState]
+def requested_click(
+    cell: Cell, corner: Corner, states: Mapping[str, EdgeState]
 ) -> RequestedClick:
-    """A corner of `cell` worth clicking: next to its first missing
-    side, or the cell's own south-west corner when nothing is missing
-    (plan, "Missing sides": "uses an anchor click on its corners"). The
-    label names which sheet this cell is on when that corner is a seam
-    crossing (`_sheet_position_label`), since a crossing has one
-    position per sheet and an unlabelled click cannot say which."""
-    lat0, lon0 = cell
-    d_lat, d_lon = _CORNERS_FOR_SIDE[missing[0]][0] if missing else (0, 0)
-    lat, lon = lat0 + d_lat, lon0 + d_lon
+    """A click on one corner of `cell`. The label names which sheet the cell
+    is on when the corner is a seam crossing (`_sheet_position_label`), since
+    a crossing has one position per sheet and an unlabelled click cannot say
+    which."""
+    lat, lon = cell[0] + corner[0], cell[1] + corner[1]
     label = _format_click_label(lat, lon) + _sheet_position_label(
         cell, lat, lon, states
     )
     return RequestedClick("anchor", lat, lon, label)
+
+
+def _requested_click_for_cell(
+    cell: Cell, missing: Sequence[Side], states: Mapping[str, EdgeState]
+) -> RequestedClick:
+    """A corner of `cell` worth clicking: next to its first missing side, or
+    its south-west corner when nothing is missing (plan, "Missing sides":
+    "uses an anchor click on its corners")."""
+    corner = _CORNERS_FOR_SIDE[missing[0]][0] if missing else (0, 0)
+    return requested_click(cell, corner, states)
 
 
 def _anchor_control(click: Mapping[str, Any]) -> ChartControl | None:
@@ -948,8 +962,10 @@ class EdgeCurve:
     """One `GridEdge`'s own curve, directly in chart px (U20's
     pixel-space correction, module comment above): the straight chord
     between its own two corners `a_px`/`b_px` (at `t=0`/`t=1`), plus a
-    single scalar bow term perpendicular to that chord,
-    `bow * t*(1-t)`. A Coons patch built from four of these is exact at
+    bow term perpendicular to that chord,
+    `(bow + skew * (2t-1)) * t*(1-t)` (`skew`: a side that bends more
+    towards one end, only ever set from stations read along it,
+    `tools/graticule.py`). A Coons patch built from four of these is exact at
     the cell's boundary (plan, "Cell model"). `n_samples` is `0` for a
     curve this fit never measured -- borrowed by `_predict_side` for a
     held-out check, or for a genuinely missing side -- the distinction a
@@ -959,6 +975,7 @@ class EdgeCurve:
     b_px: tuple[float, float]
     bow: float
     n_samples: int
+    skew: float = 0.0
 
     def px_at(self, t: float) -> tuple[float, float]:
         ax, ay = self.a_px
@@ -966,7 +983,7 @@ class EdgeCurve:
         dx, dy = bx - ax, by - ay
         length = math.hypot(dx, dy)
         nx, ny = (-dy / length, dx / length) if length > 1e-9 else (0.0, 0.0)
-        bend = self.bow * t * (1.0 - t)
+        bend = (self.bow + self.skew * (2.0 * t - 1.0)) * t * (1.0 - t)
         return ax + dx * t + bend * nx, ay + dy * t + bend * ny
 
 
@@ -1181,348 +1198,8 @@ def _line_intersection(
     )
 
 
-#: One chart position, px.
-Px = tuple[float, float]
-
-#: Whether a corner's final position came from a direct chart reading
-#: (`chartlines.read_corners`, U20 correction 4), a user click used as
-#: a fallback for an unreadable axis, or neither -- `fit_cells`' own
-#: pre-correction-4 chord intersection (`_cell_corners`), the one case
-#: this type itself never names (there is nothing to resolve to).
-CornerSource = Literal["measured", "click"]
-
-
-@dataclass(frozen=True, slots=True)
-class CornerRead:
-    """One cell's own direct reading of one of its 4 corners, from the
-    chart ink next to it, extending only along that cell's own two
-    sides (U20 correction 4 -- `implementation.md`'s own account of
-    why a corner must be read, not inferred from a far-field chord;
-    `chartlines.read_corners` builds these). `xs` is the meridian's own
-    candidate columns there, `ys` the parallel's own candidate rows,
-    read **independently** -- like `chartlines.crossing_measurements`
-    before this correction, and for the same reason (that module's own
-    docstring): blending a well-measured axis with a less-reliable one
-    only drags the good one down.
-
-    **`xs`/`ys` carry every candidate that cleared the half-line
-    search's own peak bar, best (highest-scoring) first, never
-    collapsed to one (U20 correction 5)**: U20 correction 4, as
-    shipped, kept only the single best-scoring peak per axis, which is
-    exactly what let a tick row, a road, a green grid line or a
-    neighbouring sheet's own line win a corner outright on the real
-    Syria 32m chart (23+ corners, some by >1 km, `plan.md`'s dated
-    "U20 correction 5" note) -- with one candidate per cell, no later
-    cross-cell vote (`_vote`, `resolve_corners`) could ever recover
-    from a wrong one, because the true line's own candidate was
-    already discarded before voting ever saw it. Either tuple is empty
-    where nothing next to this corner, on this cell's own side,
-    cleared the dominance bar on that axis at all. `x`/`y` are the
-    convenience top candidate, for a caller that only ever wants one
-    (`corner_quality_report`, this type's own JSON round-trip);
-    `prior` is the base-model prediction this corner's own search
-    started from -- `_vote`'s own "nearest the prior" tie-break needs
-    it per corner, not per group (ported from the corner-reading
-    prototype, evidence directory `corner-reading-2026-12-14`,
-    `pick.py`'s own `vote()`)."""
-
-    xs: tuple[float, ...] = ()
-    ys: tuple[float, ...] = ()
-    prior: Px = (0.0, 0.0)
-
-    @property
-    def x(self) -> float | None:
-        return self.xs[0] if self.xs else None
-
-    @property
-    def y(self) -> float | None:
-        return self.ys[0] if self.ys else None
-
-
-#: `resolve_corners`'s own clustering tolerance when a vertex's
-#: incident cells (sharing one paper sheet) disagree slightly:
-#: candidates within this many px of each other count as the same
-#: reading. From the corner-reading prototype (evidence directory
-#: `corner-reading-2026-12-14`, `pick.py`'s own `vote()`), which used
-#: the same figure against the real Syria 32m chart.
-CORNER_VOTE_CLUSTER_PX = 4.0
-
-#: `_vote`'s own tie-break scale: this many px of distance from the
-#: group's prior costs a candidate cluster as much as one fewer
-#: distinct supporting cell. From the corner-reading prototype
-#: (`pick.py vote()`'s own `/60`), unchanged -- the real Syria survey
-#: never needed it retuned (`plan.md`'s U20 correction 5 section).
-CORNER_VOTE_PRIOR_SCALE_PX = 60.0
-
-
-def _vote(
-    candidates: Sequence[tuple[float, int]], prior: float
-) -> tuple[float, int] | None:
-    """The position supported by the largest number of *distinct*
-    members, among every candidate any member offered on this axis
-    (`candidates`: `(position, member_index)` pairs, several per
-    member -- U20 correction 5 restores this against U20 correction
-    4's own collapse to one candidate per member, `CornerRead`'s own
-    docstring has the reason). For every candidate position, its own
-    cluster is every candidate (from any member) within
-    `CORNER_VOTE_CLUSTER_PX` of it; the winning cluster is the one
-    whose *distinct* member count is highest, ties broken by nearness
-    to `prior` (`CORNER_VOTE_PRIOR_SCALE_PX`) -- the corner-reading
-    prototype's own `pick.py vote()`, restored rather than reinvented.
-    Returns that cluster's own median position and its distinct-member
-    count, or `None` when `candidates` is empty (nothing to vote on at
-    all, never called with it empty by `resolve_corners` either, which
-    checks first)."""
-    if not candidates:
-        return None
-    best: tuple[float, float, int] | None = None  # (score, position, n)
-    for p, _ in candidates:
-        near = [(q, m) for q, m in candidates if abs(q - p) <= CORNER_VOTE_CLUSTER_PX]
-        n = len({m for _, m in near})
-        score = n - abs(p - prior) / CORNER_VOTE_PRIOR_SCALE_PX
-        if best is None or score > best[0]:
-            best = (score, statistics.median(q for q, _ in near), n)
-    assert best is not None
-    return best[1], best[2]
-
-
-def _sheet_groups(
-    vertex: tuple[int, int], cells: set[Cell], states: Mapping[str, EdgeState]
-) -> list[set[Cell]]:
-    """`cells` (the up to 4 incident on whole-degree `vertex`), split
-    into the groups that share one paper sheet there -- joined across
-    a non-seam edge, split at a seam (`edge_is_seam`, the same
-    definition `fit_cells` itself reads), the same rule
-    `assemble_sheets` applies chart-wide, here applied locally to one
-    vertex's own 4 neighbours. Ported from the corner-reading
-    prototype's own `pick.py groups()` (evidence directory
-    `corner-reading-2026-12-14`). By border label only -- a group this
-    returns can still disagree internally on real evidence
-    (`_evidence_groups`, called after this by `resolve_corners`, is
-    what catches that)."""
-    lat, lon = vertex
-    nw, ne, sw, se = (lat, lon - 1), (lat, lon), (lat - 1, lon - 1), (lat - 1, lon)
-    links = (
-        (nw, ne, GridEdge("meridian", lon, lat).key),
-        (sw, se, GridEdge("meridian", lon, lat - 1).key),
-        (nw, sw, GridEdge("parallel", lat, lon - 1).key),
-        (ne, se, GridEdge("parallel", lat, lon).key),
-    )
-    groups: dict[Cell, set[Cell]] = {c: {c} for c in cells}
-    for a, b, key in links:
-        if a in groups and b in groups and not edge_is_seam(key, states):
-            merged = groups[a] | groups[b]
-            for c in merged:
-                groups[c] = merged
-    out: list[set[Cell]] = []
-    for g in groups.values():
-        if g not in out:
-            out.append(g)
-    return out
-
-
-def _clearly_disagrees(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
-    """Whether every one of `a`'s own candidates sits more than
-    `CORNER_VOTE_CLUSTER_PX` from every one of `b`'s -- "clearly read
-    at different positions" (`plan.md`'s U20 correction 5 section),
-    not merely "disagree on their own best guess": a member's own top
-    candidate can be wrong (`CornerRead`'s own docstring) without its
-    *other* candidates disagreeing with a real sheet-mate, so this
-    checks every pairing before calling it a genuine split. `False`
-    (nothing to disagree with) when either is empty."""
-    if not a or not b:
-        return False
-    return all(abs(x - y) > CORNER_VOTE_CLUSTER_PX for x in a for y in b)
-
-
-def _evidence_groups(
-    members: Sequence[tuple[Cell, Corner]],
-    reads: Mapping[tuple[Cell, Corner], CornerRead],
-) -> list[list[tuple[Cell, Corner]]]:
-    """`members` (one paper-sheet group's own incident cells at a
-    vertex, already grouped by border label, `_sheet_groups`), split
-    further by evidence (`plan.md`'s U20 correction 5 section): two
-    members whose own readings *clearly* disagree (`_clearly_
-    disagrees`, either axis) do not share a corner, whatever the
-    border labels around them say -- a vertex's border can be labelled
-    `not_seam` everywhere and still carry a real jog between two of its
-    own sheets (the known 36N 36E vertex; also 36N 34E-36E, found by
-    this correction). Pairwise union-find: two members merge when they
-    agree, or when at least one has nothing to disagree with on every
-    axis (silence is never evidence of a split) -- never when they
-    clearly disagree. Never changes a stored border label -- this only
-    decides which of a border group's own members get voted together,
-    nothing `assemble_sheets`/`bookkeeping_states` read."""
-    parent: dict[tuple[Cell, Corner], tuple[Cell, Corner]] = {m: m for m in members}
-
-    def find(m: tuple[Cell, Corner]) -> tuple[Cell, Corner]:
-        while parent[m] != m:
-            parent[m] = parent[parent[m]]
-            m = parent[m]
-        return m
-
-    def union(a: tuple[Cell, Corner], b: tuple[Cell, Corner]) -> None:
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[ra] = rb
-
-    for i, a in enumerate(members):
-        for b in members[i + 1 :]:
-            ra, rb = reads.get(a), reads.get(b)
-            if ra is None or rb is None:
-                union(a, b)
-                continue
-            if _clearly_disagrees(ra.xs, rb.xs) or _clearly_disagrees(ra.ys, rb.ys):
-                continue
-            union(a, b)
-
-    out: dict[tuple[Cell, Corner], list[tuple[Cell, Corner]]] = {}
-    for m in members:
-        out.setdefault(find(m), []).append(m)
-    return list(out.values())
-
-
-def resolve_corners(
-    cells: Iterable[Cell],
-    states: Mapping[str, EdgeState],
-    reads: Mapping[tuple[Cell, Corner], CornerRead],
-    crossing_clicks: Iterable[Mapping[str, Any]],
-) -> dict[tuple[Cell, Corner], tuple[Px, CornerSource]]:
-    """U20 correction 4: one position per paper sheet per whole-degree
-    vertex, from each incident cell's own direct chart reading
-    (`reads`, `chartlines.read_corners`) rather than `fit_cells`' own
-    per-cell chord intersection (`_cell_corners`, still the fallback
-    for whatever this leaves unresolved). Pure and offline-half, like
-    the rest of this module -- `reads` is already measured; this only
-    groups and votes, so it costs nothing to re-run on every `--watch`
-    poll iteration, unlike `reads` itself (`chartlines.read_corners`'s
-    own docstring).
-
-    Per vertex: split its up to 4 incident cells into the groups that
-    share one paper sheet by border label (`_sheet_groups`), then split
-    each of those further by evidence (`_evidence_groups`, U20
-    correction 5: "where the sheets on two sides are clearly read at
-    different positions, they don't share a corner, even if the border
-    is labelled `not_seam`" -- `plan.md`'s own dated note). Within each
-    resulting sub-group, vote `x` and `y` **independently** across
-    every member's own candidates (`_vote`, several per member, never
-    blending the two axes -- `CornerRead`'s own docstring has the
-    reason for both). A sub-group resolved on both axes gets
-    `"measured"` -- **but only for the members whose own reading
-    actually agrees with the vote** (within `CORNER_VOTE_CLUSTER_PX` on
-    every candidate it has for an axis): `_evidence_groups` already
-    removes a *clear* disagreement, but "within tolerance of the
-    winning cluster" and "clearly disagrees with every other member"
-    are not quite the same test, so a member can still slip through
-    evidence-grouping and land on the losing side of its own
-    sub-group's vote; this is the same safety net U20 correction 4
-    shipped, kept unchanged.
-
-    **A sub-group of exactly one member, split out of a border group
-    that had more than one, is never treated as its own measured
-    sheet** -- one member disagreeing with the rest of a real sheet
-    group is at least as likely to be a single bad reading (found on
-    the real Syria 32m survey: one cell's own read landed on a nearby
-    feature, not the true line) as a genuinely distinct one-cell sheet
-    fragment, so it falls through to `_cell_corners`'s own
-    intersection instead, same as an unread corner -- the discipline
-    U20 correction 4 shipped for its own single-winner vote, carried
-    forward here for the sub-group case. A border group that was
-    *already* a singleton (an isolated cell with no sheet-mate at this
-    vertex at all) is unaffected: it still votes on its own candidates
-    (`_vote`'s own "nearest the prior" tie-break is exactly for this).
-    A sub-group left short on either axis falls back whole to the mean
-    of whatever `anchor`/`seed` click(s) landed at that vertex -- a
-    seam crossing's own click is sometimes one compromise position
-    shared by both sheets (finding 1, `plan.md`'s U20 correction 4
-    section: the user made one click midway between two sheets'
-    differing printed positions), as `"click"`. A sub-group with
-    neither is left out of the result entirely -- `_cell_corners`'s
-    own intersection fallback continues to apply for it, unchanged;
-    this function has nothing further to say about it (a caller
-    reports that case as `"inferred"`, this type's one value this
-    function itself never returns)."""
-    cell_set = set(cells)
-    by_vertex: dict[tuple[int, int], set[Cell]] = {}
-    for cell in cell_set:
-        for d_lat in (0, 1):
-            for d_lon in (0, 1):
-                by_vertex.setdefault((cell[0] + d_lat, cell[1] + d_lon), set()).add(
-                    cell
-                )
-    clicks_by_vertex: dict[tuple[int, int], list[Px]] = {}
-    for click in crossing_clicks:
-        if click.get("kind") not in ("anchor", "seed"):
-            continue
-        ctrl = _anchor_control(click)
-        if ctrl is None:
-            continue
-        clicks_by_vertex.setdefault((int(ctrl.value), int(ctrl.value2)), []).append(
-            ctrl.px
-        )
-
-    out: dict[tuple[Cell, Corner], tuple[Px, CornerSource]] = {}
-    for vertex, incident in by_vertex.items():
-        for border_group in _sheet_groups(vertex, incident, states):
-            border_members = [
-                (cell, (vertex[0] - cell[0], vertex[1] - cell[1]))
-                for cell in border_group
-            ]
-            for members in _evidence_groups(border_members, reads):
-                if len(members) == 1 and len(border_members) > 1:
-                    continue  # a lone disagreement within a real sheet group
-                x_candidates = [
-                    (v, i)
-                    for i, key in enumerate(members)
-                    for v in (reads[key].xs if key in reads else ())
-                ]
-                y_candidates = [
-                    (v, i)
-                    for i, key in enumerate(members)
-                    for v in (reads[key].ys if key in reads else ())
-                ]
-                priors = [reads[key].prior for key in members if key in reads]
-                prior_x = statistics.median(p[0] for p in priors) if priors else 0.0
-                prior_y = statistics.median(p[1] for p in priors) if priors else 0.0
-                vote_x = _vote(x_candidates, prior_x)
-                vote_y = _vote(y_candidates, prior_y)
-                if vote_x is not None and vote_y is not None:
-                    px = (vote_x[0], vote_y[0])
-                    for key in members:
-                        read = reads.get(key)
-                        if read is not None and (
-                            (
-                                read.xs
-                                and all(
-                                    abs(v - px[0]) > CORNER_VOTE_CLUSTER_PX
-                                    for v in read.xs
-                                )
-                            )
-                            or (
-                                read.ys
-                                and all(
-                                    abs(v - px[1]) > CORNER_VOTE_CLUSTER_PX
-                                    for v in read.ys
-                                )
-                            )
-                        ):
-                            continue  # disagrees with the vote on every candidate
-                        out[key] = (px, "measured")
-                    continue
-                click_pts = clicks_by_vertex.get(vertex)
-                if click_pts:
-                    click_px = (
-                        statistics.mean(p[0] for p in click_pts),
-                        statistics.mean(p[1] for p in click_pts),
-                    )
-                    for key in members:
-                        out[key] = (click_px, "click")
-    return out
-
-
 def _cell_corners(
-    cell: Cell,
-    curves: Mapping[Side, EdgeCurve],
+    cell: Cell, curves: Mapping[Side, EdgeCurve]
 ) -> dict[Corner, tuple[float, float]]:
     """`cell`'s own 4 corner positions (U20 correction 2, main loop,
     2026-12-11, `implementation.md`): each the intersection of the two
@@ -1543,38 +1220,11 @@ def _cell_corners(
     the old (single-side-extrapolated) corners held out 480-500 m
     regardless.
 
-    U20 correction 3 (`implementation.md`, "Desk check, first look": 24
-    non-seam corners disagreeing by 150 m-1.9 km) found correction 2
-    alone still not enough -- a *different* cell sharing this corner
-    through a *different* 1-degree edge of the same meridian/parallel
-    independently intersects its own two sides and can land somewhere
-    else with no seam anywhere between them. Correction 3's own fix
-    (pooling `near_crossing_point`'s offset into each side's
-    regression, never a post-hoc override) improved this but left 23
-    non-seam corners still over 150 m, because it was still built from
-    the same far-field chords, just nudged.
-
-    U20 correction 4 (`implementation.md`, "corner reading") replaces
-    that: `fit_cells` now overrides the corner this function computes
-    outright, **before** the bow refit below ever runs, whenever a
-    direct chart reading exists for it (`given_corners`,
-    `chartlines.read_corners`/`resolve_corners`) -- a post-hoc
-    override, which correction 3's own account above warned against
-    for a *different* source (a neighbour edge's unrelated, biased
-    extrapolation). What makes this one safe where that one was not:
-    `_fit_bow` (below) always refits the bow fresh against the side's
-    own real samples and whatever chord results, so the only way an
-    override can still blow up the bow is if the override itself
-    disagrees badly with those real samples -- and a direct reading of
-    the chart's own ink right at this corner, on this cell's own side,
-    has no structural reason to, the way an unrelated neighbour's
-    intersection did. This function's own intersection (above) is
-    still what a corner falls back to wherever nothing could be read
-    or clicked there.
-
     Falls back to the one available side's own endpoint when its
     partner at a corner has no real data (`n_samples == 0`), and to the
-    rough (base-model) corner when neither does."""
+    rough (base-model) corner when neither does -- same fallback shape
+    as the single-side design it replaces, just two inputs instead of
+    one when both exist."""
     corners: dict[Corner, tuple[float, float]] = {}
     for corner, (side_a, side_b) in _SIDES_FOR_CORNER.items():
         ca, cb = curves[side_a], curves[side_b]
@@ -1657,6 +1307,17 @@ def _verdict_for_cell(
 
 
 @dataclass(frozen=True, slots=True)
+class Clip:
+    """The part of the picture a cell fit is for: `lo <= coordinate <= hi`
+    chart px on `axis` (0 = x, 1 = y). Only a cell the picture itself is cut
+    through has one; it then has one fit per side of the cut."""
+
+    axis: int
+    lo: float
+    hi: float
+
+
+@dataclass(frozen=True, slots=True)
 class CellFitResult:
     """One 1x1 cell's Stage 2.4b outcome. `model` is `None` exactly when
     `verdict` is `no_data` or `needs_click` for having fewer than
@@ -1674,6 +1335,7 @@ class CellFitResult:
     verdict: Verdict
     reason: str
     requested_click: RequestedClick | None
+    clip: Clip | None = None
 
 
 def _cell_samples(
@@ -1696,16 +1358,7 @@ def _cell_samples(
     ownership did not resolve, uses "the measured jog" -- the doubled
     line's own measured samples (`secondary_by_edge`, wherever a
     segment showed one) -- falling through to a genuinely missing side
-    if there is none.
-
-    This is also the held-out check's own ground truth (`fit_cells`'s
-    `held_errors_px` loop): every point this function returns is
-    later asked "does the fitted curve predict you correctly", so it
-    must hold only genuine chart measurements, never a modelling
-    input -- U20 correction 4's own directly-read corners
-    (`given_corners`) are applied to `_cell_corners`' own output
-    afterward, never folded in here, for exactly that reason (`fit_cells`'
-    own comment)."""
+    if there is none."""
     south, east, north, west = cell_edges(cell)
     edges: dict[Side, GridEdge] = {
         "south": south,
@@ -1715,7 +1368,9 @@ def _cell_samples(
     }
     out: dict[Side, list[tuple[float, float]]] = {}
     for side, edge in edges.items():
-        is_seam = edge_is_seam(edge.key, states)
+        is_seam = edge.key not in FIT_EXEMPT_SEAM_EDGES and states.get(
+            edge.key, "no_data"
+        ) in ("seam", "unsure")
         use_secondary = is_seam and owner.get(edge.key) != cell
         source = secondary_by_edge if use_secondary else controls_by_edge
         # An anchor only ever constrains the two sides it actually sits
@@ -1840,7 +1495,6 @@ def fit_cells(
     crossing_clicks: Iterable[Mapping[str, Any]],
     base_model: ProjectionModel,
     metres_per_px: float,
-    given_corners: Mapping[tuple[Cell, Corner], tuple[Px, CornerSource]] | None = None,
 ) -> dict[Cell, CellFitResult]:
     """Stage 2.4b / U20: the per-cell Coons-patch correction field, seam
     ownership, held-out checks and the verdict, for every cell in
@@ -1850,17 +1504,7 @@ def fit_cells(
     (`chartlines._controls`'s shape: `.group` is the `GridEdge` key it
     was measured on); `secondary_controls` is the hidden neighbour's own
     doubled-line samples (`chartlines._secondary_controls`), same
-    shape. `given_corners` is U20 correction 4's own directly-read
-    corner positions (`resolve_corners`, keyed by this cell and its own
-    corner offset, `_SIDES_FOR_CORNER`'s convention) -- wherever one is
-    given, it replaces `_cell_corners`' own chord-intersection estimate
-    outright, below, rather than nudging it; wherever one is not, that
-    corner keeps the intersection, unchanged from before this
-    correction. Defaults to empty (not a mutable default's own state:
-    never written to) so a caller that has not measured any corner
-    directly, such as most of this module's own tests, is unaffected
-    and gets exactly the pre-correction-4 behaviour. An `anchor` click
-    is attributed per cell (`_attribute_anchor_clicks`,
+    shape. An `anchor` click is attributed per cell (`_attribute_anchor_clicks`,
     "anchors at seam crossings must apply per side") rather than
     contributing to every cell whose bounds contain its lat/lon --
     a seam crossing has one position per sheet, so a click at one
@@ -1933,7 +1577,6 @@ def fit_cells(
         if key in rough_by_key
     }
     fallback_bow_by_kind = _fallback_bow_by_kind(cell_list, curve_by_key)
-    corner_overrides = given_corners or {}
 
     results: dict[Cell, CellFitResult] = {}
     for cell in cell_list:
@@ -1945,28 +1588,17 @@ def fit_cells(
             anchor_by_cell.get(cell, []),
             owner,
         )
-        cell_edge_list = cell_edges(cell)
         curves: dict[Side, EdgeCurve] = {
             side: fit_edge_curve_px(*_rough_chord(edge, base_model), samples[side])
-            for side, edge in zip(SIDES, cell_edge_list, strict=True)
+            for side, edge in zip(SIDES, cell_edges(cell), strict=True)
         }
         # Each side's own chord is pinned to the cell's own 4 corner
-        # positions -- `_cell_corners`'s own chord-intersection
-        # ("U20 correction 2"), or, wherever one was given directly
-        # (U20 correction 4: `given_corners`, read from the chart next
-        # to that corner, along this cell's own two sides,
-        # `chartlines.read_corners`/`resolve_corners`), that reading
-        # outright -- rather than left as its own independently-
-        # extrapolated endpoint; `bow` is then refit against that
-        # pinned chord (`_fit_bow`). `n_samples` is carried over
-        # unchanged -- pinning only moves a_px/b_px, never changes how
-        # much real data a side has.
+        # positions (`_cell_corners`, "U20 correction 2") rather than
+        # left as its own independently-extrapolated endpoint; `bow` is
+        # then refit against that pinned chord (`_fit_bow`). `n_samples`
+        # is carried over unchanged -- pinning only moves a_px/b_px,
+        # never changes how much real data a side has.
         corners = _cell_corners(cell, curves)
-        corner_sources: dict[Corner, CornerSource | None] = dict.fromkeys(corners)
-        for rel in corners:
-            entry = corner_overrides.get((cell, rel))
-            if entry is not None:
-                corners[rel], corner_sources[rel] = entry
         curves = {
             side: EdgeCurve(
                 corners[_SIDE_ENDS[side][0]],
@@ -2037,26 +1669,6 @@ def fit_cells(
             for c in check_by_cell.get(cell, [])
         )
         verdict, reason = _verdict_for_cell(held_out, check_errors)
-        # U20 correction 4: "good" also needs every one of this cell's
-        # 4 corners measured or clicked, never just inferred from this
-        # cell's own chord intersection -- gated on `given_corners is
-        # not None` (not merely non-empty) so a caller that has not
-        # engaged with corner reading at all (every pre-correction-4
-        # test in this module, and any future test narrowly targeting
-        # something else) keeps exactly the old behaviour; a real
-        # caller (`chartlines.build_results`) always passes a dict,
-        # even an empty one when nothing read at all, so this applies
-        # to it unconditionally.
-        if (
-            verdict == "good"
-            and given_corners is not None
-            and any(src is None for src in corner_sources.values())
-        ):
-            verdict = "needs_click"
-            reason = (
-                f"{reason}, but a corner is still inferred, not measured "
-                "or clicked (U20 correction 4)"
-            )
         requested = None
         if verdict != "good":
             missing = [s for s in SIDES if curves[s].n_samples == 0]
@@ -2085,12 +1697,9 @@ def fit_cells(
 # approximation, not a held-out estimate) clears the bar.
 # --------------------------------------------------------------------------
 
-#: `build_runtime_pieces`'s own dense sample grid, per cell axis
-#: (`samples_per_axis**2` points per cell). 7 gives 49 points, at least
-#: 4x `poly_piece_basis`'s own term count at the highest degree tried
-#: (10, at degree 3) -- a cell's own fit is never underdetermined even
-#: at the richest basis this reaches for.
-RUNTIME_PIECE_SAMPLES_PER_AXIS = 7
+#: `build_runtime_pieces`'s dense sample grid, per cell axis: 121 points,
+#: several times the 21 terms of the highest degree tried.
+RUNTIME_PIECE_SAMPLES_PER_AXIS = 11
 #: Stage 2.5's own bar (plan, "Runtime fit format"): "refuses to write a
 #: piece whose error is above 5 m" -- generalised from a whole sheet to
 #: one cell, since a cell is now the fitted unit (module comment above).
@@ -2099,8 +1708,9 @@ RUNTIME_PIECE_MAX_ERROR_M = 5.0
 #: if a measured piece exceeds 5 m," extended one step further than the
 #: plan's own per-sheet design anticipated, since a Coons patch's bow
 #: term is not representable by a plain quadratic either in general
-#: (`chartfit.PolyPiece`'s own docstring has the reasoning).
-RUNTIME_PIECE_DEGREES: tuple[int, ...] = (1, 2, 3)
+#: (`chartfit.PolyPiece`'s own docstring has the reasoning), and a skewed
+#: side needs a fourth or fifth.
+RUNTIME_PIECE_DEGREES: tuple[int, ...] = (1, 2, 3, 4, 5)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2125,32 +1735,92 @@ class SkippedCell:
 _NEIGHBOUR_OFFSETS: tuple[Corner, ...] = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 
+def _cut_fraction(model: CellModel, clip: Clip, along: float) -> float:
+    """Where a clipped cell's picture cut crosses it: the latitude fraction at
+    longitude fraction `along` for a cut across y, the other way round for a
+    cut across x. Bisection: the coordinate runs one way across a cell."""
+
+    def at(f: float) -> float:
+        u, v = (along, f) if clip.axis == 1 else (f, along)
+        return model.px_at(u, v)[clip.axis]
+
+    low, high = 0.0, 1.0
+    rising = at(1.0) > at(0.0)
+    target = clip.hi if _keeps_start(model, clip) == rising else clip.lo
+    for _ in range(40):
+        mid = (low + high) / 2.0
+        if (at(mid) < target) == rising:
+            low = mid
+        else:
+            high = mid
+    return (low + high) / 2.0
+
+
+def _cell_range(
+    model: CellModel, clip: Clip | None, along: float
+) -> tuple[float, float]:
+    """The part of the cell `clip` keeps, as fractions, at `along`."""
+    if clip is None:
+        return 0.0, 1.0
+    cut = _cut_fraction(model, clip, along)
+    return (0.0, cut) if _keeps_start(model, clip) else (cut, 1.0)
+
+
+def _keeps_start(model: CellModel, clip: Clip) -> bool:
+    """Whether the kept part holds the cell's south (or west) edge."""
+    start = model.px_at(0.5, 0.0) if clip.axis == 1 else model.px_at(0.0, 0.5)
+    return clip.lo <= start[clip.axis] <= clip.hi
+
+
 def _dense_cell_samples(
     cell: Cell,
     model: CellModel,
+    clip: Clip | None,
     latlon_to_xz: Callable[[float, float], tuple[float, float]],
     samples_per_axis: int,
 ) -> list[tuple[float, float, float, float]]:
-    """A `samples_per_axis x samples_per_axis` grid of `(x, z, px, py)`
-    across `cell`'s own 1x1 degree lat/lon box, inclusive of every
-    corner. `px`/`py` is `model.predict_px` at that exact lat/lon --
-    when `model` is a *borrowed* neighbour's (`build_runtime_pieces`),
-    this evaluates that neighbour's own Coons patch extrapolated past
-    its own cell, which is the documented, flagged approximation this
-    makes, not a bug. `x`/`z` is the injected `latlon_to_xz` -- the one
-    place this otherwise-pure function reaches outside itself, same
-    pattern as `base_model` elsewhere in this module."""
-    lat0, lon0 = cell
+    """A grid of `(x, z, px, py)` across the cell, or across the part of it
+    `clip` keeps, edges included. `px`/`py` is `model.predict_px` at that
+    lat/lon; when `model` is a borrowed neighbour's (`build_runtime_pieces`)
+    it is evaluated past its own cell, which is the flagged approximation
+    this makes."""
     out: list[tuple[float, float, float, float]] = []
-    for i in range(samples_per_axis):
-        v = i / (samples_per_axis - 1)
-        for j in range(samples_per_axis):
-            u = j / (samples_per_axis - 1)
-            lat, lon = lat0 + v, lon0 + u
-            x, z = latlon_to_xz(lat, lon)
-            px, py = model.predict_px(lat, lon)
-            out.append((x, z, px, py))
+    steps = [i / (samples_per_axis - 1) for i in range(samples_per_axis)]
+    for along in steps:
+        lo, hi = _cell_range(model, clip, along)
+        for step in steps:
+            across = lo + (hi - lo) * step
+            u, v = (across, along) if clip and clip.axis == 0 else (along, across)
+            lat, lon = cell[0] + v, cell[1] + u
+            out.append((*latlon_to_xz(lat, lon), *model.predict_px(lat, lon)))
     return out
+
+
+#: Points along a cut in a clipped piece's region: the cut is straight in the
+#: picture, not on the ground.
+CUT_REGION_POINTS = 9
+
+
+def _piece_region(
+    cell: Cell,
+    model: CellModel,
+    clip: Clip | None,
+    latlon_to_xz: Callable[[float, float], tuple[float, float]],
+) -> list[tuple[float, float]]:
+    """The ground a piece is for, counter-clockwise from the south-west."""
+    if clip is None:
+        ring = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+    else:
+        n = CUT_REGION_POINTS
+        near: list[tuple[float, float]] = []
+        far: list[tuple[float, float]] = []
+        for i in range(n):
+            along = i / (n - 1)
+            lo, hi = _cell_range(model, clip, along)
+            near.append((along, lo) if clip.axis == 1 else (lo, along))
+            far.append((along, hi) if clip.axis == 1 else (hi, along))
+        ring = near + far[::-1] if clip.axis == 1 else far + near[::-1]
+    return [latlon_to_xz(cell[0] + v, cell[1] + u) for u, v in ring]
 
 
 def _fit_basis(
@@ -2232,7 +1902,7 @@ def _fit_poly_with_escalation(
 
 
 def build_runtime_pieces(
-    cell_results: Mapping[Cell, CellFitResult],
+    cell_results: Iterable[CellFitResult],
     latlon_to_xz: Callable[[float, float], tuple[float, float]],
     metres_per_px: float,
     samples_per_axis: int = RUNTIME_PIECE_SAMPLES_PER_AXIS,
@@ -2257,6 +1927,10 @@ def build_runtime_pieces(
     so an HQ mark there is refused as off-chart, never guessed," applied
     per cell.
 
+    A cell the picture is cut through has one result per side of the cut,
+    each with its `clip`, and gets one piece per side. The two overlap on the
+    ground by what the picture prints twice; `ChartFit` takes the first.
+
     `latlon_to_xz` is the one place this otherwise pyproj-free module
     reaches outside itself (plan, "Affected Modules": "the projection
     callback injected so the module stays pyproj-free") -- the real
@@ -2266,23 +1940,24 @@ def build_runtime_pieces(
         raise ValueError(f"metres_per_px must be positive, got {metres_per_px!r}")
     pieces: list[dict[str, Any]] = []
     skipped: list[SkippedCell] = []
-    for cell in sorted(cell_results):
-        result = cell_results[cell]
+    results = list(cell_results)
+    models = {r.cell: r.model for r in results if r.model is not None}
+    for result in sorted(results, key=lambda r: (r.cell, r.clip.lo if r.clip else 0.0)):
+        cell, clip = result.cell, result.clip
         model = result.model
         borrowed_from: Cell | None = None
         if model is None:
             for d_lat, d_lon in _NEIGHBOUR_OFFSETS:
                 neighbour = (cell[0] + d_lat, cell[1] + d_lon)
-                neighbour_result = cell_results.get(neighbour)
-                if neighbour_result is not None and neighbour_result.model is not None:
-                    model = neighbour_result.model
+                if neighbour in models:
+                    model = models[neighbour]
                     borrowed_from = neighbour
                     break
         if model is None:
             skipped.append(SkippedCell(cell, "no_model"))
             continue
 
-        samples = _dense_cell_samples(cell, model, latlon_to_xz, samples_per_axis)
+        samples = _dense_cell_samples(cell, model, clip, latlon_to_xz, samples_per_axis)
         xz_inputs = [(s[0], s[1]) for s in samples]
         px_outputs = [(s[2], s[3]) for s in samples]
 
@@ -2329,13 +2004,7 @@ def build_runtime_pieces(
             )
             continue
 
-        lat0, lon0 = cell
-        region = [
-            latlon_to_xz(lat0, lon0),
-            latlon_to_xz(lat0, lon0 + 1),
-            latlon_to_xz(lat0 + 1, lon0 + 1),
-            latlon_to_xz(lat0 + 1, lon0),
-        ]
+        region = _piece_region(cell, model, clip, latlon_to_xz)
         xs = [p[0] for p in region]
         zs = [p[1] for p in region]
         flagged = borrowed_from is not None or result.verdict != "good"

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import threading
 import urllib.error
 import urllib.request
@@ -718,3 +719,25 @@ def test_route_clicks_unknown_tier_is_404(
         json.dumps(_seam_toggle()).encode(),
     )
     assert status == 404
+
+
+def test_parse_results_keeps_a_cut_cells_parts_and_their_skew() -> None:
+    upper = {**_border_cell([100.0, 10.0]), "clip": [1, 0.0, 400.0]}
+    lower = {**_border_cell([100.0, 10.0]), "clip": [1, 400.0, 900.0]}
+    lower["model"]["east"] = {**lower["model"]["east"], "skew": -3.5}
+    cells = parse_results(_doc(cells=[upper, lower]), SIZE)["cells"]
+    assert [c["clip"] for c in cells] == [[1, 0.0, 400.0], [1, 400.0, 900.0]]
+    assert cells[1]["model"]["east"]["skew"] == -3.5
+    assert cells[0]["model"]["east"]["skew"] == 0.0  # absent in an older file
+
+
+@pytest.mark.parametrize(
+    "clip",
+    [[2, 0.0, 400.0], [1, 400.0, 400.0], [1, -1.0, 400.0], [1, 0.0, 1e9], [1, 0.0]]
+    + [[1, 0.0, math.nan]],
+)
+def test_parse_results_refuses_a_bad_clip(clip: list[float]) -> None:
+    cell = {**_border_cell([100.0, 10.0]), "clip": clip}
+    with pytest.raises(CalibrationError) as info:
+        parse_results(_doc(cells=[cell]), SIZE)
+    assert ".clip" in str(info.value.extra.get("path"))

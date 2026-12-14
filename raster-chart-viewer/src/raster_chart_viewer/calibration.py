@@ -300,8 +300,8 @@ class _PxCounter:
 def _curve(raw: Any, path: str, points: _PxCounter) -> dict[str, Any]:
     """One `EdgeCurve` (`paper_sheets.py`), U20's pixel-space shape: its
     own two chord corners `a_px`/`b_px`, directly in chart px like any
-    other point in the document (`points`), plus a single scalar `bow`
-    term, px-scaled like a jog (`CURVE_COEFF_PX_MAX`)."""
+    other point in the document (`points`), plus its `bow` and `skew`
+    terms, px-scaled like a jog (`CURVE_COEFF_PX_MAX`)."""
     c = _obj(raw, path)
     return {
         "a_px": points.px(c.get("a_px"), path + ".a_px", CURVE_CORNER_MARGIN_PX),
@@ -309,10 +309,28 @@ def _curve(raw: Any, path: str, points: _PxCounter) -> dict[str, Any]:
         "bow": _finite(
             c.get("bow"), path + ".bow", -CURVE_COEFF_PX_MAX, CURVE_COEFF_PX_MAX
         ),
+        "skew": _finite(
+            c.get("skew", 0.0),
+            path + ".skew",
+            -CURVE_COEFF_PX_MAX,
+            CURVE_COEFF_PX_MAX,
+        ),
         # `0` marks a side this fit never measured -- borrowed or
         # missing (`EdgeCurve.n_samples`).
         "n": _whole(c.get("n"), path + ".n", 0, 2**31 - 1),
     }
+
+
+def _clip(raw: Any, path: str, size: int) -> list[float] | None:
+    """`paper_sheets.Clip`: `[axis, lo, hi]`, or null for a whole cell."""
+    if raw is None:
+        return None
+    items = _list(raw, path, 3, 3)
+    lo = _finite(items[1], path + "[1]", 0.0, float(size))
+    hi = _finite(items[2], path + "[2]", 0.0, float(size))
+    if not lo < hi:
+        raise _bad(path, "empty range")
+    return [_whole(items[0], path + "[0]", 0, 1), lo, hi]
 
 
 def parse_results(raw: Any, size: tuple[int, int]) -> dict[str, Any]:
@@ -455,6 +473,7 @@ def parse_results(raw: Any, size: tuple[int, int]) -> dict[str, Any]:
                 if held_max is None
                 else _finite(held_max, p + ".held_out_max_m", 0.0, HELD_OUT_M_MAX),
                 "reason": _text(cf.get("reason"), p + ".reason", REASON_MAX),
+                "clip": _clip(cf.get("clip"), p + ".clip", max(size)),
                 "model": model,
             }
         )
