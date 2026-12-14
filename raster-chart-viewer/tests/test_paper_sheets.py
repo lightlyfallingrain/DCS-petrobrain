@@ -31,6 +31,8 @@ from raster_chart_viewer.paper_sheets import (
     TintStep,
     _attribute_anchor_clicks,
     _cell_corners,
+    _clearly_disagrees,
+    _evidence_groups,
     _line_intersection,
     _predict_side,
     _requested_click_for_cell,
@@ -771,9 +773,60 @@ def test_fit_cells_good_needs_every_corner_measured_or_clicked() -> None:
 # --------------------------------------------------------------------------
 
 
-def test_vote_picks_the_largest_cluster_median() -> None:
-    assert _vote([100.0, 101.0, 102.0, 500.0]) == pytest.approx(101.0)
-    assert _vote([42.0]) == pytest.approx(42.0)
+def test_vote_picks_the_cluster_most_distinct_members_support() -> None:
+    """U20 correction 5: `_vote` takes *every* candidate any member
+    offers (`(position, member_index)` pairs, several per member
+    possible), clusters them, and picks the cluster whose own distinct
+    member count is highest -- not the largest raw value cluster,
+    which a single member's own two close-together candidates could
+    otherwise win on their own."""
+    candidates = [(100.0, 0), (101.0, 0), (102.0, 1), (500.0, 2)]
+    position, n = _vote(candidates, prior=100.0)
+    assert position == pytest.approx(101.0)
+    assert n == 2
+    position, n = _vote([(42.0, 0)], prior=0.0)
+    assert position == pytest.approx(42.0)
+    assert n == 1
+
+
+def test_vote_breaks_an_equal_support_tie_by_nearest_prior() -> None:
+    """Two singleton clusters, each supported by exactly one distinct
+    member: the corner-reading prototype's own `pick.py vote()`
+    tie-break -- nearest the group's own prior -- decides, restored by
+    U20 correction 5 (U20 correction 4 dropped it as unneeded, which
+    held only while every real vote had at most one candidate per
+    member)."""
+    candidates = [(100.0, 0), (140.0, 1)]
+    position, n = _vote(candidates, prior=105.0)
+    assert position == pytest.approx(100.0)
+    assert n == 1
+    position, n = _vote(candidates, prior=135.0)
+    assert position == pytest.approx(140.0)
+    assert n == 1
+
+
+def test_vote_returns_none_for_no_candidates() -> None:
+    assert _vote([], prior=0.0) is None
+
+
+def test_vote_recovers_the_true_line_over_a_decoy_one_cell_ranks_first() -> None:
+    """U20 correction 5's own motivating case: cell 0's own top-scoring
+    candidate is a decoy (a tick row/road/grid line) sitting right on
+    cell 0's own prior, with the true crossing only its *second*
+    candidate; cell 1 only ever saw the true crossing. Before this
+    correction, `_read_corner` kept only each cell's own top candidate,
+    so the decoy alone -- never seeing cell 1's own reading at all --
+    would have won outright. With every candidate carried through, the
+    group vote recovers the true line because two distinct cells
+    support it against the decoy's one, even though the decoy is
+    nearer the prior (the prior only breaks a tie between equally
+    supported clusters, per `_vote`'s own tie-break test above)."""
+    decoy = 100.0
+    true_line = 150.0
+    candidates = [(decoy, 0), (true_line, 0), (true_line, 1)]
+    position, n = _vote(candidates, prior=decoy)
+    assert position == pytest.approx(true_line)
+    assert n == 2
 
 
 def test_sheet_groups_joins_non_seam_cells_and_splits_at_a_seam() -> None:
@@ -800,6 +853,48 @@ def test_sheet_groups_joins_non_seam_cells_and_splits_at_a_seam() -> None:
     }
 
 
+def test_clearly_disagrees_needs_every_candidate_pairing_to_differ() -> None:
+    """ "Clearly" (`plan.md`'s U20 correction 5 wording): every one of
+    `a`'s own candidates must sit beyond `CORNER_VOTE_CLUSTER_PX` from
+    every one of `b`'s, not just the best of each -- a member's own
+    wrong top candidate must not, by itself, split it from a real
+    sheet-mate whose own candidates it still agrees with somewhere."""
+    assert _clearly_disagrees((100.0,), (140.0,)) is True
+    # a's second candidate agrees with b -- not a clear disagreement.
+    assert _clearly_disagrees((140.0, 100.0), (100.0,)) is False
+    # nothing to disagree with.
+    assert _clearly_disagrees((), (140.0,)) is False
+    assert _clearly_disagrees((100.0,), ()) is False
+
+
+def test_evidence_groups_splits_a_border_group_that_disagrees_by_evidence() -> None:
+    """A border group labelled one sheet everywhere (`_sheet_groups`'
+    own job) can still carry two real sheets by evidence -- U20
+    correction 5's own vertex 36N 34E-36E finding: the stored border
+    label says `not_seam`, but the printed lines clearly disagree."""
+    members = [
+        ((35, 35), (1, 1)),
+        ((35, 36), (1, 0)),
+        ((36, 35), (0, 1)),
+        ((36, 36), (0, 0)),
+    ]
+    reads = {
+        members[0]: CornerRead((100.0,), (200.0,)),
+        members[1]: CornerRead((100.0,), (200.0,)),
+        members[2]: CornerRead((140.0,), (200.0,)),
+        members[3]: CornerRead((140.0,), (200.0,)),
+    }
+    groups = _evidence_groups(members, reads)
+    assert {frozenset(g) for g in groups} == {
+        frozenset(members[:2]),
+        frozenset(members[2:]),
+    }
+
+    # Nothing in `reads` for the whole group: evidence is silent, so the
+    # border label's own grouping is left untouched (one group of 4).
+    assert _evidence_groups(members, {}) == [list(members)]
+
+
 def test_resolve_corners_shares_one_position_across_a_non_seam_sheet() -> None:
     """4 cells around a non-seam vertex, each with its own slightly
     different reading on both axes: `resolve_corners` must give every
@@ -812,10 +907,10 @@ def test_resolve_corners_shares_one_position_across_a_non_seam_sheet() -> None:
         "p36:36": "not_seam",
     }
     reads = {
-        ((35, 35), (1, 1)): CornerRead(100.0, 200.1),
-        ((35, 36), (1, 0)): CornerRead(100.2, 199.9),
-        ((36, 35), (0, 1)): CornerRead(99.9, 200.0),
-        ((36, 36), (0, 0)): CornerRead(100.1, 200.2),
+        ((35, 35), (1, 1)): CornerRead((100.0,), (200.1,)),
+        ((35, 36), (1, 0)): CornerRead((100.2,), (199.9,)),
+        ((36, 35), (0, 1)): CornerRead((99.9,), (200.0,)),
+        ((36, 36), (0, 0)): CornerRead((100.1,), (200.2,)),
     }
     out = resolve_corners(cells, states, reads, [])
     positions = {out[k] for k in reads}
@@ -837,10 +932,10 @@ def test_resolve_corners_never_pools_a_reading_across_a_seam() -> None:
         "p36:36": "seam",
     }
     reads = {
-        ((35, 35), (1, 1)): CornerRead(100.0, 200.0),
-        ((35, 36), (1, 0)): CornerRead(100.0, 200.0),
-        ((36, 35), (0, 1)): CornerRead(140.0, 200.0),
-        ((36, 36), (0, 0)): CornerRead(140.0, 200.0),
+        ((35, 35), (1, 1)): CornerRead((100.0,), (200.0,)),
+        ((35, 36), (1, 0)): CornerRead((100.0,), (200.0,)),
+        ((36, 35), (0, 1)): CornerRead((140.0,), (200.0,)),
+        ((36, 36), (0, 0)): CornerRead((140.0,), (200.0,)),
     }
     out = resolve_corners(cells, states, reads, [])
     south_px, _ = out[((35, 35), (1, 1))]
@@ -849,20 +944,22 @@ def test_resolve_corners_never_pools_a_reading_across_a_seam() -> None:
     assert north_px == pytest.approx((140.0, 200.0))
 
 
-def test_resolve_corners_excludes_a_member_whose_own_reading_disagrees_with_the_vote() -> (
+def test_resolve_corners_splits_a_tied_vertex_by_evidence_into_two_real_sheets() -> (
     None
 ):
-    """The real Syria 32m survey's own case: a vertex grouped as one
-    sheet (every incident edge `not_seam`, the user's own call) that
-    still carries a genuine jog -- two cells read one position, the
-    other two read a position 40 px away, a tied 2-2 split. `_vote`
-    must still pick one winner, but the *losing* pair's own corner
-    must be left out of the result entirely, not pinned to a position
-    their own reading disagrees with (U20 correction 4's own
-    regression: a tied vote like this pinned the losing pair's chord
-    to a position their real trace samples did not support, and the
-    single-bow Coons patch had to swing hard to reach it, turning
-    several otherwise-`good` cells `bad`)."""
+    """U20 correction 5: the real Syria 32m survey's own case (36N
+    36E) -- a vertex grouped as one sheet by border label (every
+    incident edge `not_seam`, the user's own call) that still carries
+    a genuine jog: two cells read one position, the other two read a
+    position 40 px away, a clean 2-2 split. Evidence grouping
+    (`_evidence_groups`) must split the border group into its own two
+    real sub-sheets by this disagreement -- **both** sides now resolve,
+    each to its own position, neither pinned to the other's and
+    neither discarded (U20 correction 4's own fix only let the winner
+    of a tied vote resolve and discarded the loser entirely; U20
+    correction 5 gives each of a genuine jog's own two sides its own
+    measured corner, "each sheet gets its own position", `plan.md`'s
+    dated U20 correction 5 note)."""
     cells = [(35, 35), (35, 36), (36, 35), (36, 36)]
     states: dict[str, EdgeState] = {
         "m36:35": "not_seam",
@@ -871,22 +968,51 @@ def test_resolve_corners_excludes_a_member_whose_own_reading_disagrees_with_the_
         "p36:36": "not_seam",
     }
     reads = {
-        ((35, 35), (1, 1)): CornerRead(100.0, 200.0),
-        ((35, 36), (1, 0)): CornerRead(100.0, 200.0),
-        ((36, 35), (0, 1)): CornerRead(140.0, 200.0),
-        ((36, 36), (0, 0)): CornerRead(140.0, 200.0),
+        ((35, 35), (1, 1)): CornerRead((100.0,), (200.0,)),
+        ((35, 36), (1, 0)): CornerRead((100.0,), (200.0,)),
+        ((36, 35), (0, 1)): CornerRead((140.0,), (200.0,)),
+        ((36, 36), (0, 0)): CornerRead((140.0,), (200.0,)),
     }
     out = resolve_corners(cells, states, reads, [])
     low = {((35, 35), (1, 1)), ((35, 36), (1, 0))}
     high = {((36, 35), (0, 1)), ((36, 36), (0, 0))}
-    resolved = set(out)
-    # exactly one side resolves (both its members, to its own reading);
-    # the other side is absent entirely, never pinned to the winner's.
-    assert resolved in (low, high)
-    (px, source) = next(iter(out.values()))
-    assert source == "measured"
-    for key in resolved:
-        assert out[key][0] == pytest.approx(px)
+    assert set(out) == low | high
+    for key in low:
+        assert out[key] == (pytest.approx((100.0, 200.0)), "measured")
+    for key in high:
+        assert out[key] == (pytest.approx((140.0, 200.0)), "measured")
+
+
+def test_resolve_corners_excludes_a_lone_member_whose_own_reading_disagrees_with_its_sheet() -> (
+    None
+):
+    """A different real Syria 32m case from the clean 2-2 jog above:
+    here only *one* of the four members disagrees with the other
+    three, who all agree with each other -- a single bad reading
+    (found on the real survey: one cell's own read landed on a nearby
+    feature, not the true line), not a second real sheet. Evidence
+    grouping splits it out as its own singleton, which U20 correction
+    4's own discipline (carried forward unchanged) then excludes
+    rather than trusting: it is left out of the result entirely, not
+    pinned to the majority's position nor given its own."""
+    cells = [(35, 35), (35, 36), (36, 35), (36, 36)]
+    states: dict[str, EdgeState] = {
+        "m36:35": "not_seam",
+        "m36:36": "not_seam",
+        "p36:35": "not_seam",
+        "p36:36": "not_seam",
+    }
+    reads = {
+        ((35, 35), (1, 1)): CornerRead((100.0,), (200.0,)),
+        ((35, 36), (1, 0)): CornerRead((100.0,), (200.0,)),
+        ((36, 35), (0, 1)): CornerRead((100.0,), (200.0,)),
+        ((36, 36), (0, 0)): CornerRead((140.0,), (200.0,)),
+    }
+    out = resolve_corners(cells, states, reads, [])
+    majority = {((35, 35), (1, 1)), ((35, 36), (1, 0)), ((36, 35), (0, 1))}
+    assert set(out) == majority
+    for key in majority:
+        assert out[key] == (pytest.approx((100.0, 200.0)), "measured")
 
 
 def test_resolve_corners_falls_back_to_a_click_when_an_axis_is_unread() -> None:
@@ -906,8 +1032,8 @@ def test_resolve_corners_falls_back_to_a_click_when_an_axis_is_unread() -> None:
     }
     assert _sheet_groups(vertex, set(cells), states) == [{(35, 35), (35, 36)}]
     reads = {
-        ((35, 35), (1, 1)): CornerRead(100.0, None),
-        ((35, 36), (1, 0)): CornerRead(100.2, None),
+        ((35, 35), (1, 1)): CornerRead((100.0,), ()),
+        ((35, 36), (1, 0)): CornerRead((100.2,), ()),
     }
     click = _anchor_click("c1", BASE_MODEL, 36, 36)
     out = resolve_corners(cells, states, reads, [click])
@@ -929,8 +1055,8 @@ def test_resolve_corners_leaves_a_corner_out_with_nothing_to_resolve_it() -> Non
         "p36:36": "not_seam",
     }
     reads = {
-        ((35, 35), (1, 1)): CornerRead(None, None),
-        ((36, 36), (0, 0)): CornerRead(None, None),
+        ((35, 35), (1, 1)): CornerRead((), ()),
+        ((36, 36), (0, 0)): CornerRead((), ()),
     }
     out = resolve_corners(cells, states, reads, [])
     assert ((35, 35), (1, 1)) not in out

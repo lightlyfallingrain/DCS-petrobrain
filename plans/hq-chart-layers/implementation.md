@@ -2233,3 +2233,148 @@ in the Implementer's own session): p36:34/p36:35 recorded `not_seam` is a delibe
 override reversing an earlier `seam` click, confirmed against the real `clicks.json`/`results.json`
 timestamps -- not a detector bug, left untouched. The 39°E meridian seam (35N/33N 39E) already has
 its own `override: seam` entries in the real clicks data and needed no code change.
+
+### Implementer pass, 2026-12-14: two real causes behind correction 4's collapse (U20 correction 5)
+
+Full account and the user's own words: `plan.md`'s own dated "U20 correction 5" note. This section
+is the evidence log.
+
+**Dispatch.** The user checked correction 4's two claims ("corner reading verified sound", "the
+collapse is the single-bow model") against the picture and found both wrong, naming specific wrong
+vertices with offsets (2463 m at 37N 32E down to 344 m at 31N/33N 39E) and a second, unrelated
+defect: the chart picture itself is cut at image row 24576.
+
+**Cause 1, confirmed by reading the code, not just the numbers.** `chartlines._read_corner` already
+computed `x_peaks`/`y_peaks` -- several ranked candidate peaks per axis, closely mirroring the
+corner-reading prototype's own `peaks()` -- but returned only `x_peaks[0]`/`y_peaks[0]` as
+`CornerRead(x, y)` (two floats, not tuples). `paper_sheets._vote` then operated on one value per
+member; if that value was wrong, no amount of cross-cell voting could recover the discarded correct
+candidate. Fix: `CornerRead.xs`/`CornerRead.ys` (tuples, `.x`/`.y` kept as computed properties
+returning the first entry so every pixel-level test that only cares about "the" position is
+unaffected), `_read_corner` returns the final iteration's full candidate lists, and `_vote` takes
+`(position, member_index)` pairs from every member, clusters them, and scores by distinct-member
+count with a `prior`-distance tie-break (`CORNER_VOTE_PRIOR_SCALE_PX = 60.0`, the prototype's own
+`/60`) -- `pick.py vote()`, restored exactly.
+
+**Cause 1b.** `paper_sheets._evidence_groups` (new): pairwise union-find over a border group's own
+members, splitting wherever `_clearly_disagrees` fires (every candidate pairing on an axis differs
+by more than `CORNER_VOTE_CLUSTER_PX`) -- conservative by design, so one member's own wrong *top*
+candidate alone cannot force a split while another of its candidates still agrees. `resolve_corners`
+now iterates border groups, then evidence-sub-groups within each: a sub-group of size 1 carved out
+of a border group of size > 1 still falls through to `_cell_corners`'s intersection (the original
+protection against a single bad reading, confirmed still working by
+`test_resolve_corners_excludes_a_lone_member_whose_own_reading_disagrees_with_its_sheet`); a
+sub-group of size >= 2, however it arose, gets its own vote and `"measured"` status
+(`test_resolve_corners_splits_a_tied_vertex_by_evidence_into_two_real_sheets`, the synthetic
+"mislabelled border still gives two corners" case the task required). Verified on the real survey
+at 36N 34E-36E: `diag_vertex.py` (scratch) showed the four incident cells split cleanly into two
+groups 62 px apart (`xs≈11099.7` vs `xs≈11162.1`), and a close-up render of the real chart at that
+vertex shows two distinct, full-length vertical lines either side of the printed "34E" label --
+confirming the border is real and the stored `not_seam` label was simply never meant to capture a
+within-cell evidence check.
+
+**The seeded-prior detour (built, run three times against the real chart, reverted).** Before
+settling on the raw TM-prediction prior (unchanged from before this pass), two alternatives were
+tried, each as a full implementation run against the real Syria 32m survey:
+
+1. `paper_sheets.rough_corner_priors` -- a whole-edge chord intersection (`_cell_corners`'s own
+   mechanism) through every real sample on a cell's own two sides, built from `second_controls_by
+   edge` right before `read_corners` runs. Result: fixed the four comparison-regressions flagged by
+   its own introduction (32N 39E, 31N 36E, 33N 39E, 31N 39E) but broke the *other* side of the exact
+   same 32N 39E/33N 39E jogs (867-922 m), because an OLS chord across an edge's full length is still
+   pulled by samples on the far side of a local jog -- the same reasoning `implementation.md`'s own
+   U20 correction 3 account already gave for why a whole-edge chord is not locally trustworthy.
+2. `chartlines._local_corner_priors` -- `near_crossing_point`'s own short-segment extrapolation
+   (`edge_ends`, already computed as `ends` in `survey_graticule`), no chord fit at all. Result:
+   flipped which side of the *same* 32N 39E/33N 39E/31N 39E vertices read wrong, rather than fixing
+   either.
+
+Both were removed rather than left as an unused option (`git diff` shows the net change from this
+detour is zero lines in `paper_sheets.py`/`chartlines.py`, by design). Three close-up renders
+(`cmp_regressed.png`, `cmp_assumed_good.png`, both scratch, chart-derived, not committed) against
+the actual printed chart confirmed: at every one of these vertices, under the *original* raw-TM
+prior, **both** real positions (the two cells each pinned correctly reads) land exactly on a real
+printed line -- the apparent "regression" was an artifact of comparing against
+`corner_pick.json`'s own unreliable entries (the prototype's own `groups()` is also
+border-label-only, so it can and does vote the wrong side of an undetected jog), not a defect in
+either version of the code. Conclusion: for an isolated corner with two close, equally-dark real
+candidates and no sheet-mate to cross-check against, no prior removes the ambiguity -- it only
+moves which of two real lines a lone cell happens to land on. `read_corners`'s own docstring now
+records this (why a prior detour is not worth repeating) rather than leaving the finding only in
+this log.
+
+**Measured, before/after the whole correction-5 pass** (same real Syria 32m survey, raw-TM prior,
+cause 1 + 1b fix only, `report-final.txt`/`report-final2.txt`, scratch): `cells: 124 {'bad': 23,
+'good': 18, 'needs_click': 83}` -- essentially unchanged from correction 4's own shipped 16/89/19,
+confirming correction 4's second claim ("the collapse is the single-bow model") is also not the
+whole story: pinning a corner to a *correct* position (cause 1's own fix) can itself newly fail a
+cell's held-out check exactly the way correction 4 already found for genuine jogs, independently of
+whatever the bow model does; cause 2 (below) silently breaks 9 more cells no corner fix reaches;
+and the bow-model/verdict tension correction 4 flagged is itself unchanged. Which share of the gap
+is which is not separated out in this pass -- flagged as follow-up in `plan.md`.
+
+**Cause 2: the image cut, found and verified.** `chartlines.detect_cuts` (new): a generic row/col
+discontinuity scan, ported from the evidence directory's `cuts2.py` (numpy -> Pillow `BOX`-resize
+area-averaging, `ImageChops.difference`, `ImageStat.Stat`, so no new dependency). Scored by the
+ratio of a candidate's own above/below jump to a set of nearby control offsets' own jump, median
+over every strip with real content; `CUT_MIN_SCORE = 1.3` sits between the evidence directory's own
+`cuts2.py` run's measured score for the real cut (1.69) and every other candidate on both axes
+(<=1.09). Stored on `Survey.cuts` (round-trips through the on-disk JSON cache, non-finite score
+rejected at the parse, `test_survey_from_json_refuses_a_non_finite_cut_score`) and surfaced in
+`calibration_report`'s own new "image cuts" section via `chartlines.cells_crossing_cut` (a cell's
+own predicted pixel extent, from the base model, straddling the cut's row/col). Verified against
+the real chart: finds exactly one cut, at row 24576 -- the same row `cuts2.py`'s own run found --
+scored 1.94 by this Pillow port's own averaging (not identical to `cuts2.py`'s numpy figure by
+construction, same row and same "nothing else clears the bar" conclusion). Synthetic tests
+(`test_detect_cuts_finds_a_sideways_image_join`,
+`test_detect_cuts_reports_nothing_on_a_continuous_chart`) draw a chart with vertical lines stepping
+sideways across one row and confirm detection fires on the row axis only, and not at all on a
+continuous chart.
+
+**Not done in this pass.** Splitting a cut-crossing cell into two independently-fit pieces (each
+with its own directly-read meridian x at the cut and tick-counted latitude there) and the held-out
+check against directly-read side stations that would need to back it -- scoped out on cost/benefit,
+full reasoning in `plan.md`'s own note. `chartfit.py` needs no change to carry two pieces per cell
+either way: read in full, `_piece_for_xz` already resolves a point on any piece boundary to exactly
+one piece by iteration order, and `split_segment`'s own docstring states it is generic over which
+piece kind changes, so `sheets.py`'s polyline split and point lookup already handle it.
+
+**Files changed.** `src/raster_chart_viewer/paper_sheets.py` (`CornerRead` as tuples + docstring,
+`CORNER_VOTE_PRIOR_SCALE_PX`, `_vote` rewritten, `_clearly_disagrees`/`_evidence_groups` new,
+`resolve_corners` rewritten to iterate evidence sub-groups), `tools/chartlines.py` (`_read_corner`
+keeps every candidate, `SURVEY_VERSION` 2 -> 3, `Survey.cuts` field, `Cut`/`detect_cuts`/
+`cells_crossing_cut`/`_cut_strip`/`_band_profile`/`_band_jump` new, `survey_to_json`/
+`survey_from_json` carry `cuts`, `survey_graticule` calls `detect_cuts`), `tools/fit_chart.py`
+(`calibration_report`'s new "image cuts" section), `tests/test_paper_sheets.py` (new/rewritten
+`_vote`/`_evidence_groups`/`resolve_corners` tests, `CornerRead` fixtures updated to tuples),
+`tests/test_chartlines.py` (cut detection + round-trip tests).
+
+**Tests added.** `test_vote_picks_the_cluster_most_distinct_members_support`,
+`test_vote_breaks_an_equal_support_tie_by_nearest_prior`, `test_vote_returns_none_for_no_candidates`
+(replacing the old single-signature `_vote` test); `test_clearly_disagrees_needs_every_candidate_
+pairing_to_differ`, `test_evidence_groups_splits_a_border_group_that_disagrees_by_evidence`;
+`test_resolve_corners_splits_a_tied_vertex_by_evidence_into_two_real_sheets`,
+`test_resolve_corners_excludes_a_lone_member_whose_own_reading_disagrees_with_its_sheet` (replacing
+the old single-case exclusion test, now split into the two distinct real cases); `test_detect_cuts_
+finds_a_sideways_image_join`, `test_detect_cuts_reports_nothing_on_a_continuous_chart`,
+`test_survey_json_round_trips_its_cuts`, `test_survey_from_json_refuses_a_non_finite_cut_score`.
+
+**Checks.** `ruff format --check`/`ruff check` on `src tests tools`: pass. `.venv/bin/mypy src`:
+pass (14 source files). `PYTHONPATH=src:tools:../dcs-coords/src` + `fitvenv`'s `mypy --strict` on
+`tools/chartlines.py`/`tools/fit_chart.py`: pass. `pytest tests -q`: 384 passed, 3 failed -- the
+same three pre-existing `pytest.approx`-on-nested-tuples failures the dispatch itself disclosed
+(`test_chartfit.py::test_split_segment_is_endpoints_only_when_both_ends_share_one_piece`,
+`test_chartfit.py::test_split_segment_inserts_nothing_across_a_true_gap`,
+`test_sheets.py::test_add_marks_polyline_within_one_piece_gains_no_split_point`), confirmed
+unrelated by reading their own failure output (a `pytest`/`pytest.approx` API mismatch, not a logic
+regression).
+
+**Notable discoveries.** `CellModel`'s own corner representations (`north.a_px` vs `west.a_px` at a
+shared corner) are not literal aliases of one stored value -- two scratch scripts used
+`north.a_px`/`north.b_px` consistently and got correct-looking numbers, a third copied `corner_
+quality_report`'s own `west.a_px`/`north.b_px` convention inconsistently and briefly appeared to
+show missing data at six cells that were in fact fully populated; the fix was reading `corner_
+quality_report`'s own per-corner side/end choice rather than assuming a uniform `south`/`north`
+mapping. Kept here rather than as a code comment since it only matters to a future scratch script,
+never to the shipped functions themselves (they already use `_SIDES_FOR_CORNER`/`_cell_corners`
+consistently).

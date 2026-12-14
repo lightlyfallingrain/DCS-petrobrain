@@ -294,6 +294,32 @@ def test_survey_json_round_trips() -> None:
     assert again.model.params() == survey.model.params()
 
 
+def test_survey_json_round_trips_its_cuts() -> None:
+    survey = _synthetic_survey(_graticule())
+    with_cut = cl.Survey(
+        survey.model,
+        survey.size,
+        survey.lat_range,
+        survey.lon_range,
+        survey.edges,
+        survey.ends,
+        survey.jogs,
+        survey.corners,
+        (cl.Cut("row", 1024, 1.69),),
+    )
+    again = cl.survey_from_json(cl.survey_to_json(with_cut))
+    assert again.cuts == (cl.Cut("row", 1024, 1.69),)
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_survey_from_json_refuses_a_non_finite_cut_score(bad: float) -> None:
+    survey = _synthetic_survey(_graticule())
+    raw = cl.survey_to_json(survey)
+    raw["cuts"] = [{"axis": "row", "at": 1024, "score": bad}]
+    with pytest.raises(ValueError, match="non-finite"):
+        cl.survey_from_json(raw)
+
+
 @pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
 def test_survey_from_json_refuses_a_non_finite_px(bad: float) -> None:
     """Reviewer optional refinement (Stage 2.1/2.2 review): every other
@@ -589,3 +615,43 @@ def test_corner_quality_report_excludes_seam_corners() -> None:
     }
     report = cl.corner_quality_report(fits, {"m31:30": "seam"}, {}, metres_per_px=32.0)
     assert all((e["lat"], e["lon"]) != (31, 31) for e in report)
+
+
+# --------------------------------------------------------------------------
+# Image cuts (U20 correction 5).
+# --------------------------------------------------------------------------
+
+
+def _cut_image(size: int, cut_row: int, shift_px: int) -> Image.Image:
+    """Several vertical lines, continuous above `cut_row`, each stepping
+    sideways by `shift_px` below it -- the signature the real Syria 32m
+    cut showed (meridians stepping sideways crossing a single image
+    row), drawn at full resolution (no anti-aliasing needed: the test
+    only needs a clean discontinuity, not a sub-pixel one)."""
+    img = Image.new("RGB", (size, size), (235, 230, 215))
+    draw = ImageDraw.Draw(img)
+    for x in range(40, size - 40, 97):
+        draw.rectangle((x, 0, x + 2, cut_row - 1), fill=(20, 20, 20))
+        draw.rectangle(
+            (x + shift_px, cut_row, x + shift_px + 2, size - 1), fill=(20, 20, 20)
+        )
+    return img
+
+
+def test_detect_cuts_finds_a_sideways_image_join() -> None:
+    size = 2048
+    cut_row = 1024  # a `CUT_SCAN_STEP_PX` multiple, so it is a candidate
+    source = cl.ImagePixelSource(_cut_image(size, cut_row, shift_px=25))
+    cuts = cl.detect_cuts(source)
+    hits = [c for c in cuts if c.axis == "row" and c.at == cut_row]
+    assert hits, f"no row cut found near {cut_row}: {cuts}"
+    assert hits[0].score >= cl.CUT_MIN_SCORE
+    # the sideways step is read-cell content, not a column-aligned join:
+    # no column should score as a cut.
+    assert not any(c.axis == "col" for c in cuts)
+
+
+def test_detect_cuts_reports_nothing_on_a_continuous_chart() -> None:
+    size = 2048
+    source = cl.ImagePixelSource(_cut_image(size, cut_row=1024, shift_px=0))
+    assert cl.detect_cuts(source) == ()

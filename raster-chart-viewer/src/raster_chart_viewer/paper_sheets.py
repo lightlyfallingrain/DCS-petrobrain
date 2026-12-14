@@ -1198,16 +1198,45 @@ class CornerRead:
     chart ink next to it, extending only along that cell's own two
     sides (U20 correction 4 -- `implementation.md`'s own account of
     why a corner must be read, not inferred from a far-field chord;
-    `chartlines.read_corners` builds these). `x` is the meridian's own
-    column there, `y` the parallel's own row, read **independently** --
-    like `chartlines.crossing_measurements` before this correction, and
-    for the same reason (that module's own docstring): blending a
-    well-measured axis with a less-reliable one only drags the good one
-    down. Either is `None` where nothing next to this corner, on this
-    cell's own side, cleared the dominance bar."""
+    `chartlines.read_corners` builds these). `xs` is the meridian's own
+    candidate columns there, `ys` the parallel's own candidate rows,
+    read **independently** -- like `chartlines.crossing_measurements`
+    before this correction, and for the same reason (that module's own
+    docstring): blending a well-measured axis with a less-reliable one
+    only drags the good one down.
 
-    x: float | None
-    y: float | None
+    **`xs`/`ys` carry every candidate that cleared the half-line
+    search's own peak bar, best (highest-scoring) first, never
+    collapsed to one (U20 correction 5)**: U20 correction 4, as
+    shipped, kept only the single best-scoring peak per axis, which is
+    exactly what let a tick row, a road, a green grid line or a
+    neighbouring sheet's own line win a corner outright on the real
+    Syria 32m chart (23+ corners, some by >1 km, `plan.md`'s dated
+    "U20 correction 5" note) -- with one candidate per cell, no later
+    cross-cell vote (`_vote`, `resolve_corners`) could ever recover
+    from a wrong one, because the true line's own candidate was
+    already discarded before voting ever saw it. Either tuple is empty
+    where nothing next to this corner, on this cell's own side,
+    cleared the dominance bar on that axis at all. `x`/`y` are the
+    convenience top candidate, for a caller that only ever wants one
+    (`corner_quality_report`, this type's own JSON round-trip);
+    `prior` is the base-model prediction this corner's own search
+    started from -- `_vote`'s own "nearest the prior" tie-break needs
+    it per corner, not per group (ported from the corner-reading
+    prototype, evidence directory `corner-reading-2026-12-14`,
+    `pick.py`'s own `vote()`)."""
+
+    xs: tuple[float, ...] = ()
+    ys: tuple[float, ...] = ()
+    prior: Px = (0.0, 0.0)
+
+    @property
+    def x(self) -> float | None:
+        return self.xs[0] if self.xs else None
+
+    @property
+    def y(self) -> float | None:
+        return self.ys[0] if self.ys else None
 
 
 #: `resolve_corners`'s own clustering tolerance when a vertex's
@@ -1218,25 +1247,43 @@ class CornerRead:
 #: the same figure against the real Syria 32m chart.
 CORNER_VOTE_CLUSTER_PX = 4.0
 
+#: `_vote`'s own tie-break scale: this many px of distance from the
+#: group's prior costs a candidate cluster as much as one fewer
+#: distinct supporting cell. From the corner-reading prototype
+#: (`pick.py vote()`'s own `/60`), unchanged -- the real Syria survey
+#: never needed it retuned (`plan.md`'s U20 correction 5 section).
+CORNER_VOTE_PRIOR_SCALE_PX = 60.0
 
-def _vote(values: Sequence[float]) -> float:
-    """The value supported by the largest cluster of `values` (each
-    within `CORNER_VOTE_CLUSTER_PX` of each other) -- "the position
-    most cells support" (prototype `pick.py`) -- as that cluster's own
-    median. `values` never empty (callers only call this with at least
-    one reading); with every value equally agreeing or disagreeing,
-    the first-seen largest cluster wins ties, deterministically rather
-    than by the prototype's own further "nearest the prior" tie-break,
-    which this function drops as unneeded simplicity (at most 4 values
-    here, never enough for two same-size clusters to matter in
-    practice -- confirmed against the real Syria survey, not assumed:
-    see `plan.md`'s U20 correction 4 section)."""
-    best: list[float] = []
-    for centre in values:
-        cluster = [v for v in values if abs(v - centre) <= CORNER_VOTE_CLUSTER_PX]
-        if len(cluster) > len(best):
-            best = cluster
-    return statistics.median(best)
+
+def _vote(
+    candidates: Sequence[tuple[float, int]], prior: float
+) -> tuple[float, int] | None:
+    """The position supported by the largest number of *distinct*
+    members, among every candidate any member offered on this axis
+    (`candidates`: `(position, member_index)` pairs, several per
+    member -- U20 correction 5 restores this against U20 correction
+    4's own collapse to one candidate per member, `CornerRead`'s own
+    docstring has the reason). For every candidate position, its own
+    cluster is every candidate (from any member) within
+    `CORNER_VOTE_CLUSTER_PX` of it; the winning cluster is the one
+    whose *distinct* member count is highest, ties broken by nearness
+    to `prior` (`CORNER_VOTE_PRIOR_SCALE_PX`) -- the corner-reading
+    prototype's own `pick.py vote()`, restored rather than reinvented.
+    Returns that cluster's own median position and its distinct-member
+    count, or `None` when `candidates` is empty (nothing to vote on at
+    all, never called with it empty by `resolve_corners` either, which
+    checks first)."""
+    if not candidates:
+        return None
+    best: tuple[float, float, int] | None = None  # (score, position, n)
+    for p, _ in candidates:
+        near = [(q, m) for q, m in candidates if abs(q - p) <= CORNER_VOTE_CLUSTER_PX]
+        n = len({m for _, m in near})
+        score = n - abs(p - prior) / CORNER_VOTE_PRIOR_SCALE_PX
+        if best is None or score > best[0]:
+            best = (score, statistics.median(q for q, _ in near), n)
+    assert best is not None
+    return best[1], best[2]
 
 
 def _sheet_groups(
@@ -1249,7 +1296,10 @@ def _sheet_groups(
     `assemble_sheets` applies chart-wide, here applied locally to one
     vertex's own 4 neighbours. Ported from the corner-reading
     prototype's own `pick.py groups()` (evidence directory
-    `corner-reading-2026-12-14`)."""
+    `corner-reading-2026-12-14`). By border label only -- a group this
+    returns can still disagree internally on real evidence
+    (`_evidence_groups`, called after this by `resolve_corners`, is
+    what catches that)."""
     lat, lon = vertex
     nw, ne, sw, se = (lat, lon - 1), (lat, lon), (lat - 1, lon - 1), (lat - 1, lon)
     links = (
@@ -1271,6 +1321,67 @@ def _sheet_groups(
     return out
 
 
+def _clearly_disagrees(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
+    """Whether every one of `a`'s own candidates sits more than
+    `CORNER_VOTE_CLUSTER_PX` from every one of `b`'s -- "clearly read
+    at different positions" (`plan.md`'s U20 correction 5 section),
+    not merely "disagree on their own best guess": a member's own top
+    candidate can be wrong (`CornerRead`'s own docstring) without its
+    *other* candidates disagreeing with a real sheet-mate, so this
+    checks every pairing before calling it a genuine split. `False`
+    (nothing to disagree with) when either is empty."""
+    if not a or not b:
+        return False
+    return all(abs(x - y) > CORNER_VOTE_CLUSTER_PX for x in a for y in b)
+
+
+def _evidence_groups(
+    members: Sequence[tuple[Cell, Corner]],
+    reads: Mapping[tuple[Cell, Corner], CornerRead],
+) -> list[list[tuple[Cell, Corner]]]:
+    """`members` (one paper-sheet group's own incident cells at a
+    vertex, already grouped by border label, `_sheet_groups`), split
+    further by evidence (`plan.md`'s U20 correction 5 section): two
+    members whose own readings *clearly* disagree (`_clearly_
+    disagrees`, either axis) do not share a corner, whatever the
+    border labels around them say -- a vertex's border can be labelled
+    `not_seam` everywhere and still carry a real jog between two of its
+    own sheets (the known 36N 36E vertex; also 36N 34E-36E, found by
+    this correction). Pairwise union-find: two members merge when they
+    agree, or when at least one has nothing to disagree with on every
+    axis (silence is never evidence of a split) -- never when they
+    clearly disagree. Never changes a stored border label -- this only
+    decides which of a border group's own members get voted together,
+    nothing `assemble_sheets`/`bookkeeping_states` read."""
+    parent: dict[tuple[Cell, Corner], tuple[Cell, Corner]] = {m: m for m in members}
+
+    def find(m: tuple[Cell, Corner]) -> tuple[Cell, Corner]:
+        while parent[m] != m:
+            parent[m] = parent[parent[m]]
+            m = parent[m]
+        return m
+
+    def union(a: tuple[Cell, Corner], b: tuple[Cell, Corner]) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    for i, a in enumerate(members):
+        for b in members[i + 1 :]:
+            ra, rb = reads.get(a), reads.get(b)
+            if ra is None or rb is None:
+                union(a, b)
+                continue
+            if _clearly_disagrees(ra.xs, rb.xs) or _clearly_disagrees(ra.ys, rb.ys):
+                continue
+            union(a, b)
+
+    out: dict[tuple[Cell, Corner], list[tuple[Cell, Corner]]] = {}
+    for m in members:
+        out.setdefault(find(m), []).append(m)
+    return list(out.values())
+
+
 def resolve_corners(
     cells: Iterable[Cell],
     states: Mapping[str, EdgeState],
@@ -1288,40 +1399,49 @@ def resolve_corners(
     own docstring).
 
     Per vertex: split its up to 4 incident cells into the groups that
-    share one paper sheet (`_sheet_groups`); within a group, vote `x`
-    and `y` **independently** across every member's own reading
-    (`_vote`, never blending the two axes -- `CornerRead`'s own
-    docstring has the reason). A group resolved on both axes gets
+    share one paper sheet by border label (`_sheet_groups`), then split
+    each of those further by evidence (`_evidence_groups`, U20
+    correction 5: "where the sheets on two sides are clearly read at
+    different positions, they don't share a corner, even if the border
+    is labelled `not_seam`" -- `plan.md`'s own dated note). Within each
+    resulting sub-group, vote `x` and `y` **independently** across
+    every member's own candidates (`_vote`, several per member, never
+    blending the two axes -- `CornerRead`'s own docstring has the
+    reason for both). A sub-group resolved on both axes gets
     `"measured"` -- **but only for the members whose own reading
     actually agrees with the vote** (within `CORNER_VOTE_CLUSTER_PX` on
-    every axis it read): `_sheet_groups` joins cells across a non-seam
-    edge, which is correct for an ordinary shared corner, but a vertex
-    can carry a real jog the user has deliberately left `not_seam` for
-    reasons of their own (the stored click history can show this,
-    `plan.md`'s U20 correction 4 section) -- grouped, so `_vote` still
-    has to pick one winner, but a member on the losing side of that
-    jog must not be pinned to a position its own chart reading
-    disagrees with (found on the real Syria 32m survey: a tied 2-2
-    vote at one such vertex pinned the losing pair's own corner 20 px
-    from where their own reading and their own real trace samples
-    both agreed, and the single-bow Coons patch had to bend hard to
-    reach it, turning several otherwise-`good` cells `bad` -- a
-    *disagreement*, not noise, so excluding the loser rather than
-    averaging or re-voting is the fix: it falls through to
-    `_cell_corners`'s own intersection, same as an unread corner).
-    Excluded this way, a member with no reading at all on either axis
-    still takes the group's vote (nothing of its own to disagree with).
-    A group left short on either axis falls back whole to the mean of
-    whatever `anchor`/`seed` click(s) landed at that vertex -- a seam
-    crossing's own click is sometimes one compromise position shared by
-    both sheets (finding 1, `plan.md`'s U20 correction 4 section: the
-    user made one click midway between two sheets' differing printed
-    positions), as `"click"`. A group with neither is left out of the
-    result entirely -- `_cell_corners`'s own intersection fallback
-    continues to apply for it, unchanged; this function has nothing
-    further to say about it (a caller reports that case as
-    `"inferred"`, this type's one value this function itself never
-    returns)."""
+    every candidate it has for an axis): `_evidence_groups` already
+    removes a *clear* disagreement, but "within tolerance of the
+    winning cluster" and "clearly disagrees with every other member"
+    are not quite the same test, so a member can still slip through
+    evidence-grouping and land on the losing side of its own
+    sub-group's vote; this is the same safety net U20 correction 4
+    shipped, kept unchanged.
+
+    **A sub-group of exactly one member, split out of a border group
+    that had more than one, is never treated as its own measured
+    sheet** -- one member disagreeing with the rest of a real sheet
+    group is at least as likely to be a single bad reading (found on
+    the real Syria 32m survey: one cell's own read landed on a nearby
+    feature, not the true line) as a genuinely distinct one-cell sheet
+    fragment, so it falls through to `_cell_corners`'s own
+    intersection instead, same as an unread corner -- the discipline
+    U20 correction 4 shipped for its own single-winner vote, carried
+    forward here for the sub-group case. A border group that was
+    *already* a singleton (an isolated cell with no sheet-mate at this
+    vertex at all) is unaffected: it still votes on its own candidates
+    (`_vote`'s own "nearest the prior" tie-break is exactly for this).
+    A sub-group left short on either axis falls back whole to the mean
+    of whatever `anchor`/`seed` click(s) landed at that vertex -- a
+    seam crossing's own click is sometimes one compromise position
+    shared by both sheets (finding 1, `plan.md`'s U20 correction 4
+    section: the user made one click midway between two sheets'
+    differing printed positions), as `"click"`. A sub-group with
+    neither is left out of the result entirely -- `_cell_corners`'s
+    own intersection fallback continues to apply for it, unchanged;
+    this function has nothing further to say about it (a caller
+    reports that case as `"inferred"`, this type's one value this
+    function itself never returns)."""
     cell_set = set(cells)
     by_vertex: dict[tuple[int, int], set[Cell]] = {}
     for cell in cell_set:
@@ -1343,45 +1463,60 @@ def resolve_corners(
 
     out: dict[tuple[Cell, Corner], tuple[Px, CornerSource]] = {}
     for vertex, incident in by_vertex.items():
-        for group in _sheet_groups(vertex, incident, states):
-            members = [
-                (cell, (vertex[0] - cell[0], vertex[1] - cell[1])) for cell in group
+        for border_group in _sheet_groups(vertex, incident, states):
+            border_members = [
+                (cell, (vertex[0] - cell[0], vertex[1] - cell[1]))
+                for cell in border_group
             ]
-            xs: list[float] = []
-            ys: list[float] = []
-            for key in members:
-                read = reads.get(key)
-                if read is None:
+            for members in _evidence_groups(border_members, reads):
+                if len(members) == 1 and len(border_members) > 1:
+                    continue  # a lone disagreement within a real sheet group
+                x_candidates = [
+                    (v, i)
+                    for i, key in enumerate(members)
+                    for v in (reads[key].xs if key in reads else ())
+                ]
+                y_candidates = [
+                    (v, i)
+                    for i, key in enumerate(members)
+                    for v in (reads[key].ys if key in reads else ())
+                ]
+                priors = [reads[key].prior for key in members if key in reads]
+                prior_x = statistics.median(p[0] for p in priors) if priors else 0.0
+                prior_y = statistics.median(p[1] for p in priors) if priors else 0.0
+                vote_x = _vote(x_candidates, prior_x)
+                vote_y = _vote(y_candidates, prior_y)
+                if vote_x is not None and vote_y is not None:
+                    px = (vote_x[0], vote_y[0])
+                    for key in members:
+                        read = reads.get(key)
+                        if read is not None and (
+                            (
+                                read.xs
+                                and all(
+                                    abs(v - px[0]) > CORNER_VOTE_CLUSTER_PX
+                                    for v in read.xs
+                                )
+                            )
+                            or (
+                                read.ys
+                                and all(
+                                    abs(v - px[1]) > CORNER_VOTE_CLUSTER_PX
+                                    for v in read.ys
+                                )
+                            )
+                        ):
+                            continue  # disagrees with the vote on every candidate
+                        out[key] = (px, "measured")
                     continue
-                if read.x is not None:
-                    xs.append(read.x)
-                if read.y is not None:
-                    ys.append(read.y)
-            if xs and ys:
-                px = (_vote(xs), _vote(ys))
-                for key in members:
-                    read = reads.get(key)
-                    if read is not None and (
-                        (
-                            read.x is not None
-                            and abs(read.x - px[0]) > CORNER_VOTE_CLUSTER_PX
-                        )
-                        or (
-                            read.y is not None
-                            and abs(read.y - px[1]) > CORNER_VOTE_CLUSTER_PX
-                        )
-                    ):
-                        continue  # disagrees with the vote -- not this sheet's corner
-                    out[key] = (px, "measured")
-                continue
-            click_pts = clicks_by_vertex.get(vertex)
-            if click_pts:
-                click_px = (
-                    statistics.mean(p[0] for p in click_pts),
-                    statistics.mean(p[1] for p in click_pts),
-                )
-                for key in members:
-                    out[key] = (click_px, "click")
+                click_pts = clicks_by_vertex.get(vertex)
+                if click_pts:
+                    click_px = (
+                        statistics.mean(p[0] for p in click_pts),
+                        statistics.mean(p[1] for p in click_pts),
+                    )
+                    for key in members:
+                        out[key] = (click_px, "click")
     return out
 
 

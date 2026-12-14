@@ -82,18 +82,34 @@ samples, so it cannot see a corner two cells reach differently. **U20 correction
 reads each cell's own corner directly from the chart** (`chartlines.read_corners`,
 `paper_sheets.resolve_corners` -- replacing U20 correction 3's extrapolate-then-pool
 `chartlines.crossing_measurements` outright) rather than extrapolating it from each side's own far
-chord; full account `plans/hq-chart-layers/plan.md`'s dated "U20 correction 4" note and
-`plans/hq-chart-layers/implementation.md`'s matching section. Verified on the real Syria 32m
-survey: 99 of 102 interior whole-degree crossings resolve to a directly measured,
-cross-cell-consistent position (the other 3 fall back cleanly to an existing click), and the
-navaid gate's own median improved 663 m -> 525 m. **Chart-wide per-cell `good` count is not the
-right summary of this fix** -- pinning a corner that is now genuinely more accurate still makes
-the single-scalar-bow Coons patch (`fit_cells`) swing further to also match that side's real trace
-samples than the old, loosely-extrapolated corner did, which the held-out check reads as worse on
-a non-trivial number of cells even where the corner itself is right; this is reported as an open
-question for the per-cell verdict/bow model, not resolved by this pass. Re-measure with
-`chartlines.corner_quality_report` (now scored against `read_corners`'s own per-cell reads) rather
-than quoting a past held-out median as if it held everywhere.
+chord. Verified on the real Syria 32m survey at the time: 99 of 102 interior whole-degree
+crossings resolved to a directly measured, cross-cell-consistent position, and the navaid gate's
+own median improved 663 m -> 525 m -- **but correction 4's own "corner reading is verified sound"
+and "the good-cell collapse is the single-bow model" were both wrong**, per the user's own check
+against the picture; **U20 correction 5 (2026-12-14)** found two real, separate causes:
+
+1. The shipped reader collapsed every corner search to its single top-scoring candidate before
+   `resolve_corners` ever voted, so a tick row, a road, a grid line or the wrong sheet's own line
+   could win outright with nothing left to recover with -- fixed by carrying every candidate
+   through (`CornerRead.xs`/`.ys`, `_vote` restored to the prototype's own multi-candidate,
+   distinct-member-count scoring), plus evidence-based splitting of a border group the stored label
+   says is `not_seam` but the picture shows is a real border (`paper_sheets._evidence_groups`).
+2. The chart picture itself is cut at image row 24576 -- a whole-mosaic scan join where meridians
+   step sideways and content repeats, independent of any seam -- which breaks the 13 cells across
+   row 32N-33N it crosses, which no corner-reading fix reaches. Detected generically
+   (`chartlines.detect_cuts`, stored on `Survey.cuts`, reported in `calibration_report`'s "image
+   cuts" section via `chartlines.cells_crossing_cut`); **splitting those 13 cells into their own
+   per-side pieces is not yet built** -- scoped out on cost/benefit, not attempted and abandoned.
+
+Full account, including a seeded-prior detour tried and reverted (a better prior only moved which
+side of an ambiguous vertex read wrong, never removed the ambiguity): `plans/hq-chart-layers
+/plan.md`'s dated "U20 correction 4"/"U20 correction 5" notes and `plans/hq-chart-layers
+/implementation.md`'s matching sections. **Chart-wide per-cell `good` count is still not the right
+summary of either correction** -- the collapse has three contributors (a corner now correctly
+pinned can itself newly fail a held-out check the way a genuine jog always could; the 13 cut-crossed
+cells; the open bow-model/verdict tension correction 4 already flagged), not separated out by this
+pass. Re-measure with `chartlines.corner_quality_report` (scored against `read_corners`'s own
+per-cell reads) rather than quoting a past held-out median as if it held everywhere.
 
 ## Tech stack
 

@@ -1321,3 +1321,98 @@ corner -- `good`-cell count on the real survey falls well below the pre-correcti
 (107) even after the vote fix, because the held-out check is stricter now that corners are truly
 pinned rather than gently nudged. The corner-reading fix is sound (verified above); whether the
 verdict bars or the bow model should change given truly-pinned corners is a separate decision.
+
+#### U20 correction 5 (2026-12-14): correction 4's two claims were both wrong, for two separate reasons
+
+The user checked correction 4 against the picture: *"That pass reported 'corner reading verified
+sound' and blamed the collapse to 16 good / 89 needs_click / 19 bad on the single-bow model. I
+checked against the picture and BOTH statements are wrong."* Two real, independent causes, neither
+the bow model:
+
+**Cause 1 -- the shipped reader was wrong at many vertices.** `chartlines._read_corner` already
+searched for several ranked candidate peaks per axis (`_half_line_peaks`), matching the
+corner-reading prototype's own multi-candidate search closely -- but then threw all but the single
+top-scoring one away before `CornerRead` ever stored it, so `paper_sheets.resolve_corners`'s
+cross-cell vote only ever saw one candidate per cell per axis. If that one candidate was a tick
+row, a road, a green grid line or the neighbouring sheet's own line, no vote could recover the
+right one, because it had already been discarded before voting began -- "the port dropped what
+protected the prototype," in the user's words. **Fix**: `CornerRead` now carries every candidate
+per axis (`xs`/`ys` tuples, not a single `x`/`y`), and `paper_sheets._vote` takes the union of every
+member's own candidates, scored by distinct-member-count with a nearest-to-prior tie-break --
+restoring the prototype's own `pick.py vote()` exactly. `black_score` itself needed no change:
+`test_read_corner_ignores_a_colored_road_near_the_line` already showed it discriminates a colored
+road from the true black line in isolation.
+
+**Cause 1b -- a mislabelled border still needs two corners.** `_sheet_groups` only ever grouped by
+border label (`not_seam`/`seam`), so a vertex labelled `not_seam` that the picture actually shows as
+a border (36N 34E-36E, confirmed by a close-up: two distinct vertical lines either side of the
+label, not one) pooled two real, different sheet positions into one vote. **Fix**:
+`paper_sheets._evidence_groups` splits a border group further whenever two members' own readings
+clearly disagree (every candidate pairing differs by more than `CORNER_VOTE_CLUSTER_PX`, never a
+single wrong top candidate alone) -- each resulting sub-group of 2 or more gets its own independent
+vote and `"measured"` position, while a lone cell split off a larger group still falls through to
+the old chord-intersection fallback (the original, still-needed protection against one single bad
+reading, kept unchanged). Stored border labels are never touched by this -- only how corners vote.
+
+**A seeded-prior detour, tried and reverted.** A second idea -- seed `_read_corner`'s own search
+and `_vote`'s tie-break from each cell's own already-measured samples (a whole-edge chord,
+`paper_sheets._cell_corners`'s own intersection, and then a purely local one,
+`near_crossing_point`'s short-segment extrapolation, `edge_ends`) rather than the base model's raw
+TM prediction -- was built, tested, and run against the real Syria 32m survey three times (raw
+prediction, whole-edge chord, local extrapolation). Every seed left at least one side of an
+isolated, two-close-real-lines vertex (32N 39E, 33N 39E, 31N 39E -- confirmed by close-up: in every
+case, one side of the pair sits exactly on a real printed line, the *other* record in
+`corner_pick.json` itself sits off it) wrong, just a *different* side each time -- the ambiguity is
+in the chart's own ink at an isolated corner with no sheet-mate to cross-check, not in the prior's
+accuracy, so a better seed only moves which side is wrong rather than removing the wrongness.
+Reverted to the raw prediction (full account: `chartlines.read_corners`'s own docstring) rather
+than kept as an unused option -- "simple over clever; delete mechanisms this makes dead."
+
+**Verified** (real Syria 32m survey, raw-prediction prior, cause 1 + 1b fix only): close-up renders
+against the actual chart picture at every one of the 23 originally-flagged corners confirm the
+reader now lands on the real printed line, including the six the whole-edge-chord/local-prior
+detour above had appeared to regress -- those six were comparison artifacts against
+`corner_pick.json`'s own unreliable singleton entries, not defects in the reader (the prototype's
+own `groups()` is also border-label-only, with no evidence-based split, so its own vote across an
+undetected jog can and does pick the wrong side). `cells: {'bad': 23, 'good': 18, 'needs_click':
+83}` is unchanged from before this pass's own prior detour and revert -- confirming correction 4's
+second claim was also wrong: the collapse in `good`-cell count is **not explained by the bow model
+alone**. It has three real contributors, of unequal size: (a) cause 1's own fix changes which
+cells' corners are pinned to a *correct* rather than wrong position, which can itself newly fail a
+cell's held-out check the same way correction 4 already found for a genuine jog; (b) cause 2
+(image cuts, below) silently breaks the 13 cells this tool's own `cells_crossing_cut` finds it crosses, which no corner fix can repair; (c)
+the bow-model/verdict-model tension correction 4 already flagged remains open and unchanged by this
+pass. Disentangling exactly how much of the gap is (a) vs (c) needs the per-cell before/after bow
+comparison correction 4's own verification already did for one cell (36N 36E), repeated chart-wide
+-- not done here, flagged as follow-up.
+
+**Cause 2 -- the chart picture itself is cut.** At image row y=24576 (exactly 3/4 of 32768), across
+the full width, the picture above and below does not join: meridians 33E..41E step sideways by
+tens of px, and content is printed twice (the letters "VB" visible on both sides of the row).
+`chartlines.detect_cuts` (generic row/col scan, nothing Syria-specific, ported from the evidence
+directory's `cuts2.py`'s own numpy scan to Pillow) finds exactly this one cut on the real Syria 32m
+chart, scored 1.94 by this port's own scoring (the evidence directory's own `cuts2.py` run measured
+1.69 for the same row and <=1.09 everywhere else -- the figure `CUT_MIN_SCORE` is set against;
+this port's own scan agrees on which row, nothing else on either axis clears `CUT_MIN_SCORE`
+either, though its own numbers differ slightly from a different averaging method). Confirmed by a
+close-up render of both sides of the cut. It crosses the cell row 32N-33N (13 cells, lon 29-41, this
+port's own `cells_crossing_cut`), so no single smooth per-cell patch can fit those cells; this is a
+genuine image defect, not a seam or a corner-reading bug, and it is
+recorded with the survey (`Survey.cuts`, round-trips through the on-disk cache) and reported
+(`calibration_report`'s own "image cuts" section, naming every cell `chartlines.cells_crossing_cut`
+finds crossed).
+
+**Not done in this pass, scoped out on cost/benefit** (root `CLAUDE.md`'s "Effort/Value Check"):
+splitting a cut-crossing cell into two independently-fit pieces (one per side of the cut, each with
+its own directly-read meridian x at the cut row and its own tick-counted latitude there), and the
+held-out verdict against directly-read side stations that would need to replace the per-side sparse
+traces to check those pieces properly. `chartfit.PolyPiece`/`ChartFit._piece_for_xz`/`split_segment`
+need no changes to carry two pieces for one cell -- confirmed by reading `chartfit.py`
+in full: `_piece_for_xz` already resolves a point on any piece boundary to exactly one piece by
+iteration order, and `split_segment`'s own docstring says it is "generic over *which* piece kind
+changes," so `sheets.py`'s polyline-splitting and point lookup already handle a cell that becomes
+two pieces, unchanged. The full split itself -- rebuilding each half-cell's own Coons patch from
+only its own side's real samples -- is a materially larger, higher-risk build (13 affected cells,
+a new piece kind's worth of geometry, a new held-out mechanism) for a chart that is otherwise
+already in good shape; a follow-up item should scope it on its own once the bow-model/verdict
+question above is settled, since both touch the same per-cell fitting code.

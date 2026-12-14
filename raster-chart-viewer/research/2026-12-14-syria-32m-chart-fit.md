@@ -161,3 +161,34 @@ around the old corner model).
 - A fit is a measurement of Eagle Dynamics' own chart pictures and is never committed to this
   public repository (U12) -- this note's numbers are the only durable record of this run; the
   underlying clicks/results/fit are machine-local (`<state-dir>/`, gitignored).
+
+## Correction, 2026-12-14 (Implementer pass, U20 correction 5): "corner reading is verified sound" was premature, and the chart picture itself is cut
+
+The correction above's own "the corner reading itself is verified sound" is withdrawn as stated.
+The user checked the shipped reader against the picture directly and found it landing on the wrong
+printed line at several named vertices (37N 32E off by 2463 m, 36N 34E by 1595 m, down to ~344 m at
+31N/33N 39E) -- not a genuine jog, a defect in the reader. Root cause and fix: the search already
+found several ranked candidate peaks per axis but discarded all but the single top-scoring one
+before the cross-cell vote ever ran, so a tick row, a road, a grid line or the wrong sheet's line
+could win with nothing left to recover with; full account `plans/hq-chart-layers/plan.md`'s dated
+"U20 correction 5" note. Re-verified by close-up render against the real chart picture at every
+flagged vertex (not against a past "99 of 102" count, which this pass's own prior-seeding detour
+showed can itself be computed from an unreliable comparison baseline) -- the restored
+multi-candidate vote now lands on the real printed line at every one checked.
+
+**A second, independent defect: the chart picture is genuinely cut.** At image row 24576 (exactly
+3/4 of the mosaic's 32768 px height), the picture above and below does not join -- meridians across
+the full width step sideways by tens of px, and content is printed twice (the letters "VB" visible
+on both sides of the row). Found by a generic whole-mosaic discontinuity scan
+(`chartlines.detect_cuts`, every `CUT_SCAN_STEP_PX` candidate on both axes, scored by how much
+larger a candidate's own above/below jump is than nearby control offsets'): row 24576 scores 1.94
+by this tool's own method (the evidence directory's own hand-written prototype scan measured 1.69
+for the same row with numpy, and <=1.09 for every other candidate on either axis); nothing else on
+either axis clears `CUT_MIN_SCORE`. The cut crosses 13 cells across row 32N-33N (lon 29-41,
+`chartlines.cells_crossing_cut`) -- no single smooth per-cell patch can fit a cell straddling it,
+independently of anything the corner-reading fix changes. **This is a genuine defect in Eagle
+Dynamics' own chart image, not a seam, not a corner-reading bug, and not something this tool can
+repair without a per-side-of-the-cut geometry this pass did not build** (scoped out on
+cost/benefit, `plans/hq-chart-layers/plan.md`'s own note has the reasoning). The cut is now
+detected and recorded with every survey (`Survey.cuts`) and named in `calibration_report`'s own
+output, so it is visible rather than silently producing a wrong fit for those 13 cells.

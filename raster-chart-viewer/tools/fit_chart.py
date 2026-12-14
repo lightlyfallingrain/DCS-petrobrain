@@ -856,11 +856,23 @@ def load_or_survey(
 
 def calibration_report(survey: chartlines.Survey, results: dict[str, Any]) -> str:
     """Plain-text summary: the jog grid, edge states, the paper sheets
-    (seam bookkeeping only, U20 -- no verdict of their own) and each
-    cell's Stage 2.4b verdict/held-out error and every requested
-    click."""
+    (seam bookkeeping only, U20 -- no verdict of their own), every
+    image cut the survey found (U20 correction 5) and which cells it
+    crosses, and each cell's Stage 2.4b verdict/held-out error and
+    every requested click."""
     lines: list[str] = []
     (lat0, lat1), (lon0, lon1) = survey.lat_range, survey.lon_range
+    if survey.cuts:
+        lines.append(f"image cuts: {len(survey.cuts)}")
+        for cut in survey.cuts:
+            crossed = chartlines.cells_crossing_cut(
+                cut, survey.model, survey.lat_range, survey.lon_range
+            )
+            lines.append(
+                f"  {cut.axis} {cut.at} (score {cut.score}): "
+                f"crosses {len(crossed)} cell(s) {sorted(crossed)}"
+            )
+        lines.append("")
     for attr, title in (
         ("meridian_px", "meridian jog at each crossing (col south - col north), px"),
         ("parallel_px", "parallel jog at each crossing (row east - row west), px"),

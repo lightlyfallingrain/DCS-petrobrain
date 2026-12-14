@@ -51,7 +51,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, cast
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageStat
 
 from raster_chart_viewer.calibration import RESULTS_SCHEMA
 from raster_chart_viewer.chartfit_solve import (
@@ -1063,14 +1063,25 @@ def _read_corner(
     correction 4): `x` from the meridian's own half-line search
     (`row_sign`: which way along the meridian this cell's interior
     lies), `y` from the parallel's (`col_sign`), independently -- see
-    `paper_sheets.CornerRead`'s own docstring for why never blended.
-    Iterates, re-centring the window on its own latest estimate, when
+    `paper_sheets.CornerRead`'s own docstring for why never blended,
+    and for why **every** peak that clears the search's own bar is
+    kept (U20 correction 5), not collapsed to the single best-scoring
+    one here as U20 correction 4 shipped -- that collapse is what let
+    a tick row, a road or a neighbouring sheet's own line win a
+    corner outright, with nothing left for `paper_sheets.resolve_
+    corners`' own cross-cell vote to recover with. Iterates,
+    re-centring the window on its own *top* candidate each pass, when
     the prior is far enough from the truth that one `CORNER_WINDOW_
     HALF_PX`-wide window does not reach it (`CORNER_MAX_ITERATIONS`,
-    `CORNER_CONVERGE_PX`)."""
+    `CORNER_CONVERGE_PX`) -- the final pass's own full candidate list
+    is what gets returned, re-centring itself still only ever needs
+    one estimate to chase."""
     size = source.size
     x, y = prior
-    result = CornerRead(None, None)
+    x_peaks: list[tuple[float, float, float]] = []
+    y_peaks: list[tuple[float, float, float]] = []
+    c0 = r0 = 0
+    x0 = y0 = 0.0
     for _ in range(CORNER_MAX_ITERATIONS):
         c0, r0 = round(x) - CORNER_WINDOW_HALF_PX, round(y) - CORNER_WINDOW_HALF_PX
         c1, r1 = c0 + 2 * CORNER_WINDOW_HALF_PX, r0 + 2 * CORNER_WINDOW_HALF_PX
@@ -1090,7 +1101,6 @@ def _read_corner(
         )
         new_x = c0 + x0 + x_peaks[0][1] if x_peaks else None
         new_y = r0 + y0 + y_peaks[0][1] if y_peaks else None
-        result = CornerRead(new_x, new_y)
         if new_x is None and new_y is None:
             break
         moved = max(
@@ -1101,7 +1111,9 @@ def _read_corner(
         y = new_y if new_y is not None else y
         if moved < CORNER_CONVERGE_PX:
             break
-    return result
+    xs = tuple(c0 + x0 + off for _score, off, _slope in x_peaks)
+    ys = tuple(r0 + y0 + off for _score, off, _slope in y_peaks)
+    return CornerRead(xs, ys, prior)
 
 
 def read_corners(
@@ -1120,6 +1132,25 @@ def read_corners(
     preference given to any one cell's own position
     (`paper_sheets.resolve_corners` decides how to combine them,
     afterward and offline).
+
+    The search starts from `model`'s own raw TM prediction at every
+    corner. U20 correction 5 tried seeding this from the cell's own
+    already-measured samples instead -- both a whole-edge chord
+    (`paper_sheets._cell_corners`' own intersection) and a purely local
+    one (`near_crossing_point`'s short-segment extrapolation,
+    `edge_ends`). On the real Syria 32m survey, each seed flipped
+    *which* of two cells sharing an ambiguous vertex read the wrong
+    one of two real, similarly-dark lines ~20-30 px apart (32N 39E, 33N
+    39E, 31N 39E: every seed, including the raw prediction, left at
+    least one side of the pair wrong, just a different side each
+    time) -- the ambiguity is in the chart's own ink at an isolated
+    corner with no sheet-mate to cross-check against, not in the
+    prior's own accuracy, so a better seed only moves which side is
+    wrong rather than removing the wrongness. Reverted rather than
+    kept as an unused option (`implementation.md`, "corner reading,
+    U20 correction 5"); the surviving fix is `corner_quality_report`'s
+    own measured-gap figure, which reports exactly this disagreement
+    rather than silently picking a side.
 
     The one pixel-reading pass in this correction -- every cell, every
     corner, up to `CORNER_MAX_ITERATIONS` window decodes each -- meant
@@ -1308,6 +1339,166 @@ def minute_spacing_px(sample: SegmentSample) -> float:
 
 
 # --------------------------------------------------------------------------
+# Image cuts (U20 correction 5): the printed picture itself can disagree
+# with itself across a whole row or column, independently of any seam
+# between paper sheets -- `Cut`'s own docstring.
+# --------------------------------------------------------------------------
+
+#: Candidate cut positions are checked this often on each axis -- coarse
+#: enough that a whole-chart scan finishes in one desk-tool pass; a real
+#: cut's own score stands out by a wide enough margin (see
+#: `CUT_MIN_SCORE`) that missing the exact row/col by less than this
+#: costs nothing, since nothing downstream needs sub-pixel placement of
+#: the cut itself.
+CUT_SCAN_STEP_PX = 512
+#: Each strip scored against a candidate spans this many px along the
+#: chart, taken every `CUT_STRIP_STEP_PX`.
+CUT_STRIP_SPAN_PX = 1024
+CUT_STRIP_STEP_PX = 1024
+#: Half the window height/width scored around a candidate -- must clear
+#: every `CUT_CONTROL_OFFSETS_PX` entry plus `CUT_COMPARE_PX`.
+CUT_WINDOW_HALF_PX = 150
+#: Rows (or columns) compared on each side of the candidate boundary.
+CUT_COMPARE_PX = 3
+#: A strip whose content varies less than this (std, 0-255) carries no
+#: content (open sea, a blank margin) and is skipped.
+CUT_STRIP_MIN_STD = 3.0
+#: Offsets either side of the candidate boundary used to estimate a
+#: strip's own ordinary local jumpiness, away from the boundary itself
+#: (`cuts2.py`'s prototype scan's own control points, ported).
+CUT_CONTROL_OFFSETS_PX = (24, 36, 48, 60, 108, 120, 132, 144)
+#: A candidate's median discontinuity-vs-control ratio, over every
+#: scored strip, must clear this to be reported as a cut at all -- the
+#: real Syria 32m cut (row 24576) scored 1.69; every other candidate on
+#: both axes scored <=1.09 (2026-12-14 survey,
+#: `research/2026-12-14-chart-image-cut.md`), so this sits with margin
+#: either side of both.
+CUT_MIN_SCORE = 1.3
+
+
+@dataclass(frozen=True, slots=True)
+class Cut:
+    """A place where the printed chart picture itself disagrees with
+    itself -- not a seam between paper sheets (`paper_sheets.
+    EdgeState`, a *verdict* about two cells' own fits), but the picture
+    itself joining two scans that do not match where they meet, so
+    printed lines visibly step sideways crossing it and nearby content
+    can repeat or go missing (2026-12-14, Syria 32m: image row 24576,
+    9 meridians each stepping tens of px, the letters "VB" printed on
+    both sides). `axis="row"`: `at` is an image y, and the picture
+    above and below disagree. `axis="col"`: an image x, left and
+    right. `score`: `detect_cuts`'s own median ratio, kept for the
+    report; never re-checked against `CUT_MIN_SCORE` after detection."""
+
+    axis: Literal["row", "col"]
+    at: int
+    score: float
+
+
+def _band_profile(window: Image.Image, offset: int, width: int) -> Image.Image:
+    """`window`'s own rows `offset..offset+width`, collapsed to one row
+    by area averaging -- a profile along the window's own width."""
+    band = window.crop((0, offset, window.width, offset + width))
+    return band.resize((window.width, 1), Image.Resampling.BOX)
+
+
+def _band_jump(window: Image.Image, at: int) -> float:
+    """Mean grey-level jump between `CUT_COMPARE_PX` rows immediately
+    above window-row `at` and `CUT_COMPARE_PX` immediately below --
+    `d(k)` in `cuts2.py`'s own prototype scan, ported."""
+    above = _band_profile(window, at - CUT_COMPARE_PX, CUT_COMPARE_PX)
+    below = _band_profile(window, at + 1, CUT_COMPARE_PX)
+    return float(ImageStat.Stat(ImageChops.difference(above, below)).mean[0])
+
+
+def _cut_strip(
+    source: PixelSource, axis: Literal["row", "col"], at: int, start: int, span: int
+) -> Image.Image:
+    """The strip straddling image coordinate `at` on `axis`, from
+    `start` to `start + span` along the chart's other axis, oriented so
+    `_band_jump`'s own row-wise logic always applies across the
+    boundary being tested (a `col` strip is read wide then
+    transposed) -- grayscale, any out-of-chart part zero
+    (`PixelSource.window`'s own contract)."""
+    if axis == "row":
+        box = (start, at - CUT_WINDOW_HALF_PX, start + span, at + CUT_WINDOW_HALF_PX)
+        return source.window("rgb", box).convert("L")
+    box = (at - CUT_WINDOW_HALF_PX, start, at + CUT_WINDOW_HALF_PX, start + span)
+    return source.window("rgb", box).convert("L").transpose(Image.Transpose.TRANSPOSE)
+
+
+def detect_cuts(source: PixelSource) -> tuple[Cut, ...]:
+    """Every place the chart picture itself disagrees with itself
+    across a whole row or column (`Cut`'s own docstring) -- a generic
+    scan, nothing Syria-specific: every `CUT_SCAN_STEP_PX` candidate on
+    both axes, scored by how much larger its own discontinuity
+    (`_band_jump`, at the window's own centre) is than a set of control
+    offsets away from it, median over every strip with real content
+    (`cuts2.py`'s own prototype scan, ported from numpy to Pillow).
+    Sorted by score descending; only candidates clearing
+    `CUT_MIN_SCORE` are returned."""
+    size = source.size
+    out: list[Cut] = []
+    axes: tuple[Literal["row", "col"], ...] = ("row", "col")
+    for axis in axes:
+        across = size[1] if axis == "row" else size[0]
+        along = size[0] if axis == "row" else size[1]
+        for at in range(CUT_SCAN_STEP_PX, across, CUT_SCAN_STEP_PX):
+            ratios: list[float] = []
+            for start in range(0, along, CUT_STRIP_STEP_PX):
+                span = min(CUT_STRIP_SPAN_PX, along - start)
+                if span <= 0:
+                    continue
+                strip = _cut_strip(source, axis, at, start, span)
+                if ImageStat.Stat(strip).stddev[0] < CUT_STRIP_MIN_STD:
+                    continue
+                centre = strip.height // 2
+                at_jump = _band_jump(strip, centre)
+                controls = [
+                    _band_jump(strip, centre + sign * off)
+                    for off in CUT_CONTROL_OFFSETS_PX
+                    for sign in (1, -1)
+                ]
+                baseline = statistics.median(controls)
+                ratios.append(at_jump / (baseline + 0.5))
+            if not ratios:
+                continue
+            score = statistics.median(ratios)
+            if score >= CUT_MIN_SCORE:
+                out.append(Cut(axis, at, round(score, 2)))
+    out.sort(key=lambda c: c.score, reverse=True)
+    return tuple(out)
+
+
+def cells_crossing_cut(
+    cut: Cut,
+    model: ProjectionModel,
+    lat_range: tuple[int, int],
+    lon_range: tuple[int, int],
+) -> list[Cell]:
+    """Every 1-degree cell whose own predicted pixel extent straddles
+    `cut.at` (`model`'s raw prediction at its own 4 corners -- plenty
+    for flagging which cells need splitting; not a measurement of the
+    cut's own position within a cell, which is `read_side_stations`'
+    own job, not yet built -- `implementation.md`, "U20 correction 5,
+    corner reading"). A `row` cut straddles a cell whose own predicted
+    corners span `cut.at` in y; a `col` cut, in x."""
+    (lat0, lat1), (lon0, lon1) = lat_range, lon_range
+    out: list[Cell] = []
+    for lat in range(lat0, lat1):
+        for lon in range(lon0, lon1):
+            corners = [
+                model.latlon_to_px(float(lat + d_lat), float(lon + d_lon))
+                for d_lat in (0, 1)
+                for d_lon in (0, 1)
+            ]
+            values = [p[1] if cut.axis == "row" else p[0] for p in corners]
+            if min(values) < cut.at < max(values):
+                out.append((lat, lon))
+    return out
+
+
+# --------------------------------------------------------------------------
 # The whole graticule: survey, seam evidence, traces, the results document.
 # --------------------------------------------------------------------------
 
@@ -1321,8 +1512,9 @@ FIRST_PASS_WINDOW_PX = 100
 #: to ~60 px) are what that model cannot follow.
 SECOND_PASS_WINDOW_PX = 50
 #: Bumped whenever the survey's method or output changes, so a cached
-#: survey from older code is never reused.
-SURVEY_VERSION = 2
+#: survey from older code is never reused. 3 (U20 correction 5):
+#: `Survey.corners` now carries every candidate per axis, not one.
+SURVEY_VERSION = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -1378,11 +1570,14 @@ class Survey:
     samples per edge (`GridEdge.key`, drawing order), where each edge's
     line meets its two crossings, the jog at every crossing, the global
     model the predictions came from (`ProjectionModel` -- a *predictor*
-    only, never the chart fit), and (U20 correction 4) every cell's own
+    only, never the chart fit), (U20 correction 4) every cell's own
     direct corner readings (`read_corners`) -- the one pixel-reading
     pass expensive enough to cache here rather than redo per
-    `build_results` call; defaults to empty so every pre-correction-4
-    caller (most of this module's own tests) is unaffected."""
+    `build_results` call -- and (U20 correction 5) every place the
+    chart picture itself disagrees with itself (`detect_cuts`, also a
+    pixel-reading pass, same reasoning). Both default to empty so
+    every pre-correction caller (most of this module's own tests) is
+    unaffected."""
 
     model: ProjectionModel
     size: tuple[int, int]
@@ -1392,6 +1587,7 @@ class Survey:
     ends: dict[str, EdgeEnds]
     jogs: dict[tuple[int, int], CrossingJog]
     corners: dict[tuple[Cell, Corner], CornerRead] = field(default_factory=dict)
+    cuts: tuple[Cut, ...] = ()
 
     def accepted(self) -> int:
         return sum(1 for v in self.edges.values() for s in v if s.profile.accepted)
@@ -1488,9 +1684,11 @@ def survey_graticule(
     model to every accepted sample, survey again within
     `SECOND_PASS_WINDOW_PX`, measure every crossing, then (U20
     correction 4) read every data cell's own 4 corners directly off the
-    chart (`read_corners`) -- the expensive pixel-reading pass this
-    function's own cache (`fit_chart.load_or_survey`) exists to spare a
-    later `calibrate --watch` click from repeating."""
+    chart (`read_corners`) and (U20 correction 5) scan the whole mosaic
+    for a cut in the picture itself (`detect_cuts`) -- both expensive
+    pixel-reading passes this function's own cache
+    (`fit_chart.load_or_survey`) exists to spare a later
+    `calibrate --watch` click from repeating."""
     say = log or (lambda _msg: None)
     model = initial_projection_model(
         "tmerc", SURVEY_TM_LON0_DEG, [(s.px, float(s.lat), float(s.lon)) for s in seed]
@@ -1512,8 +1710,10 @@ def survey_graticule(
     cells = _data_cells_from_edges(second)
     corners = read_corners(source, cells, model)
     say(f"corner reading: {len(cells)} cells, {len(corners)} corner reads")
+    cuts = detect_cuts(source)
+    say(f"cut scan: {len(cuts)} cut(s) found")
     survey = Survey(
-        model, source.size, lat_range, lon_range, second, ends, jogs, corners
+        model, source.size, lat_range, lon_range, second, ends, jogs, corners, cuts
     )
     say(f"second pass: {survey.accepted()} accepted samples on {len(second)} edges")
     return survey
@@ -1570,8 +1770,12 @@ def survey_to_json(survey: Survey) -> dict[str, object]:
     def end(e: tuple[Px, bool] | None) -> list[object] | None:
         return None if e is None else [_px_json(e[0]), e[1]]
 
-    def corner(read: CornerRead) -> list[float | None]:
-        return [read.x, read.y]
+    def corner(read: CornerRead) -> dict[str, object]:
+        return {
+            "xs": list(read.xs),
+            "ys": list(read.ys),
+            "prior": _px_json(read.prior),
+        }
 
     return {
         "version": SURVEY_VERSION,
@@ -1586,9 +1790,10 @@ def survey_to_json(survey: Survey) -> dict[str, object]:
             for j in survey.jogs.values()
         ],
         "corners": [
-            [cell[0], cell[1], rel[0], rel[1], *corner(read)]
+            {"cell": [cell[0], cell[1]], "rel": [rel[0], rel[1]], **corner(read)}
             for (cell, rel), read in survey.corners.items()
         ],
+        "cuts": [{"axis": c.axis, "at": c.at, "score": c.score} for c in survey.cuts],
     }
 
 
@@ -1685,16 +1890,28 @@ def survey_from_json(raw: dict[str, object]) -> Survey:
     assert isinstance(size_raw, list) and isinstance(lat_raw, list)
     assert isinstance(lon_raw, list)
 
-    def optional_finite(v: object) -> float | None:
-        return None if v is None else _finite_float(v)
-
     corners_raw = raw.get("corners", [])
     assert isinstance(corners_raw, list)
     corners: dict[tuple[Cell, Corner], CornerRead] = {}
     for c in corners_raw:
-        cell = (int(c[0]), int(c[1]))
-        rel = (int(c[2]), int(c[3]))
-        corners[(cell, rel)] = CornerRead(optional_finite(c[4]), optional_finite(c[5]))
+        assert isinstance(c, dict)
+        cell = (int(c["cell"][0]), int(c["cell"][1]))
+        rel = (int(c["rel"][0]), int(c["rel"][1]))
+        corners[(cell, rel)] = CornerRead(
+            tuple(_finite_float(v) for v in c["xs"]),
+            tuple(_finite_float(v) for v in c["ys"]),
+            _px_load(c["prior"]),
+        )
+
+    cuts_raw = raw.get("cuts", [])
+    assert isinstance(cuts_raw, list)
+    cuts: list[Cut] = []
+    for c in cuts_raw:
+        assert isinstance(c, dict)
+        axis = c["axis"]
+        if axis not in ("row", "col"):
+            raise ValueError(f"bad cut axis {axis!r}")
+        cuts.append(Cut(axis, int(c["at"]), _finite_float(c["score"])))
 
     return Survey(
         model,
@@ -1705,6 +1922,7 @@ def survey_from_json(raw: dict[str, object]) -> Survey:
         ends,
         jogs,
         corners,
+        tuple(cuts),
     )
 
 
