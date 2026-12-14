@@ -690,6 +690,11 @@ class CellPart:
     unread: tuple[Corner, ...] = ()
 
 
+#: Sides already read, by their two corners and the part looked at. A pure
+#: function of the picture, so a caller may keep it from one click to the next.
+SideMemo = dict[tuple[Px, Px, float, float], SideRead]
+
+
 class _Reader:
     """One reading of one chart: the corners, plus what several cells share."""
 
@@ -699,13 +704,14 @@ class _Reader:
         rough: Mapping[Cell, CellModel],
         states: Mapping[str, EdgeState],
         cuts: Sequence[tuple[int, int]],
+        sides: SideMemo | None = None,
     ) -> None:
         self.source = source
         self.rough = rough
         self.states = states
         self.cuts = cuts
         self.vertices = read_vertices(source, rough, states)
-        self.sides: dict[tuple[Px, Px, float, float], SideRead] = {}
+        self.sides: SideMemo = {} if sides is None else sides
         self.walks: dict[tuple[Px, int, float], tuple[Followed, Ticks | None]] = {}
         self.minute = self._meridian_minute()
         self._settle_doubled_meridians()
@@ -962,11 +968,12 @@ def read_cells(
     rough: Mapping[Cell, CellModel],
     states: Mapping[str, EdgeState],
     cuts: Iterable[tuple[int, int]] = (),
+    sides: SideMemo | None = None,
 ) -> list[CellPart]:
     """Every cell of `rough`, read off the picture. `rough` only has to be
     nearer to the right line than to the next one; `cuts` are `(axis,
     coordinate)`, axis 0 = x, 1 = y."""
-    reader = _Reader(source, rough, states, tuple(cuts))
+    reader = _Reader(source, rough, states, tuple(cuts), sides)
     out: list[CellPart] = []
     size = source.size
     for cell in sorted(rough):
@@ -1052,10 +1059,12 @@ def cell_fits(
     overrides: Mapping[str, Override],
     clicks: Sequence[Mapping[str, Any]],
     metres_per_px: float,
+    sides: SideMemo | None = None,
 ) -> list[CellFitResult]:
     """The per-cell fit of the whole chart, read off the picture: one result
     per cell, two where the picture is cut through it. A cell the survey saw
-    too little of to know its lines keeps its rough result and its request."""
+    too little of to know its lines keeps its rough result and its request.
+    `sides` carries what was read over to the next call on the same chart."""
     states = fit_states(survey, overrides)
     rough = rough_fits(survey, overrides, clicks, metres_per_px)
     models = {c: r.model for c, r in rough.items() if r.model is not None}
@@ -1064,6 +1073,7 @@ def cell_fits(
         models,
         states,
         [(1 if c.axis == "row" else 0, c.at) for c in survey.cuts],
+        sides,
     )
     out = [r for c, r in rough.items() if c not in models]
     for part in parts:
@@ -1071,12 +1081,12 @@ def cell_fits(
         ask: RequestedClick | None = None
         if part.unread and (part.clip is None or part.clip.lo == 0.0):
             ask = requested_click(part.cell, part.unread[0], states)
-        sides = (part.model.south, part.model.east, part.model.north, part.model.west)
+        four = (part.model.south, part.model.east, part.model.north, part.model.west)
         out.append(
             CellFitResult(
                 cell=part.cell,
                 model=part.model,
-                n_sides=sum(1 for s in sides if s.n_samples > 0),
+                n_sides=sum(1 for s in four if s.n_samples > 0),
                 held_out=stats,
                 check_errors=(),
                 verdict=verdict,

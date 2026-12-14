@@ -295,8 +295,12 @@ class ChartFit:
     accept_median_m: float
     accept_max_m: float
 
-    def _piece_for_xz(self, x: float, z: float) -> Piece | None:
-        for piece in self.pieces:
+    def _piece_for_xz(
+        self, x: float, z: float, among: Sequence[Piece] | None = None
+    ) -> Piece | None:
+        """The first piece that covers the point. `among`: a subset of
+        `pieces`, in their order, already known to hold every candidate."""
+        for piece in self.pieces if among is None else among:
             if piece.contains_xz(x, z):
                 return piece
         return None
@@ -370,6 +374,18 @@ class ChartFit:
         kind. A stretch of the segment with **no** piece at all (a true
         gap) inserts nothing there: there is no fit to bend it against,
         so the best this can do is leave it straight, same as today."""
+        # Only the pieces whose box the segment's own box touches: a route's
+        # segment meets one or two of a chart's ~136.
+        near = [
+            p
+            for p in self.pieces
+            if p.x_min <= max(x0, x1) + 1.0
+            and p.x_max >= min(x0, x1) - 1.0
+            and p.z_min <= max(z0, z1) + 1.0
+            and p.z_max >= min(z0, z1) - 1.0
+        ]
+        if len(near) < 2:
+            return [(x0, z0), (x1, z1)]
         samples = [
             (
                 x0 + (x1 - x0) * i / _SPLIT_SEGMENT_STEPS,
@@ -377,7 +393,7 @@ class ChartFit:
             )
             for i in range(_SPLIT_SEGMENT_STEPS + 1)
         ]
-        pieces = [self._piece_for_xz(x, z) for x, z in samples]
+        pieces = [self._piece_for_xz(x, z, near) for x, z in samples]
         splits: list[tuple[float, float]] = [(x0, z0)]
         for i in range(_SPLIT_SEGMENT_STEPS):
             a, b = pieces[i], pieces[i + 1]
@@ -389,7 +405,7 @@ class ChartFit:
             for _ in range(_SPLIT_SEGMENT_BISECTIONS):
                 mid = (lo + hi) / 2.0
                 mx, mz = x0 + (x1 - x0) * mid, z0 + (z1 - z0) * mid
-                if self._piece_for_xz(mx, mz) is piece_at_lo:
+                if self._piece_for_xz(mx, mz, near) is piece_at_lo:
                     lo = mid
                 else:
                     hi = mid
@@ -538,6 +554,11 @@ def _parse_piece(raw: Any) -> Piece:
     raise ValueError(f"piece.kind must be 'affine' or 'poly', got {kind!r}")
 
 
+#: One piece per 1x1 degree cell, two where the picture is cut: Syria has 136.
+#: A lookup walks them in order, so the count bounds what a request can cost.
+FIT_PIECES_MAX = 1000
+
+
 def parse_fit(raw: Any) -> ChartFit:
     """Validates a fit document already parsed from JSON (`load_fit`'s
     own body, factored out so `server.py`'s `PUT .../fits` route can
@@ -566,6 +587,7 @@ def parse_fit(raw: Any) -> ChartFit:
         isinstance(pieces_raw, list) and len(pieces_raw) > 0,
         "pieces must be a non-empty list",
     )
+    _require(len(pieces_raw) <= FIT_PIECES_MAX, f"more than {FIT_PIECES_MAX} pieces")
     pieces = tuple(_parse_piece(p) for p in pieces_raw)
 
     return ChartFit(

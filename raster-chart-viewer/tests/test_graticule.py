@@ -276,6 +276,17 @@ def test_a_whole_chart_reads_to_a_pixel_or_two() -> None:
             )
 
 
+def test_a_second_reading_reuses_the_sides_and_agrees() -> None:
+    source = cl.ImagePixelSource(chart())
+    sides: g.SideMemo = {}
+    first = g.read_cells(source, rough(), {}, (), sides)
+    held = dict(sides)
+    assert held
+    assert g.read_cells(source, rough(), {}, (), sides) == first
+    assert sides == held
+    assert g.read_cells(source, rough(), {}) == first
+
+
 #: From this row (or column) on, the drawn picture has been pasted 30 px
 #: sideways and 14 px onwards, so 14 px of ground are printed twice.
 CUT = 2048

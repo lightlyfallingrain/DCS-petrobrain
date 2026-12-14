@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import json
 import math
 from pathlib import Path
@@ -8,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from raster_chart_viewer.chartfit import (
+    FIT_PIECES_MAX,
     AffinePiece,
     ChartFit,
     PolyPiece,
@@ -453,6 +455,15 @@ def test_load_fit_rejects_empty_pieces(tmp_path: Path) -> None:
         load_fit(path)
 
 
+def test_load_fit_rejects_more_pieces_than_any_chart_has(tmp_path: Path) -> None:
+    path = tmp_path / "many.json"
+    body = _fit_json()
+    body["pieces"] = list(body["pieces"]) * (FIT_PIECES_MAX + 1)  # type: ignore[call-overload]
+    path.write_text(json.dumps(body))
+    with pytest.raises(ValueError, match="pieces"):
+        load_fit(path)
+
+
 def test_load_fit_rejects_singular_piece(tmp_path: Path) -> None:
     path = tmp_path / "singular.json"
     body = _fit_json()
@@ -623,3 +634,42 @@ def test_load_fits_dir_skips_invalid_file_without_raising(tmp_path: Path) -> Non
 
 def test_load_fits_dir_missing_dir_returns_empty(tmp_path: Path) -> None:
     assert load_fits_dir(tmp_path / "nope") == {}
+
+
+def test_split_segment_matches_a_scan_of_every_piece() -> None:
+    """It looks only at the pieces near the segment; on a 12 x 12 grid, whose
+    neighbours share their edges, that must change nothing."""
+    pieces = tuple(
+        dataclasses.replace(
+            _PIECE,
+            x_min=i * 10.0,
+            x_max=(i + 1) * 10.0,
+            z_min=j * 10.0,
+            z_max=(j + 1) * 10.0,
+        )
+        for i in range(12)
+        for j in range(12)
+    )
+    fit = _fit(pieces=pieces)
+    for x0, z0, x1, z1 in (
+        (5.0, 5.0, 115.0, 38.0),
+        (115.0, 38.0, 5.0, 5.0),
+        (10.0, 3.0, 10.0, 97.0),
+        (-20.0, 55.0, 140.0, 55.0),
+        (3.0, 3.0, 4.0, 4.0),
+    ):
+        splits = fit.split_segment(x0, z0, x1, z1)
+        assert splits[0] == (x0, z0) and splits[-1] == (x1, z1)
+        if (x0, x1) == (5.0, 115.0):
+            assert len(splits) == 2 + 11 + 3
+        # Between two splits, every point lies in one piece (or none).
+        for (ax, az), (bx, bz) in itertools.pairwise(splits):
+            inside = {
+                id(p)
+                for k in range(1, 10)
+                for p in [
+                    fit._piece_for_xz(ax + (bx - ax) * k / 10, az + (bz - az) * k / 10)
+                ]
+                if p is not None
+            }
+            assert len(inside) <= 1

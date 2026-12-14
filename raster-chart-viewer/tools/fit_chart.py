@@ -1034,6 +1034,7 @@ def _calibrate_watch_loop(
     after `max_iterations` (`None` loops until interrupted, e.g. Ctrl+C)
     or the first response naming a different chart than `fingerprint`."""
     last_clicks_revision: int | None = None
+    sides: graticule.SideMemo = {}
     iterations = 0
     while max_iterations is None or iterations < max_iterations:
         iterations += 1
@@ -1070,7 +1071,7 @@ def _calibrate_watch_loop(
             ),
             metres_per_px=metres_per_px,
             cell_fits=graticule.cell_fits(
-                pixels, survey, overrides, clicks_dicts, metres_per_px
+                pixels, survey, overrides, clicks_dicts, metres_per_px, sides
             ),
         )
         report = calibration_report(survey, results)
