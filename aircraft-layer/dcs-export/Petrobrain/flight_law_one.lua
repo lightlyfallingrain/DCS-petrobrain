@@ -383,6 +383,52 @@ function M.sink_room(sink_max, w, a_u, ias_kmh, cfg)
     return clamp((sink_max - sink) / fade, 0.0, 1.0)
 end
 
+-- Amendment 16 (plan 1.27 D16-2): height to spare in a break, 0 (none) to 1
+-- (plenty) -- how much height a break may still give before it must stop
+-- sinking. `h` is the height above ground, `w` the vertical speed (negative
+-- sinking), `goal` the break's height goal above ground, `sink_room` the
+-- pedal line's own function (D14-7) read against the height plan's sink
+-- bound by speed, so height is given at no more than the routine sink
+-- (U112). The spare ends at the nearer of two lines: the firm line under
+-- him (`break_clear_agl_m`, the same formula `floor_in_force`'s break term
+-- uses, D16-4) and `break_loss_max_m` under the height he had. Measured by
+-- stopping (`break_arrest_mps2`), not by distance.
+--
+-- Missing or non-finite `h`, `w`, `goal`, `break_arrest_mps2`,
+-- `break_loss_max_m`, or `break_spare` off: 0 (unknown height is never read
+-- as height to spare). A non-finite `break_clear_agl_m` leaves the firm
+-- line at the floor in force alone (the same fallback `floor_in_force`
+-- gets).
+function M.break_spare(h, w, goal, sink_room, cfg, limits)
+    if not (finite(h) and finite(w) and finite(goal)) then
+        return 0.0
+    end
+    local test = cfg.break_spare
+    if finite(test) and test <= 0.0 then
+        return 0.0
+    end
+    local loss, arrest = cfg.break_loss_max_m, cfg.break_arrest_mps2
+    if not (finite(loss) and finite(arrest) and arrest > 0.0) then
+        return 0.0
+    end
+    local firm = limits.floor_agl_m
+    local clear, dev = cfg.break_clear_agl_m, cfg.deviation_frac
+    if finite(clear) and finite(dev) then
+        firm = math.max(firm, math.min(clear, goal * (1.0 - dev)))
+    end
+    local lower = math.max(firm, goal - loss)
+    if h <= lower then
+        return 0.0
+    end
+    local need = 0.0
+    if w < 0.0 then
+        need = (w * w) / (2.0 * (h - lower))
+    end
+    local s_h = 1.0 - clamp(need / arrest, 0.0, 1.0)
+    local room = finite(sink_room) and sink_room or 0.0
+    return math.min(s_h, room)
+end
+
 -- The pedal line (1.25 D14-7, the parked D12-1 for slow flight only), /s:
 -- `k_ped` x (pedal left - the margin), at most the pace up and `hold` x the
 -- pace down, the lowering scaled by `room` (`sink_room`); faded out from
@@ -415,37 +461,66 @@ function M.line_ped(ped_left, ias_kmh, hold, room, cfg, profile, floor)
     return line + fade * (cfg.c_pace - line)
 end
 
+-- Amendment 16 (plan 1.27 D16-7), testing aid: the collective's top read
+-- `test` lower (0 to 0.4, clamped; non-finite reads as 0, no shortage), the
+-- same shape as `ped_stop_test` for the pedal stop. Returns the top itself
+-- (1.0 with no test) and the line this amendment reads it through, ramping
+-- to 0 over the last `top_test_margin` of travel below it so the line, not a
+-- hard clip, is what stops the raise.
+function M.line_top(c_hat, test, cfg)
+    local top = 1.0
+    if finite(test) then
+        top = 1.0 - clamp(test, 0.0, 0.4)
+    end
+    if not finite(c_hat) or top >= 1.0 - 1e-9 then
+        return cfg.c_pace, top
+    end
+    -- A fixed 0.05 of travel to ramp over: an internal shape of this
+    -- testing aid only, not a value anyone flies with (`lift_short_test`
+    -- itself is the one in-flight number).
+    return clamp(cfg.c_pace * (top - c_hat) / 0.05, -cfg.c_pace, cfg.c_pace), top
+end
+
 -- The collective's rates for the step: `up` (negative: it must come down by
 -- at least that much) and `down`, with the name of the line that set `up`.
--- `ped` (1.25 D14-7) is the pedal line, nil with `slow` off.
+-- `ped` (1.25 D14-7) is the pedal line, nil with `slow` off. The fourth
+-- return is the top `M.collective_ceiling` reads (1.0 with no shortage
+-- test), so the ceiling comes down with the same line, not a second number.
 function M.collective_rates(left, inp, limits, profile, ped)
     local cfg = profile.one_law
     local v_line = limits.retreating_blade_stall_ias_kmh - profile.retreating_blade_stall_margin_kmh
+    local top_line, top = M.line_top(inp.c, cfg.lift_short_test, cfg)
     local lines = {
         pace = cfg.c_pace,
         left = M.line_left(left, cfg),
         rpm = M.line_rpm(inp.rpm, inp.rpm_rate, inp.eng, cfg),
         stall = M.line_stall(inp.ias_kmh, v_line, cfg),
         ped = ped,
+        top = top_line,
     }
     if lines.rpm == nil then
-        return 0.0, 0.0, "rpm_missing", lines
+        return 0.0, 0.0, "rpm_missing", lines, top
     end
     local up, reason = cfg.c_pace, "pace"
-    for _, name in ipairs({ "left", "rpm", "stall", "ped" }) do
+    for _, name in ipairs({ "left", "rpm", "stall", "ped", "top" }) do
         if lines[name] ~= nil and lines[name] < up then
             up, reason = lines[name], name
         end
     end
-    return up, cfg.c_pace, reason, lines
+    return up, cfg.c_pace, reason, lines, top
 end
 
 -- Where the collective's ceiling stands for "lift available" (1.11): the
 -- travel stop with every line free, shrinking in proportion as a line
 -- closes, coming down ahead of the collective when a line asks it down.
-function M.collective_ceiling(c_hat, up_rate, cfg)
+-- `top` (amendment 16, D16-7) is the travel stop itself, 1.0 with no
+-- shortage test.
+function M.collective_ceiling(c_hat, up_rate, cfg, top)
+    if not finite(top) then
+        top = 1.0
+    end
     if up_rate >= 0.0 then
-        return c_hat + (1.0 - c_hat) * up_rate / cfg.c_pace
+        return c_hat + (top - c_hat) * up_rate / cfg.c_pace
     end
     return c_hat + up_rate * cfg.t_av_s
 end
@@ -915,17 +990,33 @@ function M.slow_pace(v, goal_flown, cfg)
 end
 
 -- The floor in force (M3's `F_eff`): the floor, or an AGL goal under it.
-local function floor_in_force(state, limits)
+-- Amendment 16 (plan 1.27 D16-4): while the break marker is set
+-- (`rate_override_deg_s`) and the height goal is above ground, a break
+-- raises it no higher than the nearer of `break_clear_agl_m` and
+-- `deviation_frac` under the height he had -- the firm line under a break
+-- (U111); both floors hold, since the term only ever raises `f_eff`. A
+-- non-finite `break_clear_agl_m` or `deviation_frac` leaves the floor in
+-- force as built. `cfg` is `profile.one_law`, nil outside a break (today's
+-- law never passes one).
+local function floor_in_force(state, limits, cfg)
     local f_eff = limits.floor_agl_m
     if state.alt_goal_ref ~= "baro" and finite(state.alt_goal_m) then
         f_eff = math.min(f_eff, state.alt_goal_m)
+    end
+    if cfg ~= nil and state.rate_override_deg_s ~= nil
+        and state.alt_goal_ref == "agl" and finite(state.alt_goal_m)
+    then
+        local clear, dev = cfg.break_clear_agl_m, cfg.deviation_frac
+        if finite(clear) and finite(dev) then
+            f_eff = math.max(f_eff, math.min(clear, state.alt_goal_m * (1.0 - dev)))
+        end
     end
     return f_eff
 end
 
 -- The floor in force (M3's `F_eff`) less its tolerance (V13).
 local function floor_line(state, limits, profile)
-    local f_eff = floor_in_force(state, limits)
+    local f_eff = floor_in_force(state, limits, profile.one_law)
     local dip = profile.floor_dip_tolerance_frac
     if not finite(dip) then
         dip = 0.0
@@ -975,8 +1066,18 @@ end
 -- as a share of `deviation_frac`. A deceleration the ground asks for
 -- (`nx.ground_slowing`, D10-2's condition, with `a_f` the wanted forward
 -- acceleration negative) gives nothing, the floor's need bound or not
--- (D10-3): it is what lends the height.
-local function slack_targets(nx, inp, a_need_binds, speed_goal, profile, a_f)
+-- (D10-3): it is what lends the height. `spare` (amendment 16, D16-2) is
+-- height to spare in a break, 0 outside one or with the floor's need
+-- binding (`step_wanted` only computes it then).
+--
+-- Amendment 16 (plan 1.27 D16-3), while the break marker is set and the
+-- floor's need does not bind: height gives first, bank second, speed never
+-- (explore answers 1 and 2, 2026-12-14) -- REVISES U65's "a turn in
+-- progress... gives first" and the break's own "acceleration toward 200:
+-- 0 while under 200" for the bank and the speed rows. With the floor's or
+-- the ground's need binding the row is as built (D16-4's note: a
+-- protection is an input, not a break rule).
+local function slack_targets(nx, inp, a_need_binds, speed_goal, profile, a_f, spare)
     local cfg = profile.one_law
     local t = { f = 1.0, r = 1.0, u = 1.0 }
     local keep_f = nx.ground_slowing and a_f < 0.0
@@ -987,6 +1088,7 @@ local function slack_targets(nx, inp, a_need_binds, speed_goal, profile, a_f)
     if (nx.pedal_binding or nx.lim_reason == "ped") and a_f > 0.0 then
         keep_f = true
     end
+    local in_break = nx.rate_override_deg_s ~= nil
     if a_need_binds then
         t.u = 0.0
         if keep_f then
@@ -996,21 +1098,20 @@ local function slack_targets(nx, inp, a_need_binds, speed_goal, profile, a_f)
     end
     local band = cfg.deviation_frac
     -- Speed: a change in progress gives (1); a held speed gives the unused
-    -- share of its 10 %; the break's acceleration toward 200 gives nothing.
+    -- share of its 10 %; a break never gives speed (D16-3), whether
+    -- speeding up toward 200 or holding faster.
     if math.abs(speed_goal - nx.ref_spd.x) > 0.5 then
         t.f = 1.0
     elseif inp.ias ~= nil and speed_goal > 0.0 then
         t.f = 1.0 - clamp(math.abs(inp.ias - speed_goal) / (band * speed_goal), 0.0, 1.0)
     end
-    local break_kmh = profile.break_speed_goal_kmh
-    if nx.rate_override_deg_s ~= nil and finite(break_kmh) and inp.ias_kmh ~= nil
-        and speed_goal * 3.6 >= break_kmh - 0.5 and inp.ias_kmh < break_kmh - 1.0
-    then
+    if in_break then
         t.f = 0.0
     end
-    -- Height: the same two rows. A change in progress is read in the plan's
-    -- own frame (`plan_goal_h`, sea-level height over ground, 1.19 D9-4); how
-    -- far a held height is off reads the commanded frame.
+    -- Height: the same two rows outside a break. In a break, the height's
+    -- correction gives first: the spare, plus the unused share of the
+    -- ordinary row (D16-3's "a change in progress 1; a held height the
+    -- unused share of its 10 %").
     local goal_h = nx.height_goal_frame
     local h_meas = nx.height_meas
     local plan_goal = nx.plan_goal_h
@@ -1019,11 +1120,17 @@ local function slack_targets(nx, inp, a_need_binds, speed_goal, profile, a_f)
     elseif finite(goal_h) and finite(h_meas) and math.abs(goal_h) > 1.0 then
         t.u = 1.0 - clamp(math.abs(h_meas - goal_h) / (band * math.abs(goal_h)), 0.0, 1.0)
     end
-    -- Heading: held gives nothing ("Heading I'd like to keep quite stable");
-    -- a turn in progress, ordinary or break, gives first (U65).
-    local turning = nx.turn_mode or nx.bank_hold_deg ~= nil
-        or (finite(nx.heading_goal_deg) and math.abs(wrap180(nx.heading_goal_deg - nx.ref_hdg.x)) > 1.0)
-    t.r = turning and 1.0 or 0.0
+    if in_break then
+        local s = finite(spare) and clamp(spare, 0.0, 1.0) or 0.0
+        t.u = s + (1.0 - s) * t.u
+        t.r = 1.0 - s
+    else
+        -- Heading: held gives nothing ("Heading I'd like to keep quite
+        -- stable"); an ordinary turn in progress gives first (U65).
+        local turning = nx.turn_mode or nx.bank_hold_deg ~= nil
+            or (finite(nx.heading_goal_deg) and math.abs(wrap180(nx.heading_goal_deg - nx.ref_hdg.x)) > 1.0)
+        t.r = turning and 1.0 or 0.0
+    end
     if keep_f then
         t.f = 0.0
     end
@@ -1976,7 +2083,7 @@ local function step_ground(nx, inp, measured, limits, profile)
     -- collective's pace, more by the engine factor (U70); with the engine RPM
     -- missing, by its largest (the raise is then refused by the RPM line).
     g.lag = cfg.ground_need_lag_s * (M.engine_factor(inp.eng, cfg) or cfg.f_max)
-    g.f_eff = floor_in_force(nx, limits)
+    g.f_eff = floor_in_force(nx, limits, profile.one_law)
     g.ok = g.e0 ~= nil and g.e1 ~= nil and g.e_near ~= nil and g.e_floor ~= nil
         and finite(g.ahead_s) and g.ahead_s > 0.0 and finite(g.lag)
     nx.dbg_ground, nx.dbg_gline, nx.dbg_gpts = g.g0, g.e0, #g.all
@@ -2291,6 +2398,8 @@ local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile, g)
         a_r = inp.lam * a_r + (1.0 - inp.lam) * nx.dbg_drift
     end
 
+    -- Amendment 16 (plan 1.27 D16-6): the floor in force, traced (`ol_floor_f`).
+    nx.dbg_floor_f = floor_in_force(nx, limits, cfg)
     local a_need = M.floor_need(inp.h, inp.w, floor_line(nx, limits, profile), profile)
     local need_now, need_ahead = a_need, 0.0
     if g.ok then
@@ -2316,25 +2425,38 @@ local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile, g)
     -- 1.25 D14-7: the pedal line, with `slow` on. It may bring the
     -- collective down only inside the height's band (U105) and only while
     -- the sink is under its bound by speed (the height plan's own).
+    -- `room` is computed unconditionally (amendment 16, D16-2): a break
+    -- reads the same sink-room function even with `slow` off.
+    local sink_max = -height_row(inp, limits, profile, 1.0).v_lo
+    local room = M.sink_room(sink_max, inp.w, inp.a_u, inp.ias_kmh, cfg)
     local line_ped = nil
     if M.slow_on(cfg) then
         local hold = M.band_hold(nx.height_meas, nx.height_goal_frame, limits)
-        local sink_max = -height_row(inp, limits, profile, 1.0).v_lo
-        local room = M.sink_room(sink_max, inp.w, inp.a_u, inp.ias_kmh, cfg)
         line_ped = M.line_ped(nx.ped_left, inp.ias_kmh, hold, room, cfg, profile,
             nx.floor_binding or nx.terrain_binding)
     end
     nx.dbg_line_ped = line_ped
-    local up, down, reason, lines = M.collective_rates(nx.left, inp, limits, profile, line_ped)
+    -- Amendment 16 (plan 1.27 D16-2): height to spare in a break, read only
+    -- while the break marker is set and the floor's need does not bind
+    -- (D16-3's own row does the rest). The goal is the break's own height
+    -- goal above ground; nil (so `M.break_spare` reads it as missing) when
+    -- the height goal is not AGL (a barometric goal spoken mid-break).
+    local spare = 0.0
+    if nx.rate_override_deg_s ~= nil and not a_need_binds then
+        local goal = (nx.alt_goal_ref == "agl") and nx.alt_goal_m or nil
+        spare = M.break_spare(inp.h, inp.w, goal, room, cfg, limits)
+    end
+    nx.dbg_spare = spare
+    local up, down, reason, lines, top = M.collective_rates(nx.left, inp, limits, profile, line_ped)
     nx.up_rate, nx.down_rate, nx.lim_reason = up, down, reason
     nx.dbg_lines = lines
     local n_av = nil
     local n_hat = M.load_for_cells(inp.load, cfg)
     local g_lift = M.lift_cell(inp.phi, inp.theta, cfg)
     if n_hat ~= nil and g_lift ~= nil and inp.c ~= nil then
-        n_av = n_hat + g_lift * (M.collective_ceiling(inp.c, up, cfg) - inp.c) / GRAVITY
+        n_av = n_hat + g_lift * (M.collective_ceiling(inp.c, up, cfg, top) - inp.c) / GRAVITY
     end
-    local targets = slack_targets(nx, inp, a_need_binds, speed_goal, profile, a_f)
+    local targets = slack_targets(nx, inp, a_need_binds, speed_goal, profile, a_f, spare)
     nx.dbg_a_f_want = a_f
     local slack = {}
     for _, k in ipairs({ "f", "r", "u" }) do
