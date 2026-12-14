@@ -1,6 +1,6 @@
 ---
 name: one-law-break-test-seeding-traps
-description: BL-B154 amendment 16 (breaks; DCS video game add-on) -- a break's alt_goal_m set directly on state without seeding the take at that height saturates a_u via the generator's own catch-up error, not the floor scenario under test; a bankmin sample window must start after the roll-in (3.5-4.5 s per D16-0), not at a fixed early t; law_break_roll_out must be a pure function (no module-local read inside it) or it is untestable in isolation
+description: BL-B154 amendment 16 (breaks; DCS video game add-on) -- a break's alt_goal_m set directly on state without seeding the take at that height saturates a_u via the generator's own catch-up error, not the floor scenario under test; a bankmin sample window must start after the roll-in (3.5-4.5 s per D16-0), not at a fixed early t; law_break_roll_out must be a pure function (no module-local read inside it) or it is untestable in isolation; a hand-rolled T.run_case-style loop needs the written-command table in T.step's own {s,l,c,d} shape, never the init_at_take COMMAND shape {pitch,roll,collective,pedals}
 metadata:
   type: feedback
 ---
@@ -40,11 +40,25 @@ running the toy/direct-call harness and instrumenting, not by reading the code:
    (`test_flight_control_law.py`'s own stated convention) -- a new one should too, by default,
    not as an afterthought once it turns out untestable.
 
+4. **A hand-rolled multi-break-sequence driver (needed for (dn): a new goal issued mid-run,
+   which `T.run_case`'s single `goal` callback cannot do) must build the written-command table
+   in `T.step`'s own shape.** `T.run_case` uses two different table shapes for what looks like
+   the same thing: `init_at_take`'s `command` argument is `{pitch, roll, collective, pedals}`
+   (`COMMAND`'s own shape), but `T.step(p, written)` reads `written.s/.l/.c/.d` -- passing the
+   first shape to `T.step` crashes inside it (`seen[ax]` nil, `one_law_toy.lua:424`) because `s`,
+   `l` etc. are simply absent. `T.run_case` itself gets this right by building `written` fresh
+   from `L.outputs`'s own `{s=out.pitch, l=out.roll, c=out.collective, d=-out.pedals}` right
+   after `init_at_take`, before the first `T.step` call -- copy that exact shape when writing a
+   driver that cannot use `T.run_case` itself.
+
 **Why:** 1 and 2 would have shipped a passing test that measured the wrong thing entirely (a
-generator transient, not the law); 3 would have shipped a test that could never go red.
+generator transient, not the law); 3 would have shipped a test that could never go red; 4 is a
+crash, not a silent wrong answer, but costs the same debugging detour each time it recurs.
 
 **How to apply:** for any further one-law break/height-goal test, seed the take at the test's own
 height before setting any goal; cross-check a "steady" sample window against the base table's own
-timing; and before writing a test for a new `law_*` function, check whether it reads a module
-local -- if so, refactor to pure + a thin wrapper before the test, not after it fails
-mysteriously. Related: [[one-law-slow-flight-traps]], [[bench-diff-by-recording-lua-driver-outputs]].
+timing; before writing a test for a new `law_*` function, check whether it reads a module local --
+if so, refactor to pure + a thin wrapper before the test, not after it fails mysteriously; and for
+any driver that reimplements part of `T.run_case`'s own loop, copy its exact `written` construction
+rather than reusing `init_at_take`'s `command` table for `T.step`. Related:
+[[one-law-slow-flight-traps]], [[bench-diff-by-recording-lua-driver-outputs]].
