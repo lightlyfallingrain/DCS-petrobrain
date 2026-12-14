@@ -23,6 +23,8 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
   installed terrains) — **DONE** 2026-11-16
 - [[RC-2]] — Chart tools, stage 1: freehand marker drawing on the 32m chart — **DONE** 2026-12-08
 - [[RC-3]] — Chart tools, stage 2: distance and bearing on the 32m chart
+- [[RC-4]] — HQ chart layers: a drawing API for sheets HQ lays on the 32m chart (Syria fit,
+  shared `dcs-coords` library)
 
 ## Backlog
 
@@ -31,3 +33,15 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
 - [[RC-B2]] — Drawing and measuring tools on the 64m tier (deferred)
 - [[RC-B3]] — Hand-held instrument feel for the chart tools (deferred)
 - [[RC-B4]] — Drawing overlay redraw cost: double redraw per frame, no cache of finished strokes (monitor)
+- [[RC-B5]] — Chart fit for Caucasus (HQ chart layers; next after RC-4)
+- [[RC-B6]] — Chart fit for Afghanistan (HQ chart layers; next after RC-4)
+- [[RC-B7]] — Chart fit for Kola (HQ chart layers; next after RC-4)
+- [[RC-B8]] — `_read_json_body`'s exception handling misses `RecursionError` on deeply nested
+  JSON, any POST/PUT JSON route (Security deep analysis, 2026-12-11; low-risk, not a blocker)
+- [[RC-B9]] — No read timeout on the HTTP request/body socket; a lying `Content-Length` wedges a
+  thread (Security deep analysis, 2026-12-11; low-medium risk, not a blocker)
+- [[RC-B10]] — Use the minute ticks to take the paper's uneven stretch out of the chart fit
+- [[RC-B11]] — Seam-splitting's unindexed piece scan lets one small POST tie up the server for
+  seconds (Security deep analysis, 2026-12-14; medium risk, fixed the same day)
+- [[RC-B12]] — The paper's roads do not sit on its own grid: slide each sheet to DCS's roads
+  (deferred: the user declined it)

@@ -43,6 +43,18 @@
     border-color: #5b7fb0;
   }
   #status { font-size: 13px; color: #999; margin-left: auto; }
+  .toolbar-toggle {
+    background: #2a2a2a;
+    color: #e8e8e8;
+    border: 1px solid #3a3a3a;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .toolbar-toggle.active { background: #3d5a80; border-color: #5b7fb0; }
+  .toolbar-toggle:disabled { opacity: 0.4; cursor: default; }
+  #calib-status { font-size: 13px; color: #c9c; }
+  /* Display only: input reaches the viewer and the drawing overlays as before. */
+  #calib-overlay { position: absolute; top: 0; left: 0; right: 0; bottom: 0; pointer-events: none; }
   /* The shared positioning frame for the OpenSeadragon viewer, the RC-2 drawing overlay and the
      RC-3 tools overlay -- a common ancestor chart-tools.js's own gesture arbitration needs (its
      own module comment on this). #viewer, #draw-overlay and #tools-overlay are all absolutely
@@ -272,10 +284,18 @@
   <select id="terrain-select"></select>
   <span>Tier</span>
   <div id="tier-buttons"></div>
+  <button id="calib-btn" class="toolbar-toggle" type="button" title="Show the measured paper sheets of the 32 m chart">Calibrate</button>
+  <button id="calib-lines-btn" class="toolbar-toggle" type="button" title="Also show every whole-degree line, not only sheet borders">lines</button>
+  <button id="calib-undo-btn" class="toolbar-toggle" type="button" title="Undo the last calibration tap made on this page">Undo</button>
+  <button id="calib-reset-dots-btn" class="toolbar-toggle" type="button" title="Delete every placed crossing (anchor click); seam toggles are kept">Reset dots</button>
+  <button id="calib-navaid-gate-btn" class="toolbar-toggle" type="button" title="Stage 2.5: tap each navaid's printed symbol inside its search ring">Navaid gate</button>
+  <span id="calib-status"></span>
   <span id="status"></span>
 </div>
 <div id="chart-area">
   <div id="viewer"></div>
+  <!-- RC-4 Stage 2.2: the paper-sheet calibration overlay, read-only, under the drawing. -->
+  <canvas id="calib-overlay"></canvas>
   <canvas id="draw-overlay"></canvas>
   <canvas id="tools-overlay"></canvas>
   <canvas id="pointer-overlay"></canvas>
@@ -303,6 +323,8 @@
 <script src="grid.js"></script>
 <script src="toolbox.js"></script>
 <script src="wheel-pan.js"></script>
+<script src="hq-sheets.js"></script>
+<script src="calibration.js"></script>
 <script>
 "use strict";
 
@@ -425,6 +447,36 @@ drawingController = PetrobrainDrawing.createController({
     chartTools.redraw();
     drawToolPreviews();
   }
+});
+
+// HQ chart layers (plan Stage 4, [[RC-4]]): polls the server for sheets published by the
+// (future) Mission Interpreter and merges them into drawingController's own store through its
+// narrow door (hqMergeTarget/finishHqMerge/hasActiveStroke); this page only tells it what
+// opened, the same onTierOpened convention as every other controller here.
+var hqSheetsController = PetrobrainHqSheets.createController({
+  drawingController: drawingController,
+  onLayersAdded: function () { renderLayers(); }
+});
+
+// RC-4 Stage 2.2/2.3: the paper-sheet calibration overlay (calibration.js). `?calibrate=1` opens
+// with it on, for a screenshot; `&lines=1` also shows the non-seam degree lines. Stage 2.3's taps
+// (seam toggle, labelled crossing, undo) need drawingController's own `isHandMode()` -- it is
+// already built above (`drawingController = PetrobrainDrawing.createController(...)`), so this
+// can simply be handed to it, the same `drawingController` reference hqSheetsController takes.
+var calibrationController = PetrobrainCalibration.createController({
+  viewer: viewer,
+  canvas: document.getElementById("calib-overlay"),
+  viewerElement: document.getElementById("viewer"),
+  toggleButton: document.getElementById("calib-btn"),
+  linesButton: document.getElementById("calib-lines-btn"),
+  undoButton: document.getElementById("calib-undo-btn"),
+  resetDotsButton: document.getElementById("calib-reset-dots-btn"),
+  navaidGateButton: document.getElementById("calib-navaid-gate-btn"),
+  statusElement: document.getElementById("calib-status"),
+  drawingController: drawingController,
+  initiallyOn: URL_PARAMS.get("calibrate") === "1",
+  initiallyLines: URL_PARAMS.get("lines") === "1",
+  initiallyNavaidGate: URL_PARAMS.get("navaid_gate") === "1"
 });
 
 // RC-3: the measuring ruler. ruler.js owns the ruler's own shape (hit-testing, handle-dragging,
@@ -639,7 +691,7 @@ function renderLayers() {
       if (e.button !== 0 || !enabled) {
         return;
       }
-      startLayerDrag(row, layer.id, e);
+      startLayerDrag(row, layer.id, layer.hqSheetId, e);
     });
     rowsEl.appendChild(row);
   });
@@ -698,7 +750,7 @@ function startLayerRename(row, layer) {
 // moves less than LAYER_DRAG_START_PX is still a click (switch on/off).
 var LAYER_DRAG_START_PX = 5;
 var layerDragJustEnded = false;
-function startLayerDrag(row, layerId, e) {
+function startLayerDrag(row, layerId, hqSheetId, e) {
   var rowsEl = document.getElementById("layer-rows");
   var startY = e.clientY;
   var dragging = false;
@@ -750,6 +802,13 @@ function startLayerDrag(row, layerId, e) {
     trash.classList.remove("armed", "hot");
     if (dragging && overTrash) {
       drawingController.deleteLayer(layerId); // L12 (rolls off, L9)
+      // HQ chart layers (plan Stage 4, U4): binning an HQ layer tells the server too, so the
+      // sheet stops being delivered to every other tab/terrain-open. Fire-and-forget --
+      // `hqSeen` already stops it reappearing in *this* tab regardless of whether this request
+      // lands, and a transient failure here is not worth surfacing to the player.
+      if (hqSheetId) {
+        fetch("/api/v1/sheets/" + encodeURIComponent(hqSheetId) + "/bin", { method: "POST" }).catch(function () {});
+      }
       layerDragJustEnded = true;
       setTimeout(function () { layerDragJustEnded = false; }, 0);
       renderLayers();
@@ -878,6 +937,8 @@ function openTier(terrain, tier, keepView) {
       rulerController.onTierOpened(terrain, tier);
       harppiController.onTierOpened(terrain, tier);
       roseController.onTierOpened(terrain, tier);
+      hqSheetsController.onTierOpened(terrain, tier);
+      calibrationController.onTierOpened(terrain, tier);
       gridController.onTierOpened(terrain, tier);
       snailController.onTierOpened(terrain, tier);
       renderLayers();

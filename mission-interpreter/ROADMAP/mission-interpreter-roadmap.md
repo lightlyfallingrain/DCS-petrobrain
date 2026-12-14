@@ -71,6 +71,7 @@ sibling follows.
 - [[MI-B7]] — filed 2026-12-08: nothing consumes the player-question answers; `--no-questions` skips them until a consumer is built
 - [[MI-B8]] — filed 2026-12-09: Navaids table MGRS column empty; match theatre beacons by frequency (designer beacons stay blank)
 - [[MI-B9]] — **done 2026-12-10 (9bd82562)** — filed 2026-12-10: nav-recompute has no waypoint-array row-count cap, only the shared 100 MB body cap, so an oversized body wedges world-model's single-threaded listener via a per-row synchronous HTTP call
+- [[MI-B10]] — filed 2026-12-10: "Send" the player's edited route to the chart viewer as an HQ sheet (deferred; viewer side is [[RC-4]])
 
 `MI-6` was the last planned Mission Interpreter stage per the parent plan's own stage list. The
 two sections below are orientation narrative rather than entries, and are kept here verbatim: the
