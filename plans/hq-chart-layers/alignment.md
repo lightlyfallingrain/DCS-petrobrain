@@ -324,3 +324,134 @@ Same as Finding 1 and 2 under "Plan check — 2026-12-11" above; not repeated.
 ### Questions for the user
 
 Same as "Plan check — 2026-12-11" above; not repeated.
+
+## Plan check — 2026-12-14
+
+**Verdict:** CONCERNS
+
+Covers U20 corrections 4-6, U21 and U22 together (U21/U22 sit chronologically before the
+corrections but are checked here as a batch, per the "two or more amendments" rule). This is also
+the whole-plan check: the corrections replace the per-sheet affine's corner handling twice more
+before landing on `tools/graticule.py`'s from-the-picture reader, and U21/U22 together changed
+*what the acceptance check measures* and *who performs it*. U12's "never committed" and U17's
+"restart to take effect" are unaffected and still hold. The cut-cell split and border-by-ticks
+mechanisms are new but self-contained (confirmed by reading `chartfit.py`/`sheets.py`: a point
+near a clip boundary resolves to exactly one piece, the same mechanism already reviewed for a
+sheet seam) — no finding there.
+
+| expectation | stage | status |
+|---|---|---|
+| E1 | Stage 2.5 per-cell graticule fit (U20 corrections 4-6) + navaid coarse check (U21) + Stage 5 desk check (U22) | contradicted, partially — see Findings 1-2 |
+| E2 | Stage 3 (unaffected) | met |
+| E3 | Stage 3/4 (unaffected) | met |
+| E4 | Stage 3/4 (unaffected) | met |
+| E5 | Stage 4 (unaffected) | met |
+| E6 | superseded by the user (unaffected) | met, superseded |
+| E7 | Stage 3/4 (unaffected) | met |
+| E8 | viewer's half reinforced (a cell with no printed line, or a point a piece's own forward check rejects, is left out, never guessed — see Finding 3) | deferred → [[MI-B10]] for the caller-visible half |
+| E9 | unaffected — a mark's number is still the caller's, untouched by which chart px a piece maps it to | deferred → [[MI-B10]] |
+| E10 | unaffected | deferred → [[MI-1.5]] |
+
+### Findings
+
+1. **The acceptance check no longer measures against any feature E1 names, and nothing but the
+   pipeline rewrite itself narrowed it there.** — lens: the non-obvious case / World truth
+   - Assumption: "within ~100 m... judged against the printed chart features the pilot navigates
+     by (a road junction, a bridge, an airfield)" (E1) is still what the Stage 5 desk check tests,
+     now that U21 moved the accuracy claim onto the graticule.
+   - In the sim: `fit_chart.py cmd_fit_points` (the function the repaired Stage 5 desk check
+     actually reads, "Stage 2.6: clean-up and desk-check repair") writes only two kinds of
+     acceptance point — `graticule` (whole-degree lat/lon crossings, invisible on the ground) and
+     `navaid` (beacons, which U21 itself calls unreliable ground truth: *"the airport position and
+     therefore runway locations are known to be not at their real positions"*). Neither is a road
+     junction or a bridge. `world-model/tools/export_chart_control_features.py` still has a
+     `road_junction` path and the `runway_end` path is explicitly `"not implemented"` in its own
+     code — this script is reachable from nowhere in the final pipeline (grep across the repo:
+     only `stage2-gate-report.md`, the superseded Stage 2 gate-run record, ever called it). The
+     ROADMAP's own headline for this milestone still reads "gated on a DCS-feature check against
+     runways, beacons and junctions" — a description of the original Stage 2 design, not of what
+     Stage 2.5/2.6 actually ships.
+   - The pilot would see: a route circle that sits exactly on the printed graticule crossing
+     nearest it (because that is what was tested) but has never once been checked against the
+     road junction or bridge he will actually use to judge it in the cockpit.
+   - Grounded in: `plan.md`'s own E1 wording and U6 ("over at least 12 DCS features... runways,
+     beacons and junctions"); `fit_chart.py`'s `cmd_fit_points` (reads only `graticule`/`navaid`);
+     `export_chart_control_features.py`'s own `road_junction`/`runway_end` code; U21's own words on
+     navaid/airfield unreliability, which never extended to junctions or bridges.
+   - Suggests: either pick a handful of real road junctions (DCS road geometry is baked into the
+     terrain mesh, unlike a navaid's database position, so it may not share the navaid/airfield
+     inaccuracy U21 found) and add them to `cmd_fit_points`'s acceptance set before calling Stage 5
+     done, or tell the user plainly that junctions/bridges were dropped and ask whether that is
+     acceptable.
+
+2. **The measured accuracy has a one-in-ten tail that is roughly double the "~100 m" the roadmap
+   and E1 both state, and nothing surfaces that gap next to the claim.** — lens: Sane values /
+   World truth
+   - Assumption: "~100 m... anywhere on the chart, edges included" (E1) and the roadmap's "good to
+     ~100 m" describe what was actually measured.
+   - In the sim: `plan.md`'s own numbers (U20 correction 6): at the 17,270 printed minute ticks,
+     median 55 m but **90% within 210 m**; at the half-degree lines the fit never fits to, 72 m
+     typical and **90% within 280 m**. The "good" bar itself (`GOOD_P95_M = 150.0`) tolerates up to
+     5% of a cell's own held-out stations exceeding 150 m and still calls the cell `good`. None of
+     this gates what ships — all 136 cell parts are in the runtime fit regardless of verdict — so
+     the 100 m claim is a median, not a bound, for roughly one point in ten.
+   - The pilot would see: most waypoints land within ~100 m as promised, but is given no warning
+     that around one in ten, including some inside chart interior (not just "edges"), can be off
+     by up to ~210-280 m — double to nearly triple the stated figure — with no indication in the
+     ROADMAP entry or the goal check's own E1 line that this is the actual, accepted shape of the
+     claim rather than a provisional number awaiting a tighter fit.
+   - Grounded in: `plan.md` "U20 correction 6" ("Every printed minute tick... median 1.7 px, about
+     55 m; 90% within 6.5 px, about 210 m"; "half-degree lines inside the cells... 72 m typical and
+     about 280 m for 90%"); `raster-chart-viewer/CLAUDE.md`'s own restatement of the same numbers;
+     `ROADMAP/RC-4.md`'s headline bullet, unchanged ("...a Syria 32m chart-pixel <-> DCS x/z fit
+     good to ~100 m").
+   - Suggests: tell the user plainly — median 55 m, worst realistic case up to ~280 m at points the
+     fit does not directly use — and ask whether that is "good enough" as delivered, or whether
+     Stage 2.6/a follow-up should close the tail (e.g. the already-flagged uneven paper stretch,
+     [[RC-B10]]) before this milestone is called done.
+
+3. **Not a gap — disclosed and tested.** `ChartFit.px_to_xz` rejecting a result that does not map
+   forward to where it came from (U20 correction 6, "The runtime lookup had a fault of its own")
+   is exactly the "off-chart refused, never guessed" posture E8 and root `CLAUDE.md`'s sane-values
+   rule ask for, applied to a failure mode (~1 in 200 points landing up to 1000 km away) this
+   amendment itself found and closed. No finding.
+
+4. **A desk-only acceptance (U22) and a narrowed acceptance-feature set (Finding 1) compound into
+   a claim nothing can ever confirm.** — lens: Purpose, whole-plan interaction
+   - Each is reasonable alone: U22 drops the in-sim flight check because the user has no way to
+     judge a DCS circle's position against the ground in flight; the graticule/navaid-only
+     acceptance set (Finding 1) followed from U21's finding that navaids and airfields are known
+     DCS-inaccurate. Neither amendment, read on its own, looks wrong.
+   - Together: there is now no step anywhere in this plan, flown or desk-bound, that checks a
+     waypoint against a road junction or a bridge — the exact comparison E1 names as what the pilot
+     will actually make. The desk check confirms the fit agrees with the chart's own graticule; it
+     cannot confirm the fit agrees with a navigable feature, because no navigable feature is ever
+     in the acceptance set any more. A design that was "test against real features, in flight" has
+     become "test against the printed grid, at a desk" through two separately-justified steps, and
+     the plan never revisited whether the destination is still "good enough" for a navigation aid.
+   - Suggests: this is the same question as Findings 1 and 2, stated once as the interaction: ask
+     the user whether "confirmed against the chart's own graticule, at a desk, with no feature
+     check" is accepted as this milestone's final acceptance standard, now that it is visibly
+     different from what Stage 5 originally promised ("a route sent... through Mission Editor
+     waypoints placed on recognisable features... flown at low level").
+
+### Checked against root `CLAUDE.md` "Sane values, always"
+
+Not Petrovich/aircraft-control code (a desk chart tool). The general invariant — non-finite
+rejected, every size bounded, an unreachable/off-chart point refused rather than guessed — holds
+and is strengthened by this batch: the forward-check fix in Finding 3 above is a new instance of
+exactly that rule, applied to a defect this batch found in its own prior work.
+
+### Questions for the user
+
+1. The acceptance check no longer touches a road junction or a bridge (Finding 1) — only the
+   printed graticule and navaid beacons. Add a few real junctions to the acceptance set before
+   calling this milestone done, or accept graticule + navaid as the final standard?
+2. The measured accuracy is a median of 55 m with roughly one point in ten (up to all points away
+   from a printed minute tick) landing 210-280 m off (Finding 2) — against the "~100 m" both the
+   roadmap and the goal check state. Accept this as delivered, or hold for a tighter fit
+   ([[RC-B10]]'s uneven-stretch correction, or otherwise)?
+3. With U22's desk-only acceptance and Finding 1's narrowed feature set together (Finding 4), is
+   "agrees with the chart's own graticule, judged at a desk" the right final bar for this
+   milestone's "navigation aid" purpose, or does something else need to close the gap to a real,
+   flyable check?
