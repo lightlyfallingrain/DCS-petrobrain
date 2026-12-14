@@ -424,7 +424,7 @@ manoeuvre to the next: where the controls rest is simply where they are when not
 
 **Amendment 15, 2026-12-11 (the fix after card 12's first flight), before item 2 below:**
 
-1. Answer **U107** (at the floor with the pedal on its stop: may the collective rise at all?) and **U108**
+1. ~~Answer **U107**~~ answered 2026-12-14: both yes, as built. (At the floor with the pedal on its stop: may the collective rise at all?) and **U108**
    (between 25 and 80 km/h, may he move a little sideways of the nose, as he does at 80 to 100 km/h?). The
    build does not wait for either: U107 is one value, and U108 is judged on the card (1.26 (8)).
 2. Then card 12 again from the start, unchanged rows, part A first: 1.26 (5).
@@ -1104,7 +1104,9 @@ near hover; the right pedal running out; the adjustable pedal stops at take and 
 
 ### Decisions Requiring User Input
 
-**Amendment 15, 2026-12-11 (open): U107 and U108**, written out in 1.26 (8) and in Part 2's Decisions.
+**Amendment 15 answered 2026-12-14 (user, verbatim):** *"U107 - yes / U108 - yes. Needs flight testing."* So U107 as recommended (the pedal's last 0.05, `ped_margin_floor` 0.0, as built); U108 as recommended (`slip_rest_blend` 1, as built), proven on card 12 (A1 against B1).
+
+**Amendment 15, 2026-12-11 (answered 2026-12-14, above): U107 and U108**, written out in 1.26 (8) and in Part 2's Decisions.
 
 **Amendment 14 answered 2026-12-11 (user, verbatim):** *"U104 - keep 60 / U105 - yes, but keep the descend rate
 within limit / U106 - ok"*. So: after a speed-up for control he holds 60 km/h until the player gives a speed
@@ -8688,7 +8690,9 @@ while he flies and on at hand-back; no SAU unless a card shows it is needed; wea
   asked.** recommend: yes; why: today's law, your reference, has none of them, and "speed 0" already holds
   zero ground speed. (1.25 (5).)
 
-**Amendment 15, 2026-12-11 (open).** Full text in 1.26 (8).
+**Amendment 15 answered 2026-12-14 (user, verbatim):** *"U107 - yes / U108 - yes. Needs flight testing."* So U107 as recommended (the pedal's last 0.05, `ped_margin_floor` 0.0, as built); U108 as recommended (`slip_rest_blend` 1, as built), proven on card 12 (A1 against B1).
+
+**Amendment 15, 2026-12-11 (answered 2026-12-14, above).** Full text in 1.26 (8).
 
 - **U107: At the floor, sinking, with the right pedal on its stop: may the collective rise at all while he
   speeds up?** recommend: **yes, by the pedal's last 0.05 only** (about 0.13 of collective), never past the
