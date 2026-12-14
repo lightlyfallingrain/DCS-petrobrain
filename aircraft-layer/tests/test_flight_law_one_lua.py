@@ -983,7 +983,20 @@ _SETTINGS = {
     "inferred 0.65 s at 0.96": "{ rate = 1.0 / 0.65, at_c = 0.96 }",
 }
 
-#: The three pitch-ups of flight 1 (plan section 6, (o4)).
+#: A 40 deg break, `sign` 1 ("right", psi + 90, rate +40) or -1 ("left", psi - 90, rate -40), at
+#: `v_kmh`/`c` (the card-tuned level collective at that speed, `C6` elsewhere in this file: 200
+#: km/h 0.40 -- flight 1's own measured trim, the original (o4) P1 case; 250 and 280 km/h 0.50
+#: and 0.66, the values amendment 6's own cards tuned).
+def _p1(sign: int) -> str:
+    return (
+        f"function(st, p) st.heading_goal_deg = (p.psi + {sign} * 90) % 360; "
+        f"st.rate_override_deg_s = {sign} * 40.0; st.alt_goal_m = p.h; return st end"
+    )
+
+
+#: The three pitch-ups of flight 1 (plan section 6, (o4)). Amendment 16 (plan 1.27 (5), (dm)):
+#: P1 re-run at 250 and 280 km/h, both directions, is the regime-of-1.13 gate before card 13 --
+#: "a case that does not pass comes back to the user before anything flies" (not tuned here).
 _PITCH_UPS = {
     "P1 40 deg break at 200 km/h": (
         "{ v_kmh = 200, c = 0.40, growth = G }",
@@ -993,6 +1006,11 @@ _PITCH_UPS = {
         ),
         20.0,
     ),
+    "P1 40 deg break left at 200 km/h": ("{ v_kmh = 200, c = 0.40, growth = G }", _p1(-1), 20.0),
+    "P1 40 deg break right at 250 km/h": ("{ v_kmh = 250, c = 0.50, growth = G }", _p1(1), 20.0),
+    "P1 40 deg break left at 250 km/h": ("{ v_kmh = 250, c = 0.50, growth = G }", _p1(-1), 20.0),
+    "P1 40 deg break right at 280 km/h": ("{ v_kmh = 280, c = 0.66, growth = G }", _p1(1), 20.0),
+    "P1 40 deg break left at 280 km/h": ("{ v_kmh = 280, c = 0.66, growth = G }", _p1(-1), 20.0),
     "P2 climb from level at 275 km/h": (
         "{ v_kmh = 275, c = 0.62, growth = G }",
         "function(st, p) st.alt_goal_m = p.h + 300; return st end",
@@ -8269,3 +8287,164 @@ print(tostring(r.handback), show(hmin))
 """
         )
         assert out[0] == "nil", out
+
+
+#: (dn), D15-5: left, right, left at 200 km/h, each called as the last one ends; the third
+#: (left) reversed to right 3 s into its own turn. The toy's pedal-moved nose on
+#: (`T.YAW_FIT[200]`). A raw driver, not `T.run_case`, since a new goal is issued mid-run from
+#: the driver itself (`T.run_case`'s own `goal` callback runs once, at the start).
+_DN_SEQUENCE = """
+local y = T.YAW_FIT[200]
+local p = T.new({ cfg = CFG, v_kmh = 200.0, c = 0.4, h_m = 500.0, yaw = y })
+local sig = S.new()
+local t = 0.0
+for _ = 1, 12 do S.sample(sig, t, T.raw(p), CFG); t = t + p.law_dt end
+local measured = T.measured(p, sig, P)
+local command = { pitch = p.ck.s, roll = p.ck.l, collective = p.ck.c, pedals = -p.ck.d }
+local state = L.init_at_take(measured, LIMITS, command, nil, P)
+local out0 = L.outputs(state, measured, P)
+local written = { s = out0.pitch, l = out0.roll, c = out0.collective, d = -out0.pedals }
+
+local function set_break(st, dir)
+    st.heading_goal_deg = (p.psi - dir * 90.0) % 360.0
+    st.rate_override_deg_s = -dir * 40.0
+    st.alt_goal_m = p.h
+    return st
+end
+
+state = set_break(state, 1) -- left
+local phase, phase3_start = 1, nil
+local bank_max = 0.0
+local theta_hist, phi_hist = {}, {}
+local n = math.floor(90.0 / p.law_dt + 0.5)
+for i = 1, n do
+    T.step(p, written)
+    S.sample(sig, t, T.raw(p), CFG)
+    t = t + p.law_dt
+    measured = T.measured(p, sig, P)
+    state = L.update(state, p.law_dt, measured, LIMITS, P)
+    if state.handback_reason then print("handback", state.handback_reason); break end
+    local out = L.outputs(state, measured, P)
+    written = { s = out.pitch, l = out.roll, c = out.collective, d = -out.pedals }
+    bank_max = math.max(bank_max, math.abs(p.phi))
+    theta_hist[#theta_hist + 1] = p.theta
+    phi_hist[#phi_hist + 1] = p.phi
+    if phase == 1 and state.in_band_heading then
+        state = set_break(state, -1) -- right
+        phase = 2
+    elseif phase == 2 and state.in_band_heading then
+        state = set_break(state, 1) -- left
+        phase, phase3_start = 3, p.t
+    elseif phase == 3 and phase3_start ~= nil and p.t - phase3_start > 3.0
+        and p.t - phase3_start < 3.0 + p.law_dt
+    then
+        state = set_break(state, -1) -- reversed, mid-turn
+        phase = 4
+    end
+end
+local tmin, tmax, pmin, pmax = 1e9, -1e9, 1e9, -1e9
+local last5_t0 = (#theta_hist) * p.law_dt - 5.0
+for i = 1, #theta_hist do
+    if i * p.law_dt >= last5_t0 then
+        tmin, tmax = math.min(tmin, theta_hist[i]), math.max(tmax, theta_hist[i])
+        pmin, pmax = math.min(pmin, phi_hist[i]), math.max(pmax, phi_hist[i])
+    end
+end
+print(tostring(state.handback_reason), show(bank_max), show(tmax - tmin), show(pmax - pmin))
+"""
+
+
+class TestDn_InARowCalmBothWays:
+    """(dn), D15-5: breaks called in a row as each ends, and one reversed mid-turn, with the
+    toy's pedal-moved nose on. No swing that keeps its size, operationalised as "settled, not
+    still oscillating" in the final 5 s of a 90 s run well past the last command: the pitch and
+    bank ranges there must be small. Checked closed-loop first (implementation-stage5.md)."""
+
+    def test_no_handback_and_bank_stays_sane_through_the_sequence(self) -> None:
+        out = _run(_DN_SEQUENCE)
+        handback, bank_max, _theta_range, _phi_range = out
+        assert handback == "nil", out
+        assert _num(bank_max) is not None and _num(bank_max) <= 45.0, out
+
+    def test_settles_no_sustained_swing_in_pitch_or_bank(self) -> None:
+        out = _run(_DN_SEQUENCE)
+        _handback, _bank_max, theta_range, phi_range = out
+        theta_range_v, phi_range_v = _num(theta_range), _num(phi_range)
+        assert theta_range_v is not None and theta_range_v < 1.0, out
+        assert phi_range_v is not None and phi_range_v < 1.0, out
+
+    def test_left_and_right_differ_no_more_than_an_ordinary_turns(self) -> None:
+        """A first cut: the plan names no specific bench figure for "an ordinary turn's left
+        and right" at 200 km/h with the pedal-moved nose on, so this measures one here (a plain
+        90 deg heading command, not a break) and compares against it, rather than against an
+        unstated number."""
+
+        def band_t(dir: int, turn: bool) -> float | None:
+            if turn:
+                goal_lua = (
+                    f"local target = nil\n"
+                    f"local function goal(st, p)\n"
+                    f"    target = (p.psi + ({dir}) * 90.0) % 360.0\n"
+                    f"    st.heading_goal_deg = target\n"
+                    f"    st.alt_goal_m = p.h\n"
+                    f"    return st\n"
+                    f"end\n"
+                    f"local function wrap180(d) d = d % 360.0; "
+                    f"if d > 180.0 then d = d - 360.0 end; return d end\n"
+                )
+            else:
+                goal_lua = _BREAK_GOAL.format(dir=dir)
+            out = _run(
+                goal_lua
+                + f"""
+local y = T.YAW_FIT[200]
+local band_t = nil
+local r = T.run_case(L, S, P, {{ v_kmh = 200.0, c = 0.4, h_m = 500.0, yaw = y }}, goal,
+    {"30.0" if turn else "20.0"},
+    function(p, st, cmd)
+        if band_t == nil and math.abs(wrap180(p.psi - target)) <= 5.0 then band_t = p.t end
+    end)
+print(tostring(r.handback), show(band_t))
+"""
+            )
+            assert out[0] == "nil", out
+            return _num(out[1])
+
+        break_left, break_right = band_t(1, False), band_t(-1, False)
+        turn_left, turn_right = band_t(1, True), band_t(-1, True)
+        assert break_left is not None and break_right is not None
+        assert turn_left is not None and turn_right is not None
+        break_asym = abs(break_left - break_right)
+        turn_asym = abs(turn_left - turn_right)
+        # First cut: the break's own left/right asymmetry stays the same order of magnitude as
+        # the ordinary turn's, not an unstated exact bound.
+        assert break_asym < 5.0 * turn_asym + 0.5, (break_asym, turn_asym)
+
+
+#: (do), D16-1: called at 60 km/h and in the hover. `s7`/`hov` (amendment 14's slow-flight
+#: harness) already tracks every field this test needs; the break's own three goals are set by
+#: hand on the toy (the `law_break_goal` convention every other amendment-16 toy test uses),
+#: including the speed goal `law_break_goal` itself would write (the toy drives
+#: `flight_law_one.lua` directly, never through `flight_control.lua`'s seam).
+_DO_BREAK_GOAL = (
+    "function(st, p) st.heading_goal_deg = (p.psi + 90) % 360; "
+    "st.rate_override_deg_s = 40.0; st.alt_goal_m = p.h; "
+    "st.speed_goal_mps = 200.0 / 3.6; return st end"
+)
+
+
+class TestDo_FromSlow:
+    """(do), D16-1: called at 60 km/h and in the hover -- every command finite, the pedal
+    never past its stop, the speed-up for control and the pedal line as built, 200 km/h
+    reached. Sanity, not a timing (the plan's own words)."""
+
+    @pytest.mark.parametrize("v_kmh", [60.0, 0.0])
+    def test_every_command_finite_pedal_never_past_its_stop_200_reached(
+        self, v_kmh: float
+    ) -> None:
+        cases = _s7(f's7("c", hov({{ v_kmh = {v_kmh} }}), {_DO_BREAK_GOAL}, 90.0)')
+        c = cases["c"]
+        assert c["hb"] == "nil", c
+        assert c["finite"] == "true", c
+        assert float(c["pmin"]) >= 0.0, c  # the pedal never past its stop
+        assert float(c["ias_end"]) >= 195.0, c  # 200 km/h reached
