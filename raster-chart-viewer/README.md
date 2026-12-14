@@ -112,3 +112,22 @@ pickers; pinch/scroll to zoom, drag to pan.
 
 Record the result (which terrains/tiers looked right, which didn't, and the warm-up timing) on
 `raster-chart-viewer/ROADMAP/RC-1.md`.
+
+## Chart fit (RC-4) -- calibrating a terrain/tier so HQ layers can be placed on it
+
+A terrain/tier's chart<->DCS fit is built offline, once, from the printed graticule plus a
+handful of the user's own clicks, and never committed (U12) -- it stays on the user's own
+machine, in `<state-dir>/fits/` by default. `CLAUDE.md`'s "Chart fit (RC-4, Stage 2)" section has
+the full `calibrate`/`build-fit`/`navaid-gate`/`fit-points` procedure with real commands, and the
+U21 acceptance bar. Run the tool itself (`tools/fit_chart.py`) in WSL, with its own `fit`
+dependency group installed next to `dcs_coords` on `PYTHONPATH`:
+
+```sh
+python3 -m venv /tmp/fitvenv
+/tmp/fitvenv/bin/pip install "pillow>=9.1" "pyproj>=3.6" "numpy"
+cd raster-chart-viewer
+PYTHONPATH=src:tools:../dcs-coords/src /tmp/fitvenv/bin/python tools/fit_chart.py --help
+```
+
+The viewer server itself (Stage 7 above) stays Pillow-only -- the fit tool's own dependencies
+never reach it.

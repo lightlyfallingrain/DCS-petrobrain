@@ -1746,11 +1746,11 @@ def _fit_poly_with_escalation(
     max_error: float,
 ) -> tuple[int, tuple[float, ...], tuple[float, ...], float]:
     """Fits `inputs -> outputs[*][0]` and `inputs -> outputs[*][1]`
-    independently (two separate OLS solves -- never one inverted, same
-    convention as `chartfit_solve.PolyModel`) at the lowest `degrees`
-    entry whose max residual, measured directly against `outputs` (a
-    deterministic function densely sampled, not held-out data -- module
-    comment above), clears `max_error`; the last degree tried otherwise,
+    independently (two separate OLS solves -- never one inverted) at
+    the lowest `degrees` entry whose max residual, measured directly
+    against `outputs` (a deterministic function densely sampled, not
+    held-out data -- module comment above), clears `max_error`; the
+    last degree tried otherwise,
     so a caller can still see (and reject) a fit that never got there."""
     degree = degrees[-1]
     coeffs_a: tuple[float, ...] = ()

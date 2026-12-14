@@ -30,19 +30,9 @@ Subcommands, in the order an operator runs them (plan Stage 2b/2c):
   *global/per-sheet* model against DCS-feature control points (`kind=
   "navaid"` etc.) with their own picked `px`, the verdict (`chartfit_solve.
   gate_verdict`), and an SVG of the residual vectors over the chart's
-  outline (never the chart image itself).
-- `local-gate`: the Stage 2c gate, **U8 grid-square method** (gate run 2,
-  2026-12-10, after gate run 1 found the global/per-sheet affine itself
-  could not approximate Syria's true projection over a 1000km mosaic).
-  For each navaid point (already carrying its own measured chart `px`),
-  finds the printed 10km UTM square containing it from the navaid's own
-  exact DCS position (`containing_utm_square` -- no label-reading needed,
-  UTM squares sit on round 10,000m boundaries), refines that square's 4
-  corners against the real decoded tiles (the same teal-grid centroid
-  refinement `refine` uses), fits one *local* affine from just those 4
-  corners (`chartfit_solve.fit_local_grid_square`), and reports the
-  navaid's own residual against that local fit -- curvature over the
-  whole mosaic cannot leak into an affine spanning only 10km.
+  outline (never the chart image itself). (Gate runs 2/3, `local-gate`/
+  `grid100-gate`, were superseded by the paper-sheet pipeline below and
+  removed in Stage 2.6; git history has them.)
 
 - `build-fit`: Stage 2.5, U20 -- assembles the runtime fit `chartfit.py`
   itself consumes from the server's current per-cell results
@@ -65,16 +55,27 @@ Subcommands, in the order an operator runs them (plan Stage 2b/2c):
   other gates do, and writes an SVG of the residual vectors over the
   *paper sheets' own outlines* (never the chart image). On a pass, `PUT
   .../fits/<terrain>/<tier>` with the now-measured accept numbers.
+- `fit-points`: Stage 2.6 -- the desk check's own input. Writes a
+  points file in the same shape `send_test_sheet.py --fit-check` reads
+  (`role == "acceptance"`, `dcs_x`/`dcs_z`), built straight from
+  `--fit` itself rather than from any committed Stage 2 output (U12:
+  there is none any more). Two kinds of point, labelled so the chart
+  shows which is which: every whole-degree lat/lon crossing the fit
+  actually covers (`xz_to_px` returns something), converted through
+  `dcs_coords` -- this is what the ~100 m accuracy claim rests on
+  (U21: the per-cell graticule fit, not the navaid taps); and every
+  navaid-gate beacon (`navaid_beacons.gate_ring_ids`, read live, never
+  a static list), as the same coarse check the gate itself uses.
 
 The candidate file `build-fit`/`navaid-gate` write and read between them
-is intermediate, same status as `solve`'s/`accept`'s/`local-gate`'s own
-output files, until a passing `navaid-gate --report` actually `PUT`s
-it live.
+is intermediate, same status as `solve`'s/`accept`'s own output files,
+until a passing `navaid-gate --report` actually `PUT`s it live.
 
-Every points file this tool reads or writes is the same JSON record
-shape (`Point`/`point_to_dict`/`point_from_dict` below), so an operator
-can hand-edit one between steps (e.g. after reading a crop) without
-reshaping anything.
+Every points file this tool reads or writes (except `fit-points`' own
+output, a flatter record shape purpose-built for the desk check) is the
+same JSON record shape (`Point`/`point_to_dict`/`point_from_dict`
+below), so an operator can hand-edit one between steps (e.g. after
+reading a crop) without reshaping anything.
 """
 
 from __future__ import annotations
@@ -84,7 +85,6 @@ import datetime
 import hashlib
 import json
 import math
-import statistics
 import sys
 import time
 import urllib.error
@@ -103,11 +103,7 @@ sys.path.insert(0, str(_RC_ROOT.parent / "dcs-coords" / "src"))
 import chartlines
 import navaid_beacons
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
-
-# `_utm_zone` is mgrs.py's own "natural zone for this lat/lon" rule (module
-# docstring there); `local-gate` needs it to pick the navaid's own zone
-# before calling the same module's forced-zone `wgs84_to_utm`/`utm_to_wgs84`.
-from dcs_coords.mgrs import _utm_zone, utm_to_wgs84, wgs84_to_utm
+from dcs_coords.mgrs import utm_to_wgs84
 from PIL import Image, ImageDraw
 
 from raster_chart_viewer import chartfit_solve, paper_sheets
@@ -120,10 +116,7 @@ from raster_chart_viewer.chartfit_solve import (
     apply_affine,
     compute_residuals,
     fit_affine,
-    fit_local_grid_square,
-    fit_navaid_against_square,
     fit_per_sheet,
-    fit_square_with_holdout,
     gate_verdict,
     stratified_holdout_split,
 )
@@ -806,784 +799,6 @@ def render_residual_svg(
 
 
 # --------------------------------------------------------------------------
-# `local-gate`: Stage 2c, U8 grid-square method (gate run 2).
-# --------------------------------------------------------------------------
-
-#: One printed 10km UTM square's 4 corners, labelled by offset from its
-#: south-west one -- the labels are arbitrary bookkeeping only;
-#: `fit_local_grid_square` does not care which corner is which, only that
-#: all 4 come from the same square.
-_CORNER_OFFSETS: tuple[tuple[str, int, int], ...] = (
-    ("sw", 0, 0),
-    ("se", 1, 0),
-    ("nw", 0, 1),
-    ("ne", 1, 1),
-)
-
-
-def containing_utm_square(
-    easting: float, northing: float, size_m: float = 10_000.0
-) -> dict[str, tuple[float, float]]:
-    """The printed `size_m`-wide UTM square containing `(easting,
-    northing)`, as its 4 corners' own exact `(easting, northing)`. UTM
-    squares sit on round `size_m` boundaries by definition, so which
-    square a point falls in needs no printed label -- only the point's
-    own (DCS-exact) position, which U8 gets from the navaid's `beacons.
-    lua` entry, never from where the chart prints the symbol (the
-    question being tested, not an input to it)."""
-    e0 = (easting // size_m) * size_m
-    n0 = (northing // size_m) * size_m
-    return {
-        name: (e0 + de * size_m, n0 + dn * size_m) for name, de, dn in _CORNER_OFFSETS
-    }
-
-
-def cmd_local_gate(
-    navaids_in: Path,
-    rough_affine_in: Path,
-    dcs_install: Path,
-    terrain: str,
-    tier_label: str,
-    half_window: int,
-    corner_uncertainty_m: float,
-    metres_per_px: float,
-    median_threshold_m: float,
-    max_threshold_m: float,
-    min_points: int,
-    min_sheets: int,
-    report_out: Path,
-    svg_out: Path | None,
-) -> dict[str, Any]:
-    """Stage 2c gate, U8 grid-square method: for each `navaids_in` point
-    (already carrying its own measured chart `px` -- picking that is a
-    separate, by-eye step, same as every other kind here), find its
-    containing 10km UTM square (`containing_utm_square`), refine that
-    square's 4 corners against the real decoded tiles (teal classifier,
-    same method `refine` uses for `kind="utm"` points), fit one local
-    affine from them (`chartfit_solve.fit_local_grid_square`), and report
-    the navaid's own residual against it. `rough_affine_in` is only a
-    *locator* -- it seeds each corner's search window, so its own
-    (possibly large) error does not enter the gate's own numbers, as long
-    as it is accurate enough to land `refine_centroid`'s search window on
-    the true grid line rather than a neighbouring one. Raises `ValueError`
-    naming the navaid if a corner's teal line cannot be found, or if a
-    navaid has no measured `px` yet -- never silently skipped."""
-    navaids = load_points(navaids_in)
-    rough_affine = _affine_from_dict(json.loads(rough_affine_in.read_text()))
-    source = open_chart_source(dcs_install, terrain, tier_label)
-
-    results: list[dict[str, Any]] = []
-    try:
-        for navaid in navaids:
-            if navaid.px is None:
-                raise ValueError(f"{navaid.id!r} has no measured px -- cannot gate it")
-            lat, lon = dcs_to_wgs84(terrain, navaid.xz[0], navaid.xz[1])
-            zone = _utm_zone(lat, lon)
-            north = lat >= 0.0
-            easting, northing = wgs84_to_utm(lat, lon, zone=zone)
-            corners_utm = containing_utm_square(easting, northing)
-
-            corner_points: list[ControlPoint] = []
-            for name, (corner_easting, corner_northing) in corners_utm.items():
-                corner_lat, corner_lon = utm_to_wgs84(
-                    zone, north, corner_easting, corner_northing
-                )
-                corner_xz = wgs84_to_dcs(terrain, corner_lat, corner_lon)
-                # Predict each corner *relative to the navaid's own
-                # measured px*, through only the rough affine's linear
-                # (scale/rotation) part -- never its absolute translation.
-                # Gate run 1 found the global affine's error grows with
-                # distance from its anchor (real tmerc curvature/meridian
-                # convergence compounding over the ~1000km mosaic, not a
-                # scale error -- stage2-gate-report.md); a corner is
-                # always within 10km of its own navaid, so anchoring on
-                # the navaid's own px cancels that drift, while the
-                # affine's linear part stays reliable at any range.
-                dx = corner_xz[0] - navaid.xz[0]
-                dz = corner_xz[1] - navaid.xz[1]
-                predicted_px = (
-                    navaid.px[0] + rough_affine.a * dx + rough_affine.b * dz,
-                    navaid.px[1] + rough_affine.d * dx + rough_affine.e * dz,
-                )
-                window = half_window + 20
-                col0 = max(0, int(predicted_px[0] - window))
-                row0 = max(0, int(predicted_px[1] - window))
-                col1 = int(predicted_px[0] + window)
-                row1 = int(predicted_px[1] + window)
-                image, origin_col, origin_row = decode_window(
-                    source, col0, row0, col1, row1
-                )
-                refined = refine_centroid(
-                    image,
-                    origin_col,
-                    origin_row,
-                    predicted_px,
-                    half_window,
-                    is_teal_grid,
-                )
-                if refined is None:
-                    raise ValueError(
-                        f"{navaid.id!r}: no teal grid line found near predicted "
-                        f"corner {name!r} ({predicted_px!r}) -- the rough affine's "
-                        "own error may exceed this corner's search window"
-                    )
-                corner_points.append(
-                    ControlPoint(
-                        id=f"{navaid.id}_corner_{name}",
-                        kind="utm",
-                        px=(refined[0], refined[1]),
-                        xz=corner_xz,
-                        xz_source="utm_forced_zone",
-                        px_source="auto_centroid",
-                        role="fit",
-                        uncertainty_m=corner_uncertainty_m,
-                    )
-                )
-
-            fit = fit_local_grid_square(
-                corner_points, navaid.px, navaid.xz, metres_per_px
-            )
-            results.append(
-                {
-                    "id": navaid.id,
-                    "label": navaid.label,
-                    "sheet": chartfit_solve.sheet_id_for_px(navaid.px),
-                    "navaid_px": list(navaid.px),
-                    "corner_residuals_m": {
-                        pr.point_id: pr.residual_m
-                        for pr in fit.corner_residuals.per_point
-                    },
-                    "corner_residual_median_m": fit.corner_residuals.overall.median_m,
-                    "corner_residual_max_m": fit.corner_residuals.overall.max_m,
-                    "predicted_xz": list(fit.predicted_xz),
-                    "actual_xz": list(fit.actual_xz),
-                    "residual_dx_m": fit.residual_dx_m,
-                    "residual_dz_m": fit.residual_dz_m,
-                    "residual_m": fit.residual_m,
-                    "residual_bearing_deg": fit.residual_bearing_deg,
-                }
-            )
-    finally:
-        source.reader.close()
-
-    # Reuse `gate_verdict` (U6) against a `ResidualReport` built from this
-    # run's own numbers -- it only reads `report.overall` and each
-    # `PointResidual`'s `sheet`, never `predicted_px`/`actual_px`, so a
-    # placeholder pair there is harmless (this report's own residual is in
-    # x/z metres, not a chart-px pair, so those fields have no meaningful
-    # value to carry here).
-    per_point = [
-        chartfit_solve.PointResidual(
-            point_id=r["id"],
-            kind="navaid",
-            sheet=r["sheet"],
-            predicted_px=(0.0, 0.0),
-            actual_px=(0.0, 0.0),
-            residual_m=r["residual_m"],
-        )
-        for r in results
-    ]
-    report = chartfit_solve.ResidualReport(
-        per_point=per_point,
-        overall=chartfit_solve.ResidualStats.from_values(
-            [r["residual_m"] for r in results]
-        ),
-        by_sheet={},
-        by_kind={},
-    )
-    verdict = gate_verdict(
-        report,
-        median_threshold_m=median_threshold_m,
-        max_threshold_m=max_threshold_m,
-        min_points=min_points,
-        min_sheets=min_sheets,
-    )
-
-    output = {
-        "verdict": {
-            "passed": verdict.passed,
-            "reason": verdict.reason,
-            "median_m": verdict.median_m,
-            "max_m": verdict.max_m,
-            "n_points": verdict.n_points,
-            "n_sheets": verdict.n_sheets,
-        },
-        "per_navaid": results,
-    }
-    report_out.write_text(json.dumps(output, indent=2))
-    if svg_out is not None:
-        svg_out.write_text(render_local_gate_svg(results, verdict))
-    return output
-
-
-def render_local_gate_svg(
-    results: list[dict[str, Any]], verdict: chartfit_solve.GateVerdict
-) -> str:
-    """An SVG of each navaid's residual vector over the chart's outline --
-    outline and sheet grid only, never chart imagery (root `CLAUDE.md`).
-    Direction comes from `residual_bearing_deg` under this project's chart
-    px axes (+z/east is +col/right, +x/north is -row/up -- the same
-    convention every `apply_affine` caller here already uses); magnitude
-    from `residual_m`. Neither is to the mosaic's own scale -- both are
-    exaggerated so a ~30-150m residual is visible on a 400px canvas, same
-    convention as `render_residual_svg`."""
-    mosaic_px = 32768
-    scale = 400.0 / mosaic_px
-    canvas = 400
-    vector_scale = 40.0
-
-    parts: list[str] = [
-        (
-            f'<svg xmlns="http://www.w3.org/2000/svg" '
-            f'viewBox="0 0 {canvas + 40} {canvas + 90}" '
-            f'font-family="monospace" font-size="10">'
-        ),
-        (
-            f'<rect x="20" y="20" width="{canvas}" height="{canvas}" '
-            'fill="none" stroke="black" stroke-width="2"/>'
-        ),
-    ]
-    for i in range(1, 4):
-        pos = 20 + canvas * i / 4
-        parts.append(
-            f'<line x1="{pos:.1f}" y1="20" x2="{pos:.1f}" y2="{20 + canvas}" '
-            'stroke="lightgray" stroke-width="1"/>'
-        )
-        parts.append(
-            f'<line x1="20" y1="{pos:.1f}" x2="{20 + canvas}" y2="{pos:.1f}" '
-            'stroke="lightgray" stroke-width="1"/>'
-        )
-
-    for r in results:
-        px_x = 20 + r["navaid_px"][0] * scale
-        px_y = 20 + r["navaid_px"][1] * scale
-        bearing_rad = math.radians(r["residual_bearing_deg"])
-        d_col = math.sin(bearing_rad)
-        d_row = -math.cos(bearing_rad)
-        arrow_len = min(vector_scale, r["residual_m"] / 5.0 + 4.0)
-        ex = px_x + d_col * arrow_len
-        ey = px_y + d_row * arrow_len
-        colour = (
-            "green"
-            if r["residual_m"] <= 100.0
-            else "orange"
-            if r["residual_m"] <= 200.0
-            else "red"
-        )
-        parts.append(
-            f'<circle cx="{px_x:.1f}" cy="{px_y:.1f}" r="2.5" fill="{colour}"/>'
-        )
-        parts.append(
-            f'<line x1="{px_x:.1f}" y1="{px_y:.1f}" x2="{ex:.1f}" y2="{ey:.1f}" '
-            f'stroke="{colour}" stroke-width="1.5" marker-end="url(#arrow)"/>'
-        )
-
-    verdict_colour = "green" if verdict.passed else "red"
-    parts.append(
-        '<defs><marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" '
-        'orient="auto"><path d="M0,0 L6,3 L0,6 Z"/></marker></defs>'
-    )
-    parts.append(
-        f'<text x="20" y="{canvas + 40}">median={verdict.median_m:.1f}m '
-        f"max={verdict.max_m:.1f}m n={verdict.n_points} sheets={verdict.n_sheets}</text>"
-    )
-    parts.append(
-        f'<text x="20" y="{canvas + 56}" fill="{verdict_colour}">'
-        f"{'PASS' if verdict.passed else 'FAIL'}: {verdict.reason}</text>"
-    )
-    parts.append("</svg>")
-    return "\n".join(parts)
-
-
-# --------------------------------------------------------------------------
-# `grid100-gate`: Stage 2c, U8 gate run 3 (2026-12-10). Gate run 2
-# (`local-gate` above) assumed the printed grid is a network of 10km UTM
-# squares; measured directly against the real installed Aleppo sheet, it
-# is not -- the teal grid is 100km lines only (crossings labelled with the
-# four 100km square IDs, e.g. BA/CA/BV/CV), with 10km positions marked as
-# short ticks along those lines (stage2-gate-report-run2.md; confirmed by
-# a direct per-row teal-pixel-count scan along the real vertical line
-# through Aleppo's own 100km crossing: a baseline of 2-4 matched pixels
-# with repeated ~310px (~9.9-10.0km) spaced spikes up to 20-160 pixels).
-# --------------------------------------------------------------------------
-
-#: The measured spacing between ticks along a printed 100km square's own
-#: edge -- confirmed above, not assumed (plan: "determine the tick
-#: interval yourself"). A different chart series would need its own
-#: measurement, same as everything else under `research/`.
-GRID100_TICK_STEP_M = 10_000.0
-
-
-def locate_point_on_line(
-    source: ChartSource,
-    axis: Literal["vertical", "horizontal"],
-    predicted_px: tuple[float, float],
-    along_search_px: int,
-    cross_half_width_px: int,
-    classifier: Any,
-    min_peak_matches: int = 15,
-    peak_prominence_factor: float = 4.0,
-) -> tuple[float, float, int] | None:
-    """Locate one point already known to sit on a printed grid line -- a
-    100km corner crossing or a 10km tick along one of its edges -- near
-    `predicted_px`, by a density-peak scan *along* the line rather than
-    `refine_centroid`'s 2D weighted centroid over one big window. That
-    2D centroid was found unreliable against a thin tick
-    (stage2-gate-report-run2.md problem 2: an unrelated nearby teal
-    feature -- a stream, a label box edge -- pulled a big window's
-    centroid off the true line, with no signal anything had gone
-    wrong). Scanning a narrow `cross_half_width_px`-wide band and
-    looking for *which row/column along it* has unusually many matched
-    pixels is far less exposed to that: a tick's own perpendicular dash
-    is the only thing that widens one row's count well above the plain
-    line's 2-4px baseline (module note above).
-
-    `axis='vertical'`: the line runs along rows at a roughly fixed
-    column (so this scans rows); `'horizontal'`: a roughly fixed row
-    (scans columns). `along_search_px` should stay inside half the real
-    spacing between two such points on the line, so at most one true
-    peak can fall in range -- `cmd_grid100_gate` seeds a tick's guess by
-    interpolating between its edge's own two already-measured corners
-    (near-exact, since a printed grid edge is drawn straight), so a
-    modest search window is enough; a corner's own guess is seeded
-    across the whole 100km square instead and needs a larger one.
-
-    Returns `None` -- never a confident wrong number -- if the
-    strongest candidate row/column does not clear both
-    `min_peak_matches` and `peak_prominence_factor` times the window's
-    own median count: a window with no detectable tick, not a
-    low-confidence guess at one. On a hit, a final small, tightly-bound
-    `refine_centroid` around the located peak gives the sub-pixel
-    position on both axes -- safe from off-line contamination because
-    it is now centred on an already-located true crossing, not on the
-    original guess."""
-    col_c, row_c = predicted_px
-    if axis == "vertical":
-        col0, col1 = col_c - cross_half_width_px, col_c + cross_half_width_px
-        row0, row1 = row_c - along_search_px, row_c + along_search_px
-    else:
-        col0, col1 = col_c - along_search_px, col_c + along_search_px
-        row0, row1 = row_c - cross_half_width_px, row_c + cross_half_width_px
-    image, origin_col, origin_row = decode_window(
-        source, max(0, int(col0)), max(0, int(row0)), int(col1), int(row1)
-    )
-    pixels = image.load()
-    assert pixels is not None
-    width, height = image.size
-
-    along_len = height if axis == "vertical" else width
-    cross_len = width if axis == "vertical" else height
-    counts = [0] * along_len
-    for along in range(along_len):
-        for cross in range(cross_len):
-            x, y = (cross, along) if axis == "vertical" else (along, cross)
-            r, g, b = cast("tuple[int, int, int]", pixels[x, y])
-            if classifier(r, g, b):
-                counts[along] += 1
-
-    if not counts:
-        return None
-    peak_idx = max(range(len(counts)), key=lambda i: counts[i])
-    peak_count = counts[peak_idx]
-    baseline = statistics.median(counts)
-    threshold = max(float(min_peak_matches), baseline * peak_prominence_factor)
-    if peak_count < threshold:
-        return None
-
-    guess = (
-        (col_c, float(origin_row + peak_idx))
-        if axis == "vertical"
-        else (float(origin_col + peak_idx), row_c)
-    )
-    refine_half = max(10, cross_half_width_px // 4)
-    window = refine_half + 10
-    refine_image, r_origin_col, r_origin_row = decode_window(
-        source,
-        max(0, int(guess[0] - window)),
-        max(0, int(guess[1] - window)),
-        int(guess[0] + window),
-        int(guess[1] + window),
-    )
-    return refine_centroid(
-        refine_image,
-        r_origin_col,
-        r_origin_row,
-        guess,
-        refine_half,
-        classifier,
-        min_matches=5,
-    )
-
-
-def _edge_tick_xz(
-    terrain: str,
-    zone: int,
-    north: bool,
-    e0: float,
-    n0: float,
-    size_m: float,
-    step_m: float,
-    fixed_is_easting: bool,
-    fixed_value: float,
-) -> list[tuple[float, float]]:
-    """Every interior tick's exact DCS `(x, z)` along one edge of a
-    `size_m` square -- `fixed_is_easting=True`: the edge runs
-    north-south at constant easting `fixed_value` (a vertical printed
-    line, northing varies `n0..n0+size_m`); `False`: constant northing
-    (a horizontal line, easting varies `e0..e0+size_m`). Excludes the
-    two endpoints (`k=0` and the far corner) -- those are the square's
-    own corners, measured separately by `cmd_grid100_gate`."""
-    n_ticks = int(size_m / step_m) - 1
-    out = []
-    for k in range(1, n_ticks + 1):
-        v = k * step_m
-        easting, northing = (
-            (fixed_value, n0 + v) if fixed_is_easting else (e0 + v, fixed_value)
-        )
-        lat, lon = utm_to_wgs84(zone, north, easting, northing)
-        out.append(wgs84_to_dcs(terrain, lat, lon))
-    return out
-
-
-def _anchor_predicted_px(
-    navaid_xz: tuple[float, float],
-    navaid_px: tuple[float, float],
-    rough_affine: AffineParams,
-    target_xz: tuple[float, float],
-) -> tuple[float, float]:
-    """Predict `target_xz`'s chart px by anchoring relative to
-    `navaid_px` through `rough_affine`'s linear (scale/rotation) part
-    only -- never its absolute translation, which gate run 1 found
-    drifts with distance from its own anchor points (`stage2-gate-
-    report.md`). Used for every 100km corner, and (gate run 3's own
-    finding, `_build_square_fit`'s docstring) for a tick along a
-    north-south ('vertical') edge."""
-    dx = target_xz[0] - navaid_xz[0]
-    dz = target_xz[1] - navaid_xz[1]
-    return (
-        navaid_px[0] + rough_affine.a * dx + rough_affine.b * dz,
-        navaid_px[1] + rough_affine.d * dx + rough_affine.e * dz,
-    )
-
-
-def _build_square_fit(
-    source: ChartSource,
-    terrain: str,
-    zone: int,
-    north: bool,
-    e0: float,
-    n0: float,
-    navaid: Point,
-    rough_affine: AffineParams,
-    corner_half_window: int,
-    corner_uncertainty_m: float,
-    tick_cross_half_width: int,
-    tick_along_search: int,
-    tick_uncertainty_m: float,
-    tick_step_m: float,
-    metres_per_px: float,
-    holdout_every: int,
-) -> dict[str, Any]:
-    """Build and validate one printed 100km square's chart<->DCS fit:
-    measure its 4 corners (seeded across the whole square via
-    `_anchor_predicted_px`), then locate each edge's own ticks with
-    `locate_point_on_line`.
-
-    **The two edge directions need different seeding, measured, not
-    assumed:** a south/north edge's (`fixed_is_easting=False`) interior
-    ticks are seeded by interpolating between its own two corners'
-    *measured* px -- safe, because the printed line is close to
-    straight in that direction (gate run 1's own finding: good
-    column/longitude agreement). A west/east edge's
-    (`fixed_is_easting=True`) ticks are instead seeded the same way as
-    the corners, `_anchor_predicted_px` directly off the navaid --
-    corner-to-corner interpolation along *that* direction was tried
-    first and found to drift 20-45px off the true line at an edge's
-    midpoint, growing with distance from each corner (gate run 1's
-    meridian-convergence effect again, this time visible within one
-    100km edge rather than only across the whole mosaic); seeded
-    directly off the navaid instead, the same ticks were found at
-    least as precisely, within the same search window. Returns
-    `{"error": str}` on any corner this run could not find (too few
-    points to even attempt a square), or `{"result": SquareFitResult,
-    "n_ticks_found": int}` on success -- `fit_square_with_holdout`
-    itself may still report an unvalidated (`not .chosen.sane`) result,
-    which the caller decides what to do with, same convention as every
-    other gate step here."""
-    size_m = 100_000.0
-    corners_utm = containing_utm_square(e0, n0, size_m=size_m)
-
-    corner_points: dict[str, ControlPoint] = {}
-    for name, (c_easting, c_northing) in corners_utm.items():
-        c_lat, c_lon = utm_to_wgs84(zone, north, c_easting, c_northing)
-        c_xz = wgs84_to_dcs(terrain, c_lat, c_lon)
-        assert navaid.px is not None  # caller's own precondition
-        predicted_px = _anchor_predicted_px(navaid.xz, navaid.px, rough_affine, c_xz)
-        window = corner_half_window + 20
-        col0 = max(0, int(predicted_px[0] - window))
-        row0 = max(0, int(predicted_px[1] - window))
-        col1 = int(predicted_px[0] + window)
-        row1 = int(predicted_px[1] + window)
-        image, origin_col, origin_row = decode_window(source, col0, row0, col1, row1)
-        refined = refine_centroid(
-            image,
-            origin_col,
-            origin_row,
-            predicted_px,
-            corner_half_window,
-            is_teal_grid,
-        )
-        if refined is None:
-            return {
-                "error": (
-                    f"no teal grid crossing found near predicted corner "
-                    f"{name!r} ({predicted_px!r}) for square {int(e0)}_{int(n0)}"
-                )
-            }
-        corner_points[name] = ControlPoint(
-            id=f"square_{int(e0)}_{int(n0)}_corner_{name}",
-            kind="utm",
-            px=(refined[0], refined[1]),
-            xz=c_xz,
-            xz_source="utm_forced_zone",
-            px_source="auto_centroid",
-            role="fit",
-            uncertainty_m=corner_uncertainty_m,
-        )
-
-    tick_points: list[ControlPoint] = []
-    edges: list[tuple[str, str, str, bool, float]] = [
-        ("west", "sw", "nw", True, corners_utm["sw"][0]),
-        ("east", "se", "ne", True, corners_utm["se"][0]),
-        ("south", "sw", "se", False, corners_utm["sw"][1]),
-        ("north", "nw", "ne", False, corners_utm["nw"][1]),
-    ]
-    for edge_name, near_name, far_name, fixed_is_easting, fixed_value in edges:
-        near, far = corner_points[near_name], corner_points[far_name]
-        axis: Literal["vertical", "horizontal"] = (
-            "vertical" if fixed_is_easting else "horizontal"
-        )
-        tick_xz_list = _edge_tick_xz(
-            terrain,
-            zone,
-            north,
-            e0,
-            n0,
-            size_m,
-            tick_step_m,
-            fixed_is_easting,
-            fixed_value,
-        )
-        n_ticks = len(tick_xz_list)
-        for k, tick_xz in enumerate(tick_xz_list, start=1):
-            if fixed_is_easting:
-                # West/east edge: corner-to-corner interpolation drifts
-                # off the true line here (docstring above) -- anchor
-                # directly off the navaid instead, same as a corner.
-                assert navaid.px is not None  # caller's own precondition
-                predicted_px = _anchor_predicted_px(
-                    navaid.xz, navaid.px, rough_affine, tick_xz
-                )
-            else:
-                frac = k / (n_ticks + 1)
-                predicted_px = (
-                    near.px[0] + frac * (far.px[0] - near.px[0]),
-                    near.px[1] + frac * (far.px[1] - near.px[1]),
-                )
-            located = locate_point_on_line(
-                source,
-                axis,
-                predicted_px,
-                tick_along_search,
-                tick_cross_half_width,
-                is_teal_grid,
-            )
-            if located is None:
-                continue  # this run couldn't find it -- skipped, not guessed
-            tick_points.append(
-                ControlPoint(
-                    id=f"square_{int(e0)}_{int(n0)}_{edge_name}_tick_{k}",
-                    kind="utm",
-                    px=(located[0], located[1]),
-                    xz=tick_xz,
-                    xz_source="utm_forced_zone",
-                    px_source="auto_centroid",
-                    role="fit",
-                    uncertainty_m=tick_uncertainty_m,
-                )
-            )
-
-    if len(tick_points) < 3:
-        return {
-            "error": (
-                f"only {len(tick_points)} ticks found across all 4 edges of "
-                f"square {int(e0)}_{int(n0)} -- cannot validate"
-            )
-        }
-    try:
-        result = fit_square_with_holdout(
-            list(corner_points.values()),
-            tick_points,
-            metres_per_px,
-            holdout_every=holdout_every,
-        )
-    except ValueError as exc:
-        return {"error": str(exc)}
-    return {"result": result, "n_ticks_found": len(tick_points)}
-
-
-def cmd_grid100_gate(
-    navaids_in: Path,
-    rough_affine_in: Path,
-    dcs_install: Path,
-    terrain: str,
-    tier_label: str,
-    corner_half_window: int,
-    corner_uncertainty_m: float,
-    tick_cross_half_width: int,
-    tick_along_search: int,
-    tick_uncertainty_m: float,
-    tick_step_m: float,
-    metres_per_px: float,
-    holdout_every: int,
-    median_threshold_m: float,
-    max_threshold_m: float,
-    min_points: int,
-    min_sheets: int,
-    report_out: Path,
-    svg_out: Path | None,
-) -> dict[str, Any]:
-    """Stage 2c gate, U8 100km-square method (gate run 3): for each
-    `navaids_in` point (already carrying its own measured chart `px`),
-    builds and validates its containing printed 100km square's own fit
-    (`_build_square_fit`, cached per square so navaids sharing one square
-    reuse the same corners/ticks), then reports the navaid's own residual
-    against it (`fit_navaid_against_square`) -- only once that square's
-    held-out tick residual looks sane (`SquareFitResult.chosen.sane`).
-    Every navaid is reported, including ones whose square could not be
-    built or did not validate -- as `{"error": str}`, never silently
-    dropped from the output; the final `gate_verdict` is computed only
-    over the navaids that did validate, same as `local-gate`'s own
-    convention of never reporting a verdict built from an untrustworthy
-    number."""
-    navaids = load_points(navaids_in)
-    rough_affine = _affine_from_dict(json.loads(rough_affine_in.read_text()))
-    source = open_chart_source(dcs_install, terrain, tier_label)
-
-    results: list[dict[str, Any]] = []
-    square_cache: dict[tuple[int, int, int], dict[str, Any]] = {}
-    try:
-        for navaid in navaids:
-            if navaid.px is None:
-                raise ValueError(f"{navaid.id!r} has no measured px -- cannot gate it")
-            lat, lon = dcs_to_wgs84(terrain, navaid.xz[0], navaid.xz[1])
-            zone = _utm_zone(lat, lon)
-            north = lat >= 0.0
-            easting, northing = wgs84_to_utm(lat, lon, zone=zone)
-            e0 = (easting // 100_000.0) * 100_000.0
-            n0 = (northing // 100_000.0) * 100_000.0
-            square_key = (zone, int(e0), int(n0))
-
-            if square_key not in square_cache:
-                square_cache[square_key] = _build_square_fit(
-                    source,
-                    terrain,
-                    zone,
-                    north,
-                    e0,
-                    n0,
-                    navaid,
-                    rough_affine,
-                    corner_half_window,
-                    corner_uncertainty_m,
-                    tick_cross_half_width,
-                    tick_along_search,
-                    tick_uncertainty_m,
-                    tick_step_m,
-                    metres_per_px,
-                    holdout_every,
-                )
-            cached = square_cache[square_key]
-            if "error" in cached:
-                results.append(
-                    {"id": navaid.id, "label": navaid.label, "error": cached["error"]}
-                )
-                continue
-            square_result = cast("chartfit_solve.SquareFitResult", cached["result"])
-            fit = fit_navaid_against_square(square_result, navaid.px, navaid.xz)
-            results.append(
-                {
-                    "id": navaid.id,
-                    "label": navaid.label,
-                    "sheet": chartfit_solve.sheet_id_for_px(navaid.px),
-                    "square": f"{int(e0)}_{int(n0)}",
-                    "square_degree": square_result.chosen.degree,
-                    "square_holdout_median_m": square_result.chosen.holdout_median_m,
-                    "square_holdout_max_m": square_result.chosen.holdout_max_m,
-                    "square_n_ticks_used": square_result.chosen.n_train - 4,
-                    "square_sane": square_result.chosen.sane,
-                    "navaid_px": list(navaid.px),
-                    "predicted_xz": list(fit.predicted_xz),
-                    "actual_xz": list(fit.actual_xz),
-                    "residual_dx_m": fit.residual_dx_m,
-                    "residual_dz_m": fit.residual_dz_m,
-                    "residual_m": fit.residual_m,
-                    "residual_bearing_deg": fit.residual_bearing_deg,
-                }
-            )
-    finally:
-        source.reader.close()
-
-    trustworthy = [
-        r for r in results if "error" not in r and cast("bool", r["square_sane"])
-    ]
-    per_point = [
-        chartfit_solve.PointResidual(
-            point_id=cast("str", r["id"]),
-            kind="navaid",
-            sheet=cast("str", r["sheet"]),
-            predicted_px=(0.0, 0.0),
-            actual_px=(0.0, 0.0),
-            residual_m=cast("float", r["residual_m"]),
-        )
-        for r in trustworthy
-    ]
-    report = chartfit_solve.ResidualReport(
-        per_point=per_point,
-        overall=chartfit_solve.ResidualStats.from_values(
-            [cast("float", r["residual_m"]) for r in trustworthy]
-        ),
-        by_sheet={},
-        by_kind={},
-    )
-    verdict = gate_verdict(
-        report,
-        median_threshold_m=median_threshold_m,
-        max_threshold_m=max_threshold_m,
-        min_points=min_points,
-        min_sheets=min_sheets,
-    )
-
-    output = {
-        "verdict": {
-            "passed": verdict.passed,
-            "reason": verdict.reason,
-            "median_m": verdict.median_m,
-            "max_m": verdict.max_m,
-            "n_points": verdict.n_points,
-            "n_sheets": verdict.n_sheets,
-        },
-        "n_navaids_input": len(navaids),
-        "n_navaids_trustworthy": len(trustworthy),
-        "per_navaid": results,
-    }
-    report_out.write_text(json.dumps(output, indent=2))
-    if svg_out is not None:
-        svg_out.write_text(render_local_gate_svg(trustworthy, verdict))
-    return output
-
-
-# --------------------------------------------------------------------------
 # CLI.
 # --------------------------------------------------------------------------
 
@@ -2088,7 +1303,7 @@ def render_navaid_gate_svg(
     verdict: chartfit_solve.GateVerdict,
     sheets: list[dict[str, Any]],
 ) -> str:
-    """Like `render_local_gate_svg`, but over the *paper sheets' own
+    """Like `render_residual_svg`, but over the *paper sheets' own
     outlines* (plan: "an SVG of residual vectors over sheet outlines"),
     not a generic mosaic-sized square -- each `sheets[]` entry's
     `outline` (`chartlines.build_results`'s own loops, chart px) drawn
@@ -2343,6 +1558,122 @@ def cmd_navaid_gate_report(
     return output
 
 
+# --------------------------------------------------------------------------
+# `fit-points`: Stage 2.6 -- repairs the Stage 5 desk check
+# (`send_test_sheet.py --fit-check`), which reads a points file that
+# nothing has written since U12 moved fits out of the repo and the
+# paper-sheet pipeline replaced the single global/per-sheet points
+# file `solve`/`accept` used.
+# --------------------------------------------------------------------------
+
+
+def _fit_xz_bounds(fit: Any) -> tuple[float, float, float, float]:
+    """`fit`'s own DCS x/z bounding box, from every piece's
+    `x_min`/`x_max`/`z_min`/`z_max` -- `AffinePiece` and `PolyPiece`
+    (`chartfit.py`) both carry these four fields under the same names,
+    so this needs no `isinstance` dispatch on which kind a piece is."""
+    xs = [p.x_min for p in fit.pieces] + [p.x_max for p in fit.pieces]
+    zs = [p.z_min for p in fit.pieces] + [p.z_max for p in fit.pieces]
+    return min(xs), max(xs), min(zs), max(zs)
+
+
+def _fit_latlon_search_box(fit: Any, terrain: str) -> tuple[float, float, float, float]:
+    """A lat/lon box guaranteed to cover `fit`'s own DCS x/z extent, for
+    `generate_graticule_crossings` to search over -- found by mapping
+    the x/z bounding box's own corners through `dcs_to_wgs84` and
+    padding by a degree, since the box's corners are not themselves the
+    extremal lat/lon under a rotated projection (the search only needs
+    to be wide enough; `cmd_fit_points` filters to what the fit
+    actually covers afterwards)."""
+    x_min, x_max, z_min, z_max = _fit_xz_bounds(fit)
+    lats = []
+    lons = []
+    for x in (x_min, x_max):
+        for z in (z_min, z_max):
+            lat, lon = dcs_to_wgs84(terrain, x, z)
+            lats.append(lat)
+            lons.append(lon)
+    return min(lats) - 1.0, max(lats) + 1.0, min(lons) - 1.0, max(lons) + 1.0
+
+
+def _latlon_label(lat: float, lon: float) -> str:
+    lat_dir = "N" if lat >= 0.0 else "S"
+    lon_dir = "E" if lon >= 0.0 else "W"
+    return f"grid:{abs(lat):g}{lat_dir}_{abs(lon):g}{lon_dir}"
+
+
+def cmd_fit_points(
+    fit_path: Path,
+    dcs_install: Path,
+    out_path: Path,
+    graticule_step_deg: float,
+) -> list[dict[str, Any]]:
+    """Writes `out_path` as a list of `{id, kind, role: "acceptance",
+    dcs_x, dcs_z}` records -- the minimal shape `send_test_sheet.py
+    --fit-check` reads (it only looks at `role`/`dcs_x`/`dcs_z`, and
+    draws `id` as the on-chart label, so the two kinds below stay
+    visually distinguishable without a separate legend).
+
+    Two kinds, both restricted to what `--fit` actually covers
+    (`xz_to_px` is not `None`) -- an off-chart point is left out, never
+    guessed at:
+    - every whole-degree lat/lon crossing, converted through
+      `dcs_coords` -- this is what directly exercises the per-cell
+      graticule fit, which is where the ~100 m accuracy claim rests
+      (U21), labelled `grid:<lat><N|S>_<lon><E|W>`;
+    - every navaid-gate beacon, read live from the installed
+      `beacons.lua` (`navaid_beacons.py`, never a static list) --
+      the same coarse check `navaid-gate` itself runs, labelled
+      `navaid:<ring id>`.
+    """
+    fit = load_fit(fit_path)
+    terrain = fit.terrain
+    lat_min, lat_max, lon_min, lon_max = _fit_latlon_search_box(fit, terrain)
+
+    records: list[dict[str, Any]] = []
+    for lat, lon in generate_graticule_crossings(
+        lat_min, lat_max, lon_min, lon_max, graticule_step_deg
+    ):
+        x, z = xz_for_graticule(terrain, lat, lon)
+        if fit.xz_to_px(x, z) is None:
+            continue
+        records.append(
+            {
+                "id": _latlon_label(lat, lon),
+                "kind": "graticule",
+                "role": "acceptance",
+                "dcs_x": x,
+                "dcs_z": z,
+            }
+        )
+
+    beacons_path = navaid_beacons.beacons_lua_path(dcs_install, terrain)
+    candidates = navaid_beacons.gate_candidates(
+        navaid_beacons.parse_beacons_lua(beacons_path)
+    )
+    for ring_id, beacon in navaid_beacons.gate_ring_ids(candidates):
+        if fit.xz_to_px(beacon.x, beacon.z) is None:
+            continue
+        records.append(
+            {
+                "id": f"navaid:{ring_id}",
+                "kind": "navaid",
+                "role": "acceptance",
+                "dcs_x": beacon.x,
+                "dcs_z": beacon.z,
+            }
+        )
+
+    out_path.write_text(json.dumps(records, indent=2), encoding="utf-8")
+    n_grid = sum(1 for r in records if r["kind"] == "graticule")
+    n_navaid = len(records) - n_grid
+    print(
+        f"fit-points: {n_grid} graticule crossing(s), {n_navaid} navaid(s) "
+        f"-> {out_path}"
+    )
+    return records
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -2402,43 +1733,6 @@ def _build_parser() -> argparse.ArgumentParser:
     accept.add_argument("--min-sheets", type=int, default=4)
     accept.add_argument("--report-out", type=Path, required=True)
     accept.add_argument("--svg-out", type=Path, default=None)
-
-    local_gate = sub.add_parser("local-gate")
-    local_gate.add_argument("--navaids", type=Path, required=True)
-    local_gate.add_argument("--rough-affine", type=Path, required=True)
-    local_gate.add_argument("--dcs-install", type=Path, required=True)
-    local_gate.add_argument("--terrain", default="Syria")
-    local_gate.add_argument("--tier", default="32m")
-    local_gate.add_argument("--half-window", type=int, default=40)
-    local_gate.add_argument("--corner-uncertainty-m", type=float, default=64.0)
-    local_gate.add_argument("--metres-per-px", type=float, default=32.0)
-    local_gate.add_argument("--median-threshold-m", type=float, default=100.0)
-    local_gate.add_argument("--max-threshold-m", type=float, default=200.0)
-    local_gate.add_argument("--min-points", type=int, default=12)
-    local_gate.add_argument("--min-sheets", type=int, default=4)
-    local_gate.add_argument("--report-out", type=Path, required=True)
-    local_gate.add_argument("--svg-out", type=Path, default=None)
-
-    grid100_gate = sub.add_parser("grid100-gate")
-    grid100_gate.add_argument("--navaids", type=Path, required=True)
-    grid100_gate.add_argument("--rough-affine", type=Path, required=True)
-    grid100_gate.add_argument("--dcs-install", type=Path, required=True)
-    grid100_gate.add_argument("--terrain", default="Syria")
-    grid100_gate.add_argument("--tier", default="32m")
-    grid100_gate.add_argument("--corner-half-window", type=int, default=150)
-    grid100_gate.add_argument("--corner-uncertainty-m", type=float, default=64.0)
-    grid100_gate.add_argument("--tick-cross-half-width", type=int, default=100)
-    grid100_gate.add_argument("--tick-along-search", type=int, default=150)
-    grid100_gate.add_argument("--tick-uncertainty-m", type=float, default=64.0)
-    grid100_gate.add_argument("--tick-step-m", type=float, default=GRID100_TICK_STEP_M)
-    grid100_gate.add_argument("--metres-per-px", type=float, default=32.0)
-    grid100_gate.add_argument("--holdout-every", type=int, default=3)
-    grid100_gate.add_argument("--median-threshold-m", type=float, default=100.0)
-    grid100_gate.add_argument("--max-threshold-m", type=float, default=200.0)
-    grid100_gate.add_argument("--min-points", type=int, default=12)
-    grid100_gate.add_argument("--min-sheets", type=int, default=4)
-    grid100_gate.add_argument("--report-out", type=Path, required=True)
-    grid100_gate.add_argument("--svg-out", type=Path, default=None)
 
     calibrate = sub.add_parser("calibrate")
     calibrate_mode = calibrate.add_mutually_exclusive_group(required=True)
@@ -2519,6 +1813,12 @@ def _build_parser() -> argparse.ArgumentParser:
     navaid_gate.add_argument("--report-out", type=Path, default=None)
     navaid_gate.add_argument("--svg-out", type=Path, default=None)
 
+    fit_points = sub.add_parser("fit-points")
+    fit_points.add_argument("--fit", type=Path, required=True)
+    fit_points.add_argument("--dcs-install", type=Path, required=True)
+    fit_points.add_argument("--out", type=Path, required=True)
+    fit_points.add_argument("--graticule-step-deg", type=float, default=1.0)
+
     return parser
 
 
@@ -2577,47 +1877,6 @@ def main(argv: list[str] | None = None) -> None:
             args.solved,
             args.features,
             args.metres_per_px,
-            args.median_threshold_m,
-            args.max_threshold_m,
-            args.min_points,
-            args.min_sheets,
-            args.report_out,
-            args.svg_out,
-        )
-        print(json.dumps(result["verdict"], indent=2))
-    elif args.command == "local-gate":
-        result = cmd_local_gate(
-            args.navaids,
-            args.rough_affine,
-            args.dcs_install,
-            args.terrain,
-            args.tier,
-            args.half_window,
-            args.corner_uncertainty_m,
-            args.metres_per_px,
-            args.median_threshold_m,
-            args.max_threshold_m,
-            args.min_points,
-            args.min_sheets,
-            args.report_out,
-            args.svg_out,
-        )
-        print(json.dumps(result["verdict"], indent=2))
-    elif args.command == "grid100-gate":
-        result = cmd_grid100_gate(
-            args.navaids,
-            args.rough_affine,
-            args.dcs_install,
-            args.terrain,
-            args.tier,
-            args.corner_half_window,
-            args.corner_uncertainty_m,
-            args.tick_cross_half_width,
-            args.tick_along_search,
-            args.tick_uncertainty_m,
-            args.tick_step_m,
-            args.metres_per_px,
-            args.holdout_every,
             args.median_threshold_m,
             args.max_threshold_m,
             args.min_points,
@@ -2693,6 +1952,8 @@ def main(argv: list[str] | None = None) -> None:
                 args.svg_out,
             )
             print(json.dumps(result["verdict"], indent=2))
+    elif args.command == "fit-points":
+        cmd_fit_points(args.fit, args.dcs_install, args.out, args.graticule_step_deg)
 
 
 if __name__ == "__main__":

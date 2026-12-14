@@ -6,8 +6,9 @@ north / `y` east, with `y` renamed `z` once in `sheets.py`'s
 holds no lat/lon and imports neither `pyproj` nor `dcs_coords` -- the
 runtime viewer's one dependency stays Pillow (plan "Settled by this
 plan": "the runtime viewer does not import the shared library"). Lat/lon
-and MGRS are needed only to *build* a fit (the offline `fit_chart.py`
-tool, Stage 2, not yet written), from the printed graticule and grid.
+and MGRS are needed only to *build* a fit -- the offline `fit_chart.py`
+tool, which runs in WSL with `dcs_coords`/pyproj on its own path, never
+the server's -- from the printed graticule and grid.
 
 The fit model is one or more pieces, each valid over its own region in
 DCS x/z. Stage 2's grid fit (2b) wrote a single `AffinePiece` covering
@@ -17,8 +18,8 @@ per-cell Coons-patch fit (`paper_sheets.CellModel`) -- a plain affine
 cannot approximate that patch's own bow terms to the plan's 5 m bar
 (`PolyPiece`'s own docstring), so a piece is a pair of independently-fit
 bivariate polynomials instead, forward and inverse never one derived by
-inverting the other (same reasoning as `chartfit_solve.PolyModel`: a
-degree > 1 2D map has no closed-form inverse in general). Both piece
+inverting the other (a degree > 1 2D map has no closed-form inverse in
+general). Both piece
 kinds share one 4-method interface (`Piece`, below) -- named "model,
 pieces, valid region, residual report" in the plan precisely so a
 denser fit slots in without a `sheets.py`/`server.py` change, which is
@@ -180,12 +181,11 @@ class PolyPiece:
     per-cell Coons patch (`paper_sheets.CellModel`): densely sampled,
     then fit as a pair of independently-fit bivariate polynomials, one
     direction each, never one derived by inverting the other (no
-    closed-form inverse for a 2D polynomial map in general -- same
-    reasoning as `chartfit_solve.PolyModel`). A plain `AffinePiece`
-    cannot stand in for this: the Coons patch's own bow term puts tens
-    of px of curvature across a single degree, far past the plan's 5 m
-    approximation-error bar for a piece (`build_runtime_pieces`'s own
-    docstring has the measured figures).
+    closed-form inverse for a 2D polynomial map in general). A plain
+    `AffinePiece` cannot stand in for this: the Coons patch's own bow
+    term puts tens of px of curvature across a single degree, far past
+    the plan's 5 m approximation-error bar for a piece
+    (`build_runtime_pieces`'s own docstring has the measured figures).
 
     Each direction's own input is normalised first (`(value - centre) /
     scale`) so the polynomial's higher-degree terms stay numerically

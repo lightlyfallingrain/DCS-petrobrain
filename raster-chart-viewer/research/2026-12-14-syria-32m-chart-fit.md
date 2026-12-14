@@ -1,0 +1,101 @@
+# Syria 32 m chart fit -- what the numbers say about accuracy, and what the navaid check actually measures
+
+2026-12-14. Findings from building and gating the first real chart<->DCS fit for Syria's 32 m
+tier (plan Stage 2/2.4b/2.5, [[RC-4]]; `plans/hq-chart-layers/plan.md` U20/U21;
+`plans/hq-chart-layers/implementation.md` "Stage 2.4 experiment" through "Resumed, 2026-12-14").
+Every number below is traceable to `implementation.md`'s own session log, cited inline. **This is
+a desk-tool finding, not a claim about Petrovich** -- no Petrobrain crew behaviour depends on this
+chart viewer (`CLAUDE.md`, "What this is"). Petrobrain is a hobby add-on for the DCS World
+flight-simulation video game; nothing here controls real hardware.
+
+## Summary
+
+- **124 1-degree cells, 107 `good`**, built into 124 runtime pieces with 0 skipped
+  (`build-fit` on the live per-cell survey, DCS 2.9.32.30490 -- "Stage 2.5 live setup, main loop").
+- **Per-cell graticule held-out residuals fit to ~23 m** (median of medians; the "Real-data check"
+  pass measured median of medians 23.1 m, p90 of medians 36.1 m, max of maxes 178.8 m across every
+  cell with a held-out side) -- this is where the fit's own accuracy claim rests (U21).
+- **Navaid gate, 19 beacons on 8 sheets: median 663 m, max 1735 m.** Fails U6's original 100 m /
+  200 m bar; **passes** U21's revised bar (median <= 1000 m, max <= 2000 m, >= 12 navaids on >= 4
+  sheets, no sheet's own navaids all missing the same way by >= 500 m and >= 0.7 of their mean
+  miss) -- re-scored 2026-12-14, no sheet shifted, nearest is `1_1` at 0.65 of the shift limit.
+- **Damascus (ABD, DAM, DAL) all miss ~700 m toward 108-118 degrees** -- consistent enough to look
+  systematic, but on a 7-navaid sheet that does not trip the shift check on its own. Open question,
+  below.
+
+## Why a single per-sheet affine failed
+
+The plan's original design (Stage 2, `solve`/`accept`) fit one 6-parameter affine per paper sheet.
+A main-loop experiment on the live clicks (`implementation.md`, "Main-loop experiment after Stage
+2.4", 2026-12-11) leave-one-line-out held out each sheet's own affine and measured:
+
+| sheet | held-out median | held-out max |
+|---|---|---|
+| 36-40N 29-32E | 108 m | 317 m |
+| 36-40N 32-39E | 146 m | 496 m |
+| 32-36N 39-42E | 118 m | 4.4 km |
+| 32-36N 30-32E | 206 m | 6.3 km |
+| 32-36N 32-39E | 227 m | 1.2 km |
+| 36-40N 39-42E | 910 m | 1.8 km |
+
+Even the largest sheets, with hundreds of control points and the off-grid near-Cyprus border
+correctly modelled as a seam, could not hold one affine better than about 110-230 m. The reading:
+**the paper itself is warped within a sheet, not just across sheet seams** -- a single 6-parameter
+transform cannot represent that distortion regardless of how well the sheet assembly and seam
+detection are done. This motivated U20: a per-1-degree-cell fit (a Coons/transfinite patch over
+each cell's own four measured bounding lines), with the paper sheet kept only as seam bookkeeping.
+The per-cell fit's held-out numbers (23 m median, above) are roughly 5-10x tighter than the best
+per-sheet affine achieved, confirming the within-sheet-warp diagnosis rather than just moving the
+same error to a smaller box.
+
+## Why the navaid gate is only a coarse check, not a measure of fit accuracy
+
+U6's original gate bar (100 m median / 200 m max) was written assuming a navaid gate validates the
+*fit*: tap where a navaid symbol prints, compare against DCS's own `beacons.lua` position, and the
+miss is the fit's error. The first live run (`implementation.md`, "Stage 2.5 navaid gate, first
+live run") instead found:
+
+- 19 navaids on 8 sheets missed by a **median of 663 m, max of 1735 m** -- several times U6's bar.
+- The misses **point every way** (mean vector only 188 m against a ~700 m spread), so this is not
+  one systematic shift of the fit that a correction could remove.
+- The per-cell graticule fit, measured independently, holds to ~23 m over the same area.
+
+Since the fit itself is accurate to ~23 m (graticule) but the navaid taps disagree by up to 1735 m
+in no consistent direction, the gap is almost certainly **where the printed 1:1M chart places a
+navaid symbol against where DCS actually places that beacon** -- a discrepancy in Eagle Dynamics'
+own data, not in this fit. AKR is the extreme case: printed about 7 km from the DCS TACAN position.
+Airfield/runway positions were considered as an alternative check and rejected for the same reason
+(DCS places airfields off their real-world positions; user, 2026-12-12) -- neither can serve as
+ground truth for the fit.
+
+**So (U21): the navaid gate is kept as a coarse plausibility check (did the fit land in roughly the
+right place, is any one sheet's error one-directional rather than scattered), not as the accuracy
+claim.** The accuracy claim is the per-cell graticule held-out residual instead, since that is
+measured against DCS's own coordinate system end to end (via `dcs_coords`) rather than against a
+printed chart symbol of uncertain provenance.
+
+## Open question: Damascus
+
+ABD, DAM and DAL (three navaids on the Damascus-area sheet) all miss in the same direction, ~700 m
+toward 108-118 degrees -- the one miss pattern among the 19 taps that looks systematic rather than
+scattered. The sheet carries 7 navaids total, which is enough that the three agreeing with each
+other and the other four not is itself informative, but not enough to trip U21's shift check
+(>= 3 navaids missing the same way by >= 500 m and >= 0.7 of the mean miss -- `1_1`, the nearest
+sheet to tripping it, sits at 0.65). Left open by the user 2026-12-12 (*"hold the map calibration.
+Write finding down and leave to wait. We will come back to this."*) pending a decision on whether
+to investigate further (a local sheet-area correction, a re-tap, or acceptance as more of the same
+DCS-vs-real-world navaid discrepancy seen project-wide).
+
+## Limits
+
+- This is one terrain (Syria) and one tier (32 m) with one surveyor's clicks -- not yet checked
+  against a second terrain or a second person's taps.
+- The per-cell graticule residual is an *honest* held-out estimate (each side predicted from the
+  other three, never from itself), but it is still built from the same chart picture and the same
+  measured lines as the fit it checks; it cannot catch an error common to the whole printed chart
+  (a uniform projection mismatch, for instance) the way an independent ground-truth source would.
+- The navaid gate, as discussed above, mixes fit error with ED's own chart-vs-beacon discrepancy
+  and cannot separate the two from 19 points on 8 sheets.
+- A fit is a measurement of Eagle Dynamics' own chart pictures and is never committed to this
+  public repository (U12) -- this note's numbers are the only durable record of this run; the
+  underlying clicks/results/fit are machine-local (`<state-dir>/`, gitignored).

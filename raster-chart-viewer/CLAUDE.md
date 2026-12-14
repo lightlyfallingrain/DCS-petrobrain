@@ -18,9 +18,10 @@ installed DCS World terrain's `RasterCharts` as a standard pan/zoom tiled map in
 Petrovich behaviour depends on this** -- it is a crew reference tool (the paper chart on a tablet),
 not a perception/belief/decision feature. **The runtime (`server.py`, `sheets.py`, `chartfit.py`,
 `__main__.py`) imports nothing from any other subproject**, and nothing else in the repo depends on
-its output. The one planned exception is the offline fit-building tool (plan Stage 2, [[RC-4]], not
-yet built), which imports `dcs_coords` to decode tiles and convert control points -- a one-off
-desk-run script, not something the running server ever loads.
+its output. The one exception is the offline fit-building tool, `tools/fit_chart.py` (plan Stage 2,
+[[RC-4]]), which imports `dcs_coords` (and, in its own `fit` dependency group, `pyproj`/`numpy`) to
+decode tiles and convert control points -- a one-off desk-run script, run in WSL next to the
+Windows server, not something the running server ever loads. See "Chart fit (RC-4)" below.
 
 HQ chart layers (plan Stage 3/4, [[RC-4]]): the (future) Mission Interpreter can lay a transparent
 sheet -- route lines, circles, text -- onto the open terrain's 32 m chart via a small REST API
@@ -31,6 +32,49 @@ until it exists. See "API" below.
 Tiles are made on demand from the installed DCS terrain's zip(s) -- no bulk extraction, and nothing
 here ever writes into the DCS install. See `research/2026-11-16-rastercharts-all-terrains-recon.md`
 for the file-layout/naming/sheet-mosaic facts this service is built against.
+
+## Chart fit (RC-4, Stage 2)
+
+A terrain/tier's chart<->DCS x/z fit is **one per 1 degree lat/lon cell** ("paper sheets" are seam
+bookkeeping only, U20), built offline from the printed graticule and a handful of the user's own
+clicks, never committed (U12: a fit is a measurement of Eagle Dynamics' own chart pictures, so it
+stays on the user's machine, in `<state-dir>/fits/` by default -- `--fits-dir` on both the server
+and the tool). The procedure, in order, all from `raster-chart-viewer/` with `fit_chart.py`'s own
+`fit` dependency group installed and `dcs_coords` on `PYTHONPATH`:
+
+```sh
+# 1. Survey the chart and push the sheet/cell map for the user to look at (desk, repeatable).
+python tools/fit_chart.py calibrate --watch --dcs-install "F:\Games\DCS World" \
+    --terrain Syria --tier 32m --state-dir state --server http://<viewer-host>:7801
+
+# 2. Once every cell is "good" or "no_data": assemble the runtime fit candidate from the
+#    server's current per-cell results. Numbers-only; never itself clears the gate (below).
+python tools/fit_chart.py build-fit --terrain Syria --tier 32m \
+    --server http://<viewer-host>:7801 --dcs-version <version> --fit-id <id> --out candidate.json
+
+# 3. Push a 3km search ring for every gate-candidate navaid (read live from beacons.lua),
+#    then the user taps each printed symbol in the viewer.
+python tools/fit_chart.py navaid-gate --push --dcs-install "F:\Games\DCS World" \
+    --terrain Syria --tier 32m --fit candidate.json --server http://<viewer-host>:7801
+
+# 4. Score the taps against the gate bar (U21) and, on a pass, PUT the fit live.
+python tools/fit_chart.py navaid-gate --report --dcs-install "F:\Games\DCS World" \
+    --terrain Syria --tier 32m --fit candidate.json --server http://<viewer-host>:7801 \
+    --report-out gate-report.json --svg-out gate-report.svg
+
+# 5. Desk check: lay every graticule crossing and gate navaid the fit covers on the chart.
+python tools/fit_chart.py fit-points --fit candidate.json --dcs-install "F:\Games\DCS World" \
+    --out fit-points.json
+python tools/send_test_sheet.py --fit-check --points fit-points.json --terrain Syria
+```
+
+**U21's gate bar** (replacing U6's original 100 m/200 m, after the first live run showed the
+~100 m accuracy claim actually rests on the per-cell graticule fit, not a navaid symbol's print
+position against DCS): median at most **1000 m**, every tap at most **2000 m**, over at least 12
+navaids on at least 4 cells/sheets; a sheet whose own navaids all miss the same way (mean vector at
+least 500 m and at least 0.7 of the mean miss) also fails it even when the overall numbers clear
+the bar (`chartfit_solve.sheet_shifts`). Airfield/runway positions are not a check -- DCS places
+them off their real-world positions (user, 2026-12-12).
 
 ## Tech stack
 
@@ -106,10 +150,10 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   full HQ-sheet lifecycle end to end (create/marks/publish/poll/bin, atomic batches, NaN/Infinity
   rejection, an oversized body, persistence across a restart).
 - **HQ chart layers (plan Stage 3, [[RC-4]])**: `tests/test_chartfit.py` and `tests/test_sheets.py`
-  use a **synthetic `ChartFit`** (an identity-scale piece over a plain box) -- the real Syria 32m
-  fit file (plan Stage 2) does not exist yet, so a server with no fit for a terrain/tier must
-  answer `409 terrain_not_fitted` rather than guess; `test_server.py`'s `hq_server` fixture writes
-  its own synthetic `fits/syria-32m.json` the same way. `api_point_to_xz`'s axis-renaming (`.miz`
+  use a **synthetic `ChartFit`** (an identity-scale piece over a plain box) rather than a real fit
+  file, which (U12) is never committed and is machine-local in any case -- so a server with no fit
+  for a terrain/tier must answer `409 terrain_not_fitted` rather than guess; `test_server.py`'s
+  `hq_server` fixture writes its own synthetic `fits/syria-32m.json` the same way. `api_point_to_xz`'s axis-renaming (`.miz`
   `y` -> DCS `z`) is pinned against a real, already-in-repo beacon
   (`world-model/src/dcs_data/beacons.py`'s own module docstring example), not an invented one.
 - The viewer page (`static/index.html`) has no automated UI test -- Stage 5's own acceptance is a
@@ -244,14 +288,17 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   the mark-parsing rules are duplicated from `drawing.js` rather than required cross-module, and
   for the store-mutation narrow door it goes through) and
   `openseadragon/` (vendored release, see Tech stack above).
-- `tools/send_test_sheet.py` (RC-4, plan Stage 3/4) -- stdlib-only (`urllib.request`), the
+- `tools/send_test_sheet.py` (RC-4, plan Stage 3/4/5) -- stdlib-only (`urllib.request`), the
   Mission Interpreter's stand-in until it exists: `--route` sends a numbered waypoint
-  circle/label/polyline sheet from a JSON list of `[x, y]` points; `--fit-check` lays one circle
-  and label per acceptance feature from the (not yet built, Stage 2) `fits/<terrain>-<tier>.
-  points.json`, refusing cleanly with no traceback while that file does not exist. Like
-  `world-model/tools/` and the other subprojects' `tools/`, this is a one-off desk script, not
-  part of the canonical `ruff`/`mypy` invocation in Commands above -- checked anyway as a matter
-  of course, not because the subproject's own convention requires it.
+  circle/label/polyline sheet from a JSON list of `[x, y]` points; `--fit-check --points
+  POINTS.json` lays one circle and label per acceptance-role record in POINTS.json (`fit_chart.py
+  fit-points`'s own output -- Stage 2.6; `--points` is required, since U12 means there is no
+  committed default any more), refusing cleanly with no traceback if that file is missing or has
+  no qualifying record. Every send is capped at `MARKS_PER_BATCH` (500, mirroring `sheets.
+  MARKS_PER_SHEET_MAX` -- this script imports no in-repo package, so it cannot read that constant
+  directly). Like `world-model/tools/` and the other subprojects' `tools/`, this is a one-off desk
+  script, not part of the canonical `ruff`/`mypy` invocation in Commands above -- checked anyway as
+  a matter of course, not because the subproject's own convention requires it.
 - `tests/` -- one test module per `src/` module, plus `tests/fixtures/` (synthetic DDS + fake
   terrain tree builders, never real DCS data); `tests/js/` -- Node's own test runner against
   `drawing.js`'s, `chart-tools.js`'s, `ruler.js`'s, `harppi.js`'s, `rose.js`'s, `toolbox.js`'s, `config-comments.js`'s,

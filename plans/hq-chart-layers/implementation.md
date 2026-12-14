@@ -1949,3 +1949,70 @@ The user put RC-4 on hold after U21. State at the hold:
 - The three `pytest.approx` failures did not appear under the subproject venv.
 - **Still owed before merge:** review of 2.4, 2.4b, seam anchors, 2.5 and U21; performance and
   security for [2.4, 2.5]; Stage 2.6 clean-up; DoD. Then Stage 5.
+
+### Stage 2.6: clean-up and desk-check repair (2026-12-14)
+
+Per plan.md's own Stage 2.6 text: *"Remove `local-gate`/`grid100-gate`. Update `CLAUDE.md`. Write
+the note. Then Stage 5 (`send_test_sheet.py --fit-check`, then flight) as planned."*
+
+- **Removed `local-gate`/`grid100-gate`** (the U8 gate run 2/3 methods, superseded by the
+  paper-sheet/per-cell pipeline): `cmd_local_gate`/`cmd_grid100_gate` and every helper used only by
+  them from `tools/fit_chart.py` (`_CORNER_OFFSETS`, `containing_utm_square`,
+  `render_local_gate_svg`, `GRID100_TICK_STEP_M`, `locate_point_on_line`, `_edge_tick_xz`,
+  `_anchor_predicted_px`, `_build_square_fit`, their argparse subparsers and `main()` dispatch);
+  the matching solver code from `chartfit_solve.py` (`bearing_deg`, `LocalGridFit`,
+  `fit_local_grid_square`, `poly_basis`, `PolyModel`, `apply_polynomial`,
+  `fit_polynomial_xz_to_px`, `fit_polynomial_px_to_xz`, `poly_forward_residual_m`,
+  `holdout_every_kth`, `SQUARE_HOLDOUT_SANE_MEDIAN_M`, `SquareFitAttempt`, `SquareFitResult`,
+  `fit_square_with_holdout`, `SquareNavaidFit`, `fit_navaid_against_square`) and the tests that
+  existed only for them. Confirmed by grep across the repo that no other caller used any of these
+  names. `seed`/`predict`/`refine`/`solve`/`accept` (the earlier per-sheet affine commands) were
+  left intact -- the plan names only `local-gate`/`grid100-gate` for removal here; `solve`/`accept`
+  remain callable (not run against the live per-cell pipeline, but not superseded by name).
+- **Repaired the Stage 5 desk check.** `send_test_sheet.py --fit-check` read
+  `fits/<terrain>-<tier>.points.json`, which nothing has written since U12 moved fits out of the
+  repo. Added `fit_chart.py fit-points --fit <fit.json> --dcs-install ... --out <path>`: writes
+  every whole-degree lat/lon graticule crossing the fit covers (via `dcs_coords`, labelled
+  `grid:<lat><N|S>_<lon><E|W>` -- this is what exercises the per-cell fit the ~100 m claim rests
+  on, U21) plus every `navaid_beacons.gate_ring_ids` beacon the fit covers (labelled
+  `navaid:<ring id>`), each restricted to points `fit.xz_to_px(...)` does not return `None` for --
+  an off-chart point is left out, never guessed at. `send_test_sheet.py --fit-check` now requires
+  `--points` (no committed default exists any more) and refuses cleanly, with no traceback, when
+  it is missing or the file does not exist; a new `MARKS_PER_BATCH` (500, mirroring `sheets.
+  MARKS_PER_SHEET_MAX`) is checked up front rather than split across several POSTs, since the
+  server's cap is cumulative per sheet regardless of how a send is chunked.
+- **Exercised end to end** against the accepted Syria 32 m fit (the hold directory's own read-only
+  copy, `/home/sg/Code/rc4-calibration-hold-2026-12-12/state/fits/Syria-32m.json`, 124 pieces) and
+  a scratch server on port 18755: `fit-points` found **148 graticule crossings and 72 navaids**
+  (220 points, 440 marks) inside the fit's own coverage, and `--fit-check` posted and published
+  them in one sheet (under `MARKS_PER_BATCH`). The 72-navaid figure is higher than `navaid-gate
+  --push`'s 72-candidates/18-off-chart count from "Stage 2.5 live setup" above because this run's
+  fit has full 124/124 coverage (0 skipped cells) -- not a discrepancy in either command, just two
+  checks run against fits with different coverage. Also exercised the refusal paths (`--fit-check`
+  with no `--points`, a nonexistent points file, and a 600-mark file against the 500 cap) -- all
+  clean, no traceback.
+- **Updated `CLAUDE.md`** with a "Chart fit (RC-4, Stage 2)" section: the per-cell-fit model, the
+  `calibrate`/`build-fit`/`navaid-gate`/`fit-points` procedure with real commands, `--fits-dir`'s
+  `<state-dir>/fits` default, and U21's gate bar; and fixed stale Testing/Structure passages that
+  still described the Syria fit file as not existing yet or `fit_chart.py` as unbuilt. **Updated
+  `README.md`** with a short pointer section to the same procedure, since Stage 7's own live-check
+  instructions had no mention of the fit pipeline at all. Fixed dangling docstring references to
+  the removed `chartfit_solve.PolyModel`/`render_local_gate_svg` in `chartfit.py`, `paper_sheets.py`
+  and `fit_chart.py`'s own `render_navaid_gate_svg` (prune-the-comment-you-are-standing-next-to,
+  root `CLAUDE.md`). `server.py`'s module docstring was already current (no "100/200 m" or
+  "committed fit" claims) and needed no change.
+- **Wrote the research note**: `research/2026-12-14-syria-32m-chart-fit.md` -- summary numbers (124
+  cells/107 good, ~23 m graticule held-out median, 19 navaids/8 sheets/median 663 m/max 1735 m),
+  why the per-sheet affine failed (110-230 m held-out even on the largest sheets), why the navaid
+  gate is a coarse check rather than an accuracy measure, the open Damascus question, and limits.
+- **Checks** (all from inside `raster-chart-viewer/`): `ruff format --check`/`ruff check` on
+  `src tests tools` clean; `mypy --strict src` (subproject `.venv`) clean, 14 files; `mypy --strict`
+  on `tools/fit_chart.py tools/send_test_sheet.py tools/navaid_beacons.py tools/chartlines.py`
+  (scratch `fitvenv`, which has `dcs_coords`/`pyproj`) clean, 4 files; `pytest tests/ -q` under the
+  subproject `.venv` -- 349 passed, 2 skipped; `node --test tests/js/*.test.mjs` -- 323 passed.
+  `pytest tests/ -q` under the scratch `fitvenv` (needed to exercise the `pyproj`-gated tests) --
+  352 passed, **3 pre-existing failures** (`test_chartfit.py::test_split_segment_*` x2,
+  `test_sheets.py::test_add_marks_polyline_within_one_piece_gains_no_split_point`), all
+  `pytest.approx() does not support nested data structures` on that venv's newer pytest -- already
+  flagged above ("On hold, 2026-12-12", "Resumed, 2026-12-14") as not present under the subproject
+  venv and not caused by this stage's changes.

@@ -14,18 +14,22 @@ Two modes:
       map/`.miz` convention (x north, y east, metres; plan "Axis
       naming", U0: "the start point is WP 0").
 
-  --fit-check
+  --fit-check --points POINTS.json
       One circle and text label per `"acceptance"`-role control point
-      in the fit's own points file (default `fits/<terrain
-      lower>-<tier>.points.json`, sibling to this tool's own
-      `raster-chart-viewer/fits/`), so the user can judge the fit's
-      quality by eye against the chart underneath it (Stage 5's desk
-      check: "lays every acceptance feature on the chart"). **Refuses
-      cleanly, no traceback**, if that file does not exist -- Stage 2
-      (the real fit-building tool) has not written one yet; this mode
-      is specified now so Stage 5 does not need a second script.
+      in POINTS.json (`tools/fit_chart.py fit-points`'s own output --
+      there is no committed default any more, U12: a fit, and anything
+      measured off ED's chart pictures, stays on the user's own
+      machine), so the user can judge the fit's quality by eye against
+      the chart underneath it (Stage 5's desk check: "lays every
+      acceptance feature on the chart"). **Refuses cleanly, no
+      traceback**, if POINTS.json does not exist or has no qualifying
+      record.
 
-Every mode: create a draft, add every mark as one batch, publish.
+Every mode: create a draft, add every mark as one batch, publish --
+refusing cleanly before the first request if that batch would exceed
+`MARKS_PER_BATCH` (the server's own per-sheet cap, mirrored here rather
+than imported, since this script deliberately pulls in no in-repo
+package).
 `urllib.request` only (stdlib) -- this is a throwaway test/ops script,
 not pipeline code, so it does not pull in `dcs_coords` or any other
 in-repo dependency.
@@ -40,11 +44,15 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-#: `raster-chart-viewer/fits/`, sibling to this script's own `tools/`
-#: directory -- the committed, numbers-only fit files (Stage 2).
-_DEFAULT_FITS_DIR = Path(__file__).resolve().parent.parent / "fits"
-
 DEFAULT_BASE_URL = "http://127.0.0.1:7801"
+
+#: Mirrors `raster_chart_viewer.sheets.MARKS_PER_SHEET_MAX` -- this
+#: script deliberately does not import any in-repo package (module
+#: docstring), so it cannot read that constant directly. A fresh sheet
+#: starts at 0 marks, so this is also this script's own per-sheet
+#: ceiling; `fit-points` over a terrain with many navaids/graticule
+#: crossings is the one caller that could plausibly reach it.
+MARKS_PER_BATCH = 500
 
 #: Waypoint circle radius/width and the fit-check feature circle's own,
 #: in ground metres -- first cuts, chosen so a circle is clearly visible
@@ -91,6 +99,12 @@ def _publish(base_url: str, sheet_id: str) -> dict[str, Any]:
 def _send_sheet(
     base_url: str, terrain: str, name: str, marks: list[dict[str, Any]]
 ) -> str:
+    if len(marks) > MARKS_PER_BATCH:
+        raise SystemExit(
+            f"{len(marks)} marks exceeds the server's per-sheet cap of "
+            f"{MARKS_PER_BATCH} -- split the points file and send more than "
+            "one sheet, rather than one that the server will refuse."
+        )
     created = _create_draft(base_url, terrain, name)
     sheet_id = str(created["sheet_id"])
     print(f"draft {sheet_id} (fit confidence: {created['fit']['confidence']})")
@@ -143,18 +157,19 @@ def _load_route(path: Path) -> list[list[float]]:
 
 
 def _fit_check_marks(points_path: Path, color: str) -> list[dict[str, Any]]:
-    """One circle and text label per `role == "acceptance"` control
-    point, from the fit's own points file (plan Stage 2's committed
-    `fits/<terrain>-<tier>.points.json`). Each record's `dcs_x`/`dcs_z`
-    goes through the API's own `[x, y]` convention (`y` is the DCS
-    `z`) -- the same mapping `sheets.py`'s `api_point_to_xz` applies on
-    the server, so a feature placed through this tool and a feature
-    placed by the Mission Interpreter later take the exact same path."""
+    """One circle and text label per `role == "acceptance"` record in
+    `points_path` -- `tools/fit_chart.py fit-points`'s own output
+    (Stage 2.6; there is no committed points file any more, U12). Each
+    record's `dcs_x`/`dcs_z` goes through the API's own `[x, y]`
+    convention (`y` is the DCS `z`) -- the same mapping `sheets.py`'s
+    `api_point_to_xz` applies on the server, so a feature placed
+    through this tool and a feature placed by the Mission Interpreter
+    later take the exact same path."""
     if not points_path.is_file():
         raise SystemExit(
-            f"--fit-check: no points file at {points_path} -- Stage 2 (the fit-"
-            "building tool) has not written one yet. Run with --route instead, "
-            "or pass --points once a real fit exists."
+            f"--fit-check: no points file at {points_path} -- run "
+            "`fit_chart.py fit-points --fit <fit.json> --dcs-install ... "
+            f"--out {points_path}` first."
         )
     try:
         raw = json.loads(points_path.read_text(encoding="utf-8"))
@@ -219,11 +234,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--terrain", default="Syria", help="Terrain name.")
     parser.add_argument(
-        "--tier",
-        default="32m",
-        help="Tier label, used only to default --points' filename.",
-    )
-    parser.add_argument(
         "--name", default=None, help="Sheet name (default depends on mode)."
     )
     parser.add_argument("--color", default="red", choices=("red", "blue", "black"))
@@ -231,9 +241,20 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--points",
         type=Path,
         default=None,
-        help="Control points file for --fit-check (default: fits/<terrain>-<tier>.points.json).",
+        help=(
+            "Control points file for --fit-check -- required: "
+            "`fit_chart.py fit-points`'s own output. There is no "
+            "committed default any more (U12)."
+        ),
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.fit_check and args.points is None:
+        parser.error(
+            "--fit-check requires --points (the output of "
+            "`fit_chart.py fit-points` -- there is no committed default "
+            "any more, U12)"
+        )
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -244,10 +265,7 @@ def main(argv: list[str] | None = None) -> int:
         marks = _route_marks(points, args.color)
         name = args.name or f"Route ({len(points)} WP)"
     else:
-        points_path = args.points or (
-            _DEFAULT_FITS_DIR / f"{args.terrain.lower()}-{args.tier}.points.json"
-        )
-        marks = _fit_check_marks(points_path, args.color)
+        marks = _fit_check_marks(args.points, args.color)
         name = args.name or "Fit check"
 
     _send_sheet(args.base_url, args.terrain, name, marks)
