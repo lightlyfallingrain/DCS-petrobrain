@@ -1030,11 +1030,12 @@ def _calibrate_watch_loop(
     see `cmd_calibrate_watch`), so an iteration is a `GET`, the seam
     overrides from whichever `seam_toggle` clicks came back
     (`paper_sheets.overrides_from_clicks`), the graticule read off the
-    picture again (`graticule.cell_fits`, ~20 s for Syria 32m) and a `PUT`. Stops
+    picture again (`graticule.cell_fits`, ~20 s for Syria 32m the first time,
+    a few after that) and a `PUT`. Stops
     after `max_iterations` (`None` loops until interrupted, e.g. Ctrl+C)
     or the first response naming a different chart than `fingerprint`."""
     last_clicks_revision: int | None = None
-    sides: graticule.SideMemo = {}
+    pixels = graticule.RememberingSource(pixels)
     iterations = 0
     while max_iterations is None or iterations < max_iterations:
         iterations += 1
@@ -1071,7 +1072,7 @@ def _calibrate_watch_loop(
             ),
             metres_per_px=metres_per_px,
             cell_fits=graticule.cell_fits(
-                pixels, survey, overrides, clicks_dicts, metres_per_px, sides
+                pixels, survey, overrides, clicks_dicts, metres_per_px
             ),
         )
         report = calibration_report(survey, results)

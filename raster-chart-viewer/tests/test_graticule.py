@@ -276,15 +276,16 @@ def test_a_whole_chart_reads_to_a_pixel_or_two() -> None:
             )
 
 
-def test_a_second_reading_reuses_the_sides_and_agrees() -> None:
-    source = cl.ImagePixelSource(chart())
-    sides: g.SideMemo = {}
-    first = g.read_cells(source, rough(), {}, (), sides)
-    held = dict(sides)
-    assert held
-    assert g.read_cells(source, rough(), {}, (), sides) == first
-    assert sides == held
-    assert g.read_cells(source, rough(), {}) == first
+def test_a_second_reading_remembers_and_agrees() -> None:
+    plain = cl.ImagePixelSource(chart())
+    source = g.RememberingSource(plain)
+    first = g.read_cells(source, rough(), {})
+    looks = len(source.seen)
+    assert looks
+    assert (
+        g.read_cells(source, rough(), {}) == first == g.read_cells(plain, rough(), {})
+    )
+    assert len(source.seen) == looks
 
 
 #: From this row (or column) on, the drawn picture has been pasted 30 px

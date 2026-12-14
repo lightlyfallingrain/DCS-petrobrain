@@ -1,6 +1,6 @@
 # RC-B11 — Seam-splitting's unindexed piece scan lets one small POST tie up the server for seconds
 
-- [ ] **RC-B11 — `sheets.py`'s new seam-splitting (`_parse_mark`'s call to `fit.split_segment` for
+- [x] **RC-B11 — `sheets.py`'s new seam-splitting (`_parse_mark`'s call to `fit.split_segment` for
   every consecutive polyline-point pair, added this batch for the seam-bending fix) multiplies
   `ChartFit._piece_for_xz`'s unindexed, linear, O(pieces) scan by up to ~1,345 calls per polyline
   segment (65 coarse samples, plus up to 64 bisections of up to 20 steps each), with no cap tying
@@ -9,7 +9,7 @@
   `PUT /api/v1/fits/<terrain>/<tier>` can load on the order of 10,000-18,000 tiny pieces (bounded
   only by `FIT_BODY_MAX_BYTES`, 2 MiB) and a single, tiny, well-formed
   `POST /api/v1/sheets/<id>/marks` polyline can then cost several seconds to low tens of seconds
-  of pure CPU time in one request.** #status/open
+  of pure CPU time in one request.** #status/done
 
   **Found during Security deep analysis (Mode 2) of `raster-chart-viewer` RC-4, batch covering
   `7228071a..c2790003` (`plans/hq-chart-layers/security-batch-2.md`). New in this batch** — the
@@ -59,3 +59,8 @@
   O(log pieces) instead of O(pieces); and/or bound the total number of `_piece_for_xz` calls
   `split_segment`/`_parse_mark` may spend on one request, independent of how many points that
   leaves in the output.
+
+  **Fixed 2026-12-14, in the same batch.** A fit may hold at most 1,000 pieces
+  (`chartfit.FIT_PIECES_MAX`; Syria has 136), and `split_segment` looks only at the pieces whose box
+  touches the segment's. Worst case at the new cap, zig-zagging across all 1,000 pieces until the
+  1,000-point limit: 0.7 s, from 14 s. A 1,000-point route on the real Syria fit: 0.06 s, from 2.3 s.

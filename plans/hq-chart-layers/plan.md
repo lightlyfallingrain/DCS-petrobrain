@@ -373,7 +373,7 @@ flowchart TB
   A["2a recon: is getRunways available on 2.9.32?<br/>Which airfields and navaids does the 32m chart print?"] --> B
   B["2b grid fit: seed from 4+ hand-read crossings,<br/>predict + refine about 80 graticule and hundreds of UTM crossings,<br/>affine vs per-sheet affine, chosen on spatially held-out crossings"] --> C
   C["2c DCS-feature check: at least 12 features over at least 4 sheets, edges included.<br/>Residual = grid-fit px of the DCS x/z, minus the printed feature's px, in metres"] --> D{"median at most 100 m<br/>and every point at most 200 m? (U6)"}
-  D -->|yes| W["write syria-32m.json, confidence provisional;<br/>Stage 5 flight check makes it confirmed"]
+  D -->|yes| W["write syria-32m.json, confidence provisional;<br/>Stage 5 desk check makes it confirmed"]
   D -->|"no, offset is coherent<br/>(similar vector within a sheet)"| E["2d feature-anchored correction:<br/>DCS features join the fit, per-sheet, weighted;<br/>re-check on held-out features"]
   D -->|"no, offset is irregular<br/>(changes direction within a few km)"| STOP["STOP: report to user with numbers and a picture.<br/>~100 m everywhere is not reachable without a dense warp (U1)"]
   E --> D2{"same criterion<br/>on held-out features"}
@@ -448,10 +448,8 @@ wait for the real fit. Suggested batches: **[1]**, then **[3, 4]** built back to
 5. **Stage 5 — acceptance (needs the real fit).**
    - **Desk:** `send_test_sheet.py --fit-check` lays every acceptance feature on the chart, and
      the user judges by eye.
-   - **In the sim:** a route sent with `--route` through Mission Editor waypoints placed on
-     recognisable features (a bridge, a junction, a runway end) and flown at low level: does each
-     circle sit on the feature, within ~100 m? On a pass, `confidence` goes to `"confirmed"`.
-     The flight card names `main` (`#needs-flight`).
+   - **In the sim:** dropped (U22). The desk check is the acceptance, and on a pass
+     `confidence` goes to `"confirmed"`.
 
 ### Server API (Stage 3) — contract
 
@@ -1103,7 +1101,7 @@ Each stage ends with checks. The user can look from Stage 2.2 on.
        sheet outlines, never the chart image.
 6. **Stage 2.6: cleanup and the research note.**
    - Remove `local-gate`/`grid100-gate`. Update `CLAUDE.md`. Write the note.
-   - Then Stage 5 (`send_test_sheet.py --fit-check`, then flight) as planned.
+   - Then Stage 5 (`send_test_sheet.py --fit-check`; no flight, U22).
 
 Batches for performance and security: [2.1] alone, because it is tool-only; [2.2, 2.3] together;
 [2.4, 2.5] together.

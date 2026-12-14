@@ -30,11 +30,11 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Concatenate, ParamSpec, TypeVar
 
-from chartlines import PixelSource, Survey, fit_states, rough_fits
+from chartlines import Layer, PixelSource, Survey, fit_states, rough_fits
 from PIL import Image, ImageChops
 
 from raster_chart_viewer.chartfit_solve import ResidualStats
@@ -55,6 +55,43 @@ from raster_chart_viewer.paper_sheets import (
 )
 
 Px = tuple[float, float]
+P = ParamSpec("P")
+T = TypeVar("T")
+
+
+class RememberingSource:
+    """A picture that remembers what was read from it. Reading the lines is
+    nearly all of the work and depends on nothing but the picture, so after a
+    correction click only what the click moved is read again."""
+
+    def __init__(self, source: PixelSource) -> None:
+        self._source = source
+        self.seen: dict[object, Any] = {}
+
+    @property
+    def size(self) -> tuple[int, int]:
+        return self._source.size
+
+    def window(self, layer: Layer, box: tuple[int, int, int, int]) -> Image.Image:
+        return self._source.window(layer, box)
+
+
+def _once(
+    read: Callable[Concatenate[PixelSource, P], T],
+) -> Callable[Concatenate[PixelSource, P], T]:
+    """Reads a `RememberingSource` once per set of (hashable) arguments."""
+
+    def reading(source: PixelSource, /, *args: P.args, **kwargs: P.kwargs) -> T:
+        if not isinstance(source, RememberingSource):
+            return read(source, *args, **kwargs)
+        key = read.__name__, args, tuple(sorted(kwargs.items()))
+        if key not in source.seen:
+            source.seen[key] = read(source, *args, **kwargs)
+        found: T = source.seen[key]
+        return found
+
+    reading.__doc__ = read.__doc__
+    return reading
 
 
 # Tool-side constants: the tuning loader exists only in body-layer, and nothing
@@ -105,6 +142,7 @@ class LineHit:
     ink: float
 
 
+@_once
 def line_hits(
     source: PixelSource,
     origin: Px,
@@ -548,6 +586,7 @@ class Ticks:
     seen: float
 
 
+@_once
 def read_ticks(
     source: PixelSource, path: Followed, expected: float, max_phase: float = 0.0
 ) -> Ticks | None:
@@ -690,11 +729,6 @@ class CellPart:
     unread: tuple[Corner, ...] = ()
 
 
-#: Sides already read, by their two corners and the part looked at. A pure
-#: function of the picture, so a caller may keep it from one click to the next.
-SideMemo = dict[tuple[Px, Px, float, float], SideRead]
-
-
 class _Reader:
     """One reading of one chart: the corners, plus what several cells share."""
 
@@ -704,14 +738,13 @@ class _Reader:
         rough: Mapping[Cell, CellModel],
         states: Mapping[str, EdgeState],
         cuts: Sequence[tuple[int, int]],
-        sides: SideMemo | None = None,
     ) -> None:
         self.source = source
         self.rough = rough
         self.states = states
         self.cuts = cuts
         self.vertices = read_vertices(source, rough, states)
-        self.sides: SideMemo = {} if sides is None else sides
+        self.sides: dict[tuple[Px, Px, float, float], SideRead] = {}
         self.walks: dict[tuple[Px, int, float], tuple[Followed, Ticks | None]] = {}
         self.minute = self._meridian_minute()
         self._settle_doubled_meridians()
@@ -968,12 +1001,11 @@ def read_cells(
     rough: Mapping[Cell, CellModel],
     states: Mapping[str, EdgeState],
     cuts: Iterable[tuple[int, int]] = (),
-    sides: SideMemo | None = None,
 ) -> list[CellPart]:
     """Every cell of `rough`, read off the picture. `rough` only has to be
     nearer to the right line than to the next one; `cuts` are `(axis,
     coordinate)`, axis 0 = x, 1 = y."""
-    reader = _Reader(source, rough, states, tuple(cuts), sides)
+    reader = _Reader(source, rough, states, tuple(cuts))
     out: list[CellPart] = []
     size = source.size
     for cell in sorted(rough):
@@ -1059,12 +1091,10 @@ def cell_fits(
     overrides: Mapping[str, Override],
     clicks: Sequence[Mapping[str, Any]],
     metres_per_px: float,
-    sides: SideMemo | None = None,
 ) -> list[CellFitResult]:
     """The per-cell fit of the whole chart, read off the picture: one result
     per cell, two where the picture is cut through it. A cell the survey saw
-    too little of to know its lines keeps its rough result and its request.
-    `sides` carries what was read over to the next call on the same chart."""
+    too little of to know its lines keeps its rough result and its request."""
     states = fit_states(survey, overrides)
     rough = rough_fits(survey, overrides, clicks, metres_per_px)
     models = {c: r.model for c, r in rough.items() if r.model is not None}
@@ -1073,7 +1103,6 @@ def cell_fits(
         models,
         states,
         [(1 if c.axis == "row" else 0, c.at) for c in survey.cuts],
-        sides,
     )
     out = [r for c, r in rough.items() if c not in models]
     for part in parts:
