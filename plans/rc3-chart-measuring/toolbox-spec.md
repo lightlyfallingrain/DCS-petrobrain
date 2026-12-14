@@ -244,3 +244,97 @@ out, instead of fixed km sizes.
   the pointer -- is a four-way arrow, cream with a dark outline (reads on any chart and on the
   wood). At the pointer it is 20 px across (was the 14 px hand): the arrow's thin shafts do not
   read at 14.
+
+- **U49** (user, 2026-12-10: *"can you remove these buttons from the map top-left corner? I
+  believe the map component itself adds them."*): OpenSeadragon's zoom-in / zoom-out / home /
+  full-page buttons are off (`showNavigationControl: false`). Wheel, pinch and drag still zoom
+  and pan; the navigator stays.
+
+- **U50 — MGRS grid overlay** (user, 2026-12-10: *"Add one map tool: MGRS grid overlay -- 100 km
+  x 100 km rectangle with horizontal and vertical grid line every 10 km. lines are labeled. --
+  black lines -- no UI finesse yet -- keeps it 100 km x 100 km size *always* -- can be rotated.
+  function: I align it with one MGRS grid, this overlay helps me see where a value reading *is*
+  on the map."*; then *"extend toolbox to fit this. put this below rose"*).
+  - `grid.js`, kind `grid`: a square of 100 km (3125 chart px at the 32m tier) with black lines
+    every 10 km, labelled `00`..`90` and `00` again at the far edge (the first two digits of a
+    5-digit MGRS easting/northing), eastings under the south edge, northings left of the west
+    edge; labels turn with it and are left out when a 10 km cell is under 22 screen px.
+  - Grabbed only within 6 screen px of a line, so the map between lines still pans and draws.
+    Drag moves; Shift-drag or right-drag (U47) turns it about its centre. Its size is fixed and
+    any persisted size is ignored. 32m tier only, like the other tools.
+  - Toolbox: a picture of the grid below the rose; the box grows to fit (T21).
+
+- **U51** (user, 2026-12-10: *"grid overlay rotation: rotation point - opposite corner"*): the
+  grid overlay turns about the corner **farthest from where it was grabbed** (press near NE, it
+  turns about SW), so the corner lined up on an MGRS crossing stays put. Replaces U50's
+  centre rotation.
+
+- **U52** (user, 2026-12-10: *"MGRS grid: line labels (numbers) on all sides; map-fixed font
+  size for grid labels, km-scale. 2.5 km initially; only outer lines (square edges) drag and
+  rotate. Inner lines are not grabbable so that they do not interfere with drawing."*): labels on
+  all four sides, 2.5 km tall on the chart (hidden under 6 screen px); only the four edges grab
+  the overlay, the inner lines never do.
+
+- **U53** (user, 2026-12-11: *"style the grid tool like the rose tool. Give it edges outside the
+  grid square that can be used for dragging and rotating."*): a 5 km celluloid frame round the
+  square in the rose's aged amber with its wear and rim; the labels sit in the frame in the
+  rose's ink and lettering; the square inside has only a faint tint and the grid lines stay black.
+  The frame (and the square's edge line) is what grabs -- drag moves, Shift-/right-drag turns about
+  the opposite square corner (U51); inside the square never grabs (U52).
+
+- **U54** (user, 2026-12-11: *"the weathering and wear and tear effect in it moves when zooming
+  -> remove the wear and tear effect"*): the grid's frame has no wear pattern, plain celluloid.
+  (The rose and other tools keep theirs; not asked.)
+
+- **U55** (user, 2026-12-11: *"add tick marks to the scale at the edges. long tick every 5 km,
+  short every 1 km. No grid lines for them."*): black ticks from the square's edge out into the
+  frame on all four sides, 1.5 km at every 5 km, 0.7 km at every 1 km, none at the 10 km lines;
+  hidden when 1 km is under 3 screen px.
+
+- **U56** (user, 2026-12-11: *"map terrain to diplay and tier can be given as url param. add url
+  param to hide top toolbar."*): `?terrain=<name>&tier=<tier>` opens that chart (case-insensitive;
+  unknown names fall back to the default with a console warning; the terrain menu follows);
+  `?toolbar=0` (also false/no/off/hide) hides the top bar and moves the chart and layer bar up.
+  E.g. `/?terrain=Syria&tier=32m&toolbar=0`.
+
+- **U57 — snail grid overlay** (user, 2026-12-11: *"add another grid overlay tool: take the MGRS
+  grid tool, copy and modify to fix the soviet snail grid system ... use MGRS squares as the
+  basis; split them into 9 major squares; split each major square into 9 sub-squares; in
+  practice: horizontal and vertical symmetry, thick guidelines divide section into 3 parts, thin
+  guidelines divide into 9 parts ... no labels"*). Kind `snail`: the MGRS grid tool's 100 km
+  square, frame, grab, turn and 1/5 km edge ticks, with thick lines at the thirds (33.3 km) and
+  thin lines at the ninths (11.1 km), no labels. Built as a variant of `grid.js`
+  (`createController({variant: "snail"})`) rather than a copied file, so the two cannot drift.
+  The edge ticks were kept (a km scale, not labels). Toolbox: below the MGRS grid.
+
+- **U58** (user, 2026-12-11, on the snail grid: *"no tick marks at the edges"*): the snail grid
+  has no edge ticks; the MGRS grid keeps its own (U55).
+
+- **U59** (user, 2026-12-11: *"make the guidelines red so they stand out"*): the snail grid's
+  inner lines, thick and thin, are red; the square's edge stays black.
+
+- **U60 — two-finger touch on every tool** (user, 2026-12-12: *"I'd like to be able to rotate the
+  tools on touch screens. First finger press on tool -> move mode. Second finger on the tool ->
+  rotate. press points keep following fingers -> natural feeling rotate "grab the tool and move
+  it". Same for other tools. With harppi pressing on left and right arm lets user adjust range
+  freely. Very much the existing funtionality, just adjusted for touch screen and two finger
+  usage."*).
+  - A second finger landing **on the same tool** that the first finger is dragging makes a
+    two-finger gesture: the tool turns and moves so that both press points stay under their
+    fingers. The finger distance is free, so the tool never resizes.
+  - **Harppi:** one finger on the needle arm and one on the pen arm sets the spread too, with both
+    grabbed spots staying under their fingers. This is H3, now built. Two fingers on one arm, on
+    the hinge, or on the scale band move it rigidly like any tool.
+  - When one finger lifts, the other carries on moving the tool.
+  - A second finger **off** the tool keeps U18: the tool gesture is dropped, and the finger pans or
+    pinch-zooms the map.
+  - Touch and pen only; the mouse is unchanged.
+
+- **U61 — harppi scale arc and head** (user, 2026-12-12: *"harppi: - the scale arc - mouse right
+  click&drag = change scale - touch ui press and drag = change scale - head - drag = move harppi,
+  not rotate. touch and mouse."*).
+  - **Scale arc (H27):** a right-button drag, or a touch drag, along the scale band sets the
+    spread. The reading follows the pointer round the arc, while the needle and the bearing stay
+    put. A plain left-button drag still moves the harppi (H24).
+  - **Head (H26):** the hinge block and grip move the harppi with mouse, touch and right-drag
+    alike; they no longer swing it.

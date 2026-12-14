@@ -47,12 +47,27 @@ when.speech("turn_heading_relative", "turn <direction:left|right> [<degrees:angl
   end)
 ```
 
-`when.speech(id, pattern, category, handler)`:
+`when.speech(id, pattern | patterns, category, handler)`:
 
 - `id` — the command token. Shown in `--speech-log`, the command-map, and (once ported) BR-2's
   brain allowlist.
-- `pattern` — the grammar below. One pattern per rule; two rules that could both match the same
-  wording are both disabled at load/push time (see "Failures" below).
+- `pattern` / `patterns` — the grammar below, as either a single string or a Lua array of
+  strings, so one rule can list several near-synonymous phrasings for the same command and
+  handler:
+
+  ```lua
+  when.speech("mark_here",
+    { "mark here", "mark this position", "remember this location", "mark current position" },
+    "always",
+    function(s) ... end)
+  ```
+
+  The highest-scoring pattern wins when more than one of a rule's own patterns matches the same
+  utterance; a tie between two of a rule's own patterns breaks by declaration order and is never
+  flagged ambiguous (it is the same command either way). Two *different* rules that could both
+  match the same wording are still both disabled at load/push time (see "Failures" below) — one
+  rule's own patterns never disable each other, since the collision check only ever compares two
+  distinct rules.
 - `category` — **required**, one of the names in "Categories" below. Decides, before this
   handler ever runs, whether the rule may execute at all (e.g. "unable, not flying" when
   Petrovich has no controls). A missing or unrecognised category is a bad `when.speech` call —
@@ -104,10 +119,12 @@ precondition, so an action extracted from a ported handler should not re-check i
 | type | spoken | value | notes |
 |---|---|---|---|
 | `angle` | 1–3 digits, digit-by-digit, or a composed number word ("two zero", "20", "thirty") | int 1–359 | no anchor word of its own |
-| `heading` | the word "heading" + exactly 3 digits | int 0–359 (360 normalises to 0) | world compass degrees; no ×5 checksum; no compass-word form |
+| `heading` | exactly 3 digits — no anchor word of its own, the pattern supplies its own literal ("heading"/"bearing") | int 0–359 (360 normalises to 0) | world compass degrees; no ×5 checksum; no compass-word form; **takes only its first three digits and leaves the rest** when a digit slot (e.g. `distance`) immediately follows with no separator word — splits a merged numeral word mid-character if the three digits end inside one ("bearing 01515 km" leaves "15" for `distance`) |
 | `oclock` | 1–12 + "o'clock" | int hour | |
 | `quantity` | a digit run (1–4 digits) or a composed number word/phrase ("three two zero", "three hundred twenty") | int | no range check of its own — the using rule applies whatever range makes sense; paired forms ("three fifteen") do not parse as one number |
 | `speed_target` | `quantity`'s own grammar, or the literal word "max" | `{kind="number", value=N}` or `{kind="max"}` (a Lua table) | a union slot — the rule's own handler branches on `s.<name>.kind` |
+| `distance` | a digit run (digit-by-digit, concatenated — "1 5" is 15, not 1+5) or a composed number word, optionally followed by a decimal fraction (the spoken word "point", or a literal "." between two digits — both read as "point", "3.5" and "three point five" are the same 3.5), then a required unit word (`kilometer(s)`/`kilometre(s)`/`km` or `meter(s)`/`metre(s)`/`m`) | int metres | **this is the one slot in this grammar where "the digits spoken" is not "the digits summed"**; "k"/"klicks" are not accepted unit words (non-match, not a guessed unit); capped at `MARK_MAX_DISTANCE_M`; a literal "." is read as a decimal only when it sits between exactly one digit run on each side — a dotted multi-digit chain like "1.8.0" (the pre-existing way a bearing's three digits are sometimes written back) is left alone and still concatenates, not misread as a decimal (`vocabulary.normalize_for_match`'s own comment) |
+| `snail_digits` | 1–4 digits, each 1–9 (not 0), joined by the literal word "dash" ("five dash one dash six") | str, dash-joined ("5-1-6") | a missing dash or a 5th digit is simply where the slot stops consuming — the pattern's own full-consumption rule turns the remainder into a non-match |
 
 `bearing` is **not built yet** — the bearing/heading rename is paused (see
 `body-layer/ROADMAP/BL-17.md`); do not write a rule that assumes it exists.
@@ -175,6 +192,46 @@ Rules cannot catch the failure themselves.
 | `flight.take_controls(says)` | string | "you have controls" — refuses `unable("ON_GROUND"\|"ATTACK_RUN_ENGAGED")`; while flying through the AI overlay, a silent no-op (`r.acted == false`); otherwise takes the raw axes at any airspeed (BL-16 lift-vector law, Stage LV-1: no `"TOO_SLOW"` any more), and `says` is spoken once the aircraft layer confirms the take, not when this call returns |
 | `flight.release_controls()` | — | "i have controls" — while flying through the AI overlay, `unable("AI_OVERLAY")` (U9: not remembered — the player gets the stick back by unparking, then saying it again); while flying on the axes, hands back at once (`r.acted == true`); otherwise a silent no-op (`r.acted == false`, the player already has the controls) |
 | `effector.write(name, value, says)` | `name`/`value`: strings, checked against the loaded aircraft's own effector registry; `says` optional, free-text (silently capped at the same length `say()` enforces) | queues a cockpit switch write; **says nothing when it returns** — returning only means the write was accepted, not that it happened yet (it may take several polls). If `says` was given, that text is spoken once the write actually lands, through the same path a sequence file's own `petrovich-says` cell uses. No shipped rule calls this yet — it exists so a later rule group can write effectors without a second mechanism. A second `effector.write` naming the same effector while the first is still pending is a no-op if it names the *same* value (the pilot repeating themselves), or **replaces** the pending request if it names a *different* one — latest wins, nothing lost. |
+| `mark.here()` | — | marks ownship's `(x, z)` — the PTT-release-adjacent sample when available, else the live one (`plans/set-mark/plan.md` Stage 3's "close enough" chain); `r.index` is the new mark's number |
+| `mark.target()` | — | marks the currently selected attack-run target's believed `(x, z)`; `unable("NO_SUCH_CONTACT")` if nothing is selected |
+| `mark.target_referent(descriptor, clock)` | `descriptor`: string, optional; `clock`: int 1..12, optional | "mark it"/"mark that" (`[[BL-B102]]`'s referent form, reached via `s.referent` even though the pattern's own literal words never match it) — resolves the mentioned contact instead of the selected target; `unable("NO_REFERENT")` on no match |
+| `mark.exists(index)` | int, 1..9999 | `r.found`: whether `index` names a real mark — always `ok=true`, so the rule can speak a dynamic "unable, no mark N" itself |
+| `mark.from_mark(origin_index, bearing_deg, distance_m)` | ints — `origin_index` 1..9999, `bearing_deg` 0..359, `distance_m` 0..100000000 (the real ceiling is the audio-adapter grammar's own `MARK_MAX_DISTANCE_M`) | marks the point `distance_m` along `bearing_deg` (grid north of the origin mark's own UTM zone, D4) from mark `origin_index`; `unable("OFF_MAP")` if the result falls outside the loaded theatre |
+| `mark.from_waypoint(origin_index, bearing_deg, distance_m)` | ints — `origin_index` **0**..9999, the rest as `mark.from_mark` | marks the point `distance_m` along `bearing_deg` from mission waypoint `origin_index` (`[[BL-B143]]`); `unable("NO_SUCH_WAYPOINT")` if there is no such waypoint, `unable("OFF_MAP")` if the result is outside the loaded theatre |
+| `mark.snail(letter1, letter2, digits)` | `letter1`/`letter2`: strings (phonetic-alphabet words); `digits`: string, dash-joined | marks the named snail cell's centre, tried across every UTM zone the loaded theatre spans (D7 REVISED); `unable("NOT_ON_MAP")` if no candidate is in bounds |
+| `mark.add(coord, label)` | `coord`: a coordinate from any `coord.*` constructor; `label` optional string | marks `coord` (anchor `"rule"`), the same write as a spoken mark; `r.index` is the new mark's number. Its DCS ground height is asked for at once and added when DCS answers (~1–2 s). `unable("OFF_MAP")` outside the loaded theatre |
+| `mark.get(index)` | int, 1..9999 | `nil` if there is no such mark, else `{index, coord, altitude, label, anchor}` — `coord` a coordinate object, `altitude` DCS's ground height in metres above sea level (`nil` until DCS has answered) |
+| `mark.count()` | — | how many marks exist this mission (a number) |
+| `waypoint.get(index)` | int, **0**..9999 (WP0 is the mission start location) | `nil` if there is no such waypoint, else `{index, coord, altitude, label, planned_altitude_m, planned_altitude_ref, speed_mps, tot, notes, action}` — `altitude` is DCS's **ground** height under the waypoint (`nil` until DCS has answered), the height a look aims at; `planned_altitude_m` is the planned flight altitude, never a look height. The plan fields are empty for now. Read-only: only the MI brief page's "Send to Petrovich" (or the mission route at start) sets waypoints (`[[BL-B143]]`) |
+| `waypoint.count()` | — | how many waypoints Petrovich holds (a number) |
+| `waypoint.fly_to(index)` | int, 0..9999 | turns toward the waypoint (heading only, any flight mode) and keeps steering until it is overflown, then says "Over waypoint N." and holds that heading — never goes on to the next waypoint. `r.heading_deg` is the first heading, `r.already_there` true if it is already within the overflight radius. Same steering as "fly to mark N"; keeps the point it started with if the list changes. `unable("NO_SUCH_WAYPOINT")` if there is no such waypoint |
+| `point.scan(x, z, alt_m, radius_m)` | ints, metres — `x`/`z` DCS coordinates ±2,000,000, `alt_m` the point's altitude above sea level −500..9000, `radius_m` 1..50000 | naked eye + binoculars on a ground point: the eye stares at it, and with nothing worth a closer look the binoculars sweep the box point ±`radius_m` across and ±`radius_m` along the line of sight, rebuilt every poll as the aircraft moves. A **standing** scan — ends on "cancel scan"/"cancel task" or a newer scan command; an engaged attack run still takes the gaze first. `unable("ON_GROUND")` on the ground, like every scan command. Like every scan command it also **stops a running 9K113 look** — so a rule that wants both calls `point.scan` *before* `point.sight`. `r.task_id` is the task. Coordinates must come from the pilot or his own belief (a mark, a slot), never DCS truth |
+| `point.sight(x, z, alt_m, radius_m, label)` | the same four ints; `label` optional string (default `"point"`) | the 9K113 on the same box: a bounded sight look, two sweeps then "<label>, clear." — the same mechanism as "look two o'clock". `unable("PILOT_SEAT")` from the pilot seat, `unable("ATTACK_RUN_ENGAGED")` during an attack run, `unable("GUIDANCE_NOT_READY")` unless OBSERV is already on (no "need observ, confirm?" here). Only the part of the box inside the sight's ±60° field of regard is swept. Call it *after* `point.scan` when using both (see above) |
+
+### Coordinates
+
+A coordinate is built from any of four systems, and always held as DCS `x`/`z` (converted once,
+through `dcs_coords`, on the loaded theatre):
+
+| constructor | input |
+|---|---|
+| `coord.dcs(x, z)` | DCS metres |
+| `coord.latlon(lat, lon)` | WGS84 degrees (`lat` −90..90, `lon` −180..180) |
+| `coord.mgrs(ref)` | `"37S CU 12345 67890"` — 1 to 5 digit pairs |
+| `coord.snail(ref)` | `"37S CU 5-8-2"` — the **full** reference, zone and band included (the short `"CU 5-8-2"` form is ambiguous without ownship; `mark.snail` resolves that one) |
+
+A malformed reference, or one with no point on the loaded theatre, answers
+`unable("NOT_ON_MAP")`; without a loaded theatre, `unable("NOT_READY")`. Its getters:
+
+| getter | returns |
+|---|---|
+| `c:dcs()` | `x, z` — DCS metres |
+| `c:latlon()` | `lat, lon` — WGS84 degrees, on the loaded theatre's projection |
+| `c:mgrs()` | `"37S CU 12345 67890"` — 1 m MGRS, as the F10 map shows it |
+| `c:snail(depth)` | `"37S CU 5-8-2"` — snail reference, `depth` 1..10 (3 = 3.7 km cells) |
+
+The conversions round to whole metres. Without a loaded theatre they answer `unable("NOT_READY")`.
+`mark.add` takes only a coordinate built by a `coord.*` constructor; a plain `{x=…, z=…}` table is a rule error.
 
 An action that works returns a table with whatever fields its row above names (e.g.
 `r.altitude_m`) for the handler's readback. `effector.write`'s own failure reason is always

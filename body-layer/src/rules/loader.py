@@ -49,10 +49,11 @@ class RuleLoadError:
 
 @dataclass(frozen=True)
 class RawRegistration:
-    """One `when.speech(id, pattern, category, handler)` call that ran
-    cleanly (`category` added D16/U19). `handler` is the Lua function
-    value, opaque to this module -- `engine.py` is what calls it, with a
-    slots table, at dispatch time.
+    """One `when.speech(id, pattern | patterns, category, handler)` call
+    that ran cleanly (`category` added D16/U19; `patterns` widened from a
+    single string D21, `[[BL-17]]` multi-pattern stage). `handler` is the
+    Lua function value, opaque to this module -- `engine.py` is what
+    calls it, with a slots table, at dispatch time.
 
     `category` defaults to `"always"` only so this module's own tests
     (`test_rules_loader.py`), which exercise a deliberately simplified
@@ -62,7 +63,7 @@ class RawRegistration:
     already validated against `rules.gates.GATE_REGISTRY`."""
 
     id: str
-    pattern: str
+    patterns: tuple[str, ...]
     handler: Any
     file: str
     category: str = "always"

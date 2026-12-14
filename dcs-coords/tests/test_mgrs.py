@@ -72,7 +72,17 @@ def test_mgrs_round_trip(name: str, lat: float, lon: float) -> None:
     assert got_lon == pytest.approx(lon, abs=2e-5)
 
 
-@pytest.mark.parametrize("ref", ["", "bad", "99Z ZZ 00000 00000", "37S BV 123 4567"])
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "",
+        "bad",
+        "99Z ZZ 00000 00000",
+        "37S BV 123 4567",
+        "37S BV 51234",  # missing northing
+        "37S IJ 51234 33456",  # I is never a valid column/row letter
+    ],
+)
 def test_mgrs_to_wgs84_malformed_raises(ref: str) -> None:
     with pytest.raises(ValueError):
         mgrs_to_wgs84(ref)

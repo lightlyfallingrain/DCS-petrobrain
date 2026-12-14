@@ -28,7 +28,7 @@ from typing import Any, Final, NoReturn
 
 from belief.crew_console import CrewConsole
 from belief.speech import render_unable
-from rules.actions import MAX_SAY_LEN, Action, ActionContext
+from rules.actions import COORD_CONVERSIONS, MAX_SAY_LEN, Action, ActionContext
 from rules.gates import GATE_REGISTRY
 from rules.loader import RawRegistration, RuleLoadError, load_rules
 from rules.sandbox import RuleBudgetExceeded, RuleRuntimeError, RuleSandbox
@@ -82,10 +82,13 @@ class CompiledLuaRule:
     with one table argument", called only from `run_rule`. `category`
     (D16/U19) is validated against `rules.gates.GATE_REGISTRY` before
     this is ever constructed (`_build_when_table`'s `speech` closure
-    below) -- `_handle_rule`'s own gate lookup can trust it."""
+    below) -- `_handle_rule`'s own gate lookup can trust it. `patterns`
+    (D21, `[[BL-17]]` multi-pattern stage) is at least one spoken
+    wording -- a plain `when.speech(id, "a pattern", ...)` call still
+    produces a one-element tuple, never a bare string on this type."""
 
     id: str
-    pattern: str
+    patterns: tuple[str, ...]
     handler: Any
     file: str
     category: str
@@ -129,13 +132,16 @@ class RuleSet:
     #: of which `_SinkHolder` instance backs them.
     _sink_holder: _SinkHolder = field(repr=False, compare=False)
 
-    def ids_and_patterns(self) -> list[tuple[str, str, str]]:
-        """What `PUT /rules` sends -- `(id, pattern, category)` per
+    def ids_and_pattern_lists(self) -> list[tuple[str, tuple[str, ...], str]]:
+        """What `PUT /rules` sends -- `(id, patterns, category)` per
         accepted rule, in no particular order (the adapter/`body.py`
         sort as needed). `category` rides along for D17's benefit
         (Stage 3c) -- the gate check itself is entirely local to
-        body-layer and never reads this wire value back."""
-        return [(rule.id, rule.pattern, rule.category) for rule in self.rules.values()]
+        body-layer and never reads this wire value back. Renamed from
+        `ids_and_patterns` (D21/D25, `[[BL-17]]` multi-pattern stage) --
+        the wire now carries every rule's full pattern list, not one
+        string each."""
+        return [(rule.id, rule.patterns, rule.category) for rule in self.rules.values()]
 
     @classmethod
     def load(
@@ -180,7 +186,7 @@ def _dedupe(
         reg = regs[0]
         rules[rule_id] = CompiledLuaRule(
             id=reg.id,
-            pattern=reg.pattern,
+            patterns=reg.patterns,
             handler=reg.handler,
             file=reg.file,
             category=reg.category,
@@ -189,8 +195,13 @@ def _dedupe(
 
 
 def _version_of(rules: dict[str, CompiledLuaRule]) -> str:
+    """A rule's own patterns join with a fixed separator inside its own
+    line (D21) -- declaration order is preserved, not re-sorted (already
+    deterministic), so the version hash stays stable run to run with no
+    edit."""
     material = "\n".join(
-        f"{rule_id}\t{rule.pattern}" for rule_id, rule in sorted(rules.items())
+        f"{rule_id}\t{chr(0x1F).join(rule.patterns)}"
+        for rule_id, rule in sorted(rules.items())
     )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
@@ -240,6 +251,14 @@ def _make_action_wrapper(
                 continue
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 reject(f"{param.name} must be a number, got {value!r}")
+            if param.kind == "real":
+                if not math.isfinite(value) or not (param.lo <= value <= param.hi):
+                    reject(
+                        f"{param.name} must be a finite number in "
+                        f"{param.lo}..{param.hi}, got {value!r}"
+                    )
+                args[param.name] = float(value)
+                continue
             if isinstance(value, float) and not math.isfinite(value):
                 # A rule's own arithmetic can produce `nan`/`inf` (e.g. a
                 # division by a slot-derived zero) with no stdlib needed --
@@ -276,6 +295,44 @@ def _build_action_table(
     return table
 
 
+def _coerce_patterns(value: object) -> tuple[str, ...] | None:
+    """`when.speech`'s second positional argument (D21): either a Lua
+    string (today's shape, unchanged -- becomes a one-element tuple) or
+    a non-empty Lua array table of non-empty strings. `None` on any
+    other shape -- an empty table, a table containing a non-string
+    (including `nil`/a hole), or anything that is not a string and not a
+    table at all -- which the caller turns into an ordinary
+    `RuleLoadError`, never a crash.
+
+    **R1 (`plans/speech-rules/plan-multi-pattern.md`)**: a lupa table
+    supports Python `len()` and 1-based `tbl[i]` indexing exactly like a
+    Lua array -- confirmed directly against the pinned `lupa==2.8`
+    before this was written (`len(nil-free table) == entry count`,
+    `tbl[1]` is the first entry); no addendum to `research/
+    2026-11-17-lupa-sandbox.md` was needed since the shape matched what
+    this function assumes. A string is never also "array-like" by this
+    check -- `isinstance(value, str)` is tested first and returns early,
+    so a Lua string never falls through to the `len()`/indexing branch
+    below."""
+    if isinstance(value, str):
+        return (value,) if value else None
+    if isinstance(value, (bool, int, float)) or value is None:
+        return None
+    try:
+        count = len(value)  # type: ignore[arg-type]
+    except TypeError:
+        return None
+    if count == 0:
+        return None
+    patterns: list[str] = []
+    for i in range(1, count + 1):
+        item = value[i]  # type: ignore[index]
+        if not isinstance(item, str) or not item:
+            return None
+        patterns.append(item)
+    return tuple(patterns)
+
+
 def _build_when_table(
     sandbox: RuleSandbox,
     file_label: str,
@@ -283,17 +340,19 @@ def _build_when_table(
     failures: list[RuleLoadError],
 ) -> Any:
     def speech(*args: object) -> None:
-        """`when.speech(id, pattern, category, handler)` (D16/U19,
-        category required, no default -- a missing category is exactly
-        the kind of mistake a closed, visible load error should catch,
-        D6's own finest-grain-honest posture). Takes `*args` rather than
-        four named parameters so an old-arity call (three positionals,
-        the pre-D16 shape) degrades to an ordinary `RuleLoadError`
-        disabling this one rule -- never a bare Python `TypeError`,
-        which lupa propagates through the Lua call boundary unwrapped
-        (`research/2026-11-17-lupa-sandbox.md`'s own finding on
-        exceptions raised inside a Python callback) and would otherwise
-        escape `load_rules`'s `except (RuleCompileError, RuleRuntimeError,
+        """`when.speech(id, pattern | patterns, category, handler)`
+        (D16/U19, category required, no default -- a missing category is
+        exactly the kind of mistake a closed, visible load error should
+        catch, D6's own finest-grain-honest posture; `pattern | patterns`
+        widened D21, `[[BL-17]]` multi-pattern stage -- the arity itself
+        stays 4, no fifth argument). Takes `*args` rather than four named
+        parameters so an old-arity call (three positionals, the pre-D16
+        shape) degrades to an ordinary `RuleLoadError` disabling this one
+        rule -- never a bare Python `TypeError`, which lupa propagates
+        through the Lua call boundary unwrapped (`research/
+        2026-11-17-lupa-sandbox.md`'s own finding on exceptions raised
+        inside a Python callback) and would otherwise escape `load_
+        rules`'s `except (RuleCompileError, RuleRuntimeError,
         RuleBudgetExceeded)` entirely, discarding the whole file instead
         of just the one bad call."""
         if len(args) != 4:
@@ -307,16 +366,20 @@ def _build_when_table(
                 )
             )
             return
-        rule_id, pattern, category, handler = args
+        rule_id, pattern_arg, category, handler = args
         if not isinstance(rule_id, str) or not rule_id:
             failures.append(
                 RuleLoadError(file_label, None, "when.speech: id must be a string")
             )
             return
-        if not isinstance(pattern, str) or not pattern:
+        patterns = _coerce_patterns(pattern_arg)
+        if patterns is None:
             failures.append(
                 RuleLoadError(
-                    file_label, rule_id, "when.speech: pattern must be a string"
+                    file_label,
+                    rule_id,
+                    "when.speech: pattern must be a string or a non-empty "
+                    "list of strings",
                 )
             )
             return
@@ -339,7 +402,7 @@ def _build_when_table(
         registrations.append(
             RawRegistration(
                 id=rule_id,
-                pattern=pattern,
+                patterns=patterns,
                 handler=handler,
                 file=file_label,
                 category=category,
@@ -373,6 +436,96 @@ def _digits_readback(n: object) -> str:
     return CrewConsole._digit_readback(int(n))
 
 
+#: The Lua coordinate type (user direction, 2026-12-13): built from any
+#: of `coord.dcs(x, z)`, `coord.latlon(lat, lon)`, `coord.mgrs("37S CU
+#: 12345 67890")` or `coord.snail("37S CU 5-8-2")` (full reference, zone
+#: and band included) -- always held as DCS `x`/`z`; getters `c:dcs()` -> x, z; `c:latlon()` -> lat, lon;
+#: `c:mgrs()` -> "37S CU 12345 67890"; `c:snail(depth)` -> "37S CU 5-8-2".
+#: Conversions go through `actions.COORD_CONVERSIONS` (validated like any
+#: action, whole metres). Also rewraps `mark.add`/`mark.get`/`mark.count`
+#: so a rule passes and receives coordinate objects, never bare numbers:
+#: `mark.add(c [, label])` -> `{index}`; `mark.get(n)` -> `nil` or
+#: `{index, coord, altitude, label, anchor}`; `mark.count()` -> a number.
+#: Likewise rewraps `waypoint.get` -> `nil` or `{index, coord, altitude,
+#: label, planned_altitude_m, planned_altitude_ref, speed_mps, tot,
+#: notes, action}` and `waypoint.count` -> a number (`waypoint.fly_to`
+#: is unwrapped).
+#: Runs in the trusted runtime (`RuleSandbox.trusted_function`) because it
+#: needs `setmetatable`, which rule files do not get.
+_COORD_PRELUDE = """
+function(conv, mark, waypoint)
+  local Coord = {}
+  Coord.__index = Coord
+  Coord.__metatable = "coord"
+  local function round(v) return math.floor(v + 0.5) end
+  local function new(x, z)
+    if type(x) ~= "number" or type(z) ~= "number" or x ~= x or z ~= z then
+      error("coord.dcs(x, z) needs two numbers", 2)
+    end
+    return setmetatable({ x = x, z = z }, Coord)
+  end
+  function Coord:dcs() return self.x, self.z end
+  function Coord:latlon()
+    local r = conv.latlon(round(self.x), round(self.z))
+    return r.lat, r.lon
+  end
+  function Coord:mgrs() return conv.mgrs(round(self.x), round(self.z)).mgrs end
+  function Coord:snail(depth)
+    return conv.snail(round(self.x), round(self.z), depth).snail
+  end
+  local function from(r) return new(r.x, r.z) end
+  local api = {
+    dcs = new,
+    latlon = function(lat, lon) return from(conv.from_latlon(lat, lon)) end,
+    mgrs = function(ref) return from(conv.from_mgrs(ref)) end,
+    snail = function(ref) return from(conv.from_snail(ref)) end,
+  }
+  if mark ~= nil then
+    local raw_add, raw_get, raw_count = mark.add, mark.get, mark.count
+    mark.add = function(c, label)
+      if getmetatable(c) ~= "coord" then
+        error("mark.add(coord, label) needs a coordinate from coord.dcs()", 2)
+      end
+      return raw_add(round(c.x), round(c.z), label)
+    end
+    mark.get = function(index)
+      local r = raw_get(index)
+      if not r.found then return nil end
+      return {
+        index = r.index,
+        coord = new(r.x, r.z),
+        altitude = r.altitude,
+        label = r.label,
+        anchor = r.anchor,
+      }
+    end
+    mark.count = function() return raw_count().count end
+  end
+  if waypoint ~= nil then
+    local raw_get, raw_count = waypoint.get, waypoint.count
+    waypoint.get = function(index)
+      local r = raw_get(index)
+      if not r.found then return nil end
+      return {
+        index = r.index,
+        coord = new(r.x, r.z),
+        altitude = r.altitude,
+        label = r.label,
+        planned_altitude_m = r.planned_altitude_m,
+        planned_altitude_ref = r.planned_altitude_ref,
+        speed_mps = r.speed_mps,
+        tot = r.tot,
+        notes = r.notes,
+        action = r.action,
+      }
+    end
+    waypoint.count = function() return raw_count().count end
+  end
+  return api
+end
+"""
+
+
 def _make_env_builder(
     sandbox: RuleSandbox,
     action_namespaces: dict[str, tuple[Action, ...]],
@@ -386,6 +539,9 @@ def _make_env_builder(
     }
     for namespace, actions in action_namespaces.items():
         shared[namespace] = _build_action_table(sandbox, actions, ctx)
+    conversions = _build_action_table(sandbox, COORD_CONVERSIONS, ctx)
+    install = sandbox.trusted_function(_COORD_PRELUDE)
+    shared["coord"] = install(conversions, shared.get("mark"), shared.get("waypoint"))
 
     def env_builder(
         file_label: str,

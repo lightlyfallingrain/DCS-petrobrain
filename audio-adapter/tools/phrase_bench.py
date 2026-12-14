@@ -14,8 +14,9 @@ Prompts compared: `A_full` (today's `to_prompt` with every rule word),
 (out-of-state words removed). Results:
 `research/2026-11-18-state-hint-bench.md`.
 
-The rules JSON is `[[id, pattern, category], ...]` as body-layer pushes it
-(`RuleSet.ids_and_patterns()`); dump it from `body-layer/`:
+The rules JSON is `[[id, patterns, category], ...]` as body-layer pushes it
+(`RuleSet.ids_and_pattern_lists()`, `patterns` a list of strings per rule,
+`[[BL-17]]` D25); dump it from `body-layer/`:
 
     PYTHONPATH=src:../world-model/src .venv/bin/python -c "import json; \
     from pathlib import Path; from belief.contacts import ContactStore; \
@@ -24,7 +25,7 @@ The rules JSON is `[[id, pattern, category], ...]` as body-layer pushes it
     from rules.engine import RuleSet; from rules.sandbox import RuleSandbox; \
     rs = RuleSet.load(Path('config/rules'), RuleSandbox(), ACTION_NAMESPACES, \
     ActionContext(console=CrewConsole(store=ContactStore()))); \
-    print(json.dumps([list(t) for t in rs.ids_and_patterns()]))" > /tmp/rules.json
+    print(json.dumps([list(t) for t in rs.ids_and_pattern_lists()]))" > /tmp/rules.json
 
 Then, from `audio-adapter/`:
 
@@ -67,7 +68,7 @@ def main() -> None:
         raw = json.load(f)
     category = {r[0]: r[2] for r in raw}
     compiled, rejected = compile_rules(
-        [(r[0], r[1]) for r in raw],
+        [(r[0], tuple(r[1])) for r in raw],
         legacy_probe=_legacy_probe,
         free_speech_guard=vocabulary.FREE_SPEECH_GUARD,
     )

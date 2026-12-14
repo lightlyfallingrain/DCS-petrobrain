@@ -135,11 +135,13 @@ logger = logging.getLogger(__name__)
 #: (`body.py`, tests) keeps working unchanged.
 __all__ = ["EffectorTrigger"]
 
-#: The aircraft/role this runtime always runs as -- "Role mismatch ->
-#: sequence does not run. Only Mi-24P / copilot exist now" (explore-
-#: notes, "Carried from the concept, unchanged"). Not derived from
-#: anywhere else; a second aircraft/role is a later milestone's problem.
+#: Only Mi-24P exists -- not derived from anywhere else; a second
+#: aircraft is a later milestone's problem.
 AIRCRAFT: Final[str] = "Mi-24P"
+#: `advance`/`_sequence_for`'s own default `role` -- the role Petrovich
+#: has always run as before `[[BL-B123]]` made it a real, seat-derived
+#: parameter ("Role mismatch -> sequence does not run" still holds: a
+#: `role` with no matching sequence file is a true no-op, not an error).
 PETROVICH_ROLE: Final[str] = "copilot"
 
 
@@ -410,8 +412,15 @@ def request_write(
 def _sequence_for(
     trigger: EffectorTrigger,
     sequences: Mapping[tuple[str, str, str], SequenceFile],
+    role: str = PETROVICH_ROLE,
 ) -> SequenceFile | None:
-    return sequences.get((AIRCRAFT, PETROVICH_ROLE, trigger.value))
+    """`role` (`[[BL-B123]]` Stage 5) selects which `petrovich-role` the
+    lookup key names -- defaults to `PETROVICH_ROLE` ("copilot"), a true
+    no-op for every pre-existing caller. Every currently-shipped sequence
+    file carries `petrovich-role: copilot`, so passing `role="pilot"`
+    correctly finds nothing -- a true no-op, not a wrong-role write,
+    until the user writes a pilot-role sequence file of their own."""
+    return sequences.get((AIRCRAFT, role, trigger.value))
 
 
 def _effective_value(
@@ -565,6 +574,7 @@ def advance(
     client: AircraftLayerClient,
     sequences: Mapping[tuple[str, str, str], SequenceFile],
     registry: Mapping[str, EffectorDef],
+    role: str = PETROVICH_ROLE,
 ) -> EffectorRunState:
     """Advances every currently-running trigger by at most one write
     each, in fire order (D9), evaluating as many skip-only rows as apply
@@ -572,6 +582,11 @@ def advance(
     zero writes in one call), then every pending `EffectorRunState.
     ad_hoc_runs` entry (`[[BL-17]]` D20). Called once per poll by
     `body.py`, unconditionally -- a true no-op when nothing is running.
+
+    `role` (`[[BL-B123]]` Stage 5) is threaded straight through to
+    `_sequence_for` below -- `body.py` passes `current_crew_state().seat`.
+    Defaults to `PETROVICH_ROLE`, a true no-op for every pre-existing
+    caller/test.
 
     **No `readback` parameter** (Stage 4) -- each cursor's own one-shot
     `client.read_args(...)` call is this function's only source of
@@ -592,7 +607,7 @@ def advance(
     order = [t for t in state.fire_order if t in runs]
     for trigger in order:
         cursor: _RunCursor | None = runs[trigger]
-        sequence = _sequence_for(trigger, sequences)
+        sequence = _sequence_for(trigger, sequences, role)
         if sequence is None:
             logger.debug(
                 "trigger %s fired but no sequence file is loaded for it", trigger

@@ -31,6 +31,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from coords import mgrs_text_to_snail
 from filter.type_prior import CoalitionTypePrior
 from miz.radio_presets import (
     ZERO_BASED_RADIOS,
@@ -228,8 +229,15 @@ def build_pilot_brief_json(understanding: Mapping[str, Any]) -> dict[str, Any]:
         raw_flights,
     )
 
+    theatre = understanding.get("theatre")
+    theatre_value = theatre.get("value") if isinstance(theatre, Mapping) else None
+
     return {
         "mission_name": facts.get("mission_name"),
+        # The DCS terrain the mission is on (`mission.theatre`), for the
+        # Map tab's chart viewer `?terrain=` (2026-12-11, user: "set
+        # mission terrain").
+        "theatre": theatre_value if isinstance(theatre_value, str) else None,
         "mission_summary": (
             strip_epistemic_tag(summary)
             if narrative
@@ -908,6 +916,7 @@ def _nav_table(raw: Any) -> list[dict[str, Any]]:
             "true_bearing_deg": None,
             "distance_m": None,
             "mgrs": first_leg.get("from_mgrs"),
+            "snail": _snail_of(first_leg.get("from_mgrs")),
         }
     ]
     rows.extend(
@@ -917,10 +926,18 @@ def _nav_table(raw: Any) -> list[dict[str, Any]]:
             "true_bearing_deg": leg.get("true_bearing_deg"),
             "distance_m": leg.get("distance_m"),
             "mgrs": leg.get("to_mgrs"),
+            "snail": _snail_of(leg.get("to_mgrs")),
         }
         for leg in legs
     )
     return rows
+
+
+def _snail_of(mgrs: Any) -> str | None:
+    """The waypoint's snail reference (user, 2026-12-11), for the page's
+    MGRS/snail toggle -- from the stored MGRS, so readings stored before
+    snail existed show it too; same position to within the MGRS's 1 m."""
+    return mgrs_text_to_snail(mgrs) if isinstance(mgrs, str) else None
 
 
 def _departure(facts: Mapping[str, Any]) -> dict[str, Any]:

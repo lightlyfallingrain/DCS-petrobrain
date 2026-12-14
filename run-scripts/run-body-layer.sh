@@ -1,4 +1,8 @@
 source ./petrobrain.env
+# --waypoint-api-host 0.0.0.0: the waypoint API (port 7805) is on the LAN
+# (plans/waypoints/plan.md, amendment 2, Q5) -- mission-interpreter's Send
+# reaches it at $BODY_LAYER_IP. Same 0.0.0.0 choice run-mission-interpreter.sh
+# makes: nothing ties the two services to one machine.
 pushd ../body-layer/
 PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python -m body \
     --aircraft-layer-url http://$DCS_COLLECTOR_IP:7791 \
@@ -6,5 +10,6 @@ PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python -m body \
     --brain-client http --brain-url http://$BRAIN_CLIENT_IP:7796 \
     --mission-interpreter-url http://$MISSION_INTERPRETER_IP:7802 \
     --world-model-dir ~/dcs-petrobrain-world-models/ \
+    --waypoint-api-host 0.0.0.0 \
     $@
 popd

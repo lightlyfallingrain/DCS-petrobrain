@@ -556,7 +556,7 @@ load-from-disk.
 | Expectation | Where it is met |
 |---|---|
 | E1 | Stage 2 gate and Stage 5 |
-| E2 | The API carries any polyline/circle/text; the route content is MI's ([[MI-B9]]) |
+| E2 | The API carries any polyline/circle/text; the route content is MI's ([[MI-B10]]) |
 | E3 | Drafts are invisible; the page receives a sheet only once it is published, whole, and it slides on (L9) |
 | E4 | Server store, persisted, polled by any tab or device |
 | E5 | The sheet is an ordinary layer; the bin is synced |
@@ -1154,7 +1154,7 @@ fresh literal.
 - **Two processes during calibration** (the Windows server and the WSL tool). This is a desk-time
   inconvenience only, and a run script can start both.
 - **Second-order effect:** the paper-sheet regions turn an HQ route line into a line with jogs at
-  the seams, which is correct (it follows the paper). It does mean MI's routes (MI-B9) are drawn
+  the seams, which is correct (it follows the paper). It does mean MI's routes (MI-B10) are drawn
   sheet-aware without MI knowing. The fingerprint also gives every later fit an automatic "chart
   changed under you" check.
 

@@ -175,11 +175,18 @@ one rate-limited `WARNING` on overflow, same shape as `aircraft-layer`'s `AudioP
 so a producer bug cannot grow it without limit, but ordinary callout traffic never comes close.
 **Every positional readback is deferred, not
 just spoken immediately, when `CalloutScheduler.busy_until_sim` is modeled busy** — `select_target`,
-`mark_target`, `step`, `follow`, `watch_nearest`/`watch_nearest_air_defence`, and the whole `report`
-family: the command's own immediate, unconditional side effects (resolving a target, registering a
-task) are unchanged, only the readback's *speaking* waits, and is re-rendered against current
-belief at the later tick it is actually spoken (`CrewConsole._speak_or_defer`/
+~~`mark_target`~~, `step`, `follow`, `watch_nearest`/`watch_nearest_air_defence`, and the whole
+`report` family: the command's own immediate, unconditional side effects (resolving a target,
+registering a task) are unchanged, only the readback's *speaking* waits, and is re-rendered against
+current belief at the later tick it is actually spoken (`CrewConsole._speak_or_defer`/
 `drain_pending_positional_replies`, polled once per poll alongside `drain_events`/`drain_brain`).
+**`mark_target` superseded 2026-12-11** (`[[BL-19]]`, `plans/set-mark/review.md` Required Fix 2):
+it now dispatches through the Lua-rule engine (`config/rules/marks.lua`), which has no equivalent
+to `_speak_or_defer`. Its readback is spoken in queue order instead, not deferred — accepted by
+the main loop, kept from overlapping only by `SpeechWorker`'s own FIFO (`src/belief/
+speech_worker.py`), not by this mechanism. Pinned by
+`test_mark_rule_dispatch_is_not_deferred_by_the_busy_channel`; see `plans/set-mark/
+implementation.md`'s "Known gaps".
 Reduce `--latency-log` (audio-adapter, both its capture and server processes) together with
 `--speech-log`/`--belief-truth-log` with `tools/join_voice_latency.py` for the joined per-utterance
 timeline — see that script's own module docstring for how to read one.
@@ -481,7 +488,7 @@ Belief — observation *consumption*:
 - `src/belief/enrichment.py` — world-enrichment orchestration (`SemanticFact`, `semantic_facts_for`, `WorldEnrichmentCache`, `relative_geometry`, `EnrichmentContext`).
 - `src/belief/mission_phase.py` — mission-phase relevance (BL-7).
 - `src/belief/tools.py` — the brain-facing query API's body, minus a transport; returns the `{facts, summary, phrasing_hints}` triple. Note its **absent-not-null** convention for `facts`. `attack_target_task` (BL-14) mirrors `watch_contact_task`, setting attention `"priority"` instead of `"watch"`.
-- `src/belief/tasks.py` — `PendingIntent`/`TaskStore`. `TaskKind` is `"scan_area"`/`"watch_contact"`/`"attack_target"` (BL-14) — the last two share `watch_contact`'s shape exactly (no area, no success/timeout lifecycle).
+- `src/belief/tasks.py` — `PendingIntent`/`TaskStore`. `TaskKind` is `"scan_area"`/`"watch_contact"`/`"attack_target"` (BL-14)/`"scan_point"` — the last three share `watch_contact`'s shape exactly (no area, no success/timeout lifecycle). `scan_point` carries a ground `point` (DCS x/z, altitude above sea level) and `radius_m`: `body._active_gaze` turns it into a fixed eye look at the point plus a `perception.gaze.SearchBox` (point ± radius across and along the line of sight, rebuilt each poll) that `_search_sweep` hands the binoculars. It competes with `scan_area` on recency, and "cancel scan" ends both kinds. Created by the `point.scan` Lua rule action; `point.sight` puts the 9K113 on the same box through `BoundedSightLook.point`/`radius_m` (`config/rules/README.md`).
 - `src/belief/attack_run.py` — BL-14's alignment derivation (`plans/attack-run/plan.md`). The one other file, beside `percept.py`, allowed to mention `Percept.relative_direction` — grep-fenced, `test_attack_run.py`. Tier 1 only as of Stage 3; tier 2 is Stage 6. And `seen_world_direction`, whose one caller is `sight_head.py` (BL-B80).
 - `src/belief/sight_head.py` — `SightHead` (BL-B80, `plans/9k113-sight-pointing/plan.md`): Petrovich's simulated 9K113 sight — gyro world-stabilised, gimbal-limited, slew-rate-limited — and the "Aim source" selection rule (`seen`/`held`/`belief`). Advanced once per poll by `body.py`; the real DCS sight is a best-effort slave of it, outside this process entirely.
 - `src/belief/sight_effector.py` — `GuidanceUnitState` (the 9K113 lamps/switches *readback*
@@ -666,8 +673,13 @@ Mission memory — the worth-remembering ledger (BL-8, `plans/bl8-mission-memory
   (Decision 3), driven by belief-state transitions once per poll, never by percepts or callouts.
   Holds the four tuning constants (`RESIGHT_MOVE_M`, `RESIGHT_MIN_INTERVAL_S`,
   `FIRED_ON_FOLD_WINDOW_S`, `GROUP_ENTRY_CONFIDENCE_FLOOR`).
-- `src/mission_memory/marks.py` — the commanded-mark path, `mark_here`/`mark_target`. Deliberately
-  does not share `admission.py`'s position-building helper — see that module's own docstring.
+- `src/mission_memory/marks.py` — the commanded-mark path (`mark_here`/`mark_target`/
+  `mark_offset`/`mark_snail`/`mark_point`), plus `add_mark_elevation`: DCS's ground height arrives
+  after the mark is set (`body.queue_mark_elevation` → the flight law's terrain-points send →
+  `_apply_mark_elevations`) and is written as a replacement mark, same index, that strikes the
+  original (`MissionMemory.append(keep_struck_mark_index=True)`). **A mark is not a contact**: a
+  target mark copies the contact's position and carries no `belief_ref`. Deliberately does not
+  share `admission.py`'s position-building helper — see that module's own docstring.
 - `src/mission_memory/query.py`, `src/mission_memory/tools.py` — the recall/query surface
   (`recall_memory`, `get_contact_history`'s memory-chain fold) and the brain-facing tool wrappers
   (`TOOL_SET` 15 → 17).

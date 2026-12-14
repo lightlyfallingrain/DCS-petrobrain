@@ -80,8 +80,11 @@ def test_remember_location_target_anchor_marks_the_named_contact() -> None:
     )
 
     assert result is not None
-    assert result["belief_ref"] == contact.id
+    # A mark is not a contact (2026-12-13): it takes the contact's
+    # position, and names nothing.
+    assert result["belief_ref"] is None
     assert result["payload"]["anchor"] == "target"
+    assert (result["pos"]["x"], result["pos"]["z"]) == (2000.0, 500.0)
 
 
 def test_remember_location_target_anchor_without_contact_id_raises() -> None:

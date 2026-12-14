@@ -114,11 +114,17 @@ question from "is he looking there right now")."""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Final, Literal
 
 import tuning
-from perception.geometry import angular_delta_deg, n_sectors_for_legs
+from perception.geometry import (
+    GeoPosition,
+    angular_delta_deg,
+    bearing_deg,
+    n_sectors_for_legs,
+)
 from perception.optics import Optic
 
 #: The crew-facing, ownship-relative sectors from `docs/concept/
@@ -383,6 +389,48 @@ WORST_REVISIT_S: Final[float] = (
 
 
 @dataclass(frozen=True, slots=True)
+class SearchBox:
+    """An azimuth x range box the binocular search pattern sweeps --
+    `scan_point`'s ground point +- radius across (azimuth) and +- radius
+    along (distance), resolved against this poll's ownship pose.
+    `center_azimuth_deg` is heading-relative (same frame `search_pattern`
+    takes); `height_m` is ownship height above the point, which sets the
+    depression of each range band."""
+
+    center_azimuth_deg: float
+    half_width_deg: float
+    near_m: float
+    far_m: float
+    height_m: float
+
+
+def scan_point_box(
+    observer: GeoPosition,
+    point: GeoPosition,
+    radius_m: float,
+    heading_true_deg: float,
+) -> SearchBox:
+    """The binocular search box for a `scan_point` task this poll: `point`
+    +- `radius_m` across the line of sight and +- `radius_m` along it.
+    Across becomes an azimuth half-width (`atan2(radius, range)`, so a box
+    seen from close up widens, up to 90 deg when ownship is over the
+    point); along becomes the range band `[range - radius, range +
+    radius]`, floored at 0. `search_pattern` itself caps the half-width
+    (`MAX_SEARCH_SECTOR_HALF_WIDTH_DEG`)."""
+    horizontal_m = math.hypot(point.x - observer.x, point.z - observer.z)
+    relative_deg = (
+        bearing_deg(observer, point) - heading_true_deg + 180.0
+    ) % 360.0 - 180.0
+    return SearchBox(
+        center_azimuth_deg=relative_deg,
+        half_width_deg=math.degrees(math.atan2(radius_m, horizontal_m)),
+        near_m=max(horizontal_m - radius_m, 0.0),
+        far_m=horizontal_m + radius_m,
+        height_m=observer.alt_m - point.alt_m,
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class ScanPlan:
     """What the naked-eye focus channel is currently doing -- a frozen
     value, never a state machine (hard part 1). `commanded_sector is None`
@@ -451,6 +499,11 @@ class ScanPlan:
     #: that answers with one direction *is* a fixed look, and nothing below
     #: has to learn that binoculars exist.
     fixed_look: Gaze | None = None
+
+    #: `scan_point` only: the box the binocular search sweeps (`body.
+    #: _search_sweep`), set alongside `fixed_look` (the naked eye stares at
+    #: the point, binoculars sweep the box around it). `None` otherwise.
+    search_box: SearchBox | None = None
 
     #: **`__post_init__` deliberately does not forbid `fixed_look`
     #: co-existing with `commanded_sector`/`commanded_legs`**

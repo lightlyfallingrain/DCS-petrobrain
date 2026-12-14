@@ -1288,3 +1288,11 @@ open.
   this stage ships no rule that calls `effector.write`, so there is nothing yet to observe the gap
   in practice; revisit when Stage 5 actually ports the first effector-writing command and a real
   flight either does or does not surface this as a problem.
+
+### Multiple patterns per rule — sibling plan
+
+**2026-12-11**: one rule may now declare several fixed spoken phrasings instead of exactly one
+(user, motivated by BL-19's mark commands: *"Rules now limit one speech pattern sentence per
+rule... This mark commanding is a good example why."*). Planned as its own file rather than a
+further section here, continuing this plan's own `D`/`U` numbering (`D21`–`D25`, `U25`):
+`plans/speech-rules/plan-multi-pattern.md`.

@@ -152,3 +152,52 @@ test("pickNearestEdge returns null for an empty or all-malformed candidate list 
   assert.equal(ChartTools.pickNearestEdge({ x: 0, y: 0 }, [null, { edge: null, snapDistancePx: 10 }]), null);
   assert.equal(ChartTools.pickNearestEdge({ x: 0, y: 0 }, undefined), null);
 });
+
+// -- Two-finger grab (user, 2026-12-12): both press points keep following their fingers --------
+
+function rigidMap(p, center0, angle0, res) {
+  // A point fixed to the tool: its offset from the tool centre, turned by the angle change.
+  const t = ((res.angleDeg - angle0) * Math.PI) / 180;
+  const rx = p.x - center0.x;
+  const ry = p.y - center0.y;
+  return { x: res.center.x + rx * Math.cos(t) - ry * Math.sin(t), y: res.center.y + rx * Math.sin(t) + ry * Math.cos(t) };
+}
+
+test("twoFingerRigid: a turn and a shift keep both grabbed points under their fingers", () => {
+  const center0 = { x: 1000, y: 2000 };
+  const a0 = { x: 900, y: 2000 };
+  const b0 = { x: 1200, y: 2100 };
+  // The fingers move as a rigid pair: turned 30 degrees about a0, then shifted.
+  const turn = (30 * Math.PI) / 180;
+  const shift = { x: 250, y: -400 };
+  const move = (p) => ({
+    x: a0.x + (p.x - a0.x) * Math.cos(turn) - (p.y - a0.y) * Math.sin(turn) + shift.x,
+    y: a0.y + (p.x - a0.x) * Math.sin(turn) + (p.y - a0.y) * Math.cos(turn) + shift.y
+  });
+  const a1 = move(a0);
+  const b1 = move(b0);
+  const res = ChartTools.twoFingerRigid(a0, b0, a1, b1, center0, 10);
+  assert.ok(Math.abs(res.angleDeg - 40) < 1e-9);
+  for (const [p0, p1] of [[a0, a1], [b0, b1]]) {
+    const w = rigidMap(p0, center0, 10, res);
+    assert.ok(Math.hypot(w.x - p1.x, w.y - p1.y) < 1e-9);
+  }
+});
+
+test("twoFingerRigid: fingers spreading apart turn the tool but do not resize or drift it", () => {
+  const res = ChartTools.twoFingerRigid({ x: -10, y: 0 }, { x: 10, y: 0 }, { x: -50, y: 0 }, { x: 50, y: 0 }, { x: 0, y: 30 }, 0);
+  assert.deepEqual(res, { center: { x: 0, y: 30 }, angleDeg: 0 });
+});
+
+test("twoFingerRigid: the angle wraps into [0, 360)", () => {
+  const res = ChartTools.twoFingerRigid({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 0 }, { x: 0, y: -10 }, { x: 0, y: 0 }, 45);
+  assert.ok(Math.abs(res.angleDeg - 315) < 1e-9);
+});
+
+test("twoFingerRigid: fingers on one spot or non-finite input give null (sane values)", () => {
+  const c = { x: 0, y: 0 };
+  assert.equal(ChartTools.twoFingerRigid({ x: 1, y: 1 }, { x: 1, y: 1 }, { x: 0, y: 0 }, { x: 5, y: 0 }, c, 0), null);
+  assert.equal(ChartTools.twoFingerRigid({ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 2, y: 2 }, { x: 2, y: 2 }, c, 0), null);
+  assert.equal(ChartTools.twoFingerRigid({ x: NaN, y: 0 }, { x: 5, y: 0 }, { x: 0, y: 0 }, { x: 5, y: 0 }, c, 0), null);
+  assert.equal(ChartTools.twoFingerRigid({ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 0, y: 0 }, { x: 5, y: 0 }, c, Infinity), null);
+});

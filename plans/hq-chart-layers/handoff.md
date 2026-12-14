@@ -30,4 +30,4 @@ fallback; (c) a coarser bar. Main loop's recommendation: (b), possibly seeded by
    (`world-model/src/coordinates/mgrs.py` +89 lines, `/mgrs_to_position` route and its tests, on
    `main`) into `dcs_coords`, since this branch deletes `world-model/src/coordinates/`.
 5. Performance + security passes on the batch, DoD, merge, Stage 5 acceptance.
-6. Remind the user: MI-9 Stage 2's "send to Petrovich" overlaps MI-B9.
+6. Remind the user: MI-9 Stage 2's "send to Petrovich" overlaps MI-B10.

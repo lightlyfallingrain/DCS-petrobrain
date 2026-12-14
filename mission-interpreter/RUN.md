@@ -56,7 +56,7 @@ second terminal:
 
 ```zsh
 cd world-model
-PYTHONPATH=src .venv/bin/python -m api \
+PYTHONPATH=src:../dcs-coords/src .venv/bin/python -m api \
   --db data/world-model/syria-full.sqlite \
   --theatre Syria
 ```
@@ -68,7 +68,7 @@ was built for**; the store cannot tell you.
 
 ```zsh
 cd mission-interpreter
-PYTHONPATH=src .venv/bin/python -m player_intent.main \
+PYTHONPATH=src:../dcs-coords/src .venv/bin/python -m player_intent.main \
   "path/to/Mission.miz" \
   --emit-compact out/mission-compact.json
 ```
@@ -126,7 +126,7 @@ or directly:
 
 ```zsh
 cd mission-interpreter
-PYTHONPATH=src .venv/bin/python -m service \
+PYTHONPATH=src:../dcs-coords/src .venv/bin/python -m service \
   --readings-dir ~/dcs-petrobrain-mission-readings \
   --world-model-url http://127.0.0.1:7792 \
   --ollama-model inkling-2-mini:latest
@@ -142,6 +142,7 @@ Listens on `127.0.0.1:7802` by default (`--host`/`--port` to change); `run-missi
 | `GET /readings/{key}` | `{state, start_kind, route, reading, reason}` |
 | `POST /readings/{key}/finish-without-answers` | stop waiting on questions for `key` |
 | `POST /readings/{key}/cancel` | cancel the run for `key` |
+| `POST /missions/{key}/send-waypoints` | the brief page's Send: same body as `nav-recompute`, resolved, then pushed whole to body-layer (`--body-layer-url`; `run-mission-interpreter.sh` passes `http://$BODY_LAYER_IP:7805/` when `BODY_LAYER_IP` is set in `run-scripts/petrobrain.env`). `503` without the URL, `400` if any row is unresolved (nothing sent), `502` if body-layer fails |
 
 Questions for a run in progress are typed directly into this terminal's
 stdin, same as the CLI. Readings persist under `--readings-dir` (default
@@ -199,4 +200,4 @@ unparseable for those fields and the run degraded rather than failed. Rerun, or
 try a different `--ollama-model`.
 
 **`ModuleNotFoundError: No module named 'miz'`** (or `player_intent`) —
-`PYTHONPATH=src` is missing.
+`PYTHONPATH=src:../dcs-coords/src` is missing (`dcs_coords`, the shared coordinate library, is imported by relative path).

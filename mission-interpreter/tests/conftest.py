@@ -119,13 +119,27 @@ def _respond_json(handler: BaseHTTPRequestHandler, status: int, body: Any) -> No
 
 
 class _WorldModelHandler(BaseHTTPRequestHandler):
+    #: Counts `/describe_position` requests this process has served --
+    #: reset to `0` by `fake_world_model_server` on each test's setup.
+    #: Lets a test assert a cached value (e.g. WP0's MGRS,
+    #: `plans/mi-brief-nav-edit/performance-review.md` finding 1) is not
+    #: re-resolved on a second call, without a second, hand-rolled fake
+    #: server.
+    describe_position_count: int = 0
+
     def do_GET(self) -> None:
         if self.path.startswith("/describe_position"):
+            _WorldModelHandler.describe_position_count += 1
             _respond_json(self, 200, {"nearest_settlement": None})
         elif self.path.startswith("/find_place_by_name"):
             _respond_json(self, 200, [])
         elif self.path.startswith("/line_of_sight"):
             _respond_json(self, 200, {"clear": True})
+        elif self.path.startswith("/mgrs_to_position"):
+            # `plans/mi-brief-nav-edit/plan.md` -- a fixed, shape-valid
+            # answer; tests that need the actual numbers back use the
+            # dedicated `test_service_nav_edit.py` double instead.
+            _respond_json(self, 200, {"x": 1000.0, "z": 2000.0})
         else:
             _respond_json(self, 404, {"error": "not found"})
 
@@ -180,6 +194,7 @@ def _serve(handler_cls: type[BaseHTTPRequestHandler]) -> Iterator[str]:
 def fake_world_model_server() -> Iterator[str]:
     """Base URL of a running fake world-model API -- accepts any theatre,
     any coordinates, always answers something shape-valid."""
+    _WorldModelHandler.describe_position_count = 0
     yield from _serve(_WorldModelHandler)
 
 

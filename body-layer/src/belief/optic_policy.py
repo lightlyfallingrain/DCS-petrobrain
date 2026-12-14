@@ -683,6 +683,15 @@ class BoundedSightLook:
     #: `body.py` can render "<where> clear." without recomputing it.
     label: str
     sweeps_completed: int = 0
+    #: Ground-point box option (`scan_point`'s sight half): when both are
+    #: set, `body._sight_point_sweep` rebuilds the wedge/band every poll
+    #: from `point` +- `radius_m` across and along the line of sight
+    #: against the current ownship pose (`perception.gaze.scan_point_box`), so the
+    #: sweep stays on the ground box while the aircraft moves. The four
+    #: fixed fields above then hold the box as of the request only. `None`
+    #: for an o'clock/compass `look`.
+    point: GeoPosition | None = None
+    radius_m: float | None = None
 
 
 @dataclass(frozen=True)

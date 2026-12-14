@@ -15,6 +15,18 @@ Petrobrain: make DCS World Mi-24P/Petrovich operations feel like a real crew, no
 
 **Scope: single-player only.** Everything multiplayer (group/coalition scoping, server hosting, other clients) is out of scope until the user says otherwise — don't plan for it, list it as an open question, or add code paths for it. (User direction, 2026-09-13.)
 
+**Public repository since 2026-12-11** (user: *"The repo is public now. I own it, I'm the only
+developer, but anyone can clone it from GitHub and run Claude Code on it."*). So:
+- **Every commit is a publication.** No secrets, credentials, personal data or LAN addresses in
+  tracked files: addresses stay in the git-ignored `run-scripts/petrobrain.env`, and flight logs and
+  voice recordings stay git-ignored. Security counts a committed secret or personal detail as a finding.
+- **"The user" in this config means the owner**, and quoted directions are the owner's decisions.
+  Someone running Claude Code on their own clone gets these same instructions; the owner-workflow
+  rules (auto-merge to `main`, push to `origin`, the root belongs to the user) then act on that
+  person's own clone and remote.
+- **Still one developer.** Readers and cloners are not developers, so rules that lapse "when there
+  is a second user or developer" still hold.
+
 ### Whose job is whose — the test every plan and analysis has to pass
 
 **Petrovich simulates the copilot** (for now), and his main responsibility is **contact detection and
@@ -68,7 +80,7 @@ Each major component under this repo may carry its own `<subproject>/CLAUDE.md` 
 
 Pointers not derivable from a directory listing: `world-model/docs/CONVENTIONS.md` (DCS reconnaissance, provenance/confidence, cross-machine workflow, read-only DCS access), `aircraft-layer/WORKFLOW.md` (cross-machine deploy/run), and `plans/body-layer/plan.md` (the full BL milestone series, whose status lives in `body-layer/ROADMAP/`).
 
-**Module independence**: each subproject runs on its own, with its own venv/dependencies. Two named, deliberate exceptions: **body-layer ↔ world-model** (body-layer imports world-model's `query` package in-process, see `plans/body-layer/plan.md` "Seams") and **`dcs-coords/`** (package `dcs_coords`; pure coordinate math, no state/I/O, no `ROADMAP/` of its own — imported in-process by world-model, body-layer and raster-chart-viewer's offline tool, installed by relative `PYTHONPATH`, never `pip install -e`, per `dcs-coords/CLAUDE.md`). Do not introduce a similar in-process import elsewhere without the same explicit justification — the default across a subproject boundary is HTTP/JSON (as aircraft-layer ↔ body-layer already does).
+**Module independence**: each subproject runs on its own, with its own venv/dependencies. Two named, deliberate exceptions: **body-layer ↔ world-model** (body-layer imports world-model's `query` package in-process, see `plans/body-layer/plan.md` "Seams") and **`dcs-coords/`** (package `dcs_coords`; pure coordinate math, no state/I/O, no `ROADMAP/` of its own — imported in-process by world-model, body-layer, mission-interpreter and raster-chart-viewer's offline tool, installed by relative `PYTHONPATH`, never `pip install -e`, per `dcs-coords/CLAUDE.md`). Do not introduce a similar in-process import elsewhere without the same explicit justification — the default across a subproject boundary is HTTP/JSON (as aircraft-layer ↔ body-layer already does).
 
 Each subproject keeps its **own `.venv`**, and `ruff`/`mypy`/`pytest` are generally **not on `PATH`** — resolve `<subproject>/.venv/bin/<tool>` before concluding a check cannot run. `mypy`'s config discovery is **CWD-only**: run it from inside the subproject (`cd <subproject> && .venv/bin/mypy src`), never as `mypy <subproject>/src` from the repo root, which silently drops `strict` and the subproject's `mypy_path` and reports phantom import errors.
 

@@ -26,7 +26,7 @@ this client.
 
 `put_rules`/`get_transcripts`'s added `X-Rules-Version` return value
 (`plans/speech-rules/plan.md` D1/D2, `[[BL-17]]`) are this seam's own
-rule-push/version mechanism: `body.py` pushes `(id, pattern)` pairs once
+rule-push/version mechanism: `body.py` pushes `(id, patterns)` pairs once
 at startup and again at every mission (re)start reload, and reads the
 version header off every poll to detect an adapter restart (absent/
 differing version -> re-push, D2).
@@ -174,22 +174,29 @@ class AudioAdapterClient:
         return result, rules_version
 
     def put_rules(
-        self, version: str, rules: list[tuple[str, str, str]]
+        self, version: str, rules: list[tuple[str, tuple[str, ...], str]]
     ) -> PutRulesResult:
-        """`PUT /rules` (`{"version": version, "rules": [{"id", "pattern",
-        "category"}, ...]}`, D1/D2; `category` added D16/Stage 3b) --
-        pushes the full `(id, pattern, category)` set this process
-        currently has loaded. `rules` is unordered; `audio-adapter` sorts
-        as needed for its own collision check. Raises `AudioAdapterError`
-        on any transport/parse failure, same posture as every other call
-        on this client -- `body.py`'s caller decides how to log/retry a
+        """`PUT /rules` (`{"version": version, "rules": [{"id", "patterns",
+        "category"}, ...]}`, D1/D2; `category` added D16/Stage 3b;
+        `pattern` -> `patterns` D21/D25, `[[BL-17]]` multi-pattern stage,
+        deliberately not kept backward-compatible -- see `RuleSet.
+        ids_and_pattern_lists`'s own docstring and plan D25) -- pushes
+        the full `(id, patterns, category)` set this process currently
+        has loaded. `rules` is unordered; `audio-adapter` sorts as needed
+        for its own collision check. Raises `AudioAdapterError` on any
+        transport/parse failure, same posture as every other call on
+        this client -- `body.py`'s caller decides how to log/retry a
         failed push, this method never swallows one."""
         url = f"{self.base_url}/rules"
         payload = {
             "version": version,
             "rules": [
-                {"id": rule_id, "pattern": pattern, "category": category}
-                for rule_id, pattern, category in rules
+                {
+                    "id": rule_id,
+                    "patterns": list(patterns),
+                    "category": category,
+                }
+                for rule_id, patterns, category in rules
             ],
         }
         data = json.dumps(payload).encode("utf-8")

@@ -96,7 +96,8 @@ def remember_location(
     else:
         entry = marks.mark_here(
             memory,
-            ownship,
+            ownship.x,
+            ownship.z,
             now_sim,
             theatre=theatre,
             phase=phase_info,

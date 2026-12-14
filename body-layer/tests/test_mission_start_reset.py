@@ -194,6 +194,10 @@ _RUNNER_PRESERVE = {
     # counter, for the whole process", never reset across a mission
     # restart, same reasoning as `command_reset_epoch` above.
     "command_seq",
+    # `plans/waypoints/plan.md` -- the waypoint listener holds this same
+    # object, so it is preserved and cleared explicitly at mission start
+    # (`_clear_waypoints_for_mission_start`), never replaced.
+    "waypoints",
 }
 
 
@@ -237,8 +241,6 @@ _CREW_CONSOLE_PRESERVE = {
     "brain_client",
     "output",
     "aircraft_client",
-    "mark_here_fn",
-    "mark_target_fn",
     "transcript_log",
     "speech_client",
     "speech_log_sink",

@@ -1,7 +1,8 @@
 """Pattern grammar v1 and the typed slot-type registry for rule files
 (`plans/speech-rules/plan.md` D7, Stage 1b item 1) -- the adapter-side
-half of `[[BL-17]]`: body-layer loads `*.lua` and pushes `(id, pattern)`
-pairs here over `PUT /rules`; this module parses, compiles, matches, and
+half of `[[BL-17]]`: body-layer loads `*.lua` and pushes `(id, patterns)`
+pairs here over `PUT /rules` (`patterns` widened from a single string,
+D21/D25); this module parses, compiles, matches, and
 runs the load-time collision check (D9) over them. Handlers run only in
 body-layer -- nothing here ever executes Lua.
 
@@ -100,12 +101,14 @@ import difflib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Final
 
 from vocabulary import _WORD_DIGITS, _WORD_REPAIR_FLOOR, SEPARATION_MIN
 
 __all__ = [
     "SLOT_TYPES",
     "CachedRulePromptProvider",
+    "CompiledPattern",
     "CompiledRule",
     "Element",
     "LegacyProbe",
@@ -122,6 +125,7 @@ __all__ = [
     "generate_samples",
     "match_pattern",
     "match_pattern_with_ratio",
+    "match_rule_with_ratio",
     "parse_pattern",
     "rule_anchor_words",
     "rule_words",
@@ -423,6 +427,118 @@ def _consume_speed_target(words: list[str], idx: int) -> tuple[object, int] | No
     return {"kind": "number", "value": value}, next_idx
 
 
+#: Unit words `distance` accepts (`plans/set-mark/plan.md` Stage 1) --
+#: whatever Whisper emits, full word or shortened. "k"/"klicks" are
+#: deliberately excluded (a non-match, "say again"): the plan's own
+#: Amendment 1 names only these forms, and a wrong unit silently guessed
+#: on a real distance is worse than asking again.
+_KM_UNIT_WORDS = frozenset({"kilometer", "kilometers", "kilometre", "kilometres", "km"})
+_M_UNIT_WORDS = frozenset({"meter", "meters", "metre", "metres", "m"})
+
+#: Behaviour-affecting (BL-19's own mark-offset distance): caps a single
+#: `distance` slot value so a misheard huge digit run cannot carry
+#: unbounded arithmetic into the mark-offset geometry before that code's
+#: own off-map bounds check runs (`plans/set-mark/plan.md` U27 -- the real
+#: backstop is that bounds check, not this ceiling, which exists only to
+#: bound the arithmetic ahead of it). Declared as an ordinary module
+#: constant, not through a `tuning.*` declaration: that loader exists only
+#: in `body-layer` today (root `CLAUDE.md`, "Behaviour-affecting
+#: constants"), and `audio-adapter` must stand alone -- flagged in the
+#: implementer's own report as wanting the mechanism if this subproject
+#: ever grows one.
+MARK_MAX_DISTANCE_M: Final[int] = 1_000_000
+
+
+def _consume_distance(words: list[str], idx: int) -> tuple[object, int] | None:
+    """`distance` (`plans/set-mark/plan.md` Stage 1, Amendment 1):
+    **spoken digits concatenate positionally into one integer** -- "1 5
+    kilometers" is "1" then "5" read as "15", not 1.5 and not 1+5 --
+    reusing `_consume_digit_run`'s own concatenation rule exactly as every
+    other numeral slot does. A decimal is formed **only** by the literal
+    word "point" ("three point five kilometers" = 3.5) immediately
+    followed by a second digit run for the fractional part -- never by
+    concatenation alone. Always followed by a unit word
+    (`_KM_UNIT_WORDS`/`_M_UNIT_WORDS`). Returns an `int` number of metres,
+    rounded, or `None` (a non-match, "say again") on no digits at all, a
+    "point" with nothing after it, a missing/unknown unit word, or a
+    value above `MARK_MAX_DISTANCE_M`.
+
+    **The literal "." form now reaches here too** (`plans/set-mark/
+    plan.md` Amendment 2, user direction 2026-12-11, fixing this
+    module's own earlier gap): `vocabulary.normalize_for_match` rewrites
+    a genuine `digits.digits` run to the word "point" before the rest of
+    its punctuation strip ever runs, so a transcript literally containing
+    "3.5" arrives here as "3 point 5", not the single merged word "35"
+    it used to. The function itself needed no change for this -- it
+    already read "point" as its only decimal marker; only the caller's
+    normalization changed."""
+    int_result = _consume_digit_run(words, idx, 1, 6)
+    if int_result is None:
+        return None
+    int_digits, i = int_result
+    frac_digits: str | None = None
+    if i < len(words) and words[i] == "point":
+        frac_result = _consume_digit_run(words, i + 1, 1, 3)
+        if frac_result is None:
+            return None
+        frac_digits, i = frac_result
+    if i >= len(words):
+        return None
+    unit = words[i]
+    if unit in _KM_UNIT_WORDS:
+        multiplier = 1000.0
+    elif unit in _M_UNIT_WORDS:
+        multiplier = 1.0
+    else:
+        return None
+    i += 1
+    value = float(int_digits)
+    if frac_digits is not None:
+        value += float(f"0.{frac_digits}")
+    distance_m = round(value * multiplier)
+    if distance_m > MARK_MAX_DISTANCE_M:
+        return None
+    return int(distance_m), i
+
+
+def _consume_snail_digits(words: list[str], idx: int) -> tuple[object, int] | None:
+    """`snail_digits` (`plans/set-mark/plan.md` Stage 1, D8): 1-4 digits,
+    each 1-9 ("0" is not a snail digit), joined by the literal word
+    "dash" between each pair -- "five dash one dash six" -> `"5-1-6"`.
+    Greedy: stops after 4 digits, or at the first digit with no following
+    "dash", or at a 0/non-digit word. A missing dash between two digits,
+    or a 5th digit, is **not** flagged here as an error -- it is simply
+    where this slot stops consuming, and the pattern's own full-
+    consumption match is what turns the unconsumed remainder into
+    "say again" (D8), with no special-casing needed in this function."""
+
+    def _digit_at(i: int) -> str | None:
+        if i >= len(words):
+            return None
+        word = words[i]
+        digit_char: str | None = None
+        if word in _WORD_DIGITS:
+            digit_char = _WORD_DIGITS[word]
+        elif word.isdigit() and len(word) == 1:
+            digit_char = word
+        if digit_char is None or digit_char == "0":
+            return None
+        return digit_char
+
+    first = _digit_at(idx)
+    if first is None:
+        return None
+    digits = [first]
+    i = idx + 1
+    while len(digits) < 4 and i + 1 < len(words) and words[i] == "dash":
+        nxt = _digit_at(i + 1)
+        if nxt is None:
+            break
+        digits.append(nxt)
+        i += 2
+    return "-".join(digits), i
+
+
 def _consume_heading(words: list[str], idx: int) -> tuple[object, int] | None:
     """Exactly 3 digits, 0-360 inclusive (360 normalises to 0), no
     checksum -- user direction, 2026-11-17 (module docstring). **Pure
@@ -432,15 +548,73 @@ def _consume_heading(words: list[str], idx: int) -> tuple[object, int] | None:
     <heading_deg:heading>"`), not consumed here -- this function used
     to also require the literal word "heading" at `idx`, which meant
     the real shipped rule needed it twice ("turn heading heading three
-    one five") to ever match at all."""
-    result = _consume_digit_run(words, idx, 3, 3)
-    if result is None:
+    one five") to ever match at all.
+
+    **Takes only its own first three digits, never more**
+    (`plans/set-mark/plan.md` Amendment 2, user direction 2026-12-11:
+    *"there's already code that expects heading to be three digits ...
+    use that"*) -- unlike `_consume_digit_run`'s own ordinary greedy-
+    then-bounds-check shape (used by `angle`/`quantity`/`distance`'s own
+    integer part), this stops as soon as it has three, so a bearing
+    immediately followed by a `distance` slot with no separator word
+    ("bearing 015 15 km", "bearing 01515 km") leaves the trailing
+    digits for that slot rather than folding them into one over-long
+    run and failing outright.
+
+    **Splits mid-word when the three digits end inside a longer numeral
+    token** ("01515" as one word, or "015"+"15" as two) -- a tried
+    alternative that relied on `vocabulary.normalize_for_match` first
+    exploding every digit after the anchor word into its own
+    single-character token was reverted (see that function's own
+    comment): widening the explosion to "heading" changed the word
+    *count* the legacy phrase-fuzzy matcher scores, and made a bare
+    "heading 315" (no verb) wrongly resolve to `scan_bearing_deg`. This
+    function instead gathers the whole contiguous digit run itself
+    (mirroring `_consume_digit_run`'s own walk, including the
+    `_DIGIT_WORD_HOMOPHONES` fuzz), gives back only the words its first
+    three *characters* fully cover, and -- if the third character falls
+    inside a word with digits left over -- splices that word's
+    remaining digit characters back into `words` as their own
+    single-character tokens, positioned exactly where the next element
+    (typically a `distance` slot) will look for them. A run shorter
+    than three characters before a non-digit word (or the end of the
+    utterance) is still a non-match, exactly as `_consume_digit_run`'s
+    own `min_digits` bound would reject it."""
+    contributions: list[tuple[int, str]] = []
+    i = idx
+    while i < len(words):
+        word = words[i]
+        if word in _WORD_DIGITS:
+            contributions.append((i, _WORD_DIGITS[word]))
+        elif word in _DIGIT_WORD_HOMOPHONES:
+            contributions.append((i, _WORD_DIGITS[_DIGIT_WORD_HOMOPHONES[word]]))
+        elif word.isdigit():
+            contributions.append((i, word))
+        else:
+            break
+        i += 1
+    total_digits = "".join(chars for _, chars in contributions)
+    if len(total_digits) < 3:
         return None
-    digit_str, next_idx = result
-    value = int(digit_str)
+    value = int(total_digits[:3])
     if value > 360:
         return None
-    return (0 if value == 360 else value), next_idx
+    value = 0 if value == 360 else value
+    consumed_chars = 0
+    next_idx = idx
+    for word_idx, chars in contributions:
+        if consumed_chars + len(chars) <= 3:
+            consumed_chars += len(chars)
+            next_idx = word_idx + 1
+            if consumed_chars == 3:
+                break
+        else:
+            needed = 3 - consumed_chars
+            leftover = list(chars[needed:])
+            words[word_idx + 1 : word_idx + 1] = leftover
+            next_idx = word_idx + 1
+            break
+    return value, next_idx
 
 
 #: 1-12, for `oclock` -- deliberately a small table of its own rather than
@@ -515,6 +689,10 @@ SLOT_TYPES: dict[str, SlotType] = {
     "quantity": SlotType("quantity", _consume_quantity, lambda: "two zero zero"),
     "speed_target": SlotType(
         "speed_target", _consume_speed_target, lambda: "two zero zero"
+    ),
+    "distance": SlotType("distance", _consume_distance, lambda: "one five km"),
+    "snail_digits": SlotType(
+        "snail_digits", _consume_snail_digits, lambda: "five dash one dash six"
     ),
 }
 
@@ -739,12 +917,25 @@ def match_pattern_with_ratio(
     whose whole pattern is `<degrees:angle>`). `ambiguous` is `True` only
     when some `WordSetElement` position resolved to a near-tie; the
     caller (`command_matcher._match_rules`) folds this into the same
-    `MatchResult.ambiguous` a cross-rule near-tie already sets."""
-    result = _match_elements(elements, words, 0)
+    `MatchResult.ambiguous` a cross-rule near-tie already sets.
+
+    **Matches against a private copy of `words`, never the caller's own
+    list** (`plans/set-mark/plan.md` Amendment 2): `_consume_heading`
+    can splice a leftover digit back into its own word list mid-match
+    (see its own docstring), and both `match_rule_with_ratio` (several
+    patterns, one rule) and `command_matcher._match_rules` (every rule,
+    one transcript) call this function repeatedly against the *same*
+    `words` list object -- a mutation surviving past the attempt that
+    made it would corrupt every later attempt against that list. Copying
+    once here, rather than inside `_consume_heading` itself, keeps the
+    one-shot-splice trick local to that function without needing every
+    other `SlotType.consume` to know about it."""
+    local_words = list(words)
+    result = _match_elements(elements, local_words, 0)
     if result is None:
         return None
     slots, end, word_ratios, ambiguous = result
-    if end != len(words):
+    if end != len(local_words):
         return None
     ratio = sum(word_ratios) / len(word_ratios) if word_ratios else 1.0
     return slots, ratio, ambiguous
@@ -766,30 +957,71 @@ def match_pattern(
 
 
 @dataclass(frozen=True)
+class CompiledPattern:
+    """One of a rule's own spoken wordings (D21/D24, `[[BL-17]]`
+    multi-pattern stage): the raw string plus its parsed grammar. A rule
+    with a single string pattern (the shape every rule shipped before
+    this stage) still carries exactly one of these."""
+
+    pattern: str
+    elements: tuple[Element, ...]
+
+
+@dataclass(frozen=True)
 class CompiledRule:
     """`category` (`[[BL-17]]` D16/Stage 3b) rides along on `PUT /rules`'s
     per-rule dict and is attached here by `server.py`'s `_handle_put_
     rules` *after* `compile_rules` returns -- `compile_rules`'s own
-    matching/collision-check logic (id, pattern, elements only) is
-    unchanged, since nothing in this stage reads category for matching.
-    Defaults to `"always"` only so this module's own tests, which build
-    `CompiledRule` directly for matcher/collision fixtures that predate
-    categories, do not need to supply one."""
+    matching/collision-check logic (id, patterns only) is unchanged,
+    since nothing in this stage reads category for matching. Defaults to
+    `"always"` only so this module's own tests, which build `CompiledRule`
+    directly for matcher/collision fixtures that predate categories, do
+    not need to supply one.
+
+    `patterns` (D21/D24) is at least one `CompiledPattern` -- a rule's
+    own patterns always share this one `category`, there is no
+    per-pattern category."""
 
     id: str
-    pattern: str
-    elements: tuple[Element, ...]
+    patterns: tuple[CompiledPattern, ...]
     category: str = "always"
 
-    def first_literal(self) -> str | None:
-        """The word that joins the verb-anchor set (D8) -- only when this
-        rule's own *first* element is a plain literal. A rule beginning
-        with a slot/word-set/optional contributes no anchor word; it is
+    def first_literals(self) -> frozenset[str]:
+        """The union of every pattern's own first-literal word (D8,
+        widened D24 from a single `first_literal()`) -- joins the
+        verb-anchor set, only for a pattern whose own *first* element is
+        a plain literal. A pattern beginning with a slot/word-set/
+        optional contributes no anchor word for that pattern; it is
         still matchable (`match_pattern` needs no anchor), it just never
-        widens `VERB_ANCHOR_WORDS`."""
-        if self.elements and isinstance(self.elements[0], LiteralElement):
-            return self.elements[0].word
-        return None
+        widens `VERB_ANCHOR_WORDS` on its own."""
+        words: set[str] = set()
+        for pattern in self.patterns:
+            if pattern.elements and isinstance(pattern.elements[0], LiteralElement):
+                words.add(pattern.elements[0].word)
+        return frozenset(words)
+
+
+def match_rule_with_ratio(
+    rule: CompiledRule, words: list[str]
+) -> tuple[dict[str, object], float, bool] | None:
+    """D22/D24 -- tries every pattern in `rule.patterns`, in declaration
+    order, against `words` and returns the best-scoring match (highest
+    ratio wins; a tie between two of *this rule's own* patterns breaks
+    by declaration order -- the earlier pattern in the Lua table --
+    never flagged ambiguous, since it is the same id and the same
+    handler either way, so there is nothing for the pilot to
+    disambiguate between). `None` if no pattern matches at all.
+    `command_matcher._match_rules` calls this in place of
+    `match_pattern_with_ratio(rule.elements, words)` (D24's last
+    bullet)."""
+    best: tuple[dict[str, object], float, bool] | None = None
+    for pattern in rule.patterns:
+        result = match_pattern_with_ratio(pattern.elements, words)
+        if result is None:
+            continue
+        if best is None or result[1] > best[1]:
+            best = result
+    return best
 
 
 @dataclass(frozen=True)
@@ -812,17 +1044,27 @@ def _sample_elements(elements: tuple[Element, ...], include_optionals: bool) -> 
     return " ".join(w for w in words if w)
 
 
-def generate_samples(rule: CompiledRule) -> list[str]:
-    """One or two concrete utterances this rule's pattern can produce --
-    every optional group included, and every optional group excluded
-    (D9's own "one per optional branch", collapsed to these two extremes
-    rather than the full combinatorial cross product: no rule shipped by
-    Stage 1b/2 has more than the implicit "included/excluded" choice to
-    make)."""
-    samples = {
-        _sample_elements(rule.elements, include_optionals=True),
-        _sample_elements(rule.elements, include_optionals=False),
+def _pattern_samples(elements: tuple[Element, ...]) -> set[str]:
+    """One pattern's own "included"/"excluded" extremes -- the per-
+    pattern half of `generate_samples` (D24: "generate_samples ... each
+    run per-pattern and union the result across rule.patterns")."""
+    return {
+        _sample_elements(elements, include_optionals=True),
+        _sample_elements(elements, include_optionals=False),
     }
+
+
+def generate_samples(rule: CompiledRule) -> list[str]:
+    """One or two concrete utterances **per pattern** this rule can
+    produce, unioned across every pattern (D21/D24) -- every optional
+    group included, and every optional group excluded (D9's own "one per
+    optional branch", collapsed to these two extremes rather than the
+    full combinatorial cross product: no pattern shipped by Stage 1b/2
+    has more than the implicit "included/excluded" choice to make). A
+    single-pattern rule produces exactly what it always did."""
+    samples: set[str] = set()
+    for pattern in rule.patterns:
+        samples |= _pattern_samples(pattern.elements)
     return sorted(s for s in samples if s)
 
 
@@ -916,18 +1158,21 @@ def _sample_words_with_fuzzable_flags(
     return result
 
 
-def _perturbed_sample(rule: CompiledRule) -> str | None:
-    """One sample for `rule` (D9/D13's "one perturbed sample per rule",
-    widened by E12's revision to cover `WordSetElement` positions too --
-    a mis-heard directive word is now part of the fuzzable surface a
-    collision can hide in, the same as a mis-heard literal) with exactly
-    one literal-or-word-set word replaced by a near-miss probe word --
-    tries each such position in turn and stops at the first one with a
-    usable probe word (module docstring's "the perturbed probe is
-    skipped for that word" is per-position, not per-rule: the next one,
-    if any, still gets a chance). `None` if the rule has no literal or
-    word-set element at all, or none of them has a usable probe word."""
-    parts = _sample_words_with_fuzzable_flags(rule.elements, include_optionals=True)
+def _perturbed_sample(elements: tuple[Element, ...]) -> str | None:
+    """One sample for one pattern's own `elements` (D9/D13's "one
+    perturbed sample per rule", widened by E12's revision to cover
+    `WordSetElement` positions too -- a mis-heard directive word is now
+    part of the fuzzable surface a collision can hide in, the same as a
+    mis-heard literal; widened again by D24 to run per-pattern rather
+    than per-rule, so a rule with several patterns gets a chance at a
+    perturbed probe from each one) with exactly one literal-or-word-set
+    word replaced by a near-miss probe word -- tries each such position
+    in turn and stops at the first one with a usable probe word (module
+    docstring's "the perturbed probe is skipped for that word" is
+    per-position, not per-pattern: the next one, if any, still gets a
+    chance). `None` if this pattern has no literal or word-set element
+    at all, or none of them has a usable probe word."""
+    parts = _sample_words_with_fuzzable_flags(elements, include_optionals=True)
     for i, (word, fuzzable) in enumerate(parts):
         if not fuzzable:
             continue
@@ -941,10 +1186,10 @@ def _perturbed_sample(rule: CompiledRule) -> str | None:
 
 
 def rule_anchor_words(rules: tuple[CompiledRule, ...]) -> frozenset[str]:
-    """Every active rule's own `first_literal()` (D8) -- `()` gives the
-    empty set, so `VERB_ANCHOR_WORDS | rule_anchor_words(())` is exactly
-    `VERB_ANCHOR_WORDS`, the "no rules pushed" no-op D7/Stage 1b's own
-    acceptance test pins.
+    """Every active rule's own `first_literals()` (D8, widened D24) --
+    `()` gives the empty set, so `VERB_ANCHOR_WORDS | rule_anchor_words(
+    ())` is exactly `VERB_ANCHOR_WORDS`, the "no rules pushed" no-op
+    D7/Stage 1b's own acceptance test pins.
 
     **Lives here, not in `command_matcher.py` (its original home)**,
     because it is a pure function of `CompiledRule` alone (D15) --
@@ -954,9 +1199,7 @@ def rule_anchor_words(rules: tuple[CompiledRule, ...]) -> frozenset[str]:
     every transcript."""
     words: set[str] = set()
     for rule in rules:
-        literal = rule.first_literal()
-        if literal is not None:
-            words.add(literal)
+        words |= rule.first_literals()
     return frozenset(words)
 
 
@@ -982,26 +1225,30 @@ LegacyProbe = Callable[[str], LegacyProbeResult]
 
 
 def _samples_with_perturbation(rule: CompiledRule) -> list[str]:
-    """`generate_samples(rule)` plus (D13) one perturbed sample, if the
-    rule has a usable one -- see `_perturbed_sample`'s own docstring."""
-    samples = generate_samples(rule)
-    perturbed = _perturbed_sample(rule)
-    if perturbed is not None:
-        samples = [*samples, perturbed]
-    return samples
+    """`generate_samples(rule)` plus (D13, widened D24) one perturbed
+    sample per pattern that has a usable one -- see `_perturbed_sample`'s
+    own docstring. A single-pattern rule gets at most one perturbed
+    sample, same as before this stage."""
+    samples = set(generate_samples(rule))
+    for pattern in rule.patterns:
+        perturbed = _perturbed_sample(pattern.elements)
+        if perturbed is not None:
+            samples.add(perturbed)
+    return sorted(samples)
 
 
 def _own_ratio(rule: CompiledRule, sample: str) -> float:
-    """`rule`'s own `match_pattern_with_ratio` score against one of its
-    *own* generated/perturbed samples -- always `1.0` for a clean sample
-    (every literal/word-set element matches its own canonical word
-    exactly) and always `< 1.0` for a perturbed one (`_best_probe_word`
-    only ever returns a candidate scoring below `1.0` against the
-    original word). `None` (the rule somehow does not match its own
-    sample -- not expected to happen given the floor the probe and the
-    rule's own fuzz share) is treated as `0.0`, the conservative
-    direction: anything else scoring at all then outranks it."""
-    result = match_pattern_with_ratio(rule.elements, sample.split())
+    """`rule`'s own best `match_pattern_with_ratio` score across every
+    one of its patterns (D22/D24: "the max of each pattern's own ratio")
+    against one of its *own* generated/perturbed samples -- always `1.0`
+    for a clean sample (every literal/word-set element matches its own
+    canonical word exactly) and always `< 1.0` for a perturbed one
+    (`_best_probe_word` only ever returns a candidate scoring below `1.0`
+    against the original word). `0.0` if no pattern matches the sample at
+    all -- not expected to happen given the floor the probe and the
+    rule's own fuzz share, the conservative direction: anything else
+    scoring at all then outranks it."""
+    result = match_rule_with_ratio(rule, sample.split())
     return result[1] if result is not None else 0.0
 
 
@@ -1089,16 +1336,22 @@ def _rules_collide(
     rule x rule pass calls this once per pair, `C(n,2)` times, so
     recomputing a pure per-rule value on every call rebuilt it
     `~2(n-1)` times instead of once (measured 66-107x regression at
-    100-200 rules, `plans/speech-rules/performance-stage3-4.md`)."""
+    100-200 rules, `plans/speech-rules/performance-stage3-4.md`). D24:
+    the other rule's own side is checked with `match_rule_with_ratio`,
+    not `match_pattern_with_ratio` against one pattern -- a rule-against-
+    rule probe must try every one of the *other* rule's own patterns
+    too; the self-comparison the module docstring's own D23 describes
+    never arises here because `compile_rules`'s rule x rule pass only
+    ever calls this with two distinct ids."""
     for sample in samples_a:
-        other = match_pattern_with_ratio(rule_b.elements, sample.split())
+        other = match_rule_with_ratio(rule_b, sample.split())
         if other is None:
             continue
         own_ratio = _own_ratio(rule_a, sample)
         if _is_genuine_collision(rule_a.id, sample, own_ratio, rule_b.id, other[1]):
             return True
     for sample in samples_b:
-        other = match_pattern_with_ratio(rule_a.elements, sample.split())
+        other = match_rule_with_ratio(rule_a, sample.split())
         if other is None:
             continue
         own_ratio = _own_ratio(rule_b, sample)
@@ -1152,10 +1405,14 @@ def _collides_with_legacy(
 def _collides_with_free_speech(
     rule: CompiledRule, free_speech_guard: tuple[str, ...]
 ) -> bool:
+    """D24 -- a hit on *any* of this rule's own patterns disables it;
+    the free-speech guard sentences are checked against every pattern,
+    not just the first."""
     for sentence in free_speech_guard:
         words = sentence.split()
-        if match_pattern(rule.elements, words) is not None:
-            return True
+        for pattern in rule.patterns:
+            if match_pattern(pattern.elements, words) is not None:
+                return True
     return False
 
 
@@ -1203,8 +1460,15 @@ def rule_words(rule: CompiledRule) -> list[str]:
     that same word, which had made the real shipped rule need "heading"
     twice to match at all. A pattern using this slot supplies the anchor
     itself, as a literal, the same way any other command's anchor word
-    is added."""
-    return _words_in(rule.elements)
+    is added. D24 widens this to every one of `rule`'s own patterns,
+    unioned (concatenated, duplicates kept, same as a single pattern's
+    own word-set alternatives already could repeat) -- a rule with
+    several patterns must bias the prompt with every one's own words,
+    not just its first."""
+    words: list[str] = []
+    for pattern in rule.patterns:
+        words.extend(_words_in(pattern.elements))
+    return words
 
 
 @dataclass
@@ -1239,16 +1503,17 @@ class RuleRegistry:
 
 
 def compile_rules(
-    raw: list[tuple[str, str]],
+    raw: list[tuple[str, tuple[str, ...]]],
     legacy_probe: LegacyProbe,
     free_speech_guard: tuple[str, ...],
 ) -> tuple[list[CompiledRule], list[RuleRejection]]:
-    """Parses every `(id, pattern)` pair, then runs the three collision
-    checks in order (D9): rule x rule, rule x legacy, the free-speech
-    guard. A hit in any of the three disables every rule it names --
-    checked against the still-standing candidate set as each pass
-    narrows it, so a rule already disabled by an earlier pass is not
-    re-reported in a later one.
+    """Parses every `(id, patterns)` pair (`patterns` widened from a
+    single string D21/D25), then runs the three collision checks in
+    order (D9): rule x rule, rule x legacy, the free-speech guard. A hit
+    in any of the three disables every rule it names -- checked against
+    the still-standing candidate set as each pass narrows it, so a rule
+    already disabled by an earlier pass is not re-reported in a later
+    one.
 
     `legacy_probe`/`free_speech_guard` are injected (not imported) --
     see `LegacyProbeResult`'s own docstring for why.
@@ -1256,7 +1521,12 @@ def compile_rules(
     A duplicate id within `raw` is rejected defensively here too, even
     though body-layer's own loader should already have deduped it
     (D6) -- costs nothing, and this module must never silently pick one
-    of two same-named rules."""
+    of two same-named rules.
+
+    **A bad pattern anywhere in one rule's own list rejects the whole
+    rule** (D24) -- the same per-rule granularity D6 already uses for
+    every other load-time failure; there is no "half a rule loaded"
+    state. The rejection names which pattern (by index) was bad."""
     seen_ids: set[str] = set()
     duplicate_ids: set[str] = set()
     for rule_id, _ in raw:
@@ -1266,16 +1536,25 @@ def compile_rules(
 
     accepted: dict[str, CompiledRule] = {}
     rejected: list[RuleRejection] = []
-    for rule_id, pattern in raw:
+    for rule_id, patterns in raw:
         if rule_id in duplicate_ids:
             rejected.append(RuleRejection(rule_id, "duplicate rule id"))
             continue
-        try:
-            elements = parse_pattern(pattern)
-        except PatternError as exc:
-            rejected.append(RuleRejection(rule_id, f"bad grammar: {exc}"))
+        compiled_patterns: list[CompiledPattern] = []
+        bad_pattern = False
+        for i, pattern in enumerate(patterns):
+            try:
+                elements = parse_pattern(pattern)
+            except PatternError as exc:
+                rejected.append(
+                    RuleRejection(rule_id, f"bad grammar in pattern {i}: {exc}")
+                )
+                bad_pattern = True
+                break
+            compiled_patterns.append(CompiledPattern(pattern, elements))
+        if bad_pattern:
             continue
-        accepted[rule_id] = CompiledRule(id=rule_id, pattern=pattern, elements=elements)
+        accepted[rule_id] = CompiledRule(id=rule_id, patterns=tuple(compiled_patterns))
 
     # Performance fix, 2026-11-17 (`plans/speech-rules/performance-stage3-4.md`
     # Required Fix 1): each accepted rule's own perturbed-sample set is a

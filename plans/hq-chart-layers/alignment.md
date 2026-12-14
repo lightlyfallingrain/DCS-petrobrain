@@ -178,15 +178,15 @@ from ALIGNED.
 | expectation | stage | status |
 |---|---|---|
 | E1 | Stage 2 (2c gate, >=12 DCS features over >=4 sheets, edges included, U6) + Stage 5 (flight check) | met |
-| E2 | Stage 3 API (generic polyline/circle/text, caller's content) | met — the actual route content is MI's to send, scoped out and tracked as [[MI-B9]], which names this split itself |
+| E2 | Stage 3 API (generic polyline/circle/text, caller's content) | met — the actual route content is MI's to send, scoped out and tracked as [[MI-B10]], which names this split itself |
 | E3 | Stage 3 (draft invisible to GET) + Stage 4 (`mergeSheets` adds a whole published sheet, slides on) | met |
 | E4 | Stage 3 (disk-persisted `SheetStore`) + Stage 4 (poll by any tab/device, independent of send-time viewer state) | met |
 | E5 | Stage 4 (arrived sheet is `{id, name, visible, strokes, hq}` — an ordinary layer; bin synced server-side) | met |
 | E6 | superseded by the user (round 3: new sheet each send, player deletes the old one) — the plan builds the override, not the original E6 | met, superseded |
 | E7 | Stage 3/4 (nothing is ever overwritten; U4 cross-device bin stops delivery only) for the normal case | met, with a gap — see Finding 1 |
-| E8 | Stage 3 (every failure path is a 4xx, nothing stored/drawn on a bad batch) for the viewer's half | deferred → [[MI-B9]] ("A refusal from the viewer is shown on the briefing page and never ignored (E8)") |
-| E9 | the caller's numbers, unchanged in transit (API never relabels) | deferred → [[MI-B9]] ("The numbers on the chart are the briefing page's numbers (goal check E9)") |
-| E10 | already built, not reopened by this plan | deferred → [[MI-1.5]] (done; [[MI-B9]] cites it: "Only crew-available content is sent (E10, [[MI-1.5]])") |
+| E8 | Stage 3 (every failure path is a 4xx, nothing stored/drawn on a bad batch) for the viewer's half | deferred → [[MI-B10]] ("A refusal from the viewer is shown on the briefing page and never ignored (E8)") |
+| E9 | the caller's numbers, unchanged in transit (API never relabels) | deferred → [[MI-B10]] ("The numbers on the chart are the briefing page's numbers (goal check E9)") |
+| E10 | already built, not reopened by this plan | deferred → [[MI-1.5]] (done; [[MI-B10]] cites it: "Only crew-available content is sent (E10, [[MI-1.5]])") |
 
 ### Findings
 
@@ -248,8 +248,8 @@ from ALIGNED.
 | E5 | Stage 4 (unaffected) | met |
 | E6 | superseded by the user (unaffected) | met, superseded |
 | E7 | Stage 3/4; prior Finding 1 gap now resolved (`c6061f03`) | met |
-| E8 | reinforced by the amendment's own "no data" rule (a sheet with no usable lines is left out, an HQ mark there is refused as off-chart, never guessed) for the viewer's half; the caller-visible half is still the caller's | deferred → [[MI-B9]] |
-| E9 | unaffected — the polyline split (region-edge crossing) adds a vertex to the *line*, never moves a waypoint circle or relabels a number | deferred → [[MI-B9]] |
+| E8 | reinforced by the amendment's own "no data" rule (a sheet with no usable lines is left out, an HQ mark there is refused as off-chart, never guessed) for the viewer's half; the caller-visible half is still the caller's | deferred → [[MI-B10]] |
+| E9 | unaffected — the polyline split (region-edge crossing) adds a vertex to the *line*, never moves a waypoint circle or relabels a number | deferred → [[MI-B10]] |
 | E10 | unaffected | deferred → [[MI-1.5]] |
 
 ### Findings

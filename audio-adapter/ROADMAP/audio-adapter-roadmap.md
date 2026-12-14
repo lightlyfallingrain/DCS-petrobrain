@@ -72,6 +72,7 @@ renumbered, done items included (root `CLAUDE.md`, "Backlog Management").
 - [[AA-B5]] — the inter-utterance gap belongs in the audio path, plus a playback-stopped channel
 - [[AA-B6]] — the whisper prompt carries every recognised word, kept in sync by test
 - [[AA-B7]] — the wake word anchors as a command verb, so "Petrovich, …" gets "say again" (sortie F2)
+- [[AA-B8]] — `PUT /rules` has no bound on patterns-per-rule or rules-per-push
 
 ## Keeping this current
 

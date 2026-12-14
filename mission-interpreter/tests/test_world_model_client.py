@@ -60,6 +60,13 @@ def _make_handler() -> type[BaseHTTPRequestHandler]:
                     self._respond(400, {"error": "theatre mismatch"})
                     return
                 self._respond(200, {"clear": True})
+            elif parsed.path == "/mgrs_to_position":
+                if params.get("mgrs") == "bad shape":
+                    self._respond(200, {"x": float("nan"), "z": 20.0})
+                elif params.get("mgrs") == "unparseable":
+                    self._respond(400, {"error": "could not parse MGRS"})
+                else:
+                    self._respond(200, {"x": 123.5, "z": 456.75})
             elif parsed.path == "/not-json":
                 payload = b"not json"
                 self.send_response(200)

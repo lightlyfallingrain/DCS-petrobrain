@@ -159,7 +159,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B120]] — `altimeter_qnh_sync`'s QNH clamp stays bounded for NaN/±Infinity only by accident of `min`/`max` argument order, not a designed `math.isfinite` guard — low probability/impact, found in `[[BL-B118]]`'s security deep analysis
 - [[BL-B119]] — effector sequence rows speak their `petrovich-says`; hard-coded observ/weapons readbacks removed (DoD-PASSED, merged `18f73b09`, `#needs-flight`)
 - [[BL-B121]] — same-poll pending-restart may speak a speaking sequence row's line twice; not reachable by any sequence shipped today, closes before a multi-row speaking sequence lands
-- [[BL-B123]] — pilot and copilot seats: Petrovich takes the other seat, with that seat's abilities (9K113 copilot only; no optic while he flies)
+- [[BL-B123]] — pilot and copilot seats: Petrovich takes the other seat, with that seat's abilities (9K113 copilot only; no optic while he flies) (DoD-PASSED, merged, `#needs-flight`; rear-seat cockpit mask measured and done 2026-12-13)
 - [[BL-B124]] — light level and weather change what Petrovich can perceive (own ID for the section filed inside BL-B22) (Stages 1–5 DoD-PASSED, `#needs-flight`; Stage 6/explosions split to `[[BL-B136]]`)
 - [[BL-B122]] — a rejected/failed `ai_pilot_goal` write is marked sent and never retried; found in BL-16 Stage P2's security deep analysis, not blocking that merge
 - [[BL-B125]] — rule engine's instruction-count budget is counted in `debug.sethook` hook firings, ~1000× the real VM instruction count the named constants suggest; found in `[[BL-17]]` Stages 0/1b/2's security deep analysis, not blocking that merge
@@ -180,7 +180,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B140]] — Mode 2 "speed 250" resolves to MAX instead of the 250 step
 - [[BL-B141]] — One mission-wide running number for every command to the aircraft layer (BL-16 sub-item)
 - [[BL-B142]] — Mode 1 deceleration pitch profile like the pilot's (BL-16 sub-item, contingent)
-- [[BL-B143]] — Petrovich knows the mission waypoints (Mission Interpreter route) as reference points for scanning, marks and later "fly to"; no next-waypoint tracking (deferred, "not yet")
+- [[BL-B143]] — Petrovich knows the mission waypoints (Mission Interpreter route) as reference points for scanning, marks and later "fly to"; no next-waypoint tracking — [x] done, merged `edf8381a` (2026-12-13), `#needs-flight`
 - [[BL-B144]] — Mode 1 hover commands: hold, translate, move up/down, pedal turn at hover (next after BL-16 merges)
 - [[BL-B145]] — Yaw-coupled regression for the controllability-first mechanism (BL-16 sub-item)
 - [[BL-B146]] — Mode 1 right break is wobbly (BL-16 follow-up, deferred by the user)
@@ -192,6 +192,10 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B152]] — Mode 1: take-time reads and raw-rate magnitude, finite-but-implausible values that can still reach a stick (BL-16 follow-up, after merge)
 - [[BL-B153]] — "Launch": Petrovich presses the operator's launch button; a testing aid that became a required command (done, flown)
 - [[BL-B154]] — Mode 1: one flight law from the required changes, instead of a stack of rules (paused 2026-12-04; Stage 0 built on its branch, waits for a flight)
+- [[BL-B155]] — Say a location aloud as a snail reference (Petrovich and the player, voice recognition), later stage
+- [[BL-B156]] — mark_geometry's UTM round-trip has no isfinite/range guard of its own; correct today only because an unrelated bound comparison happens to reject NaN/Inf (BL-19 security deep analysis) (done, `feature/bl19-set-mark` review-fix round 3)
+- [[BL-B157]] — "say again" repeats the last message the pilot heard in full at ICS press (first build done 2026-12-12, `#needs-flight`; "heard in full" determination split to BL-B158)
+- [[BL-B158]] — "say again": know which message the pilot heard in full at ICS press (split out of BL-B157, later)
 
 **Brain-layer backlog items moved out of this index on 2026-10-17** (user direction: *"Put brain
 milestone and backlog items under brain layer in folder. Same logic as other layers."*). `BR-B1`,

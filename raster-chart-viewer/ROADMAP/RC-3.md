@@ -608,6 +608,55 @@
 
   **Second-order effect on what follows:** none expected.
 
+  ## Map buttons removed — DONE 2026-12-10, merged to main as `6e36ed1b`
+
+  `feature/rc3-no-osd-buttons`, lightweight workflow. U49 (`toolbox-spec.md`): OpenSeadragon's
+  zoom/home/full-page buttons off (*"remove these buttons from the map top-left corner"*); wheel,
+  pinch and drag unchanged. Checks: `node --test` 236/236; headless page render shows no buttons.
+  **Live:** `#needs-flight` on `main`.
+
+  ## MGRS grid overlay — DONE 2026-12-10, merged to main as `de7bdc13`
+
+  `feature/rc3-mgrs-overlay`, lightweight workflow. `toolbox-spec.md` U50, U51: a 100 km square
+  with black 10 km lines labelled 00..90 (`grid.js`), always 100 km, grabbed only on its lines,
+  dragged to move, Shift-/right-drag turns it about the corner opposite the press; its picture
+  sits below the rose. Checks: `node --test` 243/243; headless renders of the grid and toolbox.
+  **Live:** `#needs-flight` on `main`. Note from use: MGRS squares at a UTM zone edge (Syria 36°E)
+  are narrower than 100 km and the grids meet at ~2-3° -- the overlay is a full square, read it
+  only up to the zone line.
+
+  ## Grid overlay frame, labels and ticks — DONE 2026-12-11, merged to main as `a324dd11`
+
+  `feature/rc3-grid-labels`, lightweight workflow. `toolbox-spec.md` U52-U55: labels on all four
+  sides, 2.5 km tall on the map; a 5 km amber celluloid frame (no wear pattern) carries them and
+  is the only part that grabs, so drawing over the square is free; edge ticks every 1 km, long
+  every 5 km. Checks: `node --test` 243/243; headless renders. **Live:** `#needs-flight` on `main`.
+
+  ## Chart and top bar from the URL — DONE 2026-12-11, merged to main as `251daa1b`
+
+  `feature/rc3-url-params`, lightweight workflow. `toolbox-spec.md` U56: `?terrain=<name>&tier=<tier>`
+  opens that chart (case-insensitive, unknown names fall back to the default); `?toolbar=0` hides
+  the top bar. Checks: `node --test` 243/243, `test_server.py` 13/13, headless page loads against a
+  live server (Syria 64m without the bar, Kola). **Live:** `#needs-flight` on `main`.
+
+  ## Snail grid overlay — DONE 2026-12-11, merged to main as `78fa2827`
+
+  `feature/rc3-snail-grid`, lightweight workflow. `toolbox-spec.md` U57-U59: the MGRS grid tool's
+  100 km square split into 3x3 major (thick) and 9x9 sub-squares (thin), red guidelines, black
+  edge, no labels, no edge ticks; a variant of `grid.js`, below the MGRS grid in the toolbox.
+  Checks: `node --test` 243/243; headless renders. **Live:** `#needs-flight` on `main`.
+
+  ## Two-finger touch, harppi scale arc and head — DONE 2026-12-12, merged to main as `339e2dd9`
+
+  `feature/rc3-touch-rotate`, lightweight workflow. `toolbox-spec.md` U60-U61:
+  - a second finger on the tool being dragged turns and moves it, with both press points
+    following the fingers;
+  - harppi: one finger on each arm sets the spread (H3); a right drag or touch drag on the scale
+    arc sets the spread; the head moves the harppi.
+
+  Checks: `node --test` 254/254; headless-Chrome synthetic touch and mouse checks.
+  **Live:** `#needs-flight` on `main` (a real touch screen).
+
   ## Open questions for plan time
 
   1. Which instruments come first: a ruler, a protractor, a compass rose, or a single combined

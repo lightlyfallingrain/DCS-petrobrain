@@ -1,5 +1,7 @@
 # Memory Index
 
+- [BL-B123 seats clean trace, ASP-17V homeless](project_bl_b123_seats_clean_trace_asp_deferred.md) — ALIGNED with goal check waived; check a plan's "open" U<n> against its own cited entry file first; a downgraded-importance fact can go unaddressed with no named home.
+- [BL-19 readback deferral regression disclosed](project_bl19_readback_deferral_regression_disclosed.md) — self-disclosed, test-pinned departure from a named CLAUDE.md convention still needs a direct user question, not a pass-through on "main loop recommended accepting."
 - [BL-B104 clean trace](project_bl_b104_clean_trace.md) — plan aligned cleanly because explore-notes pre-answered every open assumption before Architect wrote it.
 - [BL-B104 Stage 8 amendment](project_bl_b104_stage8_amendment.md) — growth-rate rule traced cleanly; review's Required Fix bar can quietly relax the user's own plural wording.
 - [BL-16 late requirement and recommendation drift](project_bl16_late_requirement_and_recommendation_drift.md) — grep-verify a coordinator-flagged absence against the plan's own Decisions; check Architect recommendations against earlier settled points, not just the goal check.
@@ -44,3 +46,7 @@
 - [MI-8 ground units dropped despite approved mock](project_mi8_ground_units_dropped_despite_approved_mock.md) — "already produces the data" prior-work claim covered most E<n> but not one; grep the plan for each expectation's own concrete nouns, not just its ID.
 - [RC-4 HQ chart layers: cap overflow vs E7](project_hq_chart_layers_cap_overflow_vs_e7.md) — clean trace incl. a user override of E6 carried everywhere; one gap: a resource cap (50 published sheets) with no stated overflow transition, either filling of which breaks E7 or E8's own shape.
 - [hq-chart-layers U18 homer review not threaded](project_hq_chart_layers_u18_homer_review_not_threaded.md) — a two-part recommendation's "do A first" clause had no stage; blanket "take the recommendations" acceptance covers the number, not the procedure.
+- [mi-brief-nav-edit: error field unrendered](project_mi_brief_nav_edit_error_field_unrendered.md) — server builds per-row `error` correctly but the UI bullet list never renders it; check each render bullet against the E<n> it's cited for, not just that the feature area is present.
+- [BL-19 Set Mark clean trace](project_bl19_set_mark_clean_trace.md) — traced cleanly; a user decision trading off against a cited project convention (say-again vs unable) is not a finding if the user saw and accepted that exact tension.
+- [BL-20 closing-line asymmetry across amendments](project_bl20_closing_line_asymmetry_across_amendments.md) — Amendment 3 fixed the no-contact branch of a two-branch honesty gap Amendment 2 opened, leaving the contact-found branch untouched; a later "fix" can reach only half of what the finding named.
+- [BL-B157 say-again: silence-gated write missing](project_bl_b157_silence_gated_write_missing.md) — new `last_message` write didn't inherit the `self.silenced` gate the surrounding `_print` already uses for the speech push; also check a bounded drop-oldest queue for the same shape.

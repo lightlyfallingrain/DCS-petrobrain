@@ -9,7 +9,7 @@ sight limits, not derived from the cockpit).
 "mechanism and calibration never share a commit" rule, from BL-2.6):** this
 module is committed twice. The first commit lands this file's structure --
 `OcclusionMask`, its interpolation, `is_visible`, and the per-station
-`COCKPIT_MASKS` table wired into `visibility.py` -- with clearly-placeholder
+`COCKPIT_MASKS` table wired into `visibility.py` -- with clearly provisional
 numbers. The second commit only replaces those numbers with angles derived
 from real cockpit screenshots, plus a derivation note; no other line in
 this module changes between the two. `test_cockpit_mask.py` tests the
@@ -33,28 +33,20 @@ questionable amount of realism at this coarseness -- see the plan's D5 for
 the full argument. The mechanism itself does not assume symmetry (nothing
 below stops a future per-side table); only the populated values do.
 
-**Per-station, not global (D6):** `COCKPIT_MASKS` is keyed by crew station
-even though only `STATION_CO_PILOT` (Petrovich's own seat) is populated --
+**Per-station, not global (D6):** `COCKPIT_MASKS` is keyed by crew station --
 retrofitting a station dimension later, through a gate that assumed one
-global mask, would cost far more than keying it now.
+global mask, would cost far more than keying it now. `STATION_PILOT`'s own
+entry is measured (2026-12-12) -- see `_PILOT_MASK`'s own comment.
 
-**Upward visibility is deliberately not modelled.** There is no separate
-"maximum elevation above boresight" bound anywhere in this module -- nothing
-this project cares about flies above a helicopter at low level, and the
-rotor/roof would make a modelled upper limit fiction anyway (plan D2). This
-falls out of the mechanism for free rather than needing a special case:
-`is_visible` only ever checks `depression_deg <= max_depression_deg`, and
-`depression_deg` for anything above boresight is negative, which is `<=`
-every value in this table -- all of which are non-negative. As long as the
-target's azimuth is not past `rear_cutoff_deg`, an above-boresight contact
-always clears the depression check on its own.
-
-That rests on the table staying non-negative, which is not guaranteed by the
-type. The measured rear limit was actually 3 deg *above* boresight (a limit
-of -3), which the mechanism handles correctly on its own -- the comparison is
-signed -- but which would make the paragraph above false. It was simplified
-to 0 by user direction ("good enough"). Anyone reintroducing a negative entry
-must revisit this note, not just the table.
+**Upward visibility is optional per station.** A mask may carry a
+`top_breakpoints` table: a maximum elevation above boresight per absolute
+azimuth, interpolated the same way as the bottom edge. `top_breakpoints=None`
+means no top limit (the front seat, which has no measured top edge). The
+rear seat's roof needs one because it drops below the horizon near
+90--100 degrees and hides ground targets there (measured 2026-12-12,
+`plans/pilot-seat-mask/plan.md`). Both edge tables are signed, so a negative
+value is valid -- each comparison is signed, with no assumption that either
+table stays non-negative.
 """
 
 from __future__ import annotations
@@ -63,10 +55,34 @@ from dataclasses import dataclass
 from itertools import pairwise
 from typing import Final
 
-#: Petrovich's own seat -- the only station this project currently models
-#: (D6). A future pilot/wingman perspective (`todo/todo.md`'s parked
-#: "wingman brain") would add a second key here, not restructure this type.
+#: Petrovich's own seat when he is copilot -- the first station this
+#: project modelled (D6). A future wingman perspective (`todo/todo.md`'s
+#: parked "wingman brain") would add a further key here, not restructure
+#: this type.
 STATION_CO_PILOT: Final[str] = "co_pilot"
+
+#: Petrovich's seat when the player occupies the front (operator) seat
+#: and he is pilot (`[[BL-B123]]`). See `_PILOT_MASK`'s own comment --
+#: measured (2026-12-12).
+STATION_PILOT: Final[str] = "pilot"
+
+
+def _interpolate(
+    points: tuple[tuple[float, float], ...], abs_azimuth_deg: float
+) -> float:
+    """Linearly interpolate `points` at `abs_azimuth_deg`: hold the first
+    value before the first point, interpolate between consecutive points,
+    and hold the last value after the last point."""
+    if abs_azimuth_deg <= points[0][0]:
+        return points[0][1]
+    for (az_a, val_a), (az_b, val_b) in pairwise(points):
+        if az_a <= abs_azimuth_deg <= az_b:
+            if az_b == az_a:
+                return val_b
+            fraction = (abs_azimuth_deg - az_a) / (az_b - az_a)
+            return val_a + fraction * (val_b - val_a)
+    # abs_azimuth_deg is past the last point -- hold the last value flat.
+    return points[-1][1]
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,10 +98,15 @@ class OcclusionMask:
     `[0, rear_cutoff_deg)`; `max_depression_deg` is linearly interpolated
     between consecutive breakpoints. Beyond `rear_cutoff_deg` there is no
     visibility at all (see module docstring) -- not "very shallow", blocked
-    entirely, matching `docs/concept/state-transitions.jpg`."""
+    entirely, matching `docs/concept/state-transitions.jpg`.
+
+    `top_breakpoints` is an optional tuple of `(abs_azimuth_deg,
+    max_elevation_deg)` pairs, sorted ascending by azimuth; positive =
+    above boresight. `None` (the default) means no top limit."""
 
     breakpoints: tuple[tuple[float, float], ...]
     rear_cutoff_deg: float
+    top_breakpoints: tuple[tuple[float, float], ...] | None = None
 
     def max_depression_deg(self, abs_azimuth_deg: float) -> float | None:
         """Max depression Petrovich can see down to at `abs_azimuth_deg`
@@ -94,19 +115,16 @@ class OcclusionMask:
         entirely (past the rear cutoff)."""
         if abs_azimuth_deg >= self.rear_cutoff_deg:
             return None
+        return _interpolate(self.breakpoints, abs_azimuth_deg)
 
-        points = self.breakpoints
-        if abs_azimuth_deg <= points[0][0]:
-            return points[0][1]
-        for (az_a, dep_a), (az_b, dep_b) in pairwise(points):
-            if az_a <= abs_azimuth_deg <= az_b:
-                if az_b == az_a:
-                    return dep_b
-                fraction = (abs_azimuth_deg - az_a) / (az_b - az_a)
-                return dep_a + fraction * (dep_b - dep_a)
-        # abs_azimuth_deg is past the last breakpoint but still short of
-        # rear_cutoff_deg -- hold the last breakpoint's value flat.
-        return points[-1][1]
+    def max_elevation_deg(self, abs_azimuth_deg: float) -> float | None:
+        """Max elevation Petrovich can see up to at `abs_azimuth_deg`
+        (already folded to `[0, 180]`, as for `max_depression_deg`).
+        `None` means no top limit (`top_breakpoints is None`). Does not
+        look at the rear cutoff -- `is_visible` already rejects past it."""
+        if self.top_breakpoints is None:
+            return None
+        return _interpolate(self.top_breakpoints, abs_azimuth_deg)
 
 
 #: **Measured from the co-pilot seat in DCS (user, 2026-09-17).** Replaces
@@ -146,9 +164,43 @@ _CO_PILOT_MASK: Final[OcclusionMask] = OcclusionMask(
     rear_cutoff_deg=130.0,
 )
 
-#: Per-station occlusion masks (D6). Only `STATION_CO_PILOT` is populated.
+#: **Measured from the pilot (rear) seat in DCS (user, 2026-12-12).**
+#: Reference: `plans/pilot-seat-mask/plan.md`. The user gave the LEFT side
+#: points of a horizontally symmetrical polygon (inside the polygon is
+#: window the pilot can see outside), mirrored here across the centreline
+#: -- the same symmetry as the front seat. Points verbatim (degrees
+#: azimuth left from boresight, degrees up (+) or down (-) from
+#: boresight): `0,-7 / 22,-12 / 31,-24 / 100,-11 / 90,+7 / 68,+24 /
+#: 0,+65`.
+#:
+#: The first four points are the window's bottom edge (`breakpoints`,
+#: with depression = -elevation); the last three plus `100,-11` are its
+#: top edge (`top_breakpoints`). The edges meet at 100 deg, which is the
+#: rear cutoff. The roof drops below the horizon past ~93 deg, so ground
+#: targets there are hidden from above. Straight ahead he sees only 7 deg
+#: down (front seat: 22 deg) because he sits behind and above the front
+#: cockpit. Retune from a fresh measurement, never from a screenshot.
+_PILOT_MASK: Final[OcclusionMask] = OcclusionMask(
+    breakpoints=(
+        (0.0, 7.0),
+        (22.0, 12.0),
+        (31.0, 24.0),
+        (100.0, 11.0),
+    ),
+    rear_cutoff_deg=100.0,
+    top_breakpoints=(
+        (0.0, 65.0),
+        (68.0, 24.0),
+        (90.0, 7.0),
+        (100.0, -11.0),
+    ),
+)
+
+#: Per-station occlusion masks (D6). `STATION_PILOT`'s entry is measured
+#: (2026-12-12) -- see `_PILOT_MASK`'s own comment.
 COCKPIT_MASKS: Final[dict[str, OcclusionMask]] = {
     STATION_CO_PILOT: _CO_PILOT_MASK,
+    STATION_PILOT: _PILOT_MASK,
 }
 
 
@@ -163,4 +215,7 @@ def is_visible(mask: OcclusionMask, azimuth_deg: float, elevation_deg: float) ->
     if max_depression_deg is None:
         return False
     depression_deg = -elevation_deg
-    return depression_deg <= max_depression_deg
+    if depression_deg > max_depression_deg:
+        return False
+    max_elevation = mask.max_elevation_deg(abs_azimuth_deg)
+    return max_elevation is None or elevation_deg <= max_elevation

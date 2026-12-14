@@ -27,9 +27,16 @@ does."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, cast
+
+from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
+from dcs_coords.mgrs import mgrs_to_wgs84, wgs84_to_mgrs
+from dcs_coords.snail import MAX_DEPTH as SNAIL_MAX_DEPTH
+from dcs_coords.snail import dcs_to_snail, snail_to_dcs
+from perception.geometry import GeoPosition
 
 if TYPE_CHECKING:
     from belief.crew_console import CrewConsole
@@ -45,6 +52,69 @@ if TYPE_CHECKING:
 #: (the same cap `say()` already enforces)," but nothing enforced it
 #: until this fix.
 MAX_SAY_LEN: Final[int] = 500
+
+#: DCS `x`/`z` bound, metres -- generous for every theatre map (the same
+#: +-2,000,000 `point.*` already accepts). The real off-map check is the
+#: loaded region's own extent, inside the `mark.add` closure.
+_COORD_LIMIT_M: Final[int] = 2_000_000
+
+
+@dataclass(frozen=True)
+class MarkActionOps:
+    """`plans/set-mark/plan.md` Stage 2 -- the closures `MARK_ACTIONS`
+    call, built once in `body.py` over the live `MissionMemory`/
+    `ConsolePerceptionRunner` (same "closure built in `body.py`, held on
+    `ActionContext`" shape `request_effector_write` already uses, for the
+    same import-direction reason -- see `ActionContext.mark_ops`'s own
+    field docstring).
+
+    Each closure's own `dict[str, object]` return already has the
+    `{"ok": ..., ...}` shape `rules.engine`'s action wrapper expects --
+    built that way by the `body.py` closure itself, not reshaped here."""
+
+    here: Callable[[], dict[str, object]]
+    target: Callable[[], dict[str, object]]
+    #: `plans/set-mark/plan.md` Stage 5 -- "mark it"/"mark that"
+    #: (`[[BL-B102]]`'s referent form, injected onto this same token by
+    #: `audio-adapter`'s `command_matcher._parse_mark_slots` independently
+    #: of whether the Lua pattern's own literal words matched -- see
+    #: `config/rules/marks.lua`'s own `mark_target` handler, which
+    #: branches on `s.referent`). `descriptor`/`clock` mirror `_resolve_
+    #: referent_target`'s own optional qualifiers.
+    target_referent: Callable[[str | None, int | None], dict[str, object]]
+    exists: Callable[[int], dict[str, object]]
+    from_mark: Callable[[int, int, int], dict[str, object]]
+    from_waypoint: Callable[[int, int, int], dict[str, object]]
+    snail: Callable[[str, str, str], dict[str, object]]
+    #: `[[BL-20]]` Stage 6 -- "fly to mark N".
+    fly_to: Callable[[int], dict[str, object]]
+    #: Lua mark access (user direction, 2026-12-13): `mark.add(coord,
+    #: label)` / `mark.get(index)` / `mark.count()`. Optional so an older
+    #: construction site keeps working; a missing closure answers
+    #: `"NOT_READY"`. `add` takes whole-metre DCS `(x, z)` and an optional
+    #: label; `get` answers `{"ok": True, "found": False}` for no such mark.
+    add: Callable[[int, int, str | None], dict[str, object]] | None = None
+    get: Callable[[int], dict[str, object]] | None = None
+    count: Callable[[], dict[str, object]] | None = None
+
+
+@dataclass(frozen=True)
+class WaypointActionOps:
+    """`plans/waypoints/plan.md` Stage 3 -- the closures `WAYPOINT_ACTIONS`
+    call, built in `body.py` over the live mission waypoints (same
+    "closure built in `body.py`, held on `ActionContext`" shape as
+    `MarkActionOps`).
+
+    Raw `get` dict contract: `{"ok": True, "found": False}` for no such
+    waypoint, else `{"ok": True, "found": True, "index", "x", "z",
+    "altitude" (DCS ground height or None), "label",
+    "planned_altitude_m", "planned_altitude_ref", "speed_mps", "tot",
+    "notes", "action"}`. `fly_to` answers like `mark.fly_to`
+    (`heading_deg`, `already_there`) or the reason `"NO_SUCH_WAYPOINT"`."""
+
+    get: Callable[[int], dict[str, object]]
+    count: Callable[[], dict[str, object]]
+    fly_to: Callable[[int], dict[str, object]]
 
 
 @dataclass
@@ -74,6 +144,32 @@ class ActionContext:
     request_effector_write: (
         Callable[[str, str, str | None], dict[str, object]] | None
     ) = None
+    #: `plans/set-mark/plan.md` Stage 2 -- the real mission-memory write
+    #: (and the belief-package reads `mark.target`/`mark.from_mark` need)
+    #: must stay on the `belief`/`mission_memory` side of Decision 1's
+    #: import-direction wall, not inside `rules/` -- same reasoning as
+    #: `request_effector_write` above. Built once in `body.py`, the same
+    #: place that closure is built. `None` for a bare `ActionContext`
+    #: built with no live `MissionMemory`/runner to close over (e.g.
+    #: `--print-rules`'s own standalone load) -- every `mark.*` action
+    #: degrades to `"NOT_READY"` rather than crashing in that case.
+    mark_ops: MarkActionOps | None = None
+    #: `plans/waypoints/plan.md` Stage 3 -- the mission-waypoint
+    #: closures behind `waypoint.*`, built in `body.py` the same way
+    #: `mark_ops` is. `None` for a bare `ActionContext` -- every
+    #: `waypoint.*` action then answers `"NOT_READY"`.
+    waypoint_ops: WaypointActionOps | None = None
+    #: The current sim time for an action that registers a task
+    #: (`point.scan`) -- `runner.last_t_sim`, read live by a closure built
+    #: in `body.py` (same posture as `_mark_now_sim`: actions run on the
+    #: dispatch thread with no `now_sim` passed down through Lua). `None`
+    #: for a bare `ActionContext` (`--print-rules`) -- `point.scan` then
+    #: answers `"NOT_READY"`.
+    now_sim: Callable[[], float | None] | None = None
+    #: The loaded theatre's name, read live (a mission restart can switch
+    #: theatre) -- what `coord` conversions (lat/lon, MGRS, snail) project
+    #: on. `None` (or a `None` answer) makes them answer `"NOT_READY"`.
+    theatre: Callable[[], str | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -95,9 +191,11 @@ class ActionParam:
     `Action.__post_init__` enforces that ordering."""
 
     name: str
-    kind: Literal["int", "str"] = "int"
-    lo: int = 0
-    hi: int = 0
+    #: `"real"` (2026-12-13, `coord.latlon`) -- a finite number checked
+    #: against `lo`/`hi` and passed on as a `float`, not rounded.
+    kind: Literal["int", "str", "real"] = "int"
+    lo: float = 0
+    hi: float = 0
     optional: bool = False
 
 
@@ -623,9 +721,449 @@ EFFECTOR_ACTIONS: tuple[Action, ...] = (
     ),
 )
 
+
+def _mark_here(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.here()
+
+
+def _mark_target(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.target()
+
+
+def _mark_target_referent(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    """`mark.target_referent(descriptor, clock)` -- "mark it"/"mark
+    that" (`[[BL-B102]]`), kept a distinct resolution from `mark.
+    target()`'s attack-run-target rule (U26) rather than collapsed into
+    it; see `MarkActionOps.target_referent`'s own docstring for how the
+    Lua handler reaches this at all despite its pattern's literal words
+    never matching "mark it"."""
+    descriptor = args["descriptor"]
+    clock = args["clock"]
+    assert descriptor is None or isinstance(descriptor, str)
+    assert clock is None or isinstance(clock, int)
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.target_referent(descriptor, clock)
+
+
+def _mark_exists(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`mark.exists(index) -> {"ok": true, "found": bool}` -- D9's plain
+    query, always `ok=true` regardless of whether `index` names a real
+    mark, so the Lua handler can speak the dynamic "unable, no mark N"
+    itself (`unable(reason)` only ever renders fixed, reason-keyed
+    wording -- it cannot carry a number)."""
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.exists(_int_arg(args, "index"))
+
+
+def _mark_from_mark(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.from_mark(
+        _int_arg(args, "origin_index"),
+        _int_arg(args, "bearing_deg"),
+        _int_arg(args, "distance_m"),
+    )
+
+
+def _mark_from_waypoint(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    """`mark.from_waypoint(origin_index, bearing_deg, distance_m)` --
+    an offset from a waypoint (`[[BL-B143]]`), like `_mark_from_mark`
+    but originating at a mission waypoint."""
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.from_waypoint(
+        _int_arg(args, "origin_index"),
+        _int_arg(args, "bearing_deg"),
+        _int_arg(args, "distance_m"),
+    )
+
+
+def _mark_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    letter1 = args["letter1"]
+    letter2 = args["letter2"]
+    digits = args["digits"]
+    assert isinstance(letter1, str)
+    assert isinstance(letter2, str)
+    assert isinstance(digits, str)
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.snail(letter1, letter2, digits)
+
+
+def _mark_fly_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`mark.fly_to(index) -> {"ok": ...}` (`[[BL-20]]` Stage 6)."""
+    if ctx.mark_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.fly_to(_int_arg(args, "index"))
+
+
+def _mark_add(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`mark.add(coord, label)` -- the Lua side (`engine._COORD_PRELUDE`)
+    unwraps the coordinate into whole-metre `x`/`z` before this runs."""
+    label = args["label"]
+    assert label is None or isinstance(label, str)
+    if label is not None and len(label) > MAX_SAY_LEN:
+        label = label[:MAX_SAY_LEN]
+    if ctx.mark_ops is None or ctx.mark_ops.add is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.add(_int_arg(args, "x"), _int_arg(args, "z"), label)
+
+
+def _mark_get(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`mark.get(index)` -- `{"found": False}` for no such mark (the Lua
+    side turns that into `nil`), else the mark's `x`/`z`, `altitude`
+    (DCS ground height, absent until DCS has answered), `label`,
+    `anchor`."""
+    if ctx.mark_ops is None or ctx.mark_ops.get is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.get(_int_arg(args, "index"))
+
+
+def _mark_count(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`mark.count()` -- how many marks exist this mission."""
+    if ctx.mark_ops is None or ctx.mark_ops.count is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.count()
+
+
+#: `mark.*` (`plans/set-mark/plan.md` Stage 2) -- the pilot-pinned,
+#: numbered crew reference point ("mark N" / "unable, <why>"). Every
+#: action delegates to `ActionContext.mark_ops`'s closures (built in
+#: `body.py` over the live `MissionMemory`); `origin_index`/`bearing_deg`'s
+#: own bounds here are generous for the grammar that feeds them (D5's
+#: "never domain-tight" posture, this module's own `FLIGHT_ACTIONS`
+#: comment). `distance_m`'s bound of 1,000,000 m below is a second
+#: literal, not an import of the audio-adapter grammar's own
+#: `MARK_MAX_DISTANCE_M` (U27, `rule_patterns.py`) -- audio-adapter and
+#: body-layer are separate subprojects with no sanctioned in-process
+#: import between them (root `CLAUDE.md` "Subprojects" names only the
+#: body-layer<->world-model and `dcs_coords` exceptions), so this is a
+#: deliberately kept-in-sync duplicate of U27's own number, filed
+#: `[[BL-B156]]`. The off-map bounds check inside `mark.from_mark`'s own
+#: closure, and `mark_geometry.offset_from_mark`'s own `math.isfinite`
+#: guards, are the actual backstop (R5) regardless of this ceiling.
+MARK_ACTIONS: tuple[Action, ...] = (
+    Action(name="here", params=(), invoke=_mark_here),
+    Action(
+        name="add",
+        params=(
+            ActionParam(name="x", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+            ActionParam(name="z", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+            ActionParam(name="label", kind="str", optional=True),
+        ),
+        invoke=_mark_add,
+    ),
+    Action(
+        name="get",
+        params=(ActionParam(name="index", lo=1, hi=9999),),
+        invoke=_mark_get,
+    ),
+    Action(name="count", params=(), invoke=_mark_count),
+    Action(name="target", params=(), invoke=_mark_target),
+    Action(
+        name="target_referent",
+        params=(
+            ActionParam(name="descriptor", kind="str", optional=True),
+            ActionParam(name="clock", lo=1, hi=12, optional=True),
+        ),
+        invoke=_mark_target_referent,
+    ),
+    Action(
+        name="exists",
+        params=(ActionParam(name="index", lo=1, hi=9999),),
+        invoke=_mark_exists,
+    ),
+    Action(
+        name="from_mark",
+        params=(
+            ActionParam(name="origin_index", lo=1, hi=9999),
+            ActionParam(name="bearing_deg", lo=0, hi=359),
+            ActionParam(name="distance_m", lo=0, hi=1_000_000),
+        ),
+        invoke=_mark_from_mark,
+    ),
+    Action(
+        name="from_waypoint",
+        params=(
+            ActionParam(name="origin_index", lo=0, hi=9999),
+            ActionParam(name="bearing_deg", lo=0, hi=359),
+            ActionParam(name="distance_m", lo=0, hi=1_000_000),
+        ),
+        invoke=_mark_from_waypoint,
+    ),
+    Action(
+        name="snail",
+        params=(
+            ActionParam(name="letter1", kind="str"),
+            ActionParam(name="letter2", kind="str"),
+            ActionParam(name="digits", kind="str"),
+        ),
+        invoke=_mark_snail,
+    ),
+    Action(
+        name="fly_to",
+        params=(ActionParam(name="index", lo=1, hi=9999),),
+        invoke=_mark_fly_to,
+    ),
+)
+
+
+def _waypoint_get(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`waypoint.get(index)` -- see `WaypointActionOps` for the raw
+    dict contract (the Lua side, `engine._COORD_PRELUDE`, rewraps it)."""
+    if ctx.waypoint_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.waypoint_ops.get(_int_arg(args, "index"))
+
+
+def _waypoint_count(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`waypoint.count()` -- how many waypoints the mission has."""
+    if ctx.waypoint_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.waypoint_ops.count()
+
+
+def _waypoint_fly_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`waypoint.fly_to(index)` -- like `mark.fly_to`."""
+    if ctx.waypoint_ops is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.waypoint_ops.fly_to(_int_arg(args, "index"))
+
+
+#: `waypoint.*` (`plans/waypoints/plan.md` Stage 3) -- read-only access
+#: to the mission's waypoints (waypoint 0 is the mission start, hence
+#: `lo=0` where mark bounds are `lo=1`). No write action exists: only
+#: the mission interpreter sets waypoints.
+WAYPOINT_ACTIONS: tuple[Action, ...] = (
+    Action(
+        name="get",
+        params=(ActionParam(name="index", lo=0, hi=9999),),
+        invoke=_waypoint_get,
+    ),
+    Action(name="count", params=(), invoke=_waypoint_count),
+    Action(
+        name="fly_to",
+        params=(ActionParam(name="index", lo=0, hi=9999),),
+        invoke=_waypoint_fly_to,
+    ),
+)
+
+
+def _point_args(args: dict[str, object]) -> tuple[GeoPosition, float]:
+    point = GeoPosition(
+        x=float(_int_arg(args, "x")),
+        z=float(_int_arg(args, "z")),
+        alt_m=float(_int_arg(args, "alt_m")),
+    )
+    return point, float(_int_arg(args, "radius_m"))
+
+
+def _point_scan(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`point.scan(x, z, alt_m, radius_m)` -- naked eye and binoculars on
+    a ground point (`CrewConsole.scan_point`): eyes stare at the point,
+    binoculars sweep the box `point` +- `radius_m` across and along the
+    line of sight. A standing scan, ended by cancel or a newer scan."""
+    now = ctx.now_sim() if ctx.now_sim is not None else None
+    if now is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    point, radius_m = _point_args(args)
+    return ctx.console.scan_point(point, radius_m, now)
+
+
+def _point_sight(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`point.sight(x, z, alt_m, radius_m, label)` -- the 9K113 on the same
+    ground box (`CrewConsole.look_at_point`): a bounded sight look, two
+    sweeps then "<label>, clear.". OBSERV must already be on."""
+    point, radius_m = _point_args(args)
+    label = args["label"]
+    assert label is None or isinstance(label, str)
+    if label is not None and len(label) > MAX_SAY_LEN:
+        label = label[:MAX_SAY_LEN]
+    return ctx.console.look_at_point(point, radius_m, label=label or "point")
+
+
+_POINT_PARAMS: tuple[ActionParam, ...] = (
+    # DCS x/z in metres -- generous for every theatre map (D5's "never
+    # domain-tight" posture); alt_m is the point's altitude above sea
+    # level, used as-is for every look angle.
+    ActionParam(name="x", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+    ActionParam(name="z", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+    ActionParam(name="alt_m", lo=-500, hi=9_000),
+    ActionParam(name="radius_m", lo=1, hi=50_000),
+)
+
+#: `point.*` -- scan a ground point (DCS x/z, altitude above sea level)
+#: with a box of `radius_m` around it. `scan`: naked eye + binoculars
+#: (standing task). `sight`: the 9K113 (bounded look). Coordinates must
+#: come from the pilot or Petrovich's belief (a mark, a slot), never DCS
+#: ground truth.
+POINT_ACTIONS: tuple[Action, ...] = (
+    Action(name="scan", params=_POINT_PARAMS, invoke=_point_scan),
+    Action(
+        name="sight",
+        params=(*_POINT_PARAMS, ActionParam(name="label", kind="str", optional=True)),
+        invoke=_point_sight,
+    ),
+)
+
+
+def _coord_theatre(ctx: ActionContext) -> str | None:
+    return ctx.theatre() if ctx.theatre is not None else None
+
+
+def _coord_latlon(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    try:
+        lat, lon = dcs_to_wgs84(theatre, _int_arg(args, "x"), _int_arg(args, "z"))
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return {"ok": True, "lat": lat, "lon": lon}
+
+
+def _coord_mgrs(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    try:
+        lat, lon = dcs_to_wgs84(theatre, _int_arg(args, "x"), _int_arg(args, "z"))
+        mgrs = wgs84_to_mgrs(lat, lon)
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return {"ok": True, "mgrs": mgrs}
+
+
+def _coord_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    try:
+        ref = dcs_to_snail(
+            theatre, _int_arg(args, "x"), _int_arg(args, "z"), _int_arg(args, "depth")
+        )
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return {"ok": True, "snail": ref}
+
+
+#: Longest MGRS/snail reference a rule may pass -- a 1 m MGRS is 18
+#: characters, a depth-10 snail 26; anything far longer is not one.
+_COORD_REF_MAX_LEN = 64
+
+
+def _dcs_result(theatre: str, lat: float, lon: float) -> dict[str, object]:
+    try:
+        x, z = wgs84_to_dcs(theatre, lat, lon)
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    if not (math.isfinite(x) and math.isfinite(z)):
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return {"ok": True, "x": x, "z": z}
+
+
+def _coord_from_latlon(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    lat, lon = args["lat"], args["lon"]
+    assert isinstance(lat, float) and isinstance(lon, float)
+    return _dcs_result(theatre, lat, lon)
+
+
+def _coord_ref_arg(args: dict[str, object]) -> str | None:
+    ref = args["ref"]
+    assert isinstance(ref, str)
+    return ref if len(ref) <= _COORD_REF_MAX_LEN else None
+
+
+def _coord_from_mgrs(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    ref = _coord_ref_arg(args)
+    if ref is None:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    try:
+        lat, lon = mgrs_to_wgs84(ref)
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return _dcs_result(theatre, lat, lon)
+
+
+def _coord_from_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    ref = _coord_ref_arg(args)
+    if ref is None:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    try:
+        x, z = snail_to_dcs(theatre, ref)
+    except ValueError:
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    if not (math.isfinite(x) and math.isfinite(z)):
+        return {"ok": False, "reason": "NOT_ON_MAP"}
+    return {"ok": True, "x": x, "z": z}
+
+
+_COORD_XZ: tuple[ActionParam, ...] = (
+    ActionParam(name="x", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+    ActionParam(name="z", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+)
+
+#: The conversions behind a Lua coordinate (`engine._COORD_PRELUDE`):
+#: `from_*` build one from lat/lon, MGRS or a full snail reference (into
+#: DCS `x`/`z`, the only form a coordinate holds); the rest are its
+#: getters. All through `dcs_coords`. **Not** in `ACTION_NAMESPACES`: a
+#: rule never calls these directly, only `coord.*` and a coordinate's
+#: own getters.
+COORD_CONVERSIONS: tuple[Action, ...] = (
+    Action(
+        name="from_latlon",
+        params=(
+            ActionParam(name="lat", kind="real", lo=-90.0, hi=90.0),
+            ActionParam(name="lon", kind="real", lo=-180.0, hi=180.0),
+        ),
+        invoke=_coord_from_latlon,
+    ),
+    Action(
+        name="from_mgrs",
+        params=(ActionParam(name="ref", kind="str"),),
+        invoke=_coord_from_mgrs,
+    ),
+    Action(
+        name="from_snail",
+        params=(ActionParam(name="ref", kind="str"),),
+        invoke=_coord_from_snail,
+    ),
+    Action(name="latlon", params=_COORD_XZ, invoke=_coord_latlon),
+    Action(name="mgrs", params=_COORD_XZ, invoke=_coord_mgrs),
+    Action(
+        name="snail",
+        params=(*_COORD_XZ, ActionParam(name="depth", lo=1, hi=SNAIL_MAX_DEPTH)),
+        invoke=_coord_snail,
+    ),
+)
+
 #: namespace name -> the actions it exposes. `engine.py` builds one Lua
 #: table per entry and makes it a global visible to every rule file.
 ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
     "flight": FLIGHT_ACTIONS,
     "effector": EFFECTOR_ACTIONS,
+    "mark": MARK_ACTIONS,
+    "waypoint": WAYPOINT_ACTIONS,
+    "point": POINT_ACTIONS,
 }

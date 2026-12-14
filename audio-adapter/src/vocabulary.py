@@ -247,17 +247,13 @@ VOICE_ONLY_TOKENS: tuple[str, ...] = (
         # reviewer rather than silently absorbed.
         "weapons_armed",
         "weapons_safe",
-        # `mark here` / `mark target` (`plans/bl8-mission-memory/plan.md`
-        # Decision 6) -- the commanded half of mission memory, reachable
-        # by voice and by the brain tool only, deliberately no new F10
-        # radio-menu entry (BL-10's own instruction not to re-expand that
-        # tree). Plain, slot-free phrases, the same posture `drop_target`/
-        # `disengage`/`observ_on` already have: `mark_here` writes
-        # ownship's current position, `mark_target` writes the currently
-        # selected target's believed position. **Unbenched**, like every
-        # token added here without a re-recorded corpus.
-        "mark_here",
-        "mark_target",
+        # `mark_here`/`mark_target` moved off this table onto Lua rules
+        # (`config/rules/marks.lua`) by `plans/set-mark/plan.md` Stage 5 --
+        # the same migration `turn_heading_relative` already went
+        # through, `[[BL-17]]` Stage 2. `command_matcher._parse_mark_
+        # slots`'s own referent branch ("mark it"/"mark that") still
+        # returns the bare string `"mark_target"` directly, with no
+        # `TOKENS` membership needed, matching that same precedent.
         # `radio check` / `good morning|day|evening|night petrovich`
         # (`[[BL-B81]]`, `plans/radio-check/plan.md`) -- the user's own
         # stated reason: "if intercom is off, there's no response. This
@@ -668,20 +664,9 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # hedge against yet.
     "weapons_armed": ("weapons armed",),
     "weapons_safe": ("weapons safe",),
-    # `mark here` -- writes ownship's current position (`plans/
-    # bl8-mission-memory/plan.md` Decision 6). Plain, slot-free phrase,
-    # matching `drop_target`'s own posture. "remember this location" is
-    # the longer, less clipped way this speaker might actually say it --
-    # phonetically distinct from every existing anchor verb (`scan`,
-    # `watch`, `follow`, `report`, `cancel`, `stop`, `silence`, `select`,
-    # `set`, `drop`, `step`, `engage`, `disengage`, `observ(e)`), so it
-    # does not risk the "quiet"/"quite" collision `report_all`'s own
-    # comment warns about.
-    "mark_here": ("mark here", "mark this position", "remember this location"),
-    # `mark target` -- writes the currently selected target's believed
-    # position (reuses `select_target`'s notion of "currently selected").
-    # Same posture as `mark_here` above.
-    "mark_target": ("mark target", "remember target"),
+    # `mark_here`/`mark_target`'s own phrasings moved onto Lua rules
+    # (`config/rules/marks.lua`) by `plans/set-mark/plan.md` Stage 5 --
+    # see `TOKENS`'s own comment above for why removing them is safe.
     # `radio check` (`[[BL-B81]]`) -- a plain, slot-free phrase, matching
     # `drop_target`'s posture: one exact wording, no recorded ambiguity to
     # hedge against yet.
@@ -929,8 +914,28 @@ def normalize_for_match(text: str) -> str:
     reorder. Those are matching decisions, and they belong to the matcher
     that has to decide whether to *act* on a phrase, not to a
     normalization step shared with scoring.
+
+    **A "." between two digits is a decimal point, not punctuation --
+    except inside the existing dotted-bearing chain below** (`plans/
+    set-mark/plan.md` Amendment 2, user direction 2026-12-11): "1.5
+    kilometers" must stay distinguishable from digit-by-digit "1 5
+    kilometers" (= 15), so before the general punctuation strip below
+    removes every "." a genuine `digits.digits` run -- exactly one dot,
+    not chained to another one on either side -- is rewritten to the
+    spoken word "point", the one decimal marker `rule_patterns.
+    _consume_distance` already reads. The negative look-around
+    (``(?<!\\d\\.)``/``(?!\\.\\d)``) is what keeps this from re-reading the
+    *other* dotted convention just below ("1.8.0" for a spoken bearing
+    "one eight zero") as a decimal -- that chain has a dot on both
+    sides of its middle digit and is left untouched, still falling
+    through to the ordinary strip exactly as before (confirmed by
+    running both forms, not assumed: `test_vocabulary.py`'s own
+    "Screen bearing 1.8.0" case is the regression this guards). A "."
+    elsewhere (trailing sentence punctuation, "1." with nothing after
+    the dot) is unaffected either way.
     """
     normalized = text.strip().lower()
+    normalized = re.sub(r"(?<!\d\.)(\d+)\.(\d+)(?!\.\d)", r"\1 point \2", normalized)
     for variant in _OCLOCK_VARIANTS:
         normalized = normalized.replace(variant, "o'clock")
     normalized = normalized.replace("-", " ")
@@ -949,6 +954,20 @@ def normalize_for_match(text: str) -> str:
             # bearing scores as a total miss, which is the same class of
             # silent error the clock-digit bridging fixed -- a
             # representation difference reading as a recognition failure.
+            # **Deliberately scoped to "bearing" only, not "heading" too**
+            # (`plans/set-mark/plan.md` Amendment 2 tried and reverted
+            # this widening): it changes the word *count* downstream of
+            # any "heading"/"bearing" occurrence, which the legacy
+            # phrase-fuzzy matcher (`command_matcher._match_legacy`)
+            # scores -- widening it made "heading 315" (no verb) fuzzy-
+            # match `scan_bearing_deg`'s own sample phrasing well enough
+            # to clear `MATCH_FLOOR`, a real regression caught by
+            # `test_flight_rules_matching.py`'s own
+            # `test_heading_alone_without_the_verb_does_not_match`.
+            # `rule_patterns._consume_heading` instead splits a
+            # multi-character numeral word in place at the character
+            # level, so it needs no help from this function to leave a
+            # trailing `distance` slot its own digits.
             words.extend(_DIGIT_NAMES[int(d)] for d in word)
             continue
         after_bearing = word == "bearing"

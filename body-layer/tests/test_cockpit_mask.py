@@ -13,7 +13,13 @@ from __future__ import annotations
 
 import pytest
 
-from perception.cockpit_mask import OcclusionMask, is_visible
+from perception.cockpit_mask import (
+    COCKPIT_MASKS,
+    STATION_CO_PILOT,
+    STATION_PILOT,
+    OcclusionMask,
+    is_visible,
+)
 
 # Round, easy-to-reason-about synthetic mask: 30 deg allowed straight ahead,
 # tapering linearly to 10 deg at 90 deg (abeam), then a rear cutoff at 120.
@@ -24,6 +30,12 @@ _TEST_MASK = OcclusionMask(
         (120.0, 0.0),
     ),
     rear_cutoff_deg=120.0,
+)
+
+_TOP_MASK = OcclusionMask(
+    breakpoints=((0.0, 30.0), (90.0, 10.0)),
+    rear_cutoff_deg=120.0,
+    top_breakpoints=((0.0, 60.0), (90.0, -10.0)),
 )
 
 
@@ -66,10 +78,37 @@ def test_is_visible_rear_contact_blocked_even_above_boresight() -> None:
 
 
 def test_is_visible_above_boresight_always_passes_depression_check() -> None:
-    # Upward visibility is deliberately not modelled (module docstring):
-    # an above-boresight contact (negative depression) trivially clears
+    # A mask with no top edge lets above-boresight contacts through: an
+    # above-boresight contact (negative depression) trivially clears
     # any positive max_depression_deg, as long as azimuth is admissible.
     assert is_visible(_TEST_MASK, azimuth_deg=45.0, elevation_deg=60.0) is True
+
+
+def test_max_elevation_none_without_top_edge() -> None:
+    assert _TEST_MASK.max_elevation_deg(45.0) is None
+
+
+def test_max_elevation_interpolates_and_holds_flat() -> None:
+    assert _TOP_MASK.max_elevation_deg(0.0) == pytest.approx(60.0)
+    assert _TOP_MASK.max_elevation_deg(45.0) == pytest.approx(25.0)
+    assert _TOP_MASK.max_elevation_deg(90.0) == pytest.approx(-10.0)
+    assert _TOP_MASK.max_elevation_deg(110.0) == pytest.approx(-10.0)
+
+
+def test_is_visible_rejects_above_top_edge() -> None:
+    assert is_visible(_TOP_MASK, azimuth_deg=45.0, elevation_deg=30.0) is False
+    assert is_visible(_TOP_MASK, azimuth_deg=45.0, elevation_deg=20.0) is True
+
+
+def test_is_visible_top_edge_below_horizon_blocks_ground_target() -> None:
+    # Above the -10 top edge at 90 deg; and exactly on both edges.
+    assert is_visible(_TOP_MASK, azimuth_deg=90.0, elevation_deg=-5.0) is False
+    assert is_visible(_TOP_MASK, azimuth_deg=90.0, elevation_deg=-10.0) is True
+
+
+def test_is_visible_top_edge_mirrors_across_centreline() -> None:
+    assert is_visible(_TOP_MASK, azimuth_deg=-45.0, elevation_deg=30.0) is False
+    assert is_visible(_TOP_MASK, azimuth_deg=45.0, elevation_deg=30.0) is False
 
 
 def test_is_visible_mask_is_symmetric_across_centreline() -> None:
@@ -86,3 +125,12 @@ def test_max_depression_holds_flat_past_last_breakpoint_before_cutoff() -> None:
 
     assert mask.max_depression_deg(45.0) == pytest.approx(30.0)
     assert mask.max_depression_deg(119.0) == pytest.approx(30.0)
+
+
+def test_cockpit_masks_has_an_entry_for_both_stations() -> None:
+    """`[[BL-B123]]` Stage 2 -- a mechanism check only (both stations are
+    keyed), never a pin on either station's actual shipped numbers, per
+    this file's own module docstring."""
+    assert STATION_CO_PILOT in COCKPIT_MASKS
+    assert STATION_PILOT in COCKPIT_MASKS
+    assert isinstance(COCKPIT_MASKS[STATION_PILOT], OcclusionMask)

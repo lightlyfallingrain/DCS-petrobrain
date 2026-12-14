@@ -61,6 +61,10 @@
      positioned to fill this, so their screen position is unchanged from before this element
      existed. Document order matters: #tools-overlay comes after #draw-overlay, so a chart tool
      paints above every drawing layer (U24), regardless of which layer is selected or hidden. */
+  /* U56 (user, 2026-12-11: "add url param to hide top toolbar"): ?toolbar=0 drops the bar and
+     the chart and layer bar move up into its place. */
+  body.no-toolbar #toolbar { display: none; }
+  body.no-toolbar #chart-area, body.no-toolbar #layers-toolbar { top: 0; }
   #chart-area {
     position: absolute;
     top: 44px;
@@ -303,7 +307,9 @@
   <canvas id="ruler-preview" class="tool-preview"></canvas>
   <canvas id="harppi-preview" class="tool-preview"></canvas>
   <canvas id="rose-preview" class="tool-preview"></canvas>
-  <canvas id="clear-tools-btn" class="trash-pick" title="Clear tools: remove every ruler, harppi and rose from the map"></canvas>
+  <canvas id="grid-preview" class="tool-preview" title="MGRS grid overlay, 100 km (Shift- or right-drag to turn it)"></canvas>
+  <canvas id="snail-preview" class="tool-preview" title="Snail grid overlay, 100 km in 9 x 9 (Shift- or right-drag to turn it)"></canvas>
+  <canvas id="clear-tools-btn" class="trash-pick" title="Clear tools: remove every ruler, harppi, rose and grid overlays from the map"></canvas>
 </div>
 
 <script src="openseadragon/openseadragon.min.js"></script>
@@ -314,6 +320,7 @@
 <script src="ruler.js"></script>
 <script src="harppi.js"></script>
 <script src="rose.js"></script>
+<script src="grid.js"></script>
 <script src="toolbox.js"></script>
 <script src="wheel-pan.js"></script>
 <script src="hq-sheets.js"></script>
@@ -325,6 +332,34 @@ var terrainSelect = document.getElementById("terrain-select");
 var tierButtons = document.getElementById("tier-buttons");
 // The tier a terrain opens on, when it has it (labels are "<scale>m").
 var DEFAULT_TIER = "32m";
+
+// U56 (user, 2026-12-11: "map terrain to diplay and tier can be given as url param. add url param
+// to hide top toolbar."): ?terrain=Syria&tier=32m opens that chart (terrain matched without
+// regard to case; an unknown name falls back to the default, with a console warning);
+// ?toolbar=0 (or false/no/off/hide) hides the top bar. A link like
+// http://<host>:<port>/?terrain=Syria&tier=32m&toolbar=0 opens straight onto the chart.
+var URL_PARAMS = new URLSearchParams(window.location.search);
+var URL_TERRAIN = URL_PARAMS.get("terrain");
+var URL_TIER = URL_PARAMS.get("tier");
+(function () {
+  var t = (URL_PARAMS.get("toolbar") || "").toLowerCase();
+  if (["0", "false", "no", "off", "hide", "hidden"].indexOf(t) >= 0) {
+    document.body.classList.add("no-toolbar");
+  }
+})();
+
+function matchName(wanted, names) {
+  if (!wanted) {
+    return null;
+  }
+  var w = wanted.toLowerCase();
+  for (var i = 0; i < names.length; i++) {
+    if (names[i].toLowerCase() === w) {
+      return names[i];
+    }
+  }
+  return null;
+}
 var statusEl = document.getElementById("status");
 
 // Width of the first view of a terrain, as a fraction of the chart's
@@ -336,6 +371,9 @@ var viewer = OpenSeadragon({
   id: "viewer",
   prefixUrl: "openseadragon/images/",
   showNavigator: true,
+  // U49 (user, 2026-12-10: "remove these buttons from the map top-left corner"): no zoom /
+  // home / full-page buttons; wheel, pinch and drag still zoom and pan.
+  showNavigationControl: false,
   visibilityRatio: 1.0,
   constrainDuringPan: true,
   // Load only the zoom level being looked at, not every coarser level
@@ -343,8 +381,8 @@ var viewer = OpenSeadragon({
   // that cover the whole chart and are the slowest to compose.
   immediateRender: true,
   // User, 2026-12-09: "disable zoom on click". Off for every pointer type, in hand mode too
-  // (drawing.js already turned it off while a pen is selected); wheel, pinch and the buttons
-  // still zoom.
+  // (drawing.js already turned it off while a pen is selected); wheel and pinch still zoom
+  // (the zoom buttons are gone, U49).
   gestureSettingsMouse: { clickToZoom: false },
   gestureSettingsTouch: { clickToZoom: false },
   gestureSettingsPen: { clickToZoom: false }
@@ -424,7 +462,6 @@ var hqSheetsController = PetrobrainHqSheets.createController({
 // (seam toggle, labelled crossing, undo) need drawingController's own `isHandMode()` -- it is
 // already built above (`drawingController = PetrobrainDrawing.createController(...)`), so this
 // can simply be handed to it, the same `drawingController` reference hqSheetsController takes.
-var pageParams = new URLSearchParams(window.location.search);
 var calibrationController = PetrobrainCalibration.createController({
   viewer: viewer,
   canvas: document.getElementById("calib-overlay"),
@@ -436,9 +473,9 @@ var calibrationController = PetrobrainCalibration.createController({
   navaidGateButton: document.getElementById("calib-navaid-gate-btn"),
   statusElement: document.getElementById("calib-status"),
   drawingController: drawingController,
-  initiallyOn: pageParams.get("calibrate") === "1",
-  initiallyLines: pageParams.get("lines") === "1",
-  initiallyNavaidGate: pageParams.get("navaid_gate") === "1"
+  initiallyOn: URL_PARAMS.get("calibrate") === "1",
+  initiallyLines: URL_PARAMS.get("lines") === "1",
+  initiallyNavaidGate: URL_PARAMS.get("navaid_gate") === "1"
 });
 
 // RC-3: the measuring ruler. ruler.js owns the ruler's own shape (hit-testing, handle-dragging,
@@ -492,23 +529,33 @@ var roseController = PetrobrainRose.createController({
   toolbarContainer: null // T12: taken out by its toolbox picture, no button
 });
 
+// U50 (user, 2026-12-10: "Add one map tool: MGRS grid overlay"; "put this below rose"): a
+// 100 km square with 10 km lines, labelled, turnable, never resized. grid.js owns it.
+var gridController = PetrobrainGrid.createController({ viewer: viewer, manager: chartTools });
+// U57: the snail grid -- the same tool, 100 km split into 3 x 3 major and 9 x 9 sub-squares.
+var snailController = PetrobrainGrid.createController({ viewer: viewer, manager: chartTools, variant: "snail" });
+
 // RC-3: the toolbox (toolbox-spec.md T1-T3) -- the box only so far, floating over the chart.
 // T8: the harppi and rose pictures at the bottom of the box, redrawn whenever the box is laid
 // out, the config is loaded, or the pen colour changes.
 function drawToolPreviews() {
-  if (typeof rulerController === "undefined" || typeof harppiController === "undefined" || typeof roseController === "undefined") {
+  if (typeof rulerController === "undefined" || typeof harppiController === "undefined" || typeof roseController === "undefined" || typeof gridController === "undefined" || typeof snailController === "undefined") {
     return; // not built yet (a mode change during start-up)
   }
   drawingController.drawPenPickers();
   rulerController.drawPreview(document.getElementById("ruler-preview"));
   harppiController.drawPreview(document.getElementById("harppi-preview"));
   roseController.drawPreview(document.getElementById("rose-preview"));
+  gridController.drawPreview(document.getElementById("grid-preview"));
+  snailController.drawPreview(document.getElementById("snail-preview"));
   PetrobrainToolbox.drawTrashBin(document.getElementById("clear-tools-btn")); // T18
 }
 // T10: pressing a picture takes that tool out, as its button does (T7).
 chartTools.addSpawnSource("ruler", document.getElementById("ruler-preview"));
 chartTools.addSpawnSource("harppi", document.getElementById("harppi-preview"));
 chartTools.addSpawnSource("rose", document.getElementById("rose-preview"));
+chartTools.addSpawnSource("grid", document.getElementById("grid-preview"));
+chartTools.addSpawnSource("snail", document.getElementById("snail-preview"));
 var toolbox = PetrobrainToolbox.createToolbox({
   element: document.getElementById("toolbox"),
   areaElement: document.getElementById("chart-area"),
@@ -891,6 +938,8 @@ function openTier(terrain, tier, keepView) {
       roseController.onTierOpened(terrain, tier);
       hqSheetsController.onTierOpened(terrain, tier);
       calibrationController.onTierOpened(terrain, tier);
+      gridController.onTierOpened(terrain, tier);
+      snailController.onTierOpened(terrain, tier);
       renderLayers();
       setStatus(terrain + " / " + tier);
     })
@@ -899,7 +948,7 @@ function openTier(terrain, tier, keepView) {
     });
 }
 
-function populateTiers(terrain) {
+function populateTiers(terrain, wantedTier) {
   fetchJson("terrains/" + encodeURIComponent(terrain) + "/tiers").then(function (data) {
     tierButtons.innerHTML = "";
     data.tiers.forEach(function (tier) {
@@ -919,7 +968,11 @@ function populateTiers(terrain) {
     // "set default scale to use to 32 m"), else the first tier listed.
     if (data.tiers.length > 0) {
       var initial = data.tiers.indexOf(DEFAULT_TIER) >= 0 ? DEFAULT_TIER : data.tiers[0];
-      openTier(terrain, initial, false);
+      var fromUrl = matchName(wantedTier, data.tiers); // U56
+      if (wantedTier && !fromUrl) {
+        console.warn("tier '" + wantedTier + "' not found for " + terrain + "; opening " + initial);
+      }
+      openTier(terrain, fromUrl || initial, false);
     }
   }).catch(function (err) {
     setStatus("error: " + err.message);
@@ -942,11 +995,13 @@ fetchJson("terrains").then(function (data) {
     terrainSelect.appendChild(option);
   });
   if (data.terrains.length > 0) {
-    // `?terrain=<name>` opens that terrain instead of the first one listed.
-    var wanted = pageParams.get("terrain");
-    var first = data.terrains.indexOf(wanted) >= 0 ? wanted : data.terrains[0];
+    var fromUrl = matchName(URL_TERRAIN, data.terrains); // U56
+    if (URL_TERRAIN && !fromUrl) {
+      console.warn("terrain '" + URL_TERRAIN + "' not found; opening " + data.terrains[0]);
+    }
+    var first = fromUrl || data.terrains[0];
     terrainSelect.value = first;
-    populateTiers(first);
+    populateTiers(first, URL_TIER);
   } else {
     setStatus("no terrains discovered");
   }

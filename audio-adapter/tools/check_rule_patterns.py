@@ -1,9 +1,10 @@
 """Offline half of the rule checker (`[[BL-17]]`, "Rule checker, without
 flying"): reads the rules body-layer loaded -- a JSON list of
-`{"id", "pattern", "category"}` on stdin -- and runs the same
-`compile_rules` collision check `PUT /rules` runs, with no server and no
-whisper. Also expands every accepted rule's pattern into concrete sample
-utterances (each word-set alternative, optional groups in and out) and
+`{"id", "patterns", "category"}` on stdin (`patterns` widened from a
+single string, D21/D25) -- and runs the same `compile_rules` collision
+check `PUT /rules` runs, with no server and no whisper. Also expands
+every accepted rule's own patterns into concrete sample utterances (each
+word-set alternative, optional groups in and out, every pattern) and
 matches them back through the real grammar, so body-layer can dry-run each
 handler with real slot values.
 
@@ -45,9 +46,11 @@ _EXTRA_SLOT_SAMPLES: dict[str, tuple[str, ...]] = {
     "speed_target": ("max",),
 }
 
-#: Bound on samples per rule -- a pattern with several word-sets and
-#: optionals multiplies quickly, and a few dozen cover every branch a
-#: shipped rule has.
+#: Bound on samples per rule, across the union of every one of the
+#: rule's own patterns, not per pattern (`[[BL-17]]` D21/D24) -- a
+#: pattern with several word-sets and optionals multiplies quickly, and
+#: a few dozen cover every branch a shipped rule has, so a rule with
+#: several patterns still gets at most this many samples total.
 _MAX_SAMPLES_PER_RULE = 32
 
 
@@ -86,25 +89,30 @@ def _expand(elements: tuple[Element, ...]) -> list[list[str]]:
 
 
 def _samples(rule: CompiledRule) -> list[dict[str, Any]]:
+    """Every pattern's own expansion, unioned across `rule.patterns`
+    (`[[BL-17]]` D21/D24) -- a rule with several patterns still gets at
+    most `_MAX_SAMPLES_PER_RULE` dry-run samples total, not per
+    pattern."""
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for words in _expand(rule.elements):
-        utterance = " ".join(words)
-        if not utterance or utterance in seen:
-            continue
-        seen.add(utterance)
-        slots = match_pattern(rule.elements, words)
-        if slots is None:
-            continue
-        out.append({"utterance": utterance, "slots": slots})
-        if len(out) >= _MAX_SAMPLES_PER_RULE:
-            break
+    for pattern in rule.patterns:
+        for words in _expand(pattern.elements):
+            utterance = " ".join(words)
+            if not utterance or utterance in seen:
+                continue
+            seen.add(utterance)
+            slots = match_pattern(pattern.elements, words)
+            if slots is None:
+                continue
+            out.append({"utterance": utterance, "slots": slots})
+            if len(out) >= _MAX_SAMPLES_PER_RULE:
+                return out
     return out
 
 
 def main() -> int:
     raw = json.load(sys.stdin)
-    pairs = [(str(item["id"]), str(item["pattern"])) for item in raw]
+    pairs = [(str(item["id"]), tuple(str(p) for p in item["patterns"])) for item in raw]
     accepted, rejected = compile_rules(
         pairs,
         legacy_probe=_legacy_probe,

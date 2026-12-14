@@ -16,13 +16,14 @@ import socket
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Self, cast
 
 import pytest
 
 from aircraft_client import AircraftLayerError
 from belief import enrichment as enrichment_module
+from belief.ai_pilot_wheel import ParkedFlightState
 from belief.attack_run import AttackRunState
 from belief.attention import RelativeSector, Sector
 from belief.audio_client import AudioAdapterError
@@ -3647,6 +3648,318 @@ def test_unknown_token_returns_nothing_and_logs_a_warning(
     assert any("not_a_real_token" in record.message for record in caplog.records)
 
 
+# -- say again (`[[BL-B157]]`, `plans/say-again-repeat/plan.md`) ------------
+
+
+def test_say_again_repeats_latest_started_message() -> None:
+    console = CrewConsole(store=ContactStore())
+    console._print(["Contact, BMP-2, two o'clock.", "Range two thousand."], now_sim=0.0)
+
+    lines = console.handle_command("say_again", now_sim=1.0)
+
+    assert lines == ["Contact, BMP-2, two o'clock.", "Range two thousand."]
+
+
+def test_say_again_with_nothing_said_yet_is_unable() -> None:
+    console = CrewConsole(store=ContactStore())
+
+    lines = console.handle_command("say_again", now_sim=0.0)
+
+    assert lines == ["Unable."]
+
+
+def test_say_again_does_not_repeat_its_own_say_again_prompt() -> None:
+    """Alignment answer 2: his own last "Say again?" is not what a later
+    "say again" repeats -- `_print`'s own `lines != [render_say_again().
+    text]` exclusion."""
+    console = CrewConsole(store=ContactStore())
+    lines = console.handle_transcript(
+        "garbled",
+        confidence=1.0,
+        token=None,
+        match_ratio=0.0,
+        verb_anchored=True,
+        ambiguous=False,
+        now_sim=0.0,
+    )
+    assert lines == ["Say again?"]
+
+    repeat = console.handle_command("say_again", now_sim=1.0)
+
+    assert repeat == ["Unable."]
+
+
+def test_say_again_while_silenced_is_unable_silence_and_does_not_end_silence() -> None:
+    """Answer 8 (amended 2026-12-12, D4 reversed): "Unable, silence." is
+    itself spoken despite `silenced` -- the one stated exception -- and
+    silence is not ended by it (unlike every other command)."""
+    speech_client = FakeSpeechClient()
+    console = CrewConsole(
+        store=ContactStore(),
+        speech_client=speech_client,  # type: ignore[arg-type]
+        silenced=True,
+    )
+
+    lines = console.handle_command("say_again", now_sim=0.0)
+
+    assert lines == ["Unable, silence."]
+    assert console.silenced is True
+    assert speech_client.pushed == [("Unable, silence.", False)]
+
+
+def test_say_again_does_not_reset_one_shot_command_state() -> None:
+    """E4 -- "say again" changes nothing else. Checked against real
+    one-shot fields `_reset_one_shot_command_state` would otherwise
+    clear, set to real (non-default) literal values first."""
+    console = CrewConsole(store=ContactStore())
+    console.last_command_target_contact_id = "CONTACT_1"
+    console.attack_run_transition = "engage"
+    console.observ_transition = "on"
+    console.weapon_safety_transition = "armed"
+    console.flight_control_transition = "take"
+
+    console.handle_command("say_again", now_sim=0.0)
+
+    assert console.last_command_target_contact_id == "CONTACT_1"
+    assert console.attack_run_transition == "engage"
+    assert console.observ_transition == "on"
+    assert console.weapon_safety_transition == "armed"
+    assert console.flight_control_transition == "take"
+
+
+def test_say_again_does_not_touch_task_or_flight_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """E4 -- a standing `scan_area` task survives a "say again" dispatch
+    untouched, and `commands_handled` (the player-command counter `_note_
+    player_command` drives) is not incremented for it (D2)."""
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(),
+        tasks=tasks,
+        enrichment=_enrichment_context(monkeypatch),
+    )
+    console.on_ground = False
+    console.handle_command("scan_ahead", now_sim=0.0)
+    assert len(tasks.tasks) == 1
+    handled_before = console.commands_handled
+
+    console.handle_command("say_again", now_sim=5.0)
+
+    assert len(tasks.tasks) == 1
+    assert console.commands_handled == handled_before
+
+
+def test_say_again_repeats_in_progress_message_order() -> None:
+    """Answer 7's ordering falls out of `SpeechWorker.enqueue`'s own FIFO
+    append for free (plan "What exists today"): a routine repeat never
+    calls `interrupt()`, so it simply joins the back of the queue behind
+    whatever is already there. Observational -- this fake has no real
+    in-flight/queued distinction, so it only pins the one guarantee the
+    mechanism actually gives (append order, no interrupt), not a timing
+    contract."""
+    speech_worker = FakeSpeechWorker()
+    console = CrewConsole(store=ContactStore(), speech_worker=speech_worker)  # type: ignore[arg-type]
+    console._print(["First message."], now_sim=0.0)
+    # Models a routine callout drained and queued ahead of the repeat.
+    speech_worker.enqueue("Queued callout.", False, None, None)
+
+    console.handle_command("say_again", now_sim=1.0)
+
+    assert [item[0] for item in speech_worker.enqueued] == [
+        "First message.",
+        "Queued callout.",
+        "First message.",
+    ]
+    assert speech_worker.interrupt_calls == 0
+
+
+def test_say_again_of_urgent_message_is_itself_urgent() -> None:
+    """Answer 10 -- the repeat of an urgent message is itself urgent."""
+    speech_worker = FakeSpeechWorker()
+    console = CrewConsole(store=ContactStore(), speech_worker=speech_worker)  # type: ignore[arg-type]
+    console._print(["Threat, SA-8!"], now_sim=0.0, bypass_gate=True)
+
+    console.handle_command("say_again", now_sim=1.0)
+
+    line, urgent, _corr, _fields = speech_worker.enqueued[-1]
+    assert line == "Threat, SA-8!"
+    assert urgent is True
+
+
+def test_say_again_reopens_pending_confirmation_from_band(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Answer 6 -- a repeated confirm-band question can still be
+    answered, with the full window again."""
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(),
+        tasks=tasks,
+        enrichment=_enrichment_context(monkeypatch),
+    )
+    console.on_ground = False
+    confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
+    lines = console.handle_transcript(
+        "scan ahead",
+        confidence=confidence_mid,
+        token="scan_ahead",
+        match_ratio=1.0,
+        verb_anchored=True,
+        ambiguous=False,
+        now_sim=0.0,
+    )
+    assert lines == ["Scan ahead, confirm?"]
+
+    repeat = console.handle_transcript(
+        "say again",
+        confidence=1.0,
+        token="say_again",
+        match_ratio=1.0,
+        verb_anchored=True,
+        ambiguous=False,
+        now_sim=5.0,
+    )
+    assert repeat == ["Scan ahead, confirm?"]
+    assert console._pending_confirmation is not None
+    assert console._pending_confirmation.pending_since_sim == 5.0
+
+    affirm_lines = console.handle_transcript(
+        "yes",
+        confidence=0.9,
+        token=None,
+        match_ratio=0.0,
+        verb_anchored=False,
+        ambiguous=False,
+        now_sim=5.5,
+    )
+    assert affirm_lines != []
+    assert len(tasks.tasks) == 1
+
+
+def test_say_again_reopens_observ_off_confirm() -> None:
+    """The OBSERV-off confirm flow (`_handle_point`), the second covered
+    call site D3 names -- its own "Need observ, confirm?" question
+    reaches `last_message.confirm` through `handle_command`'s shared
+    tail call, not `_act_on_voice_decision`'s confirm branch."""
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.on_ground = False
+    console.sight_ready = True
+
+    lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
+    assert lines == ["Need observ, confirm?"]
+
+    repeat = console.handle_command("say_again", now_sim=5.0)
+    assert repeat == ["Need observ, confirm?"]
+    assert console._pending_confirmation is not None
+    assert console._pending_confirmation.observ_request == {"clock": 2}
+    assert console._pending_confirmation.pending_since_sim == 5.0
+
+    affirm_lines = console.handle_transcript(
+        "yes",
+        confidence=0.9,
+        token=None,
+        match_ratio=0.0,
+        verb_anchored=False,
+        ambiguous=False,
+        now_sim=5.5,
+    )
+    assert affirm_lines == []
+    assert console.observ_transition == "on"
+    assert console.pending_point_request is not None
+    assert console.pending_point_request.slots == {"clock": 2}
+
+
+def test_say_again_after_committed_confirm_has_no_confirm_to_reopen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A later "say again", on a later message, must not resurrect an
+    already-committed confirmation."""
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(),
+        tasks=tasks,
+        enrichment=_enrichment_context(monkeypatch),
+    )
+    console.on_ground = False
+    confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
+    console.handle_transcript(
+        "scan ahead",
+        confidence=confidence_mid,
+        token="scan_ahead",
+        match_ratio=1.0,
+        verb_anchored=True,
+        ambiguous=False,
+        now_sim=0.0,
+    )
+    console.handle_transcript(
+        "yes",
+        confidence=0.9,
+        token=None,
+        match_ratio=0.0,
+        verb_anchored=False,
+        ambiguous=False,
+        now_sim=1.0,
+    )
+    assert len(tasks.tasks) == 1
+
+    console.handle_command("report_all", now_sim=2.0)
+
+    repeat = console.handle_command("say_again", now_sim=3.0)
+
+    assert console._pending_confirmation is None
+    assert repeat != ["Scan ahead, confirm?"]
+
+
+def test_say_again_is_read_only_wrt_last_message() -> None:
+    """Two consecutive "say again"s both repeat the *original* message,
+    not the first repeat's own echo; a genuine new message spoken after
+    silence ends is still reachable afterwards."""
+    console = CrewConsole(store=ContactStore())
+    console._print(["Original message."], now_sim=0.0)
+
+    first_repeat = console.handle_command("say_again", now_sim=1.0)
+    second_repeat = console.handle_command("say_again", now_sim=2.0)
+    assert first_repeat == ["Original message."]
+    assert second_repeat == ["Original message."]
+
+    console.silenced = True
+    console.handle_command("say_again", now_sim=3.0)
+    console.silenced = False
+
+    third_repeat = console.handle_command("say_again", now_sim=4.0)
+    assert third_repeat == ["Original message."]
+
+
+def test_say_again_skips_messages_suppressed_by_silence() -> None:
+    """Scope change from the plan check (E7): a line never actually
+    handed to speech must never become what a later "say again" repeats.
+    While silenced, several routine lines are `_print`'d (and printed to
+    `output`) but never voiced; once silence ends, "say again" must still
+    repeat the last message that *was* voiced, before silence began --
+    not one of the suppressed ones."""
+    speech_client = FakeSpeechClient()
+    console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
+    console._print(["Heard before silence."], now_sim=0.0)
+    assert console.last_message is not None
+    assert console.last_message.lines == ["Heard before silence."]
+
+    console.silenced = True
+    console._print(["Suppressed callout one."], now_sim=1.0)
+    console._print(["Suppressed callout two."], now_sim=2.0)
+    # Neither suppressed line overwrote `last_message`.
+    assert console.last_message.lines == ["Heard before silence."]
+    console.silenced = False
+
+    lines = console.handle_command("say_again", now_sim=3.0)
+
+    assert lines == ["Heard before silence."]
+    assert speech_client.pushed == [
+        ("Heard before silence.", False),
+        ("Heard before silence.", False),
+    ]
+
+
 def test_report_all_with_no_contacts_says_clear(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3870,6 +4183,32 @@ def test_report_bearing_s_just_past_rear_cutoff_cannot_see_it(
     assert console.handle_command("report_bearing_s", now_sim=0.0) == [
         "Can't see south."
     ]
+
+
+def test_report_bearing_s_rear_cutoff_uses_the_pilot_seats_own_mask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` -- `_report_scope`'s rear-hemisphere check reads
+    `COCKPIT_MASKS[STATION_PILOT]` while Petrovich is pilot, not always
+    the co-pilot's. Heading 49 (just past the co-pilot's 130-degree
+    cutoff, per `test_report_bearing_s_just_past_rear_cutoff_cannot_see_
+    it` just above) still answers "clear" once a synthetic, more
+    permissive `STATION_PILOT` mask is swapped in and the player moves
+    to the front seat -- the selection happens, not merely that some
+    mask is consulted."""
+    import belief.crew_console as crew_console_module
+    from perception.cockpit_mask import STATION_PILOT, OcclusionMask
+
+    permissive = OcclusionMask(breakpoints=((0.0, 90.0),), rear_cutoff_deg=200.0)
+    monkeypatch.setitem(crew_console_module.COCKPIT_MASKS, STATION_PILOT, permissive)
+
+    console = CrewConsole(
+        store=ContactStore(),
+        enrichment=_enrichment_context_with_heading(monkeypatch, 49.0),
+    )
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    assert console.handle_command("report_bearing_s", now_sim=0.0) == ["South, clear."]
 
 
 def test_report_bearing_deg_quantises_onto_the_nearest_sector(
@@ -5810,6 +6149,45 @@ def test_engage_missiles_refused_when_guidance_unit_not_ready(
     assert [task for task in tasks.tasks if task.kind == "attack_target"] == []
 
 
+def test_engage_missiles_refused_from_the_pilot_seat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` Stage 4 (U3) -- seat-gated ahead of the readiness
+    gate: a ready guidance unit in the pilot seat still answers bare
+    "Unable.", and nothing (target resolution, task registration,
+    `attack_run_transition`/`attack_run_weapon`) starts."""
+    store = ContactStore()
+    store.ingest(
+        [
+            _observation_for_follow(
+                obs_id="OBS_ARMOR",
+                t_sim=0.0,
+                classification_raw="OP_ARMORED",
+                classification_level=2,
+                clock=2,
+                range_m=1500.0,
+            )
+        ],
+        now_sim=0.0,
+    )
+    store.tick(now_sim=0.0)
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.sight_ready = True
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command(
+        "engage", now_sim=0.0, slots={"descriptor": "armor", "weapon": "missiles"}
+    )
+
+    assert lines == ["Unable."]
+    assert console.attack_run_transition is None
+    assert console.attack_run_weapon is None
+    assert [task for task in tasks.tasks if task.kind == "attack_target"] == []
+
+
 def test_engage_missiles_dispatches_when_guidance_unit_ready(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -6172,6 +6550,32 @@ def test_observ_off_needs_no_readiness() -> None:
     assert console.observ_transition == "off"
 
 
+def test_observ_on_refused_from_the_pilot_seat() -> None:
+    """`[[BL-B123]]` Stage 4 (U1, U2) -- seat-gated ahead of the readiness
+    gate: a ready head in the pilot seat still answers bare "Unable.",
+    and `observ_transition` is never set."""
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.sight_ready = True
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command("observ_on", now_sim=0.0)
+
+    assert lines == ["Unable."]
+    assert console.observ_transition is None
+
+
+def test_observ_off_refused_from_the_pilot_seat() -> None:
+    """`[[BL-B123]]` Stage 4 (U1, settled: OBSERV off is seat-gated too)
+    -- "Unable.", `observ_transition` never set."""
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command("observ_off", now_sim=0.0)
+
+    assert lines == ["Unable."]
+    assert console.observ_transition is None
+
+
 def test_observ_off_signals_the_poll_loop() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     lines = console.handle_command("observ_off", now_sim=0.0)
@@ -6284,6 +6688,25 @@ def test_point_during_attack_run_is_refused() -> None:
 
     assert lines == ["Unable, attack run."]
     assert console.pending_point_request is None
+
+
+def test_point_refused_from_the_pilot_seat() -> None:
+    """`[[BL-B123]]` Stage 4 (U3) -- seat-gated ahead of every other
+    `_handle_point` refusal, including a fully sighting, non-attack-run
+    state: bare "Unable.", no pending confirmation. (`point_request_
+    transition` is unconditionally set to `"clear"` by `handle_command`
+    itself before token-specific dispatch, for any member of
+    `_POINT_LOOK_SUPERSEDING_TOKENS` -- a pre-existing, harmless no-op
+    this seat gate does not change, not a sign the request started.)"""
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.on_ground = False
+    console.sight_phase_is_sighting = True
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
+
+    assert lines == ["Unable."]
+    assert console._pending_confirmation is None
 
 
 def test_point_observ_off_asks_then_yes_queues_the_deferred_look() -> None:
@@ -6614,6 +7037,119 @@ def test_drain_attack_run_reoffers_the_line_once_the_channel_frees() -> None:
     assert output.getvalue() == "A bit right.\n"
     assert freed_state is not None
     assert freed_state.last_spoken_text == "A bit right."
+
+
+def test_drain_attack_run_passes_the_current_seats_station(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` -- `drain_attack_run` derives `station` from
+    `current_crew_state().seat` and passes it to `decide_attack_run`,
+    not always `STATION_CO_PILOT`."""
+    import belief.crew_console as crew_console_module
+    from perception.cockpit_mask import STATION_CO_PILOT, STATION_PILOT
+
+    ownship = _ownship(x=0.0, z=0.0)
+    store = ContactStore()
+    contact_id = "CONTACT_1"
+    store._contacts[contact_id] = _attack_run_contact_off_boresight(
+        contact_id, ownship_at_observation=ownship
+    )
+    tasks = TaskStore()
+    assert attack_target_task(store, tasks, contact_id, now_sim=0.0) is not None
+
+    captured: list[object] = []
+    real_decide = crew_console_module.decide_attack_run
+
+    def spy_decide(*args: object, **kwargs: object) -> object:
+        captured.append(kwargs["station"])
+        return real_decide(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(crew_console_module, "decide_attack_run", spy_decide)
+    console = CrewConsole(store=store, tasks=tasks)
+    console.on_ground = False
+
+    console.drain_attack_run(AttackRunState(), now_sim=0.0, ownship=ownship)
+    assert captured == [STATION_CO_PILOT]
+
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+    console.drain_attack_run(AttackRunState(), now_sim=1.0, ownship=ownship)
+    assert captured == [STATION_CO_PILOT, STATION_PILOT]
+
+
+def test_drain_attack_run_pauses_while_pilot_seat_and_flying() -> None:
+    """`[[BL-B123]]` Stage 6 (U3: "pause, not cancel") -- `seat ==
+    "pilot" and has_controls` suppresses the print exactly like a busy
+    scheduler does: nothing printed, state carried forward unchanged
+    (not `new_state`), so the baseline has not moved. Mirrors
+    `test_drain_attack_run_reoffers_the_line_once_the_channel_frees`'s
+    own busy-then-free shape, one clock hour at a time."""
+    ownship = _ownship(x=0.0, z=0.0)
+    store = ContactStore()
+    contact_id = "CONTACT_1"
+    store._contacts[contact_id] = _attack_run_contact_off_boresight(
+        contact_id, ownship_at_observation=ownship
+    )
+    tasks = TaskStore()
+    assert attack_target_task(store, tasks, contact_id, now_sim=0.0) is not None
+
+    import io
+
+    output = io.StringIO()
+    console = CrewConsole(store=store, tasks=tasks, output=output)
+    console.on_ground = False
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+    console.flight_authority_state = replace(
+        console.flight_authority_state, fd_mode="m1"
+    )
+    assert console.current_crew_state().seat == "pilot"
+    assert console.current_crew_state().has_controls is True
+
+    paused_state = console.drain_attack_run(
+        AttackRunState(), now_sim=0.0, ownship=ownship
+    )
+
+    assert output.getvalue() == ""
+    assert paused_state == AttackRunState()
+
+
+def test_drain_attack_run_resumes_once_hands_are_free_again() -> None:
+    """The companion resume case -- once `has_controls` goes back to
+    `False` (seat still pilot), the very next tick speaks normally,
+    with the geometry never having moved."""
+    ownship = _ownship(x=0.0, z=0.0)
+    store = ContactStore()
+    contact_id = "CONTACT_1"
+    store._contacts[contact_id] = _attack_run_contact_off_boresight(
+        contact_id, ownship_at_observation=ownship
+    )
+    tasks = TaskStore()
+    assert attack_target_task(store, tasks, contact_id, now_sim=0.0) is not None
+
+    import io
+
+    output = io.StringIO()
+    console = CrewConsole(store=store, tasks=tasks, output=output)
+    console.on_ground = False
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+    console.flight_authority_state = replace(
+        console.flight_authority_state, fd_mode="m1"
+    )
+
+    paused_state = console.drain_attack_run(
+        AttackRunState(), now_sim=0.0, ownship=ownship
+    )
+    assert output.getvalue() == ""
+
+    console.flight_authority_state = replace(
+        console.flight_authority_state, fd_mode="off"
+    )
+    assert console.current_crew_state().has_controls is False
+
+    resumed_state = console.drain_attack_run(paused_state, now_sim=0.1, ownship=ownship)
+
+    assert output.getvalue() == "A bit right.\n"
+    assert resumed_state is not None
+    assert resumed_state.last_spoken_text == "A bit right."
 
 
 def test_drain_attack_run_first_utterance_after_engage_survives_a_busy_channel(
@@ -7937,15 +8473,30 @@ def test_mark_it_marks_the_mentioned_contacts_believed_position(
     contact_id = store.contacts[0].id
     marked: list[tuple[str, float]] = []
 
-    def _mark_target_fn(mark_contact_id: str, now_sim: float) -> str:
-        marked.append((mark_contact_id, now_sim))
-        return f"mark set on {mark_contact_id}"
-
     console = CrewConsole(
         store=store,
         enrichment=_enrichment_context(monkeypatch),
-        mark_target_fn=_mark_target_fn,
     )
+
+    # `plans/set-mark/plan.md` Stage 5 -- "mark it" is now dispatched
+    # through the rule engine (`mark_target` is a Lua rule id), so this
+    # fakes `rule_runner` the same way `test_crew_console_rules.py`'s own
+    # fakes do -- a real Lua sandbox is not needed to pin this test's own
+    # subject, which is `console.mark_referent_target_id`'s referent
+    # resolution (`[[BL-B102]]`), not the rule-dispatch machinery itself
+    # (that machinery is `test_rules_mark_action.py`'s job).
+    def _rule_runner(
+        token: str, slots: dict[str, int | str] | None
+    ) -> tuple[list[str], bool]:
+        assert token == "mark_target"
+        assert slots == {"referent": True}
+        resolved_id = console.mark_referent_target_id(1.0, None, None)
+        assert resolved_id is not None
+        marked.append((resolved_id, 1.0))
+        return ([f"mark set on {resolved_id}"], False)
+
+    console.rule_runner = _rule_runner
+    console.set_enabled_rule_ids(frozenset({"mark_target"}))
     console._print(
         ["Armor, two o'clock, far."],
         now_sim=0.0,
@@ -8333,19 +8884,60 @@ class TestCurrentCrewStateCommandsReady:
         assert console.current_crew_state().commands_ready is False
 
 
+class TestCurrentCrewStateSeat:
+    """`[[BL-B123]]` Stage 1 -- `current_crew_state().seat` derives from
+    `self.parked_flight_state.player_seat`: `"pilot"` (player in the rear
+    seat) or `None` (unknown/pre-mission-start) both mean Petrovich is
+    `"copilot"` -- today's long-standing default, unchanged; `"operator"`
+    (player in the front seat) means Petrovich is `"pilot"`."""
+
+    def test_defaults_copilot_when_player_seat_unknown(self) -> None:
+        console = CrewConsole(store=ContactStore())
+        assert console.parked_flight_state.player_seat is None
+        assert console.current_crew_state().seat == "copilot"
+
+    def test_copilot_when_player_in_pilot_seat(self) -> None:
+        console = CrewConsole(store=ContactStore())
+        console.parked_flight_state = ParkedFlightState(player_seat="pilot")
+        assert console.current_crew_state().seat == "copilot"
+
+    def test_pilot_when_player_in_operator_seat(self) -> None:
+        console = CrewConsole(store=ContactStore())
+        console.parked_flight_state = ParkedFlightState(player_seat="operator")
+        assert console.current_crew_state().seat == "pilot"
+
+
 class TestBrainCommandsAreRealDispatchTokens:
     """`plans/brain-tool-calls/plan.md` D5/Stage 3: `belief.tool_api.
-    BRAIN_COMMANDS`' own docstring claims every member's `name` equals a
-    real `DISPATCHED_COMMAND_TOKENS` entry -- `tool_api.py` cannot import
+    BRAIN_COMMANDS`' own docstring claims every member's `name` resolves
+    to a real dispatch in `handle_command` -- `tool_api.py` cannot import
     `crew_console` to check that itself (the import runs the other way),
     so this is the one place it actually is checked, per that module's
-    own comment."""
+    own comment. A member's `name` is either a static
+    `DISPATCHED_COMMAND_TOKENS` entry or a real shipped Lua rule id
+    (`plans/set-mark/plan.md` Stage 5 ported `mark_here`/`mark_target`
+    off the static table onto `config/rules/marks.lua`, the same
+    migration `turn_heading_relative` already went through -- a rule id
+    is dispatched through `enabled_rule_ids`, never a member of the
+    static set)."""
 
     def test_every_brain_command_name_is_a_real_dispatched_token(self) -> None:
         from belief.tool_api import BRAIN_COMMANDS
+        from rules.actions import ACTION_NAMESPACES, ActionContext
+        from rules.engine import RuleSet
+        from rules.loader import DEFAULT_RULES_DIR
+        from rules.sandbox import RuleSandbox
+
+        sandbox = RuleSandbox()
+        ctx = ActionContext(console=CrewConsole(store=ContactStore()))
+        rule_set = RuleSet.load(DEFAULT_RULES_DIR, sandbox, ACTION_NAMESPACES, ctx)
+        assert rule_set.failures == ()
 
         for command in BRAIN_COMMANDS:
-            assert command.name in DISPATCHED_COMMAND_TOKENS, (
+            assert (
+                command.name in DISPATCHED_COMMAND_TOKENS
+                or command.name in rule_set.rules
+            ), (
                 f"BRAIN_COMMANDS names {command.name!r}, which handle_command "
                 "does not dispatch at all"
             )
@@ -8512,3 +9104,80 @@ class TestDrainBriefingLines:
         assert console.briefing_ready_pending is False
         assert console.briefing_questions_pending is False
         assert console.briefing_unable_pending is False
+
+
+def test_look_at_point_starts_a_ground_point_bounded_look() -> None:
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.on_ground = False
+    console.sight_phase_is_sighting = True
+    point = GeoPosition(x=4000.0, z=0.0, alt_m=0.0)
+
+    result = console.look_at_point(point, 1000.0)
+
+    assert result == {"ok": True, "reason": None}
+    look = console.point_request_transition
+    assert isinstance(look, BoundedSightLook)
+    assert look.point == point
+    assert look.radius_m == 1000.0
+    assert look.label == "point"
+
+
+def test_look_at_point_refuses_while_observ_is_off() -> None:
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.on_ground = False
+
+    result = console.look_at_point(GeoPosition(x=4000.0, z=0.0, alt_m=0.0), 1000.0)
+
+    assert result == {"ok": False, "reason": "GUIDANCE_NOT_READY"}
+    assert console.point_request_transition is None
+
+
+def test_look_at_point_rejects_a_bad_radius() -> None:
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.sight_phase_is_sighting = True
+    for bad in (0.0, -5.0, math.nan, math.inf):
+        result = console.look_at_point(GeoPosition(x=0.0, z=0.0, alt_m=0.0), bad)
+        assert result["ok"] is False
+    assert console.point_request_transition is None
+
+
+def test_cancel_scan_also_ends_a_point_scan() -> None:
+    tasks = TaskStore()
+    console = CrewConsole(store=ContactStore(), tasks=tasks)
+    console.on_ground = False
+    result = console.scan_point(GeoPosition(x=4000.0, z=0.0, alt_m=0.0), 500.0, 0.0)
+    assert result["ok"] is True
+
+    lines = console.handle_command("cancel_scan", now_sim=1.0)
+
+    assert lines == ["Copy, stop scan."]
+    (task,) = tasks.tasks
+    assert task.kind == "scan_point"
+    assert task.status == "cancelled"
+
+
+def test_scan_point_on_the_ground_is_unable_and_registers_nothing() -> None:
+    tasks = TaskStore()
+    console = CrewConsole(store=ContactStore(), tasks=tasks)
+    console.on_ground = True
+
+    result = console.scan_point(GeoPosition(x=4000.0, z=0.0, alt_m=0.0), 500.0, 0.0)
+
+    assert result == {"ok": False, "reason": "ON_GROUND"}
+    assert tasks.tasks == []
+
+
+def test_scan_point_stops_a_running_sight_look_and_sight_after_scan_wins() -> None:
+    """`point.scan` supersedes a running 9K113 bounded look like every
+    voice scan command (`_POINT_LOOK_SUPERSEDING_TOKENS`); a `point.sight`
+    issued after it lands after the clear and starts its own look."""
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.on_ground = False
+    console.sight_phase_is_sighting = True
+    point = GeoPosition(x=4000.0, z=0.0, alt_m=0.0)
+
+    console.scan_point(point, 500.0, 0.0)
+    assert console.point_request_transition == "clear"
+
+    console.look_at_point(point, 500.0)
+    assert isinstance(console.point_request_transition, BoundedSightLook)

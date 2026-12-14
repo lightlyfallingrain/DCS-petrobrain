@@ -12,6 +12,7 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import socket
 import struct
 import threading
 import time
@@ -19,6 +20,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +29,11 @@ from fixtures.synthetic_mission import BRIEFING_IMAGE_FILENAME, write_synthetic_
 
 from miz.mission_key import mission_key
 from service.runs import RunManager
-from service.server import MAX_MIZ_BODY_BYTES, MissionInterpreterServer
+from service.server import (
+    _MAX_NAV_EDIT_WAYPOINTS,
+    MAX_MIZ_BODY_BYTES,
+    MissionInterpreterServer,
+)
 from service.store import ReadingStore
 
 
@@ -49,6 +55,7 @@ def _running_server(
     ollama_url: str,
     *,
     rebuild: bool = False,
+    body_layer_url: str | None = None,
 ) -> Iterator[tuple[str, ReadingStore, RunManager]]:
     store = ReadingStore(tmp_path / "readings")
     manager = RunManager(
@@ -59,7 +66,9 @@ def _running_server(
         console_output=io.StringIO(),
         rebuild=rebuild,
     )
-    server = MissionInterpreterServer(store, manager, host="127.0.0.1", port=0)
+    server = MissionInterpreterServer(
+        store, manager, host="127.0.0.1", port=0, body_layer_url=body_layer_url
+    )
     with server:
         # `open()` only binds/listens -- same two-step shape as
         # `BrainLayerServer`/`WorldModelAPIServer`'s own tests
@@ -106,6 +115,21 @@ def _post(base_url: str, path: str) -> tuple[int, Any]:
         return exc.code, json.loads(exc.read())
 
 
+def _post_json(base_url: str, path: str, body: Any) -> tuple[int, Any]:
+    data = json.dumps(body).encode("utf-8")
+    request = urllib.request.Request(
+        f"{base_url}{path}",
+        data=data,
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read())
+
+
 def _wait_for_terminal_state(
     base_url: str, key: str, *, timeout_s: float = 10.0
 ) -> dict[str, Any]:
@@ -124,6 +148,39 @@ def test_health(running_server: tuple[str, ReadingStore, RunManager]) -> None:
     status, body = _get(base_url, "/health")
     assert status == 200
     assert body == {"ok": True}
+
+
+def test_page_config_without_chart_viewer(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    base_url, _, _ = running_server
+    status, body = _get(base_url, "/page-config")
+    assert status == 200
+    assert body == {"chart_viewer_url": None}
+
+
+def test_page_config_names_chart_viewer(tmp_path: Path) -> None:
+    store = ReadingStore(tmp_path / "readings")
+    manager = RunManager(
+        store,
+        world_model_url="http://127.0.0.1:1",
+        ollama_model="m",
+        ollama_url="http://127.0.0.1:1",
+        console_output=io.StringIO(),
+    )
+    server = MissionInterpreterServer(
+        store,
+        manager,
+        host="127.0.0.1",
+        port=0,
+        chart_viewer_url="http://10.0.0.2:7801/",
+    )
+    with server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        status, body = _get(f"http://127.0.0.1:{server.port}", "/page-config")
+    assert status == 200
+    assert body == {"chart_viewer_url": "http://10.0.0.2:7801/"}
 
 
 def test_get_unknown_key_is_404(
@@ -596,6 +653,167 @@ def test_brief_current_after_full_run_returns_the_page_json(
     assert body["images"] == []
 
 
+def test_brief_current_run_id_bumps_on_every_put_of_the_same_key(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """`plans/mi-brief-nav-edit/plan.md`, Decision U1 -- `run_id` is the
+    signal the page's own `localStorage` keys on, so a re-`PUT` of the
+    *same* key (reused or new, hot or cold) must bump it even though the
+    mission key itself doesn't change."""
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+    _wait_for_terminal_state(base_url, synthetic_key)
+
+    status, first = _get(base_url, "/brief/current")
+    assert status == 200
+    first_run_id = first["run_id"]
+    assert isinstance(first_run_id, int)
+
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+
+    status, second = _get(base_url, "/brief/current")
+    assert status == 200
+    assert second["run_id"] == first_run_id + 1
+
+
+def test_nav_recompute_before_any_route_is_404(
+    running_server: tuple[str, ReadingStore, RunManager], synthetic_key: str
+) -> None:
+    base_url, _, _ = running_server
+    status, body = _post_json(base_url, f"/missions/{synthetic_key}/nav-recompute", [])
+    assert status == 404
+    assert "no stored route" in body["error"]
+
+
+def test_nav_recompute_before_full_run_is_404(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """A route-only `PUT` has no theatre known yet -- `understanding.json`
+    (the full run's own result) is what tags `theatre`, see `plans/
+    mi-brief-nav-edit/plan.md`'s "Mission-interpreter plumbing" section."""
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+
+    status, body = _post_json(base_url, f"/missions/{synthetic_key}/nav-recompute", [])
+    assert status == 404
+    assert "no theatre known" in body["error"]
+
+
+def test_nav_recompute_invalid_key_format_is_400(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    base_url, _, _ = running_server
+    status, _ = _post_json(base_url, "/missions/not-hex/nav-recompute", [])
+    assert status == 400
+
+
+@pytest.fixture
+def test_theatre_projected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MGRS <-> position is converted in-process by `dcs_coords` (user,
+    2026-12-11), which needs a registered projection; the synthetic
+    mission's `TestTheatre` borrows Syria's for these tests."""
+    from dcs_coords.projections import THEATRE_PROJECTIONS
+
+    monkeypatch.setitem(
+        THEATRE_PROJECTIONS, "TestTheatre", THEATRE_PROJECTIONS["Syria"]
+    )
+
+
+@pytest.mark.usefixtures("test_theatre_projected")
+def test_nav_recompute_after_full_run_returns_rows(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+    _wait_for_terminal_state(base_url, synthetic_key)
+
+    status, rows = _post_json(
+        base_url,
+        f"/missions/{synthetic_key}/nav-recompute",
+        [{"place_name": "Custom", "mgrs": "36S YD 70000 80000"}],
+    )
+
+    assert status == 200
+    assert isinstance(rows, list)
+    assert rows[0]["index"] == 0
+    assert rows[1]["index"] == 1
+    assert rows[1]["place_name"] == "Custom"
+    assert rows[1]["mgrs"] == "36S YD 70000 80000"
+    assert rows[1]["error"] is None
+    assert isinstance(rows[1]["true_bearing_deg"], (int, float))
+    assert isinstance(rows[1]["distance_m"], (int, float))
+
+
+def test_nav_recompute_rejects_non_list_body(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+    _wait_for_terminal_state(base_url, synthetic_key)
+
+    status, body = _post_json(
+        base_url, f"/missions/{synthetic_key}/nav-recompute", {"not": "a list"}
+    )
+    assert status == 400
+    assert "error" in body
+
+
+def test_nav_recompute_rejects_an_oversized_waypoint_array(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """[[MI-B9]]: a waypoint array above `_MAX_NAV_EDIT_WAYPOINTS` is
+    rejected with `400` before `recompute_nav_table` ever makes a
+    per-row world-model call."""
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+    _wait_for_terminal_state(base_url, synthetic_key)
+
+    oversized = [{"place_name": None, "mgrs": None}] * (_MAX_NAV_EDIT_WAYPOINTS + 1)
+    status, body = _post_json(
+        base_url, f"/missions/{synthetic_key}/nav-recompute", oversized
+    )
+    assert status == 400
+    assert "error" in body
+
+
+@pytest.mark.usefixtures("test_theatre_projected")
+def test_nav_recompute_asks_world_model_for_no_coordinates(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """WP0's MGRS (and every row's) is converted in-process by
+    `dcs_coords` now (user, 2026-12-11) -- a recompute with no rows to
+    name makes no world-model call at all; the per-run WP0 cache stays
+    but no longer saves a round trip."""
+    from conftest import _WorldModelHandler
+
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+    _wait_for_terminal_state(base_url, synthetic_key)
+
+    count_before = _WorldModelHandler.describe_position_count
+    status, rows = _post_json(base_url, f"/missions/{synthetic_key}/nav-recompute", [])
+    assert status == 200
+    assert rows[0]["mgrs"] is not None
+    assert _WorldModelHandler.describe_position_count == count_before
+
+
 def test_brief_current_lists_no_images_for_the_default_fixture(
     running_server: tuple[str, ReadingStore, RunManager],
     synthetic_miz_bytes: bytes,
@@ -796,5 +1014,171 @@ def test_put_with_rebuild_clears_the_old_reading_once(
 
         _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
         assert store.miz_path(synthetic_key).stat().st_mtime_ns == first_mtime
+    finally:
+        servers.close()
+
+
+# -- send-waypoints (`plans/waypoints/plan.md` Stage 2) ---------------------
+
+
+@pytest.fixture
+def fake_body_layer() -> Iterator[tuple[str, list[tuple[str, Any]]]]:
+    """A stand-in for body-layer's waypoint API: records each request,
+    answers like the real one."""
+    requests: list[tuple[str, Any]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def _reply(self, body: object) -> None:
+            payload = json.dumps(body).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_DELETE(self) -> None:
+            requests.append(("DELETE", None))
+            self._reply({"ok": True, "count": 0})
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            batch = json.loads(self.rfile.read(length))
+            requests.append(("POST", batch))
+            self._reply({"ok": True, "count": len(batch)})
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}", requests
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _closed_port_url() -> str:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return f"http://127.0.0.1:{sock.getsockname()[1]}"
+
+
+def _server_with_body_layer(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    body_layer_url: str | None,
+) -> Iterator[tuple[str, ReadingStore, RunManager]]:
+    return _running_server(
+        tmp_path,
+        fake_world_model_server,
+        "happy-model",
+        fake_ollama_server,
+        body_layer_url=body_layer_url,
+    )
+
+
+def _ready_mission(base_url: str, miz: bytes, key: str) -> None:
+    _put(base_url, f"/missions/{key}", miz)
+    _post(base_url, f"/readings/{key}/full")
+    _wait_for_terminal_state(base_url, key)
+
+
+def test_send_waypoints_without_body_layer_url_is_503(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, _, _ = running_server
+    _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+    status, body = _post_json(base_url, f"/missions/{synthetic_key}/send-waypoints", [])
+    assert status == 503
+    assert "--body-layer-url" in body["error"]
+
+
+def test_send_waypoints_sends_resolved_rows(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    fake_body_layer: tuple[str, list[tuple[str, Any]]],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    body_layer_url, received = fake_body_layer
+    servers = _server_with_body_layer(
+        tmp_path, fake_world_model_server, fake_ollama_server, body_layer_url
+    )
+    base_url, store, _ = next(servers)
+    try:
+        _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+        status, body = _post_json(
+            base_url,
+            f"/missions/{synthetic_key}/send-waypoints",
+            # WP0 only: the synthetic theatre has no MGRS projection, so an
+            # MGRS row cannot resolve here (row mapping is covered in
+            # test_waypoint_sender.py).
+            [],
+        )
+        assert status == 200
+        assert body == {"ok": True, "count": 1}
+        assert [method for method, _ in received] == ["DELETE", "POST"]
+        batch = received[1][1]
+        route = store.load_route(synthetic_key)
+        assert route is not None
+        wp0 = route["route"][0]
+        assert (batch[0]["x"], batch[0]["z"]) == (wp0["x"], wp0["y"])
+        assert batch[0]["notes"] is None
+    finally:
+        servers.close()
+
+
+def test_send_waypoints_unresolved_row_is_400_nothing_sent(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    fake_body_layer: tuple[str, list[tuple[str, Any]]],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    body_layer_url, received = fake_body_layer
+    servers = _server_with_body_layer(
+        tmp_path, fake_world_model_server, fake_ollama_server, body_layer_url
+    )
+    base_url, _, _ = next(servers)
+    try:
+        _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+        status, body = _post_json(
+            base_url,
+            f"/missions/{synthetic_key}/send-waypoints",
+            [{"place_name": "Bad", "mgrs": "INVALID"}],
+        )
+        assert status == 400
+        assert "waypoint 1 is not resolved" in body["error"]
+        assert received == []
+    finally:
+        servers.close()
+
+
+def test_send_waypoints_body_layer_down_is_502(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    servers = _server_with_body_layer(
+        tmp_path, fake_world_model_server, fake_ollama_server, _closed_port_url()
+    )
+    base_url, _, _ = next(servers)
+    try:
+        _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+        status, body = _post_json(
+            base_url, f"/missions/{synthetic_key}/send-waypoints", []
+        )
+        assert status == 502
+        assert "body-layer unreachable" in body["error"]
     finally:
         servers.close()

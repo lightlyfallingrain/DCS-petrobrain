@@ -1257,3 +1257,34 @@ vertically centred, draggable and clamped inside the area, re-laid on window res
 - **U46**: drawing.js `drawHandAt` now draws a four-way arrow (one closed 28-point outline, cream fill, dark stroke); `HAND_POINTER_PX` 20. Headless: pointer and toolbox pick.
 - **U47**: chart-tools.js `onPointerDownCapture` accepts mouse button 2 on a tool (`forceShift` on the gesture; `shiftNow` in move); drawing.js `onRightDown/Move/Up` (capture phase on #viewer) feed onPress/onDrag/onRelease with `state.rightErase` making `effectiveMode` the eraser; index.html contextmenu selects the hand only when the right button moved <= 4 px. Headless stub: right-drag with the red pen stored an eraser stroke; the tool path checked by reading only.
 - **U48**: index.html: the contextmenu listener only suppresses the menu; a middle-button click (pointerdown/up on #chart-area, <= 4 px) calls selectHand, mousedown button 1 preventDefault (no autoscroll). Headless stub: a right-click with no move stored a one-point eraser stroke.
+- **U50**: new `static/grid.js` (pure core: `gridLabel`, `toLocal`, `hitTestGrid`, `shiftRotateStart/shiftRotate`; controller registers kind `grid`, preview picture), wired in index.html below the rose (`grid-preview`, spawn source, tier gating, previews redraw). `tests/js/grid.test.mjs` (7 tests). Headless: grid at a ~350 km view, turned and unturned; toolbox page render with the picture under the rose.
+- **U51**: grid.js `gridCorners`; `shiftRotateStart` picks the corner farthest from the press as pivot, `shiftRotate` turns centre and angle about it. Test: pivot corner unchanged after a 30 deg swing.
+- **U52**: grid.js `LABEL_SIZE_KM` 2.5 (chart-fixed), labels on N/S/E/W; `hitTestGrid` edges only. Tests updated (inner line free, edges grab, turned too). Headless at two zooms.
+- **U53**: grid.js `FRAME_KM` 5, frame fill/wear/rim from rose T24, labels centred in the frame bands with `PetrobrainWear.font`; `hitTestGrid` grabs the frame band (+ grab margin), never the square interior. Tests updated. Headless map render + toolbox.
+- **U60**:
+  - chart-tools.js: pure `twoFingerRigid` (the turn from the inter-finger direction; the tool keeps
+    its offset from the finger midpoint); a gesture `"two"` mode (`startTwoFinger`,
+    `twoFingerMove`, `twoFingerLift`); `lastPoint` kept on move/handle gestures; a kind's optional
+    `twoFingerStart`/`twoFingerDrag`.
+  - harppi.js: pure `solveTwoSpotDrag` (the spread from the gap between the two arm spots, then the
+    pose that puts them under the fingers) and `armOfZone`; instance `twoFingerStart`/`twoFingerDrag`.
+    The old "H3 not implemented" note is replaced.
+  - Tests: 4 for chart-tools, 4 for harppi. Both solvers were broken on purpose and the tests went
+    red.
+  - Headless Chrome, synthetic touch PointerEvents on a scratch copy of the page:
+    - a ruler turned 60.00 deg with both fingers still on its body;
+    - harppi spread 41.9 -> 56.7 km, with each finger still on its own arm;
+    - a second finger off the tool left the ruler unmoved.
+- **U61**:
+  - harppi.js: the head hit zone becomes `{zone: "body", part: "pivot"}`, so chart-tools moves it,
+    and `shiftDragStart` refuses it.
+  - Pure `scaleDragStart`/`scaleDragSpread`: the pointer's turn about the hinge in the press-time
+    frame, added to the engraved angle, then inverted as spread = 2·arm·sin(angle/2) and clamped.
+    `shiftDragStart` on the band returns the scale state.
+  - New instance method `touchDragIsShift(zone)` (the band). chart-tools.js forces Shift for a
+    non-mouse press on such a zone.
+  - Tests: 3 for the scale drag (the broken sign was caught); the head hit tests updated.
+  - Headless Chrome, all as specified:
+    - head drag with touch, mouse and right-drag: moved 671 px, 0 deg turn, spread unchanged;
+    - band drag with touch and right-drag: spread 41.9 -> 35.5 km, no move or turn;
+    - band left-drag: moved, spread unchanged.

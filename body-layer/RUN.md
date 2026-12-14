@@ -85,6 +85,8 @@ Two things that will bite:
 | `--world-model-db` | with `--theatre` | path to a built region `.sqlite` |
 | `--poll-interval-s` | no | seconds between poll ticks |
 | `--mission-interpreter-url` | no | mission-interpreter's MI service base URL, e.g. `http://127.0.0.1:7802` (`BL-15` Stage 2; `run-body-layer.sh` passes `http://$MISSION_INTERPRETER_IP:7802` from `run-scripts/petrobrain.env`) — omitted (default) is a true no-op: no per-mission route or reading is ever fetched, and nothing about the briefing lines fires. Given, every DCS mission start fetches this mission's `.miz` from the collector, hands it to the MI service, and loads its route (always) and full reading (cold starts) — "Briefing ready." / "Mission questions, commander." / "Unable briefing." See `mission-interpreter/RUN.md` §3b for running that service. |
+| `--waypoint-api-host` | no | serve the waypoint API (`DELETE /waypoints`, `POST /waypoints`, `waypoint_api.py`) on this address — the MI brief page's Send writes the mission waypoints there (`plans/waypoints/plan.md`). `run-body-layer.sh` passes `0.0.0.0` (LAN); MI reaches it at `$BODY_LAYER_IP:7805` (`run-scripts/petrobrain.env`). Omitted: no listener; Petrovich still loads the mission route's waypoints at each mission start. |
+| `--waypoint-api-port` | no | waypoint API port (default `7805`) |
 
 Give `--world-model-dir`, or `--theatre` with `--world-model-db` (that pair
 wins as the initial store if both are present). With `--world-model-dir`, the

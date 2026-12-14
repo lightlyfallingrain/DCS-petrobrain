@@ -148,3 +148,55 @@ def test_rebuild_on_unknown_key_is_harmless(tmp_path: Path) -> None:
     manager = _rebuild_manager(ReadingStore(tmp_path), rebuild=True)
     manager.clear_for_rebuild(_VALID_KEY)
     assert not (tmp_path / _VALID_KEY).exists()
+
+
+def test_wp0_mgrs_resolves_once_then_reuses_the_cached_value(tmp_path: Path) -> None:
+    """Performance review finding 1: WP0 cannot change for the life of a
+    run, so a second `wp0_mgrs` call for the same key must not call the
+    resolver again."""
+    store = ReadingStore(tmp_path)
+    manager = _manager(store)
+    calls: list[int] = []
+
+    def _resolver() -> str | None:
+        calls.append(1)
+        return "37S BV 10000 10000"
+
+    first = manager.wp0_mgrs(_VALID_KEY, _resolver)
+    second = manager.wp0_mgrs(_VALID_KEY, _resolver)
+
+    assert first == "37S BV 10000 10000"
+    assert second == "37S BV 10000 10000"
+    assert len(calls) == 1
+
+
+def test_wp0_mgrs_re_resolves_after_a_new_run_of_the_same_key(tmp_path: Path) -> None:
+    """A new `PUT` of the same mission key (`announce_mission_start`) is
+    a new run per Decision U1 -- the cached WP0 value from the previous
+    run must not leak into it."""
+    store = ReadingStore(tmp_path)
+    manager = _manager(store)
+    calls: list[str] = []
+
+    def _resolver() -> str | None:
+        calls.append(f"call-{len(calls)}")
+        return calls[-1]
+
+    first = manager.wp0_mgrs(_VALID_KEY, _resolver)
+    manager.announce_mission_start(_VALID_KEY)
+    second = manager.wp0_mgrs(_VALID_KEY, _resolver)
+
+    assert first == "call-0"
+    assert second == "call-1"
+    assert len(calls) == 2
+
+
+def test_wp0_mgrs_cache_is_per_key(tmp_path: Path) -> None:
+    store = ReadingStore(tmp_path)
+    manager = _manager(store)
+    other_key = "b" * 64
+
+    manager.wp0_mgrs(_VALID_KEY, lambda: "key-one")
+    value = manager.wp0_mgrs(other_key, lambda: "key-two")
+
+    assert value == "key-two"

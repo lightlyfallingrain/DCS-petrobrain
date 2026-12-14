@@ -251,6 +251,7 @@ from perception.association import (
     filter_player_bubble,
 )
 from perception.clustering import Cluster, ClusterCandidate, cluster_candidates
+from perception.cockpit_mask import STATION_CO_PILOT
 from perception.detection_trace import (
     DetectionTrace,
     DetectionTraceCollector,
@@ -565,6 +566,13 @@ class NakedEyePerceptionSource:
     #: regression gate 2B used and it is worth repeating here: the
     #: plumbing is proven before any behaviour rides on it.
     optic: Optic = UNAIDED_OPTIC
+    #: Which crew station's cockpit mask `check_visibility` applies
+    #: (`[[BL-B123]]`). Assigned per poll by `body._apply_active_gaze`
+    #: alongside `optic`/`scan_plan`, from `current_crew_state().seat`
+    #: ("copilot" -> `STATION_CO_PILOT`, "pilot" -> `STATION_PILOT`).
+    #: Defaults to `STATION_CO_PILOT` -- today's only station, and the one
+    #: every existing test constructs without an opinion on station.
+    station: str = STATION_CO_PILOT
     #: `(presence, class, type)` multiplier for ambient light level
     #: (`BL-B124` Stage 4, `plans/bl-b124-light-level/plan.md`,
     #: `perception.light_level.light_factor`). Assigned per poll by
@@ -661,10 +669,10 @@ class NakedEyePerceptionSource:
         many required constructor args (`world_model_conn`, `theatre`,
         `aircraft_client`, ...) that must stay exactly as they are -- so
         this clears each dedup/counter attribute directly instead. Does
-        **not** touch `scan_plan`/`optic`/`sight_cone`/`suppressed_until_sim`
-        -- those are per-poll fields the poll loop overwrites every tick
-        (`body._apply_active_gaze`), not mission-scoped state that would
-        otherwise leak across a restart. `light_factor` (`BL-B124`) is the
+        **not** touch `scan_plan`/`optic`/`station`/`sight_cone`/
+        `suppressed_until_sim` -- those are per-poll fields the poll loop
+        overwrites every tick (`body._apply_active_gaze`), not
+        mission-scoped state that would otherwise leak across a restart. `light_factor` (`BL-B124`) is the
         same shape -- a per-poll field the poll loop overwrites every
         tick, not mission-scoped state. `peripheral_stimulus_ids` is the
         same shape (the attention-capture channel that would ever write it
@@ -891,6 +899,7 @@ class NakedEyePerceptionSource:
                 forest=self.forest,
                 emitter=emitter_by_object_id.get(candidate.object_id),
                 light_factor=self.light_factor,
+                station=self.station,
             )
             if self.trace_sink is not None:
                 resolved_los = los_by_object_id.get(candidate.object_id)

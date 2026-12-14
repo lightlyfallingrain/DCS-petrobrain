@@ -152,6 +152,13 @@ def test_mission_name_comes_from_briefing_facts() -> None:
     assert page["mission_name"] == "Counteraction"
 
 
+def test_theatre_passed_through_for_the_map_tab() -> None:
+    """2026-12-11: the Map tab opens the chart viewer on the mission's
+    own terrain (`?terrain=`), so the page carries `mission.theatre`."""
+    assert build_pilot_brief_json({"theatre": _tagged("Syria")})["theatre"] == "Syria"
+    assert build_pilot_brief_json({})["theatre"] is None
+
+
 def test_threat_line_built_from_type_prior_falls_back_to_narrative() -> None:
     understanding = {
         "briefing_facts": _tagged({"side": "red"}),
@@ -930,7 +937,11 @@ def test_nav_table_is_one_row_per_waypoint_wp0_through_the_last() -> None:
 
     page = build_pilot_brief_json(understanding)
 
-    assert page["nav_table"] == [
+    # `snail` is covered by its own test below.
+    without_snail = [
+        {k: v for k, v in row.items() if k != "snail"} for row in page["nav_table"]
+    ]
+    assert without_snail == [
         {
             "index": 0,
             "place_name": "Khmeimim",
@@ -1559,3 +1570,25 @@ def test_template_brackets_and_placeholders_removed() -> None:
         {"name": "", "frequency": "723 kHz", "mgrs": None},
         {"name": "Palmyra (captured by ISIS)", "frequency": "363 kHz", "mgrs": None},
     ]
+
+
+def test_nav_rows_carry_a_snail_reference_from_their_mgrs() -> None:
+    """User, 2026-12-11: the page toggles each waypoint between MGRS and
+    snail; the snail comes from the stored MGRS (`coords.SNAIL_DEPTH`)."""
+    understanding = {
+        "briefing_facts": _tagged(
+            {
+                "nav_table": [
+                    {
+                        "from_index": 0,
+                        "to_index": 1,
+                        "from_mgrs": "37S CU 72728 21106",
+                        "to_mgrs": None,
+                    }
+                ]
+            }
+        ),
+    }
+    rows = build_pilot_brief_json(understanding)["nav_table"]
+    assert rows[0]["snail"] is not None and rows[0]["snail"].startswith("37S CU 5-8-2-")
+    assert rows[1]["snail"] is None

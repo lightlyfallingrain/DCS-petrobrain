@@ -524,12 +524,15 @@ _UNABLE_TEMPLATES: dict[str, str] = {
     # check's own Q9.
     # `"HANDS_BUSY"` is declared ahead of use -- a future naked-eye/hands-busy category's own gate, not
     # reachable until Stage 6 -- so that stage needs no `speech.py`
-    # change of its own. `"PILOT_SEAT"` (9K113-while-in-pilot-seat) is
-    # deliberately **not** declared yet: it names a seat distinction
-    # `[[BL-B123]]` has not built, and adding the string now with
-    # nothing that can ever select it would be a reason nobody can reach.
+    # change of its own.
     "NOT_FLYING": "Unable, not flying.",
     "HANDS_BUSY": "Unable, hands busy.",
+    # `[[BL-B123]]` Stage 4 (U2, answered 2026-12-12: "just 'unable'") --
+    # every 9K113-family command token (`observ_on`/`observ_off`/`point`/
+    # `launch`, and `engage`'s `weapon == "missiles"` branch) answers this
+    # bare reply when `seat != "copilot"` -- a reason-less entry, same
+    # shape as `NOTHING_TO_REPEAT` above, not a new convention.
+    "PILOT_SEAT": "Unable.",
     # BL-16 mode 1 Decision 21/22 (U9, answered 2026-11-18) -- the one
     # closed reason reached from two places: `turn_continuous` with no
     # degrees heard while Petrovich flies through the AI overlay (no
@@ -544,6 +547,31 @@ _UNABLE_TEMPLATES: dict[str, str] = {
     # crew_console`), which is the *proactive* one-shot line spoken when
     # a cold-start briefing attempt itself fails.
     "NO_BRIEFING_YET": "Unable, no briefing yet.",
+    # `plans/set-mark/plan.md` D9 -- `mark.target()` with nothing
+    # currently selected (same case `_handle_mark_target`'s own "no
+    # target selected" line used to cover directly). Heard and
+    # understood, not doable -- the "unable" half of the project's "say
+    # again" vs "unable" distinction.
+    "NO_SUCH_CONTACT": "Unable, no target selected.",
+    # D7/D9 -- an offset mark (`mark.from_mark`) that computes a point
+    # outside the loaded theatre's built region, and a snail reference
+    # with no in-bounds `(zone, band)` candidate, both collapse onto this
+    # one wording (alignment Q&A answer 3 already bundled the two cases).
+    "OFF_MAP": "Unable, not on this map.",
+    "NOT_ON_MAP": "Unable, not on this map.",
+    # `[[BL-B143]]` -- a waypoint number not in the list.
+    "NO_SUCH_WAYPOINT": "Unable, no such waypoint.",
+    # `[[BL-B157]]` -- "say again" while silenced (D4, amended 2026-12-12:
+    # spoken aloud despite silence -- the one stated exception, see
+    # `belief.crew_console`'s module docstring). Distinct wording from the
+    # bare "Unable." below so the pilot knows *why* nothing more came back.
+    "SILENCED": "Unable, silence.",
+    # `[[BL-B157]]` -- "say again" before anything has ever been printed
+    # this mission. Same text the unrecognised-reason fallback below
+    # already produces; declared explicitly so the reason-to-wording
+    # mapping for this command is self-documenting rather than relying on
+    # the fallback.
+    "NOTHING_TO_REPEAT": "Unable.",
 }
 
 

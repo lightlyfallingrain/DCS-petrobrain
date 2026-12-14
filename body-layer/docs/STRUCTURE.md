@@ -1174,7 +1174,14 @@ The entries are in the order they were written, which is roughly perception → 
   unmodified — `_build_entry_position`'s position is already frozen at the last genuine look
   (`Contact.position.as_of_sim`, only ever updated inside `record`/`from_percept`), so this write
   records the last-seen place and time, not the moment the note was written.
-- `src/mission_memory/marks.py` — the commanded-mark path (Decision 6), `mark_here`/`mark_target`,
+- `src/mission_memory/marks.py` — the commanded-mark path (Decision 6), `mark_here`/`mark_target`
+  (plus `mark_offset`/`mark_snail`/`mark_point` since BL-19). **Marks carry DCS ground height,
+  late** (2026-12-13, `plans/set-mark/plan.md` D1 REVISED): written with `y=None`, then
+  `add_mark_elevation` appends a same-index replacement once `body._compose_and_relay_terrain`'s
+  answer carries `land.getHeight` for the mark's point (sent after the flight law's own grid points,
+  which `build_terrain_relay`'s zip stops before, so the law never sees them). **A mark is not a
+  contact**: `mark_target` writes `belief_ref=None`, so admission's strike chain never touches a
+  mark. Original entry, still accurate below:
   reachable by voice and the brain tool only — no new F10 radio-menu entry, per BL-10's explicit
   instruction not to re-expand that tree. **Deliberately does not share `admission.py`'s
   `_build_entry_position`**: that helper is keyed on a `Contact` (it reuses `EnrichmentContext.
