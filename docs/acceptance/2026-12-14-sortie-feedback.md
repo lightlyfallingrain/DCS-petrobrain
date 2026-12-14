@@ -28,3 +28,21 @@ centred ball the target. In calm air that gives 7° to 19° of sideways track. T
 not fly like this, so the ball-centred sideslip is the wrong target, or the ball is the wrong reference, at
 these speeds. Also affects amendment 15's D15-6 (fades this sideslip out below 80 km/h) and U108. To explore
 with the user before any plan.
+
+## Explore answers (user, 2026-12-14, verbatim)
+
+> *"better test on real flight, not investigate too much. That table looks like wind effect.*
+>
+> *1 - level, ball centered.*
+> *2 - wind effect changes with speed, the slower own speed is, the more wind pushes to side, relatively*
+> *3 - below 80 should be gradual transition to ground speed. At hover, use ground speed. The purpose of hover is maintaining a position relative to ground. If there is wind, that needs to be countered by tilting into the wind to balance the forces.*
+> *4 - ground, sideslip indicator, ball. In that order."*
+
+Questions asked: (1) calm, 100 km/h, track along the nose: ball and bank? (2) changes with speed?
+(3) below 80 km/h and the hover: nose and track together? (4) what do you look at to keep the track?
+
+**Outcome:** no change now. Level and ball centred is the user's own technique at speed, as the law flies.
+The drift in the table reads as wind (growing relatively as own speed falls), so the mission's wind is
+checked on the next card 12 and the flight is the test. Below 80 km/h the gradual move to ground speed, and
+holding position over the ground at hover by tilting into the wind, is what amendment 14's lambda blend and
+drift hold already aim at; card 12 B1/B8 judge it.
