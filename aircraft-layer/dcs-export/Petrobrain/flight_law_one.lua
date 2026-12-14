@@ -2858,7 +2858,9 @@ end
 -- 14 (1.25 D14-12): λ, `v_m` (m/s), right pedal left, the pedal line (/s;
 -- nil with `slow` off), the wanted yaw rate (deg/s), the speed-up's clock
 -- (s) and the drift hold's ask (m/s^2; nil at λ 1); amendment 15 (1.26
--- D15-7): the sideslip at rest every reader holds (deg).
+-- D15-7): the sideslip at rest every reader holds (deg); amendment 16 (1.27
+-- D16-6, breaks): height to spare in a break, 0 to 1 (`ol_spare`), and the
+-- floor in force, m (`ol_floor_f`).
 function M.trace_fields(state)
     local function n(v)
         return finite(v) and string.format("%.4f", v) or "nil"
@@ -2884,7 +2886,7 @@ function M.trace_fields(state)
         .. "ol_perf_h=%s ol_climb_top=%s ol_perf_v=%s ol_slow_pace=%s ol_slip_p=%s ol_ball_deg=%s "
         .. "ol_lift_w=%s ol_lift=%s ol_open=%s ol_goal_spd=%s "
         .. "ol_lam=%s ol_vm=%s ol_ped_left=%s ol_line_ped=%s ol_yaw_star=%s ol_yaw_out=%s ol_drift=%s "
-        .. "ol_beta_use=%s",
+        .. "ol_beta_use=%s ol_spare=%s ol_floor_f=%s",
         n(state.left), n(state.left_p), n(state.left_r), n(state.pace),
         tostring(state.lim_reason), n(state.up_rate),
         n(lines.left), n(lines.rpm), n(lines.stall),
@@ -2907,7 +2909,7 @@ function M.trace_fields(state)
         n(state.dbg_lift_w), n(state.dbg_lift), n(state.dbg_open), n(state.speed_goal_flown_mps),
         n(state.dbg_lam), n(state.dbg_vm), n(state.ped_left), n(state.dbg_line_ped),
         n(state.dbg_yaw_star), n(state.yaw_out), n(state.dbg_drift),
-        n(state.dbg_beta_use))
+        n(state.dbg_beta_use), n(state.dbg_spare), n(state.dbg_floor_f))
 end
 
 return M

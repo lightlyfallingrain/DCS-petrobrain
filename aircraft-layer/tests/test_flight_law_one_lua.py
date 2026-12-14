@@ -983,6 +983,7 @@ _SETTINGS = {
     "inferred 0.65 s at 0.96": "{ rate = 1.0 / 0.65, at_c = 0.96 }",
 }
 
+
 #: A 40 deg break, `sign` 1 ("right", psi + 90, rate +40) or -1 ("left", psi - 90, rate -40), at
 #: `v_kmh`/`c` (the card-tuned level collective at that speed, `C6` elsewhere in this file: 200
 #: km/h 0.40 -- flight 1's own measured trim, the original (o4) P1 case; 250 and 280 km/h 0.50
@@ -1006,11 +1007,31 @@ _PITCH_UPS = {
         ),
         20.0,
     ),
-    "P1 40 deg break left at 200 km/h": ("{ v_kmh = 200, c = 0.40, growth = G }", _p1(-1), 20.0),
-    "P1 40 deg break right at 250 km/h": ("{ v_kmh = 250, c = 0.50, growth = G }", _p1(1), 20.0),
-    "P1 40 deg break left at 250 km/h": ("{ v_kmh = 250, c = 0.50, growth = G }", _p1(-1), 20.0),
-    "P1 40 deg break right at 280 km/h": ("{ v_kmh = 280, c = 0.66, growth = G }", _p1(1), 20.0),
-    "P1 40 deg break left at 280 km/h": ("{ v_kmh = 280, c = 0.66, growth = G }", _p1(-1), 20.0),
+    "P1 40 deg break left at 200 km/h": (
+        "{ v_kmh = 200, c = 0.40, growth = G }",
+        _p1(-1),
+        20.0,
+    ),
+    "P1 40 deg break right at 250 km/h": (
+        "{ v_kmh = 250, c = 0.50, growth = G }",
+        _p1(1),
+        20.0,
+    ),
+    "P1 40 deg break left at 250 km/h": (
+        "{ v_kmh = 250, c = 0.50, growth = G }",
+        _p1(-1),
+        20.0,
+    ),
+    "P1 40 deg break right at 280 km/h": (
+        "{ v_kmh = 280, c = 0.66, growth = G }",
+        _p1(1),
+        20.0,
+    ),
+    "P1 40 deg break left at 280 km/h": (
+        "{ v_kmh = 280, c = 0.66, growth = G }",
+        _p1(-1),
+        20.0,
+    ),
     "P2 climb from level at 275 km/h": (
         "{ v_kmh = 275, c = 0.62, growth = G }",
         "function(st, p) st.alt_goal_m = p.h + 300; return st end",
@@ -6124,7 +6145,9 @@ print(L.trace_fields(step(100, with_cfg({ ground_ahead = 0 }))))
     on, off, none = (
         dict(t.split("=", 1) for t in out[i * n : (i + 1) * n]) for i in range(3)
     )
-    assert [t.split("=", 1)[0] for t in out[n - 12 : n - 9]] == [
+    # Amendment 16 appended two trailing fields (`ol_spare`, `ol_floor_f`), shifting every
+    # position-from-the-end offset in this file back by 2.
+    assert [t.split("=", 1)[0] for t in out[n - 14 : n - 11]] == [
         "ol_lift_w",
         "ol_lift",
         "ol_open",
@@ -6562,9 +6585,10 @@ print(L.trace_fields(L.update(st, 0.038, m, LIMITS, P)))
 """
     )
     n = len(out) // 2
-    assert out[n - 9] == "ol_goal_spd=nil"
-    assert out[2 * n - 9].split("=", 1)[0] == "ol_goal_spd"
-    assert float(out[2 * n - 9].split("=", 1)[1]) == pytest.approx(
+    # Amendment 16 appended two trailing fields, shifting this offset back by 2.
+    assert out[n - 11] == "ol_goal_spd=nil"
+    assert out[2 * n - 11].split("=", 1)[0] == "ol_goal_spd"
+    assert float(out[2 * n - 11].split("=", 1)[1]) == pytest.approx(
         280.0 / 3.6, abs=1e-4
     )
 
@@ -7380,7 +7404,8 @@ print(L.trace_fields(L.update(take(measured_at(), OFF), 0.038, measured_at(), LI
 """
     )
     n = len(out) // 2
-    names = [t.split("=", 1)[0] for t in out[n - 8 : n - 1]]
+    # Amendment 16 appended two trailing fields, shifting every offset here back by 2.
+    names = [t.split("=", 1)[0] for t in out[n - 10 : n - 3]]
     assert names == [
         "ol_lam",
         "ol_vm",
@@ -7390,13 +7415,13 @@ print(L.trace_fields(L.update(take(measured_at(), OFF), 0.038, measured_at(), LI
         "ol_yaw_out",
         "ol_drift",
     ]
-    hover = dict(t.split("=", 1) for t in out[n - 8 : n - 1])
+    hover = dict(t.split("=", 1) for t in out[n - 10 : n - 3])
     assert float(hover["ol_lam"]) == 0.0
     assert float(hover["ol_vm"]) == pytest.approx(0.5)
     assert float(hover["ol_ped_left"]) == pytest.approx(0.228)
     assert float(hover["ol_line_ped"]) == pytest.approx(0.4)
     assert float(hover["ol_drift"]) == pytest.approx(-0.3)
-    off = dict(t.split("=", 1) for t in out[2 * n - 8 : 2 * n - 1])
+    off = dict(t.split("=", 1) for t in out[2 * n - 10 : 2 * n - 3])
     assert float(off["ol_lam"]) == 1.0
     assert off["ol_line_ped"] == "nil" and off["ol_drift"] == "nil"
 
@@ -7896,8 +7921,8 @@ print()
 
 
 def test_the_trace_carries_the_sideslip_at_rest_in_use() -> None:
-    """1.26 D15-7: the trace line ends with `ol_beta_use` (deg): at λ 0 it is 0 deg, at 200
-    km/h the sideslip at rest itself."""
+    """1.26 D15-7: the trace line carries `ol_beta_use` (deg; before amendment 16's two
+    trailing fields): at λ 0 it is 0 deg, at 200 km/h the sideslip at rest itself."""
     out = _run(
         """
 local m = measured_at({ ias_mps = 0.0, v_t_mps = 0.0, v_g = 0.0, v_g_f = 0.0, v_g_r = 0.0, lambda = 0.0,
@@ -7910,10 +7935,11 @@ print(L.trace_fields(nx), show(nx.beta_rest))
 """
     )
     n = (len(out) - 1) // 2
-    assert out[n - 1].split("=", 1)[0] == "ol_beta_use"
-    assert float(out[n - 1].split("=", 1)[1]) == 0.0
-    assert out[2 * n - 1].split("=", 1)[0] == "ol_beta_use"
-    assert float(out[2 * n - 1].split("=", 1)[1]) == pytest.approx(
+    # Amendment 16 appended two trailing fields (`ol_spare`, `ol_floor_f`) after `ol_beta_use`.
+    assert out[n - 3].split("=", 1)[0] == "ol_beta_use"
+    assert float(out[n - 3].split("=", 1)[1]) == 0.0
+    assert out[2 * n - 3].split("=", 1)[0] == "ol_beta_use"
+    assert float(out[2 * n - 3].split("=", 1)[1]) == pytest.approx(
         float(out[-1]), abs=1e-4
     )
 
@@ -7970,6 +7996,26 @@ print(string.format("v={v_kmh} dir={direction} hb=%s band_t=%s bank_max=%.2f h_m
             # Nothing asserted (D16-0's own rule): the law is unchanged here, and the full
             # table lives in the bench script. This only confirms the scenario runs.
             assert out, out
+
+
+def test_the_trace_carries_ol_spare_and_ol_floor_f_in_a_break() -> None:
+    """D16-6's own trace requirement ("Trace: `ol_spare`, `ol_floor_f`..."), and the Reviewer's
+    required fix 1: `M.trace_fields` must actually emit both while a break flies, or `body-
+    layer/tools/flight_test.py`'s `_break_poll` reads `n/a` on every real break. A break run
+    through the toy, the trace line itself grepped for both keys (not just that `state.dbg_
+    spare`/`dbg_floor_f` exist, which `step_wanted` already wrote before this fix and would
+    have left this test green for the wrong reason)."""
+    out = _run(
+        _BREAK_GOAL.format(dir=1)
+        + """
+local r = T.run_case(L, S, P, { v_kmh = 200.0, c = 0.4, h_m = 500.0 }, goal, 2.0)
+local line = L.trace_fields(r.state)
+print(tostring(line:find("ol_spare=") ~= nil), tostring(line:find("ol_floor_f=") ~= nil))
+"""
+    )
+    has_spare, has_floor_f = out
+    assert has_spare == "true", out
+    assert has_floor_f == "true", out
 
 
 def _break_spare(

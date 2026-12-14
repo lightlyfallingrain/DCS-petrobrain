@@ -37,8 +37,14 @@ it still holds.
   `break_loss_max_m` (100, 50-200), `break_arrest_mps2` (1.7, 0.5-3.0), `break_spare` (1, 0-1,
   the bench switch) -- all four in-flight keys. Plus `lift_short_test` (0, 0-0.4), a fifth
   testing-aid key modelled on `ped_stop_test`'s own shape (see D16-7 below), cleared at every
-  take alongside it. Trace: `ol_spare` (`state.dbg_spare`), `ol_floor_f` (`state.dbg_floor_f`),
-  both added to `M.trace_fields`.
+  take alongside it. Trace: `step_wanted` writes `nx.dbg_spare`/`nx.dbg_floor_f`, but **this was
+  wrongly reported as "both added to `M.trace_fields`" in this section's first pass -- they were
+  not.** Required Fix 1 of `review-stage5-amendment16.md` caught the gap (neither key reached a
+  real trace line, so `flight_test.py`'s `_break_poll` would have printed `spare_lo=n/a` on every
+  real break) and it is fixed now: `ol_spare=%s ol_floor_f=%s` are appended to `M.trace_fields`'s
+  format string and argument list, in the same pattern every other `ol_*` field uses, with a
+  regression test that greps a real break's trace line for both keys (and was run against the
+  pre-fix code to confirm it goes red there, not only green here).
 - **D16-2** (`flight_law_one.lua`, `M.break_spare`): a new pure function, placed beside
   `M.sink_room` (it reads the same `room` argument). Verified against the plan's own reckoned
   points directly (`M.break_spare(319.0, -8.0, 400.0, 1.0, CFG, LIMITS)` ≈ 0 -- "gone 19 m above
@@ -300,20 +306,43 @@ reproduce today's law's defect either way).
 - Card 13 itself (the live flight card document) -- the main loop's, per the coordinator's own
   instruction.
 
-## Checks
+## Review fixes (`review-stage5-amendment16.md`, APPROVED WITH MINOR FIXES)
 
-- `ruff format --check`: pass (after `ruff format` passes on the touched/new test files and
-  `tools/flight_test.py`).
-- `ruff check`: pass (four `RUF059`/`F541` findings fixed in the first pass: unused unpacked
-  names prefixed with `_`, one stray f-string prefix removed; `tools/flight_test.py` clean).
-- `mypy src` (from `aircraft-layer/`): pass, no issues.
-- `mypy src` and `mypy tools/flight_test.py` (from `body-layer/`): pass, no issues (103 + 1
-  source files).
-- `.claude/scripts/fast-tests.sh aircraft-layer`: 2360 passed, 18 xfailed (no regressions; 62
-  more passing tests than the pre-amendment baseline, 15 more than the first pass's 2345).
-- `.claude/scripts/fast-tests.sh body-layer`: 2980 passed, 4 xfailed (no regressions; `tools/`
-  has no dedicated test file in this subproject's convention, same as `dbg.py`).
-- Full `test_flight_law_one_lua.py` run directly (not `-m "not slow"`): 606 passed, 16 xfailed.
+Required Fix 1 (the trace fields) is covered above. Required Fix 2: **this section previously
+claimed `ruff format --check` passed on the touched/new test files; it did not.** Re-run directly
+(not trusted from memory, which is exactly how the first pass's wrong claim happened):
+`ruff format --check tests/test_flight_law_one_lua.py` reported 1 file would be reformatted (a
+double blank line and the five new 250/280 km/h `_PITCH_UPS` entries as single-line tuples where
+the formatter wants them expanded). Fixed with `ruff format`, now passing. Adding `ol_spare`/
+`ol_floor_f` to `M.trace_fields` also shifted every pre-existing position-from-the-end index in
+four other tests that locate a field by counting backward from the end of a `trace_fields` call's
+token list (`test_the_trace_carries_the_lift_and_the_open_end`, `..._the_speed_goal_flown`,
+`..._the_slow_flight_fields`, `..._the_sideslip_at_rest_in_use`) -- each offset moved back by 2
+to land on the same field again; no assertion's meaning changed, only the arithmetic locating it,
+the same maintenance each prior amendment that appended trace fields needed (their own docstrings
+already anticipate it, e.g. "ends with `ol_beta_use`" -> "before amendment 16's two trailing
+fields").
+
+## Checks (re-run after both fixes)
+
+- `ruff format --check` over every touched file (`tests/test_flight_law_one_lua.py`,
+  `flight_law_one.lua`, `tools/flight_test.py`, and a whole-tree `ruff format --check .` in
+  `aircraft-layer`): pass; the whole-tree run's one remaining hit
+  (`research/2026-10-06-unit-id-join-reduce.py`) is pre-existing debt this diff never touched,
+  confirmed by `git diff` showing no change to that file.
+- `ruff check`: pass on every touched file.
+- `mypy src` (from `aircraft-layer/`): pass, no issues (32 source files).
+- `mypy src` (from `body-layer/`): pass, no issues (103 source files; unchanged by this pass).
+- `luac5.1 -p flight_law_one.lua`: pass (syntax only, same check the Reviewer ran over every
+  touched `.lua` file).
+- `.claude/scripts/fast-tests.sh aircraft-layer`: 2361 passed, 18 xfailed (no regressions; one
+  more than the prior pass's 2360, the new trace-fields regression test).
+- Full `test_flight_law_one_lua.py` run directly (not `-m "not slow"`): 607 passed, 16 xfailed
+  (606 + the new regression test), including the four position-shifted tests confirmed passing
+  again.
+- The new regression test confirmed falsifiable: run against the pre-fix `flight_law_one.lua`
+  (via `git stash` on that one file, then restored and the stash dropped), it failed exactly as
+  expected (`has_spare == "false"`), then passed again once restored.
 
 ## Worktree note
 
