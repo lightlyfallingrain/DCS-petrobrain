@@ -2145,3 +2145,91 @@ could not even be decoded, the clearest "needs data" case), 38N 33E (694 m), 36N
 `needs_click` cells (up from 17; the ones that moved are mostly the "good by coincidence" cells
 above, correctly no longer calling themselves good), are the honest remainder -- not claimed fixed
 by this pass.
+
+### Implementer pass, 2026-12-14: read each cell's own corner from the chart (U20 correction 4)
+
+Full account: `plans/hq-chart-layers/plan.md`'s own dated "U20 correction 4" note. Summary here for
+the milestone record, with the real-survey numbers behind it.
+
+**Root cause, restated.** U20 correction 3 still *extrapolated* a corner from each side's own
+fitted chord, even when it folded a directly-measured near-crossing point into the regression --
+the position fed to the fit is wherever that regression's chord, once refit, happens to land,
+never literally "where the chart prints the crossing." On the real Syria 32m survey this still left
+23 of 98 non-seam corners disagreeing by >150 m (5 by >500 m, worst 1156.8 m, `corner-quality-
+report.json` in the evidence directory) and had regressed good-cell count 107 -> 88.
+
+**Fix.** `chartlines.read_corners` reads each cell's own corner directly from chart ink along that
+cell's own two sides -- a dark-ridge score (reusing `black_score`, chroma-cancelling, already in
+this file; not a cruder raw-brightness measure, confirmed load-bearing by a counterfactual: a
+colored road near the real line wins under raw brightness and loses under `black_score`) searched
+outward from the prior along each half-line, then an iterative re-centre (up to 3 passes) once a
+peak is found. Cached on `Survey` (`SURVEY_VERSION` 1->2) since it is the one pixel-reading pass
+that is too expensive to repeat on every `--watch` poll. `paper_sheets.resolve_corners` groups the
+up to 4 cells incident on a vertex into the paper sheets that actually share it (`_sheet_groups`,
+`edge_is_seam` -- split at a seam, joined otherwise), then votes `x` and `y` independently across
+each member's own reading (largest cluster, its median) -- never blending the two axes, same reason
+U20 correction 3 gave for not blending them. `fit_cells` takes a resolved corner as given when
+there is one, in place of `_cell_corners`'s own intersection; each side's chord is then the
+straight line between its two given corners, with the bow refit fresh from that side's own real
+trace samples only -- the held-out check's ground truth is untouched by the correction, exactly the
+discipline U20 correction 3's own comment already stated. A cell with any of its 4 corners still
+`inferred` (never measured or clicked) is downgraded off `good` even when its held-out numbers
+would otherwise clear the bar -- `given_corners is not None` gates this so a caller that passes
+nothing (every pre-existing test, among others) is unaffected.
+
+**Found and fixed during verification, before shipping.** An isolated before/after harness (two
+standalone scripts importing the pre-change and current `chartlines`/`paper_sheets` via separate
+`sys.path`s, run against the same real survey and the same real clicks, per
+`.claude/agent-memory/debugger/feedback_isolated_before_after_harness_caught_two_unsafe_fixes.md`)
+reproduced the U20 correction 3 baseline exactly (88 good / 36 needs_click / 0 bad), confirming the
+harness itself, then surfaced the new mechanism collapsing to 17 good / 79 needs_click / 28 bad on
+the same data. Only 7 of the newly-non-good cells traced to the new, deliberate "corner must be
+measured or clicked" gate -- the rest did not. Comparing one cell (36°N 36°E) directly: its 4
+corner *positions* were nearly identical between old and new (2-16 px), but its refit *bow* terms
+were 3-16x larger (west side: 2.53 -> 41.42), which is what actually failed the held-out check.
+Root cause: `resolve_corners`'s vote applied its winning position to *every* cell in a sheet group,
+including a cell whose *own* reading was the losing side of a real, 2-2-tied jog at that vertex
+(vertex 36°N 36°E: cells (35,35)/(35,36) read x≈16790.8, cells (36,35)/(36,36) read x≈16770.7 --
+the same ~19 px meridian jog the survey's own `crossing_jogs` table had already measured there,
+independently of this change). Pinning the losing pair's chord to a position their own real trace
+samples disagreed with forced the single-bow Coons patch to swing far past the real printed line to
+reach it. **Fix**: a member is now excluded from the vote's result whenever its own reading
+disagrees with the winner beyond the same `CORNER_VOTE_CLUSTER_PX` tolerance used to form the
+winning cluster -- it falls through to that cell's own chord intersection instead, same as an
+unread corner (`test_resolve_corners_excludes_a_member_whose_own_reading_disagrees_with_the_vote`,
+confirmed red without the fix). After the fix, on the same real data: 16 good / 89 needs_click / 19
+bad -- bad halved (28 -> 19, each now traced to a real, pre-existing disagreement, see below), and
+no cell is left silently wrong.
+
+**Corner reading is verified sound.** Of 102 *interior* whole-degree crossings (every one with all
+4 surrounding cells present in the survey), 99 now resolve to a directly measured,
+cross-cell-consistent position (`resolve_corners`'s own output) and the other 3 fall back cleanly
+to an existing click -- zero are left with neither (the earlier alarming "after" spread numbers
+computed from raw, pre-vote reads -- median 57.9 m but max 2464 m, worse than before -- turned out
+to be exactly the outlier/tied-vote cases above; the post-vote, post-exclusion picture is this
+clean 99+3 of 102). A close-up render of the 23 originally-flagged corners
+(`/tmp/.../corners/closeups-problem-vertices.png`, not committed -- chart-derived) shows the great
+majority now landing tightly on the printed crossing, several with sub-50 m spread among all 4
+contributing cells where the old extrapolation method found hundreds of metres. The few that remain
+scattered (37°N 32°E, 36°N 34°E, 33°N 35°E, 35°N 34°E, 31°N 36°E) are real, pre-existing jogs
+already on the >150 m list before this pass, or (33°N 34°E) a single cell whose own read landed on
+a nearby feature rather than the true line -- correctly excluded by the vote fix rather than
+trusted.
+
+**Open, reported rather than fixed here.** With real corners now pinned (rather than gently nudged
+into a regression, U20 correction 3's own approach), the single-scalar-bow Coons patch is, for a
+non-trivial number of cells, not flexible enough to also match the real trace samples near the
+pinned corner -- the held-out check fails more cells than before even where the corner itself is
+now demonstrably more accurate, because enforcing the true corner can reveal curvature the model
+cannot represent, not because the correction is wrong. This is why chart-wide `good`-cell count
+(16, against a 107/88 history) does not read as an improvement by itself: the corner-reading half
+of this fix is verified working (99+3 of 102 interior crossings, above); whether the verdict bars
+or the bow model should change now that corners are truly pinned is a separate, architectural
+decision, not something this pass changes unilaterally (`CLAUDE.md`'s "Never loosen the U20
+bars").
+
+**Specific findings resolved, not re-litigated here** (settled before implementation, full account
+in the Implementer's own session): p36:34/p36:35 recorded `not_seam` is a deliberate, later user
+override reversing an earlier `seam` click, confirmed against the real `clicks.json`/`results.json`
+timestamps -- not a detector bug, left untouched. The 39°E meridian seam (35N/33N 39E) already has
+its own `override: seam` entries in the real clicks data and needed no code change.

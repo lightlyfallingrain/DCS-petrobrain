@@ -1275,3 +1275,49 @@ is carried.
 - On a desk pass, `confidence` goes to `"confirmed"`, meaning "agrees with the chart's graticule".
   It does not claim that a printed feature sits where DCS places it (U21).
 - Damascus (U21) stays an open note. It does not block.
+
+#### U20 correction 4 (2026-12-14): read each cell's own corner from the chart, not from a chord extrapolation
+
+U20 correction 3 (`chartlines.crossing_measurements`) pooled a *predicted* crossing -- each side's
+own fitted chord, extrapolated to its ends and intersected with its neighbour's -- into the
+regression. On the real Syria 32m survey this regressed good-cell count 107→88 and left 23 of 98
+non-seam corners disagreeing by >150 m (5 by >500 m, worst 1156.8 m): extrapolating from sparse,
+possibly off-angle real samples is not the same thing as reading where the chart actually prints
+the crossing.
+
+**Fix**: `chartlines.read_corners` reads each cell's own corner directly from chart ink along that
+cell's own two sides (ridge search + iterative re-centring, reusing the existing chroma-cancelling
+`black_score`, not a cruder raw-brightness measure -- confirmed load-bearing by a counterfactual: a
+colored road near the line wins under raw brightness, not under `black_score`). `paper_sheets
+.resolve_corners` then groups cells sharing one paper sheet at a vertex and votes (largest cluster,
+median) -- replacing U20 correction 3's pooled-into-the-regression mechanism outright, not
+stacking a third one. `fit_cells` takes the resolved corner as given when there is one; each side's
+chord is the straight line between its two given corners, with the bow refit fresh from that side's
+own real trace samples only (never the correction's own measurement) -- same held-out-check
+discipline the U20 correction 3 comment already stated, carried forward unchanged. A cell with any
+of its 4 corners still `inferred` (never measured or clicked) cannot read `good`.
+
+**Verified** (real Syria 32m evidence, `plans/hq-chart-layers/implementation.md`'s own dated
+section has the full numbers): on the 102 interior whole-degree crossings (every one with all 4
+surrounding cells present), 99 now resolve to a directly measured, cross-cell-consistent position
+and the other 3 fall back cleanly to an existing click -- zero are left with neither. A close-up
+render of the 23 originally flagged corners shows the great majority now landing tightly on the
+printed crossing; the few that do not are either a genuine remaining jog (unchanged from before)
+or a single bad read that the new cross-cell vote correctly excludes rather than trusting.
+
+**Found and fixed during verification**: the vote, as first written, applied its winning position
+to *every* cell sharing that sheet group, including a cell whose own reading was the *losing* side
+of a real, deliberately-not-called-seam jog -- pinning that cell's chord to a position its own
+trace samples disagreed with, which the single-bow Coons patch could only reach by swinging far
+past what the real line does, failing several otherwise-good cells. Fixed by excluding a member
+from the vote's result whenever its own reading disagrees with the winner beyond the same
+cluster tolerance (`CORNER_VOTE_CLUSTER_PX`) used to form it -- it falls through to the cell's own
+chord intersection instead, same as an unread corner.
+
+**Open, not fixed here** (reported, not resolved, since it is a verdict/held-out-model question,
+not a corner-reading bug): with real corners now pinned, the Coons patch's single scalar bow term
+is, in a number of cells, not flexible enough to also match the real trace samples near that pinned
+corner -- `good`-cell count on the real survey falls well below the pre-correction-3 baseline
+(107) even after the vote fix, because the held-out check is stricter now that corners are truly
+pinned rather than gently nudged. The corner-reading fix is sound (verified above); whether the
+verdict bars or the bow model should change given truly-pinned corners is a separate decision.

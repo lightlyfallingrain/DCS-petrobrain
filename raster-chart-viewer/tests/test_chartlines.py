@@ -384,10 +384,10 @@ def test_build_results_override_beats_automation_on_every_repeated_call() -> Non
 
 
 # --------------------------------------------------------------------------
-# U20 correction 3 (`implementation.md`, "Desk check, first look"):
-# `crossing_measurements` and the desk-only `corner_quality_report`. Pure
-# data on hand-built ends dicts, no synthetic chart image needed -- a DCS
-# World video game add-on's chart calibration, nothing real-world.
+# U20 correction 4 (`implementation.md`'s "corner reading"): `read_corners`/
+# `_read_corner`, on drawn synthetic crossings above; the desk-only
+# `corner_quality_report`, on hand-built ends dicts below -- a DCS World
+# video game add-on's chart calibration, nothing real-world.
 # --------------------------------------------------------------------------
 
 _DUMMY_MODEL = ProjectionModel(
@@ -407,71 +407,117 @@ def _survey_with_ends(ends: dict[str, cl.EdgeEnds]) -> cl.Survey:
     )
 
 
-def test_crossing_measurements_averages_meridian_x_and_parallel_y() -> None:
-    """At corner (31, 31): the two meridian candidates (`m31:30`'s own
-    south end, `m31:31`'s own north end) each give an x; the two
-    parallel candidates (`p31:30`'s east end, `p31:31`'s west end)
-    each give a y -- never averaged across the two (the real-data
-    regression this module's own docstring records: blending a
-    meridian's well-measured x with its own less-reliable y dragged a
-    good x down with a bad y)."""
-    survey = _survey_with_ends(
-        {
-            "m31:30": (((10.0, 20.0), True), None),
-            "m31:31": (None, ((12.0, 22.0), True)),
-            "p31:30": (None, ((11.0, 24.0), True)),
-            "p31:31": (((13.0, 26.0), True), None),
-        }
+def test_read_corner_finds_a_drawn_crossing_despite_a_wrong_prior() -> None:
+    """`_read_corner`'s own re-centring (`CORNER_MAX_ITERATIONS`): a
+    prior ~45 px off the true corner in both axes -- well inside the
+    half-line search's own `CORNER_SEARCH_REACH_PX` (60) but nowhere
+    near the drawn crossing itself -- still converges on the true
+    corner, independently on each axis."""
+
+    def draw(d: ImageDraw.ImageDraw) -> None:
+        _vline(d, 500.0, 0, SIZE)
+        _hline(d, 500.0, 0, SIZE)
+
+    img = _render(draw)
+    source = cl.ImagePixelSource(img)
+    prior = (545.0, 455.0)
+    assert math.hypot(prior[0] - 500.0, prior[1] - 500.0) > 40.0
+    read = cl._read_corner(source, "black", prior, 0.0, 0.0, row_sign=1, col_sign=1)
+    assert read.x == pytest.approx(500.0, abs=1.0)
+    assert read.y == pytest.approx(500.0, abs=1.0)
+
+
+def test_read_corner_two_sheets_at_a_seam_get_independent_positions() -> None:
+    """Two cells sharing a corner with a seam between them (finding 1,
+    `implementation.md`'s "corner reading"): each paper sheet prints
+    its own meridian line at a slightly different x, the exact "double
+    line" a seam crossing shows. Each cell's own `_read_corner` call --
+    searching only *its own* side, `row_sign` picking which -- must
+    recover *its own* sheet's line, never a position pooled or
+    averaged between the two."""
+
+    def draw(d: ImageDraw.ImageDraw) -> None:
+        _vline(d, 500.0, 0, 500)  # north sheet's own meridian
+        _vline(d, 508.0, 500, SIZE)  # south sheet's own meridian, 8 px east
+        _hline(d, 500.0, 0, SIZE)  # the shared parallel, continuous
+
+    img = _render(draw)
+    source = cl.ImagePixelSource(img)
+    prior = (504.0, 500.0)
+    north = cl._read_corner(source, "black", prior, 0.0, 0.0, row_sign=-1, col_sign=1)
+    south = cl._read_corner(source, "black", prior, 0.0, 0.0, row_sign=1, col_sign=1)
+    assert north.x == pytest.approx(500.0, abs=1.0)
+    assert south.x == pytest.approx(508.0, abs=1.0)
+
+
+def test_read_corner_ignores_a_colored_road_near_the_line() -> None:
+    """`black_score` cancels a colored line's own chroma (a red road,
+    here) to near zero, so the half-line search locks onto the real
+    (black, chroma-uncancelled) meridian at x=500, not the road 20 px
+    west of it, well inside the search reach -- the one risk
+    `_dark_ridge`'s own docstring names for the prototype's cruder
+    raw-brightness ridge. The road sits on the *negative* (west) side
+    of the prior, scanned *before* the true line in `off` order, so a
+    ridge measure that failed to cancel its chroma would tie or beat
+    the real line and win outright, never merely place second."""
+
+    def draw(d: ImageDraw.ImageDraw) -> None:
+        _vline(d, 500.0, 0, SIZE)
+        d.rectangle(
+            (round(479 * SUPER), 0, round(481 * SUPER) - 1, SIZE * SUPER - 1),
+            fill=(180, 40, 40),
+        )
+
+    img = _render(draw)
+    source = cl.ImagePixelSource(img)
+    read = cl._read_corner(
+        source, "black", (500.0, 500.0), 0.0, 0.0, row_sign=1, col_sign=1
     )
-    out = cl.crossing_measurements(survey, {})
-    assert out[(31, 31)] == pytest.approx((11.0, 25.0))
+    assert read.x == pytest.approx(500.0, abs=1.0)
 
 
-def test_crossing_measurements_prefers_measured_over_extrapolated() -> None:
-    """A `measured=False` (extrapolated-fallback) candidate is dropped
-    from an axis whenever a `measured=True` one is also available for
-    it, never averaged in with it."""
-    survey = _survey_with_ends(
-        {
-            "m31:30": (((14.0, 0.0), True), None),
-            "m31:31": (None, ((999.0, 0.0), False)),
-            "p31:30": (None, ((0.0, 5.0), True)),
-            "p31:31": (((0.0, 5.0), True), None),
-        }
+def test_read_corner_ignores_a_short_tick_near_the_line() -> None:
+    """A short tick mark -- a handful of px along the search length,
+    at a different offset than the real line -- never accumulates
+    `CORNER_SEARCH_MIN_SAMPLES`/`CORNER_PEAK_MIN_HIT_FRACTION`'s own
+    coverage the way a continuous printed line does, so the half-line
+    search still finds the real line, not the tick."""
+
+    def draw(d: ImageDraw.ImageDraw) -> None:
+        _vline(d, 500.0, 0, SIZE)
+        # Far short of `CORNER_SEARCH_LENGTH_PX` (64) coverage.
+        _vline(d, 540.0, 505, 515)
+
+    img = _render(draw)
+    source = cl.ImagePixelSource(img)
+    read = cl._read_corner(
+        source, "black", (520.0, 500.0), 0.0, 0.0, row_sign=1, col_sign=1
     )
-    out = cl.crossing_measurements(survey, {})
-    assert out[(31, 31)][0] == pytest.approx(14.0)
+    assert read.x == pytest.approx(500.0, abs=1.0)
 
 
-def test_crossing_measurements_excludes_seam_edges() -> None:
-    """An edge the overlay calls `seam` never contributes to the
-    pooled position -- the one definition `paper_sheets.fit_cells`
-    also reads (`edge_is_seam`)."""
-    survey = _survey_with_ends(
-        {
-            "m31:30": (((10.0, 20.0), True), None),
-            "m31:31": (None, ((999.0, 999.0), True)),  # would-be seam contributor
-            "p31:30": (None, ((11.0, 24.0), True)),
-            "p31:31": (((13.0, 26.0), True), None),
-        }
-    )
-    out = cl.crossing_measurements(survey, {"m31:31": "seam"})
-    # only m31:30 left for x -- no averaging with the excluded, wildly
-    # different m31:31 candidate.
-    assert out[(31, 31)][0] == pytest.approx(10.0)
+def test_read_corners_wires_row_and_col_sign_from_each_corner_offset() -> None:
+    """`read_corners`' own per-(cell, corner) orchestration: the model's
+    own prediction seeds the prior, and the signs derived from the
+    corner's `(d_lat, d_lon)` offset point the search into *this*
+    cell's own interior -- the one crossing drawn here is cell (35,
+    35)'s own NE corner, `(1, 1)`."""
 
+    def draw(d: ImageDraw.ImageDraw) -> None:
+        _vline(d, CENTRE, 0, SIZE)
+        _hline(d, CENTRE, 0, SIZE)
 
-def test_crossing_measurements_omits_corner_missing_one_axis() -> None:
-    """With only meridian (x) data and no parallel (y) data at all, the
-    corner is omitted entirely -- never half-filled with a guess."""
-    survey = _survey_with_ends(
-        {
-            "m31:30": (((10.0, 20.0), True), None),
-            "m31:31": (None, ((12.0, 22.0), True)),
-        }
-    )
-    out = cl.crossing_measurements(survey, {})
-    assert (31, 31) not in out
+    img = _render(draw)
+    source = cl.ImagePixelSource(img)
+    points = [
+        (predict(lat, lon), float(lat), float(lon))
+        for lat, lon in ((35, 35), (35, 37), (37, 35), (37, 37))
+    ]
+    model = initial_projection_model("tmerc", 36.0, points)
+    out = cl.read_corners(source, [(35, 35)], model)
+    read = out[((35, 35), (1, 1))]
+    assert read.x == pytest.approx(CENTRE, abs=1.0)
+    assert read.y == pytest.approx(CENTRE, abs=1.0)
 
 
 def _curve(a: tuple[float, float], b: tuple[float, float]) -> EdgeCurve:

@@ -110,6 +110,44 @@ Write finding down and leave to wait. We will come back to this."*) pending a de
 to investigate further (a local sheet-area correction, a re-tap, or acceptance as more of the same
 DCS-vs-real-world navaid discrepancy seen project-wide).
 
+## Correction, 2026-12-14 (implementer pass): reading each corner directly, and what it actually changed
+
+U20 correction 3 above still *extrapolated* a corner from each side's own fitted chord -- folding
+a measured point into the regression moves where that chord lands, but the corner is still wherever
+the refit chord happens to end up, never literally "where the chart prints the crossing." The
+`corner_quality_report` after correction 3 still found 23 of 98 non-seam corners over 150 m (5
+over 500 m, worst 1156.8 m).
+
+**U20 correction 4** (`chartlines.read_corners`/`paper_sheets.resolve_corners`, replacing
+correction 3's mechanism outright) reads each cell's own corner directly from the chart -- a
+dark-ridge search along that cell's own two sides, reusing the existing chroma-cancelling
+`black_score` (confirmed load-bearing: a colored road near the real line wins under raw brightness
+and loses under `black_score`) -- then groups cells sharing one paper sheet at a vertex and votes.
+Full account: `plans/hq-chart-layers/implementation.md`'s matching dated section.
+
+**The corner reading itself is verified sound.** Of 102 interior whole-degree crossings (every one
+with all 4 surrounding cells present), 99 resolve to a directly measured, cross-cell-consistent
+position and the other 3 fall back cleanly to an existing click -- zero are left with neither. The
+navaid gate, re-run against a fit built from this correction, actually **improved**: median 663 m
+-> **525 m** (max 1735 m -> 1812 m, essentially unchanged, consistent with "Why the navaid gate is
+only a coarse check" above -- that residual is still dominated by ED's own chart-vs-beacon
+placement).
+
+**Chart-wide per-cell `good` count is not a fair summary of this fix, and reads as a severe
+regression if quoted alone: 88 -> 16.** The held-out check only ever predicts one side of a cell
+from its other three -- it was tolerant of the *old*, loosely-extrapolated corner because that
+corner moved together with whatever the cell's own real samples implied. A corner now pinned to
+where the chart actually prints it does not have that property: on a random, unbiased 20-cell
+sample, the single-scalar bow term the Coons patch refits against real samples near that pinned
+corner came out with **median |bow| 651 m, max 5734 m -- against the old mechanism's own 109 m /
+448 m on the identical 20 cells, from the identical real samples.** That is not noise; it is the
+model being asked to reach a now-correct endpoint it previously was allowed to approach loosely.
+**This is reported, not resolved, here** -- whether the per-cell verdict bars or the single-bow
+model itself should change now that corners are genuinely pinned is an open, architectural
+question, not something changed unilaterally by this pass (`CLAUDE.md`'s "Never loosen the U20
+bars" stands: nothing here loosens them, cell counts are simply a worse match for a bar written
+around the old corner model).
+
 ## Limits
 
 - This is one terrain (Syria) and one tier (32 m) with one surveyor's clicks -- not yet checked

@@ -20,6 +20,7 @@ from raster_chart_viewer.paper_sheets import (
     Cell,
     CellFitResult,
     CellModel,
+    CornerRead,
     EdgeCurve,
     EdgeState,
     GridEdge,
@@ -34,6 +35,8 @@ from raster_chart_viewer.paper_sheets import (
     _predict_side,
     _requested_click_for_cell,
     _rough_chord,
+    _sheet_groups,
+    _vote,
     assemble_sheets,
     build_runtime_pieces,
     cell_edges,
@@ -44,6 +47,7 @@ from raster_chart_viewer.paper_sheets import (
     fit_cells,
     jog_sign,
     overrides_from_clicks,
+    resolve_corners,
     sheet_boundary,
     tint_sign,
     tint_step,
@@ -581,31 +585,33 @@ def test_fit_cells_missing_side_needs_click_then_good_after_anchor() -> None:
 
 
 # --------------------------------------------------------------------------
-# U20 correction 3 (`implementation.md`, "Desk check, first look": 24
-# non-seam corners disagreeing by 150 m-1.9 km): a cell sharing a corner
-# through a *different* 1-degree edge of the same meridian/parallel than
-# its neighbour, with no seam anywhere between them, can still disagree
-# with it -- `measured_crossings` is the fix. A DCS World video game
-# add-on's chart calibration, nothing real-world.
+# U20 correction 4 (`plan.md`'s own section; `implementation.md`'s "corner
+# reading"): a cell sharing a corner through a *different* 1-degree edge of
+# the same meridian/parallel than its neighbour, with no seam anywhere
+# between them, can still disagree with it -- `given_corners` (from
+# `chartlines.read_corners`/`resolve_corners`) is the fix: `fit_cells`
+# itself just applies whatever it is given, exactly where it is given, and
+# falls back to its own chord intersection everywhere else. A DCS World
+# video game add-on's chart calibration, nothing real-world.
 # --------------------------------------------------------------------------
 
 
-def test_fit_cells_measured_crossing_pulls_a_biased_corner_toward_truth() -> None:
+def test_fit_cells_given_corner_overrides_the_intersection_toward_truth() -> None:
     """Corner (36, 36) is shared, with no seam, by cell (35, 35)'s own
     NE (north=p36:35, east=m36:35) and cell (36, 36)'s own SW
     (south=p36:36, west=m36:36) -- four distinct 1-degree edges, none
-    shared between the two cells, the exact shape the bug report
-    found ("a different cell sharing this corner through a different
+    shared between the two cells, the exact shape the bug report found
+    ("a different cell sharing this corner through a different
     1-degree edge of the same meridian/parallel ... can land somewhere
     else with no seam anywhere between them"). Cell (35, 35)'s own two
     edges are drawn entirely from a model shifted 640 m (20 px at this
     test's 32 m/px) east of the true one; cell (36, 36)'s own two
-    edges are drawn from the true model -- so *without* the fix the
-    two cells' own corners disagree by exactly that 640 m, each
+    edges are drawn from the true model -- so *without* `given_corners`
+    the two cells' own corners disagree by exactly that 640 m, each
     internally self-consistent (so neither reads anything but `good`).
-    Passing the true corner as `measured_crossings` (the role
-    `chartlines.crossing_measurements` plays in production) must move
-    cell (35, 35)'s own corner substantially closer to the true one."""
+    Giving the true corner directly for both cells (the role
+    `chartlines.read_corners`/`resolve_corners` play in production)
+    must move both cells' own corner there exactly."""
     cell_a, cell_b = (35, 35), (36, 36)
     biased_model = _model(dtx=640.0)
     states: dict[str, EdgeState] = {
@@ -649,32 +655,32 @@ def test_fit_cells_measured_crossing_pulls_a_biased_corner_toward_truth() -> Non
         [],
         BASE_MODEL,
         _METRES_PER_PX,
-        measured_crossings={(36, 36): true_corner},
+        given_corners={
+            (cell_a, (1, 1)): (true_corner, "measured"),
+            (cell_b, (0, 0)): (true_corner, "measured"),
+        },
     )
     dist_after = math.hypot(
         *(a - b for a, b in zip(ne_corner_of_a(after), true_corner))
     )
-    assert dist_after < dist_before * 0.8, (dist_before, dist_after)
-    # cell (36, 36)'s own corner, already at the truth, is not pulled away.
+    assert dist_after < 1.0, dist_after
+    # cell (36, 36)'s own corner, already at the truth, stays there.
     model_b_after = after[cell_b].model
     assert model_b_after is not None
     dist_b_after = math.hypot(
         *(a - b for a, b in zip(model_b_after.south.a_px, true_corner))
     )
-    assert dist_b_after < 2.0
+    assert dist_b_after < 1.0
 
 
-def test_fit_cells_measured_crossing_never_applies_across_a_seam() -> None:
-    """The same shape as above, but cell (35, 35)'s own two edges at
-    corner (36, 36) -- `p36:35` and `m36:35` -- are marked `seam`.
-    `measured_crossings` must then be ignored for *both*, so cell
-    (35, 35)'s own corner keeps its uncorrected (biased) intersection
-    -- a seam corner keeps its own per-sheet-side position, never one
-    pooled across the seam. (The identical samples are also supplied
-    as `secondary_controls`, so seam-ownership resolution -- a
-    separate mechanism, `resolve_cell_seam_ownership`, tested on its
-    own elsewhere -- picking either side here makes no difference to
-    what this test checks.)"""
+def test_fit_cells_given_corner_absent_for_one_cell_keeps_its_own_intersection() -> (
+    None
+):
+    """The seam shape: `given_corners` carries an entry only for cell
+    (36, 36), exactly as `resolve_corners` would produce for a vertex
+    split by a seam on cell (35, 35)'s own side -- `fit_cells` must
+    apply the override only where given, leaving cell (35, 35)'s own
+    corner at its uncorrected, biased intersection."""
     cell_a, cell_b = (35, 35), (36, 36)
     biased_model = _model(dtx=640.0)
     states: dict[str, EdgeState] = {
@@ -706,12 +712,229 @@ def test_fit_cells_measured_crossing_never_applies_across_a_seam() -> None:
         [],
         BASE_MODEL,
         _METRES_PER_PX,
-        measured_crossings={(36, 36): true_corner},
+        given_corners={(cell_b, (0, 0)): (true_corner, "measured")},
     )
     model_a = after[cell_a].model
     assert model_a is not None
     dist_after = math.hypot(*(a - b for a, b in zip(model_a.north.b_px, true_corner)))
     assert dist_after == pytest.approx(20.0, abs=0.5)
+
+
+def test_fit_cells_good_needs_every_corner_measured_or_clicked() -> None:
+    """U20 correction 4's own verdict gate: a cell whose held-out stats
+    alone would read `good` is downgraded to `needs_click` once
+    `given_corners` is engaged (passed, even empty) but did not
+    resolve every one of this cell's own 4 corners -- "good" must
+    never mean "3 corners measured, 1 silently inferred". Passing
+    `None` (the legacy default, no caller engaging corner reading at
+    all) keeps the old behaviour; passing every corner restores
+    `good`."""
+    cell = (10, 10)
+    edges = cell_edges(cell)
+    states: dict[str, EdgeState] = {e.key: "not_seam" for e in edges}
+    controls = [c for e in edges for c in _edge_controls(BASE_MODEL, e, n=8)]
+
+    legacy = fit_cells([cell], states, controls, [], [], BASE_MODEL, _METRES_PER_PX)
+    assert legacy[cell].verdict == "good", legacy[cell].reason
+
+    engaged_but_unresolved = fit_cells(
+        [cell], states, controls, [], [], BASE_MODEL, _METRES_PER_PX, given_corners={}
+    )
+    assert engaged_but_unresolved[cell].verdict == "needs_click", (
+        engaged_but_unresolved[cell].reason
+    )
+
+    all_given = {
+        (cell, rel): (
+            BASE_MODEL.latlon_to_px(float(cell[0] + rel[0]), float(cell[1] + rel[1])),
+            "measured",
+        )
+        for rel in ((0, 0), (0, 1), (1, 0), (1, 1))
+    }
+    fully_given = fit_cells(
+        [cell],
+        states,
+        controls,
+        [],
+        [],
+        BASE_MODEL,
+        _METRES_PER_PX,
+        given_corners=all_given,  # type: ignore[arg-type]
+    )
+    assert fully_given[cell].verdict == "good", fully_given[cell].reason
+
+
+# --------------------------------------------------------------------------
+# `resolve_corners`/`_sheet_groups`/`_vote`: the pure, offline-half grouping
+# and voting layer `chartlines.read_corners`' own per-cell readings go
+# through before `fit_cells` ever sees them (U20 correction 4).
+# --------------------------------------------------------------------------
+
+
+def test_vote_picks_the_largest_cluster_median() -> None:
+    assert _vote([100.0, 101.0, 102.0, 500.0]) == pytest.approx(101.0)
+    assert _vote([42.0]) == pytest.approx(42.0)
+
+
+def test_sheet_groups_joins_non_seam_cells_and_splits_at_a_seam() -> None:
+    vertex = (36, 36)
+    cells = {(35, 35), (35, 36), (36, 35), (36, 36)}
+    states_joined: dict[str, EdgeState] = {
+        "m36:35": "not_seam",
+        "m36:36": "not_seam",
+        "p36:35": "not_seam",
+        "p36:36": "not_seam",
+    }
+    (one_group,) = _sheet_groups(vertex, cells, states_joined)
+    assert one_group == cells
+
+    states_split: dict[str, EdgeState] = {
+        **states_joined,
+        "p36:35": "seam",
+        "p36:36": "seam",
+    }
+    groups = _sheet_groups(vertex, cells, states_split)
+    assert {frozenset(g) for g in groups} == {
+        frozenset({(35, 35), (35, 36)}),
+        frozenset({(36, 35), (36, 36)}),
+    }
+
+
+def test_resolve_corners_shares_one_position_across_a_non_seam_sheet() -> None:
+    """4 cells around a non-seam vertex, each with its own slightly
+    different reading on both axes: `resolve_corners` must give every
+    one of them the *same* voted position."""
+    cells = [(35, 35), (35, 36), (36, 35), (36, 36)]
+    states: dict[str, EdgeState] = {
+        "m36:35": "not_seam",
+        "m36:36": "not_seam",
+        "p36:35": "not_seam",
+        "p36:36": "not_seam",
+    }
+    reads = {
+        ((35, 35), (1, 1)): CornerRead(100.0, 200.1),
+        ((35, 36), (1, 0)): CornerRead(100.2, 199.9),
+        ((36, 35), (0, 1)): CornerRead(99.9, 200.0),
+        ((36, 36), (0, 0)): CornerRead(100.1, 200.2),
+    }
+    out = resolve_corners(cells, states, reads, [])
+    positions = {out[k] for k in reads}
+    assert len(positions) == 1
+    (px, source) = next(iter(positions))
+    assert px == pytest.approx((100.1, 200.0), abs=0.2)
+    assert source == "measured"
+
+
+def test_resolve_corners_never_pools_a_reading_across_a_seam() -> None:
+    """The same vertex, now split by a seam on the parallel: the two
+    pairs of cells must each keep their *own* voted position, never
+    one pooled across the seam."""
+    cells = [(35, 35), (35, 36), (36, 35), (36, 36)]
+    states: dict[str, EdgeState] = {
+        "m36:35": "not_seam",
+        "m36:36": "not_seam",
+        "p36:35": "seam",
+        "p36:36": "seam",
+    }
+    reads = {
+        ((35, 35), (1, 1)): CornerRead(100.0, 200.0),
+        ((35, 36), (1, 0)): CornerRead(100.0, 200.0),
+        ((36, 35), (0, 1)): CornerRead(140.0, 200.0),
+        ((36, 36), (0, 0)): CornerRead(140.0, 200.0),
+    }
+    out = resolve_corners(cells, states, reads, [])
+    south_px, _ = out[((35, 35), (1, 1))]
+    north_px, _ = out[((36, 35), (0, 1))]
+    assert south_px == pytest.approx((100.0, 200.0))
+    assert north_px == pytest.approx((140.0, 200.0))
+
+
+def test_resolve_corners_excludes_a_member_whose_own_reading_disagrees_with_the_vote() -> (
+    None
+):
+    """The real Syria 32m survey's own case: a vertex grouped as one
+    sheet (every incident edge `not_seam`, the user's own call) that
+    still carries a genuine jog -- two cells read one position, the
+    other two read a position 40 px away, a tied 2-2 split. `_vote`
+    must still pick one winner, but the *losing* pair's own corner
+    must be left out of the result entirely, not pinned to a position
+    their own reading disagrees with (U20 correction 4's own
+    regression: a tied vote like this pinned the losing pair's chord
+    to a position their real trace samples did not support, and the
+    single-bow Coons patch had to swing hard to reach it, turning
+    several otherwise-`good` cells `bad`)."""
+    cells = [(35, 35), (35, 36), (36, 35), (36, 36)]
+    states: dict[str, EdgeState] = {
+        "m36:35": "not_seam",
+        "m36:36": "not_seam",
+        "p36:35": "not_seam",
+        "p36:36": "not_seam",
+    }
+    reads = {
+        ((35, 35), (1, 1)): CornerRead(100.0, 200.0),
+        ((35, 36), (1, 0)): CornerRead(100.0, 200.0),
+        ((36, 35), (0, 1)): CornerRead(140.0, 200.0),
+        ((36, 36), (0, 0)): CornerRead(140.0, 200.0),
+    }
+    out = resolve_corners(cells, states, reads, [])
+    low = {((35, 35), (1, 1)), ((35, 36), (1, 0))}
+    high = {((36, 35), (0, 1)), ((36, 36), (0, 0))}
+    resolved = set(out)
+    # exactly one side resolves (both its members, to its own reading);
+    # the other side is absent entirely, never pinned to the winner's.
+    assert resolved in (low, high)
+    (px, source) = next(iter(out.values()))
+    assert source == "measured"
+    for key in resolved:
+        assert out[key][0] == pytest.approx(px)
+
+
+def test_resolve_corners_falls_back_to_a_click_when_an_axis_is_unread() -> None:
+    """One group (cells (35, 35) and (35, 36), joined across the
+    non-seam `m36:35`) with no usable reading on one axis (here: `y`
+    missing everywhere) falls back whole to the mean of whatever
+    `anchor` click(s) landed on that vertex, as `"click"` -- the
+    single-click-shared-by-both-sheets case a seam crossing can leave
+    (finding 1)."""
+    vertex = (36, 36)
+    cells = [(35, 35), (35, 36)]
+    states: dict[str, EdgeState] = {
+        "m36:35": "not_seam",
+        "m36:36": "not_seam",
+        "p36:35": "not_seam",
+        "p36:36": "not_seam",
+    }
+    assert _sheet_groups(vertex, set(cells), states) == [{(35, 35), (35, 36)}]
+    reads = {
+        ((35, 35), (1, 1)): CornerRead(100.0, None),
+        ((35, 36), (1, 0)): CornerRead(100.2, None),
+    }
+    click = _anchor_click("c1", BASE_MODEL, 36, 36)
+    out = resolve_corners(cells, states, reads, [click])
+    px, source = out[((35, 35), (1, 1))]
+    assert source == "click"
+    assert px == pytest.approx(BASE_MODEL.latlon_to_px(36.0, 36.0))
+    assert out[((35, 36), (1, 0))] == (px, "click")
+
+
+def test_resolve_corners_leaves_a_corner_out_with_nothing_to_resolve_it() -> None:
+    """No reading on either axis and no click at the vertex: the
+    corner is left out of the result entirely -- `fit_cells`' own
+    intersection fallback (never this function's job to report)."""
+    cells = [(35, 35), (36, 36)]
+    states: dict[str, EdgeState] = {
+        "m36:35": "not_seam",
+        "m36:36": "not_seam",
+        "p36:35": "not_seam",
+        "p36:36": "not_seam",
+    }
+    reads = {
+        ((35, 35), (1, 1)): CornerRead(None, None),
+        ((36, 36), (0, 0)): CornerRead(None, None),
+    }
+    out = resolve_corners(cells, states, reads, [])
+    assert ((35, 35), (1, 1)) not in out
+    assert ((36, 36), (0, 0)) not in out
 
 
 # --------------------------------------------------------------------------

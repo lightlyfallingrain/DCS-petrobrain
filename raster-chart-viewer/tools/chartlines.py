@@ -20,6 +20,14 @@ scratch copy was lost on a reboot) and committed this time:
 - **Seam signs, raw.** Per segment: the second profile peak (a doubled
   line) and the background colour either side (a tint step). Turning them
   into a seam verdict is `raster_chart_viewer.paper_sheets`' job.
+- **Corner reading (U20 correction 4).** Every cell's own 4 corners, read
+  directly off the chart's own ink along that cell's own two sides only
+  (`read_corners`) -- a half-line ridge search outward from each corner,
+  never a far-field chord's own extrapolation. Grouping cells that share a
+  paper sheet and voting across their own readings is
+  `raster_chart_viewer.paper_sheets.resolve_corners`'s job, pure and cheap
+  enough to redo per `--watch` poll; this module's own reading is the
+  expensive pixel pass, cached with the survey (`Survey.corners`).
 
 Pillow only, no numpy (U13 allowed numpy here; it is not needed, because
 Pillow's affine resample and box reduce do the per-pixel work in C, and a
@@ -39,8 +47,8 @@ import math
 import statistics
 from array import array
 from collections import OrderedDict
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, cast
 
 from PIL import Image, ImageChops
@@ -58,6 +66,8 @@ from raster_chart_viewer.mosaic import TILE_SIZE_PX, MosaicGrid
 from raster_chart_viewer.paper_sheets import (
     Cell,
     CellFitResult,
+    Corner,
+    CornerRead,
     EdgeCurve,
     EdgeState,
     GridEdge,
@@ -74,6 +84,7 @@ from raster_chart_viewer.paper_sheets import (
     effective_state,
     fit_cells,
     jog_sign,
+    resolve_corners,
     sheet_boundary,
     tint_sign,
     tint_step,
@@ -824,100 +835,315 @@ def crossing_jogs(ends: dict[str, EdgeEnds], lat: int, lon: int) -> CrossingJog:
     return CrossingJog(lat, lon, meridian, parallel, measured)
 
 
-def _near_crossing_axis(
-    survey: Survey,
-    states: Mapping[str, EdgeState],
-    edges: tuple[tuple[str, int], ...],
-    component: int,
-) -> float | None:
-    """The average of `component` (`0` for x, `1` for y) across
-    whichever of `edges` (each a `(GridEdge.key, end-index)` pair) is
-    not a seam and has a near-crossing estimate, `measured` ones
-    preferred when any exist. `None` with nothing to average.
-    `crossing_measurements`'s own per-axis building block -- see its
-    docstring for why only one component of each candidate is used."""
-    candidates: list[tuple[Px, bool]] = []
-    for key, idx in edges:
-        if edge_is_seam(key, states):
+#: Each cell's own 4 corners, as `(d_lat, d_lon)` offsets from its own
+#: south-west corner -- `paper_sheets._SIDES_FOR_CORNER`'s own
+#: convention, repeated here rather than imported so this module's own
+#: pixel-reading loop does not need that module's `Side` plumbing.
+_CORNER_OFFSETS: tuple[Corner, ...] = ((0, 0), (0, 1), (1, 0), (1, 1))
+
+#: `_dark_ridge`'s own flank distances, px either side of a candidate
+#: line pixel -- ported from the corner-reading prototype (evidence
+#: directory `corner-reading-2026-12-14`, `corners.py`'s own `ridge`),
+#: which tried both and kept the better of the two per pixel.
+RIDGE_OFFSETS_PX: tuple[int, ...] = (4, 5)
+#: A ridge pixel (how much more `black_score` rates it than both its
+#: flanks) must clear this to count as a hit in the half-line scan
+#: below. First cut, same figure the prototype's own cruder brightness-
+#: difference ridge used -- re-measured against the real Syria 32m
+#: chart (`implementation.md`'s "corner reading" section has the
+#: number this was checked against).
+CORNER_RIDGE_HIT_SCORE = 22.0
+#: The half-line search's own offset reach, length and starting gap
+#: off the corner, px -- the prototype's own figures (`corners.py`'s
+#: `halfline`, default `reach=60, start=10, length=64`): close enough
+#: to the corner that the search still reads *this* cell's own line,
+#: short enough that a short, unrelated feature (a tick, a label) does
+#: not accumulate the coverage a real printed line does.
+CORNER_SEARCH_REACH_PX = 60
+CORNER_SEARCH_START_PX = 10
+CORNER_SEARCH_LENGTH_PX = 64
+#: Slope corrections tried around the seed slope at each offset --
+#: loose enough to track a real line's own small curvature near the
+#: corner without the search becoming a second, independent line fit.
+CORNER_SLOPE_DELTAS: tuple[float, ...] = (-0.04, -0.02, 0.0, 0.02, 0.04)
+#: A `(off, slope)` combination needs at least this many in-bounds
+#: sample points along the half-line before its hit fraction counts at
+#: all -- most of `CORNER_SEARCH_START_PX..CORNER_SEARCH_LENGTH_PX`'s
+#: own 55 steps, so a half-line that runs mostly off the chart or off
+#: the window is not scored on the few steps it happens to have.
+CORNER_SEARCH_MIN_SAMPLES = 40
+#: A half-line's own hit fraction must clear this to be a peak at all.
+CORNER_PEAK_MIN_HIT_FRACTION = 0.72
+#: Two peaks nearer than this (px, along the offset axis) are the same
+#: line, never two.
+CORNER_PEAK_MIN_SEP_PX = 5.0
+#: A peak's own refined offset is the mean of every candidate within
+#: this much of its own score and this many px of its own offset --
+#: the prototype's own figures (`corners.py`'s `peaks`).
+CORNER_PEAK_REFINE_SCORE_TOLERANCE = 0.06
+CORNER_PEAK_REFINE_RADIUS_PX = 2.5
+#: Half the corner-reading window, px: the half-line search above
+#: needs the offset axis to range the corner's prior +- `reach`
+#: (60) and the along-line axis to range it +- `length` (64), each
+#: with a few px of ridge margin (`RIDGE_OFFSETS_PX`) -- 75 covers
+#: both with room to spare, well under the prototype's own more
+#: generous (and untried-smaller) 110.
+CORNER_WINDOW_HALF_PX = 75
+#: The corner reader re-centres its window on its own latest estimate
+#: and re-reads at most this many times (`_read_corner`) -- the first
+#: pass alone is normally enough (the TM rough prior the first window
+#: is centred on is rarely more than a few tens of px off), but a
+#: prior further away than the search reach needs the window moved to
+#: actually see the real line.
+CORNER_MAX_ITERATIONS = 3
+#: ... stopping early once a re-read moves by less than this many px.
+CORNER_CONVERGE_PX = 2.0
+#: `_local_slope`'s own two sample points either side of a corner, in
+#: degrees -- small enough to stay local, far enough apart that the
+#: projection model's own px/degree scale does not lose precision.
+CORNER_SLOPE_SAMPLE_DEG = 0.05
+
+
+def _dark_ridge(scored: Image.Image, vertical: bool) -> list[list[float]]:
+    """Per pixel of `scored` (an ink-score image, `black_score`-shaped:
+    high means dark, chroma-cancelled ink): how much more it scores
+    than *both* its flanks `RIDGE_OFFSETS_PX` away across the direction
+    being searched for -- `vertical=True` flanks left/right (to find a
+    vertical line), `False` flanks up/down. High only where the centre
+    sits on a real ink ridge and neither flank does; a parallel road or
+    a second nearby line, itself just as inky, scores near 0 as its own
+    flank cancels the centre's advantage. Ported from the corner-
+    reading prototype (evidence directory `corner-reading-2026-12-14`,
+    `corners.py`'s own `ridge`), generalised from that prototype's raw
+    per-channel brightness to this module's own chroma-aware
+    `black_score` -- the prototype's own measure would have scored a
+    dark but colour-cancelled feature (a red road, a blue river) as
+    highly as the real graticule line; `black_score` already exists in
+    this module exactly to tell those apart (`black_score`'s own
+    docstring) and every other line measurement here already uses it."""
+    width, height = scored.size
+    px = scored.load()
+    assert px is not None
+    rows = [
+        [float(px[x, y]) for x in range(width)]  # type: ignore[arg-type]
+        for y in range(height)
+    ]
+    out = [[0.0] * width for _ in range(height)]
+    for y in range(height):
+        row = rows[y]
+        for x in range(width):
+            best = 0.0
+            for d in RIDGE_OFFSETS_PX:
+                if vertical:
+                    xa, xb = x - d, x + d
+                    if 0 <= xa and xb < width:
+                        best = max(best, row[x] - max(row[xa], row[xb]))
+                else:
+                    ya, yb = y - d, y + d
+                    if 0 <= ya and yb < height:
+                        best = max(best, rows[y][x] - max(rows[ya][x], rows[yb][x]))
+            out[y][x] = best
+    return out
+
+
+def _half_line_scan(
+    ridge: Sequence[Sequence[float]],
+    vertical: bool,
+    sign: int,
+    slope0: float,
+    p0: float,
+    q0: float,
+) -> list[tuple[float, float, float]]:
+    """For every candidate perpendicular offset `off` (half-px steps
+    across `CORNER_SEARCH_REACH_PX` either side of `p0`) and slope
+    (`slope0` plus each of `CORNER_SLOPE_DELTAS`): the fraction of
+    `ridge`'s own values along the half-line `p = p0 + off + s * (q -
+    q0)`, `q = q0 + sign * t` for `t` in
+    `CORNER_SEARCH_START_PX..CORNER_SEARCH_LENGTH_PX`, that clear
+    `CORNER_RIDGE_HIT_SCORE` -- scored into `ridge`, window-local px,
+    `vertical=True` indexing it `[row(q)][col(p)]`, `False`
+    `[row(p)][col(q)]` (`ridge` is always `[row][col]`; which axis is
+    which flips with the direction being searched). `sign` is which
+    way from the corner this cell's own interior lies -- the half-line
+    never crosses to the other side. Returns one `(hit_fraction, off,
+    slope)` per `off`, the best of the 5 slopes tried, in the same
+    `off` order `_half_line_peaks` needs (ascending). Ported from the
+    corner-reading prototype's own `corners.py halfline`."""
+    n_q = len(ridge) if vertical else (len(ridge[0]) if ridge else 0)
+    n_p = len(ridge[0]) if vertical else len(ridge)
+    steps = round(2 * CORNER_SEARCH_REACH_PX)
+    out: list[tuple[float, float, float]] = []
+    for step in range(-steps, steps + 1):
+        off = step / 2.0
+        best = (0.0, off, slope0)
+        for delta in CORNER_SLOPE_DELTAS:
+            slope = slope0 + delta
+            hits = 0
+            total = 0
+            for t in range(CORNER_SEARCH_START_PX, CORNER_SEARCH_LENGTH_PX + 1):
+                q = q0 + sign * t
+                p = p0 + off + slope * (q - q0)
+                qi, pi = round(q), round(p)
+                if not (0 <= qi < n_q and 0 <= pi < n_p):
+                    continue
+                total += 1
+                value = ridge[qi][pi] if vertical else ridge[pi][qi]
+                if value >= CORNER_RIDGE_HIT_SCORE:
+                    hits += 1
+            if total >= CORNER_SEARCH_MIN_SAMPLES and hits / total > best[0]:
+                best = (hits / total, off, slope)
+        out.append(best)
+    return out
+
+
+def _half_line_peaks(
+    scores: Sequence[tuple[float, float, float]],
+) -> list[tuple[float, float, float]]:
+    """`scores` (`_half_line_scan`'s own output), reduced to its own
+    distinct peaks (at least `CORNER_PEAK_MIN_SEP_PX` apart in `off`),
+    highest hit-fraction first, each refined to the mean `off` of every
+    candidate within `CORNER_PEAK_REFINE_SCORE_TOLERANCE` of its own
+    score and `CORNER_PEAK_REFINE_RADIUS_PX` of its own `off` -- a
+    sub-half-px estimate from a half-px-stepped search. Ported from the
+    corner-reading prototype's own `corners.py peaks`."""
+    candidates = sorted(
+        (s for s in scores if s[0] >= CORNER_PEAK_MIN_HIT_FRACTION),
+        key=lambda s: -s[0],
+    )
+    out: list[tuple[float, float, float]] = []
+    for candidate in candidates:
+        if any(abs(candidate[1] - kept[1]) <= CORNER_PEAK_MIN_SEP_PX for kept in out):
             continue
-        end = survey.ends.get(key)
-        if end is None or end[idx] is None:
-            continue
-        point = end[idx]
-        assert point is not None
-        candidates.append(point)
-    if not candidates:
-        return None
-    measured = [c for c in candidates if c[1]]
-    pool = measured or candidates
-    return sum(p[component] for p, _ in pool) / len(pool)
+        near = [
+            s
+            for s in scores
+            if s[0] >= candidate[0] - CORNER_PEAK_REFINE_SCORE_TOLERANCE
+            and abs(s[1] - candidate[1]) <= CORNER_PEAK_REFINE_RADIUS_PX
+        ]
+        out.append((candidate[0], sum(s[1] for s in near) / len(near), candidate[2]))
+    return out
 
 
-def crossing_measurements(
-    survey: Survey, states: Mapping[str, EdgeState]
-) -> dict[tuple[int, int], Px]:
-    """Every whole-degree crossing's own position, read directly off
-    the chart next to it (`near_crossing_point`, already computed for
-    the seam-jog signs above) rather than inferred by extrapolating a
-    far-field chord to its own end (`paper_sheets._cell_corners`'s
-    pre-U20-correction-3 behaviour, `implementation.md`, "Desk check,
-    first look": 24 non-seam corners disagreeing by 150 m-1.9 km).
+def _local_slope(
+    model: ProjectionModel, lat: float, lon: float, along_lat: bool
+) -> float:
+    """The printed line's own local slope at `(lat, lon)`, straight
+    from `model`'s own derivative there -- never a fitted curve. This
+    only seeds `_half_line_scan`'s own search direction, which then
+    refines the position itself by brute force over
+    `CORNER_SLOPE_DELTAS` around this seed, the same "rough,
+    position-independent bootstrap" role `paper_sheets._rough_chord`
+    plays for a whole edge (its own docstring), here for one corner's
+    own local direction instead. `along_lat=True`: the meridian's own
+    `dx/dy` (two points at `lat` +- `CORNER_SLOPE_SAMPLE_DEG`, same
+    `lon`); `False`: the parallel's own `dy/dx` (two points at `lon`
+    +-, same `lat`)."""
+    d = CORNER_SLOPE_SAMPLE_DEG
+    if along_lat:
+        a = model.latlon_to_px(lat - d, lon)
+        b = model.latlon_to_px(lat + d, lon)
+        dy = b[1] - a[1]
+        return (b[0] - a[0]) / dy if dy else 0.0
+    a = model.latlon_to_px(lat, lon - d)
+    b = model.latlon_to_px(lat, lon + d)
+    dx = b[0] - a[0]
+    return (b[1] - a[1]) / dx if dx else 0.0
 
-    **x from the meridian's own candidates, y from the parallel's --
-    never averaged across the two.** `near_crossing_point`'s own
-    estimate is `_chord_at(nearest, t_end) + offset * normal`: the
-    *offset*, measured right there and genuinely reliable, dominates
-    the component *across* the line (x for a near-vertical meridian, y
-    for a near-horizontal parallel); the other component still comes
-    from `_chord_at`'s own short extrapolation *along* the line, the
-    direction every fit in this module distrusts a lone estimate for.
-    Averaging full 2-D points mixed a meridian's well-measured x with
-    its own less-reliable y, and a bad y from one side silently
-    dragged a perfectly good x down with it -- found on the real
-    Syria 32 m survey (`(31, 31)`): blending full points moved a
-    corner 25 px further from where the base model *and* both
-    parallel candidates themselves agreed, worse than not touching it
-    at all. One axis from each kind keeps a reliable component intact
-    even when nothing independently confirms the other.
 
-    A `measured` candidate (a real local peak found right next to the
-    crossing) is preferred over the short-segment extrapolation
-    `near_crossing_point` falls back to, on each axis, whenever any
-    `measured` one exists for it.
-
-    Omitted on an axis with no non-seam, near-crossing-estimated edge
-    at all (`edge_is_seam`, the same definition `paper_sheets.
-    fit_cells` reads); omitted for the whole corner unless *both* axes
-    have one -- `paper_sheets._cell_corners` keeps its own per-cell,
-    chord-intersection estimate otherwise, unchanged."""
-    corners: set[tuple[int, int]] = set()
-    for key in survey.edges:
-        edge = GridEdge.from_key(key)
-        (lat0, lon0), (lat1, lon1) = edge.ends()
-        corners.add((int(lat0), int(lon0)))
-        corners.add((int(lat1), int(lon1)))
-    out: dict[tuple[int, int], Px] = {}
-    for lat, lon in corners:
-        x = _near_crossing_axis(
-            survey,
-            states,
-            (
-                (GridEdge("meridian", lon, lat - 1).key, 0),
-                (GridEdge("meridian", lon, lat).key, 1),
-            ),
-            0,
+def _read_corner(
+    source: PixelSource,
+    layer: Layer,
+    prior: Px,
+    meridian_slope: float,
+    parallel_slope: float,
+    row_sign: int,
+    col_sign: int,
+) -> CornerRead:
+    """One cell's own corner, read directly off the chart (U20
+    correction 4): `x` from the meridian's own half-line search
+    (`row_sign`: which way along the meridian this cell's interior
+    lies), `y` from the parallel's (`col_sign`), independently -- see
+    `paper_sheets.CornerRead`'s own docstring for why never blended.
+    Iterates, re-centring the window on its own latest estimate, when
+    the prior is far enough from the truth that one `CORNER_WINDOW_
+    HALF_PX`-wide window does not reach it (`CORNER_MAX_ITERATIONS`,
+    `CORNER_CONVERGE_PX`)."""
+    size = source.size
+    x, y = prior
+    result = CornerRead(None, None)
+    for _ in range(CORNER_MAX_ITERATIONS):
+        c0, r0 = round(x) - CORNER_WINDOW_HALF_PX, round(y) - CORNER_WINDOW_HALF_PX
+        c1, r1 = c0 + 2 * CORNER_WINDOW_HALF_PX, r0 + 2 * CORNER_WINDOW_HALF_PX
+        if c1 <= 0 or r1 <= 0 or c0 >= size[0] or r0 >= size[1]:
+            break
+        window = source.window(layer, (c0, r0, c1, r1))
+        x0, y0 = x - c0, y - r0
+        x_peaks = _half_line_peaks(
+            _half_line_scan(
+                _dark_ridge(window, True), True, row_sign, meridian_slope, x0, y0
+            )
         )
-        y = _near_crossing_axis(
-            survey,
-            states,
-            (
-                (GridEdge("parallel", lat, lon - 1).key, 1),
-                (GridEdge("parallel", lat, lon).key, 0),
-            ),
-            1,
+        y_peaks = _half_line_peaks(
+            _half_line_scan(
+                _dark_ridge(window, False), False, col_sign, parallel_slope, y0, x0
+            )
         )
-        if x is not None and y is not None:
-            out[(lat, lon)] = (x, y)
+        new_x = c0 + x0 + x_peaks[0][1] if x_peaks else None
+        new_y = r0 + y0 + y_peaks[0][1] if y_peaks else None
+        result = CornerRead(new_x, new_y)
+        if new_x is None and new_y is None:
+            break
+        moved = max(
+            abs(new_x - x) if new_x is not None else 0.0,
+            abs(new_y - y) if new_y is not None else 0.0,
+        )
+        x = new_x if new_x is not None else x
+        y = new_y if new_y is not None else y
+        if moved < CORNER_CONVERGE_PX:
+            break
+    return result
+
+
+def read_corners(
+    source: PixelSource,
+    cells: Iterable[Cell],
+    model: ProjectionModel,
+    layer: Layer = "black",
+) -> dict[tuple[Cell, Corner], CornerRead]:
+    """U20 correction 4: every cell's own direct reading of each of its
+    4 corners (`plan.md`'s own section; `implementation.md`'s "corner
+    reading"), from the chart's own printed ink, extending only along
+    that cell's own two sides there (`_read_corner`) -- so two cells on
+    opposite sides of a seam are read from their own paper
+    independently, and a cell sharing a non-seam corner with up to 3
+    others is read exactly the way every one of them is, with no
+    preference given to any one cell's own position
+    (`paper_sheets.resolve_corners` decides how to combine them,
+    afterward and offline).
+
+    The one pixel-reading pass in this correction -- every cell, every
+    corner, up to `CORNER_MAX_ITERATIONS` window decodes each -- meant
+    to be run once and cached with the survey (`Survey.corners`,
+    `survey_to_json`), never re-run per `--watch` poll the way
+    `paper_sheets.resolve_corners` is (that module stays pure and
+    offline-half; this one does the actual pixel work, like the rest
+    of this module)."""
+    out: dict[tuple[Cell, Corner], CornerRead] = {}
+    for cell in cells:
+        for rel in _CORNER_OFFSETS:
+            lat, lon = cell[0] + rel[0], cell[1] + rel[1]
+            prior = model.latlon_to_px(float(lat), float(lon))
+            row_sign = 1 if rel[0] == 1 else -1
+            col_sign = 1 if rel[1] == 0 else -1
+            out[(cell, rel)] = _read_corner(
+                source,
+                layer,
+                prior,
+                _local_slope(model, float(lat), float(lon), True),
+                _local_slope(model, float(lat), float(lon), False),
+                row_sign,
+                col_sign,
+            )
     return out
 
 
@@ -932,8 +1158,8 @@ def corner_quality_report(
     (`implementation.md`, "Desk check, first look": "The held-out
     check cannot see this: it scores only where a line was traced"):
     for every whole-degree corner with no seam at it (`edge_is_seam`,
-    same definition `crossing_measurements`/`paper_sheets.fit_cells`
-    read), how far apart the cells sharing it still place it
+    same definition `paper_sheets.fit_cells`/`resolve_corners` read),
+    how far apart the cells sharing it still place it
     (`disagreement_m`, the quantity the original bug report measured
     as "24 corners, 150 m-1.9 km"), and how far every one of those
     cells' own corner sits from the chart's own printed crossing,
@@ -1096,7 +1322,7 @@ FIRST_PASS_WINDOW_PX = 100
 SECOND_PASS_WINDOW_PX = 50
 #: Bumped whenever the survey's method or output changes, so a cached
 #: survey from older code is never reused.
-SURVEY_VERSION = 1
+SURVEY_VERSION = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -1150,9 +1376,13 @@ def parse_seed(raw: object) -> list[SeedCrossing]:
 class Survey:
     """Every whole-degree graticule edge of one mosaic, localised: the
     samples per edge (`GridEdge.key`, drawing order), where each edge's
-    line meets its two crossings, the jog at every crossing, and the
-    global model the predictions came from (`ProjectionModel` -- a
-    *predictor* only, never the chart fit)."""
+    line meets its two crossings, the jog at every crossing, the global
+    model the predictions came from (`ProjectionModel` -- a *predictor*
+    only, never the chart fit), and (U20 correction 4) every cell's own
+    direct corner readings (`read_corners`) -- the one pixel-reading
+    pass expensive enough to cache here rather than redo per
+    `build_results` call; defaults to empty so every pre-correction-4
+    caller (most of this module's own tests) is unaffected."""
 
     model: ProjectionModel
     size: tuple[int, int]
@@ -1161,6 +1391,7 @@ class Survey:
     edges: dict[str, list[SegmentSample]]
     ends: dict[str, EdgeEnds]
     jogs: dict[tuple[int, int], CrossingJog]
+    corners: dict[tuple[Cell, Corner], CornerRead] = field(default_factory=dict)
 
     def accepted(self) -> int:
         return sum(1 for v in self.edges.values() for s in v if s.profile.accepted)
@@ -1255,7 +1486,11 @@ def survey_graticule(
     from the seed (TM at `SURVEY_TM_LON0_DEG`, affine through the seed
     crossings), survey within `FIRST_PASS_WINDOW_PX`, refit the global
     model to every accepted sample, survey again within
-    `SECOND_PASS_WINDOW_PX`, then measure every crossing."""
+    `SECOND_PASS_WINDOW_PX`, measure every crossing, then (U20
+    correction 4) read every data cell's own 4 corners directly off the
+    chart (`read_corners`) -- the expensive pixel-reading pass this
+    function's own cache (`fit_chart.load_or_survey`) exists to spare a
+    later `calibrate --watch` click from repeating."""
     say = log or (lambda _msg: None)
     model = initial_projection_model(
         "tmerc", SURVEY_TM_LON0_DEG, [(s.px, float(s.lat), float(s.lon)) for s in seed]
@@ -1274,7 +1509,12 @@ def survey_graticule(
         for lat in range(lat_range[0], lat_range[1] + 1)
         for lon in range(lon_range[0], lon_range[1] + 1)
     }
-    survey = Survey(model, source.size, lat_range, lon_range, second, ends, jogs)
+    cells = _data_cells_from_edges(second)
+    corners = read_corners(source, cells, model)
+    say(f"corner reading: {len(cells)} cells, {len(corners)} corner reads")
+    survey = Survey(
+        model, source.size, lat_range, lon_range, second, ends, jogs, corners
+    )
     say(f"second pass: {survey.accepted()} accepted samples on {len(second)} edges")
     return survey
 
@@ -1330,6 +1570,9 @@ def survey_to_json(survey: Survey) -> dict[str, object]:
     def end(e: tuple[Px, bool] | None) -> list[object] | None:
         return None if e is None else [_px_json(e[0]), e[1]]
 
+    def corner(read: CornerRead) -> list[float | None]:
+        return [read.x, read.y]
+
     return {
         "version": SURVEY_VERSION,
         "model": {"kind": survey.model.kind, "params": survey.model.params()},
@@ -1341,6 +1584,10 @@ def survey_to_json(survey: Survey) -> dict[str, object]:
         "jogs": [
             [j.lat, j.lon, j.meridian_px, j.parallel_px, j.measured_ends]
             for j in survey.jogs.values()
+        ],
+        "corners": [
+            [cell[0], cell[1], rel[0], rel[1], *corner(read)]
+            for (cell, rel), read in survey.corners.items()
         ],
     }
 
@@ -1437,6 +1684,18 @@ def survey_from_json(raw: dict[str, object]) -> Survey:
     lon_raw = raw["lon_range"]
     assert isinstance(size_raw, list) and isinstance(lat_raw, list)
     assert isinstance(lon_raw, list)
+
+    def optional_finite(v: object) -> float | None:
+        return None if v is None else _finite_float(v)
+
+    corners_raw = raw.get("corners", [])
+    assert isinstance(corners_raw, list)
+    corners: dict[tuple[Cell, Corner], CornerRead] = {}
+    for c in corners_raw:
+        cell = (int(c[0]), int(c[1]))
+        rel = (int(c[2]), int(c[3]))
+        corners[(cell, rel)] = CornerRead(optional_finite(c[4]), optional_finite(c[5]))
+
     return Survey(
         model,
         (int(size_raw[0]), int(size_raw[1])),
@@ -1445,6 +1704,7 @@ def survey_from_json(raw: dict[str, object]) -> Survey:
         edges,
         ends,
         jogs,
+        corners,
     )
 
 
@@ -1563,14 +1823,18 @@ def _clamp(size: tuple[int, int], p: Px) -> Px:
     return min(max(p[0], 0.0), float(size[0])), min(max(p[1], 0.0), float(size[1]))
 
 
-def data_cells(survey: Survey) -> set[Cell]:
-    """Cells with at least one accepted segment on one of their edges --
-    the part of the mosaic with a graticule to work from."""
+def _data_cells_from_edges(edges: Mapping[str, Sequence[SegmentSample]]) -> set[Cell]:
     cells: set[Cell] = set()
-    for key, samples in survey.edges.items():
+    for key, samples in edges.items():
         if any(s.profile.accepted for s in samples):
             cells.update(GridEdge.from_key(key).cells())
     return cells
+
+
+def data_cells(survey: Survey) -> set[Cell]:
+    """Cells with at least one accepted segment on one of their edges --
+    the part of the mosaic with a graticule to work from."""
+    return _data_cells_from_edges(survey.edges)
 
 
 def _curve_json(curve: EdgeCurve | None) -> dict[str, object] | None:
@@ -1652,7 +1916,7 @@ def build_results(
         clicks,
         survey.model,
         metres_per_px,
-        crossing_measurements(survey, fit_states),
+        resolve_corners(cells, fit_states, survey.corners, clicks),
     )
     sheets_out: list[dict[str, object]] = []
     for sheet in sheet_list:

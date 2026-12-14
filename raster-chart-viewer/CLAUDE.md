@@ -78,11 +78,22 @@ them off their real-world positions (user, 2026-12-12).
 
 **The graticule fit's own accuracy is a chart-wide, non-seam corner-disagreement number, not a
 single "~N m" figure** -- a per-cell held-out check only ever scores a side against its own real
-samples, so it cannot see a corner two cells reach by different, independently-extrapolated
-1-degree edges of the same meridian/parallel (U20 correction 3, fixed 2026-12-14 via
-`chartlines.crossing_measurements`; full account `plans/hq-chart-layers/debug.md`). Re-measure with
-`chartlines.corner_quality_report` rather than quoting a past held-out median as if it held
-everywhere.
+samples, so it cannot see a corner two cells reach differently. **U20 correction 4 (2026-12-14)
+reads each cell's own corner directly from the chart** (`chartlines.read_corners`,
+`paper_sheets.resolve_corners` -- replacing U20 correction 3's extrapolate-then-pool
+`chartlines.crossing_measurements` outright) rather than extrapolating it from each side's own far
+chord; full account `plans/hq-chart-layers/plan.md`'s dated "U20 correction 4" note and
+`plans/hq-chart-layers/implementation.md`'s matching section. Verified on the real Syria 32m
+survey: 99 of 102 interior whole-degree crossings resolve to a directly measured,
+cross-cell-consistent position (the other 3 fall back cleanly to an existing click), and the
+navaid gate's own median improved 663 m -> 525 m. **Chart-wide per-cell `good` count is not the
+right summary of this fix** -- pinning a corner that is now genuinely more accurate still makes
+the single-scalar-bow Coons patch (`fit_cells`) swing further to also match that side's real trace
+samples than the old, loosely-extrapolated corner did, which the held-out check reads as worse on
+a non-trivial number of cells even where the corner itself is right; this is reported as an open
+question for the per-cell verdict/bow model, not resolved by this pass. Re-measure with
+`chartlines.corner_quality_report` (now scored against `read_corners`'s own per-cell reads) rather
+than quoting a past held-out median as if it held everywhere.
 
 ## Tech stack
 
