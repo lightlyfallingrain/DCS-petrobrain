@@ -350,6 +350,20 @@ missed row B1 at 40 km/h: he sank 220 m at 2.1 to 2.6 m/s with the collective st
 | **The heading stood 4° to 4.5° left of its goal at 60 and 40 km/h because two pedal integrators balanced each other**: the sideslip at rest stayed at its 80 km/h value (18.8°) while the drift hold took the real sideslip to 2.4°. One function, `λ × sideslip at rest`, read by the steered heading, the pedals and the drift hold | 1.26 (2) D15-6 | trace: the balance closes to three digits at both speeds |
 | New tests (cx) to (dd); the toy can fly with no learnt stop; card 12 gains read-outs, rows unchanged; new **U107**, **U108** | 1.26 (4), (5), (8) | |
 
+**Amendment 16, 2026-12-14** (architect pass at `937f55ef`; design only). **Stage 5, breaks**, from the
+user's four answers of 2026-12-14 (`explore-stage5.md`). Card 12 closed Stage 7. What the pass found, and
+where:
+
+| Finding or change | Where | What decides it |
+|---|---|---|
+| **The one law already flies a break as targets** (the simple break is shared code): 40° of bank, the break pace, 200 km/h, level. Stage 5 is four changes to those targets and to the break's row of the slack table, not a new mechanism | new 1.27 (1); Diagrams 19, 20 | read: `flight_control.lua:1112`; `flight_law_one.lua:1005`, `:1437`, `:1519`, `:2478` |
+| **When power runs short the height gives first, then the bank; the speed is not given** (Decision REVISED, of U65's "bank first"). One pure function, "height to spare" from 0 to 1, sets the break's slack row; there is no step between height giving and bank giving | 1.27 (3) D16-2, D16-3; Diagram 21 | answer 1 |
+| **A break's speed goal is the larger of 200 km/h and his speed now, at most 280 km/h** (Decision REVISED, of "a stored goal of 200 km/h or more is left alone") | 1.27 (3) D16-1 | answer 2 |
+| **Both floors hold.** In a break the floor in force is 100 m above ground (called lower: 10 % under the height he had), never under the ordinary floor. It is the existing floor input, not a break rule. The strict xfail at 60 m is today's law's and goes with it; the one law has its own test with no xfail | 1.27 (3) D16-4; Diagram 22 | answer 3 |
+| **At the end he holds the height he has** (Decision REVISED, of U62's "goals stand", for the height): as built he would climb back to the entry height. The speed goal stands | 1.27 (3) D16-5 | answer 4 |
+| The bench enters the regime of 1.13 on purpose before the card ((o4) P1 again at 200, 250 and 280 km/h) | 1.27 (5) (dm) | amendment 3; 1.13 |
+| New tests (de) to (do); the toy gets a collective top; card 13; new **U109** to **U114** | 1.27 (5), (6), (10); Decisions | |
+
 ---
 
 ## Part 1: for the pilot
@@ -421,6 +435,16 @@ manoeuvre to the next: where the controls rest is simply where they are when not
   7 % of the time".)*
 
 ### What you must do
+
+**Amendment 16, 2026-12-14 (Stage 5, breaks), in place of the items below:**
+
+1. Look at **Diagrams 19 to 22** (1.27 (2)) and answer **U109** to **U114** (1.27 (10)). The build does not
+   wait for U109 to U112: each is one value or one line.
+2. Then the build (1.27 (3)), its review and the plan check, and **card 13** (1.27 (6)), branch
+   `feature/bl-b154-one-law`: `git checkout feature/bl-b154-one-law` in the root, mission started with the
+   flag file.
+3. Rows 8 and 9 are yours: the low breaks with a hand near the controls, and three breaks of your own from
+   the front seat.
 
 **Amendment 15, 2026-12-11 (the fix after card 12's first flight), before item 2 below:**
 
@@ -1102,7 +1126,15 @@ it on a climb the aircraft turned out not to hold (U102). That ground was alread
 They are in 1.25 (2), "Design Overview (diagrams)": the speed regimes and what λ hands over; who owns what
 near hover; the right pedal running out; the adjustable pedal stops at take and hand-back.
 
+### Diagrams 19 to 22: breaks (amendment 16)
+
+They are in 1.27 (2), "Design Overview (diagrams)": a break through the law and who owns what; one break
+from call to hold; what gives when the power runs short; the lines in height for three breaks. (Diagram 18,
+the pedal line and its exits, is in 1.26 (2).)
+
 ### Decisions Requiring User Input
+
+**Amendment 16, 2026-12-14 (open): U109 to U114**, written out in 1.27 (10) and in Part 2's Decisions.
 
 **Amendment 15 answered 2026-12-14 (user, verbatim):** *"U107 - yes / U108 - yes. Needs flight testing."* So U107 as recommended (the pedal's last 0.05, `ped_margin_floor` 0.0, as built); U108 as recommended (`slip_rest_blend` 1, as built), proven on card 12 (A1 against B1).
 
@@ -1580,6 +1612,12 @@ cannot come *down* as far as asked (the rotor RPM high side, 1.11): the excess l
 accelerations by the same slack. *(Withdrawn 2026-12-04 (amendment 2a), item (c) only: the high-side line is gone, so
 nothing but the pace bounds a lowering and (c) has no case. (a) now points at 1.12 for the pace; the definition of
 `c_ceiling` is unchanged.)*
+
+**Amendment 16, 2026-12-14 (1.27 (3) D16-3).** *Superseded, for a break only: the rows "A turn in progress
+(bank) ... in a break 1 (U65: bank gives first)" and "Break acceleration toward 200: 0 while under 200".* In
+a break the bank's slack is `1 − spare`, the height's upward correction `spare + (1 − spare) ×` its
+ordinary value, and the speed's 0 throughout, with `spare` the height to spare of D16-2 (0 to 1). The
+`a_need` row is unchanged.
 
 **1.5 Direction and length**
 
@@ -7143,6 +7181,533 @@ Guards unchanged. A row that misses its go still ends the card.
   would be its own amendment. And tell us: with the ball centred at 80 to 100 km/h, does the Hind really
   fly that far off its nose?
 
+**1.27 Stage 5 (2026-12-14): breaks (amendment 16)**
+
+DCS World video game add-on; the simulated Mi-24P. Architect pass on `feature/bl-b154-one-law` at `937f55ef`.
+Design only; no code is changed and nothing was run. Inputs: the user's four answers of 2026-12-14
+(`explore-stage5.md`, verbatim), OL16 and OL11 (`alignment.md`), the stage table's row 5 with amendment 3's
+notes, 1.13, `[[BL-B150]]` and `plans/flight-lift-vector/debug-2026-12-03-fast-break.md`, the explore of
+2026-12-03 (`plans/flight-lift-vector/explore-notes.md`, "BL-B150 explore"), the law as built
+(`flight_law_one.lua`, `flight_control.lua` at this commit), card 12's flight of 2026-12-14. Numbers are
+**measured**, **read** (the code), **reckoned** (by hand, not benched), **existing** or **first cut**. Code
+lines are `flight_law_one.lua` unless a file is named.
+
+**(1) What a break is in the one law, and what the pilot gets**
+
+A break is already there as targets: the simple break of 2026-12-03 is shared code and the one law reads it
+(**read**: `flight_control.lua:1112` `law_break_goal`; `:1437` the 40° bank limit; `:1519` the break pace on
+the heading row; `:1005` the slack row; `:2478` the marker cleared when the heading is within 5°). No break
+has flown on the one law. So Stage 5 is not a new mechanism. It is four changes to the break's targets and
+to its row of the slack table, each from one of the user's answers, a bench that enters the regime of 1.13 on
+purpose, and card 13.
+
+What the pilot gets, in his terms:
+
+- "Break left": he rolls to 40° at the break pace and turns 90°, left and right alike, with no wobble.
+- Called under 200 km/h, he speeds up to 200 km/h while he turns. Called faster, he keeps the speed he has.
+- If the power runs short he lets the height go first, as far as there is height to spare, and keeps the
+  bank and the speed. With no height left to spare he eases the bank. He never gives speed in a break,
+  except to real ground.
+- He never goes under 100 m above ground in a break called above it, and never under the ordinary floor.
+- At the end he holds what he has: the new heading, the height he ended at, the break's speed. He does not
+  climb back.
+
+**(2) Design Overview (diagrams)**
+
+**Diagram 19: a break through the law, and who owns what.**
+
+```mermaid
+flowchart LR
+  subgraph BODY["body-layer: the rule and the voice"]
+    V["'Break left', 'break right', 'break away'<br/>a heading 90 or 180 deg off<br/>and the break's turn rate"]
+  end
+  subgraph SEAM["flight_control.lua: the seam, shared by both laws"]
+    BG["The break's three goals, set at once<br/>heading<br/>height: the height he has now<br/>speed: 200 km/h or his speed now,<br/>the larger, at most 280 km/h"]
+    DES["Desired state: the same goals, same frame<br/>status, readback, unpark"]
+    END["Break ends<br/>height goal becomes the height he has"]
+  end
+  subgraph LAW["flight_law_one.lua: the one law"]
+    WHEN["The WHEN, in one place<br/>break marker set:<br/>heading row at the break pace<br/>bank limit 40 deg<br/>the break's row of the slack table<br/>the break's clearance in the floor"]
+    GEN["Three smooth changes<br/>heading, speed, height"]
+    WANT["Wanted acceleration<br/>forward, sideways, up"]
+    SPARE["Height to spare, 0 to 1<br/>one pure function"]
+    SHARE["Sharing when lift is short"]
+    SOLVE["Direction and length of the lift,<br/>the solve, four controls at their paces"]
+    PROT["Inputs, as in all flight<br/>floors, ground ahead, control left,<br/>rotor RPM, blade stall, pedal"]
+  end
+  V --> BG
+  BG --> DES
+  BG --> WHEN
+  WHEN --> GEN --> WANT --> SHARE --> SOLVE
+  SPARE --> SHARE
+  PROT --> SHARE
+  PROT --> SOLVE
+  SOLVE -->|"heading within 5 deg: marker cleared"| END
+  END --> DES
+```
+
+**Diagram 20: one break from call to hold.**
+
+```mermaid
+stateDiagram-v2
+  [*] --> InBreak: break called, three goals set at once
+  InBreak: IN THE BREAK
+  InBreak: bank up to 40 deg at the break pace
+  InBreak: speed toward 200 km/h, or held if he was faster
+  InBreak: height goal is the height he had
+  InBreak: power short - height gives, then bank
+  InBreak --> InBreak: another break (new heading, the height he has now)
+  InBreak --> After: heading within 5 deg
+  InBreak --> After: a new heading or turn command
+  InBreak --> [*]: hand-back or park
+  After: AFTER THE BREAK
+  After: ordinary pace and bank limit
+  After: height goal is the height he has now, no climb back
+  After: speed goal stands (still speeding up to 200 km/h if not there, U109)
+  After: heading is the break's heading
+  After --> [*]
+```
+
+**Diagram 21: what gives when the power runs short in a break.**
+
+```mermaid
+flowchart TD
+  C["First, always: the collective goes only as far as<br/>control left, rotor RPM, blade stall and the pedal allow,<br/>at its own pace (aircraft limits and controllability)"]
+  C --> A{"Lift enough for the turn,<br/>the speed and the height together?"}
+  A -->|yes| ALL["All three as asked. Most breaks."]
+  A -->|no| G{"Does a floor or the ground ahead<br/>need lift now?<br/>(ordinary floor, the break's 100 m, ground ahead)"}
+  G -->|yes| P["Protective, as in all flight:<br/>the height keeps its demand,<br/>the bank eases, the speed lends"]
+  G -->|no| S{"Height to spare?"}
+  S -->|"yes"| H["HEIGHT GIVES.<br/>He sinks, at most the routine 8 m/s.<br/>Bank and speed are kept."]
+  S -->|"running out"| M["Height gives less and the bank<br/>begins to ease, in proportion.<br/>No step between the two."]
+  S -->|"none"| B["BANK GIVES.<br/>Height holds inside its 10 %.<br/>Speed is kept."]
+  H --> BACK["Everything comes back by itself<br/>as lift returns. The bank does not<br/>return while there is still no height to spare."]
+  M --> BACK
+  B --> BACK
+  P --> BACK
+```
+
+**Diagram 22: the lines in height, for three breaks.**
+
+```mermaid
+flowchart LR
+  subgraph B300["Called at 300 m above ground"]
+    direction TB
+    a1["300 m: the height goal"]
+    a2["300 to 200 m: height to spare<br/>(gentle: 100 m lost at most)"]
+    a3["200 m: nothing more to spare, the bank gives"]
+    a4["100 m: the break's clearance, firm<br/>(arrest ends by 95 m)"]
+    a5["50 m: the ordinary floor, firm (47.5 m)"]
+    a1 --- a2 --- a3 --- a4 --- a5
+  end
+  subgraph B150["Called at 150 m above ground"]
+    direction TB
+    b1["150 m: the height goal"]
+    b2["150 to 100 m: height to spare<br/>(bounded by the clearance)"]
+    b3["100 m: the break's clearance, firm (95 m)"]
+    b4["50 m: the ordinary floor, firm (47.5 m)"]
+    b1 --- b2 --- b3 --- b4
+  end
+  subgraph B60["Called at 60 m above ground"]
+    direction TB
+    c1["60 m: the height goal"]
+    c2["60 to 54 m: his ordinary 10 %,<br/>the only height to spare"]
+    c3["54 m: the break's firm line here (U111)<br/>(arrest ends by 51.3 m)"]
+    c4["50 m: the ordinary floor, firm (47.5 m)"]
+    c1 --- c2 --- c3 --- c4
+  end
+```
+
+**(3) What is built (D16-0 to D16-7)**
+
+*What already governs this (step 3a; grep of `Petrobrain/` and `flight_profile.lua` at `937f55ef`).*
+`break_max_bank_deg` 40°, `break_omega_heading` 1.0 (the break pace on the heading row),
+`break_speed_goal_kmh` 200 km/h, the rule's own `BREAK_TURN_RATE_DEG_S` 40 °/s
+(`body-layer/config/rules/flight.lua`), `limits.heading_band_deg` 5° (what ends a break),
+`one_law.deviation_frac` 0.10, `one_law.slack_rate_per_s` 2.0 /s, `limits.floor_agl_m` 50 m,
+`floor_dip_tolerance_frac` 0.05, `alt_accel_cap_mps2` 1.0 m/s², `protective_accel_cap_mps2` 5.0 m/s²,
+`a_u_d_down_max_g` 0.3, `routine_descent_rate_mps` 8 m/s and the sink bound by speed (`height_row`),
+`one_law.ped_sink_fade_mps` 0.5 m/s (`M.sink_room`), `limits.max_ias_kmh` 280 km/h (D13-1), the collective's
+pace 0.4 /s, `law_stopping_height` (`flight_control.lua:685`). **Each is reused.** New:
+`break_clear_agl_m`, `break_loss_max_m`, `break_arrest_mps2`, `break_spare` (D16-6); no existing constant
+governs any of the four (the 100 m line of 2026-12-03 was withdrawn with the simple break and its constant
+is gone: grep for `clear`, `height_lost`: 0 hits).
+
+*D16-0. Measured first, with the law unchanged.* Before any change, the bench flies the breaks the one law
+already has and prints one table: a 90° break left and right at 100, 150, 200, 250 and 280 km/h from 500 m,
+and at 60 m from 150 and 200 km/h. Per break: seconds to the heading band, seconds at 35° of bank or more,
+the bank's top, the height's lowest, the speed's lowest and highest, the collective's top, control left's
+lowest, the largest pitch rate, the rotor RPM's lowest. Stepped through the law and the toy, not reckoned
+(architect memory: a turn's timing is stepped, not divided). Recorded as the base every later item is
+compared with. **Reckoned, to be replaced by that table:** a 40° bank turns 11.3 °/s at 150 km/h, 8.5 °/s
+at 200 km/h and 6.8 °/s at 250 km/h, and the roll-in takes 4.5 s and 3.5 s at 150 and 200 km/h (bench,
+1.14), so 90° is about 12 s, 14 s and 17 s; 150 to 200 km/h takes about 10 s at the ordinary pace, so the
+speed and the heading arrive about together from 150 km/h, and from 100 km/h the heading arrives first, at
+about 145 km/h.
+
+*D16-1. The break's speed goal (answer 2: "always accelerate to 200 km/h, if below it. If faster, keep
+current speed").* `law_break_goal` gets the present IAS as one more argument, from the one law's call only:
+
+```
+speed goal of a break = clamp( max(break_speed_goal_kmh, IAS now), 0, limits.max_ias_kmh )      km/h
+```
+
+written when the message carries no speed of its own and it differs from the stored goal by more than
+0.5 km/h; written to the desired state in the same frame, its stamp taken as applied (as built for the
+200 km/h case, `flight_control.lua:5402` to `:5421`). So: called at 120 km/h, 200 km/h; at 230 km/h, 230
+km/h; at 290 km/h, 280 km/h (the bound of D13-1, slowly, as any speed above it). **A speed he was still
+changing toward is replaced** (called at 220 km/h on the way to a spoken 250 km/h: he holds 220 km/h):
+that is the answer's words, and it is asked back as U110. **Missing or non-finite IAS:** the argument reads
+as absent and the function does what it does today (200 km/h only when the stored goal is lower). Today's
+law passes no IAS, so its break is unchanged, bit for bit.
+
+How the speed-up and the turn share the time: they do not take turns. Both are smooth changes of the same
+generator, started in the same step, each at its own pace (the heading at the break pace, the speed at the
+ordinary one), and the sharing of 1.4 acts only if lift is short. Under 80 km/h the content is Stage 7's
+(the heading plan's top rate blends toward the hover turn's 8 °/s, the bank toward the drift hold), so a
+break from the hover is a pedal turn that becomes a banked turn as the speed comes; nothing is added for it.
+
+***Decision REVISED 2026-12-14 (amendment 16), of the simple break's "a goal of this or more is left
+alone" (`flight_profile.lua:349`), for the one law only.*** What forced it: answer 2.
+
+*D16-2. Height to spare, one pure function.* `M.break_spare(h, w, goal, sink_room, cfg, limits)` returns a
+number from 0 (none) to 1 (plenty). `h` is the height above ground, `w` the vertical speed, `goal` the
+break's height goal above ground.
+
+```
+firm   = max( floor in force, min(break_clear_agl_m, goal × (1 − deviation_frac)) )     the break's firm line (D16-4)
+L      = max( firm, goal − break_loss_max_m )                                           where the spare ends
+need   = w² / (2 × (h − L))  when sinking, else 0                                        m/s², to stop at L
+s_h    = 0 when h ≤ L, else 1 − clamp( need / break_arrest_mps2, 0, 1 )
+spare  = min( s_h, sink_room )
+```
+
+- The spare ends at the nearer of two lines: the firm line under him, and 100 m under the height he had
+  (the gentle limit: *"100-150 range is acceptable, 200 is getting to be quite a lot"*).
+- It is measured by stopping, not by distance (architect memory: a height limit's onset is stopping-distance
+  arithmetic). `break_arrest_mps2` **1.7 m/s²** is the arrest the pilot flew on the same sink (**measured**,
+  explore notes of 2026-12-03); range 0.5 to 3.0. **Reckoned:** sinking 8 m/s the spare is gone 19 m above
+  `L`, so a break from 300 m keeps its bank until about 81 m are lost; at 4 m/s, until about 95 m.
+- `sink_room` is the pedal line's own function (`M.sink_room`, D14-7) read against the height plan's sink
+  bound by speed (8 m/s from 80 km/h up): the spare closes over the last 0.5 m/s before the bound. So height
+  is given at no more than the routine sink, by the same function that bounds it elsewhere (U112).
+- **Missing or non-finite** `h`, `w`, `goal` (or a goal not above ground: a barometric goal spoken
+  mid-break), `break_arrest_mps2`, `break_loss_max_m`, or `break_spare` off: spare is **0**. Unknown height
+  is never read as height to spare; the break then shares as the ordinary turn does. A non-finite
+  `break_clear_agl_m` leaves the firm line at the floor in force.
+- Computed each step, stored only as the trace value `ol_spare`.
+
+*D16-3. The break's row of the slack table (answer 1: "altitude gives first, if there is altitude to spare.
+Bank second.").* In `slack_targets`, while the break marker is set and the floor's need does not bind:
+
+| What is asked | Slack in a break | As built |
+|---|---|---|
+| The turn (bank) | `1 − spare` | 1 (U65: bank first) |
+| The height's upward correction | `spare + (1 − spare) × the ordinary value` (a change in progress 1; a held height the unused share of its 10 %) | the ordinary value |
+| The speed, speeding up to 200 km/h or held | 0 | 0 only while under 200 km/h; a held speed lent its 10 % |
+| With the floor's or the ground's need binding | as built: the height 0, the bank and the speed 1 (a speed-up the ground asks to keep, and one the pedal needs, still 0) | same |
+
+The stored slack values move toward these at `slack_rate_per_s` as built, so nothing steps when a break
+begins, ends, or the spare runs out. Outside a break the table is as built, bit for bit.
+
+How this gives the order, with no rule for it. With lift short and spare 1, the bank and the speed keep
+their wanted acceleration and the height's correction is shared away: the collective stands at whatever its
+lines allow, the lift vector stays banked, and he sinks. The bank limit stays 40°, so a shorter lift is not
+answered with more bank; the turn is a little slower than the plan's and the heading plan waits for him by
+its lead bound, as any plan does (1.2). As the spare falls the height's correction comes back and the bank
+begins to give, in proportion. With the spare gone the bank gives fully and the height is held as in an
+ordinary turn. The bank comes back only as lift does, and near the line the spare is still small, so it
+does not ease and return in a cycle (the second raise of sortie 15 came from exactly that return).
+
+Why the collective's raise is safe here: nothing in this row asks for it. The raise is the lift row's,
+bounded by control left, the rotor line and the pace as in all flight, with the expected stick and pedal
+going in with it (1.7a). When those lines stop the raise, the break spends height instead of control, which
+is the user's ranking (limits and controllability, then a protective need, then the routine profile) and
+his own technique (*"A break is allowed to sink because turn rate is prioritized"*).
+
+***Decision REVISED 2026-12-14 (amendment 16), of U65 and 1.4's rows "A turn in progress ... in a break 1
+(U65: bank gives first)" and "Break acceleration toward 200: 0 while under 200".*** What forced it:
+answers 1 and 2. This is the re-examination the user asked for on 2026-12-04.
+
+*D16-4. Both floors hold (answer 3: "both").* `floor_in_force` (`:918`), read by the floor's need under him
+and by the need from the ground ahead (`:1979`), gets one more term while the break marker is set and the
+height goal is above ground:
+
+```
+floor in force in a break = max( the floor in force as built, min(break_clear_agl_m, goal × (1 − deviation_frac)) )
+```
+
+- **Called at about 111 m or higher:** the firm line is **100 m** (the user: *"keep 100 m as the ground
+  clearance in a break to avoid potential buildings and such"*). The floor's own 5 % dip tolerance applies
+  as to every floor: the arrest ends by 95 m.
+- **Called lower:** the firm line is the bottom of the 10 % band of the height he had (72 m for 80 m, 54 m
+  for 60 m), never under the ordinary floor. He does not climb to 100 m first, and a break at 80 m does not
+  get a protective line inside the band he is allowed anyway. Asked as U111; the other way (only the
+  ordinary floor under 100 m) is one line less.
+- **The ordinary floor line holds too, by construction:** the term only ever raises the floor in force.
+- The floor's need stays what it is: the acceleration that stops the present sink at the line, exempt from
+  pace and from nothing else, flown through the same solve under the same control bounds. So the break's
+  clearance is a protection as an input, not a break rule. The ground ahead reads the same value, so a break
+  toward rising ground is bounded by the same need (amendment 9's second-order note).
+- **The low break at 60 m** (the strict xfail on `main`, 47.31 m against 47.5 m, on today's law). On the one
+  law: test (dj) flies the same break. Its firm line is 51.3 m, 3.8 m above the ordinary one, the floor's
+  need stops the sink there, and the bank gives before it. (Most of that dip in today's law was the 150 to
+  200 km/h speed-up, 49.15 m with no turn at all; (de) prints what the one law does with it.)
+  **Today's law and its xfail are not changed**: the xfail goes with today's law in Stage 8. If (dj) still
+  reads under 47.5 m after D16-2 to D16-4, it comes back to the Architect with the bench's numbers; it is
+  not tuned away on the toy and not accepted.
+- A non-finite `break_clear_agl_m` or goal, or a goal not above ground: the floor in force as built.
+
+*D16-5. Roll-out holds the end state (answer 4: "hold the state at end of break").* As built the height
+goal stays the entry height (U62), so after a break that spent height he would climb back. Changed, in the
+seam (`flight_control.lua`, the one law only):
+
+- **When:** the break marker goes from set to clear while the law keeps flying: the heading came inside its
+  band (`:6163`, where the settled heading is already written back), or a new heading or turn command ended
+  the break (`apply_desired_changes_to_law`). Not at a hand-back or a park (the law state is gone).
+- **What:** if the height goal is still the one the break itself set, the goal becomes
+  `max(law_stopping_height(h, w, alt_accel_cap_mps2), the floor in force)`, above ground: the height at
+  which the sink he has can be stopped, the take's own formula (`:1218`), so the plan levels off and does
+  not come back up. It goes to the law by `law_apply_goal` (the height plan is carried, only its goal
+  moves) and to the desired state in the same frame, stamp taken as applied.
+- **"Still the break's own":** the seam keeps the stamp of the height the break wrote
+  (`fc_break_stamp_alt`). A height spoken during the break has a newer stamp and is left alone (the old
+  trap: a value spoken mid-break was overwritten). A break whose message carried a height wrote none.
+- **Speed:** the break's speed goal stands. Called under 200 km/h and the heading reached first, he carries
+  on to 200 km/h at the ordinary pace and holds it (U109). Called faster, he holds the entry speed.
+- **Heading:** as built.
+- **A break called during a break** sets the height he has now by `law_break_goal` as built, so breaks in a
+  row never climb back between them.
+- **Missing or non-finite** `h` or `w` at that moment: no height is written and the goal stands (no
+  invented value); the next break or command sets one.
+
+***Decision REVISED 2026-12-14 (amendment 16), of U62 ("the height and speed goals stand" at a break's
+end), for the height, in the one law only.*** What forced it: answer 4, and D16-3 (a break may now end
+lower than it began).
+
+*D16-6. Constants, keys, trace.* New in `flight_profile.lua` under `one_law`, each with its bounds and a
+comment in the profile's own pattern: `break_clear_agl_m` 100 m (50 to 200; the user's number);
+`break_loss_max_m` 100 m (50 to 200; the user's *"about 100 m"*); `break_arrest_mps2` 1.7 m/s² (0.5 to
+3.0; measured, hand-flown); `break_spare` 1 (0 is the break as built before this amendment, for the bench
+difference). All four are in-flight keys (testing aid). Trace: `ol_spare`, `ol_floor_f` (the floor in
+force, m), and the existing `ol_a_need`, slack values, `ol_lim`. The replay tool passes the new fields.
+
+*D16-7. Testing aids (light path, main loop, before the card).* (1) An in-flight key `lift_short_test`
+(0 off; 0.1 to 0.4): the collective's top is read that much lower by the collective's lines, so a power
+shortage can be provoked at 600 m in calm air, as `ped_stop_test` provokes the pedal line. Cleared at every
+take. (2) The debug tool sends a break through the voice path and prints, per break: seconds to the band,
+the bank's top and its overshoot, the height at the call, the lowest and at 20 s after the end, the speed's
+lowest and highest, the collective's top, control left's lowest, the largest pitch rate and nose swing,
+pedal left's lowest, the rotor RPM's lowest, `ol_spare`'s lowest. (3) A guard for the card: control left
+under 0.4 ends the row and the card (amendment 3's rule).
+
+*Checked while designing, for the Implementer to confirm by grep before building:* nothing in body-layer
+speaks on the height being out of its band (`in_band_altitude` is read into the status,
+`belief/flight_control.py:519`; no line was found keyed to it). If a line is found, it must not fire for a
+break that is spending height on purpose, and that comes back as a question.
+
+**(4) Co-moving fields**
+
+Step 6a's trigger fires: the break marker is written from outside (a command) and cleared inside (in
+band), and the goals, the bank limit, the pace row, the slack row and now the floor in force follow it.
+Built from the writers (`grep -n 'rate_override_deg_s *=' Petrobrain/*.lua`: `flight_control.lua:1008`,
+`:1029`, `:1359`, `:3803`; `flight_law_one.lua:1696`, `:2479`), the writers of the height goal
+(`flight_control.lua:1032`, `:1094`, `:1330`; `flight_law_one.lua:1697`), of the applied stamps
+(`flight_control.lua:5380`, `:5388`, `:5417`, `:5418`, `:5629`, `:6041`, `:6145`, `:6673`) and every
+`fc_law = ` site (`:5422`, `:5623`, `:5821`, `:5978`, `:6028`, `:6123`, `:6324`, `:6352`, `:6667`).
+**The Implementer greps all four again before building and adds any site this table missed.**
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `rate_override_deg_s` (the break marker) | external (a break; a heading or turn command); internal (in band) | break begins | the bank limit, the heading row, the slack row's targets and the floor in force all read it in the same step; no second field records "in a break" |
+| `rate_override_deg_s` | internal | heading in band | nil in that step; the height re-aim (D16-5) is applied by the seam in the same frame |
+| `rate_override_deg_s` | external | a heading or turn command during a break | nil (as built); the height re-aim runs after `law_apply_goal`, unless that same command is a break |
+| `alt_goal_m`, `alt_goal_ref`, `desired.alt_m` | external (a height; a break); **new: the seam at a break's end** | break ends, the break's stamp still the latest | the stopping height, not under the floor in force, above ground; law and desired state the same value in the same frame; the height plan carried, not rebuilt |
+| `alt_goal_m`, `desired.alt_m` | external | break ends after a height was spoken during it | unchanged: the spoken height |
+| `fc_break_stamp_alt` (new, `flight_control.lua`) | internal | a break writes its height | the stamp of that write |
+| `fc_break_stamp_alt` | internal | break ends (either way); take; every clear of `fc_law` (five sites); the two stamp resets (`:5629`, `:6673`) | nil |
+| `speed_goal_mps`, `desired.ias_kmh` | external; the seam at a break's start | break begins with no speed in the message | `max(200 km/h, IAS now)`, at most 280 km/h, same frame in both, stamp taken as applied; with no finite IAS, as built |
+| `speed_goal_mps`, `desired.ias_kmh` | | break ends | unchanged |
+| stored slack values | internal | break begins, ends; spare changes; a need binds or releases | move toward the row's targets at 2.0 /s; never rebuilt |
+| floor in force (not stored) | internal, each step | break begins or ends | a function of the marker and the goal; the floor's need may appear in the step a break begins while sinking near the line, and is flown inside the controls' own paces |
+| heading, speed and height plans | internal | break begins, ends, the height re-aim | carried, never rebuilt; only a goal or a row moves |
+| a standing break carried through an unpark (`:6028`) | internal | unpark | as built: it is applied without `law_break_goal`, so it has no break stamp and its height is not re-aimed at the end (a risk, (9)) |
+
+**(5) Tests**
+
+The toy gains one option, sanity only: a collective top (`c_top`) that the lines read, for a shortage; and
+it is flown with its bank's cost in lift as it already has (the load times the cosine). Each closed loop is
+run on the toy before its assertions are written.
+
+- **(de) the base table** (D16-0): printed and recorded with the law unchanged; nothing asserted.
+- **(df) `M.break_spare`:** 1 when level and above the lines; 0 at or under `L`; the reckoned points
+  (8 m/s: gone 19 m above `L`; 4 m/s: 4.7 m); the nearer of the two lines wins; closes with the sink room;
+  0 for each missing or non-finite input, for a barometric goal, and with `break_spare` 0.
+- **(dg) the row:** in a break with spare 1: bank 0, height 1, speed 0; with spare 0: bank 1, height its
+  ordinary value, speed 0; with the floor's need binding: as built. The stored values never move faster
+  than 2.0 /s through a break's start, its end and the spare running out. Outside a break: the digest (cl)
+  bit for bit.
+- **(dh) power short at height** (toy, `c_top` set so a 40° turn at 200 km/h cannot be held level, from
+  500 m; left and right): the bank stays at 35° or more while height is given; the sink never passes the
+  routine bound by more than 0.5 m/s; no more than 100 m are lost plus the stopping margin the bench
+  prints; then the bank eases and the height holds; the speed never falls more than 3 % under the break's
+  goal; control left stays above 0.4; the bank never passes 45°. **Counterfactual** (`break_spare` 0): the
+  bank eases at once and no height is given.
+- **(di) the clearance:** the same shortage from 150 m: never under 95 m. Called at 105 m sinking 5 m/s:
+  no control moves more than its bound in a step, never under the line by more than the bench's base case
+  for the ordinary floor (test (y)).
+- **(dj) the low break:** at 60 m from 150 and from 200 km/h, left and right, the bank's cost on: the
+  lowest height is at or above 47.5 m, and inside 10 % of 60 m at 20 s after the end. The one law's version
+  of `test_a_break_at_60_m_stays_above_the_ordinary_floor_line`; no xfail. Also from 100 km/h, printed.
+- **(dk) the speed goal:** called at 120 km/h: 200 km/h in the law and the desired state the same frame,
+  stamp applied, not applied back the next frame. At 230 km/h with 250 km/h stored: 230 km/h. At 290 km/h:
+  280 km/h. A speed in the message: left alone. IAS missing or NaN: as built. Through today's law: bit for
+  bit (the seam tests).
+- **(dl) the roll-out:** a break that lost 60 m ends: the height goal is the stopping height, in the law
+  and the desired state the same frame; 30 s later he is within 10 % of it and has not climbed more than
+  10 m; a height spoken mid-break is kept; a heading command mid-break re-aims the same way; a break called
+  mid-break takes the height he has; with `h` or `w` missing nothing is written; called at 120 km/h for
+  30°, the speed still goes to 200 km/h after the heading is reached. Through today's law: unchanged.
+- **(dm) the regime of 1.13, the gate before the card** ((o4) P1 again with the values the cards tuned,
+  amendment 3): a 40° break at 200, 250 and 280 km/h, left and right, on both settings of the toy's
+  unstable nose (1.04 s at 0.92, measured; 0.65 s at 0.96, inferred): control left stays above 0.4, the
+  nose inside ±20°, no hand-back. **A case that does not pass comes back to the user before anything
+  flies.**
+- **(dn) in a row, and calm both ways:** left, right, left at 200 km/h, each called as the last one ends;
+  one reversed mid-turn (D15-5: the heading plan turns round); with the toy's pedal-moved nose on. No swing
+  that keeps its size in pitch or bank; the left and the right break differ by no more than the bench
+  prints for an ordinary turn's left and right.
+- **(do) from slow:** called at 60 km/h and in the hover: every command finite, the pedal never past its
+  stop, the speed-up for control and the pedal line as built, 200 km/h reached. Sanity, not a timing.
+- **(cl) the digest:** every case with no break in it is bit for bit. Cases with a break that change are
+  listed with their difference.
+
+Build order: (de) first, alone. D16-2 with (df); D16-3 with (dg), (dh); D16-4 with (di), (dj); D16-1 with
+(dk); D16-5 with (dl); D16-6; then (dm), (dn), (do); the replay tool; D16-7 by the main loop. The Reviewer
+runs on the batch; plan-aligner checks 1.27 against the four answers, OL16 and OL11, and as a whole with
+amendments 9, 10, 13 to 15 (what now moves a height goal, a speed goal, and the floor in force).
+Performance, security, DoD and the merge stay once for the whole one-law change (user, 2026-12-04).
+
+**(6) Card 13**
+
+Branch `feature/bl-b154-one-law`: `git checkout feature/bl-b154-one-law` in the root. Mission started
+**with** the flag file. Air start, the sea or flat ground, calm, SAU off. Flown by the main loop through the
+debug API, the user in the cockpit; the user's rows are marked. Slowest first (amendment 3). Rows 1 to 6 at
+**600 m above ground**. Every break is 90° unless the row says otherwise, and every row prints D16-7's
+list.
+
+| Row | Flown | Go |
+|---|---|---|
+| 1 | 150 km/h: break right; settle 20 s; break left | bank 35° to 45°, no swing in pitch or bank that keeps its size, the nose within ±20° and moving no faster than 6 °/s; height within 10 %; 200 km/h reached and held; at the end the heading within 2° inside 10 s of roll-out; **left and right alike** (seconds to the band within 15 % of each other, the same peaks within the printed spread); control left never under 0.4 |
+| 2 | 200 km/h: break right; break left | as row 1; speed never under 190 km/h |
+| 3 | 250 km/h: break right; break left (the regime of 1.13) | as row 1; speed 240 to 260 km/h throughout (he keeps 250 km/h); the collective's top, the pitch rate and control left read against (dm) |
+| 4 | 200 km/h: break left, break right, break left, each called as the last one ends; then a break left reversed to a break right mid-turn | as row 1 for each; no growth from one to the next; the reversal turns round without a wait |
+| 5 | 100 km/h: break left; then from 280 km/h (say "speed 280", hold 20 s): break right | 100 km/h: he speeds up to 200 km/h, pedal left never under 0.05 for more than 1 s (D12-1 is parked here), heading reached, then 200 km/h reached. 280 km/h: the speed goal never above 280 km/h; as row 3 |
+| 6 Power short, provoked | 200 km/h; `lift_short_test` set from the bench's value so a 40° turn cannot be held level; break left 180° ("break away"); then `lift_short_test 0` | **height gives first**: the bank stays 35° or more while he sinks; sink never over 8.5 m/s; no more than 100 m lost plus the bench's stopping margin; then the bank eases and he holds; the speed never under 190 km/h; at the end he holds the height he has and does **not** climb back (within 10 % of it 30 s later); nothing oscillates |
+| 7 Toward rising ground | card 8's leg off Polis, 200 km/h, 300 m over the sea: break toward the ridge | the ground's need is the same input as on card 8: never under the break's clearance over the ground he crosses; the bank eases for ground if it must; read: the climb the plan asks (it may ask 12 m/s, amendment 10) |
+| 8 **Low breaks, the user's hand near the controls** (under the tool's 300 m guard, the user's to call off) | over the sea: (a) 150 m, 200 km/h, break left; (b) 60 m, 200 km/h, break right; (c) 60 m, 150 km/h, break left; (d) 60 m, 250 km/h, break right (U114) | (a) never under 95 m; (b) to (d) never under 47.5 m, height inside 10 % of 60 m at the end; otherwise as row 1 |
+| 9 **The user's row** | front seat: call three breaks of your own, any speed from 100 to 280 km/h | your words: is this the break you want, left and right, alone and in a row? Written to `docs/acceptance/` |
+
+*Guards.* The tool's own (nose beyond ±30°, bank beyond 60°, under 300 m above ground except row 8; a
+manoeuvre starts only settled); control left under 0.4 ends the card; the law's own hand-backs stay behind
+them. A row that misses its go ends the card. When the card is done the tool hands back and stops the
+recorder by itself (user, 2026-12-06). Before the take the main loop reads the trace's `law` and stops if it
+is not `one`.
+
+*What the card closes.* Stage 5, and with it `[[BL-B150]]` (the fast break, the right-break wobble of
+`[[BL-B146]]` folded into it, the 100 m of height, the roll-out).
+
+**(7) Affected modules and files**
+
+- `aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua`: new `M.break_spare`; `floor_in_force` (the
+  break's term; it gets the profile); `slack_targets` (the break's row; it gets the spare); `step_wanted`
+  (computes the spare, passes it); the trace. The locals budget is counted (`[[BL-B151]]`).
+- `aircraft-layer/dcs-export/Petrobrain/flight_control.lua`, shared code, the one law's path only:
+  `law_break_goal` (one optional argument); `apply_desired_changes_to_law` and the settle site at `:6163`
+  (the height re-aim); one new module local `fc_break_stamp_alt` and its clears. **Today's law's output is
+  not changed**; the seam's bit-for-bit tests prove it.
+- `flight_profile.lua` (four constants), `debug_api.lua` (their keys and `lift_short_test`, testing aid).
+- `aircraft-layer/tests/one_law_toy.lua`, `test_flight_law_one_lua.py`,
+  `test_flight_control_one_law_seam.py`, `tools/replay_one_law.py`.
+- `body-layer/tools/flight_test.py` (the break rows' print-out and the control-left guard; testing aid).
+- **Not touched:** body-layer's rules and voice (the break words, `BREAK_TURN_RATE_DEG_S`, the readback),
+  the wire, today's law and its tests (the strict xfail included), world-model.
+
+**(8) Invariants**
+
+- **Sane values, always.** The ranking is kept by construction: the collective's lines (limits and
+  controllability) bound the lift before the sharing sees it; the floors and the ground ahead (protective)
+  enter as the need, above the break's row; the break's own content (routine) is targets and a slack row.
+  A need is real: unknown height is no spare; the break's clearance is a floor only for a break whose
+  height goal is above ground. Every new number names its source (D16-6).
+- **One law.** No break mode, no break rule: one pure function, one row of the existing "when" table, one
+  term in the existing floor, two goal writes in the seam. Protections are inputs.
+- **Actions, params, "when".** `M.break_spare` is a state param (a named read-only query with a declared
+  range); the slack row is the "when", kept in `slack_targets`; the seam's goal writes are the action.
+- **Tunables.** Outside body-layer the tuning loader does not exist; the four constants follow the law's
+  own profile pattern (bounds, comment, in-flight key), as every one-law constant does.
+- **Today's law is not changed.** Single-player, LAN only. Code owns the facts: the goals the law changes
+  are written to the desired state, which is what the status and the readback read.
+
+**(9) Risks, unknowns, second-order effect**
+
+- **Nothing here is benched.** The times in D16-0 and the onsets in D16-2 are reckoned. (de) replaces them
+  before anything else is built, and a table that disagrees with this section comes back before D16-2.
+- **The toy is not the aircraft with the collective at its top under 1.3 g.** (dm) rests on one flight's
+  growth and one flight's prevention (1.13). The card goes slowest first and control left under 0.4 ends
+  it. This is the regime of sortie 15.
+- **A real power shortage in a break has never been flown on the one law.** Row 6 provokes it with a test
+  key at 600 m; a real one (heavy, hot, a break out of a full climb) may bring the rotor line and the
+  control-left line in together, which the key does not reproduce.
+- **With the bank at its limit and less lift, the turn is slower than the plan's** and the heading plan
+  waits. A break that spends height therefore takes longer; (dh) prints by how much.
+- **The floor in force steps when a break begins** (50 m to as much as 100 m). Called sinking just above
+  the new line, the need appears in one step; the controls still move at their paces ((di)).
+- **U111's firm line under 111 m is this pass's reading**, not the user's words; it is one line to remove.
+- **`break_arrest_mps2` 1.7 m/s² is one hand-flown arrest.** Too large and the bank gives late and the firm
+  line does the stopping (protective, the speed lends); too small and the bank gives early (the fault of
+  the 2026-12-03 design, 23 m lost). `ol_spare` and `ol_a_need` on row 6 say which.
+- **A break at 100 km/h has no pedal bound** (D12-1 parked). Row 5 reads pedal left; the tool's pedal
+  guard ends the row.
+- **A break parked and unparked mid-turn** is applied without `law_break_goal` and gets no re-aim at its
+  end (as built; not flown, not changed here).
+- **A break replaces a speed he was still changing toward** (U110).
+- **Wind, weight and density** are not on the card (the user: ignore weather).
+- **Second-order.** Stage 8 deletes today's law, and with it `law_break_goal`'s no-IAS branch, the simple
+  break's tests and the strict xfail; the OL21 table's break rows are re-flown from card 13. Stage 6a (the
+  SAU) reads rows 1 to 3 for any swing at rest after a roll-out. `[[BL-B150]]` and `[[BL-B146]]` close on
+  card 13. An attack-run alignment built later on mode 1 inherits "break away" with a defined end state
+  (heading, height he has, 200 km/h or more), which is what it will plan its run-in from. Open plans that
+  assume a level break or U62's "goals stand" (`plans/flight-lift-vector/plan.md`, "simple break") are
+  scanned when this merges (process step 10).
+
+**(10) Decisions for the user (amendment 16)**
+
+Already decided by your four answers and built into 1.27, not asked again: height gives first, then bank;
+speed is not given in a break; up to 200 km/h if slower, the present speed if faster; both floors hold; the
+end state is held.
+
+- **U109: A break called under 200 km/h reaches its heading before it reaches 200 km/h (from 100 km/h, at
+  about 145 km/h). Does he carry on to 200 km/h and hold that, or hold the speed he had when the turn
+  ended?** recommend: **carry on to 200 km/h**; why: *"always accelerate to 200 km/h"*, and the break's end
+  state is then the same every time.
+- **U110: A break called while he is still changing speed toward a speed you spoke (at 220 km/h on the way
+  to 250 km/h): he holds 220 km/h and the 250 km/h is dropped. Is that what "keep current speed" means?**
+  recommend: **yes**; why: your words, and speeding up costs the power the turn wants. The other way: a
+  spoken speed above his present one is kept.
+- **U111: A break called under about 110 m above ground: is its firm line 10 % under the height he had
+  (72 m for a break at 80 m, 54 m at 60 m), never under the 50 m floor?** recommend: **yes**; why: he does
+  not climb to 100 m first, the line never sits inside the 10 % he is allowed, and it joins the 100 m line
+  with no step. The other way: under 100 m only the ordinary 50 m floor protects him.
+- **U112: While a break gives height, may he sink faster than the routine 8 m/s?** recommend: **no,
+  8 m/s**; why: it is the bound he has in all flight, and at 8 m/s the stop takes about 19 m. Your
+  hand-flown breaks and the old law sank 10 to 13 m/s; a higher bound is one value if a break then feels
+  held back.
+- **U113: Are Diagrams 19 to 22 the design?** recommend: yes, or mark what is wrong on them.
+- **U114: Card 13's low breaks: 150 m, then 60 m at 200, 150 and 250 km/h, flown by him with your hand near
+  the controls. Do you want the 60 m break at 250 km/h on this card?** recommend: **yes, last**; why: it is
+  the stage table's own row ("a low break at 250"), and rows 1 to 7 will have shown the regime first.
+
 ### 2. What is not a rule any more
 
 By the inventory's section 5 groups (114 rules; the break's own rules already left with the simple break).
@@ -7817,6 +8382,15 @@ runs on it; plan-aligner checks 1.23 against OL15 and as a whole with amendment 
 its guard. Stage 7 (slow flight and hover) follows, then Stage 5. Nothing is added to the in-flight list.
 Performance, security, DoD and the merge stay once for the whole one-law change (user, 2026-12-04).
 
+**Amendment 16, 2026-12-14: Stage 5 is built, and card 13 flies it.** Card 12 closed Stage 7. Row 5's
+build ("the break pace and 40°") is already in the law; the build is 1.27 (3): the bench's base table
+first, with the law unchanged ((de)); then D16-2 to D16-5 with (df) to (dl); D16-1; D16-6; the gate (dm)
+before anything flies; D16-7 by the main loop. Row 5's card is **card 13**, 1.27 (6): amendment 3's order
+and readings kept (slowest first, the highest collective, the pitch rate, control left, the bank's
+overshoot; control left under 0.4 ends the card), the ordinary breaks at 600 m above ground, and added: a
+break at 100 and at 280 km/h, breaks in a row and one reversed, a provoked power shortage, a break toward
+rising ground, the low breaks, the user's own. Stage 6a if a card shows a swing at rest, then Stage 8.
+
 **Measured first, and what blocks on it**
 
 | Measurement | Blocks |
@@ -7840,6 +8414,13 @@ card has it); the slow-flight effect and the pedal's effect (Stage 7). Vibration
 not looked at separately; the step fits' remainders (R² 0.94 to 0.99 for the stick) leave little room for it.
 
 ### Affected Modules / Files
+
+**Amendment 16 (1.27):** listed in 1.27 (7): `flight_law_one.lua` (new `M.break_spare`; `floor_in_force`,
+`slack_targets`, `step_wanted`, the trace), `flight_control.lua` (shared code, the one law's path only:
+`law_break_goal`'s optional IAS, the height re-aim at a break's end, `fc_break_stamp_alt`; today's law's
+output unchanged), `flight_profile.lua` (four constants), `debug_api.lua`, the toy, the one-law tests and
+the seam test, `tools/replay_one_law.py`, `body-layer/tools/flight_test.py` (testing aid). **Not touched:**
+body-layer's rules and voice, the wire, today's law and its tests, world-model.
 
 **Amendment 15 (1.26):** listed in 1.26 (6): `flight_control.lua` (the seam's seed, two lines; today's law
 unchanged), `flight_law_one.lua`, `flight_profile.lua`, `debug_api.lua`, the toy, the one-law tests and the
@@ -8060,6 +8641,11 @@ reading before the card. Then the Reviewer, then the plan check (per amendment a
 
 ### Co-moving Fields
 
+**Amendment 16 (1.27 (4)):** step 6a's trigger fires for the break marker (written by a command, cleared
+inside when the heading is in band): the bank limit, the heading row, the slack row, the floor in force and
+now two goal writes follow it. One new stored value, `fc_break_stamp_alt` in `flight_control.lua`; no new
+field in the law's state. The table, built from the grepped writers, is in 1.27 (4).
+
 **Amendment 15 (1.26 (3)):** no new state field. The rows of 1.25 (4) that change (the `yaw_out` clock's two
 thresholds, `pedal_binding`'s reach into the lift share) are in 1.26 (3).
 
@@ -8270,6 +8856,12 @@ row are functions of the present ground and speeds.
 
 
 ### Risks & Unknowns
+
+**Amendment 16, 2026-12-14 (Stage 5).** 1.27 (9) has the list. The three that matter most: nothing in 1.27
+is benched (its times and onsets are reckoned, and (de) replaces them first); the toy is not the aircraft
+with the collective at its top under 1.3 g, which is the regime of sortie 15 and the one this card enters
+on purpose; and a real power shortage in a break has never flown on the one law (row 6 provokes one with a
+test key).
 
 **Amendment 13, 2026-12-08 (Stage 6).** 1.23 (6) has the list. The two that matter most: the toy is not the
 aircraft at 270 km/h with the collective at its top (one flight measured the pitch-up there and one its
@@ -8603,6 +9195,11 @@ bound at 135 km/h (U102).
 
 ### Second-order effect
 
+**Amendment 16:** card 13 closes `[[BL-B150]]` and the wobble of `[[BL-B146]]`; Stage 8 can then delete
+today's law with its simple-break tests and the strict xfail at 60 m; a later attack-run alignment inherits
+"break away" with a defined end state (the heading, the height he has, 200 km/h or more) to plan from
+(1.27 (9)).
+
 **Amendment 13:** card 11 gives Stage 5 (breaks) its first readings of the nose with the collective at its top
 above 250 km/h and of control left in a descent at speed; Stage 6a (the SAU) reads its holds at 260 and
 270 km/h (1.23 (6)).
@@ -8689,6 +9286,27 @@ while he flies and on at hand-back; no SAU unless a card shows it is needed; wea
   "Unable, not ready." and come with `[[BL-B144]]`, where the four questions today's law cannot answer are
   asked.** recommend: yes; why: today's law, your reference, has none of them, and "speed 0" already holds
   zero ground speed. (1.25 (5).)
+
+**Amendment 16, 2026-12-14 (open).** Already decided by the user's four answers of 2026-12-14
+(`explore-stage5.md`) and built into 1.27, not asked again: height gives first and bank second; speed is not
+given in a break; up to 200 km/h if slower, the present speed if faster; both floors hold; the end state is
+held. Full text with the other ways in 1.27 (10).
+
+- **U109: A break called under 200 km/h reaches its heading before 200 km/h: does he carry on to 200 km/h,
+  or hold the speed he had when the turn ended?** recommend: carry on to 200 km/h; why: *"always accelerate
+  to 200 km/h"*, and the end state is then the same every time. (1.27 (3) D16-5.)
+- **U110: A break called while he is still changing toward a speed you spoke (220 km/h on the way to
+  250 km/h): he holds 220 km/h and the 250 km/h is dropped?** recommend: yes; why: *"If faster, keep current
+  speed"*, and speeding up costs the power the turn wants. (1.27 (3) D16-1.)
+- **U111: A break called under about 110 m above ground: its firm line is 10 % under the height he had,
+  never under the 50 m floor?** recommend: yes; why: no climb to 100 m first, no protective line inside the
+  10 % he is allowed, and no step where it joins the 100 m line. (1.27 (3) D16-4.)
+- **U112: While a break gives height, the sink stays at the routine 8 m/s at most?** recommend: yes; why:
+  the bound of all flight, and the stop from it takes about 19 m; a higher bound is one value. (1.27 (3)
+  D16-2.)
+- **U113: Are Diagrams 19 to 22 the design?** recommend: yes, or mark what is wrong on them. (1.27 (2).)
+- **U114: The 60 m break at 250 km/h on card 13, last, your hand near the controls?** recommend: yes; why:
+  it is the stage table's own row, flown after rows 1 to 7 have shown the regime. (1.27 (6).)
 
 **Amendment 15 answered 2026-12-14 (user, verbatim):** *"U107 - yes / U108 - yes. Needs flight testing."* So U107 as recommended (the pedal's last 0.05, `ped_margin_floor` 0.0, as built); U108 as recommended (`slip_rest_blend` 1, as built), proven on card 12 (A1 against B1).
 
