@@ -53,21 +53,26 @@ documented on `calibration.py`'s own module docstring:
 - `DELETE .../clicks/<id>` -- undo.
 
 **The runtime fit itself (Stage 2.5, U20)** -- `PUT /api/v1/fits/<terrain>/
-<tier>`: `fit_chart.py build-fit`'s/`navaid-gate`'s own document
-(`chartfit.parse_fit`'s shape), re-validated here rather than trusted
-from the caller (this module stays independently defensive about a
-value that crossed its own HTTP boundary, same convention as `sheets.
-py`'s `_anchor_control`): malformed/non-finite -> 400 `invalid_fit`; a
-body naming a different terrain/tier than the URL -> 400
-`terrain_tier_mismatch`; a claimed `accept_median_m`/`accept_max_m`
-that does not itself clear `chartfit_solve.GATE_MEDIAN_THRESHOLD_M`/
-`GATE_MAX_THRESHOLD_M` -> 409 `gate_not_passed` (this is the one gate
-check the server itself can re-run; it has no access to the taps behind
-a caller's claimed point/sheet counts, so those stay the gate tool's
-own responsibility). On success: atomic write to `--fits-dir`, 200. Per
-U17, a new fit takes effect only at the **next server restart** -- this
-route never hot-swaps a loaded `SheetStore`'s fit. 404 `fits_not_enabled`
-if the server was started with no `--fits-dir`.
+<tier>`: the URL's `terrain`/`tier` are checked against the terrain's own
+known tiers before anything else touches them (same pattern as
+`_handle_tier_info`/`_calibration_store` -- 404 for either one unknown,
+which also closes off a `tier` crafted to climb out of `--fits-dir`,
+e.g. via a Windows backslash). Then `fit_chart.py build-fit`'s/
+`navaid-gate`'s own document (`chartfit.parse_fit`'s shape) is
+re-validated here rather than trusted from the caller (this module stays
+independently defensive about a value that crossed its own HTTP
+boundary, same convention as `sheets.py`'s `_anchor_control`):
+malformed/non-finite -> 400 `invalid_fit`; a body naming a different
+terrain/tier than the URL -> 400 `terrain_tier_mismatch`; a claimed
+`accept_median_m`/`accept_max_m` that does not itself clear
+`chartfit_solve.GATE_MEDIAN_THRESHOLD_M`/`GATE_MAX_THRESHOLD_M` -> 409
+`gate_not_passed` (this is the one gate check the server itself can
+re-run; it has no access to the taps behind a caller's claimed
+point/sheet counts, so those stay the gate tool's own responsibility).
+On success: atomic write to `--fits-dir`, 200. Per U17, a new fit takes
+effect only at the **next server restart** -- this route never
+hot-swaps a loaded `SheetStore`'s fit. 404 `fits_not_enabled` if the
+server was started with no `--fits-dir`.
 
 An optional `warmup.WarmupScheduler` is touched from the tier-info and
 tile handlers -- the two requests that name a specific `(terrain, tier)`
@@ -342,8 +347,19 @@ def _make_handler(
             if fits_dir is None:
                 self._respond_json(404, {"error": "fits_not_enabled"})
                 return
-            if terrain not in terrains:
-                self._respond_json(404, {"error": f"unknown terrain: {terrain}"})
+            # Validate both URL segments against the terrain's own known
+            # tiers before anything else touches them -- same check as
+            # `_handle_tier_info`, and the one that matters here: `tier`
+            # feeds a filesystem path below (`_write_json_atomic`), and an
+            # unknown string (a Windows backslash climb, among others) must
+            # never reach that write. Every sibling route that builds a
+            # path from these segments checks this first; this route must
+            # too, not a second mechanism.
+            index = terrains.get(terrain)
+            if index is None or index.tiles_for_label(tier) is None:
+                self._respond_json(
+                    404, {"error": f"unknown tier {tier!r} for terrain {terrain!r}"}
+                )
                 return
             body = self._read_json_body(FIT_BODY_MAX_BYTES)
             if body is None:

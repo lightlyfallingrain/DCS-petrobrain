@@ -903,7 +903,7 @@
           state.data.navaidGate.forEach(function (ring) {
             var p = toScreen(ring.ringPx);
             // `radiusPx` is chart px (ground-derived, like a mark's own `radius_px` elsewhere in
-            // this project); projecting a second point `radiusPx` chart-px east of centre and
+            // this project); projecting a second point `radiusPx` chart-px south of centre and
             // measuring the screen distance to it is what makes the drawn ring scale with the
             // current zoom, the same way every traced line above already does point by point.
             var edge = toScreen([ring.ringPx[0], ring.ringPx[1] + ring.radiusPx]);

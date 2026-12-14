@@ -2038,3 +2038,48 @@ crossings show most rings centred, but some clearly off: 33N 40E about 1.2 km, 3
 - The held-out check cannot see this: it scores only where a line was traced.
 - **So "the graticule fits to ~23 m" (U21) holds only where lines were traced**, not chart-wide.
   The Damascus and other navaid residuals need re-reading once this is fixed.
+
+### Required fix from `review-stage2-4-6.md`: unvalidated `tier` in `PUT /api/v1/fits/<terrain>/<tier>`
+
+`_handle_put_fit` (`server.py`) checked `terrain` against the known `terrains` dict but never
+checked `tier` against anything, unlike every sibling route (`_handle_tier_info`,
+`_calibration_store`) -- so a `tier` crafted with Windows backslashes (`_API_FITS_RE`'s `[^/]+`
+excludes `/` but not `\`) could reach `_write_json_atomic(fits_dir / f"{terrain}-{tier}.json",
+body)` and climb out of `--fits-dir` on the Windows-hosted server. Fixed by validating both
+segments against the terrain's own known tiers (`index.tiles_for_label(tier) is not None`) before
+anything else touches them -- same pattern, same 404 shape, as `_handle_tier_info` -- before the
+body is even read. Module docstring's own account of this route updated alongside.
+
+- **Fixture change, not just a new test**: `hq_server` (`tests/test_server.py`) only ever
+  discovered one tier (`32m`) for Syria, so `test_put_fit_terrain_tier_mismatch_is_400`'s URL tier
+  (`16m`) was itself unknown rather than merely different -- once `tier` is validated first, that
+  request would now hit the new 404 before ever reaching the mismatch check, changing what an
+  existing, unmodified-in-assertion test exercises. Extended the fixture to also discover `16m`
+  (no fit loaded for it) so the mismatch test still tests a mismatch between two *known* tiers,
+  distinct from the new unknown-tier case. The test's own assertions are untouched; only the
+  fixture grew a second tier, plus one clarifying comment on the test.
+- **Verified the counterfactual**: stashed `server.py`'s fix only (checksum-verified restore
+  afterward, `shasum` before/after matched `ee012a5…`), re-ran the three new traversal/unknown-tier
+  tests -- all three failed with `200` where `404` was expected, confirming they catch the
+  regression; the pre-existing NaN-gate test passed either way, confirming that protection already
+  lived in `chartfit.parse_fit`'s `_is_finite_number` check (and, one layer earlier,
+  `_read_json_body`'s `_reject_json_constants`), not something this fix needed to add.
+- **New tests** (`tests/test_server.py`): `test_put_fit_unknown_tier_is_404`,
+  `test_put_fit_backslash_traversal_tier_raw_is_404` (a literal backslash, confirmed to travel
+  unencoded through `urllib.request` by probing a throwaway `http.server` instance first),
+  `test_put_fit_backslash_traversal_tier_percent_encoded_is_404` (the `%5C` spelling -- this
+  server never calls `unquote` on a matched segment, so it never becomes a real backslash here,
+  but must still 404 as an unknown tier), and `test_put_fit_nan_accept_median_m_is_400` (closing
+  the review brief's other question: non-finite `accept_median_m`/`accept_max_m` were already
+  refused, this just gives it a named test at the route level). All four assert nothing new landed
+  in `fits_dir`.
+- **Also fixed**: `static/calibration.js`'s navaid-gate ring comment said "east" while the code
+  offsets the *y* component (`ring.ringPx[1] + ring.radiusPx`) -- cosmetic, the offset itself is
+  zoom-correct; corrected to "south" (increasing chart-px `y` is down-screen, not sideways).
+- **Checks** (subproject `.venv`, from `raster-chart-viewer/`): `ruff format --check src tests
+  tools` clean (38 files); `ruff check src tests tools` clean (fixed two `RUF059` unused-unpack
+  warnings on the new tests' own `_body` bindings along the way); `mypy --strict src` clean (14
+  files); `mypy --strict tests/test_server.py` clean on its own; `mypy --strict tests tools`
+  shows the same 4 pre-existing, untouched-by-this-change failures the last review already named
+  (`test_warmup.py`/`test_discovery.py`/`test_ddsmip.py`/`test_cache.py`); `pytest tests/ -q` --
+  353 passed, 2 skipped (349 + 4 new); `node --test tests/js/*.test.mjs` -- 324 passed.

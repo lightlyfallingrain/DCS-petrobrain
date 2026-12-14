@@ -85,10 +85,16 @@ def _write_syria_32m_fit(fits_dir: Path) -> None:
 @pytest.fixture
 def hq_server(tmp_path: Path) -> Iterator[RasterChartViewerServer]:
     """Like `running_server`, plus a fitted `Syria`/`32m` so the HQ
-    chart layers routes (plan Stage 3) answer instead of 409."""
+    chart layers routes (plan Stage 3) answer instead of 409. Also
+    discovers a second, genuinely known tier (`16m`, no fit loaded for
+    it) so a `PUT /api/v1/fits` test can exercise a real terrain/tier
+    mismatch between two *known* tiers, distinct from an unknown-tier
+    404 (`tests/test_server.py`'s own `test_put_fit_unknown_tier_is_404`
+    and the two traversal tests below)."""
     dcs_install = tmp_path / "dcs"
     tile_data = build_multi_mip_dds(1024, 11)
-    entries = full_sheet_entries(32, "aa", 0, lambda _x, _z: tile_data)
+    entries = dict(full_sheet_entries(32, "aa", 0, lambda _x, _z: tile_data))
+    entries.update(full_sheet_entries(16, "aa", 0, lambda _x, _z: tile_data))
     build_single_zip_terrain(dcs_install, "Syria", entries)
 
     static_dir = tmp_path / "static"
@@ -680,6 +686,9 @@ def test_put_fit_gate_not_passed_is_409_and_not_written(
 def test_put_fit_terrain_tier_mismatch_is_400(
     hq_server: RasterChartViewerServer,
 ) -> None:
+    # `16m` is a genuinely discovered tier for Syria in this fixture
+    # (not merely absent), so this exercises the mismatch check itself
+    # rather than the unknown-tier 404 the tests below cover.
     status, body = _request(
         hq_server, "PUT", "/api/v1/fits/Syria/16m", body=_fit_body()
     )
@@ -703,6 +712,89 @@ def test_put_fit_unknown_terrain_is_404(hq_server: RasterChartViewerServer) -> N
         body=_fit_body(terrain="Narnia", tier="32m"),
     )
     assert status == 404
+
+
+def test_put_fit_unknown_tier_is_404(
+    hq_server: RasterChartViewerServer, tmp_path: Path
+) -> None:
+    """A `tier` that is not one of Syria's discovered tiers (`16m`,
+    `32m`) must 404 before anything is written -- `review-stage2-4-6.md`'s
+    required fix: the old code only checked `terrain`, so this alone
+    used to reach `parse_fit`/the gate check/the write."""
+    status, _body = _request(
+        hq_server,
+        "PUT",
+        "/api/v1/fits/Syria/999m",
+        body=_fit_body(tier="999m"),
+    )
+    assert status == 404
+    assert sorted(p.name for p in (tmp_path / "fits").iterdir()) == ["syria-32m.json"]
+
+
+def test_put_fit_backslash_traversal_tier_raw_is_404(
+    hq_server: RasterChartViewerServer, tmp_path: Path
+) -> None:
+    """A literal Windows backslash in the URL's `tier` segment -- the
+    path-traversal primitive `review-stage2-4-6.md` found, since
+    `_API_FITS_RE`'s `[^/]+` excludes `/` but not `\\`, and
+    `_write_json_atomic` would `mkdir(parents=True)` along whatever
+    `fits_dir / f"{terrain}-{tier}.json"` resolves to. Confirmed to
+    reach, and fail at, the server unencoded: `urllib.request` sends a
+    literal backslash on the wire unchanged (checked directly against a
+    throwaway `http.server` instance before writing this test)."""
+    malicious_tier = r"x\..\..\..\..\Windows\Tasks\evil"
+    status, _body = _request(
+        hq_server,
+        "PUT",
+        f"/api/v1/fits/Syria/{malicious_tier}",
+        body=_fit_body(tier=malicious_tier),
+    )
+    assert status == 404
+    # Nothing new in `fits_dir` -- on this (Linux) test host `pathlib`
+    # does not treat `\` as a separator, so an unfixed server would
+    # still write one odd-looking file *inside* `fits_dir` rather than
+    # escape it; the fix must mean there is no such file at all, which
+    # is the one guarantee this test can make without a Windows host.
+    assert sorted(p.name for p in (tmp_path / "fits").iterdir()) == ["syria-32m.json"]
+
+
+def test_put_fit_backslash_traversal_tier_percent_encoded_is_404(
+    hq_server: RasterChartViewerServer, tmp_path: Path
+) -> None:
+    """The percent-encoded spelling of the same backslash climb --
+    this server never calls `unquote` on a matched URL segment
+    (`server.py` only ever calls `urlparse(self.path).path`), so the
+    literal `%5C` text never becomes a backslash here; still must 404,
+    since `%5C` is just as absent from Syria's known tiers as the raw
+    form."""
+    malicious_tier = "x%5C..%5C..%5C..%5C..%5CWindows%5CTasks%5Cevil"
+    status, _body = _request(
+        hq_server,
+        "PUT",
+        f"/api/v1/fits/Syria/{malicious_tier}",
+        body=_fit_body(tier=malicious_tier),
+    )
+    assert status == 404
+    assert sorted(p.name for p in (tmp_path / "fits").iterdir()) == ["syria-32m.json"]
+
+
+def test_put_fit_nan_accept_median_m_is_400(
+    hq_server: RasterChartViewerServer,
+) -> None:
+    """`accept_median_m`/`accept_max_m` are compared against a gate
+    threshold with a bare `>` (`_handle_put_fit`); `nan > threshold` is
+    `False`, so a NaN here must never reach that comparison looking like
+    a passing value. `chartfit.parse_fit`'s own `_is_finite_number`
+    check is what actually closes this -- already in place, not part of
+    this batch's fix -- and `_read_json_body`'s `_reject_json_constants`
+    closes it a layer earlier still, before `parse_fit` ever runs."""
+    status, _body = _request(
+        hq_server,
+        "PUT",
+        "/api/v1/fits/Syria/32m",
+        body=_fit_body(accept_median_m=float("nan")),
+    )
+    assert status == 400
 
 
 def test_put_fit_disabled_when_server_has_no_fits_dir(
