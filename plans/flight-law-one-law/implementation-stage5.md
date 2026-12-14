@@ -171,34 +171,149 @@ the tests were written as currently committed:
   holds), and the counterfactual -- nothing spoken -- rolls out to the stopping height, checked
   against `law_stopping_height`'s own formula, not re-derived.
 
+## (dm): the regime of 1.13, the gate before the card
+
+Built by adding five new `_PITCH_UPS` entries (`P1 40 deg break left at 200 km/h`, `P1 40 deg
+break right/left at 250 km/h`, `P1 40 deg break right/left at 280 km/h`; the original 200 km/h
+entry, one direction, stands unchanged) to the existing `test_o4_the_bench_gate`
+parametrization, which already runs every case on both toy nose settings (measured 1.04 s at
+0.92; inferred 0.65 s at 0.96) and asserts the (o4) pass criteria. `c` at 250/280 km/h is `C6`'s
+own value elsewhere in this file (0.50/0.66 -- the values amendment 6's cards tuned); 200 km/h
+keeps flight 1's own measured 0.40.
+
+**Numbers (measured, not tuned; nothing missed its gate):**
+
+| case | setting | min_left | nose range | handback |
+|---|---|---|---|---|
+| 200 km/h (original, one direction) | measured | 0.602 | -3.42 to -1.29 | nil |
+| 200 km/h (original, one direction) | inferred | 0.602 | -3.43 to -1.35 | nil |
+| 200 km/h left | measured | 0.617 | -3.54 to -1.24 | nil |
+| 200 km/h left | inferred | 0.617 | -3.55 to -1.29 | nil |
+| 250 km/h right | measured | 0.599 | -4.92 to -2.93 | nil |
+| 250 km/h right | inferred | 0.599 | -4.92 to -2.97 | nil |
+| 250 km/h left | measured | 0.614 | -4.98 to -2.91 | nil |
+| 250 km/h left | inferred | 0.614 | -4.99 to -2.95 | nil |
+| 280 km/h right | measured | 0.599 | -7.12 to -4.37 | nil |
+| 280 km/h right | inferred | 0.598 | -7.13 to -4.28 | nil |
+| 280 km/h left | measured | 0.614 | -7.13 to -4.41 | nil |
+| 280 km/h left | inferred | 0.614 | -7.14 to -4.35 | nil |
+
+Every case: control left stays well above 0.4 (0.598-0.617), the nose stays well inside ±20°
+(-7.14 to -1.24°), no hand-back anywhere. **Nothing missed its gate; nothing was tuned.**
+
+## (dn): in a row, calm both ways
+
+`TestDn_InARowCalmBothWays`, a raw driver (`_DN_SEQUENCE`, not `T.run_case`, since a new goal is
+issued mid-run from the driver itself): left, right, left at 200 km/h with the toy's pedal-moved
+nose on (`T.YAW_FIT[200]`), each new break set directly on state the moment `state.in_band_
+heading` reads true, the third ("left") reversed to right 3 s into its own turn. Two toy-level
+traps found and fixed before any assertion (see the memory file, item 4 and 5 below).
+
+- No hand-back through the whole 90 s sequence; bank never exceeds 45°.
+- "No swing that keeps its size" is operationalised as **settled**, not literally ringing-free:
+  the pitch and bank ranges over the final 5 s of the run are both under 1° (measured: ~0.0004°
+  and ~0.0001°) -- a genuinely settled state, not a standing oscillation. A stricter per-swing
+  decay check was considered (tracking successive extrema amplitudes) and dropped: each phase
+  transition legitimately re-excites the system, so a whole-run decay check would conflate
+  forcing with ringing: the settled-tail check is the test for "no sustained swing" that does not
+  have this false-positive risk.
+- Left/right asymmetry: the break's own band-time difference (200 km/h, yaw fit on, 14.972 s
+  right vs 13.794 s left = 1.178 s) is checked against a freshly-measured **ordinary** 90°
+  turn's own left/right difference under the same conditions (25.118 s vs 25.536 s = 0.418 s) --
+  the plan names no specific bench figure for "an ordinary turn's left and right" at 200 km/h
+  with the pedal-moved nose on, so this is a first cut (`break_asym < 5 * turn_asym + 0.5`),
+  documented as such rather than invented silently.
+
+## (do): from slow
+
+`TestDo_FromSlow`, reusing amendment 14's own slow-flight harness (`s7`/`hov`, which already
+tracks every field this test needs) rather than building a parallel one. The break's own three
+goals (heading, height, and the speed goal `law_break_goal` itself would write -- the toy drives
+`flight_law_one.lua` directly, never through `flight_control.lua`'s seam, so the speed write has
+to be given by hand here, unlike the seam-level tests) are set on the toy state directly.
+Called at 60 km/h and in the hover, 90 s: `handback == nil`, every command finite, the pedal
+never past its stop (`pmin` 0.070/0.073, both ≥ 0), 200 km/h reached (`ias_end` 200.0/198.2 km/h).
+The speed-up for control did not fire in either case (`fired_n = 0`) -- read as "as built,"
+not asserted either way, since forcing it to fire needs a different scenario and the plan's own
+words for (do) are "sanity, not a timing."
+
+## (cl): the digest
+
+The plan's own words: "every case with no break in it is bit for bit. Cases with a break that
+change are listed with their difference." Built as `plans/flight-law-one-law/bench/
+stage5_digest.lua`: loads the base commit's (`90443027`, this amendment's dispatched base)
+`flight_law_one.lua` alongside the working tree's, runs an identical batch of toy cases through
+both, and diffs every step's output to full precision.
+
+```
+hold 200 km/h, 500 m, 30 s                    bit for bit (789 steps, hb=nil)
+hold 250 km/h, 500 m, 30 s                    bit for bit (789 steps, hb=nil)
+hold 280 km/h, 500 m, 30 s                    bit for bit (789 steps, hb=nil)
+ordinary turn 90 deg at 200 km/h              bit for bit (789 steps, hb=nil)
+climb from level at 275 km/h                  bit for bit (789 steps, hb=nil)
+speed up 150 to 250 km/h                      bit for bit (1053 steps, hb=nil)
+40 deg break left at 200 km/h, 500 m          DIFFERS at step 132 (new hb=nil, old hb=nil)
+40 deg break right at 200 km/h, 500 m         bit for bit (789 steps, hb=nil)
+40 deg break left at 250 km/h, 500 m          DIFFERS at step 76 (new hb=nil, old hb=nil)
+40 deg break left at 60 m (low break)         DIFFERS at step 132 (new hb=nil, old hb=nil)
+```
+
+Every case with no break: **bit for bit**, exactly as the plan requires. Two of the three break
+cases that change differ by a few thousandths in the collective (e.g. 0.882079 vs 0.883554 at
+step 132) -- consistent with D16-3's own change (speed never gives in a break, where before it
+only stopped giving while actively accelerating; at these cases' steady 200/250 km/h, "held
+speed lends its unused 10%" was the pre-amendment behaviour, now zeroed unconditionally). **The
+right-direction 200 km/h case stays bit for bit**, because the toy's own left/right asymmetry
+(the anti-torque/pedal cross-coupling cells are not symmetric) means that case never actually
+invokes `M.share_lift`'s sharing branch at all -- the slack values it carries are inert there,
+so a change to them produces no observable difference. Checked, not assumed: `nx.dbg_share_k`
+read 0 throughout that run. The 60 m low-break case differs for the same reason as the 200 km/h
+left case (same speed/direction, lower height; the dip behaviour itself, per D16-0, does not
+reproduce today's law's defect either way).
+
+## D16-7's main-loop aids (body-layer, `tools/flight_test.py`)
+
+- **(3) The control-left guard**: `Guard._run` now trips on `ol_left < GUARD_CONTROL_LEFT_MIN`
+  (0.4) whenever that field is a number (the one law's own trace field, present only while it
+  flies; absent under today's law, so the check is silently skipped there rather than tripping on
+  a missing value). Confirmed the key: `flight_control.lua`'s `format_trace_line` appends `flight_
+  law_one.trace_fields`'s output to the SAME line the collector's `parse_trace_line` (`aircraft-
+  layer/src/collector/debug_buffer.py`) already parses generically (`key=value` tokens, no fixed
+  allowlist) -- `ol_left` reaches `flight_test.py`'s `latest()` row with no further wiring needed,
+  the same property the replay tool's parser has (noted above for D16-6).
+- **(2) The break manoeuvre and its print-out**: `break left|right|away` (new CLI subcommand),
+  through the voice matcher's real phrases (`config/rules/flight.lua`'s `cbtm_break`/`cbtm_break_
+  away`: "break turn left/right" / "break away"), tracked by a new `_break_poll` helper and
+  printed per D16-7(2)'s own list: the bank's top, the height at the call/lowest/at 20 s after
+  the end, the speed's lowest/highest, the collective's top, control left's lowest, the largest
+  pitch rate, the nose's range, pedal left's lowest, the rotor RPM's lowest, `ol_spare`'s lowest.
+  **One approximation, disclosed in the printed line itself** ("bank-return approximation"):
+  "seconds to the band" has no field of its own on this trace row (`fc_in_band_heading` lives on
+  a different status channel `belief/flight_control.py:518` reads, not the `/debug/trace` row
+  this tool polls) -- approximated as the bank returning under 5° after having passed 25°, which
+  is what a break's own roll-out looks like on this row. Not flown (no live DCS session in this
+  task); the checks below are static (syntax, ruff, mypy) and the full body-layer suite staying
+  green, not a flight of the new subcommand itself.
+
 ## Not built in this pass
 
-- **(dm)** (the regime of 1.13 gate), **(dn)** (in a row, reversed mid-turn), **(do)** (from
-  slow/hover) -- not written. Each needs either the full bank/toy regime already exercised at
-  length in earlier stages (1.13) or a multi-break sequencing scenario; given the size of this
-  amendment already built (six law changes across two files plus 40-odd new tests), these are
-  left for a follow-up pass rather than rushed. **Reported as incomplete, not silently dropped.**
-- Card 13 (the live flight card) and its main-loop testing aids (the debug tool's break print-out,
-  `flight_test.py`'s control-left guard) -- see D16-7 above.
-- The "(cl) the digest" extension for amendment-16 cases is not built as a dedicated new digest
-  harness. Coverage for "outside a break, bit for bit" instead rests on the full regression run
-  (2345 passed, 18 xfailed, zero changed assertions) across every pre-existing test in `aircraft-
-  layer/tests` after every amendment-16 change -- the same evidence a digest would give for the
-  cases this amendment did not touch, without building new recording infrastructure for a case
-  that already stayed green throughout.
+- Card 13 itself (the live flight card document) -- the main loop's, per the coordinator's own
+  instruction.
 
 ## Checks
 
-- `ruff format --check`: pass (after one `ruff format` pass on the three touched/new test files).
-- `ruff check`: pass (four `RUF059`/`F541` findings fixed: unused unpacked names prefixed with
-  `_`, one stray f-string prefix removed).
-- `mypy src` (from `aircraft-layer/`): pass, no issues (34 source files; mypy does not check
-  `tests/` in this subproject's config).
-- `.claude/scripts/fast-tests.sh aircraft-layer`: 2345 passed, 18 xfailed (no regressions; 47
-  more passing tests than the pre-amendment baseline).
-- Full `test_flight_law_one_lua.py` and `test_flight_control_one_law_seam.py` /
-  `test_flight_control_break_roll_out_2026_12_14.py` run directly (not `-m "not slow"`): 591 + 16
-  + 17 passed, 16 xfailed.
+- `ruff format --check`: pass (after `ruff format` passes on the touched/new test files and
+  `tools/flight_test.py`).
+- `ruff check`: pass (four `RUF059`/`F541` findings fixed in the first pass: unused unpacked
+  names prefixed with `_`, one stray f-string prefix removed; `tools/flight_test.py` clean).
+- `mypy src` (from `aircraft-layer/`): pass, no issues.
+- `mypy src` and `mypy tools/flight_test.py` (from `body-layer/`): pass, no issues (103 + 1
+  source files).
+- `.claude/scripts/fast-tests.sh aircraft-layer`: 2360 passed, 18 xfailed (no regressions; 62
+  more passing tests than the pre-amendment baseline, 15 more than the first pass's 2345).
+- `.claude/scripts/fast-tests.sh body-layer`: 2980 passed, 4 xfailed (no regressions; `tools/`
+  has no dedicated test file in this subproject's convention, same as `dbg.py`).
+- Full `test_flight_law_one_lua.py` run directly (not `-m "not slow"`): 606 passed, 16 xfailed.
 
 ## Worktree note
 
