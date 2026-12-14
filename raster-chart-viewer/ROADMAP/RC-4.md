@@ -1,10 +1,11 @@
 # RC-4 — HQ chart layers: a drawing API for sheets HQ lays on the 32m chart
 
-- [ ] **RC-4 — HQ chart layers. A caller (the Mission Interpreter, later) lays a sheet of
+- [x] **RC-4 — HQ chart layers. A caller (the Mission Interpreter, later) lays a sheet of
   transparent film onto the 32m chart through a generic REST API that takes DCS map coordinates.
   It draws circles, lines and text in red, blue or black. The sheet arrives whole, slides on, and
   is then an ordinary layer. Underneath: a shared coordinate library (`dcs-coords`) and a Syria
-  32m chart-pixel <-> DCS x/z fit good to ~100 m.** #status/open
+  32m chart-pixel <-> DCS x/z fit good to ~100 m.** #status/done
+  **Merged 2026-12-14 as `7d07564f`** (`feature/hq-chart-layers`, DoD PASSED).
   Filed 2026-12-10 by user direction, after RC-3's mouse-button stage. *"Use normal workflow for
   this."*
 
