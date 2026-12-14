@@ -7345,6 +7345,10 @@ at 200 km/h and 6.8 °/s at 250 km/h, and the roll-in takes 4.5 s and 3.5 s at 1
 speed and the heading arrive about together from 150 km/h, and from 100 km/h the heading arrives first, at
 about 145 km/h.
 
+**Revised by U110 (2026-12-14, "keep the current set speed goal"): the break keeps the stored speed goal,
+raised to 200 km/h if it is lower; the IAS argument below is used only when no speed goal is stored. See the
+U110 answer in 1.27 (10). The text below is the design as first written.**
+
 *D16-1. The break's speed goal (answer 2: "always accelerate to 200 km/h, if below it. If faster, keep
 current speed").* `law_break_goal` gets the present IAS as one more argument, from the one law's call only:
 
@@ -7707,6 +7711,20 @@ end state is held.
 - **U114: Card 13's low breaks: 150 m, then 60 m at 200, 150 and 250 km/h, flown by him with your hand near
   the controls. Do you want the 60 m break at 250 km/h on this card?** recommend: **yes, last**; why: it is
   the stage table's own row ("a low break at 250"), and rows 1 to 7 will have shown the regime first.
+
+**Amendment 16 answered 2026-12-14 (user, verbatim):** *"U109 - yes / U110 - keep the current set speed goal /
+U111 - as recommended / U112 - limit to normal 8 m/s / U113 - yes / U114 - ok"*.
+
+So U109, U111, U112, U113 and U114 stand as recommended. **U110 is answered the other way, and it revises
+D16-1** (main-loop wording, for the Implementer and plan-aligner to check against the user's words): a break
+keeps the **set speed goal** (the stored goal), not the speed he is at when the break is called. With answer 2,
+the break's speed goal is `clamp(max(break_speed_goal_kmh, stored speed goal), 0, limits.max_ias_kmh)`. That is
+what `law_break_goal` already does today when no IAS is passed (*"200 km/h only when the stored goal is lower"*).
+So D16-1's IAS argument is **not built**, unless there is no stored speed goal at all; in that case it reads
+`max(200 km/h, IAS now)`. Worked: at 220 km/h on the way to a spoken 250 km/h he keeps 250 km/h; with the goal
+set to 230 km/h he keeps 230 km/h; with the goal set to 150 km/h, slowing and at 220 km/h, he goes to 200 km/h
+(answer 2's "always accelerate to 200 km/h, if below it", read against the set goal). Test (dk)'s cases and card
+13's speed reads follow this. Today's law stays bit for bit either way.
 
 ### 2. What is not a rule any more
 
