@@ -1743,6 +1743,36 @@ M.PROFILES["Mi-24P"] = {
         -- pedal line and the speed-up can be provoked with real pedal still
         -- in hand. Set in flight; a take sets it back to 0.
         ped_stop_test = 0.0,
+        -- Amendment 16 (plan 1.27 D16-6, breaks): the break's own clearance,
+        -- loss, arrest and spare switch. "Height to spare" (`M.break_spare`)
+        -- is a pure read of how much height a break may still give before it
+        -- must stop sinking, bounded below by the nearer of these two lines.
+        --
+        -- The firm line under a break, m above ground, never above the
+        -- height he had: the user, verbatim (2026-12-14): "keep 100 m as the
+        -- ground clearance in a break to avoid potential buildings and
+        -- such". Range 50 to 200 (U111, under about 110 m: 10 % under the
+        -- height he had, never under the ordinary 50 m floor).
+        break_clear_agl_m = 100.0,
+        -- How far a break may let the height fall before the spare is gone,
+        -- m: the user, verbatim: "about 100 m". Range 50 to 200.
+        break_loss_max_m = 100.0,
+        -- The arrest a break's height-giving is measured by stopping
+        -- against, m/s^2: the arrest the pilot flew on the same sink
+        -- (measured, hand-flown, explore notes of 2026-12-03). Too large and
+        -- the bank gives late (the firm line does the stopping instead); too
+        -- small and the bank gives early. Range 0.5 to 3.0.
+        break_arrest_mps2 = 1.7,
+        -- Testing aid (the bench difference, D16-0 vs D16-2 to D16-4): 1 is
+        -- the spare as built by this amendment; 0 is the break exactly as it
+        -- flew before it (height never given). Range 0 to 1.
+        break_spare = 1.0,
+        -- Testing aid only, never set here: the collective's top is read
+        -- this much lower by its own lines (0 off), the same shape as
+        -- `ped_stop_test` for the pedal, so a power shortage can be
+        -- provoked in calm air without weight or density altitude. Range 0
+        -- to 0.4. A take sets it back to 0.
+        lift_short_test = 0.0,
     },
 }
 

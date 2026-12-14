@@ -399,6 +399,15 @@ local ONE_LAW_KEYS = {
     yaw_out_fast_s = { 0.0, 1.0 },
     ped_margin_floor = { 0.0, 0.05 },
     slip_rest_blend = { 0, 1 },
+    -- Amendment 16 (plan 1.27 D16-6, breaks), card 13: the break's own
+    -- clearance, loss, arrest and spare switch, and the testing aid
+    -- `lift_short_test` (the collective's top read lower, provoking a power
+    -- shortage; a take sets it back to 0).
+    break_clear_agl_m = { 50.0, 200.0 },
+    break_loss_max_m = { 50.0, 200.0 },
+    break_arrest_mps2 = { 0.5, 3.0 },
+    break_spare = { 0, 1 },
+    lift_short_test = { 0.0, 0.4 },
 }
 
 -- The one value the one law reads from the profile's own top level that a
