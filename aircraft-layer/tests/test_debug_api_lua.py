@@ -595,8 +595,10 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     # `ped_fade_to_kmh`, `yaw_out_s`, `yaw_out_heading_deg`, `yaw_up_accel_mps2`,
     # `hover_yaw_accel_deg_s2`, `ped_stop_test`; its `k_yaw_rate_i` and `k_drift_hold` are
     # top-level values, `ONE_LAW_SHARED_KEYS`), and 3 of amendment 15 (1.26 D15-7:
-    # `yaw_out_fast_s`, `ped_margin_floor`, `slip_rest_blend`).
-    assert len(keys) == 45
+    # `yaw_out_fast_s`, `ped_margin_floor`, `slip_rest_blend`), and 5 of amendment 16 (1.27
+    # D16-6/D16-7: `break_clear_agl_m`, `break_loss_max_m`, `break_arrest_mps2`, `break_spare`,
+    # `lift_short_test`).
+    assert len(keys) == 50
     script = f"""
 local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-24P"].one_law
 for _, name in ipairs({{ {", ".join(repr(k[0]) for k in keys)} }}) do

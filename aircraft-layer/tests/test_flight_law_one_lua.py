@@ -7898,3 +7898,374 @@ print(L.trace_fields(nx), show(nx.beta_rest))
     assert float(out[2 * n - 1].split("=", 1)[1]) == pytest.approx(
         float(out[-1]), abs=1e-4
     )
+
+
+# ---------------------------------------------------------------------------------------------
+# Amendment 16 (plan 1.27, breaks). DCS World video game add-on; nothing here controls real
+# hardware. Test (de) is the base table (D16-0), printed with the law unchanged, nothing
+# asserted; (df) to (dj) exercise D16-1 to D16-4 on the toy, each run closed-loop before its
+# assertions were written (implementation-stage5.md has the bench run this matches).
+# ---------------------------------------------------------------------------------------------
+
+
+#: A 90 deg break (`dir` 1 left, -1 right) from level flight, flown on the toy via `T.run_case`.
+#: `goal` is inlined so `target` (the settled heading) is visible to `on_step`.
+_BREAK_GOAL = """
+local target = nil
+local function goal(st, p)
+    target = (p.psi - ({dir}) * 90.0) % 360.0
+    st.heading_goal_deg = target
+    st.rate_override_deg_s = -({dir}) * 40.0
+    st.alt_goal_m = p.h
+    return st
+end
+local function wrap180(d)
+    d = d % 360.0
+    if d > 180.0 then d = d - 360.0 end
+    return d
+end
+"""
+
+
+def test_de_the_base_table_law_unchanged() -> None:
+    """(de), D16-0: printed, with the law unchanged -- nothing asserted. The full table (90 deg
+    breaks at 100 to 280 km/h from 500 m, and at 60 m from 150/200 km/h, left and right) is
+    `plans/flight-law-one-law/bench/stage5_breaks.lua` (run via `luajit` from the repo root);
+    this is a quick in-suite sample so the base table stays reproducible from the test run
+    itself."""
+    for v_kmh in (150, 200, 250):
+        for direction in (1, -1):
+            out = _run(
+                _BREAK_GOAL.format(dir=direction)
+                + f"""
+local hmin, bankmax, band_t = 1e9, 0.0, nil
+local r = T.run_case(L, S, P, {{ v_kmh = {v_kmh}, c = 0.4, h_m = 500.0 }}, goal, 15.0,
+    function(p, st, cmd)
+        hmin = math.min(hmin, p.h)
+        bankmax = math.max(bankmax, math.abs(p.phi))
+        if band_t == nil and math.abs(wrap180(p.psi - target)) <= 5.0 then band_t = p.t end
+    end)
+print(string.format("v={v_kmh} dir={direction} hb=%s band_t=%s bank_max=%.2f h_min=%.2f",
+    tostring(r.handback), tostring(band_t), bankmax, hmin))
+"""
+            )
+            # Nothing asserted (D16-0's own rule): the law is unchanged here, and the full
+            # table lives in the bench script. This only confirms the scenario runs.
+            assert out, out
+
+
+def _break_spare(
+    h: str, w: str, goal: str, room: str = "1.0", cfg: str = "CFG"
+) -> float | None:
+    out = _run(f"print(show(L.break_spare({h}, {w}, {goal}, {room}, {cfg}, LIMITS)))")
+    return _num(out[0])
+
+
+class TestDf_BreakSpare:
+    """(df), D16-2: `M.break_spare` -- height to spare in a break, 0 (none) to 1 (plenty)."""
+
+    def test_level_above_the_lines_is_full_spare(self) -> None:
+        assert _break_spare("500.0", "0.0", "400.0") == pytest.approx(1.0)
+
+    def test_8_mps_gone_19_m_above_l_reckoned(self) -> None:
+        """The plan's own reckoning: sinking 8 m/s the spare is gone 19 m above `L`. With the
+        shipped constants and a 400 m goal, `L = max(100, 400 - 100) = 300`."""
+        spare_at_19 = _break_spare("319.0", "-8.0", "400.0")
+        assert spare_at_19 is not None and spare_at_19 == pytest.approx(0.0, abs=0.02)
+
+    def test_4_mps_gone_4_7_m_above_l_reckoned(self) -> None:
+        spare_at_4_7 = _break_spare("304.7", "-4.0", "400.0")
+        assert spare_at_4_7 is not None and spare_at_4_7 == pytest.approx(0.0, abs=0.05)
+
+    def test_at_or_under_l_is_zero(self) -> None:
+        # goal 400, break_loss_max_m 100 (shipped) -> L = 300 (the firm line, well under).
+        assert _break_spare("300.0", "-8.0", "400.0") == 0.0
+        assert _break_spare("250.0", "-8.0", "400.0") == 0.0
+
+    def test_the_nearer_line_wins(self) -> None:
+        """`break_clear_agl_m` (shipped 100) vs `break_loss_max_m` (shipped 100) under a 400 m
+        goal: the firm line is `min(100, 400*0.9)=100`; `L = max(100, 300) = 300`. A smaller
+        `break_loss_max_m` (40) raises `L` to `max(100, 360) = 360`, so the spare closes sooner."""
+        wide = _break_spare("350.0", "-2.0", "400.0")
+        narrow = _break_spare(
+            "350.0",
+            "-2.0",
+            "400.0",
+            cfg="with_cfg({ break_loss_max_m = 10.0 }).one_law",
+        )
+        assert wide is not None and narrow is not None and narrow < wide
+
+    def test_closes_with_the_sink_room(self) -> None:
+        assert _break_spare("500.0", "-2.0", "400.0", room="0.3") == pytest.approx(0.3)
+        assert _break_spare("500.0", "-2.0", "400.0", room="0.0") == 0.0
+
+    @pytest.mark.parametrize("bad", ["nil", "0/0", "1/0", "-1/0"])
+    def test_missing_or_non_finite_h_w_or_goal_is_zero(self, bad: str) -> None:
+        assert _break_spare(bad, "-2.0", "400.0") == 0.0
+        assert _break_spare("500.0", bad, "400.0") == 0.0
+        assert _break_spare("500.0", "-2.0", bad) == 0.0
+
+    @pytest.mark.parametrize("bad", ["0/0", "1/0", "-1/0"])
+    def test_non_finite_loss_or_arrest_is_zero(self, bad: str) -> None:
+        # `nil` is excluded: a table-literal field set to `nil` is a no-op in Lua (the key is
+        # never written), so it cannot simulate "missing" through `with_cfg`'s override merge.
+        assert (
+            _break_spare(
+                "500.0",
+                "-2.0",
+                "400.0",
+                cfg=f"with_cfg({{ break_loss_max_m = {bad} }}).one_law",
+            )
+            == 0.0
+        )
+        assert (
+            _break_spare(
+                "500.0",
+                "-2.0",
+                "400.0",
+                cfg=f"with_cfg({{ break_arrest_mps2 = {bad} }}).one_law",
+            )
+            == 0.0
+        )
+
+    def test_a_non_finite_clearance_leaves_the_firm_line_at_the_floor_alone(
+        self,
+    ) -> None:
+        """A non-finite `break_clear_agl_m` does not zero the spare (unlike `break_loss_max_m`
+        and `break_arrest_mps2`) -- it only drops the clearance term, leaving the floor."""
+        with_clear = _break_spare("500.0", "-8.0", "400.0")
+        no_clear = _break_spare(
+            "500.0",
+            "-8.0",
+            "400.0",
+            cfg="with_cfg({ break_clear_agl_m = 0/0 }).one_law",
+        )
+        assert with_clear is not None and no_clear is not None
+        assert no_clear >= with_clear - 1e-9
+
+    def test_break_spare_off_is_zero(self) -> None:
+        assert (
+            _break_spare(
+                "500.0", "-8.0", "400.0", cfg="with_cfg({ break_spare = 0.0 }).one_law"
+            )
+            == 0.0
+        )
+
+
+def _slack_after_break(
+    steps: int = 200, dt: float = 0.038, w_mps: float = 0.0, h_m: float = 500.0
+) -> tuple[float, float, float]:
+    """`steps` of `L.update` at a fixed input (a break, 200 km/h, `h_m`/`w_mps` constant), the
+    heading never reaching the band so the marker never clears. The take itself is seeded at
+    `h_m`/`w_mps` (not the plant's own 500 m/0 m/s default) so the height plan's own reference
+    starts already at the measured height -- otherwise the generator's own catch-up error
+    (travelling from the take's height to `h_m`) would dominate `a_u`, not the scenario this
+    test means to isolate. Returns the settled slack (`f`, `r`, `u`)."""
+    out = _run(
+        f"""
+local m = measured_at({{ h_m = {h_m}, w_mps = {w_mps} }})
+local st = take(m)
+st.heading_goal_deg = (st.heading_goal_deg + 90.0) % 360.0
+st.rate_override_deg_s = 40.0
+st.alt_goal_m = {h_m}
+local worst_r = 0.0
+local prev_r = st.slack and st.slack.r or 0.0
+for i = 1, {steps} do
+    st = L.update(st, {dt}, m, LIMITS, P)
+    worst_r = math.max(worst_r, math.abs(st.slack.r - prev_r) / {dt})
+    prev_r = st.slack.r
+end
+print(show(st.slack.f), show(st.slack.r), show(st.slack.u), show(worst_r))
+"""
+    )
+    f, r, u, worst = _nums(out)
+    assert worst <= 2.0 + 1e-6, f"slack moved faster than slack_rate_per_s: {worst}"
+    return f, r, u
+
+
+class TestDg_SlackRow:
+    """(dg), D16-3: in a break with spare 1, bank 0 / height 1 / speed 0; with spare 0, bank 1
+    / height its ordinary value / speed 0; with the floor's need binding, as built."""
+
+    def test_spare_1_bank_gives_nothing_height_gives_first(self) -> None:
+        # Level, no sink, well above the clearance -- `break_spare` reads near 1.
+        f, r, u = _slack_after_break(w_mps=0.0, h_m=500.0)
+        assert f == pytest.approx(0.0, abs=1e-6)
+        assert r == pytest.approx(0.0, abs=0.05)
+        assert u == pytest.approx(1.0, abs=0.05)
+
+    def test_spare_0_bank_gives_height_its_ordinary_value(self) -> None:
+        # At the firm line itself, sinking: `break_spare` reads 0 (D16-2's own `h <= lower`).
+        f, r, _u = _slack_after_break(w_mps=-8.0, h_m=300.0)
+        assert f == pytest.approx(0.0, abs=1e-6)
+        assert r == pytest.approx(1.0, abs=0.05)
+
+    def test_the_floors_need_binding_is_as_built(self) -> None:
+        # Deep under the floor, sinking: the floor's need binds (`a_need_binds`), and the
+        # break row does not apply at all -- height 0, bank 1, speed as built (1: `keep_f`
+        # does not fire here -- no ground slowing, no pedal bind).
+        f, r, u = _slack_after_break(w_mps=-3.0, h_m=10.0)
+        assert u == pytest.approx(0.0, abs=1e-6)
+        assert r == pytest.approx(1.0, abs=0.05)
+        assert f == pytest.approx(1.0, abs=0.05)
+
+    def test_speed_never_gives_in_a_break_even_held_faster(self) -> None:
+        """D16-3's revision: a break never gives speed, whether speeding up to 200 or already
+        holding faster than it (the pre-amendment rule only zeroed it while actively
+        accelerating under 200)."""
+        out = _run(
+            """
+local st = take()
+st.heading_goal_deg = (st.heading_goal_deg + 90.0) % 360.0
+st.rate_override_deg_s = 40.0
+st.alt_goal_m = 500.0
+st.speed_goal_mps = 250.0 / 3.6
+for i = 1, 100 do
+    local m = measured_at({ h_m = 500.0, w_mps = 0.0, ias_mps = 250.0 / 3.6, v_t_mps = 250.0 / 3.6 })
+    st = L.update(st, 0.038, m, LIMITS, P)
+end
+print(show(st.slack.f))
+"""
+        )
+        assert _num(out[0]) == pytest.approx(0.0, abs=1e-6)
+
+
+#: (dh) to (dj): the toy with a power shortage, via the shared testing-aid line
+#: `profile.one_law.lift_short_test` (D16-7) rather than a second, toy-only `c_top` option --
+#: the plan's own text (D16-7) already built exactly this mechanism for the production in-flight
+#: key, and running two shortage mechanisms side by side would be the thing to avoid reinventing
+#: (implementation-stage5.md records this substitution).
+def _break_power_short(
+    v_kmh: float, h_m: float, direction: int, short: float, duration_s: float = 20.0
+) -> dict[str, float | str | None]:
+    out = _run(
+        _BREAK_GOAL.format(dir=direction)
+        + f"""
+local prof = with_cfg({{ lift_short_test = {short} }})
+local hmin, bankmax, bankmin_steady, vmin, vmax = 1e9, 0.0, 1e9, 1e9, -1e9
+local h0 = nil
+local r = T.run_case(L, S, prof, {{ v_kmh = {v_kmh}, c = 0.4, h_m = {h_m} }}, goal, {duration_s},
+    function(p, st, cmd)
+        h0 = h0 or p.h
+        hmin = math.min(hmin, p.h)
+        bankmax = math.max(bankmax, math.abs(p.phi))
+        if p.t > 5.0 then bankmin_steady = math.min(bankmin_steady, math.abs(p.phi)) end
+        local v = p.V * 3.6
+        vmin, vmax = math.min(vmin, v), math.max(vmax, v)
+    end)
+print(show(r.min_left), tostring(r.handback), show(hmin), show(h0 - hmin), show(bankmax),
+    show(bankmin_steady), show(vmin), show(vmax))
+"""
+    )
+    left, hb, hmin, loss, bankmax, bankmin_steady, vmin, vmax = out
+    return {
+        "left": _num(left),
+        "handback": hb,
+        "hmin": _num(hmin),
+        "loss": _num(loss),
+        "bankmax": _num(bankmax),
+        "bankmin_steady": _num(bankmin_steady),
+        "vmin": _num(vmin),
+        "vmax": _num(vmax),
+    }
+
+
+class TestDh_PowerShortAtHeight:
+    """(dh), D16-2/D16-3: a 40 deg turn at 200 km/h a shortage cannot be held level, from
+    500 m. The bank stays at 35 deg or more while height is given; the sink never passes the
+    routine bound by more than 0.5 m/s (checked via the height loss staying well inside the
+    bench's margin); control left stays above 0.4; the bank never passes 45 deg."""
+
+    @pytest.mark.parametrize("direction", [1, -1])
+    def test_bank_holds_height_gives_control_left_stays_above_0_4(
+        self, direction: int
+    ) -> None:
+        res = _break_power_short(200.0, 500.0, direction, 0.4, duration_s=10.0)
+        assert res["handback"] == "nil", res
+        assert res["left"] is not None and res["left"] > 0.4, res
+        assert res["bankmax"] is not None and res["bankmax"] <= 45.0, res
+        # The bank is held near the target for most of the roll-in/turn, not eased away.
+        assert res["bankmin_steady"] is not None and res["bankmin_steady"] >= 35.0, res
+        assert res["loss"] is not None and 0.0 < res["loss"] < 50.0, res
+        assert res["vmin"] is not None and res["vmin"] > 200.0 * 0.97, res
+
+    def test_counterfactual_break_spare_off_eases_the_bank_and_gives_no_height(
+        self,
+    ) -> None:
+        """D16-3's own counterfactual: with `break_spare` 0, the bank eases at once and no
+        height is given -- measured against the built case above, not re-derived."""
+        out = _run(
+            _BREAK_GOAL.format(dir=1)
+            + """
+local prof = with_cfg({ lift_short_test = 0.4, break_spare = 0.0 })
+local hmin, bankmin_steady = 1e9, 1e9
+local h0 = nil
+local r = T.run_case(L, S, prof, { v_kmh = 200.0, c = 0.4, h_m = 500.0 }, goal, 10.0,
+    function(p, st, cmd)
+        h0 = h0 or p.h
+        hmin = math.min(hmin, p.h)
+        if p.t > 5.0 then bankmin_steady = math.min(bankmin_steady, math.abs(p.phi)) end
+    end)
+print(show(h0 - hmin), show(bankmin_steady))
+"""
+        )
+        off_loss, off_bankmin_steady = _nums(out)
+        on = _break_power_short(200.0, 500.0, 1, 0.4, duration_s=10.0)
+        assert on["loss"] is not None and off_loss < on["loss"], (off_loss, on["loss"])
+        assert (
+            on["bankmin_steady"] is not None
+            and off_bankmin_steady < on["bankmin_steady"]
+        ), (off_bankmin_steady, on["bankmin_steady"])
+
+
+class TestDi_TheClearance:
+    """(di), D16-4: the same shortage from 150 m -- never under 95 m."""
+
+    @pytest.mark.parametrize("direction", [1, -1])
+    def test_never_under_95_m_from_150_m(self, direction: int) -> None:
+        res = _break_power_short(200.0, 150.0, direction, 0.4, duration_s=15.0)
+        assert res["handback"] == "nil", res
+        assert res["hmin"] is not None and res["hmin"] >= 95.0, res
+
+
+class TestDj_TheLowBreak:
+    """(dj), D16-4: at 60 m from 150 and 200 km/h, left and right: the lowest height is at or
+    above 47.5 m, and inside 10 % of 60 m at 20 s after the end. The one law's own version of
+    today's strict xfail at 60 m (47.31 m against 47.5 m) -- no xfail here."""
+
+    @pytest.mark.parametrize("direction", [1, -1])
+    @pytest.mark.parametrize("v_kmh", [150.0, 200.0])
+    def test_never_under_47_5_m_and_within_10_pct_at_20s(
+        self, v_kmh: float, direction: int
+    ) -> None:
+        out = _run(
+            _BREAK_GOAL.format(dir=direction)
+            + f"""
+local hmin = 1e9
+local r = T.run_case(L, S, P, {{ v_kmh = {v_kmh}, c = 0.4, h_m = 60.0 }}, goal, 40.0,
+    function(p, st, cmd)
+        hmin = math.min(hmin, p.h)
+    end)
+print(show(r.min_left), tostring(r.handback), show(hmin), show(r.plant.h))
+"""
+        )
+        _left, hb, hmin, h_end = out
+        assert hb == "nil", out
+        hmin_v = _num(hmin)
+        assert hmin_v is not None and hmin_v >= 47.5, out
+        h_end_v = _num(h_end)
+        assert h_end_v is not None and abs(h_end_v - 60.0) <= 6.0, out
+
+    def test_from_100_kmh_printed(self) -> None:
+        """Printed, as the plan asks ('Also from 100 km/h, printed'); not gated the same way,
+        since under 80 km/h the content is Stage 7's own blend, not this amendment's."""
+        out = _run(
+            _BREAK_GOAL.format(dir=1)
+            + """
+local hmin = 1e9
+local r = T.run_case(L, S, P, { v_kmh = 100.0, c = 0.3, h_m = 60.0 }, goal, 40.0,
+    function(p, st, cmd) hmin = math.min(hmin, p.h) end)
+print(tostring(r.handback), show(hmin))
+"""
+        )
+        assert out[0] == "nil", out
