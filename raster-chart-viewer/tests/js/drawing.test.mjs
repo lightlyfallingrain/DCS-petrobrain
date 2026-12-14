@@ -736,3 +736,38 @@ test("renameLayer trims, caps the length, refuses empty names and unknown ids (L
   assert.equal(Drawing.renameLayer(store, "nope", "A"), false);
   assert.equal(Drawing.renameLayer(store, "L1", null), false);
 });
+
+// Until 2026-12-14 the page's own mark painting threw on its first mark (a `scale` not in scope),
+// so no HQ sheet ever drew, and no test ran it.
+test("paintHqMarks draws every mark kind at the given scale (RC-4)", () => {
+  const calls = [];
+  const ctx = {
+    beginPath: () => calls.push(["beginPath"]),
+    arc: (x, y, r) => calls.push(["arc", x, y, r]),
+    moveTo: (x, y) => calls.push(["moveTo", x, y]),
+    lineTo: (x, y) => calls.push(["lineTo", x, y]),
+    stroke: () => calls.push(["stroke", ctx.strokeStyle, ctx.lineWidth]),
+    fillText: (text, x, y) => calls.push(["fillText", text, x, y, ctx.font, ctx.fillStyle])
+  };
+  Drawing.paintHqMarks(
+    ctx,
+    [
+      { kind: "circle", color: "red", at: [10, 20], radius_px: 8, width_px: 4 },
+      { kind: "polyline", color: "blue", points: [[0, 0], [5, 5]], width_px: null },
+      { kind: "text", color: "black", at: [1, 2], text: "WP1", size_px: 10 }
+    ],
+    2,
+    (p) => [p[0] * 2 + 100, p[1] * 2],
+    (px) => px + "px x"
+  );
+  assert.deepEqual(calls, [
+    ["beginPath"],
+    ["arc", 120, 40, 16],
+    ["stroke", "red", 8],
+    ["beginPath"],
+    ["moveTo", 100, 0],
+    ["lineTo", 110, 10],
+    ["stroke", "blue", 32],
+    ["fillText", "WP1", 102, 4, "20px x", "black"]
+  ]);
+});

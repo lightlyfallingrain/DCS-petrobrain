@@ -60,7 +60,12 @@ MARKS_PER_BATCH = 500
 #: affecting (nothing Petrovich does depends on this throwaway tool), so
 #: a plain constant rather than the tuning mechanism.
 WAYPOINT_RADIUS_M = 300.0
-FIT_CHECK_RADIUS_M = 150.0
+#: A fit-check mark is a thin open ring with its label to the side: the
+#: user judges whether the printed crossing sits in the middle, so the
+#: ink must not cover it (the pen's default 512 m line would fill it in).
+FIT_CHECK_RADIUS_M = 500.0
+FIT_CHECK_WIDTH_M = 64.0
+FIT_CHECK_LABEL_OFFSET_M = 700.0
 LABEL_SIZE_M = 300.0
 
 
@@ -198,13 +203,14 @@ def _fit_check_marks(points_path: Path, color: str) -> list[dict[str, Any]]:
                 "kind": "circle",
                 "at": [x, z],
                 "radius_m": FIT_CHECK_RADIUS_M,
+                "width_m": FIT_CHECK_WIDTH_M,
                 "color": color,
             }
         )
         marks.append(
             {
                 "kind": "text",
-                "at": [x, z],
+                "at": [x, z + FIT_CHECK_LABEL_OFFSET_M],
                 "text": label,
                 "size_m": LABEL_SIZE_M,
                 "color": color,

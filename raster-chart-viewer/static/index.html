@@ -454,7 +454,8 @@ drawingController = PetrobrainDrawing.createController({
 // narrow door (hqMergeTarget/finishHqMerge/hasActiveStroke); this page only tells it what
 // opened, the same onTierOpened convention as every other controller here.
 var hqSheetsController = PetrobrainHqSheets.createController({
-  drawingController: drawingController
+  drawingController: drawingController,
+  onLayersAdded: function () { renderLayers(); }
 });
 
 // RC-4 Stage 2.2/2.3: the paper-sheet calibration overlay (calibration.js). `?calibrate=1` opens

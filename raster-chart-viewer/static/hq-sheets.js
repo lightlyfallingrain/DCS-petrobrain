@@ -192,6 +192,7 @@
     // Wires the HQ-sheet poll loop onto an already-built drawingController. `options`:
     //   drawingController -- for hqMergeTarget()/finishHqMerge()/hasActiveStroke() (drawing.js's
     //                        own narrow door onto the store, see that module's comment).
+    //   onLayersAdded     -- optional; called after a merge that added at least one layer.
     //   baseUrl           -- optional; defaults to the page's own origin (a bare path).
     // Returns a controller with `onTierOpened(terrainKey, tier)`, the same convention every other
     // controller on this page uses.
@@ -221,6 +222,9 @@
         }
         var result = mergeSheets(store, data.sheets);
         drawingController.finishHqMerge(result.added);
+        if (result.added.length && options.onLayersAdded) {
+          options.onLayersAdded(); // the page's layer tabs: nothing else redraws them on arrival
+        }
         sinceRevision = data.revision;
       }
 

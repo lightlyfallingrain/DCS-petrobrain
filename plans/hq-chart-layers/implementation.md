@@ -2016,3 +2016,25 @@ the note. Then Stage 5 (`send_test_sheet.py --fit-check`, then flight) as planne
   `pytest.approx() does not support nested data structures` on that venv's newer pytest -- already
   flagged above ("On hold, 2026-12-12", "Resumed, 2026-12-14") as not present under the subproject
   venv and not caused by this stage's changes.
+
+### Desk check, first look (main loop, 2026-12-14): two defects before the user judged anything
+
+**1. No HQ sheet had ever drawn (Stage 4), fixed.** `drawHqMarks` read a `scale` that was not in
+scope and threw on the first mark; nothing redrew the layer tabs when a sheet arrived, either. The
+node tests covered parsing and merging, never the painting. Now `paintHqMarks` is in the pure core
+with a test, and `hq-sheets.js` calls `onLayersAdded`. Checked in headless Chrome: sheets arrive,
+get tabs and draw, with no page errors. `--fit-check` marks are thin 500 m rings with the label to
+the side; the old ones were filled blobs that hid the crossing.
+
+**2. The fit is wrong at some crossings, open.** Close-ups of all 102 on-chart whole-degree
+crossings show most rings centred, but some clearly off: 33N 40E about 1.2 km, 33N 35E about
+700 m, and others (32N 41E, 33N 39E, 33N 41E, 38N 33E).
+- Cells sharing a corner should agree on it unless a seam runs through it. At 24 corners with no
+  seam they differ by 150 m to 1.9 km (33N 41E 1886, 33N 40E 1069, 31N 31E 906, 31N 36E 899,
+  36N 35E 814, 38N 33E 716, 33N 35E 705, 31N 33E 701).
+- Cause, as far as traced: a cell side fitted from very few trace samples is used as if it were
+  well measured. 104 cell sides rest on 3 samples or fewer, and most of their cells read `good`.
+  33N 35E is different: 10 samples, and still wrong at its north end.
+- The held-out check cannot see this: it scores only where a line was traced.
+- **So "the graticule fits to ~23 m" (U21) holds only where lines were traced**, not chart-wide.
+  The Damascus and other navaid residuals need re-reading once this is fixed.

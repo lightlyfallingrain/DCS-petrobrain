@@ -572,6 +572,43 @@
     return result;
   }
 
+  // Paints HQ marks (chart px, converted server-side) into `targetCtx`. `scale` is screen px per
+  // chart px and `toScreen` maps a chart point to the screen; both are arguments, so this can be
+  // run in a test. drawLayer calls it *before* the layer's own strokes: the eraser and Undo must
+  // treat HQ ink exactly like pen ink. Until 2026-12-14 it read a `scale` that was not in scope
+  // and threw on the first mark, so no HQ sheet ever drew; no test ran it.
+  function paintHqMarks(targetCtx, marks, scale, toScreen, fontFor) {
+    (marks || []).forEach(function (mark) {
+      targetCtx.strokeStyle = mark.color;
+      targetCtx.fillStyle = mark.color;
+      targetCtx.lineWidth = screenLineWidth(scale, mark.width_px || MARKER_WIDTH_CHART_PX, MIN_SCREEN_WIDTH_PX);
+      targetCtx.lineCap = "round";
+      targetCtx.lineJoin = "round";
+      if (mark.kind === "circle") {
+        var center = toScreen(mark.at);
+        targetCtx.beginPath();
+        targetCtx.arc(center[0], center[1], Math.max(1, mark.radius_px * scale), 0, Math.PI * 2);
+        targetCtx.stroke();
+      } else if (mark.kind === "polyline") {
+        targetCtx.beginPath();
+        mark.points.forEach(function (point, i) {
+          var p = toScreen(point);
+          if (i === 0) {
+            targetCtx.moveTo(p[0], p[1]);
+          } else {
+            targetCtx.lineTo(p[0], p[1]);
+          }
+        });
+        targetCtx.stroke();
+      } else if (mark.kind === "text") {
+        var at = toScreen(mark.at);
+        targetCtx.font = fontFor(Math.max(MIN_SCREEN_WIDTH_PX, mark.size_px * scale));
+        targetCtx.textBaseline = "middle";
+        targetCtx.fillText(mark.text, at[0], at[1]);
+      }
+    });
+  }
+
   // The co-moving-fields table (plan Stage 3/4): "a layer whose hq fails to parse keeps its
   // strokes and loses only the bad marks" -- a malformed `hq` (not an object, or no `sheetId`)
   // becomes `null` (an ordinary layer, strokes untouched); a well-formed `hq` with some bad marks
@@ -747,6 +784,7 @@
     nextLayerId: nextLayerId,
     parseHqMarks: parseHqMarks,
     parseHqField: parseHqField,
+    paintHqMarks: paintHqMarks,
     activeLayer: activeLayer,
     addLayer: addLayer,
     deleteLayer: deleteLayer,
@@ -1157,50 +1195,6 @@
         ctx.stroke();
       }
 
-      // HQ chart layers (plan Stage 4, [[RC-4]]): paints a layer's `hq.marks` (already chart-px,
-      // from chartfit.py's own conversion server-side) into `targetCtx` at the current `scale` --
-      // called from `drawLayer` *before* that layer's own strokes (see its own comment for why:
-      // the eraser and Undo must treat HQ ink exactly like pen ink, which only holds if it goes
-      // through the same per-layer canvas ahead of the strokes loop). A mark's own `widthPx` is
-      // absent for a text/polyline with no line drawn under it; `radiusPx`/`sizePx` are always
-      // present (validated at parse, drawing.js's own `parseOneHqMark`).
-      function drawHqMarks(targetCtx, layer) {
-        if (!layer.hq || !Array.isArray(layer.hq.marks)) {
-          return;
-        }
-        layer.hq.marks.forEach(function (mark) {
-          var lineWidthPx = screenLineWidth(scale, mark.width_px || MARKER_WIDTH_CHART_PX, MIN_SCREEN_WIDTH_PX);
-          targetCtx.strokeStyle = mark.color;
-          targetCtx.fillStyle = mark.color;
-          targetCtx.lineWidth = lineWidthPx;
-          targetCtx.lineCap = "round";
-          targetCtx.lineJoin = "round";
-          if (mark.kind === "circle") {
-            var center = toScreen(mark.at);
-            var radiusScreenPx = Math.max(1, mark.radius_px * scale);
-            targetCtx.beginPath();
-            targetCtx.arc(center[0], center[1], radiusScreenPx, 0, Math.PI * 2);
-            targetCtx.stroke();
-          } else if (mark.kind === "polyline") {
-            targetCtx.beginPath();
-            var first = toScreen(mark.points[0]);
-            targetCtx.moveTo(first[0], first[1]);
-            for (var i = 1; i < mark.points.length; i++) {
-              var pt = toScreen(mark.points[i]);
-              targetCtx.lineTo(pt[0], pt[1]);
-            }
-            targetCtx.stroke();
-          } else if (mark.kind === "text") {
-            var at = toScreen(mark.at);
-            var fontPx = Math.max(MIN_SCREEN_WIDTH_PX, mark.size_px * scale);
-            var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
-            targetCtx.font = wear ? wear.font(fontPx) : fontPx.toFixed(1) + "px sans-serif";
-            targetCtx.textBaseline = "middle";
-            targetCtx.fillText(mark.text, at[0], at[1]);
-          }
-        });
-      }
-
       // E5 (user, 2026-12-09: "draw black narrow circle outline for the affected area, make it
       // dashed line"): in eraser mode, a dashed circle at the pointer, the eraser's width across.
       var ERASER_OUTLINE_LINE_PX = 1;
@@ -1569,6 +1563,11 @@
         if (Object.keys(rolls).length) {
           scheduleRollFrame();
         }
+        function drawHqMarks(targetCtx, layer) {
+          if (layer.hq) {
+            paintHqMarks(targetCtx, layer.hq.marks, scale, toScreen, hqFont);
+          }
+        }
         function drawLayer(layer) {
           var hasEraser = layer.strokes.some(function (stroke) {
             return stroke.color === ERASER;
@@ -1600,6 +1599,11 @@
         }
         drawPointerTool(scale);
         ctx.restore();
+      }
+
+      function hqFont(fontPx) {
+        var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
+        return wear ? wear.font(fontPx) : fontPx.toFixed(1) + "px sans-serif";
       }
 
       // T13: the toolbox pens, lying flat, tip to the left, at their container's width.
