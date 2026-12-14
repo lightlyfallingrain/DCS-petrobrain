@@ -1935,3 +1935,17 @@ The user put RC-4 on hold after U21. State at the hold:
   - performance and security for [2.4, 2.5];
   - merge `main` in (keep `main`'s `URL_PARAMS`);
   - DoD, merge, Stage 2.6 clean-up, Stage 5.
+
+### Resumed, 2026-12-14
+
+- **Navaid check re-scored under U21: PASS.** 19 navaids, 8 sheets, median 663 m, max 1735 m. No
+  sheet is shifted. The nearest to it is `1_1`: 3 navaids, mean vector 579 m, about 0.65 of their
+  mean miss against a limit of 0.7. DKA's 1735 m dominates it. The "re-tap" hints for `2_0` and
+  `1_3` rest on one navaid each, so they say nothing about a sheet.
+- **Defect, fixed:** the accepted fit was written to the tracked `raster-chart-viewer/fits/`
+  instead of `<state-dir>/fits/` (U12: never committed, and the repository is public). The default
+  now follows `--state-dir`, and `fits/` is gitignored. It was never committed.
+- **Defect, fixed:** `calibrate --watch`/`--once` keeps `navaid_gate` (`_carry_navaid_gate`).
+- The three `pytest.approx` failures did not appear under the subproject venv.
+- **Still owed before merge:** review of 2.4, 2.4b, seam anchors, 2.5 and U21; performance and
+  security for [2.4, 2.5]; Stage 2.6 clean-up; DoD. Then Stage 5.

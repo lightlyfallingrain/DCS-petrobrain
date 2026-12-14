@@ -1739,6 +1739,7 @@ def cmd_calibrate_once(
         )
     )
     clicks_revision = 0
+    body: Any = None
     if base is not None:
         status, body = _http_json("GET", base)
         if status != 200 or not isinstance(body, dict):
@@ -1757,6 +1758,7 @@ def cmd_calibrate_once(
         generated_at=datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
         metres_per_px=metres_per_px,
     )
+    results = _carry_navaid_gate(results, body)
     report = calibration_report(survey, results)
     print(report)
     if report_out is not None:
@@ -1773,6 +1775,18 @@ def cmd_calibrate_once(
 #: `calibrate --watch` polls the server's click revision this often
 #: (plan "Where code runs": "it polls the click revision every 2 s").
 WATCH_POLL_S = 2.0
+
+
+def _carry_navaid_gate(results: dict[str, Any], body: Any) -> dict[str, Any]:
+    """`results` with the server's current `navaid_gate` rings kept.
+
+    `chartlines.build_results` builds the whole results document afresh
+    and knows nothing of the rings `navaid-gate --push` put there. A
+    navaid tap is itself a click, so without this the first tap made a
+    running `--watch` rebuild the results and wipe every ring."""
+    previous = body.get("results") if isinstance(body, dict) else None
+    rings = previous.get("navaid_gate") if isinstance(previous, dict) else None
+    return {**results, "navaid_gate": rings} if rings else results
 
 
 def _calibrate_watch_loop(
@@ -1839,6 +1853,7 @@ def _calibrate_watch_loop(
         print(report)
         if report_out is not None:
             report_out.write_text(report, "utf-8")
+        results = _carry_navaid_gate(results, body)
         put_status, put_body = http_json("PUT", base + "/results", results)
         print(f"PUT {base}/results: HTTP {put_status} {put_body}")
         last_clicks_revision = clicks_revision

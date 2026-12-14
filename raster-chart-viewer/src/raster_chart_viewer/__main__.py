@@ -37,12 +37,6 @@ _DEFAULT_STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "static"
 #: into it.
 _DEFAULT_CACHE_SUBDIR = "raster-chart-viewer-cache"
 
-#: `raster-chart-viewer/fits/`, sibling to `static/` (plan Stage 2/3) --
-#: the committed, numbers-only fit files (`syria-32m.json` etc, Stage 2,
-#: not yet written). Never chart images: `fits/` holds only the fit and
-#: its control points, per `raster-chart-viewer/CLAUDE.md`.
-_DEFAULT_FITS_DIR = Path(__file__).resolve().parent.parent.parent / "fits"
-
 #: `raster-chart-viewer/state/`, gitignored (plan Stage 3): HQ sheets
 #: persist here so a send at the desk survives a viewer restart before
 #: flight (E4).
@@ -89,8 +83,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--fits-dir",
         type=Path,
-        default=_DEFAULT_FITS_DIR,
-        help="Chart<->DCS fit files directory (plan Stage 2/3).",
+        default=None,
+        help=(
+            "Chart<->DCS fit files directory. Defaults to <state-dir>/fits: "
+            "a fit is measured off ED's chart pictures, so it stays on this "
+            "machine and is never committed (plan U12)."
+        ),
     )
     parser.add_argument(
         "--state-dir",
@@ -101,7 +99,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "-v", "--verbose", action="store_true", help="Enable DEBUG logging."
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.fits_dir is None:
+        args.fits_dir = args.state_dir / "fits"
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -8,11 +8,9 @@
   Filed 2026-12-10 by user direction, after RC-3's mouse-button stage. *"Use normal workflow for
   this."*
 
-  **On hold since 2026-12-12** (user: *"hold the map calibration. Write finding down and leave to
-  wait. We will come back to this."*).
-  - Done: Stage 2.5 (runtime fit and navaid gate) and U21.
-  - Not run: the re-scored gate.
-  - Where to resume: `plans/hq-chart-layers/implementation.md`, "On hold, 2026-12-12".
+  **Resumed 2026-12-14** after a hold from 2026-12-12. The navaid check passes under U21: 19
+  navaids on 8 paper sheets, median 663 m, max 1735 m. What is left before merge is listed in
+  `plans/hq-chart-layers/implementation.md`, "Resumed, 2026-12-14".
 
   The concept, in the user's words (`plans/hq-chart-layers/explore-notes.md`):
 

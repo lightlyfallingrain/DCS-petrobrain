@@ -491,7 +491,7 @@ def gate_verdict(
         )
     return GateVerdict(
         passed=True,
-        reason="median and max within U6 bounds",
+        reason="median and max within the gate bar",
         median_m=report.overall.median_m,
         max_m=report.overall.max_m,
         n_points=report.overall.n,
