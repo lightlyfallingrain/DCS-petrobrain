@@ -2534,3 +2534,13 @@ module and the toy; the law's globals are stdlib only (`ipairs math pairs string
 `test_flight_law_one_lua.py`: **561 passed, 16 xfailed**. `.claude/scripts/fast-tests.sh aircraft-layer`: **2296
 passed, 18 xfailed**. body-layer not touched. The `.venv` was a temporary symlink to the main checkout's, never
 staged.
+
+### Amendment 15 review fix (2026-12-11)
+
+The review's one required fix: `pedal_ceiling_gate` and `learn_pedal_ceiling` (3 sites) read
+`flight_profile.ACTIVE.pedal_ceiling_seed_*` instead of their `profile` argument, beyond the two seam lines D15-1
+named. Reverted to `profile.*`; the seam's own ACTIVE reads are untouched. `step_yaw_out`'s sink clause now guards
+`finite(inp.w)` rather than `inp.w ~= nil` (the reviewer's non-blocking note; `valid()` already filtered, so no
+behaviour change). New `tests/test_flight_control_pedal_ceiling_profile_lua.py` (2): the two functions, extracted
+textually, run against an ACTIVE seed of 1.0 and a passed profile seed of 0.5. Both go red when the ACTIVE reads are
+put back (executed; file restored, checksum equal) and green with the fix.

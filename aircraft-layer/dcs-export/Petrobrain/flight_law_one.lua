@@ -2518,7 +2518,7 @@ local function step_yaw_out(nx, inp, dt, limits, profile)
         end
         local floor = nx.floor_binding or nx.terrain_binding
         local sink = false
-        if inp.w ~= nil then
+        if finite(inp.w) then
             sink = -inp.w > -height_row(inp, limits, profile, 1.0).v_lo
         end
         fast = low or floor or sink
