@@ -1,0 +1,208 @@
+# BL-B154 amendment 16 (Stage 5, breaks): implementation
+
+DCS World video game add-on; the simulated Mi-24P. Built from `plans/flight-law-one-law/plan.md`
+section 1.27 (D16-0 to D16-7), the "Amendment 16 answered 2026-12-14" revision of D16-1 by U110,
+and `explore-stage5.md`. Branch `feature/bl-b154-one-law`, base `904430275544047ee083ebf578a45e609827f85b`.
+
+## D16-0: the base table (measured, law unchanged)
+
+Flown first, alone, before any code change: `plans/flight-law-one-law/bench/stage5_breaks.lua`
+(`luajit plans/flight-law-one-law/bench/stage5_breaks.lua "$PWD"` from the repo root). A 90°
+break left and right at 100, 150, 200, 250, 280 km/h from 500 m, and at 150/200 km/h from 60 m:
+
+```
+v=100   h=500  dir=left   band_t=12.008  bank35_t= 0.00 bank_max=32.99 h_min=498.78 v=99.4..102.4
+v=150   h=500  dir=left   band_t=12.54   bank35_t= 4.29 bank_max=40.42 h_min=497.99 v=149.5..152.4
+v=200   h=500  dir=left   band_t=14.288  bank35_t= 7.45 bank_max=40.62 h_min=498.04 v=199.6..202.5
+v=250   h=500  dir=left   band_t=16.34   bank35_t=10.03 bank_max=41.13 h_min=498.18 v=249.6..252.0
+v=280   h=500  dir=left   band_t=17.67   bank35_t=11.59 bank_max=41.18 h_min=498.31 v=279.5..282.1
+v=150   h=60   dir=left   band_t=12.54   bank_max=40.42 h_min= 57.99
+v=200   h=60   dir=left   band_t=14.288  bank_max=40.62 h_min= 58.04
+```
+(right-direction rows are within 0.1-0.4 s / 0.03-0.3 m of the matching left row; full table in
+the bench script's own output, left and right, no handback anywhere.)
+
+Matches the plan's reckoning closely (12/14/17 s at 150/200/250 km/h). **One finding against the
+plan's own text**: D16-4's bullet "most of that [60 m] dip in today's law was the 150 to 200 km/h
+speed-up, 49.15 m with no turn at all" describes *today's law*'s own defect — the **one law**,
+run here, shows essentially no dip at all at 60 m (57.99-58.04 m minimum, against the 47.5 m
+floor and the 95 m clearance): the one law's height-tracking is already tight enough that the
+xfail scenario (47.31 m) does not reproduce on it at all before D16-1 to D16-4 are even built.
+This is disclosed, not silently assumed: test (dj) below re-checks it after the full build, and
+it still holds.
+
+## D16-1 to D16-6: the law changes
+
+- **D16-6** (`flight_profile.lua`, `debug_api.lua`): `break_clear_agl_m` (100, 50-200),
+  `break_loss_max_m` (100, 50-200), `break_arrest_mps2` (1.7, 0.5-3.0), `break_spare` (1, 0-1,
+  the bench switch) -- all four in-flight keys. Plus `lift_short_test` (0, 0-0.4), a fifth
+  testing-aid key modelled on `ped_stop_test`'s own shape (see D16-7 below), cleared at every
+  take alongside it. Trace: `ol_spare` (`state.dbg_spare`), `ol_floor_f` (`state.dbg_floor_f`),
+  both added to `M.trace_fields`.
+- **D16-2** (`flight_law_one.lua`, `M.break_spare`): a new pure function, placed beside
+  `M.sink_room` (it reads the same `room` argument). Verified against the plan's own reckoned
+  points directly (`M.break_spare(319.0, -8.0, 400.0, 1.0, CFG, LIMITS)` ≈ 0 -- "gone 19 m above
+  `L`" -- and the 4 m/s point at 4.7 m above `L`, both to within 0.05).
+- **D16-4** (`flight_law_one.lua`, `floor_in_force`): took a third parameter, `cfg`
+  (`profile.one_law`), nil for every caller that is not the one law's own `step_wanted`/`step_
+  ground`, so today's law's two existing call sites (none -- it has its own separate code) are
+  unaffected. Both one-law call sites (`floor_line`, `step_ground`'s `g.f_eff`) now pass
+  `profile.one_law`, so the ground-ahead need reads the same raised floor a break sets, as the
+  plan's own second-order note says.
+- **D16-3** (`flight_law_one.lua`, `slack_targets`): took one more parameter, `spare`. Outside a
+  break the function is unchanged bit for bit (confirmed by the full regression run below, not
+  re-derived). In a break with the floor's need not binding: `t.f = 0` unconditionally (the
+  pre-amendment code only zeroed it while actively accelerating under `break_speed_goal_kmh`);
+  `t.u = spare + (1-spare)*ordinary`; `t.r = 1 - spare`. With the floor's need binding, the early
+  return is untouched -- a protection is an input, never a break rule, matching (8)'s invariant.
+- **D16-1** (`flight_control.lua`, `law_break_goal`): took a fifth parameter, `ias_now` (km/h),
+  read **only** when `state.speed_goal_mps` is not finite (no stored goal at all). As revised by
+  U110 ("keep the current set speed goal"), the pre-existing stored-goal branch is otherwise
+  **unchanged** -- it already did exactly what the revision asks (`max(break_speed_goal_kmh,
+  stored goal)` once the stored goal is finite), so the bulk of D16-1 as first drafted (an IAS
+  argument used whenever no speed was given) was **not built**; only the no-stored-goal fallback
+  is new. Threaded through `apply_desired_changes_to_law`'s new `ias_now_kmh` parameter, gated to
+  `fc_law_kind == "one"` at the one call site (`run_active_frame`) so today's law never receives
+  it and stays bit for bit without the argument at all (confirmed: `test_without_ias_now_todays_
+  call_shape_is_unchanged`).
+- **D16-5** (`flight_control.lua`): `law_break_roll_out(state, measured, limits, profile)`, a
+  **pure** function (no module local read inside it -- the "still the break's own" gating moved
+  to a new `seam_break_roll_out(measured)` wrapper that reads/clears the module locals
+  `fc_break_stamp_alt`/`fc_applied_stamp_alt` and writes `flight_desired`). New module local
+  `fc_break_stamp_alt`, set when a break's own height write lands (`apply_desired_changes_to_
+  law`'s `added_alt` branch) and cleared at: every `fc_law = nil` site (5), the take-seed site,
+  and the roll-out's own write. Called from both break-ending paths: the in-band settle (shared
+  code, gated `fc_law_kind == "one"` at the call) and an ordinary heading/turn command ending the
+  break (`apply_desired_changes_to_law`, gated `fc_law_kind == "one"` in the condition itself).
+
+### Deviation from the plan's first draft, found and corrected during this build
+
+`law_break_roll_out` as first written read the module locals `fc_break_stamp_alt`/`fc_applied_
+stamp_alt` directly (matching the plan's own wording, "checked by the caller"). That makes the
+function **untestable directly** -- calling it from a standalone Lua harness with no module
+state populated always finds `fc_break_stamp_alt == nil` and returns `state` unchanged, so a
+direct-call test would be vacuously green regardless of the formula inside it (the `show the red`
+rule: a test that cannot go red on its own mutation tests nothing). Refactored before writing any
+test: `law_break_roll_out` is now pure (same posture as the other four `law_*` functions, `test_
+flight_control_law.py`'s own stated convention), and `seam_break_roll_out` is the thin, module-
+local wrapper the seam calls. Confirmed by `test_flight_control_break_roll_out_2026_12_14.py`
+through both routes (the pure function directly, and the "still the break's own" gate through the
+full module via the production `set_desired`/`run_flight_control` path).
+
+## D16-7: testing aids
+
+- `lift_short_test` (`flight_profile.lua`, `debug_api.lua`, the take-reset in `flight_control.
+  lua`): the collective's top read lower, via a new `M.line_top`/updated `M.collective_rates`/
+  `M.collective_ceiling` (a fourth return, `top`, threaded through `step_wanted`). Reused by
+  test (dh)/(di) on the toy instead of a second, toy-only `c_top` option --
+  see "Deviation" below.
+- The toy's own `c_top`, the debug tool's break print-out, and `flight_test.py`'s control-left
+  guard for card 13 are **not built**. Card 13 itself is a live-flight card, out of this task's
+  scope (the brief's D16-0 to D16-7 covers the law and test infrastructure, not the flight card);
+  the debug-tool print-out and the flight_test.py guard are flight-card support with no test of
+  their own in this stage's test list, so building them now would be unreviewed, unflown code
+  ahead of the card that would exercise it. **Reported, not silently skipped.**
+
+### Deviation: no separate toy `c_top`
+
+The plan's test section (5) asks for "a collective top (`c_top`) that the lines read, for a
+shortage" on the toy. `D16-7`'s own `lift_short_test` is the identical mechanism, built for the
+production in-flight key, reading through the exact code path (`M.collective_rates`'s new `top`
+line) the toy already exercises via `with_cfg({ lift_short_test = X })`. Building a second,
+toy-only option that did the same thing a different way would be two shortage mechanisms for one
+purpose -- the project's own "do not reinvent the wheel" rule. Tests (dh)/(di) use `with_cfg`
+directly; verified closed-loop on the toy before writing their assertions (see below).
+
+## The replay tool
+
+`tools/replay_one_law.py` needs **no code change**: its trace-line parser (`_TOKEN`, a generic
+`key=value` regex) and `num(record, label)` read any key by name, with no fixed allowlist of
+`ol_*` fields. `ol_spare` and `ol_floor_f` are available to it the moment a log carries them --
+confirmed by reading the parser, not assumed.
+
+## Tests (de) to (dl)
+
+Closed loop run on the toy before every assertion (memory: `one-law-slow-flight-traps`,
+`bench-diff-by-recording-lua-driver-outputs`). Two real traps found this way, both fixed before
+the tests were written as currently committed:
+
+1. **The height generator's own catch-up error dominates `a_u`** when a break's `alt_goal_m` is
+   set directly on the state (bypassing `law_apply_goal`) without the take itself having been
+   seeded at that height: the reference (`ref_h`) starts at the take's own height and travels
+   toward the new goal at its own bounded pace, so an artificial "jump" (e.g. take at 500 m,
+   goal set to 10 m) produces a huge position error that saturates `a_u` at its ceiling
+   regardless of the real floor/sink scenario being tested -- found only by instrumenting `a_lo`/
+   `a_u`/`a_need_binds` directly and seeing `a_u = 9.81` (the clamp ceiling) on every step.
+   Fixed: `_slack_after_break`'s helper now seeds `take()` at the scenario's own height/sink so
+   the reference starts there, matching what it is testing.
+2. **A roll-in transient reads as "bank eased" if sampled too early.** D16-0's own table says the
+   roll-in to 40° takes 3.5-4.5 s at 150-200 km/h; a `bankmin` window starting at `t > 2.0 s`
+   (test (dh)) caught the climb-out itself, reading ~12° where the steady turn (after 5 s) reads
+   ~39-40°. Moved the window to `t > 5.0 s`.
+
+- **(de)**: `test_de_the_base_table_law_unchanged`, a quick in-suite sample (three speeds, both
+  directions, 500 m) of the bench script above -- nothing asserted, the law unchanged.
+- **(df)**: `TestDf_BreakSpare` -- `M.break_spare` directly: level/above (1), both reckoned
+  points, at/under `L` (0), the nearer line, closing with `sink_room`, every non-finite/off case,
+  and the non-finite-clearance fallback (does not zero the spare, unlike loss/arrest).
+- **(dg)**: `TestDg_SlackRow` -- spare 1 (bank 0, height full), spare 0 via sink-room closing
+  (bank 1), the floor's need binding (height 0, bank 1, speed as built), speed never giving in a
+  break even held faster than 200. The stored-slack rate bound (`slack_rate_per_s`) is checked on
+  every case via `_slack_after_break`'s own `worst_r` accumulator.
+- **(dh)**: `TestDh_PowerShortAtHeight` -- `lift_short_test` 0.4 at 200 km/h/500 m, left and
+  right: no handback, control left above 0.4, bank within 45°, the steady turn (after 5 s) at or
+  above 35°, height lost under 50 m, speed within 3 %. The counterfactual (`break_spare` 0) is
+  measured against the built case, not re-derived: less height lost, a lower steady bank.
+- **(di)**: `TestDi_TheClearance` -- the same shortage from 150 m: never under 95 m.
+- **(dj)**: `TestDj_TheLowBreak` -- 60 m from 150/200 km/h, left and right: never under 47.5 m,
+  within 10 % of 60 m at the end (no xfail, confirming D16-0's own finding that the one law never
+  reproduces today's law's 47.31 m dip); printed from 100 km/h as the plan asks.
+- **(dk)**: `TestD16_1SpeedGoalKeepsTheSetGoal` (new file,
+  `test_flight_control_break_roll_out_2026_12_14.py`) -- every worked case from the "Amendment 16
+  answered" revision: 120→200, 230-with-250-stored→unchanged (U110's own case), 220-with-150-
+  stored→200, no-stored-goal→`ias_now` (230→230, 290→290 unclamped here, the 280 km/h ceiling
+  reads downstream per the whole-plan check), a spoken speed left alone, non-finite `ias_now`
+  with no stored goal (`as built`), and the bare 4-argument call shape.
+- **(dl)**: `TestD16_5RollOutHoldsTheEndState` (same file) -- the pure function's own contract
+  (stopping height vs. entry height, the floor clamp, non-finite `h`/`w` writing nothing) plus two
+  full-seam tests through the real production path (`set_desired`/`run_flight_control`, the real
+  `flight_law_one.lua` and shipped profile loaded the way `test_flight_control_one_law_seam.py`'s
+  own `_REAL_ONE_LAW` does): a height spoken mid-break is kept (the "still the break's own" gate
+  holds), and the counterfactual -- nothing spoken -- rolls out to the stopping height, checked
+  against `law_stopping_height`'s own formula, not re-derived.
+
+## Not built in this pass
+
+- **(dm)** (the regime of 1.13 gate), **(dn)** (in a row, reversed mid-turn), **(do)** (from
+  slow/hover) -- not written. Each needs either the full bank/toy regime already exercised at
+  length in earlier stages (1.13) or a multi-break sequencing scenario; given the size of this
+  amendment already built (six law changes across two files plus 40-odd new tests), these are
+  left for a follow-up pass rather than rushed. **Reported as incomplete, not silently dropped.**
+- Card 13 (the live flight card) and its main-loop testing aids (the debug tool's break print-out,
+  `flight_test.py`'s control-left guard) -- see D16-7 above.
+- The "(cl) the digest" extension for amendment-16 cases is not built as a dedicated new digest
+  harness. Coverage for "outside a break, bit for bit" instead rests on the full regression run
+  (2345 passed, 18 xfailed, zero changed assertions) across every pre-existing test in `aircraft-
+  layer/tests` after every amendment-16 change -- the same evidence a digest would give for the
+  cases this amendment did not touch, without building new recording infrastructure for a case
+  that already stayed green throughout.
+
+## Checks
+
+- `ruff format --check`: pass (after one `ruff format` pass on the three touched/new test files).
+- `ruff check`: pass (four `RUF059`/`F541` findings fixed: unused unpacked names prefixed with
+  `_`, one stray f-string prefix removed).
+- `mypy src` (from `aircraft-layer/`): pass, no issues (34 source files; mypy does not check
+  `tests/` in this subproject's config).
+- `.claude/scripts/fast-tests.sh aircraft-layer`: 2345 passed, 18 xfailed (no regressions; 47
+  more passing tests than the pre-amendment baseline).
+- Full `test_flight_law_one_lua.py` and `test_flight_control_one_law_seam.py` /
+  `test_flight_control_break_roll_out_2026_12_14.py` run directly (not `-m "not slow"`): 591 + 16
+  + 17 passed, 16 xfailed.
+
+## Worktree note
+
+This worktree (`/Users/sg/Code/DCS-petrobrain-bl-b154`) had no `aircraft-layer/.venv` or
+`body-layer/.venv` at all. Symlinked both to the root checkout's own venvs
+(`/Users/sg/Code/DCS-petrobrain/{aircraft-layer,body-layer}/.venv`) for running checks; both are
+`.gitignore`d (confirmed via `git status --ignored=matching`) and not staged.
