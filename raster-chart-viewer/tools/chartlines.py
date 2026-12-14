@@ -57,6 +57,7 @@ from raster_chart_viewer.discovery import ReadTileBytes, TileLocation
 from raster_chart_viewer.mosaic import TILE_SIZE_PX, MosaicGrid
 from raster_chart_viewer.paper_sheets import (
     Cell,
+    CellFitResult,
     EdgeCurve,
     EdgeState,
     GridEdge,
@@ -69,6 +70,7 @@ from raster_chart_viewer.paper_sheets import (
     classify_edge,
     doubled_sign,
     edge_between,
+    edge_is_seam,
     effective_state,
     fit_cells,
     jog_sign,
@@ -822,6 +824,181 @@ def crossing_jogs(ends: dict[str, EdgeEnds], lat: int, lon: int) -> CrossingJog:
     return CrossingJog(lat, lon, meridian, parallel, measured)
 
 
+def _near_crossing_axis(
+    survey: Survey,
+    states: Mapping[str, EdgeState],
+    edges: tuple[tuple[str, int], ...],
+    component: int,
+) -> float | None:
+    """The average of `component` (`0` for x, `1` for y) across
+    whichever of `edges` (each a `(GridEdge.key, end-index)` pair) is
+    not a seam and has a near-crossing estimate, `measured` ones
+    preferred when any exist. `None` with nothing to average.
+    `crossing_measurements`'s own per-axis building block -- see its
+    docstring for why only one component of each candidate is used."""
+    candidates: list[tuple[Px, bool]] = []
+    for key, idx in edges:
+        if edge_is_seam(key, states):
+            continue
+        end = survey.ends.get(key)
+        if end is None or end[idx] is None:
+            continue
+        point = end[idx]
+        assert point is not None
+        candidates.append(point)
+    if not candidates:
+        return None
+    measured = [c for c in candidates if c[1]]
+    pool = measured or candidates
+    return sum(p[component] for p, _ in pool) / len(pool)
+
+
+def crossing_measurements(
+    survey: Survey, states: Mapping[str, EdgeState]
+) -> dict[tuple[int, int], Px]:
+    """Every whole-degree crossing's own position, read directly off
+    the chart next to it (`near_crossing_point`, already computed for
+    the seam-jog signs above) rather than inferred by extrapolating a
+    far-field chord to its own end (`paper_sheets._cell_corners`'s
+    pre-U20-correction-3 behaviour, `implementation.md`, "Desk check,
+    first look": 24 non-seam corners disagreeing by 150 m-1.9 km).
+
+    **x from the meridian's own candidates, y from the parallel's --
+    never averaged across the two.** `near_crossing_point`'s own
+    estimate is `_chord_at(nearest, t_end) + offset * normal`: the
+    *offset*, measured right there and genuinely reliable, dominates
+    the component *across* the line (x for a near-vertical meridian, y
+    for a near-horizontal parallel); the other component still comes
+    from `_chord_at`'s own short extrapolation *along* the line, the
+    direction every fit in this module distrusts a lone estimate for.
+    Averaging full 2-D points mixed a meridian's well-measured x with
+    its own less-reliable y, and a bad y from one side silently
+    dragged a perfectly good x down with it -- found on the real
+    Syria 32 m survey (`(31, 31)`): blending full points moved a
+    corner 25 px further from where the base model *and* both
+    parallel candidates themselves agreed, worse than not touching it
+    at all. One axis from each kind keeps a reliable component intact
+    even when nothing independently confirms the other.
+
+    A `measured` candidate (a real local peak found right next to the
+    crossing) is preferred over the short-segment extrapolation
+    `near_crossing_point` falls back to, on each axis, whenever any
+    `measured` one exists for it.
+
+    Omitted on an axis with no non-seam, near-crossing-estimated edge
+    at all (`edge_is_seam`, the same definition `paper_sheets.
+    fit_cells` reads); omitted for the whole corner unless *both* axes
+    have one -- `paper_sheets._cell_corners` keeps its own per-cell,
+    chord-intersection estimate otherwise, unchanged."""
+    corners: set[tuple[int, int]] = set()
+    for key in survey.edges:
+        edge = GridEdge.from_key(key)
+        (lat0, lon0), (lat1, lon1) = edge.ends()
+        corners.add((int(lat0), int(lon0)))
+        corners.add((int(lat1), int(lon1)))
+    out: dict[tuple[int, int], Px] = {}
+    for lat, lon in corners:
+        x = _near_crossing_axis(
+            survey,
+            states,
+            (
+                (GridEdge("meridian", lon, lat - 1).key, 0),
+                (GridEdge("meridian", lon, lat).key, 1),
+            ),
+            0,
+        )
+        y = _near_crossing_axis(
+            survey,
+            states,
+            (
+                (GridEdge("parallel", lat, lon - 1).key, 1),
+                (GridEdge("parallel", lat, lon).key, 0),
+            ),
+            1,
+        )
+        if x is not None and y is not None:
+            out[(lat, lon)] = (x, y)
+    return out
+
+
+def corner_quality_report(
+    cell_fits: Mapping[Cell, CellFitResult],
+    states: Mapping[str, EdgeState],
+    measured: Mapping[tuple[int, int], Px],
+    metres_per_px: float,
+) -> list[dict[str, object]]:
+    """The desk check `fit_cells`' own held-out check cannot do, because
+    it only ever scores a side against *its own* samples
+    (`implementation.md`, "Desk check, first look": "The held-out
+    check cannot see this: it scores only where a line was traced"):
+    for every whole-degree corner with no seam at it (`edge_is_seam`,
+    same definition `crossing_measurements`/`paper_sheets.fit_cells`
+    read), how far apart the cells sharing it still place it
+    (`disagreement_m`, the quantity the original bug report measured
+    as "24 corners, 150 m-1.9 km"), and how far every one of those
+    cells' own corner sits from the chart's own printed crossing,
+    measured independently of any cell's fit (`measured_gap_m`, `None`
+    when nothing nearby was directly measured at all).
+
+    **A report, never a second gate**: nothing here feeds back into
+    `fit_cells`' own verdict, so a number this prints is never the one
+    a later change quietly tunes to pass. A corner with only one cell
+    reading it gets `disagreement_m: 0.0` (nothing to disagree with)
+    but keeps its own `measured_gap_m` -- the one check that still
+    applies to a single, unconfirmed side."""
+    corner_views: dict[tuple[int, int], list[Px]] = {}
+    for cell, fit in cell_fits.items():
+        if fit.model is None:
+            continue
+        lat, lon = cell
+        m = fit.model
+        for corner, px in (
+            ((lat, lon), m.south.a_px),
+            ((lat, lon + 1), m.south.b_px),
+            ((lat + 1, lon), m.west.a_px),
+            ((lat + 1, lon + 1), m.north.b_px),
+        ):
+            corner_views.setdefault(corner, []).append(px)
+
+    out: list[dict[str, object]] = []
+    for corner in sorted(corner_views):
+        lat, lon = corner
+        incident = (
+            GridEdge("meridian", lon, lat - 1).key,
+            GridEdge("meridian", lon, lat).key,
+            GridEdge("parallel", lat, lon - 1).key,
+            GridEdge("parallel", lat, lon).key,
+        )
+        if any(edge_is_seam(key, states) for key in incident):
+            continue
+        pts = corner_views[corner]
+        disagreement_px = 0.0
+        for i in range(len(pts)):
+            for j in range(i + 1, len(pts)):
+                disagreement_px = max(
+                    disagreement_px,
+                    math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]),
+                )
+        measured_pt = measured.get(corner)
+        measured_gap_px = (
+            max(math.hypot(p[0] - measured_pt[0], p[1] - measured_pt[1]) for p in pts)
+            if measured_pt is not None
+            else None
+        )
+        out.append(
+            {
+                "lat": lat,
+                "lon": lon,
+                "cells": len(pts),
+                "disagreement_m": round(disagreement_px * metres_per_px, 1),
+                "measured_gap_m": None
+                if measured_gap_px is None
+                else round(measured_gap_px * metres_per_px, 1),
+            }
+        )
+    return out
+
+
 # --------------------------------------------------------------------------
 # 1' ticks.
 # --------------------------------------------------------------------------
@@ -1475,6 +1652,7 @@ def build_results(
         clicks,
         survey.model,
         metres_per_px,
+        crossing_measurements(survey, fit_states),
     )
     sheets_out: list[dict[str, object]] = []
     for sheet in sheet_list:

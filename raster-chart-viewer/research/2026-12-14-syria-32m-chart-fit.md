@@ -23,6 +23,30 @@ flight-simulation video game; nothing here controls real hardware.
   systematic, but on a 7-navaid sheet that does not trip the shift check on its own. Open question,
   below.
 
+## Correction, 2026-12-14 (debugger pass): "~23 m" was never chart-wide
+
+The 23 m figure above is real but **only where the held-out check actually scores a side against
+its own real samples** -- it is structurally blind to a non-seam whole-degree corner shared by two
+cells through *different* 1-degree edges of the same meridian/parallel line, each independently
+intersecting its own two sides and landing somewhere else with no seam anywhere between them. The
+first live desk check after this run found exactly that: 24 such corners disagreeing 150 m-1.9 km,
+including one (33N 35E) a cell's own held-out check still called `good`. Fixed as U20 correction 3
+(`chartlines.crossing_measurements`, folded into each side's own regression rather than overriding
+a computed corner after the fact); full account `plans/hq-chart-layers/debug.md`, summary
+`plans/hq-chart-layers/implementation.md` ("Debugger pass, 2026-12-14").
+
+**Re-measured after the fix**: verdict counts **107 good / 17 needs_click / 0 bad -> 88 good / 36
+needs_click / 0 bad** (the drop is mostly cells that read `good` only because a handful of real
+samples happened to agree with a now-superseded corner -- a new desk check,
+`chartlines.corner_quality_report`, is what catches that, and did: 98 non-seam corners checked,
+median disagreement 61 m, 23 still over 150 m, 5 over 500 m, chart-wide, after the fix). The navaid
+gate numbers below (median 663 m / max 1735 m) are **unaffected by this fix** -- re-scored at
+712 m / 1751 m after it, confirming "Why the navaid gate is only a coarse check" below: that
+residual is dominated by ED's own chart-vs-beacon placement, not the graticule fit. **So read every
+"~23 m" below as "within what the held-out check could see, as of 2026-12-14's first run" --
+the per-cell graticule fit's real chart-wide accuracy is the corner-disagreement number above, not
+this one.**
+
 ## Why a single per-sheet affine failed
 
 The plan's original design (Stage 2, `solve`/`accept`) fit one 6-parameter affine per paper sheet.

@@ -581,6 +581,140 @@ def test_fit_cells_missing_side_needs_click_then_good_after_anchor() -> None:
 
 
 # --------------------------------------------------------------------------
+# U20 correction 3 (`implementation.md`, "Desk check, first look": 24
+# non-seam corners disagreeing by 150 m-1.9 km): a cell sharing a corner
+# through a *different* 1-degree edge of the same meridian/parallel than
+# its neighbour, with no seam anywhere between them, can still disagree
+# with it -- `measured_crossings` is the fix. A DCS World video game
+# add-on's chart calibration, nothing real-world.
+# --------------------------------------------------------------------------
+
+
+def test_fit_cells_measured_crossing_pulls_a_biased_corner_toward_truth() -> None:
+    """Corner (36, 36) is shared, with no seam, by cell (35, 35)'s own
+    NE (north=p36:35, east=m36:35) and cell (36, 36)'s own SW
+    (south=p36:36, west=m36:36) -- four distinct 1-degree edges, none
+    shared between the two cells, the exact shape the bug report
+    found ("a different cell sharing this corner through a different
+    1-degree edge of the same meridian/parallel ... can land somewhere
+    else with no seam anywhere between them"). Cell (35, 35)'s own two
+    edges are drawn entirely from a model shifted 640 m (20 px at this
+    test's 32 m/px) east of the true one; cell (36, 36)'s own two
+    edges are drawn from the true model -- so *without* the fix the
+    two cells' own corners disagree by exactly that 640 m, each
+    internally self-consistent (so neither reads anything but `good`).
+    Passing the true corner as `measured_crossings` (the role
+    `chartlines.crossing_measurements` plays in production) must move
+    cell (35, 35)'s own corner substantially closer to the true one."""
+    cell_a, cell_b = (35, 35), (36, 36)
+    biased_model = _model(dtx=640.0)
+    states: dict[str, EdgeState] = {
+        "p35:35": "not_seam",
+        "m36:35": "not_seam",
+        "p36:35": "not_seam",
+        "p36:36": "not_seam",
+        "m36:36": "not_seam",
+        "p37:36": "not_seam",
+    }
+    controls = [
+        *_edge_controls(biased_model, GridEdge.from_key("p35:35"), n=8),
+        *_edge_controls(biased_model, GridEdge.from_key("m36:35"), n=8),
+        *_edge_controls(biased_model, GridEdge.from_key("p36:35"), n=8),
+        *_edge_controls(BASE_MODEL, GridEdge.from_key("p36:36"), n=8),
+        *_edge_controls(BASE_MODEL, GridEdge.from_key("m36:36"), n=8),
+        *_edge_controls(BASE_MODEL, GridEdge.from_key("p37:36"), n=8),
+    ]
+    true_corner = BASE_MODEL.latlon_to_px(36.0, 36.0)
+
+    def ne_corner_of_a(fit: dict[Cell, CellFitResult]) -> tuple[float, float]:
+        model = fit[cell_a].model
+        assert model is not None
+        return model.north.b_px
+
+    before = fit_cells(
+        [cell_a, cell_b], states, controls, [], [], BASE_MODEL, _METRES_PER_PX
+    )
+    assert before[cell_a].verdict == "good", before[cell_a].reason
+    assert before[cell_b].verdict == "good", before[cell_b].reason
+    dist_before = math.hypot(
+        *(a - b for a, b in zip(ne_corner_of_a(before), true_corner))
+    )
+    assert dist_before == pytest.approx(20.0, abs=0.5)
+
+    after = fit_cells(
+        [cell_a, cell_b],
+        states,
+        controls,
+        [],
+        [],
+        BASE_MODEL,
+        _METRES_PER_PX,
+        measured_crossings={(36, 36): true_corner},
+    )
+    dist_after = math.hypot(
+        *(a - b for a, b in zip(ne_corner_of_a(after), true_corner))
+    )
+    assert dist_after < dist_before * 0.8, (dist_before, dist_after)
+    # cell (36, 36)'s own corner, already at the truth, is not pulled away.
+    model_b_after = after[cell_b].model
+    assert model_b_after is not None
+    dist_b_after = math.hypot(
+        *(a - b for a, b in zip(model_b_after.south.a_px, true_corner))
+    )
+    assert dist_b_after < 2.0
+
+
+def test_fit_cells_measured_crossing_never_applies_across_a_seam() -> None:
+    """The same shape as above, but cell (35, 35)'s own two edges at
+    corner (36, 36) -- `p36:35` and `m36:35` -- are marked `seam`.
+    `measured_crossings` must then be ignored for *both*, so cell
+    (35, 35)'s own corner keeps its uncorrected (biased) intersection
+    -- a seam corner keeps its own per-sheet-side position, never one
+    pooled across the seam. (The identical samples are also supplied
+    as `secondary_controls`, so seam-ownership resolution -- a
+    separate mechanism, `resolve_cell_seam_ownership`, tested on its
+    own elsewhere -- picking either side here makes no difference to
+    what this test checks.)"""
+    cell_a, cell_b = (35, 35), (36, 36)
+    biased_model = _model(dtx=640.0)
+    states: dict[str, EdgeState] = {
+        "p35:35": "not_seam",
+        "m36:35": "seam",
+        "p36:35": "seam",
+        "p36:36": "not_seam",
+        "m36:36": "not_seam",
+        "p37:36": "not_seam",
+    }
+    seam_controls = [
+        *_edge_controls(biased_model, GridEdge.from_key("m36:35"), n=8),
+        *_edge_controls(biased_model, GridEdge.from_key("p36:35"), n=8),
+    ]
+    controls = [
+        *_edge_controls(biased_model, GridEdge.from_key("p35:35"), n=8),
+        *seam_controls,
+        *_edge_controls(BASE_MODEL, GridEdge.from_key("p36:36"), n=8),
+        *_edge_controls(BASE_MODEL, GridEdge.from_key("m36:36"), n=8),
+        *_edge_controls(BASE_MODEL, GridEdge.from_key("p37:36"), n=8),
+    ]
+    true_corner = BASE_MODEL.latlon_to_px(36.0, 36.0)
+
+    after = fit_cells(
+        [cell_a, cell_b],
+        states,
+        controls,
+        seam_controls,
+        [],
+        BASE_MODEL,
+        _METRES_PER_PX,
+        measured_crossings={(36, 36): true_corner},
+    )
+    model_a = after[cell_a].model
+    assert model_a is not None
+    dist_after = math.hypot(*(a - b for a, b in zip(model_a.north.b_px, true_corner)))
+    assert dist_after == pytest.approx(20.0, abs=0.5)
+
+
+# --------------------------------------------------------------------------
 # Anchors at seam crossings apply per side (plan "anchors at seam crossings
 # must apply per side", `implementation.md` "User session #3" / main loop's
 # own correction). A DCS World video game add-on's chart calibration,

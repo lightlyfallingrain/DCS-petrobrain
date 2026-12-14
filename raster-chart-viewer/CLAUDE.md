@@ -69,12 +69,20 @@ python tools/send_test_sheet.py --fit-check --points fit-points.json --terrain S
 ```
 
 **U21's gate bar** (replacing U6's original 100 m/200 m, after the first live run showed the
-~100 m accuracy claim actually rests on the per-cell graticule fit, not a navaid symbol's print
+accuracy claim actually rests on the per-cell graticule fit, not a navaid symbol's print
 position against DCS): median at most **1000 m**, every tap at most **2000 m**, over at least 12
 navaids on at least 4 cells/sheets; a sheet whose own navaids all miss the same way (mean vector at
 least 500 m and at least 0.7 of the mean miss) also fails it even when the overall numbers clear
 the bar (`chartfit_solve.sheet_shifts`). Airfield/runway positions are not a check -- DCS places
 them off their real-world positions (user, 2026-12-12).
+
+**The graticule fit's own accuracy is a chart-wide, non-seam corner-disagreement number, not a
+single "~N m" figure** -- a per-cell held-out check only ever scores a side against its own real
+samples, so it cannot see a corner two cells reach by different, independently-extrapolated
+1-degree edges of the same meridian/parallel (U20 correction 3, fixed 2026-12-14 via
+`chartlines.crossing_measurements`; full account `plans/hq-chart-layers/debug.md`). Re-measure with
+`chartlines.corner_quality_report` rather than quoting a past held-out median as if it held
+everywhere.
 
 ## Tech stack
 

@@ -282,6 +282,21 @@ OFF_GRID_BORDER_EDGES: tuple[str, ...] = ("p36:29", "p36:30", "p36:31", "p36:32"
 FIT_EXEMPT_SEAM_EDGES: frozenset[str] = frozenset(OFF_GRID_BORDER_EDGES)
 
 
+def edge_is_seam(key: str, states: Mapping[str, EdgeState]) -> bool:
+    """Whether `key`'s edge is a seam for per-cell-fit purposes: the one
+    definition `_cell_samples` reads both for which side's samples a
+    cell may use, and (U20 correction 3) for whether a directly
+    measured crossing, pooled across this edge and its neighbour, may
+    be folded into this side's own regression -- so the two can never
+    silently disagree about what counts as a seam. `FIT_EXEMPT_SEAM_EDGES`
+    is bookkeeping-only (module comment above) -- never a seam here,
+    whatever `states` says."""
+    return key not in FIT_EXEMPT_SEAM_EDGES and states.get(key, "no_data") in (
+        "seam",
+        "unsure",
+    )
+
+
 def bookkeeping_states(
     auto: Mapping[str, EdgeState], overrides: Mapping[str, Override]
 ) -> dict[str, EdgeState]:
@@ -1148,8 +1163,17 @@ def _line_intersection(
     )
 
 
+#: One whole-degree crossing's own position, measured directly next to
+#: it rather than inferred by extrapolating a far-field chord
+#: (`chartlines.crossing_measurements`, U20 correction 3) -- the type
+#: `_cell_samples`'/`fit_cells`' own `measured_crossings` parameter
+#: holds, keyed by `(lat, lon)`.
+CrossingMeasurement = tuple[float, float]
+
+
 def _cell_corners(
-    cell: Cell, curves: Mapping[Side, EdgeCurve]
+    cell: Cell,
+    curves: Mapping[Side, EdgeCurve],
 ) -> dict[Corner, tuple[float, float]]:
     """`cell`'s own 4 corner positions (U20 correction 2, main loop,
     2026-12-11, `implementation.md`): each the intersection of the two
@@ -1170,11 +1194,30 @@ def _cell_corners(
     the old (single-side-extrapolated) corners held out 480-500 m
     regardless.
 
+    U20 correction 3 (`implementation.md`, "Desk check, first look": 24
+    non-seam corners disagreeing by 150 m-1.9 km) found correction 2
+    alone still not enough -- a *different* cell sharing this corner
+    through a *different* 1-degree edge of the same meridian/parallel
+    independently intersects its own two sides and can land somewhere
+    else with no seam anywhere between them. The fix for that lives
+    one step earlier, in `_cell_samples` (`measured_crossings`): the
+    chart's own printed line, measured directly next to the crossing,
+    is folded into *each side's own regression* as one more sample,
+    so the chord this function intersects is already pulled toward
+    agreement at both its ends before `_cell_corners` ever runs --
+    deliberately not a post-hoc override here, which was tried first
+    and rejected (`implementation.md`'s own account): overriding a
+    computed corner after the fact, without the side's own chord
+    direction having had any say, left that side's chord pointing one
+    way while real samples it still had to fit pointed another, and
+    `_fit_bow` absorbed the gap as a wild bow (one real case: -78.7
+    against on-chord real samples that fit a straight line to within
+    a degree) -- a held-out check failure, at corners nothing was
+    actually wrong with.
+
     Falls back to the one available side's own endpoint when its
     partner at a corner has no real data (`n_samples == 0`), and to the
-    rough (base-model) corner when neither does -- same fallback shape
-    as the single-side design it replaces, just two inputs instead of
-    one when both exist."""
+    rough (base-model) corner when neither does."""
     corners: dict[Corner, tuple[float, float]] = {}
     for corner, (side_a, side_b) in _SIDES_FOR_CORNER.items():
         ca, cb = curves[side_a], curves[side_b]
@@ -1296,7 +1339,15 @@ def _cell_samples(
     ownership did not resolve, uses "the measured jog" -- the doubled
     line's own measured samples (`secondary_by_edge`, wherever a
     segment showed one) -- falling through to a genuinely missing side
-    if there is none."""
+    if there is none.
+
+    This is also the held-out check's own ground truth (`fit_cells`'s
+    `held_errors_px` loop): every point this function returns is
+    later asked "does the fitted curve predict you correctly", so it
+    must hold only genuine chart measurements, never a modelling input
+    -- `fit_cells` folds U20 correction 3's `measured_crossings` into
+    the *fit* through a separate list, kept out of this one, for
+    exactly that reason (see its own comment)."""
     south, east, north, west = cell_edges(cell)
     edges: dict[Side, GridEdge] = {
         "south": south,
@@ -1306,9 +1357,7 @@ def _cell_samples(
     }
     out: dict[Side, list[tuple[float, float]]] = {}
     for side, edge in edges.items():
-        is_seam = edge.key not in FIT_EXEMPT_SEAM_EDGES and states.get(
-            edge.key, "no_data"
-        ) in ("seam", "unsure")
+        is_seam = edge_is_seam(edge.key, states)
         use_secondary = is_seam and owner.get(edge.key) != cell
         source = secondary_by_edge if use_secondary else controls_by_edge
         # An anchor only ever constrains the two sides it actually sits
@@ -1433,6 +1482,7 @@ def fit_cells(
     crossing_clicks: Iterable[Mapping[str, Any]],
     base_model: ProjectionModel,
     metres_per_px: float,
+    measured_crossings: Mapping[tuple[int, int], CrossingMeasurement] | None = None,
 ) -> dict[Cell, CellFitResult]:
     """Stage 2.4b / U20: the per-cell Coons-patch correction field, seam
     ownership, held-out checks and the verdict, for every cell in
@@ -1442,7 +1492,13 @@ def fit_cells(
     (`chartlines._controls`'s shape: `.group` is the `GridEdge` key it
     was measured on); `secondary_controls` is the hidden neighbour's own
     doubled-line samples (`chartlines._secondary_controls`), same
-    shape. An `anchor` click is attributed per cell (`_attribute_anchor_clicks`,
+    shape. `measured_crossings` is U20 correction 3's own non-seam
+    corner fix (`chartlines.crossing_measurements`, `_cell_corners`
+    below) -- defaults to empty (not a mutable default's own state:
+    never written to) so a caller that has not measured any crossing
+    directly, such as most of this module's own tests, is unaffected
+    and gets exactly the pre-correction-3 behaviour. An `anchor` click
+    is attributed per cell (`_attribute_anchor_clicks`,
     "anchors at seam crossings must apply per side") rather than
     contributing to every cell whose bounds contain its lat/lon --
     a seam crossing has one position per sheet, so a click at one
@@ -1515,6 +1571,13 @@ def fit_cells(
         if key in rough_by_key
     }
     fallback_bow_by_kind = _fallback_bow_by_kind(cell_list, curve_by_key)
+    # U20 correction 3 (`_cell_samples`'s own docstring): the caller's
+    # own direct, next-to-the-crossing measurements, folded into each
+    # side's regression below via `_cell_samples`, never computed from
+    # `curve_by_key` here -- a corner this module itself only ever
+    # infers from far-field chords is exactly what correction 3 found
+    # unreliable.
+    measured = measured_crossings or {}
 
     results: dict[Cell, CellFitResult] = {}
     for cell in cell_list:
@@ -1526,10 +1589,39 @@ def fit_cells(
             anchor_by_cell.get(cell, []),
             owner,
         )
-        curves: dict[Side, EdgeCurve] = {
-            side: fit_edge_curve_px(*_rough_chord(edge, base_model), samples[side])
-            for side, edge in zip(SIDES, cell_edges(cell), strict=True)
-        }
+        cell_edge_list = cell_edges(cell)
+        # U20 correction 3's own measured crossing goes into the *fit*
+        # (`fit_pts`) only -- never into `samples[side]` itself, which
+        # is also the held-out check's ground truth a few lines below
+        # (`held_errors_px`) and the real-data count other verdict
+        # logic reads (`curves[side].n_samples`); holding a point out
+        # against the very correction that moved the curve it is held
+        # against is not a measurement of fit quality (found on the
+        # real Syria 32m survey: it turned corners the correction
+        # actually improved into new `bad` verdicts, by inflating
+        # `held_out.max_m` with the gap between the old,
+        # intersection-only corner and the new, measured one --
+        # exactly the disagreement the correction exists to resolve,
+        # not a residual against real chart ink).
+        curves: dict[Side, EdgeCurve] = {}
+        for side, edge in zip(SIDES, cell_edge_list, strict=True):
+            rough = _rough_chord(edge, base_model)
+            real = samples[side]
+            fit_pts = real
+            if not edge_is_seam(edge.key, states):
+                extra = [
+                    measured[key]
+                    for lat, lon in edge.ends()
+                    if (key := (int(lat), int(lon))) in measured
+                ]
+                if extra:
+                    fit_pts = [*real, *extra]
+            fitted = fit_edge_curve_px(*rough, fit_pts)
+            curves[side] = (
+                fitted
+                if fit_pts is real
+                else EdgeCurve(fitted.a_px, fitted.b_px, fitted.bow, len(real))
+            )
         # Each side's own chord is pinned to the cell's own 4 corner
         # positions (`_cell_corners`, "U20 correction 2") rather than
         # left as its own independently-extrapolated endpoint; `bow` is

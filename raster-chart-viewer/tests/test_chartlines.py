@@ -15,8 +15,16 @@ import pytest
 from PIL import Image, ImageDraw
 
 from raster_chart_viewer.calibration import parse_results
-from raster_chart_viewer.chartfit_solve import initial_projection_model
-from raster_chart_viewer.paper_sheets import GridEdge, Override
+from raster_chart_viewer.chartfit_solve import ProjectionModel, initial_projection_model
+from raster_chart_viewer.paper_sheets import (
+    Cell,
+    CellFitResult,
+    CellModel,
+    EdgeCurve,
+    GridEdge,
+    Override,
+    ResidualStats,
+)
 
 SIZE = 1400
 #: One synthetic degree in px, and the crossing (36N, 36E) at the centre.
@@ -373,3 +381,165 @@ def test_build_results_override_beats_automation_on_every_repeated_call() -> Non
         by_id = {s["id"]: s for s in parsed["segments"]}
         assert by_id["p36:35"]["state"] == "seam", f"iteration {iteration}"
         assert by_id["p36:35"]["auto"] != "seam", f"iteration {iteration}"
+
+
+# --------------------------------------------------------------------------
+# U20 correction 3 (`implementation.md`, "Desk check, first look"):
+# `crossing_measurements` and the desk-only `corner_quality_report`. Pure
+# data on hand-built ends dicts, no synthetic chart image needed -- a DCS
+# World video game add-on's chart calibration, nothing real-world.
+# --------------------------------------------------------------------------
+
+_DUMMY_MODEL = ProjectionModel(
+    "tmerc", 36.0, m11=32000.0, m12=0.0, m21=0.0, m22=-32000.0, tx=0.0, ty=0.0
+)
+
+
+def _survey_with_ends(ends: dict[str, cl.EdgeEnds]) -> cl.Survey:
+    return cl.Survey(
+        model=_DUMMY_MODEL,
+        size=(1, 1),
+        lat_range=(0, 1),
+        lon_range=(0, 1),
+        edges={key: [] for key in ends},
+        ends=ends,
+        jogs={},
+    )
+
+
+def test_crossing_measurements_averages_meridian_x_and_parallel_y() -> None:
+    """At corner (31, 31): the two meridian candidates (`m31:30`'s own
+    south end, `m31:31`'s own north end) each give an x; the two
+    parallel candidates (`p31:30`'s east end, `p31:31`'s west end)
+    each give a y -- never averaged across the two (the real-data
+    regression this module's own docstring records: blending a
+    meridian's well-measured x with its own less-reliable y dragged a
+    good x down with a bad y)."""
+    survey = _survey_with_ends(
+        {
+            "m31:30": (((10.0, 20.0), True), None),
+            "m31:31": (None, ((12.0, 22.0), True)),
+            "p31:30": (None, ((11.0, 24.0), True)),
+            "p31:31": (((13.0, 26.0), True), None),
+        }
+    )
+    out = cl.crossing_measurements(survey, {})
+    assert out[(31, 31)] == pytest.approx((11.0, 25.0))
+
+
+def test_crossing_measurements_prefers_measured_over_extrapolated() -> None:
+    """A `measured=False` (extrapolated-fallback) candidate is dropped
+    from an axis whenever a `measured=True` one is also available for
+    it, never averaged in with it."""
+    survey = _survey_with_ends(
+        {
+            "m31:30": (((14.0, 0.0), True), None),
+            "m31:31": (None, ((999.0, 0.0), False)),
+            "p31:30": (None, ((0.0, 5.0), True)),
+            "p31:31": (((0.0, 5.0), True), None),
+        }
+    )
+    out = cl.crossing_measurements(survey, {})
+    assert out[(31, 31)][0] == pytest.approx(14.0)
+
+
+def test_crossing_measurements_excludes_seam_edges() -> None:
+    """An edge the overlay calls `seam` never contributes to the
+    pooled position -- the one definition `paper_sheets.fit_cells`
+    also reads (`edge_is_seam`)."""
+    survey = _survey_with_ends(
+        {
+            "m31:30": (((10.0, 20.0), True), None),
+            "m31:31": (None, ((999.0, 999.0), True)),  # would-be seam contributor
+            "p31:30": (None, ((11.0, 24.0), True)),
+            "p31:31": (((13.0, 26.0), True), None),
+        }
+    )
+    out = cl.crossing_measurements(survey, {"m31:31": "seam"})
+    # only m31:30 left for x -- no averaging with the excluded, wildly
+    # different m31:31 candidate.
+    assert out[(31, 31)][0] == pytest.approx(10.0)
+
+
+def test_crossing_measurements_omits_corner_missing_one_axis() -> None:
+    """With only meridian (x) data and no parallel (y) data at all, the
+    corner is omitted entirely -- never half-filled with a guess."""
+    survey = _survey_with_ends(
+        {
+            "m31:30": (((10.0, 20.0), True), None),
+            "m31:31": (None, ((12.0, 22.0), True)),
+        }
+    )
+    out = cl.crossing_measurements(survey, {})
+    assert (31, 31) not in out
+
+
+def _curve(a: tuple[float, float], b: tuple[float, float]) -> EdgeCurve:
+    return EdgeCurve(a, b, 0.0, 5)
+
+
+def test_corner_quality_report_flags_non_seam_disagreement_and_measured_gap() -> None:
+    """Two cells sharing corner (31, 31) with no seam at it, through
+    four distinct edges, whose own fitted corners disagree -- the
+    exact shape the bug report measured as '24 corners, 150 m-1.9 km'.
+    `corner_quality_report` must surface that disagreement and, given
+    a `crossing_measurements`-shaped point, how far each cell's own
+    corner sits from it; a seam corner must not appear at all."""
+    cell_a, cell_b = (30, 30), (31, 31)
+    corner_a = (100.0, 200.0)
+    corner_b = (104.0, 200.0)  # 4 px = 128 m at 32 m/px away from corner_a
+    model_a = CellModel(
+        cell_a,
+        south=_curve((90.0, 190.0), (90.0, 210.0)),
+        east=_curve((90.0, 210.0), (110.0, 210.0)),
+        north=_curve((90.0, 190.0), corner_a),
+        west=_curve((90.0, 190.0), (90.0, 210.0)),
+    )
+    model_b = CellModel(
+        cell_b,
+        south=_curve(corner_b, (104.0, 220.0)),
+        east=_curve((104.0, 220.0), (124.0, 220.0)),
+        north=_curve((124.0, 200.0), (124.0, 220.0)),
+        west=_curve((124.0, 200.0), corner_b),
+    )
+    empty = ResidualStats.from_values([])
+    fits: dict[Cell, CellFitResult] = {
+        cell_a: CellFitResult(cell_a, model_a, 4, empty, (), "good", "", None),
+        cell_b: CellFitResult(cell_b, model_b, 4, empty, (), "good", "", None),
+    }
+    report = cl.corner_quality_report(
+        fits, {}, {(31, 31): (102.0, 200.0)}, metres_per_px=32.0
+    )
+    entry = next(e for e in report if (e["lat"], e["lon"]) == (31, 31))
+    assert entry["cells"] == 2
+    assert entry["disagreement_m"] == pytest.approx(128.0)
+    # corner_a is 2 px / 64 m from the measured point, corner_b is also 2 px.
+    assert entry["measured_gap_m"] == pytest.approx(64.0)
+
+
+def test_corner_quality_report_excludes_seam_corners() -> None:
+    """A corner with a seam on any of its four incident edges is left
+    out of the report entirely, however much its cells disagree --
+    they are expected to, one position per sheet side."""
+    cell_a, cell_b = (30, 30), (31, 31)
+    model_a = CellModel(
+        cell_a,
+        south=_curve((90.0, 190.0), (90.0, 210.0)),
+        east=_curve((90.0, 210.0), (100.0, 200.0)),
+        north=_curve((90.0, 190.0), (110.0, 190.0)),
+        west=_curve((90.0, 190.0), (90.0, 210.0)),
+    )
+    model_b = CellModel(
+        cell_b,
+        south=_curve((500.0, 500.0), (104.0, 220.0)),
+        east=_curve((104.0, 220.0), (124.0, 220.0)),
+        north=_curve((124.0, 200.0), (124.0, 220.0)),
+        west=_curve((124.0, 200.0), (500.0, 500.0)),
+    )
+    empty = ResidualStats.from_values([])
+    fits: dict[Cell, CellFitResult] = {
+        cell_a: CellFitResult(cell_a, model_a, 4, empty, (), "good", "", None),
+        cell_b: CellFitResult(cell_b, model_b, 4, empty, (), "good", "", None),
+    }
+    report = cl.corner_quality_report(fits, {"m31:30": "seam"}, {}, metres_per_px=32.0)
+    assert all((e["lat"], e["lon"]) != (31, 31) for e in report)

@@ -2083,3 +2083,65 @@ body is even read. Module docstring's own account of this route updated alongsid
   shows the same 4 pre-existing, untouched-by-this-change failures the last review already named
   (`test_warmup.py`/`test_discovery.py`/`test_ddsmip.py`/`test_cache.py`); `pytest tests/ -q` --
   353 passed, 2 skipped (349 + 4 new); `node --test tests/js/*.test.mjs` -- 324 passed.
+
+### Debugger pass, 2026-12-14: root cause and fix (U20 correction 3)
+
+Full account: `plans/hq-chart-layers/debug.md`. Summary here for the milestone record.
+
+**Root cause.** A non-seam whole-degree corner is shared by up to 4 cells, each computed by
+intersecting its own two adjacent `EdgeCurve` chords (`_cell_corners`, "U20 correction 2"). When a
+*different* cell shares the same physical corner through a *different* 1-degree edge of the same
+continuous meridian/parallel, nothing enforces agreement between the two independent far-field
+chords -- each can extrapolate to a subtly different position and still fit its own real samples
+tightly, so the held-out check (which only ever predicts a side from the *other three sides of the
+same cell*) cannot see the disagreement. Confirmed on the real survey: at 33N 35E, 3 of the 4
+incident edges' own near-crossing measurements (`chartlines.near_crossing_point`, already computed
+for jog detection but never fed into the position fit) agreed to within ~4 px of each other and of
+the base model; the 4th (`m35:32`) had none at all there -- its far chord's own 10 samples simply
+didn't constrain its extrapolated end, and that end is exactly the ~700 m miss.
+
+**Fix (U20 correction 3).** `chartlines.crossing_measurements` pools, per whole-degree corner, the
+chart's own near-crossing measurement on each axis separately -- a meridian's own candidates
+contribute only the across-the-line (x) component, a parallel's only the across-the-line (y)
+component, never blended across axis (a first version that averaged full 2-D points propagated a
+meridian's own less-reliable along-the-line y into its otherwise-good x, and was rejected:
+real-data good-cell count dropped 107 -> 41 before this correction). The result folds into each
+non-seam side's *own regression* as one more sample at that side's own end
+(`paper_sheets._cell_samples` / `fit_cells`'s per-side fit), never overriding a computed corner
+after the fact (an even earlier design, picking whichever neighbouring edge had more samples and
+overriding the corner outright, was tried and rejected first: it moved a corner while leaving the
+side's own chord direction unchanged, so a refit `bow` against real samples that still expected the
+old chord blew up -- one cell's `bow` went from -0.04 to -78.7 -- turning 13 previously-`good` cells
+`bad`). The held-out check never sees the injected point: it is excluded from the list the check
+scores against, precisely because it is a modelling input, not a held-out chart measurement.
+
+**Before/after, the real Syria 32 m survey** (same survey cache, same clicks, isolated so only the
+fix differs): verdict counts **107 good / 17 needs_click / 0 bad -> 88 good / 36 needs_click / 0
+bad**. Every one of the 8 originally-named bad corners improved, two now clear the 150 m bar
+outright (33N 41E 1886 m -> 52 m, 33N 40E 1069 m -> 90 m); the rest dropped substantially but stay
+flagged, honestly, as still disagreeing (33N 35E 705 m -> 298 m, 31N 33E 701 m -> 439 m, 31N 31E 906
+m -> 517 m, 31N 36E 899 m -> 497 m, 36N 35E 814 m -> 666 m, 38N 33E 716 m -> 694 m). The good-count
+drop is mostly cells whose own side rested on very few real samples and read `good` only because
+those few samples happened to agree with a now-superseded corner -- the new quality check (next
+section) is what surfaces that, which is the point: a cell must not read `good` on a barely-measured
+side unless corroborated, and several of these were not. Navaid gate, re-scored against the fixed
+fit: median 712 m / max 1751 m (vs. 663 m / 1735 m before) -- materially unchanged, confirming the
+research note's own finding that navaid residual is dominated by ED's chart-vs-DCS placement, not
+the graticule fit; Damascus (ABD/DAM/DAL) still miss ~660-770 m toward 108-118 deg, unchanged.
+
+**New quality check** (`chartlines.corner_quality_report`, a desk report, never a second verdict
+gate): for every non-seam corner, the worst pairwise disagreement among the cells sharing it, and
+the gap between each cell's own corner and the directly-measured crossing where one exists. Run
+chart-wide after the fix: 98 non-seam corners checked, median disagreement 61 m, 23 corners still
+over the 150 m bar, 5 over 500 m. Visual spot-check (close-up crops decoded directly from the real
+chart tiles, `plans/hq-chart-layers/debug.md` has the method) confirms the numbers: 33N 35E's rings
+now sit tightly on the printed crossing; 38N 33E and 36N 35E each show one cell's own ring visibly
+off the true intersection while the other 2-3 cluster on it.
+
+**Crossings that still need a user click** (short list, by disagreement_m, all still real on visual
+check): 36N 30E (1157 m -- one cell's corner is far enough off-chart that a window centred on it
+could not even be decoded, the clearest "needs data" case), 38N 33E (694 m), 36N 35E (666 m), 36N
+31E (539 m), 31N 31E (516 m), 31N 36E (497 m). These, plus the pipeline's own existing 36
+`needs_click` cells (up from 17; the ones that moved are mostly the "good by coincidence" cells
+above, correctly no longer calling themselves good), are the honest remainder -- not claimed fixed
+by this pass.
