@@ -82,3 +82,58 @@ Did not re-fly card 12 live (that is the DoD/acceptance step, not this review's)
 `flight_profile.ACTIVE` directly. No behavioural change is expected once reverted (the sole call
 site already passes `ACTIVE`); this is a correctness-of-scope fix, not a correctness-of-behaviour
 one. Once addressed, the build is APPROVED as the implementation of plan 1.26.
+
+## Re-review (2026-12-14)
+
+Diff `ad576d23..96a509ec` (also checked out as `rerev15`, from a diverged worktree, clean tree).
+
+**Required fix 1, confirmed**: both sites in `flight_control.lua` (`pedal_ceiling_gate`'s
+`ceiling_positive`/`ceiling_negative` locals, and `learn_pedal_ceiling`'s `cur` local, now in
+`profile.pedal_ceiling_seed_positive`/`_negative`) read the `profile` parameter again, not
+`flight_profile.ACTIVE`. The seam the fix must leave untouched — `measured.pedal_ceiling_positive`/
+`_negative` at `:5899`/`:5901`, D15-1's own two lines — still reads `flight_profile.ACTIVE.*`
+directly, unchanged. `command_for`'s call site (`:5751`, `local profile = flight_profile.ACTIVE`)
+is also unchanged, so the fix is behaviour-neutral exactly as the review predicted.
+
+**Scope**: `git diff --stat` shows only the two required lines (3 occurrences, +/-6) in
+`flight_control.lua`, the optional-refinement's `finite(inp.w)` guard (+/-1) in
+`flight_law_one.lua`, the new test file, and the implementation note — nothing else moved. The
+optional refinement (explicit `finite()` guard on `step_yaw_out`'s sink clause, replacing the
+NaN-comparison-semantics reliance) was also applied; `finite` is the module's existing
+nil/NaN/inf helper (`flight_law_one.lua:67`), so this is in keeping with the rest of the
+amendment's explicit-guard style and was correctly optional, not required.
+
+**New test** (`test_flight_control_pedal_ceiling_profile_lua.py`): extracts both functions
+textually and runs them against a chunk where `flight_profile.ACTIVE`'s seed (1.0) and the
+passed `profile`'s seed (0.5) deliberately disagree, so a function reading the wrong one produces
+a different, wrong number — this is a real discriminating test, not a tautology; the
+implementation note records it was run red against the pre-fix code and green against the fix.
+Both assertions (`pedal_ceiling_gate`'s true/false split at the two seeds, `learn_pedal_ceiling`'s
+stepped value, `0.504` vs. the `0.999` ACTIVE would give) are checkable arithmetic, not a vacuous
+pass/no-crash check.
+
+**Checks run** (aircraft-layer, this worktree, main checkout's `.venv` since this worktree has
+none — no symlink committed):
+- `ruff format --check src tests tools`: 108 files already formatted.
+- `ruff check src tests tools`: all checks passed.
+- `mypy src` and `mypy tools/replay_one_law.py` (run from inside `aircraft-layer/`): success, no
+  issues, both.
+- `luac5.1 -p` on both touched Lua files: both OK.
+- `pytest tests -q -m "not slow"` (full fast selection, not just the touched files): **2549
+  passed, 18 xfailed**, 0 failed — up from the original review's 2547/18 by the two new tests.
+
+Nothing else in the diff changed; the two sites the reviewer named are the only two sites fixed,
+and the optional note was addressed the same way the review suggested.
+
+### Verdict
+
+**APPROVED** — the required fix matches exactly what was asked, nothing else in scope changed,
+all aircraft-layer checks pass. The build is the implementation of plan 1.26 (amendment 15, D15-1
+to D15-7).
+
+### Review Confidence
+
+Full read: the whole diff (4 files), the original review's required fix and optional-refinement
+text, the seam call sites (`:5751`, `:5899`, `:5901`) by hand, the new test file in full, and the
+implementation note's own entry for this fix. All stated checks run directly in this pass, not
+taken on report.
