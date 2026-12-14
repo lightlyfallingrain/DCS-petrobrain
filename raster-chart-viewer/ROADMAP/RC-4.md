@@ -25,7 +25,7 @@
   2. the Syria 32m fit, gated on a DCS-feature check against runways, beacons and junctions;
   3. the server API with a sheet store;
   4. the page: HQ marks, text, pickup, bin;
-  5. acceptance, at the desk and in flight.
+  5. acceptance, at the desk only (U22, 2026-12-14: no in-flight check is possible).
 
   Out of scope: MI's "send" button and flight-plan editing ([[MI-B10]]); the other terrains' fits
   ([[RC-B5]] Caucasus, [[RC-B6]] Afghanistan, [[RC-B7]] Kola); the 64m tier ([[RC-B2]]).

@@ -1261,3 +1261,17 @@ Damascus against runway ends. User:
 
 **On hold (user, 2026-12-12): "hold the map calibration. Write finding down and leave to wait. We
 will come back to this."**
+
+#### U22 (user, 2026-12-14): no flight test; the desk check is the acceptance
+
+The main loop pointed out that Stage 5's in-sim check ("does each circle sit on the feature,
+within ~100 m?") is too strict after U21, and offered a looser one. User:
+> *"I have no real way to test where the circles are in DCS vs map in flight."*
+
+Main loop's reading: Stage 5's "In the sim" item is dropped, not loosened, and no `#needs-flight`
+is carried.
+- Acceptance is the desk check: marks laid at whole-degree latitude/longitude crossings, judged by
+  eye against the chart's own printed lines.
+- On a desk pass, `confidence` goes to `"confirmed"`, meaning "agrees with the chart's graticule".
+  It does not claim that a printed feature sits where DCS places it (U21).
+- Damascus (U21) stays an open note. It does not block.

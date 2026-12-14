@@ -1,7 +1,7 @@
 # RC-B6 — Chart fit for Afghanistan (HQ chart layers)
 
-- [>] **RC-B6 — Fit Afghanistan's chart pixels to DCS x/z, for [[RC-4]]'s HQ sheets.**
-  #status/deferred
+- [ ] **RC-B6 — Fit Afghanistan's chart pixels to DCS x/z, for [[RC-4]]'s HQ sheets.**
+  #status/open
   Filed 2026-12-10 from `plans/hq-chart-layers/plan.md`. It comes after [[RC-B5]], in the user's
   order (Syria, then Caucasus, Afghanistan, Kola).
 
@@ -17,3 +17,9 @@
   zone (forced-zone UTM), never assume a 100 km square width or one grid direction across the
   edge, and keep at least one gate navaid away from it per zone. Zone edge(s) on this map: **66°E** (zones 41/42, through the
   middle of the map).
+
+  **Wanted next (user, 2026-12-14):** *"Once this phase completes (merged), we do need the other
+  terrains"*. Starts when [[RC-4]] is merged, in the order Caucasus, Afghanistan, Kola. The
+  acceptance is Syria's final one, not the one first written here: accuracy on the chart's printed
+  latitude/longitude lines, navaids as a coarse check only (U21), and a desk check by eye with no
+  flight (U22, `plans/hq-chart-layers/plan.md`).
