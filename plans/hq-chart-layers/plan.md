@@ -1274,6 +1274,21 @@ is carried.
   It does not claim that a printed feature sits where DCS places it (U21).
 - Damascus (U21) stays an open note. It does not block.
 
+#### U23 (user, 2026-12-14): the desk check passes; nothing is done about the roads
+
+After laying the "Lat-lon check" sheet over the chart, the user:
+> *"latitude 33N has several circles that are about 1km too far north. All others seem to align
+> well. We can live with that, use as it is."*
+>
+> *"do not do anything about the roads"*
+
+- Stage 5 is accepted, and the Syria 32m fit's `confidence` is `"confirmed"`.
+- **Known flaw, accepted:** along 33N several marks land about 1 km north of the printed crossing.
+  Not investigated and not to be fixed unless the user asks.
+- The roads: the main loop had shown that the paper's roads sit off its own grid by about 350 m
+  over southern Lebanon ([[RC-B12]]) and offered to slide each sheet to DCS's roads. Declined. The
+  fit follows the chart's printed grid, and that is the final standard for this milestone.
+
 #### U20 correction 4 (2026-12-14): read each cell's own corner from the chart, not from a chord extrapolation
 
 U20 correction 3 (`chartlines.crossing_measurements`) pooled a *predicted* crossing -- each side's

@@ -10,8 +10,12 @@
 
   **Resumed 2026-12-14** after a hold from 2026-12-12. The navaid check passes under U21: 19
   navaids on 8 paper sheets, median 538 m, max 1808 m, with the graticule reader rebuilt that day
-  (`plan.md`, "U20 correction 6"). What is left before merge is listed in
-  `plans/hq-chart-layers/implementation.md`, "Resumed, 2026-12-14".
+  (`plan.md`, "U20 correction 6"). Batch reviews are in and fixed.
+
+  **Desk check passed 2026-12-14** (U23): *"latitude 33N has several circles that are about 1km too
+  far north. All others seem to align well. We can live with that, use as it is."* The ~100 m in
+  this entry's first lines is the typical figure (55 m median over the printed minute ticks), not a
+  bound: one tick in ten is more than 210 m off, and 33N is the known, accepted weak spot.
 
   The concept, in the user's words (`plans/hq-chart-layers/explore-notes.md`):
 

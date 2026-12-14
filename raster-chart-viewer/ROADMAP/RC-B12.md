@@ -1,7 +1,7 @@
 # RC-B12 — The paper's roads do not sit on the paper's own grid: slide each sheet to DCS's roads
 
-- [ ] **RC-B12 — Over southern Lebanon the chart prints its roads about 350 m north of where its own
-  lat-lon grid puts them; take such a slide out per sheet.** #status/open
+- [>] **RC-B12 — Over southern Lebanon the chart prints its roads about 350 m north of where its own
+  lat-lon grid puts them; take such a slide out per sheet.** #status/deferred
   Filed 2026-12-14 from [[RC-4]].
 
   **Measured on Syria 32m** by laying DCS's own road network (`roads/Syria.routes`, read with
@@ -18,3 +18,6 @@
   **What it would take:** one slide per paper sheet, from the squares that match clearly, none where
   too few do. **The catch:** the fit then no longer agrees with the chart's printed grid there,
   which is what the desk check and the navaid check judge by. A choice for the user.
+
+  **Declined by the user, 2026-12-14**, shown the picture of both: *"do not do anything about the
+  roads"*. Kept for the measurement; do not start it without being asked.

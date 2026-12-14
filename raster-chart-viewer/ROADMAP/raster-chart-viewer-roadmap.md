@@ -44,3 +44,4 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
 - [[RC-B11]] — Seam-splitting's unindexed piece scan lets one small POST tie up the server for
   seconds (Security deep analysis, 2026-12-14; medium risk, fixed the same day)
 - [[RC-B12]] — The paper's roads do not sit on its own grid: slide each sheet to DCS's roads
+  (deferred: the user declined it)

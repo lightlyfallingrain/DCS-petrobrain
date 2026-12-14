@@ -455,3 +455,11 @@ exactly that rule, applied to a defect this batch found in its own prior work.
    "agrees with the chart's own graticule, judged at a desk" the right final bar for this
    milestone's "navigation aid" purpose, or does something else need to close the gap to a real,
    flyable check?
+
+### Answers (user, 2026-12-14, U23)
+
+1. and 3. The printed grid, judged at a desk, is the final standard. DCS's own roads were laid over
+   the chart and the difference shown (typically 200 m, about 350 m over southern Lebanon); the
+   user: *"do not do anything about the roads"*.
+2. Accepted as delivered, including several marks about 1 km too far north along 33N: *"We can
+   live with that, use as it is."*
