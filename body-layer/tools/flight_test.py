@@ -29,6 +29,9 @@ runs, a marker with metrics; axes in physical terms):
     steps [--size 0.05]     +-size, 1 s each, on pitch, roll, pedals, collective
     move AXIS DELTA [--ramp R] [--hold S] [--back B] [--stick-held] [--to V]
     spooldown [--eng 82] [--raise 0.4] [--ramp R]
+    break left|right|away  through the voice matcher, tracked and printed
+                            (BL-B154 amendment 16, plan 1.27 D16-7(2)); a
+                            control left under 0.4 ends the row (D16-7(3))
     release                 hand every hold back to the law now (ramped)
     settle [--timeout S]
     law KEY VALUE | law reset
@@ -82,6 +85,13 @@ GUARD_SINK_FULL_KMH = 120.0
 GUARD_YAW_DEG_S = 30.0
 GUARD_YAW_S = 1.0
 GUARD_PEDAL_S = 3.0
+#: BL-B154 amendment 16 (plan 1.27 D16-7(3), card 13): control left under
+#: this ends the row and the card ("amendment 3's rule", carried into the
+#: break cards). `ol_left` is the one law's own trace field (`flight_law_
+#: one.lua`'s `M.trace_fields`); absent -- a number only while the one
+#: law flies -- the check is silently skipped, never a false trip on
+#: today's law.
+GUARD_CONTROL_LEFT_MIN = 0.4
 #: The floor the guard and the collector's hold/pulse safety use, metres AGL.
 #: 300 by default; the top-level `--floor M` sets it, 0 for none (user,
 #: 2026-12-06: *"ok to modify flight tool to allow any altitude"*, for the
@@ -503,6 +513,11 @@ class Guard:
                     why = f"yaw rate {r['psidot']:+.0f} deg/s"
                 elif pedal_since is not None and now - pedal_since >= GUARD_PEDAL_S:
                     why = "pedal on its stop for 3 s"
+                elif (
+                    isinstance(r.get("ol_left"), (int, float))
+                    and float(r["ol_left"]) < GUARD_CONTROL_LEFT_MIN
+                ):
+                    why = f"control left {r['ol_left']:.2f}"
                 elif (r.get("m_agl") or 1e9) < self.floor:
                     why = f"{r['m_agl']:.0f} m AGL"
                 elif (r.get("ias") or 1e9) < self.min_ias:
@@ -671,6 +686,161 @@ def cmd_spooldown(args: argparse.Namespace) -> None:
     )
 
 
+#: BL-B154 amendment 16 (plan 1.27 D16-7(2), card 13), testing aid: `break
+#: left|right|away` through the voice matcher (`config/rules/flight.lua`'s
+#: `cbtm_break`/`cbtm_break_away`), tracked for up to this long after the
+#: call (the longest base-table band time, 1.27's D16-0, is under 18 s; this
+#: leaves headroom for a low or power-short break).
+BREAK_TRACK_MAX_S = 60.0
+#: How long after the roll-out (below) to keep sampling for the "height 20 s
+#: after the end" reading.
+BREAK_POST_END_S = 20.0
+
+
+def _break_poll(guard: Guard, h0: float | None) -> dict[str, float | None]:
+    """Polls `latest()` once a step and tracks D16-7(2)'s own list: seconds
+    to the band, the bank's top and its overshoot, the lowest height and at
+    20 s after the end, the speed's lowest/highest, the collective's top,
+    control left's lowest, the largest pitch rate and nose swing, pedal
+    left's lowest, the rotor RPM's lowest, and `ol_spare`'s lowest.
+
+    "The band" has no field of its own on this trace row (`fc_in_band_
+    heading` lives on a different status channel this tool does not poll);
+    approximated here as the roll-out itself -- the bank returning under 5
+    deg after having passed 25 deg, which is what a break's own end looks
+    like on this row. Reported as an approximation, not as the real thing,
+    in the printed line below."""
+    t0 = time.time()
+    seen_bank, rolled_out, roll_out_t = False, False, None
+    bank_max = 0.0
+    speed_lo, speed_hi = math.inf, -math.inf
+    c_hi = -math.inf
+    left_lo = math.inf
+    pitch_rate_max = 0.0
+    nose_lo, nose_hi = math.inf, -math.inf
+    ped_lo = math.inf
+    rpm_lo = math.inf
+    spare_lo = math.inf
+    h_lo = math.inf
+    band_t: float | None = None
+    h_post_end: float | None = None
+    while time.time() - t0 < BREAK_TRACK_MAX_S:
+        guard.check()
+        r = latest()
+        bank = r.get("bank")
+        if isinstance(bank, (int, float)):
+            bank_max = max(bank_max, abs(bank))
+            if abs(bank) > 25.0:
+                seen_bank = True
+            if seen_bank and not rolled_out and abs(bank) < 5.0:
+                rolled_out = True
+                roll_out_t = time.time() - t0
+                band_t = roll_out_t
+        speed = r.get("ias")
+        if isinstance(speed, (int, float)):
+            speed_lo, speed_hi = min(speed_lo, speed), max(speed_hi, speed)
+        c = lift(r)
+        if math.isfinite(c):
+            c_hi = max(c_hi, c)
+        left = r.get("ol_left")
+        if isinstance(left, (int, float)):
+            left_lo = min(left_lo, float(left))
+        rate = r.get("thetadot")
+        if isinstance(rate, (int, float)):
+            pitch_rate_max = max(pitch_rate_max, abs(rate))
+        nose = r.get("pitch")
+        if isinstance(nose, (int, float)):
+            nose_lo, nose_hi = min(nose_lo, nose), max(nose_hi, nose)
+        ped = r.get("ol_ped_left")
+        if isinstance(ped, (int, float)):
+            ped_lo = min(ped_lo, float(ped))
+        rpm = r.get("rpm")
+        if isinstance(rpm, (int, float)):
+            rpm_lo = min(rpm_lo, rpm)
+        spare = r.get("ol_spare")
+        if isinstance(spare, (int, float)):
+            spare_lo = min(spare_lo, float(spare))
+        h = r.get("m_agl")
+        if isinstance(h, (int, float)):
+            h_lo = min(h_lo, h)
+        if (
+            roll_out_t is not None
+            and h_post_end is None
+            and time.time() - t0 - roll_out_t >= BREAK_POST_END_S
+        ):
+            h_post_end = h if isinstance(h, (int, float)) else None
+        if rolled_out and h_post_end is not None:
+            break
+        time.sleep(0.2)
+
+    def fin(x: float) -> float | None:
+        return x if math.isfinite(x) else None
+
+    return {
+        "band_t": band_t,
+        "bank_max": fin(bank_max),
+        "h0": h0,
+        "h_lo": fin(h_lo),
+        "h_post_end": h_post_end,
+        "speed_lo": fin(speed_lo),
+        "speed_hi": fin(speed_hi),
+        "c_hi": fin(c_hi),
+        "left_lo": fin(left_lo),
+        "pitch_rate_max": fin(pitch_rate_max),
+        "nose_lo": fin(nose_lo),
+        "nose_hi": fin(nose_hi),
+        "ped_lo": fin(ped_lo),
+        "rpm_lo": fin(rpm_lo),
+        "spare_lo": fin(spare_lo),
+    }
+
+
+def cmd_break(args: argparse.Namespace) -> None:
+    def body(guard: Guard, start: dict[str, Any]) -> None:
+        h0 = start.get("m_agl")
+        if args.direction == "away":
+            say("break away", "cbtm_break_away")
+        else:
+            say(f"break turn {args.direction}", "cbtm_break")
+        metrics = _break_poll(guard, h0)
+        print(
+            "break {}: band~{} s (bank-return approximation) bank_max={} h0={} "
+            "h_lo={} h+20s={} speed {}..{} c_hi={} left_lo={} pitch_rate_max={} "
+            "nose {}..{} ped_lo={} rpm_lo={} spare_lo={}".format(
+                args.direction,
+                _fmt(metrics["band_t"]),
+                _fmt(metrics["bank_max"]),
+                _fmt(metrics["h0"]),
+                _fmt(metrics["h_lo"]),
+                _fmt(metrics["h_post_end"]),
+                _fmt(metrics["speed_lo"]),
+                _fmt(metrics["speed_hi"]),
+                _fmt(metrics["c_hi"]),
+                _fmt(metrics["left_lo"]),
+                _fmt(metrics["pitch_rate_max"]),
+                _fmt(metrics["nose_lo"]),
+                _fmt(metrics["nose_hi"]),
+                _fmt(metrics["ped_lo"]),
+                _fmt(metrics["rpm_lo"]),
+                _fmt(metrics["spare_lo"]),
+            ),
+            flush=True,
+        )
+
+    run_marked(
+        args.label or f"break {args.direction}",
+        "break",
+        {"direction": args.direction},
+        body,
+        args.settle_timeout,
+        None,
+    )
+
+
+def _fmt(v: float | None) -> str:
+    return f"{v:.2f}" if isinstance(v, (int, float)) else "n/a"
+
+
 def cmd_law(args: argparse.Namespace) -> None:
     """Set one of the one law's in-flight values (BL-B154; Export.lua's
     `debug_api.lua` lists which, and bounds each), or `reset` them all, and
@@ -799,6 +969,15 @@ def main() -> None:
             )
             s.add_argument("--raise", dest="raise_", type=float, default=0.4)
             s.add_argument("--ramp", type=float, default=4.0)
+    s = sub.add_parser("break")
+    s.add_argument("direction", choices=("left", "right", "away"))
+    s.add_argument("--label")
+    s.add_argument(
+        "--settle-timeout",
+        type=float,
+        default=90.0,
+        help="0 = start now without the settled check",
+    )
     sub.add_parser("release")
     s = sub.add_parser("law")
     s.add_argument(
@@ -818,6 +997,7 @@ def main() -> None:
         "steps": cmd_steps,
         "move": cmd_move,
         "spooldown": cmd_spooldown,
+        "break": cmd_break,
         "release": cmd_release,
         "law": cmd_law,
     }
