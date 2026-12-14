@@ -1106,10 +1106,16 @@ end
 -- - the height he has now (the height reference as an AGL), never under the
 --   floor in force. Without that floor a break called during a dip under it
 --   would lower it, since `law_altitude_shaper` takes `min(floor, AGL goal)`;
--- - `break_speed_goal_kmh`, when the standing speed goal is lower.
+-- - the speed goal (amendment 16, plan 1.27 D16-1, as revised by U110's
+--   answer "keep the current set speed goal"): the standing speed goal,
+--   raised to `break_speed_goal_kmh` when it is lower -- unchanged from
+--   before this amendment. `ias_now` (km/h, optional) is read only when
+--   there is **no** standing speed goal at all (`state.speed_goal_mps` not
+--   finite), giving `max(break_speed_goal_kmh, ias_now)`: the one case the
+--   stored goal cannot answer.
 -- A non-finite input leaves that part out and the standing goal stands. Here
 -- and not in body-layer: a height measured there is 1-3 s old. Pure.
-local function law_break_goal(state, goal, limits, profile)
+local function law_break_goal(state, goal, limits, profile, ias_now)
     local out = {}
     for k, v in pairs(goal) do out[k] = v end
     if out.alt_m == nil then
@@ -1125,10 +1131,14 @@ local function law_break_goal(state, goal, limits, profile)
         end
     end
     local speed_kmh = profile.break_speed_goal_kmh
-    if out.ias_kmh == nil and law_is_finite(speed_kmh) and speed_kmh > 0.0
-        and law_is_finite(state.speed_goal_mps) and state.speed_goal_mps * 3.6 < speed_kmh
-    then
-        out.ias_kmh = speed_kmh
+    if out.ias_kmh == nil and law_is_finite(speed_kmh) and speed_kmh > 0.0 then
+        if law_is_finite(state.speed_goal_mps) then
+            if state.speed_goal_mps * 3.6 < speed_kmh then
+                out.ias_kmh = speed_kmh
+            end
+        elseif law_is_finite(ias_now) then
+            out.ias_kmh = math.max(speed_kmh, ias_now)
+        end
     end
     return out
 end
@@ -3934,6 +3944,13 @@ local fc_arm_last_t = nil
 local fc_applied_stamp_hdg = nil
 local fc_applied_stamp_alt = nil
 local fc_applied_stamp_spd = nil
+-- Amendment 16 (plan 1.27 D16-5, breaks), the one law only: the stamp of
+-- the height a break itself wrote (`law_break_goal`'s `alt_m`), so the
+-- roll-out re-aim (below) only replaces a height goal still the break's
+-- own -- a height spoken during the break (a newer stamp) is left alone.
+-- Cleared everywhere `fc_applied_stamp_alt` is (take, every `fc_law = nil`,
+-- the two stamp resets), and the moment the break itself ends.
+local fc_break_stamp_alt = nil
 
 -- The park/unpark edge tracker for the off->armed self-arm clause
 -- (Stage 2 review-s12.md Required Fix 2) -- `fc_was_parked` is `is_
@@ -5346,6 +5363,61 @@ local function heading_ref_from_true(true_heading_deg, measured_true_deg)
     return converted
 end
 
+-- Amendment 16 (plan 1.27 D16-5, breaks), the one law only: a break's
+-- roll-out, a pure function over an explicit state table (no module
+-- local, same posture as every other `law_*` function in this file). The
+-- goal becomes the stopping height above ground -- the take's own formula
+-- (`law_stopping_height`), never under the floor in force -- so the plan
+-- levels off where the sink he has stops rather than climbing back to the
+-- entry height (explore answer 4, revising U62 for the height only; the
+-- speed goal stands, untouched here). Carried by `law_apply_goal`, the
+-- same mechanism an ordinary altitude command uses, so the height plan
+-- itself is kept, only its goal moves. Missing or non-finite `h` or `w`:
+-- no height is written, the goal stands (`state` returned unchanged). The
+-- caller decides WHEN to call this (the "still the break's own" check,
+-- `fc_break_stamp_alt == fc_applied_stamp_alt`) and writes the result to
+-- `flight_desired`; this function only computes the goal.
+local function law_break_roll_out(state, measured, limits, profile)
+    local h, w = measured.h_m, measured.w_mps
+    if not (law_is_finite(h) and law_is_finite(w)) then
+        return state
+    end
+    local stopping = law_stopping_height(h, w, profile.alt_accel_cap_mps2)
+    local floor_m = limits.floor_agl_m
+    local alt_m = law_is_finite(floor_m) and math.max(stopping, floor_m) or stopping
+    return law_apply_goal(state, { alt_m = alt_m, alt_ref = "agl" }, limits, profile)
+end
+
+-- The seam's own call to `law_break_roll_out` above: gated on "still the
+-- break's own" (`fc_break_stamp_alt` still equals `fc_applied_stamp_alt`,
+-- i.e. no height was spoken during the break), and on reaching this
+-- call at all, the one law only. Writes the result to both `fc_law` and
+-- `flight_desired`, in the same frame, stamp taken as applied; clears
+-- `fc_break_stamp_alt` either way, since the break is ending regardless
+-- of whether the re-aim itself fires.
+local function seam_break_roll_out(measured)
+    if fc_law_kind ~= "one" or fc_law == nil then
+        return
+    end
+    local still_ours = fc_break_stamp_alt ~= nil and fc_break_stamp_alt == fc_applied_stamp_alt
+    fc_break_stamp_alt = nil
+    if not still_ours then
+        return
+    end
+    local next_state = law_break_roll_out(fc_law, measured, fc_limits, flight_profile.ACTIVE)
+    if next_state.alt_goal_m == fc_law.alt_goal_m then
+        return
+    end
+    fc_law = next_state
+    safe_call(function()
+        flight_desired.write_internal({ alt_m = fc_law.alt_goal_m, alt_ref = "agl" })
+    end)
+    local written = safe_call(flight_desired.get)
+    if type(written) == "table" then
+        fc_applied_stamp_alt = written.stamp_alt
+    end
+end
+
 -- BL-16 Stage 3 (`plans/flight-desired-state/plan.md`, section 1) --
 -- "mode 1 applies desired by stamp", replacing `apply_goal_fields`'s own
 -- push-at-receipt shape. Called once every active, non-paused,
@@ -5355,8 +5427,10 @@ end
 -- construction, since a newer numbered request always carries a higher
 -- stamp than whatever this module last saw. `measured_true_deg` is this
 -- frame's own measured heading (`read_measured()`'s `psi_deg`), reused
--- rather than re-read, for the heading-reference conversion.
-local function apply_desired_changes_to_law(measured_true_deg)
+-- rather than re-read, for the heading-reference conversion. `ias_now_kmh`
+-- is amendment 16's D16-1 fallback (the one law only, nil otherwise);
+-- `measured` (full) is amendment 16's D16-5 roll-out (`h_m`/`w_mps`).
+local function apply_desired_changes_to_law(measured_true_deg, ias_now_kmh, measured)
     if flight_desired == nil or fc_law == nil then
         return
     end
@@ -5400,7 +5474,7 @@ local function apply_desired_changes_to_law(measured_true_deg)
     -- step from what he flies, and their stamps are taken as applied here, so
     -- the next frame does not apply them again.
     if goal.turn_rate_deg_s ~= nil then
-        local full = law_break_goal(fc_law, goal, fc_limits, flight_profile.ACTIVE)
+        local full = law_break_goal(fc_law, goal, fc_limits, flight_profile.ACTIVE, ias_now_kmh)
         local added_alt = goal.alt_m == nil and full.alt_m ~= nil
         local added_spd = goal.ias_kmh == nil and full.ias_kmh ~= nil
         goal = full
@@ -5414,12 +5488,29 @@ local function apply_desired_changes_to_law(measured_true_deg)
             end)
             local written = safe_call(flight_desired.get)
             if type(written) == "table" then
-                if added_alt then fc_applied_stamp_alt = written.stamp_alt end
+                if added_alt then
+                    fc_applied_stamp_alt = written.stamp_alt
+                    -- Amendment 16 (plan 1.27 D16-5): the height the break
+                    -- itself wrote; a break called during a break takes the
+                    -- height he has now the same way, never climbing back
+                    -- to an earlier one.
+                    fc_break_stamp_alt = written.stamp_alt
+                end
                 if added_spd then fc_applied_stamp_spd = written.stamp_spd end
             end
         end
     end
+    -- Amendment 16 (plan 1.27 D16-5): a heading or turn command ends a
+    -- standing break the same way the in-band settle does (below) --
+    -- unless this same command is itself a break (`goal.turn_rate_deg_s`
+    -- set), which takes the height he has now via the branch above
+    -- instead. Read before `law_apply_goal` clears `rate_override_deg_s`.
+    local break_ending_by_command = fc_law_kind == "one" and fc_law.rate_override_deg_s ~= nil
+        and (goal.turn ~= nil or goal.heading_deg ~= nil) and goal.turn_rate_deg_s == nil
     fc_law = law_apply_goal(fc_law, goal, fc_limits, flight_profile.ACTIVE)
+    if break_ending_by_command then
+        seam_break_roll_out(measured)
+    end
 end
 
 -- The take seed (Decision 24/32, Q4, section 2's handover table) --
@@ -5628,6 +5719,7 @@ local function request_release(seq)
     fc_applied_stamp_hdg = nil
     fc_applied_stamp_alt = nil
     fc_applied_stamp_spd = nil
+    fc_break_stamp_alt = nil
     return "accepted"
 end
 
@@ -5820,6 +5912,7 @@ local function release_take(reason)
     fc_refuse_cause = nil
     fc_law = nil
     fc_law_kind = nil
+    fc_break_stamp_alt = nil
     fc_law_last_update_t = nil
     fc_law_deferred_last_frame = false
     fc_last_command = nil
@@ -5975,6 +6068,11 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         if type(one_cfg) == "table" and type(one_cfg.ped_stop_test) == "number" then
             one_cfg.ped_stop_test = 0.0
         end
+        -- Amendment 16 (plan 1.27 D16-7): the testing aid
+        -- `one_law.lift_short_test` never outlives a take either.
+        if type(one_cfg) == "table" and type(one_cfg.lift_short_test) == "number" then
+            one_cfg.lift_short_test = 0.0
+        end
         fc_law = law_call(law_init_at_take, "init_at_take",
             measured, fc_limits, law_domain(command), seed, flight_profile.ACTIVE)
         -- Testing aid U40(b): every take in an armed session runs one
@@ -6041,11 +6139,19 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
             fc_applied_stamp_alt = desired_at_take.stamp_alt
             fc_applied_stamp_spd = desired_at_take.stamp_spd
         end
+        -- Amendment 16 (plan 1.27 D16-5): a fresh take never carries a
+        -- break's own height stamp forward.
+        fc_break_stamp_alt = nil
         write_outputs(command_for(law_call(law_outputs, "outputs",
             fc_law, measured, flight_profile.ACTIVE), t, dt, false), nil)
         return
     end
-    apply_desired_changes_to_law(measured.psi_deg)
+    -- Amendment 16 (plan 1.27 D16-1): the IAS fallback (no stored speed
+    -- goal at all) is the one law's own case -- today's law never has one,
+    -- so it never needs this argument, and stays bit for bit without it.
+    apply_desired_changes_to_law(measured.psi_deg,
+        (fc_law_kind == "one" and measured.ias_valid) and measured.ias_mps * 3.6 or nil,
+        measured)
     -- BL-16 lift-vector law (plan, section A): "the law must not feed
     -- un-primed values... if the estimator is not primed, the law
     -- holds its last outputs / does not act on derivatives." Only
@@ -6167,6 +6273,12 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
                         clear_turn_rate = true,
                     })
                 end)
+                -- Amendment 16 (plan 1.27 D16-5): the break's own
+                -- roll-out, the heading settled in band (never at a
+                -- hand-back or a park, since this branch only runs while
+                -- the law keeps flying); `seam_break_roll_out` itself
+                -- gates on the one law.
+                seam_break_roll_out(measured)
             -- LV-3 amendment, section F -- a held bank ending at lambda
             -- = 0 writes the settled heading back the same way, so a
             -- later unpark (or the status line) sees "heading", never
@@ -6323,6 +6435,7 @@ local function run_flight_control(t)
         fc_last_stowed_pilot_capture = nil
         fc_law = nil
         fc_law_kind = nil
+        fc_break_stamp_alt = nil
         fc_law_last_update_t = nil
         fc_law_deferred_last_frame = false
         fc_last_command = nil
@@ -6351,6 +6464,7 @@ local function run_flight_control(t)
             fc_last_stowed_pilot_capture = nil
             fc_law = nil
             fc_law_kind = nil
+            fc_break_stamp_alt = nil
             fc_law_last_update_t = nil
             fc_law_deferred_last_frame = false
             fc_last_command = nil
@@ -6672,6 +6786,7 @@ local function on_stop()
     fc_applied_stamp_hdg = nil
     fc_applied_stamp_alt = nil
     fc_applied_stamp_spd = nil
+    fc_break_stamp_alt = nil
     -- BL-16 lift-vector law, LV-0 (Co-moving Fields: "estimator ring
     -- buffers and running averages... dt > DT_CAP, mission stop,
     -- reset(epoch), first frame") -- the estimator lives outside `fc_
@@ -6783,6 +6898,7 @@ end
 M.law_init_at_take = law_init_at_take
 M.law_apply_goal = law_apply_goal
 M.law_break_goal = law_break_goal
+M.law_break_roll_out = law_break_roll_out
 M.law_update = law_update
 M.law_outputs = law_outputs
 M.law_turn_rate_at_bank = law_turn_rate_at_bank
