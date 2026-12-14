@@ -40,3 +40,4 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
   JSON, any POST/PUT JSON route (Security deep analysis, 2026-12-11; low-risk, not a blocker)
 - [[RC-B9]] — No read timeout on the HTTP request/body socket; a lying `Content-Length` wedges a
   thread (Security deep analysis, 2026-12-11; low-medium risk, not a blocker)
+- [[RC-B10]] — Use the minute ticks to take the paper's uneven stretch out of the chart fit

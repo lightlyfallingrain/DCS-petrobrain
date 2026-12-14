@@ -83,9 +83,10 @@ chart-wide projection: it is off by more than the distance to the next tick row 
 picture itself is cut (`chartlines.detect_cuts`; Syria 32m: image row 24576) a cell gets one fit per
 side, each with a `clip`, and the runtime fit one piece per side.
 
-**Accuracy, Syria 32m** (measured against the picture, not between cells): along the whole-degree
-lines about 15 m typical; inside the cells, at the half-degree lines the fit never uses, 72 m
-typical and about 270 m for 90%. 113 of 136 cell parts are `good`; the report names the rest. `good`
+**Accuracy, Syria 32m** (measured against the picture, not between cells): at the 17,270 printed
+minute ticks 55 m typical and about 210 m for 90%; at the half-degree lines inside the cells, which
+the fit never uses, 72 m typical and about 280 m for 90%. 111 of 136 cell parts are `good`; the
+report names the rest. `good`
 is median <= 50 m and **95% of stations** <= 150 m; the maximum is always reported beside it.
 **Judge a change by close-ups of the final fit drawn on the picture**, not by `good` counts or the
 navaid median: two earlier corner readers passed both while being up to 2.4 km off.

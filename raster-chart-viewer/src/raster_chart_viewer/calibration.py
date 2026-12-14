@@ -321,16 +321,17 @@ def _curve(raw: Any, path: str, points: _PxCounter) -> dict[str, Any]:
     }
 
 
-def _clip(raw: Any, path: str, size: int) -> list[float] | None:
+def _clip(raw: Any, path: str, size: tuple[int, int]) -> list[float] | None:
     """`paper_sheets.Clip`: `[axis, lo, hi]`, or null for a whole cell."""
     if raw is None:
         return None
     items = _list(raw, path, 3, 3)
-    lo = _finite(items[1], path + "[1]", 0.0, float(size))
-    hi = _finite(items[2], path + "[2]", 0.0, float(size))
+    axis = _whole(items[0], path + "[0]", 0, 1)
+    lo = _finite(items[1], path + "[1]", 0.0, float(size[axis]))
+    hi = _finite(items[2], path + "[2]", 0.0, float(size[axis]))
     if not lo < hi:
         raise _bad(path, "empty range")
-    return [_whole(items[0], path + "[0]", 0, 1), lo, hi]
+    return [axis, lo, hi]
 
 
 def parse_results(raw: Any, size: tuple[int, int]) -> dict[str, Any]:
@@ -473,7 +474,7 @@ def parse_results(raw: Any, size: tuple[int, int]) -> dict[str, Any]:
                 if held_max is None
                 else _finite(held_max, p + ".held_out_max_m", 0.0, HELD_OUT_M_MAX),
                 "reason": _text(cf.get("reason"), p + ".reason", REASON_MAX),
-                "clip": _clip(cf.get("clip"), p + ".clip", max(size)),
+                "clip": _clip(cf.get("clip"), p + ".clip", size),
                 "model": model,
             }
         )

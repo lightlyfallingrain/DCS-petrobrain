@@ -106,10 +106,16 @@ def test_a_crossing_is_found_from_a_wrong_start() -> None:
         assert near(found[cell, corner].px, place(0, 10))
 
 
-def test_a_pale_coloured_line_beside_the_printed_one_is_not_it() -> None:
+@pytest.mark.parametrize(
+    "colour", [(120, 170, 215), (120, 35, 15), (90, 20, 25)], ids=str
+)
+def test_a_coloured_line_beside_the_printed_one_is_not_it(
+    colour: tuple[int, int, int],
+) -> None:
+    """Rivers, and roads as dark as the ink: only neutral black counts."""
     img, d = blank()
     x, y = place(0, 10)
-    d.line((x + 24, 0, x + 24, SIZE), fill=(120, 170, 215), width=4)
+    d.line((x + 24, 0, x + 24, SIZE), fill=colour, width=4)
     for cell in CELLS:
         draw_cell(d, cell, place)
     found = g.read_vertices(cl.ImagePixelSource(img), rough(off=(22.0, 0.0)), {})
@@ -207,6 +213,28 @@ def test_a_sheet_one_degree_tall_is_placed_by_its_own_ticks() -> None:
         assert near(mine.model.predict_px(v, 10.5), middle(v, 10.5), 3.0)
 
 
+@pytest.mark.parametrize("start", [0.0, 14.0], ids=["near west's", "near east's"])
+def test_two_sheets_side_by_side_each_keep_their_own_meridian(start: float) -> None:
+    """Both print the meridian between them, 14 px apart, and every cell sees
+    both; the ticks along each sheet's parallels say whose is whose."""
+
+    def east(lat: float, lon: float) -> tuple[float, float]:
+        x, y = place(lat, lon)
+        return x + 14, y
+
+    img, d = blank()
+    for cell in CELLS:
+        draw_cell(d, cell, east if cell[1] == 10 else place)
+    states: dict[str, EdgeState] = {"m10:-1": "seam", "m10:0": "seam"}
+    for part in g.read_cells(cl.ImagePixelSource(img), rough(off=(start, 0.0)), states):
+        lat, lon = part.cell
+        at = east if lon == 10 else place
+        for v in (0, 0.5, 1):
+            for u in (0, 1):
+                got = part.model.predict_px(lat + v, lon + u)
+                assert near(got, at(lat + v, lon + u), 3.0), (part.cell, v, u)
+
+
 def test_a_side_is_read_with_its_bend() -> None:
     img, d = blank()
     a, b = (800.0, 300.0), (2000.0, 300.0)
@@ -248,52 +276,60 @@ def test_a_whole_chart_reads_to_a_pixel_or_two() -> None:
             )
 
 
-#: Below this row the drawn picture has been pasted 30 px to the right and
-#: 14 px down, so 14 px of ground are printed twice.
+#: From this row (or column) on, the drawn picture has been pasted 30 px
+#: sideways and 14 px onwards, so 14 px of ground are printed twice.
 CUT = 2048
-SHIFT = (30, 14)
+SIDEWAYS, ONWARDS = 30, 14
 
 
-def cut_chart() -> Image.Image:
+def shifted(axis: int, p: tuple[float, float]) -> tuple[float, float]:
+    """Where the part beyond the cut across `axis` (0 = x, 1 = y) prints `p`."""
+    along, across = (ONWARDS, SIDEWAYS) if axis == 0 else (SIDEWAYS, ONWARDS)
+    return p[0] + along, p[1] + across
+
+
+def cut_parts(axis: int) -> list[g.CellPart]:
     img = chart()
-    out = img.copy()
-    strip = img.crop((0, CUT - SHIFT[1], SIZE - SHIFT[0], SIZE - SHIFT[1]))
-    out.paste(Image.new("RGB", (SIZE, SIZE - CUT), PAPER), (0, CUT))
-    out.paste(strip, (SHIFT[0], CUT))
-    return out
+    out = Image.new("RGB", (SIZE, SIZE), PAPER)
+    dx, dy = (round(v) for v in shifted(axis, (0.0, 0.0)))
+    out.paste(img, (dx, dy))
+    out.paste(img.crop((0, 0, CUT, SIZE) if axis == 0 else (0, 0, SIZE, CUT)), (0, 0))
 
-
-def cut_parts() -> list[g.CellPart]:
     def printed(lat: float, lon: float) -> tuple[float, float]:
-        x, y = place(lat, lon)
-        return (x + SHIFT[0], y + SHIFT[1]) if y > CUT else (x, y)
+        p = place(lat, lon)
+        return shifted(axis, p) if p[axis] > CUT else p
 
-    return g.read_cells(
-        cl.ImagePixelSource(cut_chart()), rough(at=printed), {}, [(1, CUT)]
-    )
+    return g.read_cells(cl.ImagePixelSource(out), rough(at=printed), {}, [(axis, CUT)])
 
 
-def test_a_cut_cell_is_read_once_per_side_of_the_cut() -> None:
-    parts = [p for p in cut_parts() if p.cell == (-1, 10)]
+@pytest.mark.parametrize("axis", [0, 1], ids=["column", "row"])
+def test_a_cut_cell_is_read_once_per_side_of_the_cut(axis: int) -> None:
+    parts = [p for p in cut_parts(axis) if p.cell == (-1, 10)]
     assert [p.clip for p in parts] == [
-        Clip(1, 0.0, float(CUT)),
-        Clip(1, float(CUT), float(SIZE)),
+        Clip(axis, 0.0, float(CUT)),
+        Clip(axis, float(CUT), float(SIZE)),
     ]
-    upper, lower = parts
-    for part in parts:
-        assert part.doubts == ()
-    for lat, lon in ((-0.1, 10.3), (-0.5, 10.7)):
-        assert near(upper.model.predict_px(lat, lon), place(lat, lon), 3.0)
-    for lat, lon in ((-0.6, 10.3), (-0.95, 10.7)):
-        x, y = place(lat, lon)
-        assert near(lower.model.predict_px(lat, lon), (x + SHIFT[0], y + SHIFT[1]), 3.0)
+    before, after = parts
+    assert before.doubts == () and after.doubts == ()
+    # (fraction across the cut, fraction along it): the cut lies at 0.54.
+    for part, spots in (
+        (before, ((0.1, 0.3), (0.5, 0.7))),
+        (after, ((0.6, 0.3), (0.95, 0.7))),
+    ):
+        for across, along in spots:
+            east, south = (across, along) if axis == 0 else (along, across)
+            true = place(-south, 10 + east)
+            want = true if part is before else shifted(axis, true)
+            assert near(part.model.predict_px(-south, 10 + east), want, 3.0)
 
 
 def test_cells_away_from_the_cut_stay_whole() -> None:
-    assert [p.clip for p in cut_parts() if p.cell[0] == 0] == [None, None]
+    assert [p.clip for p in cut_parts(1) if p.cell[0] == 0] == [None, None]
+    assert [p.clip for p in cut_parts(0) if p.cell[1] == 9] == [None, None]
 
 
-def test_a_cut_chart_converts_both_ways_on_both_sides() -> None:
+@pytest.mark.parametrize("axis", [0, 1], ids=["column", "row"])
+def test_a_cut_chart_converts_both_ways_on_both_sides(axis: int) -> None:
     """Through the runtime fit: every picture point finds its ground, and the
     ground its picture point, except where the ground is printed twice."""
     results = [
@@ -308,7 +344,7 @@ def test_a_cut_chart_converts_both_ways_on_both_sides() -> None:
             requested_click=None,
             clip=p.clip,
         )
-        for p in cut_parts()
+        for p in cut_parts(axis)
     ]
     metre = 100_000.0  # per degree
     pieces, skipped = build_runtime_pieces(
@@ -329,16 +365,44 @@ def test_a_cut_chart_converts_both_ways_on_both_sides() -> None:
             "pieces": list(pieces),
         }
     )
-    for x in (400.0, 1100.0, 1800.0, 2400.0):
-        for y in (400.0, 1300.0, CUT - 5.0, CUT + SHIFT[1] + 6.0, 2400.0):
-            ground = fit.px_to_xz(x, y)
-            assert ground is not None, (x, y)
+    for along in (400.0, 1100.0, 1800.0, 2400.0):
+        for across in (400.0, 1300.0, CUT - 5.0, CUT + ONWARDS + 6.0, 2400.0):
+            p = (across, along) if axis == 0 else (along, across)
+            ground = fit.px_to_xz(*p)
+            assert ground is not None, p
             back = fit.xz_to_px(*ground)
-            assert back is not None and near(back, (x, y), 1.0), (x, y, back)
-            below = y > CUT
+            assert back is not None and near(back, p, 1.0), (p, back)
             true = place(ground[0] / metre, ground[1] / metre)
-            want = (true[0] + SHIFT[0], true[1] + SHIFT[1]) if below else true
-            assert near(want, (x, y), 3.0), (x, y, want)
+            want = shifted(axis, true) if across > CUT else true
+            assert near(want, p, 3.0), (p, want)
+
+
+def test_only_a_cell_across_the_same_crossing_makes_a_border() -> None:
+    """The chart ends south of (0, 10)'s south-west corner; the cell south of
+    its neighbour touches the other corner only."""
+    cells = [(0, 10), (0, 11), (-1, 11)]
+    img, d = blank()
+    models = {}
+    for cell in cells:
+        lat, lon = cell
+
+        def at(la: float, lo: float) -> tuple[float, float]:
+            x, y = place(la, lo)
+            return x - 1200, y
+
+        draw_cell(d, cell, at)
+        sw, se = at(lat, lon), at(lat, lon + 1)
+        nw, ne = at(lat + 1, lon), at(lat + 1, lon + 1)
+        models[cell] = CellModel(
+            cell,
+            south=EdgeCurve(sw, se, 0.0, 9),
+            east=EdgeCurve(ne, se, 0.0, 9),
+            north=EdgeCurve(nw, ne, 0.0, 9),
+            west=EdgeCurve(nw, sw, 0.0, 9),
+        )
+    reader = g._Reader(cl.ImagePixelSource(img), models, {"p0:11": "seam"}, ())
+    assert not reader._at_border((0, 10), (0, 0))
+    assert reader._at_border((0, 11), (0, 0))
 
 
 @pytest.mark.parametrize(

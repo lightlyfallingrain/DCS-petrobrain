@@ -1368,9 +1368,7 @@ def _cell_samples(
     }
     out: dict[Side, list[tuple[float, float]]] = {}
     for side, edge in edges.items():
-        is_seam = edge.key not in FIT_EXEMPT_SEAM_EDGES and states.get(
-            edge.key, "no_data"
-        ) in ("seam", "unsure")
+        is_seam = edge_is_seam(edge.key, states)
         use_secondary = is_seam and owner.get(edge.key) != cell
         source = secondary_by_edge if use_secondary else controls_by_edge
         # An anchor only ever constrains the two sides it actually sits

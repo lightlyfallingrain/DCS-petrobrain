@@ -9,7 +9,7 @@
   this."*
 
   **Resumed 2026-12-14** after a hold from 2026-12-12. The navaid check passes under U21: 19
-  navaids on 8 paper sheets, median 534 m, max 1822 m, with the graticule reader rebuilt that day
+  navaids on 8 paper sheets, median 538 m, max 1808 m, with the graticule reader rebuilt that day
   (`plan.md`, "U20 correction 6"). What is left before merge is listed in
   `plans/hq-chart-layers/implementation.md`, "Resumed, 2026-12-14".
 

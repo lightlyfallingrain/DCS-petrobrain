@@ -1443,15 +1443,25 @@ its cell, could land back inside it and win: about 1 in 200 picture points conve
 **A U20 bar changes, for the user to overrule.** `good` was held-out median <= 50 m and *maximum*
 <= 150 m. The second is now 95% of the stations. The maximum was set for 15-50 traced samples per
 cell; there are now about 88, and the paper has local waves of 5-10 px that a smooth side cannot
-follow. Under the old wording 89 of 136 parts pass, under the new one 113. Both figures are in the
+follow. Under the old wording 87 of 136 parts pass, under the new one 111. Both figures are in the
 report for every cell.
 
-**Result on Syria 32m:** 136 parts, 113 good, 23 flagged, 0 bad, all 136 in the runtime fit. Of the
+**Meridian borders.** Along 39E two sheets each print the meridian, 8-18 px apart, and every cell
+there sees both. The minute ticks along each sheet's own parallels say whose line is whose (found
+while applying the review's fixes; until then one sheet could be 250-570 m off along that line).
+
+**What counts as ink.** The review found that a road as dark as the ink could win over the printed
+line. Lines are now read in `black_score`, as correction 4 had it, and the vote at a crossing also
+prefers the blackest candidate: `black_score` alone still lost to a dark red road in the test.
+
+**Result on Syria 32m:** 136 parts, 111 good, 25 flagged, 0 bad, all 136 in the runtime fit. Of the
 flagged, 11 are slivers at the chart's edge with fewer than 3 sides, 3 lie beside blank paper below
-the cut, and 9 have local waves. The worst is 32N 39E below the cut, where the printed meridian
-itself kinks about 25 px over 8 km. Navaid check (U21, coarse by design): median 534 m, max 1822 m,
+the cut, and 11 have local waves. The worst is 32N 39E below the cut, where the printed meridian
+itself kinks about 25 px over 8 km. Every printed minute tick (17,270, unused inside the cells):
+median 1.7 px, about 55 m; 90% within 6.5 px, about 210 m. Navaid check (U21, coarse by design):
+median 538 m, max 1808 m,
 19 navaids on 8 sheets, pass.
 
 **Known limits.** A paper border nobody marked is found only where four cells meet; at the chart's
-edge it is reported as a doubt. The half-degree lines inside the cells are printed but unused; using
-them as extra sides would bring the 72 m down.
+edge it is reported as a doubt. The paper is stretched unevenly between corners; the ticks and the
+half-degree lines could correct that ([[RC-B10]]).

@@ -80,7 +80,7 @@ from raster_chart_viewer.paper_sheets import (
 from raster_chart_viewer.tilename import TileKey
 
 Px = tuple[float, float]
-Layer = Literal["rgb", "black", "teal", "dark"]
+Layer = Literal["rgb", "black", "teal"]
 
 # --------------------------------------------------------------------------
 # Thresholds. Tool-side constants: the tuning loader exists only in
@@ -125,12 +125,6 @@ def black_score(rgb: Image.Image) -> Image.Image:
     return ImageChops.subtract(ImageChops.invert(hi), ImageChops.subtract(hi, lo))
 
 
-def dark_score(rgb: Image.Image) -> Image.Image:
-    """255 minus the brightest channel: black ink most, dark colours less."""
-    r, g, b = rgb.convert("RGB").split()
-    return ImageChops.invert(ImageChops.lighter(ImageChops.lighter(r, g), b))
-
-
 def teal_score(rgb: Image.Image) -> Image.Image:
     """Teal UTM-grid ink: `min(g - r, b - r)`, clipped at 0."""
     r, g, b = rgb.convert("RGB").split()
@@ -158,8 +152,6 @@ def _layer_of(rgb: Image.Image, layer: Layer) -> Image.Image:
         return rgb
     if layer == "black":
         return black_score(rgb)
-    if layer == "dark":
-        return dark_score(rgb)
     return teal_score(rgb)
 
 
@@ -172,7 +164,6 @@ class ImagePixelSource:
             "rgb": rgb.convert("RGB"),
             "black": black_score(rgb),
             "teal": teal_score(rgb),
-            "dark": dark_score(rgb),
         }
 
     @property

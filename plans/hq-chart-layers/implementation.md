@@ -2399,3 +2399,7 @@ converted to ground and back; 1706 readings of half-degree lines the fit never s
 border, an unmarked border, ticks, a cut. Writing them found three faults the real chart had not
 shown: a tick spacing biased by 0.3%, a line missed after a poor first look, and the chart's outer
 edge taken for a paper border.
+
+**After the review** (`review-graticule-reader.md`): all four required fixes and the three optional
+ones applied, each with a test. Two went further than asked: the ink measure (see plan.md, "What
+counts as ink") and doubled meridians, which the review had not seen.

@@ -57,8 +57,12 @@ from raster_chart_viewer.paper_sheets import (
 Px = tuple[float, float]
 
 
-#: A line pixel is at least this much darker than the paper `RIDGE_PX` to
-#: both sides of it (0-255, brightest channel).
+# Tool-side constants: the tuning loader exists only in body-layer, and nothing
+# Petrovich does depends on these.
+
+#: A line pixel has at least this much more black ink than the paper
+#: `RIDGE_PX` to both sides of it (`chartlines.black_score`, 0-255, which a
+#: coloured road scores low on however dark it is).
 RIDGE_PX = (4, 5)
 RIDGE_MIN = 22
 #: Sub-pixel steps across the line.
@@ -92,11 +96,13 @@ STATIONS = 22
 class LineHit:
     """A printed line found across a search direction: `offset` px along the
     search normal, `slope` relative to the search direction, `score` the part
-    of the stretch that is line."""
+    of the stretch that is line, `ink` how much blacker than the paper it is
+    (0-255)."""
 
     score: float
     offset: float
     slope: float
+    ink: float
 
 
 def line_hits(
@@ -129,11 +135,11 @@ def line_hits(
     width, height = source.size
     if box[2] <= 0 or box[3] <= 0 or box[0] >= width or box[1] >= height:
         return []
-    window = source.window("dark", box)
+    window = source.window("black", box)
     cols = round(2 * (reach + margin) * STEPS_PER_PX) + 1
     rows = max(1, round(end - start))
     low = -(reach + margin)
-    best = [(0.0, 0.0)] * cols
+    best = [(0.0, 0.0, 0.0)] * cols
     for slope in slopes:
         across = low - 0.5 / STEPS_PER_PX + slope * (start - 0.5)
         strip = window.transform(
@@ -149,13 +155,16 @@ def line_hits(
             ),
             Image.Resampling.BILINEAR,
         )
-        share = _ridge(strip).resize((cols, 1), Image.Resampling.BOX)
-        for i, value in enumerate(share.tobytes()):
+        ridge = _ridge(strip)
+        share = ridge.point([255 if v >= RIDGE_MIN else 0 for v in range(256)])
+        shares = share.resize((cols, 1), Image.Resampling.BOX).tobytes()
+        inks = ridge.resize((cols, 1), Image.Resampling.BOX).tobytes()
+        for i, (value, ink) in enumerate(zip(shares, inks, strict=True)):
             if value / 255.0 > best[i][0]:
-                best[i] = (value / 255.0, slope)
+                best[i] = (value / 255.0, slope, float(ink))
     edge = margin * STEPS_PER_PX
     found = [
-        LineHit(best[i][0], low + i / STEPS_PER_PX, best[i][1])
+        LineHit(best[i][0], low + i / STEPS_PER_PX, best[i][1], best[i][2])
         for i in range(edge, cols - edge)
     ]
     out: list[LineHit] = []
@@ -165,16 +174,17 @@ def line_hits(
         if any(abs(hit.offset - k.offset) <= SAME_LINE_PX for k in out):
             continue
         near = [
-            h.offset
+            h
             for h in found
             if h.score >= hit.score - 0.06 and abs(h.offset - hit.offset) <= 2.5
         ]
-        out.append(LineHit(hit.score, statistics.fmean(near), hit.slope))
+        middle = statistics.fmean(h.offset for h in near)
+        out.append(LineHit(hit.score, middle, hit.slope, max(h.ink for h in near)))
     return out
 
 
 def _ridge(strip: Image.Image) -> Image.Image:
-    """255 where a strip's column is a dark ridge, 0 elsewhere."""
+    """How much more ink a strip's pixels have than the paper beside them."""
     out = Image.new("L", strip.size, 0)
     for px in RIDGE_PX:
         k = px * STEPS_PER_PX
@@ -184,7 +194,7 @@ def _ridge(strip: Image.Image) -> Image.Image:
         right.paste(strip.crop((k, 0, strip.width, strip.height)), (0, 0))
         flank = ImageChops.lighter(left, right)
         out = ImageChops.lighter(out, ImageChops.subtract(strip, flank))
-    return out.point([255 if v >= RIDGE_MIN else 0 for v in range(256)])
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -225,14 +235,20 @@ def _direction(curve: EdgeCurve, from_start: bool) -> Px:
 def _vote(
     hits: Mapping[Cell, Sequence[LineHit]],
 ) -> tuple[LineHit | None, frozenset[Cell]]:
-    """The line most cells see, then the one nearest the prior (offset 0)."""
+    """The line most cells see, then the blackest, then the one nearest the
+    prior (offset 0). A road can run straight through a crossing and be seen by
+    all four cells, but the graticule is printed in black."""
     every = [(h, cell) for cell, hs in hits.items() for h in hs]
     if not every:
         return None, frozenset()
 
+    blackest = max(h.ink for h, _ in every) or 1.0
+
     def worth(item: tuple[LineHit, Cell]) -> float:
-        votes = {c for h, c in every if abs(h.offset - item[0].offset) <= VOTE_PX}
-        return len(votes) - abs(item[0].offset) / VOTE_PRIOR_PX
+        near = [(h, c) for h, c in every if abs(h.offset - item[0].offset) <= VOTE_PX]
+        ink = statistics.median(h.ink for h, _ in near) / blackest
+        votes = len({c for _, c in near})
+        return votes + ink - abs(item[0].offset) / VOTE_PRIOR_PX
 
     top = max(every, key=worth)[0]
     near = [h for h, _ in every if abs(h.offset - top.offset) <= VOTE_PX]
@@ -240,6 +256,7 @@ def _vote(
         top.score,
         statistics.fmean(h.offset for h in near),
         statistics.fmean(h.slope for h in near),
+        top.ink,
     )
     dissent = frozenset(
         cell
@@ -284,7 +301,7 @@ def _read_vertex(
                 d = dirs[axis]
                 flip = 1.0 if (d[0] if axis == 0 else -d[1]) > 0 else -1.0
                 hits[cell] = [
-                    LineHit(h.score, flip * h.offset, h.slope)
+                    LineHit(h.score, flip * h.offset, h.slope, h.ink)
                     for h in line_hits(
                         source,
                         (x, y),
@@ -610,7 +627,7 @@ def _tick_profile(source: PixelSource, path: Followed, side: int) -> list[float]
             math.ceil(max(xs)) + 2,
             math.ceil(max(ys)) + 2,
         )
-        strip = source.window("dark", box).transform(
+        strip = source.window("black", box).transform(
             (hi - lo, n),
             Image.Transform.AFFINE,
             (nx, dx, p[0] - box[0] + lo * nx, ny, dy, p[1] - box[1] + lo * ny),
@@ -632,6 +649,10 @@ def _tick_profile(source: PixelSource, path: Followed, side: int) -> list[float]
 #: with the printed parallel by more than this: the parallel next to a paper
 #: border may be the neighbouring sheet's.
 BORDER_TICK_PX = 6.0
+#: Two sheets side by side each print the meridian between them, this far apart
+#: at most; on a near tie between the two, a sheet's own is the one further in.
+DOUBLED_PX = 25.0
+OWN_SIDE_PX = 3.0
 #: A side crossed by a cut closer than this to its end is not split there.
 CUT_MARGIN_PX = 2 * STATION_HALF_PX
 #: Too many stations seeing something else than the curve: not one line.
@@ -687,6 +708,7 @@ class _Reader:
         self.sides: dict[tuple[Px, Px, float, float], SideRead] = {}
         self.walks: dict[tuple[Px, int, float], tuple[Followed, Ticks | None]] = {}
         self.minute = self._meridian_minute()
+        self._settle_doubled_meridians()
 
     def on_picture(self, p: Px) -> bool:
         w, h = self.source.size
@@ -706,6 +728,63 @@ class _Reader:
         if not lengths:
             raise ValueError("no cell has both corners of a meridian side")
         return statistics.median(lengths)
+
+    def _settle_doubled_meridians(self) -> None:
+        """At a border along a meridian every cell there sees both sheets'
+        lines, so the vote cannot say whose is whose. The minute ticks along a
+        sheet's own parallel, counted from its next meridian, can."""
+        settled: dict[tuple[Cell, Corner], Vertex] = {}
+        for (cell, corner), v in self.vertices.items():
+            lon = cell[1] + corner[1]
+            opposite = (cell[0], cell[1] + (1 if corner[1] else -1))
+            one_side = len({c[1] for c in v.cells}) == 1
+            if not one_side or opposite not in self.rough or not all(v.read):
+                continue
+            lines = self._meridians_at(v, lon)
+            ticks: list[float] = []
+            for mate in v.cells:
+                row = cell[0] + corner[0] - mate[0]
+                if self.known(mate, (row, 1 - corner[1])):
+                    side, at_start = _AT_CORNER[row, corner[1]][0]
+                    placed, ticked = self.walk(mate, side, not at_start)
+                    if ticked:
+                        ticks.append(placed[0])
+            if len(lines) < 2 or not ticks:
+                continue
+            x = statistics.median(ticks)
+            # A sheet's own line is the one further into it.
+            own = max(lines) if corner[1] == 0 else min(lines)
+            best = min(
+                (abs(line - x) - (OWN_SIDE_PX if line == own else 0.0), line)
+                for line in lines
+            )[1]
+            settled[cell, corner] = Vertex((best, v.px[1]), v.read, v.dissent, v.cells)
+        self.vertices.update(settled)
+        self.walks.clear()
+
+    def _meridians_at(self, v: Vertex, lon: int) -> list[float]:
+        """Where every cell of a vertex sees a meridian, near the one read."""
+        seen: list[list[float]] = []
+        for cell in sorted(v.cells):
+            model = self.rough[cell]
+            curve = model.east if cell[1] < lon else model.west
+            south = math.dist(curve.b_px, v.px) < math.dist(curve.a_px, v.px)
+            heading = _direction(curve, not south)
+            hits = line_hits(
+                self.source,
+                v.px,
+                heading,
+                (CORNER_START_PX, CORNER_END_PX),
+                DOUBLED_PX,
+                SLOPES,
+                CORNER_MIN_HIT,
+            )
+            seen.append([v.px[0] - h.offset * heading[1] for h in hits])
+        return [
+            statistics.fmean([min(xs, key=lambda q: abs(q - x)) for xs in seen])
+            for x in seen[0]
+            if all(any(abs(q - x) <= VOTE_PX for q in xs) for xs in seen)
+        ]
 
     def expected_minute(self, cell: Cell, side: Side) -> float:
         if side in ("west", "east"):
@@ -750,7 +829,8 @@ class _Reader:
         """Whether another sheet's cells lie across the parallel at a corner.
         Where the chart just ends, the printed parallel is the cell's own."""
         row = cell[0] + (1 if corner[0] else -1)
-        across = [(row, lon) for lon in (cell[1] - 1, cell[1], cell[1] + 1)]
+        lon = cell[1] + corner[1]
+        across = [(row, lon - 1), (row, lon)]
         own = self.vertices[cell, corner].cells
         return any(c in self.rough for c in across) and not any(
             c in own for c in across
@@ -989,7 +1069,7 @@ def cell_fits(
     for part in parts:
         stats, verdict, reason = _judge(part, metres_per_px)
         ask: RequestedClick | None = None
-        if part.unread:
+        if part.unread and (part.clip is None or part.clip.lo == 0.0):
             ask = requested_click(part.cell, part.unread[0], states)
         sides = (part.model.south, part.model.east, part.model.north, part.model.west)
         out.append(
