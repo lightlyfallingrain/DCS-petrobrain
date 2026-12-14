@@ -358,7 +358,7 @@ where:
 |---|---|---|
 | **The one law already flies a break as targets** (the simple break is shared code): 40° of bank, the break pace, 200 km/h, level. Stage 5 is four changes to those targets and to the break's row of the slack table, not a new mechanism | new 1.27 (1); Diagrams 19, 20 | read: `flight_control.lua:1112`; `flight_law_one.lua:1005`, `:1437`, `:1519`, `:2478` |
 | **When power runs short the height gives first, then the bank; the speed is not given** (Decision REVISED, of U65's "bank first"). One pure function, "height to spare" from 0 to 1, sets the break's slack row; there is no step between height giving and bank giving | 1.27 (3) D16-2, D16-3; Diagram 21 | answer 1 |
-| **A break's speed goal is the larger of 200 km/h and his speed now, at most 280 km/h** (Decision REVISED, of "a stored goal of 200 km/h or more is left alone") | 1.27 (3) D16-1 | answer 2 |
+| **A break's speed goal is the set speed goal, raised to 200 km/h if lower, at most 280 km/h** (U110, 2026-12-14: *"keep the current set speed goal"*; with no set goal, the larger of 200 km/h and his speed now) | 1.27 (3) D16-1 | answer 2 |
 | **Both floors hold.** In a break the floor in force is 100 m above ground (called lower: 10 % under the height he had), never under the ordinary floor. It is the existing floor input, not a break rule. The strict xfail at 60 m is today's law's and goes with it; the one law has its own test with no xfail | 1.27 (3) D16-4; Diagram 22 | answer 3 |
 | **At the end he holds the height he has** (Decision REVISED, of U62's "goals stand", for the height): as built he would climb back to the entry height. The speed goal stands | 1.27 (3) D16-5 | answer 4 |
 | The bench enters the regime of 1.13 on purpose before the card ((o4) P1 again at 200, 250 and 280 km/h) | 1.27 (5) (dm) | amendment 3; 1.13 |
@@ -7222,7 +7222,7 @@ flowchart LR
     V["'Break left', 'break right', 'break away'<br/>a heading 90 or 180 deg off<br/>and the break's turn rate"]
   end
   subgraph SEAM["flight_control.lua: the seam, shared by both laws"]
-    BG["The break's three goals, set at once<br/>heading<br/>height: the height he has now<br/>speed: 200 km/h or his speed now,<br/>the larger, at most 280 km/h"]
+    BG["The break's three goals, set at once<br/>heading<br/>height: the height he has now<br/>speed: the set speed goal,<br/>raised to 200 km/h if lower, at most 280 km/h<br/>(U110)"]
     DES["Desired state: the same goals, same frame<br/>status, readback, unpark"]
     END["Break ends<br/>height goal becomes the height he has"]
   end
@@ -7530,7 +7530,7 @@ Built from the writers (`grep -n 'rate_override_deg_s *=' Petrobrain/*.lua`: `fl
 | `alt_goal_m`, `desired.alt_m` | external | break ends after a height was spoken during it | unchanged: the spoken height |
 | `fc_break_stamp_alt` (new, `flight_control.lua`) | internal | a break writes its height | the stamp of that write |
 | `fc_break_stamp_alt` | internal | break ends (either way); take; every clear of `fc_law` (five sites); the two stamp resets (`:5629`, `:6673`) | nil |
-| `speed_goal_mps`, `desired.ias_kmh` | external; the seam at a break's start | break begins with no speed in the message | `max(200 km/h, IAS now)`, at most 280 km/h, same frame in both, stamp taken as applied; with no finite IAS, as built |
+| `speed_goal_mps`, `desired.ias_kmh` | external; the seam at a break's start | break begins with no speed in the message | `max(200 km/h, stored speed goal)` (U110), at most 280 km/h; with no stored goal, `max(200 km/h, IAS now)`; same frame in both, stamp taken as applied; with no finite IAS and no stored goal, as built |
 | `speed_goal_mps`, `desired.ias_kmh` | | break ends | unchanged |
 | stored slack values | internal | break begins, ends; spare changes; a need binds or releases | move toward the row's targets at 2.0 /s; never rebuilt |
 | floor in force (not stored) | internal, each step | break begins or ends | a function of the marker and the goal; the floor's need may appear in the step a break begins while sinking near the line, and is flown inside the controls' own paces |
@@ -7564,8 +7564,8 @@ run on the toy before its assertions are written.
   lowest height is at or above 47.5 m, and inside 10 % of 60 m at 20 s after the end. The one law's version
   of `test_a_break_at_60_m_stays_above_the_ordinary_floor_line`; no xfail. Also from 100 km/h, printed.
 - **(dk) the speed goal:** called at 120 km/h: 200 km/h in the law and the desired state the same frame,
-  stamp applied, not applied back the next frame. At 230 km/h with 250 km/h stored: 230 km/h. At 290 km/h:
-  280 km/h. A speed in the message: left alone. IAS missing or NaN: as built. Through today's law: bit for
+  stamp applied, not applied back the next frame. At 230 km/h with 250 km/h stored: 250 km/h (U110). At 220 km/h with
+  150 km/h stored: 200 km/h. No stored goal: at 230 km/h, 230 km/h; at 290 km/h: 280 km/h. A speed in the message: left alone. IAS missing or NaN: as built. Through today's law: bit for
   bit (the seam tests).
 - **(dl) the roll-out:** a break that lost 60 m ends: the height goal is the stopping height, in the law
   and the desired state the same frame; 30 s later he is within 10 % of it and has not climbed more than
@@ -7688,7 +7688,7 @@ is not `one`.
 **(10) Decisions for the user (amendment 16)**
 
 Already decided by your four answers and built into 1.27, not asked again: height gives first, then bank;
-speed is not given in a break; up to 200 km/h if slower, the present speed if faster; both floors hold; the
+speed is not given in a break; the set speed goal, raised to 200 km/h if lower (U110); both floors hold; the
 end state is held.
 
 - **U109: A break called under 200 km/h reaches its heading before it reaches 200 km/h (from 100 km/h, at
@@ -9307,7 +9307,7 @@ while he flies and on at hand-back; no SAU unless a card shows it is needed; wea
 
 **Amendment 16, 2026-12-14 (open).** Already decided by the user's four answers of 2026-12-14
 (`explore-stage5.md`) and built into 1.27, not asked again: height gives first and bank second; speed is not
-given in a break; up to 200 km/h if slower, the present speed if faster; both floors hold; the end state is
+given in a break; the set speed goal, raised to 200 km/h if lower (U110); both floors hold; the end state is
 held. Full text with the other ways in 1.27 (10).
 
 - **U109: A break called under 200 km/h reaches its heading before 200 km/h: does he carry on to 200 km/h,
@@ -9315,7 +9315,8 @@ held. Full text with the other ways in 1.27 (10).
   to 200 km/h"*, and the end state is then the same every time. (1.27 (3) D16-5.)
 - **U110: A break called while he is still changing toward a speed you spoke (220 km/h on the way to
   250 km/h): he holds 220 km/h and the 250 km/h is dropped?** recommend: yes; why: *"If faster, keep current
-  speed"*, and speeding up costs the power the turn wants. (1.27 (3) D16-1.)
+  speed"*, and speeding up costs the power the turn wants. (1.27 (3) D16-1.) **Answered 2026-12-14 the other
+  way: *"keep the current set speed goal"*; he keeps 250 km/h.**
 - **U111: A break called under about 110 m above ground: its firm line is 10 % under the height he had,
   never under the 50 m floor?** recommend: yes; why: no climb to 100 m first, no protective line inside the
   10 % he is allowed, and no step where it joins the 100 m line. (1.27 (3) D16-4.)

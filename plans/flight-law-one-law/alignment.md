@@ -1935,3 +1935,100 @@ collective, about 0.7 m/s² of lift"), not a bare number.
   existing 10 % dip and the 6 m/s hand-back for that same 12 s. Both are bounded and neither breaks OL1 or
   OL14's rank — the choice is how much the floor may draw on the pedal's very last margin, not whether the
   stop itself may be exceeded (it may not, either way).
+
+## Amendment 16, 2026-12-14 (Stage 5, breaks)
+
+DCS World video game add-on; the simulated Mi-24P. Checked against `plans/flight-law-one-law/plan.md`
+section 1.27 at `937f55ef`, the user's four Stage-5 answers (`explore-stage5.md`, verbatim), the "Amendment
+16 answered 2026-12-14" note that revises D16-1 (U109–U114), and the goal check's OL1, OL2, OL11, OL16 and
+the "to re-examine here" row ("bank gives first" / acceleration eases first, paired with OL16). Design only;
+no law code is changed by this pass.
+
+**Verdict:** CONCERNS. The design itself traces cleanly to all four explore answers and to U109–U112,
+U114; the "to re-examine here" pairing is resolved exactly as the explore answers settle it. One finding:
+U110's revision of D16-1 is stated once and left stale in three other places in the same section, one of
+them the diagram U113 approved in the same breath.
+
+| expectation | stage | status |
+|---|---|---|
+| Explore answer 1 (power short: height gives first if spare, bank second, speed never) | D16-2 (`M.break_spare`), D16-3 (slack row) | met — the row gives the height's correction away first (`spare + (1−spare)×ordinary`), the bank second (`1−spare`), the speed 0 slack always; matches section (1)'s own pilot-facing summary |
+| Explore answer 2 (accelerate to 200 km/h if below; hold if faster) | D16-1, as revised by U110 | met in substance; see Finding 1 for where the revision is not carried |
+| Explore answer 3 (both floors hold: the 100 m clearance and the ordinary 50 m floor) | D16-4 (`floor_in_force`) | met — the break's term only ever raises the floor in force, the ordinary floor holds "by construction"; fixes the strict xfail the explore itself named (47.31 m vs 47.5 m) |
+| Explore answer 4 (roll-out holds the end state, no climb back) | D16-5 | met — height goal becomes the stopping height above ground, not the entry height; speed goal stands; a break called during a break takes the height he has now |
+| U109 (carry on to 200 km/h once the heading arrives first) | D16-5 | met — stated verbatim in D16-5's "Speed" bullet |
+| U110 (keep the *set* speed goal, not the instantaneous IAS, "If faster, keep current speed" read as the stored goal) | D16-1 revision | **met, but not propagated** — see Finding 1 |
+| U111 (under ~110 m, firm line is 10 % under the height he had, never under the 50 m floor) | D16-4 | met — built exactly as answered; the plan's own Risk names the 111 m figure as "this pass's reading", disclosed, not re-opened here |
+| U112 (height-giving sink stays at the routine 8 m/s, no higher) | D16-2 (`sink_room` closes over the last 0.5 m/s before the bound) | met — the closing margin is a smooth approach to the existing bound, the same shape OL12's "±10 %, temporarily" already uses elsewhere in this plan for a transient, not a standing excess |
+| U113 (are Diagrams 19–22 the design) | 1.27 (2) | met as answered ("yes"), but the diagram approved is already stale on one point — Finding 1 |
+| U114 (fly the 60 m/250 km/h break last on card 13) | card 13 row 8(d) | met — last of row 8's low breaks, before row 9 (the user's own row) |
+| OL16 (break = 40° bank, level, by targets and the break pace alone, left/right equal, 100–280 km/h) | (1); D16-1 to D16-5 | met, with "level" narrowed by the user's own four answers, exactly as the goal check flagged it would need to be ("Level is 'this simple version now, refine later'") — not a silent departure |
+| OL11 (two paces; gentler when slow) | D16-1's own text ("under 80 km/h the content is Stage 7's... nothing is added for it") | met — the break pace is fixed, slow-entry gentleness is left to the existing λ blend, undisturbed by this amendment; tested by (do) |
+| OL1 (never out of hand by his own doing) | test (dm), gate before the card | met — explicitly gates the regime of 1.13 (control left above 0.4, nose inside ±20°, no hand-back) before anything flies, and a failing case "comes back to the user before anything flies" |
+| "to re-examine here" (bank-first / acceleration-eases-first, paired at the simple break) | D16-3, decision REVISED | met — resolved by the explore answers themselves (height first, bank second, speed never), named as the re-examination the user asked for on 2026-12-04 |
+
+### Findings
+
+1. **U110's revision of D16-1 is stated once and left stale in three other places in the same section,
+   including the one U113 approved.** Lens: world truth / grounded in (the exact shape this role's memory
+   carries for U90/U91 and D14-7: an answered `U<n>` that changes a number or a formula reaches every place
+   that formula is stated or tested).
+   - Assumption: the trailing "Amendment 16 answered 2026-12-14" paragraph, which rewrites D16-1 from
+     `clamp(max(break_speed_goal_kmh, IAS now), ...)` to `clamp(max(break_speed_goal_kmh, stored speed
+     goal), ...)`, is the only place in 1.27 that states what the break's speed goal does.
+   - In the sim: it is not. **Diagram 19**'s `BG` node still reads *"speed: 200 km/h or his speed now, the
+     larger, at most 280 km/h"* — his speed *now* (IAS), the pre-revision rule. The **Decisions-block
+     preamble**, in both places it appears (1.27 (10)'s own header and the near-duplicate summary later in
+     the file), still reads *"up to 200 km/h if slower, the present speed if faster"* — again IAS, not the
+     stored goal. **Test (dk)**'s own text is the sharpest case: *"At 230 km/h with 250 km/h stored: 230
+     km/h"* is the pre-revision answer (built from instantaneous IAS); under the revision the same case
+     reads `max(200, 250) = 250` km/h, the stored goal, not 230. **U113** ("are Diagrams 19 to 22 the
+     design?") was answered "yes" in the same verbatim block that revised D16-1, so the diagram just
+     approved is already wrong on the one point that answer block changed.
+   - The pilot would see: nothing wrong in the air if the Implementer reads only the trailing paragraph —
+     but an Implementer who builds test (dk) as literally written would ship the pre-revision formula, bit
+     for bit, and the plan's own text would make that look correct, since three of four places describing
+     the rule still agree with each other (and disagree with the fifth, correct one).
+   - Grounded in: the plan's own text at both sites named above, read side by side; the project's standing
+     pattern for this exact failure shape (amendment 9's U90/U91, amendment 10's U95, amendment 14's D14-7).
+   - Suggests: before the Implementer builds D16-1/test (dk), rewrite Diagram 19's `BG` node, both
+     Decisions-block preamble lines, and test (dk)'s own worked cases to the stored-goal formula — a
+     mechanical pass; the design decision is already made and is exactly what the trailing paragraph says to
+     build.
+
+### Whole-plan check — 2026-12-14 (amendment 16 against 9, 13, 14, 15)
+
+Three amendments (13, 14, 15) have landed since the last whole-plan check covering 9/10 — triggering the
+two-or-more rule — and amendment 16 is itself new; run together here since 16 is the first to touch the
+floor/ground-ahead input (9) and the pedal-line/λ-blend/drift-hold mechanisms (14, 15) from a different
+direction (a break, not slow flight or a climb).
+
+| amendment 16 mechanism | earlier decision/mechanism it touches | meaning changed in flight? | finding |
+|---|---|---|---|
+| D16-4 (a break raises `floor_in_force` to as much as 100 m) | 9's D9-5 (`need_ahead`, the ground-ahead need, reads `floor_in_force`) | no — `floor_in_force` is read generically by both; a break toward rising ground gets the same protective need D9-5 already computes, only measured from a higher line. Disclosed by the plan itself ("the ground ahead reads the same value... amendment 9's second-order note") and exercised by card 13 row 7 | none |
+| D16-2 (`break_spare` reads `M.sink_room`, D14-7's function) | 14's D14-7 (the pedal line's collective-lowering near hover, same `sink_room`) | no — both read the same measured vertical speed `w` as feedback, not two independent budgets drawn from the same allowance. If D14-7's lowering raises the real sink, `sink_room` shrinks for both readers at once (the real rate, not a stacked one); this is the closed-loop shape, not the BL-16 shape (an open-loop allowance spent twice) | none |
+| D16-1 (speed goal) / D16-5 (roll-out height goal) | 13's D13-1 (280 km/h ceiling on `speed_goal_mps`, read first in `step_references`); 14's D14-8 (speed-up to 60 km/h writes the stored goal) | no — the 280 ceiling still reads before either writer, the same precedent amendment 13's and 14's own whole-plan checks established for 12a's lift and 14's speed-up | none |
+| D16-1 at low entry speed ("under 80 km/h... nothing is added for it") | 14's D14-1 (λ blend), D14-4 (drift hold) | no new mechanism — explicitly disclosed in the plan's own text, exercised by test (do); a break from the hover rides the existing blend rather than getting a break-specific low-speed rule | none |
+| D16-3 (the break's row of the slack table) | 15's D15-5 (a plan whose rate points away from its goal does not wait, "in force at every speed") | no — D16-3 only changes which row of `slack_targets` is read while the break marker is set; D15-5 acts on the generator's own reference regardless of which row is in force, and 1.27's own text states the table is "as built, bit for bit" outside a break | none |
+| D16-1 (U110, revised) | itself — Diagram 19, the Decisions-block preamble, test (dk) | **yes, and only one of four places carries it** | **Finding 1 above** |
+
+**Checking "both floors hold" and "height to spare" against their own names, per the retro's step 3:**
+`floor_in_force` in a break still takes only real terrain and the height goal above ground as input — never
+a routine want — and the term only ever raises it (checked against the formula, not the prose). `break_spare`
+takes only real height, real vertical speed and the break's own height goal; its zero case ("unknown height
+is never read as height to spare") matches D9-2's own "a need is real or it is zero" rule from amendment 9's
+check. Neither mechanism takes the BL-16 shape (an uncapped protective branch fed a routine goal); if
+anything the direction here is the reverse and safe — a routine decision (how much height a break gives)
+reads a protective-adjacent state param (`sink_room`), not the other way round.
+
+**Sane values, always — checked against root `CLAUDE.md`.** The rank (aircraft limits/controllability,
+then protective, then routine) is kept by construction and stated once in (8): the collective's lines bound
+the lift before the sharing sees it; the floors and ground ahead enter as the need, above the break's row;
+the break's own content is targets and a slack row alone. `break_arrest_mps2` (1.7 m/s², measured),
+`break_clear_agl_m` and `break_loss_max_m` (100 m, the user's own numbers) each name their source in D16-6.
+No new number is unbounded or unsourced.
+
+### Questions for the user
+
+None beyond Finding 1, which is a plan-document fix, not a decision — U110 is answered, and the fix is
+mechanical (rewrite Diagram 19, the two Decisions-block preamble lines, and test (dk) to the stored-goal
+formula before the Implementer builds D16-1).
