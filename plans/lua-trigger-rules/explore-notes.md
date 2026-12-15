@@ -151,3 +151,9 @@ Mock shown: `sau_channels_off(t)` as a loop function (press / `t.wait(0.5)` / re
 - `.md` tables remain until each is migrated; no coexistence safeguards. Long-term the `.md` format
   and its loader are removed.
 - Second-round Q1 "a rule runs a named table" is superseded: reuse is a Lua function.
+
+### Alignment E4 / E6, verbatim
+
+- **E4:** *"mission always starts with Player in pilot seat and having controls."* — params have a
+  known value from the start; no `unknown`.
+- **E6:** *"ok to reload at body-layer restart only"*.
