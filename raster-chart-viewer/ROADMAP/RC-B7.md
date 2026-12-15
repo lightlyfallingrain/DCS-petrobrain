@@ -58,7 +58,7 @@
   (median 431 m, max 1347 m). PUT by hand with those numbers, as [[RC-B6]].
 
   **Done 2026-12-16.** Desk check by the user on the fit-check sheets (270 crossings, 19 navaids,
-  two sheets over the 500-mark cap): *"fit accepted"*. Merged from `feature/rc-b7-kola-fit`.
+  two sheets over the 500-mark cap): *"fit accepted"*. Merged from `feature/rc-b7-kola-fit` as `3dece23a`.
 
   **Does this change what comes next?** It ends the user's terrain order (Syria, Caucasus,
   Afghanistan, Kola); Mariana Islands was never in it. One thing carries over to any later fit:
