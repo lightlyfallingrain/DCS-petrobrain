@@ -25,7 +25,9 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
 - [[RC-3]] — Chart tools, stage 2: distance and bearing on the 32m chart
 - [[RC-4]] — HQ chart layers: a drawing API for sheets HQ lays on the 32m chart (Syria fit,
   shared `dcs-coords` library) — **DONE** 2026-12-14
-- [[RC-5]] — Kneeboard sync: mission layers and drawings shared across devices
+- [[RC-5]] — Kneeboard sync: mission layers and drawings shared across devices (Stages 1-4) —
+  **DONE** 2026-12-15, Stage 6 (two-device acceptance) `#needs-flight`; brief page side still
+  open, [[MI-10]]
 
 ## Backlog
 

@@ -1,6 +1,6 @@
 ---
 name: project_untested_wiring_pattern_caught_at_reviewer_not_dod
-description: 6th occurrence (2026-11-18, BL-17/refactor-rule-action-unable-throw) of "a branch/condition that reads as tested but isn't" — caught at Reviewer each time, never reaching DoD as a live defect; now three distinct sub-shapes (leaf/wiring-gap, sibling-gate masking, new-case-into-existing-gate) sharing the same root cause and the same place in the sequence where it gets caught
+description: 7th occurrence (2026-12-15, RC-5 kneeboard-sync) of "a branch/condition that reads as tested but isn't" — caught at Reviewer each time, never reaching DoD as a live defect; now four distinct sub-shapes (leaf/wiring-gap, sibling-gate masking, new-case-into-existing-gate, zero-coverage-for-a-named-amendment-rule) sharing the same root cause and the same place in the sequence where it gets caught
 metadata:
   type: project
 ---
@@ -62,6 +62,28 @@ is a stronger signal than four that this may want a mechanical check (e.g. a Rev
 requirement to show, for any newly-added gate/condition, the specific test phase where every
 *other* gate is held open/satisfied so this one's own contribution is isolated) rather than relying
 on each reviewer's own mutation-testing diligence to catch it project-wide.
+
+**Occurrence 7, RC-5 kneeboard-sync (raster-chart-viewer), 2026-12-15 — a fourth sub-shape: two
+named amendment rules in a snapshot-merge function, correctly coded, zero coverage for either.**
+`drawing.js`'s `onMissionSnapshot` handled two deliberate rules (defer a snapshot while a stroke
+gesture is in progress; replay a device's own still-pending op batches on top of an incoming
+snapshot so it never makes that device's own in-flight stroke disappear) — both correct, neither
+had a single test naming it; `grep` for the two rules' own identifying strings across
+`tests/js/drawing.test.mjs` returned nothing, confirmed independently by both Reviewer and the
+Implementer fixing it. Required Fix 2 closed it by extracting the branch logic into two pure,
+`core`-exported functions (`decideMissionSnapshotAction`, `applyMissionSnapshotAndReplay`) reachable
+from `node --test` with no DOM/fetch — the same "pull the untested logic out where a test can see
+it" shape as occurrence 3's sequencer extraction — then added 8 new cases and confirmed by mutation
+(forcing one branch off turned exactly one test red, nothing else). **Why this still belongs in
+this file**: same root cause (logic that is correct today but had no test defending either of its
+two stated rules) and same catch point (Reviewer's first review round, before DoD — the sequence
+held, DoD found nothing live here, full confirmation in `plans/kneeboard-sync/dod.md`). Four
+sub-shapes now: (a) leaf/wiring gap, (b) sibling-gate masking, (c) new-case-into-existing-gate, (d)
+a function implementing N named rules with zero test naming any of them specifically. Seven
+occurrences of the outer shape — still always caught at Reviewer, never reaching DoD as a live
+defect — continues to argue for a mechanical check at Architect/Implementer time (e.g. "for a
+function that implements more than one named rule, does the test list name each rule, not just the
+function") rather than relying on Reviewer's own diligence catching it fresh every time.
 
 **Occurrence 6, BL-17 `refactor/rule-action-unable-throw`, 2026-11-18 — a third sub-shape: a new
 outcome type added to an existing union feeding one shared boolean-gated mechanism.** The refactor
