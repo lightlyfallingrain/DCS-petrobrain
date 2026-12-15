@@ -35,7 +35,7 @@ item). Then Segment 4: DoD → `mi10-dod-check.md`, full suite, roadmap MI-10 + 
 - (earlier, in plan.md) U1 per mission not per run; U2 malformed `?mission=` → standalone.
 
 ## Open questions for the user
-- none
+- Security low-risk finding, A/B/C/D (`mi10-security.md`); recommended C.
 
 ## Things a resuming session would otherwise get wrong
 - The plan's Stage 5 text still says `?run_id=` and "404 when empty": both superseded (U1 amendment;
