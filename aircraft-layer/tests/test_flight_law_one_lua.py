@@ -6380,26 +6380,6 @@ s6("with", { v_kmh = 270, c = C6[270] }, stored(290), 60.0)
     assert _f(cases["with"], "flown_max") == pytest.approx(280.0, abs=1e-9)
 
 
-def test_ce_the_bound_function() -> None:
-    """D13-1: `speed_goal_bounded` takes the stored goal inside `min_take_ias_kmh` to
-    `limits.max_ias_kmh` (m/s in, m/s out); a limit under `min_take_ias_kmh` wins. With `slow`
-    off since amendment 14 (1.25 D14-1 moved the lower bound to 0 with it on: test (ck))."""
-    out = _run(
-        """
-local OFF = with_cfg({ slow = 0 }).one_law
-local low = {} for k, v in pairs(LIMITS) do low[k] = v end
-low.max_ias_kmh = 80.0
-for _, kmh in ipairs({ 0, 50, 100, 200, 280, 290, 400 }) do
-    io.write(show(L.speed_goal_bounded(kmh / 3.6, OFF, LIMITS) * 3.6), " ")
-end
-print(show(L.speed_goal_bounded(200 / 3.6, OFF, low) * 3.6))
-"""
-    )
-    assert _nums(out) == [
-        pytest.approx(v, abs=1e-9) for v in (100, 100, 100, 200, 280, 280, 280, 80)
-    ]
-
-
 # (cf) A take above the bound.
 
 _CF = """
@@ -6717,8 +6697,7 @@ def test_ck_the_speed_goal_is_bounded_0_to_the_limit_and_the_climb_opens_from_10
     """(ck), D14-1: with `slow` on a stored goal of 0, 40 and 99 km/h is kept, 100 and 280 too,
     290 is 280 and a negative one 0; NaN and both infinities are no goal (nil, as (ci)).
     `climb_open` reads 0 under 100 km/h and its old values from 100 to 135 km/h
-    (`climb_open_lo_kmh`). Counterfactual: with `slow` 0 the 40 km/h goal is 100 km/h, the bound
-    of 1.23."""
+    (`climb_open_lo_kmh`). The `slow` 0 counterfactual went with the switch (plan 1.28)."""
     out = _run(
         """
 for _, kmh in ipairs({ 0, 40, 99, 100, 280, 290, -10 }) do
@@ -6727,33 +6706,28 @@ end
 for _, x in ipairs({ NAN, math.huge, -math.huge }) do
     io.write(tostring(L.speed_goal_bounded(x, CFG, LIMITS)), " ")
 end
-local OFF = with_cfg({ slow = 0 }).one_law
-io.write(show(L.speed_goal_bounded(40 / 3.6, OFF, LIMITS) * 3.6), " ")
 for _, kmh in ipairs({ 0, 60, 99, 100, 117.5, 135, 150 }) do
     io.write(show(L.climb_open(kmh, CFG)), " ")
 end
-print(show(L.climb_open(117.5, OFF)))
+print()
 """
     )
     assert _nums(out[0:7]) == [
         pytest.approx(v, abs=1e-9) for v in (0, 40, 99, 100, 280, 280, 0)
     ]
     assert out[7:10] == ["nil", "nil", "nil"]
-    assert _nums(out[10:11]) == [pytest.approx(100.0, abs=1e-9)]
-    assert _nums(out[11:18]) == [0.0, 0.0, 0.0, 0.0, pytest.approx(0.5), 1.0, 1.0]
-    assert _nums(out[18:19]) == [pytest.approx(0.5)]
+    assert _nums(out[10:17]) == [0.0, 0.0, 0.0, 0.0, pytest.approx(0.5), 1.0, 1.0]
 
 
-def test_ck_a_slow_goal_is_flown_as_stored_and_off_it_is_100() -> None:
+def test_ck_a_slow_goal_is_flown_as_stored() -> None:
     """(ck), the bench: from 120 km/h on the slow toy, a stored goal of 0, 40 and 99 km/h is
-    flown as stored (the ground speed at the end within 3 km/h); the counterfactual, `slow` 0,
-    flies the 40 km/h goal at 100 km/h."""
+    flown as stored (the ground speed at the end within 3 km/h). The `slow` 0 counterfactual
+    went with the switch (plan 1.28)."""
     cases = _s7(
         """
 for _, k in ipairs({ 0, 40, 99 }) do
     s7("g" .. k, hov({ v_kmh = 120, c = 0.3, d = -0.2 }), stored(k), 130.0)
 end
-s7("off40", hov({ v_kmh = 120, c = 0.3, d = -0.2 }), stored(40), 130.0, with_cfg({ slow = 0 }))
 """
     )
     for kmh in (0, 40, 99):
@@ -6761,10 +6735,9 @@ s7("off40", hov({ v_kmh = 120, c = 0.3, d = -0.2 }), stored(40), 130.0, with_cfg
         print(f"g{kmh}", case["gs_end"], case["t_stop"])
         assert case["hb"] == "nil", case
         assert _f(case, "gs_end") == pytest.approx(kmh, abs=3.0), case
-    assert _f(cases["off40"], "gs_end") == pytest.approx(100.0, abs=3.0)
 
 
-# (cl) The digest: nothing at or above 80 km/h moves, and `slow` 0 is the law of 1.23.
+# (cl) The digest: nothing at or above 80 km/h moves.
 
 #: The digests of `_DIGEST9`'s, `_DIGEST12`'s and `_DIGEST10A`'s scenarios with the shipped
 #: profile on the law of 1.23 (this branch at e41def36, before amendment 14), recorded with
@@ -6798,18 +6771,12 @@ def _digest14(profile: str) -> str:
     return hashlib.sha256(" ".join(out).encode()).hexdigest()
 
 
-def test_cl_slow_off_is_the_law_of_1_23_and_at_80_and_up_nothing_moves() -> None:
-    """(cl), D14-11: with `slow` 0 every digest scenario is the law of 1.23 bit for bit, the toy
-    handing λ and the ground speeds now included, and so is a slow goal under 100 km/h (bounded
-    at 100 again). With `slow` 1 the three scenarios that stay at or above 80 km/h are bit for
-    bit too (λ 1 throughout); the slow scenario moves. Every other bench case was checked the same
-    way when the stage was built (each test's driver output recorded on e41def36 and on the
-    build: none moved but the trace lines, `implementation-stage1.md`)."""
-    off = "with_cfg({ slow = 0 })"
-    assert _digest9(off) == _DIGEST9_LAW_123
-    assert _digest12(off) == _DIGEST12_LAW_123
-    assert _digest10a(off) == _DIGEST10A_LAW_123
-    assert _digest14(off) == _DIGEST14_LAW_123
+def test_cl_at_80_and_up_nothing_moves() -> None:
+    """(cl), D14-11: the three scenarios that stay at or above 80 km/h are the law of 1.23 bit
+    for bit (λ 1 throughout); the slow scenario moves. Every other bench case was checked the
+    same way when the stage was built (each test's driver output recorded on e41def36 and on the
+    build: none moved but the trace lines, `implementation-stage1.md`). The `slow` 0 half (the
+    law of 1.23 for every scenario) went with the switch (plan 1.28)."""
     assert _digest9("P") == _DIGEST9_LAW_123
     assert _digest12("P") == _DIGEST12_LAW_123
     assert _digest10a("P") == _DIGEST10A_LAW_123
@@ -7390,8 +7357,8 @@ def test_the_trace_carries_the_slow_flight_fields() -> None:
     """1.25 D14-12: the trace line ends (before amendment 15's `ol_beta_use`) with `ol_lam`, `ol_vm`, `ol_ped_left`, `ol_line_ped`,
     `ol_yaw_star`, `ol_yaw_out`, `ol_drift`. One step in a hover: λ 0, `v_m` the forward ground
     speed, pedal left 0.228, the pedal line 0.4 /s (4 x 0.178, bounded to the pace), the drift
-    hold's ask for 1 m/s of drift -0.3 m/s^2; at 200 km/h with `slow` 0 λ is 1 and the pedal
-    line and the drift hold are nil."""
+    hold's ask for 1 m/s of drift -0.3 m/s^2. (The `slow` 0 half, λ 1 and the pedal line and the
+    drift hold nil at 200 km/h, went with the switch, plan 1.28.)"""
     out = _run(
         """
 local m = measured_at({ ias_mps = 0.0, v_t_mps = 0.0, v_g = 1.0, v_g_f = 0.5, v_g_r = 1.0, lambda = 0.0,
@@ -7399,11 +7366,9 @@ local m = measured_at({ ias_mps = 0.0, v_t_mps = 0.0, v_g = 1.0, v_g_f = 0.5, v_
 local cmd = { pitch = 0.05, roll = -0.02, collective = 0.40, pedals = 0.45 }
 local st = L.init_at_take(m, LIMITS, cmd, nil, P)
 print(L.trace_fields(L.update(st, 0.038, m, LIMITS, P)))
-local OFF = with_cfg({ slow = 0 })
-print(L.trace_fields(L.update(take(measured_at(), OFF), 0.038, measured_at(), LIMITS, OFF)))
 """
     )
-    n = len(out) // 2
+    n = len(out)
     # Amendment 16 appended two trailing fields, shifting every offset here back by 2.
     names = [t.split("=", 1)[0] for t in out[n - 10 : n - 3]]
     assert names == [
@@ -7421,9 +7386,6 @@ print(L.trace_fields(L.update(take(measured_at(), OFF), 0.038, measured_at(), LI
     assert float(hover["ol_ped_left"]) == pytest.approx(0.228)
     assert float(hover["ol_line_ped"]) == pytest.approx(0.4)
     assert float(hover["ol_drift"]) == pytest.approx(-0.3)
-    off = dict(t.split("=", 1) for t in out[2 * n - 10 : 2 * n - 3])
-    assert float(off["ol_lam"]) == 1.0
-    assert off["ol_line_ped"] == "nil" and off["ol_drift"] == "nil"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -7709,27 +7671,21 @@ def test_db_a_reversed_goal_turns_a_waiting_plan_round() -> None:
     """(db), 1.26 D15-5 (the height plan's D9-7 release for the other two): the speed plan stopped
     3.2 m/s ahead going down (at -0.2 m/s^2) with the goal set above, and the heading plan 6 deg
     ahead turning right (1 deg/s) with the goal set left or the turn reversed: within 1 s (26
-    steps) the plan's rate points at the new goal. With `slow` 0 (as built): the rate keeps its
-    old sign. The release is on the first step; the turn-round itself runs at the plan's own
+    steps) the plan's rate points at the new goal. (The `slow` 0 counterfactual, the rate keeping
+    its old sign, went with the switch, plan 1.28.) The release is on the first step; the turn-round itself runs at the plan's own
     bounds, so nothing steps: from -0.2 m/s^2 at 40 km/h it takes 0.76 s (from -0.5, 1.41 s),
     from 1 deg/s at 200 km/h 0.76 s (from 2 deg/s, 1.06 s; bench)."""
     cases = _s7(
         _DB_UNIT
         + """
-local OFF = with_cfg({ slow = 0 })
 spd_case("spd", nil, 26)
-spd_case("spd_off", OFF, 26)
 hdg_case("hdg", nil, 26, false)
-hdg_case("hdg_off", OFF, 26, false)
 hdg_case("turn", nil, 26, true)
-hdg_case("turn_off", OFF, 26, true)
 """
     )
     assert _f(cases["spd"], "v") > 0.0, cases["spd"]
-    assert _f(cases["spd_off"], "v") < 0.0, cases["spd_off"]
     for name in ("hdg", "turn"):
         assert _f(cases[name], "v") < 0.0, (name, cases[name])
-        assert _f(cases[f"{name}_off"], "v") > 0.0, (name, cases[f"{name}_off"])
 
 
 def test_dc_a_missing_learnt_stop_flies_as_with_it_and_no_stop_at_all_is_no_pedal_content() -> (
@@ -7788,17 +7744,15 @@ run("noseed", "none", NOSEED, { wind_e = 5.0, learnt = false })
 
 def test_dd_the_sideslip_at_rest_is_lambda_times_the_learnt_one() -> None:
     """(dd), 1.26 D15-6: `beta_rest_used` is λ x the sideslip at rest, bounded to `beta_max_deg`
-    (20), 0 deg for a non-finite input; with `slip_rest_blend` 0 or `slow` 0 the sideslip at rest
-    itself. The drift hold's goal is the forward ground speed x tan of it."""
+    (20), 0 deg for a non-finite input; with `slip_rest_blend` 0 the sideslip at rest itself. The drift hold's goal is the forward ground speed x tan of it."""
     out = _run(
         """
 local OFF = with_cfg({ slip_rest_blend = 0 }).one_law
-local SLOW0 = with_cfg({ slow = 0 }).one_law
 for _, x in ipairs({ { 18.8, 0.0 }, { 18.8, 0.283 }, { 18.8, 0.62 }, { 18.8, 1.0 }, { 25.0, 1.0 },
     { -30.0, 0.9 }, { NAN, 0.5 }, { 18.8, NAN }, { math.huge, 0.5 } }) do
     io.write(show(L.beta_rest_used(x[1], x[2], CFG)), " ")
 end
-io.write(show(L.beta_rest_used(18.8, 0.283, OFF)), " ", show(L.beta_rest_used(18.8, 0.283, SLOW0)), " ")
+io.write(show(L.beta_rest_used(18.8, 0.283, OFF)), " ")
 print(show(L.drift_hold(1.0, P, 10.0, 5.0)), show(L.drift_hold(1.0, P, NAN, 5.0)),
     show(L.drift_hold(1.0, P, 10.0, NAN)))
 """
@@ -7811,9 +7765,9 @@ print(show(L.drift_hold(1.0, P, 10.0, 5.0)), show(L.drift_hold(1.0, P, NAN, 5.0)
     assert got[4] == pytest.approx(20.0)
     assert got[5] == pytest.approx(-20.0)
     assert got[6:9] == [0.0, 0.0, 0.0]
-    assert _nums(out[9:11]) == [pytest.approx(18.8), pytest.approx(18.8)]
+    assert _nums(out[9:10]) == [pytest.approx(18.8)]
     goal = 10.0 * math.tan(math.radians(5.0))
-    assert _nums(out[11:14]) == [
+    assert _nums(out[10:13]) == [
         pytest.approx(-0.3 * (1.0 - goal)),
         pytest.approx(-0.3),
         pytest.approx(-0.3),

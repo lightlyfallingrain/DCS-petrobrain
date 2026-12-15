@@ -1164,14 +1164,6 @@ M.PROFILES["Mi-24P"] = {
         -- Bound on that rate, % per second either way: the measured range
         -- (hand-flown 0.1th to 99.9th percentile, -4.5 to +5.7). Fixed.
         rpm_rate_bound_pct_s = 5.0,
-        -- Below this IAS at a take today's law flies even with the one-law
-        -- flag file present (user, U66/A4). Since amendment 14 (1.25 D14-1)
-        -- the take seam is its one reader with `slow` on: it stays 100 until
-        -- card 12 part B has its go, then becomes 0, and the name goes with
-        -- the seam in Stage 8. With `slow` off it is still the lowest speed
-        -- goal the one law flies and the climb's open end's foot (the law of
-        -- 1.23). In flight 0 or 100 (`min_take_ias_kmh`).
-        min_take_ias_kmh = 100.0,
 
         -- ---- Stage 1: the law (plan section 1, values of 1.13). A
         -- control's "/s" is cockpit units per second on its -1..+1 scale.
@@ -1637,7 +1629,7 @@ M.PROFILES["Mi-24P"] = {
         -- The switches of amendment 12a (D12-12): `speed_lift` (D12-10, a
         -- goal under `best_climb_kmh` lifted toward it while the ground asks)
         -- and `climb_by_speed` (D12-11, the climb's performance end opening
-        -- from 0 at `min_take_ias_kmh` to 1 at `best_climb_kmh`). 1 on, 0 off;
+        -- from 0 at `climb_open_lo_kmh` to 1 at `best_climb_kmh`). 1 on, 0 off;
         -- each alone is flyable.
         speed_lift = 1,
         climb_by_speed = 1,
@@ -1673,12 +1665,9 @@ M.PROFILES["Mi-24P"] = {
         perf_slow_accel_mps2 = 1.5,
         ground_slow_time_s = 10.0,
 
-        -- Slow flight and hover (plan 1.25, amendment 14, Stage 7): today's
-        -- law's slow-flight content, each piece blended by the estimator's
-        -- lambda (25 to 80 km/h of forward ground speed). The switch: 1 on;
-        -- 0 is the law of 1.23, the speed goal bounded at
-        -- `min_take_ias_kmh` again, bit for bit.
-        slow = 1,
+        -- Slow flight and hover (plan 1.25, amendment 14, Stage 7): each
+        -- piece blended by the estimator's lambda (25 to 80 km/h of forward
+        -- ground speed). Its switch `slow` went with today's law (plan 1.28).
         -- The climb's performance end is shut under this IAS and opens to
         -- `best_climb_kmh` (D14-1, D12-11's ramp under its own name).
         -- Measured, card 9c: break-offs at 100 km/h with the collective at

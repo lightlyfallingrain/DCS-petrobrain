@@ -591,14 +591,14 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     # `k_slip_pedal`, `k_slip_pedal_p`; the plan's `perf_climb_rate_mps` became the sane-values
     # ceiling `climb_sane_max_mps` by U95 and is not settable, D10-6's two are parked by U94),
     # and 4 of amendment 12a (1.22 D12-12: `speed_lift`, `climb_by_speed`, `best_climb_kmh`,
-    # `lift_span_mps`), and 8 of amendment 14 (1.25 D14-11: `min_take_ias_kmh`, `k_ped`,
+    # `lift_span_mps`), and 7 of amendment 14 (1.25 D14-11: `k_ped`,
     # `ped_fade_to_kmh`, `yaw_out_s`, `yaw_out_heading_deg`, `yaw_up_accel_mps2`,
     # `hover_yaw_accel_deg_s2`, `ped_stop_test`; its `k_yaw_rate_i` and `k_drift_hold` are
     # top-level values, `ONE_LAW_SHARED_KEYS`), and 3 of amendment 15 (1.26 D15-7:
     # `yaw_out_fast_s`, `ped_margin_floor`, `slip_rest_blend`), and 5 of amendment 16 (1.27
     # D16-6/D16-7: `break_clear_agl_m`, `break_loss_max_m`, `break_arrest_mps2`, `break_spare`,
-    # `lift_short_test`).
-    assert len(keys) == 50
+    # `lift_short_test`). Amendment 14's `min_take_ias_kmh` went with today's law (plan 1.28).
+    assert len(keys) == 49
     script = f"""
 local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-24P"].one_law
 for _, name in ipairs({{ {", ".join(repr(k[0]) for k in keys)} }}) do
@@ -615,10 +615,11 @@ end
 
 
 def test_card_12s_keys_are_settable_inside_their_bounds(tmp_path: Path) -> None:
-    """BL-B154 amendment 14 (plan 1.25 D14-11, card 12, testing aid): `min_take_ias_kmh` goes to
-    0 (part B), `ped_stop_test` to 0.12 and no past 0.15; today's top-level `k_yaw_rate_i` and
-    `k_drift_hold` are set where they live (nothing is created in the `one_law` block) and
-    refused outside their bounds."""
+    """BL-B154 amendment 14 (plan 1.25 D14-11, card 12, testing aid): `ped_stop_test` to 0.12 and
+    no past 0.15; the top-level `k_yaw_rate_i` and `k_drift_hold` are set where they live
+    (nothing is created in the `one_law` block) and refused outside their bounds. Since Stage 8
+    (plan 1.28 (2)) `min_take_ias_kmh` is no setting at all: refused as an unknown key, even
+    with a stale value of that name left in the profile."""
     lines = _run(
         tmp_path,
         """
@@ -642,14 +643,17 @@ out(tostring(flight_profile.ACTIVE.one_law.k_yaw_rate_i))
 """,
         flag=True,
     )
-    assert "profile set: one_law__min_take_ias_kmh" in lines[0]
+    assert (
+        "profile refused: one_law__min_take_ias_kmh is not a settable one-law setting"
+        in lines[0]
+    )
     assert "profile set: one_law__ped_stop_test" in lines[1]
     assert "one_law__ped_stop_test must be from 0 to 0.15" in lines[2].replace(
         ".0 ", " "
     )
     assert "profile set: one_law__k_yaw_rate_i" in lines[3]
     assert "one_law__k_drift_hold must be from 0.1 to 0.9" in lines[4]
-    assert lines[5] in ("0", "0.0") and lines[6] == "0.12" and lines[7] == "0.05"
+    assert lines[5] == "100" and lines[6] == "0.12" and lines[7] == "0.05"
     assert lines[8] == "nil"
 
 

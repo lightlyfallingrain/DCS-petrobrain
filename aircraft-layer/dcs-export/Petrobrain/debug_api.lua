@@ -380,12 +380,10 @@ local ONE_LAW_KEYS = {
     climb_by_speed = { 0, 1 },
     best_climb_kmh = { 120.0, 150.0 },
     lift_span_mps = { 0.5, 4.0 },
-    -- Amendment 14 (plan 1.25 D14-11), card 12: the take seam's speed (0 or
-    -- 100: part B flies the one law from the hover), the pedal line, the
+    -- Amendment 14 (plan 1.25 D14-11), card 12: the pedal line, the
     -- speed-up for control, the hover turn's acceleration, and the testing
     -- aid `ped_stop_test` (the right stop read nearer than learnt; a take
     -- sets it back to 0).
-    min_take_ias_kmh = { 0.0, 100.0 },
     k_ped = { 2.0, 8.0 },
     ped_fade_to_kmh = { 70.0, 100.0 },
     yaw_out_s = { 0.5, 2.0 },

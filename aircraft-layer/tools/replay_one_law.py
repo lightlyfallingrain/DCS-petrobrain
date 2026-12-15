@@ -49,7 +49,7 @@ JSON lines (`trace.jsonl`; rows with `"kind": "trace"` or no `kind` at all):
   its mode (the plan taken as arrived), the floor's need ahead and the speed the ground allows,
   beside what the law's own trace carries (`ol_gline`, `ol_tf`, `ol_need_ahead`, `ol_v_allow`);
 - **the one law, one step ahead** (`--law`): `flight_law_one.update` stepped over every logged
-  step at or above `min_take_ias_kmh`, in a Lua interpreter, with the estimator's added signals
+  step with a readable speed, in a Lua interpreter, with the estimator's added signals
   computed from the trace by `flight_signals.lua` (plan section 6, "Whole-sortie replay"). Per
   control, the movement it would ask beside what was flown; control left, the pace, the line that
   bounds the collective, and any hand-back. One step ahead only: the logged aircraft did not fly
@@ -627,10 +627,10 @@ for line in io.lines() do
     -- lagged collective and the expected stick, the wanted rates, the yaw-rate count), then one
     -- update on this row. So the movement asked is the law's answer to the flown state, not to
     -- goals of its own that the logged aircraft never had.
-    local fast = ias ~= nil and ias * 3.6 >= CFG.min_take_ias_kmh
+    local has_ias = ias ~= nil
     local ctl = sig.ctl or {}
     local ready = rows > 12 and ctl.pitch and ctl.roll and ctl.collective and ctl.pedals and th and ph
-    if fast and ready and prev_m ~= nil and dt ~= nil and dt > 0 then
+    if has_ias and ready and prev_m ~= nil and dt ~= nil and dt > 0 then
         local st = L.init_at_take(prev_m, LIMITS, prev_cmd, nil, P)
         if carry ~= nil then
             for _, k in ipairs(CARRIED) do st[k] = carry[k] end
@@ -643,7 +643,7 @@ for line in io.lines() do
             tostring(st.handback_reason or "-"), fmt(c.s), fmt(c.l), fmt(c.c), fmt(c.d),
             fmt(ctl.pitch), fmt(ctl.roll), fmt(ctl.collective and -ctl.collective),
             fmt(ctl.pedals and -ctl.pedals)))
-    elseif not fast then
+    elseif not has_ias then
         carry = nil
     end
     if ready then
@@ -765,9 +765,7 @@ def run_law(session: Sequence[Record]) -> list[LawStep]:
 def law_report(steps: Sequence[LawStep]) -> list[str]:
     """The one law's replay over one session, in a few lines."""
     if not steps:
-        return [
-            "one law: no step at or above min_take_ias_kmh with the signals present"
-        ]
+        return ["one law: no step with a readable speed and the signals present"]
     lines = [f"one law, one step ahead: {len(steps)} steps"]
     lefts = [s.left for s in steps if s.left is not None]
     if lefts:
