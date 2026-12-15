@@ -12,6 +12,7 @@ import pytest
 from belief.ai_pilot_wheel import ParkedFlightState
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
+from belief.effector_sequences import EffectorTable
 from belief.flight_authority import FlightAuthorityState
 from rules.actions import ACTION_NAMESPACES, ActionContext, TableRowSpec
 from rules.engine import RuleSet, run_rule, run_trigger_handlers
@@ -378,3 +379,54 @@ def test_param_with_an_argument_is_an_error(tmp_path: Path) -> None:
         },
     )
     assert run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox).error
+
+
+def test_speech_rule_table_commits_only_when_the_rule_succeeds(tmp_path: Path) -> None:
+    # Same buffer-then-commit path as `effector.write` (Stage 3d re-review
+    # Fix 4): a speech rule that errors after `execute` queues nothing.
+    for name, text in {
+        "a.lua": (
+            'when.speech("good", "good", "always", function(s)\n'
+            "  local t = effector.sequence()\n"
+            '  t.row("stops", "on")\n'
+            "  effector.execute(t)\n"
+            "end)\n"
+            'when.speech("bad", "bad", "always", function(s)\n'
+            "  local t = effector.sequence()\n"
+            '  t.row("stops", "on")\n'
+            "  effector.execute(t)\n"
+            "  local x = nil + 1\n"
+            "end)\n"
+        )
+    }.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    console = CrewConsole(store=ContactStore())
+
+    def request(rows: list[TableRowSpec], step: float | None, label: str) -> str | None:
+        console.queue_effector_table(
+            EffectorTable(
+                rows=(), read_args=frozenset(), step_delay_s=step, label=label
+            )
+        )
+        return None
+
+    ctx = ActionContext(
+        console=console,
+        validate_effector_row=_validate,
+        request_effector_table=request,
+    )
+    sandbox = RuleSandbox()
+    rule_set = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
+
+    def runner(
+        rule_id: str, slots: dict[str, int | str] | None
+    ) -> tuple[list[str], bool]:
+        outcome = run_rule(rule_set, rule_id, slots, sandbox)
+        return outcome.lines, outcome.error
+
+    console.rule_runner = runner
+    console._dispatch_rule("bad", None)
+    assert console.pending_effector_writes == []
+    console._dispatch_rule("good", None)
+    assert len(console.pending_effector_writes) == 1
+    assert isinstance(console.pending_effector_writes[0], EffectorTable)

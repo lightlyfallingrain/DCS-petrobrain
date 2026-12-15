@@ -77,6 +77,10 @@ def render_markdown() -> str:
         "trigger fires, and again after each `wait_s(...)` row -- never on a",
         "standing per-poll feed (`plans/effector-sequences/plan.md` Stage 4).",
         "",
+        "Rule files bind these same names with `when.trigger(<trigger>,",
+        "<role>, handler)` -- every bound handler runs once per firing; see",
+        '`config/rules/README.md`, "Trigger rules and effector tables".',
+        "",
         "| Trigger | Fires when | Cardinality |",
         "| --- | --- | --- |",
     ]

@@ -183,6 +183,8 @@ from belief.crew_console import ON_GROUND_AGL_THRESHOLD_M, CrewConsole
 from belief.effector_engine import AIRCRAFT as EFFECTOR_AIRCRAFT
 from belief.effector_engine import EffectorRunState, EffectorTrigger
 from belief.effector_engine import advance as advance_effectors
+from belief.effector_engine import drain_fired as drain_fired_effector_triggers
+from belief.effector_engine import enqueue_table as enqueue_effector_table
 from belief.effector_engine import fire_trigger as fire_effector_trigger
 from belief.effector_engine import request_write as request_effector_write
 from belief.effector_registry import (
@@ -193,7 +195,15 @@ from belief.effector_registry import (
     load_polled_config,
     load_registries_by_aircraft,
 )
-from belief.effector_sequences import SequenceFile, load_sequences
+from belief.effector_sequences import (
+    EffectorTable,
+    Row,
+    SequenceFile,
+    SwitchRow,
+    WaitRow,
+    load_sequences,
+    make_effector_table,
+)
 from belief.enrichment import EnrichmentContext, relative_geometry
 from belief.escalation import BrainClient, DebugPrintBrainClient, NullBrainClient
 from belief.events import CONTACT_DETECTED, CONTACT_REACQUIRED
@@ -360,9 +370,10 @@ from rules.actions import (
     ACTION_NAMESPACES,
     ActionContext,
     MarkActionOps,
+    TableRowSpec,
     WaypointActionOps,
 )
-from rules.engine import RuleSet, run_rule
+from rules.engine import RuleSet, run_rule, run_trigger_handlers
 from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
 from run_log_paths import per_run_log_path
@@ -7728,11 +7739,41 @@ def _run_crew_text_poll_loop(
                         # request appended during this exact swap lands
                         # in the next poll's batch instead of being lost
                         # to an unconditional `= []` after the loop.
+                        # `plans/lua-trigger-rules/plan.md`: the rules
+                        # bound to every trigger fired since the last
+                        # poll, once per firing (E1), role read fresh so
+                        # a seat change is already seen (E2) -- before
+                        # the drain below, so a table they execute
+                        # starts this same poll. A trigger fired after
+                        # this point (ATGM actions) runs next poll.
+                        runner.effector_state, fired_triggers = (
+                            drain_fired_effector_triggers(runner.effector_state)
+                        )
+                        if crew_console.trigger_rule_runner is not None:
+                            for fired_trigger in fired_triggers:
+                                trigger_lines, trigger_error = (
+                                    crew_console.trigger_rule_runner(
+                                        fired_trigger.value,
+                                        crew_console.current_crew_state().seat,
+                                    )
+                                )
+                                crew_console.drain_effector_speech(
+                                    runner.last_t_sim, tuple(trigger_lines)
+                                )
+                                if trigger_error:
+                                    crew_console.action_file_error_pending = True
                         pending_writes, crew_console.pending_effector_writes = (
                             crew_console.pending_effector_writes,
                             [],
                         )
                         for pending_write in pending_writes:
+                            if isinstance(pending_write, EffectorTable):
+                                runner.effector_state = enqueue_effector_table(
+                                    runner.effector_state,
+                                    pending_write,
+                                    runner.last_t_sim,
+                                )
+                                continue
                             runner.effector_state = request_effector_write(
                                 runner.effector_state,
                                 pending_write.request_id,
@@ -9496,10 +9537,50 @@ def main() -> None:
     # iteration. `action_file_error_pending`/`enabled_rule_ids` are set
     # directly on `crew_console` here, not passed as constructor kwargs
     # above, for exactly this ordering reason.
+    # `plans/lua-trigger-rules/plan.md` Stage 3 -- `t.row`'s registry
+    # check and `effector.execute(t)`'s hand-off, built here beside
+    # `_request_effector_write` for the same reason (the registry lives
+    # here; `rules.*` never imports the engine). The table is queued
+    # through `crew_console` (buffer-then-commit), not enqueued here, so
+    # only the poll thread touches `effector_state`.
+    def _validate_effector_row(name: str, value_name: str) -> str | None:
+        effector_def = effector_registry_entries.get(name)
+        if effector_def is None:
+            return f"unknown effector {name!r}"
+        if value_name not in effector_def.values:
+            return f"effector {name!r} has no value {value_name!r}"
+        return None
+
+    def _request_effector_table(
+        specs: list[TableRowSpec], step_delay_s: float | None, label: str
+    ) -> str | None:
+        rows: list[Row] = [
+            WaitRow(wait_s=spec)
+            if isinstance(spec, float)
+            else SwitchRow(
+                condition=None,
+                effector=spec[0],
+                value=spec[1],
+                petrovich_says=spec[2],
+                comment="",
+            )
+            for spec in specs
+        ]
+        try:
+            table = make_effector_table(
+                rows, step_delay_s, label, effector_registry_entries
+            )
+        except ValueError as exc:
+            return f"effector.execute: {exc}"
+        crew_console.queue_effector_table(table)
+        return None
+
     rules_sandbox = RuleSandbox()
     rules_ctx = ActionContext(
         console=crew_console,
         request_effector_write=_request_effector_write,
+        validate_effector_row=_validate_effector_row,
+        request_effector_table=_request_effector_table,
         now_sim=lambda: crew_runner.last_t_sim,
         theatre=lambda: crew_runner.theatre,
     )
@@ -9521,6 +9602,14 @@ def main() -> None:
         return outcome.lines, outcome.error
 
     crew_console.rule_runner = _run_rule_token
+
+    def _run_trigger_rules(trigger: str, role: str) -> tuple[list[str], bool]:
+        outcome = run_trigger_handlers(
+            rule_runtime.rule_set, trigger, role, rule_runtime.sandbox
+        )
+        return outcome.lines, outcome.error
+
+    crew_console.trigger_rule_runner = _run_trigger_rules
     _push_rules(rule_runtime, audio_adapter_client, crew_console)
     stop_event = threading.Event()
     poll_thread = threading.Thread(
