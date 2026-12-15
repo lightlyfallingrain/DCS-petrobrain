@@ -1100,6 +1100,81 @@ def parse_seed(raw: object) -> list[SeedCrossing]:
 
 
 @dataclass(frozen=True, slots=True)
+class SurveyArea:
+    """What part of a mosaic to survey, and from which projection shape
+    (RC-B5, user 2026-12-15: *"fit only area that exists in DCS"*). A
+    chart can print far more than its terrain covers -- Caucasus 32m
+    spans ~26-50E, the DCS terrain 36-46E -- and a cell no mark can ever
+    land on is only clicking for the user. `lat_box`/`lon_box` are
+    whole-degree, inclusive line ranges intersected with what the
+    picture covers; `tm_lon0` replaces `SURVEY_TM_LON0_DEG` (Syria's)
+    as the starting model's central meridian."""
+
+    lat_box: tuple[int, int] | None = None
+    lon_box: tuple[int, int] | None = None
+    tm_lon0: float = SURVEY_TM_LON0_DEG
+
+
+def _whole_degree_box(raw: object, name: str, limit: int) -> tuple[int, int]:
+    if (
+        not isinstance(raw, list)
+        or len(raw) != 2
+        or not all(isinstance(v, int) and not isinstance(v, bool) for v in raw)
+        or not -limit <= raw[0] < raw[1] <= limit
+    ):
+        raise ValueError(
+            f"seed area {name} needs [low, high] whole degrees, low < high: {raw!r}"
+        )
+    return (raw[0], raw[1])
+
+
+def parse_seed_area(raw: object) -> SurveyArea:
+    """The seed file's optional `"area": {"lat": [lo, hi], "lon": [lo, hi],
+    "tm_lon0": deg}`, every key optional; no `area` is the whole picture
+    from Syria's starting model, exactly as before. It lives in the seed
+    file so the survey cache's seed hash covers it."""
+    if not isinstance(raw, dict) or "area" not in raw:
+        return SurveyArea()
+    area = raw["area"]
+    if not isinstance(area, dict):
+        raise TypeError("seed 'area' must be an object")
+    unknown = set(area) - {"lat", "lon", "tm_lon0"}
+    if unknown:
+        raise ValueError(f"seed area has unknown keys: {sorted(unknown)}")
+    tm_lon0 = area.get("tm_lon0", SURVEY_TM_LON0_DEG)
+    if (
+        not isinstance(tm_lon0, (int, float))
+        or isinstance(tm_lon0, bool)
+        or not math.isfinite(tm_lon0)
+        or not -180 <= tm_lon0 <= 180
+    ):
+        raise ValueError(f"seed area tm_lon0 needs finite degrees: {tm_lon0!r}")
+    return SurveyArea(
+        lat_box=None
+        if "lat" not in area
+        else _whole_degree_box(area["lat"], "lat", 90),
+        lon_box=None
+        if "lon" not in area
+        else _whole_degree_box(area["lon"], "lon", 180),
+        tm_lon0=float(tm_lon0),
+    )
+
+
+def clip_range(
+    covered: tuple[int, int], box: tuple[int, int] | None
+) -> tuple[int, int]:
+    """`covered` (what the picture spans) cut down to `box`; `ValueError`
+    when they do not overlap by at least one whole degree, since a survey
+    of no cells is a wrong seed, not an empty result."""
+    if box is None:
+        return covered
+    low, high = max(covered[0], box[0]), min(covered[1], box[1])
+    if low >= high:
+        raise ValueError(f"seed area {box} does not overlap the chart's {covered}")
+    return (low, high)
+
+
+@dataclass(frozen=True, slots=True)
 class Survey:
     """Every whole-degree graticule edge of one mosaic, localised: the
     samples per edge (`GridEdge.key`, drawing order), where each edge's
@@ -1201,22 +1276,33 @@ def _secondary_controls(edges: dict[str, list[SegmentSample]]) -> list[ChartCont
     return out
 
 
+def survey_range(
+    model: ProjectionModel, size: tuple[int, int], area: SurveyArea
+) -> tuple[tuple[int, int], tuple[int, int]]:
+    """`graticule_range` cut down to `area`'s box (RC-B5)."""
+    covered_lat, covered_lon = graticule_range(model, size)
+    return clip_range(covered_lat, area.lat_box), clip_range(covered_lon, area.lon_box)
+
+
 def survey_graticule(
     source: PixelSource,
     seed: Sequence[SeedCrossing],
     log: Callable[[str], None] | None = None,
+    area: SurveyArea | None = None,
 ) -> Survey:
-    """Localise every whole-degree graticule edge of the mosaic: predict
-    from the seed (TM at `SURVEY_TM_LON0_DEG`, affine through the seed
-    crossings), survey within `FIRST_PASS_WINDOW_PX`, refit the global
-    model to every accepted sample, survey again within
-    `SECOND_PASS_WINDOW_PX`, measure every crossing, then look for cuts
-    in the picture (`detect_cuts`)."""
+    """Localise every whole-degree graticule edge of the mosaic -- or of
+    `area`'s box within it: predict from the seed (TM at `area.tm_lon0`,
+    default `SURVEY_TM_LON0_DEG`, affine through the seed crossings),
+    survey within `FIRST_PASS_WINDOW_PX`, refit the global model to every
+    accepted sample, survey again within `SECOND_PASS_WINDOW_PX`, measure
+    every crossing, then look for cuts in the picture (`detect_cuts`)."""
     say = log or (lambda _msg: None)
+    area = area or SurveyArea()
     model = initial_projection_model(
-        "tmerc", SURVEY_TM_LON0_DEG, [(s.px, float(s.lat), float(s.lon)) for s in seed]
+        "tmerc", area.tm_lon0, [(s.px, float(s.lat), float(s.lon)) for s in seed]
     )
-    lat_range, lon_range = graticule_range(model, source.size)
+    lat_range, lon_range = survey_range(model, source.size, area)
+    say(f"survey box: lat {lat_range}, lon {lon_range}")
     edges = all_edges(lat_range, lon_range)
     first = _survey_pass(source, edges, model, FIRST_PASS_WINDOW_PX, with_sides=False)
     controls = _controls(first)
@@ -1532,12 +1618,18 @@ def _clamp(size: tuple[int, int], p: Px) -> Px:
 
 def data_cells(survey: Survey) -> set[Cell]:
     """Cells with at least one accepted segment on one of their edges --
-    the part of the mosaic with a graticule to work from."""
+    the part of the mosaic with a graticule to work from -- and only those
+    inside the surveyed range. An edge on the range's own border also
+    borders a cell outside it, which has that one side and nothing else;
+    with a seed `area` (RC-B5) that is a whole ring of such cells, each
+    asking for a click it can never use. (Syria's whole-picture range:
+    every cell was already inside it, so nothing there changes.)"""
+    (lat0, lat1), (lon0, lon1) = survey.lat_range, survey.lon_range
     cells: set[Cell] = set()
     for key, samples in survey.edges.items():
         if any(s.profile.accepted for s in samples):
             cells.update(GridEdge.from_key(key).cells())
-    return cells
+    return {c for c in cells if lat0 <= c[0] < lat1 and lon0 <= c[1] < lon1}
 
 
 def _curve_json(curve: EdgeCurve | None) -> dict[str, object] | None:
