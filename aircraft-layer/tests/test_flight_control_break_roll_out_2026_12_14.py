@@ -8,14 +8,13 @@ real hardware.
 
 Test (dk) (the speed goal) and test (dl) (the roll-out), 1.27 (5). `law_break_goal` and
 `law_apply_goal`/`law_break_roll_out` are shared `flight_control.lua` functions the one law's
-seam calls (`apply_desired_changes_to_law`); exercised here directly, the same technique
-`test_flight_control_law_simple_break_2026_12_03.py` uses, never through DCS globals."""
+seam calls (`apply_desired_changes_to_law`); exercised here directly on the one law's take
+state (`test_flight_control_goals.py`'s harness), never through DCS globals."""
 
 from __future__ import annotations
 
 import pytest
-import test_flight_control_law as law
-import test_flight_control_law_simple_break_2026_12_03 as simple_break
+import test_flight_control_goals as goals
 import test_flight_control_lua as seam_module
 import test_flight_control_one_law_seam as seam
 
@@ -27,9 +26,9 @@ def _goal16(
 ) -> str:
     """Prints `law_break_goal`'s height, alt_ref and speed parts, with the optional `ias_now`
     (km/h) argument amendment 16 adds."""
-    return law._s12_run(
+    return goals._run(
         f"""
-local state, measured = new_flight(200.0, 100.0)
+local state, measured = new_state(200.0, 100.0)
 {setup}
 local given = {{ {goal} }}
 local g = flight_control.law_break_goal(state, given, LIMITS, PROFILE, {ias_now})
@@ -80,12 +79,12 @@ class TestD16_1SpeedGoalKeepsTheSetGoal:
         ias = _goal16("state.speed_goal_mps = 0.0 / 0.0", ias_now=bad).split()[2]
         assert ias == "nil"
 
-    def test_without_ias_now_todays_call_shape_is_unchanged(self) -> None:
-        """The pre-amendment 4-argument call (today's law's own shape) behaves exactly as
-        before: no stored goal and no `ias_now` argument at all leaves the speed out."""
-        ias = law._s12_run(
+    def test_without_ias_now_the_call_shape_is_unchanged(self) -> None:
+        """The 4-argument call (no `ias_now`) behaves exactly as before amendment 16: no stored
+        goal and no `ias_now` argument at all leaves the speed out."""
+        ias = goals._run(
             """
-local state, measured = new_flight(200.0, 100.0)
+local state, measured = new_state(200.0, 100.0)
 state.speed_goal_mps = 0.0 / 0.0
 local given = { heading_deg = 90.0, turn_rate_deg_s = 40.0 }
 local g = flight_control.law_break_goal(state, given, LIMITS, PROFILE)
@@ -95,25 +94,19 @@ print(tostring(g.ias_kmh))
         assert ias == "nil"
 
 
-#: A break from level flight at `__V__` km/h, `__H__` m, that provokes height loss (the toy's
-#: bank-cost coupling, as `_plant()` already gives `simple_break`'s own scenarios) and ends
-#: after `__TURN_S__` s of turning by sending an ordinary heading command.
+#: The end of a break that let the height fall: taken at 200 km/h and 300 m (the break's own
+#: height goal, the entry height), now at 280 m sinking 3 m/s. The in-band settle, as the seam's
+#: own branch does it (an ordinary heading command), then the roll-out.
 _ROLL_OUT = """
-local state, measured = new_flight(__V__, __H__)
-for i = 1, 30 * 10 do state = fly_step(state, measured) end
-local h0 = measured.h_m
-state = brk(state, 90.0, 40.0)
-for i = 1, 30 * __TURN_S__ do
-    bank_cost(measured)
-    state = fly_step(state, measured)
-end
-local h_mid, w_mid = measured.h_m, state.w_ref
--- The in-band settle, as the seam's own branch does: an ordinary heading command while the
--- break marker is still standing ends it.
+local state, measured = new_state(200.0, 300.0)
+state = flight_control.law_apply_goal(state, { heading_deg = 90.0, turn_rate_deg_s = 40.0 }, LIMITS,
+    PROFILE)
+measured.h_m, measured.w_mps = 280.0, -3.0
 state = flight_control.law_apply_goal(state, { heading_deg = state.heading_goal_deg }, LIMITS,
     PROFILE)
 local rolled = flight_control.law_break_roll_out(state, measured, LIMITS, PROFILE)
-print(h0, h_mid, w_mid, rolled.alt_goal_m, state.alt_goal_m, tostring(rolled.climb_commanded))
+print(measured.h_m, measured.w_mps, rolled.alt_goal_m, state.alt_goal_m,
+    tostring(rolled.climb_commanded))
 """
 
 
@@ -122,48 +115,30 @@ class TestD16_5RollOutHoldsTheEndState:
     above ground, not the entry height -- explore answer 4, "hold the state at end of break"."""
 
     def test_the_goal_becomes_the_stopping_height_not_the_entry_height(self) -> None:
-        body = (
-            _ROLL_OUT.replace("__V__", "200.0")
-            .replace("__H__", "300.0")
-            .replace("__TURN_S__", "6")
-        )
-        lines = simple_break.law._s12_run(simple_break._plant() + body)
-        h0, h_mid, w_mid, rolled_goal, before_goal, _climbing = lines[0].split()
-        h0, h_mid, w_mid, rolled_goal, before_goal = (
-            float(h0),
-            float(h_mid),
-            float(w_mid),
-            float(rolled_goal),
-            float(before_goal),
-        )
-        assert before_goal == h0, (
+        h, w, rolled_goal, before_goal, climbing = goals._run(_ROLL_OUT)[0].split()
+        assert float(before_goal) == 300.0, (
             "the entry height, before the roll-out: this is what U62 held"
         )
-        assert h_mid < h0 - 1.0, (
-            "the case tests nothing unless the break actually lost height"
-        )
-        # The stopping height is near the height he is at, not back at the entry height.
-        assert abs(rolled_goal - h_mid) < abs(rolled_goal - h0)
+        assert float(rolled_goal) == _stopping_height(float(h), float(w))
+        assert climbing == "false"
 
     def test_never_under_the_floor_in_force(self) -> None:
-        lines = simple_break.law._s12_run(
-            simple_break._plant()
-            + """
-local state, measured = new_flight(200.0, 100.0)
+        lines = goals._run(
+            """
+local state, measured = new_state(200.0, 100.0)
 measured.h_m, measured.w_mps = 46.0, -3.0
 local rolled = flight_control.law_break_roll_out(state, measured, LIMITS, PROFILE)
 print(rolled.alt_goal_m)
 """
         )
-        assert float(lines[0]) >= float(law._LIMITS_FLOOR_AGL_M)
+        assert float(lines[0]) == 50.0, "the toy's floor, 50 m"
 
     @pytest.mark.parametrize("bad", ["0/0", "1/0", "-1/0"])
     def test_non_finite_h_or_w_writes_nothing(self, bad: str) -> None:
         for field in ("measured.h_m", "measured.w_mps"):
-            lines = simple_break.law._s12_run(
-                simple_break._plant()
-                + f"""
-local state, measured = new_flight(200.0, 300.0)
+            lines = goals._run(
+                f"""
+local state, measured = new_state(200.0, 300.0)
 state.alt_goal_m = 300.0
 {field} = {bad}
 local rolled = flight_control.law_break_roll_out(state, measured, LIMITS, PROFILE)
@@ -224,8 +199,8 @@ print(tostring(desired.alt_m))
 
 
 def _stopping_height(h: float, w: float) -> float:
-    """`law_stopping_height`'s own formula, `PROFILE.alt_accel_cap_mps2` (1.0, this harness's
-    shipped value) -- the figure this test checks the seam against, not re-derives blindly."""
+    """`law_stopping_height`'s own formula, `PROFILE.alt_accel_cap_mps2` (1.0, the shipped
+    value) -- the figure these tests check the roll-out against, not re-derives blindly."""
     return h + w * abs(w) / (2.0 * 1.0)
 
 
