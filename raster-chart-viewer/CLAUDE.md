@@ -170,7 +170,7 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   file, so a test never depends on a real fit (`tests/test_committed_fits.py` alone loads the
 committed ones) -- so a server with no fit
   for a terrain/tier must answer `409 terrain_not_fitted` rather than guess; `test_server.py`'s
-  `hq_server` fixture writes its own synthetic `fits/syria-32m.json` the same way. `api_point_to_xz`'s axis-renaming (`.miz`
+  `hq_server` fixture writes its own synthetic `fits/Syria-32m.json` the same way. `api_point_to_xz`'s axis-renaming (`.miz`
   `y` -> DCS `z`) is pinned against a real, already-in-repo beacon
   (`world-model/src/dcs_data/beacons.py`'s own module docstring example), not an invented one.
 - The viewer page (`static/index.html`) has no automated UI test -- Stage 5's own acceptance is a
