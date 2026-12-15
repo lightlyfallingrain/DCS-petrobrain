@@ -171,6 +171,25 @@ def test_allied_flight_gets_a_boxed_callsign_tag_led_to_its_start() -> None:
     assert [m["kind"] for m in marks].count("text") == 1
 
 
+def test_tag_puts_the_aircraft_type_below_the_callsign_inside_the_box() -> None:
+    """User, 2026-12-16: "add aircraft type below callsign"."""
+    flight = _flight(True, (0.0, 0.0), (3000.0, 4000.0))
+    flight["aircraft_type"] = "Ka-50_3"
+    _, _, box, top, bottom = allied_flight_marks([flight], "red")
+    assert (top["text"], bottom["text"]) == ("Dodge11", "Ka-50_3")
+    assert top["at"][0] > bottom["at"][0]  # x is north: callsign above
+    assert top["at"][1] == bottom["at"][1]
+    xs = [c[0] for c in box["points"]]
+    ys = [c[1] for c in box["points"]]
+    for text in (top, bottom):
+        assert min(xs) < text["at"][0] < max(xs)
+        assert min(ys) < text["at"][1] < max(ys)
+    # Box is taller than the one-line tag.
+    single = allied_flight_marks([_flight(True, (0.0, 0.0), (3000.0, 4000.0))], "red")
+    single_xs = [c[0] for c in single[2]["points"]]
+    assert max(xs) - min(xs) > max(single_xs) - min(single_xs)
+
+
 def test_tag_box_extends_east_when_the_tag_lies_east_of_the_start() -> None:
     marks = allied_flight_marks([_flight(True, (0.0, 0.0), (0.0, -5000.0))], "blue")
     _, leader, box, _ = marks

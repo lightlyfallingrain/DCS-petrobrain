@@ -54,3 +54,16 @@ navaids"* (with screenshots: a bare label on a red route; a boxed navaid name jo
   text inside), east/west box side, zero-length first leg; route-line counts via `shape_count`.
   Full suite 579 passed.
 
+### Amendment 2 — aircraft type under the callsign (2026-12-16)
+
+User asked for task labels on allied flights' waypoints (*"waypoints that do the mission thing ...
+add text label"*); a worked table of what would be labelled (and that `ControlledTask` wrappers hide
+the real Orbit/AttackGroup inside) was shown, then **cancelled by the user**: *"cancel this. instead,
+for the allied flights label, add aircraft type below callsign"*. Nothing of the task-label idea was
+built.
+
+- `_tag` takes `lines`: callsign over aircraft type, stacked 1.2 × text height apart, box sized to
+  the longer line and the line count. Either line alone when the other is missing; no tag if both
+  are.
+- Test: `test_tag_puts_the_aircraft_type_below_the_callsign_inside_the_box`. Full suite 580 passed.
+
