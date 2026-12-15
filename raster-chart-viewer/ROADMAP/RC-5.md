@@ -20,7 +20,7 @@ DCS World video game add-on (Mi-24P), single-player; nothing here touches real h
   `plans/kneeboard-sync/explore-notes.md`.
 
   **Done 2026-12-15, Stages 1-4 (raster-chart-viewer's own side of this milestone), DoD PASSED
-  against `543d2539`.** `plans/kneeboard-sync/plan.md`'s own stage list: 1 (stroke ids,
+  against `543d2539`; merged to `main` as `bd795f3d`.** `plans/kneeboard-sync/plan.md`'s own stage list: 1 (stroke ids,
   standalone persistence to `localStorage`), 2 (`MissionLayerStore` + `ops`/`layers` routes), 3
   (mission-mode sync wiring: poll, apply, amendment rules), 4 (`sheets.py`/`hq-sheets.js` re-keyed
   from per-terrain to per-mission, `send_test_sheet.py --mission`). Reviewer APPROVED after one
