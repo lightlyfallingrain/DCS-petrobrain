@@ -4214,6 +4214,17 @@ local function check_unpark_preconditions()
     if agl <= fc_limits.on_ground_agl_threshold_m then
         return false, "on_ground"
     end
+    -- BL-B154 Stage 8 (plan 1.28 (2)): with no law to fly (the module did
+    -- not load, or the profile has no `one_law` block) the take is refused
+    -- before any control is captured; there is no second law to fall back to.
+    if type(flight_law_one) ~= "table"
+        or type(flight_law_one.init_at_take) ~= "function"
+        or type(flight_law_one.update) ~= "function"
+        or type(flight_law_one.outputs) ~= "function"
+        or type(flight_profile.ACTIVE.one_law) ~= "table"
+    then
+        return false, "no_law"
+    end
     return true, nil
 end
 
@@ -4820,26 +4831,6 @@ local collective_step_cal_ok, collective_step_cal_check = pcall(function()
     return os.rename(path, path .. ".used") == true
 end)
 local COLLECTIVE_STEP_CAL_ARMED = collective_step_cal_ok and collective_step_cal_check == true
-
--- BL-B154 (`plans/flight-law-one-law/plan.md`, section 5): the one law
--- is chosen before the flight by `Scripts\aircraft_layer_one_law.flag`,
--- read once at load. Persistent, unlike the calibration flag above: it is
--- not spent on reading, so it holds for every take of the DCS session
--- (the user's deploy script copies `Petrobrain/` whole, so the choice
--- lives outside what is deployed). No file, no new law. Same load-time
--- `pcall` posture as the trace flag; one local, so the main chunk stays
--- inside `BL-B151`'s budget.
-local ONE_LAW_ARMED = (function()
-    local ok, present = pcall(function()
-        local f = io.open(lfs.writedir() .. "Scripts\\aircraft_layer_one_law.flag", "r")
-        if f == nil then
-            return false
-        end
-        f:close()
-        return true
-    end)
-    return ok and present == true
-end)()
 
 local flight_trace_file = nil
 
@@ -5888,19 +5879,6 @@ local function trace_write_bias()
     return table.concat(parts, " ")
 end
 
--- BL-B154 (`plans/flight-law-one-law/plan.md`, section 5): the selection
--- seam. Calls today's law (`fn_rules`), or the one law's function `name`
--- (`init_at_take`, `update`, `outputs`, same arguments) when this take
--- chose it. The one law is reached through the `flight_law_one` global,
--- the way modules reach each other (`AC-B12`); with `fc_law_kind` not
--- "one", today's path is the only one called.
-local function law_call(fn_rules, name, ...)
-    if fc_law_kind == "one" then
-        return flight_law_one[name](...)
-    end
-    return fn_rules(...)
-end
-
 -- Lua's own self-release mid-take, with its cause on the status line
 -- (`fc_release_reason`; `flight_desired`'s `derive_cause` turns it into
 -- `fd_mode_cause`, on which body-layer speaks "You have controls!").
@@ -6048,21 +6026,10 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         -- `desired` verbatim (Decision 32/Q4), a voice take only the
         -- parts stamped after this take's own seq.
         local seed, desired_at_take = build_take_seed(measured.psi_deg)
-        -- BL-B154 (`plans/flight-law-one-law/plan.md`, section 5): the law
-        -- for this whole take. The one law only with the flag file, a
-        -- module that has all three functions, and the take at or above
-        -- `min_take_ias_kmh` (U66, until Stage 7); otherwise today's.
-        fc_law_kind = "rules"
+        -- BL-B154 Stage 8 (plan 1.28 (2)): every take is the one law's; a
+        -- take with no law to fly was refused by `check_unpark_preconditions`.
+        fc_law_kind = "one"
         local one_cfg = flight_profile.ACTIVE.one_law
-        if ONE_LAW_ARMED and type(flight_law_one) == "table"
-            and type(flight_law_one.init_at_take) == "function"
-            and type(flight_law_one.update) == "function"
-            and type(flight_law_one.outputs) == "function"
-            and type(one_cfg) == "table" and law_is_finite(one_cfg.min_take_ias_kmh)
-            and measured.ias_valid and measured.ias_mps * 3.6 >= one_cfg.min_take_ias_kmh
-        then
-            fc_law_kind = "one"
-        end
         -- The testing aid `one_law.ped_stop_test` (plan 1.25 D14-11) never
         -- outlives a take.
         if type(one_cfg) == "table" and type(one_cfg.ped_stop_test) == "number" then
@@ -6073,7 +6040,7 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         if type(one_cfg) == "table" and type(one_cfg.lift_short_test) == "number" then
             one_cfg.lift_short_test = 0.0
         end
-        fc_law = law_call(law_init_at_take, "init_at_take",
+        fc_law = flight_law_one.init_at_take(
             measured, fc_limits, law_domain(command), seed, flight_profile.ACTIVE)
         -- Testing aid U40(b): every take in an armed session runs one
         -- calibration sequence once settled. Today's law only.
@@ -6097,9 +6064,9 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
                 seat = safe_call(ai_pilot_wheel.player_seat)
             end
             debug_log(string.format(
-                "flight take t=%.3f law=%s one_law_flag=%s origin=%s player_seat=%s source=%s "
+                "flight take t=%.3f law=%s origin=%s player_seat=%s source=%s "
                 .. "captured p=%s r=%s c=%s y=%s command p=%s r=%s c=%s y=%s args %s",
-                t, tostring(fc_law_kind), tostring(ONE_LAW_ARMED),
+                t, tostring(fc_law_kind),
                 tostring(fc_take_origin), tostring(seat), tostring(fc_capture_source),
                 tostring(fc_captured.pitch), tostring(fc_captured.roll),
                 tostring(fc_captured.collective), tostring(fc_captured.pedals),
@@ -6142,7 +6109,7 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         -- Amendment 16 (plan 1.27 D16-5): a fresh take never carries a
         -- break's own height stamp forward.
         fc_break_stamp_alt = nil
-        write_outputs(command_for(law_call(law_outputs, "outputs",
+        write_outputs(command_for(flight_law_one.outputs(
             fc_law, measured, flight_profile.ACTIVE), t, dt, false), nil)
         return
     end
@@ -6162,7 +6129,7 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
     -- current measured attitude against last frame's own target
     -- (never a literally frozen axis value).
     if not fc_est.primed then
-        write_outputs(command_for(law_call(law_outputs, "outputs",
+        write_outputs(command_for(flight_law_one.outputs(
             fc_law, measured, flight_profile.ACTIVE), t, dt, true), dt)
         if output_hold_axis(flight_profile.ACTIVE) ~= nil then
             release_take("output_hold")
@@ -6226,7 +6193,7 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         local prev_turn_mode = fc_law.turn_mode
         local prev_rate_override = fc_law.rate_override_deg_s
         local prev_bank_hold = fc_law.bank_hold_deg
-        fc_law = law_call(law_update, "update", fc_law, law_dt, measured, fc_limits, flight_profile.ACTIVE)
+        fc_law = flight_law_one.update(fc_law, law_dt, measured, fc_limits, flight_profile.ACTIVE)
         fc_law_last_update_t = t
         fc_debug_law_update_count = fc_debug_law_update_count + 1
         -- BL-B154 (plan section 3, U71, U73): the one law's hand-back, in
@@ -6293,7 +6260,7 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
             end
         end
     end
-    local command = command_for(law_call(law_outputs, "outputs",
+    local command = command_for(flight_law_one.outputs(
         fc_law, measured, flight_profile.ACTIVE), t, dt, true)
     -- Testing aid, BL-B154 Stage 0 (`flight_step_aid.lua`): while armed,
     -- the written step goes on top of the law's command, outside the law.

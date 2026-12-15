@@ -26,7 +26,8 @@ def _lua_path(name: str) -> str:
 
 
 #: Recorded at `e167bb94` (Stage 8's base, before any Stage 8 change), with today's law still
-#: in the file and the one law chosen by the flag patch and `min_take_ias_kmh` 0.
+#: in the file and the one law chosen by the flag patch and `min_take_ias_kmh` 0; from the flip
+#: (commit 4) on, with neither.
 _ONE_LAW_DIGEST = "c6235e592ddeb75c7e487466bcc1bafaff959d5815bc7359c44516b8d24ba2c7"
 
 #: The modules loaded the way `Export.lua` loads them, the whole shipped profile, and the DCS
@@ -98,7 +99,6 @@ local function fly(n, v_kmh, h_m, psi_deg, events)
     end
     return frame / 120.0
 end
-__KEY__
 ap_seat = "pilot"
 ap_parked = false
 pilot_args.pitch = 0.10
@@ -145,12 +145,6 @@ t = fly(600, 150.0, 300.0, 285.0, {
 mark("D2", t)
 """
 
-#: Until the flip (commit 4), the one law is chosen by the flag file and, under 100 km/h, by
-#: `min_take_ias_kmh` 0.
-_KEY = "flight_profile.ACTIVE.one_law.min_take_ias_kmh = 0.0"
-_ONE_LAW_ARMED = {
-    "local ONE_LAW_ARMED = (function()": "local ONE_LAW_ARMED = true or (function()"
-}
 _TRACE_BUILT = {
     "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
         "local FLIGHT_TRACE_ENABLED = true"
@@ -160,14 +154,8 @@ _TRACE_BUILT = {
 
 
 def _lines(*, trace: bool = False, patches: dict[str, str] | None = None) -> list[str]:
-    all_patches = {
-        **_ONE_LAW_ARMED,
-        **(_TRACE_BUILT if trace else {}),
-        **(patches or {}),
-    }
-    return module._run(
-        _SETUP + _GATE_DRIVER.replace("__KEY__", _KEY), patches=all_patches
-    )
+    all_patches = {**(_TRACE_BUILT if trace else {}), **(patches or {})}
+    return module._run(_SETUP + _GATE_DRIVER, patches=all_patches)
 
 
 def _digest(lines: list[str]) -> str:
@@ -217,7 +205,6 @@ def test_the_digest_tells_a_changed_law_apart() -> None:
     lines = module._run(
         _SETUP
         + "flight_profile.ACTIVE.one_law.t_stop_s = flight_profile.ACTIVE.one_law.t_stop_s * 1.1\n"
-        + _GATE_DRIVER.replace("__KEY__", _KEY),
-        patches=_ONE_LAW_ARMED,
+        + _GATE_DRIVER
     )
     assert _digest(lines) != _ONE_LAW_DIGEST

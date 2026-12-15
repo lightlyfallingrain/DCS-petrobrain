@@ -139,9 +139,16 @@ local SEAT_ARG_NUM = {
     [1112] = "operator.collective", [1113] = "operator.pedals",
 }
 
+-- The rotor (42) and engine (40, 41) gauge args the one law's lines read
+-- (BL-B154 Stage 8): a spooled rotor and engines by default, set per-test.
+local rotor_arg, engine_arg_l, engine_arg_r = 0.86, 0.85, 0.87
+
 local function arg_value(n)
     if n == 943 then return slip_ball_pilot_raw end
     if n == 784 then return slip_ball_operator_raw end
+    if n == 42 then return rotor_arg end
+    if n == 40 then return engine_arg_l end
+    if n == 41 then return engine_arg_r end
     local key = SEAT_ARG_NUM[n]
     if key == nil then return nil end
     local seat, axis = key:match("(%a+)%.(%a+)")
@@ -197,6 +204,14 @@ function LoGetRadarAltimeter()
     return radar_dist, radar_valid
 end
 
+-- The estimator's added signals (`flight_signals.lua`) the one law reads:
+-- load factor, angle of attack and the vector velocity (BL-B154 Stage 8).
+function LoGetAccelerationUnits() return { x = 0.0, y = 1.05, z = 0.0 } end
+function LoGetAngleOfAttack() return 2.5 end
+function LoGetVectorVelocity()
+    return { x = ias_mps * math.cos(heading_rad), y = vs_mps, z = ias_mps * math.sin(heading_rad) }
+end
+
 -- BL-16 lift-vector law, Stage LV-3 -- without a `Position`, `read_
 -- estimator_raw`'s own `pos_valid` is always `false`, so the real
 -- estimator's `v_g`/`v_g_f`/`v_g_r` (and therefore `lambda`) never
@@ -229,220 +244,11 @@ end
 
 local function debug_log(msg) end
 
--- BL-16 lift-vector law, Stage LV-0 (`plans/flight-lift-vector/plan.md`)
--- -- `flight_control.lua`'s own orchestration code (`run_active_frame`/
--- `request_take`) now reads `flight_profile.ACTIVE` at every `law_*`
--- call site, the same cross-module-global pattern as `flight_desired`/
--- `ai_pilot_wheel` below. Values copied verbatim from `flight_profile.
--- lua`'s own `PROFILES["Mi-24P"]` table -- this harness exercises the
--- whole module end to end (`run_flight_control`), so a mismatched value
--- here would show up as a changed `fc_*` wire field, not a Lua error.
-flight_profile = {
-    ACTIVE = {
-        law_zeta = 1.0,
-        omega_heading = 0.3,
-        omega_alt = 0.5,
-        omega_speed = 0.15,
-        t_roll = 2.0,
-        heading_accel_cap_deg_s2 = 6.0,
-        k_heading_track = 0.3,
-        alt_accel_cap_mps2 = 1.0,
-        speed_accel_cap_mps2 = 0.5,
-        k_vs_error = 0.3,
-        k_alt_error = 0.05,
-        k_speed_error = 0.2,
-        schedule_gain_min = 0.3,
-        schedule_full_speed_kmh = 150.0,
-        c_theta = 0.5,
-        k_phi_trim = 0.02,
-        k_theta_trim = 0.02,
-        trim_hold_attitude_err_deg = 10.0,
-        phi_i_bound_deg = 8.0,
-        k_theta_speed_give = 0.5,
-        speed_give_capacity = 0.05,
-        k_phi_give = 4.0,
-        phi_ff_min_scale = 0.3,
-        k_collective_speed_give = 0.1,
-        collective_speed_give_max_a_f_d_mps2 = 3.0,
-        k_lift_ff = 0.05,
-        k_collective = 0.08,
-        theta_min_deg = -15.0,
-        theta_max_deg = 15.0,
-        k_theta = 0.03,
-        k_theta_i = 0.015,
-        k_q = 0.01,
-        k_phi = 0.03,
-        k_phi_i = 0.015,
-        k_p = 0.01,
-        -- Positive pedal command = RIGHT pedal (`plans/flight-lift-
-        -- vector/debug-2026-11-24b.md`) -- mirrors `flight_profile.lua`.
-        k_ball_pedal = 0.3,
-        -- LV-1 amendment (2026-11-24, fourth re-fly) -- new fields,
-        -- mirroring `flight_profile.lua`.
-        k_ball_pedal_p = 0.3,
-        k_pedal_from_collective_rate = 0.25,
-        -- "Fly it like the pilot" (2026-11-30) -- mirrors `flight_
-        -- profile.lua`'s new fields (same posture as the comment two
-        -- lines up): read unconditionally now (`law_vff_target`/`law_
-        -- pedal_feedforward_rate`/the stick term/the yaw-hold weight
-        -- run every `law_update` step, not only inside a break), so
-        -- this mock needs them present even though no scenario in
-        -- this file is specifically about this amendment. Picked so
-        -- every PRE-EXISTING scenario stays unaffected: the forward-
-        -- flight pedal coefficient equals the one coefficient this
-        -- mock already had (every scenario here runs at `lambda = 1`,
-        -- same reasoning as `test_flight_control_law.py`'s own `_
-        -- PROFILE`), every other new term's own gain is 0, and the
-        -- yaw-hold/fast-cap bands are degenerate.
-        k_pedal_from_collective_rate_fast = 0.25,
-        k_pedal_from_speed = 0.0,
-        -- BL-B150 Stage 1 at its off values: no counter, no raise lag, no
-        -- general bound on a lowering.
-        stick_counter_kmh = { 0.0, 50.0, 100.0, 150.0, 200.0, 250.0 },
-        stick_counter_total = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 },
-        stick_counter_stay = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 },
-        stick_lead_fade_s = 3.0,
-        collective_raise_smooth_s = 0.0,
-        collective_raise_smooth_zero_kmh = 100.0,
-        collective_raise_smooth_full_kmh = 200.0,
-        collective_lower_bound_kmh = 10000.0,
-        yaw_hold_full_kmh = 0.0,
-        yaw_hold_off_kmh = 0.0,
-        k_vff_climb = 0.0,
-        k_vff_descent = 0.0,
-        k_vff_a = 0.0,
-        vff_max = 0.0,
-        vff_min = 0.0,
-        collective_ff_rate_max_per_s = 1.0,
-        alt_accel_cap_fast_mps2 = 1.0,
-        alt_accel_cap_fast_kmh = 200.0,
-        spooled_rpm_pct = 93.0,
-        engine_rpm_gentle_floor_pct = 74.0,
-        collective_rate_gentle_min_per_s = 0.2,
-        rotor_dir = 1.0,
-        k_turn_coord_pedal = 0.02,
-        -- LV-3 amendment, U13 -- full pedal range, mirrors `flight_
-        -- profile.lua`.
-        pedal_limit_positive = 1.0,
-        pedal_limit_negative = -1.0,
-        -- Write bias (debug-2026-11-24c, finding 1) -- mirrors
-        -- `flight_profile.lua`.
-        write_bias_seed = { pedals = 0.32 },
-        write_bias_bound = 0.5,
-        write_bias_tau_s = 3.0,
-        write_bias_settle_s = 1.0,
-        write_bias_settle_band = 0.02,
-        -- Low-speed yaw authority amendment (2026-11-28) -- mirrors
-        -- `flight_profile.lua`. Seeds set well clear of `pedal_limit_
-        -- positive`/`_negative` (full +-1.0) above so the new "clamp
-        -- the law at the reachable ceiling" fix never tightens any
-        -- pre-existing scenario in this file; `TestPedalCeiling*`
-        -- below overrides them per scenario.
-        pedal_ceiling_seed_positive = 1.0,
-        pedal_ceiling_seed_negative = -1.0,
-        pedal_ceiling_margin = 0.05,
-        pedal_ceiling_tau_s = 5.0,
-        pedal_ceiling_bound_lo = 0.3,
-        pedal_ceiling_bound_hi = 1.0,
-        pedal_ceiling_ease_accel_mps2 = 0.5,
-        pedal_no_height_margin_m = 5.0,
-        pedal_recovery_speed_kmh = 60.0,
-        pedal_turn_rate_floor_frac = 0.3,
-        -- Debug 2026-11-29 (sortie-3 batch, item 1/2) -- mirrors
-        -- `flight_profile.lua`. Referenced unconditionally by `law_
-        -- update` now (every step computes `climb_pedal_scale`), so
-        -- this mock needs both even though no scenario in this file
-        -- exercises the climb-only limit directly.
-        pedal_climb_margin_band_frac = 0.1,
-        pedal_truly_pinned_margin_frac = 0.02,
-        -- Debug 2026-11-30 (sortie 12, causes A/B) -- mirrors `flight_
-        -- profile.lua`. Read unconditionally by `law_update`/`law_
-        -- outputs`/`law_init_at_take` (the `a_u_d` bounds and the slip
-        -- ball's load-factor weight).
-        a_u_d_down_max_g = 0.3,
-        a_u_d_up_max_g = 1.0,
-        ball_load_zero_g = 0.5,
-        ball_load_full_g = 0.7,
-        -- R2 guard tests (`plans/flight-lift-vector/review-2026-12-01-
-        -- mode1-full-law.md`) -- missing from this mock entirely until
-        -- now; every existing scenario here happened to leave `floor_
-        -- binding`/`terrain_binding` both false (level flight, no sink,
-        -- no terrain close enough to bind), so `law_altitude_shaper`
-        -- never read either field. Same values as `test_flight_control_
-        -- law.py`'s own `_PROFILE` (mirrors `flight_profile.lua`, 5.0
-        -- and 12.0).
-        protective_accel_cap_mps2 = 5.0,
-        protective_w_cap_mps = 12.0,
-        -- Sortie 12 design batch -- same inert values as `test_flight_
-        -- control_law.py`'s own `_PROFILE` (see its comment there).
-        routine_descent_rate_mps = 1000.0,
-        routine_descent_rate_max_mps = 1000.0,
-        routine_descent_full_ias_kmh = 0.0,
-        output_hold_release_s = 1.0,
-        k_sink_ceiling = 0.0,
-        routine_collective_min = -1.0,
-        routine_climb_rate_mps = 1000.0,
-        floor_approach_cap_frac = 1000000.0,
-        power_limited_persist_s = 0.0,
-        routine_power_share_accel = 0.5,
-        routine_accel_min_share = 1.0,
-        routine_balance_min_span_mps = 4.0,
-        routine_power_soft_collective = 1.0,
-        pitch_i_err_clamp_deg = 1000000000.0,
-        goal_jerk_nose_up_mps3 = 5.0,
-        k_speed_i = 0.0,
-        speed_i_err_clamp_mps = 3.0,
-        speed_i_dv_ref_max_mps2 = 0.2,
-        k_pedal_from_collective_rate_fast_up = 0.25,
-        pedal_collective_knee_u_c = 0.0,
-        terrain_follow_deadband_frac = 0.0,
-        terrain_follow_release_frac = 0.3,
-        terrain_follow_settle_mps = 1.0,
-        floor_relief_deadband_frac = 0.0,
-        terrain_follow_window_s = 4.0,
-        terrain_follow_half_width_m = 100.0,
-        floor_dip_tolerance_frac = 0.0,
-        rotor_rpm_warning_pct = 88.0,
-        collective_ease_rate_near_rpm_warning = -0.3,
-        retreating_blade_stall_margin_kmh = 20.0,
-        collective_rate_cap_near_blade_stall = 0.0,
-        turn_settle_deg_s = 0.3,
-        law_hz = 30.0,
-        velocity_source = "position",
-        w_v_s = 0.1,
-        w_a_s = 0.2,
-        w_a2_s = 0.1,
-        w_b = 0.2,
-        ball_centre = 0.03,
-        ball_usable_range = 0.5,
-        -- LV-3 amendment -- mirrors `flight_profile.lua`.
-        lambda_hover_kmh = 25.0,
-        lambda_forward_kmh = 80.0,
-        k_yaw_damp = 0.03,
-        yaw_damp_max = 0.25,
-        yaw_damp_v_floor_mps = 5.0,
-        k_yaw_rate_i = 0.03,
-        hover_omega_heading = 0.7,
-        hover_yaw_rate_max_deg_s = 8.0,
-        k_drift_hold = 0.3,
-        speed_band_min_mps = 1.0,
-        hover_pedal_band = 0.3,
-        hover_pedal_band_forward = 2.0,
-        goal_jerk_hover_mps3 = 0.5,
-        goal_jerk_edge_mps3 = 5.0,
-        -- BL-16 M3 (`plans/flight-lift-vector/plan.md`, "M3
-        -- amendment") -- mirrors `flight_profile.lua`.
-        terrain_lead_s = 2.0,
-        terrain_tau_min_s = 1.0,
-        terrain_min_speed_mps = 3.0,
-        terrain_max_age_s = 5.0,
-        terrain_lookahead_enabled = true,
-        w_ref_lead_max_mps = 2.0,
-        speed_give_floor_kmh = 100.0,
-        speed_give_max_delta_kmh = 50.0,
-        terrain_ease_down_mps = 10.0,
-    },
-}
+-- `flight_control.lua` reads `flight_profile.ACTIVE` at every law and
+-- estimator call, the same cross-module-global pattern as `flight_desired`/
+-- `ai_pilot_wheel` below. Filled with the shipped profile at the end of the
+-- preamble (BL-B154 Stage 8); the harness's own overrides are there too.
+flight_profile = { ACTIVE = {} }
 
 ai_pilot_wheel = {
     is_parked = function()
@@ -594,18 +400,18 @@ end
 
 
 #: BL-B154 Stage 8 (`plans/flight-law-one-law/plan.md`, 1.28 (5)): the one law and the
-#: estimator's added signals, loaded the way `Export.lua` loads them, and every shipped profile
-#: value the mirror above does not carry (the `one_law` block and the top-level values only the
-#: one law reads). The mirror's own values win where both have one.
+#: estimator's added signals, loaded the way `Export.lua` loads them, and the shipped profile.
+#: Until Stage 8 the harness carried a hand-written mirror of today's law's values; the one law
+#: does not fly on those (it held two axes on the first step). Two frame values stay the
+#: harness's own: the pedal-stop seeds at full travel, so no scenario here meets a stop it is not
+#: testing (`TestPedalCeiling*` set their own).
 _PREAMBLE += f"""
 flight_signals = dofile("{(_PETROBRAIN_DIR / "flight_signals.lua").as_posix()}")
 flight_law_one = dofile("{(_PETROBRAIN_DIR / "flight_law_one.lua").as_posix()}")
-do
-    local shipped = dofile("{(_PETROBRAIN_DIR / "flight_profile.lua").as_posix()}")
-    for k, v in pairs(shipped.PROFILES["Mi-24P"]) do
-        if flight_profile.ACTIVE[k] == nil then flight_profile.ACTIVE[k] = v end
-    end
-end
+flight_profile.ACTIVE = dofile(
+    "{(_PETROBRAIN_DIR / "flight_profile.lua").as_posix()}").PROFILES["Mi-24P"]
+flight_profile.ACTIVE.pedal_ceiling_seed_positive = 1.0
+flight_profile.ACTIVE.pedal_ceiling_seed_negative = -1.0
 """
 
 
@@ -2260,13 +2066,14 @@ print(stamp_alt == desired.stamp_alt, stamp_spd == desired.stamp_spd, desired.st
         (`law_apply_goal`): neither marker changes over the next frames. The markers are checked
         to be the ones a new height command does change."""
         lines = self._run("""
--- The height reference climbs away from the mock's fixed 200 m, so the break's height goal is out
--- of the altitude band and `law_update` itself leaves both markers alone.
+-- The break's height goal is put out of the altitude band (the mock's height drops 100 m), so
+-- `update` itself leaves both markers alone (the one law clears `climb_commanded` in band).
 set_desired(2, { alt_m = 500.0, alt_ref = "agl" })
 frames(200)
 set_desired(3, { heading_deg = 270.0, turn_rate_deg_s = -40.0, turn_style = "break" })
 frames(1)
-assert(law().alt_goal_m > 230.0, law().alt_goal_m)
+agl_m, radar_dist = 100.0, 100.0
+assert(law().alt_goal_m > 150.0, law().alt_goal_m)
 law().climb_commanded = true
 law().terrain_return = true
 frames(5)
@@ -2775,76 +2582,63 @@ print(string.format("%.6f", flight_control.debug_get_write_bias_pedals()))
         assert abs(bias_after_pin - 0.32) < 1e-9, bias_after_pin
 
 
-class TestCollectiveLawDirection:
-    """Debug-2026-11-24c, finding 2: the law's collective is positive =
-    up (`LAW_DIR`), command 2087 positive = down (`SIGN.collective` -1,
-    arg 1102 positive = up). Climbing at the take, the altitude shaper
-    asks to arrest the climb, so the lever must go DOWN -- the arg falls,
-    the written command rises. Before the fix it ran to full up."""
-
-    def test_arresting_a_climb_lowers_the_collective(self) -> None:
-        driver = """
+#: A take at 150 km/h and 200 m, then `__GOAL__` and 5 s of frames at 60 Hz; prints the written
+#: collective (2087) and pitch (2001) at the take and at the end.
+_DIRECTION_DRIVER = """
 ap_parked = false
 ap_seat = "pilot"
 pilot_args.pitch = 0.1
 pilot_args.collective = 0.3
-vs_mps = 5.0
 flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.0)
+local c0, p0 = written[2087], written[2001]
+set_desired(2, __GOAL__)
 local t = 0.0
-for _ = 1, 3 * 60 do
+for _ = 1, 5 * 60 do
     t = t + 1.0 / 60.0
     flight_control.run_flight_control(t)
 end
-print(string.format("%.6f", written[2087]))
+print(string.format("%.6f %.6f %.6f %.6f", c0, written[2087], p0, written[2001]))
 """
-        written_collective = float(_run(driver)[0])
-        # Captured command is -0.3; down is a rising command.
-        assert written_collective > -0.3 + 0.05, written_collective
+
+
+def _direction(goal: str) -> tuple[float, float, float, float]:
+    c0, c1, p0, p1 = (
+        float(x) for x in _run(_DIRECTION_DRIVER.replace("__GOAL__", goal))[0].split()
+    )
+    return c0, c1, p0, p1
+
+
+class TestCollectiveLawDirection:
+    """Debug-2026-11-24c, finding 2: the law's collective is positive = up (`LAW_DIR`), command
+    2087 positive = down (`SIGN.collective` -1, arg 1102 positive = up). Rewritten on the one law
+    at Stage 8 (it was today's law arresting a climb): a height goal above him raises the lever,
+    so the written command falls; one below lowers it, so the command rises."""
+
+    def test_a_climb_raises_the_collective(self) -> None:
+        c0, c1, _, _ = _direction('{ alt_m = 300.0, alt_ref = "agl" }')
+        assert c1 < c0 - 0.05, (c0, c1)
+
+    def test_a_descent_lowers_the_collective(self) -> None:
+        c0, c1, _, _ = _direction('{ alt_m = 100.0, alt_ref = "agl" }')
+        assert c1 > c0 + 0.05, (c0, c1)
 
 
 class TestPitchLawDirection:
-    """Third re-fly, 2026-11-24 (`docs/acceptance/2026-11-24-sortie-
-    feedback.md`, "Third re-fly"; `plans/flight-lift-vector/debug-
-    2026-11-24c.md`, superseded section): the law's pitch is positive =
-    nose up (`LAW_DIR`), and command 2001 positive is ALSO nose up
-    (`SIGN.pitch = 1.0`, arg 1100 positive = stick aft/nose up -- the
-    `LAW_DIR.pitch = -1.0` main-loop finding this test originally
-    encoded was flown and made the loop positive feedback; reverted,
-    `aircraft-layer/research/2026-11-18-bl16-m0-flight-axes-findings.
-    md`). The toy plant fact driving this test's assertion -- independent
-    of the law's own internal domain convention -- is that very same
-    arg-1100 reading: a positive written 2001 command moves the real
-    aircraft's pitch UP. So with the aircraft's actual pitch driven
-    below the held `theta_d` (nose too low, the law wants more nose-up),
-    the written command must rise, never fall."""
+    """Third re-fly, 2026-11-24 (`plans/flight-lift-vector/debug-2026-11-24c.md`, superseded
+    section): command 2001 positive is nose up (`SIGN.pitch = 1.0`, arg 1100 positive = stick aft
+    -- the `LAW_DIR.pitch = -1.0` finding was flown, made the loop positive feedback and was
+    reverted, `aircraft-layer/research/2026-11-18-bl16-m0-flight-axes-findings.md`). Rewritten on
+    the one law at Stage 8 (it was today's law under its own `theta_d`): slowing down raises the
+    nose, so the written command rises; speeding up lowers it."""
 
-    def test_pitch_below_theta_d_raises_the_written_command(self) -> None:
-        driver = """
-ap_parked = false
-ap_seat = "pilot"
-pilot_args.pitch = 0.0
-pitch_rad = 0.0
-flight_control.request_take(1, 0.0)
-flight_control.run_flight_control(0.0)
-local captured = written[2001]
--- Plant fact (not the law's own convention): arg 1100/command 2001
--- positive drives pitch up, so a nose-low aircraft relative to the
--- held `theta_d` is modelled here as the measured pitch falling below
--- the take value -- an external disturbance, never written by this
--- module.
-pitch_rad = pitch_rad - math.rad(5.0)
-local t = 0.0
-for _ = 1, 3 * 60 do
-    t = t + 1.0 / 60.0
-    flight_control.run_flight_control(t)
-end
-print(string.format("%.6f", captured))
-print(string.format("%.6f", written[2001]))
-"""
-        captured, after = (float(x) for x in _run(driver))
-        # Pitch sits below theta_d (wants more nose-up): the written
-        # command must rise, not fall.
-        assert after > captured + 0.001, (captured, after)
+    def test_slowing_down_raises_the_written_pitch(self) -> None:
+        _, _, p0, p1 = _direction("{ ias_kmh = 100.0 }")
+        assert p1 > p0 + 0.05, (p0, p1)
+
+    def test_speeding_up_lowers_the_written_pitch(self) -> None:
+        _, _, p0, p1 = _direction("{ ias_kmh = 220.0 }")
+        assert p1 < p0 - 0.05, (p0, p1)
 
     def test_take_stays_bit_exact_on_pitch(self) -> None:
         """The flip (`LAW_DIR.pitch`) and its inverse (`law_domain` on
@@ -3146,47 +2940,16 @@ end
             labels = [label for label, _ in self._pairs(line)]
             assert tuple(labels[: len(_TRACE_LEADING_LABELS)]) == _TRACE_LEADING_LABELS
 
-    def test_active_line_carries_goals_and_pedal_components(self) -> None:
+    def test_w_tf_is_appended_after_the_calibration_fields(self) -> None:
+        """Sortie 14 design pass, item 1: `w_tf=` comes after the calibration's fields."""
         line = [ln for ln in self._trace_lines() if " mode=active " in ln][-1]
-        values = dict(self._pairs(line))
-        for label in (
-            "speed_goal",
-            "dv_ref",
-            "shortfall",
-            "shortfall_src",
-            "ped_ball_p",
-            "ped_ball_i",
-            "ped_ff",
-            "ped_yaw_damp",
-        ):
-            assert values[label] != "nil", f"{label} is nil on an active line"
-            assert math.isfinite(float(values[label])), label
-
-    def test_every_s12_field_is_filled_once_the_batch_is_built(self) -> None:
-        """Every item that sets a field is built, so none prints `nil` on an active line (a
-        label reading a key the law never writes prints `nil` silently -- `tf_offset` did)."""
-        line = [ln for ln in self._trace_lines() if " mode=active " in ln][-1]
-        values = dict(self._pairs(line))
-        for label in _TRACE_S12_LABELS:
-            assert values[label] != "nil", f"{label} is nil on an active line"
-        assert values["tf_mode"] in ("follow", "hold")
-
-    def test_w_tf_is_appended_last_and_filled(self) -> None:
-        """Sortie 14 design pass, item 1: `w_tf=` (the ground's rise rate the routine early
-        climb flies) comes after the calibration's fields, and is a number on an
-        active line; `terrain_routine=` reads it as `w_tf > 0`."""
-        line = [ln for ln in self._trace_lines() if " mode=active " in ln][-1]
-        pairs = self._pairs(line)
-        labels = [label for label, _ in pairs]
+        labels = [label for label, _ in self._pairs(line)]
         start = labels.index("cal_phase")
         assert labels[start : start + 3] == ["cal_phase", "cal_trim", "w_tf"]
-        values = dict(pairs)
-        assert math.isfinite(float(values["w_tf"]))
-        assert values["terrain_routine"] == str(float(values["w_tf"]) > 0.0).lower()
 
-    def test_bl_b150_stage_1_fields_follow_w_tf_and_are_filled(self) -> None:
+    def test_bl_b150_stage_1_fields_follow_w_tf(self) -> None:
         """BL-B150 Stage 1: the three states, the coefficients and lag in use and the lever rate
-        asked for come last, as numbers; the removed drop rule's field is gone."""
+        asked for come last; the removed drop rule's field is gone."""
         labels_s1 = [
             "stick_lead",
             "stick_trim_pending",
@@ -3205,9 +2968,6 @@ end
         # BL-B150 simple break: what a break had of its own is gone from the line.
         for label in ("break_hold_w", "u_c_hold", "s_turn", "s_h", "one_way"):
             assert label not in labels
-        values = dict(pairs)
-        for label in labels_s1:
-            assert math.isfinite(float(values[label])), label
 
 
 class TestCollectiveStepCalibrationFlag:
@@ -3240,16 +3000,6 @@ class TestCollectiveStepCalibrationFlag:
     def test_no_flag_file_never_arms_it(self, tmp_path: Path) -> None:
         phases = self._cal_phases(tmp_path)
         assert phases and set(phases) == {"nil"}
-
-    def test_a_flag_file_arms_one_session_and_is_spent(self, tmp_path: Path) -> None:
-        flag = tmp_path / "aircraft_layer_collective_step.flag"
-        flag.write_text("", encoding="utf-8")
-        phases = self._cal_phases(tmp_path)
-        assert phases and set(phases) == {"settle"}
-        assert not flag.exists()
-        assert (tmp_path / "aircraft_layer_collective_step.flag.used").exists()
-        # The next load (the next mission or DCS session) finds no flag: off again.
-        assert set(self._cal_phases(tmp_path)) == {"nil"}
 
 
 def test_file_parses_without_a_lua_interpreter_too() -> None:

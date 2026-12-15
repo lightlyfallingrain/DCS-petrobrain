@@ -16,7 +16,6 @@ from __future__ import annotations
 import pytest
 import test_flight_control_goals as goals
 import test_flight_control_lua as seam_module
-import test_flight_control_one_law_seam as seam
 
 
 def _goal16(
@@ -149,11 +148,10 @@ print(rolled.alt_goal_m, state.alt_goal_m)
             assert after == before, field
 
 
-#: Loads the real `flight_law_one.lua` and the real shipped profile, as `seam._REAL_ONE_LAW`
-#: does -- the harness's default profile mirror carries only today's law's own fields.
+#: The shipped profile unchanged (the harness's own pedal-stop seeds put back to the shipped
+#: ones); the harness loads the real one law.
 _LOAD_REAL_ONE_LAW = f"""
-flight_law_one = dofile({str(seam._LAW_LUA)!r})
-flight_profile.ACTIVE = dofile({str(seam._PROFILE_LUA)!r}).PROFILES["Mi-24P"]
+flight_profile.ACTIVE = dofile({str(goals._PROFILE_LUA)!r}).PROFILES["Mi-24P"]
 """
 
 #: Take at 200 km/h, heading 0, 300 m; a break to 90 deg while sinking 2 m/s (so the roll-out's
@@ -211,7 +209,7 @@ def test_seam_a_height_spoken_mid_break_is_kept_at_roll_out() -> None:
     driver = _MID_BREAK_HEIGHT_DRIVER.replace(
         "__MID_HEIGHT__", 'set_desired(3, { alt_m = 500.0, alt_ref = "agl" })'
     )
-    lines = seam_module._run(driver, patches=seam._ONE_LAW_ARMED)
+    lines = seam_module._run(driver)
     assert float(lines[-1]) == 500.0
 
 
@@ -221,7 +219,7 @@ def test_seam_the_rolled_out_height_is_the_stopping_height_when_nothing_was_spok
     """The counterfactual: with no height spoken during the break, the roll-out's own write (the
     stopping height for the sink he has, not the break's 300 m entry height) stands."""
     driver = _MID_BREAK_HEIGHT_DRIVER.replace("__MID_HEIGHT__", "")
-    lines = seam_module._run(driver, patches=seam._ONE_LAW_ARMED)
+    lines = seam_module._run(driver)
     h, w = (float(x) for x in lines[-2].split())
     expected = _stopping_height(h, w)
     assert abs(float(lines[-1]) - expected) < 0.2
