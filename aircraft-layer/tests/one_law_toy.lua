@@ -740,9 +740,9 @@ end
 T.LIMITS = {
     takeover_level_bank_deg = 5.0, floor_agl_m = 50.0, max_ias_kmh = 280.0,
     max_turn_bank_deg = 20.0, speed_band_frac = 0.10, alt_band_frac = 0.10,
-    alt_band_min_m = 10.0, heading_band_deg = 5.0, rotor_rpm_floor_pct = 85.0,
+    alt_band_min_m = 10.0, heading_band_deg = 5.0,
     retreating_blade_stall_ias_kmh = 335.0, vrs_ias_threshold_kmh = 50.0,
-    vrs_max_descent_mps = 4.0, vrs_tight_ias_kmh = 25.0, vrs_tight_max_descent_mps = 2.0,
+    vrs_max_descent_mps = 4.0, vrs_tight_max_descent_mps = 2.0,
 }
 
 -- One bench case: the plant at its start state, the estimator's signals
