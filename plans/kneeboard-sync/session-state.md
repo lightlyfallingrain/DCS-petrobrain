@@ -18,24 +18,22 @@ this directory (`implementation.md`, `review.md`, `performance-review.md`, `secu
 |---|---|---|
 | 1 Goal/Arch/Plan align | done (U3 = a) | plan.md "Amendment, Architect re-check for Stage 5"; Goal/Plan Aligner skipped (no Petrovich behaviour, explore-notes "Workflow") |
 | 2 Implement + review | done — APPROVED WITH MINOR FIXES (applied), self-review | mi10-implementation.md, mi10-review.md |
-| 3 Perf + security | done except one user choice — perf APPROVED MONITOR; security APPROVED, low-risk key-gating finding awaits A-D; MI-B11 filed | mi10-performance.md, mi10-security.md |
+| 3 Perf + security | done — perf APPROVED MONITOR; security APPROVED; key-gating fix (user C) built + re-reviewed; MI-B11 filed | mi10-performance.md, mi10-security.md |
 | 4 DoD + merge | not started | mi10-dod-check.md |
 
 ## Next action
-User picks A/B/C/D for the security finding "edit writes accepted for any well-formed key"
-(`mi10-security.md`, recommended C). If C: Implementer adds `store.has_route(key)` check to
-`_handle_write_edits` (404) + test, then Reviewer of the fix, then re-check security; record in
-`mi10-implementation.md`/`mi10-review.md`/`mi10-security.md`. If A/B: record (B → mint `MI-B`
-item). Then Segment 4: DoD → `mi10-dod-check.md`, full suite, roadmap MI-10 + RC-5 Stage 6
-`#needs-flight`, test card naming `main`, delete this file, `/merge`.
+Segment 4: DoD (`.claude/agents/dod.md`) → `mi10-dod-check.md`: `fast-tests.sh --full
+mission-interpreter` + node tests, checklist, notes harvest, roadmap MI-10 done `#needs-flight`
+(+ RC-5 Stage 6 link, root ROADMAP.md row), test card naming `main`, delete this file, `/merge`.
 
 ## User decisions this session
 - 2026-12-15: run MI-10 under `/non-agentic-workflow` with `plans/kneeboard-sync/plan.md`.
 - 2026-12-15: U3 = (a), brief edits per section: *"U3 - a, continue"*.
+- 2026-12-15: security finding → (C) fix now: *"C, continue"*.
 - (earlier, in plan.md) U1 per mission not per run; U2 malformed `?mission=` → standalone.
 
 ## Open questions for the user
-- Security low-risk finding, A/B/C/D (`mi10-security.md`); recommended C.
+- none
 
 ## Things a resuming session would otherwise get wrong
 - The plan's Stage 5 text still says `?run_id=` and "404 when empty": both superseded (U1 amendment;

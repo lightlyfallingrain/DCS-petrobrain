@@ -94,3 +94,14 @@ mission-interpreter: `ruff format` clean, `ruff check` pass, `mypy src` (strict)
   Map-tab nav float re-render) has no harness; Stage 6 (two devices) is the first real check.
 
 Pruned: 2 comment blocks (`server.py` `run_id`, `index.html` nav storage key / brief storage).
+
+### Security change request (user choice "C", 2026-12-15)
+
+`_handle_write_edits` answers `404` for a key with no stored mission (`store.has_route`), checked
+after the body is read so the client gets the 404, not a reset. Reads stay open (they write
+nothing). Test fixture now stores a route for `_KEY`; the "nothing stored" assertions check the two
+edit files instead of the key directory; the unseen-key GET test uses `_OTHER_KEY`; new
+`test_writes_for_a_key_with_no_stored_mission_are_404_and_store_nothing` (4 cases: PUT/DELETE ×
+brief/nav). Counterfactual: with the check disabled all 4 go red; restored by checksum.
+`fast-tests.sh mission-interpreter` 345 passed (the run picked up more touched tests than before);
+ruff, mypy strict clean.

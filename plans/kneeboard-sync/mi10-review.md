@@ -67,3 +67,15 @@ APPROVED WITH MINOR FIXES (both applied in the same commit as this report).
 ### Review Confidence
 Full read of the diff (server, store, sync core, page, tests). Browser behaviour not exercised —
 no harness; deferred to Stage 6 with the user. Self-review, as stated above.
+
+### Re-review: security fix (key gating), 2026-12-15
+
+Self-review of the fix diff only. The check sits after body read and validation, before any
+store call, on both PUT and DELETE; reads are untouched. A bad body to an unknown key answers 400
+before 404 — harmless. One edge: during `--rebuild`, between `clear` and the re-read of the route
+in `PUT /missions/{key}`, `has_route` is briefly false, so a save in that window gets a 404 and the
+page shows "edit not saved"; the next save works. Acceptable for a dev flag. Tests changed only in
+the fixture and in what "nothing stored" means (edit files, not the directory, since `_KEY` now
+has a stored route) — the assertions' intent is unchanged. Module docstring updated.
+
+Verdict: APPROVED.

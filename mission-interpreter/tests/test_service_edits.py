@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from runtime.route_read import CompactRoutePoint, RouteRead
 from service.runs import RunManager
 from service.server import (
     _MAX_BRIEF_SECTION_BODY_BYTES,
@@ -202,6 +203,15 @@ def test_clear_with_no_edits_removes_the_key_directory(tmp_path: Path) -> None:
 def server(tmp_path: Path) -> Iterator[tuple[str, Path]]:
     readings = tmp_path / "readings"
     store = ReadingStore(readings)
+    # `_KEY` is a mission the service knows (writes need one); `_OTHER_KEY`
+    # is not.
+    store.save_route(
+        _KEY,
+        RouteRead(
+            route=(CompactRoutePoint(index=0, x=1.0, y=2.0, place_name=None),),
+            start_kind="cold",
+        ),
+    )
     # No route here reaches world-model or Ollama; unroutable URLs make
     # any accidental call fail loudly rather than hang.
     manager = RunManager(
@@ -234,20 +244,33 @@ def _json(value: Any) -> bytes:
     return json.dumps(value).encode("utf-8")
 
 
+def _no_edit_files(readings: Path, key: str = _KEY) -> bool:
+    return not any(
+        (readings / key / name).exists()
+        for name in ("brief-edits.json", "nav-edits.json")
+    )
+
+
 def test_get_for_an_unseen_key_is_revision_zero_and_creates_nothing(
     server: tuple[str, Path],
 ) -> None:
     base, readings = server
 
+    assert _call(base, "GET", f"/missions/{_OTHER_KEY}/edits/brief") == (
+        200,
+        {"revision": 0, "edits": None},
+    )
+    assert _call(base, "GET", f"/missions/{_OTHER_KEY}/edits/nav") == (
+        200,
+        {"revision": 0, "edits": None},
+    )
+    assert not (readings / _OTHER_KEY).exists()
+    # A known mission with nothing edited yet reads the same, and writes nothing.
     assert _call(base, "GET", f"/missions/{_KEY}/edits/brief") == (
         200,
         {"revision": 0, "edits": None},
     )
-    assert _call(base, "GET", f"/missions/{_KEY}/edits/nav") == (
-        200,
-        {"revision": 0, "edits": None},
-    )
-    assert not (readings / _KEY).exists()
+    assert _no_edit_files(readings)
 
 
 def test_brief_section_put_get_and_since(server: tuple[str, Path]) -> None:
@@ -322,7 +345,7 @@ def test_wrong_shaped_edit_paths_are_404(
 
     status, _ = _call(base, method, path.format(key=_KEY), body)
     assert status == 404
-    assert not (readings / _KEY).exists()
+    assert _no_edit_files(readings)
 
 
 @pytest.mark.parametrize(
@@ -355,7 +378,7 @@ def test_bad_requests_are_400_and_store_nothing(
 
     status, response = _call(base, method, path.format(key=_KEY), body)
     assert status == 400, response
-    assert not (readings / _KEY).exists()
+    assert _no_edit_files(readings)
 
 
 def test_nav_rows_past_the_waypoint_cap_are_400(server: tuple[str, Path]) -> None:
@@ -368,7 +391,7 @@ def test_nav_rows_past_the_waypoint_cap_are_400(server: tuple[str, Path]) -> Non
         _json(_nav(_MAX_NAV_EDIT_WAYPOINTS + 1)),
     )
     assert status == 400
-    assert not (readings / _KEY).exists()
+    assert _no_edit_files(readings)
     # The cap itself is accepted.
     status, _ = _call(
         base, "PUT", f"/missions/{_KEY}/edits/nav", _json(_nav(_MAX_NAV_EDIT_WAYPOINTS))
@@ -394,12 +417,12 @@ def test_an_over_cap_brief_body_is_400_not_a_connection_reset(
     assert response.status == 400
     assert b"Content-Length" in response.read()
     connection.close()
-    assert not (readings / _KEY).exists()
+    assert _no_edit_files(readings)
 
 
 def test_an_unreadable_stored_file_is_500_not_a_crash(server: tuple[str, Path]) -> None:
     base, readings = server
-    (readings / _KEY).mkdir(parents=True)
+    (readings / _KEY).mkdir(parents=True, exist_ok=True)
     (readings / _KEY / "brief-edits.json").write_bytes(b"not json")
 
     assert _call(base, "GET", f"/missions/{_KEY}/edits/brief")[0] == 500
@@ -423,3 +446,26 @@ def test_the_page_loads_the_sync_core_and_it_is_served(
         assert response.status == 200
         assert response.headers["Content-Type"] == "application/javascript"
         assert b"window.PetrobrainEditSync = core" in response.read()
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("PUT", "/missions/{key}/edits/brief/threat", b'{"text": "x"}'),
+        ("DELETE", "/missions/{key}/edits/brief/threat", None),
+        ("PUT", "/missions/{key}/edits/nav", None),
+        ("DELETE", "/missions/{key}/edits/nav", None),
+    ],
+)
+def test_writes_for_a_key_with_no_stored_mission_are_404_and_store_nothing(
+    server: tuple[str, Path], method: str, path: str, body: bytes | None
+) -> None:
+    """Security pass, user choice "C" (2026-12-15): no edit files under an
+    invented key."""
+    base, readings = server
+    if method == "PUT" and body is None:
+        body = _json(_nav())
+
+    status, _ = _call(base, method, path.format(key=_OTHER_KEY), body)
+    assert status == 404
+    assert not (readings / _OTHER_KEY).exists()

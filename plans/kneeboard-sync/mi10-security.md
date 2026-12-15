@@ -52,3 +52,10 @@ the user's choice (A-D); one pre-existing item filed as [[MI-B11]].
 
 ### Required Fixes
 None.
+
+### Re-check after the fix (user choice "C", 2026-12-15)
+
+The low-risk finding is closed: a write under a key with no stored mission is `404` and creates
+nothing (test, 4 cases, shown red without the check). What remains is the pre-existing
+`PUT /missions/{key}` path (by design) and [[MI-B11]]. Verdict unchanged: **APPROVED**, now with no
+open item.

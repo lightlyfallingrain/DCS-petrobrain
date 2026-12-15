@@ -64,7 +64,8 @@ Routes:
   "edits": ...}`, `{"revision": 0, "edits": null}` for a key never
   written; `PUT`/`DELETE /missions/{key}/edits/brief/{section_id}` (one
   section) and `PUT`/`DELETE /missions/{key}/edits/nav` (the whole plan),
-  each `200 {"revision": n}`. `DELETE` is the page's Reset.
+  each `200 {"revision": n}`, `404` for a key with no stored mission.
+  `DELETE` is the page's Reset.
 - Anything else is served as a static file from `static_dir` (the pilot
   brief page itself, `static/index.html`) -- mirrors `raster_chart_
   viewer/server.py`'s own `_serve_static`/`_guess_static_content_type`
@@ -787,7 +788,12 @@ def _make_handler(
         def _handle_write_edits(self, match: re.Match[str], *, delete: bool) -> None:
             """`PUT`/`DELETE` of `/missions/{key}/edits/brief/{section_id}`
             (one section, U3) or `/missions/{key}/edits/nav` (the whole
-            plan). `DELETE` is the page's Reset (A1). `200 {"revision": n}`."""
+            plan). `DELETE` is the page's Reset (A1). `200 {"revision": n}`.
+            `404` for a key with no stored mission: the brief page exists
+            only for one, and refusing the rest keeps a LAN peer from
+            creating edit files under invented keys (MI-10 security pass,
+            user choice "C", 2026-12-15). Checked after the body is read,
+            so the client gets the 404 rather than a reset."""
             target = self._edits_target(match, allow_section=True)
             if target is None:
                 return
@@ -810,6 +816,9 @@ def _make_handler(
                 except ValueError as exc:
                     self._respond_json(400, {"error": str(exc)})
                     return
+            if not store.has_route(key):
+                self._respond_json(404, {"error": f"no mission stored for key {key!r}"})
+                return
             try:
                 if section is not None:
                     revision = store.save_brief_section(key, section, value)
