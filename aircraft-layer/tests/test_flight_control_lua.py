@@ -593,6 +593,22 @@ end
 """
 
 
+#: BL-B154 Stage 8 (`plans/flight-law-one-law/plan.md`, 1.28 (5)): the one law and the
+#: estimator's added signals, loaded the way `Export.lua` loads them, and every shipped profile
+#: value the mirror above does not carry (the `one_law` block and the top-level values only the
+#: one law reads). The mirror's own values win where both have one.
+_PREAMBLE += f"""
+flight_signals = dofile("{(_PETROBRAIN_DIR / "flight_signals.lua").as_posix()}")
+flight_law_one = dofile("{(_PETROBRAIN_DIR / "flight_law_one.lua").as_posix()}")
+do
+    local shipped = dofile("{(_PETROBRAIN_DIR / "flight_profile.lua").as_posix()}")
+    for k, v in pairs(shipped.PROFILES["Mi-24P"]) do
+        if flight_profile.ACTIVE[k] == nil then flight_profile.ACTIVE[k] = v end
+    end
+end
+"""
+
+
 #: The pedal write-bias seed the harness's `flight_profile` mirror
 #: carries (`write_bias_seed.pedals`) -- a take writes the captured
 #: pedal command plus this (debug-2026-11-24c, finding 1).

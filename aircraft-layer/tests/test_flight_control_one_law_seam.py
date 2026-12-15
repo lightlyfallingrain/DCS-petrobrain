@@ -135,7 +135,10 @@ def test_bit_for_bit_with_the_new_modules_loaded_and_the_trace_on() -> None:
 def test_bit_for_bit_with_the_flag_present_and_no_new_law() -> None:
     """Stage 0 has no new law behind the seam: with the flag file present, today's law flies --
     whether the module is absent or present without the three functions."""
-    assert _digest(_writes(patches=_ONE_LAW_ARMED)) == _RULES_DIGEST
+    assert (
+        _digest(_writes("flight_law_one = nil\n", patches=_ONE_LAW_ARMED))
+        == _RULES_DIGEST
+    )
     assert (
         _digest(_writes("flight_law_one = {}\n", patches=_ONE_LAW_ARMED))
         == _RULES_DIGEST
