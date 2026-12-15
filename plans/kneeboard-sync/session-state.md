@@ -17,13 +17,16 @@ this directory (`implementation.md`, `review.md`, `performance-review.md`, `secu
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | done (U3 = a) | plan.md "Amendment, Architect re-check for Stage 5"; Goal/Plan Aligner skipped (no Petrovich behaviour, explore-notes "Workflow") |
-| 2 Implement + review | in progress | mi10-implementation.md, mi10-review.md |
+| 2 Implement + review | done — APPROVED WITH MINOR FIXES (applied), self-review | mi10-implementation.md, mi10-review.md |
 | 3 Perf + security | not started | mi10-performance.md, mi10-security.md |
 | 4 DoD + merge | not started | mi10-dod-check.md |
 
 ## Next action
-Segment 2: Implementer on Stage 5 per plan.md Stage 5 + U1 amendment + A1-A8 + U3 (settled),
-then Reviewer → `mi10-review.md`. Check `git log main..HEAD` for how far the code got.
+Segment 3 (after the user says go): Performance Reviewer → `mi10-performance.md`, Security
+(Mode 2, deep analysis) → `mi10-security.md`, over `git diff main..HEAD` in `mission-interpreter/`.
+A change request from either → Implementer → Reviewer of the fix, inside the segment.
+Stage 6 (two-device acceptance) is the user's; it can be flown before or after merge — DoD
+carries it as `#needs-flight` with a card if not done by then.
 
 ## User decisions this session
 - 2026-12-15: run MI-10 under `/non-agentic-workflow` with `plans/kneeboard-sync/plan.md`.
@@ -42,3 +45,9 @@ then Reviewer → `mi10-review.md`. Check `git log main..HEAD` for how far the c
 - `.claude/worktrees/agent-a79ab754efe400bf5` is a leftover, unregistered directory (not in
   `git worktree list`); probably the stopped MI-10 implementer's. Holds no work. Not touched.
 - `raster-chart-viewer` has no venv in the main checkout; Stage 5 touches only `mission-interpreter`.
+- The page wiring has never run in a real browser (no DOM harness in MI). The Stage 6 card must
+  name: edit different brief sections on two devices; open Edit on one while the other edits, then
+  Done with no change (must not overwrite); Reset on one shows on the other; map tab opens the
+  mission's layers.
+- Old MI-9 `localStorage` edits are deliberately not migrated (mi10-implementation.md).
+- `accepted-items-ledger.sh` cannot read this plan's "settled" wording; read U1-U3 by hand.
