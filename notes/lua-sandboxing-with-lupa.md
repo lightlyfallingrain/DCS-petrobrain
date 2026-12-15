@@ -73,3 +73,13 @@
   then dispatches to whichever sandbox matches the incoming rule id (`[[BL-17]]` Stage 3d
   re-review Required Fix 4, `test_rules_effector_action.py::
   test_rollback_leaves_a_concurrent_dispatchs_own_queued_write_alone`).
+
+- **A Lua-side builder object a rule cannot forge: keep its state in a trusted prelude's closure,
+  keyed in a weak table.** `effector.sequence()` returns a table `t` whose rows live in a local
+  `rows`, and records `owned[t] = {rows, step}` in a `setmetatable({}, {__mode = "k"})` table
+  local to the prelude; `effector.execute(t)` looks `t` up there and refuses anything else. The
+  rule's own `_ENV` lacks `setmetatable`, so the prelude runs via `sandbox.trusted_function`, like
+  `_COORD_PRELUDE`. Reassigning `t.row` or building a look-alike table cannot reach `rows` or skip
+  the per-row check, and `error(msg, 2)` inside `t.row`/`t.wait` reports the rule file's own line,
+  not the prelude's (`body-layer/src/rules/engine.py` `_SEQUENCE_PRELUDE`,
+  `plans/lua-trigger-rules/plan.md`).
