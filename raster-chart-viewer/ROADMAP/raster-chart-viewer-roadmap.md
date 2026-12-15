@@ -53,3 +53,5 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
 - [[RC-B14]] — `apply_ops` deep-copies the whole mission document on every write, reachable within
   the document's own stated bounds (Security deep analysis, 2026-12-15; Required Fix) — **FIXED**
   2026-12-15
+- [[RC-B15]] — A fit-upload test assumes a case-sensitive filesystem; fails on macOS (filed
+  2026-12-16 from [[MI-B12]])

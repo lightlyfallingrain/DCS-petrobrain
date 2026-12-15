@@ -466,7 +466,8 @@ no auth, the same posture as aircraft-layer and body-layer POSTs.
 | `POST /api/v1/sheets/<id>/bin` | — | 200 (idempotent) | 404 |
 
 Marks: `{"kind": "circle", "at": [x, y], "radius_m", "color", "width_m"?}`,
-`{"kind": "polyline", "points": [[x, y]…], "color", "width_m"?}`,
+`{"kind": "polyline", "points": [[x, y]…], "color", "width_m"?, "fill"?}` (`fill`: `"backdrop"`
+only, closed polylines only — added 2026-12-16, [[MI-B12]]),
 `{"kind": "text", "at": [x, y], "text", "size_m", "color"}`. Sizes are in ground metres, so they
 are anchored to the chart like ink (U3). Every point goes through `ChartFit`; the server converts
 metres to px with the local scale. The default `width_m` is the pen's own width

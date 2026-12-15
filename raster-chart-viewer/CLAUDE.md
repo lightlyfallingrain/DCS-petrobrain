@@ -362,6 +362,9 @@ route below, never 404:
   file for that terrain's `32m` tier, `429 too_many_sheets` at the draft or published cap.
 - `POST /api/v1/sheets/<id>/marks` -- add marks to a draft, atomically (one bad mark stores none,
   `422` with the failing `mark_index` and `reason`).
+  A *closed* polyline (last point equal to the first) may carry `"fill": "backdrop"`: the page paints
+  a translucent white backdrop under it ([[MI-B12]], 2026-12-16). Fills are named by the page
+  (`ALLOWED_FILLS`), never a caller colour or alpha.
 - `POST /api/v1/sheets/<id>/publish` -- `409 no_marks` with none added yet.
 - `GET /api/v1/missions/<key>/sheets?since=<rev>` -- `{"revision": n}` only when unchanged;
   otherwise every published sheet with `marks_px` (chart px, ready to draw) and the fit's own
