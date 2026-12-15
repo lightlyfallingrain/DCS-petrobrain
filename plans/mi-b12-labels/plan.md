@@ -74,9 +74,12 @@ waypoints); allied flights 2 per flight, ground 2 per group. Real missions sit f
 
 ## Risk
 
-A label anchored off the chart's fit refuses its whole sheet. An anchor is ≤ ~1.2 km east of a point
-already on the chart, so this needs a route right at the fitted edge; the refusal is loud (page
-error bar names `off_chart`). Accepted, not mitigated.
+A label or tag anchored off the chart's fit refuses its whole sheet (`422 off_chart`). Updated
+2026-12-16 for the tags (amendments 1–4): a tag's box sits `TAG_DISTANCE_M` 4 km from its route
+start or ground circle and extends up to ~8 km further for a 40-character line, so a flight or
+group within roughly 4–12 km of the fitted chart's edge can now refuse its layer. Loud (page error
+bar names `off_chart`), not silent. Accepted, not mitigated; a mitigation would be dropping just the
+off-chart tag, which needs the viewer's fit on MI's side or a per-mark refusal mode in the viewer.
 
 ## Stage 1 (only stage)
 
