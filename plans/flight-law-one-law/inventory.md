@@ -404,6 +404,11 @@ right, yaw + = right; pedal + = left. R² is how much of the change the four con
 | | lift | +0.29 | +0.11 | **+0.50** | +0.25 | 0.41 |
 | 300 | all | | | | | 0.01 to 0.04: **not usable** |
 
+**Corrected 2026-12-04 (architect pass, `plan.md` section 6):** the 300 row is wrong. Those flights have a median IAS of
+273 to 276 km/h, and three of the four files fit as well as 250 (R² 0.65 to 0.73, stick 57 to 65). The pooled 0.01 came
+from a handful of samples above 1000 °/s² in one file. Statements below that the one-step effect "fails at 300" are
+superseded by this; the original row stays as the record.
+
 Each cell, with its time shape (shapes from `reference-flight-2026-12-03.md`):
 
 | Cell | Status | Size | Time shape | Fixed sign? |

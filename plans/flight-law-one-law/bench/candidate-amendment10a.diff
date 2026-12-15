@@ -1,0 +1,66 @@
+--- aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua	2026-12-07 14:27:27
++++ candidate/flight_law_one.lua	2026-12-07 14:36:04
+@@ -1134,10 +1134,23 @@
+ -- `beta_rest_c_still` of its lagged value `x_c`, because the ball centres
+ -- at a different sideslip for every collective position at 150 km/h (1.20
+ -- (2b)). A missing reading is not at rest.
+-function M.beta_at_rest(inp, profile, limits, plan_v, x_c)
++function M.ball_per_deg(ias_kmh, cfg)
++    if not finite(ias_kmh) or not finite(cfg.ball_per_deg_k) or cfg.ball_per_deg_k <= 0.0 then
++        return nil
++    end
++    local v = clamp(ias_kmh, cfg.beta_rest_v_lo_kmh, cfg.beta_rest_v_hi_kmh)
++    local g = cfg.ball_per_deg_k * v * v
++    if not finite(g) or g <= 0.0 then
++        return nil
++    end
++    return g
++end
++
++function M.beta_at_rest(inp, profile, limits, plan_v, x_c, any_ball)
+     local cfg = profile.one_law
+     local rest = inp.psi_dot ~= nil and math.abs(inp.psi_dot) < profile.turn_settle_deg_s
+-        and inp.ball ~= nil and math.abs(inp.ball - profile.ball_centre) < cfg.beta_rest_ball
++        and inp.ball ~= nil and finite(inp.ball)
++        and (any_ball or math.abs(inp.ball - profile.ball_centre) < cfg.beta_rest_ball)
+         and inp.phi ~= nil and math.abs(inp.phi) < limits.takeover_level_bank_deg
+     if rest and M.slip_on(cfg) then
+         local vs = cfg.beta_rest_vs_mps
+@@ -1522,7 +1535,36 @@
+     if inp.beta ~= nil then
+         beta = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
+     end
+-    if beta ~= nil and fn ~= nil and M.beta_at_rest(inp, profile, limits, nx.ref_h.v, nx.x_c)
++    -- 10a liveness: seconds since the ball's reading last changed.
++    if inp.ball ~= nil and finite(inp.ball) then
++        if nx.ball_seen ~= nil and inp.ball ~= nx.ball_seen then
++            nx.ball_age = 0.0
++        else
++            nx.ball_age = math.min((nx.ball_age or cfg.beta_rest_ball_live_s) + dt, 1.0e6)
++        end
++        nx.ball_seen = inp.ball
++    else
++        nx.ball_seen, nx.ball_age = nil, cfg.beta_rest_ball_live_s
++    end
++    local g_ball = nil
++    if M.slip_on(cfg) and (cfg.ball_per_deg_k or 0) > 0 then
++        g_ball = M.ball_per_deg(inp.ias_kmh, cfg)
++    end
++    if M.slip_on(cfg) and (cfg.ball_per_deg_k or 0) > 0 then
++        -- 10a: the ball's offset, in degrees, says where the ball would centre.
++        if g_ball ~= nil and beta ~= nil and fn ~= nil
++            and (cfg.beta_rest_ball_live_s <= 0.0 or nx.ball_age < cfg.beta_rest_ball_live_s)
++            and M.beta_at_rest(inp, profile, limits, nx.ref_h.v, nx.x_c, true)
++            and math.abs(nx.ref_hdg.v) < profile.turn_settle_deg_s
++        then
++            local centred = clamp(beta - (inp.ball - profile.ball_centre) / g_ball,
++                -cfg.beta_max_deg, cfg.beta_max_deg)
++            local k = math.min(1.0, dt / cfg.beta_rest_tau_s)
++            local want = (centred - nx.beta_fn - nx.beta_trim) * k
++            local step = cfg.beta_rest_rate_deg_s * dt
++            nx.beta_trim = nx.beta_trim + clamp(want, -step, step)
++        end
++    elseif beta ~= nil and fn ~= nil and M.beta_at_rest(inp, profile, limits, nx.ref_h.v, nx.x_c)
+         and math.abs(nx.ref_hdg.v) < profile.turn_settle_deg_s
+     then
+         local k = math.min(1.0, dt / cfg.beta_rest_tau_s)

@@ -669,7 +669,6 @@ _FLIGHT_CONTROL_LIMITS_BOUNDS: dict[str, tuple[float, float]] = {
     # available power"). A field this dict does not name is silently
     # dropped by the loop below, never forwarded.
     "max_turn_bank_deg": (0.0, 60.0),
-    "max_accel_mps2": (0.0, 10.0),
     "speed_band_frac": (0.0, 1.0),
     "alt_band_frac": (0.0, 1.0),
     "alt_band_min_m": (0.0, 100.0),
@@ -677,13 +676,13 @@ _FLIGHT_CONTROL_LIMITS_BOUNDS: dict[str, tuple[float, float]] = {
     "heading_band_deg": (0.0, 90.0),
     # Mode-1 batch additions (`Export.lua`'s own `FC_LIMIT_BOUNDS`,
     # same key-for-key matching requirement).
-    "rotor_rpm_floor_pct": (0.0, 100.0),
     "retreating_blade_stall_ias_kmh": (0.0, 500.0),
     "vrs_ias_threshold_kmh": (0.0, 200.0),
     "vrs_max_descent_mps": (0.0, 50.0),
-    # Debug 2026-11-29 (sortie-3 batch) -- the VRS cap's own tighter
-    # inner tier, same key-for-key matching requirement.
-    "vrs_tight_ias_kmh": (0.0, 200.0),
+    # Debug 2026-11-29 (sortie-3 batch) -- the VRS cap's ceiling at 0
+    # km/h, same key-for-key matching requirement. `max_accel_mps2`,
+    # `rotor_rpm_floor_pct` and `vrs_tight_ias_kmh` went with today's
+    # law (BL-B154 Stage 8, U116), key-for-key with `Export.lua`.
     "vrs_tight_max_descent_mps": (0.0, 50.0),
 }
 #: `/command/flight`'s own numeric fields -- same generous-sanity-bound

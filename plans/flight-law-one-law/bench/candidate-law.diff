@@ -1,0 +1,59 @@
+--- aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua	2026-12-05 10:35:00
++++ aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua	2026-12-05 10:45:14
+@@ -340,9 +340,26 @@
+ -- `ref.x` (0 for a goal with a rate and no end value); `row` = {v_lo, v_hi,
+ -- a_max, j_max, t_a}. Pace scales only the change asked for.
+ function M.advance_reference(ref, e, goal_rate, row, dt, pace)
+-    local v_des = clamp(sign(e) * math.sqrt(2.0 * row.a_max * math.abs(e)), row.v_lo, row.v_hi)
+-        + goal_rate
+-    local a_des = clamp((v_des - ref.v) / row.t_a, -row.a_max, row.a_max)
++    local K = tonumber(os.getenv("GEN_LAG_SHARE") or "2.0")
++    local v_cap = e >= 0.0 and row.v_hi or -row.v_lo
++    local t_a = math.min(row.a_max, math.sqrt(row.j_max * math.max(row.v_hi, -row.v_lo))) / row.j_max
++    local function stop_distance(v)
++        local a_b = math.min(row.a_max, math.sqrt(row.j_max * v))
++        if a_b <= 0.0 then return 0.0 end
++        return v * v / (2.0 * a_b) + v * (K * t_a + a_b / (2.0 * row.j_max))
++    end
++    local dist = math.abs(e)
++    local lo, hi = 0.0, v_cap
++    if stop_distance(v_cap) <= dist then
++        lo = v_cap
++    else
++        for _ = 1, 30 do
++            local mid = 0.5 * (lo + hi)
++            if stop_distance(mid) <= dist then lo = mid else hi = mid end
++        end
++    end
++    local v_des = sign(e) * lo + goal_rate
++    local a_des = clamp((v_des - ref.v) / t_a, -row.a_max, row.a_max)
+     local a = ref.a + clamp(a_des - ref.a, -row.j_max * dt * pace, row.j_max * dt * pace)
+     local v = ref.v + a * dt * pace
+     return { x = ref.x + v * dt * pace, v = v, a = a }
+@@ -539,7 +556,7 @@
+     out.p = out.phi_dot - psi_dot * math.sin(theta)
+     out.r = psi_dot * math.cos(phi) * math.cos(theta) - out.theta_dot * math.sin(phi)
+     if inp.q ~= nil then
+-        out.q_dot = clamp(cfg.k_rate * (out.q - inp.q), -cfg.corr_max_pitch_deg_s2, cfg.corr_max_pitch_deg_s2)
++        out.q_dot = clamp((cfg.k_rate_pitch or cfg.k_rate) * (out.q - inp.q), -cfg.corr_max_pitch_deg_s2, cfg.corr_max_pitch_deg_s2)
+     end
+     if inp.p ~= nil then
+         out.p_dot = clamp(cfg.k_rate * (out.p - inp.p), -cfg.corr_max_roll_deg_s2, cfg.corr_max_roll_deg_s2)
+@@ -1046,12 +1063,15 @@
+     local a_r = (inp.v_t or v) * psi_dot_star * RAD
+ 
+     local a_need = M.floor_need(inp.h, inp.w, floor_line(nx, limits, profile), profile)
+-    local a_need_binds = a_need > a_u
++    local a_free = profile.a_u_d_down_max_g * GRAVITY
++    local a_lo = a_need - a_free * math.max(0.0, 1.0 - a_need / profile.alt_accel_cap_mps2)
++    local a_need_binds = a_lo > a_u
+     nx.floor_binding = a_need_binds
+     nx.dbg_a_need = a_need
+     if a_need_binds then
+-        a_u = a_need
++        a_u = a_lo
+     end
++    a_need = a_lo
+ 
+     local up, down, reason, lines = M.collective_rates(nx.left, inp, limits, profile)
+     nx.up_rate, nx.down_rate, nx.lim_reason = up, down, reason

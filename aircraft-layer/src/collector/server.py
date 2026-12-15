@@ -192,7 +192,33 @@ logger = logging.getLogger(__name__)
 #: take_seq`/`fc_goal_seq`/`fc_last_cmd_seq` fields.
 #: Bumped 2026-12-04 for the debug API's two lines ("ft", "dbg_ack") and
 #: its two ops (`debug_pulse`, `debug_profile`) -- testing aid, additive.
-EXPECTED_EXPORT_VERSION = "2026-12-04"
+#: Bumped 2026-12-05 (BL-B154 Stage 1 continuation): no wire field changes,
+#: but four deployed `Petrobrain/` modules changed and one was added
+#: without a bump in Stage 1; this string is the whole staleness check.
+#: Bumped "...05b" (BL-B154 amendment 5): three deployed modules changed, no wire field.
+#: Bumped "...05c" (BL-B154 amendment 6): the same three modules changed, no wire field.
+#: Bumped "2026-12-06a" (BL-B154 amendment 7): the same three modules changed, no wire field.
+#: Bumped "2026-12-06b" (BL-B154 amendment 8): two deployed modules changed, no wire field.
+#: Bumped "2026-12-07a" (BL-B154 amendment 9): three deployed modules changed, no wire field.
+#: Bumped "2026-12-07b": the one law's ground slow-down bound, 140 -> 100 km/h; no wire field.
+#: Bumped "2026-12-07c" (BL-B154 amendment 10): three deployed modules changed, no wire field.
+#: Bumped "2026-12-07d" (BL-B154 amendment 10a): two deployed modules changed, no wire field.
+#: Bumped "2026-12-07e" (BL-B154, card 9: a commanded climb is not ground): two deployed modules
+#: changed, no wire field.
+#: Bumped "2026-12-08a" (BL-B154 amendment 11: the lost link hands back): one deployed module
+#: changed, no wire field.
+#: Bumped "2026-12-08b" (BL-B154 amendment 12a: full climbs at the best-climb speed): three
+#: deployed modules changed, no wire field.
+#: Bumped "2026-12-11a" (BL-B154 amendment 13: the 280 km/h bound on the speed goal): one
+#: deployed module changed, no wire field.
+#: Bumped "2026-12-11b" (BL-B154 amendment 14: slow flight and hover): four deployed modules
+#: changed, no wire field.
+#: Bumped "2026-12-11c" (BL-B154 amendment 15: card 12's fix): four deployed modules changed,
+#: no wire field.
+#: Bumped "2026-12-15" (BL-B154 Stage 8: today's flight law removed, the one law flies every
+#: take): four deployed modules and Export.lua changed; the status line loses `fc_law_kind`,
+#: `fc_terrain_w_floor` and `fc_speed_giving`, and the trace 55 fields.
+EXPECTED_EXPORT_VERSION = "2026-12-15"
 #: Bumped 2026-10-05 (`plans/spu8-intercom/plan.md` Stage 1) for the new
 #: SPU-8 intercom state feed (args 377/664/457, wire key "net1") -- an
 #: additive wire-format change (an old deployed script keeps working, it

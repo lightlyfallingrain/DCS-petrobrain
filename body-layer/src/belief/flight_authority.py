@@ -31,6 +31,7 @@ import tuning
 from aircraft_client import AircraftLayerClient
 from belief.flight_control import (
     HANDOVER_ACK_TIMEOUT_S,
+    MAX_IAS_KMH,
     FlightControlState,
     clamp_altitude,
     clamp_speed,
@@ -84,6 +85,22 @@ PEDAL_BINDING_SPEECH_MAX_KMH: Final[float] = tuning.real(
     25.0,
     lo=20.0,
     hi=150.0,
+    status="judgement",
+)
+
+
+#: How many km/h above the speed limit (`MAX_IAS_KMH`, 280 km/h by default)
+#: you must be flying when you hand him the controls for him to tell you the
+#: speed he will slow to ("Speed two eight zero"); larger keeps him quiet on
+#: more takes, 0 makes him say it on any take above the limit. BL-B154
+#: amendment 13 (`plans/flight-law-one-law/plan.md` 1.23 (3), D13-3; U103
+#: answered "yes" 2026-12-11): a first cut, 5 km/h -- under it the difference
+#: is inside a hold's own wander and the line would be noise.
+TAKE_OVER_CAP_SAID_KMH: Final[float] = tuning.real(
+    "belief.flight_authority.TAKE_OVER_CAP_SAID_KMH",
+    5.0,
+    lo=0.0,
+    hi=20.0,
     status="judgement",
 )
 
@@ -268,7 +285,9 @@ def decide_flight_speech(
 
 
 def decide_pedal_binding_speech(
-    prev: FlightControlState, new: FlightControlState
+    prev: FlightControlState,
+    new: FlightControlState,
+    speed_goal_kmh: float | None = None,
 ) -> FlightAuthorityDecision | None:
     """Low-speed yaw authority amendment (2026-11-28,
     `plans/flight-lift-vector/plan.md`, section E) -- the one explicit
@@ -295,22 +314,37 @@ def decide_pedal_binding_speech(
     `PEDAL_BINDING_SPEECH_MAX_KMH`'s own docstring for the full
     citation). `None` (no telemetry yet) is read the same "unknown is
     the safe default" way as a missing sample below -- silence, not a
-    guess at whether this is the low-speed regime.
+    guess at whether this is the low-speed regime. Since BL-B154 Stage 8 (plan 1.28 (2)) the
+    ground speed picks the wording only, below.
 
     `None` on either side (no sample yet, same "nothing to compare
     against" posture `decide_flight_speech` has for `mode_n`) is "no
     edge to observe," not a rising edge -- `bool(None) is False` would
-    otherwise read a `None -> True` first sample as a real edge."""
+    otherwise read a `None -> True` first sample as a real edge.
+
+    BL-B154 amendment 14 (`plans/flight-law-one-law/plan.md` 1.25 D14-8, U104): the rising edge
+    is the one law's speed-up for control (since Stage 8 the only law), which changed the speed
+    goal; the line carries the speed it now flies, `speed_goal_kmh` (the
+    mirrored `fd_ias`, read after this poll's desired-state refresh): *"Unable to maintain
+    hover. Speed six zero."* under the hover boundary, *"Unable. Speed six zero."* above it (the
+    law fires it only under 60 km/h IAS, so it is never the cruise case above). A missing or
+    non-finite speed goal says the first sentence alone. Like the urgent line (amendment 11) it
+    needs the link: with the link down he hands back after 5 s and says nothing."""
     if prev.pedal_binding is None or new.pedal_binding is None:
         return None
-    if (
-        new.measured_ground_speed is None
-        or new.measured_ground_speed >= PEDAL_BINDING_SPEECH_MAX_KMH
-    ):
+    ground = new.measured_ground_speed
+    if ground is None or not math.isfinite(ground):
         return None
-    if not prev.pedal_binding and new.pedal_binding:
-        return FlightAuthorityDecision(says="Unable to maintain hover.", urgent=False)
-    return None
+    if prev.pedal_binding or not new.pedal_binding:
+        return None
+    said = (
+        "Unable to maintain hover."
+        if ground < PEDAL_BINDING_SPEECH_MAX_KMH
+        else "Unable."
+    )
+    if speed_goal_kmh is not None and math.isfinite(speed_goal_kmh):
+        said += f" Speed {_digit_readback(max(0, round(speed_goal_kmh)))}."
+    return FlightAuthorityDecision(says=said, urgent=False)
 
 
 #: `fd_mode` values that mean Petrovich held the controls (`"taking"` is
@@ -376,6 +410,22 @@ def _digit_readback(value: int) -> str:
     return " ".join(str(int(value)))
 
 
+def _take_over_cap_speech(new: FlightAuthorityState) -> list[FlightAuthorityDecision]:
+    """D13-3's half of `decide_carried_value_speech`, on a take's edge."""
+    measured = new.measured_ias_kmh
+    if measured is None or not math.isfinite(measured):
+        return []
+    if new.ias_kmh is not None and new.ias_kmh <= MAX_IAS_KMH:
+        return []
+    if measured <= MAX_IAS_KMH + TAKE_OVER_CAP_SAID_KMH:
+        return []
+    return [
+        FlightAuthorityDecision(
+            says=f"Speed {_digit_readback(int(MAX_IAS_KMH))}.", urgent=False
+        )
+    ]
+
+
 def decide_carried_value_speech(
     prev: FlightAuthorityState, new: FlightAuthorityState
 ) -> list[FlightAuthorityDecision]:
@@ -399,10 +449,26 @@ def decide_carried_value_speech(
     carries -- is never written here; only what mode 1 will actually
     fly is clamped, in this comparison and in `build_take_seed`. Spoken
     after the mode-change check above (section 3a's own speech order:
-    mode-change lines first, then U2's carried-value lines)."""
+    mode-change lines first, then U2's carried-value lines).
+
+    BL-B154 amendment 13 (`plans/flight-law-one-law/plan.md` 1.23 (3),
+    D13-3, U103 answered yes 2026-12-11): the same speed line on an edge
+    into `m1` by a take (cause `take`), when the measured speed is more
+    than `TAKE_OVER_CAP_SAID_KMH` above `MAX_IAS_KMH` and no speed was
+    commanded with the take -- the one law slows him to the bound, and a
+    nose that rises with nothing said reads as a fault. A commanded speed
+    is always at or under `MAX_IAS_KMH` (`clamp_speed`), so `fd_ias`
+    above it is the take's own reseed from the speed flown, not a command.
+    A missing measured speed says nothing. Like the urgent line (amendment
+    11), it needs the link to body-layer: with the link down he hands back
+    after 5 s and says nothing."""
     if prev.mode_n is None or new.mode_n is None or prev.mode_n == new.mode_n:
         return []
-    if new.fd_mode != "m1" or new.mode_cause != "unpark":
+    if new.fd_mode != "m1":
+        return []
+    if new.mode_cause == "take":
+        return _take_over_cap_speech(new)
+    if new.mode_cause != "unpark":
         return []
     out: list[FlightAuthorityDecision] = []
     if new.ias_kmh is not None:

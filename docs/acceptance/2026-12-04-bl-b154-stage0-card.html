@@ -1,0 +1,142 @@
+<title>One-Law Measuring Flight</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* cockpit kneeboard: one column, big type, each block a placard with do / expect / record */
+:root{--bg:#eef1ee;--panel:#ffffff;--line:#c3ccc6;--fg:#141b17;--dim:#4a5850;--accent:#a35400;--prize:#0b6b4f;
+--disp:"Barlow Condensed","Arial Narrow",sans-serif;--body:"IBM Plex Sans","Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111614;--panel:#19201d;--line:#2f3b35;--fg:#e6ece8;--dim:#a2b0a8;--accent:#f0a742;--prize:#4fd1a5;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#111614;--panel:#19201d;--line:#2f3b35;--fg:#e6ece8;--dim:#a2b0a8;--accent:#f0a742;--prize:#4fd1a5;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:400 19px/1.5 var(--body)}
+main{max-width:860px;margin:0 auto;padding-block:24px 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:22px}
+main>*{min-width:0}
+h1{font:700 46px/1 var(--disp);margin:0;letter-spacing:.01em;text-wrap:balance}
+h2{font:700 30px/1.1 var(--disp);margin:0;text-wrap:balance}
+p{margin:0;max-width:65ch}
+code{font:500 .86em var(--mono);overflow-wrap:anywhere}
+.lede{color:var(--dim)}
+.branch{border:2px solid var(--accent);border-radius:6px;padding:14px 16px;display:grid;gap:8px;background:var(--panel)}
+.branch .lbl,.tag{font:700 14px/1 var(--disp);letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+pre{margin:0;font:500 16px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+section.block{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px;display:grid;gap:10px}
+section.block.prize{border:2px solid var(--prize)}
+section.block.prize .tag{color:var(--prize)}
+.head{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.head label{display:flex;gap:10px;align-items:center;cursor:pointer}
+.head input{width:24px;height:24px;accent-color:var(--prize)}
+dl{margin:0;display:grid;grid-template-columns:7.5em 1fr;gap:6px 12px}
+dt{font:700 17px/1.5 var(--disp);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+dd{margin:0;min-width:0}
+@media (max-width:520px){dl{grid-template-columns:1fr}dt{margin-top:4px}}
+ul,ol{margin:0;padding-left:1.2em;display:grid;gap:6px}
+.note{color:var(--dim);font-size:17px}
+.done{opacity:.55}
+input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+</style>
+<main>
+<header style="display:grid;gap:8px">
+<h1>One-Law Measuring Flight</h1>
+<p class="lede">BL-B154 stage 0. DCS World, Mi-24P. About 30 minutes. Today's law flies; nothing about how Petrovich flies has changed. This flight measures what the new law will be built on.</p>
+</header>
+
+<div class="branch">
+<span class="lbl">Branch</span>
+<pre>git checkout --detach feature/bl-b154-one-law</pre>
+<p>In the repo root. Deploy as usual, restart DCS, collector and body-layer. Afterwards: <code>git checkout main</code></p>
+</div>
+
+<section class="block" id="b-setup">
+<div class="head"><label><input type="checkbox" id="c-setup"><h2>Setup</h2></label></div>
+<ol>
+<li>In <code>Saved Games\DCS\Scripts\</code>: both usual debug flags (<code>aircraft_layer_debug.flag</code>, <code>aircraft_layer_flight_debug.flag</code>), and the new one-shot <code>aircraft_layer_written_step.flag</code>. Create it <strong>before starting the mission</strong>. It arms the written steps for that DCS session and renames itself to <code>.used</code>. No <code>aircraft_layer_one_law.flag</code>: there is no new law behind it yet.</li>
+<li>For block C only: in your body-layer <code>config/tuning.toml</code> add <code>MAX_TURN_BANK_DEG = 45.0</code>, run body-layer with <code>PETROBRAIN_TUNING</code> as you usually do. Remove the line after this flight.</li>
+<li>Air start over flat ground, 600 m AGL or more, about 200 km/h, straight and level, calm air.</li>
+<li>Collective amounts are on the cockpit scale −1 to +1, shown on the DCS controls indicator (Right Ctrl + Enter). 0.3 is 15 % of the travel, 0.4 is 20 %.</li>
+</ol>
+<p class="note">While the step flag is armed, <strong>every</strong> time you give him controls he waits about 10 s, then twitches each control in turn. Hand-flown blocks need no take, so they are not affected.</p>
+</section>
+
+<section class="block prize" id="b-B">
+<div class="head"><label><input type="checkbox" id="c-B"><span class="tag">Prize · go / no-go</span></label><h2>B · Written steps at 150 and 250 km/h</h2></div>
+<dl>
+<dt>Do</dt><dd>Level at 150 km/h, 300 m AGL or more: give him controls. Wait about 55 s with hands off. Take back, fly to 250 km/h, give him controls again, wait about 55 s.</dd>
+<dt>Expect</dt><dd>After about 10 s: 8 small twitches, 1 s each, 4 s apart: stick fore and aft, stick sideways, pedals, collective, each +0.05 then −0.05. He keeps flying through them. They stop for good if he drops under 200 m AGL or sinks faster than 10 m/s.</dd>
+<dt>Record</dt><dd>Did all 8 come at each speed? Anything bigger than a twitch?</dd>
+</dl>
+</section>
+
+<section class="block" id="b-A">
+<div class="head"><label><input type="checkbox" id="c-A"><h2>A · Collective steps at speed, hand-flown</h2></label></div>
+<dl>
+<dt>Do</dt><dd>At 250 km/h, then at 270–280 km/h: raise the collective 0.3 quickly, hold 3 s, back. Each once level and once in a 5 m/s descent. Each once with the stick held still, once correcting the nose as you normally would.</dd>
+<dt>Expect</dt><dd>Nose up after the raise. With the stick held it is the bare aircraft; that is the point.</dd>
+<dt>Record</dt><dd>Mission time of each. Did the nose come up the same way at 270–280 as at 250?</dd>
+</dl>
+</section>
+
+<section class="block" id="b-C">
+<div class="head"><label><input type="checkbox" id="c-C"><h2>C · Written steps in a 45° turn</h2></label></div>
+<dl>
+<dt>Do</dt><dd>At 200 km/h give him controls, say "turn left" at once. Let him hold the turn for about a minute.</dd>
+<dt>Expect</dt><dd>He banks to 45° (about 1.4 g) and the same 8 twitches come during the turn. Not checked on the computer: the twitches may start before the bank is steady.</dd>
+<dt>Record</dt><dd>Did the twitches come with the bank steady at 45°, or while it was still building?</dd>
+</dl>
+</section>
+
+<section class="block" id="b-D">
+<div class="head"><label><input type="checkbox" id="c-D"><h2>D · Lowering, stick held</h2></label></div>
+<dl>
+<dt>Do</dt><dd>Hand-flown at 150, 200 and 250 km/h: lower the collective 0.3, then separately 0.6, quickly, stick held still. Each once from level and once out of a steady climb.</dd>
+<dt>Expect</dt><dd>Out of a climb the nose dips slightly. From level it comes up after 0.5–1.5 s.</dd>
+<dt>Record</dt><dd>Mission time of each, roughly. Anything unlike that.</dd>
+</dl>
+</section>
+
+<section class="block" id="b-F">
+<div class="head"><label><input type="checkbox" id="c-F"><h2>F · One raise at three paces</h2></label></div>
+<dl>
+<dt>Do</dt><dd>Hand-flown at 200 km/h, level each time: raise the collective 0.4 over about 4 s, back to level; then over about 2 s; then over about 1 s.</dd>
+<dt>Expect</dt><dd>Rotor RPM drops a little more the faster the raise.</dd>
+<dt>Record</dt><dd>Lowest rotor RPM on the gauge for each.</dd>
+</dl>
+</section>
+
+<section class="block" id="b-G">
+<div class="head"><label><input type="checkbox" id="c-G"><h2>G · Raise with the engines spooled down</h2></label></div>
+<dl>
+<dt>Do</dt><dd>At 200 km/h, collective under −0.6 for 10 s or more until engine RPM is under 82 %. Then raise 0.4 over about 4 s. Repeat with the raise over about 2 s and about 1 s.</dd>
+<dt>Expect</dt><dd>A bigger rotor RPM drop than in F for the same raise. This sizes how much the new law slows a raise with the engines down.</dd>
+<dt>Record</dt><dd>Engine and lowest rotor RPM for each.</dd>
+</dl>
+</section>
+
+<section class="block" id="b-E">
+<div class="head"><label><input type="checkbox" id="c-E"><h2>E · Level in wind (optional)</h2></label></div>
+<dl>
+<dt>Do</dt><dd>Separate mission with a 10 m/s wind. One minute level at 200 km/h, flying across the wind.</dd>
+<dt>Record</dt><dd>Nothing to watch; the log says whether DCS gives angle of attack against the air.</dd>
+</dl>
+</section>
+
+<section class="block" id="b-back">
+<div class="head"><h2>Bring back</h2></div>
+<ul>
+<li><code>aircraft_layer_flight_trace.log</code> and <code>aircraft_layer_debug.log</code> from <code>Saved Games\DCS\Logs\</code>.</li>
+<li>One line per block, with rough mission times for A, D, F, G.</li>
+<li>Weather in the mission, if not calm.</li>
+</ul>
+<p class="note">Go is judged from the logs, not in the seat: each twitch's effect within 0.7 to 1.5 times what the plan expects, level and in the turn; total delay under 0.2 s. A no-go means falling back to tidying today's law instead.</p>
+</section>
+</main>
+<script>
+(function(){
+  var boxes=document.querySelectorAll('input[type=checkbox]');
+  function load(k){try{return localStorage.getItem(k)}catch(e){return null}}
+  function save(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+  boxes.forEach(function(b){
+    var k='s0card-'+b.id, sec=b.closest('section');
+    if(load(k)==='1'){b.checked=true;sec.classList.add('done')}
+    b.addEventListener('change',function(){save(k,b.checked?'1':'0');sec.classList.toggle('done',b.checked)});
+  });
+})();
+</script>

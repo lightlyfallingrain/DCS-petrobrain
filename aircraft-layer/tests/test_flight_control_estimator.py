@@ -2,7 +2,7 @@
 section A) -- the estimator's own ring-buffer least-squares math and
 Euler-rate transform, against a real Lua interpreter.
 
-**Technique**: identical to `test_flight_control_law.py` (load the whole
+**Technique**: identical to `test_flight_control_goals.py` (load the whole
 file as an IIFE, call the module's exported functions directly, no DCS
 mock) -- none of `est_ring_*`/`est_euler_rates`/`est_reset`/`est_sample`
 reads a `LoGet*` global; `est_sample` only ever reads from the `raw`

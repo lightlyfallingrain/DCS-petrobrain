@@ -669,6 +669,12 @@ sites go in LV-1 with the IAS release.
 
 ### Stage 2 seam (SAU), not built
 
+> **Decision REVISED 2026-12-15 (BL-B154 merge):** `law_update` and its inner attitude loop no
+> longer exist (`[[BL-B154]]` Stage 8 removed "today's law" entirely). The one law carries its own
+> equivalent as **Stage 6a, "SAU as stabiliser," also not built** — `plans/flight-law-one-law/plan.md`
+> section 1.28 (7) and its own Stage 6a text; same open question (does the SAU fight a commanded
+> change), not yet triggered because no swing-at-rest has shown it is needed.
+
 The SAU acts on attitude and rates, so the only place it meets this law is the inner attitude loop.
 Stage 1 leaves: the inner loop behind one function with its gains in a profile sub-table
 (`inner.sau_off`), so an `inner.sau_on` set, a read of the SAU switch state and the trim-hold
@@ -7548,6 +7554,11 @@ that height (top 137-155 m). It also found U50's accepted 67.5 m does not reprod
 
 > **Stages 2–6 WITHDRAWN 2026-12-03; Stage 1 stays (merged).** Replaced by "BL-B150 — simple break
 > (2026-12-03)" at the end of this file. U60 is closed unanswered (its subject is withdrawn).
+>
+> **Decision REVISED 2026-12-15 (BL-B154 merge):** this law (`law_update`, "today's law") was
+> removed entirely at `[[BL-B154]]` Stage 8. U60's subject — "Stage 2 (a) amended" — no longer has
+> code to apply to; left closed unanswered as above, now for that reason too. See
+> `plans/flight-law-one-law/plan.md` section 1.28.
 
 Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
 game. The Mi-24P, its controls and its flight law are simulated; nothing here touches real hardware.

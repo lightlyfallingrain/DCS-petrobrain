@@ -412,7 +412,13 @@ end
 
 -- Best-effort cause vocabulary (section 2): `take`/`release`/`park`/
 -- `unpark`/`unpark_refused`/`unpark_unarmed`/`envelope`/`nan`/`dead`/
--- `output_hold` (U44: an axis held for a non-finite target).
+-- `output_hold` (U44: an axis held for a non-finite target)/the one law's
+-- hand-back in an abnormal state (BL-B154, U71, U73: `handback_nose`,
+-- `handback_bank`, `handback_vrs`, `handback_yaw`). Any reason not passed
+-- through here reads as `release`, which body-layer keeps silent.
+local HANDBACK_REASONS = {
+    handback_nose = true, handback_bank = true, handback_vrs = true, handback_yaw = true,
+}
 local function derive_cause(prev_mode, new_mode)
     if new_mode == "off" then
         local info = nil
@@ -422,7 +428,7 @@ local function derive_cause(prev_mode, new_mode)
         local release_reason = type(info) == "table" and info.release_reason or nil
         local refuse_cause = type(info) == "table" and info.refuse_cause or nil
         if release_reason == "envelope" or release_reason == "nan" or release_reason == "dead"
-            or release_reason == "output_hold"
+            or release_reason == "output_hold" or HANDBACK_REASONS[release_reason] == true
         then
             return release_reason
         end

@@ -365,8 +365,7 @@ class TestWireHelpers:
 
     def test_flight_control_limits_carries_m2s_shaper_limits_and_bands(self) -> None:
         """M2's own additions to the wire `limits` bundle -- the
-        shaper's own rate limit (`max_turn_bank_deg`/`max_accel_mps2`)
-        and A9's bands, all sent so `Export.lua`'s control law has one
+        turn's bank limit (`max_turn_bank_deg`) and A9's bands, all sent so `Export.lua`'s control law has one
         source of truth for behaviour. **`max_climb_vs_mps` removed
         (BL-16 M3, `plans/flight-lift-vector/plan.md`, section C)** --
         "no number limit, limit comes from available power"; a power
@@ -374,7 +373,6 @@ class TestWireHelpers:
         limits = flight_control_limits(12.5)
         for key in (
             "max_turn_bank_deg",
-            "max_accel_mps2",
             "speed_band_frac",
             "alt_band_frac",
             "alt_band_min_m",
@@ -419,16 +417,22 @@ class TestWireHelpers:
         limit for now" -- `max_bank_deg` is removed from the wire
         entirely, not widened. Decisions 30-31 add the rotor-RPM floor,
         the retreating-blade-stall IAS and the VRS descent cap. A break's
-        own height budget is gone (BL-B150, 2026-12-03: it is level)."""
+        own height budget is gone (BL-B150, 2026-12-03: it is level). The
+        rotor-RPM floor, the acceleration ceiling and the VRS cap's inner
+        speed went with today's law (BL-B154 Stage 8, U116)."""
         limits = flight_control_limits(12.5)
-        assert "max_bank_deg" not in limits
-        assert "break_max_height_loss_m" not in limits
-        for key in (
+        for gone in (
+            "max_bank_deg",
+            "break_max_height_loss_m",
+            "max_accel_mps2",
             "rotor_rpm_floor_pct",
+            "vrs_tight_ias_kmh",
+        ):
+            assert gone not in limits
+        for key in (
             "retreating_blade_stall_ias_kmh",
             "vrs_ias_threshold_kmh",
             "vrs_max_descent_mps",
-            "vrs_tight_ias_kmh",
             "vrs_tight_max_descent_mps",
         ):
             assert key in limits

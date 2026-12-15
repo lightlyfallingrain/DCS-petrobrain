@@ -29,8 +29,15 @@ runs, a marker with metrics; axes in physical terms):
     steps [--size 0.05]     +-size, 1 s each, on pitch, roll, pedals, collective
     move AXIS DELTA [--ramp R] [--hold S] [--back B] [--stick-held] [--to V]
     spooldown [--eng 82] [--raise 0.4] [--ramp R]
+    break left|right|away  through the voice matcher, tracked and printed
+                            (BL-B154 amendment 16, plan 1.27 D16-7(2)); a
+                            control left under 0.4 ends the row (D16-7(3))
     release                 hand every hold back to the law now (ramped)
     settle [--timeout S]
+    law KEY VALUE | law reset
+                            set one of the one law's in-flight values
+                            (BL-B154; `debug_api.lua` lists and bounds them),
+                            marked in events.jsonl; restored at mission stop
 
 Axes, physical terms (measured 2026-12-04 from block B's +-0.05 steps):
 pitch + = aft stick, nose up; roll + = right; pedals + = right yaw;
@@ -43,6 +50,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 import threading
@@ -61,6 +69,33 @@ STICK = ("pitch", "roll", "pedals")
 GUARD_PITCH_DEG = 30.0
 GUARD_BANK_DEG = 60.0
 GUARD_SINK_MPS = 15.0
+#: Hover guards (BL-B154 Stage 7, card 12; testing aid). The sink guard
+#: follows the old law's own sink limit by speed (user, 2026-12-11: "the
+#: old law had a gradual change ... use the same approach"): 8 m/s at
+#: 80 km/h and up, linear to 4 m/s at 50 km/h, 4 m/s to 25 km/h, linear to
+#: 2 m/s at 0, plus `GUARD_SINK_MARGIN_MPS` (the old law's own sink-wall
+#: excess, 10 - 8 m/s). These numbers are the tool's own: the law they came
+#: from went at Stage 8 (plan 1.28 (2)), and card 12 flew them. From 80
+#: km/h it ramps to
+#: `GUARD_SINK_MPS` at `GUARD_SINK_FULL_KMH`. A yaw rate over
+#: `GUARD_YAW_DEG_S` for `GUARD_YAW_S`, or the pedal on its learnt stop
+#: (`pedal_binding`) for `GUARD_PEDAL_S`, also ends the manoeuvre. First
+#: cuts, plan 1.25 (7).
+GUARD_SINK_MARGIN_MPS = 2.0
+GUARD_SINK_FULL_KMH = 120.0
+GUARD_YAW_DEG_S = 30.0
+GUARD_YAW_S = 1.0
+GUARD_PEDAL_S = 3.0
+#: BL-B154 amendment 16 (plan 1.27 D16-7(3), card 13): control left under
+#: this ends the row and the card ("amendment 3's rule", carried into the
+#: break cards). `ol_left` is the one law's own trace field (`flight_law_
+#: one.lua`'s `M.trace_fields`); absent -- a number only while the one
+#: law flies -- the check is silently skipped.
+GUARD_CONTROL_LEFT_MIN = 0.4
+#: The floor the guard and the collector's hold/pulse safety use, metres AGL.
+#: 300 by default; the top-level `--floor M` sets it, 0 for none (user,
+#: 2026-12-06: *"ok to modify flight tool to allow any altitude"*, for the
+#: BL-B154 ground card).
 GUARD_FLOOR_M = 300.0
 #: A manoeuvre starts only from here: steady, high enough, collective with
 #: room both ways (the lost run started at lift 0.98).
@@ -119,9 +154,27 @@ def latest() -> dict[str, Any]:
     rows = _call(f"{_collector()}/debug/trace?limit=1")["rows"]
     if not rows:
         raise Aborted(
-            "no trace rows: is the collector running with --debug-api and the flag file in place?"
+            "no trace rows: is the collector running with --debug-api, and is the debug API's"
+            " flag file (Scripts\\aircraft_layer_debug_api.flag) in place?"
         )
     row: dict[str, Any] = rows[-1]
+    return with_ias(row)
+
+
+def with_ias(row: dict[str, Any]) -> dict[str, Any]:
+    """`ias` (km/h) for the guard, the settle check and the status line, from the
+    measured `m_ias` (m/s) alone (BL-B154 Stage 8, plan 1.28 (2)): the same
+    reading whether a law flies or not. A non-finite or non-numeric `m_ias`
+    leaves `ias` empty (no speed), never a number."""
+    m_ias = row.get("m_ias")
+    if (
+        isinstance(m_ias, (int, float))
+        and not isinstance(m_ias, bool)
+        and math.isfinite(m_ias)
+    ):
+        row["ias"] = float(m_ias) * 3.6
+    else:
+        row["ias"] = None
     return row
 
 
@@ -395,6 +448,24 @@ def settle(
     raise Aborted(f"not settled in {timeout:.0f} s: {why}")
 
 
+def guard_sink_mps(speed_kmh: float) -> float:
+    """The sink the guard allows at `speed_kmh` (IAS, or ground speed when
+    IAS is missing): the old law's sink limit by speed plus the margin,
+    ramping to `GUARD_SINK_MPS` at speed. Continuous, no step."""
+    v = max(0.0, speed_kmh)
+    if v >= 80.0:
+        f = min(1.0, (v - 80.0) / (GUARD_SINK_FULL_KMH - 80.0))
+        lim = 8.0 + GUARD_SINK_MARGIN_MPS
+        return lim + f * (GUARD_SINK_MPS - lim)
+    if v >= 50.0:
+        law = 4.0 + (v - 50.0) / 30.0 * 4.0
+    elif v >= 25.0:
+        law = 4.0
+    else:
+        law = 2.0 + v / 25.0 * 2.0
+    return law + GUARD_SINK_MARGIN_MPS
+
+
 class Guard:
     """Polls the trace while a manoeuvre runs; on a limit, hands every hold
     back to the law and records why."""
@@ -419,16 +490,36 @@ class Guard:
             raise Aborted(self.tripped)
 
     def _run(self) -> None:
+        yaw_since: float | None = None
+        pedal_since: float | None = None
         while not self._stop.is_set():
             try:
                 r = latest()
                 why = None
+                now = time.time()
+                ias = r.get("ias")
+                speed = (
+                    ias if isinstance(ias, (int, float)) else (r.get("vg") or 1e9) * 3.6
+                )
+                sink = guard_sink_mps(speed)
+                yaw = abs(r.get("psidot") or 0.0) > GUARD_YAW_DEG_S
+                yaw_since = (yaw_since or now) if yaw else None
+                pedal_since = (pedal_since or now) if r.get("pedal_binding") else None
                 if abs(r["pitch"]) > GUARD_PITCH_DEG:
                     why = f"nose {r['pitch']:+.0f} deg"
                 elif abs(r["bank"]) > GUARD_BANK_DEG:
                     why = f"bank {r['bank']:+.0f} deg"
-                elif r["v_u"] < -GUARD_SINK_MPS:
-                    why = f"sinking {r['v_u']:.0f} m/s"
+                elif r["v_u"] < -sink:
+                    why = f"sinking {r['v_u']:.1f} m/s"
+                elif yaw_since is not None and now - yaw_since >= GUARD_YAW_S:
+                    why = f"yaw rate {r['psidot']:+.0f} deg/s"
+                elif pedal_since is not None and now - pedal_since >= GUARD_PEDAL_S:
+                    why = "pedal on its stop for 3 s"
+                elif (
+                    isinstance(r.get("ol_left"), (int, float))
+                    and float(r["ol_left"]) < GUARD_CONTROL_LEFT_MIN
+                ):
+                    why = f"control left {r['ol_left']:.2f}"
                 elif (r.get("m_agl") or 1e9) < self.floor:
                     why = f"{r['m_agl']:.0f} m AGL"
                 elif (r.get("ias") or 1e9) < self.min_ias:
@@ -460,8 +551,10 @@ def hold(
     hold_s: float,
     ramp_s: float = 0.0,
     release_s: float = 1.0,
-    floor: float = GUARD_FLOOR_M,
+    floor: float | None = None,
 ) -> None:
+    if floor is None:
+        floor = GUARD_FLOOR_M
     value = max(-1.0, min(1.0, to_command(axis, physical)))
     _call(
         f"{_collector()}/debug/hold",
@@ -595,6 +688,178 @@ def cmd_spooldown(args: argparse.Namespace) -> None:
     )
 
 
+#: BL-B154 amendment 16 (plan 1.27 D16-7(2), card 13), testing aid: `break
+#: left|right|away` through the voice matcher (`config/rules/flight.lua`'s
+#: `cbtm_break`/`cbtm_break_away`), tracked for up to this long after the
+#: call (the longest base-table band time, 1.27's D16-0, is under 18 s; this
+#: leaves headroom for a low or power-short break).
+BREAK_TRACK_MAX_S = 60.0
+#: How long after the roll-out (below) to keep sampling for the "height 20 s
+#: after the end" reading.
+BREAK_POST_END_S = 20.0
+
+
+def _break_poll(guard: Guard, h0: float | None) -> dict[str, float | None]:
+    """Polls `latest()` once a step and tracks D16-7(2)'s own list: seconds
+    to the band, the bank's top and its overshoot, the lowest height and at
+    20 s after the end, the speed's lowest/highest, the collective's top,
+    control left's lowest, the largest pitch rate and nose swing, pedal
+    left's lowest, the rotor RPM's lowest, and `ol_spare`'s lowest.
+
+    "The band" has no field of its own on this trace row (`fc_in_band_
+    heading` lives on a different status channel this tool does not poll);
+    approximated here as the roll-out itself -- the bank returning under 5
+    deg after having passed 25 deg, which is what a break's own end looks
+    like on this row. Reported as an approximation, not as the real thing,
+    in the printed line below."""
+    t0 = time.time()
+    seen_bank, rolled_out, roll_out_t = False, False, None
+    bank_max = 0.0
+    speed_lo, speed_hi = math.inf, -math.inf
+    c_hi = -math.inf
+    left_lo = math.inf
+    pitch_rate_max = 0.0
+    nose_lo, nose_hi = math.inf, -math.inf
+    ped_lo = math.inf
+    rpm_lo = math.inf
+    spare_lo = math.inf
+    h_lo = math.inf
+    band_t: float | None = None
+    h_post_end: float | None = None
+    while time.time() - t0 < BREAK_TRACK_MAX_S:
+        guard.check()
+        r = latest()
+        bank = r.get("bank")
+        if isinstance(bank, (int, float)):
+            bank_max = max(bank_max, abs(bank))
+            if abs(bank) > 25.0:
+                seen_bank = True
+            if seen_bank and not rolled_out and abs(bank) < 5.0:
+                rolled_out = True
+                roll_out_t = time.time() - t0
+                band_t = roll_out_t
+        speed = r.get("ias")
+        if isinstance(speed, (int, float)):
+            speed_lo, speed_hi = min(speed_lo, speed), max(speed_hi, speed)
+        c = lift(r)
+        if math.isfinite(c):
+            c_hi = max(c_hi, c)
+        left = r.get("ol_left")
+        if isinstance(left, (int, float)):
+            left_lo = min(left_lo, float(left))
+        rate = r.get("thetadot")
+        if isinstance(rate, (int, float)):
+            pitch_rate_max = max(pitch_rate_max, abs(rate))
+        nose = r.get("pitch")
+        if isinstance(nose, (int, float)):
+            nose_lo, nose_hi = min(nose_lo, nose), max(nose_hi, nose)
+        ped = r.get("ol_ped_left")
+        if isinstance(ped, (int, float)):
+            ped_lo = min(ped_lo, float(ped))
+        rpm = r.get("rpm")
+        if isinstance(rpm, (int, float)):
+            rpm_lo = min(rpm_lo, rpm)
+        spare = r.get("ol_spare")
+        if isinstance(spare, (int, float)):
+            spare_lo = min(spare_lo, float(spare))
+        h = r.get("m_agl")
+        if isinstance(h, (int, float)):
+            h_lo = min(h_lo, h)
+        if (
+            roll_out_t is not None
+            and h_post_end is None
+            and time.time() - t0 - roll_out_t >= BREAK_POST_END_S
+        ):
+            h_post_end = h if isinstance(h, (int, float)) else None
+        if rolled_out and h_post_end is not None:
+            break
+        time.sleep(0.2)
+
+    def fin(x: float) -> float | None:
+        return x if math.isfinite(x) else None
+
+    return {
+        "band_t": band_t,
+        "bank_max": fin(bank_max),
+        "h0": h0,
+        "h_lo": fin(h_lo),
+        "h_post_end": h_post_end,
+        "speed_lo": fin(speed_lo),
+        "speed_hi": fin(speed_hi),
+        "c_hi": fin(c_hi),
+        "left_lo": fin(left_lo),
+        "pitch_rate_max": fin(pitch_rate_max),
+        "nose_lo": fin(nose_lo),
+        "nose_hi": fin(nose_hi),
+        "ped_lo": fin(ped_lo),
+        "rpm_lo": fin(rpm_lo),
+        "spare_lo": fin(spare_lo),
+    }
+
+
+def cmd_break(args: argparse.Namespace) -> None:
+    def body(guard: Guard, start: dict[str, Any]) -> None:
+        h0 = start.get("m_agl")
+        if args.direction == "away":
+            say("break away", "cbtm_break_away")
+        else:
+            say(f"break turn {args.direction}", "cbtm_break")
+        metrics = _break_poll(guard, h0)
+        print(
+            "break {}: band~{} s (bank-return approximation) bank_max={} h0={} "
+            "h_lo={} h+20s={} speed {}..{} c_hi={} left_lo={} pitch_rate_max={} "
+            "nose {}..{} ped_lo={} rpm_lo={} spare_lo={}".format(
+                args.direction,
+                _fmt(metrics["band_t"]),
+                _fmt(metrics["bank_max"]),
+                _fmt(metrics["h0"]),
+                _fmt(metrics["h_lo"]),
+                _fmt(metrics["h_post_end"]),
+                _fmt(metrics["speed_lo"]),
+                _fmt(metrics["speed_hi"]),
+                _fmt(metrics["c_hi"]),
+                _fmt(metrics["left_lo"]),
+                _fmt(metrics["pitch_rate_max"]),
+                _fmt(metrics["nose_lo"]),
+                _fmt(metrics["nose_hi"]),
+                _fmt(metrics["ped_lo"]),
+                _fmt(metrics["rpm_lo"]),
+                _fmt(metrics["spare_lo"]),
+            ),
+            flush=True,
+        )
+
+    run_marked(
+        args.label or f"break {args.direction}",
+        "break",
+        {"direction": args.direction},
+        body,
+        args.settle_timeout,
+        None,
+    )
+
+
+def _fmt(v: float | None) -> str:
+    return f"{v:.2f}" if isinstance(v, (int, float)) else "n/a"
+
+
+def cmd_law(args: argparse.Namespace) -> None:
+    """Set one of the one law's in-flight values (BL-B154; Export.lua's
+    `debug_api.lua` lists which, and bounds each), or `reset` them all, and
+    mark it in events.jsonl. The ack says what was set or why not."""
+    if args.key == "reset":
+        body: dict[str, Any] = {"reset": True}
+    else:
+        if args.value is None or not math.isfinite(args.value):
+            raise SystemExit("law KEY VALUE (a finite number), or: law reset")
+        body = {"key": f"one_law__{args.key}", "value": args.value}
+    print(_call(f"{_collector()}/debug/profile", body))
+    row = latest()
+    t = float(row.get("t", 0.0))
+    label = f"law {args.key} {'' if args.value is None else args.value}".strip()
+    event(label, "law", body, t, t, row, "set")
+
+
 def cmd_release(_: argparse.Namespace) -> None:
     print(_call(f"{_collector()}/debug/release", {}))
 
@@ -630,7 +895,10 @@ def cmd_events(_: argparse.Namespace) -> None:
         else []
     )
     trace = (
-        [json.loads(line) for line in (d / "trace.jsonl").read_text().splitlines()]
+        [
+            with_ias(json.loads(line))
+            for line in (d / "trace.jsonl").read_text().splitlines()
+        ]
         if (d / "trace.jsonl").is_file()
         else []
     )
@@ -639,9 +907,23 @@ def cmd_events(_: argparse.Namespace) -> None:
         print(f"{ev['t0']:8.1f} {ev['label']:<34} {ev['result']:<10} {metrics(w)}")
 
 
+def _set_floor(floor_m: float) -> None:
+    """`--floor`: the guard's floor and the manoeuvre start height (floor +
+    100 m; none with no floor)."""
+    global GUARD_FLOOR_M, START_MIN_AGL_M
+    GUARD_FLOOR_M = max(0.0, floor_m)
+    START_MIN_AGL_M = GUARD_FLOOR_M + 100.0 if GUARD_FLOOR_M > 0.0 else 0.0
+
+
 def main() -> None:
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    p.add_argument(
+        "--floor",
+        type=float,
+        default=300.0,
+        help="guard floor, m AGL (0 = none); manoeuvres start from floor + 100",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("record")
@@ -689,8 +971,23 @@ def main() -> None:
             )
             s.add_argument("--raise", dest="raise_", type=float, default=0.4)
             s.add_argument("--ramp", type=float, default=4.0)
+    s = sub.add_parser("break")
+    s.add_argument("direction", choices=("left", "right", "away"))
+    s.add_argument("--label")
+    s.add_argument(
+        "--settle-timeout",
+        type=float,
+        default=90.0,
+        help="0 = start now without the settled check",
+    )
     sub.add_parser("release")
+    s = sub.add_parser("law")
+    s.add_argument(
+        "key", help="one-law value (k_rate_pitch, lead_wait_from, ...) or 'reset'"
+    )
+    s.add_argument("value", type=float, nargs="?")
     args = p.parse_args()
+    _set_floor(float(args.floor))
     handlers = {
         "record": cmd_record,
         "status": cmd_status,
@@ -702,7 +999,9 @@ def main() -> None:
         "steps": cmd_steps,
         "move": cmd_move,
         "spooldown": cmd_spooldown,
+        "break": cmd_break,
         "release": cmd_release,
+        "law": cmd_law,
     }
     try:
         handlers[args.cmd](args)

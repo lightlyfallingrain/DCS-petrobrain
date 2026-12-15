@@ -486,6 +486,43 @@ print(sent_lines[#sent_lines])
         lines = _run(driver)
         assert _field(lines[0], "fd_mode_cause") == "output_hold"
 
+    @pytest.mark.parametrize(
+        "reason", ["handback_nose", "handback_bank", "handback_vrs", "handback_yaw"]
+    )
+    def test_m1_to_off_on_a_one_law_hand_back_reports_the_cause(
+        self, reason: str
+    ) -> None:
+        """BL-B154 (U71, U73): the one law's hand-back in an abnormal state reports its own
+        reason, not the silent `release`, so body-layer speaks "You have controls!"."""
+        driver = f"""
+fc_mode_value = "active"
+flight_desired.tick(0.0)
+
+fc_mode_value = "off"
+fc_release_reason = "{reason}"
+flight_desired.tick(0.1)
+flight_desired.push_flight_desired_state(0.1)
+print(sent_lines[#sent_lines])
+"""
+        lines = _run(driver)
+        assert _field(lines[0], "fd_mode_cause") == reason
+
+    def test_an_unknown_release_reason_stays_the_silent_release(self) -> None:
+        """The counterfactual of the hand-back pass-through: a reason not in the list reads as
+        `release`, which body-layer keeps silent."""
+        driver = """
+fc_mode_value = "active"
+flight_desired.tick(0.0)
+
+fc_mode_value = "off"
+fc_release_reason = "handback_other"
+flight_desired.tick(0.1)
+flight_desired.push_flight_desired_state(0.1)
+print(sent_lines[#sent_lines])
+"""
+        lines = _run(driver)
+        assert _field(lines[0], "fd_mode_cause") == "release"
+
     def test_m2_to_off_refused_reports_unpark_refused(self) -> None:
         driver = """
 ap_parked = true

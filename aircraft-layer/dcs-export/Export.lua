@@ -259,7 +259,110 @@ creating/deleting the flag file.
 -- have nothing drop its goal/take/release messages on the floor
 -- (unknown op, no-op), load-bearing for the same reason the prior bump
 -- was.
-local EXPORT_SCRIPT_VERSION = "2026-12-04"
+--
+-- `"2026-12-05"` (BL-B154 Stage 1 continuation, `plans/flight-law-one-law/
+-- plan.md` 1.14): the one law's module `flight_law_one.lua` (added in
+-- Stage 1 without a bump) and changes to it, `flight_profile.lua`,
+-- `flight_control.lua` (`read_measured` hands over the sideslip) and
+-- `debug_api.lua` (`one_law__NAME` keys). No wire field changes; bumped
+-- because this string is the whole deployment-staleness check (AC-B12 U1).
+--
+-- `"2026-12-05b"` (BL-B154 amendment 5, plan 1.15): `flight_law_one.lua`
+-- (the turn's pedal, the bank's lead, the narrower sideslip at rest, its
+-- own speed cap, two trace fields), `flight_profile.lua` and
+-- `debug_api.lua` (five more `one_law__NAME` keys). No wire field changes;
+-- same reason as the bump above.
+--
+-- `"2026-12-05c"` (BL-B154 amendment 6, plan 1.16): `flight_law_one.lua` (no
+-- fixed collective floor, the height clock on the height, the lift row's
+-- look-ahead, two trace fields), `flight_profile.lua` and `debug_api.lua`
+-- (three more `one_law__NAME` keys). No wire field changes; same reason.
+--
+-- `"2026-12-06a"` (BL-B154 amendment 7, plan 1.17, and the lift lost per m/s
+-- of vertical speed as a line in speed): `flight_law_one.lua` (the sideslip
+-- at rest unbounded, the nose of the acceleration's moment, the speed plan
+-- trailed, one trace field), `flight_profile.lua` and `debug_api.lua` (two
+-- more `one_law__NAME` keys). No wire field changes; same reason.
+--
+-- `"2026-12-06b"` (BL-B154 amendment 8, plan 1.18): `flight_law_one.lua` (the
+-- sideslip at rest a function of speed plus a learnt trim, the take with the
+-- ball out, one trace field) and `flight_profile.lua` (four values). No new
+-- in-flight key, no wire field changes; same reason.
+--
+-- `"2026-12-07a"` (BL-B154 amendment 9, plan 1.19): `flight_law_one.lua` (the
+-- ground ahead and radar-altitude following as inputs, nine trace fields,
+-- `ol_gline` the one the card confirms the export by), `flight_profile.lua`
+-- (five `one_law` values) and `debug_api.lua` (four more `one_law__NAME`
+-- keys). No wire field changes; same reason.
+--
+-- `"2026-12-07b"` (BL-B154 amendment 9, the ground slow-down bound 140 -> 100
+-- km/h, user, 2026-12-07): `flight_profile.lua` only (`one_law.speed_give_floor_kmh`).
+-- No wire field changes; same reason.
+--
+-- `"2026-12-07c"` (BL-B154 amendment 10, plan 1.20): `flight_law_one.lua`
+-- (ground toward the performance end, the pedals on the sideslip, five trace
+-- fields, `ol_climb_top` the one the card confirms the export by),
+-- `flight_profile.lua` (`one_law` values, the two switches `ground_perf` and
+-- `slip_pedals`) and `debug_api.lua` (six more `one_law__NAME` keys). No wire
+-- field changes; same reason.
+--
+-- `"2026-12-07d"` (BL-B154 amendment 10a, plan 1.20 (8)): `flight_law_one.lua`
+-- (the trim learns from the ball's offset in degrees, one trace field,
+-- `ol_ball_deg` the one the card confirms the export by) and
+-- `flight_profile.lua` (three `one_law` values). No new in-flight key, no wire
+-- field changes; same reason.
+--
+-- `"2026-12-07e"` (BL-B154, card 9's finding): `flight_law_one.lua` (the speed
+-- the ground allows no longer reads a commanded climb as ground, D9-6) and
+-- `debug_api.lua` (`one_law__routine_climb_rate_mps` settable, 4 to 15 m/s;
+-- the key being accepted confirms the export). No wire field changes; same
+-- reason.
+--
+-- `"2026-12-08a"` (BL-B154 amendment 11, plan 1.21, D11-1): `flight_control.lua`
+-- (a take with no `flight_lease` for `link_lost_handback_s`, 5 s, hands back,
+-- reason `link_lost`; the new `limits` key is optional and body-layer does not
+-- send it). No wire field changes; same reason.
+--
+-- `"2026-12-08b"` (BL-B154 amendment 12a, plan 1.22 D12-8 to D12-12):
+-- `flight_law_one.lua` (full climbs at the best-climb speed, three trace
+-- fields, `ol_lift` the one the card confirms the export by),
+-- `flight_profile.lua` (`one_law.best_climb_kmh` 135 in place of
+-- `one_law.speed_give_floor_kmh`, `lift_span_mps`, the switches `speed_lift`
+-- and `climb_by_speed`) and `debug_api.lua` (four more `one_law__NAME` keys).
+-- No wire field changes; same reason.
+--
+-- `"2026-12-11a"` (BL-B154 amendment 13, plan 1.23 D13-1, D13-2):
+-- `flight_law_one.lua` (the speed goal's bound in one function, a take
+-- above 280 km/h stores 280 km/h, the trace field `ol_goal_spd` the card
+-- confirms the export by). No wire field changes; same reason.
+--
+-- `"2026-12-11b"` (BL-B154 amendment 14, plan 1.25 D14-1 to D14-12, Stage 7
+-- slow flight and hover): `flight_law_one.lua` (today's slow-flight content
+-- behind lambda, the pedal line, the speed-up for control, seven trace
+-- fields, `ol_lam` the one the card confirms the export by),
+-- `flight_profile.lua` (the `slow` switch and its constants),
+-- `flight_control.lua` (the speed-up's goal mirrored to the desired state,
+-- `ped_stop_test` reset at a take) and `debug_api.lua` (card 12's keys). No
+-- wire field changes; same reason.
+--
+-- `"2026-12-11c"` (BL-B154 amendment 15, plan 1.26 D15-1 to D15-7, card 12's
+-- fix): `flight_law_one.lua` (the right pedal's stop read through one
+-- function with the seed, a missing stop no pedal content, the speed-up's
+-- fast clauses, the floor's pedal margin, a player's speed-up kept unshared,
+-- the speed and heading plans' release, one sideslip at rest for every
+-- reader, the trace field `ol_beta_use` the card confirms the export by),
+-- `flight_profile.lua` (three constants), `flight_control.lua` (the seam
+-- hands the seed while no stop is learnt) and `debug_api.lua` (three keys).
+-- No wire field changes; same reason.
+--
+-- `"2026-12-15"` (BL-B154 Stage 8, plan 1.28: today's flight law removed):
+-- `flight_control.lua` (no second law, no flag file, a take with no law to
+-- fly refused; the status line loses `fc_law_kind`, `fc_terrain_w_floor`
+-- and `fc_speed_giving`; the trace loses 55 fields), `flight_law_one.lua`
+-- (the `slow` switch gone), `flight_profile.lua` (88 values and
+-- `min_take_ias_kmh` gone) and `debug_api.lua` (one key gone). A wire
+-- change: the status line's fields.
+local EXPORT_SCRIPT_VERSION = "2026-12-15"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 
@@ -323,12 +426,23 @@ core.init(EXPORT_SCRIPT_VERSION)
 -- `plans/flight-lift-vector/plan.md`) loads right before `flight_
 -- control` -- the law reads `flight_profile.ACTIVE` at call time, so
 -- the profile only needs to exist by then, not any earlier.
+-- `flight_signals` and `flight_step_aid` (BL-B154 Stage 0, `plans/flight-
+-- law-one-law/plan.md`) are only ever called by `flight_control`, which
+-- checks each global for nil, so a failed load costs that module alone;
+-- `flight_step_aid` reads its one-shot flag file as it loads. Neither
+-- needs a local here: nothing in this file calls them. `flight_law_one`
+-- (Stage 1) is the same: reached only through `flight_control`'s seam,
+-- which flies it only with the one-law flag file and checks it has all
+-- three functions, so a failed load leaves today's law flying.
 local telemetry = load_module("telemetry")
 local petrovich = load_module("petrovich")
 local sight = load_module("sight")
 local flight_desired = load_module("flight_desired")
 local ai_pilot_wheel = load_module("ai_pilot_wheel")
 local flight_profile = load_module("flight_profile")
+load_module("flight_signals")
+load_module("flight_step_aid")
+load_module("flight_law_one")
 -- Testing aid (`debug_api.lua`, 2026-12-04): before `flight_control`,
 -- which reads `debug_api.ENABLED` at its own load; before `commands`,
 -- which registers its two ops.

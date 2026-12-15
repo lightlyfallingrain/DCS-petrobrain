@@ -57,14 +57,11 @@ carries a `seq` on the (now separate) `flight` channel -- `flight_
 desired`'s own `fd_epoch`/`fd_last_seq` own that staleness floor since
 Stage 3, this field is now a diagnostic echo only.
 
-**`fc_pedal_binding`** (low-speed yaw authority amendment, 2026-11-28,
-`plans/flight-lift-vector/plan.md`, section D/E) is `true` while
-`law_update`'s vertical channel is actively easing the collective
-against the live-learned pedal ceiling (section B) -- the trigger for
-body-layer's "Unable to maintain hover." line
-(`belief/flight_authority.py`'s `decide_pedal_binding_speech`). `None`
-whenever there is no active law (`fc_law == nil`), same posture as
-`fc_in_band_altitude`."""
+**`fc_pedal_binding`** (BL-B154 amendment 14, plan 1.25 D14-8) is `true` on the one law's
+speed-up for control -- the trigger for body-layer's "Unable to maintain hover. Speed six zero."
+line (`belief/flight_authority.py`'s `decide_pedal_binding_speech`). `None` whenever there is no
+active law (`fc_law == nil`), same posture as `fc_in_band_altitude`. (`fc_law_kind`, which told
+the one law from today's, went with today's law at Stage 8, plan 1.28 (2).)"""
 
 from __future__ import annotations
 

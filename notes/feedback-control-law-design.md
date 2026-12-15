@@ -1,5 +1,28 @@
 # Feedback control law design
 
+- **A multi-commit removal (deleting one of two parallel implementations across several commits)
+  needs a recorded behavioural digest from before the first deletion, re-checked bit-for-bit after
+  every commit — not just a before/after test pass.** BL-B154 Stage 8 removed the second of two
+  flight laws over 12 commits spanning ~6600 changed lines; a SHA-256 of every control value
+  written through a scripted frame-loop scenario (take, height/speed/heading changes, a break,
+  hand-back, a second take) was recorded before the first deletion and had to match exactly at the
+  last commit. This catches the thing per-commit unit tests cannot: an accidental one-line
+  behaviour change buried inside a 45-function deletion that happens to leave every *individual*
+  test green (because the deleted law's own tests go with it) while quietly changing what the
+  *surviving* law now does. The gate test itself is proven non-vacuous by mutation (perturbing a
+  surviving constant by 10% must move the digest) — the standing "verify by mutation" check
+  (`[[testing-and-provenance]]`) applied to a hash rather than an assertion.
+
+- **The Lua 5.1 200-local compile-time ceiling this codebase had been escalating toward for
+  months (five successive performance-reviewer memory entries tracking `flight_control.lua`'s main
+  chunk climbing toward 190/200) was relieved not by splitting the module structurally, but by
+  deleting the thing that was growing it.** Extracting the surviving law into its own file
+  (`flight_law_one.lua`) and removing the second law's 30 functions in the same stage dropped the
+  main chunk from 175-176/200 to 134/200 — a bigger relief than any of the splitting proposals on
+  file, because the real pressure was two laws' worth of module-level state living in one chunk,
+  not one law's size alone. Worth checking, before executing a "split this module" backlog item,
+  whether a planned removal elsewhere would relieve the same ceiling for free.
+
 - **A rate term and a position-overlay term look interchangeable until you actually run one.**
   The turn-coordination pedal could have been written either as a second accumulator in the same
   shape as the existing `break_pedal_bias_accum`, or as a position overlay proportional to turn

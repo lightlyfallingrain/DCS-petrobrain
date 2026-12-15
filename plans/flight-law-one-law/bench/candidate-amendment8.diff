@@ -1,0 +1,99 @@
+--- a/aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua
++++ b/aircraft-layer/dcs-export/Petrobrain/flight_law_one.lua
+@@ -815,6 +815,18 @@
+ -- `lift_per_vs_rotor` + `lift_per_vs_wing_per_kmh` x IAS, bounded to
+ -- `lift_per_vs_min`..`lift_per_vs_max`. 0 for a missing or non-finite speed:
+ -- never read at a stand-in speed.
++function M.beta_rest_fn(ias_kmh, cfg)
++    if not finite(ias_kmh) or (cfg.beta_rest_a or 0.0) == 0.0 and (cfg.beta_rest_b or 0.0) == 0.0 then
++        return nil
++    end
++    local v = clamp(ias_kmh, cfg.beta_rest_v_lo_kmh, cfg.beta_rest_v_hi_kmh)
++    local f = cfg.beta_rest_a / (v * v) + cfg.beta_rest_b
++    if not finite(f) then
++        return nil
++    end
++    return f
++end
++
+ function M.lift_per_vs(ias_kmh, cfg)
+     if not finite(ias_kmh) then
+         return 0.0
+@@ -1020,9 +1032,18 @@
+     -- other (1.17 (3), D7-1), so the steered heading is the nose's and the take
+     -- moves nothing. With the sideslip missing it starts at zero, and the
+     -- first good reading joins at the fade rate.
+-    local beta_rest, beta_off = 0.0, 0.0
++    local beta_rest, beta_off, beta_trim = 0.0, 0.0, 0.0
++    local beta_fn = M.beta_rest_fn(inp.ias_kmh, cfg) or 0.0
+     if inp.beta ~= nil then
+-        beta_rest = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
++        local beta = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
++        local at_rest = inp.psi_dot ~= nil and math.abs(inp.psi_dot) < profile.turn_settle_deg_s
++            and inp.ball ~= nil and math.abs(inp.ball - profile.ball_centre) < cfg.beta_rest_ball
++            and inp.phi ~= nil and math.abs(inp.phi) < limits.takeover_level_bank_deg
++        if at_rest or cfg.beta_take_mode == "measured" or M.beta_rest_fn(inp.ias_kmh, cfg) == nil then
++            beta_trim = beta - beta_fn
++        end
++        beta_rest = beta_fn + beta_trim
++        beta_off = beta - beta_rest
+     end
+     local state = {
+         kind = "one",
+@@ -1057,6 +1078,8 @@
+         -- The steered heading's sideslip at rest, the offset in use and the
+         -- time since a good sideslip reading (1.14 (3); Co-moving Fields).
+         beta_rest = beta_rest,
++        beta_trim = beta_trim,
++        beta_fn = beta_fn,
+         beta_off = beta_off,
+         beta_age = 0.0,
+         beta_rejoin = inp.beta == nil,
+@@ -1134,6 +1157,10 @@
+         return nil
+     end
+     local fade = cfg.beta_fade_deg_s * dt
++    local fn_now = M.beta_rest_fn(inp.ias_kmh, cfg)
++    if fn_now ~= nil then
++        nx.beta_fn = fn_now
++    end
+     if inp.beta ~= nil then
+         local beta = clamp(inp.beta, -cfg.beta_max_deg, cfg.beta_max_deg)
+         local nose_at_rest = inp.psi_dot ~= nil and math.abs(inp.psi_dot) < profile.turn_settle_deg_s
+@@ -1142,8 +1169,9 @@
+             and math.abs(inp.phi) < limits.takeover_level_bank_deg
+         then
+             local k = math.min(1.0, dt / cfg.beta_rest_tau_s)
+-            nx.beta_rest = nx.beta_rest + (beta - nx.beta_rest) * k
++            nx.beta_trim = nx.beta_trim + (beta - nx.beta_fn - nx.beta_trim) * k
+         end
++        nx.beta_rest = nx.beta_fn + nx.beta_trim
+         local target = beta - nx.beta_rest
+         if nx.beta_rejoin then
+             nx.beta_off = approach(nx.beta_off, target, fade)
+--- a/aircraft-layer/tests/one_law_toy.lua
++++ b/aircraft-layer/tests/one_law_toy.lua
+@@ -165,10 +165,12 @@
+     if opts.yaw ~= nil then
+         local y = {}
+         for k, v in pairs(opts.yaw) do y[k] = v end
+-        y.psi = (p.psi - y.rest) % 360.0
++        if y.rest_of ~= nil then y.rest = y.rest_of(p.V * 3.6) end
++        local b0 = y.beta0 or y.rest
++        y.psi = (p.psi - b0) % 360.0
+         y.r = 0.0
+-        y.beta = y.rest
+-        y.d0 = -p.ck.d
++        y.beta = b0
++        y.d0 = -p.ck.d + y.n_b * (b0 - y.rest) / y.n_d
+         y.c0 = c
+         p.yaw = y
+     end
+@@ -193,6 +195,7 @@
+ -- The pedal-moved nose after one law step `dt` (see the header).
+ local function step_yaw(p, dt)
+     local y = p.yaw
++    if y.rest_of ~= nil then y.rest = y.rest_of(p.V * 3.6) end
+     y.beta = wrap180(p.psi - y.psi)
+     local r_dot = y.n_b * (y.beta - y.rest) - y.n_r * y.r
+         + y.n_d * ((-p.ck.d) - y.d0) - y.kap * y.n_d * (p.ck.c - y.c0)

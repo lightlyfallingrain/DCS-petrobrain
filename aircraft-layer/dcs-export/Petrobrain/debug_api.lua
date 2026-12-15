@@ -54,7 +54,11 @@ endpoints:
   `flight_profile.ACTIVE` (the law's gains, rates and limits) to a
   finite number, for experiments; `{"reset": true}` restores every
   changed key. Changed keys are restored at `LuaExportStop` too, so a
-  change never outlives the mission it was made in.
+  change never outlives the mission it was made in. A key `one_law__NAME`
+  sets `NAME` in the one law's own block (BL-B154): only the names in
+  `ONE_LAW_KEYS`, each inside its bounds; and the one name in
+  `ONE_LAW_SHARED_KEYS` (`routine_climb_rate_mps`), which is the
+  profile's own top-level value, bounded the same way.
 
 Every op answers on the collector feed as `{"dbg_ack": "<text>"}` so the
 caller can see whether it was taken and why not.
@@ -321,6 +325,120 @@ function M.pulse_state()
     return pulse.axis, pulse.offset
 end
 
+-- The one law's settings (`profile.one_law`, BL-B154 plan 1.14) that may be
+-- set in flight with a key `one_law__NAME`: only these, each inside the
+-- plan's own range for it (sane values; `plans/flight-law-one-law/plan.md`
+-- 1.6, 1.7, 1.12, 1.14, 1.15). `k_ball_pedal`'s range is a first cut (the
+-- plan names none); the pedals' own 0.8 /s bound applies on top.
+-- `turn_ped_scale` and `bank_lead_share` reach 0, which is off and flies as
+-- card 1 did (1.15 (4)); `speed_accel_cap_mps2` tops out at today's 1.4;
+-- `lift_per_vs_scale` 0 is off and flies as card 2 did (1.16 (4), D6-5);
+-- `accel_age_s` and `speed_trail_s` 0 fly the law of 1.16 (1.17 (3), D7-4),
+-- and the card changes them only in a hold.
+local ONE_LAW_KEYS = {
+    k_rate_pitch = { 1.0, 2.5 },
+    k_rate = { 2.0, 6.0 },
+    stick_rate_max = { 1.0, 2.0 },
+    w_pitch = { 0.3, 1.5 },
+    w_roll = { 0.3, 1.5 },
+    gen_end_share = { 1.0, 4.0 },
+    lead_wait_from = { 0.5, 0.9 },
+    k_ball_pedal = { 0.1, 1.0 },
+    rho_d_scale = { 0.5, 2.0 },
+    beta_rest_tau_s = { 3.0, 10.0 },
+    turn_ped_scale = { 0.0, 1.5 },
+    turn_ped_lead_s = { 0.0, 1.5 },
+    bank_lead_share = { 0.0, 1.5 },
+    beta_rest_ball = { 0.005, 0.05 },
+    speed_accel_cap_mps2 = { 0.5, 1.4 },
+    lead_height_m = { 2.0, 10.0 },
+    lift_per_vs_scale = { 0.0, 2.0 },
+    lift_ahead_s = { 0.0, 0.8 },
+    accel_age_s = { 0.0, 0.4 },
+    speed_trail_s = { 0.0, 2.0 },
+    -- Amendment 9 (plan 1.19 (3)): the stage's switch (1 on, 0 the law as
+    -- built) and its three values.
+    ground_ahead = { 0, 1 },
+    ground_rise_share = { 0.25, 1.0 },
+    ground_rate_ahead_s = { 0.5, 4.0 },
+    ground_need_lag_s = { 0.0, 2.0 },
+    -- Amendment 10 (plan 1.20 (3)): the ground's switch (1 on, 0 the law of
+    -- 1.19) and its slowing pace and time; the pedals' switch (1 on, 0 the
+    -- yaw before amendment 10, card 9 rows 1 and 2) and its two gains (both
+    -- 0 is the ball loop). `climb_sane_max_mps` is a sane-values ceiling,
+    -- not a value to fly with (U95), so it is not here; nor are D10-6's two
+    -- (parked, U94).
+    ground_perf = { 0, 1 },
+    perf_slow_accel_mps2 = { 0.8, 2.5 },
+    ground_slow_time_s = { 5.0, 20.0 },
+    slip_pedals = { 0, 1 },
+    k_slip_pedal = { 0.0, 0.03 },
+    k_slip_pedal_p = { 0.0, 0.03 },
+    -- Amendment 12a (plan 1.22 D12-12): the two switches (0 off) and the
+    -- best-climb speed and the lift's span, each in its in-flight range.
+    speed_lift = { 0, 1 },
+    climb_by_speed = { 0, 1 },
+    best_climb_kmh = { 120.0, 150.0 },
+    lift_span_mps = { 0.5, 4.0 },
+    -- Amendment 14 (plan 1.25 D14-11), card 12: the pedal line, the
+    -- speed-up for control, the hover turn's acceleration, and the testing
+    -- aid `ped_stop_test` (the right stop read nearer than learnt; a take
+    -- sets it back to 0).
+    k_ped = { 2.0, 8.0 },
+    ped_fade_to_kmh = { 70.0, 100.0 },
+    yaw_out_s = { 0.5, 2.0 },
+    yaw_out_heading_deg = { 3.0, 10.0 },
+    yaw_up_accel_mps2 = { 1.0, 2.5 },
+    hover_yaw_accel_deg_s2 = { 2.0, 8.0 },
+    ped_stop_test = { 0.0, 0.15 },
+    -- Amendment 15 (plan 1.26 D15-7), card 12: the fast clauses' time, the
+    -- pedal margin the floor may spend (U107) and the sideslip-at-rest blend
+    -- (U108; 0 is the law of amendment 14).
+    yaw_out_fast_s = { 0.0, 1.0 },
+    ped_margin_floor = { 0.0, 0.05 },
+    slip_rest_blend = { 0, 1 },
+    -- Amendment 16 (plan 1.27 D16-6, breaks), card 13: the break's own
+    -- clearance, loss, arrest and spare switch, and the testing aid
+    -- `lift_short_test` (the collective's top read lower, provoking a power
+    -- shortage; a take sets it back to 0).
+    break_clear_agl_m = { 50.0, 200.0 },
+    break_loss_max_m = { 50.0, 200.0 },
+    break_arrest_mps2 = { 0.5, 3.0 },
+    break_spare = { 0, 1 },
+    lift_short_test = { 0.0, 0.4 },
+}
+
+-- The one value the one law reads from the profile's own top level that a
+-- card sets in flight (card 9 row 3, 2026-12-07: the height row's climb):
+-- `one_law__routine_climb_rate_mps` names `profile.routine_climb_rate_mps`.
+-- It is one number with several readers: the height plan's climb, the
+-- ground line and the floor's line (1.19 D9-2), D9-6's speed the ground
+-- allows and D10-1's routine end all move with it (and today's law reads
+-- it too). Bounds, a first cut: 4 m/s is half the shipped 8; 15 m/s is
+-- above the 8.5 to 10.5 m/s flown (sortie 10) and under
+-- `climb_sane_max_mps` 25.
+local ONE_LAW_SHARED_KEYS = {
+    routine_climb_rate_mps = { 4.0, 15.0 },
+    -- Amendment 14 (plan 1.25 D14-11, card 12): today's hover yaw loop and
+    -- drift hold, which the one law reads near hover (and today's law too).
+    -- Bounds, first cuts: a third to three times the shipped 0.03 and 0.3.
+    k_yaw_rate_i = { 0.01, 0.09 },
+    k_drift_hold = { 0.1, 0.9 },
+}
+
+-- The table and field a profile key names: `one_law__NAME` is
+-- `profile.one_law.NAME`, any other key the profile's own field.
+local function profile_slot(profile, key)
+    local sub = string.match(key, "^one_law__([%a_][%w_]*)$")
+    if sub ~= nil then
+        if ONE_LAW_SHARED_KEYS[sub] ~= nil then
+            return profile, sub, ONE_LAW_SHARED_KEYS[sub]
+        end
+        return profile.one_law, sub, ONE_LAW_KEYS[sub]
+    end
+    return profile, key
+end
+
 local function restore_profile()
     local profile = flight_profile ~= nil and flight_profile.ACTIVE or nil
     if profile == nil then
@@ -329,7 +447,10 @@ local function restore_profile()
     end
     local n = 0
     for key, value in pairs(profile_saved) do
-        profile[key] = value
+        local tbl, field = profile_slot(profile, key)
+        if tbl ~= nil then
+            tbl[field] = value
+        end
         n = n + 1
     end
     profile_saved = {}
@@ -356,7 +477,19 @@ function M.handle_profile_command(data, t)
         ack("profile refused: key must be a plain name")
         return
     end
-    if type(profile[key]) ~= "number" then
+    local tbl, field, bounds = profile_slot(profile, key)
+    if field ~= key then
+        if tbl == nil or bounds == nil then
+            ack("profile refused: " .. key .. " is not a settable one-law setting")
+            return
+        end
+        if not finite(value) or value < bounds[1] or value > bounds[2] then
+            ack(string.format("profile refused: %s must be from %s to %s",
+                key, tostring(bounds[1]), tostring(bounds[2])))
+            return
+        end
+    end
+    if type(tbl[field]) ~= "number" then
         ack("profile refused: " .. key .. " is not a number setting of the active profile")
         return
     end
@@ -365,10 +498,10 @@ function M.handle_profile_command(data, t)
         return
     end
     if profile_saved[key] == nil then
-        profile_saved[key] = profile[key]
+        profile_saved[key] = tbl[field]
     end
-    local old = profile[key]
-    profile[key] = value
+    local old = tbl[field]
+    tbl[field] = value
     ack(string.format("profile set: %s %s -> %s at t=%.3f (original %s)",
         key, tostring(old), tostring(value), t or -1, tostring(profile_saved[key])))
 end

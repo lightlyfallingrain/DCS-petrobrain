@@ -60,6 +60,9 @@ tools/flight_test.py "$@"; }`); a command held in a variable does not split into
     pedals + = right yaw, collective + = up. The tool converts the collective's inverted command domain.
   - `spooldown [--eng 82] [--raise 0.4] [--ramp R]`: collective low until the engines spool down, then a
     raise.
+- **One-law values in flight** (BL-B154): `law KEY VALUE` sets one of the one law's listed values
+  (`debug_api.lua`'s `ONE_LAW_KEYS`, each bounded to the plan's range), `law reset` restores them all;
+  each is marked in events.jsonl, and the mission's stop restores them too.
 - **Guard**: during every manoeuvre, nose beyond ±30°, bank beyond 60°, sinking faster than 15 m/s, under
   300 m AGL or under 60 km/h ends it: every hold is handed back to the law (ramped, 1 s) and the command
   exits 3. **Stop the sequence then** and tell the user what happened before anything else.
