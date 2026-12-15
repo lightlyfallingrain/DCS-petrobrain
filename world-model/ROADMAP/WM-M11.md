@@ -2,7 +2,7 @@
 
 - [ ] **WM-M11 — RESCOPED 2026-10-16 and 2026-12-03: Stages 1 (the LOS primitive's provenance), 2
   (the stored vertical error) and 4 (build time) are REJECTED; Stages 3 and 5 stand. Filed 2026-10-05,
-  Stage 3 done 2026-12-08 (`feature/wm-m11-stage3`, merged as `d817ec45`), Stage 5 not started.** #status/open · **queued after `[[BL-B150]]`, ahead of `[[BL-B144]]`** (user, 2026-12-03)
+  Stage 3 done 2026-12-08 (`feature/wm-m11-stage3`, merged as `d817ec45`), Stage 5 items 2+3 done 2026-12-16 (`feature/wm-m11-stage5-read-guards`, merged as `ad4a1cd2`); items 1 and 4 not started.** #status/open · **queued after `[[BL-B150]]`, ahead of `[[BL-B144]]`** (user, 2026-12-03)
 
   **Stage 3 done 2026-12-08.** Both standing items shipped: `idx_feature_kind` + `feature.name_ascii`
   (`SCHEMA_VERSION` 3 → 4) and `find_place_by_name`'s SQL-side `instr()` prefilter with
@@ -192,6 +192,14 @@
     says makes it redundant.
 
   **Stage 5 — the fix-now security items that are not about provenance.**
+  **Items 2 and 3 done 2026-12-16**, merged `ad4a1cd2`, user-scoped to these two and to "only if
+  no model rebuild is needed" (none was: the four local stores are at `SCHEMA_VERSION` 4). New
+  `store.schema.open_store_read_only` (read-only URI + `check_schema_version`) is the open path for
+  the API's single- and multi-theatre modes, `build.pipeline.open_region_db` and body-layer's
+  `open_world_model`; body-layer's mission switch and startup guard treat a version mismatch like an
+  unbuilt store. **Merged without Reviewer, Security or DoD by user direction** (*"merge as is"*)
+  after the Reviewer agent was stopped by the model's safety filter; checks and fast tests passed in
+  both subprojects. Items 1 (`.routes` plausibility fallback) and 4 (`--srtm-grid-spacing-m`) remain.
   - **A `.routes` route failing its own `_directions_plausible` check increments a counter and
     falls through** (`query/routes.py:160-174`), becoming a `confidence={"geometry":"high"},
     position_uncertainty_m=0.0` road. `store/container.py:51-59` documents that this already
