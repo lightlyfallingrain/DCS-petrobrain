@@ -94,15 +94,14 @@ def test_every_take_is_the_one_laws_for_the_whole_take() -> None:
     the one law's again (until Stage 8 it was today's law under `min_take_ias_kmh`)."""
     reports = _reports(_TAKE_AT_200_THEN_SLOW)
     init, update, outputs, status = reports["R1"]
-    assert (init, module._field(status, "fc_law_kind")) == ("1", "one")
+    assert (init, module._field(status, "fc_mode")) == ("1", "active")
     assert int(update) > 0 and int(outputs) > 0
     init, update2, _, status = reports["R2"]
-    assert module._field(status, "fc_law_kind") == "one"
+    assert (init, module._field(status, "fc_mode")) == ("1", "active")
     assert int(update2) > int(update)
-    # A release clears the kind with the law state.
-    assert module._field(reports["R3"][3], "fc_law_kind") is None
+    assert module._field(reports["R3"][3], "fc_mode") == "off"
     init, update4, _, status = reports["R4"]
-    assert (init, module._field(status, "fc_law_kind")) == ("2", "one")
+    assert (init, module._field(status, "fc_mode")) == ("2", "active")
     assert int(update4) > int(update2)
 
 
@@ -228,14 +227,13 @@ def test_the_one_law_flies_a_take_through_the_seam() -> None:
     out = _one_law_lines("")
     all_finite, n_writes = out["W"].split()
     assert all_finite == "true" and int(n_writes) == 4 * 90
-    assert module._field(out["R1"], "fc_law_kind") == "one"
     assert module._field(out["R1"], "fc_mode") == "active"
 
 
 def test_the_one_law_hands_back_through_the_existing_release() -> None:
     """Section 3, U71: the nose beyond 30 deg hands back in the same law step through
     `release_take`, with the threshold's own reason (which `flight_desired` turns into the
-    urgent line's cause), and the law state and its kind are cleared with it."""
+    urgent line's cause)."""
     out = _one_law_lines(
         """
 pitch_rad = math.rad(31.0)
@@ -246,7 +244,6 @@ report("R2", 3.8)
     status = out["R2"]
     assert module._field(status, "fc_mode") == "off"
     assert module._field(status, "fc_release_reason") == "handback_nose"
-    assert module._field(status, "fc_law_kind") is None
 
 
 def test_the_one_laws_trace_fields_close_its_trace_lines() -> None:

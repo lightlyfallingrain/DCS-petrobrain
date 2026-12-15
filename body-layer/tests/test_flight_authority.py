@@ -262,7 +262,10 @@ class TestDecidePedalBindingSpeech:
     """Low-speed yaw authority amendment (2026-11-28,
     `plans/flight-lift-vector/plan.md`, section E) -- mirrors `TestDecide
     FlightSpeech`'s own edge-watch shape, on `FlightControlState.pedal_
-    binding` rather than `FlightAuthorityState.mode_n`."""
+    binding` rather than `FlightAuthorityState.mode_n`. The cases of today's law's silence above
+    the hover boundary (debug 2026-11-29, defect 3: "nothing" at cruise) went with that law at
+    BL-B154 Stage 8; the one law's speed-up fires only under 60 km/h IAS, and its wording above
+    the boundary is `TestSpeedUpForControlSpeech`'s."""
 
     def test_no_sample_on_either_side_is_a_no_op(self) -> None:
         assert (
@@ -301,32 +304,12 @@ class TestDecidePedalBindingSpeech:
         assert decision.says == "Unable to maintain hover."
         assert decision.urgent is False
 
-    def test_a_rising_edge_at_cruise_speed_is_silent(self) -> None:
-        """Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-
-        29.md`, defect 3): the sortie spoke this line twice at
-        ~188 km/h cruise -- the user's own answer was "nothing"."""
-        prev = FlightControlState(pedal_binding=False, measured_ground_speed=188.0)
-        new = FlightControlState(pedal_binding=True, measured_ground_speed=188.0)
-        assert decide_pedal_binding_speech(prev, new) is None
-
     def test_a_rising_edge_with_no_measured_ground_speed_is_silent(self) -> None:
         """Unknown ground speed is the safe default -- silence, not a
         guess at whether this is the low-speed regime the line is
         scoped to."""
         prev = FlightControlState(pedal_binding=False, measured_ground_speed=None)
         new = FlightControlState(pedal_binding=True, measured_ground_speed=None)
-        assert decide_pedal_binding_speech(prev, new) is None
-
-    def test_a_rising_edge_right_at_the_threshold_is_silent(self) -> None:
-        """`>=` excludes the boundary itself -- `PEDAL_BINDING_SPEECH_
-        MAX_KMH` is where the low-speed regime ENDS, not a value still
-        inside it."""
-        prev = FlightControlState(
-            pedal_binding=False, measured_ground_speed=PEDAL_BINDING_SPEECH_MAX_KMH
-        )
-        new = FlightControlState(
-            pedal_binding=True, measured_ground_speed=PEDAL_BINDING_SPEECH_MAX_KMH
-        )
         assert decide_pedal_binding_speech(prev, new) is None
 
     def test_a_rising_edge_with_high_ias_but_low_ground_speed_still_speaks(
@@ -926,21 +909,16 @@ def test_handover_ack_timeout_exceeds_accept_window_with_margin() -> None:
 
 class TestSpeedUpForControlSpeech:
     """BL-B154 amendment 14 (`plans/flight-law-one-law/plan.md` 1.25 D14-8, U104, test (cv)):
-    with the one law the `pedal_binding` rising edge is the speed-up for control, said once
-    with the speed it now flies; today's law keeps its line and its silence above the hover
-    boundary."""
+    the `pedal_binding` rising edge is the one law's speed-up for control, said once with the
+    speed it now flies. Since Stage 8 (plan 1.28 (2)) this is the only wording."""
 
     @staticmethod
     def _pair(
-        ground: float | None, law_kind: str | None = "one"
+        ground: float | None,
     ) -> tuple[FlightControlState, FlightControlState]:
         return (
-            FlightControlState(
-                pedal_binding=False, measured_ground_speed=ground, law_kind=law_kind
-            ),
-            FlightControlState(
-                pedal_binding=True, measured_ground_speed=ground, law_kind=law_kind
-            ),
+            FlightControlState(pedal_binding=False, measured_ground_speed=ground),
+            FlightControlState(pedal_binding=True, measured_ground_speed=ground),
         )
 
     def test_in_the_hover_it_says_the_hover_line_with_the_speed(self) -> None:
@@ -975,14 +953,6 @@ class TestSpeedUpForControlSpeech:
         decision = decide_pedal_binding_speech(prev, new, goal)
         assert decision is not None
         assert decision.says == "Unable to maintain hover."
-
-    def test_todays_law_keeps_its_line_and_its_silence(self) -> None:
-        for kind in ("rules", None):
-            prev, new = self._pair(10.0, kind)
-            decision = decide_pedal_binding_speech(prev, new, 60.0)
-            assert decision is not None and decision.says == "Unable to maintain hover."
-            prev, new = self._pair(188.0, kind)
-            assert decide_pedal_binding_speech(prev, new, 60.0) is None
 
 
 class _GapClient:

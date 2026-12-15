@@ -443,13 +443,6 @@ local OUTPUT_RATE_LIMIT_PER_S = 4.0
 -- toy-plant tests can drive it with no DCS mock at all.
 local fc_law = nil
 
--- BL-B154 (`plans/flight-law-one-law/plan.md`, section 5): which law
--- flies this take, "rules" (today's) or "one", chosen once at the take
--- and never swapped in the air. Cleared with `fc_law` at every site that
--- clears it, so a state of one kind never reaches the other kind's
--- functions (Co-moving Fields).
-local fc_law_kind = nil
-
 -- BL-16 lift-vector law, Stage LV-1 fix (review-lv1.md, required fix 1)
 -- -- the model-time `law_update` last actually ran, in DCS model time
 -- (never wall clock), so `law_update` can be gated to `profile.law_hz`
@@ -2038,7 +2031,8 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         tostring(l.dbg_k_stick_stay), tostring(l.dbg_k_stick_fade),
         tostring(l.dbg_u_c_lag_s), tostring(l.dbg_u_c_rate_want))
     -- BL-B154 Stage 0 (`plans/flight-law-one-law/plan.md`, section 7),
-    -- appended at the END again: which law flies (`nil` with none), the
+    -- appended at the END again: `law=one` while he flies (`nil` with none;
+    -- logs from before Stage 8 also say `rules`), the
     -- last frame's dt and the frames since the previous line (the frame
     -- rate), the measured speeds and heights, body rates (deg/s, `pb`
     -- roll, `qb` pitch, `rb` yaw, heading-increasing positive), the
@@ -2062,7 +2056,7 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         .. "qd=%s pd=%s rd=%s au_lift=%s n_hat=%s aoa_hat=%s "
         .. "cf_p=%s cf_r=%s cf_c=%s cf_y=%s rpm=%s rpm_rate=%s eng=%s "
         .. "sa=%s sa_axis=%s sa_off=%s",
-        tostring(fc_law_kind), num(est.frame_dt), tostring(est.trace_frames),
+        law ~= nil and "one" or "nil", num(est.frame_dt), tostring(est.trace_frames),
         num(raw.m_ias), num(raw.m_tas), num(raw.m_agl),
         raw.pos_valid and num(raw.pos_u) or "nil", num(raw.psi_deg),
         ang_ok and num(raw.p_deg_s) or "nil", ang_ok and num(raw.q_deg_s) or "nil",
@@ -2075,7 +2069,7 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         tostring(sa_phase), tostring(sa_axis), tostring(sa_off))
     -- BL-B154 Stage 1, appended at the END while the one law flies: its own
     -- fields (`flight_law_one.trace_fields`).
-    if fc_law_kind == "one" and law ~= nil and flight_law_one ~= nil
+    if law ~= nil and flight_law_one ~= nil
         and type(flight_law_one.trace_fields) == "function"
     then
         local ok, fields = pcall(flight_law_one.trace_fields, law)
@@ -2316,13 +2310,12 @@ end
 
 -- The seam's own call to `law_break_roll_out` above: gated on "still the
 -- break's own" (`fc_break_stamp_alt` still equals `fc_applied_stamp_alt`,
--- i.e. no height was spoken during the break), and on reaching this
--- call at all, the one law only. Writes the result to both `fc_law` and
+-- i.e. no height was spoken during the break). Writes the result to both `fc_law` and
 -- `flight_desired`, in the same frame, stamp taken as applied; clears
 -- `fc_break_stamp_alt` either way, since the break is ending regardless
 -- of whether the re-aim itself fires.
 local function seam_break_roll_out(measured)
-    if fc_law_kind ~= "one" or fc_law == nil then
+    if fc_law == nil then
         return
     end
     local still_ours = fc_break_stamp_alt ~= nil and fc_break_stamp_alt == fc_applied_stamp_alt
@@ -2431,7 +2424,7 @@ local function apply_desired_changes_to_law(measured_true_deg, ias_now_kmh, meas
     -- unless this same command is itself a break (`goal.turn_rate_deg_s`
     -- set), which takes the height he has now via the branch above
     -- instead. Read before `law_apply_goal` clears `rate_override_deg_s`.
-    local break_ending_by_command = fc_law_kind == "one" and fc_law.rate_override_deg_s ~= nil
+    local break_ending_by_command = fc_law.rate_override_deg_s ~= nil
         and (goal.turn ~= nil or goal.heading_deg ~= nil) and goal.turn_rate_deg_s == nil
     fc_law = law_apply_goal(fc_law, goal, fc_limits, flight_profile.ACTIVE)
     if break_ending_by_command then
@@ -2638,7 +2631,6 @@ local function request_release(seq)
     -- `on_stop`/the self-arm branches below.
     fc_last_stowed_pilot_capture = nil
     fc_law = nil
-    fc_law_kind = nil
     fc_law_last_update_t = nil
     fc_law_deferred_last_frame = false
     fc_last_command = nil
@@ -2824,7 +2816,6 @@ local function release_take(reason)
     fc_release_reason = reason
     fc_refuse_cause = nil
     fc_law = nil
-    fc_law_kind = nil
     fc_break_stamp_alt = nil
     fc_law_last_update_t = nil
     fc_law_deferred_last_frame = false
@@ -2960,7 +2951,6 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         local seed, desired_at_take = build_take_seed(measured.psi_deg)
         -- BL-B154 Stage 8 (plan 1.28 (2)): every take is the one law's; a
         -- take with no law to fly was refused by `check_unpark_preconditions`.
-        fc_law_kind = "one"
         local one_cfg = flight_profile.ACTIVE.one_law
         -- The testing aid `one_law.ped_stop_test` (plan 1.25 D14-11) never
         -- outlives a take.
@@ -2990,9 +2980,9 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
                 seat = safe_call(ai_pilot_wheel.player_seat)
             end
             debug_log(string.format(
-                "flight take t=%.3f law=%s origin=%s player_seat=%s source=%s "
+                "flight take t=%.3f origin=%s player_seat=%s source=%s "
                 .. "captured p=%s r=%s c=%s y=%s command p=%s r=%s c=%s y=%s args %s",
-                t, tostring(fc_law_kind),
+                t,
                 tostring(fc_take_origin), tostring(seat), tostring(fc_capture_source),
                 tostring(fc_captured.pitch), tostring(fc_captured.roll),
                 tostring(fc_captured.collective), tostring(fc_captured.pedals),
@@ -3042,7 +3032,7 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
     -- Amendment 16 (plan 1.27 D16-1): the IAS fallback, read only when
     -- there is no stored speed goal at all.
     apply_desired_changes_to_law(measured.psi_deg,
-        (fc_law_kind == "one" and measured.ias_valid) and measured.ias_mps * 3.6 or nil,
+        measured.ias_valid and measured.ias_mps * 3.6 or nil,
         measured)
     -- BL-16 lift-vector law (plan, section A): "the law must not feed
     -- un-primed values... if the estimator is not primed, the law
@@ -3117,7 +3107,7 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         fc_debug_law_update_count = fc_debug_law_update_count + 1
         -- BL-B154 (plan section 3, U71, U73): the one law's hand-back, in
         -- the same step, through the existing release and its urgent line.
-        if fc_law_kind == "one" and fc_law.handback_reason ~= nil then
+        if fc_law.handback_reason ~= nil then
             release_take(fc_law.handback_reason)
             return
         end
@@ -3126,7 +3116,7 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         -- The same value goes to the desired state in the same frame (the
         -- status, the readback and an unpark carry it), its stamp taken as
         -- applied so the next frame does not apply it back.
-        if fc_law_kind == "one" and fc_law.speed_up_now and flight_desired ~= nil
+        if fc_law.speed_up_now and flight_desired ~= nil
             and law_is_finite(fc_law.speed_goal_mps)
         then
             safe_call(function()
@@ -3320,8 +3310,7 @@ local function run_flight_control(t)
         -- session's shaper/integrator state.
         fc_last_stowed_pilot_capture = nil
         fc_law = nil
-        fc_law_kind = nil
-        fc_break_stamp_alt = nil
+            fc_break_stamp_alt = nil
         fc_law_last_update_t = nil
         fc_law_deferred_last_frame = false
         fc_last_command = nil
@@ -3349,8 +3338,7 @@ local function run_flight_control(t)
             fc_mode = "armed"
             fc_last_stowed_pilot_capture = nil
             fc_law = nil
-            fc_law_kind = nil
-            fc_break_stamp_alt = nil
+                    fc_break_stamp_alt = nil
             fc_law_last_update_t = nil
             fc_law_deferred_last_frame = false
             fc_last_command = nil
@@ -3568,8 +3556,6 @@ local function push_flight_control_state(t)
         -- (section 1), not a second copy here.
         .. ',"fc_take_origin":' .. text_or_null(fc_take_origin)
         .. ',"fc_takeover_mode":' .. text_or_null(fc_takeover_mode)
-        -- BL-B154: which law flies this take, "rules" or "one"; null with none.
-        .. ',"fc_law_kind":' .. text_or_null(fc_law_kind)
         .. ',"fc_measured_heading":' .. fmt_num_or_null(measured_heading)
         .. ',"fc_measured_altitude":' .. fmt_num_or_null(measured_altitude)
         .. ',"fc_measured_speed":' .. fmt_num_or_null(measured_speed)
@@ -3609,14 +3595,12 @@ local function push_flight_control_state(t)
         .. ',"fc_floor_eff_m":' .. fmt_num_or_null(fc_floor_eff_m)
         .. ',"fc_terrain_n":' .. tostring(fc_terrain_n)
         .. ',"fc_terrain_age_s":' .. fmt_num_or_null(fc_terrain_age_s)
-        .. ',"fc_terrain_w_floor":' .. fmt_num_or_null(fc_law and fc_law.dbg_terrain_w_floor)
         .. ',"fc_terrain_binding":' .. bool_or_null(fc_law and fc_law.terrain_binding)
         -- Floor protection -- needed means needed (2026-11-28) --
         -- beyond the plan's own text, same posture as `fc_terrain_
         -- binding`/`fc_pedal_binding` below, added so the live cards
         -- can watch the new mechanism without reading the trace log.
         .. ',"fc_floor_binding":' .. bool_or_null(fc_law and fc_law.floor_binding)
-        .. ',"fc_speed_giving":' .. bool_or_null(fc_law and ((fc_law.dbg_shortfall or 0.0) > 0.0))
         -- Low-speed yaw authority amendment, section D -- `fc_pedal_
         -- binding` (same `bool_or_null` wiring as `fc_terrain_binding`)
         -- and the two live-learned ceilings, so a flight can be checked
@@ -3665,7 +3649,6 @@ local function on_stop()
     fc_pedal_ceiling = {}
     fc_capture_seat = nil
     fc_law = nil
-    fc_law_kind = nil
     fc_law_last_update_t = nil
     fc_law_deferred_last_frame = false
     fc_last_command = nil
