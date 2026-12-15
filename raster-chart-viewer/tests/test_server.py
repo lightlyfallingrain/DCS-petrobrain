@@ -699,6 +699,26 @@ def test_create_sheet_second_create_ignores_a_different_terrain_field(
     assert second["fit"]["confidence"] == created["fit"]["confidence"]
 
 
+def test_list_sheets_invalid_key_is_400(hq_server: RasterChartViewerServer) -> None:
+    """Optional refinement, RC-5 review round 1: parity with the
+    already-tested mission-layers routes' own malformed-key check --
+    `_handle_list_sheets` runs the same `is_valid_mission_key` guard."""
+    status, _body = _get_json(hq_server, "/api/v1/missions/not-hex/sheets")
+    assert status == 400
+
+
+def test_create_sheet_invalid_key_is_400(hq_server: RasterChartViewerServer) -> None:
+    """Same parity as test_list_sheets_invalid_key_is_400, for
+    `_handle_create_sheet`'s own identical guard."""
+    status, _body = _request(
+        hq_server,
+        "POST",
+        "/api/v1/missions/not-hex/sheets",
+        body={"name": "x", "terrain": "Syria"},
+    )
+    assert status == 400
+
+
 # --- Kneeboard sync: mission chart layers (plan Stage 2) -------------------
 
 _LAYERS_KEY = "bbbbbbbbbbbb"

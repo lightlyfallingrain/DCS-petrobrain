@@ -473,6 +473,10 @@ class SheetStore:
     (atomic `os.replace`)."""
 
     def __init__(self, key: str, terrain: str, fit: ChartFit, state_path: Path) -> None:
+        # Not read back anywhere yet (optional refinement, RC-5 review round 1) -- kept on the
+        # instance rather than discarded because the caller (server.py) already has it and a
+        # future log/debug message naming which mission key a store's error belongs to would
+        # want it without re-deriving from `state_path`'s filename.
         self._key = key
         self._terrain = terrain
         self._fit = fit

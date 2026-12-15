@@ -441,6 +441,9 @@ class MissionLayerStore:
     gives."""
 
     def __init__(self, key: str, state_path: Path) -> None:
+        # Same posture as sheets.SheetStore's own `_key` (RC-5 review round 1, optional
+        # refinement): not read back anywhere yet, kept for a future log/debug need rather than
+        # discarded, since the caller (server.py) already has it to hand.
         self._key = key
         self._state_path = state_path
         self._lock = threading.Lock()

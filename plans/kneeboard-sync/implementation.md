@@ -131,3 +131,115 @@ raster-chart-viewer/ (the only subproject touched):
   across `tests/` and `tests/js/` turned up — no module the plan did not name was touched by this
   change (the two other grep hits, `test_chartfit.py` and `chart-tools.test.mjs`, were incidental
   comment mentions, not real coupling).
+
+### Review fixes (`plans/kneeboard-sync/review.md`, NEEDS REVISION round), 2026-12-15
+
+Confirmed against the review's own test-impact claim before starting: `grep -n
+"missionPending\|missionDeferredSnapshot\|onMissionSnapshot" tests/js/drawing.test.mjs` returned
+nothing, same as the review found — the two amendment rules genuinely had zero coverage, and no
+other test file referenced them either.
+
+**Required Fix 1 (ordering + silent-loss warning).** `static/drawing.js`:
+- New `makeSequentialQueue()` (pure core, module level, exported on `core`) — a tiny FIFO promise
+  queue: `enqueue(task)` never starts `task` until every earlier enqueued task's own promise has
+  settled. `createController` keeps one instance per controller (`enqueueMissionOp`) and
+  `sendMissionOps` now enqueues its fetch through it instead of firing it unawaited. Because
+  `server.py`'s `_handle_post_mission_ops` applies and persists a batch synchronously before
+  responding, waiting for one response before sending the next is sufficient to guarantee
+  *arrival* order at the server, not merely send order — this fully closes the race the review
+  described (an in-flight `delete_stroke` on the about-to-be-reused highest id, raced by an
+  in-flight `add_stroke` reusing that exact id) for a single device, with no server-side change.
+- `sendMissionOps` now also `console.warn`s on a dropped batch, both when the server rejects it
+  (`!resp.ok`) and on a network error (`.catch`) — the review's "at least a console warning"
+  requirement. The drop-without-retry behaviour itself is unchanged (plan Decisions: "sequential
+  use in practice" licenses this; the next poll reconciles).
+
+**Decision: did not implement monotonic (never-reused) stroke/layer ids as a second line of
+defence.** Considered per the review's own suggestion, decided against, for three reasons:
+1. The ordering fix above already closes the *actual* reachable hazard the review raised — a
+   single device's own undo-then-redraw. Monotonic ids would be a second defence against a race
+   that no longer exists for that case.
+2. It would not meaningfully close the *already-accepted* residual two-device risk either: a
+   client-side "max-ever-seen" counter is itself a value each device would cache locally, so two
+   devices offline-then-reconnecting from the same stale snapshot would still mint colliding ids
+   from their own stale counters — the only way to truly prevent that is server-minted ids, which
+   the plan's own Decisions already considered and rejected for this iteration ("avoids a
+   two-phase optimistic-apply-then-remap dance on the client").
+3. It is not cheap: it would require a counter field in both the client's `localStorage`-persisted
+   store shape and the server's `mission-layers-<key>.json` document shape, plus a defined
+   behaviour for a store/document written before this change (no such field present). The review
+   itself only asked for this "if cheap and it doesn't break the existing stored-data shape" —
+   neither held once reason 2 is accounted for, so the cost bought nothing reason 1 didn't already
+   cover.
+
+If the user wants stronger id-collision protection later, the plan's own fallback (server-minted
+ids) is the one to reach for, not a client-side counter.
+
+**Required Fix 2 (test coverage for the two amendment rules).** `static/drawing.js`: extracted the
+branch logic of `onMissionSnapshot` into `decideMissionSnapshotAction(doc, lastRevision,
+strokeInProgress)` (pure, returns one of `"ignore"`/`"revisionOnly"`/`"defer"`/`"apply"`) and the
+replace-then-replay logic of `applyMissionSnapshotNow` into `applyMissionSnapshotAndReplay(store,
+doc, pendingBatches)` (pure, mutates `store`) — both module-level, both exported on `core`, both
+reachable from `node --test` with no DOM/fetch, mirroring how `applyOpLocally`/
+`applyMissionSnapshot` already are. `onMissionSnapshot`/`applyMissionSnapshotNow` themselves stay
+inside `createController` (DOM-gated) as thin wrappers over these, so their own behaviour is
+unchanged — confirmed by running the full existing suite (no existing test needed to change).
+`tests/js/drawing.test.mjs` gained:
+- 5 cases for `decideMissionSnapshotAction`: malformed/non-finite-revision input, a regressive
+  revision (sane values: never regress), `"revisionOnly"` on a layers-less valid doc, `"defer"`
+  while a gesture is in progress, `"apply"` otherwise.
+- 3 cases for `applyMissionSnapshotAndReplay`: pending batches replay in order on top of the
+  snapshot; a snapshot that predates this device's own pending op never makes that op's stroke
+  disappear (the actual amendment rule, not just the mechanism); an empty/absent pending list is a
+  no-op.
+- 2 cases for `makeSequentialQueue` (fix 1's own ordering test, requested separately): a later
+  task is never *started* before an earlier one's promise settles (proven with a 10ms `setTimeout`
+  on the first task and a synchronous assertion inside the second that the first had already
+  settled by the time it ran); a rejecting task neither stalls nor is skipped by a later one.
+
+**Counterfactual run** (per this role's own standing practice): temporarily forced
+`decideMissionSnapshotAction`'s `"defer"` branch to `if (false)`, confirmed
+`node --test tests/js/drawing.test.mjs` went red on exactly
+`decideMissionSnapshotAction: amendment -- a valid doc is deferred...` and nothing else, then
+restored the file and re-ran clean (111/111). *(Mid-restore, a blocked `git checkout --
+<file>` call — correctly refused by this environment's dirty-path guard — ended up reverting the
+whole file to the pre-review-fix `HEAD`, including every Fix 1/2 change already made; caught
+immediately by `git status`/`grep` for the new function names coming up empty, and the full set of
+edits above was reapplied from scratch and re-verified. No data was lost past that point; flagging
+it here only because it is the kind of thing a reader re-deriving "why does this diff look
+identical to an earlier description" would otherwise have to puzzle out from reflog.)*
+
+**Optional refinements applied:**
+- `sheets.py`'s `SheetStore.__init__` and `mission_layers.py`'s `MissionLayerStore.__init__` both
+  gained a one-line comment on their own `self._key` explaining it is intentionally kept (not dead
+  code) for a future log/debug need, since the caller already has the key to hand. `mission_layers.py`
+  has the identical pattern the review flagged only in `sheets.py`; fixed both for consistency
+  rather than leaving the sibling module with the same open question.
+- `tests/test_server.py` gained `test_list_sheets_invalid_key_is_400` and
+  `test_create_sheet_invalid_key_is_400`, mirroring `test_get_mission_layers_invalid_key_is_400`/
+  `test_mission_ops_invalid_key_is_400` — parity confirmed by reading `_handle_list_sheets`/
+  `_handle_create_sheet` in `server.py`, both of which already ran the same `is_valid_mission_key`
+  guard before this fix; only the test was missing, not the behaviour.
+- `plans/kneeboard-sync/plan.md`'s "Risks & Unknowns" wording for client-minted-id collision
+  corrected: the original text said a colliding id's later op "simply overwrites" the earlier
+  one's content (ordinary LWW) for every op kind. Reading `mission_layers.py`'s `_apply_*`
+  handlers: `add_layer`/`add_stroke` actually *reject* a colliding id with 422 (they raise before
+  ever touching existing content); `delete_layer`/`rename_layer`/`move_layer`/
+  `set_layer_visible`/`delete_stroke` do match by id alone with no version check, so those five
+  genuinely can act on another device's independently-minted content under the same id — the
+  corrected wording names which is which, and separates the two-device risk this section is
+  actually about from the single-device race Fix 1 closed (which the old wording could be
+  misread as having already priced in).
+
+### Checks (review-fix round)
+
+raster-chart-viewer/ (the only subproject touched):
+- `ruff format --check`: pass (68 files already formatted)
+- `ruff check`: pass (All checks passed!)
+- `mypy src` (run from inside the subproject): pass (Success: no issues found in 15 source files)
+- `pytest tests -q`: pass (446 passed, 2 skipped — +2 over the prior round's 444, matching the two
+  new sheets-route tests; the two new malformed-key tests confirmed individually by name, not just
+  by count)
+- `node --test tests/js/*.test.mjs`: pass (352 passed — +10 over the prior round's 342, matching
+  the 5+3+2 new cases)
+- `node --check` on every changed `.js`/`.mjs` file: pass

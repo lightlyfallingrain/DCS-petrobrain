@@ -232,11 +232,19 @@ sequenceDiagram
 
 ### Risks & Unknowns
 
-- **Residual client-minted-id collision.** Two devices both offline-then-reconnecting, both
-  minting `"L3"`/`"S3"` from the same stale snapshot, is possible in principle; the later op simply
-  overwrites the earlier one's content under that id (ordinary LWW), which could silently merge two
-  unrelated edits onto one id. Low probability given "sequential use in practice"; the cheap fix if
-  it ever bites is switching to server-minted ids (Decisions, above) — not built now.
+- **Residual client-minted-id collision, two devices only** (wording corrected, RC-5 review round
+  1 optional refinement — the original text here did not match either op's actual behaviour). Two
+  devices both offline-then-reconnecting, both minting `"L3"`/`"S3"` from the same stale snapshot,
+  is possible in principle. What actually happens then depends on the op: `add_layer`/`add_stroke`
+  on a colliding id *reject* with 422 (`mission_layers.py`'s own duplicate-id check), they do not
+  overwrite; `delete_layer`/`rename_layer`/`move_layer`/`set_layer_visible`/`delete_stroke` all
+  match by id alone, with no version/content check, so one device's op can silently act on content
+  the other device minted independently under the same id. Low probability given "sequential use
+  in practice"; the cheap fix if it ever bites is switching to server-minted ids (Decisions, above)
+  — not built now. (A different, narrower hazard this wording was once read as covering — the
+  *same* device's own undo immediately followed by a redraw reusing the just-freed id — is not this
+  risk at all: closed in the RC-5 review round by sequencing a device's own ops to arrive at the
+  server in send order, see `plans/kneeboard-sync/implementation.md`'s "Review fixes".)
 - **12-hex short key collision between two different missions** is at a ~2^48 space — accepted by
   the user already ("Short key: ... 'ok'"), not reopened here.
 - **MI's existing JSON routes (`nav-recompute`, `send-waypoints`) do not reject bare `NaN`/
