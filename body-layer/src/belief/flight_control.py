@@ -131,31 +131,6 @@ MAX_TURN_BANK_DEG: Final[float] = tuning.real(
 #: wire-carried); Decision 31's VRS guard (below 50 km/h) is unaffected
 #: and stays wire-carried below.
 
-#: The speed channel's own along-track acceleration ceiling, m/s^2, for
-#: slowing down as well as speeding up: higher means a steeper nose and
-#: a faster speed change, and past what the aircraft has it costs height;
-#: 1.4 is close to the 1.3 the Mi-24P delivered level in DCS near full collective.
-#: Raised 1.0 -> 2.0 by the LV-1 amendment (2026-11-24, fourth re-fly, Q2
-#: "brisk"/E14): the user's own flown acceleration (150->250 km/h in
-#: ~20 s) sustains 1.6-1.9 m/s^2, which the old 1.0 ceiling alone could
-#: not reach (>=28 s plus the S-curve tails) regardless of how fast the
-#: pitch/collective channels react. Lowered 2.0 -> 1.4 by U47
-#: (2026-12-01, sortie 14, user: "as recommeded"): level at 150-200 km/h
-#: the aircraft delivered about 1.3 m/s^2 with the collective at or near
-#: its stop and lost 12 m, and 2.0 put the nose at -11 to -15 deg
-#: (`plans/flight-lift-vector/debug-2026-12-01-s14.md`, observation 2).
-#: This is the acceleration and deceleration ceiling the law obeys, so it
-#: sets how hard Petrovich speeds up or slows down; a `tuning.toml` value
-#: overrides it. `Export.lua`'s `speed_accel_cap_mps2` (`flight_profile.lua`)
-#: only shapes how that acceleration builds; kept at the same figure.
-MAX_ACCEL_MPS2: Final[float] = tuning.real(
-    "belief.flight_control.MAX_ACCEL_MPS2",
-    1.4,
-    lo=0.1,
-    hi=5.0,
-    status="agreed-guess",
-)
-
 #: A9's tolerance band for the speed channel: what "good enough" means
 #: as a fraction of the commanded IAS, used by `Export.lua` only for
 #: the status feed's `in_band_speed` and (M4) the settle test before a
@@ -250,19 +225,6 @@ HANDOVER_ACK_TIMEOUT_S: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: Mode-1 batch (`plans/flight-control/plan.md`, "Revised 2026-11-19",
-#: Decision 30) -- below this rotor RPM, `Export.lua`'s collective-rate
-#: guard caps any further increase. The user's own number (Q-M1-1):
-#: "Rotor RPM min allowed value to configurable param, set to 85%
-#: initially."
-ROTOR_RPM_FLOOR_PCT: Final[float] = tuning.real(
-    "belief.flight_control.ROTOR_RPM_FLOOR_PCT",
-    85.0,
-    lo=50.0,
-    hi=100.0,
-    status="agreed-guess",
-)
-
 #: Decision 30 -- at or above this IAS, the same collective-rate guard
 #: caps a further increase, to stay clear of retreating blade stall.
 #: Originally the user's own agreed-guess number ("near or over
@@ -316,22 +278,13 @@ VRS_MAX_DESCENT_MPS: Final[float] = tuning.real(
     status="agreed-guess",
 )
 
-#: Debug 2026-11-29 (sortie-3 batch, `plans/flight-lift-vector/
-#: debug-2026-11-29-s3.md`, item 3) -- the VRS cap's own tighter inner
-#: tier, below this IAS. The user's own number, verbatim: "4 m/s should
-#: be safe down to 25 km/h, 2 m/s between 0-25 km/h. You can make it a
-#: gradual transition."
-VRS_TIGHT_IAS_KMH: Final[float] = tuning.real(
-    "belief.flight_control.VRS_TIGHT_IAS_KMH",
-    25.0,
-    lo=0.0,
-    hi=50.0,
-    status="agreed-guess",
-)
-
-#: The tighter descent-rate ceiling `Export.lua`'s law tapers toward,
-#: linearly, between `VRS_TIGHT_IAS_KMH` and 0 km/h. Same user quote as
-#: `VRS_TIGHT_IAS_KMH` above.
+#: The vortex-ring descent-rate ceiling at 0 km/h IAS, m/s: higher lets him sink faster in a slow descent or the hover; 2 rises linearly to `VRS_MAX_DESCENT_MPS` at `VRS_IAS_THRESHOLD_KMH`.
+#: Debug 2026-11-29 (sortie-3 batch, `plans/flight-lift-vector/debug-2026-11-29-s3.md`, item 3),
+#: the user's own number, verbatim: "4 m/s should be safe down to 25 km/h, 2 m/s between 0-25
+#: km/h. You can make it a gradual transition." Today's law tapered over 0-25 km/h with its own
+#: `VRS_TIGHT_IAS_KMH`; the one law tapers over 0 to `VRS_IAS_THRESHOLD_KMH` (`flight_law_one.lua`,
+#: the height plan's sink bound), so `VRS_TIGHT_IAS_KMH` went with today's law (BL-B154 Stage 8,
+#: U116).
 VRS_TIGHT_MAX_DESCENT_MPS: Final[float] = tuning.real(
     "belief.flight_control.VRS_TIGHT_MAX_DESCENT_MPS",
     2.0,
@@ -608,7 +561,9 @@ def flight_control_limits(on_ground_agl_threshold_m: float) -> dict[str, float]:
     entirely, not widened, so a stale consumer never finds a number
     that no longer means anything. **No `min_ias_kmh` field any more
     either** (BL-16 lift-vector law, Stage LV-1, U1/U8) -- same
-    reasoning, removed rather than widened."""
+    reasoning, removed rather than widened. Nor `max_accel_mps2`,
+    `rotor_rpm_floor_pct` or `vrs_tight_ias_kmh` (BL-B154 Stage 8,
+    U116): only today's law read them."""
     return {
         "takeover_level_bank_deg": TAKEOVER_LEVEL_BANK_DEG,
         "floor_agl_m": FLOOR_AGL_M,
@@ -618,23 +573,20 @@ def flight_control_limits(on_ground_agl_threshold_m: float) -> dict[str, float]:
         # M2 additions -- the shaper's own rate limits and A9's bands,
         # read by `Export.lua`'s control law, never acted on here.
         "max_turn_bank_deg": MAX_TURN_BANK_DEG,
-        "max_accel_mps2": MAX_ACCEL_MPS2,
         "speed_band_frac": SPEED_BAND_FRAC,
         "alt_band_frac": ALT_BAND_FRAC,
         "alt_band_min_m": ALT_BAND_MIN_M,
         "turn_rate_band_frac": TURN_RATE_BAND_FRAC,
         "heading_band_deg": HEADING_BAND_DEG,
-        # Mode-1 batch additions -- the rotor-RPM floor, the
-        # retreating-blade-stall IAS and the VRS descent-rate cap, all
-        # read by `Export.lua`'s law, never acted on here.
-        "rotor_rpm_floor_pct": ROTOR_RPM_FLOOR_PCT,
+        # Mode-1 batch additions -- the retreating-blade-stall IAS and
+        # the VRS descent-rate cap, read by `Export.lua`'s law, never
+        # acted on here.
         "retreating_blade_stall_ias_kmh": RETREATING_BLADE_STALL_IAS_KMH,
         "vrs_ias_threshold_kmh": VRS_IAS_THRESHOLD_KMH,
         "vrs_max_descent_mps": VRS_MAX_DESCENT_MPS,
-        # Debug 2026-11-29 (sortie-3 batch, item 3) -- the VRS cap's own
-        # tighter inner tier, read by `Export.lua`'s law, never acted on
+        # Debug 2026-11-29 (sortie-3 batch, item 3) -- the VRS cap's
+        # ceiling at 0 km/h, read by `Export.lua`'s law, never acted on
         # here.
-        "vrs_tight_ias_kmh": VRS_TIGHT_IAS_KMH,
         "vrs_tight_max_descent_mps": VRS_TIGHT_MAX_DESCENT_MPS,
     }
 

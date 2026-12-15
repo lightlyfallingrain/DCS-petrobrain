@@ -261,10 +261,10 @@ local fc_limits = {
     -- (mode-1 batch, F-M1).
     -- M3 section C: `max_climb_vs_mps` is REMOVED entirely, not
     -- widened -- "no number limit, limit comes from available power"
-    -- (user). A power governor (`w_ref_lead_max_mps`, `flight_
-    -- profile.lua`) replaces it inside `law_update`.
+    -- (user). BL-B154 Stage 8 (U116): `max_accel_mps2` and, below,
+    -- `rotor_rpm_floor_pct` and `vrs_tight_ias_kmh` went with today's law,
+    -- the only one that read them.
     max_turn_bank_deg = 20.0,
-    max_accel_mps2 = 1.0,
     speed_band_frac = 0.10,
     alt_band_frac = 0.10,
     alt_band_min_m = 10.0,
@@ -274,7 +274,6 @@ local fc_limits = {
     -- 29-31) -- same "conservative startup default, body-layer's own
     -- `tuning.py` carries the real value" posture as the M2 additions
     -- above.
-    rotor_rpm_floor_pct = 85.0,
     -- Corrected 2026-11-27 -- was 250.0, the user's original agreed-
     -- guess; re-based on the DCS V_NE table after the sixth re-fly's
     -- "that's well within operating range" finding (`plans/flight-
@@ -284,10 +283,9 @@ local fc_limits = {
     retreating_blade_stall_ias_kmh = 335.0,
     vrs_ias_threshold_kmh = 50.0,
     vrs_max_descent_mps = 4.0,
-    -- Debug 2026-11-29 (sortie-3 batch, item 3) -- the tighter inner
-    -- tier, below which the VRS cap tapers further toward hover. See
-    -- this module's own "Decision 31" comment at the application site.
-    vrs_tight_ias_kmh = 25.0,
+    -- Debug 2026-11-29 (sortie-3 batch, item 3) -- the VRS cap's ceiling
+    -- at 0 km/h; the one law's rises from it to `vrs_max_descent_mps` at
+    -- `vrs_ias_threshold_kmh`.
     vrs_tight_max_descent_mps = 2.0,
 }
 
@@ -318,7 +316,6 @@ local FC_LIMIT_BOUNDS = {
     -- No `max_climb_vs_mps` entry any more (M3, section C) -- removed
     -- from the wire entirely, same posture as `max_bank_deg` above.
     max_turn_bank_deg = { lo = 0.0, hi = 60.0 },
-    max_accel_mps2 = { lo = 0.0, hi = 10.0 },
     speed_band_frac = { lo = 0.0, hi = 1.0 },
     alt_band_frac = { lo = 0.0, hi = 1.0 },
     alt_band_min_m = { lo = 0.0, hi = 100.0 },
@@ -326,11 +323,9 @@ local FC_LIMIT_BOUNDS = {
     heading_band_deg = { lo = 0.0, hi = 90.0 },
     -- Mode-1 batch additions, same hard-ceiling posture as the M2 ones
     -- above.
-    rotor_rpm_floor_pct = { lo = 0.0, hi = 100.0 },
     retreating_blade_stall_ias_kmh = { lo = 0.0, hi = 500.0 },
     vrs_ias_threshold_kmh = { lo = 0.0, hi = 200.0 },
     vrs_max_descent_mps = { lo = 0.0, hi = 50.0 },
-    vrs_tight_ias_kmh = { lo = 0.0, hi = 200.0 },
     vrs_tight_max_descent_mps = { lo = 0.0, hi = 50.0 },
 }
 
