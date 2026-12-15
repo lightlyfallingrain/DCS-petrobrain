@@ -66,12 +66,12 @@ sequenceDiagram
   relevant group). Both read `x`/`y` defensively from the stored JSON and refuse non-finite values.
   Pen width 256 m, as FPL.
 - **`server.py`**: `POST /missions/{key}/draw-allied`. `503` no `--chart-viewer-url`; `404` no
-  reading/theatre; `409` own side not red/blue (U3); then each non-empty layer is published; `502`
+  reading/theatre; colour from own side (red/blue, else black, U3); then each non-empty layer is published; `502`
   with the viewer's reason on failure. Success `200 {"ok": true, "flights": n, "ground": m}`.
 - **`static/index.html`**: a "Draw on map" button under the Allied operations card's tables (same
   footer pattern as the nav plan, `postNavPlan`'s busy/feedback shape, generalised once more).
 - **Tests**: builders (relevant filter, order, colour, radius, single-point flight, non-finite);
-  sender (name parameter; FPL unchanged); endpoint (503, 409 neutral, 200 two sheets, empty
+  sender (name parameter; FPL unchanged); endpoint (503, black when neutral, 200 two sheets, empty
   layer skipped, 502 relay).
 
 ## Decisions
@@ -79,14 +79,14 @@ sequenceDiagram
 - **U1 — One button, two layers?** The request says *"gets "draw on map" button"* (one) and lists
   two layers. *Recommendation:* one button under the Allied operations card that publishes both
   layers in one press; a layer with nothing listed is not created (the viewer refuses an empty
-  sheet anyway, `409 no_marks`). Alternative: two buttons, one under each table. **Open.**
+  sheet anyway, `409 no_marks`). Alternative: two buttons, one under each table. **Answered 2026-12-15, user: "U1 - one button, with your recommendations".**
 - **U2 — Flight routes: line only, or also waypoint circles / callsign labels?** The request says
   *"draw routes"*. *Recommendation:* line only, no circles, no labels now (labels belong with
   [[MI-B12]] when that is built). A flight with a single route point (no route to draw) is skipped.
-  **Open.**
+  **Answered 2026-12-15, user: "U2 - agreed".**
 - **U3 — Own side neutral or unknown.** There is no coalition colour then; the viewer's palette is
   red/blue/black. *Recommendation:* refuse with a clear message on the page rather than guess a
-  colour ("sane values, always" — the briefing facts already degrade to `None` here). **Open.**
+  colour ("sane values, always" — the briefing facts already degrade to `None` here). **Answered 2026-12-15, user: "U3 - use black": own side `"neutrals"` or unknown → black.**
 - **U4 — Pen width.** Not in the request. Same as FPL: 256 m (user, 2026-12-15, for FPL).
   Settled by this plan; flag to overrule.
 - **U5 — Repeat press** makes new layers; the player bins old ones (hq-chart-layers round 3).

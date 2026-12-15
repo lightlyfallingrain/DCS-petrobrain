@@ -12,13 +12,14 @@ Branch: `feature/mi-b13-draw-allied` · worktree `/Users/sg/Code/DCS-petrobrain-
 | 4 DoD + merge | not started | |
 
 ## Next action
-Get U1 (one button / two), U2 (line only), U3 (neutral side) answers into plan.md, then Implementer, Stage 1.
+Implementer, Stage 1.
 
 ## User decisions this session
 - Request verbatim in plan.md (2026-12-15).
+- U1 one button, both layers, empty layer skipped; U2 lines only, single-point flight skipped; U3 neutral/unknown side → black.
 
 ## Open questions for the user
-- U1, U2, U3 in plan.md "Decisions".
+- None.
 
 ## Things a resuming session would otherwise get wrong
 - Coordinates are NOT in the page JSON: read `briefing_facts.value` from the stored understanding
