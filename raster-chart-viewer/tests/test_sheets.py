@@ -265,7 +265,7 @@ def test_add_marks_polyline_and_text_round_trip_px(tmp_path: Path) -> None:
 _BOX = [[0.0, 0.0], [0.0, 2000.0], [1000.0, 2000.0], [1000.0, 0.0], [0.0, 0.0]]
 
 
-def test_shade_fill_on_a_closed_polyline_reaches_the_page_and_survives_restart(
+def test_backdrop_fill_on_a_closed_polyline_reaches_the_page_and_survives_restart(
     tmp_path: Path,
 ) -> None:
     """MI-B12 (user, 2026-12-16): tag boxes get a translucent dark backdrop."""
@@ -274,17 +274,17 @@ def test_shade_fill_on_a_closed_polyline_reaches_the_page_and_survives_restart(
     store.add_marks(
         sheet.id,
         [
-            {"kind": "polyline", "color": "red", "points": _BOX, "fill": "shade"},
+            {"kind": "polyline", "color": "red", "points": _BOX, "fill": "backdrop"},
             {"kind": "polyline", "color": "red", "points": _BOX},
         ],
     )
     store.publish(sheet.id)
     marks = store.list_since(0)["sheets"][0]["marks_px"]
-    assert marks[0]["fill"] == "shade"
+    assert marks[0]["fill"] == "backdrop"
     assert "fill" not in marks[1]
     reloaded = SheetStore("Syria", "Syria", _fit(), tmp_path / "hq-sheets-Syria.json")
     reloaded_marks = reloaded.list_since(0)["sheets"][0]["marks_px"]
-    assert reloaded_marks[0]["fill"] == "shade"
+    assert reloaded_marks[0]["fill"] == "backdrop"
     assert "fill" not in reloaded_marks[1]
 
 
@@ -293,7 +293,7 @@ def test_shade_fill_on_a_closed_polyline_reaches_the_page_and_survives_restart(
     [
         ("pink", _BOX, "fill must be one of"),
         (1, _BOX, "fill must be one of"),
-        ("shade", _BOX[:-1], "fill needs a closed polyline"),
+        ("backdrop", _BOX[:-1], "fill needs a closed polyline"),
     ],
 )
 def test_bad_fill_is_refused(

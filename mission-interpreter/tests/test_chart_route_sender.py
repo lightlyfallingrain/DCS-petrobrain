@@ -162,7 +162,7 @@ def test_allied_flight_gets_a_boxed_callsign_tag_led_to_its_start() -> None:
     # start), and it holds the text anchor.
     corners = box["points"]
     assert corners[0] == corners[-1] and len(corners) == 5
-    assert box["fill"] == "shade"
+    assert box["fill"] == "backdrop"
     xs = [c[0] for c in corners]
     ys = [c[1] for c in corners]
     assert max(ys) == ty and min(xs) < tx < max(xs)

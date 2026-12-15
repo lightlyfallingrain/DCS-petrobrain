@@ -554,9 +554,10 @@
   // Named fills under a closed polyline (MI-B12, 2026-12-16: "dark grey transparent bg to those
   // boxes so that they are easier to read"); mirrors `sheets.ALLOWED_FILLS`. An unknown name
   // drops the whole mark, like an unknown colour.
-  var HQ_FILLS = ["shade"];
-  // The "shade" fill: dark grey, translucent, so the chart still shows through. A first cut.
-  var HQ_SHADE_FILL = "rgba(40, 40, 40, 0.55)";
+  var HQ_FILLS = ["backdrop"];
+  // The "backdrop" fill: white, translucent, so the chart still shows through (user, 2026-12-16:
+  // "replace grey with white", after a dark grey first cut). Opacity a first cut.
+  var HQ_BACKDROP_FILL = "rgba(255, 255, 255, 0.55)";
 
   function isPositiveFinite(value) {
     return isFiniteNumber(value) && value > 0;
@@ -654,9 +655,9 @@
             targetCtx.lineTo(p[0], p[1]);
           }
         });
-        if (mark.fill === "shade") {
+        if (mark.fill === "backdrop") {
           targetCtx.closePath();
-          targetCtx.fillStyle = HQ_SHADE_FILL;
+          targetCtx.fillStyle = HQ_BACKDROP_FILL;
           targetCtx.fill();
           targetCtx.fillStyle = mark.color;
         }

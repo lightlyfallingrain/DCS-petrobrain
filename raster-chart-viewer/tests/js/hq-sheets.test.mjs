@@ -59,18 +59,18 @@ test("parseServerSheets parses each of the three mark kinds", () => {
   assert.deepEqual(result[0].marks.map((m) => m.kind), ["circle", "polyline", "text"]);
 });
 
-test("parseServerSheets keeps a polyline's shade fill and drops an unknown fill (MI-B12)", () => {
+test("parseServerSheets keeps a polyline's backdrop fill and drops an unknown fill (MI-B12)", () => {
   var box = [[0, 0], [0, 4], [2, 4], [2, 0], [0, 0]];
   var raw = [
     serverSheet("s1", [
-      { kind: "polyline", color: "red", points: box, fill: "shade" },
+      { kind: "polyline", color: "red", points: box, fill: "backdrop" },
       { kind: "polyline", color: "red", points: box, fill: "pink" },
       { kind: "polyline", color: "red", points: box }
     ])
   ];
   var marks = HqSheets.parseServerSheets(raw)[0].marks;
   assert.equal(marks.length, 2);
-  assert.equal(marks[0].fill, "shade");
+  assert.equal(marks[0].fill, "backdrop");
   assert.equal("fill" in marks[1], false);
 });
 

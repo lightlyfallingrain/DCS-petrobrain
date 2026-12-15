@@ -38,7 +38,7 @@
   // Named fills under a closed polyline (MI-B12, 2026-12-16: "dark grey transparent bg to those
   // boxes so that they are easier to read"); mirrors `sheets.ALLOWED_FILLS`. An unknown name
   // drops the whole mark, like an unknown colour.
-  var HQ_FILLS = ["shade"];
+  var HQ_FILLS = ["backdrop"];
 
   function isAllowedColor(color) {
     return ALLOWED_COLORS.indexOf(color) !== -1;

@@ -83,7 +83,7 @@ ALLOWED_COLORS = ("red", "blue", "black")
 #: user 2026-12-16: "add dark grey transparent bg to those boxes so that
 #: they are easier to read"). Mirrors `HQ_FILLS` in `static/drawing.js`
 #: and `static/hq-sheets.js`.
-ALLOWED_FILLS = ("shade",)
+ALLOWED_FILLS = ("backdrop",)
 
 #: --- Bounds (plan "Bounds" table, first cuts) --------------------------
 #: Every one of these is a behaviour-affecting constant in spirit (it

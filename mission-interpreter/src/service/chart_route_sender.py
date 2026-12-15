@@ -240,10 +240,11 @@ def _tag(
             ],
             "width_m": TAG_LINE_WIDTH_M,
             "color": color,
-            # The viewer's translucent dark backdrop (user, 2026-12-16: "add
+            # The viewer's translucent backdrop (user, 2026-12-16: "add
             # dark grey transparent bg to those boxes so that they are easier
-            # to read"). A viewer that predates `fill` ignores it.
-            "fill": "shade",
+            # to read"; then "replace grey with white"). A viewer that predates
+            # `fill` ignores it.
+            "fill": "backdrop",
         },
     ]
     for i, line in enumerate(clean):
