@@ -191,7 +191,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B151]] — Group mode 1's module-level `fc_*` state before the Lua 5.1 local limit (BL-16 follow-up, after merge)
 - [[BL-B152]] — Mode 1: take-time reads and raw-rate magnitude, finite-but-implausible values that can still reach a stick (BL-16 follow-up, after merge)
 - [[BL-B153]] — "Launch": Petrovich presses the operator's launch button; a testing aid that became a required command (done, flown)
-- [[BL-B154]] — Mode 1: one flight law from the required changes, instead of a stack of rules (in progress)
+- [[BL-B154]] — Mode 1: one flight law from the required changes, instead of a stack of rules (done, merged 48a1ba50, #needs-flight)
 - [[BL-B155]] — Say a location aloud as a snail reference (Petrovich and the player, voice recognition), later stage
 - [[BL-B160]] — Seat-change sequences as a Lua rule that checks who has the controls (a seat change while he flew lost the aircraft, BL-B154 card 12)
 - [[BL-B162]] — Remove the one flight law's stage on/off switches (BL-B154 U117, after the merge)
