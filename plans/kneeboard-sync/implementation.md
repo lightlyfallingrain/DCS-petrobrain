@@ -1,0 +1,133 @@
+### Implementation Summary
+
+Implemented Stages 1–4 of `plans/kneeboard-sync/plan.md` in `raster-chart-viewer/` only
+(mission-interpreter's Stage 5 and the manual Stage 6 acceptance are out of this pass's scope, per
+dispatch). Three commits on `impl/rc5-kneeboard-sync`:
+
+- `e5618407` — Stage 2 (`MissionLayerStore` + `ops`/`layers` routes) and most of Stage 4's
+  server-side sheets re-keying.
+- `fa435fc6` — Stage 4's `send_test_sheet.py --mission`.
+- `a004f928` — Stage 1 (stroke ids, localStorage), Stage 3 (mission-mode sync wiring), the rest of
+  Stage 4 (`hq-sheets.js` gating/repointing), and the `CLAUDE.md` doc update.
+
+### Files Changed
+
+- `raster-chart-viewer/src/raster_chart_viewer/mission_layers.py` (new) — `MissionLayerStore`:
+  one per mission short key, lock-guarded, atomic-write, lazily created on disk only by a
+  *successful* `apply_ops` batch. Op vocabulary mirrors `drawing.js`'s own pure-core mutations
+  (`add_layer`/`delete_layer`/`rename_layer`/`move_layer`/`set_layer_visible`/`add_stroke`/
+  `delete_stroke`); bounds per the plan's first cuts (`MAX_OPS_PER_BATCH=200`,
+  `MAX_LAYERS_PER_MISSION=50`, `MAX_STROKES_PER_LAYER=2000`, `MAX_POINTS_PER_STROKE=5000`,
+  `OPS_BODY_MAX_BYTES=512KiB`); every float is `math.isfinite`-checked at the boundary.
+- `raster-chart-viewer/src/raster_chart_viewer/server.py` — new routes `POST/GET
+  /api/v1/missions/<key>/ops` and `/layers`; `sheets.py`'s routes re-keyed from
+  `/api/v1/terrains/<terrain>/sheets` to `/api/v1/missions/<key>/sheets` with `terrain` moved into
+  the POST body (consulted only the first time a key gets a sheet); `_build_sheet_stores` rewritten
+  to restart-scan `hq-sheets-*.json` by mission key, reading each file's own `terrain` field to
+  resolve the fit; a malformed key is `400` on every route, never 404.
+- `raster-chart-viewer/src/raster_chart_viewer/sheets.py` — `SheetStore.__init__` gains a `key`
+  parameter (kept alongside `terrain`, which stays a stored field for the fit lookup). Deliberately
+  does **not** validate the key's format inside the store itself — see Notable Discoveries.
+- `raster-chart-viewer/tools/send_test_sheet.py` — `--mission <12-hex key>` (required, validated
+  client-side); `--terrain` still picks the fit.
+- `raster-chart-viewer/static/drawing.js` — Stage 1: `beginStroke` mints a stable `"S<n>"` id,
+  scoped per layer like `nextLayerId`; `parseStrokeList` backfills/dedupes a missing or colliding
+  id rather than dropping the stroke; `deleteStroke(store, layerId, strokeId)` added; standalone
+  persistence moved from `sessionStorage` to `localStorage`. Stage 3: `applyOpLocally(store, op)`
+  and `applyMissionSnapshot(store, document)` (pure core, mirror `mission_layers.py`'s dispatch);
+  `createController` gains `options.missionKey`, a ~1.5 s poll loop (`bootstrapMission`/
+  `pollMission`), and every layer/stroke mutation (`addLayer`/`renameLayer`/`moveLayer`/
+  `deleteLayer`/`setLayerVisible`/stroke completion/`undoLastStroke`) now also sends the matching
+  op when in mission mode. Implements the main-loop amendment: `maybeApplyDeferredMissionSnapshot`
+  defers a snapshot past an in-progress stroke (applied at `onRelease`/`endExternalStroke`), and
+  `applyMissionSnapshotNow` replays `state.missionPending` on top of every applied snapshot so a
+  snapshot that predates this device's own just-sent op never makes it visibly vanish.
+- `raster-chart-viewer/static/hq-sheets.js` — Stage 4: poll re-keyed from `currentTerrain` to a
+  fixed `missionKey` option; gated off entirely (`enabled` never becomes true) when no mission key
+  is set, since an HQ sheet is Mission Interpreter content with no meaning in standalone mode.
+- `raster-chart-viewer/static/index.html` — reads `?mission=` once; a value that is not 12
+  lowercase hex characters falls back silently to standalone mode with a `console.warn` (U2);
+  passes `missionKey` into both `drawingController` and `hqSheetsController`.
+- `raster-chart-viewer/CLAUDE.md` — Structure and API sections updated for the mission-keyed
+  routes, the new `mission_layers.py` module, and the three JS modules' mission-mode behaviour.
+- Tests: `tests/test_mission_layers.py` (new, 38 cases), `tests/test_sheets.py` (constructor
+  signature), `tests/test_server.py` (sheets routes re-keyed; 8 new cases for the ops/layers
+  routes — batch atomicity, bounds, 422/400, revision bump, restart-survival, unseen-key GET),
+  `tests/js/drawing.test.mjs` (id fixtures updated; 17 new cases for stroke ids,
+  `deleteStroke`, `applyOpLocally` per op kind, `applyMissionSnapshot`).
+
+### Tests Added
+
+- `test_mission_layers.py` — construction/bootstrap, batch atomicity (one bad op stores none),
+  every op kind's success/validation-failure path, `snapshot_since`, persistence across a fresh
+  `MissionLayerStore` instance, load drops malformed layers/strokes.
+- `test_server.py`: `test_create_sheet_second_create_ignores_a_different_terrain_field`,
+  `test_get_mission_layers_unseen_key_returns_fresh_document`,
+  `test_get_mission_layers_invalid_key_is_400`, `test_mission_ops_add_stroke_then_poll`,
+  `test_mission_ops_invalid_op_returns_422_with_index_and_persists_nothing`,
+  `test_mission_ops_invalid_key_is_400`, `test_mission_ops_nan_point_is_400`,
+  `test_mission_ops_body_over_cap_is_400`, `test_mission_ops_disabled_without_state_dir_is_404`,
+  `test_mission_layers_persist_across_server_restart`.
+- `drawing.test.mjs`: id minting/scoping/reuse, `parseStrokeList` id backfill/dedup, `deleteStroke`
+  success/failure, `applyOpLocally` for every op kind (including duplicate-id idempotency and
+  sane-values rejections), `applyMissionSnapshot` (replace, HQ-layer preservation, activeLayerId
+  fallback, malformed-input no-op).
+
+### Checks
+
+raster-chart-viewer/ (the only subproject touched):
+- `ruff format --check`: pass (68 files already formatted)
+- `ruff check`: pass (All checks passed!)
+- `mypy src` (run from inside the subproject): pass (Success: no issues found in 15 source files)
+- `pytest tests -q`: pass (444 passed, 2 skipped)
+- `.claude/scripts/fast-tests.sh raster-chart-viewer`: pass (356 passed)
+- `node --test tests/js/*.test.mjs`: pass (342 passed)
+- `node --check` on every changed `.js` file and `index.html`'s inline `<script>`: pass
+
+### Notable Discoveries / Deviations
+
+- **No validation of the mission-key format inside `MissionLayerStore.__init__`/
+  `SheetStore.__init__` themselves.** Both stores trust the caller (`server.py`'s route handlers,
+  which validate with `is_valid_mission_key`/a 400 before ever building a path) — mirroring how
+  `server.py` already behaved before this change. Kept test fixtures free to use short, readable
+  keys (`"Syria"`, `"aaaaaaaaaaaa"`) without format friction, and the plan's own requirement ("key
+  validated... before it ever names a file") is satisfied at the one place a key actually becomes
+  a path.
+- **A later `create_draft` for an already-existing mission key ignores that request's own
+  `terrain` field.** The plan's Decisions say a mission is always exactly one terrain; I read this
+  as licensing "first write wins" for which terrain/fit a key's `SheetStore` is built against.
+  Covered by `test_create_sheet_second_create_ignores_a_different_terrain_field`.
+- **`mypy`'s `Any | None` narrowing from a bare `dict.get(key)`** needed a `_finite_float` helper
+  in `mission_layers.py` rather than calling `_is_finite_number` then `float()` on the same still-
+  `Any`-typed value — same trap as `sheets.py`'s existing code, now mirrored rather than
+  rediscovered.
+- **Stroke/layer ids are reused after a delete, by design** (matches `nextLayerId`'s own documented
+  convention, "ids are internal, nothing outside the store refers to a deleted one") — not a
+  forever-incrementing counter. My first draft of the id-uniqueness test assumed otherwise and had
+  to be corrected to match the existing convention, not the other way round.
+- **Clear button**: there is none in the current UI (removed per L5, "deleting layer does its
+  function") — Stage 3 therefore has no "send N delete_stroke ops for a cleared layer" path to
+  build; `clearStrokes` stays an untouched, tested-but-unwired pure-core function.
+- **Undo's local removal now always goes through `deleteStroke` (by id)**, in both standalone and
+  mission mode, rather than only in mission mode — identical observable behaviour in standalone
+  mode (it still removes the active layer's own last stroke), and it is what lets mission mode
+  send a `delete_stroke` op without a second code path.
+- **Known, accepted limitation in `applyMissionSnapshot`**: two devices independently minting the
+  same `"L<n>"` id (one for a local HQ-merge, one for a synced ops layer) is not arbitrated — the
+  plan's own sync model explicitly licenses "last-writer-wins... sequential use in practice" and
+  has no merge machinery; documented in the function's own comment rather than solved.
+- **Process note, not a plan deviation**: the first two commits of this pass (`e5618407`,
+  `fa435fc6`) were made before I started including this session's attribution lines in every
+  commit message; every commit from the third onward has them. Per the git-safety rules I did not
+  amend the earlier two to add them.
+- **Not automated** (per dispatch, correctly out of scope): Stage 2's own acceptance note ("one
+  manual `send_test_sheet.py --mission <key> --terrain Syria` check against a running server") and
+  Stage 3's two-tab manual acceptance. Both are `#needs-flight`-style checks for whoever takes this
+  to live acceptance; Stage 6 (manual acceptance overall) was explicitly out of scope for this
+  dispatch.
+- Confirmed via `.claude/scripts/mint-id.sh`-equivalent reasoning not needed here: the plan's own
+  test-impact list (`tests/test_mission_layers.py`, `test_sheets.py`, `test_server.py`,
+  `drawing.test.mjs`) matched exactly what a `grep` for `SheetStore`/`mission_layers`/`drawing.js`
+  across `tests/` and `tests/js/` turned up — no module the plan did not name was touched by this
+  change (the two other grep hits, `test_chartfit.py` and `chart-tools.test.mjs`, were incidental
+  comment mentions, not real coupling).
