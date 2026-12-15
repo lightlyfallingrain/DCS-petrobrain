@@ -107,6 +107,7 @@
      gray"); darkens on hover so it still reads as a button. */
   button.nav-btn:hover { color: var(--ink); border-color: var(--muted); }
   .sec-buttons { display: flex; gap: 6px; }
+  .sec-footer { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
   /* MGRS | Snail switch at the top of the Navigation plan (2026-12-11). */
   .coord-switch { display: inline-flex; border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; }
   .coord-switch button {
@@ -730,49 +731,62 @@ function navRequestBody(rows) {
   });
 }
 
-// "Send to Petrovich" (`plans/waypoints/plan.md`, BL-B143) and "Draw on
-// map" (`plans/mi-b10-draw-route/plan.md`, MI-B10): the plan as the page
-// shows it -- edited, or the mission's own when never edited -- goes to MI,
-// which resolves it and passes it on (Send: replaces Petrovich's waypoints;
-// Draw: a new published "FPL" sheet on the chart viewer). Refused whole if
-// any row does not resolve. One request at a time per button.
-var navPosting = {};
-function postNavPlan(page, btn, action) {
-  if (navPosting[action.path]) { return; }
-  var rows = (navEditState || navFreshEditState(page)).rows;
-  navPosting[action.path] = true;
+// "Send to Petrovich" (`plans/waypoints/plan.md`, BL-B143) and the "Draw on
+// map" buttons (Navigation plan: `plans/mi-b10-draw-route/plan.md`;
+// Allied operations: `plans/mi-b13-draw-allied/plan.md`). The nav actions
+// send the plan as the page shows it -- edited, or the mission's own when
+// never edited -- and MI resolves it and passes it on (Send: replaces
+// Petrovich's waypoints; Draw: a new published "FPL" sheet). Refused whole if
+// any row does not resolve. Allied's draw sends no body: MI reads positions
+// from its stored reading. One request at a time per button.
+var pagePosting = {};
+function postPageAction(page, btn, action) {
+  if (pagePosting[action.path]) { return; }
+  var body = action.body ? JSON.stringify(action.body(page)) : undefined;
+  pagePosting[action.path] = true;
   btn.disabled = true;
   btn.textContent = action.busy;
   fetch("/missions/" + encodeURIComponent(page.key) + "/" + action.path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(navRequestBody(rows))
+    body: body
   }).then(function (response) {
     return response.json().then(function (result) {
       if (!response.ok) { throw new Error(result.error || ("HTTP " + response.status)); }
       return result;
     });
   }).then(function (result) {
-    btn.textContent = action.done + " " + result.count + " waypoints";
+    btn.textContent = action.doneText(result);
   }).catch(function (err) {
     btn.textContent = action.label;
     showError(action.failed + ": " + String(err.message || err));
   }).then(function () {
-    navPosting[action.path] = false;
+    pagePosting[action.path] = false;
     btn.disabled = false;
     setTimeout(function () {
-      if (!navPosting[action.path]) { btn.textContent = action.label; }
+      if (!pagePosting[action.path]) { btn.textContent = action.label; }
     }, 4000);
   });
 }
 
+function navPlanBody(page) {
+  return navRequestBody((navEditState || navFreshEditState(page)).rows);
+}
+
 var NAV_SEND = {
   path: "send-waypoints", label: "Send to Petrovich", busy: "Sending…",
-  done: "Sent", failed: "send to Petrovich failed"
+  failed: "send to Petrovich failed", body: navPlanBody,
+  doneText: function (r) { return "Sent " + r.count + " waypoints"; }
 };
 var NAV_DRAW = {
   path: "draw-route", label: "Draw on map", busy: "Drawing…",
-  done: "Drew", failed: "draw on map failed"
+  failed: "draw on map failed", body: navPlanBody,
+  doneText: function (r) { return "Drew " + r.count + " waypoints"; }
+};
+var ALLIED_DRAW = {
+  path: "draw-allied", label: "Draw on map", busy: "Drawing…",
+  failed: "draw allied operations on map failed", body: null,
+  doneText: function (r) { return "Drew " + r.flights + " flights, " + r.ground + " ground"; }
 };
 
 function runNavRecompute(page) {
@@ -1585,6 +1599,15 @@ function render(page) {
       initialRows: (page.friendly_ground || []).map(friendlyGroundCells)
     }
   ], function () { return renderAlliedOperations(page.allied_operations, page.friendly_ground); }));
+  // Below the tables, as the Navigation plan's (`plans/mi-b13-draw-allied/
+  // plan.md`); shown only when the page lists something to draw.
+  if ((alliedOps.flights || []).length || (page.friendly_ground || []).length) {
+    var alliedActions = el("div", { class: "sec-footer" });
+    var alliedDrawBtn = el("button", { type: "button", id: "allied-draw", class: "nav-btn", text: ALLIED_DRAW.label });
+    alliedDrawBtn.addEventListener("click", function () { postPageAction(page, alliedDrawBtn, ALLIED_DRAW); });
+    alliedActions.appendChild(alliedDrawBtn);
+    alliedCard.appendChild(alliedActions);
+  }
   left.appendChild(alliedCard);
 
   // Comms and Navigation plan: separate frames (2026-12-08 brief-page
@@ -1618,12 +1641,6 @@ function render(page) {
   var navToggleBtn = el("button", { type: "button", id: "nav-edit-toggle", class: "nav-btn", text: "Edit" });
   navToggleBtn.addEventListener("click", function () { onNavEditToggle(page); });
   var navButtons = el("span", { class: "sec-buttons" });
-  var navDrawBtn = el("button", { type: "button", id: "nav-draw", class: "nav-btn", text: NAV_DRAW.label });
-  navDrawBtn.addEventListener("click", function () { postNavPlan(page, navDrawBtn, NAV_DRAW); });
-  navButtons.appendChild(navDrawBtn);
-  var navSendBtn = el("button", { type: "button", id: "nav-send", class: "nav-btn", text: NAV_SEND.label });
-  navSendBtn.addEventListener("click", function () { postNavPlan(page, navSendBtn, NAV_SEND); });
-  navButtons.appendChild(navSendBtn);
   navButtons.appendChild(resetButton("Navigation plan",
     function () { return navEditState !== null; },
     function () { onNavReset(page); }));
@@ -1631,6 +1648,16 @@ function render(page) {
   navHeader.appendChild(navButtons);
   navSec.appendChild(navHeader);
   navSec.appendChild(el("div", { id: "nav-table-container" }));
+  // Below the table rows, not in the header (2026-12-15, user: "nav plan
+  // section top is getting crowded with buttons").
+  var navActions = el("div", { class: "sec-footer" });
+  var navDrawBtn = el("button", { type: "button", id: "nav-draw", class: "nav-btn", text: NAV_DRAW.label });
+  navDrawBtn.addEventListener("click", function () { postPageAction(page, navDrawBtn, NAV_DRAW); });
+  navActions.appendChild(navDrawBtn);
+  var navSendBtn = el("button", { type: "button", id: "nav-send", class: "nav-btn", text: NAV_SEND.label });
+  navSendBtn.addEventListener("click", function () { postPageAction(page, navSendBtn, NAV_SEND); });
+  navActions.appendChild(navSendBtn);
+  navSec.appendChild(navActions);
   navCard.appendChild(navSec);
   navCard.id = "nav-card";
   // `display: contents` slot: keeps the card's place in the Briefing

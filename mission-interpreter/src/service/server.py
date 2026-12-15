@@ -64,6 +64,13 @@ Routes:
   without a URL, `400` if any row is unresolved (nothing drawn), `502`
   with the viewer's reason if it refuses or fails, `200 {"ok": true,
   "count": n, "sheet_id": id}`.
+- `POST /missions/{key}/draw-allied` -- Allied operations' "Draw on map"
+  (`plans/mi-b13-draw-allied/plan.md`): no body; the listed allied
+  flights' routes and friendly ground groups (1 km circles), from the
+  stored reading, as new "allied flights"/"allied ground" sheets in the
+  own coalition's colour. `503` without a URL, `409` nothing to draw,
+  `502` with the viewer's reason, `200 {"ok": true, "flights": n,
+  "ground": m}`.
 - MI-10, the pilot's edits shared across devices (`plans/kneeboard-sync/
   plan.md` Stage 5 and its amendments): `GET /missions/{key}/edits/brief`
   and `GET /missions/{key}/edits/nav` (`?since=<revision>`) --
@@ -104,9 +111,15 @@ from miz.reader import MAX_IMAGE_MEMBER_BYTES, MizParseError, read_capped_zip_me
 from runtime.route_read import RouteRead, read_briefing_images, read_route
 from schema.pilot_brief_page import build_pilot_brief_json
 from service.chart_route_sender import (
+    ALLIED_FLIGHTS_SHEET_NAME,
+    ALLIED_GROUND_SHEET_NAME,
     ChartRouteError,
+    allied_flight_marks,
+    allied_ground_marks,
     chart_mission_key,
+    coalition_color,
     draw_route,
+    publish_sheet,
     rows_to_marks,
 )
 from service.nav_edit import (
@@ -148,6 +161,7 @@ _CANCEL_SUFFIX = "/cancel"
 _NAV_RECOMPUTE_SUFFIX = "/nav-recompute"
 _SEND_WAYPOINTS_SUFFIX = "/send-waypoints"
 _DRAW_ROUTE_SUFFIX = "/draw-route"
+_DRAW_ALLIED_SUFFIX = "/draw-allied"
 _BRIEF_CURRENT_PATH = "/brief/current"
 _PAGE_CONFIG_PATH = "/page-config"
 _BRIEF_IMAGE_RE = re.compile(r"^/brief/(?P<key>[^/]+)/images/(?P<index>\d+)\.png$")
@@ -433,6 +447,10 @@ def _make_handler(
             draw_route_key = _key_from(path, _MISSIONS_PREFIX, _DRAW_ROUTE_SUFFIX)
             if draw_route_key is not None:
                 self._handle_post_draw_route(draw_route_key)
+                return
+            draw_allied_key = _key_from(path, _MISSIONS_PREFIX, _DRAW_ALLIED_SUFFIX)
+            if draw_allied_key is not None:
+                self._handle_post_draw_allied(draw_allied_key)
                 return
             self._respond_json(404, {"error": f"not found: {path}"})
 
@@ -806,6 +824,97 @@ def _make_handler(
             self._respond_json(
                 200, {"ok": True, "count": len(rows), "sheet_id": sheet_id}
             )
+
+        def _handle_post_draw_allied(self, key: str) -> None:
+            """`POST /missions/{key}/draw-allied` (`plans/mi-b13-draw-
+            allied/plan.md`): Allied operations' "Draw on map". No body:
+            positions come from the stored reading's briefing facts (the
+            page JSON carries none), filtered to what the page lists. Up to
+            two new published sheets, "allied flights" and "allied ground",
+            in the own coalition's colour (black when neutral/unknown); a
+            layer with nothing to draw is not created. `503` with no
+            `--chart-viewer-url`; `404` no reading/theatre; `409` nothing to
+            draw; `500` a non-finite stored position; `502` viewer failure
+            with its reason (a layer already published stays); success
+            `200 {"ok": true, "flights": n, "ground": m}`."""
+            if chart_viewer_url is None:
+                self._respond_json(
+                    503,
+                    {"error": "no chart viewer URL configured (--chart-viewer-url)"},
+                )
+                return
+            if not is_valid_key(key):
+                self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
+                return
+            understanding = store.load_understanding(key)
+            theatre = (
+                _theatre_from_understanding(understanding)
+                if understanding is not None
+                else None
+            )
+            if understanding is None or theatre is None:
+                self._respond_json(
+                    404,
+                    {
+                        "error": f"no reading for key {key!r} -- run a full reading first"
+                    },
+                )
+                return
+            facts_tagged = understanding.get("briefing_facts")
+            facts = (
+                facts_tagged.get("value") if isinstance(facts_tagged, Mapping) else None
+            )
+            if not isinstance(facts, Mapping):
+                facts = {}
+            color = coalition_color(facts.get("side"))
+            try:
+                layers = [
+                    (
+                        ALLIED_FLIGHTS_SHEET_NAME,
+                        allied_flight_marks(facts.get("friendly_flights"), color),
+                    ),
+                    (
+                        ALLIED_GROUND_SHEET_NAME,
+                        allied_ground_marks(facts.get("friendly_ground"), color),
+                    ),
+                ]
+            except ValueError as exc:
+                logger.warning("draw-allied %s: refused, %s", key, exc)
+                self._respond_json(500, {"error": str(exc)})
+                return
+            if not any(marks for _, marks in layers):
+                self._respond_json(
+                    409,
+                    {
+                        "error": "nothing to draw: no listed allied flight routes "
+                        "or friendly ground"
+                    },
+                )
+                return
+
+            drawn: list[str] = []
+            for name, marks in layers:
+                if not marks:
+                    continue
+                try:
+                    publish_sheet(
+                        chart_viewer_url, chart_mission_key(key), theatre, name, marks
+                    )
+                except ChartRouteError as exc:
+                    logger.warning("draw-allied %s: chart viewer failed, %s", key, exc)
+                    already = f" ({', '.join(drawn)} already drawn)" if drawn else ""
+                    self._respond_json(502, {"error": f"chart viewer: {exc}{already}"})
+                    return
+                drawn.append(name)
+
+            flights, ground = (len(marks) for _, marks in layers)
+            logger.info(
+                "draw-allied %s: %d flights, %d ground groups drawn",
+                key,
+                flights,
+                ground,
+            )
+            self._respond_json(200, {"ok": True, "flights": flights, "ground": ground})
 
         # -- shared edit documents (MI-10) ---------------------------------
 

@@ -15,13 +15,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from service.chart_route_sender import (
+    ALLIED_GROUND_RADIUS_M,
     COLOR,
     LINE_WIDTH_M,
     SHEET_NAME,
     WAYPOINT_RADIUS_M,
     ChartRouteError,
+    allied_flight_marks,
+    allied_ground_marks,
     chart_mission_key,
+    coalition_color,
     draw_route,
+    publish_sheet,
     rows_to_marks,
 )
 from service.nav_edit import NavEditRow
@@ -55,7 +60,7 @@ def test_marks_are_one_circle_per_row_then_one_line_in_row_order() -> None:
     for mark in marks:
         assert mark["color"] == COLOR == "black"
         assert mark["width_m"] == LINE_WIDTH_M
-    assert all(c["radius_m"] == WAYPOINT_RADIUS_M == 300.0 for c in circles)
+    assert all(c["radius_m"] == WAYPOINT_RADIUS_M == 600.0 for c in circles)
 
 
 def test_single_waypoint_is_a_circle_and_no_line() -> None:
@@ -76,6 +81,101 @@ def test_non_finite_position_refuses_the_whole_route(bad: float) -> None:
 
 def test_chart_mission_key_is_first_twelve_hex() -> None:
     assert chart_mission_key("0123456789ab" + "f" * 52) == "0123456789ab"
+
+
+# -- allied operations (`plans/mi-b13-draw-allied/plan.md`) ---------------
+
+
+def _flight(relevant: bool, *points: tuple[float, float]) -> dict[str, object]:
+    return {
+        "callsign": "Dodge11",
+        "relevant": relevant,
+        "waypoints": [{"index": i, "x": x, "y": y} for i, (x, y) in enumerate(points)],
+    }
+
+
+@pytest.mark.parametrize(
+    ("side", "color"),
+    [
+        ("red", "red"),
+        ("blue", "blue"),
+        ("neutrals", "black"),
+        (None, "black"),
+        (3, "black"),
+    ],
+)
+def test_coalition_color(side: object, color: str) -> None:
+    assert coalition_color(side) == color
+
+
+def test_allied_flights_are_one_line_per_listed_flight_in_route_order() -> None:
+    marks = allied_flight_marks(
+        [
+            _flight(True, (1.0, 2.0), (3.0, 4.0), (5.0, 6.0)),
+            _flight(False, (7.0, 8.0), (9.0, 10.0)),
+            _flight(True, (11.0, 12.0), (13.0, 14.0)),
+        ],
+        "blue",
+    )
+    assert [m["points"] for m in marks] == [
+        [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]],
+        [[11.0, 12.0], [13.0, 14.0]],
+    ]
+    assert all(
+        m["kind"] == "polyline"
+        and m["color"] == "blue"
+        and m["width_m"] == LINE_WIDTH_M
+        for m in marks
+    )
+
+
+def test_allied_flight_with_one_route_point_is_skipped() -> None:
+    assert allied_flight_marks([_flight(True, (1.0, 2.0))], "red") == []
+
+
+def test_allied_input_that_is_not_a_list_draws_nothing() -> None:
+    assert allied_flight_marks(None, "red") == []
+    assert allied_ground_marks({"x": 1}, "red") == []
+
+
+@pytest.mark.parametrize(
+    "bad", [float("nan"), float("inf"), float("-inf"), True, None, "1"]
+)
+def test_allied_flight_with_bad_stored_point_is_refused(bad: object) -> None:
+    flight = _flight(True, (1.0, 2.0), (3.0, 4.0))
+    flight["waypoints"][1]["x"] = bad  # type: ignore[index]
+    with pytest.raises(
+        ValueError, match="allied flight Dodge11 has no finite position"
+    ):
+        allied_flight_marks([flight], "red")
+
+
+def test_allied_ground_is_one_1km_circle_per_listed_group() -> None:
+    marks = allied_ground_marks(
+        [
+            {"unit_type": "BTR-82A", "relevant": True, "x": 100.0, "y": 200},
+            {"unit_type": "T-72B", "relevant": False, "x": 1.0, "y": 2.0},
+        ],
+        "red",
+    )
+    assert marks == [
+        {
+            "kind": "circle",
+            "at": [100.0, 200.0],
+            "radius_m": ALLIED_GROUND_RADIUS_M,
+            "width_m": LINE_WIDTH_M,
+            "color": "red",
+        }
+    ]
+    assert ALLIED_GROUND_RADIUS_M == 1000.0
+
+
+def test_allied_ground_with_non_finite_position_is_refused() -> None:
+    with pytest.raises(ValueError, match="friendly ground BTR-82A"):
+        allied_ground_marks(
+            [{"unit_type": "BTR-82A", "relevant": True, "x": float("nan"), "y": 2.0}],
+            "red",
+        )
 
 
 # -- draw_route against a fake viewer -------------------------------------
@@ -165,3 +265,8 @@ def test_unreachable_viewer_is_a_chart_route_error() -> None:
         url = f"http://127.0.0.1:{sock.getsockname()[1]}"
     with pytest.raises(ChartRouteError, match="failed"):
         draw_route(url, "0123456789ab", "Syria", [], timeout_s=1.0)
+
+
+def test_publish_sheet_uses_the_given_name(fake_viewer: _FakeViewer) -> None:
+    publish_sheet(fake_viewer.url, "0123456789ab", "Syria", "allied ground", [])
+    assert fake_viewer.requests[0][2] == {"name": "allied ground", "terrain": "Syria"}

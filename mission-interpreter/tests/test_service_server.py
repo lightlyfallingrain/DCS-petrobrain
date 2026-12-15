@@ -1357,3 +1357,160 @@ def test_draw_route_viewer_refusal_is_502_with_its_reason(
         assert ("/api/v1/sheets/s1", "DELETE") in received
     finally:
         servers.close()
+
+
+# -- draw-allied (`plans/mi-b13-draw-allied/plan.md`) -----------------------
+
+
+def _plant_allied_facts(
+    store: ReadingStore, key: str, side: str | None, flights: Any, ground: Any
+) -> None:
+    """Rewrites the stored reading's briefing facts with crafted allied
+    content: the synthetic mission has no own-side flights or ground."""
+    path = store._key_dir(key) / "understanding.json"
+    understanding = json.loads(path.read_text(encoding="utf-8"))
+    facts = understanding["briefing_facts"]["value"]
+    facts["side"] = side
+    facts["friendly_flights"] = flights
+    facts["friendly_ground"] = ground
+    path.write_text(json.dumps(understanding), encoding="utf-8")
+
+
+_ALLIED_FLIGHTS = [
+    {
+        "callsign": "Dodge11",
+        "relevant": True,
+        "waypoints": [{"x": 1.0, "y": 2.0}, {"x": 3.0, "y": 4.0}],
+    },
+    {"callsign": "Ford21", "relevant": False, "waypoints": [{"x": 1.0, "y": 2.0}]},
+]
+_ALLIED_GROUND = [{"unit_type": "BTR-82A", "relevant": True, "x": 5.0, "y": 6.0}]
+
+
+def test_draw_allied_without_chart_viewer_url_is_503(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, _, _ = running_server
+    _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+    status, body = _post_json(base_url, f"/missions/{synthetic_key}/draw-allied", None)
+    assert status == 503
+    assert "--chart-viewer-url" in body["error"]
+
+
+@pytest.mark.parametrize(("side", "color"), [("blue", "blue"), ("neutrals", "black")])
+def test_draw_allied_publishes_both_layers_in_coalition_colour(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    fake_chart_viewer: tuple[str, list[tuple[str, Any]], list[int]],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+    side: str,
+    color: str,
+) -> None:
+    viewer_url, received, _ = fake_chart_viewer
+    servers = _server_with_chart_viewer(
+        tmp_path, fake_world_model_server, fake_ollama_server, viewer_url
+    )
+    base_url, store, _ = next(servers)
+    try:
+        _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+        _plant_allied_facts(store, synthetic_key, side, _ALLIED_FLIGHTS, _ALLIED_GROUND)
+        status, body = _post_json(
+            base_url, f"/missions/{synthetic_key}/draw-allied", None
+        )
+        assert status == 200
+        assert body == {"ok": True, "flights": 1, "ground": 1}
+        creates = [b for path, b in received if path.endswith("/sheets")]
+        assert [c["name"] for c in creates] == ["allied flights", "allied ground"]
+        marks = [b["marks"] for path, b in received if path.endswith("/marks")]
+        assert marks[0][0]["points"] == [[1.0, 2.0], [3.0, 4.0]]
+        assert marks[1][0]["at"] == [5.0, 6.0]
+        assert marks[1][0]["radius_m"] == 1000.0
+        assert {m["color"] for batch in marks for m in batch} == {color}
+        assert sum(path.endswith("/publish") for path, _ in received) == 2
+    finally:
+        servers.close()
+
+
+def test_draw_allied_skips_an_empty_layer(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    fake_chart_viewer: tuple[str, list[tuple[str, Any]], list[int]],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    viewer_url, received, _ = fake_chart_viewer
+    servers = _server_with_chart_viewer(
+        tmp_path, fake_world_model_server, fake_ollama_server, viewer_url
+    )
+    base_url, store, _ = next(servers)
+    try:
+        _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+        _plant_allied_facts(store, synthetic_key, "red", [], _ALLIED_GROUND)
+        status, body = _post_json(
+            base_url, f"/missions/{synthetic_key}/draw-allied", None
+        )
+        assert status == 200
+        assert body == {"ok": True, "flights": 0, "ground": 1}
+        creates = [b for path, b in received if path.endswith("/sheets")]
+        assert [c["name"] for c in creates] == ["allied ground"]
+    finally:
+        servers.close()
+
+
+def test_draw_allied_with_nothing_listed_is_409_nothing_sent(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    fake_chart_viewer: tuple[str, list[tuple[str, Any]], list[int]],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    viewer_url, received, _ = fake_chart_viewer
+    servers = _server_with_chart_viewer(
+        tmp_path, fake_world_model_server, fake_ollama_server, viewer_url
+    )
+    base_url, store, _ = next(servers)
+    try:
+        _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+        _plant_allied_facts(store, synthetic_key, "blue", _ALLIED_FLIGHTS[1:], [])
+        status, body = _post_json(
+            base_url, f"/missions/{synthetic_key}/draw-allied", None
+        )
+        assert status == 409
+        assert "nothing to draw" in body["error"]
+        assert received == []
+    finally:
+        servers.close()
+
+
+def test_draw_allied_viewer_refusal_is_502_with_its_reason(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    fake_chart_viewer: tuple[str, list[tuple[str, Any]], list[int]],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    viewer_url, _, marks_status = fake_chart_viewer
+    marks_status[0] = 422
+    servers = _server_with_chart_viewer(
+        tmp_path, fake_world_model_server, fake_ollama_server, viewer_url
+    )
+    base_url, store, _ = next(servers)
+    try:
+        _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+        _plant_allied_facts(
+            store, synthetic_key, "blue", _ALLIED_FLIGHTS, _ALLIED_GROUND
+        )
+        status, body = _post_json(
+            base_url, f"/missions/{synthetic_key}/draw-allied", None
+        )
+        assert status == 502
+        assert "off_chart" in body["error"]
+    finally:
+        servers.close()
