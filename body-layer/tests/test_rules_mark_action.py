@@ -188,7 +188,7 @@ def test_snail_not_on_map_speaks_unable(tmp_path: Path) -> None:
     )
     sandbox = RuleSandbox()
     rule_body = (
-        'local r = mark.snail("charlie", "uniform", "5-1-6")\n'
+        'local r = mark.snail("C", "U", "5-1-6")\n'
         'say("mark " .. digits(r.index) .. ".")'
     )
     rule_set = _load(tmp_path, rule_body, ctx, sandbox)

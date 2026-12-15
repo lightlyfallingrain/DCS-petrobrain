@@ -5721,40 +5721,16 @@ def _reroll_run_logs(
     return trace_writer, belief_truth_writer, slew_trace_writer
 
 
-#: `plans/set-mark/plan.md` Stage 5 -- NATO phonetic alphabet word ->
-#: letter, for `mark.snail`'s own `letter1`/`letter2` (the Lua grammar's
-#: `<letter1:alpha|bravo|...|zulu>` word-set slot returns the matched
-#: *word*, never a letter -- this table is the one place that mapping
-#: happens; `mission_memory.mark_geometry.resolve_snail` itself knows
-#: nothing about phonetic spelling, see its own docstring).
-_PHONETIC_ALPHABET: dict[str, str] = {
-    "alpha": "A",
-    "bravo": "B",
-    "charlie": "C",
-    "delta": "D",
-    "echo": "E",
-    "foxtrot": "F",
-    "golf": "G",
-    "hotel": "H",
-    "india": "I",
-    "juliett": "J",
-    "kilo": "K",
-    "lima": "L",
-    "mike": "M",
-    "november": "N",
-    "oscar": "O",
-    "papa": "P",
-    "quebec": "Q",
-    "romeo": "R",
-    "sierra": "S",
-    "tango": "T",
-    "uniform": "U",
-    "victor": "V",
-    "whiskey": "W",
-    "xray": "X",
-    "yankee": "Y",
-    "zulu": "Z",
-}
+def _snail_letter(value: str) -> str | None:
+    """`mark.snail`'s `letter1`/`letter2` as one upper-case A-Z letter,
+    else `None`. The spoken spelling-alphabet word is mapped onto its
+    letter by audio-adapter's `<name:IRSA>` named word set
+    (`rule_patterns.NAMED_WORD_SETS`), so a rule passes `s.letter1`
+    straight through; a rule may equally pass a literal letter."""
+    letter = value.strip().upper()
+    if len(letter) == 1 and "A" <= letter <= "Z":
+        return letter
+    return None
 
 
 def _mark_now_sim(runner: ConsolePerceptionRunner) -> float:
@@ -5911,9 +5887,9 @@ def _mark_ops_fn(
             return {"ok": False, "reason": "NO_SUCH_WAYPOINT"}
         return _mark_offset_from((waypoint.x, waypoint.z), bearing_deg, distance_m)
 
-    def snail(letter1_word: str, letter2_word: str, digits: str) -> dict[str, object]:
-        letter1 = _PHONETIC_ALPHABET.get(letter1_word)
-        letter2 = _PHONETIC_ALPHABET.get(letter2_word)
+    def snail(letter1_in: str, letter2_in: str, digits: str) -> dict[str, object]:
+        letter1 = _snail_letter(letter1_in)
+        letter2 = _snail_letter(letter2_in)
         if (
             letter1 is None
             or letter2 is None

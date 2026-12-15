@@ -92,12 +92,7 @@ when.speech(
 
 when.speech(
   "set_mark_snail",
-  "set mark snail <letter1:alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel|" ..
-    "india|juliett|kilo|lima|mike|november|oscar|papa|quebec|romeo|sierra|" ..
-    "tango|uniform|victor|whiskey|xray|yankee|zulu> " ..
-    "<letter2:alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel|india|juliett|" ..
-    "kilo|lima|mike|november|oscar|papa|quebec|romeo|sierra|tango|uniform|" ..
-    "victor|whiskey|xray|yankee|zulu> <digits:snail_digits>",
+  "set mark snail <letter1:IRSA> <letter2:IRSA> <digits:snail_digits>",
   "always",
   function(s)
     local r = mark.snail(s.letter1, s.letter2, s.digits)
