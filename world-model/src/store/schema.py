@@ -32,6 +32,7 @@ version by hand too.
 """
 
 import sqlite3
+from pathlib import Path
 
 SCHEMA_VERSION = 4
 
@@ -136,3 +137,30 @@ def check_schema_version(conn: sqlite3.Connection) -> None:
             f"Database schema_version {stored_version} does not match "
             f"code's SCHEMA_VERSION {SCHEMA_VERSION} -- rebuild the database"
         )
+
+
+def open_store_read_only(
+    db_path: Path, *, check_same_thread: bool = True
+) -> sqlite3.Connection:
+    """Open an already-built world-model store read-only and refuse one
+    whose `schema_version` is not this code's (WM-M11 Stage 5).
+
+    Every runtime read path opens its store through here, so a stale store
+    fails at open with `check_schema_version`'s "rebuild the database"
+    message instead of being queried with the wrong column set. Read-only
+    (`file:...?mode=ro`) also means a mistyped path fails here with
+    `sqlite3.OperationalError` rather than silently creating an empty store.
+
+    Raises `sqlite3.Error` if the file cannot be opened or has no `meta`
+    table, and `ValueError` (from `check_schema_version`) on a missing or
+    mismatched version row. The connection is closed before either
+    propagates."""
+    conn = sqlite3.connect(
+        f"file:{db_path}?mode=ro", uri=True, check_same_thread=check_same_thread
+    )
+    try:
+        check_schema_version(conn)
+    except BaseException:
+        conn.close()
+        raise
+    return conn

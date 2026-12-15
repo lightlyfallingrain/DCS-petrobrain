@@ -113,6 +113,7 @@ from query.describe import describe_position
 from query.line_of_sight import line_of_sight_clear
 from query.search import find_place_by_name
 from store.reader import feature_layer_bbox, load_only_region
+from store.schema import open_store_read_only
 
 logger = logging.getLogger(__name__)
 
@@ -363,12 +364,14 @@ class _TheatreConnectionCache:
             # thread that later calls `close_all()` -- same reasoning as
             # `api/__main__.py`'s single-theatre `conn`, see that
             # module's own comment).
-            conn = sqlite3.connect(
-                f"file:{db_path}?mode=ro", uri=True, check_same_thread=False
-            )
+            conn = open_store_read_only(db_path, check_same_thread=False)
             built_region = load_only_region(conn)
         except sqlite3.Error:
             return f"world model for theatre {theatre!r} not built: {db_path}"
+        except ValueError as exc:
+            # Wrong `schema_version` (WM-M11 Stage 5): the store exists
+            # but this code cannot read it -- say so, not "not built".
+            return f"world-model store {db_path} is unusable: {exc}"
 
         if built_region is not None and built_region.theatre != theatre:
             conn.close()

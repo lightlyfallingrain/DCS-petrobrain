@@ -986,6 +986,37 @@ def test_maybe_switch_theatre_enters_refusal_mode_when_store_not_built(
     assert crew_console.refused is True
 
 
+def test_maybe_switch_theatre_enters_refusal_mode_on_stale_schema_version(
+    tmp_path: Path,
+) -> None:
+    """World-model WM-M11 Stage 5: a store built at another
+    `SCHEMA_VERSION` is refused at open (`ValueError`), and the switch
+    must take the same refusal path as an unbuilt store, not crash."""
+    db_path = tmp_path / "syria-full.sqlite"
+    _build_region_store(db_path, "Syria")
+    runner = _runner_on(db_path, "Syria")
+    crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
+    stale_path = tmp_path / "afghanistan-full.sqlite"
+    _build_region_store(stale_path, "Afghanistan")
+    conn = sqlite3.connect(stale_path)
+    conn.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
+    conn.commit()
+    conn.close()
+
+    _maybe_switch_theatre(
+        runner,
+        crew_console,
+        "Afghanistan",
+        tmp_path,
+        trace_sink=None,
+        forest_occlusion=False,
+    )
+
+    assert runner.world_model_conn is None
+    assert runner.sources == []
+    assert crew_console.refused is True
+
+
 def test_maybe_switch_theatre_enters_refusal_mode_on_region_mismatch(
     tmp_path: Path,
 ) -> None:

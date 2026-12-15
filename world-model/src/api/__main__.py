@@ -25,6 +25,7 @@ import sqlite3
 from pathlib import Path
 
 from api.server import DEFAULT_HOST, DEFAULT_PORT, WorldModelAPIServer
+from store.schema import open_store_read_only
 
 
 def main() -> None:
@@ -83,7 +84,12 @@ def main() -> None:
     # caller may still run `serve_forever()` on a thread other than the
     # one that opened this connection (as `world-model/tests/test_api.py`
     # does).
-    conn = sqlite3.connect(args.db, check_same_thread=False)
+    # Read-only and version-checked (WM-M11 Stage 5): a mistyped `--db`
+    # used to create an empty store read-write and start cleanly.
+    try:
+        conn = open_store_read_only(args.db, check_same_thread=False)
+    except (sqlite3.Error, ValueError) as exc:
+        parser.error(f"cannot open world-model store {args.db}: {exc}")
     server = WorldModelAPIServer(
         conn,
         args.theatre,

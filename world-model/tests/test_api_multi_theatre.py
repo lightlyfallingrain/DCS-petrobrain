@@ -13,6 +13,7 @@ directly, no real DCS/OSM raw files)."""
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import urllib.error
 import urllib.parse
@@ -264,3 +265,33 @@ def test_connection_is_cached_not_reopened_per_request(
 
     status, _ = _get(running_server, f"/describe_position?x=0&z=0&theatre={_SYRIA}")
     assert status == 200
+
+
+def test_store_at_another_schema_version_is_400_and_says_so(
+    world_model_dir: Path,
+) -> None:
+    # WM-M11 Stage 5: a store that exists but was built at another
+    # `SCHEMA_VERSION` is refused at open, with its own wording.
+    kola_path = world_model_dir / "kola-full.sqlite"
+    kola_path.unlink(missing_ok=True)
+    _build_store(kola_path, "Kola", "Murmansk")
+    conn = sqlite3.connect(kola_path)
+    conn.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
+    conn.commit()
+    conn.close()
+
+    server = WorldModelAPIServer(
+        world_model_dir=world_model_dir, host="127.0.0.1", port=0
+    )
+    server.open()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _get(server, "/describe_position?x=0&z=0&theatre=Kola")
+        assert status == 400
+        assert isinstance(body, dict)
+        assert "unusable" in body["error"]
+        assert "rebuild the database" in body["error"]
+    finally:
+        server.close()
+        thread.join(timeout=5)
