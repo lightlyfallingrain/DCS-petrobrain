@@ -142,3 +142,133 @@ corrected; shipping it with zero coverage repeats a pattern this project has alr
 (`feedback_untested_branch_correct_but_uncovered_is_still_a_required_fix.md`). Everything else
 checked — standalone/mission isolation, U2, HQ-sheets re-keying and first-write-wins terrain,
 bounds/validation/atomicity/restart/NaN-Infinity, and doc currency — is sound and matches the plan.
+
+---
+
+## Re-review (RC-5 review fixes round), 2026-12-15
+
+Diff: `b47fa9e4..20016af6` (review fixes on top of the round-1 NEEDS REVISION). Inputs:
+`plans/kneeboard-sync/implementation.md`'s "Review fixes" section (2026-12-15), this file's own
+round-1 findings above, `plans/kneeboard-sync/plan.md`.
+
+Checks re-run directly on `20016af6` (not just taken on the implementer's word): `ruff format
+--check` (68 files, pass), `ruff check` (pass), `mypy src` from inside the subproject (pass, 15
+files), `pytest tests -q` (446 passed, 2 skipped — matches), `node --test tests/js/*.test.mjs` (352
+passed — matches). Also mutation-tested `decideMissionSnapshotAction`'s `defer` branch and
+`applyMissionSnapshotAndReplay`'s replay loop directly (not relying on the implementer's own
+counterfactual-run report): both mutations turned exactly the expected new tests red and nothing
+else; file restored, `git status` clean afterward.
+
+### Required Fix 1 (ordering race) — closed, but the fix itself opens a narrower, new hazard
+
+The FIFO queue (`makeSequentialQueue`) correctly closes the exact race described in round 1: a
+device's own `sendMissionOps` batches now wait for each prior response before the next fetch is
+even issued, so arrival order at the server matches send order. Confirmed by reading the code and
+by the queue's own two unit tests (both verified by mutation above, and independently: a rejecting
+task does not stall or skip the next one, matching the dispatch's own question).
+
+**But the dispatch's other question — "can one hung/slow request stall every later edit from that
+device indefinitely" — is the real remaining problem, and the fix as shipped does not answer it.**
+Before this fix, every `sendMissionOps` call was its own independent, unawaited `fetch()`: a
+request that never settles (no response, no error — just hangs) would only ever stall *that one
+batch*, since nothing else depended on it. After this fix, every later batch from the same device
+is enqueued *behind* the current one and its `fetch()` is never even issued until the current one's
+promise settles. Neither side bounds how long that can take:
+
+- Client: `fetch()` has no default timeout, and nothing in `drawing.js` (`grep -n "AbortController\|
+  signal:\|timeout" static/*.js` — nothing) sets one. A response that never arrives means the
+  enqueued task's promise never settles, full stop.
+- Server: `RC-B9` (`raster-chart-viewer/ROADMAP/RC-B9.md`, open) is exactly this failure mode from
+  the other end — `RasterChartViewerHandler` sets no socket `timeout`, so an incomplete request
+  (the client-side half of "flaky Wi-Fi") leaves the server thread blocked on `rfile.read`
+  indefinitely, never sending a response at all.
+
+Put together, the project's own named risk case — a tablet on flaky Wi-Fi, mid-flight — is exactly
+the scenario that now stalls **every subsequent edit this device makes**, not just the one in
+flight: each new stroke/undo/layer-op after the stuck one is applied optimistically to the local
+`state.store` (so the pilot sees it drawn) but is queued behind a `fetch()` that may never resolve,
+and is therefore never even sent to the server, with nothing telling the user this has started
+happening. This is a regression the fix itself introduces (serialization trades the original race
+for an unbounded head-of-line block), it is reachable via the exact flaky-connection scenario this
+project's own risk section (`RC-B9`) already names on the server side, and there is no existing
+timeout pattern anywhere in this codebase to fall back on (`grep` above, same result for
+`hq-sheets.js`/`calibration.js`).
+
+**Required**: give `enqueueMissionOp`'s own fetch a bounded lifetime — an `AbortController` with a
+short timeout (a few seconds is ample per RC-B9's own recommended fix for the server side) wrapping
+the `fetch()` call inside `sendMissionOps`, so a hung request is treated as a failed one (settles,
+warns via the existing `console.warn`, drops from pending) and the queue is never blocked longer
+than that bound. This does not reopen the original race (the queue still waits for *a* settlement,
+timeout or real response, before the next task starts) and is a small, local addition next to the
+code this round already touched.
+
+### Required Fix 2 (test coverage) — closed
+
+`decideMissionSnapshotAction` and `applyMissionSnapshotAndReplay` are correctly extracted as pure,
+`core`-exported functions, reachable from `node --test` with no DOM/fetch, mirroring
+`applyOpLocally`/`applyMissionSnapshot`'s existing pattern. The five + three new cases cover exactly
+the branches round 1 named as uncovered (ignore/revisionOnly/defer/apply; replay order; the
+amendment itself — a snapshot that predates this device's pending op must not make it vanish;
+empty/absent pending list). Both the `defer` branch and the replay loop were independently
+mutation-tested above and caught by exactly the expected new test(s), confirming these are real
+assertions, not decorative coverage. `onMissionSnapshot`/`applyMissionSnapshotNow` themselves stay
+thin DOM-gated wrappers, consistent with this project's existing "DOM/fetch glue is untested, pure
+core is" convention.
+
+### Monotonic-id decision — reasoning holds
+
+Declining server-/client-minted monotonic ids is sound on its own terms. The ordering fix fully
+closes the single-device race that motivated the suggestion (same device, undo-then-redraw,
+moments apart) without any id scheme change. The residual two-device risk (independent offline
+devices minting the same id from the same stale snapshot) is unaffected by a client-side "highest
+seen" counter either, since two devices reconnecting from the same stale snapshot would still carry
+independently-stale counters — only server-minted ids close that case, and the plan already
+considered and rejected that for this iteration. Nothing about the ordering fix changes that
+analysis, and the cost argument (new field in both the client's stored-store shape and the server's
+on-disk document shape, no migration story for existing data) is accurate on inspection of
+`mission_layers.py`'s and `drawing.js`'s own persisted shapes.
+
+### Mid-task accidental revert — verified, nothing lost
+
+Diffed every line added by the original Stage 1–4 work (`a03e57a2..5810d0c5`, `drawing.js` only)
+against the final file at `20016af6`: of 449 added lines, exactly 13 are not present verbatim, and
+all 13 are lines from the three functions this review-fix round intentionally rewrote
+(`sendMissionOps`'s fetch body, `applyMissionSnapshotNow`'s body, `onMissionSnapshot`'s body) —
+each superseded by the thin-wrapper/pure-core split this round made, not lost. Every function name
+added by the original diff (`nextStrokeId`, `deleteStroke`, `mintStrokeId`, `findLayerById`,
+`applyAddLayerOp`, `applyAddStrokeOp`, `applyOpLocally`, `applyMissionSnapshot`) is present exactly
+once in the final file. The implementer's own account of a mid-restore accidental `git checkout --
+<file>` revert, caught and reapplied, checks out: nothing from the original Stage 1–4 work is
+missing in the final diff.
+
+### Optional refinements — all addressed
+
+`_key` dead-state question answered with a one-line comment in both `sheets.py` and
+`mission_layers.py` (parity, as the implementer noted `mission_layers.py` had the identical
+unexplained pattern). Sheets-route malformed-key test parity added
+(`test_list_sheets_invalid_key_is_400`, `test_create_sheet_invalid_key_is_400`) and confirmed by
+reading both tests and running them. Plan's "Risks & Unknowns" wording corrected to separate which
+op kinds reject vs. silently act on a colliding id, and to disclaim the single-device race (now
+closed) from the still-open two-device risk — read against `mission_layers.py`'s `_apply_*`
+handlers and found accurate.
+
+### Verdict
+
+CHANGES REQUESTED
+
+Required Fix 2 is closed cleanly, confirmed by mutation. Required Fix 1's actual race is closed,
+but the fix as built trades it for a new, reachable hang: the project's own already-filed `RC-B9`
+names the exact flaky-connection scenario from the server side, and the client now has no
+equivalent bound on the other end, so the one-device case this round's own fix was meant to make
+safer (tablet, flaky Wi-Fi, in flight — this project's stated normal use) can now go fully silent
+instead of merely racing. This is a small, local addition (a fetch timeout inside
+`sendMissionOps`), not a design change, and does not require another full round — recommend
+Implementer → this role again on that one change only.
+
+### Review Confidence (re-review)
+
+Full read of the `b47fa9e4..20016af6` diff (all seven changed files) and the three required-fix /
+decision / optional-refinement claims in `implementation.md`'s "Review fixes" section. All reported
+check numbers independently re-run, not taken on trust. Two mutation tests run directly against the
+new pure-core logic. Not independently re-run: the live two-tab/two-device acceptance (unchanged
+from round 1 — still Stage 3/6's own manual step).
