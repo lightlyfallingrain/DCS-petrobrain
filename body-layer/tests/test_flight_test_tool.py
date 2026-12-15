@@ -34,16 +34,17 @@ def test_with_ias_falls_back_to_the_measured_speed() -> None:
     assert ft.with_ias(row)["ias"] == pytest.approx(180.0)
 
 
-def test_with_ias_keeps_the_law_s_own_speed() -> None:
+def test_with_ias_reads_the_measured_speed_alone() -> None:
+    """BL-B154 Stage 8 (plan 1.28 (2)): the trace's own `ias` is not read."""
     row: dict[str, Any] = {"ias": 200.0, "m_ias": 50.0}
-    assert ft.with_ias(row)["ias"] == 200.0
+    assert ft.with_ias(row)["ias"] == pytest.approx(180.0)
 
 
 @pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, True, "50", None])
 def test_with_ias_never_turns_a_non_finite_speed_into_a_number(bad: object) -> None:
     """A non-finite or non-numeric `m_ias` leaves `ias` empty, so the guard and the settle
     check see "no speed" rather than a confident wrong one."""
-    row: dict[str, Any] = {"m_ias": bad}
+    row: dict[str, Any] = {"m_ias": bad, "ias": 200.0}
     assert ft.with_ias(row).get("ias") is None
 
 

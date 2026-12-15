@@ -73,9 +73,10 @@ GUARD_SINK_MPS = 15.0
 #: follows the old law's own sink limit by speed (user, 2026-12-11: "the
 #: old law had a gradual change ... use the same approach"): 8 m/s at
 #: 80 km/h and up, linear to 4 m/s at 50 km/h, 4 m/s to 25 km/h, linear to
-#: 2 m/s at 0 (`flight_control.lua` `law_routine_sink_cap` and the VRS
-#: block, `vrs_*` limits), plus `GUARD_SINK_MARGIN_MPS` (the old law's own
-#: sink-wall excess, 10 - 8 m/s); from 80 km/h it ramps to
+#: 2 m/s at 0, plus `GUARD_SINK_MARGIN_MPS` (the old law's own sink-wall
+#: excess, 10 - 8 m/s). These numbers are the tool's own: the law they came
+#: from went at Stage 8 (plan 1.28 (2)), and card 12 flew them. From 80
+#: km/h it ramps to
 #: `GUARD_SINK_MPS` at `GUARD_SINK_FULL_KMH`. A yaw rate over
 #: `GUARD_YAW_DEG_S` for `GUARD_YAW_S`, or the pedal on its learnt stop
 #: (`pedal_binding`) for `GUARD_PEDAL_S`, also ends the manoeuvre. First
@@ -89,8 +90,7 @@ GUARD_PEDAL_S = 3.0
 #: this ends the row and the card ("amendment 3's rule", carried into the
 #: break cards). `ol_left` is the one law's own trace field (`flight_law_
 #: one.lua`'s `M.trace_fields`); absent -- a number only while the one
-#: law flies -- the check is silently skipped, never a false trip on
-#: today's law.
+#: law flies -- the check is silently skipped.
 GUARD_CONTROL_LEFT_MIN = 0.4
 #: The floor the guard and the collector's hold/pulse safety use, metres AGL.
 #: 300 by default; the top-level `--floor M` sets it, 0 for none (user,
@@ -154,25 +154,27 @@ def latest() -> dict[str, Any]:
     rows = _call(f"{_collector()}/debug/trace?limit=1")["rows"]
     if not rows:
         raise Aborted(
-            "no trace rows: is the collector running with --debug-api and the flag file in place?"
+            "no trace rows: is the collector running with --debug-api, and is the debug API's"
+            " flag file (Scripts\\aircraft_layer_debug_api.flag) in place?"
         )
     row: dict[str, Any] = rows[-1]
     return with_ias(row)
 
 
 def with_ias(row: dict[str, Any]) -> dict[str, Any]:
-    """`ias` (km/h) is today's law's own field, empty under the one law or with
-    no law flying; fall back to the measured `m_ias` (m/s) so the guard, the
-    settle check and the status line always see the speed. A non-finite
-    `m_ias` leaves `ias` empty (no speed), never a number."""
+    """`ias` (km/h) for the guard, the settle check and the status line, from the
+    measured `m_ias` (m/s) alone (BL-B154 Stage 8, plan 1.28 (2)): the same
+    reading whether a law flies or not. A non-finite or non-numeric `m_ias`
+    leaves `ias` empty (no speed), never a number."""
     m_ias = row.get("m_ias")
     if (
-        row.get("ias") is None
-        and isinstance(m_ias, (int, float))
+        isinstance(m_ias, (int, float))
         and not isinstance(m_ias, bool)
         and math.isfinite(m_ias)
     ):
         row["ias"] = float(m_ias) * 3.6
+    else:
+        row["ias"] = None
     return row
 
 

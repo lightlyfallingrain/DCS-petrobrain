@@ -354,7 +354,15 @@ creating/deleting the flag file.
 -- `flight_profile.lua` (three constants), `flight_control.lua` (the seam
 -- hands the seed while no stop is learnt) and `debug_api.lua` (three keys).
 -- No wire field changes; same reason.
-local EXPORT_SCRIPT_VERSION = "2026-12-11c"
+--
+-- `"2026-12-15"` (BL-B154 Stage 8, plan 1.28: today's flight law removed):
+-- `flight_control.lua` (no second law, no flag file, a take with no law to
+-- fly refused; the status line loses `fc_law_kind`, `fc_terrain_w_floor`
+-- and `fc_speed_giving`; the trace loses 55 fields), `flight_law_one.lua`
+-- (the `slow` switch gone), `flight_profile.lua` (88 values and
+-- `min_take_ias_kmh` gone) and `debug_api.lua` (one key gone). A wire
+-- change: the status line's fields.
+local EXPORT_SCRIPT_VERSION = "2026-12-15"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 

@@ -215,7 +215,10 @@ logger = logging.getLogger(__name__)
 #: changed, no wire field.
 #: Bumped "2026-12-11c" (BL-B154 amendment 15: card 12's fix): four deployed modules changed,
 #: no wire field.
-EXPECTED_EXPORT_VERSION = "2026-12-11c"
+#: Bumped "2026-12-15" (BL-B154 Stage 8: today's flight law removed, the one law flies every
+#: take): four deployed modules and Export.lua changed; the status line loses `fc_law_kind`,
+#: `fc_terrain_w_floor` and `fc_speed_giving`, and the trace 55 fields.
+EXPECTED_EXPORT_VERSION = "2026-12-15"
 #: Bumped 2026-10-05 (`plans/spu8-intercom/plan.md` Stage 1) for the new
 #: SPU-8 intercom state feed (args 377/664/457, wire key "net1") -- an
 #: additive wire-format change (an old deployed script keeps working, it

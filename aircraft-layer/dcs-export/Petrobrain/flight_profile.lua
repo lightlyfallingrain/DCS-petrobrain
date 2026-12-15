@@ -1,10 +1,14 @@
 --[[
 Petrobrain / flight_profile -- BL-16 lift-vector law
 (`plans/flight-lift-vector/plan.md`): one per-aircraft profile table
-holding every loop gain, time constant and estimator window
-`flight_control.lua`'s law reads, so a user can retune flying behaviour
-by editing data in one place rather than a module-level `local` buried
-in the law's own code. `AC-B12` (`plans/ac-b12-export-modules/plan.md`):
+holding every gain, time constant and estimator window the flight law
+and its frame read, so a user can retune flying behaviour by editing data
+in one place rather than a module-level `local` buried in code. Since
+BL-B154 Stage 8 (`plans/flight-law-one-law/plan.md` 1.28) the law is
+`flight_law_one.lua`, the only one: its own values are the `one_law`
+block; the top level holds the 47 values it also reads and the 19 only
+`flight_control.lua`'s frame reads. The LV-1 text below describes the law
+that Stage 8 removed. `AC-B12` (`plans/ac-b12-export-modules/plan.md`):
 one of the `dofile`-loaded module chunks `Export.lua` composes, loaded
 BEFORE `flight_control` (it reads `flight_profile.ACTIVE` at call time).
 
