@@ -74,7 +74,7 @@ sibling follows.
 - [[MI-B9]] — **done 2026-12-10 (9bd82562)** — filed 2026-12-10: nav-recompute has no waypoint-array row-count cap, only the shared 100 MB body cap, so an oversized body wedges world-model's single-threaded listener via a per-row synchronous HTTP call
 - [[MI-B10]] — **done 2026-12-15 (8daab112)** `#needs-flight` — filed 2026-12-10: "Send" the player's edited route to the chart viewer as an HQ sheet (built as "Draw on map"; viewer side is [[RC-4]])
 - [[MI-B11]] — filed 2026-12-15: no read timeout on the MI service socket; a stalled client holds a thread (same as [[RC-B9]])
-- [[MI-B12]] — filed 2026-12-15: waypoint numbers on the drawn FPL route (deferred from [[MI-B10]] U1)
+- [[MI-B12]] — filed 2026-12-15: waypoint numbers on the drawn FPL route (deferred from [[MI-B10]] U1) (in progress, feature/mi-b12-labels, widened to allied labels)
 - [[MI-B13]] — **done 2026-12-15 (7067776a)** `#needs-flight` — filed 2026-12-15: "Draw on map" for Allied operations, allied flights and friendly ground
 
 `MI-6` was the last planned Mission Interpreter stage per the parent plan's own stage list. The

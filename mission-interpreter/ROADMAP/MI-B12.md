@@ -2,8 +2,9 @@
 
 DCS World video game add-on (Mi-24P), single-player; nothing here touches real hardware.
 
-- [ ] **MI-B12 — Label each waypoint circle of the "Draw on map" FPL sheet with its brief-page
-  number (WP 0 is the start).** #status/open
+- [~] **MI-B12 — Label each waypoint circle of the "Draw on map" FPL sheet with its brief-page
+  number (WP 0 is the start); widened 2026-12-15 to the allied sheets' labels (callsign at a
+  flight's start, ground "what" beside its circle).** #status/in-progress (feature/mi-b12-labels)
   Filed 2026-12-15 from [[MI-B10]]'s U1 (`plans/mi-b10-draw-route/plan.md`): MI-B10's original
   wording (from `plans/hq-chart-layers/` goal check E9: *the numbers on the chart are the briefing
   page's numbers*) had labels; the user deferred them — *"U1 - later"*.

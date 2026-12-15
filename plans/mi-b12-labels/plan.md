@@ -1,0 +1,75 @@
+# MI-B12 — Text labels on the drawn sheets: own WP numbers, allied callsigns, ground "what"
+
+*Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; nothing here touches real hardware.*
+
+Architect pass, 2026-12-15, non-agentic mode (main loop, Opus 5.5). Base `main` at `955e3a3a`.
+Extends [[MI-B10]] (FPL) and [[MI-B13]] (allied sheets); [[MI-B12]] was filed for the FPL half and
+is widened to cover the allied labels.
+
+## Request (user, 2026-12-15, verbatim)
+
+> *"next, drawing text labels*
+> *- own flight waypoints: WP0, WP1, ...*
+> *- no WP labels for allied flights*
+> *- allied flights get callsign text at their staring location*
+> *- allied ground get `what` text beside the circle"*
+
+Alignment roles skipped: no Petrovich behaviour (crew reference tool).
+
+## How the viewer draws text (measured from code)
+
+`raster-chart-viewer/static/drawing.js`: a `text` mark is drawn **left-aligned, vertically centred
+on its anchor** (`textBaseline = "middle"`, default `textAlign`), height `size_m` converted to chart
+px and scaled with zoom like every mark. Bounds: `size_m` 50–10 000 m, text 1–40 characters, no
+control characters. An anchor off the chart's fit refuses the **whole batch** (`422 off_chart`) —
+the same as any circle or line point today.
+
+## Placement
+
+DCS `.miz` `y` is east, so "beside" = east of the mark, text running east:
+
+```
+  FPL / ground:     ( ○ )  WP3          anchor = (x, y + r + gap)
+  allied flight:    •—— Dodge11 ———     anchor = first route point + gap east
+```
+
+| label | text | anchor | size |
+|---|---|---|---|
+| own waypoint | `WP<i>` (row index, WP0 = start, the nav table's numbering) | east of the 600 m circle | U1 |
+| allied flight | callsign (U3) | first route point, offset east | U1 |
+| allied ground | the page's What cell, `"<unit_type> group"` (U2) | east of the 1 km circle | U1 |
+
+`gap` = 200 m, a first cut. Text truncated to the viewer's 40 characters.
+
+## Design
+
+- `chart_route_sender.py`: a `_label(text, x, y, color)` helper; `rows_to_marks` adds a `WP<i>`
+  text per row; `allied_flight_marks` adds one callsign text per drawn flight (none on its
+  waypoints); `allied_ground_marks` adds one text per circle. Same colour as the sheet.
+- No server or page change: the marks go out in the same batches.
+- Tests: labels' text, anchor offsets, colour; allied flights carry no `WP` labels; callsign
+  fallback (U3); 40-character truncation.
+
+**Mark budget:** FPL becomes 2 marks per waypoint + 1 line (viewer cap 500 per sheet → 249
+waypoints); allied flights 2 per flight, ground 2 per group. Real missions sit far below.
+
+## Decisions
+
+- **U1 — Label size.** *Recommendation:* 600 m (= the WP circle radius: text as tall as the circle
+  is wide-ish, ~19 px at full zoom) for all three kinds. **Open.**
+- **U2 — Ground text.** *Recommendation:* exactly the page's What cell, `"BTR-82A group"`.
+  Alternative: the bare type, `"BTR-82A"`. **Open.**
+- **U3 — Flight with no callsign** (the page shows "—"). *Recommendation:* label it with its
+  aircraft type instead; no label at all if both are missing. **Open.**
+
+## Risk
+
+A label anchored off the chart's fit refuses its whole sheet. An anchor is ≤ ~1.2 km east of a point
+already on the chart, so this needs a route right at the fitted edge; the refusal is loud (page
+error bar names `off_chart`). Accepted, not mitigated.
+
+## Stage 1 (only stage)
+
+`chart_route_sender.py`, `test_chart_route_sender.py`, endpoint tests' mark-count assertions if
+they break, MI-B12 entry. Checks: mission-interpreter ruff/mypy/pytest + node.
