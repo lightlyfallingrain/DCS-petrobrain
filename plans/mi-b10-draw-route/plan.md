@@ -83,14 +83,15 @@ Viewer side: **no change** — its API already does all of this (RC-4/RC-5).
 ## Decisions
 
 - **U1 — WP number labels?** MI-B10 (from hq-chart-layers E9) said circles *labelled by number*;
-  today's request lists circles + lines only. *Recommendation:* follow today's request (no labels);
-  adding `text` marks later is a few lines. **Open.**
+  today's request lists circles + lines only. **Answered 2026-12-15, user: "U1 - later".** No labels
+  in this build; MI-B10 keeps the label line open for a later pass.
 - **U2 — sizes on the 32 m/px chart.** The viewer draws in chart px; one chart px = 32 m, and
   OpenSeadragon's default max zoom shows ~1.1 screen px per chart px. So **r = 50 m ≈ 1.6 chart px:
   a ring ~3 screen px across at full zoom**, smaller below it. And the line needs an explicit width:
   the API default is 512 m (16 px), which would bury the rings; the minimum is 10 m (0.3 px).
   *Recommendation:* line `width_m = 64` (2 chart px); radius as asked (50 m) if a dot is what's
-  wanted, else 300 m (the viewer's own `send_test_sheet.py --route` value). **Open.**
+  wanted, else 300 m (the viewer's own `send_test_sheet.py --route` value). **Answered 2026-12-15,
+  user: "U2 - use 300 m".** `WAYPOINT_RADIUS_M = 300.0`, `LINE_WIDTH_M = 64.0` (circle and line).
 - **U3 — repeat press** makes another "FPL" sheet; the player bins the old one. Settled by the user
   in hq-chart-layers explore round 3; restated, not reopened.
 

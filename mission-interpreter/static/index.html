@@ -730,18 +730,20 @@ function navRequestBody(rows) {
   });
 }
 
-// "Send to Petrovich" (`plans/waypoints/plan.md`, BL-B143): the plan as the
-// page shows it -- edited, or the mission's own when never edited -- goes
-// to MI, which resolves it and replaces Petrovich's waypoints (delete all,
-// then the new set). Refused whole if any row does not resolve.
-var navSending = false;
-function onNavSend(page, btn) {
-  if (navSending) { return; }
+// "Send to Petrovich" (`plans/waypoints/plan.md`, BL-B143) and "Draw on
+// map" (`plans/mi-b10-draw-route/plan.md`, MI-B10): the plan as the page
+// shows it -- edited, or the mission's own when never edited -- goes to MI,
+// which resolves it and passes it on (Send: replaces Petrovich's waypoints;
+// Draw: a new published "FPL" sheet on the chart viewer). Refused whole if
+// any row does not resolve. One request at a time per button.
+var navPosting = {};
+function postNavPlan(page, btn, action) {
+  if (navPosting[action.path]) { return; }
   var rows = (navEditState || navFreshEditState(page)).rows;
-  navSending = true;
+  navPosting[action.path] = true;
   btn.disabled = true;
-  btn.textContent = "Sending…";
-  fetch("/missions/" + encodeURIComponent(page.key) + "/send-waypoints", {
+  btn.textContent = action.busy;
+  fetch("/missions/" + encodeURIComponent(page.key) + "/" + action.path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(navRequestBody(rows))
@@ -751,18 +753,27 @@ function onNavSend(page, btn) {
       return result;
     });
   }).then(function (result) {
-    btn.textContent = "Sent " + result.count + " waypoints";
+    btn.textContent = action.done + " " + result.count + " waypoints";
   }).catch(function (err) {
-    btn.textContent = "Send to Petrovich";
-    showError("send to Petrovich failed: " + String(err.message || err));
+    btn.textContent = action.label;
+    showError(action.failed + ": " + String(err.message || err));
   }).then(function () {
-    navSending = false;
+    navPosting[action.path] = false;
     btn.disabled = false;
     setTimeout(function () {
-      if (!navSending) { btn.textContent = "Send to Petrovich"; }
+      if (!navPosting[action.path]) { btn.textContent = action.label; }
     }, 4000);
   });
 }
+
+var NAV_SEND = {
+  path: "send-waypoints", label: "Send to Petrovich", busy: "Sending…",
+  done: "Sent", failed: "send to Petrovich failed"
+};
+var NAV_DRAW = {
+  path: "draw-route", label: "Draw on map", busy: "Drawing…",
+  done: "Drew", failed: "draw on map failed"
+};
 
 function runNavRecompute(page) {
   if (!navEditState) { return; }
@@ -1607,8 +1618,11 @@ function render(page) {
   var navToggleBtn = el("button", { type: "button", id: "nav-edit-toggle", class: "nav-btn", text: "Edit" });
   navToggleBtn.addEventListener("click", function () { onNavEditToggle(page); });
   var navButtons = el("span", { class: "sec-buttons" });
-  var navSendBtn = el("button", { type: "button", id: "nav-send", class: "nav-btn", text: "Send to Petrovich" });
-  navSendBtn.addEventListener("click", function () { onNavSend(page, navSendBtn); });
+  var navDrawBtn = el("button", { type: "button", id: "nav-draw", class: "nav-btn", text: NAV_DRAW.label });
+  navDrawBtn.addEventListener("click", function () { postNavPlan(page, navDrawBtn, NAV_DRAW); });
+  navButtons.appendChild(navDrawBtn);
+  var navSendBtn = el("button", { type: "button", id: "nav-send", class: "nav-btn", text: NAV_SEND.label });
+  navSendBtn.addEventListener("click", function () { postNavPlan(page, navSendBtn, NAV_SEND); });
   navButtons.appendChild(navSendBtn);
   navButtons.appendChild(resetButton("Navigation plan",
     function () { return navEditState !== null; },
