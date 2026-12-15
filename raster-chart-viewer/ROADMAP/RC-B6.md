@@ -31,3 +31,23 @@
   `world-model/research/2026-10-05-afghanistan-theatre-build.md`), so the seed's area box is
   28-39N x 60-76E. The 66E UTM zone edge does not matter for the same reason as in RC-B5: the
   fit reads only the latitude/longitude lines.
+
+  **Fit built, 2026-12-15** (fit `afghanistan-32m-rcb6`, DCS 2.9.32.30490; machine-local per
+  U12). The seed needed its own starting meridian (`area.tm_lon0` 67): from Syria's 39.1 the
+  survey's refit drifted to 46 and lost the lines. **169 cells, 143 `good`** after the user's
+  clicks. The user's notes on the clicks: at 28N 71E a paper border runs ~2 km east of the
+  meridian and the 28N line jumps ~1.5 km north at it; along 28N the crossings were clicked on
+  the south sheet, where they are printed, since the north sheet does not show them; every seam
+  toggle was accidental and was removed (*"reset all magenta line clicks"*). 21 cells miss the
+  150 m bar on paper warp (worst points 140-400 m) and fit the printed lines in close-ups. **Five
+  cells on the eastern edge have two readable sides only** -- (31..33, 74), (35, 75), (38, 75):
+  the printed chart stops near 74.8E -- and are extrapolated, ~1.3 km off at 33.5N 74 10'E. The
+  user kept them in (option *"2"*: drawn, flagged) rather than refusing marks there.
+
+  **Navaid gate: the 12-navaid count waived by the user** (*"accept this fix, there's nothing we
+  can do about the navaids"*). Afghanistan's beacons sit on airfields, where the printed symbol
+  cannot be tapped precisely (user). Four taps on four sheets clear the distance bar: median
+  558 m, max 1285 m (RN 92 m, SP 304 m, KBL 811 m, MT.NDB 1285 m). Two taps removed: Multan VOR
+  (misclicks, user) and **PR NDB, printed ~3 km from its DCS position** (the tap is on the
+  printed "NDB OKTYABRSKY" symbol near Dushanbe) -- ED's placement, as Sochi CO in [[RC-B5]].
+  The fit was PUT by hand with those numbers, since `navaid-gate --report` refuses under 12.
