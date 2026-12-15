@@ -53,7 +53,7 @@
   The fit was PUT by hand with those numbers, since `navaid-gate --report` refuses under 12.
 
   **Done 2026-12-15.** Desk check by the user on the fit-check sheet (197 crossings, 49 navaids):
-  *"fit accepted"*. Merged from `feature/rc-b6-afghanistan-fit`.
+  *"fit accepted"*. Merged from `feature/rc-b6-afghanistan-fit` as `ecd12e7e`.
 
   **Does this change what comes next?** Kola [[RC-B7]] stays next. Two things carry over: set the
   seed's `area.tm_lon0` to the middle of the terrain from the start (the survey's default is
