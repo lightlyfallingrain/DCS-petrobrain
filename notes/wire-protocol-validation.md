@@ -82,3 +82,13 @@
   last-writer-wins sync design (mission-interpreter's MI-10 brief/nav-edit sync is the next one to
   need this): name which op kinds reject on collision and which match-and-act, per kind -- not once
   for the whole vocabulary.
+- **`json.loads(..., parse_constant=...)` does not catch an overflowing number literal.**
+  `json.loads("1e999")` is `inf`; `parse_constant` only sees the bare `NaN`/`Infinity`/`-Infinity`
+  tokens. A body stored opaquely (not field-checked with `isfinite` afterwards) needs
+  `parse_float` that rejects non-finite values too, and a `1e999` test (MI-10,
+  `plans/kneeboard-sync/mi10-implementation.md`, 2026-12-15).
+- **Whole-document last-writer-wins plus "hold incoming changes while editing" lets a stale
+  device undo another's edit.** The device that held the document since before the other's change
+  writes its whole copy back on Done. Writing one item at a time (per brief section) keeps
+  last-writer-wins at the granularity the user accepted, and the poll can still read the whole
+  document. Corollary: pressing Done with no change must not write at all (MI-10 U3, 2026-12-15).

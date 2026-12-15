@@ -114,6 +114,7 @@ ruff format mission-interpreter/src mission-interpreter/tests   # format
 ruff check mission-interpreter/src mission-interpreter/tests    # lint
 cd mission-interpreter && .venv/bin/mypy src                     # type check (strict) -- CWD-only config discovery, see below
 pytest mission-interpreter/tests -q                               # test
+node --test mission-interpreter/tests/js/*.test.mjs               # brief page's edit-sync core (MI-10)
 ```
 
 **`mypy` must run from inside the subproject.** Its config discovery is CWD-only, so

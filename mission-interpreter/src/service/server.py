@@ -57,14 +57,23 @@ Routes:
   (`--body-layer-url`, `service.waypoint_sender`). `503` without a URL,
   `400` if any row is unresolved (nothing sent), `502` if body-layer
   fails, `200 {"ok": true, "count": n}`.
+- MI-10, the pilot's edits shared across devices (`plans/kneeboard-sync/
+  plan.md` Stage 5 and its amendments): `GET /missions/{key}/edits/brief`
+  and `GET /missions/{key}/edits/nav` (`?since=<revision>`) --
+  `{"revision": n}` when unchanged since `since`, else `{"revision": n,
+  "edits": ...}`, `{"revision": 0, "edits": null}` for a key never
+  written; `PUT`/`DELETE /missions/{key}/edits/brief/{section_id}` (one
+  section) and `PUT`/`DELETE /missions/{key}/edits/nav` (the whole plan),
+  each `200 {"revision": n}`, `404` for a key with no stored mission.
+  `DELETE` is the page's Reset.
 - Anything else is served as a static file from `static_dir` (the pilot
   brief page itself, `static/index.html`) -- mirrors `raster_chart_
   viewer/server.py`'s own `_serve_static`/`_guess_static_content_type`
   (same traversal-safety check, same content-type table), not a new
   pattern (root `CLAUDE.md`, "Do not reinvent the wheel").
 
-**No `DELETE`, no listing route** -- nothing in the plan's Stage 2
-description calls for either, and this service has no multi-tenant
+**No listing route, and no `DELETE` beyond MI-10's edit Reset** -- nothing
+in the plan's Stage 2 description calls for either, and this service has no multi-tenant
 cleanup story yet (readings simply accumulate under `--readings-dir`,
 same as the plan's own "third-party missions never near version
 control" framing, not a cache this process manages the lifetime of)."""
@@ -74,6 +83,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import math
 import re
 import zipfile
 from collections.abc import Mapping
@@ -81,14 +91,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from miz.reader import MAX_IMAGE_MEMBER_BYTES, MizParseError, read_capped_zip_member
 from runtime.route_read import RouteRead, read_briefing_images, read_route
 from schema.pilot_brief_page import build_pilot_brief_json
 from service.nav_edit import NavEditWaypoint, recompute_nav_table, resolve_wp0_mgrs
 from service.runs import BAD_MISSION_FILE_EXCEPTIONS, RunManager
-from service.store import ReadingStore, is_valid_key
+from service.store import (
+    EditDoc,
+    EditsFileError,
+    ReadingStore,
+    is_valid_key,
+    is_valid_section_id,
+)
 from service.waypoint_sender import WaypointSendError, rows_to_wire, send_waypoints
 from world_enrich.world_model_client import WorldModelClient, WorldModelClientError
 
@@ -116,6 +132,23 @@ _SEND_WAYPOINTS_SUFFIX = "/send-waypoints"
 _BRIEF_CURRENT_PATH = "/brief/current"
 _PAGE_CONFIG_PATH = "/page-config"
 _BRIEF_IMAGE_RE = re.compile(r"^/brief/(?P<key>[^/]+)/images/(?P<index>\d+)\.png$")
+#: MI-10's shared edit documents: `/missions/{key}/edits/brief`,
+#: `/missions/{key}/edits/brief/{section_id}`, `/missions/{key}/edits/nav`.
+_EDITS_RE = re.compile(
+    r"^/missions/(?P<key>[^/]+)/edits/(?P<doc>brief|nav)(?:/(?P<section>[^/]+))?$"
+)
+
+#: Body caps for MI-10's edit routes (plan Stage 5, first cuts): one brief
+#: section's edit -- a few paragraphs or a table of a few dozen rows -- and
+#: the whole Navigation plan (`_MAX_NAV_EDIT_WAYPOINTS` rows, each with its
+#: recomputed twin). Protocol bounds, not behaviour constants.
+_MAX_BRIEF_SECTION_BODY_BYTES = 64 * 1024
+_MAX_NAV_EDITS_BODY_BYTES = 256 * 1024
+#: An over-cap body up to this size is read and dropped before the 400, so
+#: the client gets the 400 rather than a TCP reset (same reasoning as
+#: `raster_chart_viewer.server`'s `_BODY_DRAIN_MAX_BYTES`, which is 10 MiB
+#: for its larger caps; 4x this file's largest cap here).
+_BODY_DRAIN_MAX_BYTES = 1024 * 1024
 
 #: Caps `PUT /missions/{key}`'s request body -- collector and MI each
 #: declare their own literal (module independence, no shared tuning
@@ -241,6 +274,59 @@ def _parse_nav_edit_waypoints(data: Any) -> list[NavEditWaypoint]:
     return waypoints
 
 
+def _reject_json_constants(token: str) -> None:
+    """`json.loads`'s `parse_constant` hook: refuses the non-standard
+    `NaN`/`Infinity`/`-Infinity` tokens Python otherwise accepts, so a
+    non-finite number in an edit body takes the same 400 path as malformed
+    JSON. Duplicated from `raster_chart_viewer.server` rather than shared,
+    across the module-independence boundary (plan Stage 5)."""
+    raise ValueError(f"unexpected constant in JSON body: {token}")
+
+
+def _finite_float(token: str) -> float:
+    """`json.loads`'s `parse_float` hook: `parse_constant` alone misses an
+    overflowing literal -- `json.loads("1e999")` is `inf` -- so every float
+    is checked for being finite here too."""
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite number in JSON body: {token}")
+    return value
+
+
+def _check_nav_edits(data: Any) -> None:
+    """MI-10 `PUT /missions/{key}/edits/nav`'s body, top level only (A5:
+    the server stores, the page owns the schema): an object whose `rows`
+    and `recomputed` are arrays, `rows` within `_MAX_NAV_EDIT_WAYPOINTS`
+    and `recomputed` within one more (it carries WP0 too). `ValueError`
+    (caller's 400) otherwise."""
+    if not isinstance(data, Mapping):
+        raise ValueError("nav edits must be a JSON object")  # noqa: TRY004
+    rows = data.get("rows")
+    recomputed = data.get("recomputed")
+    if not isinstance(rows, list) or not isinstance(recomputed, list):
+        raise ValueError("nav edits need 'rows' and 'recomputed' arrays")  # noqa: TRY004
+    if (
+        len(rows) > _MAX_NAV_EDIT_WAYPOINTS
+        or len(recomputed) > _MAX_NAV_EDIT_WAYPOINTS + 1
+    ):
+        raise ValueError(
+            f"nav edits hold more than the {_MAX_NAV_EDIT_WAYPOINTS} waypoints "
+            "a real route can ever need"
+        )
+
+
+def _since_from(query: str) -> int | None:
+    """`?since=<revision>`: `None` when absent (always answer with the whole
+    document), else a non-negative int; `ValueError` on anything else."""
+    values = parse_qs(query).get("since")
+    if not values:
+        return None
+    raw = values[0]
+    if re.fullmatch(r"[0-9]{1,18}", raw) is None:
+        raise ValueError(f"since must be a non-negative integer, got {raw!r}")
+    return int(raw)
+
+
 def _make_handler(
     store: ReadingStore,
     manager: RunManager,
@@ -252,9 +338,14 @@ def _make_handler(
 
     class MissionInterpreterRequestHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            path = urlparse(self.path).path
+            parsed = urlparse(self.path)
+            path = parsed.path
             if path == _HEALTH_PATH:
                 self._respond_json(200, {"ok": True})
+                return
+            edits_match = _EDITS_RE.match(path)
+            if edits_match is not None:
+                self._handle_get_edits(edits_match, parsed.query)
                 return
             key = _key_from(path, _READINGS_PREFIX)
             if key is not None:
@@ -274,8 +365,22 @@ def _make_handler(
                 return
             self._serve_static(path)
 
+        def do_DELETE(self) -> None:
+            path = urlparse(self.path).path
+            edits_match = _EDITS_RE.match(path)
+            if edits_match is not None:
+                self._handle_write_edits(edits_match, delete=True)
+                return
+            self._respond_json(404, {"error": f"not found: {path}"})
+
         def do_PUT(self) -> None:
             path = urlparse(self.path).path
+            # Before the bare `/missions/{key}` match below, which would
+            # otherwise read `{key}/edits/...` as a malformed key.
+            edits_match = _EDITS_RE.match(path)
+            if edits_match is not None:
+                self._handle_write_edits(edits_match, delete=False)
+                return
             key = _key_from(path, _MISSIONS_PREFIX)
             if key is not None:
                 self._handle_put_mission(key)
@@ -386,11 +491,10 @@ def _make_handler(
             # service-level fact, not part of the stored `understanding.json`
             # `build_pilot_brief_json` reads -- added here, not there.
             page["key"] = key
-            # `run_id` (`plans/mi-brief-nav-edit/plan.md`, Decision U1):
-            # the page's own `localStorage` edit entries are keyed by
-            # `(key, run_id)`, so a new `PUT` of this same key -- "a new
-            # MI run" -- orphans the old entry even though `key` itself
-            # didn't change.
+            # `run_id` (`plans/mi-brief-nav-edit/plan.md`, Decision U1) no
+            # longer scopes the pilot's edits: since MI-10 (U1, 2026-12-15,
+            # "make them per mission") they are per key, server-side. The
+            # page uses it only to remove its old `localStorage` entries.
             page["run_id"] = manager.current_run_seq()
             page["images"] = [
                 {"index": index, "filename": name} for index, name in enumerate(images)
@@ -625,7 +729,142 @@ def _make_handler(
             logger.info("send-waypoints %s: %d waypoints sent", key, count)
             self._respond_json(200, {"ok": True, "count": count})
 
+        # -- shared edit documents (MI-10) ---------------------------------
+
+        def _edits_target(
+            self, match: re.Match[str], *, allow_section: bool
+        ) -> tuple[str, EditDoc, str | None] | None:
+            """Validates an `_EDITS_RE` match: `(key, doc, section_id)`, or
+            `None` having already sent the 400/404. A section id is only
+            meaningful on a brief write (U3: one section per write); the
+            reads and the nav document take none."""
+            key = match["key"]
+            doc: EditDoc = "brief" if match["doc"] == "brief" else "nav"
+            section = match["section"]
+            if not is_valid_key(key):
+                self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
+                return None
+            if section is not None and not (allow_section and doc == "brief"):
+                self._respond_json(404, {"error": f"not found: {match.string}"})
+                return None
+            if section is None and allow_section and doc == "brief":
+                self._respond_json(
+                    404, {"error": "brief edits are written one section at a time"}
+                )
+                return None
+            if section is not None and not is_valid_section_id(section):
+                self._respond_json(
+                    400, {"error": f"not a valid section id: {section!r}"}
+                )
+                return None
+            return key, doc, section
+
+        def _handle_get_edits(self, match: re.Match[str], query: str) -> None:
+            """`GET /missions/{key}/edits/brief|nav[?since=n]` (A2):
+            `{"revision": n}` alone when `since` equals the stored
+            revision, else `{"revision": n, "edits": ...}`; a key nothing
+            was ever written for answers `{"revision": 0, "edits": null}`
+            and writes nothing."""
+            target = self._edits_target(match, allow_section=False)
+            if target is None:
+                return
+            key, doc, _ = target
+            try:
+                since = _since_from(query)
+            except ValueError as exc:
+                self._respond_json(400, {"error": str(exc)})
+                return
+            try:
+                revision, edits = store.load_edits(key, doc)
+            except EditsFileError as exc:
+                logger.warning("edits %s for %s: %s", doc, key, exc)
+                self._respond_json(500, {"error": str(exc)})
+                return
+            if since is not None and since == revision:
+                self._respond_json(200, {"revision": revision})
+                return
+            self._respond_json(200, {"revision": revision, "edits": edits})
+
+        def _handle_write_edits(self, match: re.Match[str], *, delete: bool) -> None:
+            """`PUT`/`DELETE` of `/missions/{key}/edits/brief/{section_id}`
+            (one section, U3) or `/missions/{key}/edits/nav` (the whole
+            plan). `DELETE` is the page's Reset (A1). `200 {"revision": n}`.
+            `404` for a key with no stored mission: the brief page exists
+            only for one, and refusing the rest keeps a LAN peer from
+            creating edit files under invented keys (MI-10 security pass,
+            user choice "C", 2026-12-15). Checked after the body is read,
+            so the client gets the 404 rather than a reset."""
+            target = self._edits_target(match, allow_section=True)
+            if target is None:
+                return
+            key, doc, section = target
+            value: Any = None
+            if not delete:
+                cap = (
+                    _MAX_BRIEF_SECTION_BODY_BYTES
+                    if doc == "brief"
+                    else _MAX_NAV_EDITS_BODY_BYTES
+                )
+                ok, value = self._read_json_body(cap)
+                if not ok:
+                    return
+                try:
+                    if doc == "nav":
+                        _check_nav_edits(value)
+                    elif not isinstance(value, Mapping):
+                        raise ValueError("a brief section's edit must be a JSON object")
+                except ValueError as exc:
+                    self._respond_json(400, {"error": str(exc)})
+                    return
+            if not store.has_route(key):
+                self._respond_json(404, {"error": f"no mission stored for key {key!r}"})
+                return
+            try:
+                if section is not None:
+                    revision = store.save_brief_section(key, section, value)
+                else:
+                    revision = store.save_edits(key, "nav", value)
+            except EditsFileError as exc:
+                logger.warning("edits %s for %s: %s", doc, key, exc)
+                self._respond_json(500, {"error": str(exc)})
+                return
+            except ValueError as exc:
+                self._respond_json(400, {"error": str(exc)})
+                return
+            self._respond_json(200, {"revision": revision})
+
         # -- plumbing -----------------------------------------------------
+
+        def _read_json_body(self, max_bytes: int) -> tuple[bool, Any]:
+            """`(True, value)`, or `(False, None)` having already sent the
+            400: a missing, non-integer or over-`max_bytes`
+            `Content-Length`, malformed JSON, or a `NaN`/`Infinity` token.
+            An over-cap body up to `_BODY_DRAIN_MAX_BYTES` is read and
+            dropped first (see that constant)."""
+            raw_header = self.headers.get("Content-Length")
+            try:
+                length = int(raw_header) if raw_header is not None else -1
+            except ValueError:
+                length = -1
+            if length < 0 or length > max_bytes:
+                if 0 <= length <= _BODY_DRAIN_MAX_BYTES:
+                    self.rfile.read(length)
+                else:
+                    self.close_connection = True
+                self._respond_json(
+                    400, {"error": f"Content-Length must be 0 to {max_bytes}"}
+                )
+                return False, None
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            try:
+                return True, json.loads(
+                    raw_body,
+                    parse_constant=_reject_json_constants,
+                    parse_float=_finite_float,
+                )
+            except ValueError as exc:  # json.JSONDecodeError is a ValueError
+                self._respond_json(400, {"error": f"invalid JSON body: {exc}"})
+                return False, None
 
         def _read_body(self) -> bytes | None:
             """Same shape as `brain_layer/src/server.py`'s own

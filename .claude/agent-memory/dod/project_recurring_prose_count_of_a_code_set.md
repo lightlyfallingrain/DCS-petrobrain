@@ -1,6 +1,6 @@
 ---
 name: recurring-prose-count-of-a-code-set
-description: 7th occurrence of a prose enumeration/count of a set that lives in code being wrong; derive it by import at writing time and state the decomposition, not the total — at Architect/Implementer, not Reviewer.
+description: 8th occurrence (MI-10, 2026-12-15) of a prose enumeration/count of a set that lives in code being wrong; derive it by import at writing time and state the decomposition, not the total — at Architect/Implementer, not Reviewer.
 metadata:
   type: project
 ---
@@ -61,3 +61,10 @@ highest-risk form, because it is the one a reader cannot falsify by reading furt
 `CLAUDE.md`'s own graph-vs-`grep` rule already says a trustworthy negative needs `grep`, not the
 graph. Re-run the negative's own command immediately before committing the sentence that states
 it, including over the file being written.
+
+**8th occurrence, MI-10 (2026-12-15):** the implementation report said "13 bad requests" for a
+parametrized test with 14 cases; it was the review's only required fix. Written by hand from the
+list while it was being edited (one case had just been removed from a neighbouring list). The
+cheap check that would have caught it: `pytest --collect-only | grep -c <test name>` before
+writing the number. Non-agentic session, so the same mind wrote and reviewed it -- the pattern
+holds without the hand-off.

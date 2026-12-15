@@ -286,3 +286,61 @@ sequenceDiagram
 - **A poll must not undo this device's own just-sent edit.** A snapshot whose revision predates
   the response to this device's pending ops POST is ignored (or the pending ops are re-applied on
   top of it), so an optimistic edit does not flicker out and back.
+
+### Amendment, Architect re-check for Stage 5 (MI-10), main loop, 2026-12-15
+
+Stage 5 re-read against `mission-interpreter/` at `main` `4a2b541d` (non-agentic session, branch
+`feature/mi10-kneeboard-sync`). Every symbol the plan names exists as described
+(`_atomic_write_json`, `_key_dir`/`is_valid_key`, `_MAX_NAV_EDIT_WAYPOINTS` = 500,
+`loadBriefEdits`/`saveBriefEdits`/`loadNavEditState`/`saveNavEditState`, `chartViewerSrc`). Gaps
+the plan did not cover, settled here as local, reversible decisions (A1-A6), plus one question for
+the user (U3):
+
+- **A1 — Reset must clear the shared copy.** Both Reset paths (`onNavReset`, the brief's
+  `resetButton` → `edits.clear()`) today `localStorage.removeItem`. Server side:
+  `DELETE /missions/{key}/edits/brief|nav` → `200 {"revision": n}`. It does **not** delete the
+  file: it writes `{revision: n+1, edits: null}`, so another device's poll sees the reset as a
+  change rather than as "nothing ever stored".
+- **A2 — Revisions, and no 404.** Each document file is `{"revision": n, "edits": <doc|null>}`.
+  `GET .../edits/<doc>?since=<rev>` returns `{"revision": n}` alone when unchanged, else
+  `{"revision": n, "edits": ...}`; an unseen key returns `{"revision": 0, "edits": null}` **without
+  writing anything** — replaces Stage 5's "404 when empty", mirroring RC's unseen-key GET so both
+  services' pollers have one shape. `PUT` returns the new revision. The revision read-modify-write
+  runs under one store-level lock (`ThreadingHTTPServer`).
+- **A3 — A poll never clobbers editing in progress** (RC amendment above, carried to the brief
+  page). While the Navigation plan is in edit mode or has half-typed input (`navPendingInput`), or a
+  brief section is in edit mode, a newer snapshot is held and applied when that edit ends. A
+  snapshot older than the revision returned by this device's own last PUT is ignored. PUTs go
+  through a FIFO send queue (RC's pattern, `notes/wire-protocol-validation.md`).
+- **A4 — First paint already shows shared edits.** `render()` reads edits synchronously today;
+  `load()` fetches both edit documents alongside `/brief/current` and renders once all three
+  settle. An edits fetch that fails renders the mission-file values and shows a page error — not
+  silent, unlike today's storage failure, because now a failure means the other device's work is
+  not on screen.
+- **A5 — The server stores, the page owns the schema.** Validation is top-level only: brief edits
+  a JSON object (or null); nav edits an object with `rows` and `recomputed` arrays, `rows` capped by
+  `_MAX_NAV_EDIT_WAYPOINTS` (or null); body caps per Stage 5; `NaN`/`Infinity` rejected.
+- **A6 — Map URL:** `chartViewerSrc(baseUrl, theatre, key)` sets `mission=<key.slice(0, 12)>`;
+  no key → no parameter (the viewer's standalone mode).
+
+**U3 — open: can a stale device wipe the other's brief edits?** Whole-document PUT (Stage 5's
+Decision) plus A3's hold-while-editing means: desktop edits *Threats*, tablet has had *Comms* open
+in edit mode since before that, tablet presses Done → its PUT carries the old *Threats* and
+silently undoes the desktop's change. The explore notes' proposal the user agreed to said *"a stale
+device cannot wipe newer work"*. Options: (a) **brief edits per section** —
+`PUT/DELETE .../edits/brief/{section_id}`, the poll still reads the whole document; per-item
+last-writer-wins, exactly the granularity the user accepted; Navigation plan stays one document (it
+is one table, one item). (b) whole document plus `base_revision`, `409` on mismatch, client
+re-applies its own section and retries. (c) accept as planned. **Recommendation: (a).**
+**Settled 2026-12-15, user: *"U3 - a, continue"*.** Brief edits: `PUT/DELETE
+/missions/{key}/edits/brief/{section_id}` (one section's value; `DELETE` removes it), read back by
+`GET /missions/{key}/edits/brief?since=<rev>` as the whole `{section_id: value}` map. Nav edits:
+`PUT/DELETE/GET /missions/{key}/edits/nav` as one document (A1/A2).
+
+- **A7 (Implementer, local) — `--rebuild` keeps the edits.** `ReadingStore.clear` (MI `--rebuild`,
+  a fresh reading of the same mission) deletes everything except `brief-edits.json` /
+  `nav-edits.json`: the pilot's plan belongs to the mission (U1), not to one reading of it.
+- **A8 (Implementer, local) — the sync logic's pure core is a separate script with node tests**,
+  `mission-interpreter/static/edit-sync.js` + `tests/js/edit-sync.test.mjs`, the same shape as
+  RC's `drawing.js` core: the page's inline script has no test harness, and the hold/ignore rules
+  (A3) are exactly the "named rules with no test" shape RC-5's review caught.
