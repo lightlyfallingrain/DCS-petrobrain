@@ -40,3 +40,19 @@
   `good`, 36 to click**, mostly one corner not read. 24 more to-click cells lie outside the
   terrain (64N row west of 30E, five at 71N in the far north-east) and need no click.
   Paper sheets: two, split at 36E.
+
+  **Fit built, 2026-12-15** (fit `kola-32m-rcb7`, DCS 2.9.32.30490, committed in
+  `raster-chart-viewer/fits/`). 250 cell pieces, 174 `good`, none skipped. The user's corner
+  clicks did not flip the remaining cells: their failing corners sit on clutter (a road junction,
+  the Finland-Sweden border river), and the cells are fitted from their four sides anyway
+  (median 10-15 m), so `build-fit` takes them, flagged. The user's notes: 71N 36E is placed
+  correctly but could not be clicked (the magenta seam line took the clicks; the m36:70/71 toggles
+  set `seam`, which the survey had already found); the 72N dots are correct; there is no chart
+  south of 64N west of 33E (the strip below the picture cut). Close-ups of the fit on the
+  picture at 66.5N 22E, 68.5N 30E (the worst cells, max 415 m), 70.5N 25E, 67.5N 36E, 65.5N 13E
+  and 69.5N 33E: on the printed line, and on the 30' tick where printed, within 1-2 px.
+
+  **Navaid gate: the 12-navaid count waived by the user** (*"waive the navaid check. They are
+  mostly on airfields and the Kola terrain in DCS does not have all the real navaids. Use the
+  reached alignment."*). 3 of 19 rings tapped, on 2 sheets: BNA 243 m, OP 431 m, NAT 1347 m
+  (median 431 m, max 1347 m). PUT by hand with those numbers, as [[RC-B6]].
