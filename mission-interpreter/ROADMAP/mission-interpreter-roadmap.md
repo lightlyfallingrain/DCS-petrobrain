@@ -44,8 +44,8 @@ subproject, so the prefix stays reserved.
 - [[MI-7]] — Mission reading from the briefing
 - [[MI-8]] — The pilot's brief as a LAN page
 - [[MI-9]] — Editing the brief's Navigation plan
-- [[MI-10]] — Kneeboard sync: the brief and its edits shared across devices (blocked: implementer
-  stopped by an API safety stop 2026-12-15, resumes next session; chart-viewer side done, [[RC-5]])
+- [[MI-10]] — Kneeboard sync: the brief and its edits shared across devices (in progress on `feature/mi10-kneeboard-sync`, 2026-12-15;
+  chart-viewer side done, [[RC-5]])
 
 ## Backlog
 
