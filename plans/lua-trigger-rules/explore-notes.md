@@ -126,3 +126,28 @@ What this means, as read by the main loop (to confirm with the user):
 - **Reusable checklists** become ordinary Lua functions that add rows, replacing "callable table".
 - Mapping to code: the engine already runs a `SequenceFile` (rows of `SwitchRow` / `WaitRow`), so
   the Lua builder produces the same rows and the engine needs no second path.
+
+Mock shown: `sau_channels_off(t)` as a loop function (press / `t.wait(0.5)` / release per channel),
+`controls-to-petrovich` and `seat-pilot` as `any`-role handlers branching on `param.controls()`,
+`weapons-arm` with the third `t.row` argument as `petrovich-says`.
+
+### Answers, verbatim
+
+1. **Migration:** *"one by one, until then the formats co-exist. As this is a temporary transition
+   phase, no special error handling."* — so no `check_rules` clash detection between a `.md` table
+   and a Lua table (supersedes second-round Q2 "OK, flag it").
+2. **Condition column:** *"Yes, I though it would be usefull, but then never used it yet. Lua is
+   much more powerfull so it can do the conditions. Getter for effectors will be necessary at some
+   point."* — Lua tables have no `condition` column; `effector.get` is a later need, not this slice.
+3. **Several executes / several rules on one trigger:** *"one after the other, in order. no
+   parallel runs for now."*
+4. **Readability:** *"loops ok."*
+
+### What this settles
+
+- `effectors.create_table{step_delay_s=…}`, `t.row(effector, value[, says])`, `t.wait(s)`,
+  `effectors.execute(t)`; the engine runs the rows as a table run (self-check, readback, says).
+- Executed tables queue and run serially in execution order (file name, declaration, call order).
+- `.md` tables remain until each is migrated; no coexistence safeguards. Long-term the `.md` format
+  and its loader are removed.
+- Second-round Q1 "a rule runs a named table" is superseded: reuse is a Lua function.
