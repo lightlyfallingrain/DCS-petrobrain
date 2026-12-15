@@ -1,7 +1,7 @@
 # RC-B5 — Chart fit for Caucasus (HQ chart layers)
 
-- [ ] **RC-B5 — Fit Caucasus's chart pixels to DCS x/z, so that [[RC-4]]'s HQ sheets can be
-  drawn on that terrain.** #status/open
+- [~] **RC-B5 — Fit Caucasus's chart pixels to DCS x/z, so that [[RC-4]]'s HQ sheets can be
+  drawn on that terrain.** #status/in-progress
   Filed 2026-12-10 from `plans/hq-chart-layers/plan.md`. The user set the order: *"start with
   Syria. When it works, then Caucasus, Afhganistan, Kola."* It follows [[RC-4]].
 
@@ -28,3 +28,20 @@
   acceptance is Syria's final one, not the one first written here: accuracy on the chart's printed
   latitude/longitude lines, navaids as a coarse check only (U21), and a desk check by eye with no
   flight (U22, `plans/hq-chart-layers/plan.md`).
+
+  **Started 2026-12-15 on `feature/rc-b5-caucasus-fit`, light path** (user: *"yes"* to the main
+  loop building it, checking and committing, merge on their word). **Scope (user, 2026-12-15):
+  *"fit only area that exists in DCS"*.** The Caucasus 32m picture prints about 26-50E, 37-48N
+  (the whole Black Sea); the DCS terrain is about 40.8-45.7N, 36.1-46.4E
+  (`world-model/research/2026-10-05-kola-caucasus-theatre-recon.md`), so the survey covers the
+  cells of 40-46N x 36-47E only (66 cells). A mark outside them is refused as off-chart. The
+  seed file's new optional `area` (`chartlines.parse_seed_area`) carries the box, so Syria's
+  survey is unchanged.
+
+  **The UTM zone-edge concern above no longer applies to this fit** (main loop, 2026-12-15): it
+  was written while the fit still read the printed UTM grid; since U20 the fit reads only the
+  latitude/longitude lines and minute ticks, one 1 degree cell at a time, so the 42E zone edge
+  matters only if a fallback reads the grid again. **The live `coord.LOtoLL` check is not a
+  prerequisite either:** the Caucasus parameters already reproduce all 164 beacons'
+  `positionGeo` to 0.066 m, and that is DCS's own lat/lon, the same source the probe would read.
+  It can be run in passing on the next mission.

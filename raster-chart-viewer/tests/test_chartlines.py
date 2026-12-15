@@ -248,6 +248,66 @@ def test_parse_seed_refuses_bad_shapes() -> None:
         cl.parse_seed({"crossings": _seed_json()["crossings"][:2]})  # type: ignore[index]
 
 
+# --- the seed's optional survey area (RC-B5) -------------------------------
+
+
+def test_seed_without_area_surveys_the_whole_picture_from_syrias_model() -> None:
+    area = cl.parse_seed_area(_seed_json())
+    assert area == cl.SurveyArea(None, None, cl.SURVEY_TM_LON0_DEG)
+
+
+def test_seed_area_parses_box_and_meridian() -> None:
+    raw = {**_seed_json(), "area": {"lat": [40, 46], "lon": [36, 47], "tm_lon0": 41}}
+    assert cl.parse_seed_area(raw) == cl.SurveyArea((40, 46), (36, 47), 41.0)
+    assert cl.parse_seed(raw)  # the crossings still parse beside it
+
+
+@pytest.mark.parametrize(
+    "area",
+    [
+        {"lat": [46, 40]},
+        {"lat": [40, 40]},
+        {"lat": [40.5, 46]},
+        {"lon": [36]},
+        {"lat": [-91, 0]},
+        {"tm_lon0": math.nan},
+        {"tm_lon0": True},
+        {"box": [1, 2]},
+    ],
+)
+def test_seed_area_refuses_bad_values(area: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        cl.parse_seed_area({**_seed_json(), "area": area})
+
+
+def test_seed_area_must_be_an_object() -> None:
+    with pytest.raises(TypeError):
+        cl.parse_seed_area({**_seed_json(), "area": [40, 46]})
+
+
+def test_clip_range_intersects_and_refuses_no_overlap() -> None:
+    assert cl.clip_range((25, 50), None) == (25, 50)
+    assert cl.clip_range((25, 50), (36, 47)) == (36, 47)
+    assert cl.clip_range((37, 48), (40, 50)) == (40, 48)
+    with pytest.raises(ValueError, match="overlap"):
+        cl.clip_range((25, 35), (36, 47))
+
+
+def test_survey_range_clips_the_picture_to_the_seed_area() -> None:
+    points = [
+        (predict(lat, lon), float(lat), float(lon))
+        for lat, lon in ((35, 35), (35, 37), (37, 35), (37, 37))
+    ]
+    model = initial_projection_model("tmerc", 36.0, points)
+    covered = cl.survey_range(model, (SIZE, SIZE), cl.SurveyArea())
+    assert covered == cl.graticule_range(model, (SIZE, SIZE))
+    lat, lon = covered
+    boxed = cl.survey_range(
+        model, (SIZE, SIZE), cl.SurveyArea((lat[0] + 1, 90), (-180, lon[1] - 1))
+    )
+    assert boxed == ((lat[0] + 1, lat[1]), (lon[0], lon[1] - 1))
+
+
 def _synthetic_survey(img: Image.Image) -> cl.Survey:
     src = cl.ImagePixelSource(img)
     points = [

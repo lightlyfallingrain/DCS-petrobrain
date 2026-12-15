@@ -838,7 +838,9 @@ def load_or_survey(
     """The cached survey for this chart, seed and survey version, or a new
     one (minutes: every graticule edge, read from the zip)."""
     seed_bytes = seed_path.read_bytes()
-    seed = chartlines.parse_seed(json.loads(seed_bytes))
+    seed_raw = json.loads(seed_bytes)
+    seed = chartlines.parse_seed(seed_raw)
+    area = chartlines.parse_seed_area(seed_raw)
     seed_hash = hashlib.sha256(seed_bytes).hexdigest()[:12]
     cache_path = (
         cache_dir
@@ -848,7 +850,7 @@ def load_or_survey(
         print(f"survey: cached {cache_path}")
         return chartlines.survey_from_json(json.loads(cache_path.read_text("utf-8")))
     pixels = chartlines.ChartPixelSource(source.grid, source.tiles, source.reader)
-    survey = chartlines.survey_graticule(pixels, seed, log=print)
+    survey = chartlines.survey_graticule(pixels, seed, log=print, area=area)
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_path.write_text(json.dumps(chartlines.survey_to_json(survey)), "utf-8")
     print(f"survey: written {cache_path}")
