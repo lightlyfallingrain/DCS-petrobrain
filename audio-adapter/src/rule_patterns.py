@@ -16,6 +16,9 @@ body-layer -- nothing here ever executes Lua.
   closed set of alternatives ("left"/"right", a scan direction); the
   resolved value is whichever alternative was actually meant, not
   necessarily the exact word heard (see E12 below).
+- `<name:SET>`, a named word set from `NAMED_WORD_SETS` (e.g. `IRSA`, the
+  spelling alphabet) -- a word-set slot whose value is mapped ("alpha" ->
+  "A") rather than the word itself.
 
 **Matching**: a rule matches a transcript only on **full consumption** --
 every element must consume its words and nothing may be left over.
@@ -106,6 +109,7 @@ from typing import Final
 from vocabulary import _WORD_DIGITS, _WORD_REPAIR_FLOOR, SEPARATION_MIN
 
 __all__ = [
+    "NAMED_WORD_SETS",
     "SLOT_TYPES",
     "CachedRulePromptProvider",
     "CompiledPattern",
@@ -154,6 +158,16 @@ class SlotElement:
 class WordSetElement:
     name: str
     words: tuple[str, ...]
+    #: Parallel to `words`: the slot value each word resolves to. `None`
+    #: (an inline `<name:w1|w2>` set) means the resolved word is itself
+    #: the value; a named set (`NAMED_WORD_SETS`, e.g. `<letter:IRSA>`)
+    #: maps each word onto its own value ("alpha" -> "A").
+    values: tuple[str, ...] | None = None
+
+    def value_of(self, word: str) -> str:
+        if self.values is None:
+            return word
+        return self.values[self.words.index(word)]
 
 
 @dataclass(frozen=True)
@@ -697,6 +711,48 @@ SLOT_TYPES: dict[str, SlotType] = {
 }
 
 
+#: Named closed word sets: `<name:IRSA>` in a pattern is shorthand for a
+#: `WordSetElement` over these words whose slot value is the mapped one,
+#: not the word heard. Built as a word set rather than a `SlotType` so a
+#: named set keeps everything an inline `<name:w1|w2>` set gets -- fuzzy
+#: repair with the near-tie guard (E12, module docstring), whisper prompt
+#: bias (`rule_words`) and collision-check samples -- through the one
+#: existing mechanism, not a second one. Keys are lower case; the lookup
+#: is case-insensitive, so `<letter:IRSA>` and `<letter:irsa>` are the
+#: same.
+NAMED_WORD_SETS: Final[dict[str, tuple[tuple[str, str], ...]]] = {
+    # International Radiotelephony Spelling Alphabet -> its letter.
+    "irsa": (
+        ("alpha", "A"),
+        ("bravo", "B"),
+        ("charlie", "C"),
+        ("delta", "D"),
+        ("echo", "E"),
+        ("foxtrot", "F"),
+        ("golf", "G"),
+        ("hotel", "H"),
+        ("india", "I"),
+        ("juliett", "J"),
+        ("kilo", "K"),
+        ("lima", "L"),
+        ("mike", "M"),
+        ("november", "N"),
+        ("oscar", "O"),
+        ("papa", "P"),
+        ("quebec", "Q"),
+        ("romeo", "R"),
+        ("sierra", "S"),
+        ("tango", "T"),
+        ("uniform", "U"),
+        ("victor", "V"),
+        ("whiskey", "W"),
+        ("xray", "X"),
+        ("yankee", "Y"),
+        ("zulu", "Z"),
+    ),
+}
+
+
 # ---------------------------------------------------------------------------
 # Parsing a pattern string into `Element`s.
 # ---------------------------------------------------------------------------
@@ -757,6 +813,13 @@ def _parse_element(token: str) -> Element:
             if len(words) < 2:
                 raise PatternError(f"word-set needs at least two words: {token!r}")
             return WordSetElement(name, words)
+        named = NAMED_WORD_SETS.get(spec.lower())
+        if named is not None:
+            return WordSetElement(
+                name,
+                tuple(word for word, _ in named),
+                tuple(value for _, value in named),
+            )
         if spec not in SLOT_TYPES:
             raise PatternError(f"unknown slot type {spec!r} in {token!r}")
         return SlotElement(name, spec)
@@ -864,7 +927,7 @@ def _match_elements(
             if resolved is None:
                 return None
             best_word, ratio, near_tie = resolved
-            slots[element.name] = best_word
+            slots[element.name] = element.value_of(best_word)
             word_ratios.append(ratio)
             ambiguous = ambiguous or near_tie
             i += 1

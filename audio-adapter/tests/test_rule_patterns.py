@@ -1308,3 +1308,50 @@ class TestCachedRulePromptProvider:
         # cached.
         assert provider() == "PROMPT:scan"
         assert len(calls) == 2
+
+
+class TestNamedWordSetIrsa:
+    """`<name:IRSA>` -- the spelling alphabet as a named word set: the
+    slot value is the letter, not the word heard."""
+
+    def _parse(self, text: str) -> dict[str, object] | None:
+        return match_pattern(parse_pattern("<letter:IRSA>"), _words(text))
+
+    @pytest.mark.parametrize(
+        ("word", "letter"),
+        [("alpha", "A"), ("juliett", "J"), ("xray", "X"), ("zulu", "Z")],
+    )
+    def test_word_resolves_to_its_letter(self, word: str, letter: str) -> None:
+        assert self._parse(word) == {"letter": letter}
+
+    def test_covers_all_26_letters_once(self) -> None:
+        values = [v for _, v in rule_patterns.NAMED_WORD_SETS["irsa"]]
+        assert values == [chr(c) for c in range(ord("A"), ord("Z") + 1)]
+
+    def test_type_name_is_case_insensitive(self) -> None:
+        assert parse_pattern("<l:IRSA>") == parse_pattern("<l:irsa>")
+
+    def test_is_a_word_set_so_it_gets_fuzzy_repair(self) -> None:
+        """Same E12 fuzzy-plus-near-tie path an inline word set gets."""
+        (element,) = parse_pattern("<letter:IRSA>")
+        assert isinstance(element, WordSetElement)
+        assert self._parse("juliet") == {"letter": "J"}
+
+    def test_non_member_does_not_match(self) -> None:
+        assert self._parse("banana") is None
+
+    def test_words_reach_the_prompt_bias(self) -> None:
+        words = rule_words(_rule("snail", "snail <a:IRSA> <b:IRSA>"))
+        assert "foxtrot" in words
+        assert "F" not in words
+
+    def test_snail_pattern_gives_letters_and_digits(self) -> None:
+        elements = parse_pattern(
+            "set mark snail <letter1:IRSA> <letter2:IRSA> <digits:snail_digits>"
+        )
+        assert match_pattern(
+            elements, _words("set mark snail charlie uniform five dash one dash six")
+        ) == {"letter1": "C", "letter2": "U", "digits": "5-1-6"}
+
+    def test_no_named_set_shadows_a_slot_type(self) -> None:
+        assert not set(rule_patterns.NAMED_WORD_SETS) & set(rule_patterns.SLOT_TYPES)

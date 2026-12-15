@@ -314,8 +314,7 @@ class TestMarkRules:
     )
     _SET_MARK_SNAIL_RULE = _rule(
         "set_mark_snail",
-        "set mark snail <letter1:alpha|bravo> <letter2:alpha|bravo> "
-        "<digits:snail_digits>",
+        "set mark snail <letter1:IRSA> <letter2:IRSA> <digits:snail_digits>",
     )
 
     def test_every_mark_here_phrasing_matches(self) -> None:
@@ -426,7 +425,7 @@ class TestMarkRules:
         )
         assert result.token == "set_mark_snail"
         assert result.slots == {
-            "letter1": "alpha",
-            "letter2": "bravo",
+            "letter1": "A",
+            "letter2": "B",
             "digits": "5-1-6",
         }
