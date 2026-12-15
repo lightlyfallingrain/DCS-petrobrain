@@ -92,3 +92,37 @@ fires; Q8 `effector.get` is later.
   first-use case is covered by params alone.
 - Reload: rule files reload at mission (re)start — but `mission-start` itself fires at that moment.
   Which rule set does it run?
+
+## Third round — tables built in Lua (2026-12-15, `/explore`)
+
+**Reverses the second round's "tables stay, coexisting"** and the "rule runs a named table" answer
+to Q1. Verbatim:
+
+> *"I don't like having duplicate files and structures that can clash, lua rules and effector
+> tables. However, the effector table handler code is good and should be reused. The effector table
+> format is also rather easy to use and follow, I like it. Could we create an effector table is lua
+> and have the effector table engine run it? To be passed in as data structure."*
+
+> ```
+> t = effectors.create_table()
+> t.row("p_rwr_signal", "off", "") // RWR tone off
+> t.row(...)
+> if (condition) then
+>   t.row(...)
+> end
+> effectors.execute(t)
+> ```
+
+What this means, as read by the main loop (to confirm with the user):
+
+- **One place for switch behaviour: Lua.** The `.md` sequence files go away (when — open). The
+  table *engine* stays: self-check, readback, `wait` rows, `petrovich-says`, step delay.
+- **Lua `if` replaces the table's `condition` column** for the cases that branch on who flies /
+  seat. Found: **no shipped table uses the `condition` column** today (all 13 `.md` files checked
+  on the branch), so dropping it loses nothing in use. Note the difference: Lua `if` reads
+  Petrovich's belief params when the handler builds the table; the column read a DCS switch
+  readback when the run started.
+- **Wait rows** become `t.wait(0.5)`; `step-delay-s` becomes a table option.
+- **Reusable checklists** become ordinary Lua functions that add rows, replacing "callable table".
+- Mapping to code: the engine already runs a `SequenceFile` (rows of `SwitchRow` / `WaitRow`), so
+  the Lua builder produces the same rows and the engine needs no second path.
