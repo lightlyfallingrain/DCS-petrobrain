@@ -1302,8 +1302,9 @@ def test_draw_route_publishes_fpl_sheet_for_the_mission(
         route = store.load_route(synthetic_key)
         assert route is not None
         wp0 = route["route"][0]
-        (circle,) = received[1][1]["marks"]
+        circle, label = received[1][1]["marks"]
         assert circle["at"] == [wp0["x"], wp0["y"]]
+        assert label["text"] == "WP0"
     finally:
         servers.close()
 

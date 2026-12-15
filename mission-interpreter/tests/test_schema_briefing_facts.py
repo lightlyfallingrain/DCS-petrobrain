@@ -1193,6 +1193,41 @@ def test_friendly_ground_relevant_near_route_not_relevant_far() -> None:
     assert by_name["SAA"].relevant is False
 
 
+def test_friendly_ground_keeps_every_units_type_in_order() -> None:
+    """MI-B12: the chart label summarises a group's main categories, so
+    every unit's type is stored, not only the first."""
+    units = tuple(
+        Unit(
+            unit_id=50 + i,
+            name=f"MIX-{i}",
+            type=unit_type,
+            x=103128.5859375,
+            y=82819.5390625,
+            skill="",
+            raw={},
+        )
+        for i, unit_type in enumerate(("T-72B", "Infantry AK", "T-72B"))
+    )
+    mixed = Group(
+        group_id=50,
+        name="MIX",
+        category="vehicle",
+        hidden=False,
+        hidden_on_planner=False,
+        hidden_on_mfd=False,
+        late_activation=False,
+        route=None,
+        units=units,
+        raw={},
+    )
+    raw = _with_extra_red_groups(_caucasus_rescue_angels(), mixed)
+    facts = _build_facts(raw, client=_FakeWorldModelClientWithMgrs())
+
+    (ground,) = [g for g in facts.friendly_ground if g.name == "MIX"]
+    assert ground.unit_type == "T-72B"
+    assert ground.unit_types == ("T-72B", "Infantry AK", "T-72B")
+
+
 def _caucasus_rescue_angels() -> RawMission:
     """The fixture on a real, registered theatre: MGRS is converted
     in-process by `dcs_coords` now (user, 2026-12-11), which needs the

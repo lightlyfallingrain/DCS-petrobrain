@@ -32,6 +32,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+from filter.type_prior import op_class_for
 from service.nav_edit import NavEditRow
 
 #: One HTTP exchange with the chart viewer, seconds. The pilot is waiting
@@ -72,6 +73,35 @@ _COALITION_COLORS = {"red": "red", "blue": "blue"}
 _FALLBACK_COLOR = "black"
 
 
+#: Text label height for every drawn label (user, 2026-12-15, MI-B12 U1:
+#: "use waypoint circle diameter").
+LABEL_SIZE_M = 2 * WAYPOINT_RADIUS_M
+
+#: Gap between a mark and the start of its label. The viewer draws text
+#: left-aligned and vertically centred on its anchor, so a label anchored
+#: east (`.miz` +y) of a mark reads beside it. A first cut.
+LABEL_GAP_M = 200.0
+
+#: The viewer's own text bound (`raster_chart_viewer.sheets.TEXT_MAX`).
+_LABEL_MAX_CHARS = 40
+
+#: `filter.type_prior` op_class -> friendly ground label category, in tie
+#: order (user, 2026-12-15: "MBT"/"APC"/"IFV"/"AAA"/"SAM"/"INF", then "just
+#: use "armor" for now"). Trucks and unmapped types contribute nothing.
+_GROUND_CATEGORIES: tuple[tuple[str, str], ...] = (
+    ("OP_ARMORED", "armor"),
+    ("OP_SPAAG", "AAA"),
+    ("OP_ZU23", "AAA"),
+    ("OP_SRSAM", "SAM"),
+    ("OP_MRSAM", "SAM"),
+    ("OP_INFANTRY", "INF"),
+)
+_GROUND_CATEGORY_ORDER = ("armor", "AAA", "SAM", "INF")
+
+#: At most this many categories per ground label (user: "Max 3 types").
+_GROUND_CATEGORIES_MAX = 3
+
+
 class ChartRouteError(Exception):
     """The exchange with the chart viewer failed or was refused."""
 
@@ -100,16 +130,19 @@ def rows_to_marks(rows: Sequence[NavEditRow]) -> list[dict[str, object]]:
         if not (math.isfinite(row.x) and math.isfinite(row.y)):
             raise ValueError(f"waypoint {row.index} has a non-finite position")
         points.append([row.x, row.y])
-    marks: list[dict[str, object]] = [
-        {
-            "kind": "circle",
-            "at": point,
-            "radius_m": WAYPOINT_RADIUS_M,
-            "width_m": LINE_WIDTH_M,
-            "color": COLOR,
-        }
-        for point in points
-    ]
+    marks: list[dict[str, object]] = []
+    for i, (x, y) in enumerate(points):
+        marks.append(
+            {
+                "kind": "circle",
+                "at": [x, y],
+                "radius_m": WAYPOINT_RADIUS_M,
+                "width_m": LINE_WIDTH_M,
+                "color": COLOR,
+            }
+        )
+        # The nav table's own numbering: row i is WP<i>, WP0 the start.
+        marks.append(_label(f"WP{i}", x, y + WAYPOINT_RADIUS_M + LABEL_GAP_M, COLOR))
     if len(points) >= 2:
         marks.append(
             {
@@ -120,6 +153,38 @@ def rows_to_marks(rows: Sequence[NavEditRow]) -> list[dict[str, object]]:
             }
         )
     return marks
+
+
+def _label(text: str, x: float, y: float, color: str) -> dict[str, object]:
+    """A text mark anchored at `.miz` `[x, y]`, clipped to the viewer's
+    40 characters with control characters dropped."""
+    clean = "".join(ch for ch in text if ord(ch) >= 0x20 and ord(ch) != 0x7F)
+    return {
+        "kind": "text",
+        "at": [x, y],
+        "text": clean[:_LABEL_MAX_CHARS],
+        "size_m": LABEL_SIZE_M,
+        "color": color,
+    }
+
+
+def ground_label(unit_types: Sequence[str]) -> str | None:
+    """A friendly ground group's main categories, e.g. `"armor INF"`: up to
+    `_GROUND_CATEGORIES_MAX`, most units first, ties in `armor, AAA, SAM,
+    INF` order. The first unit's raw type when no unit maps to a category;
+    `None` for an empty group."""
+    if not unit_types:
+        return None
+    category_of = dict(_GROUND_CATEGORIES)
+    counts: dict[str, int] = {}
+    for unit_type in unit_types:
+        category = category_of.get(op_class_for(unit_type))
+        if category is not None:
+            counts[category] = counts.get(category, 0) + 1
+    if not counts:
+        return unit_types[0]
+    ranked = sorted(counts, key=lambda c: (-counts[c], _GROUND_CATEGORY_ORDER.index(c)))
+    return " ".join(ranked[:_GROUND_CATEGORIES_MAX])
 
 
 def coalition_color(side: object) -> str:
@@ -152,8 +217,9 @@ def allied_flight_marks(flights: Any, color: str) -> list[dict[str, object]]:
     """One polyline per listed (`relevant`) friendly flight, through its
     route points in order -- the same filter the page's Allied operations
     table applies, so the chart shows what the page lists. A flight with
-    fewer than two route points has no route to draw and is skipped (plan
-    U2). No circles, no labels (U2)."""
+    fewer than two route points has no route to draw and is skipped
+    (MI-B13 U2). No circles and no waypoint labels; one label at the route's
+    start: the callsign, else the aircraft type, else none (MI-B12 U3)."""
     marks: list[dict[str, object]] = []
     if not isinstance(flights, Sequence):
         return marks
@@ -163,7 +229,10 @@ def allied_flight_marks(flights: Any, color: str) -> list[dict[str, object]]:
         waypoints = flight.get("waypoints")
         if not isinstance(waypoints, Sequence) or len(waypoints) < 2:
             continue
-        name = flight.get("callsign") or flight.get("aircraft_type") or "flight"
+        label = _non_empty_str(flight.get("callsign")) or _non_empty_str(
+            flight.get("aircraft_type")
+        )
+        name = label or "flight"
         points = [_stored_point(wp, f"allied flight {name}") for wp in waypoints]
         marks.append(
             {
@@ -173,12 +242,22 @@ def allied_flight_marks(flights: Any, color: str) -> list[dict[str, object]]:
                 "color": color,
             }
         )
+        if label is not None:
+            start_x, start_y = points[0]
+            marks.append(_label(label, start_x, start_y + LABEL_GAP_M, color))
     return marks
+
+
+def _non_empty_str(value: object) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
 
 
 def allied_ground_marks(grounds: Any, color: str) -> list[dict[str, object]]:
     """One circle of `ALLIED_GROUND_RADIUS_M` per listed (`relevant`)
-    friendly ground group -- the page's Friendly ground table's filter."""
+    friendly ground group -- the page's Friendly ground table's filter --
+    with its main categories beside it (`ground_label`). `unit_types` is
+    absent from a reading stored before MI-B12; the first unit's
+    `unit_type` stands in for it."""
     marks: list[dict[str, object]] = []
     if not isinstance(grounds, Sequence):
         return marks
@@ -186,15 +265,29 @@ def allied_ground_marks(grounds: Any, color: str) -> list[dict[str, object]]:
         if not isinstance(ground, Mapping) or ground.get("relevant") is not True:
             continue
         what = f"friendly ground {ground.get('unit_type') or 'group'}"
+        x, y = _stored_point(ground, what)
         marks.append(
             {
                 "kind": "circle",
-                "at": _stored_point(ground, what),
+                "at": [x, y],
                 "radius_m": ALLIED_GROUND_RADIUS_M,
                 "width_m": LINE_WIDTH_M,
                 "color": color,
             }
         )
+        stored_types = ground.get("unit_types")
+        types = (
+            [t for t in stored_types if isinstance(t, str)]
+            if isinstance(stored_types, Sequence) and not isinstance(stored_types, str)
+            else []
+        )
+        if not types and _non_empty_str(ground.get("unit_type")):
+            types = [ground["unit_type"]]
+        label = ground_label(types)
+        if label is not None:
+            marks.append(
+                _label(label, x, y + ALLIED_GROUND_RADIUS_M + LABEL_GAP_M, color)
+            )
     return marks
 
 

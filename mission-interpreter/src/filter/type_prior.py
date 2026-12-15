@@ -159,7 +159,7 @@ def derive_type_priors(mission: RawMission) -> tuple[CoalitionTypePrior, ...]:
         for country in coalition.countries:
             for group in country.groups:
                 for unit in group.units:
-                    categories.add(_op_class_for(unit.type))
+                    categories.add(op_class_for(unit.type))
                     if _has_manpads(unit.type):
                         has_manpads = True
         priors.append(
@@ -172,5 +172,10 @@ def derive_type_priors(mission: RawMission) -> tuple[CoalitionTypePrior, ...]:
     return tuple(priors)
 
 
-def _op_class_for(unit_type: str) -> str:
+def op_class_for(unit_type: str) -> str:
+    """`unit_type`'s `op_class` from `_TYPE_TO_OP_CLASS` (exact match),
+    `DEFAULT_OP_CLASS` when unmapped. Also read by `service.
+    chart_route_sender` for friendly ground labels (MI-B12) -- a pure
+    type lookup, carrying none of this module's walk past author-only
+    markers."""
     return _TYPE_TO_OP_CLASS.get(unit_type, DEFAULT_OP_CLASS)

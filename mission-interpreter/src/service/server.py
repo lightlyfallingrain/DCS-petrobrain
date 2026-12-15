@@ -907,7 +907,10 @@ def _make_handler(
                     return
                 drawn.append(name)
 
-            flights, ground = (len(marks) for _, marks in layers)
+            # Lines and circles, not their labels.
+            flights, ground = (
+                sum(m["kind"] != "text" for m in marks) for _, marks in layers
+            )
             logger.info(
                 "draw-allied %s: %d flights, %d ground groups drawn",
                 key,

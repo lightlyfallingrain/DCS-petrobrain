@@ -38,7 +38,7 @@ DCS `.miz` `y` is east, so "beside" = east of the mark, text running east:
 |---|---|---|---|
 | own waypoint | `WP<i>` (row index, WP0 = start, the nav table's numbering) | east of the 600 m circle | U1 |
 | allied flight | callsign (U3) | first route point, offset east | U1 |
-| allied ground | the page's What cell, `"<unit_type> group"` (U2) | east of the 1 km circle | U1 |
+| allied ground | main categories, e.g. `armor INF` (U2) | east of the 1 km circle | U1 |
 
 `gap` = 200 m, a first cut. Text truncated to the viewer's 40 characters.
 
@@ -56,12 +56,21 @@ waypoints); allied flights 2 per flight, ground 2 per group. Real missions sit f
 
 ## Decisions
 
-- **U1 — Label size.** *Recommendation:* 600 m (= the WP circle radius: text as tall as the circle
-  is wide-ish, ~19 px at full zoom) for all three kinds. **Open.**
-- **U2 — Ground text.** *Recommendation:* exactly the page's What cell, `"BTR-82A group"`.
-  Alternative: the bare type, `"BTR-82A"`. **Open.**
-- **U3 — Flight with no callsign** (the page shows "—"). *Recommendation:* label it with its
-  aircraft type instead; no label at all if both are missing. **Open.**
+- **U1 — Label size.** **Answered 2026-12-15, user: "use waypoint circle diameter"** → `size_m`
+  1200 m (2 × the 600 m WP radius) for all three kinds; ~38 px tall at full zoom.
+- **U2 — Ground text.** User, 2026-12-15, in three steps: *"\"group\" is not very usefull, it's
+  kinda the default. Just type(s)."* → *"not everything, just pick the "main" unit type. Even better,
+  use "MBT"/"APC"/"IFV"/"AAA"/"SAM"/"INF" to describe the "main" type(s) present. Max 3 types."* →
+  *"just use "armor" for now"* (no table splits tanks/IFVs/APCs anywhere in the repo; body-layer
+  lumps them on purpose). Built as: each unit's type → MI's existing `filter.type_prior` op_class
+  table (no new table) → `armor` (OP_ARMORED), `AAA` (OP_ZU23, OP_SPAAG), `SAM` (OP_SRSAM, OP_MRSAM),
+  `INF` (OP_INFANTRY); trucks/unmapped contribute nothing. Up to 3 categories, most units first,
+  ties in that fixed order, joined `" "`. A group with no category gets its first unit's raw type.
+  The stored facts kept only the first unit's type, so `FriendlyGround` gains an additive
+  `unit_types: tuple[str, ...] = ()` (one per unit); a reading stored before this falls back to
+  `unit_type` until the mission is read again. The page's What column is unchanged.
+- **U3 — Flight with no callsign** → its aircraft type; no label if both missing. **Answered
+  2026-12-15, user: "yes".**
 
 ## Risk
 
