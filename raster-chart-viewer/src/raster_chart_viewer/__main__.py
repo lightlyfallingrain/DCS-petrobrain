@@ -42,6 +42,14 @@ _DEFAULT_CACHE_SUBDIR = "raster-chart-viewer-cache"
 #: flight (E4).
 _DEFAULT_STATE_DIR = Path(__file__).resolve().parent.parent.parent / "state"
 
+#: `raster-chart-viewer/fits/`, committed: the accepted chart fits, one
+#: per terrain/tier (U12 reversed, user 2026-12-15: "Add the fits to git.
+#: These are important data and not likely to change."). Before that they
+#: lived in `<state-dir>/fits/`, and a viewer started with a fresh state
+#: dir silently had no Syria fit. A `PUT /api/v1/fits/...` writes here, so
+#: a new or changed fit shows up as a git diff.
+_DEFAULT_FITS_DIR = Path(__file__).resolve().parent.parent.parent / "fits"
+
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -85,9 +93,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         default=None,
         help=(
-            "Chart<->DCS fit files directory. Defaults to <state-dir>/fits: "
-            "a fit is measured off ED's chart pictures, so it stays on this "
-            "machine and is never committed (plan U12)."
+            "Chart<->DCS fit files directory. Defaults to the subproject's "
+            "committed fits/ (U12 reversed by the user, 2026-12-15)."
         ),
     )
     parser.add_argument(
@@ -101,7 +108,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     args = parser.parse_args(argv)
     if args.fits_dir is None:
-        args.fits_dir = args.state_dir / "fits"
+        args.fits_dir = _DEFAULT_FITS_DIR
     return args
 
 

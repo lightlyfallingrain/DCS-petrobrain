@@ -1195,6 +1195,12 @@ going ahead on the recommendations, U12-U18 below, and said so. Any one of them 
   you put where you like. — recommend: **yes**; why: they are measurements of ED's chart pictures,
   which the repo rule keeps out of git. A lost state dir costs one click session, and the export
   covers that. This supersedes the earlier "`fits/syria-32m.json` committed".
+  **Reversed for the runtime fit, 2026-12-15** (user: *"Add the fits to git. These are important
+  data and not likely to change."*), after a viewer started with a fresh `<state-dir>` had no Syria
+  fit and the brief's "draw on map" answered `409 terrain_not_fitted`. The accepted fits are now
+  committed in `raster-chart-viewer/fits/`, the server's default `--fits-dir`. They are numbers
+  measured off the chart pictures, with no imagery. The clicks and calibration results stay
+  machine-local.
 - **U13: Allow numpy in the offline `fit` dependency group** (tool only; the server stays
   Pillow-only)? — recommend: **yes**; why: the line localiser profiles thousands of segments, and
   pure Python would make the first pass slow and the code awkward. The runtime and Windows

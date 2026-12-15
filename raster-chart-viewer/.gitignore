@@ -13,8 +13,3 @@ cache/
 # HQ chart layers' sheet persistence (sheets.py, plan Stage 3) --
 # machine-local scratch/operational state, never committed.
 state/
-
-# Chart fits (plan U12): measured off ED's chart pictures, so never
-# committed. The default location is state/fits/; this covers an old or
-# explicit --fits-dir here.
-fits/
