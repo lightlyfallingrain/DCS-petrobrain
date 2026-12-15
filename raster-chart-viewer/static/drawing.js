@@ -142,17 +142,22 @@
   // this project's own ID convention elsewhere); see nextLayerId below.
   var FIRST_LAYER_ID = "L1";
 
-  function makeLayer(id, name) {
-    return { id: id, name: name, visible: true, strokes: [] };
+  // `hq` (plan Stage 4, [[RC-4]]) is `null` for an ordinary, player-made layer, or
+  // `{sheetId, marks}` for one that arrived from an HQ sheet (hq-sheets.js's own `mergeSheets`,
+  // which calls this directly to build the layer it inserts -- see that module for why it reuses
+  // this rather than its own id-minting).
+  function makeLayer(id, name, hq) {
+    return { id: id, name: name, visible: true, strokes: [], hq: hq || null };
   }
 
   // U24: a store is a list of layers plus which one is active (new strokes, Undo and Clear all
   // act on the active layer only -- "drawing to top most active layer only", user 2026-12-08). A
   // fresh store always has exactly one layer, so beginStroke/undoStroke/clearStrokes never need to
-  // special-case "no layer yet".
+  // special-case "no layer yet". `hqSeen` (plan Stage 4) is every HQ sheet id ever merged into this
+  // store, so a bin never lets the same sheet reappear in this tab (E7/U4).
   function createStore() {
     var layer = makeLayer(FIRST_LAYER_ID, "Layer 1");
-    return { layers: [layer], activeLayerId: layer.id };
+    return { layers: [layer], activeLayerId: layer.id, hqSeen: [] };
   }
 
   function activeLayer(store) {
@@ -298,14 +303,18 @@
   }
 
   // Read-only layer summaries for the toolbar UI (id/name/visible/whether it is the active one) --
-  // never the layers themselves, so a caller cannot mutate `strokes` by holding this.
+  // never the layers themselves, so a caller cannot mutate `strokes` by holding this. `hqSheetId`
+  // (plan Stage 4, [[RC-4]]) is the sheet id when this layer arrived from an HQ sheet, else
+  // `null` -- the page's own bin handler uses it to tell the server a sheet was binned (U4)
+  // without needing to reach into the store itself.
   function listLayers(store) {
     return store.layers.map(function (layer) {
       return {
         id: layer.id,
         name: layer.name,
         visible: layer.visible,
-        active: layer.id === store.activeLayerId
+        active: layer.id === store.activeLayerId,
+        hqSheetId: layer.hq ? layer.hq.sheetId : null
       };
     });
   }
@@ -494,6 +503,123 @@
     return width < minScreenWidthPx ? minScreenWidthPx : width;
   }
 
+  // HQ chart layers (plan Stage 3/4, [[RC-4]]): the three mark kinds a layer's `hq.marks` can
+  // hold once a sheet is merged in (hq-sheets.js's own `mergeSheets`), and what `parseStore`
+  // below re-validates on a sessionStorage round-trip. hq-sheets.js validates the server's own
+  // `marks_px` JSON with its own copy of the same rules (a second trust boundary, network rather
+  // than local storage) -- see that module's comment for why this is duplicated rather than
+  // required cross-module, matching chart-tools.js's own geometry duplication.
+  var HQ_MARK_KINDS = ["circle", "polyline", "text"];
+
+  function isPositiveFinite(value) {
+    return isFiniteNumber(value) && value > 0;
+  }
+
+  // One mark, defensively: an unknown kind/colour, a non-finite point/size, or (for a polyline) any
+  // bad point drops the whole mark -- never a half-drawn shape. `width_px` is optional on a
+  // circle/polyline (absent means "the pen's own width", drawn at `MARKER_WIDTH_CHART_PX`, same as
+  // a player stroke). Field names stay the server's own snake_case (`radius_px`/`width_px`/
+  // `size_px`) rather than being renamed to camelCase on the way in: the same object is later
+  // serialized straight back out by `serializeStore` (plain `JSON.stringify`), so a renaming
+  // layer here would only have to be undone there -- and silently wasn't, the first time this was
+  // written (a session reload lost every HQ mark's radius/width/size, since `serializeStore` wrote
+  // `radiusPx` but this function only ever looked for `radius_px`).
+  function parseOneHqMark(raw) {
+    if (!raw || typeof raw !== "object" || HQ_MARK_KINDS.indexOf(raw.kind) === -1 || !isAllowedColor(raw.color)) {
+      return null;
+    }
+    var widthPx = raw.width_px === undefined ? null : raw.width_px;
+    if (widthPx !== null && !isPositiveFinite(widthPx)) {
+      return null;
+    }
+    if (raw.kind === "circle") {
+      if (!isFinitePoint(raw.at) || !isPositiveFinite(raw.radius_px)) {
+        return null;
+      }
+      return { kind: "circle", color: raw.color, at: [raw.at[0], raw.at[1]], radius_px: raw.radius_px, width_px: widthPx };
+    }
+    if (raw.kind === "polyline") {
+      if (!Array.isArray(raw.points) || raw.points.length < 2) {
+        return null;
+      }
+      var points = [];
+      for (var i = 0; i < raw.points.length; i++) {
+        if (!isFinitePoint(raw.points[i])) {
+          return null;
+        }
+        points.push([raw.points[i][0], raw.points[i][1]]);
+      }
+      return { kind: "polyline", color: raw.color, points: points, width_px: widthPx };
+    }
+    // text
+    if (!isFinitePoint(raw.at) || typeof raw.text !== "string" || raw.text === "" || !isPositiveFinite(raw.size_px)) {
+      return null;
+    }
+    return { kind: "text", color: raw.color, at: [raw.at[0], raw.at[1]], text: raw.text, size_px: raw.size_px };
+  }
+
+  function parseHqMarks(raw) {
+    if (!Array.isArray(raw)) {
+      return [];
+    }
+    var result = [];
+    for (var i = 0; i < raw.length; i++) {
+      var mark = parseOneHqMark(raw[i]);
+      if (mark) {
+        result.push(mark);
+      }
+    }
+    return result;
+  }
+
+  // Paints HQ marks (chart px, converted server-side) into `targetCtx`. `scale` is screen px per
+  // chart px and `toScreen` maps a chart point to the screen; both are arguments, so this can be
+  // run in a test. drawLayer calls it *before* the layer's own strokes: the eraser and Undo must
+  // treat HQ ink exactly like pen ink. Until 2026-12-14 it read a `scale` that was not in scope
+  // and threw on the first mark, so no HQ sheet ever drew; no test ran it.
+  function paintHqMarks(targetCtx, marks, scale, toScreen, fontFor) {
+    (marks || []).forEach(function (mark) {
+      targetCtx.strokeStyle = mark.color;
+      targetCtx.fillStyle = mark.color;
+      targetCtx.lineWidth = screenLineWidth(scale, mark.width_px || MARKER_WIDTH_CHART_PX, MIN_SCREEN_WIDTH_PX);
+      targetCtx.lineCap = "round";
+      targetCtx.lineJoin = "round";
+      if (mark.kind === "circle") {
+        var center = toScreen(mark.at);
+        targetCtx.beginPath();
+        targetCtx.arc(center[0], center[1], Math.max(1, mark.radius_px * scale), 0, Math.PI * 2);
+        targetCtx.stroke();
+      } else if (mark.kind === "polyline") {
+        targetCtx.beginPath();
+        mark.points.forEach(function (point, i) {
+          var p = toScreen(point);
+          if (i === 0) {
+            targetCtx.moveTo(p[0], p[1]);
+          } else {
+            targetCtx.lineTo(p[0], p[1]);
+          }
+        });
+        targetCtx.stroke();
+      } else if (mark.kind === "text") {
+        var at = toScreen(mark.at);
+        targetCtx.font = fontFor(Math.max(MIN_SCREEN_WIDTH_PX, mark.size_px * scale));
+        targetCtx.textBaseline = "middle";
+        targetCtx.fillText(mark.text, at[0], at[1]);
+      }
+    });
+  }
+
+  // The co-moving-fields table (plan Stage 3/4): "a layer whose hq fails to parse keeps its
+  // strokes and loses only the bad marks" -- a malformed `hq` (not an object, or no `sheetId`)
+  // becomes `null` (an ordinary layer, strokes untouched); a well-formed `hq` with some bad marks
+  // keeps `sheetId` and only drops those marks (parseHqMarks already does that per-mark).
+  function parseHqField(raw) {
+    if (!raw || typeof raw !== "object" || typeof raw.sheetId !== "string" || raw.sheetId === "") {
+      return null;
+    }
+    return { sheetId: raw.sheetId, marks: parseHqMarks(raw.marks) };
+  }
+
   // Defensively parses a raw `stroke.points`-shaped value (used both for a layer's own strokes and
   // for migrating a legacy bare-array value, below): an unknown colour or a non-finite point never
   // throws -- each bad stroke or point is dropped and parsing continues with whatever is left. A
@@ -554,7 +680,7 @@
     if (Array.isArray(data)) {
       var layer = makeLayer(FIRST_LAYER_ID, "Layer 1");
       layer.strokes = parseStrokeList(data);
-      return { layers: [layer], activeLayerId: layer.id };
+      return { layers: [layer], activeLayerId: layer.id, hqSeen: [] };
     }
     if (!data || typeof data !== "object" || !Array.isArray(data.layers)) {
       return createStore();
@@ -569,7 +695,8 @@
         id: raw.id,
         name: typeof raw.name === "string" && raw.name !== "" ? raw.name : raw.id,
         visible: raw.visible !== false,
-        strokes: parseStrokeList(raw.strokes)
+        strokes: parseStrokeList(raw.strokes),
+        hq: parseHqField(raw.hq)
       });
     }
     if (layers.length === 0) {
@@ -580,7 +707,10 @@
     })
       ? data.activeLayerId
       : layers[0].id;
-    return { layers: layers, activeLayerId: activeLayerId };
+    var hqSeen = Array.isArray(data.hqSeen)
+      ? data.hqSeen.filter(function (id) { return typeof id === "string" && id !== ""; })
+      : [];
+    return { layers: layers, activeLayerId: activeLayerId, hqSeen: hqSeen };
   }
 
   // U33 (user, 2026-12-09: "keypress: '1' -> select red pen, '2' -> select blue pen, '3' ->
@@ -650,6 +780,11 @@
     POINT_THIN_SCREEN_PX: POINT_THIN_SCREEN_PX,
     isFinitePoint: isFinitePoint,
     createStore: createStore,
+    makeLayer: makeLayer,
+    nextLayerId: nextLayerId,
+    parseHqMarks: parseHqMarks,
+    parseHqField: parseHqField,
+    paintHqMarks: paintHqMarks,
     activeLayer: activeLayer,
     addLayer: addLayer,
     deleteLayer: deleteLayer,
@@ -1428,11 +1563,17 @@
         if (Object.keys(rolls).length) {
           scheduleRollFrame();
         }
+        function drawHqMarks(targetCtx, layer) {
+          if (layer.hq) {
+            paintHqMarks(targetCtx, layer.hq.marks, scale, toScreen, hqFont);
+          }
+        }
         function drawLayer(layer) {
           var hasEraser = layer.strokes.some(function (stroke) {
             return stroke.color === ERASER;
           });
           if (!hasEraser) {
+            drawHqMarks(ctx, layer);
             layer.strokes.forEach(function (stroke) {
               drawStroke(ctx, widthPx, stroke);
             });
@@ -1445,6 +1586,7 @@
           layerCtx.setTransform(1, 0, 0, 1, 0, 0);
           layerCtx.clearRect(0, 0, layerCanvas.width, layerCanvas.height);
           layerCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          drawHqMarks(layerCtx, layer);
           layer.strokes.forEach(function (stroke) {
             var eraser = stroke.color === ERASER;
             layerCtx.globalCompositeOperation = eraser ? "destination-out" : "source-over";
@@ -1457,6 +1599,11 @@
         }
         drawPointerTool(scale);
         ctx.restore();
+      }
+
+      function hqFont(fontPx) {
+        var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
+        return wear ? wear.font(fontPx) : fontPx.toFixed(1) + "px sans-serif";
       }
 
       // T13: the toolbox pens, lying flat, tip to the left, at their container's width.
@@ -2033,11 +2180,54 @@
         selectedMarkerColor: function () {
           return state.enabled && isAllowedColor(state.mode) ? state.mode : null;
         },
+        // RC-4 Stage 2.3: true only in "hand" mode (not a pen, not the eraser) while the tool
+        // group is enabled -- calibration.js's own narrow query, so its tap capture never
+        // competes with a pen stroke or the eraser for the same press (onPress above already
+        // bails out of its own handling in hand mode; this is the other module's mirror of that
+        // same condition, read rather than duplicated as a raw `state.mode === "hand"` check).
+        isHandMode: function () {
+          return state.enabled && state.mode === "hand";
+        },
         // Whether the whole draw/layers tool group is currently interactive (tier === 32m) -- for
         // the page's own layers-toolbar UI to disable its controls in step with the rest of the
         // draw toolbar.
         isEnabled: function () {
           return state.enabled;
+        },
+        // HQ chart layers (plan Stage 4, [[RC-4]]): the one narrow door onto the live store for
+        // hq-sheets.js's own pure `mergeSheets(store, serverList)` -- every other caller only
+        // gets read-only summaries (listLayers) or a guarded action (addLayer, ...); this is the
+        // deliberate exception, because the plan's own pure-core signature takes the store
+        // directly and mutates it in place. `null` while the tool group is disabled (tier != 32m,
+        // or no terrain opened yet), so a merge never lands in a store nobody is looking at.
+        hqMergeTarget: function () {
+          return state.enabled ? state.store : null;
+        },
+        // Finishes a merge made through hqMergeTarget(): starts the slide-on roll (L9, U2) for
+        // each newly arrived layer id, then persists and redraws once. A no-op when nothing was
+        // added, so a poll that found no new sheets never forces a redraw.
+        finishHqMerge: function (addedLayerIds) {
+          if (!addedLayerIds || !addedLayerIds.length) {
+            return;
+          }
+          addedLayerIds.forEach(function (layerId) {
+            var layer = null;
+            state.store.layers.forEach(function (l) {
+              if (l.id === layerId) {
+                layer = l;
+              }
+            });
+            if (layer) {
+              startRoll(layer, "on");
+            }
+          });
+          saveStrokes();
+          redraw();
+        },
+        // Whether a stroke is currently in progress on this tab -- hq-sheets.js defers a merge
+        // while true (plan Stage 4), so a new layer is never inserted mid-draw.
+        hasActiveStroke: function () {
+          return Boolean(state.activeStroke);
         },
         // The narrow interface onto a stroke driven from outside drawing.js's own pointer
         // handling -- the harppi's marker-end drag (harppi.js's own handleDragStart/handleDrag/

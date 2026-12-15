@@ -2088,6 +2088,33 @@ def test_range_crossing_does_not_fire_for_a_contact_behind_the_cockpit_mask() ->
     assert not any(e.kind == CONTACT_RANGE_CROSSED for e in store.events)
 
 
+def test_range_crossing_station_selects_which_mask_the_callout_gate_applies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` -- `tick(station=...)` reaches `_callout_may_speak`'s
+    own `COCKPIT_MASKS[station]` lookup. The companion test above proves
+    the default (`STATION_CO_PILOT`) rejects a dead-astern contact;
+    this one swaps in a permissive synthetic mask for `STATION_PILOT`
+    and shows the same geometry then fires -- the selection happens,
+    not merely that some mask is consulted."""
+    from perception.cockpit_mask import STATION_PILOT, OcclusionMask
+
+    permissive = OcclusionMask(breakpoints=((0.0, 90.0),), rear_cutoff_deg=200.0)
+    monkeypatch.setitem(contacts_module.COCKPIT_MASKS, STATION_PILOT, permissive)
+
+    store = ContactStore()
+    store.ingest(
+        [_observation(obs_id="OBS_1", t_sim=0.0, bearing_deg=180.0, range_m=4500.0)],
+        now_sim=0.0,
+    )
+    contact_id = store.contacts[0].id
+    set_attention(store, contact_id, "watch")
+    store.tick(now_sim=0.0, ownship=_ownship(), station=STATION_PILOT)
+    store.tick(now_sim=1.0, ownship=_ownship(x=-3000.0), station=STATION_PILOT)
+
+    assert any(e.kind == CONTACT_RANGE_CROSSED for e in store.events)
+
+
 def test_range_crossing_still_fires_within_the_observability_grace_window() -> None:
     """The companion to the test above -- Decision 1's own carve-out: a
     contact briefly unobservable (masked for less than `belief.decay.

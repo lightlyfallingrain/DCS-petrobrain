@@ -206,6 +206,41 @@ non-uniformity, since it does not correlate with position in a way that would in
 or stitching defect (the one clear exception being the NE-horizontal mosaic-edge anomaly, which is
 excluded and flagged separately). No anisotropy finding rises above that same noise floor.
 
+### Correction (2026-12-10, hq-chart-layers Stage 2c gate run 3)
+
+**The "full UTM/MGRS line network at 10 km spacing" claim above (Findings, first bullet) is
+wrong.** The printed teal grid on the Syria 32m tier is **100 km lines only, with short
+perpendicular ticks at 10 km spacing along them** — the "100 km major lines plus 10 km tick marks"
+model this same bullet says it was refining *away from* was the correct one.
+
+**Evidence, direct and independent of this note's own method:** a visual crop at Aleppo's 100 km
+crossing (chart px ≈ (18965, 12637)) shows the two-letter MGRS IDs `BA`/`CA`/`BV`/`CV` labelled in
+the four quadrants around a single crossing, with no other full-length teal line visible between it
+and the next 100 km crossing. A numeric row-count scan along the vertical teal line spanning
+±20,000 px from that crossing (gate run 3's own `scan_ticks.py`, scratch, not committed) found a
+**baseline of only ~2–4 matched teal pixels per row** (the 100 km line itself, one to a few pixels
+wide) with **periodic spikes of 15–160+ matched pixels recurring every ~310–314 px** — a short tick
+mark crossing the line, not another full-length line. 310–314 px at 32 m/px is 9,920–10,050 m,
+confirming the tick spacing is 10 km, exactly as this note's own spacing table (above) measured —
+**the spacing measurement itself was never wrong; what it was measuring was mischaracterised.**
+
+**Why the original method read ticks as full lines:** step 3's own true-line detector looks for the
+row/column whose teal-hit span is close to the *strip's* full width/height, which a long tick
+reaching across an 8-tile (8,192 px) strip can still satisfy if the strip happens to be centred
+near a 100 km line itself (the ticks sampled run perpendicular *through* it) — the method never
+distinguished "this row has teal spanning the strip" (true of the 100 km line, and of any other row
+that happens to intersect enough other teal features) from "this row is itself a second 100 km
+line" without checking for the MGRS square ID changing across it, which step 6's crops did do for a
+few points but the spacing-table rows did not do for all of them. The long-span stepper (10+
+km-interval method) measured real, consistent 10 km spacing throughout — that result stands — but a
+tick is not a line, and the gate-run-3 visual/numeric check above is a direct, independent
+confirmation that it is not.
+
+**Consequence for RC-3 and for any future chart-overlay work:** drawing or hit-testing against "the
+grid" above 10 km scale must track the 100 km lines specifically (by their MGRS ID change across
+them, as `fit_chart.py`'s `grid100-gate` command does — `raster-chart-viewer/tools/fit_chart.py`,
+hq-chart-layers Stage 2c), not assume a dense 10 km line mesh exists to snap to directly.
+
 ### Reproducible Test
 
 Probe scripts lived in this session's scratch area

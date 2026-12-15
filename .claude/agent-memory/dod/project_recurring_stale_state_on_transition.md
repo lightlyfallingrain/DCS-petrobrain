@@ -1,6 +1,6 @@
 ---
 name: recurring_stale_state_on_transition
-description: this defect shape -- state that should reset/carry on a transition and doesn't -- has now recurred eleven times across five features (BL-14 x4, BL-B64/BL-B80 x3, BL-B89/BL-B98 x2, BL-B67 x1, fix/briefing-give-up-timer x1); raise it at Architect time for any "mode/phase with more than one field that should move together" feature, not only at Reviewer/Security; BL-B67's instance is the first where the Co-moving Fields table was already correct and the code just didn't follow it; the eleventh is the first outside body-layer's sight/attack-run subsystem entirely, so the category is not confined to one module
+description: this defect shape -- state that should reset/carry on a transition and doesn't -- has now recurred thirteen times across six features (BL-14 x4, BL-B64/BL-B80 x3, BL-B89/BL-B98 x2, BL-B67 x1, fix/briefing-give-up-timer x1, BL-20 x2); raise it at Architect time for any "mode/phase with more than one field that should move together" feature, not only at Reviewer/Security; BL-B67's instance is the first where the Co-moving Fields table was already correct and the code just didn't follow it; the eleventh is the first outside body-layer's sight/attack-run subsystem entirely; the twelfth/thirteenth (BL-20) are the first where the table's own rule-name-driven construction missed a pre-existing writer under a different name family, and where the fix for the first miss still left a second, reachable only by tracing the field's re-issue downstream through another field's write path
 metadata:
   type: project
 ---
@@ -177,6 +177,41 @@ correct this time, the code just didn't follow it.** A variant worth distinguish
     (not Stage 1's, where the site was written), verified inert by grepping the whole snapshot for
     `atgm_run.decide` call sites (none in production code yet -- Stage 7 wires it in), and made a
     named, hard precondition on Stage 7's own dispatch rather than a "nice to remember" note.
+
+**Twelfth and thirteenth occurrences, 2026-12-12, `BL-20` fly-to-mark (`plans/use-marks/
+review-fly.md`) -- the table missed a pre-existing writer outright, and fixing that still left a
+second gap found only by tracing downstream:**
+
+12. `CrewConsole.mark_flight_goal` ("fly to mark N") is supposed to clear on every heading/turn
+    command (the plan's own ten-row Co-moving Fields table). `cbtm_break`/`cbtm_break_away` (mode
+    2) and `axes_break_turn`/`axes_break_away` (mode 1) write a competing heading goal through the
+    same transition fields but predate `[[BL-20]]` entirely and sit under a different name family
+    (`cbtm_*`/`axes_break_*`, not `turn_*`/`heading_*`/`level_*`) -- the table, built by reading
+    the rule *names* the plan itself introduces, never considered them. Caught by Reviewer
+    grepping every writer of the underlying transition field directly, not by trusting the table.
+13. Fixing #12's four sites (one-line `self.mark_flight_goal = None` each) still left
+    `hvrt_translate`/`hvrt_hold`/`hvrt_step` uncleared -- flagged by the implementer's own grep as
+    low-risk ("an HVRT translate isn't itself a heading/turn command"), true at the Python-field
+    level. One hop further: `mark_flight_goal`'s own automatic re-issue goes through the same
+    `ai_pilot_goal_transition` -> `request_goal` path a spoken heading command would, and
+    `request_goal`'s own docstring states any new heading clears an outstanding HVRT translate --
+    so the mark-flight driver silently ended a hover slide with no voice command and no readback.
+    Caught by the next Reviewer pass tracing the driver's write forward through its applier, not by
+    re-running the same grep.
+
+**Two new nuances, not present in #1-#11**: (a) the table's rule-name-driven construction method
+can miss a writer that predates the plan under a *different name family* -- the mitigation is
+grepping every writer of the shared wire field directly, not every rule the plan's own prose
+names; (b) a field judged "not competing" at the Python-field level can still trip an arbitration
+rule that lives on a *different* field's write path, reachable only by tracing the first field's
+own re-issue/driver forward through whatever applies it. Both are now folded into
+`notes/planning-and-process-lessons.md` ("Co-moving Fields table...two ways, not one") as a
+standing audit method, not just a one-off finding. **Thirteen occurrences across six features is
+process debt, not a reviewer-miss count** -- the mitigation that worked here (Reviewer grepping
+wire fields and tracing drivers by hand) is the same manual audit every prior occurrence relied on;
+consider whether Architect's step 6a should require, as part of building the Co-moving Fields
+table, an explicit grep of every writer of the fields the table's own rows name (not just the
+rules the plan introduces) before the plan is considered complete.
 
 Unlike #1-#9, this was not a gap in the table itself (Architect's step 6a worked correctly here) --
 it was an implementation that didn't match an already-correct table, on a construction site written

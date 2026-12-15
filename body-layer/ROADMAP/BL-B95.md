@@ -10,6 +10,9 @@
   rules, all existing commands ported). This entry keeps the rest: triggers, interrupts,
   arbitration, non-speech handlers.
 
+  **2026-12-15: the trigger slice is built as `[[BL-B161]]`** — rule files bind code triggers and
+  build switch tables in Lua. Custom triggers, interrupts and arbitration stay here.
+
   > *"I think we're better off expanding the effector table solution. That's already like a branch
   > of a tree. Petrobrain would do better with an event driven system. Expand effector tables to
   > define Petrovitch actions, not only cockpit effector. Add custom triggers that files can register

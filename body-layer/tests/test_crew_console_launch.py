@@ -1,6 +1,7 @@
-"""Testing aid (2026-11-28): "launch" presses Fire Shturm (6/3036) then
-releases it, on a background thread, and always releases even when the
-press write fails."""
+""" "launch" presses Fire Shturm (6/3036) then releases it, on a
+background thread, and always releases even when the press write fails
+-- required (`[[BL-B153]]`, see `test_launch_refused_from_the_pilot_seat`
+below), not a testing aid."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import pytest
 
 import belief.crew_console as crew_console_module
 from aircraft_client import AircraftLayerClient, AircraftLayerError
+from belief.ai_pilot_wheel import ParkedFlightState
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 
@@ -65,3 +67,17 @@ def test_launch_without_aircraft_link_is_unable() -> None:
     assert console.handle_command("launch", now_sim=0.0) == [
         "Unable, no aircraft link."
     ]
+
+
+def test_launch_refused_from_the_pilot_seat() -> None:
+    """`[[BL-B123]]` Stage 4 (U3, `[[BL-B153]]`) -- seat-gated ahead of
+    everything else this handler does, including the aircraft-link
+    check above: bare "Unable.", no cockpit write at all."""
+    client = _FakeClient()
+    console = _console(client)
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command("launch", now_sim=0.0)
+
+    assert lines == ["Unable."]
+    assert client.writes == []

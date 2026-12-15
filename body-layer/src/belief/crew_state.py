@@ -37,16 +37,17 @@ class CrewState:
     for the one rule (`turn_heading_relative`) that shipped before this
     was caught.
 
-    `seat`/`hands_free`/`eyes_free` are named stubs, not guesses,
-    pending `[[BL-B123]]`'s seat/hands/eyes-busy model -- they exist so
-    a gate can read them once that milestone lands, and every gate this
-    batch declares simply never sees anything but their stub values:
-    `seat` is always `"copilot"` (the only seat Petrovich has ever
-    occupied in this codebase); `eyes_free` is always `True` (nothing
-    narrows it yet -- naked-eye scanning stays available while flying,
-    per the goal check's Q8); `hands_free` is the one real derivation
-    this batch needs -- `has_controls` already means his hands are on
-    the stick, so flying implies `hands_free=False`.
+    `seat` is real as of `[[BL-B123]]`: derived from `ParkedFlightState.
+    player_seat` (`"pilot"` -> he is `"copilot"`; `"operator"` -> he is
+    `"pilot"`; `None`, the pre-mission-start/unknown case -> `"copilot"`,
+    today's long-standing default, so every existing test and
+    mission-start behaviour is unchanged). `hands_free`/`eyes_free`
+    remain named stubs pending the rest of `[[BL-B123]]`'s hands/
+    eyes-busy model -- `eyes_free` is always `True` (nothing narrows it
+    yet -- naked-eye scanning stays available while flying, per the goal
+    check's Q8); `hands_free` is the one real derivation this batch
+    needs -- `has_controls` already means his hands are on the stick, so
+    flying implies `hands_free=False`.
 
     `commands_ready` (BL-16 fail-loud, 2026-11-20) mirrors `body.
     ConsolePerceptionRunner.command_reset_confirmed` -- `False` only for

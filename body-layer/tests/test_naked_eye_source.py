@@ -2496,6 +2496,7 @@ _PER_POLL_OVERWRITTEN_FIELDS: frozenset[str] = frozenset(
     {
         "scan_plan",
         "optic",
+        "station",
         "sight_cone",
         "gaze_centre_elevation_deg",
         "suppressed_until_sim",

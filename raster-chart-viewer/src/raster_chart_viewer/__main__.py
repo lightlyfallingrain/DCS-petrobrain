@@ -37,6 +37,11 @@ _DEFAULT_STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "static"
 #: into it.
 _DEFAULT_CACHE_SUBDIR = "raster-chart-viewer-cache"
 
+#: `raster-chart-viewer/state/`, gitignored (plan Stage 3): HQ sheets
+#: persist here so a send at the desk survives a viewer restart before
+#: flight (E4).
+_DEFAULT_STATE_DIR = Path(__file__).resolve().parent.parent.parent / "state"
+
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -76,9 +81,28 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Viewer page + vendored assets directory (for development).",
     )
     parser.add_argument(
+        "--fits-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Chart<->DCS fit files directory. Defaults to <state-dir>/fits: "
+            "a fit is measured off ED's chart pictures, so it stays on this "
+            "machine and is never committed (plan U12)."
+        ),
+    )
+    parser.add_argument(
+        "--state-dir",
+        type=Path,
+        default=_DEFAULT_STATE_DIR,
+        help="HQ sheet persistence directory (plan Stage 3).",
+    )
+    parser.add_argument(
         "-v", "--verbose", action="store_true", help="Enable DEBUG logging."
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.fits_dir is None:
+        args.fits_dir = args.state_dir / "fits"
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -109,7 +133,14 @@ def main(argv: list[str] | None = None) -> int:
     warmup = WarmupScheduler(cache)
 
     server = RasterChartViewerServer(
-        terrains, cache, args.static_dir, host=args.host, port=args.port, warmup=warmup
+        terrains,
+        cache,
+        args.static_dir,
+        host=args.host,
+        port=args.port,
+        warmup=warmup,
+        fits_dir=args.fits_dir,
+        state_dir=args.state_dir,
     )
     server.open()
     logger.info(

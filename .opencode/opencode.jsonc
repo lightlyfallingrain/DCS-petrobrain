@@ -1,0 +1,11 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // No "model" here or in the agents on purpose: both agents inherit the
+  // session model, so the same setup works with a local model
+  // (e.g. ollama/inkling-2-mini:latest) or any cloud model you select.
+  "default_agent": "implementer",
+  "instructions": [".opencode/instructions.md"],
+  "permissions": [
+    { "action": "shell", "resource": "git push*", "effect": "deny" }
+  ]
+}

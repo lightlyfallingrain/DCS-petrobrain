@@ -12,6 +12,7 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import socket
 import struct
 import threading
 import time
@@ -19,6 +20,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +55,7 @@ def _running_server(
     ollama_url: str,
     *,
     rebuild: bool = False,
+    body_layer_url: str | None = None,
 ) -> Iterator[tuple[str, ReadingStore, RunManager]]:
     store = ReadingStore(tmp_path / "readings")
     manager = RunManager(
@@ -63,7 +66,9 @@ def _running_server(
         console_output=io.StringIO(),
         rebuild=rebuild,
     )
-    server = MissionInterpreterServer(store, manager, host="127.0.0.1", port=0)
+    server = MissionInterpreterServer(
+        store, manager, host="127.0.0.1", port=0, body_layer_url=body_layer_url
+    )
     with server:
         # `open()` only binds/listens -- same two-step shape as
         # `BrainLayerServer`/`WorldModelAPIServer`'s own tests
@@ -1009,5 +1014,171 @@ def test_put_with_rebuild_clears_the_old_reading_once(
 
         _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
         assert store.miz_path(synthetic_key).stat().st_mtime_ns == first_mtime
+    finally:
+        servers.close()
+
+
+# -- send-waypoints (`plans/waypoints/plan.md` Stage 2) ---------------------
+
+
+@pytest.fixture
+def fake_body_layer() -> Iterator[tuple[str, list[tuple[str, Any]]]]:
+    """A stand-in for body-layer's waypoint API: records each request,
+    answers like the real one."""
+    requests: list[tuple[str, Any]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def _reply(self, body: object) -> None:
+            payload = json.dumps(body).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_DELETE(self) -> None:
+            requests.append(("DELETE", None))
+            self._reply({"ok": True, "count": 0})
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            batch = json.loads(self.rfile.read(length))
+            requests.append(("POST", batch))
+            self._reply({"ok": True, "count": len(batch)})
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}", requests
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _closed_port_url() -> str:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return f"http://127.0.0.1:{sock.getsockname()[1]}"
+
+
+def _server_with_body_layer(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    body_layer_url: str | None,
+) -> Iterator[tuple[str, ReadingStore, RunManager]]:
+    return _running_server(
+        tmp_path,
+        fake_world_model_server,
+        "happy-model",
+        fake_ollama_server,
+        body_layer_url=body_layer_url,
+    )
+
+
+def _ready_mission(base_url: str, miz: bytes, key: str) -> None:
+    _put(base_url, f"/missions/{key}", miz)
+    _post(base_url, f"/readings/{key}/full")
+    _wait_for_terminal_state(base_url, key)
+
+
+def test_send_waypoints_without_body_layer_url_is_503(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, _, _ = running_server
+    _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+    status, body = _post_json(base_url, f"/missions/{synthetic_key}/send-waypoints", [])
+    assert status == 503
+    assert "--body-layer-url" in body["error"]
+
+
+def test_send_waypoints_sends_resolved_rows(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    fake_body_layer: tuple[str, list[tuple[str, Any]]],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    body_layer_url, received = fake_body_layer
+    servers = _server_with_body_layer(
+        tmp_path, fake_world_model_server, fake_ollama_server, body_layer_url
+    )
+    base_url, store, _ = next(servers)
+    try:
+        _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+        status, body = _post_json(
+            base_url,
+            f"/missions/{synthetic_key}/send-waypoints",
+            # WP0 only: the synthetic theatre has no MGRS projection, so an
+            # MGRS row cannot resolve here (row mapping is covered in
+            # test_waypoint_sender.py).
+            [],
+        )
+        assert status == 200
+        assert body == {"ok": True, "count": 1}
+        assert [method for method, _ in received] == ["DELETE", "POST"]
+        batch = received[1][1]
+        route = store.load_route(synthetic_key)
+        assert route is not None
+        wp0 = route["route"][0]
+        assert (batch[0]["x"], batch[0]["z"]) == (wp0["x"], wp0["y"])
+        assert batch[0]["notes"] is None
+    finally:
+        servers.close()
+
+
+def test_send_waypoints_unresolved_row_is_400_nothing_sent(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    fake_body_layer: tuple[str, list[tuple[str, Any]]],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    body_layer_url, received = fake_body_layer
+    servers = _server_with_body_layer(
+        tmp_path, fake_world_model_server, fake_ollama_server, body_layer_url
+    )
+    base_url, _, _ = next(servers)
+    try:
+        _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+        status, body = _post_json(
+            base_url,
+            f"/missions/{synthetic_key}/send-waypoints",
+            [{"place_name": "Bad", "mgrs": "INVALID"}],
+        )
+        assert status == 400
+        assert "waypoint 1 is not resolved" in body["error"]
+        assert received == []
+    finally:
+        servers.close()
+
+
+def test_send_waypoints_body_layer_down_is_502(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    servers = _server_with_body_layer(
+        tmp_path, fake_world_model_server, fake_ollama_server, _closed_port_url()
+    )
+    base_url, _, _ = next(servers)
+    try:
+        _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+        status, body = _post_json(
+            base_url, f"/missions/{synthetic_key}/send-waypoints", []
+        )
+        assert status == 502
+        assert "body-layer unreachable" in body["error"]
     finally:
         servers.close()

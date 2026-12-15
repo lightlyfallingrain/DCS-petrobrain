@@ -2,7 +2,7 @@
 without flying"). User: *"Syntax check and type check to catch errors while
 editing the rule lua files, without actually flying."*
 
-Four checks, each reported as `file: rule 'id': message` (a Lua error's own
+Five checks, each reported as `file: rule 'id': message` (a Lua error's own
 message carries the line number):
 
 1. **Lua syntax and load errors** -- every file is loaded in the same
@@ -26,6 +26,12 @@ message carries the line number):
    string, and an `effector.write` naming an effector or value the
    registry does not have. A branch none of the samples reaches is not
    checked -- this is a dry run, not a type checker.
+5. **Trigger handlers, by dry run** (`when.trigger`, `plans/lua-trigger-
+   rules/plan.md`) -- every handler is called for each player seat
+   (pilot, operator) times who flies (the player, Petrovich in mode 1,
+   Petrovich in mode 2), as Petrovich in the pilot and the copilot seat
+   (a handler runs only where its role matches), with `t.row` and
+   `effector.execute` checked against the real registry.
 
 Exit status: 0 clean, 1 errors found.
 
@@ -59,9 +65,10 @@ from belief.effector_registry import (
     aircraft_dir_name,
     load_registries_by_aircraft,
 )
+from belief.effector_sequences import Row, SwitchRow, WaitRow, make_effector_table
 from belief.flight_authority import FlightAuthorityState
 from belief.flight_control import FlightControlState
-from rules.actions import ACTION_NAMESPACES, Action, ActionContext
+from rules.actions import ACTION_NAMESPACES, Action, ActionContext, TableRowSpec
 from rules.engine import (
     RULE_DISPATCH_INSTRUCTION_BUDGET,
     CompiledLuaRule,
@@ -309,6 +316,112 @@ def _dry_run(
     return findings
 
 
+#: Who flies, as `flight_authority_state.fd_mode`, for the trigger dry
+#: run -- the three states a rule can tell apart (`param.flying()` /
+#: `param.flight_mode()`, plan U8).
+_WHO_FLIES: tuple[tuple[str, str], ...] = (
+    ("player flies", "off"),
+    ("Petrovich mode 1", "m1"),
+    ("Petrovich mode 2", "m2"),
+)
+_PLAYER_SEATS: tuple[str, ...] = ("pilot", "operator")
+
+
+def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
+    registries = load_registries_by_aircraft()
+    registry, _errors = registries.get(aircraft_dir_name(AIRCRAFT), ({}, []))
+    findings: list[Finding] = []
+    reported: set[tuple[str, str]] = set()
+
+    def validate_row(name: str, value: str) -> str | None:
+        effector = registry.get(name)
+        if effector is None:
+            return f"unknown effector {name!r}"
+        if value not in effector.values:
+            return f"effector {name!r} has no value {value!r}"
+        return None
+
+    def request_table(
+        specs: list[TableRowSpec], step: float | None, label: str
+    ) -> str | None:
+        rows: list[Row] = [
+            WaitRow(wait_s=spec)
+            if isinstance(spec, float)
+            else SwitchRow(None, spec[0], spec[1], spec[2], "")
+            for spec in specs
+        ]
+        try:
+            make_effector_table(rows, step, label, registry)
+        except ValueError as exc:
+            return f"effector.execute: {exc}"
+        return None
+
+    current: dict[str, str] = {}
+
+    def request_effector_write(
+        name: str, value: str, _says: str | None
+    ) -> dict[str, object]:
+        why = validate_row(name, value)
+        if why is not None:
+            message = f"effector.write({name!r}, {value!r}): {why}"
+            key = (current["where"], message)
+            if key not in reported:
+                reported.add(key)
+                findings.append(
+                    Finding(current["file"], None, f"{current['where']}: {message}")
+                )
+            return {"ok": False, "reason": "UNKNOWN_EFFECTOR"}
+        return {"ok": True, "reason": None}
+
+    console = CrewConsole(store=ContactStore())
+    sandbox = RuleSandbox()
+    ctx = ActionContext(
+        console=console,
+        request_effector_write=request_effector_write,
+        validate_effector_row=validate_row,
+        request_effector_table=request_table,
+    )
+    rule_set = RuleSet.load(rules_dir, sandbox, ACTION_NAMESPACES, ctx)
+    sink = rule_set._sink_holder
+    for binding in rule_set.trigger_handlers:
+        current["file"] = binding.file
+        current["where"] = f"trigger {binding.trigger!r}"
+        for seat in _PLAYER_SEATS:
+            for flies_label, fd_mode in _WHO_FLIES:
+                for role in ("pilot", "copilot"):
+                    if binding.role not in ("any", role):
+                        continue
+                    console.parked_flight_state = ParkedFlightState(
+                        player_seat=seat  # type: ignore[arg-type]
+                    )
+                    console.flight_authority_state = FlightAuthorityState(
+                        fd_mode=fd_mode
+                    )
+                    sink.lines = []
+                    try:
+                        with sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET):
+                            binding.handler()
+                    except RuleUnable:
+                        pass
+                    except Exception as exc:  # noqa: BLE001 -- report every failure
+                        message = _first_line(exc)
+                        key = (current["where"], message)
+                        if key not in reported:
+                            reported.add(key)
+                            findings.append(
+                                Finding(
+                                    binding.file,
+                                    None,
+                                    f"trigger {binding.trigger!r}: {message} "
+                                    f"(dry run: player in the {seat} seat, "
+                                    f"{flies_label}, Petrovich {role})",
+                                )
+                            )
+                    finally:
+                        sink.lines = None
+    return findings
+
+
 def check(rules_dir: Path, adapter_python: Path) -> tuple[list[Finding], list[str]]:
     sandbox = RuleSandbox()
     ctx = ActionContext(console=CrewConsole(store=ContactStore()))
@@ -324,6 +437,7 @@ def check(rules_dir: Path, adapter_python: Path) -> tuple[list[Finding], list[st
         warnings.append(warning)
         warnings.append("rules with slots were not dry-run (no sample values)")
     findings.extend(_dry_run(rules_dir, samples))
+    findings.extend(_dry_run_triggers(rules_dir))
     return findings, warnings
 
 

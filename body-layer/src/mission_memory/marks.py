@@ -24,6 +24,9 @@ than forced into one shape no call site here actually wants -- see
 
 from __future__ import annotations
 
+import math
+from dataclasses import replace
+
 from belief.contacts import ContactStore
 from belief.enrichment import EnrichmentContext, semantic_facts_for
 from dcs_coords import dcs_to_wgs84
@@ -55,10 +58,15 @@ def _mark_position(
     theatre: str | None,
     enrichment: EnrichmentContext | None,
 ) -> EntryPosition:
-    """D1 (`plans/set-mark/plan.md`): **every mark is `(x, z)` only --
-    `y` is always `None`**, for every mark kind, not only "mark current
-    position" -- the user's own blanket answer (2026-12-11, verbatim):
-    "Marks are x,y [sic: x,z], not z[y]. No altitude." `lat`/`lon` from
+    """D1 (`plans/set-mark/plan.md`): **a mark is written `(x, z)` only --
+    `y` is `None` when the mark is set**, for every mark kind (the user's
+    2026-12-11 answer: "Marks are x,y [sic: x,z], not z[y]. No
+    altitude."). **Superseded in part 2026-12-13** (user direction: "when
+    Mark is set, get the terrain elevation at that location from DCS ...
+    add to Mark data when DCS query returns"): `y` is later filled with
+    DCS's own `land.getHeight` ground height by `add_mark_elevation`
+    below -- a replacement entry, never an edit. The mark is still a
+    ground point, not an altitude the pilot gave. `lat`/`lon` from
     the believed `x`/`z` only, `None` for an unregistered theatre
     (caught, never raised). `landmark` from `enrichment.
     semantic_facts_for`'s own near-fact radius, `None` when no
@@ -185,9 +193,15 @@ def mark_target(
     "callers must not invent a contact for an unknown id"). Takes
     `contact_id` rather than a raw `(x, z)` (unlike `mark_here`/
     `mark_offset`/`mark_snail` below) because it still needs the live
-    `Contact` for `uncertainty_m` (`position.radius_m()`) and
-    `belief_ref` -- `contact.last_alt_m` is simply never read any more
-    (D1)."""
+    `Contact` for `uncertainty_m` (`position.radius_m()`) --
+    `contact.last_alt_m` is never read (D1).
+
+    **A mark is not a contact** (user, 2026-12-13: "Separate mark and
+    contact. They are not the same thing."): the mark takes the contact's
+    position at this moment and nothing else -- `belief_ref` is `None`,
+    so the contact's own mission-memory chain (`admission`'s
+    `latest_entry`/strikes, `query.chain_for`) never sees the mark, and a
+    later sighting of the contact never strikes it."""
     contact = contacts.contact(contact_id)
     if contact is None:
         return None
@@ -202,7 +216,7 @@ def mark_target(
         enrichment=enrichment,
         label=label,
         anchor="target",
-        belief_ref=contact_id,
+        belief_ref=None,
     )
 
 
@@ -259,5 +273,78 @@ def mark_snail(
         enrichment=enrichment,
         label=label,
         anchor="snail",
+        belief_ref=None,
+    )
+
+
+#: Plausible DCS ground height, metres above sea level -- the same range
+#: `rules.actions._POINT_PARAMS`'s `alt_m` accepts (the Dead Sea shore is
+#: ~-430 m, no DCS theatre's terrain reaches 9 km). A height outside it is
+#: a broken answer, never written ("sane values, always").
+MARK_ELEVATION_MIN_M = -500.0
+MARK_ELEVATION_MAX_M = 9_000.0
+
+
+def add_mark_elevation(
+    memory: MissionMemory, mark: Entry, elevation_m: float
+) -> Entry | None:
+    """The DCS ground height at a mark arrived (`body.py`'s terrain
+    relay, `land.getHeight` through the flight law's terrain-points
+    channel): append a replacement mark that **strikes** `mark`, same
+    index, same everything, with `pos.y = elevation_m` -- mission memory
+    is append-only, so this is the store's own replace mechanism, not an
+    edit. Returns `None` (writes nothing) when `mark` is not a live mark
+    with a position, or `elevation_m` is not a plausible finite height."""
+    if (
+        mark.kind != "mark"
+        or mark.pos is None
+        or not isinstance(mark.payload, MarkPayload)
+    ):
+        return None
+    if not math.isfinite(elevation_m) or not (
+        MARK_ELEVATION_MIN_M <= elevation_m <= MARK_ELEVATION_MAX_M
+    ):
+        return None
+    if memory.is_struck(mark.seq):
+        return None
+    return memory.append(
+        kind="mark",
+        provenance=mark.provenance,
+        t_sim=mark.t_sim,
+        phase=mark.phase,
+        pos=replace(mark.pos, y=elevation_m),
+        seen=mark.seen,
+        belief_ref=None,
+        strikes=mark.seq,
+        payload=mark.payload,
+        keep_struck_mark_index=True,
+    )
+
+
+def mark_point(
+    memory: MissionMemory,
+    x: float,
+    z: float,
+    now_sim: float,
+    *,
+    theatre: str | None = None,
+    phase: PhaseInfo | None = None,
+    enrichment: EnrichmentContext | None = None,
+    label: str | None = None,
+) -> Entry:
+    """Mark a point a Lua rule gave (`mark.add`, 2026-12-13) -- `(x, z)`
+    already range-checked by the caller; the write half only, same shape
+    as `mark_offset`/`mark_snail`."""
+    return _write_mark(
+        memory,
+        x,
+        z,
+        0.0,
+        now_sim,
+        theatre=theatre,
+        phase=phase,
+        enrichment=enrichment,
+        label=label,
+        anchor="rule",
         belief_ref=None,
     )

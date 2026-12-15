@@ -212,14 +212,17 @@ test("setLayerVisible returns false for an unknown layer id", () => {
   assert.equal(Drawing.setLayerVisible(store, "no-such-layer", false), false);
 });
 
-test("listLayers reports id/name/visible/active for every layer, in layer order", () => {
+// Extended for HQ chart layers (plan Stage 4, [[RC-4]]) with `hqSheetId`, a direct consequence of
+// that stage's own requirement (listLayers.test below) -- not a scope decision made here, same as
+// this file's own module comment on the U24 store-shape rewrite.
+test("listLayers reports id/name/visible/active/hqSheetId for every layer, in layer order", () => {
   const store = Drawing.createStore();
   const second = Drawing.addLayer(store, "Targets");
   Drawing.selectLayer(store, store.layers[0].id);
   Drawing.setLayerVisible(store, second.id, false);
   assert.deepEqual(Drawing.listLayers(store), [
-    { id: store.layers[0].id, name: "Layer 1", visible: true, active: true },
-    { id: second.id, name: "Targets", visible: false, active: false }
+    { id: store.layers[0].id, name: "Layer 1", visible: true, active: true, hqSheetId: null },
+    { id: second.id, name: "Targets", visible: false, active: false, hqSheetId: null }
   ]);
 });
 
@@ -322,6 +325,107 @@ test("parseStore defaults a missing/non-string name to the layer's own id, and a
   const parsed = Drawing.parseStore(JSON.stringify(data));
   assert.equal(parsed.layers[0].name, "L1");
   assert.equal(parsed.layers[0].visible, true);
+});
+
+// -- HQ chart layers (plan Stage 4, [[RC-4]]): hq.marks / hqSeen round-tripping -------------
+
+test("createStore starts with an empty hqSeen list", () => {
+  assert.deepEqual(Drawing.createStore().hqSeen, []);
+});
+
+test("makeLayer defaults hq to null; an explicit hq is kept", () => {
+  assert.equal(Drawing.makeLayer("L2", "Layer 2").hq, null);
+  const hq = { sheetId: "sheet-1", marks: [] };
+  assert.equal(Drawing.makeLayer("L2", "Layer 2", hq).hq, hq);
+});
+
+test("parseStore round-trips a layer's hq (sheetId and marks) through serializeStore", () => {
+  const store = Drawing.createStore();
+  store.layers.unshift({
+    id: "L0",
+    name: "Route",
+    visible: true,
+    strokes: [],
+    hq: { sheetId: "sheet-1", marks: [{ kind: "circle", color: "red", at: [1, 2], radius_px: 5, width_px: null }] }
+  });
+  store.hqSeen = ["sheet-1"];
+  const parsed = Drawing.parseStore(Drawing.serializeStore(store));
+  assert.equal(parsed.layers[0].hq.sheetId, "sheet-1");
+  assert.equal(parsed.layers[0].hq.marks.length, 1);
+  assert.deepEqual(parsed.hqSeen, ["sheet-1"]);
+});
+
+test("parseStore drops a malformed hq (no sheetId) to null but keeps the layer's strokes", () => {
+  const data = {
+    layers: [{ id: "L1", name: "Layer 1", visible: true, strokes: [{ color: "red", points: [[0, 0]] }], hq: { marks: [] } }],
+    activeLayerId: "L1"
+  };
+  const parsed = Drawing.parseStore(JSON.stringify(data));
+  assert.equal(parsed.layers[0].hq, null);
+  assert.equal(parsed.layers[0].strokes.length, 1);
+});
+
+test("parseStore drops only the bad marks within a well-formed hq, keeping the rest", () => {
+  const data = {
+    layers: [
+      {
+        id: "L1",
+        name: "Route",
+        visible: true,
+        strokes: [],
+        hq: {
+          sheetId: "sheet-1",
+          marks: [
+            { kind: "circle", color: "red", at: [1, 2], radius_px: 5 },
+            { kind: "circle", color: "purple", at: [1, 2], radius_px: 5 }, // bad colour
+            { kind: "circle", color: "red", at: [NaN, 2], radius_px: 5 } // non-finite point
+          ]
+        }
+      }
+    ],
+    activeLayerId: "L1"
+  };
+  const parsed = Drawing.parseStore(JSON.stringify(data));
+  assert.equal(parsed.layers[0].hq.sheetId, "sheet-1");
+  assert.equal(parsed.layers[0].hq.marks.length, 1);
+});
+
+test("parseStore's legacy bare-array migration also produces an hqSeen list", () => {
+  const parsed = Drawing.parseStore(JSON.stringify([{ color: "red", points: [[0, 0]] }]));
+  assert.deepEqual(parsed.hqSeen, []);
+  assert.equal(parsed.layers[0].hq, null);
+});
+
+test("listLayers reports hqSheetId: null for an ordinary layer and the sheet id for an HQ layer", () => {
+  const store = Drawing.createStore();
+  store.layers.unshift(Drawing.makeLayer("L0", "Route", { sheetId: "sheet-1", marks: [] }));
+  const summaries = Drawing.listLayers(store);
+  assert.equal(summaries[0].hqSheetId, "sheet-1");
+  assert.equal(summaries[1].hqSheetId, null);
+});
+
+test("undoStroke and clearStrokes never touch a layer's hq marks (E3/U2: the eraser and Undo act on strokes only)", () => {
+  const store = Drawing.createStore();
+  const hqMarks = [{ kind: "circle", color: "red", at: [1, 2], radius_px: 5, width_px: null }];
+  store.layers[0].hq = { sheetId: "sheet-1", marks: hqMarks };
+  Drawing.beginStroke(store, "red", [0, 0]);
+  Drawing.beginStroke(store, "blue", [1, 1]);
+  Drawing.undoStroke(store);
+  assert.equal(Drawing.activeLayer(store).strokes.length, 1);
+  assert.equal(Drawing.activeLayer(store).hq.marks, hqMarks);
+  Drawing.clearStrokes(store);
+  assert.equal(Drawing.activeLayer(store).strokes.length, 0);
+  assert.equal(Drawing.activeLayer(store).hq.marks, hqMarks);
+});
+
+test("an eraser stroke on an HQ layer lands in strokes, never touching hq.marks (drawLayer paints hq.marks first, the eraser composites only over strokes)", () => {
+  const store = Drawing.createStore();
+  const hqMarks = [{ kind: "circle", color: "red", at: [1, 2], radius_px: 5, width_px: null }];
+  store.layers[0].hq = { sheetId: "sheet-1", marks: hqMarks };
+  Drawing.beginStroke(store, Drawing.ERASER, [0, 0], 20);
+  assert.equal(Drawing.activeLayer(store).strokes.length, 1);
+  assert.equal(Drawing.activeLayer(store).strokes[0].color, Drawing.ERASER);
+  assert.equal(Drawing.activeLayer(store).hq.marks, hqMarks);
 });
 
 // -- RC-3 next stage (snap-spec.md): marker-snap-to-ruler-edge pure core ----
@@ -631,4 +735,39 @@ test("renameLayer trims, caps the length, refuses empty names and unknown ids (L
   assert.equal(store.layers[0].name.length, Drawing.LAYER_NAME_MAX);
   assert.equal(Drawing.renameLayer(store, "nope", "A"), false);
   assert.equal(Drawing.renameLayer(store, "L1", null), false);
+});
+
+// Until 2026-12-14 the page's own mark painting threw on its first mark (a `scale` not in scope),
+// so no HQ sheet ever drew, and no test ran it.
+test("paintHqMarks draws every mark kind at the given scale (RC-4)", () => {
+  const calls = [];
+  const ctx = {
+    beginPath: () => calls.push(["beginPath"]),
+    arc: (x, y, r) => calls.push(["arc", x, y, r]),
+    moveTo: (x, y) => calls.push(["moveTo", x, y]),
+    lineTo: (x, y) => calls.push(["lineTo", x, y]),
+    stroke: () => calls.push(["stroke", ctx.strokeStyle, ctx.lineWidth]),
+    fillText: (text, x, y) => calls.push(["fillText", text, x, y, ctx.font, ctx.fillStyle])
+  };
+  Drawing.paintHqMarks(
+    ctx,
+    [
+      { kind: "circle", color: "red", at: [10, 20], radius_px: 8, width_px: 4 },
+      { kind: "polyline", color: "blue", points: [[0, 0], [5, 5]], width_px: null },
+      { kind: "text", color: "black", at: [1, 2], text: "WP1", size_px: 10 }
+    ],
+    2,
+    (p) => [p[0] * 2 + 100, p[1] * 2],
+    (px) => px + "px x"
+  );
+  assert.deepEqual(calls, [
+    ["beginPath"],
+    ["arc", 120, 40, 16],
+    ["stroke", "red", 8],
+    ["beginPath"],
+    ["moveTo", 100, 0],
+    ["lineTo", 110, 10],
+    ["stroke", "blue", 32],
+    ["fillText", "WP1", 102, 4, "20px x", "black"]
+  ]);
 });

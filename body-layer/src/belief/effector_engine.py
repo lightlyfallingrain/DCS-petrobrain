@@ -105,7 +105,16 @@ same-poll D9 collision) is held and retried next poll exactly like a
 sequence row's own failed write -- no line is spoken either way, and the
 run retries indefinitely (U24: this is a real, acknowledged tension with
 the rule engine's own "always say something" culture, not resolved
-here)."""
+here).
+
+**A third kind of run: tables built in Lua** (`plans/lua-trigger-rules/
+plan.md`). `effector.execute(t)` in a rule hands an `EffectorTable` to
+`enqueue_table`; `EffectorRunState.table_queue` runs them **one at a
+time, in order** (U4), through `_run_rows` -- the same row loop a `.md`
+trigger run uses. `advance` runs the queue head after the trigger runs
+and before the ad hoc writes. `fire_trigger` also records each firing
+in `EffectorRunState.fired`, which `body.py` drains (`drain_fired`) to
+run the rules bound to that trigger -- once per firing (alignment E1)."""
 
 from __future__ import annotations
 
@@ -120,7 +129,9 @@ from aircraft_client import AircraftLayerClient, AircraftLayerError
 from belief.effector_registry import EffectorDef
 from belief.effector_sequences import (
     Condition,
+    EffectorTable,
     EffectorTrigger,
+    Row,
     SequenceFile,
     SwitchRow,
     WaitRow,
@@ -135,11 +146,13 @@ logger = logging.getLogger(__name__)
 #: (`body.py`, tests) keeps working unchanged.
 __all__ = ["EffectorTrigger"]
 
-#: The aircraft/role this runtime always runs as -- "Role mismatch ->
-#: sequence does not run. Only Mi-24P / copilot exist now" (explore-
-#: notes, "Carried from the concept, unchanged"). Not derived from
-#: anywhere else; a second aircraft/role is a later milestone's problem.
+#: Only Mi-24P exists -- not derived from anywhere else; a second
+#: aircraft is a later milestone's problem.
 AIRCRAFT: Final[str] = "Mi-24P"
+#: `advance`/`_sequence_for`'s own default `role` -- the role Petrovich
+#: has always run as before `[[BL-B123]]` made it a real, seat-derived
+#: parameter ("Role mismatch -> sequence does not run" still holds: a
+#: `role` with no matching sequence file is a true no-op, not an error).
 PETROVICH_ROLE: Final[str] = "copilot"
 
 
@@ -275,6 +288,15 @@ class _AdHocEffectorCursor:
 
 
 @dataclass(frozen=True, slots=True)
+class _TableRun:
+    """One queued Lua-built table and its progress. Only the queue head's
+    cursor moves; the others wait their turn (U4)."""
+
+    table: EffectorTable
+    cursor: _RunCursor
+
+
+@dataclass(frozen=True, slots=True)
 class EffectorRunState:
     """All of this engine's own sequencing state -- `replace()`-only,
     **one construction site**: the `field(default_factory=
@@ -304,7 +326,13 @@ class EffectorRunState:
     `ad_hoc_runs` (`[[BL-17]]` D20) is every pending rule-originated
     single-target write, keyed by the caller-minted request id `request_
     write` was given -- see the module docstring's own paragraph on this
-    second kind of run."""
+    second kind of run.
+
+    `table_queue` holds the Lua-built tables waiting or running, head
+    first (U4: serial). `fired` is every `fire_trigger` call not yet
+    drained by `drain_fired`, in call order -- one entry per call, even
+    when the `.md` run was already pending (E1: rules run once per
+    firing). A mission reset drops both with everything else."""
 
     runs: Mapping[EffectorTrigger, _RunCursor] = field(default_factory=dict)
     pending: Mapping[EffectorTrigger, bool] = field(default_factory=dict)
@@ -313,9 +341,41 @@ class EffectorRunState:
     assumed_writes: Mapping[int, tuple[float, float]] = field(default_factory=dict)
     spoken: tuple[str, ...] = ()
     ad_hoc_runs: Mapping[str, _AdHocEffectorCursor] = field(default_factory=dict)
+    table_queue: tuple[_TableRun, ...] = ()
+    fired: tuple[EffectorTrigger, ...] = ()
 
 
 def fire_trigger(
+    state: EffectorRunState, trigger: EffectorTrigger, now_sim: float
+) -> EffectorRunState:
+    """Starts `trigger`'s `.md` run (if one is loaded for it, `advance`
+    decides) and records the firing in `fired` for the rules bound to it.
+    See `_start_trigger_run` for the run half."""
+    started = _start_trigger_run(state, trigger, now_sim)
+    return replace(started, fired=(*state.fired, trigger))
+
+
+def drain_fired(
+    state: EffectorRunState,
+) -> tuple[EffectorRunState, tuple[EffectorTrigger, ...]]:
+    """Every trigger fired since the last drain, in firing order, and the
+    state with `fired` emptied. `body.py` calls this once per poll,
+    before `advance`, to run the rules bound to each."""
+    return replace(state, fired=()), state.fired
+
+
+def enqueue_table(
+    state: EffectorRunState, table: EffectorTable, now_sim: float
+) -> EffectorRunState:
+    """Appends a Lua-built table to the serial queue (U4). An empty table
+    is a no-op (plan: "empty table is a no-op")."""
+    if not table.rows:
+        return state
+    run = _TableRun(table=table, cursor=_RunCursor(row_index=0, next_due_sim=now_sim))
+    return replace(state, table_queue=(*state.table_queue, run))
+
+
+def _start_trigger_run(
     state: EffectorRunState, trigger: EffectorTrigger, now_sim: float
 ) -> EffectorRunState:
     """Starts `trigger` running this poll if it is idle (cursor at row
@@ -410,8 +470,15 @@ def request_write(
 def _sequence_for(
     trigger: EffectorTrigger,
     sequences: Mapping[tuple[str, str, str], SequenceFile],
+    role: str = PETROVICH_ROLE,
 ) -> SequenceFile | None:
-    return sequences.get((AIRCRAFT, PETROVICH_ROLE, trigger.value))
+    """`role` (`[[BL-B123]]` Stage 5) selects which `petrovich-role` the
+    lookup key names -- defaults to `PETROVICH_ROLE` ("copilot"), a true
+    no-op for every pre-existing caller. Every currently-shipped sequence
+    file carries `petrovich-role: copilot`, so passing `role="pilot"`
+    correctly finds nothing -- a true no-op, not a wrong-role write,
+    until the user writes a pilot-role sequence file of their own."""
+    return sequences.get((AIRCRAFT, role, trigger.value))
 
 
 def _effective_value(
@@ -559,19 +626,185 @@ def _execute_switch_row(
     return _RowOutcome("written", spoken=_speak_text(says_text) if says_text else None)
 
 
+def _run_rows(
+    cursor: _RunCursor,
+    rows: tuple[Row, ...],
+    read_args: frozenset[int],
+    step_delay_s: float | None,
+    label: str,
+    now_sim: float,
+    client: AircraftLayerClient,
+    registry: Mapping[str, EffectorDef],
+    assumed_writes: dict[int, tuple[float, float]],
+    commanded_values: dict[str, str],
+    failed_effectors: set[str],
+    spoken: list[str],
+) -> _RunCursor:
+    """Walks `rows` from `cursor` for as long as rows are due this poll --
+    any number of skips, at most one write (the step delay after a write
+    makes the next row not due). Shared by a `.md` trigger run and a
+    Lua-built table (`plans/lua-trigger-rules/plan.md`: "reuse, not a
+    copy"); the trigger run's pending re-fire stays with its caller. The
+    run is finished when the returned cursor's `row_index` has reached
+    `len(rows)`. `assumed_writes`/`commanded_values`/`failed_effectors`/
+    `spoken` are this `advance` call's shared bookkeeping, mutated in
+    place. `label` names the run in log lines."""
+    step_s = (
+        step_delay_s if step_delay_s is not None else EFFECTOR_SEQUENCE_STEP_DELAY_S
+    )
+    while cursor.row_index < len(rows):
+        if now_sim < cursor.next_due_sim:
+            break
+
+        row = rows[cursor.row_index]
+        # Debug 2026-11-30 (`plans/flight-lift-vector/
+        # debug-2026-11-30-sau-restart.md`) -- a `WaitRow` never
+        # reads cockpit state at all, and neither does a `SwitchRow`
+        # whose own effector is `blind_write` with no explicit
+        # `condition`: `_execute_switch_row` already skips both the
+        # condition check (there is none) and the self-check (R12,
+        # deliberately bypassed by `blind_write`) for exactly that
+        # row, so it needs no `snapshot` to decide anything. Gating
+        # *every* row on a successful `client.read_args(...)` first
+        # -- as the code used to, unconditionally -- made a row that
+        # needs no information at all hostage to a readback that
+        # might never arrive: the give-up clock
+        # (`EFFECTOR_CONDITION_READBACK_WAIT_S`) is measured in
+        # *sim* time, which stalls right alongside it whenever the
+        # same connectivity gap that broke the read also stalls
+        # `runner.last_t_sim` (telemetry unavailable), so the wait
+        # never timed out and the row never got evaluated -- not a
+        # logic bug in the wait/give-up arithmetic, a needless
+        # dependency on a read the row was never going to use.
+        effector_def = (
+            registry.get(row.effector) if isinstance(row, SwitchRow) else None
+        )
+        needs_snapshot = isinstance(row, SwitchRow) and (
+            row.condition is not None
+            or effector_def is None
+            or not effector_def.blind_write
+        )
+
+        if needs_snapshot and cursor.snapshot is None:
+            try:
+                values = client.read_args(sorted(read_args))
+            except AircraftLayerError:
+                if cursor.read_first_attempt_sim is None:
+                    cursor = replace(cursor, read_first_attempt_sim=now_sim)
+                    break
+                if (
+                    now_sim - cursor.read_first_attempt_sim
+                    < EFFECTOR_CONDITION_READBACK_WAIT_S
+                ):
+                    break
+                logger.warning(
+                    "no switch readback for %s after %.1fs; "
+                    "treating every arg as unknown",
+                    label,
+                    EFFECTOR_CONDITION_READBACK_WAIT_S,
+                )
+                cursor = replace(cursor, snapshot={}, read_first_attempt_sim=None)
+                continue
+            cursor = replace(
+                cursor,
+                snapshot=values,
+                snapshot_sim=now_sim,
+                read_first_attempt_sim=None,
+            )
+            # Falls through into row evaluation this same poll
+            # (plan E1: "a read succeeds -> rows run the same poll").
+
+        if isinstance(row, WaitRow):
+            cursor = replace(
+                cursor,
+                row_index=cursor.row_index + 1,
+                next_due_sim=now_sim + row.wait_s,
+                snapshot=None,
+                snapshot_sim=None,
+                read_first_attempt_sim=None,
+            )
+            continue
+
+        assert isinstance(row, SwitchRow)
+
+        # Already resolved above (`needs_snapshot`'s own lookup) --
+        # not re-fetched, so the two can never disagree.
+        if effector_def is None:
+            # Validated away at load time; unreachable in practice.
+            # Fail closed by skipping, never writing on an
+            # unresolvable effector.
+            cursor = replace(cursor, row_index=cursor.row_index + 1)
+            continue
+
+        condition_def = (
+            registry.get(row.condition.effector) if row.condition is not None else None
+        )
+        outcome = _execute_switch_row(
+            effector_def=effector_def,
+            value_name=row.value,
+            says_text=row.petrovich_says,
+            condition=row.condition,
+            condition_def=condition_def,
+            snapshot=cursor.snapshot,
+            snapshot_sim=cursor.snapshot_sim,
+            assumed_writes=assumed_writes,
+            commanded_values=commanded_values,
+            failed_effectors=failed_effectors,
+            now_sim=now_sim,
+            client=client,
+        )
+        if outcome.result in ("blocked", "write_failed"):
+            # D9: a write to this same effector already failed this
+            # poll (an earlier trigger in fire order), or this row's
+            # own write just failed -- hold this row at the same
+            # index and retry next poll rather than risk landing out
+            # of order.
+            break
+        if outcome.spoken:
+            spoken.append(outcome.spoken)
+        cursor = replace(
+            cursor,
+            row_index=cursor.row_index + 1,
+            next_due_sim=(
+                now_sim + step_s if outcome.result == "written" else cursor.next_due_sim
+            ),
+        )
+        # Deliberately `continue`, not `break`: the "one write per
+        # trigger per poll" cap (parity with today's power-up
+        # spacing) falls out naturally from `next_due_sim` now being
+        # in the future after a real write, which the loop's own
+        # due-time check catches on the very next iteration --
+        # *except* when this write was the sequence's last row and a
+        # pending re-fire is waiting, whose fresh cursor is due
+        # `now_sim` immediately (Co-moving Fields: "same poll's
+        # advance may execute it"). Breaking here unconditionally
+        # would defer that legitimate immediate restart to next poll
+        # instead.
+        continue
+
+    return cursor
+
+
 def advance(
     state: EffectorRunState,
     now_sim: float,
     client: AircraftLayerClient,
     sequences: Mapping[tuple[str, str, str], SequenceFile],
     registry: Mapping[str, EffectorDef],
+    role: str = PETROVICH_ROLE,
 ) -> EffectorRunState:
     """Advances every currently-running trigger by at most one write
     each, in fire order (D9), evaluating as many skip-only rows as apply
     first (D1/R12 can collapse an entire already-satisfied sequence into
-    zero writes in one call), then every pending `EffectorRunState.
-    ad_hoc_runs` entry (`[[BL-17]]` D20). Called once per poll by
+    zero writes in one call), then the head of `EffectorRunState.
+    table_queue` (Lua-built tables, U4), then every pending
+    `EffectorRunState.ad_hoc_runs` entry (`[[BL-17]]` D20). Called once per poll by
     `body.py`, unconditionally -- a true no-op when nothing is running.
+
+    `role` (`[[BL-B123]]` Stage 5) is threaded straight through to
+    `_sequence_for` below -- `body.py` passes `current_crew_state().seat`.
+    Defaults to `PETROVICH_ROLE`, a true no-op for every pre-existing
+    caller/test.
 
     **No `readback` parameter** (Stage 4) -- each cursor's own one-shot
     `client.read_args(...)` call is this function's only source of
@@ -591,8 +824,7 @@ def advance(
 
     order = [t for t in state.fire_order if t in runs]
     for trigger in order:
-        cursor: _RunCursor | None = runs[trigger]
-        sequence = _sequence_for(trigger, sequences)
+        sequence = _sequence_for(trigger, sequences, role)
         if sequence is None:
             logger.debug(
                 "trigger %s fired but no sequence file is loaded for it", trigger
@@ -601,157 +833,60 @@ def advance(
             pending.pop(trigger, None)
             continue
 
-        rows = sequence.rows
-        while cursor is not None:
-            if cursor.row_index >= len(rows):
-                if pending.get(trigger, False):
-                    pending[trigger] = False
-                    cursor = _RunCursor(row_index=0, next_due_sim=now_sim)
-                    continue
-                cursor = None
-                break
-            if now_sim < cursor.next_due_sim:
-                break
-
-            row = rows[cursor.row_index]
-            # Debug 2026-11-30 (`plans/flight-lift-vector/
-            # debug-2026-11-30-sau-restart.md`) -- a `WaitRow` never
-            # reads cockpit state at all, and neither does a `SwitchRow`
-            # whose own effector is `blind_write` with no explicit
-            # `condition`: `_execute_switch_row` already skips both the
-            # condition check (there is none) and the self-check (R12,
-            # deliberately bypassed by `blind_write`) for exactly that
-            # row, so it needs no `snapshot` to decide anything. Gating
-            # *every* row on a successful `client.read_args(...)` first
-            # -- as the code used to, unconditionally -- made a row that
-            # needs no information at all hostage to a readback that
-            # might never arrive: the give-up clock
-            # (`EFFECTOR_CONDITION_READBACK_WAIT_S`) is measured in
-            # *sim* time, which stalls right alongside it whenever the
-            # same connectivity gap that broke the read also stalls
-            # `runner.last_t_sim` (telemetry unavailable), so the wait
-            # never timed out and the row never got evaluated -- not a
-            # logic bug in the wait/give-up arithmetic, a needless
-            # dependency on a read the row was never going to use.
-            effector_def = (
-                registry.get(row.effector) if isinstance(row, SwitchRow) else None
-            )
-            needs_snapshot = isinstance(row, SwitchRow) and (
-                row.condition is not None
-                or effector_def is None
-                or not effector_def.blind_write
-            )
-
-            if needs_snapshot and cursor.snapshot is None:
-                try:
-                    values = client.read_args(sorted(sequence.read_args))
-                except AircraftLayerError:
-                    if cursor.read_first_attempt_sim is None:
-                        cursor = replace(cursor, read_first_attempt_sim=now_sim)
-                        break
-                    if (
-                        now_sim - cursor.read_first_attempt_sim
-                        < EFFECTOR_CONDITION_READBACK_WAIT_S
-                    ):
-                        break
-                    logger.warning(
-                        "no switch readback for trigger %s after %.1fs; "
-                        "treating every arg as unknown",
-                        trigger,
-                        EFFECTOR_CONDITION_READBACK_WAIT_S,
-                    )
-                    cursor = replace(cursor, snapshot={}, read_first_attempt_sim=None)
-                    continue
-                cursor = replace(
-                    cursor,
-                    snapshot=values,
-                    snapshot_sim=now_sim,
-                    read_first_attempt_sim=None,
-                )
-                # Falls through into row evaluation this same poll
-                # (plan E1: "a read succeeds -> rows run the same poll").
-
-            if isinstance(row, WaitRow):
-                cursor = replace(
-                    cursor,
-                    row_index=cursor.row_index + 1,
-                    next_due_sim=now_sim + row.wait_s,
-                    snapshot=None,
-                    snapshot_sim=None,
-                    read_first_attempt_sim=None,
-                )
-                continue
-
-            assert isinstance(row, SwitchRow)
-
-            # Already resolved above (`needs_snapshot`'s own lookup) --
-            # not re-fetched, so the two can never disagree.
-            if effector_def is None:
-                # Validated away at load time; unreachable in practice.
-                # Fail closed by skipping, never writing on an
-                # unresolvable effector.
-                cursor = replace(cursor, row_index=cursor.row_index + 1)
-                continue
-
-            condition_def = (
-                registry.get(row.condition.effector)
-                if row.condition is not None
-                else None
-            )
-            outcome = _execute_switch_row(
-                effector_def=effector_def,
-                value_name=row.value,
-                says_text=row.petrovich_says,
-                condition=row.condition,
-                condition_def=condition_def,
-                snapshot=cursor.snapshot,
-                snapshot_sim=cursor.snapshot_sim,
-                assumed_writes=assumed_writes,
-                commanded_values=commanded_values,
-                failed_effectors=failed_effectors,
-                now_sim=now_sim,
-                client=client,
-            )
-            if outcome.result in ("blocked", "write_failed"):
-                # D9: a write to this same effector already failed this
-                # poll (an earlier trigger in fire order), or this row's
-                # own write just failed -- hold this row at the same
-                # index and retry next poll rather than risk landing out
-                # of order.
-                break
-            if outcome.spoken:
-                spoken.append(outcome.spoken)
-            step_delay_s = (
-                sequence.step_delay_s
-                if sequence.step_delay_s is not None
-                else EFFECTOR_SEQUENCE_STEP_DELAY_S
-            )
-            cursor = replace(
+        cursor = runs[trigger]
+        while True:
+            cursor = _run_rows(
                 cursor,
-                row_index=cursor.row_index + 1,
-                next_due_sim=(
-                    now_sim + step_delay_s
-                    if outcome.result == "written"
-                    else cursor.next_due_sim
-                ),
+                sequence.rows,
+                sequence.read_args,
+                sequence.step_delay_s,
+                f"trigger {trigger}",
+                now_sim,
+                client,
+                registry,
+                assumed_writes,
+                commanded_values,
+                failed_effectors,
+                spoken,
             )
-            # Deliberately `continue`, not `break`: the "one write per
-            # trigger per poll" cap (parity with today's power-up
-            # spacing) falls out naturally from `next_due_sim` now being
-            # in the future after a real write, which the loop's own
-            # due-time check catches on the very next iteration --
-            # *except* when this write was the sequence's last row and a
-            # pending re-fire is waiting, whose fresh cursor is due
-            # `now_sim` immediately (Co-moving Fields: "same poll's
-            # advance may execute it"). Breaking here unconditionally
-            # would defer that legitimate immediate restart to next poll
-            # instead.
-            continue
+            if cursor.row_index >= len(sequence.rows) and pending.get(trigger, False):
+                # D1 re-fire: restarts this same poll ("same poll's advance
+                # may execute it").
+                pending[trigger] = False
+                cursor = _RunCursor(row_index=0, next_due_sim=now_sim)
+                continue
+            break
 
-        if cursor is None:
+        if cursor.row_index >= len(sequence.rows):
             runs.pop(trigger, None)
         else:
             runs[trigger] = cursor
+
+    # Lua-built tables (`plans/lua-trigger-rules/plan.md` U4): only the
+    # queue head runs; when it finishes, the next one starts this same
+    # poll.
+    table_queue = list(state.table_queue)
+    while table_queue:
+        head = table_queue[0]
+        table_cursor = _run_rows(
+            head.cursor,
+            head.table.rows,
+            head.table.read_args,
+            head.table.step_delay_s,
+            f"table {head.table.label}",
+            now_sim,
+            client,
+            registry,
+            assumed_writes,
+            commanded_values,
+            failed_effectors,
+            spoken,
+        )
+        if table_cursor.row_index >= len(head.table.rows):
+            table_queue.pop(0)
+            continue
+        table_queue[0] = replace(head, cursor=table_cursor)
+        break
 
     # `[[BL-17]]` D20: rule-originated single-target effector writes, a
     # second pass over `EffectorRunState.ad_hoc_runs` sharing `assumed_
@@ -868,4 +1003,5 @@ def advance(
         assumed_writes=assumed_writes,
         spoken=tuple(spoken),
         ad_hoc_runs=new_ad_hoc_runs,
+        table_queue=tuple(table_queue),
     )

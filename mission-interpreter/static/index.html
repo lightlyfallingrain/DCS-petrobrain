@@ -632,9 +632,10 @@ function navFreshEditState(page) {
   };
 }
 
-function runNavRecompute(page) {
-  if (!navEditState) { return; }
-  var body = navEditState.rows.map(function (row) {
+// The non-WP0 rows as `/nav-recompute` and `/send-waypoints` both take
+// them (WP0 is always the stored route's own first point, server-side).
+function navRequestBody(rows) {
+  return rows.map(function (row) {
     return {
       place_name: row.place_name, mgrs: row.mgrs,
       defined_by: (row.defined_by === "leg" || row.defined_by === "snail") ? row.defined_by : "mgrs",
@@ -643,6 +644,45 @@ function runNavRecompute(page) {
       distance_km: row.distance_km != null ? row.distance_km : null
     };
   });
+}
+
+// "Send to Petrovich" (`plans/waypoints/plan.md`, BL-B143): the plan as the
+// page shows it -- edited, or the mission's own when never edited -- goes
+// to MI, which resolves it and replaces Petrovich's waypoints (delete all,
+// then the new set). Refused whole if any row does not resolve.
+var navSending = false;
+function onNavSend(page, btn) {
+  if (navSending) { return; }
+  var rows = (navEditState || navFreshEditState(page)).rows;
+  navSending = true;
+  btn.disabled = true;
+  btn.textContent = "Sending…";
+  fetch("/missions/" + encodeURIComponent(page.key) + "/send-waypoints", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(navRequestBody(rows))
+  }).then(function (response) {
+    return response.json().then(function (result) {
+      if (!response.ok) { throw new Error(result.error || ("HTTP " + response.status)); }
+      return result;
+    });
+  }).then(function (result) {
+    btn.textContent = "Sent " + result.count + " waypoints";
+  }).catch(function (err) {
+    btn.textContent = "Send to Petrovich";
+    showError("send to Petrovich failed: " + String(err.message || err));
+  }).then(function () {
+    navSending = false;
+    btn.disabled = false;
+    setTimeout(function () {
+      if (!navSending) { btn.textContent = "Send to Petrovich"; }
+    }, 4000);
+  });
+}
+
+function runNavRecompute(page) {
+  if (!navEditState) { return; }
+  var body = navRequestBody(navEditState.rows);
   navRecomputeSeq += 1;
   var seq = navRecomputeSeq;
   if (navRecomputeAbortController) { navRecomputeAbortController.abort(); }
@@ -1425,6 +1465,9 @@ function render(page) {
   var navToggleBtn = el("button", { type: "button", id: "nav-edit-toggle", class: "nav-btn", text: "Edit" });
   navToggleBtn.addEventListener("click", function () { onNavEditToggle(page); });
   var navButtons = el("span", { class: "sec-buttons" });
+  var navSendBtn = el("button", { type: "button", id: "nav-send", class: "nav-btn", text: "Send to Petrovich" });
+  navSendBtn.addEventListener("click", function () { onNavSend(page, navSendBtn); });
+  navButtons.appendChild(navSendBtn);
   navButtons.appendChild(resetButton("Navigation plan",
     function () { return navEditState !== null; },
     function () { onNavReset(page); }));

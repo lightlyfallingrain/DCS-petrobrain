@@ -642,6 +642,7 @@ def _no_look_cause(
     contact: Contact,
     now_sim: float,
     optic: Optic = UNAIDED_OPTIC,
+    station: str = STATION_CO_PILOT,
 ) -> NoLookCause:
     """`plans/attack-run-sortie-fixes/plan.md` BL-B70's cause taxonomy --
     pure, computed from the same primitives `perception.visibility.
@@ -701,7 +702,11 @@ def _no_look_cause(
     once binoculars (or a sight rung) are granted, and the range test
     below must track that grant or it misattributes a live, resolvable
     tier-1 look as `"too_far"` (see `decide`'s own docstring on why this
-    combination is reachable, not inert, once the ladder is live)."""
+    combination is reachable, not inert, once the ladder is live).
+
+    `station` (`[[BL-B123]]`) selects `COCKPIT_MASKS[station]` for the
+    mask test above -- defaults to `STATION_CO_PILOT`, a true no-op for
+    every pre-existing caller."""
     observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
     body_direction = body_relative_direction(
         observer,
@@ -710,9 +715,9 @@ def _no_look_cause(
         pitch_deg=ownship.pitch_deg,
         bank_deg=ownship.bank_deg,
     )
-    co_pilot_mask = COCKPIT_MASKS[STATION_CO_PILOT]
+    station_mask = COCKPIT_MASKS[station]
     if not is_visible(
-        co_pilot_mask, body_direction.azimuth_deg, body_direction.elevation_deg
+        station_mask, body_direction.azimuth_deg, body_direction.elevation_deg
     ):
         return "masked"
     profile = profile_for(contact.last_class_raw)
@@ -771,12 +776,17 @@ def _current_alignment(
     contact: Contact,
     group: Group | None,
     resolving_optic: Optic | None,
+    station: str = STATION_CO_PILOT,
 ) -> _Alignment:
     """Tier/cause/alignment/qualifier, shared by `decide` and `query`
     (`plans/attack-run-los/plan.md` F3, point 3) -- the tier-1/tier-2
     branch, `_no_look_cause`'s gate chain, and Decision 2's held-flag
     update rule and `effective_cause` substitution, in one place so a
     change to any of them cannot land in one caller and not the other.
+
+    `station` (`[[BL-B123]]`) is passed straight through to `_no_look_
+    cause`'s own `COCKPIT_MASKS[station]` lookup -- defaults to
+    `STATION_CO_PILOT`, a true no-op for every pre-existing caller.
 
     **`terrain_blocked_held`'s update rule** (Decision 2): `cause ==
     "masked"` freezes it at `state.terrain_blocked_held` -- the same
@@ -803,6 +813,7 @@ def _current_alignment(
         contact,
         now_sim,
         optic=resolving_optic if resolving_optic is not None else UNAIDED_OPTIC,
+        station=station,
     )
 
     tier: Literal[1, 2]
@@ -873,8 +884,14 @@ def decide(
     vertical: bool = True,
     guidance_floor: Optic = UNAIDED_OPTIC,
     sun_elevation_deg: float | None = None,
+    station: str = STATION_CO_PILOT,
 ) -> tuple[AttackRunState, OutgoingSpeech | None]:
     """One tick of attack-run guidance: `(new_state, speech)`.
+
+    `station` (`[[BL-B123]]`) is passed straight through to
+    `_current_alignment`'s own `COCKPIT_MASKS[station]` lookup --
+    defaults to `STATION_CO_PILOT`, a true no-op for every pre-existing
+    caller.
 
     Tries tier 1 first (`_tier1_alignment`); falls through to tier 2
     (`_tier2_alignment`) whenever tier 1 has no fresh relative observation.
@@ -1038,6 +1055,7 @@ def decide(
         contact=contact,
         group=group,
         resolving_optic=resolving_optic,
+        station=station,
     )
     cause = alignment.cause
     effective_cause = alignment.effective_cause
@@ -1191,6 +1209,7 @@ def query(
     contact: Contact,
     group: Group | None = None,
     resolving_optic: Optic | None = None,
+    station: str = STATION_CO_PILOT,
 ) -> OutgoingSpeech:
     """ "Where is it?" (`plans/attack-run-los/plan.md` F3) -- a
     point-in-time read of the standard attack-run guidance phrase, based
@@ -1233,7 +1252,10 @@ def query(
     qualifier for `tier == 2 and effective_cause == "obstructed"`
     (Decision 2's held flag included), nothing for `"too_far"`/
     `"unknown"`/`"masked"` (the same fail-open posture F2 settles for
-    `decide`)."""
+    `decide`).
+
+    `station` (`[[BL-B123]]`) is passed straight through to `_current_
+    alignment`, same default/no-op posture as `decide`'s own."""
     alignment = _current_alignment(
         state,
         now_sim=now_sim,
@@ -1241,6 +1263,7 @@ def query(
         contact=contact,
         group=group,
         resolving_optic=resolving_optic,
+        station=station,
     )
     qualifier: str | None = None
     if alignment.tier == 2 and alignment.effective_cause == "obstructed":

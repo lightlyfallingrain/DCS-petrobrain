@@ -1110,6 +1110,42 @@ def watch_contact_task(
     )
 
 
+def scan_point_task(
+    tasks: TaskStore,
+    point: GeoPosition,
+    radius_m: float,
+    now_sim: float,
+    reason: str = "scan_point",
+) -> PendingIntent:
+    """Register a standing task to scan around one fixed world location
+    (`point`, DCS x/z plus altitude above sea level). `radius_m` sets the
+    binocular search box: `point` +- `radius_m` across the line of sight
+    (azimuth) and +- `radius_m` along it (distance) -- `body._active_gaze`
+    resolves it each poll. Raises `ValueError` for a non-finite or
+    non-positive `radius_m` or `point` coordinate. Same shape as
+    `watch_contact_task`'s task -- no area, `deadline_sim=math.inf`, no
+    success/timeout lifecycle (`TaskStore.tick` skips it), ends only on
+    `cancel_task`. Registers no `AttentionArea` and marks no contact.
+
+    `point` must come from the pilot or Petrovich's own belief, never DCS
+    ground truth -- this is the no-omniscience boundary, not a convention.
+    Pure: does not itself turn his gaze; the gaze side reads the task."""
+    if not (math.isfinite(radius_m) and radius_m > 0.0):
+        raise ValueError(f"scan_point radius_m must be finite and > 0, got {radius_m}")
+    if not all(math.isfinite(v) for v in (point.x, point.z, point.alt_m)):
+        raise ValueError(f"scan_point point must be finite, got {point}")
+    kind: TaskKind = "scan_point"
+    return tasks.create(
+        kind=kind,
+        area=None,
+        created_sim=now_sim,
+        deadline_sim=math.inf,
+        reason=reason,
+        point=point,
+        radius_m=radius_m,
+    )
+
+
 def attack_target_task(
     store: ContactStore,
     tasks: TaskStore,

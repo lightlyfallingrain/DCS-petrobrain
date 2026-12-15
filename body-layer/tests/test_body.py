@@ -2509,6 +2509,30 @@ def test_apply_active_gaze_sets_scan_plan_only_on_naked_eye_sources() -> None:
     assert not hasattr(fake, "scan_plan")
 
 
+def test_apply_active_gaze_sets_station_default_copilot() -> None:
+    """`[[BL-B123]]` -- `station` defaults to `STATION_CO_PILOT`, a true
+    no-op for every pre-existing caller that passes no opinion."""
+    from perception.cockpit_mask import STATION_CO_PILOT
+
+    naked_eye = _naked_eye_source()
+
+    _apply_active_gaze([naked_eye], TaskStore())
+
+    assert naked_eye.station == STATION_CO_PILOT
+
+
+def test_apply_active_gaze_sets_station_from_argument() -> None:
+    """`[[BL-B123]]` -- passing `station=STATION_PILOT` reaches the
+    naked-eye source's own `station` field."""
+    from perception.cockpit_mask import STATION_PILOT
+
+    naked_eye = _naked_eye_source()
+
+    _apply_active_gaze([naked_eye], TaskStore(), station=STATION_PILOT)
+
+    assert naked_eye.station == STATION_PILOT
+
+
 def test_apply_active_gaze_resets_to_free_scan_when_nothing_is_pending() -> None:
     naked_eye = _naked_eye_source()
     naked_eye.scan_plan = ScanPlan(commanded_sector="ahead", command_t_sim=0.0)
@@ -3785,6 +3809,97 @@ def test_run_once_flying_clamps_the_optic_to_naked_eye(
     assert runner.optic is UNAIDED_OPTIC
 
 
+def test_run_once_pilot_seat_caps_sight_to_binoculars_not_flying(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` Stage 3 (U4 = yes) -- `run_once(flying=False,
+    seat="pilot")` must cap a chosen sight-tier optic to
+    `BINOCULAR_OPTIC`, the same cap value the sight-not-ready test above
+    pins, never all the way down to `UNAIDED_OPTIC` -- binoculars stay
+    available in the pilot seat while not flying."""
+    import body as body_module
+    from belief.optic_policy import OpticDecision, OpticState
+    from perception.optics import BINOCULAR_OPTIC
+
+    telemetry = _console_telemetry_dict()
+    telemetry["altitude_agl_m"] = 500.0  # airborne
+    aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
+    runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
+    runner.guidance_unit_state = GuidanceUnitState(
+        observ_observed=True, align_observed=True
+    )
+
+    def fake_decide_optic(
+        state: OpticState, **_kwargs: object
+    ) -> tuple[OpticState, OpticDecision]:
+        return state, OpticDecision(optic=SIGHT_WIDE_OPTIC)
+
+    monkeypatch.setattr(body_module, "decide_optic", fake_decide_optic)
+
+    runner.run_once(flying=False, seat="pilot")
+
+    assert runner.optic is BINOCULAR_OPTIC
+
+
+def test_run_once_pilot_seat_flying_still_caps_to_naked_eye(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` Stage 3 -- the pre-existing BL-16 flying clamp is
+    unchanged and still runs after the seat cap: pilot seat AND flying
+    together yield `UNAIDED_OPTIC`, never binoculars."""
+    import body as body_module
+    from belief.optic_policy import OpticDecision, OpticState
+    from perception.optics import UNAIDED_OPTIC
+
+    telemetry = _console_telemetry_dict()
+    telemetry["altitude_agl_m"] = 500.0  # airborne
+    aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
+    runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
+    runner.guidance_unit_state = GuidanceUnitState(
+        observ_observed=True, align_observed=True
+    )
+
+    def fake_decide_optic(
+        state: OpticState, **_kwargs: object
+    ) -> tuple[OpticState, OpticDecision]:
+        return state, OpticDecision(optic=SIGHT_WIDE_OPTIC)
+
+    monkeypatch.setattr(body_module, "decide_optic", fake_decide_optic)
+
+    runner.run_once(flying=True, seat="pilot")
+
+    assert runner.optic is UNAIDED_OPTIC
+
+
+def test_run_once_copilot_seat_default_sight_unaffected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B123]]` Stage 3 -- `seat` defaults to `"copilot"`, a true
+    no-op: a ready head still reaches the sight tier exactly as before
+    this parameter existed."""
+    import body as body_module
+    from belief.optic_policy import OpticDecision, OpticState
+
+    telemetry = _console_telemetry_dict()
+    telemetry["altitude_agl_m"] = 500.0  # airborne
+    aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
+    runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
+    runner.guidance_unit_state = GuidanceUnitState(
+        observ_observed=True, align_observed=True
+    )
+
+    def fake_decide_optic(
+        state: OpticState, **_kwargs: object
+    ) -> tuple[OpticState, OpticDecision]:
+        return state, OpticDecision(optic=SIGHT_WIDE_OPTIC)
+
+    monkeypatch.setattr(body_module, "decide_optic", fake_decide_optic)
+
+    runner.run_once(flying=False)
+
+    assert runner.optic is SIGHT_WIDE_OPTIC
+
+
 def test_run_once_resets_the_believed_sight_aim_to_boresight_on_observed_observ_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -4637,7 +4752,7 @@ def test_crew_text_poll_loop_survives_a_raising_poll_and_keeps_going(
     # poll-count spin loop is exactly the shape that goes flaky under load.
     recovered = threading.Event()
 
-    def flaky_run_once(flying: bool = False) -> None:
+    def flaky_run_once(flying: bool = False, seat: str = "copilot") -> None:
         calls.append(len(calls))
         if len(calls) == 1:
             raise RuntimeError("simulated dispatch failure inside the poll body")
@@ -4957,7 +5072,7 @@ def test_crew_text_poll_loop_passes_the_used_optic_not_the_guidance_grant(
         phase=OpticPhase.GLASSING, phase_started_sim=0.0, guidance_optic=None
     )
     runner.attack_run_state = AttackRunState()
-    monkeypatch.setattr(runner, "run_once", lambda flying=False: None)
+    monkeypatch.setattr(runner, "run_once", lambda flying=False, seat="copilot": None)
 
     captured: dict[str, object] = {}
     done = threading.Event()
@@ -5042,7 +5157,7 @@ def _run_one_atgm_poll(
     monkeypatch: pytest.MonkeyPatch,
     done: threading.Event,
 ) -> None:
-    monkeypatch.setattr(runner, "run_once", lambda flying=False: None)
+    monkeypatch.setattr(runner, "run_once", lambda flying=False, seat="copilot": None)
     stop_event = threading.Event()
     poll_thread = threading.Thread(
         target=_run_crew_text_poll_loop,
@@ -5263,7 +5378,7 @@ def _drive_where_is_it_spy(
     conn = open_for_build(db_path)
     conn.close()
 
-    monkeypatch.setattr(runner, "run_once", lambda flying=False: None)
+    monkeypatch.setattr(runner, "run_once", lambda flying=False, seat="copilot": None)
     calls: list[object] = []
     done = threading.Event()
 
@@ -5410,7 +5525,7 @@ def test_crew_text_poll_loop_resets_belief_on_mission_restart(
     )
     assert runner.tasks.tasks  # pre-condition: not already empty
 
-    monkeypatch.setattr(runner, "run_once", lambda flying=False: None)
+    monkeypatch.setattr(runner, "run_once", lambda flying=False, seat="copilot": None)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -5884,7 +5999,9 @@ def test_crew_text_poll_loop_warns_on_the_live_los_coverage_gap_once(
     calls: list[int] = []
     second_poll_done = threading.Event()
 
-    def counting_run_once(flying: bool = False) -> list[Observation]:
+    def counting_run_once(
+        flying: bool = False, seat: str = "copilot"
+    ) -> list[Observation]:
         result = real_run_once()
         calls.append(len(calls))
         if len(calls) >= 2:
@@ -7738,78 +7855,9 @@ def test_shipped_effector_config_loads_without_errors() -> None:
     assert had_errors is False
 
 
-def test_shipped_controls_to_petrovich_sequence_turns_every_sau_channel_off() -> None:
-    """The real shipped `controls-to-petrovich.md`: on Petrovich taking
-    the raw axes, H, K, T **and B (altitude)** are pressed OFF -- B is the
-    altitude channel, not the adjustable stops (user, 2026-11-28: "alt
-    channel - set off on take"), so an altitude hold never fights the
-    law's own collective -- and the adjustable stops (SPUU-52) power is
-    switched OFF for the extra right pedal (user, 2026-11-28, option 2).
-
-    **Debug 2026-11-29 (sortie-3 batch, item 4)**: each momentary SAU
-    button is now a press row, a `wait_s(0.5)` row and a release row
-    (`SwitchRow` value "off") -- the engine used to leave the button
-    held down, with nothing ever releasing it (defect 4's real cause:
-    the held-down arg read back as "already pressed," not a readback
-    timeout)."""
-    sequences, _registry, had_errors, _polled = body_module._load_effector_config()
-    assert had_errors is False
-
-    sequence = sequences[("Mi-24P", "copilot", "controls-to-petrovich")]
-    switch_rows = [row for row in sequence.rows if isinstance(row, SwitchRow)]
-    assert [(row.effector, row.value) for row in switch_rows] == [
-        ("p_sau_h_channel_off", "on"),
-        ("p_sau_h_channel_off", "off"),
-        ("p_sau_k_channel_off", "on"),
-        ("p_sau_k_channel_off", "off"),
-        ("p_sau_t_channel_off", "on"),
-        ("p_sau_t_channel_off", "off"),
-        ("p_sau_b_channel_off", "on"),
-        ("p_sau_b_channel_off", "off"),
-        ("p_spuu_power", "off"),
-    ]
-    for row in switch_rows:
-        assert row.condition is None
-        assert row.petrovich_says == ""
-    # One `wait_s(0.5)` row between each momentary channel's own press
-    # and release -- four channels, four waits.
-    wait_rows = [row for row in sequence.rows if isinstance(row, WaitRow)]
-    assert len(wait_rows) == 4
-    assert all(row.wait_s == 0.5 for row in wait_rows)
-
-
-def test_shipped_controls_to_player_sequence_targets_the_sau_channels() -> None:
-    """The one content check on the real shipped `controls-to-player.md`
-    (`plans/flight-lift-vector/explore-notes.md`, "SAU in mode 1") --
-    every SAU channel switch row is an unconditional press/release pair,
-    no `petrovich-says` text (silent, per the user's own "needs no other
-    actions"). `p_spuu_power` is a plain toggle, no release.
-
-    **Debug 2026-11-29 (sortie-3 batch, item 4)**: same press/wait/
-    release shape as `controls-to-petrovich.md` above -- the hand-back
-    channel-on presses carry the identical momentary-button exposure."""
-    sequences, _registry, had_errors, _polled = body_module._load_effector_config()
-    assert had_errors is False
-
-    sequence = sequences[("Mi-24P", "copilot", "controls-to-player")]
-    switch_rows = [row for row in sequence.rows if isinstance(row, SwitchRow)]
-    # B is the altitude channel (user, 2026-11-28): left off at hand-back,
-    # so the hand-back never presses it. The adjustable stops come back on.
-    assert [(row.effector, row.value) for row in switch_rows] == [
-        ("p_sau_h_channel_on", "on"),
-        ("p_sau_h_channel_on", "off"),
-        ("p_sau_k_channel_on", "on"),
-        ("p_sau_k_channel_on", "off"),
-        ("p_sau_t_channel_on", "on"),
-        ("p_sau_t_channel_on", "off"),
-        ("p_spuu_power", "on"),
-    ]
-    for row in switch_rows:
-        assert row.condition is None
-        assert row.petrovich_says == ""
-    wait_rows = [row for row in sequence.rows if isinstance(row, WaitRow)]
-    assert len(wait_rows) == 3
-    assert all(row.wait_s == 0.5 for row in wait_rows)
+# The shipped content checks for `controls-to-petrovich`/`controls-to-player`
+# moved to `test_shipped_switch_rules.py` with the tables themselves
+# (`plans/lua-trigger-rules/plan.md` Stage 4).
 
 
 def test_shipped_sau_channel_on_registry_entries_carry_blind_write() -> None:
@@ -8860,7 +8908,17 @@ class TestResolveExpectedAreaChecks:
 # triggers for when Player changes to pilot seat / copilot seat") --
 # through the real poll loop. Synthetic one-row sequences, same two
 # switches as the mission-start section above: `SEAT_COPILOT` writes
-# `observ`, `SEAT_PILOT` writes `weapon_safety`. -------------------------
+# `observ`, `SEAT_PILOT` writes `weapon_safety`.
+#
+# `[[BL-B123]]` Stage 5 -- each fixture file's own `petrovich_role` now
+# matches the role Petrovich actually has when its trigger fires:
+# `SEAT_PILOT` (player moves into the rear/pilot seat) means Petrovich
+# becomes copilot, so that file is role `"copilot"` (matching every real
+# shipped `seat-pilot.md`); `SEAT_COPILOT` (player moves to the front
+# seat) means Petrovich becomes pilot, so that file is role `"pilot"` --
+# unlike every real shipped file (no `seat-copilot.md` exists yet), but
+# this fixture's whole point is proving the trigger-dispatch mechanism
+# works for *some* role, not standing in for production content. -------
 
 
 def _effector_config_with_seat_sequences() -> tuple[
@@ -8868,13 +8926,13 @@ def _effector_config_with_seat_sequences() -> tuple[
 ]:
     sequences, registry = _fixture_effector_config()
     merged = dict(sequences)
-    for trigger, effector, value, arg in (
-        (EffectorTrigger.SEAT_COPILOT, "observ", "on", 886),
-        (EffectorTrigger.SEAT_PILOT, "weapon_safety", "armed", 673),
+    for trigger, role, effector, value, arg in (
+        (EffectorTrigger.SEAT_COPILOT, "pilot", "observ", "on", 886),
+        (EffectorTrigger.SEAT_PILOT, PETROVICH_ROLE, "weapon_safety", "armed", 673),
     ):
-        merged[(AIRCRAFT, PETROVICH_ROLE, trigger.value)] = SequenceFile(
+        merged[(AIRCRAFT, role, trigger.value)] = SequenceFile(
             aircraft=AIRCRAFT,
-            petrovich_role=PETROVICH_ROLE,
+            petrovich_role=role,
             trigger=trigger.value,
             rows=(
                 SwitchRow(
@@ -9964,3 +10022,246 @@ class TestParseMissionClockDict:
         there."""
         bad = dict(_MISSION_CLOCK_NOON, abs_time_s=abs_time_s)
         assert _parse_mission_clock_dict(bad) is None
+
+
+# -- scan_point: look at one fixed world location. DCS x is north, z east. --
+
+
+def _scan_point_plan(
+    tasks: TaskStore, heading_true_deg: float = 0.0, alt_m: float = 500.0
+) -> ScanPlan:
+    ownship = OwnshipState(
+        t_sim=1.0, x=0.0, z=0.0, alt_m=alt_m, heading_true_deg=heading_true_deg
+    )
+    return _active_gaze(tasks, heading_true_deg, ownship=ownship)
+
+
+def test_active_gaze_scan_point_fixes_the_look_on_the_point() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(
+        tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), radius_m=500.0, now_sim=0.0
+    )
+
+    look = _scan_point_plan(tasks).fixed_look
+
+    assert look is not None
+    assert look.center_azimuth_deg == pytest.approx(90.0)
+    assert look.center_elevation_deg == pytest.approx(0.0)
+
+
+def test_active_gaze_scan_point_tracks_heading() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(
+        tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), radius_m=500.0, now_sim=0.0
+    )
+
+    look = _scan_point_plan(tasks, heading_true_deg=90.0).fixed_look
+
+    assert look is not None
+    assert look.center_azimuth_deg == pytest.approx(0.0, abs=1e-9)
+
+
+def test_active_gaze_scan_point_looks_down_at_a_ground_point() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(
+        tasks, GeoPosition(x=500.0, z=0.0, alt_m=0.0), radius_m=500.0, now_sim=0.0
+    )
+
+    look = _scan_point_plan(tasks, alt_m=500.0).fixed_look
+
+    assert look is not None
+    assert look.center_azimuth_deg == pytest.approx(0.0, abs=1e-9)
+    assert look.center_elevation_deg == pytest.approx(-45.0)
+
+
+def test_active_gaze_newer_scan_command_wins_between_point_and_area() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(
+        tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), radius_m=500.0, now_sim=0.0
+    )
+    tasks.create(
+        "scan_area",
+        _relative_area("AREA_1", "left"),
+        created_sim=1.0,
+        deadline_sim=60.0,
+        reason="scan-area",
+    )
+    assert _scan_point_plan(tasks) == ScanPlan(
+        commanded_sector="left", command_t_sim=1.0
+    )
+
+    scan_point_task(
+        tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), radius_m=500.0, now_sim=2.0
+    )
+    assert _scan_point_plan(tasks).fixed_look is not None
+
+
+def test_active_gaze_scan_point_without_ownship_or_after_cancel_is_free_scan() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    task = scan_point_task(
+        tasks, GeoPosition(x=0.0, z=1000.0, alt_m=500.0), radius_m=500.0, now_sim=0.0
+    )
+    assert _active_gaze(tasks) == FREE_SCAN_PLAN
+
+    tasks.cancel(task.id)
+    assert _scan_point_plan(tasks) == FREE_SCAN_PLAN
+
+
+def test_scan_point_box_is_point_plus_minus_radius_in_azimuth_and_distance() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(
+        tasks, GeoPosition(x=4000.0, z=0.0, alt_m=0.0), radius_m=1000.0, now_sim=0.0
+    )
+
+    box = _scan_point_plan(tasks, alt_m=500.0).search_box
+
+    assert box is not None
+    assert box.center_azimuth_deg == pytest.approx(0.0, abs=1e-9)
+    assert box.half_width_deg == pytest.approx(math.degrees(math.atan2(1000.0, 4000.0)))
+    assert (box.near_m, box.far_m) == pytest.approx((3000.0, 5000.0))
+    assert box.height_m == pytest.approx(500.0)
+
+
+def test_scan_point_box_floors_near_at_zero_over_the_point() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(
+        tasks, GeoPosition(x=300.0, z=0.0, alt_m=0.0), radius_m=1000.0, now_sim=0.0
+    )
+
+    box = _scan_point_plan(tasks).search_box
+
+    assert box is not None
+    assert box.near_m == 0.0
+    assert box.far_m == pytest.approx(1300.0)
+
+
+def test_search_sweep_covers_the_scan_point_box() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(
+        tasks, GeoPosition(x=4000.0, z=0.0, alt_m=0.0), radius_m=1000.0, now_sim=0.0
+    )
+    ownship = OwnshipState(t_sim=1.0, x=0.0, z=0.0, alt_m=500.0, heading_true_deg=0.0)
+    plan = _active_gaze(tasks, 0.0, ownship=ownship)
+
+    steps = body_module._search_sweep(plan, ownship)
+
+    half = math.degrees(math.atan2(1000.0, 4000.0))
+    near_el = -math.degrees(math.atan2(500.0, 3000.0))
+    far_el = -math.degrees(math.atan2(500.0, 5000.0))
+    assert steps
+    for azimuth, elevation in steps:
+        assert -half <= azimuth <= half
+        assert near_el - 1e-6 <= elevation <= far_el + 1e-6
+
+
+def test_resolve_sector_scan_limits_glass_targets_to_the_scan_point_box() -> None:
+    from belief.tools import scan_point_task
+
+    tasks = TaskStore()
+    scan_point_task(
+        tasks, GeoPosition(x=0.0, z=4000.0, alt_m=0.0), radius_m=1000.0, now_sim=0.0
+    )
+    plan = _scan_point_plan(tasks)
+    from belief.optic_policy import OpticState
+
+    _, _, wedge, _ = body_module._resolve_sector_scan(plan, OpticState(), 1.0)
+
+    assert wedge is not None
+    lo, hi = wedge
+    assert lo < 90.0 < hi
+    assert lo > 0.0
+
+
+def test_scan_point_task_rejects_a_non_positive_radius() -> None:
+    from belief.tools import scan_point_task
+
+    for bad in (0.0, -1.0, math.nan, math.inf):
+        with pytest.raises(ValueError):
+            scan_point_task(
+                TaskStore(), GeoPosition(x=0.0, z=0.0, alt_m=0.0), bad, now_sim=0.0
+            )
+
+
+def test_sight_point_sweep_ground_point_box_tracks_the_live_pose() -> None:
+    """A `BoundedSightLook` with the ground-point option sweeps the box
+    rebuilt from this poll's pose, not its request-time fixed fields
+    (here deliberately set outside the sight's regard)."""
+    bounded = BoundedSightLook(
+        center_azimuth_deg=120.0,
+        half_width_deg=15.0,
+        near_m=1_500.0,
+        far_m=8_000.0,
+        label="point",
+        point=GeoPosition(x=4000.0, z=0.0, alt_m=0.0),
+        radius_m=1000.0,
+    )
+    half = math.degrees(math.atan2(1000.0, 4000.0))
+    near_el = -math.degrees(math.atan2(500.0, 3000.0))
+    far_el = -math.degrees(math.atan2(500.0, 5000.0))
+
+    level = OwnshipState(t_sim=0.0, x=0.0, z=0.0, alt_m=500.0, heading_true_deg=0.0)
+    steps = _sight_point_sweep(bounded, level)
+    assert steps
+    for azimuth, elevation in steps:
+        assert -half - 1e-6 <= azimuth <= half + 1e-6
+        assert near_el - 1e-6 <= elevation <= far_el + 1e-6
+
+    turned = OwnshipState(t_sim=0.0, x=0.0, z=0.0, alt_m=500.0, heading_true_deg=30.0)
+    turned_steps = _sight_point_sweep(bounded, turned)
+    assert turned_steps
+    for azimuth, _ in turned_steps:
+        assert -30.0 - half - 1e-6 <= azimuth <= -30.0 + half + 1e-6
+
+
+def test_scan_point_poll_loop_binoculars_search_the_box() -> None:
+    """End to end through `ConsolePerceptionRunner.run_once`: with a
+    `scan_point` task and nothing worth a closer look, the optic cycle
+    enters `SEARCHING` within one scan cycle, and every binocular search
+    step lies inside the point's box. Ownship (5000, 8000) at 350 m,
+    heading north; point 4 km north at sea level, radius 1 km."""
+    from belief.optic_policy import OpticPhase
+    from belief.tools import scan_point_task
+
+    telemetry = _telemetry_dict()
+    runner = ConsolePerceptionRunner(
+        aircraft_client=FakeAircraftClient(telemetry),  # type: ignore[arg-type]
+        sources=[FakeSource([])],
+    )
+    scan_point_task(
+        runner.tasks,
+        GeoPosition(x=9000.0, z=8000.0, alt_m=0.0),
+        1000.0,
+        now_sim=200.0,
+    )
+    half = math.degrees(math.atan2(1000.0, 4000.0))
+    near_el = -math.degrees(math.atan2(350.0, 3000.0))
+    far_el = -math.degrees(math.atan2(350.0, 5000.0))
+
+    searched_steps: list[tuple[float, float]] = []
+    for poll in range(30):
+        telemetry["dcs_model_time_s"] = 200.0 + poll
+        runner.run_once()
+        assert runner.scan_plan.search_box is not None
+        if runner.optic_state.phase is OpticPhase.SEARCHING:
+            searched_steps.extend(runner.optic_state.search_pattern_steps or ())
+
+    assert searched_steps, "binoculars never searched the box"
+    for azimuth, elevation in searched_steps:
+        assert -half - 1e-6 <= azimuth <= half + 1e-6
+        assert near_el - 1e-6 <= elevation <= far_el + 1e-6

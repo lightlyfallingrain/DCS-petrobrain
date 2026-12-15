@@ -22,10 +22,17 @@ CHART_VIEWER_ARGS=()
 if [ -n "$CHART_VIEWER_IP" ]; then
     CHART_VIEWER_ARGS=(--chart-viewer-url "http://$CHART_VIEWER_IP:7801/")
 fi
+# --body-layer-url: the body-layer waypoint API (run-body-layer.sh, port 7805)
+# at $BODY_LAYER_IP. Unset → flag omitted, Send answers 503.
+BODY_LAYER_ARGS=()
+if [ -n "$BODY_LAYER_IP" ]; then
+    BODY_LAYER_ARGS=(--body-layer-url "http://$BODY_LAYER_IP:7805/")
+fi
 pushd ../mission-interpreter/
 PYTHONPATH=src:../dcs-coords/src .venv/bin/python -m service \
     --host 0.0.0.0 \
     --no-questions \
     "${CHART_VIEWER_ARGS[@]}" \
+    "${BODY_LAYER_ARGS[@]}" \
     $@
 popd

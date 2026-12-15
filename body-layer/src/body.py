@@ -183,6 +183,8 @@ from belief.crew_console import ON_GROUND_AGL_THRESHOLD_M, CrewConsole
 from belief.effector_engine import AIRCRAFT as EFFECTOR_AIRCRAFT
 from belief.effector_engine import EffectorRunState, EffectorTrigger
 from belief.effector_engine import advance as advance_effectors
+from belief.effector_engine import drain_fired as drain_fired_effector_triggers
+from belief.effector_engine import enqueue_table as enqueue_effector_table
 from belief.effector_engine import fire_trigger as fire_effector_trigger
 from belief.effector_engine import request_write as request_effector_write
 from belief.effector_registry import (
@@ -193,7 +195,15 @@ from belief.effector_registry import (
     load_polled_config,
     load_registries_by_aircraft,
 )
-from belief.effector_sequences import SequenceFile, load_sequences
+from belief.effector_sequences import (
+    EffectorTable,
+    Row,
+    SequenceFile,
+    SwitchRow,
+    WaitRow,
+    load_sequences,
+    make_effector_table,
+)
 from belief.enrichment import EnrichmentContext, relative_geometry
 from belief.escalation import BrainClient, DebugPrintBrainClient, NullBrainClient
 from belief.events import CONTACT_DETECTED, CONTACT_REACQUIRED
@@ -259,8 +269,14 @@ from belief.sight_effector import sight_ready as guidance_unit_sight_ready
 from belief.sight_head import SightHead, advance_sight_head, head_body_direction
 from belief.speech_worker import SpeechWorker
 from belief.tasks import TaskStore
-from belief.terrain_ahead import TerrainGrid, build_terrain_relay, compose_terrain_grid
+from belief.terrain_ahead import (
+    MAX_TERRAIN_POINTS,
+    TerrainGrid,
+    build_terrain_relay,
+    compose_terrain_grid,
+)
 from belief.tool_api import BRAIN_TOOLS_BY_NAME, ToolContext, ToolObservation
+from belief.waypoints import WaypointList, waypoints_from_route
 from belief_truth_log import BeliefTruthLogWriter
 from connection_reporter import ConnectionReporter
 from dcs_coords import dcs_to_wgs84
@@ -281,13 +297,22 @@ from group_trace_log import GroupTraceLogWriter
 from mission_memory import admission, marks
 from mission_memory import query as mission_memory_query
 from mission_memory.admission import FiredOnTracker, LostContactTracker
-from mission_memory.entries import MarkPayload
+from mission_memory.entries import Entry, MarkPayload
 from mission_memory.log import MissionMemoryLogWriter
-from mission_memory.mark_geometry import offset_from_mark, resolve_snail
+from mission_memory.mark_geometry import (
+    offset_from_mark,
+    point_in_built_region,
+    resolve_snail,
+)
 from mission_memory.store import MissionMemory
 from mission_reading_client import MissionInterpreterClient
 from perception.association import PLAYER_BUBBLE_RADIUS_M, SightCone
-from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT, is_visible
+from perception.cockpit_mask import (
+    COCKPIT_MASKS,
+    STATION_CO_PILOT,
+    STATION_PILOT,
+    is_visible,
+)
 from perception.detection_trace import DetectionTrace, DetectionTraceCollector
 from perception.forest import ForestOcclusion
 from perception.gaze import (
@@ -305,6 +330,7 @@ from perception.gaze import (
     _gaze_for_clock_hour,
     gaze_at,
     legs_within_wedge,
+    scan_point_box,
     sector_azimuth_span_deg,
     sector_legs_for,
 )
@@ -340,8 +366,14 @@ from pov_view import (
     pov_ground_truth_markers_from_trace,
 )
 from pov_view import render_frame as render_pov_frame
-from rules.actions import ACTION_NAMESPACES, ActionContext, MarkActionOps
-from rules.engine import RuleSet, run_rule
+from rules.actions import (
+    ACTION_NAMESPACES,
+    ActionContext,
+    MarkActionOps,
+    TableRowSpec,
+    WaypointActionOps,
+)
+from rules.engine import RuleSet, run_rule, run_trigger_handlers
 from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
 from run_log_paths import per_run_log_path
@@ -349,6 +381,8 @@ from sight_trace_writer import SightTraceWriter
 from speech_log import SpeechLogWriter
 from store.reader import load_only_region
 from tuning import render_print_tuning, render_startup_block, validate_against_defaults
+from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
+from waypoint_api import WaypointApiServer
 
 logger = logging.getLogger(__name__)
 
@@ -403,8 +437,9 @@ MISSION_START_RESOLVE_FALLBACK_S: Final[float] = tuning.real(
 #: cost of the retry directly: a re-fire restarts the WHOLE trigger run
 #: from row 1, re-pressing every channel again -- "once per channel per
 #: take... no repeats" (user, 2026-11-29). Now that each press is
-#: followed by an explicit release (`controls-to-petrovich.md`/
-#: `controls-to-player.md`, `wait_s(0.5)` rows) and `blind_write` makes
+#: followed by an explicit release (then `controls-to-petrovich.md`/
+#: `controls-to-player.md`, `wait_s(0.5)` rows; `config/rules/
+#: switches.lua` since 2026-12-15) and `blind_write` makes
 #: the press itself independent of the readback, a single fire is
 #: reliable on its own and the retry is both unnecessary and the thing
 #: causing repeats -- removed outright, not widened.
@@ -470,6 +505,43 @@ COMMAND_RESET_CONFIRM_TIMEOUT_S: Final[float] = tuning.real(
 _EXPECTED_AREA_HOLD_DEADLINE_S: Final[float] = (
     GLASS_BUDGET_PER_CYCLE_S + SCAN_CYCLE_PERIOD_S + 1.0
 )
+
+
+#: Mark elevation (user direction, 2026-12-13) -- how long a mark keeps
+#: asking DCS for its ground height before giving up (wall seconds). DCS
+#: answers about once a second, so this is many tries; past it the mark
+#: simply stays without a height rather than holding a terrain slot for
+#: the rest of the mission. Bookkeeping, not a behaviour tunable: it does
+#: not change what Petrovich sees, says or does.
+MARK_ELEVATION_GIVE_UP_S = 30.0
+
+
+@dataclass(frozen=True, slots=True)
+class PendingMarkHeight:
+    """One mark waiting for DCS's ground height: the mark entry as
+    written, its point rounded to the wire's whole metres, and when it
+    was first queued (wall clock, `MARK_ELEVATION_GIVE_UP_S`)."""
+
+    mark: Entry
+    point: tuple[int, int]
+    queued_wall: float
+
+
+@dataclass(frozen=True, slots=True)
+class PendingWaypointHeight:
+    """One waypoint waiting for DCS's ground height (`plans/waypoints/
+    plan.md` Stage 1) -- same relay as `PendingMarkHeight`. `generation`
+    is the `WaypointList` generation the waypoint belongs to: a request
+    from a list that has since been cleared or replaced is dropped, never
+    written into the new one."""
+
+    generation: int
+    index: int
+    point: tuple[int, int]
+    queued_wall: float
+
+
+PendingHeight = PendingMarkHeight | PendingWaypointHeight
 
 
 @dataclass
@@ -614,6 +686,20 @@ class ConsolePerceptionRunner:
     #: briefing`'s own wiring, the sole source of `mission_phase_tracker`
     #: since U4 removed the startup-time `--mission-understanding` path).
     mission_reading: MissionReading | None = None
+    #: `plans/waypoints/plan.md` (`[[BL-B143]]`) -- the mission waypoints
+    #: Petrovich holds as reference points. **Preserved across a mission
+    #: reset** (`reset_for_new_mission` passes it back in): the waypoint
+    #: listener holds this same object, so a fresh one would leave the
+    #: listener writing into a list nothing reads. A mission start clears
+    #: it explicitly instead (`_clear_waypoints_for_mission_start`).
+    waypoints: WaypointList = field(default_factory=WaypointList)
+    #: Whether this mission's waypoint list has been set since the last
+    #: mission start -- by the `.miz` route (`_load_route_waypoints`) or by
+    #: MI's delete/set (`_on_waypoints_changed`, the listener thread; a
+    #: single bool store). Once set, a later reading update never
+    #: overwrites what the pilot sent. Not preserved: a reset makes it
+    #: `False` again.
+    waypoints_set_this_mission: bool = False
     #: The `perception.gaze.ScanPlan` this poll resolved (`_active_gaze`) --
     #: `FREE_SCAN_PLAN` until the first poll runs. A read, not new state:
     #: `run_once` already computes this every poll to hand it to
@@ -825,6 +911,13 @@ class ConsolePerceptionRunner:
     #: the decision.
     optic: Optic = UNAIDED_OPTIC
 
+    #: Which crew station's cockpit mask this poll's naked-eye source
+    #: used (`[[BL-B123]]`), kept visible the same way `optic` is above --
+    #: `run_once`'s own `expected-area-look` evidence check and
+    #: `--eyesight-view`'s rear-cutoff readout both read this rather than
+    #: re-deriving it from `seat`.
+    station: str = STATION_CO_PILOT
+
     #: `plans/dcs-driven-los/plan.md` (X-B29) -- the `(hour, fov_half_deg)`
     #: pair last actually pushed via `POST /command/look_direction`, or
     #: `None` before the first poll. "Pushed on change" (plan SS9b) is
@@ -862,6 +955,33 @@ class ConsolePerceptionRunner:
         default_factory=dict, init=False, repr=False
     )
     _terrain_seq: int = field(default=0, init=False, repr=False)
+
+    #: Mark elevation (user direction, 2026-12-13): marks still waiting
+    #: for DCS's own ground height, oldest first. Each poll their points
+    #: ride after the flight law's own grid on the same terrain-points
+    #: send (`_compose_and_relay_terrain`); `_terrain_mark_sent` remembers
+    #: which marks went out under which `seq` (same ring as
+    #: `_terrain_sent`), and answered heights land in
+    #: `_mark_heights_answered` until `_apply_mark_elevations` writes them
+    #: into mission memory. All three are `default_factory` fields, so a
+    #: mission reset's `__init__` re-run clears them -- a pending mark from
+    #: the previous mission must never be written into the next one.
+    _mark_heights_pending: list[PendingHeight] = field(
+        default_factory=list, init=False, repr=False
+    )
+    #: Where `queue_mark_elevation` drops new requests. A mark can be set
+    #: from the REPL thread as well as the poll thread, and only the poll
+    #: thread touches `_mark_heights_pending`; `deque.append`/`popleft`
+    #: are atomic, so this hand-off needs no lock.
+    _mark_heights_incoming: deque[PendingHeight] = field(
+        default_factory=deque, init=False, repr=False
+    )
+    _terrain_mark_sent: dict[int, tuple[PendingHeight, ...]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    _mark_heights_answered: list[tuple[PendingHeight, float]] = field(
+        default_factory=list, init=False, repr=False
+    )
 
     #: R1-b (`plans/flight-lift-vector/performance-m3.md`, finding 2) --
     #: `GET /line_of_sight/latest` is fetched by two independent call
@@ -1101,6 +1221,9 @@ class ConsolePerceptionRunner:
             command_reset_unconfirmed_since_wall=self.command_reset_unconfirmed_since_wall,
             command_reset_warned=self.command_reset_warned,
             command_seq=self.command_seq,
+            # `plans/waypoints/plan.md` -- the listener holds this object;
+            # the mission start clears it instead of replacing it.
+            waypoints=self.waypoints,
         )
         self._last_look_direction = None
         self._last_scan_command_t_sim = None
@@ -1122,7 +1245,9 @@ class ConsolePerceptionRunner:
         # restart).
         self._los_cache = None
 
-    def run_once(self, *, flying: bool = False) -> list[Observation]:
+    def run_once(
+        self, *, flying: bool = False, seat: Literal["pilot", "copilot"] = "copilot"
+    ) -> list[Observation]:
         """Poll ownship telemetry once, poll every source for observations
         as of that telemetry's `t_sim`, ingest+tick them into `store`, and
         print one minimal contact/observation-count line. Returns an empty
@@ -1150,7 +1275,18 @@ class ConsolePerceptionRunner:
         Naked-eye scanning/contact/threat calls continue unaffected (A5,
         settled); only binoculars/the 9K113 are denied. Defaults
         `False`, a true no-op for every pre-existing caller (test
-        fixtures included)."""
+        fixtures included).
+
+        `seat` (`[[BL-B123]]` Stage 3, U4 = yes) is `CrewConsole.
+        current_crew_state().seat`, read by the caller the same way
+        `flying` is. Widens the pre-existing sight-not-ready cap just
+        below (`not head_will_be_free`) to also fire whenever `seat !=
+        "copilot"` -- caps a chosen sight tier to `BINOCULAR_OPTIC`, not
+        `UNAIDED_OPTIC`, so binoculars stay available in the pilot seat
+        when not flying. The `flying` clamp above is unchanged and still
+        runs after this cap, so flying in either seat remains naked-eye
+        only. Defaults `"copilot"`, a true no-op for every pre-existing
+        caller."""
         telemetry = self.aircraft_client.get_telemetry_latest()
         if telemetry is None:
             return []
@@ -1473,7 +1609,10 @@ class ConsolePerceptionRunner:
                 SIGHT_WIDE_OPTIC,
                 SIGHT_NARROW_OPTIC,
             )
-            and not head_will_be_free
+            # `[[BL-B123]]` Stage 3 (U4 = yes): the sight is also
+            # unreachable outside the copilot seat -- widened here, not a
+            # second clamp, so binoculars (not naked-eye) remain the cap.
+            and (not head_will_be_free or seat != "copilot")
         ):
             optic_decision = replace(optic_decision, optic=BINOCULAR_OPTIC)
         # BL-16 (U6, answered 2026-11-18: "no optics while Petrovich
@@ -1486,6 +1625,7 @@ class ConsolePerceptionRunner:
         if flying and optic_decision.optic is not UNAIDED_OPTIC:
             optic_decision = replace(optic_decision, optic=UNAIDED_OPTIC)
         self.optic = optic_decision.optic
+        self.station = STATION_PILOT if seat == "pilot" else STATION_CO_PILOT
         is_sight_tier = optic_decision.optic in (SIGHT_WIDE_OPTIC, SIGHT_NARROW_OPTIC)
         # `plans/9k113-sight/plan.md` §15a: `last_t_sim` still holds the
         # *previous* poll's own `t_sim` here (it is updated later in this
@@ -1555,6 +1695,7 @@ class ConsolePerceptionRunner:
             # `[[BL-B124]]` Stage 4 -- resolves `source.light_factor`
             # against *this* poll's already-decided `optic_decision.optic`.
             sun_elevation_deg=sun_elevation_deg,
+            station=self.station,
         )
         if updated_optic_state is not None:
             self.optic_state = updated_optic_state
@@ -1591,7 +1732,10 @@ class ConsolePerceptionRunner:
         # `record()`/`from_percept()`), never a live callback into
         # world-model.
         self.store.tick(
-            ownship.t_sim, ownship=ownship, group_trace_sink=self.group_trace_sink
+            ownship.t_sim,
+            ownship=ownship,
+            station=self.station,
+            group_trace_sink=self.group_trace_sink,
         )
         self.tasks.tick(self.store, ownship.t_sim)
         # `plans/expected-area-look/plan.md` Pass 2 -- once per poll,
@@ -1668,11 +1812,16 @@ def _active_gaze(
     it has nothing for this function to steer by.
 
     **Unaffected by `watch_contact` tasks** (`plans/watch-as-standing-mode/
-    plan.md`) -- the `kind == "scan_area"` check above already excludes
-    them, and a `watch_contact` task's `area` is `None` regardless (`belief.
-    tasks.PendingIntent`'s own docstring), so gaze and watch can be
-    commanded independently and coexist without this function needing to
-    know a second kind exists.
+    plan.md`) -- the loop below steers only by `scan_area` and
+    `scan_point` tasks and skips every other kind, so gaze and watch can
+    be commanded independently and coexist.
+
+    **A `scan_point` task** (look at one fixed world location, `belief.
+    tasks.PendingIntent.point`) resolves to a `fixed_look_at` the same way
+    the attack-run branch does, recomputed from this poll's ownship pose,
+    plus a `search_box` (`perception.gaze.scan_point_box`) for the
+    binocular sweep. It shares the "most recently created wins" rule with
+    `scan_area`, so a newer scan of either kind supersedes an older one.
 
     **Cones 2C sortie fix: honours any status except `"cancelled"`, not
     only `"pending"`.** `belief.tasks.TaskStore.tick` flips a `scan_area`
@@ -1733,7 +1882,34 @@ def _active_gaze(
                     elevation_deg=direction.elevation_deg,
                 )
     for task in reversed(tasks.tasks):
-        if task.kind != "scan_area" or task.status == "cancelled" or task.area is None:
+        if task.status == "cancelled":
+            continue
+        if task.kind == "scan_point":
+            # Look at one fixed world location: same conversion as the
+            # attack-run branch above, recomputed every poll so the look
+            # stays on the point while the aircraft turns. Competes with
+            # `scan_area` on recency -- the newer scan command wins. No
+            # ownship this poll -> nothing to steer by, skip it.
+            if task.point is None or ownship is None:
+                continue
+            observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
+            direction = alignment_direction(
+                observer,
+                task.point,
+                heading_true_deg=heading_true_deg,
+                pitch_deg=ownship.pitch_deg,
+            )
+            look = ScanPlan.fixed_look_at(
+                azimuth_deg=direction.azimuth_deg,
+                elevation_deg=direction.elevation_deg,
+            )
+            box = (
+                scan_point_box(observer, task.point, task.radius_m, heading_true_deg)
+                if task.radius_m is not None
+                else None
+            )
+            return replace(look, search_box=box)
+        if task.kind != "scan_area" or task.area is None:
             continue
         area = task.area
         if area.relative_sector is not None:
@@ -1807,6 +1983,16 @@ def _resolve_sector_scan(
       through unchanged, with no sector mechanism at all -- unaffected
       by this stage, same as every pre-Stage-1 caller."""
     if scan_plan.fixed_look is not None:
+        box = scan_plan.search_box
+        if box is not None:
+            # `scan_point`: only contacts inside the box (plus the usual
+            # half-binocular-field margin) may pull the binoculars off the
+            # box sweep. Heading-relative centre against body-relative
+            # believed azimuth -- the same approximation every named
+            # sector's wedge already makes.
+            half = box.half_width_deg + _SECTOR_MARGIN_DEG
+            wedge = (box.center_azimuth_deg - half, box.center_azimuth_deg + half)
+            return scan_plan, SCAN_CYCLE_PERIOD_S, wedge, 1
         return scan_plan, SCAN_CYCLE_PERIOD_S, None, 1
 
     if scan_plan.commanded_sector is not None:
@@ -2130,7 +2316,7 @@ def _resolve_expected_area_checks(
         )
 
         inside_mask = is_visible(
-            COCKPIT_MASKS[STATION_CO_PILOT], a_look.azimuth_deg, a_look.elevation_deg
+            COCKPIT_MASKS[runner.station], a_look.azimuth_deg, a_look.elevation_deg
         )
 
         profile = profile_for(a.last_class_raw)
@@ -2383,20 +2569,31 @@ def _search_sweep(
     geometry), but a binocular aim is a body-relative direction like any
     other (`perception.gaze.Gaze.center_azimuth_deg`'s own convention), so
     pitch and bank have to be applied before this leaves the function --
-    `_to_body_relative_steps`'s own docstring has the conversion."""
-    if scan_plan.commanded_sector is None:
-        return []
-    center_deg, half_width_deg = SECTOR_WEDGE_DEG[scan_plan.commanded_sector]
-    near_m, far_m = _SEARCH_BAND_M
+    `_to_body_relative_steps`'s own docstring has the conversion.
+
+    **A `scan_point` box (`ScanPlan.search_box`) is swept the same way**,
+    with the box's own centre, half-width and range band in place of a
+    named sector's, and the height above the point (not AGL under
+    ownship) setting each band's depression."""
     fov_full_width_deg = (BINOCULAR_OPTIC.fov_half_angle_deg or 0.0) * 2.0
     if fov_full_width_deg <= 0.0:
+        return []
+    box = scan_plan.search_box
+    if box is not None:
+        center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
+        near_m, far_m, height_m = box.near_m, box.far_m, box.height_m
+    elif scan_plan.commanded_sector is not None:
+        center_deg, half_width_deg = SECTOR_WEDGE_DEG[scan_plan.commanded_sector]
+        near_m, far_m = _SEARCH_BAND_M
+        height_m = max(ownship.alt_agl_m, 0.0)
+    else:
         return []
     steps = search_pattern(
         center_azimuth_deg=center_deg,
         sector_half_width_deg=half_width_deg,
         near_m=near_m,
         far_m=far_m,
-        altitude_agl_m=max(ownship.alt_agl_m, 0.0),
+        altitude_agl_m=height_m,
         fov_full_width_deg=fov_full_width_deg,
     )
     return _to_body_relative_steps(steps, ownship)
@@ -2631,10 +2828,27 @@ def _sight_point_sweep(
     bounded_look` already gives an empty `steps` sequence."""
     if bounded_look is None:
         return []
+    if bounded_look.point is not None and bounded_look.radius_m is not None:
+        # Ground-point box (`BoundedSightLook.point`): rebuilt every poll
+        # from the current pose, the same box `_search_sweep` gives the
+        # binoculars for a `scan_point` task.
+        box = scan_point_box(
+            GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m),
+            bounded_look.point,
+            bounded_look.radius_m,
+            ownship.heading_true_deg,
+        )
+        center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
+        near_m, far_m, height_m = box.near_m, box.far_m, box.height_m
+    else:
+        center_deg, half_width_deg = (
+            bounded_look.center_azimuth_deg,
+            bounded_look.half_width_deg,
+        )
+        near_m, far_m = bounded_look.near_m, bounded_look.far_m
+        height_m = max(ownship.alt_agl_m, 0.0)
     regard = SIGHT_WIDE_OPTIC.regard_azimuth_half_deg or 0.0
-    in_span, _ = _split_sector_by_regard(
-        bounded_look.center_azimuth_deg, bounded_look.half_width_deg, regard
-    )
+    in_span, _ = _split_sector_by_regard(center_deg, half_width_deg, regard)
     if in_span is None:
         return []
     in_center_deg, in_half_width_deg = in_span
@@ -2644,9 +2858,9 @@ def _sight_point_sweep(
     steps = search_pattern(
         center_azimuth_deg=in_center_deg,
         sector_half_width_deg=in_half_width_deg,
-        near_m=bounded_look.near_m,
-        far_m=bounded_look.far_m,
-        altitude_agl_m=max(ownship.alt_agl_m, 0.0),
+        near_m=near_m,
+        far_m=far_m,
+        altitude_agl_m=height_m,
         fov_full_width_deg=fov_full_width_deg,
         max_half_width_deg=regard,
     )
@@ -2839,6 +3053,7 @@ def _apply_active_gaze(
     sight_head_body_az_deg: float | None = None,
     sight_head_body_el_deg: float | None = None,
     sun_elevation_deg: float | None = None,
+    station: str = STATION_CO_PILOT,
 ) -> OpticState | None:
     """Assigns the resolved scan plan and optic onto whichever `sources`
     entry is a `NakedEyePerceptionSource` -- a true no-op for every other
@@ -2891,7 +3106,13 @@ def _apply_active_gaze(
     Also assigns `source.gaze_centre_elevation_deg` (`[[BL-B67]]` Stage 2)
     -- `sight_cone.azimuth_deg`'s own missing elevation sibling, from the
     same `actual_aim_elevation_deg` read, same `sight_cone is not None`
-    guard."""
+    guard.
+
+    `station` (`[[BL-B123]]`) is assigned onto `source.station` in the
+    same loop as `source.optic` below -- which crew station's cockpit
+    mask the naked-eye channel's `check_visibility` call applies this
+    poll. Defaults to `STATION_CO_PILOT`, a true no-op for every
+    pre-existing caller."""
     resolved_plan = scan_plan if scan_plan is not None else _active_gaze(tasks)
     optic = decision.optic if decision is not None else UNAIDED_OPTIC
     updated_state = optic_state
@@ -3016,6 +3237,7 @@ def _apply_active_gaze(
             source.gaze_centre_elevation_deg = gaze_centre_elevation_deg
             source.suppressed_until_sim = suppressed_until_sim
             source.light_factor = light_factor
+            source.station = station
     return updated_state
 
 
@@ -3229,7 +3451,7 @@ def _render_eyesight_frame(
     ownship = runner.last_ownship_state
     observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
     gaze = _resolve_active_gaze(runner)
-    rear_cutoff_deg = COCKPIT_MASKS[STATION_CO_PILOT].rear_cutoff_deg
+    rear_cutoff_deg = COCKPIT_MASKS[runner.station].rear_cutoff_deg
     return render_eyesight_frame(
         gaze=gaze,
         optic_name=runner.optic.name,
@@ -3879,7 +4101,12 @@ def _maybe_start_mission_briefing(
     A no-op when `mission_reading_client is None` (`--mission-
     interpreter-url` omitted) -- `runner.briefing_state`/`mission_
     reading` are left exactly as whatever already set them (`_reset_
-    mission_state`'s `__init__` re-run, or the process-start default)."""
+    mission_state`'s `__init__` re-run, or the process-start default).
+
+    The waypoint list is cleared first, with or without an MI client
+    (`plans/waypoints/plan.md`): before the route fetch this call starts,
+    so the `.miz` route that fetch returns is what loads next."""
+    _clear_waypoints_for_mission_start(runner)
     if mission_reading_client is None:
         return
     event_key_raw = event.get("mission_key")
@@ -3964,6 +4191,7 @@ def _advance_mission_briefing(
     runner.briefing_state = new_state
     runner.mission_reading = new_reading
     _dispatch_briefing_events(mission_reading_client, crew_console, events)
+    _load_route_waypoints(runner, new_reading)
     if new_reading is not None and (
         runner.mission_phase_tracker is None
         or runner.mission_phase_tracker.data.route != new_reading.route
@@ -4666,6 +4894,212 @@ def _apply_ai_pilot_wheel_goal(
 #: posture as `MAX_PROBE_POINTS`'s own protocol-constant status).
 _TERRAIN_SENT_KEEP = 8
 
+#: `aircraft-layer`'s `POST /command/terrain_points` coordinate bound
+#: (`api.server._TERRAIN_POINTS_COORD_ABS_MAX`) -- a protocol constant,
+#: duplicated across the subproject boundary like `MAX_TERRAIN_POINTS`.
+_TERRAIN_COORD_ABS_MAX = 2_000_000
+
+
+def queue_mark_elevation(runner: ConsolePerceptionRunner, mark: Entry) -> None:
+    """Ask DCS for a just-written mark's ground height (user direction,
+    2026-12-13). The mark is already in mission memory and already read
+    back; its height is added later, when DCS answers
+    (`_apply_mark_elevations`). Does nothing for an entry without a
+    position."""
+    if mark.pos is None:
+        return
+    runner._mark_heights_incoming.append(
+        PendingMarkHeight(
+            mark=mark,
+            point=(round(mark.pos.x), round(mark.pos.z)),
+            queued_wall=time.time(),
+        )
+    )
+
+
+def queue_waypoint_elevations(runner: ConsolePerceptionRunner) -> None:
+    """Ask DCS for the ground height of every waypoint in the list as it
+    now stands (`plans/waypoints/plan.md` Stage 1) -- same relay as marks,
+    tagged with the list's generation so an answer for a replaced list is
+    never written into the new one. Safe from the listener thread: it
+    only appends to `_mark_heights_incoming` (see that field)."""
+    generation, points = runner.waypoints.snapshot()
+    now_wall = time.time()
+    for point in points:
+        runner._mark_heights_incoming.append(
+            PendingWaypointHeight(
+                generation=generation,
+                index=point.index,
+                point=(round(point.x), round(point.z)),
+                queued_wall=now_wall,
+            )
+        )
+
+
+def _clear_waypoints_for_mission_start(runner: ConsolePerceptionRunner) -> None:
+    """A DCS mission (re)start (`plans/waypoints/plan.md` amendment 2, Q3:
+    *"clear at restart"*): empty the list before the route fetch starts,
+    so a slow or absent MI never leaves the previous mission's waypoints
+    in place. The `.miz` route is loaded again when it arrives
+    (`_load_route_waypoints`)."""
+    runner.waypoints.clear()
+    runner.waypoints_set_this_mission = False
+    logger.info("waypoints: cleared at mission start")
+
+
+def _load_route_waypoints(
+    runner: ConsolePerceptionRunner, reading: MissionReading | None
+) -> None:
+    """Load the `.miz` route as WP0..n once per mission start, when the
+    reading first carries one (amendment 3, answer 2). Never after the
+    pilot's Send has set the list, and never twice: a full reading that
+    arrives after the route must not overwrite a sent list."""
+    if runner.waypoints_set_this_mission or reading is None or not reading.route:
+        return
+    runner.waypoints.set_all(waypoints_from_route(reading.route))
+    runner.waypoints_set_this_mission = True
+    queue_waypoint_elevations(runner)
+    logger.info(
+        "waypoints: %d loaded from the mission route (key %s)",
+        runner.waypoints.count(),
+        reading.key,
+    )
+
+
+def _on_waypoints_changed(
+    runner: ConsolePerceptionRunner,
+    op: str,
+    generation: int,
+    count: int,
+    *,
+    console: CrewConsole | None = None,
+) -> None:
+    """`WaypointApiServer.on_change` -- runs on the listener thread after
+    MI's delete or set (the pilot's Send). Marks the list as set for this
+    mission, so the `.miz` route never overwrites it, and asks DCS for the
+    new points' ground heights. After the set (the second half of a Send)
+    it queues "Commander, new waypoints received." on `console`, spoken
+    by the poll thread once the intercom is open (amendment 4; this
+    replaces amendment 2's Q2 "nothing").
+
+    Only when `generation` is still the list's own: a mission start that
+    cleared the list between MI's write and this callback has already
+    moved on, and marking that new mission as "set" would stop its `.miz`
+    route from ever loading."""
+    current_generation, _ = runner.waypoints.snapshot()
+    if generation != current_generation:
+        logger.info("waypoints: %s from MI superseded by a mission start, ignored", op)
+        return
+    runner.waypoints_set_this_mission = True
+    if op == "set":
+        queue_waypoint_elevations(runner)
+        if console is not None:
+            console.waypoints_received_pending = True
+    logger.info(
+        "waypoints: %s from MI, %d point(s), generation %d", op, count, generation
+    )
+
+
+def _pending_mark_heights_to_send(
+    runner: ConsolePerceptionRunner, free_slots: int, now_wall: float
+) -> tuple[PendingHeight, ...]:
+    """Drops marks and waypoints that have asked longer than
+    `MARK_ELEVATION_GIVE_UP_S`, and waypoints whose list has since been
+    cleared or replaced, then returns the oldest pending requests that fit
+    in `free_slots`. A request stays pending (and is re-sent every poll)
+    until its answer is written or it gives up -- one send can be lost, the
+    next one carries it."""
+    incoming = runner._mark_heights_incoming
+    while incoming:
+        request = incoming.popleft()
+        x, z = request.point
+        # The collector refuses the WHOLE terrain-points post if any one
+        # point is out of bounds -- a bad mark must never cost the flight
+        # law its grid.
+        if abs(x) > _TERRAIN_COORD_ABS_MAX or abs(z) > _TERRAIN_COORD_ABS_MAX:
+            continue
+        runner._mark_heights_pending.append(request)
+    pending = runner._mark_heights_pending
+    current_generation, _ = runner.waypoints.snapshot()
+    kept: list[PendingHeight] = []
+    for request in pending:
+        if (
+            isinstance(request, PendingWaypointHeight)
+            and request.generation != current_generation
+        ):
+            continue
+        if now_wall - request.queued_wall > MARK_ELEVATION_GIVE_UP_S:
+            logger.info(
+                "%s: no DCS ground height within %.0f s, left without one",
+                _pending_height_name(request),
+                MARK_ELEVATION_GIVE_UP_S,
+            )
+            continue
+        kept.append(request)
+    runner._mark_heights_pending = kept
+    return tuple(kept[: max(free_slots, 0)])
+
+
+def _pending_height_name(request: PendingHeight) -> str:
+    if isinstance(request, PendingWaypointHeight):
+        return f"waypoint {request.index}"
+    return f"mark {getattr(request.mark.payload, 'index', '?')}"
+
+
+def _collect_mark_heights(
+    runner: ConsolePerceptionRunner,
+    sent: tuple[PendingHeight, ...],
+    heights: list[object],
+) -> None:
+    """Joins the answer's heights past the flight grid back to the marks
+    sent under the same `seq`, index by index. A missing or non-finite
+    height (the Hook's "unknown") leaves that mark pending for the next
+    try. An answered mark leaves the pending list and is queued for
+    `_apply_mark_elevations`."""
+    for request, height in zip(sent, heights):
+        if request not in runner._mark_heights_pending:
+            continue
+        if (
+            height is None
+            or isinstance(height, bool)
+            or not isinstance(height, (int, float))
+            or not math.isfinite(height)
+        ):
+            continue
+        runner._mark_heights_pending.remove(request)
+        runner._mark_heights_answered.append((request, float(height)))
+
+
+def _apply_mark_elevations(
+    runner: ConsolePerceptionRunner, memory: MissionMemory
+) -> None:
+    """Writes every answered mark height into mission memory
+    (`marks.add_mark_elevation`: a replacement mark, same index, that
+    strikes the original), and every answered waypoint height into
+    `runner.waypoints` (`WaypointList.set_ground_height`, which refuses a
+    stale generation or an implausible height). Runs on the poll thread,
+    after the terrain answer was read."""
+    answered = runner._mark_heights_answered
+    runner._mark_heights_answered = []
+    for request, height in answered:
+        if isinstance(request, PendingWaypointHeight):
+            if not runner.waypoints.set_ground_height(
+                request.generation, request.index, height
+            ):
+                logger.info(
+                    "waypoint %d: DCS ground height %.1f m not written "
+                    "(list changed or height implausible)",
+                    request.index,
+                    height,
+                )
+            continue
+        if marks.add_mark_elevation(memory, request.mark, height) is None:
+            logger.warning(
+                "mark %s: DCS ground height %.1f m not written",
+                getattr(request.mark.payload, "index", "?"),
+                height,
+            )
+
 
 def _compose_and_relay_terrain(
     runner: ConsolePerceptionRunner,
@@ -4706,8 +5140,21 @@ def _compose_and_relay_terrain(
     while len(runner._terrain_sent) > _TERRAIN_SENT_KEEP:
         del runner._terrain_sent[min(runner._terrain_sent)]
 
+    # Mark elevation (2026-12-13) -- pending marks ride AFTER the flight
+    # law's own points, in the slots the grid leaves free. `grid` itself
+    # keeps only the law's points, so `build_terrain_relay`'s index-wise
+    # zip stops before them and the law never reads a mark as ground ahead.
+    mark_requests = _pending_mark_heights_to_send(
+        runner, MAX_TERRAIN_POINTS - len(grid.points), time.time()
+    )
+    runner._terrain_mark_sent[grid.seq] = mark_requests
+    while len(runner._terrain_mark_sent) > _TERRAIN_SENT_KEEP:
+        del runner._terrain_mark_sent[min(runner._terrain_mark_sent)]
+
     try:
-        aircraft_client.post_terrain_points(grid.seq, grid.points)
+        aircraft_client.post_terrain_points(
+            grid.seq, grid.points + tuple(r.point for r in mark_requests)
+        )
     except AircraftLayerError:
         logger.warning("terrain-points push failed (continuing)", exc_info=True)
 
@@ -4724,6 +5171,12 @@ def _compose_and_relay_terrain(
     heights = terrain_answer.get("heights")
     if not isinstance(heights, list):
         return ""
+    if answered_grid is not None:
+        _collect_mark_heights(
+            runner,
+            runner._terrain_mark_sent.get(answer_seq, ()),
+            heights[len(answered_grid.points) :],
+        )
     received_wall = los.get("received_wall_clock_s")
     if (
         isinstance(received_wall, bool)
@@ -5280,40 +5733,16 @@ def _reroll_run_logs(
     return trace_writer, belief_truth_writer, slew_trace_writer
 
 
-#: `plans/set-mark/plan.md` Stage 5 -- NATO phonetic alphabet word ->
-#: letter, for `mark.snail`'s own `letter1`/`letter2` (the Lua grammar's
-#: `<letter1:alpha|bravo|...|zulu>` word-set slot returns the matched
-#: *word*, never a letter -- this table is the one place that mapping
-#: happens; `mission_memory.mark_geometry.resolve_snail` itself knows
-#: nothing about phonetic spelling, see its own docstring).
-_PHONETIC_ALPHABET: dict[str, str] = {
-    "alpha": "A",
-    "bravo": "B",
-    "charlie": "C",
-    "delta": "D",
-    "echo": "E",
-    "foxtrot": "F",
-    "golf": "G",
-    "hotel": "H",
-    "india": "I",
-    "juliett": "J",
-    "kilo": "K",
-    "lima": "L",
-    "mike": "M",
-    "november": "N",
-    "oscar": "O",
-    "papa": "P",
-    "quebec": "Q",
-    "romeo": "R",
-    "sierra": "S",
-    "tango": "T",
-    "uniform": "U",
-    "victor": "V",
-    "whiskey": "W",
-    "xray": "X",
-    "yankee": "Y",
-    "zulu": "Z",
-}
+def _snail_letter(value: str) -> str | None:
+    """`mark.snail`'s `letter1`/`letter2` as one upper-case A-Z letter,
+    else `None`. The spoken spelling-alphabet word is mapped onto its
+    letter by audio-adapter's `<name:IRSA>` named word set
+    (`rule_patterns.NAMED_WORD_SETS`), so a rule passes `s.letter1`
+    straight through; a rule may equally pass a literal letter."""
+    letter = value.strip().upper()
+    if len(letter) == 1 and "A" <= letter <= "Z":
+        return letter
+    return None
 
 
 def _mark_now_sim(runner: ConsolePerceptionRunner) -> float:
@@ -5365,6 +5794,7 @@ def _mark_ops_fn(
             enrichment=runner.enrichment,
         )
         assert isinstance(entry.payload, MarkPayload)
+        queue_mark_elevation(runner, entry)
         return {"ok": True, "index": entry.payload.index}
 
     def _write_target(contact_id: str) -> dict[str, object]:
@@ -5382,6 +5812,7 @@ def _mark_ops_fn(
         if entry is None:
             return {"ok": False, "reason": "NO_SUCH_CONTACT"}
         assert isinstance(entry.payload, MarkPayload)
+        queue_mark_elevation(runner, entry)
         return {"ok": True, "index": entry.payload.index}
 
     def target() -> dict[str, object]:
@@ -5419,7 +5850,15 @@ def _mark_ops_fn(
     def from_mark(
         origin_index: int, bearing_deg: int, distance_m: int
     ) -> dict[str, object]:
-        origin = _origin_position(origin_index)
+        return _mark_offset_from(
+            _origin_position(origin_index), bearing_deg, distance_m
+        )
+
+    def _mark_offset_from(
+        origin: tuple[float, float] | None, bearing_deg: int, distance_m: int
+    ) -> dict[str, object]:
+        """The one offset-mark write `from_mark` and `from_waypoint` share
+        -- only the origin differs (a mark, or a mission waypoint)."""
         if origin is None or runner.world_model_conn is None or runner.theatre is None:
             return {"ok": False, "reason": "OFF_MAP"}
         region = load_only_region(runner.world_model_conn)
@@ -5447,15 +5886,22 @@ def _mark_ops_fn(
             enrichment=runner.enrichment,
         )
         assert isinstance(entry.payload, MarkPayload)
+        queue_mark_elevation(runner, entry)
         return {"ok": True, "index": entry.payload.index}
 
-    def from_waypoint(origin_index: int) -> dict[str, object]:
-        # D10 -- deferred to `[[BL-B143]]`; always this one reason.
-        return {"ok": False, "reason": "NO_WAYPOINTS"}
+    def from_waypoint(
+        origin_index: int, bearing_deg: int, distance_m: int
+    ) -> dict[str, object]:
+        """`[[BL-B143]]` -- "set mark from waypoint N, bearing B, D": the
+        same offset as `from_mark`, from the waypoint's `x`/`z`."""
+        waypoint = runner.waypoints.get(origin_index)
+        if waypoint is None:
+            return {"ok": False, "reason": "NO_SUCH_WAYPOINT"}
+        return _mark_offset_from((waypoint.x, waypoint.z), bearing_deg, distance_m)
 
-    def snail(letter1_word: str, letter2_word: str, digits: str) -> dict[str, object]:
-        letter1 = _PHONETIC_ALPHABET.get(letter1_word)
-        letter2 = _PHONETIC_ALPHABET.get(letter2_word)
+    def snail(letter1_in: str, letter2_in: str, digits: str) -> dict[str, object]:
+        letter1 = _snail_letter(letter1_in)
+        letter2 = _snail_letter(letter2_in)
         if (
             letter1 is None
             or letter2 is None
@@ -5489,7 +5935,77 @@ def _mark_ops_fn(
             enrichment=runner.enrichment,
         )
         assert isinstance(entry.payload, MarkPayload)
+        queue_mark_elevation(runner, entry)
         return {"ok": True, "index": entry.payload.index}
+
+    def fly_to(index: int) -> dict[str, object]:
+        """`[[BL-20]]` Stage 6's `mark.fly_to` closure -- resolves the
+        mark's own position (the one thing only `body.py` has, per the
+        import-direction wall) and hands it, with this poll's live
+        ownship, to `CrewConsole.fly_to_mark`. Has-controls is already
+        checked by the rule's own `"flight_control"` category gate
+        before this is ever reached."""
+        if runner.enrichment is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        position = _origin_position(index)
+        if position is None:
+            return {"ok": False, "reason": "NO_SUCH_MARK"}
+        return console.fly_to_mark(
+            index, position, runner.enrichment.ownship, _mark_now_sim(runner)
+        )
+
+    def add(x: int, z: int, label: str | None) -> dict[str, object]:
+        """`mark.add(coord, label)` -- a mark at a rule-given point, same
+        write and same DCS-height request as every spoken mark. Refuses a
+        point outside the loaded region (`"OFF_MAP"`)."""
+        if runner.world_model_conn is None or runner.theatre is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        region = load_only_region(runner.world_model_conn)
+        if region is None or not point_in_built_region(x, z, region):
+            return {"ok": False, "reason": "OFF_MAP"}
+        entry = marks.mark_point(
+            memory,
+            float(x),
+            float(z),
+            _mark_now_sim(runner),
+            theatre=runner.theatre,
+            phase=None,
+            enrichment=runner.enrichment,
+            label=label,
+        )
+        assert isinstance(entry.payload, MarkPayload)
+        queue_mark_elevation(runner, entry)
+        return {"ok": True, "index": entry.payload.index}
+
+    def get(index: int) -> dict[str, object]:
+        # Newest first: a mark that has received its DCS ground height is
+        # a replacement entry with the same index.
+        for entry in reversed(memory.entries):
+            if (
+                entry.kind == "mark"
+                and isinstance(entry.payload, MarkPayload)
+                and entry.payload.index == index
+                and entry.pos is not None
+            ):
+                return {
+                    "ok": True,
+                    "found": True,
+                    "index": index,
+                    "x": entry.pos.x,
+                    "z": entry.pos.z,
+                    "altitude": entry.pos.y,
+                    "label": entry.payload.label,
+                    "anchor": entry.payload.anchor,
+                }
+        return {"ok": True, "found": False}
+
+    def count() -> dict[str, object]:
+        indices = {
+            entry.payload.index
+            for entry in memory.entries
+            if entry.kind == "mark" and isinstance(entry.payload, MarkPayload)
+        }
+        return {"ok": True, "count": len(indices)}
 
     return MarkActionOps(
         here=here,
@@ -5499,7 +6015,66 @@ def _mark_ops_fn(
         from_mark=from_mark,
         from_waypoint=from_waypoint,
         snail=snail,
+        fly_to=fly_to,
+        add=add,
+        get=get,
+        count=count,
     )
+
+
+def _waypoint_ops_fn(
+    runner: ConsolePerceptionRunner, console: CrewConsole
+) -> WaypointActionOps:
+    """Builds `ActionContext.waypoint_ops` (`plans/waypoints/plan.md`
+    Stage 3, `[[BL-B143]]`) -- read-only closures over `runner.waypoints`,
+    read live on every call (the list is replaced by MI's Send and cleared
+    at every mission start). No write closure exists: only MI sets
+    waypoints."""
+
+    def get(index: int) -> dict[str, object]:
+        waypoint = runner.waypoints.get(index)
+        if waypoint is None:
+            return {"ok": True, "found": False}
+        return {
+            "ok": True,
+            "found": True,
+            "index": waypoint.index,
+            "x": waypoint.x,
+            "z": waypoint.z,
+            # DCS ground height under the waypoint -- the height a look
+            # aims at. The planned flight altitude is its own field.
+            "altitude": waypoint.ground_y,
+            "label": waypoint.label,
+            "planned_altitude_m": waypoint.altitude_m,
+            "planned_altitude_ref": waypoint.altitude_ref,
+            "speed_mps": waypoint.speed_mps,
+            "tot": waypoint.tot,
+            "notes": waypoint.notes,
+            "action": waypoint.action,
+        }
+
+    def count() -> dict[str, object]:
+        return {"ok": True, "count": runner.waypoints.count()}
+
+    def fly_to(index: int) -> dict[str, object]:
+        """Heading only, no auto-advance (`[[BL-B143]]`: next-waypoint
+        tracking is the pilot's job). The goal keeps this point even if
+        the list changes while it runs. Has-controls is the rule's own
+        `"flight_control"` gate."""
+        if runner.enrichment is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        waypoint = runner.waypoints.get(index)
+        if waypoint is None:
+            return {"ok": False, "reason": "NO_SUCH_WAYPOINT"}
+        return console.fly_to_mark(
+            index,
+            (waypoint.x, waypoint.z),
+            runner.enrichment.ownship,
+            _mark_now_sim(runner),
+            kind="waypoint",
+        )
+
+    return WaypointActionOps(get=get, count=count, fly_to=fly_to)
 
 
 def _run_brain_tool_fn(
@@ -5557,7 +6132,10 @@ def _lookup_memory_entry_fn(
                 index = int(handle[len("MARK_") :])
             except ValueError:
                 return None
-            for entry in memory.entries:
+            # Newest first: a mark that has received its DCS ground height
+            # is a replacement entry with the same index (`marks.
+            # add_mark_elevation`); the original it struck is history.
+            for entry in reversed(memory.entries):
                 if (
                     entry.kind == "mark"
                     and isinstance(entry.payload, MarkPayload)
@@ -6231,6 +6809,7 @@ def _run_crew_text_poll_loop(
     # already has.
     if rule_runtime is not None:
         rule_runtime.ctx.mark_ops = _mark_ops_fn(mission_memory, runner, crew_console)
+        rule_runtime.ctx.waypoint_ops = _waypoint_ops_fn(runner, crew_console)
     # `plans/brain-tool-calls/plan.md` D2 -- same seam, same reason: the
     # brain's tool loop reaches `crew_console` on the REPL/brain thread,
     # and `belief.tool_api.ToolContext` needs a live `MissionMemory` for
@@ -6394,7 +6973,11 @@ def _run_crew_text_poll_loop(
                 # `sight_lock_seen_before_poll` above already accepts:
                 # this poll's own flight-control dispatch (which could
                 # change it) has not run yet.
-                runner.run_once(flying=crew_console.current_crew_state().has_controls)
+                _crew_state_before_poll = crew_console.current_crew_state()
+                runner.run_once(
+                    flying=_crew_state_before_poll.has_controls,
+                    seat=_crew_state_before_poll.seat,
+                )
                 if runner.optic_state.point_clear_label is not None:
                     # `plans/9k113-scan-procedure/plan-stage2.md` -- a
                     # bounded `look <o'clock>`/`look <compass>` just
@@ -6710,6 +7293,12 @@ def _run_crew_text_poll_loop(
                             previous_flight_authority,
                             crew_console.flight_authority_state,
                         ):
+                            # `[[BL-20]]` D8 Co-moving Fields -- any
+                            # forced loss of the controls (an unpark mode
+                            # 1 physically cannot fly, Lua's own envelope
+                            # self-release) ends "fly to mark N" exactly
+                            # like "I have controls" does, same reasoning.
+                            crew_console.mark_flight_goal = None
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.CONTROLS_TO_PLAYER,
@@ -6734,8 +7323,8 @@ def _run_crew_text_poll_loop(
                             # to also open a 60 s re-fire window
                             # (`SAU_TAKEOVER_RETRY_WINDOW_S`). With each
                             # channel press now followed by an explicit
-                            # release (`controls-to-petrovich.md`'s own
-                            # `wait_s(0.5)` rows) and `blind_write` making
+                            # release (`config/rules/switches.lua`'s
+                            # `t.wait(0.5)` rows) and `blind_write` making
                             # the press independent of the readback, this
                             # single fire is reliable on its own -- a
                             # re-fire would now only ever re-press every
@@ -6765,6 +7354,9 @@ def _run_crew_text_poll_loop(
                                 runner.command_reset_epoch,
                                 runner.last_t_sim,
                             )
+                            # Mark elevation (2026-12-13) -- DCS heights the
+                            # terrain answer just carried for pending marks.
+                            _apply_mark_elevations(runner, mission_memory)
                             # BL-16 Stage 3b (section 3a) -- "a change
                             # into off in the same read" suppresses only
                             # the *accepted* half of this read's own
@@ -7153,11 +7745,41 @@ def _run_crew_text_poll_loop(
                         # request appended during this exact swap lands
                         # in the next poll's batch instead of being lost
                         # to an unconditional `= []` after the loop.
+                        # `plans/lua-trigger-rules/plan.md`: the rules
+                        # bound to every trigger fired since the last
+                        # poll, once per firing (E1), role read fresh so
+                        # a seat change is already seen (E2) -- before
+                        # the drain below, so a table they execute
+                        # starts this same poll. A trigger fired after
+                        # this point (ATGM actions) runs next poll.
+                        runner.effector_state, fired_triggers = (
+                            drain_fired_effector_triggers(runner.effector_state)
+                        )
+                        if crew_console.trigger_rule_runner is not None:
+                            for fired_trigger in fired_triggers:
+                                trigger_lines, trigger_error = (
+                                    crew_console.trigger_rule_runner(
+                                        fired_trigger.value,
+                                        crew_console.current_crew_state().seat,
+                                    )
+                                )
+                                crew_console.drain_effector_speech(
+                                    runner.last_t_sim, tuple(trigger_lines)
+                                )
+                                if trigger_error:
+                                    crew_console.action_file_error_pending = True
                         pending_writes, crew_console.pending_effector_writes = (
                             crew_console.pending_effector_writes,
                             [],
                         )
                         for pending_write in pending_writes:
+                            if isinstance(pending_write, EffectorTable):
+                                runner.effector_state = enqueue_effector_table(
+                                    runner.effector_state,
+                                    pending_write,
+                                    runner.last_t_sim,
+                                )
+                                continue
                             runner.effector_state = request_effector_write(
                                 runner.effector_state,
                                 pending_write.request_id,
@@ -7180,6 +7802,17 @@ def _run_crew_text_poll_loop(
                             aircraft_client,
                             effector_sequences_by_key,
                             effector_registry_entries,
+                            # `[[BL-B123]]` Stage 5 -- a *fresh* read, not
+                            # `_crew_state_before_poll` above: that one is
+                            # deliberately the previous poll's seat (the
+                            # `flying` clamp's own lag), but the
+                            # `SEAT_PILOT`/`SEAT_COPILOT` triggers just
+                            # fired a few lines up already reflect *this*
+                            # poll's own `parked_flight_state` update, and
+                            # the role lookup must agree with them or a
+                            # seat-change trigger fires the same poll its
+                            # own sequence file's role would not yet match.
+                            role=crew_console.current_crew_state().seat,
                         )
                         # `[[BL-B119]]`: whatever `advance_effectors` just
                         # reported as completed this poll (own rows
@@ -7276,6 +7909,9 @@ def _run_crew_text_poll_loop(
                             runner.last_t_sim, intercom_open=intercom_open
                         )
                         crew_console.drain_briefing_unable(
+                            runner.last_t_sim, intercom_open=intercom_open
+                        )
+                        crew_console.drain_waypoints_received(
                             runner.last_t_sim, intercom_open=intercom_open
                         )
                         runner.attack_run_state = crew_console.drain_attack_run(
@@ -7659,6 +8295,9 @@ def _run_crew_text_poll_loop(
                     # and now confirmed on, once the sight phase actually
                     # reaches `SIGHTING`.
                     crew_console.drain_pending_point_request(runner.last_t_sim)
+                    # `[[BL-20]]` D8 -- advances "fly to mark N", same
+                    # per-poll hook point.
+                    crew_console.drain_mark_flight(runner.last_t_sim)
                     # `plans/brain-layer/plan.md` D2 -- drains whatever
                     # `brain_client.poll_replies()` has decided since the
                     # last poll. A true no-op for NullBrainClient and
@@ -8533,6 +9172,22 @@ def main() -> None:
             "Defaults off, a true no-op when absent."
         ),
     )
+    parser.add_argument(
+        "--waypoint-api-host",
+        default=None,
+        help=(
+            "serve the waypoint API (DELETE/POST /waypoints, waypoint_api.py) "
+            "on this address, e.g. 0.0.0.0 for the LAN -- mission-interpreter's "
+            "Send writes the mission waypoints there (plans/waypoints/plan.md). "
+            "Default: off; Petrovich still loads the mission route's waypoints."
+        ),
+    )
+    parser.add_argument(
+        "--waypoint-api-port",
+        type=int,
+        default=WAYPOINT_API_DEFAULT_PORT,
+        help=f"waypoint API port (default: {WAYPOINT_API_DEFAULT_PORT})",
+    )
     args = parser.parse_args()
 
     # plans/configurable-constants/plan.md Stage 2: validate the override
@@ -8888,9 +9543,52 @@ def main() -> None:
     # iteration. `action_file_error_pending`/`enabled_rule_ids` are set
     # directly on `crew_console` here, not passed as constructor kwargs
     # above, for exactly this ordering reason.
+    # `plans/lua-trigger-rules/plan.md` Stage 3 -- `t.row`'s registry
+    # check and `effector.execute(t)`'s hand-off, built here beside
+    # `_request_effector_write` for the same reason (the registry lives
+    # here; `rules.*` never imports the engine). The table is queued
+    # through `crew_console` (buffer-then-commit), not enqueued here, so
+    # only the poll thread touches `effector_state`.
+    def _validate_effector_row(name: str, value_name: str) -> str | None:
+        effector_def = effector_registry_entries.get(name)
+        if effector_def is None:
+            return f"unknown effector {name!r}"
+        if value_name not in effector_def.values:
+            return f"effector {name!r} has no value {value_name!r}"
+        return None
+
+    def _request_effector_table(
+        specs: list[TableRowSpec], step_delay_s: float | None, label: str
+    ) -> str | None:
+        rows: list[Row] = [
+            WaitRow(wait_s=spec)
+            if isinstance(spec, float)
+            else SwitchRow(
+                condition=None,
+                effector=spec[0],
+                value=spec[1],
+                petrovich_says=spec[2],
+                comment="",
+            )
+            for spec in specs
+        ]
+        try:
+            table = make_effector_table(
+                rows, step_delay_s, label, effector_registry_entries
+            )
+        except ValueError as exc:
+            return f"effector.execute: {exc}"
+        crew_console.queue_effector_table(table)
+        return None
+
     rules_sandbox = RuleSandbox()
     rules_ctx = ActionContext(
-        console=crew_console, request_effector_write=_request_effector_write
+        console=crew_console,
+        request_effector_write=_request_effector_write,
+        validate_effector_row=_validate_effector_row,
+        request_effector_table=_request_effector_table,
+        now_sim=lambda: crew_runner.last_t_sim,
+        theatre=lambda: crew_runner.theatre,
     )
     rule_runtime = RuleRuntime(
         sandbox=rules_sandbox,
@@ -8910,6 +9608,14 @@ def main() -> None:
         return outcome.lines, outcome.error
 
     crew_console.rule_runner = _run_rule_token
+
+    def _run_trigger_rules(trigger: str, role: str) -> tuple[list[str], bool]:
+        outcome = run_trigger_handlers(
+            rule_runtime.rule_set, trigger, role, rule_runtime.sandbox
+        )
+        return outcome.lines, outcome.error
+
+    crew_console.trigger_rule_runner = _run_trigger_rules
     _push_rules(rule_runtime, audio_adapter_client, crew_console)
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -8948,6 +9654,18 @@ def main() -> None:
         ),
         daemon=True,
     )
+    # `plans/waypoints/plan.md` Stage 1 -- MI's Send writes the waypoint
+    # list here. Opened before the poll thread so a bind failure stops
+    # start-up with its own error rather than leaving a half-started crew.
+    if args.waypoint_api_host is not None:
+        WaypointApiServer(
+            crew_runner.waypoints,
+            host=args.waypoint_api_host,
+            port=args.waypoint_api_port,
+            on_change=lambda op, generation, count: _on_waypoints_changed(
+                crew_runner, op, generation, count, console=crew_console
+            ),
+        ).open()
     poll_thread.start()
     if said_log is not None:
 

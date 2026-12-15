@@ -62,3 +62,31 @@ def test_each_kind_of_mistake_is_reported(tmp_path: Path) -> None:
     assert "rule 'wrong_type': bad call to increment_heading()" in out
     assert "rule 'bad_category': when.speech: unknown category 'flying'" in out
     assert "rule 'no_switch': effector.write('no_such_switch', 'on')" in out
+
+
+def test_trigger_rule_mistakes_are_reported(tmp_path: Path) -> None:
+    # `plans/lua-trigger-rules/plan.md` Stage 3: a bad binding, a bad row,
+    # and a branch that only fails in mode 2 (plan check finding 1).
+    (tmp_path / "triggers.lua").write_text(
+        'when.trigger("no-such-trigger", "any", function() end)\n'
+        'when.trigger("seat-pilot", "any", function()\n'
+        "  local t = effector.sequence()\n"
+        '  t.row("no_such_switch", "on")\n'
+        "end)\n"
+        'when.trigger("seat-copilot", "any", function()\n'
+        '  effector.write("no_such_switch", "on")\n'
+        "end)\n"
+        'when.trigger("controls-to-player", "any", function()\n'
+        "  if param.flight_mode() == 2 then\n"
+        "    local x = nil + 1\n"
+        "  end\n"
+        "end)\n",
+        encoding="utf-8",
+    )
+    result = _check(tmp_path)
+    assert result.returncode == 1
+    out = result.stdout
+    assert "when.trigger: unknown trigger 'no-such-trigger'" in out
+    assert "trigger 'seat-pilot'" in out and "no_such_switch" in out and ":4:" in out
+    assert "trigger 'controls-to-player'" in out and "Petrovich mode 2" in out
+    assert "trigger 'seat-copilot': effector.write('no_such_switch', 'on')" in out

@@ -27,10 +27,20 @@ from pathlib import Path
 from typing import Any, Final, NoReturn
 
 from belief.crew_console import CrewConsole
+from belief.effector_sequences import EffectorTrigger
 from belief.speech import render_unable
-from rules.actions import MAX_SAY_LEN, Action, ActionContext
+from rules.actions import (
+    COORD_CONVERSIONS,
+    MAX_SAY_LEN,
+    PARAMS,
+    TABLE_STEP_DELAY_MAX_S,
+    TABLE_WAIT_MAX_S,
+    Action,
+    ActionContext,
+    TableRowSpec,
+)
 from rules.gates import GATE_REGISTRY
-from rules.loader import RawRegistration, RuleLoadError, load_rules
+from rules.loader import RawRegistration, RawTriggerBinding, RuleLoadError, load_rules
 from rules.sandbox import RuleBudgetExceeded, RuleRuntimeError, RuleSandbox
 
 logger = logging.getLogger(__name__)
@@ -94,6 +104,38 @@ class CompiledLuaRule:
     category: str
 
 
+@dataclass(frozen=True)
+class CompiledTriggerHandler:
+    """One `when.trigger(trigger, role, handler)` binding that loaded
+    cleanly (`plans/lua-trigger-rules/plan.md`). No id: nothing refers
+    to a trigger binding by id. `handler` takes no arguments (U7)."""
+
+    trigger: str
+    role: str
+    handler: Any
+    file: str
+
+
+@dataclass(frozen=True)
+class TriggerOutcome:
+    """What `run_trigger_handlers` hands back: the lines every bound
+    handler said, and `error=True` when any of them raised (the caller
+    announces "Action file error." once). A failing handler's own lines
+    are dropped, as `run_rule` drops them; tables it already executed
+    stay queued (BL-17: no rollback of side effects)."""
+
+    lines: list[str]
+    error: bool = False
+
+
+#: `when.trigger`'s role argument -- Petrovich's seat when the trigger
+#: fires, as a `.md` file's `petrovich-role` (U6), plus `any`.
+TRIGGER_ROLES: Final[frozenset[str]] = frozenset({"pilot", "copilot", "any"})
+#: Every trigger name a rule may bind -- the code's own trigger set
+#: today; custom triggers (U11) would add names here.
+TRIGGER_NAMES: Final[frozenset[str]] = frozenset(t.value for t in EffectorTrigger)
+
+
 class _SinkHolder:
     """The one mutable piece of per-dispatch state `say` needs, scoped to
     one `RuleSet` (so a reload's fresh `RuleSet` gets its own, and the
@@ -131,6 +173,9 @@ class RuleSet:
     #: identical rules/failures still compare equal in a test regardless
     #: of which `_SinkHolder` instance backs them.
     _sink_holder: _SinkHolder = field(repr=False, compare=False)
+    #: `when.trigger` bindings in load order -- file name, then the
+    #: order the file declares them (`plans/lua-trigger-rules/plan.md`).
+    trigger_handlers: tuple[CompiledTriggerHandler, ...] = ()
 
     def ids_and_pattern_lists(self) -> list[tuple[str, tuple[str, ...], str]]:
         """What `PUT /rules` sends -- `(id, patterns, category)` per
@@ -156,13 +201,23 @@ class RuleSet:
         registrations, load_failures = load_rules(
             rules_dir, sandbox, env_builder, RULE_LOAD_INSTRUCTION_BUDGET
         )
-        rules, dup_failures = _dedupe(registrations)
+        rules, dup_failures = _dedupe(
+            [reg for reg in registrations if isinstance(reg, RawRegistration)]
+        )
         failures = tuple(load_failures) + tuple(dup_failures)
+        trigger_handlers = tuple(
+            CompiledTriggerHandler(
+                trigger=reg.trigger, role=reg.role, handler=reg.handler, file=reg.file
+            )
+            for reg in registrations
+            if isinstance(reg, RawTriggerBinding)
+        )
         return cls(
             version=_version_of(rules),
             rules=rules,
             failures=failures,
             _sink_holder=sink_holder,
+            trigger_handlers=trigger_handlers,
         )
 
 
@@ -251,6 +306,14 @@ def _make_action_wrapper(
                 continue
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 reject(f"{param.name} must be a number, got {value!r}")
+            if param.kind == "real":
+                if not math.isfinite(value) or not (param.lo <= value <= param.hi):
+                    reject(
+                        f"{param.name} must be a finite number in "
+                        f"{param.lo}..{param.hi}, got {value!r}"
+                    )
+                args[param.name] = float(value)
+                continue
             if isinstance(value, float) and not math.isfinite(value):
                 # A rule's own arithmetic can produce `nan`/`inf` (e.g. a
                 # division by a slot-derived zero) with no stdlib needed --
@@ -328,7 +391,7 @@ def _coerce_patterns(value: object) -> tuple[str, ...] | None:
 def _build_when_table(
     sandbox: RuleSandbox,
     file_label: str,
-    registrations: list[RawRegistration],
+    registrations: list[RawRegistration | RawTriggerBinding],
     failures: list[RuleLoadError],
 ) -> Any:
     def speech(*args: object) -> None:
@@ -401,8 +464,59 @@ def _build_when_table(
             )
         )
 
+    def trigger(*args: object) -> None:
+        """`when.trigger(trigger, role, handler)` (`plans/lua-trigger-
+        rules/plan.md`). A bad call is a load error for this one binding
+        only, never the whole file -- `*args` for the same reason as
+        `speech` above."""
+        if len(args) != 3:
+            failures.append(
+                RuleLoadError(
+                    file_label,
+                    None,
+                    "when.trigger: expected 3 arguments (trigger, role, "
+                    f"handler), got {len(args)}",
+                )
+            )
+            return
+        trigger_name, role, handler = args
+        if not isinstance(trigger_name, str) or trigger_name not in TRIGGER_NAMES:
+            failures.append(
+                RuleLoadError(
+                    file_label,
+                    None,
+                    f"when.trigger: unknown trigger {trigger_name!r}",
+                )
+            )
+            return
+        if not isinstance(role, str) or role not in TRIGGER_ROLES:
+            failures.append(
+                RuleLoadError(
+                    file_label,
+                    None,
+                    f"when.trigger({trigger_name!r}): role must be pilot, "
+                    f"copilot or any, got {role!r}",
+                )
+            )
+            return
+        if not callable(handler):
+            failures.append(
+                RuleLoadError(
+                    file_label,
+                    None,
+                    f"when.trigger({trigger_name!r}): handler must be a function",
+                )
+            )
+            return
+        registrations.append(
+            RawTriggerBinding(
+                trigger=trigger_name, role=role, handler=handler, file=file_label
+            )
+        )
+
     when = sandbox.table()
     when["speech"] = speech
+    when["trigger"] = trigger
     return when
 
 
@@ -428,6 +542,211 @@ def _digits_readback(n: object) -> str:
     return CrewConsole._digit_readback(int(n))
 
 
+#: The Lua coordinate type (user direction, 2026-12-13): built from any
+#: of `coord.dcs(x, z)`, `coord.latlon(lat, lon)`, `coord.mgrs("37S CU
+#: 12345 67890")` or `coord.snail("37S CU 5-8-2")` (full reference, zone
+#: and band included) -- always held as DCS `x`/`z`; getters `c:dcs()` -> x, z; `c:latlon()` -> lat, lon;
+#: `c:mgrs()` -> "37S CU 12345 67890"; `c:snail(depth)` -> "37S CU 5-8-2".
+#: Conversions go through `actions.COORD_CONVERSIONS` (validated like any
+#: action, whole metres). Also rewraps `mark.add`/`mark.get`/`mark.count`
+#: so a rule passes and receives coordinate objects, never bare numbers:
+#: `mark.add(c [, label])` -> `{index}`; `mark.get(n)` -> `nil` or
+#: `{index, coord, altitude, label, anchor}`; `mark.count()` -> a number.
+#: Likewise rewraps `waypoint.get` -> `nil` or `{index, coord, altitude,
+#: label, planned_altitude_m, planned_altitude_ref, speed_mps, tot,
+#: notes, action}` and `waypoint.count` -> a number (`waypoint.fly_to`
+#: is unwrapped).
+#: Runs in the trusted runtime (`RuleSandbox.trusted_function`) because it
+#: needs `setmetatable`, which rule files do not get.
+_COORD_PRELUDE = """
+function(conv, mark, waypoint)
+  local Coord = {}
+  Coord.__index = Coord
+  Coord.__metatable = "coord"
+  local function round(v) return math.floor(v + 0.5) end
+  local function new(x, z)
+    if type(x) ~= "number" or type(z) ~= "number" or x ~= x or z ~= z then
+      error("coord.dcs(x, z) needs two numbers", 2)
+    end
+    return setmetatable({ x = x, z = z }, Coord)
+  end
+  function Coord:dcs() return self.x, self.z end
+  function Coord:latlon()
+    local r = conv.latlon(round(self.x), round(self.z))
+    return r.lat, r.lon
+  end
+  function Coord:mgrs() return conv.mgrs(round(self.x), round(self.z)).mgrs end
+  function Coord:snail(depth)
+    return conv.snail(round(self.x), round(self.z), depth).snail
+  end
+  local function from(r) return new(r.x, r.z) end
+  local api = {
+    dcs = new,
+    latlon = function(lat, lon) return from(conv.from_latlon(lat, lon)) end,
+    mgrs = function(ref) return from(conv.from_mgrs(ref)) end,
+    snail = function(ref) return from(conv.from_snail(ref)) end,
+  }
+  if mark ~= nil then
+    local raw_add, raw_get, raw_count = mark.add, mark.get, mark.count
+    mark.add = function(c, label)
+      if getmetatable(c) ~= "coord" then
+        error("mark.add(coord, label) needs a coordinate from coord.dcs()", 2)
+      end
+      return raw_add(round(c.x), round(c.z), label)
+    end
+    mark.get = function(index)
+      local r = raw_get(index)
+      if not r.found then return nil end
+      return {
+        index = r.index,
+        coord = new(r.x, r.z),
+        altitude = r.altitude,
+        label = r.label,
+        anchor = r.anchor,
+      }
+    end
+    mark.count = function() return raw_count().count end
+  end
+  if waypoint ~= nil then
+    local raw_get, raw_count = waypoint.get, waypoint.count
+    waypoint.get = function(index)
+      local r = raw_get(index)
+      if not r.found then return nil end
+      return {
+        index = r.index,
+        coord = new(r.x, r.z),
+        altitude = r.altitude,
+        label = r.label,
+        planned_altitude_m = r.planned_altitude_m,
+        planned_altitude_ref = r.planned_altitude_ref,
+        speed_mps = r.speed_mps,
+        tot = r.tot,
+        notes = r.notes,
+        action = r.action,
+      }
+    end
+    waypoint.count = function() return raw_count().count end
+  end
+  return api
+end
+"""
+
+
+#: `effector.sequence()` / `effector.execute(t)` (`plans/lua-trigger-
+#: rules/plan.md`). Trusted, like `_COORD_PRELUDE`, for `setmetatable`
+#: (the weak-keyed table that ties a `t` to its rows, so `execute` only
+#: accepts a table `sequence()` built). `t.row`/`t.wait` check each row
+#: as it is added, so a bad row is an error at the rule file's own line
+#: (`error(..., 2)`); `execute` copies nothing back to Lua and hands the
+#: rows to `submit`. Rows added to `t` after `execute(t)` are not in the
+#: table already queued.
+_SEQUENCE_PRELUDE = """
+function(validate, submit, wait_max, step_max)
+  local owned = setmetatable({}, { __mode = "k" })
+  local function bad_number(v, hi)
+    return type(v) ~= "number" or v ~= v or v < 0 or v > hi
+  end
+  local function sequence(opts)
+    local step = nil
+    if opts ~= nil then
+      if type(opts) ~= "table" then
+        error("effector.sequence{step_delay_s = n}: options must be a table", 2)
+      end
+      step = opts.step_delay_s
+      if step ~= nil and bad_number(step, step_max) then
+        error("effector.sequence: step_delay_s must be a number in 0.."
+          .. step_max, 2)
+      end
+    end
+    local rows = {}
+    local t = {}
+    function t.row(effector, value, says)
+      if says ~= nil and type(says) ~= "string" then
+        error("t.row(effector, value, says): says must be a string", 2)
+      end
+      local why = validate(effector, value)
+      if why ~= nil then error(why, 2) end
+      rows[#rows + 1] = { effector = effector, value = value, says = says or "" }
+    end
+    function t.wait(seconds)
+      if bad_number(seconds, wait_max) then
+        error("t.wait(seconds): seconds must be a number in 0.." .. wait_max, 2)
+      end
+      rows[#rows + 1] = { wait = seconds }
+    end
+    owned[t] = { rows = rows, step = step }
+    return t
+  end
+  local function execute(t)
+    local rec = owned[t]
+    if rec == nil then
+      error("effector.execute(t) needs a table from effector.sequence()", 2)
+    end
+    local why = submit(rec.rows, rec.step)
+    if why ~= nil then error(why, 2) end
+  end
+  return sequence, execute
+end
+"""
+
+
+def _make_sequence_api(
+    sandbox: RuleSandbox, ctx: ActionContext, file_label: str
+) -> tuple[Any, Any]:
+    """`(sequence, execute)` for one rule file -- per file so a queued
+    table carries the file's name for log lines."""
+
+    def validate(effector: object, value: object) -> str | None:
+        if not isinstance(effector, str) or not isinstance(value, str):
+            return "t.row(effector, value, says): effector and value must be strings"
+        if ctx.validate_effector_row is None:
+            return f"t.row: unknown effector {effector!r}"
+        why = ctx.validate_effector_row(effector, value)
+        return None if why is None else f"t.row: {why}"
+
+    def submit(rows: Any, step: object) -> str | None:
+        specs: list[TableRowSpec] = []
+        for i in range(1, len(rows) + 1):
+            row = rows[i]
+            wait = row["wait"]
+            if wait is not None:
+                specs.append(float(wait))
+                continue
+            effector, value, says = row["effector"], row["value"], row["says"]
+            if not (
+                isinstance(effector, str)
+                and isinstance(value, str)
+                and isinstance(says, str)
+            ):
+                return "effector.execute: malformed row"
+            specs.append((effector, value, says[:MAX_SAY_LEN]))
+        if not specs or ctx.request_effector_table is None:
+            return None
+        step_s = float(step) if isinstance(step, (int, float)) else None
+        return ctx.request_effector_table(specs, step_s, file_label)
+
+    install = sandbox.trusted_function(_SEQUENCE_PRELUDE)
+    sequence, execute = install(
+        validate, submit, TABLE_WAIT_MAX_S, TABLE_STEP_DELAY_MAX_S
+    )
+    return sequence, execute
+
+
+def _build_param_table(sandbox: RuleSandbox, ctx: ActionContext) -> Any:
+    """`param.<name>()` -- one reader per `actions.PARAMS` entry, each a
+    primitive or `nil`."""
+    table = sandbox.table()
+    for name, read in PARAMS.items():
+
+        def reader(*args: object, _name: str = name, _read: Any = read) -> Any:
+            if args:
+                raise RuleRuntimeError(f"param.{_name}() takes no arguments")
+            return _read(ctx)
+
+        table[name] = reader
+    return table
+
+
 def _make_env_builder(
     sandbox: RuleSandbox,
     action_namespaces: dict[str, tuple[Action, ...]],
@@ -441,15 +760,29 @@ def _make_env_builder(
     }
     for namespace, actions in action_namespaces.items():
         shared[namespace] = _build_action_table(sandbox, actions, ctx)
+    conversions = _build_action_table(sandbox, COORD_CONVERSIONS, ctx)
+    install = sandbox.trusted_function(_COORD_PRELUDE)
+    shared["coord"] = install(conversions, shared.get("mark"), shared.get("waypoint"))
+
+    shared["param"] = _build_param_table(sandbox, ctx)
+    effector_actions: Any = shared.get("effector")
 
     def env_builder(
         file_label: str,
-        registrations: list[RawRegistration],
+        registrations: list[RawRegistration | RawTriggerBinding],
         failures: list[RuleLoadError],
     ) -> Any:
         env = sandbox.base_env()
         for name, value in shared.items():
             env[name] = value
+        effector = sandbox.table()
+        if effector_actions is not None:
+            for key, action in effector_actions.items():
+                effector[key] = action
+        effector["sequence"], effector["execute"] = _make_sequence_api(
+            sandbox, ctx, file_label
+        )
+        env["effector"] = effector
         env["when"] = _build_when_table(sandbox, file_label, registrations, failures)
         return env
 
@@ -519,3 +852,48 @@ def run_rule(
     if error:
         return RuleOutcome(lines=[], error=True)
     return RuleOutcome(lines=lines, error=False)
+
+
+def run_trigger_handlers(
+    rule_set: RuleSet, trigger: str, role: str, sandbox: RuleSandbox
+) -> TriggerOutcome:
+    """Runs every handler bound to `trigger` whose role is `role`
+    (Petrovich's seat now, `pilot`/`copilot`) or `any`, in load order
+    (`plans/lua-trigger-rules/plan.md`). Each handler gets its own
+    instruction budget. One handler failing does not stop the next
+    (alignment E6, the BL-17 failure model); an action answering
+    `unable` ends that handler and speaks `unable(reason)`, as in
+    `run_rule`."""
+    sink = rule_set._sink_holder
+    lines: list[str] = []
+    error = False
+    for binding in rule_set.trigger_handlers:
+        if binding.trigger != trigger or binding.role not in ("any", role):
+            continue
+        sink.lines = []
+        failed = False
+        try:
+            with sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET):
+                binding.handler()
+        except RuleUnable as exc:
+            logger.info(
+                "trigger rule %s (%s) unable: %s", trigger, binding.file, exc.reason
+            )
+            sink.say(render_unable(exc.reason or "").text)
+        except Exception as exc:  # noqa: BLE001 -- as `run_rule`: any
+            # failure is "Action file error.", never a crash.
+            logger.error(
+                "trigger rule %s (%s) error (%s): %s",
+                trigger,
+                binding.file,
+                type(exc).__name__,
+                exc,
+            )
+            failed = True
+        handler_lines = list(sink.lines) if sink.lines else []
+        sink.lines = None
+        if failed:
+            error = True
+        else:
+            lines.extend(handler_lines)
+    return TriggerOutcome(lines=lines, error=error)

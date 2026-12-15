@@ -113,6 +113,7 @@ precondition, so an action extracted from a ported handler should not re-check i
 | `[ ... ]` | an optional group — literals and/or slots |
 | `<name:type>` | a typed slot (table below) |
 | `<name:w1\|w2>` | a word-set slot — the value is the exact word heard (a string) |
+| `<name:IRSA>` | a named word set — the spelling alphabet (alpha … zulu); the value is the **letter** (`"alpha"` → `"A"`), not the word |
 
 ## Slot types
 
@@ -197,12 +198,99 @@ Rules cannot catch the failure themselves.
 | `mark.target_referent(descriptor, clock)` | `descriptor`: string, optional; `clock`: int 1..12, optional | "mark it"/"mark that" (`[[BL-B102]]`'s referent form, reached via `s.referent` even though the pattern's own literal words never match it) — resolves the mentioned contact instead of the selected target; `unable("NO_REFERENT")` on no match |
 | `mark.exists(index)` | int, 1..9999 | `r.found`: whether `index` names a real mark — always `ok=true`, so the rule can speak a dynamic "unable, no mark N" itself |
 | `mark.from_mark(origin_index, bearing_deg, distance_m)` | ints — `origin_index` 1..9999, `bearing_deg` 0..359, `distance_m` 0..100000000 (the real ceiling is the audio-adapter grammar's own `MARK_MAX_DISTANCE_M`) | marks the point `distance_m` along `bearing_deg` (grid north of the origin mark's own UTM zone, D4) from mark `origin_index`; `unable("OFF_MAP")` if the result falls outside the loaded theatre |
-| `mark.from_waypoint(origin_index)` | int, 1..9999 | always `unable("NO_WAYPOINTS")` — deferred to `[[BL-B143]]` (D10) |
-| `mark.snail(letter1, letter2, digits)` | `letter1`/`letter2`: strings (phonetic-alphabet words); `digits`: string, dash-joined | marks the named snail cell's centre, tried across every UTM zone the loaded theatre spans (D7 REVISED); `unable("NOT_ON_MAP")` if no candidate is in bounds |
+| `mark.from_waypoint(origin_index, bearing_deg, distance_m)` | ints — `origin_index` **0**..9999, the rest as `mark.from_mark` | marks the point `distance_m` along `bearing_deg` from mission waypoint `origin_index` (`[[BL-B143]]`); `unable("NO_SUCH_WAYPOINT")` if there is no such waypoint, `unable("OFF_MAP")` if the result is outside the loaded theatre |
+| `mark.snail(letter1, letter2, digits)` | `letter1`/`letter2`: strings, one letter A–Z each (what an `IRSA` slot gives); `digits`: string, dash-joined | marks the named snail cell's centre, tried across every UTM zone the loaded theatre spans (D7 REVISED); `unable("NOT_ON_MAP")` if no candidate is in bounds |
+| `mark.add(coord, label)` | `coord`: a coordinate from any `coord.*` constructor; `label` optional string | marks `coord` (anchor `"rule"`), the same write as a spoken mark; `r.index` is the new mark's number. Its DCS ground height is asked for at once and added when DCS answers (~1–2 s). `unable("OFF_MAP")` outside the loaded theatre |
+| `mark.get(index)` | int, 1..9999 | `nil` if there is no such mark, else `{index, coord, altitude, label, anchor}` — `coord` a coordinate object, `altitude` DCS's ground height in metres above sea level (`nil` until DCS has answered) |
+| `mark.count()` | — | how many marks exist this mission (a number) |
+| `waypoint.get(index)` | int, **0**..9999 (WP0 is the mission start location) | `nil` if there is no such waypoint, else `{index, coord, altitude, label, planned_altitude_m, planned_altitude_ref, speed_mps, tot, notes, action}` — `altitude` is DCS's **ground** height under the waypoint (`nil` until DCS has answered), the height a look aims at; `planned_altitude_m` is the planned flight altitude, never a look height. The plan fields are empty for now. Read-only: only the MI brief page's "Send to Petrovich" (or the mission route at start) sets waypoints (`[[BL-B143]]`) |
+| `waypoint.count()` | — | how many waypoints Petrovich holds (a number) |
+| `waypoint.fly_to(index)` | int, 0..9999 | turns toward the waypoint (heading only, any flight mode) and keeps steering until it is overflown, then says "Over waypoint N." and holds that heading — never goes on to the next waypoint. `r.heading_deg` is the first heading, `r.already_there` true if it is already within the overflight radius. Same steering as "fly to mark N"; keeps the point it started with if the list changes. `unable("NO_SUCH_WAYPOINT")` if there is no such waypoint |
+| `point.scan(x, z, alt_m, radius_m)` | ints, metres — `x`/`z` DCS coordinates ±2,000,000, `alt_m` the point's altitude above sea level −500..9000, `radius_m` 1..50000 | naked eye + binoculars on a ground point: the eye stares at it, and with nothing worth a closer look the binoculars sweep the box point ±`radius_m` across and ±`radius_m` along the line of sight, rebuilt every poll as the aircraft moves. A **standing** scan — ends on "cancel scan"/"cancel task" or a newer scan command; an engaged attack run still takes the gaze first. `unable("ON_GROUND")` on the ground, like every scan command. Like every scan command it also **stops a running 9K113 look** — so a rule that wants both calls `point.scan` *before* `point.sight`. `r.task_id` is the task. Coordinates must come from the pilot or his own belief (a mark, a slot), never DCS truth |
+| `point.sight(x, z, alt_m, radius_m, label)` | the same four ints; `label` optional string (default `"point"`) | the 9K113 on the same box: a bounded sight look, two sweeps then "<label>, clear." — the same mechanism as "look two o'clock". `unable("PILOT_SEAT")` from the pilot seat, `unable("ATTACK_RUN_ENGAGED")` during an attack run, `unable("GUIDANCE_NOT_READY")` unless OBSERV is already on (no "need observ, confirm?" here). Only the part of the box inside the sight's ±60° field of regard is swept. Call it *after* `point.scan` when using both (see above) |
+
+### Coordinates
+
+A coordinate is built from any of four systems, and always held as DCS `x`/`z` (converted once,
+through `dcs_coords`, on the loaded theatre):
+
+| constructor | input |
+|---|---|
+| `coord.dcs(x, z)` | DCS metres |
+| `coord.latlon(lat, lon)` | WGS84 degrees (`lat` −90..90, `lon` −180..180) |
+| `coord.mgrs(ref)` | `"37S CU 12345 67890"` — 1 to 5 digit pairs |
+| `coord.snail(ref)` | `"37S CU 5-8-2"` — the **full** reference, zone and band included (the short `"CU 5-8-2"` form is ambiguous without ownship; `mark.snail` resolves that one) |
+
+A malformed reference, or one with no point on the loaded theatre, answers
+`unable("NOT_ON_MAP")`; without a loaded theatre, `unable("NOT_READY")`. Its getters:
+
+| getter | returns |
+|---|---|
+| `c:dcs()` | `x, z` — DCS metres |
+| `c:latlon()` | `lat, lon` — WGS84 degrees, on the loaded theatre's projection |
+| `c:mgrs()` | `"37S CU 12345 67890"` — 1 m MGRS, as the F10 map shows it |
+| `c:snail(depth)` | `"37S CU 5-8-2"` — snail reference, `depth` 1..10 (3 = 3.7 km cells) |
+
+The conversions round to whole metres. Without a loaded theatre they answer `unable("NOT_READY")`.
+`mark.add` takes only a coordinate built by a `coord.*` constructor; a plain `{x=…, z=…}` table is a rule error.
 
 An action that works returns a table with whatever fields its row above names (e.g.
 `r.altitude_m`) for the handler's readback. `effector.write`'s own failure reason is always
 `"UNKNOWN_EFFECTOR"`: an unknown `name`, or a `value` that effector does not know.
+
+## Trigger rules and effector tables
+
+A rule can also run when an effector trigger fires (`config/sequences/triggers.md` lists them),
+and build a switch table in Lua that the effector-table engine runs exactly as it runs a `.md`
+sequence file — readback, self-check, `says` lines, waits, step delay.
+
+```lua
+local function sau_channels(t, which)            -- reuse is a plain Lua function
+  for _, ch in ipairs({ "h", "k", "t" }) do
+    t.row("p_sau_" .. ch .. "_channel_" .. which, "on")   -- momentary press
+    t.wait(0.5)
+    t.row("p_sau_" .. ch .. "_channel_" .. which, "off")  -- release
+  end
+end
+
+when.trigger("controls-to-player", "any", function()
+  local t = effector.sequence{ step_delay_s = 0 }
+  sau_channels(t, "on")
+  t.row("p_spuu_power", "on", "stops on")         -- third argument: what Petrovich says
+  effector.execute(t)
+end)
+```
+
+- `when.trigger(trigger, role, handler)` — `role` is the seat Petrovich is in when the trigger
+  fires, the same meaning as a sequence file's `petrovich-role`: `pilot`, `copilot` or `any`.
+  For a `seat-*` trigger that is the seat **after** the change. Several handlers may bind one
+  trigger; they run in file-name order, then the order the file declares them, once per firing.
+  The handler gets no arguments; it reads state through `param.*`.
+- `effector.sequence([{ step_delay_s = n }])` — a new, empty table. `step_delay_s` (0–10 s) is
+  the gap after each write, as the `.md` header; left out, it is the tunable
+  `EFFECTOR_SEQUENCE_STEP_DELAY_S`.
+- `t.row(effector, value [, says])` — a switch row, checked against the aircraft's effector list
+  the moment it is added: an unknown name or value is an error at that line.
+- `t.wait(seconds)` — a wait row, 0–60 s. Use it between a momentary button's press and release.
+- `effector.execute(t)` — hands the table to the engine and returns at once. Tables run **one
+  after the other, in the order they were executed** — never two at once. An empty table does
+  nothing. Rows added to `t` after `execute(t)` are not in the queued table. Works from a
+  `when.speech` handler too.
+- There is no `condition` column: use Lua `if`. Reading a switch's live position
+  (`effector.get`) is not available yet.
+- `.md` sequence files keep working beside Lua tables while they are moved over one by one.
+  Nothing checks a Lua table and a `.md` file on the same trigger against each other.
+
+### `param.*` — what a rule can read
+
+| call | returns |
+|---|---|
+| `param.flying()` | `"petrovich"` while Petrovich flies (mode 1 or mode 2), else `"player"`. A take still in progress reads `"player"`. |
+| `param.flight_mode()` | `1`, `2`, or `nil` when Petrovich is not flying |
+| `param.player_seat()` | `"pilot"` or `"operator"`. Every mission starts with you in the pilot seat. |
+
+`check_rules.py` dry-runs every trigger handler with you in each seat, for each of you flying,
+Petrovich in mode 1 and Petrovich in mode 2.
 
 ## Failures
 
@@ -215,6 +303,9 @@ per-cause spoken description; the log is where the detail lives.
 
 - A Lua syntax error, or an error in a file's own top-level code, discards **that file's**
   rules only — other files are unaffected.
+- A bad `when.trigger` call (unknown trigger or role, wrong argument count) disables that one
+  binding. A trigger handler that errors says "Action file error."; the other handlers bound to
+  the same trigger still run, and any table it already executed still runs.
 - A duplicate rule id — within one file or across two — disables **every** rule carrying it.
 - Two rules that could both match the same wording, or a rule that collides with an existing
   spoken command, are **both** disabled.

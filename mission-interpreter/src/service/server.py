@@ -51,6 +51,12 @@ Routes:
   `l10n/DEFAULT` briefing-image file straight from the stored `.miz`'s
   zip member, `Content-Type: image/png`. `404` for an unknown key or an
   out-of-range `n`.
+- `POST /missions/{key}/send-waypoints` -- the pilot's Send
+  (`plans/waypoints/plan.md` Stage 2): same body as `nav-recompute`,
+  resolved the same way, then pushed whole to body-layer's waypoint API
+  (`--body-layer-url`, `service.waypoint_sender`). `503` without a URL,
+  `400` if any row is unresolved (nothing sent), `502` if body-layer
+  fails, `200 {"ok": true, "count": n}`.
 - Anything else is served as a static file from `static_dir` (the pilot
   brief page itself, `static/index.html`) -- mirrors `raster_chart_
   viewer/server.py`'s own `_serve_static`/`_guess_static_content_type`
@@ -83,6 +89,7 @@ from schema.pilot_brief_page import build_pilot_brief_json
 from service.nav_edit import NavEditWaypoint, recompute_nav_table, resolve_wp0_mgrs
 from service.runs import BAD_MISSION_FILE_EXCEPTIONS, RunManager
 from service.store import ReadingStore, is_valid_key
+from service.waypoint_sender import WaypointSendError, rows_to_wire, send_waypoints
 from world_enrich.world_model_client import WorldModelClient, WorldModelClientError
 
 logger = logging.getLogger(__name__)
@@ -105,6 +112,7 @@ _FULL_SUFFIX = "/full"
 _FINISH_SUFFIX = "/finish-without-answers"
 _CANCEL_SUFFIX = "/cancel"
 _NAV_RECOMPUTE_SUFFIX = "/nav-recompute"
+_SEND_WAYPOINTS_SUFFIX = "/send-waypoints"
 _BRIEF_CURRENT_PATH = "/brief/current"
 _PAGE_CONFIG_PATH = "/page-config"
 _BRIEF_IMAGE_RE = re.compile(r"^/brief/(?P<key>[^/]+)/images/(?P<index>\d+)\.png$")
@@ -238,6 +246,7 @@ def _make_handler(
     manager: RunManager,
     static_dir: Path,
     chart_viewer_url: str | None = None,
+    body_layer_url: str | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     resolved_static_dir = static_dir.resolve()
 
@@ -290,6 +299,12 @@ def _make_handler(
             nav_recompute_key = _key_from(path, _MISSIONS_PREFIX, _NAV_RECOMPUTE_SUFFIX)
             if nav_recompute_key is not None:
                 self._handle_post_nav_recompute(nav_recompute_key)
+                return
+            send_waypoints_key = _key_from(
+                path, _MISSIONS_PREFIX, _SEND_WAYPOINTS_SUFFIX
+            )
+            if send_waypoints_key is not None:
+                self._handle_post_send_waypoints(send_waypoints_key)
                 return
             self._respond_json(404, {"error": f"not found: {path}"})
 
@@ -527,6 +542,89 @@ def _make_handler(
                 return
             self._respond_json(200, [dataclasses.asdict(row) for row in rows])
 
+        def _handle_post_send_waypoints(self, key: str) -> None:
+            """`POST /missions/{key}/send-waypoints` (`plans/waypoints/
+            plan.md` Stage 2): the pilot's Send. Same body and same
+            resolution as `nav-recompute`, then the whole list goes to
+            body-layer (`waypoint_sender`). `503` with no `--body-layer-url`;
+            any unresolved row -> `400`, nothing sent; body-layer failure ->
+            `502`; success -> `200 {"ok": true, "count": n}`."""
+            if body_layer_url is None:
+                self._respond_json(
+                    503, {"error": "no body-layer URL configured (--body-layer-url)"}
+                )
+                return
+            if not is_valid_key(key):
+                self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
+                return
+            route_data = store.load_route(key)
+            if not route_data or not route_data.get("route"):
+                self._respond_json(404, {"error": f"no stored route for key {key!r}"})
+                return
+            understanding = store.load_understanding(key)
+            theatre = (
+                _theatre_from_understanding(understanding)
+                if understanding is not None
+                else None
+            )
+            if theatre is None:
+                self._respond_json(
+                    404,
+                    {
+                        "error": f"no theatre known yet for key {key!r} -- "
+                        "run a full reading first"
+                    },
+                )
+                return
+
+            raw_body = self._read_body()
+            if raw_body is None:
+                return
+            try:
+                body = json.loads(raw_body)
+            except json.JSONDecodeError as exc:
+                self._respond_json(400, {"error": f"invalid JSON body: {exc}"})
+                return
+            try:
+                waypoints = _parse_nav_edit_waypoints(body)
+            except ValueError as exc:
+                self._respond_json(400, {"error": str(exc)})
+                return
+
+            # Same resolution as nav-recompute, but different downstream.
+            wp0 = route_data["route"][0]
+            world_client = WorldModelClient(
+                base_url=manager.world_model_url, theatre=theatre
+            )
+            try:
+                wp0_mgrs = manager.wp0_mgrs(
+                    key,
+                    lambda: resolve_wp0_mgrs(
+                        world_client, float(wp0["x"]), float(wp0["y"])
+                    ),
+                )
+                rows = recompute_nav_table(waypoints, wp0, world_client, wp0_mgrs)
+            except WorldModelClientError as exc:
+                self._respond_json(503, {"error": f"world-model unreachable: {exc}"})
+                return
+
+            try:
+                wire = rows_to_wire(rows)
+            except ValueError as exc:
+                logger.warning("send-waypoints %s: refused, %s", key, exc)
+                self._respond_json(400, {"error": str(exc)})
+                return
+
+            try:
+                count = send_waypoints(body_layer_url, wire)
+            except WaypointSendError as exc:
+                logger.warning("send-waypoints %s: body-layer failed, %s", key, exc)
+                self._respond_json(502, {"error": f"body-layer unreachable: {exc}"})
+                return
+
+            logger.info("send-waypoints %s: %d waypoints sent", key, count)
+            self._respond_json(200, {"ok": True, "count": count})
+
         # -- plumbing -----------------------------------------------------
 
         def _read_body(self) -> bytes | None:
@@ -581,9 +679,11 @@ class MissionInterpreterServer:
         port: int = DEFAULT_PORT,
         static_dir: Path = DEFAULT_STATIC_DIR,
         chart_viewer_url: str | None = None,
+        body_layer_url: str | None = None,
     ) -> None:
         self._store = store
         self._chart_viewer_url = chart_viewer_url
+        self._body_layer_url = body_layer_url
         self._manager = manager
         self._host = host
         self._port = port
@@ -616,6 +716,7 @@ class MissionInterpreterServer:
                 self._manager,
                 self._static_dir,
                 self._chart_viewer_url,
+                self._body_layer_url,
             ),
         )
         logger.info(

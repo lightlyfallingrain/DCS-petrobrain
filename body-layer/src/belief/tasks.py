@@ -6,7 +6,9 @@ Decision 2) as its third -- the exact same shape `watch_contact` already
 has (`area=None`, `deadline_sim=math.inf`, `contact_id=<selected target>`):
 a standing mode with no success/timeout lifecycle, ending only on an
 explicit cancel. `tools.attack_target_task` creates it; nothing else about
-this module changes for it.
+this module changes for it. `scan_point` is the fourth, same shape again
+(`area=None`, no lifecycle) plus a ground `point` and `radius_m` --
+`tools.scan_point_task` creates it, `body._active_gaze` steers by it.
 
 For a `scan_area` task, a `PendingIntent` is created when a scan is
 requested, and `tick` decides whether it has `succeeded` (a `belief.
@@ -97,12 +99,17 @@ from typing import Literal
 
 from belief.attention import AttentionArea, area_contains
 from belief.contacts import ContactStore
+from perception.geometry import GeoPosition
 
 #: `scan_area`'s trigger-and-check lifecycle, joined by `watch_contact`'s
 #: mark-and-hold lifecycle (`plans/watch-as-standing-mode/plan.md`). A
 #: `Literal` (not a bare `str`) so a future third kind is a type-checked,
 #: additive change, not a silent string-typo risk.
-TaskKind = Literal["scan_area", "watch_contact", "attack_target"]
+#:
+#: `"scan_point"` -- look at one fixed world location (`PendingIntent.
+#: point`). Same standing-mode shape as `watch_contact`: no area, no
+#: success/timeout lifecycle, ends only on an explicit cancel.
+TaskKind = Literal["scan_area", "watch_contact", "attack_target", "scan_point"]
 
 #: **`"cancelled"` is the only true terminal state (cones 2C sortie fix,
 #: `docs/concept/STATE_TRANSITIONS.md`'s "Modes" section).** `tick` still
@@ -170,6 +177,15 @@ class PendingIntent:
     #: create a new task, see `PendingIntent`'s own docstring on why
     #: `contact_id` itself is also mutated, not replaced).
     descriptor: str | None = None
+    #: `scan_point` only -- the fixed world location (DCS x/z, altitude
+    #: above sea level) to look at. `None` for every other kind. Must come
+    #: from the pilot or Petrovich's own belief, never DCS ground truth
+    #: (no omniscience).
+    point: GeoPosition | None = None
+    #: `scan_point` only -- the scan box half-size around `point`, metres,
+    #: applied both across (azimuth) and along (distance) the line of
+    #: sight. `None` for every other kind.
+    radius_m: float | None = None
 
 
 class TaskStore:
@@ -205,6 +221,8 @@ class TaskStore:
         reason: str,
         contact_id: str | None = None,
         descriptor: str | None = None,
+        point: GeoPosition | None = None,
+        radius_m: float | None = None,
     ) -> PendingIntent:
         """Mint a new `PendingIntent`, minting its `id` the same way
         `ContactStore._new_contact_id`/`_new_event_id`/`_new_area_id` mint
@@ -229,7 +247,10 @@ class TaskStore:
         `descriptor` (`plans/attack-run/plan.md` Decision 6) is meaningful
         only for `attack_target`, the same one-kind-at-a-time posture
         `contact_id` has for `watch_contact`/`attack_target` -- `tools.
-        attack_target_task` is its one caller."""
+        attack_target_task` is its one caller.
+
+        `point`/`radius_m` are meaningful only for `scan_point` -- `tools.
+        scan_point_task` is its one caller."""
         task = PendingIntent(
             id=self._new_task_id(),
             kind=kind,
@@ -239,6 +260,8 @@ class TaskStore:
             deadline_sim=deadline_sim,
             reason=reason,
             descriptor=descriptor,
+            point=point,
+            radius_m=radius_m,
         )
         self._tasks[task.id] = task
         return task

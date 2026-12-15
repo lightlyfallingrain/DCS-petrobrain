@@ -39,7 +39,7 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-05. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
+  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-13. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
 </header>
 
 <div class="legend">
@@ -92,6 +92,9 @@ flowchart LR
   S --> CP["north … northwest"]
   S --> B(["bearing"]) --> D["three digits, 5° steps<br/>“three two zero”"]
   CS(["cancel scan / stop scan / stop scanning"])
+  PS(["scan mark · scan waypoint  ⟵ new"]) --> PSn["N (waypoint 0 = mission start)"] -.-> PSr(["radius"]) --> PSd["distance, default 1 km"]
+  PSn --> PSa["“Scanning waypoint 2.”<br/>eyes on the ground there, binoculars sweep around it<br/>“Unable, waypoint 2 height not known yet.”"]
+  PSd --> PSa
   </pre></div>
 </section>
 
@@ -172,7 +175,7 @@ flowchart LR
 
 <section>
   <h2><span class="n">8</span> Crew &amp; memory</h2>
-  <p class="note">Talk control, checks, marks for the post-flight notepad, and the mission briefing, and the fence in / fence out calls (read back only for now; the checks come later). At a cold start he reads the mission himself and says “Briefing ready.”; the spoken walk-through comes later.</p>
+  <p class="note">Talk control, checks, numbered map marks (a mark is a map point; “scan mark N” and “fly to mark N” use them), mission waypoints (<span class="badge">new</span> WP0 is the mission start, then the route; from the mission file at start, or the brief page's “Send to Petrovich”, after which he says “Commander, new waypoints received.” — never set by voice), and the mission briefing, and the fence in / fence out calls (read back only for now; the checks come later). At a cold start he reads the mission himself and says “Briefing ready.”; the spoken walk-through comes later.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   T1(["stop"]) --> T1a["cuts off what he is saying"]
@@ -181,14 +184,20 @@ flowchart LR
   T4(["cancel / cancel task"]) --> T4a["drop current task"]
   RC(["radio check"])
   GM(["good"]) --> TOD["morning · day · evening · night"] --> PV(["petrovich"])
-  MK(["mark"]) --> MH["here / this position"]
+  MK(["mark"]) --> MH["here / this position / current position"]
   MK --> MT["target"]
   MK --> MI["it / that"]
   RM(["remember"]) --> RL["this location"]
   RM --> RT["target"]
+  MH & MT & MI & RL & RT --> MKa["“Mark 3.”"]
+  SM(["set mark from"]) --> SMo["mark · waypoint"] --> SMn["N"] --> SMb["bearing · heading"] --> SMd["3 digits, grid north"]
+  SMd -.-> SMk(["distance"]) --> SMv["1 5 = 15 · 1 point 5 = 1.5"]
+  SMd --> SMv
+  SMv --> SMu["kilometers · meters"] --> SMa["“Mark 4.”<br/>“Unable, no mark 9.” · “Unable, no waypoint 9.”  ⟵ new"]
+  SS(["set mark snail"]) --> SSl["charlie uniform<br/>(two phonetic letters)"] --> SSd["5 dash 1 dash 6<br/>(1 to 4 digits, 1–9)"] --> SSa["“Mark 5.” · cell centre<br/>“Unable, not on this map.”"]
   BR(["briefing · ready for briefing · do briefing"]) --> BRa["“Unable, no briefing yet.”<br/>(walk-through not built)"]
-  FI(["fence in  ⟵ new"]) --> FIa["“Fence in.”<br/>(checks not built yet)"]
-  FO(["fence out  ⟵ new"]) --> FOa["“Fence out.”<br/>(checks not built yet)"]
+  FI(["fence in"]) --> FIa["“Fence in.”<br/>(checks not built yet)"]
+  FO(["fence out"]) --> FOa["“Fence out.”<br/>(checks not built yet)"]
   </pre></div>
 </section>
 </div>
@@ -215,6 +224,8 @@ flowchart LR
   BT(["break turn"]) --> BTd["left · right"]
   BA(["break away"])
   AG(["align · align for launch"]) --> AGa["AI-pilot mode only"]
+  FM(["fly to mark"]) --> FMn["N"] --> FMa["“Turning to mark 6, heading 2 3 0.”<br/>steers to it, keeps height and speed<br/>“Over mark 6.” then straight on<br/>any heading, turn, break or hover command ends it"]
+  FW(["fly to waypoint  ⟵ new"]) --> FWn["N (0 = mission start)"] --> FWa["“Turning to waypoint 2, heading 0 4 5.”<br/>“Over waypoint 2.” then straight on<br/>never goes on to the next waypoint"]
   </pre></div>
 </section>
 
@@ -233,10 +244,10 @@ flowchart LR
 </section>
 </div>
 
-<footer>Source: <code>audio-adapter/src/vocabulary.py</code> (PHRASES and the slot word lists) and, for card 9, <code>body-layer/config/rules/flight.lua</code> (flying commands are Lua rules since BL-17) and, for “briefing” and “fence in / out” on card 8, <code>body-layer/config/rules/briefing.lua</code> and <code>fence.lua</code>. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
+<footer>Source: <code>audio-adapter/src/vocabulary.py</code> (PHRASES and the slot word lists) and, for card 9, <code>body-layer/config/rules/flight.lua</code> (flying commands are Lua rules since BL-17) and, for “briefing” and “fence in / out” on card 8, <code>body-layer/config/rules/briefing.lua</code> and <code>fence.lua</code>, and for the marks, <code>marks.lua</code>. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
 <script type="application/json" id="command-map-manifest">
 {
- "vocabulary_sha256": "d8f289c033fb529f73b0d2081d5ce97c21241e835e2d1465bb1ead74737ea21e",
+ "vocabulary_sha256": "8b837c4370ab36c23160776697c76dbbf3d5cbca0841eceef05fa700e43df163",
  "cards": {
   "point": 7,
   "wake_petrovich": 1,
@@ -304,12 +315,14 @@ flowchart LR
   "cancel_task": 8,
   "radio_check": 8,
   "greeting": 8,
-  "mark_here": 8,
-  "mark_target": 8,
   "launch": 7,
   "rule:briefing": 8,
   "rule:fence_in": 8,
   "rule:fence_out": 8,
+  "rule:mark_here": 8,
+  "rule:mark_target": 8,
+  "rule:set_mark_from": 8,
+  "rule:set_mark_snail": 8,
   "rule:turn_heading_relative": 9,
   "rule:turn_heading": 9,
   "rule:level_flight": 9,
@@ -331,9 +344,13 @@ flowchart LR
   "rule:hvrt_step_up": 10,
   "rule:hvrt_step_down": 10,
   "rule:you_have_controls": 9,
-  "rule:i_have_controls": 9
+  "rule:i_have_controls": 9,
+  "rule:fly_to_mark": 9,
+  "rule:fly_to_waypoint": 9,
+  "rule:scan_mark": 3,
+  "rule:scan_waypoint": 3
  },
- "rules_sha256": "06eed9c4cc20dc7a0ac27910fa85c275e40ba41b1c7a04b02eade32548a78a16"
+ "rules_sha256": "f0f92ece37bfc896e2f28d4d2aa8398046dd69750cbb4355542049ba7c197d01"
 }
 </script>
 </div>

@@ -86,6 +86,13 @@ as nothing does not. See `_handle_silence`'s own docstring for the full
 account, including why `self.silenced` gates `_print`'s `speech_client` push
 alone, never `output`.
 
+**One stated exception (`[[BL-B157]]`, amended 2026-12-12):** "say again"
+while silenced is answered with "Unable, silence." spoken aloud, via
+`_print`'s `override_silence` parameter -- the pilot's own direct answer to
+his own "say again", scoped to that one call site. It does not end silence
+and no other line is let through; see `_handle_say_again`'s and `_print`'s
+own docstrings.
+
 **On the ground, Petrovich does not scan** (`plans/radio-check/plan.md`,
 `[[BL-B82]]`, user direction 2026-10-19, replacing the `plans/
 spu8-intercom/plan.md` Stage 5 on-ground silence default above). The gate
@@ -100,6 +107,7 @@ it, while every other command -- including `radio_check`/`greeting`,
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
 import time
@@ -141,6 +149,7 @@ from belief.callouts import (
 from belief.classification import AIR_DEFENSE_OP_CLASSES, parent_class_of
 from belief.contacts import ContactStore
 from belief.crew_state import CrewState
+from belief.effector_sequences import EffectorTable
 from belief.enrichment import EnrichmentContext
 from belief.escalation import (
     BrainClient,
@@ -167,6 +176,7 @@ from belief.flight_control import (
     release_controls,
     take_controls,
 )
+from belief.mark_flight import MarkFlightGoal, decide_mark_flight
 from belief.optic_policy import (
     POINT_DISTANCE_BAND_HALF_KM,
     POINT_READY_TIMEOUT_S,
@@ -230,6 +240,7 @@ from belief.tools import (
     describe_contact,
     get_contacts,
     scan_area,
+    scan_point_task,
     set_attention,
     watch_contact_task,
 )
@@ -249,12 +260,13 @@ from belief.voice_commands import (
     classify_yes_no,
 )
 from connection_reporter import ConnectionReporter
-from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT
+from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT, STATION_PILOT
 from perception.gaze import (
     RELATIVE_SECTORS,
     SECTOR_WEDGE_DEG,
     clock_wedge_body_relative,
     compass_wedge_body_relative,
+    scan_point_box,
 )
 from perception.geometry import GeoPosition, angular_delta_deg, signed_angular_delta_deg
 from perception.optics import UNAIDED_OPTIC, Optic
@@ -620,6 +632,12 @@ _LOOK_COMMAND_TOKENS: frozenset[str] = frozenset(
 #: mission-memory writes, no task-state change), and `silence` (gates
 #: `_print` only, named and settled 2026-10-25 -- the plan's one flagged
 #: case, not a default).
+#:
+#: **The `point.scan` Lua rule action clears it too** (`CrewConsole.
+#: scan_point`), being a scan like the tokens above -- set inside the
+#: action rather than via this set, since a rule's token is not a fixed
+#: command token. A rule wanting both calls `point.scan` before
+#: `point.sight`, so the sight's own start lands after the clear.
 _POINT_LOOK_SUPERSEDING_TOKENS: frozenset[str] = frozenset(
     set(_RELATIVE_SCAN_TOKENS)
     | set(_BEARING_SCAN_TOKENS)
@@ -871,6 +889,30 @@ class PendingPointRequest:
     requested_sim: float
 
 
+@dataclass(frozen=True, slots=True)
+class LastSpokenMessage:
+    """`[[BL-B157]]`'s "say again" repeat target -- the latest message
+    `_print` recorded (every call that produced at least one line is one
+    logical message, the same granularity `_print`'s own `mentions`
+    param already uses). First build repeats the latest *started*
+    message, not "heard in full" -- `[[BL-B158]]`, deferred.
+
+    `confirm` carries a snapshot of the `PendingConfirmation` this
+    message *was*, if it was a confirm question, captured once at the
+    moment it was first spoken (`_handle_say_again`'s own docstring/plan
+    Decision D3) -- never read back from `self._pending_confirmation` at
+    repeat time, since that field is already cleared by the time a
+    "say again" reaches `handle_command` (any transcript inside the
+    confirm window clears it unconditionally). Safe to hold a plain
+    reference: nothing in this codebase mutates a `PendingConfirmation`
+    object in place, only replaces or clears it wholesale."""
+
+    lines: list[str]
+    urgent: bool
+    confirm: PendingConfirmation | None
+    mentions: list[Mention] | None
+
+
 #: `descriptor_verdict`'s three outcomes. Named rather than booleans
 #: because the middle one is the whole point: an unclassified contact is
 #: neither a match nor a mismatch, and collapsing it onto either is what
@@ -1103,9 +1145,11 @@ def _describe_token_for_confirm(
 #: both speak by calling `_print` themselves, inside their own handler,
 #: rather than through `handle_command`'s shared tail call; see
 #: `_handle_stop_talking`'s and `_handle_silence`'s own docstrings).
-#: Excludes `wake_petrovich`/`cancel_nevermind`/`say_again` (handled above
+#: Excludes `wake_petrovich`/`cancel_nevermind` (handled above
 #: `handle_command` entirely, per the module docstring -- this method
-#: never even sees those three tokens) and `scan_bearing_deg`/
+#: never even sees those two tokens). `[[BL-B157]]`: `say_again` **is**
+#: a member -- it now has real dispatch behaviour here (an early branch,
+#: not the generic `elif` chain), via `_handle_say_again`. `scan_bearing_deg`/
 #: `report_bearing_deg` are included even though a missing
 #: `slots["bearing_degrees"]` degrades them to a "say again" line rather
 #: than raising, matching every other graceful-degradation branch in this
@@ -1130,6 +1174,10 @@ DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
         "scan_bearing_deg",
         "report_bearing_deg",
         "report_all",
+        # `[[BL-B157]]` (D1) -- an early branch in `handle_command`, ahead
+        # of the generic `elif` chain (`_handle_say_again` always returns
+        # a non-empty line: the repeat, "Unable, silence.", or "Unable.").
+        "say_again",
         # The slotted crew query (`plans/crew-query-path/plan.md`). Like
         # `scan_bearing_deg`/`report_bearing_deg` above it is included even
         # though every slot is optional: a zero-slot `report` is a legal
@@ -1381,6 +1429,14 @@ COMMAND_RESET_STALE_LINE: Final[str] = "System error, aircraft scripts out of da
 BRIEFING_READY_LINE: Final[str] = "Briefing ready."
 MISSION_QUESTIONS_LINE: Final[str] = "Mission questions, commander."
 UNABLE_BRIEFING_LINE: Final[str] = "Unable briefing."
+#: `[[BL-B143]]` (`plans/waypoints/plan.md`, amendment 4) -- spoken once
+#: after the brief page's "Send to Petrovich" has replaced his waypoints,
+#: held until the intercom is open (user, 2026-12-13: *"queue Petrovich
+#: to say "Commander, new waypoints received". (when ICS channel is
+#: active)"*). Same gating as the briefing lines above, and the same
+#: code-side exception to "wording lives in the rule file" (no event
+#: rules yet, `[[BL-B95]]`).
+WAYPOINTS_RECEIVED_LINE: Final[str] = "Commander, new waypoints received."
 
 #: BL-16 mode 1 Decision 22's own forced-handover/self-release wording
 #: ("You have controls!", reused for both Co-moving row 9a's unpark-take
@@ -1689,7 +1745,12 @@ class CrewConsole:
     #: `reset_for_new_mission`'s pass-through list) since `effector_state`
     #: itself is dropped wholesale then too (D11) -- a pre-restart request
     #: would otherwise apply against the wrong mission's state.
-    pending_effector_writes: list[PendingEffectorWrite] = field(default_factory=list)
+    #: Also carries Lua-built tables (`effector.execute(t)`,
+    #: `plans/lua-trigger-rules/plan.md`), in request order with the
+    #: writes, through the same buffer-then-commit path.
+    pending_effector_writes: list[PendingEffectorWrite | EffectorTable] = field(
+        default_factory=list
+    )
     #: Thread-local holding the calling thread's own in-flight
     #: `_dispatch_rule` call's write buffer (Stage 3d re-review, Fix 4
     #: round 2) -- `None` outside any dispatch, else the `list[
@@ -1867,6 +1928,16 @@ class CrewConsole:
     #: directly instead (carried on the deferred entry, not through this
     #: field) -- see that method's own docstring.
     _pending_mentions: list[Mention] | None = field(default=None, repr=False)
+    #: `[[BL-B157]]` -- "say again"'s repeat target: the latest message
+    #: `_print` actually handed to speech (see `_print`'s own docstring
+    #: for why recording is gated the same way the speech push itself
+    #: is -- a line suppressed by `silenced` was never heard, so it must
+    #: never become what a later "say again" repeats, E7). `None` until
+    #: the first qualifying `_print` call of a mission. Not in `reset_for_
+    #: new_mission`'s "survives" list, so a mission restart resets it to
+    #: `None` for free -- a message from the mission that just ended is
+    #: not something "say again" should still reach for.
+    last_message: LastSpokenMessage | None = field(default=None, repr=False)
     #: `plans/brain-tool-calls/plan.md` R6 -- the brain turn (`BrainTurn.
     #: utterance_id`, i.e. `_brain_turns`' own key) currently dispatching
     #: through `handle_command`, if any. Set by `_handle_brain_command`
@@ -2051,6 +2122,12 @@ class CrewConsole:
     #: are still chosen, rendered and consumed at the scheduler's own
     #: pace -- **suppressed, not deferred**: nothing is held back to be
     #: dumped the moment silence ends, it is simply never voiced.
+    #: **`[[BL-B157]]` adds one stated exception** (amended 2026-12-12):
+    #: `_handle_say_again`'s own "Unable, silence." line, pushed via
+    #: `_print`'s `override_silence=True` -- the pilot's direct answer to
+    #: his own "say again", and nothing else. `silenced` itself is not
+    #: cleared by it (`_handle_say_again` returns before `handle_command`'s
+    #: own `self.silenced = False` reset would otherwise run).
     silenced: bool = field(default=False, repr=False)
 
     #: `BL-15` Stage 3 -- set by `body._enter_refusal_mode` when a
@@ -2273,6 +2350,10 @@ class CrewConsole:
     briefing_ready_pending: bool = field(default=False, repr=False)
     briefing_questions_pending: bool = field(default=False, repr=False)
     briefing_unable_pending: bool = field(default=False, repr=False)
+    #: `[[BL-B143]]` -- set by the waypoint listener thread after MI's Send
+    #: (a single bool store), drained by `drain_waypoints_received` on the
+    #: poll thread. Not preserved across a mission (re)start.
+    waypoints_received_pending: bool = field(default=False, repr=False)
 
     #: `[[BL-17]]` (`plans/speech-rules/plan.md` D4) -- `body.py`'s own
     #: closure over its `RuleSandbox`/current `RuleSet`/`ActionContext`;
@@ -2291,6 +2372,12 @@ class CrewConsole:
     rule_runner: (
         Callable[[str, dict[str, int | str] | None], tuple[list[str], bool]] | None
     ) = field(default=None, repr=False)
+    #: `plans/lua-trigger-rules/plan.md` -- `(trigger, role) -> (lines,
+    #: error)`, running every rule bound to that trigger. Built in
+    #: `body.py` beside `rule_runner`; `None` when no rule engine is wired.
+    trigger_rule_runner: Callable[[str, str], tuple[list[str], bool]] | None = field(
+        default=None, repr=False
+    )
     #: The rule ids currently dispatchable -- loaded cleanly from
     #: `config/rules/*.lua` **and** accepted by the audio-adapter's own
     #: collision check (D4/D9). `DISPATCHED_COMMAND_TOKENS`'s own readers
@@ -2322,6 +2409,15 @@ class CrewConsole:
     _ever_enabled_rule_ids: frozenset[str] = field(
         default_factory=frozenset, repr=False
     )
+    #: `[[BL-20]]` D8 -- "fly to mark N"'s own standing, mode-agnostic
+    #: goal. Written by `fly_to_mark` (creation) and `body.py`'s per-poll
+    #: driver (`drain_mark_flight`, which calls `belief.mark_flight.
+    #: decide_mark_flight` and writes the result back here); cleared by
+    #: every rule-facing heading/turn/level-off method and both handover
+    #: paths (the Co-moving Fields table in `plans/use-marks/plan.md`) --
+    #: `None` whenever no fly-to-mark is standing, including the common
+    #: case where none was ever asked for.
+    mark_flight_goal: MarkFlightGoal | None = field(default=None, repr=False)
     #: `[[BL-17]]` D6/U13 -- set (or re-set) by `body.py` every time a
     #: rule load/reload has at least one load-time failure. **Re-armed by
     #: every reload that has failures**, unlike `config_error_pending`: a
@@ -2373,7 +2469,7 @@ class CrewConsole:
         `commands_handled`, `last_command_target_contact_id`,
         `attack_run_transition`, `observ_transition`,
         `weapon_safety_transition`, `where_is_it_slots`, `_referent_memory`,
-        `_pending_mentions`, `on_ground`, `sight_ready`,
+        `_pending_mentions`, `last_message`, `on_ground`, `sight_ready`,
         `enrichment`, `refused`, `_positional_reply_overflow_
         warned`, `altimeter_qnh_failed_pending`, `pending_rule_dispatch`)
         resets to its declared
@@ -2775,6 +2871,19 @@ class CrewConsole:
             line=UNABLE_BRIEFING_LINE,
         ):
             self.briefing_unable_pending = False
+
+    def drain_waypoints_received(self, now_sim: float, *, intercom_open: bool) -> None:
+        """Speaks `WAYPOINTS_RECEIVED_LINE` the first poll `self.
+        waypoints_received_pending` and every gate in
+        `_drain_briefing_line` passes (intercom open, not silenced, not
+        refused, channel clear)."""
+        if self._drain_briefing_line(
+            now_sim,
+            intercom_open=intercom_open,
+            pending=self.waypoints_received_pending,
+            line=WAYPOINTS_RECEIVED_LINE,
+        ):
+            self.waypoints_received_pending = False
 
     def drain_effector_speech(self, now_sim: float, spoken: tuple[str, ...]) -> None:
         """Speaks every effector-sequence row's own `petrovich-says` line
@@ -3528,8 +3637,9 @@ class CrewConsole:
         (`_handle_rule`/`drain_pending_rule_dispatch`) and (Stage 3c)
         the decision to push `PUT /crew_state` must read the same
         computed value within one poll (plan's "Co-moving Fields"
-        table). `seat`/`hands_free`/`eyes_free` are named stubs pending
-        `[[BL-B123]]` -- see `CrewState`'s own docstring for why.
+        table). `seat` is derived from `self.parked_flight_state.
+        player_seat` (`[[BL-B123]]`); `hands_free`/`eyes_free` remain
+        named stubs -- see `CrewState`'s own docstring for why.
 
         **BL-16 Stage 2 (`plans/flight-desired-state/plan.md`): `has_
         controls`/`held_*` read the one `flight_authority_state` mirror
@@ -3553,12 +3663,19 @@ class CrewConsole:
         channel, not about `flight_authority_state`."""
         authority = self.flight_authority_state
         has_controls = authority.fd_mode in ("taking", "m1", "m2")
+        player_seat = self.parked_flight_state.player_seat
+        if player_seat == "operator":
+            seat: Literal["pilot", "copilot"] = "pilot"
+        else:
+            # "pilot" (player in the rear seat) or None (unknown/pre-start)
+            # both mean Petrovich is copilot -- today's long-standing default.
+            seat = "copilot"
         return CrewState(
             has_controls=has_controls,
             held_heading=authority.heading_deg,
             held_altitude=authority.alt_m,
             held_speed=authority.ias_kmh,
-            seat="copilot",
+            seat=seat,
             hands_free=not has_controls,
             eyes_free=True,
             commands_ready=self.commands_ready,
@@ -3589,6 +3706,17 @@ class CrewConsole:
             buffer.append(write)
         else:
             self.pending_effector_writes.append(write)
+
+    def queue_effector_table(self, table: EffectorTable) -> None:
+        """`effector.execute(t)`'s queue entry (`plans/lua-trigger-
+        rules/plan.md`) -- same buffer-then-commit path as
+        `queue_effector_write`, so a speech rule that errors after
+        `execute` queues nothing, as for `effector.write`."""
+        buffer = getattr(self._dispatch_write_buffer_local, "buffer", None)
+        if buffer is not None:
+            buffer.append(table)
+        else:
+            self.pending_effector_writes.append(table)
 
     def _dispatch_rule(
         self, rule_id: str, slots: dict[str, int | str] | None
@@ -3624,7 +3752,7 @@ class CrewConsole:
         poll, after this dispatch has already returned -- that is not a
         dispatch-time error at all, and stays unrolled-back exactly as
         D20 decided."""
-        buffer: list[PendingEffectorWrite] = []
+        buffer: list[PendingEffectorWrite | EffectorTable] = []
         self._dispatch_write_buffer_local.buffer = buffer
         try:
             assert self.rule_runner is not None
@@ -3746,13 +3874,21 @@ class CrewConsole:
         canonical "what has real behaviour here" set -- `test_crew_console.
         py` asserts every member either returns a non-empty result or is a
         documented no-op (`stop_talking`). `wake_petrovich`/
-        `cancel_nevermind`/`say_again` are never passed to this method at
+        `cancel_nevermind` are never passed to this method at
         all (handled above it, per the module docstring); an unrecognized
         token (including a genuinely unknown one) is now **logged**, not
         silently swallowed -- the failure mode this milestone exists to fix
         was silence: a recognised token reaching this method and doing
         nothing was indistinguishable, from the cockpit, from not having
         been heard at all.
+
+        **`say_again` is dispatched here too, but first and apart from the
+        rest** (`[[BL-B157]]`, `plans/say-again-repeat/plan.md` D1/D2) --
+        see the early branch immediately below. It skips `_note_player_
+        command`/`_reset_one_shot_command_state`/`ptt_release_wall`/the
+        `self.silenced = False` reset entirely: "say again" asks Petrovich
+        to repeat himself, not to command anything, so none of this
+        method's per-dispatch state changes for it (E4).
 
         `correlation_id` (Stage 3, `plans/voice-latency-instrumentation/
         plan.md`) identifies which recognised transcript produced this
@@ -3770,6 +3906,13 @@ class CrewConsole:
         refusal = self._refusal_response(now_sim, correlation_id=correlation_id)
         if refusal is not None:
             return refusal
+        # `[[BL-B157]]` D1/D2 -- checked before `_note_player_command`/
+        # `_reset_one_shot_command_state`/`ptt_release_wall`/the silence
+        # reset below, on purpose: "say again" must not count as a command
+        # for any of those, and must not end silence (E4, alignment answer
+        # 8). `_handle_say_again` returns a non-empty list on every branch.
+        if token == "say_again":
+            return self._handle_say_again(now_sim, correlation_id=correlation_id)
         self._note_player_command()
         self._reset_one_shot_command_state()
         # `plans/set-mark/plan.md` Stage 3 -- set on every dispatch (not
@@ -3888,7 +4031,8 @@ class CrewConsole:
         elif token == "cancel_task":
             lines = self._handle_cancel_task()
         elif token == "cancel_scan":
-            lines = self._handle_cancel_task(kinds=("scan_area",))
+            # A point scan is a scan too -- "cancel scan" ends both kinds.
+            lines = self._handle_cancel_task(kinds=("scan_area", "scan_point"))
         elif token == "cancel_watch":
             lines = self._handle_cancel_task(kinds=("watch_contact",))
         elif token == "stop_talking":
@@ -3985,13 +4129,114 @@ class CrewConsole:
             logger.warning("no dispatch behaviour for command token %r", token)
             return []
         if not deferred_flight_readback:
+            # `[[BL-B157]]` D3 -- scoped to this one call site: nothing
+            # else can run between a handler creating a fresh
+            # `PendingConfirmation` (the OBSERV-off confirm flow, via
+            # `_handle_point`) and this same tail call within one
+            # synchronous `handle_command` invocation, so a timestamp match
+            # unambiguously means "this dispatch is the one that just
+            # asked." Do not generalise this check to any other call site
+            # (plan Risks: an unrelated message drained in the same poll
+            # could be mis-tagged there).
+            confirm = (
+                self._pending_confirmation
+                if self._pending_confirmation is not None
+                and self._pending_confirmation.pending_since_sim == now_sim
+                else None
+            )
             self._print(
                 lines,
                 now_sim,
                 bypass_gate=bypass_gate,
                 correlation_id=correlation_id,
                 mentions=self._pending_mentions,
+                confirm=confirm,
             )
+        return lines
+
+    def _handle_say_again(
+        self, now_sim: float, correlation_id: str | None
+    ) -> list[str]:
+        """`say_again` (`[[BL-B157]]`, `plans/say-again-repeat/plan.md`) --
+        repeats `self.last_message`, the latest message `_print` actually
+        handed to speech. First build: the latest *started* message, not
+        "heard in full" (`[[BL-B158]]`, deferred).
+
+        **While silenced** (D4, amended 2026-12-12): answers "Unable,
+        silence." and this one line *is* spoken, via `_print`'s
+        `override_silence=True` -- the project's absolute-silence
+        invariant gains exactly this one stated exception (see the module
+        docstring and `silenced`'s own field docstring). Silence itself is
+        left on (this method never reaches `handle_command`'s own
+        `self.silenced = False` reset -- it is called instead of falling
+        through to it, per `handle_command`'s early branch).
+
+        **Nothing to repeat yet**: answers plain "Unable." (alignment
+        answer 3).
+
+        **Every branch calls `_print` with `record_as_last_message=
+        False`** -- "say again" is a *read* of `self.last_message`, never
+        a write to it. This is what keeps "Unable, silence."/"Unable."
+        from clobbering the real content behind them (silence ending, or a
+        later genuine message, still leaves the *original* content
+        repeatable) and keeps a chain of several consecutive "say again"s
+        idempotent, each repeating the same original message rather than
+        the previous repeat's own echo.
+
+        **Confirm re-arm (D3)**: if the repeated message was a confirm
+        question (`last.confirm` set, captured once when `_print` first
+        spoke it), a fresh `PendingConfirmation` is planted with `now_sim`
+        as its `pending_since_sim` -- the pilot gets the full answer
+        window again (alignment answer 6), and any `_confirmation_expired_
+        sim` late-answer grace from an earlier, now-superseded question is
+        cleared with it. Known gap (D3): a brain-reply-driven confirm
+        (`_handle_brain_confirm`'s `CONFIRM <token>`, `_handle_brain_ask`'s
+        single-survivor pick) is not wired to this snapshot -- repeating
+        one replays the text correctly but does not re-arm the window.
+
+        **Urgency/ordering fall out of `_print`/`SpeechWorker` for free**:
+        replaying with the recorded `urgent` flag as `bypass_gate` makes
+        the repeat of an urgent message itself urgent (alignment answer
+        10); a routine repeat is simply appended to the FIFO behind
+        whatever is already queued/playing (answer 7) -- no new ordering
+        code needed here."""
+        if self.silenced:
+            lines = [render_unable("SILENCED").text]
+            self._print(
+                lines,
+                now_sim,
+                correlation_id=correlation_id,
+                record_as_last_message=False,
+                override_silence=True,
+            )
+            return lines
+        last = self.last_message
+        if last is None:
+            lines = [render_unable("NOTHING_TO_REPEAT").text]
+            self._print(
+                lines,
+                now_sim,
+                correlation_id=correlation_id,
+                record_as_last_message=False,
+            )
+            return lines
+        confirm: PendingConfirmation | None = None
+        if last.confirm is not None:
+            self._pending_confirmation = replace(
+                last.confirm, pending_since_sim=now_sim
+            )
+            self._confirmation_expired_sim = None
+            confirm = self._pending_confirmation
+        lines = list(last.lines)
+        self._print(
+            lines,
+            now_sim,
+            bypass_gate=last.urgent,
+            correlation_id=correlation_id,
+            mentions=last.mentions,
+            confirm=confirm,
+            record_as_last_message=False,
+        )
         return lines
 
     def _believed_air_defence(self, facts: dict[str, object]) -> bool:
@@ -4715,6 +4960,91 @@ class CrewConsole:
         )
         return contact_id
 
+    def fly_to_mark(
+        self,
+        mark_index: int,
+        world_center: tuple[float, float],
+        ownship: OwnshipState,
+        now_sim: float,
+        kind: Literal["mark", "waypoint"] = "mark",
+    ) -> dict[str, object]:
+        """`[[BL-20]]` D6/D8's own dispatch for "fly to mark N" --
+        and, with `kind="waypoint"`, "fly to waypoint N" (`[[BL-B143]]`,
+        same steering; `kind` only names the target in the arrival line) --
+        `mark.fly_to`'s own body. `world_center`/`ownship` are already
+        resolved by the caller (`body._mark_ops_fn`'s `fly_to` closure),
+        per the import-direction wall (`mission_memory`/mark position
+        resolution stays on the `body.py` side). Has-controls is already
+        checked by the rule's own `"flight_control"` category gate
+        before this is ever called (D16's "the gate owns the whole-
+        category precondition" posture -- the same reason
+        `increment_ai_heading` carries no `current is None` check of its
+        own any more).
+
+        The first heading is issued synchronously, here, not left for
+        the next poll's driver -- the Co-moving Fields table's own
+        "`mark_flight_goal` ... Must hold true after: non-None;
+        ...transition ... carries the first heading" row. The rare
+        degenerate case (the mark is already within `MARK_FLIGHT_CPA_
+        THRESHOLD_M`) answers `already_there=True` instead of starting a
+        goal at all -- nothing to fly to."""
+        goal = MarkFlightGoal(
+            mark_index=mark_index, world_center=world_center, kind=kind
+        )
+        new_goal, heading_deg, _says = decide_mark_flight(ownship, goal, now_sim)
+        self.mark_flight_goal = new_goal
+        if new_goal is None or heading_deg is None:
+            return {"ok": True, "heading_deg": 0, "already_there": True}
+        self._drive_mark_flight_heading(heading_deg)
+        return {
+            "ok": True,
+            "heading_deg": round(heading_deg) % 360,
+            "already_there": False,
+        }
+
+    def _drive_mark_flight_heading(self, deg: float) -> None:
+        """D8's own internal, non-speaking heading setter -- mode-
+        dispatched the same way `set_heading`/`axes_set_heading` are,
+        but writing the one-shot transition field directly rather than
+        going through either public, rule-facing method, so this
+        driver's own write can never trip its own Co-moving-Fields clear
+        (every rule-facing method clears `mark_flight_goal` *first*,
+        before setting its own transition -- see each one's own
+        docstring update)."""
+        if self.flight_mode() == "axes":
+            self.flight_control_goal_transition = FlightControlGoalRequest(
+                heading_deg=deg
+            )
+        else:
+            self.ai_pilot_goal_transition = AiPilotGoalRequest(
+                param="heading", heading_deg=deg
+            )
+
+    def drain_mark_flight(self, now_sim: float) -> list[str]:
+        """`body.py`'s per-poll driver for D8's own standing goal --
+        called once per poll, alongside the other `drain_*` hooks. A
+        true no-op whenever `mark_flight_goal` is `None`. Re-issues a
+        heading only past the deadband (`decide_mark_flight`'s own
+        job); speaks "Over mark N." exactly once, the poll the
+        overflight is declared, then clears the goal (E9: holds
+        whatever heading was last commanded, under ordinary control --
+        enforced simply by this function never being called again for
+        that goal)."""
+        goal = self.mark_flight_goal
+        if goal is None or self.enrichment is None:
+            return []
+        new_goal, heading_deg, says = decide_mark_flight(
+            self.enrichment.ownship, goal, now_sim
+        )
+        self.mark_flight_goal = new_goal
+        if heading_deg is not None:
+            self._drive_mark_flight_heading(heading_deg)
+        if says is None:
+            return []
+        lines = [says]
+        self._print(lines, now_sim)
+        return lines
+
     def _active_attack_target_task(self) -> PendingIntent | None:
         """The currently active `attack_target` task, or `None` -- shared
         by `_handle_step`/`_handle_engage`/`drain_attack_run`/
@@ -4929,7 +5259,15 @@ class CrewConsole:
         # `atgm_run_state` ever created (`body.py`'s engage-apply block
         # never runs, since `attack_run_transition` is never set) --
         # never accepted and silently never engaging. Only `"missiles"`
-        # is gated: guns/rockets need no guidance unit at all.
+        # is gated: guns/rockets need no guidance unit at all -- the
+        # ASP-17V is the pilot's own sight, ungated here (`project_
+        # asp17v_not_petrovichs`).
+        if weapon == "missiles" and self.current_crew_state().seat != "copilot":
+            # `[[BL-B123]]` Stage 4, U3 -- the 9K113 is unreachable outside
+            # the copilot seat, checked ahead of the readiness gate below
+            # for the same reason `_handle_point`'s own seat check runs
+            # first: the readiness refusal would not be the real reason.
+            return [render_unable("PILOT_SEAT").text]
         if weapon == "missiles" and not self.sight_ready:
             return [render_unable("GUIDANCE_NOT_READY").text]
         descriptor, clock, sector, relative, band = self._parse_target_slots(slots)
@@ -5119,7 +5457,14 @@ class CrewConsole:
         completes, drained by `body.py`'s `CrewConsole.
         drain_effector_speech` call, not this handler. The readiness
         refusal above is unchanged: it never reaches the sequence at
-        all."""
+        all.
+
+        **Seat-gated** (`[[BL-B123]]` Stage 4, U1: "OBSERV is a copilot
+        seat switch -- copilot only"): checked before the readiness gate
+        above, same bare "Unable." every other 9K113-family command
+        answers from the pilot seat."""
+        if self.current_crew_state().seat != "copilot":
+            return [render_unable("PILOT_SEAT").text]
         if not self.sight_ready:
             return [render_unable("GUIDANCE_NOT_READY").text]
         self.observ_transition = "on"
@@ -5133,7 +5478,14 @@ class CrewConsole:
         calls it. **No readiness gate** (plan §3: "OBSERV OFF needs no
         gating and no sequence"). **Returns `[]`** (`[[BL-B119]]`, same
         shape as `_handle_observ_on`) -- "Observ off." is the `observ-off`
-        sequence file's own `petrovich-says` cell now."""
+        sequence file's own `petrovich-says` cell now.
+
+        **Seat-gated too** (`[[BL-B123]]` Stage 4, U1, settled): when
+        Petrovich is pilot the player sits in the copilot seat, so OBSERV
+        is under the player's own hand -- the stuck-on worry the plan's
+        own U1 question raised dissolves rather than needing a carve-out."""
+        if self.current_crew_state().seat != "copilot":
+            return [render_unable("PILOT_SEAT").text]
         self.observ_transition = "off"
         return []
 
@@ -5218,6 +5570,9 @@ class CrewConsole:
             or state.held_speed is not None
         )
         leveling_off = state.align_phase == "launch_aligned"
+        # `[[BL-20]]` D8 Co-moving Fields -- a voice heading/turn/level-off
+        # command always ends a standing "fly to mark N" first.
+        self.mark_flight_goal = None
         self.ai_pilot_level_flight_transition = True
         return {"ok": True, "reason": None, "leveling_off": leveling_off}
 
@@ -5239,6 +5594,7 @@ class CrewConsole:
         user-visible narrowing, not a silent one.
         Returns an action result, never a readback -- the rule writes
         its own (D4/U4)."""
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.ai_pilot_goal_transition = AiPilotGoalRequest(
             param="heading", heading_deg=float(deg)
         )
@@ -5271,6 +5627,7 @@ class CrewConsole:
         current = self.parked_flight_state.held_heading
         assert current is not None
         target = (current + delta_deg) % 360.0
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.ai_pilot_goal_transition = AiPilotGoalRequest(
             param="heading", heading_deg=target
         )
@@ -5435,6 +5792,7 @@ class CrewConsole:
         (D16/D18): the `"flight_control_heading"` category gate owns it."""
         current = self.parked_flight_state.held_heading
         assert current is not None
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.ai_pilot_goal_transition = AiPilotGoalRequest(
             param="heading", heading_deg=current
         )
@@ -5470,7 +5828,16 @@ class CrewConsole:
         align`); F-P7's own "a break always wins" logic (dropping any
         outstanding heading goal, ending any alignment) lives in
         `decide_ai_pilot_wheel`, not here -- this method only ever
-        carries the intent to `body.py`."""
+        carries the intent to `body.py`.
+
+        **`mark_flight_goal` cleared here too** (review fix, `plans/
+        use-marks/review-fly.md` Required Fix 1): F-P7's "a break
+        always wins" in `decide_ai_pilot_wheel` drops the outstanding
+        *AiPilotWheelGoal* the break interrupts, but never touched
+        this separate field, so a standing "fly to mark N" could
+        re-fight the break on the very next poll (E10: any new heading
+        or turn command ends the flight to the mark)."""
+        self.mark_flight_goal = None
         self.ai_pilot_cbtm_transition = "break_left" if sign < 0 else "break_right"
         return {"ok": True, "reason": None}
 
@@ -5478,7 +5845,9 @@ class CrewConsole:
         """Stage P3+P4's `flight.cbtm_break_away` action -- "break
         away" (two long-left presses, `BREAK_AWAY_GAP_S` apart, Lua's
         own job). Same no-refusal/F-P7 division of labour as `cbtm_
-        break` above."""
+        break` above, including clearing `mark_flight_goal` (review
+        fix, `plans/use-marks/review-fly.md` Required Fix 1)."""
+        self.mark_flight_goal = None
         self.ai_pilot_cbtm_transition = "break_away"
         return {"ok": True, "reason": None}
 
@@ -5504,9 +5873,17 @@ class CrewConsole:
         not ready" when not even in hover (the precondition), per the
         pilot's own answer -- `_ai_pilot_hvrt_ready`'s own finer check,
         unaffected by the `"flight_control"` category gate (which only
-        ever checks `has_controls`)."""
+        ever checks `has_controls`).
+
+        **`mark_flight_goal` cleared here too** (review fix, `plans/
+        use-marks/review-fly.md` fix-round: "every hover command ends
+        fly-to-mark"): hovering near a mark is the pilot taking over the
+        approach, the same reasoning as `cbtm_break`'s own clear -- a
+        standing "fly to mark N" otherwise re-fights the translate the
+        very next poll the bearing drifts past the deadband (E10)."""
         if not self._ai_pilot_hvrt_ready():
             return {"ok": False, "reason": "NOT_READY"}
+        self.mark_flight_goal = None
         self.ai_pilot_hvrt_transition = direction
         return {"ok": True, "reason": None}
 
@@ -5524,13 +5901,20 @@ class CrewConsole:
         recovery left would be unparking (E-P10) and re-parking. A bare
         "Hold" with nothing outstanding still needs the hover precondition
         (there is nothing to cancel, so the readiness check is what
-        explains why "Hold" alone does nothing here)."""
+        explains why "Hold" alone does nothing here).
+
+        **`mark_flight_goal` cleared on both success paths** (review fix,
+        `plans/use-marks/review-fly.md` fix-round: "every hover command
+        ends fly-to-mark"), same reasoning as `hvrt_translate`'s own
+        clear above."""
         goal = self.parked_flight_state.goal
         if goal is not None and goal.hvrt_direction is not None:
+            self.mark_flight_goal = None
             self.ai_pilot_hvrt_transition = "hold"
             return {"ok": True, "reason": None}
         if not self._ai_pilot_hvrt_ready():
             return {"ok": False, "reason": "NOT_READY"}
+        self.mark_flight_goal = None
         self.ai_pilot_hvrt_transition = "hold"
         return {"ok": True, "reason": None}
 
@@ -5538,9 +5922,15 @@ class CrewConsole:
         """`[[BL-17]]` Stage 4's shared body for the two `flight.hvrt_
         step_*` actions, extracted from the pre-rules `_handle_hvrt_step`
         (deleted) -- "up"/"down," the 2 m HVRT altitude tap, no hold
-        semantics at all (plan vocabulary table)."""
+        semantics at all (plan vocabulary table).
+
+        **`mark_flight_goal` cleared here too** (review fix, `plans/
+        use-marks/review-fly.md` fix-round: "every hover command ends
+        fly-to-mark"), same reasoning as `hvrt_translate`'s own clear
+        above."""
         if not self._ai_pilot_hvrt_ready():
             return {"ok": False, "reason": "NOT_READY"}
+        self.mark_flight_goal = None
         self.ai_pilot_hvrt_step_transition = direction
         return {"ok": True, "reason": None}
 
@@ -5634,6 +6024,7 @@ class CrewConsole:
             flying_axes=self.flight_authority_state.fd_mode in ("taking", "m1"),
         )
         if result.get("acted"):
+            self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
             self.pending_release_says = "You have controls."
             self.flight_control_transition = "release"
         return result
@@ -5645,6 +6036,7 @@ class CrewConsole:
         continuous`'s own job (there is no overlay body to dispatch to
         at all, unlike every other `_by_mode`-wrapped action -- see that
         wrapper's own docstring)."""
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.flight_control_goal_transition = FlightControlGoalRequest(turn=sign)
         return {"ok": True, "reason": None}
 
@@ -5657,6 +6049,7 @@ class CrewConsole:
         current = self._axes_current_heading()
         assert current is not None
         target = (current + delta_deg) % 360.0
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.flight_control_goal_transition = FlightControlGoalRequest(
             heading_deg=target
         )
@@ -5666,6 +6059,7 @@ class CrewConsole:
         """BL-16 mode 1 Decision 21's axes body for `flight.set_heading`
         -- "heading &lt;deg&gt;", the absolute form. "Shortest way" is
         `Export.lua`'s own shaper's job (M2), not encoded here."""
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.flight_control_goal_transition = FlightControlGoalRequest(
             heading_deg=float(deg)
         )
@@ -5680,6 +6074,7 @@ class CrewConsole:
         is what starts holding one."""
         measured = self.flight_control_state.measured_heading
         assert measured is not None
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.flight_control_goal_transition = FlightControlGoalRequest(turn=0)
         return {"ok": True, "heading_deg": round(measured) % 360}
 
@@ -5694,6 +6089,7 @@ class CrewConsole:
         read."""
         altitude, altitude_ref = self._axes_current_altitude()
         speed = self._axes_current_speed()
+        self.mark_flight_goal = None  # `[[BL-20]]` D8 Co-moving Fields
         self.flight_control_goal_transition = FlightControlGoalRequest(
             turn=0,
             altitude_m=clamp_altitude(altitude, altitude_ref or "agl")
@@ -5799,11 +6195,17 @@ class CrewConsole:
         all), not `"flight_control_heading"`'s own hold-until-known
         gate -- so a break commanded in the one-poll gap right after a
         take, before `fc_measured_heading` has ever been reported, is
-        reachable here and must degrade gracefully rather than crash."""
+        reachable here and must degrade gracefully rather than crash.
+
+        **`mark_flight_goal` cleared here too** (review fix, `plans/
+        use-marks/review-fly.md` Required Fix 1) -- same "a break is a
+        turn command and ends the flight to the mark" (E10) reasoning
+        as `cbtm_break`'s own clear, for mode 1's axes body."""
         current = self._axes_current_heading()
         if current is None:
             return {"ok": False, "reason": "NOT_READY"}
         target = (current + sign * 90.0) % 360.0
+        self.mark_flight_goal = None
         self.flight_control_goal_transition = FlightControlGoalRequest(
             heading_deg=target, turn_rate_deg_s=sign * rate_deg_s
         )
@@ -5818,11 +6220,14 @@ class CrewConsole:
         mechanism -- "nothing the pilot sees should be a pause
         halfway," and this mechanism has no pause to remove. Same
         `current is None` -> `NOT_READY` posture as `axes_break_turn`
-        above, for the same reason."""
+        above, for the same reason, including clearing
+        `mark_flight_goal` (review fix, `plans/use-marks/review-fly.md`
+        Required Fix 1)."""
         current = self._axes_current_heading()
         if current is None:
             return {"ok": False, "reason": "NOT_READY"}
         target = (current - 180.0) % 360.0
+        self.mark_flight_goal = None
         self.flight_control_goal_transition = FlightControlGoalRequest(
             heading_deg=target, turn_rate_deg_s=-rate_deg_s
         )
@@ -6109,7 +6514,16 @@ class CrewConsole:
         -- silently continuing against a vanished target is the one thing
         that would make §4's silence lie -- and the standing task is
         cancelled too (unlike `disengage`, there is no longer a selection
-        left to keep)."""
+        left to keep).
+
+        **Paused, not cancelled, while Petrovich is pilot and flying**
+        (`[[BL-B123]]` Stage 6, U3: "keep the target, continue guidance
+        with o'clock. If player hands over controls ... stop guidance"):
+        `self.current_crew_state().seat == "pilot" and ....has_controls`
+        suppresses the print exactly like a scheduler-occupancy
+        suppression does -- target, run state and `last_spoken_*` are
+        all preserved untouched, and emission resumes the first tick his
+        hands are free again."""
         if state is None:
             return state
         target_task = self._active_attack_target_task()
@@ -6131,6 +6545,11 @@ class CrewConsole:
             self._print([render_lost_contact().text], now_sim)
             return None
         group = self.store.group_for_contact(contact.id)
+        # `[[BL-B123]]` -- read once, reused below both to pick the
+        # station the mask-test gate (inside `decide`) applies and to
+        # decide whether to pause emission entirely (Stage 6).
+        crew_state = self.current_crew_state()
+        station = STATION_PILOT if crew_state.seat == "pilot" else STATION_CO_PILOT
         new_state, speech = decide_attack_run(
             state,
             now_sim=now_sim,
@@ -6141,10 +6560,21 @@ class CrewConsole:
             vertical=vertical,
             guidance_floor=guidance_floor,
             sun_elevation_deg=sun_elevation_deg,
+            station=station,
         )
         if speech is None:
             return new_state
-        if now_sim >= self.scheduler.busy_until_sim:
+        # `[[BL-B123]]` Stage 6 (U3: "pause, not cancel") -- Petrovich is
+        # pilot and flying, so his hands (and the overlay's own alignment)
+        # are busy; the run's target and state are kept exactly as this
+        # tick's own `new_state`/`state` split already preserves for a
+        # scheduler-occupancy suppression immediately below, not ended.
+        # Reusing that same "revert to `state`, not `new_state`" branch
+        # means the comparison baseline never moves while suppressed, so
+        # the first tick after his hands are free again recomputes fresh
+        # rather than replaying a stale remembered line.
+        pilot_hands_busy = crew_state.seat == "pilot" and crew_state.has_controls
+        if now_sim >= self.scheduler.busy_until_sim and not pilot_hands_busy:
             self._print(
                 [speech.text],
                 now_sim,
@@ -6295,6 +6725,7 @@ class CrewConsole:
                 if attack_run_state is not None
                 else AttackRunState(last_contact_id=contact.id)
             )
+            query_seat = self.current_crew_state().seat
             speech = query_attack_run(
                 state,
                 now_sim=now_sim,
@@ -6302,6 +6733,10 @@ class CrewConsole:
                 contact=contact,
                 group=group,
                 resolving_optic=resolving_optic,
+                # `[[BL-B123]]` -- same station derivation `drain_attack_
+                # run` uses, so "where is it?" answers the mask test
+                # consistently with the standing run's own guidance.
+                station=STATION_PILOT if query_seat == "pilot" else STATION_CO_PILOT,
             )
             lines = [speech.text]
         else:
@@ -6436,7 +6871,14 @@ class CrewConsole:
         an explicit `look` is itself the pilot's own OBSERV-on decision,
         so OBSERV already on dispatches immediately; OBSERV off asks via
         the confirm band (`PendingConfirmation.observ_request`, see
-        `handle_transcript`'s own affirm branch) rather than refusing."""
+        `handle_transcript`'s own affirm branch) rather than refusing.
+
+        **Seat-gated first** (`[[BL-B123]]` Stage 4, U3: "any 9K113
+        related command 'unable'") -- the 9K113 is unreachable outside
+        the copilot seat, checked ahead of every other refusal here since
+        none of them would even be the real reason."""
+        if self.current_crew_state().seat != "copilot":
+            return [render_unable("PILOT_SEAT").text]
         if self.attack_run_engaged:
             return [render_unable("ATTACK_RUN_ENGAGED").text]
         if slots is None:
@@ -6451,6 +6893,99 @@ class CrewConsole:
         )
         self._confirmation_expired_sim = None
         return [render_confirm_request("need observ").text]
+
+    def scan_point(
+        self, point: GeoPosition, radius_m: float, now_sim: float
+    ) -> dict[str, object]:
+        """`point.scan` rule action -- naked eye and binoculars: register a
+        standing `scan_point` task (`belief.tools.scan_point_task`). The
+        eye stares at `point`; with nothing worth a closer look the
+        binoculars sweep `point` +- `radius_m` across and along the line
+        of sight (`body._active_gaze`/`_search_sweep`). Ends on cancel or
+        a newer scan command. Returns an action result (`{"ok",
+        "reason"}`), never a readback -- the rule speaks its own.
+        `point` must come from the pilot or Petrovich's belief, never DCS
+        truth.
+
+        Behaves like every voice scan command:
+
+        - **On the ground: `ON_GROUND`**, no task (`[[BL-B82]]`, the
+          `_LOOK_COMMAND_TOKENS` gate in `handle_command` -- perception is
+          not running, so the task could not be fulfilled).
+        - **Stops a running 9K113 bounded look** (`look two o'clock`, or
+          `point.sight`), the same `point_request_transition = "clear"`
+          every `_POINT_LOOK_SUPERSEDING_TOKENS` member sets. So a rule
+          wanting both calls `point.scan` *first*, then `point.sight` --
+          the sight's own start then lands after this clear and wins, the
+          same "clear then start" a second `look` already relies on."""
+        if self.on_ground:
+            return {"ok": False, "reason": "ON_GROUND"}
+        if self.tasks is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        try:
+            task = scan_point_task(self.tasks, point, radius_m, now_sim)
+        except ValueError:
+            return {"ok": False, "reason": None}
+        self.point_request_transition = "clear"
+        return {"ok": True, "reason": None, "task_id": task.id}
+
+    def look_at_point(
+        self,
+        point: GeoPosition,
+        radius_m: float,
+        label: str = "point",
+    ) -> dict[str, object]:
+        """`point.sight` rule action -- point the 9K113 at a ground box,
+        `point` +- `radius_m` across and along the line of sight, as a
+        bounded sight look: the same `BoundedSightLook` a `look <where>`
+        starts (`_start_point`), `POINT_SWEEP_COUNT` sweeps then
+        "<label>, clear.", with the `point`/`radius_m` option set so
+        `body._sight_point_sweep` rebuilds the box from the current pose
+        every poll. Returns an action result (`{"ok", "reason"}`), never
+        a readback -- the rule speaks its own.
+
+        Same refusals as `_handle_point`, in the same order (seat, attack
+        run). **OBSERV must already be on** (`GUIDANCE_NOT_READY`
+        otherwise): a point cannot ride the voice confirm band's
+        `observ_request` slots, so there is no "need observ, confirm?"
+        here. A non-finite/non-positive `radius_m` or non-finite `point`
+        fails with no reason. `point` must come from the pilot or
+        Petrovich's belief, never DCS truth."""
+        if not (math.isfinite(radius_m) and radius_m > 0.0) or not all(
+            math.isfinite(v) for v in (point.x, point.z, point.alt_m)
+        ):
+            return {"ok": False, "reason": None}
+        if self.current_crew_state().seat != "copilot":
+            return {"ok": False, "reason": "PILOT_SEAT"}
+        if self.attack_run_engaged:
+            return {"ok": False, "reason": "ATTACK_RUN_ENGAGED"}
+        if not self.sight_phase_is_sighting:
+            return {"ok": False, "reason": "GUIDANCE_NOT_READY"}
+        if self.enrichment is not None:
+            ownship = self.enrichment.ownship
+            box = scan_point_box(
+                GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m),
+                point,
+                radius_m,
+                ownship.heading_true_deg,
+            )
+            center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
+            near_m, far_m = box.near_m, box.far_m
+        else:
+            # Recomputed from the live pose every poll regardless
+            # (`BoundedSightLook.point`) -- these only describe the box
+            # as of the request, and there is no pose to describe it from.
+            center_deg = half_width_deg = near_m = far_m = 0.0
+        self.point_request_transition = BoundedSightLook(
+            center_azimuth_deg=center_deg,
+            half_width_deg=half_width_deg,
+            near_m=near_m,
+            far_m=far_m,
+            label=label,
+            point=point,
+            radius_m=radius_m,
+        )
+        return {"ok": True, "reason": None}
 
     def drain_pending_point_request(self, now_sim: float) -> list[str]:
         """Drains a `look <where>` deferred while OBSERV was off and now
@@ -6656,13 +7191,21 @@ class CrewConsole:
         )
 
     def _handle_launch(self) -> list[str]:
-        """Testing aid (2026-11-28) -- "launch" presses Fire Shturm
-        (`_LAUNCH_DEVICE`/`_LAUNCH_CMD`, no clickable element, no arg) for
-        `_LAUNCH_PRESS_S`, then releases. Press/sleep/release runs on a
-        daemon thread so the caller's thread never blocks; the release is
-        sent in a `finally` so a failed or interrupted hold never leaves the
-        button down. Not an effector-sequence row: this exists only to test
-        whether the write lands at all."""
+        """ "launch" presses Fire Shturm (`_LAUNCH_DEVICE`/`_LAUNCH_CMD`, no
+        clickable element, no arg) for `_LAUNCH_PRESS_S`, then releases.
+        Press/sleep/release runs on a daemon thread so the caller's thread
+        never blocks; the release is sent in a `finally` so a failed or
+        interrupted hold never leaves the button down. Not an
+        effector-sequence row: this started as a write-lands-at-all
+        testing aid, but `[[BL-B153]]` (2026-12-01) found only the copilot
+        can press launch outside ED's own AI -- a required command now,
+        not a probe.
+
+        **Seat-gated** (`[[BL-B123]]` Stage 4, U3) -- the pilot seat
+        cannot press Fire Shturm either, same bare "Unable." every other
+        9K113-family command answers from there."""
+        if self.current_crew_state().seat != "copilot":
+            return [render_unable("PILOT_SEAT").text]
         client = self.aircraft_client
         if client is None:
             return ["Unable, no aircraft link."]
@@ -6960,7 +7503,15 @@ class CrewConsole:
         currently-live contacts match"."""
         assert self.enrichment is not None
         heading = self.enrichment.ownship.heading_true_deg
-        rear_cutoff_deg = COCKPIT_MASKS[STATION_CO_PILOT].rear_cutoff_deg
+        # `[[BL-B123]]` -- the rear-hemisphere label reads the mask for
+        # whichever station Petrovich currently occupies, not always the
+        # co-pilot's.
+        report_station = (
+            STATION_PILOT
+            if self.current_crew_state().seat == "pilot"
+            else STATION_CO_PILOT
+        )
+        rear_cutoff_deg = COCKPIT_MASKS[report_station].rear_cutoff_deg
         direction_label: str | None = None
         rear_hemisphere = False
         # The *where* wedge, as `(absolute center, half-width)` in true
@@ -7150,6 +7701,8 @@ class CrewConsole:
             # speech" rule, same terse shape as `watch_contact`'s own
             # `"watch"` above.
             return "target"
+        if task.kind == "scan_point":
+            return "scan"
         if task.kind != "scan_area":
             return None
         area = task.area
@@ -7616,8 +8169,24 @@ class CrewConsole:
             # from the previous one -- the pilot is answering this one now.
             self._confirmation_expired_sim = None
             lines = [render_confirm_request(description).text]
-        else:  # "say_again"
-            lines = [render_say_again().text]
+            # `[[BL-B157]]` D3 -- `self._pending_confirmation` was just
+            # constructed three lines above, in this same function: an
+            # unambiguous snapshot for a later "say again" to re-arm.
+            self._print(
+                lines,
+                now_sim,
+                correlation_id=correlation_id,
+                confirm=self._pending_confirmation,
+            )
+            return lines
+        # else: "say_again" (the confirm-band's own low-confidence
+        # disposition -- "did you really say that?" -- a different thing
+        # from the `say_again` *command token* `handle_command` dispatches;
+        # see the module docstring). Never recorded as `last_message`
+        # (`_print`'s own `lines != [render_say_again().text]` exclusion,
+        # alignment answer 2): a later "say again" command must not echo
+        # this prompt back.
+        lines = [render_say_again().text]
         self._print(lines, now_sim, correlation_id=correlation_id)
         return lines
 
@@ -7984,6 +8553,9 @@ class CrewConsole:
         attack_run_fields: dict[str, object] | None = None,
         correlation_id: str | None = None,
         mentions: list[Mention] | None = None,
+        confirm: PendingConfirmation | None = None,
+        record_as_last_message: bool = True,
+        override_silence: bool = False,
     ) -> None:
         """Prints each line to `output` (unchanged) and, when
         `speech_client` is configured, pushes the same
@@ -8086,7 +8658,47 @@ class CrewConsole:
         for a silenced line. Without `speech_worker` configured, this
         method's speech branch is the pre-existing synchronous
         `speech_client.push_speech` call below, byte-for-byte
-        unchanged."""
+        unchanged.
+
+        **`[[BL-B157]]`'s `last_message` recording.** `record_as_last_
+        message` (default `True`) lets a caller mark its own call as not
+        eligible -- `_handle_say_again` passes `False` on every branch,
+        since "say again" is a *read* of `self.last_message`, never a
+        write to it (plan Design section: this is what keeps "Unable,
+        silence."/"Unable, nothing to repeat." from clobbering the real
+        content behind them, and keeps a chain of several consecutive
+        "say again"s idempotent). `confirm`, when set, is the
+        `PendingConfirmation` this message *was* (the confirm band's own
+        question, or the OBSERV-off confirm flow's), captured once here
+        so a later "say again" can re-arm it (`_handle_say_again`'s own
+        docstring) -- `None` for every ordinary line.
+
+        **Recording is gated the same way the speech push itself is**
+        (`not self.silenced`, or `override_silence` for the one line that
+        uses it): a line `_print` never actually handed to speech was
+        never heard, and must never become what a later "say again"
+        repeats (player expectation E7, `plans/say-again-repeat/
+        alignment.md`). `override_silence` exists for exactly one caller,
+        `_handle_say_again`'s own "Unable, silence." line -- the
+        project's "absolute silence" invariant above gains this one
+        stated exception (amended 2026-12-12: the pilot's direct answer
+        to his own "say again" is spoken even while silenced; silence
+        itself stays on, and `record_as_last_message=False` on that same
+        call keeps the exception from also overwriting the real content
+        behind it). Do not generalise `override_silence` to any other
+        call site without the same review this one exception had."""
+        if (
+            record_as_last_message
+            and lines
+            and (not self.silenced or override_silence)
+            and lines != [render_say_again().text]
+        ):
+            self.last_message = LastSpokenMessage(
+                lines=list(lines),
+                urgent=bypass_gate,
+                confirm=confirm,
+                mentions=mentions,
+            )
         if lines and mentions:
             self._referent_memory.record(mentions, now_sim)
         for line in lines:
@@ -8097,12 +8709,14 @@ class CrewConsole:
             push_duration_s: float | None = None
             deferred_to_worker = False
             if self.speech_worker is not None:
-                if not self.silenced:
+                if not self.silenced or override_silence:
                     self.speech_worker.enqueue(
                         line, bypass_gate, correlation_id, attack_run_fields
                     )
                     deferred_to_worker = True
-            elif self.speech_client is not None and not self.silenced:
+            elif self.speech_client is not None and (
+                not self.silenced or override_silence
+            ):
                 push_sent_wall = time.time()
                 t0 = time.monotonic()
                 try:

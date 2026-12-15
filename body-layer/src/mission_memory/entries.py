@@ -52,7 +52,9 @@ AttackOutcome = Literal["destroyed", "survived", "unknown"]
 #: widening, not a shape change: `MarkPayload` itself is unchanged, so no
 #: `SCHEMA_VERSION` bump is needed (unlike `[[BL-B112]]`'s `immobile`
 #: field, which added a new key).
-MarkAnchor = Literal["ownship", "target", "offset", "snail"]
+#: `"rule"` (2026-12-13) -- a mark a Lua rule placed with `mark.add`,
+#: the same pure widening.
+MarkAnchor = Literal["ownship", "target", "offset", "snail", "rule"]
 
 
 @dataclass(frozen=True, slots=True)

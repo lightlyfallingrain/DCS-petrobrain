@@ -144,6 +144,7 @@ class MissionMemory:
         strikes: int | None,
         payload: Payload,
         t_wall: float | None = None,
+        keep_struck_mark_index: bool = False,
     ) -> Entry:
         """Append one new entry and return it. `strikes`, when given, must
         name an existing, not-yet-struck `seq` -- a second strike of one
@@ -155,7 +156,11 @@ class MissionMemory:
         here from `_next_mark_index`, regardless of what the caller passed
         -- the single place that counter is allowed to move, and the only
         way a mark index is ever minted (see `entries.MarkPayload`'s own
-        docstring)."""
+        docstring). A struck mark's number is retired with it -- except
+        with `keep_struck_mark_index=True` (`marks.add_mark_elevation` only:
+        the same pilot-pinned point, gaining DCS's ground height after it
+        was set), where a mark that strikes a mark takes the struck mark's
+        index instead of minting a new one."""
         with self._lock:
             if strikes is not None:
                 if strikes not in self._seqs:
@@ -169,6 +174,19 @@ class MissionMemory:
                         "is a bug in the caller, not a chain"
                     )
 
+            replaced_mark_index: int | None = None
+            if kind == "mark" and strikes is not None and keep_struck_mark_index:
+                for previous in self._entries:
+                    if previous.seq == strikes:
+                        if previous.kind != "mark":
+                            raise ValueError(
+                                f"a mark entry may strike only a mark, not "
+                                f"entry {strikes!r} of kind {previous.kind!r}"
+                            )
+                        assert isinstance(previous.payload, MarkPayload)
+                        replaced_mark_index = previous.payload.index
+                        break
+
             seq = self._next_seq
             self._next_seq += 1
             self._seqs.add(seq)
@@ -176,8 +194,14 @@ class MissionMemory:
             if kind == "mark":
                 mark_payload = payload
                 assert isinstance(mark_payload, MarkPayload)
-                payload = replace(mark_payload, index=self._next_mark_index)
-                self._next_mark_index += 1
+                if replaced_mark_index is not None:
+                    # A mark replacing a mark (`marks.add_mark_elevation`)
+                    # keeps the struck mark's own index -- it is the same
+                    # pilot-pinned point, "mark 3" stays mark 3.
+                    payload = replace(mark_payload, index=replaced_mark_index)
+                else:
+                    payload = replace(mark_payload, index=self._next_mark_index)
+                    self._next_mark_index += 1
 
             entry = Entry(
                 schema=SCHEMA_VERSION,

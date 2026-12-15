@@ -12,7 +12,10 @@ Steps:
 1. Normalize the name to kebab-case (e.g. "User Auth" → "user-auth")
 2. `git worktree add -b feature/<name> ../<repo-name>-<name> main` — branch from the **local**
    `main` (never `origin/main`), in the feature's own worktree, which lives until it merges.
-3. `cd` into that worktree. Everything from here happens there.
+3. `cd` into that worktree. Everything from here happens there. Run
+   `.claude/scripts/worktree-venv.sh` there: a worktree starts with no `.venv`, and this links the
+   main checkout's venvs in (the worktree's own code still loads — see the script header). The user
+   can run the same script in any worktree they test from.
 4. Register the feature where this project tracks in-progress work. Root `CLAUDE.md` says which
    file that is and what the state markers mean — read it rather than assuming, since milestone
    tracking has moved between files before, and several of the files it used to name are now
