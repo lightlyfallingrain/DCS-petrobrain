@@ -7,18 +7,19 @@ Branch: `feature/mi-b10-draw-route` · worktree `/Users/sg/Code/DCS-petrobrain-m
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | done (aligners skipped: no Petrovich behaviour) | plan.md |
-| 2 Implement/Debug + review | not started | |
+| 2 Implement/Debug + review | done, APPROVED (self-review) | implementation.md, review.md |
 | 3 Perf + security | not started | |
 | 4 DoD + merge | not started | |
 
 ## Next action
-Get U1 (labels) and U2 (radius / line width) answers, record them in plan.md, then Implementer, Stage 1.
+Segment 3: Performance Reviewer → performance.md, Security (Mode 2) → security.md, over the Stage 1 batch.
 
 ## User decisions this session
 - Request verbatim in plan.md (2026-12-15).
+- U1 "later" (no WP labels now); U2 "use 300 m" (radius 300 m; line width 64 m first cut).
 
 ## Open questions for the user
-- U1, U2 in plan.md "Decisions".
+- None.
 
 ## Things a resuming session would otherwise get wrong
 - The viewer has **no CORS**: the browser cannot call its API; MI's server must (as MI-B10 says).
