@@ -243,3 +243,67 @@ raster-chart-viewer/ (the only subproject touched):
 - `node --test tests/js/*.test.mjs`: pass (352 passed — +10 over the prior round's 342, matching
   the 5+3+2 new cases)
 - `node --check` on every changed `.js`/`.mjs` file: pass
+
+### Review fixes (`plans/kneeboard-sync/review.md`, Re-review round, Required Fix 1), 2026-12-15
+
+**Required Fix 1 (bound `sendMissionOps`'s fetch to a fixed lifetime).** The round-1 ordering fix
+(`makeSequentialQueue`) closed the original race but, as the re-review pointed out, turned an
+unbounded hung `fetch()` into an unbounded head-of-line block on every later batch from the same
+device — nothing in `drawing.js` set a timeout on `fetch` anywhere (confirmed by the same `grep`
+the review ran, before changing anything: `grep -n "AbortController\|signal:\|timeout"
+static/*.js` — nothing).
+
+`static/drawing.js`:
+- New `fetchWithTimeout(fetchImpl, url, options, timeoutMs)` (pure core, module level, exported on
+  `core`, placed right after `makeSequentialQueue` since the two now compose) — races the injected
+  `fetchImpl` call against a `setTimeout`; on timeout it `abort()`s an `AbortController` (when the
+  runtime has one) and rejects, instead of leaving the promise open. `fetchImpl` is injected so
+  this is testable with a never-resolving fake and a short timeout, with no DOM and no real
+  network wait.
+- New `MISSION_OPS_FETCH_TIMEOUT_MS = 5000` (module-level literal, comment names its source: RC-B9's
+  own recommended server-side read timeout, "a few seconds is ample" — stated as a first cut since
+  RC-B9 itself has no server-side fix yet). Outside body-layer there is no tuning-constant loader
+  (root `CLAUDE.md`), so this stays a plain literal with its source named in the comment rather than
+  going through a mechanism that doesn't exist here; flagging per that rule that it is
+  behaviour-affecting (it bounds how long a stroke/undo/layer-op can sit unsent) and would want the
+  mechanism if this subproject grows one.
+- `sendMissionOps`'s enqueued task now calls `fetchWithTimeout(fetch, missionOpsUrl(), {...},
+  MISSION_OPS_FETCH_TIMEOUT_MS)` instead of a bare `fetch(...)`. A timeout rejection falls into the
+  exact same `.catch()` the round-1 fix already added (warn-and-drop, not retried) — no new failure
+  path, just a bound on how long the existing network-error path can take to fire. Updated the one
+  comment standing right next to this call (`sendMissionOps`'s own doc comment, "A failed POST...")
+  to name the timeout as a third cause of a dropped batch, alongside the network error and server
+  rejection it already named (CLAUDE.md, "Prune the comment you are standing next to" — this is the
+  trigger-is-the-code case, not a sweep).
+
+`tests/js/drawing.test.mjs` gained 4 cases, placed after the `makeSequentialQueue` tests under a
+new "RC-5 review round 2, required fix 1" heading:
+- `fetchWithTimeout` rejects once the timeout elapses on a fetch that never settles.
+- `fetchWithTimeout` passes through a result that settles before the timeout (resolve case).
+- `fetchWithTimeout` passes through an error that arrives before the timeout (reject case).
+- `fetchWithTimeout` composed with `makeSequentialQueue`: a hung first task times out and the
+  second queued task still starts and completes — the actual regression named in the re-review,
+  reproduced and closed in one test.
+
+**Counterfactual run** (this role's own standing practice, since the new tests are all
+negative-space — "the queue is not stalled", "the promise does not hang forever"): temporarily
+replaced `fetchWithTimeout`'s body with `return fetchImpl(url, options);` (no timer, no abort —
+the pre-fix behaviour). `node --test tests/js/drawing.test.mjs` then failed all 4 new tests with
+`error: 'Promise resolution is still pending but the event loop has already resolved'` —
+exactly the hang the fix exists to prevent, for the stated reason, and nothing else in the suite
+was affected. Restored the file by hand (not `git checkout --`, per this round's own near-miss
+above) and confirmed the restored file's `shasum` matched the pre-perturbation one before re-running
+the full suite clean.
+
+### Checks (re-review Required Fix 1 round)
+
+raster-chart-viewer/ (the only subproject touched):
+- `ruff format --check`: pass (68 files already formatted) — sanity only, no Python changed
+- `ruff check`: pass (All checks passed!) — sanity only, no Python changed
+- `mypy src` (run from inside the subproject): pass (Success: no issues found in 15 source files)
+  — sanity only, no Python changed
+- `pytest tests -q`: pass (446 passed, 2 skipped — unchanged, no Python changed)
+- `node --test tests/js/*.test.mjs`: pass (356 passed — +4 over the re-review's confirmed 352,
+  matching the 4 new `fetchWithTimeout` cases; all 4 confirmed individually by name in `-v`-style
+  output, not just by count)
+- `node --check` on every changed `.js`/`.mjs` file (`static/drawing.js`): pass

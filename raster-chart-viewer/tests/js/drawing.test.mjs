@@ -1069,3 +1069,50 @@ test("makeSequentialQueue: an earlier task rejecting neither stalls nor skips a 
   assert.equal(await second, "ok");
   assert.deepEqual(order, ["first", "second"]);
 });
+
+// -- RC-5 review round 2, required fix 1: sendMissionOps's fetch must have a bounded lifetime ----
+// sendMissionOps itself stays inside createController (DOM-gated, untested here); the helper it
+// now wraps every fetch with (fetchWithTimeout, pure core) is the actual bound, tested directly --
+// including combined with makeSequentialQueue, which is the exact regression the fix closes: a
+// hung fetch must not block every later queued op indefinitely.
+
+test("fetchWithTimeout: a fetch that never settles is rejected once the timeout elapses", async () => {
+  const neverSettles = () => new Promise(() => {});
+  await assert.rejects(
+    Drawing.fetchWithTimeout(neverSettles, "http://example.invalid/ops", {}, 20),
+    /no response within/
+  );
+});
+
+test("fetchWithTimeout: a fetch that settles before the timeout wins, and its result passes through", async () => {
+  const resolvesFast = () => Promise.resolve({ ok: true });
+  const resp = await Drawing.fetchWithTimeout(resolvesFast, "http://example.invalid/ops", {}, 1000);
+  assert.deepEqual(resp, { ok: true });
+});
+
+test("fetchWithTimeout: a fetch that rejects before the timeout passes its own error through", async () => {
+  const rejectsFast = () => Promise.reject(new Error("network down"));
+  await assert.rejects(
+    Drawing.fetchWithTimeout(rejectsFast, "http://example.invalid/ops", {}, 1000),
+    /network down/
+  );
+});
+
+test("fetchWithTimeout inside makeSequentialQueue: a hung request does not block a later queued op", async () => {
+  const enqueue = Drawing.makeSequentialQueue();
+  const order = [];
+  const hungFetch = () => new Promise(() => {}); // never settles, as a stalled device would see
+  const first = enqueue(() =>
+    Drawing.fetchWithTimeout(hungFetch, "http://example.invalid/ops", {}, 20).catch((err) => {
+      order.push("first-timed-out");
+      throw err; // sendMissionOps's own .catch handles this the same as any other failed POST
+    })
+  );
+  first.catch(() => {}); // the caller owns its own task's failure, per the queue's contract
+  const second = enqueue(() => {
+    order.push("second-start");
+    return Promise.resolve("ok");
+  });
+  assert.equal(await second, "ok");
+  assert.deepEqual(order, ["first-timed-out", "second-start"]);
+});

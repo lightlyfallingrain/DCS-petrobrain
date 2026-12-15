@@ -908,6 +908,62 @@
     return enqueue;
   }
 
+  // Bounds one `fetchImpl(url, options)` call's lifetime to `timeoutMs`: if nothing has settled
+  // it by then, the returned promise rejects (abort()-ing the request via AbortController, best
+  // effort for a real fetch) instead of staying open forever. Required fix, RC-5 review round 2:
+  // once makeSequentialQueue (above) made every later batch from a device wait on the current
+  // one's own fetch, an unbounded fetch became an unbounded head-of-line block -- a hung request
+  // (no response, no error) stalled every subsequent edit, not just the one in flight. `fetchImpl`
+  // is injected (sendMissionOps below passes the real `fetch`) so this is testable with a
+  // never-resolving fake and a short timeout, without DOM or a real network. `AbortController` is
+  // used when available (every real runtime this ships to has it; its absence just means a timed-
+  // out request is not actively cancelled, not that the timeout stops working).
+  function fetchWithTimeout(fetchImpl, url, options, timeoutMs) {
+    var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var opts = {};
+    var source = options || {};
+    for (var key in source) {
+      if (Object.prototype.hasOwnProperty.call(source, key)) {
+        opts[key] = source[key];
+      }
+    }
+    if (controller) {
+      opts.signal = controller.signal;
+    }
+    return new Promise(function (resolve, reject) {
+      var timedOut = false;
+      var timer = setTimeout(function () {
+        timedOut = true;
+        if (controller) {
+          controller.abort();
+        }
+        reject(new Error("fetchWithTimeout: no response within " + timeoutMs + "ms"));
+      }, timeoutMs);
+      fetchImpl(url, opts).then(
+        function (resp) {
+          clearTimeout(timer);
+          if (!timedOut) {
+            resolve(resp);
+          }
+        },
+        function (err) {
+          clearTimeout(timer);
+          if (!timedOut) {
+            reject(err);
+          }
+        }
+      );
+    });
+  }
+
+  // A few seconds is ample for a small JSON ops batch on a LAN -- matching RC-B9's own
+  // recommended fix for the server's read timeout (raster-chart-viewer/ROADMAP/RC-B9.md,
+  // "a few seconds is ample for every route here"), stated here as a first cut since RC-B9 itself
+  // is not yet implemented server-side. Outside body-layer there is no tuning-constant loader
+  // (root CLAUDE.md, "Behaviour-affecting constants"); this is a plain literal with its source
+  // named, and would want that mechanism if raster-chart-viewer grows one.
+  var MISSION_OPS_FETCH_TIMEOUT_MS = 5000;
+
   // Pure core of onMissionSnapshot (createController, DOM-gated below): decides what to do with
   // an incoming poll snapshot, given this device's last-known revision and whether a stroke/
   // eraser gesture is currently in progress -- the two main-loop amendment rules, 2026-12-15, as
@@ -1076,6 +1132,7 @@
     applyMissionSnapshotAndReplay: applyMissionSnapshotAndReplay,
     decideMissionSnapshotAction: decideMissionSnapshotAction,
     makeSequentialQueue: makeSequentialQueue,
+    fetchWithTimeout: fetchWithTimeout,
     projectPointOnSegment: projectPointOnSegment,
     distanceBetweenPoints: distanceBetweenPoints,
     snapStateFromCandidate: snapStateFromCandidate,
@@ -1452,10 +1509,11 @@
       // state.missionPending for the whole round trip, so a poll snapshot that lands before the
       // response confirms it can still replay it on top (applyMissionSnapshotNow below) -- the
       // main-loop amendment, 2026-12-15: "a poll must not undo this device's own just-sent edit".
-      // A failed POST (network error, or the server rejecting the batch -- e.g. a stale layer id
-      // after another device deleted it) is simply dropped from pending, not retried or rolled
-      // back: the next poll's snapshot reconciles this device's view with the server's either
-      // way (no merge machinery, "sequential use in practice" licenses this, plan Decisions). A
+      // A failed POST (network error, a request that timed out per fetchWithTimeout below without
+      // ever getting a response, or the server rejecting the batch -- e.g. a stale layer id after
+      // another device deleted it) is simply dropped from pending, not retried or rolled back: the
+      // next poll's snapshot reconciles this device's view with the server's either way (no merge
+      // machinery, "sequential use in practice" licenses this, plan Decisions). A
       // console warning marks this -- the user's own stroke is not silently lost without a trace,
       // even though nothing in the UI itself surfaces it (required fix, RC-5 review round 1).
       function sendMissionOps(ops) {
@@ -1474,11 +1532,16 @@
           }
         }
         enqueueMissionOp(function () {
-          return fetch(missionOpsUrl(), {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(batch)
-          })
+          return fetchWithTimeout(
+            fetch,
+            missionOpsUrl(),
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(batch)
+            },
+            MISSION_OPS_FETCH_TIMEOUT_MS
+          )
             .then(function (resp) {
               if (!resp.ok) {
                 console.warn(
