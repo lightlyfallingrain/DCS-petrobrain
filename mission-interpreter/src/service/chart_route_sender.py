@@ -8,7 +8,8 @@ sheet, add the marks, publish (`raster-chart-viewer/CLAUDE.md`, "API"):
 - the Navigation plan's resolved `NavEditRow`s -> sheet "FPL"
   (`plans/mi-b10-draw-route/plan.md`, `POST /missions/{key}/draw-route`);
 - Allied operations' listed flights -> "allied flights" (route lines) and
-  friendly ground -> "allied ground" (1 km circles), in the own coalition's
+  friendly ground -> "allied ground" (1 km circles, close ones merged into
+  one), in the own coalition's
   colour (`plans/mi-b13-draw-allied/plan.md`,
   `POST /missions/{key}/draw-allied`).
 
@@ -66,6 +67,15 @@ ALLIED_GROUND_SHEET_NAME = "allied ground"
 #: Circle radius on a friendly ground group's position (user, 2026-12-15:
 #: "draw circle at ground unit group positions (r=1km)").
 ALLIED_GROUND_RADIUS_M = 1000.0
+
+#: Friendly ground groups whose centres lie closer than this are drawn as
+#: one circle (user, 2026-12-16: "if allied ground circles overlap (they
+#: are close to each other in coordinates) just draw a larger circle").
+#: Strict overlap (2 radii) is too tight: in the user's example an SA-11
+#: search radar / Tor pair sat ~2.3 km from a T-80 and four SKP-11s, drawn
+#: as one tangle, and the user asked for one circle over all seven. So:
+#: circles less than one radius apart. A first cut, from that one case.
+ALLIED_GROUND_MERGE_DISTANCE_M = 3 * ALLIED_GROUND_RADIUS_M
 
 #: Own coalition -> mark colour; anything else (`"neutrals"`, unknown) is
 #: black (plan U3, user: "use black"). The viewer's palette is red/blue/black.
@@ -282,8 +292,14 @@ def ground_label(unit_types: Sequence[str]) -> str | None:
     `_GROUND_CATEGORIES_MAX`, most units first, ties in `armor, AAA, SAM,
     INF` order. The first unit's raw type when no unit maps to a category;
     `None` for an empty group."""
+    classes = _ground_classes(unit_types)
+    return " ".join(classes) if classes else None
+
+
+def _ground_classes(unit_types: Sequence[str]) -> list[str]:
+    """`ground_label`'s parts: the ranked categories, or `[raw type]`."""
     if not unit_types:
-        return None
+        return []
     category_of = dict(_GROUND_CATEGORIES)
     counts: dict[str, int] = {}
     for unit_type in unit_types:
@@ -291,9 +307,9 @@ def ground_label(unit_types: Sequence[str]) -> str | None:
         if category is not None:
             counts[category] = counts.get(category, 0) + 1
     if not counts:
-        return unit_types[0]
+        return [unit_types[0]]
     ranked = sorted(counts, key=lambda c: (-counts[c], _GROUND_CATEGORY_ORDER.index(c)))
-    return " ".join(ranked[:_GROUND_CATEGORIES_MAX])
+    return ranked[:_GROUND_CATEGORIES_MAX]
 
 
 def shape_count(marks: Sequence[Mapping[str, object]]) -> int:
@@ -383,24 +399,24 @@ def allied_ground_marks(grounds: Any, color: str) -> list[dict[str, object]]:
     friendly ground group -- the page's Friendly ground table's filter --
     with a tag: callsign over main categories (`ground_label`). `unit_types` is
     absent from a reading stored before MI-B12; the first unit's
-    `unit_type` stands in for it."""
-    marks: list[dict[str, object]] = []
+    `unit_type` stands in for it.
+
+    Groups closer than `ALLIED_GROUND_MERGE_DISTANCE_M` are drawn as one
+    (user, 2026-12-16: "if allied ground circles overlap (they are close to
+    each other in coordinates) just draw a larger circle to cover the area
+    and then list the (unique) classes in the label box"). Closeness chains:
+    a group joins a cluster when it is close to any member. The cluster's circle is
+    centred on its members' bounding box and just covers every member's
+    circle; its tag lists the members' unique callsigns, then their unique
+    classes, one per line, in listing order."""
+    groups: list[tuple[float, float, str | None, list[str]]] = []
     if not isinstance(grounds, Sequence):
-        return marks
+        return []
     for ground in grounds:
         if not isinstance(ground, Mapping) or ground.get("relevant") is not True:
             continue
         what = f"friendly ground {ground.get('unit_type') or 'group'}"
         x, y = _stored_point(ground, what)
-        marks.append(
-            {
-                "kind": "circle",
-                "at": [x, y],
-                "radius_m": ALLIED_GROUND_RADIUS_M,
-                "width_m": LINE_WIDTH_M,
-                "color": color,
-            }
-        )
         stored_types = ground.get("unit_types")
         types = (
             [t for t in stored_types if isinstance(t, str)]
@@ -409,27 +425,84 @@ def allied_ground_marks(grounds: Any, color: str) -> list[dict[str, object]]:
         )
         if not types and _non_empty_str(ground.get("unit_type")):
             types = [ground["unit_type"]]
-        # A tag like the flights' (user, 2026-12-16: "do similar box for
-        # allied ground units. If they have a callsign, show, if not just
-        # class(/type)"): callsign over class, or class alone. Ground has no
-        # direction to keep clear of, so the tag goes north-east.
+        groups.append((x, y, _non_empty_str(ground.get("callsign")), types))
+
+    marks: list[dict[str, object]] = []
+    for cluster in _overlap_clusters([(g[0], g[1]) for g in groups]):
+        members = [groups[i] for i in cluster]
+        if len(members) == 1:
+            x, y, callsign, types = members[0]
+            radius = ALLIED_GROUND_RADIUS_M
+            # A tag like the flights' (user, 2026-12-16: "do similar box for
+            # allied ground units. If they have a callsign, show, if not just
+            # class(/type)"): callsign over class, or class alone.
+            candidates = [callsign, ground_label(types)]
+        else:
+            xs = [m[0] for m in members]
+            ys = [m[1] for m in members]
+            x, y = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+            radius = ALLIED_GROUND_RADIUS_M + max(
+                math.hypot(mx - x, my - y) for mx, my in zip(xs, ys, strict=True)
+            )
+            candidates = list(
+                dict.fromkeys(
+                    [m[2] for m in members if m[2] is not None]
+                    + [c for m in members for c in _ground_classes(m[3])]
+                )
+            )
+        marks.append(
+            {
+                "kind": "circle",
+                "at": [x, y],
+                "radius_m": radius,
+                "width_m": LINE_WIDTH_M,
+                "color": color,
+            }
+        )
         tag_lines = [
-            line
-            for line in (_non_empty_str(ground.get("callsign")), ground_label(types))
-            if line is not None and _clean_label(line)
+            line for line in candidates if line is not None and _clean_label(line)
         ]
+        # Ground has no direction to keep clear of, so the tag goes
+        # north-east, its box `TAG_DISTANCE_M - ALLIED_GROUND_RADIUS_M`
+        # beyond the circle's edge whatever the circle's size.
         if tag_lines:
             marks.extend(
                 _tag(
                     tag_lines,
-                    x + ALLIED_GROUND_RADIUS_M * _NORTH_EAST[0],
-                    y + ALLIED_GROUND_RADIUS_M * _NORTH_EAST[1],
+                    x + radius * _NORTH_EAST[0],
+                    y + radius * _NORTH_EAST[1],
                     *_NORTH_EAST,
                     TAG_DISTANCE_M - ALLIED_GROUND_RADIUS_M,
                     color,
                 )
             )
     return marks
+
+
+def _overlap_clusters(points: Sequence[tuple[float, float]]) -> list[list[int]]:
+    """Indices of `points` grouped so that two points closer than
+    `ALLIED_GROUND_MERGE_DISTANCE_M` share a group, transitively.
+    Groups in order of their first member; members in index order."""
+    parent = list(range(len(points)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    reach = ALLIED_GROUND_MERGE_DISTANCE_M
+    for i, (xi, yi) in enumerate(points):
+        for j in range(i + 1, len(points)):
+            xj, yj = points[j]
+            if math.hypot(xi - xj, yi - yj) < reach:
+                ri, rj = root(i), root(j)
+                if ri != rj:
+                    parent[max(ri, rj)] = min(ri, rj)
+    clusters: dict[int, list[int]] = {}
+    for i in range(len(points)):
+        clusters.setdefault(root(i), []).append(i)
+    return list(clusters.values())
 
 
 def _refusal_text(exc: urllib.error.HTTPError) -> str:
