@@ -15,7 +15,7 @@ DCS World video game add-on (Mi-24P), single-player; nothing here touches real h
   circle. Offset the label off the circle so the two do not overprint. Every text mark counts
   against the viewer's 500-mark sheet cap.
 
-  **Done 2026-12-16** (`feature/mi-b12-labels`, merge hash below; `plans/mi-b12-labels/`).
+  **Done 2026-12-16** (`feature/mi-b12-labels`, merged `9f83cac5`; `plans/mi-b12-labels/`).
   - FPL: `WP<i>` beside each waypoint circle (U1 size = the circle's diameter, 1200 m).
   - Allied flights: a navaid-style tag 4 km back from the route's start, opposite its first leg,
     with a leader line — callsign over aircraft type (user: *"a tag and tag line pointing to the
