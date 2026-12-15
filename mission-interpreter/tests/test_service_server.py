@@ -56,6 +56,7 @@ def _running_server(
     *,
     rebuild: bool = False,
     body_layer_url: str | None = None,
+    chart_viewer_url: str | None = None,
 ) -> Iterator[tuple[str, ReadingStore, RunManager]]:
     store = ReadingStore(tmp_path / "readings")
     manager = RunManager(
@@ -67,7 +68,12 @@ def _running_server(
         rebuild=rebuild,
     )
     server = MissionInterpreterServer(
-        store, manager, host="127.0.0.1", port=0, body_layer_url=body_layer_url
+        store,
+        manager,
+        host="127.0.0.1",
+        port=0,
+        body_layer_url=body_layer_url,
+        chart_viewer_url=chart_viewer_url,
     )
     with server:
         # `open()` only binds/listens -- same two-step shape as
@@ -1180,5 +1186,174 @@ def test_send_waypoints_body_layer_down_is_502(
         )
         assert status == 502
         assert "body-layer unreachable" in body["error"]
+    finally:
+        servers.close()
+
+
+# -- draw-route (`plans/mi-b10-draw-route/plan.md`) -------------------------
+
+
+@pytest.fixture
+def fake_chart_viewer() -> Iterator[tuple[str, list[tuple[str, Any]], list[int]]]:
+    """A stand-in for the chart viewer's HQ-sheet API: records each
+    `(path, body)`; `marks_status[0]` sets the marks route's answer."""
+    requests: list[tuple[str, Any]] = []
+    marks_status = [200]
+
+    class Handler(BaseHTTPRequestHandler):
+        def _reply(self, status: int, body: object) -> None:
+            payload = json.dumps(body).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length)) if length else None
+            requests.append((self.path, body))
+            if self.path.endswith("/sheets"):
+                self._reply(201, {"sheet_id": "s1", "state": "draft", "fit": {}})
+            elif self.path.endswith("/marks"):
+                if marks_status[0] == 200:
+                    self._reply(200, {"marks_total": 1})
+                else:
+                    self._reply(
+                        marks_status[0],
+                        {"error": "invalid_mark", "reason": "off_chart"},
+                    )
+            else:
+                self._reply(200, {"state": "published"})
+
+        def do_DELETE(self) -> None:
+            requests.append((self.path, "DELETE"))
+            self._reply(200, {"deleted": True})
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/", requests, marks_status
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _server_with_chart_viewer(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    chart_viewer_url: str | None,
+) -> Iterator[tuple[str, ReadingStore, RunManager]]:
+    return _running_server(
+        tmp_path,
+        fake_world_model_server,
+        "happy-model",
+        fake_ollama_server,
+        chart_viewer_url=chart_viewer_url,
+    )
+
+
+def test_draw_route_without_chart_viewer_url_is_503(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, _, _ = running_server
+    _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+    status, body = _post_json(base_url, f"/missions/{synthetic_key}/draw-route", [])
+    assert status == 503
+    assert "--chart-viewer-url" in body["error"]
+
+
+def test_draw_route_publishes_fpl_sheet_for_the_mission(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    fake_chart_viewer: tuple[str, list[tuple[str, Any]], list[int]],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    viewer_url, received, _ = fake_chart_viewer
+    servers = _server_with_chart_viewer(
+        tmp_path, fake_world_model_server, fake_ollama_server, viewer_url
+    )
+    base_url, store, _ = next(servers)
+    try:
+        _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+        # WP0 only: the synthetic theatre has no MGRS projection, so an
+        # MGRS row cannot resolve here (marks are covered in
+        # test_chart_route_sender.py).
+        status, body = _post_json(base_url, f"/missions/{synthetic_key}/draw-route", [])
+        assert status == 200
+        assert body == {"ok": True, "count": 1, "sheet_id": "s1"}
+        assert [path for path, _ in received] == [
+            f"/api/v1/missions/{synthetic_key[:12]}/sheets",
+            "/api/v1/sheets/s1/marks",
+            "/api/v1/sheets/s1/publish",
+        ]
+        assert received[0][1]["name"] == "FPL"
+        assert received[0][1]["terrain"]
+        route = store.load_route(synthetic_key)
+        assert route is not None
+        wp0 = route["route"][0]
+        (circle,) = received[1][1]["marks"]
+        assert circle["at"] == [wp0["x"], wp0["y"]]
+    finally:
+        servers.close()
+
+
+def test_draw_route_unresolved_row_is_400_nothing_drawn(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    fake_chart_viewer: tuple[str, list[tuple[str, Any]], list[int]],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    viewer_url, received, _ = fake_chart_viewer
+    servers = _server_with_chart_viewer(
+        tmp_path, fake_world_model_server, fake_ollama_server, viewer_url
+    )
+    base_url, _, _ = next(servers)
+    try:
+        _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+        status, body = _post_json(
+            base_url,
+            f"/missions/{synthetic_key}/draw-route",
+            [{"place_name": "Bad", "mgrs": "INVALID"}],
+        )
+        assert status == 400
+        assert "waypoint 1 is not resolved" in body["error"]
+        assert received == []
+    finally:
+        servers.close()
+
+
+def test_draw_route_viewer_refusal_is_502_with_its_reason(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    fake_chart_viewer: tuple[str, list[tuple[str, Any]], list[int]],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    viewer_url, received, marks_status = fake_chart_viewer
+    marks_status[0] = 422
+    servers = _server_with_chart_viewer(
+        tmp_path, fake_world_model_server, fake_ollama_server, viewer_url
+    )
+    base_url, _, _ = next(servers)
+    try:
+        _ready_mission(base_url, synthetic_miz_bytes, synthetic_key)
+        status, body = _post_json(base_url, f"/missions/{synthetic_key}/draw-route", [])
+        assert status == 502
+        assert "off_chart" in body["error"]
+        assert ("/api/v1/sheets/s1", "DELETE") in received
     finally:
         servers.close()

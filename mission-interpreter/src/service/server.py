@@ -57,6 +57,13 @@ Routes:
   (`--body-layer-url`, `service.waypoint_sender`). `503` without a URL,
   `400` if any row is unresolved (nothing sent), `502` if body-layer
   fails, `200 {"ok": true, "count": n}`.
+- `POST /missions/{key}/draw-route` -- the pilot's "Draw on map"
+  (`plans/mi-b10-draw-route/plan.md`): same body and resolution as
+  `send-waypoints`, then a new published "FPL" HQ sheet on the chart
+  viewer (`--chart-viewer-url`, `service.chart_route_sender`). `503`
+  without a URL, `400` if any row is unresolved (nothing drawn), `502`
+  with the viewer's reason if it refuses or fails, `200 {"ok": true,
+  "count": n, "sheet_id": id}`.
 - MI-10, the pilot's edits shared across devices (`plans/kneeboard-sync/
   plan.md` Stage 5 and its amendments): `GET /missions/{key}/edits/brief`
   and `GET /missions/{key}/edits/nav` (`?since=<revision>`) --
@@ -96,7 +103,18 @@ from urllib.parse import parse_qs, urlparse
 from miz.reader import MAX_IMAGE_MEMBER_BYTES, MizParseError, read_capped_zip_member
 from runtime.route_read import RouteRead, read_briefing_images, read_route
 from schema.pilot_brief_page import build_pilot_brief_json
-from service.nav_edit import NavEditWaypoint, recompute_nav_table, resolve_wp0_mgrs
+from service.chart_route_sender import (
+    ChartRouteError,
+    chart_mission_key,
+    draw_route,
+    rows_to_marks,
+)
+from service.nav_edit import (
+    NavEditRow,
+    NavEditWaypoint,
+    recompute_nav_table,
+    resolve_wp0_mgrs,
+)
 from service.runs import BAD_MISSION_FILE_EXCEPTIONS, RunManager
 from service.store import (
     EditDoc,
@@ -129,6 +147,7 @@ _FINISH_SUFFIX = "/finish-without-answers"
 _CANCEL_SUFFIX = "/cancel"
 _NAV_RECOMPUTE_SUFFIX = "/nav-recompute"
 _SEND_WAYPOINTS_SUFFIX = "/send-waypoints"
+_DRAW_ROUTE_SUFFIX = "/draw-route"
 _BRIEF_CURRENT_PATH = "/brief/current"
 _PAGE_CONFIG_PATH = "/page-config"
 _BRIEF_IMAGE_RE = re.compile(r"^/brief/(?P<key>[^/]+)/images/(?P<index>\d+)\.png$")
@@ -411,6 +430,10 @@ def _make_handler(
             if send_waypoints_key is not None:
                 self._handle_post_send_waypoints(send_waypoints_key)
                 return
+            draw_route_key = _key_from(path, _MISSIONS_PREFIX, _DRAW_ROUTE_SUFFIX)
+            if draw_route_key is not None:
+                self._handle_post_draw_route(draw_route_key)
+                return
             self._respond_json(404, {"error": f"not found: {path}"})
 
         # -- handlers ---------------------------------------------------
@@ -646,25 +669,20 @@ def _make_handler(
                 return
             self._respond_json(200, [dataclasses.asdict(row) for row in rows])
 
-        def _handle_post_send_waypoints(self, key: str) -> None:
-            """`POST /missions/{key}/send-waypoints` (`plans/waypoints/
-            plan.md` Stage 2): the pilot's Send. Same body and same
-            resolution as `nav-recompute`, then the whole list goes to
-            body-layer (`waypoint_sender`). `503` with no `--body-layer-url`;
-            any unresolved row -> `400`, nothing sent; body-layer failure ->
-            `502`; success -> `200 {"ok": true, "count": n}`."""
-            if body_layer_url is None:
-                self._respond_json(
-                    503, {"error": "no body-layer URL configured (--body-layer-url)"}
-                )
-                return
+        def _resolve_nav_request(
+            self, key: str, what: str
+        ) -> tuple[list[NavEditRow], str] | None:
+            """The pilot's nav plan as `send-waypoints` and `draw-route`
+            both take it: same body and same resolution as
+            `nav-recompute`. Returns `(rows, theatre)`, or `None` having
+            already sent the 400/404/503."""
             if not is_valid_key(key):
                 self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
-                return
+                return None
             route_data = store.load_route(key)
             if not route_data or not route_data.get("route"):
                 self._respond_json(404, {"error": f"no stored route for key {key!r}"})
-                return
+                return None
             understanding = store.load_understanding(key)
             theatre = (
                 _theatre_from_understanding(understanding)
@@ -679,23 +697,22 @@ def _make_handler(
                         "run a full reading first"
                     },
                 )
-                return
+                return None
 
             raw_body = self._read_body()
             if raw_body is None:
-                return
+                return None
             try:
                 body = json.loads(raw_body)
             except json.JSONDecodeError as exc:
                 self._respond_json(400, {"error": f"invalid JSON body: {exc}"})
-                return
+                return None
             try:
                 waypoints = _parse_nav_edit_waypoints(body)
             except ValueError as exc:
                 self._respond_json(400, {"error": str(exc)})
-                return
+                return None
 
-            # Same resolution as nav-recompute, but different downstream.
             wp0 = route_data["route"][0]
             world_client = WorldModelClient(
                 base_url=manager.world_model_url, theatre=theatre
@@ -709,8 +726,27 @@ def _make_handler(
                 )
                 rows = recompute_nav_table(waypoints, wp0, world_client, wp0_mgrs)
             except WorldModelClientError as exc:
+                logger.warning("%s %s: world-model failed, %s", what, key, exc)
                 self._respond_json(503, {"error": f"world-model unreachable: {exc}"})
+                return None
+            return rows, theatre
+
+        def _handle_post_send_waypoints(self, key: str) -> None:
+            """`POST /missions/{key}/send-waypoints` (`plans/waypoints/
+            plan.md` Stage 2): the pilot's Send. Same body and same
+            resolution as `nav-recompute`, then the whole list goes to
+            body-layer (`waypoint_sender`). `503` with no `--body-layer-url`;
+            any unresolved row -> `400`, nothing sent; body-layer failure ->
+            `502`; success -> `200 {"ok": true, "count": n}`."""
+            if body_layer_url is None:
+                self._respond_json(
+                    503, {"error": "no body-layer URL configured (--body-layer-url)"}
+                )
                 return
+            resolved = self._resolve_nav_request(key, "send-waypoints")
+            if resolved is None:
+                return
+            rows, _ = resolved
 
             try:
                 wire = rows_to_wire(rows)
@@ -728,6 +764,48 @@ def _make_handler(
 
             logger.info("send-waypoints %s: %d waypoints sent", key, count)
             self._respond_json(200, {"ok": True, "count": count})
+
+        def _handle_post_draw_route(self, key: str) -> None:
+            """`POST /missions/{key}/draw-route` (`plans/mi-b10-draw-route/
+            plan.md`): the pilot's "Draw on map". Same body and resolution
+            as `send-waypoints`, then a new published "FPL" HQ sheet on the
+            chart viewer (`chart_route_sender`). `503` with no
+            `--chart-viewer-url`; any unresolved row -> `400`, nothing
+            drawn; viewer refusal/failure -> `502` with its reason;
+            success -> `200 {"ok": true, "count": n, "sheet_id": id}`."""
+            if chart_viewer_url is None:
+                self._respond_json(
+                    503,
+                    {"error": "no chart viewer URL configured (--chart-viewer-url)"},
+                )
+                return
+            resolved = self._resolve_nav_request(key, "draw-route")
+            if resolved is None:
+                return
+            rows, theatre = resolved
+
+            try:
+                marks = rows_to_marks(rows)
+            except ValueError as exc:
+                logger.warning("draw-route %s: refused, %s", key, exc)
+                self._respond_json(400, {"error": str(exc)})
+                return
+
+            try:
+                sheet_id = draw_route(
+                    chart_viewer_url, chart_mission_key(key), theatre, marks
+                )
+            except ChartRouteError as exc:
+                logger.warning("draw-route %s: chart viewer failed, %s", key, exc)
+                self._respond_json(502, {"error": f"chart viewer: {exc}"})
+                return
+
+            logger.info(
+                "draw-route %s: %d waypoints drawn, %s", key, len(rows), sheet_id
+            )
+            self._respond_json(
+                200, {"ok": True, "count": len(rows), "sheet_id": sheet_id}
+            )
 
         # -- shared edit documents (MI-10) ---------------------------------
 
