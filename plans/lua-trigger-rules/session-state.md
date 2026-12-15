@@ -8,16 +8,16 @@ Branch: `feature/lua-trigger-rules` · worktree `/Users/sg/Code/DCS-petrobrain-l
 |---|---|---|
 | 1 Goal/Arch/Plan align | done | explore-notes.md, alignment.md (Goal check + Plan check 2026-12-15), plan.md (U13 + Stage 3 matrix amended) |
 | 2 Implement + review | done — all 4 stages, review APPROVED round 2 | implementation.md, review.md |
-| 3 Perf + security | not started | performance.md, security.md |
+| 3 Perf + security | done — perf APPROVED — MONITOR, security APPROVED, no change requests (self-review) | performance.md, security-review.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 Earlier work on this branch (explore, goal check, plan) was done in normal mode before this skill
 existed; non-agentic mode starts at the Plan check.
 
 ## Next action
-Segment 3: Performance Reviewer (`.claude/agents/performance-reviewer.md`) → `performance.md`,
-then Security Mode 2 (`.claude/agents/security.md`) → `security.md`, once over the whole batch
-(Stages 1–4, `main...HEAD`).
+Segment 4: DoD (`.claude/agents/dod.md`) → `dod-check.md`: `fast-tests.sh body-layer --full`,
+checklist, notes harvest, roadmap entry + "does this change the next milestone" line, test card for
+the Stage 4 `#needs-flight` switch sets; delete this file in the DoD commit; PASSED → `/merge`.
 
 ## User decisions this session
 - Q-P1 (2026-12-15): *"stops: in mode 2, do nothing. Let DCS handle it the way it has been coded to do."* → U13.
