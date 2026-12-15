@@ -205,3 +205,59 @@ seat to use the 9K113, then comes back.
   written in? *(Recommend: yes.)*
 - **Q8** — Reading a switch's live position (`effector.get`) in this slice, or later? *(Recommend:
   later. Your first use needs only who has the controls and where you sit.)*
+
+## Plan check — 2026-12-15
+
+Performed by the main loop under `/non-agentic-workflow` (self-check of a plan the same main loop
+wrote — no independent read). Against `plan.md` at `782376a2`.
+
+**Verdict:** ALIGNED
+
+| expectation | stage | status |
+|---|---|---|
+| E1 once per firing, same meaning as `triggers.md` | 1, 3 | met — handlers dispatch off the existing `fire_trigger` sites, so the exclusions (no start-seat fire, none while restart resolves) are inherited |
+| E2 role = Petrovich's seat at firing, after a seat change | 3 | met — read fresh at dispatch, same read as `advance` |
+| E3 first use: switches right for whoever flies | 4 | met — `any`-role handlers on `controls-to-*` and `seat-pilot` branching on `param.flying()`; content is the user's, `#needs-flight`. Mode 2 shape: finding 2 |
+| E4 params from what Petrovich knows, never a guessed default | 2 | met, narrowed by U9 (always known) and U8 (`taking` = player, m2 = Petrovich) |
+| E5 writes land and stay (press really pressed; table does not undo) | 1, 4 | met — press is `t.wait` inside an engine-run table; the overlapping `.md` files are deleted in Stage 4, so no table lands over the rule. Coexistence elsewhere accepted (U2) |
+| E6 edit + restart runs the edited rule; broken file announced | 2 | met — failure model as BL-17; reload narrowed to body-layer restart (U10) |
+| E7 tables keep working exactly | 1 | met — extraction behaviour-neutral, existing engine tests unchanged; the three deleted files are the intended migration (D-B) |
+| E8 offline check catches bad bindings and per-combination failures | 3 | **partly met** — matrix predates U8's correction; finding 1 |
+| E9 rule switch behaves like a table row (`says` on landing, silent when already set) | 1 | met — same row runner, same self-check |
+
+Open assumptions from the goal check: all settled — momentary press (Lua table `t.wait`), table-vs-rule
+order (U2: accepted, overlap removed for the first use), rule order (U4, load order), read timing
+(at dispatch), unknown params (U9), reload (U10), spacing (`step_delay_s` option), `effector.get`
+(later, U3), custom triggers (name-keyed, U11).
+
+### Findings
+
+1. **Offline dry-run matrix did not follow the U8 correction** — lens: the non-obvious case
+   - Assumption: Stage 3 dry-runs `player_seat × flying` (4 combinations).
+   - After U8, who-flies has three values the rule can see: player (`flight_mode()` = `nil`),
+     Petrovich mode 1, Petrovich mode 2. A handler that branches on `param.flight_mode() == 2` is
+     never exercised offline, so its error surfaces in flight.
+   - Grounded in: U8 (user, plan review: *"lua needs param.flight_mode() =1/2/none"*), E8.
+   - Suggests: Stage 3 dry-runs 3 holder states × 2 seats (× the two roles). Plan amendment, one line.
+2. **Mode 2 + seat swap: stops end up depending on seat history** — lens: the non-obvious case
+   - In the code: `controls-to-petrovich` fires only on entering m1, **never on entering m2**
+     (`effector_sequences.py`, `CONTROLS_TO_PETROVICH`). So in mode 2 the stops stay as the player
+     left them (on).
+   - Stage 4's `seat-pilot`: `if param.flying() == "player"` → stops on. In mode 2 `flying()` is
+     `"petrovich"` (U8), so returning to the pilot seat during mode 2 leaves the stops **off** (DCS
+     turned them off on the swap, per the table's own comment). Today's `.md` turns them on.
+   - The pilot would see: in mode 2, stops on before a seat swap and off after it; back on at
+     handover (`controls-to-player` turns them on).
+   - Not a contradiction of a named expectation: U8 puts mode 2 under "Petrovich flies", and the
+     user owns rule content. Whether ED's AI overlay cares about the stops is not known here — a
+     question, not a fact.
+   - Suggests: ask (Q-P1). Either answer is a one-word change to Stage 4's condition
+     (`flight_mode() == 1` vs `flying() == "petrovich"`).
+
+### Questions for the user
+
+- **Q-P1** — Mode 2, you go operator seat and back: should `seat-pilot` turn the stops back on
+  (as today), or leave them off as for mode 1? *(Recommend: turn them on — mode 2 never turned them
+  off, so "no special mode-2 rule" reads as "leave mode 2 as it was". Condition becomes
+  `param.flight_mode() ~= 1`.)*
+- Finding 1 needs no answer — amend Stage 3's matrix.
