@@ -8,11 +8,12 @@ Branch: `feature/mi-b10-draw-route` · worktree `/Users/sg/Code/DCS-petrobrain-m
 |---|---|---|
 | 1 Goal/Arch/Plan align | done (aligners skipped: no Petrovich behaviour) | plan.md |
 | 2 Implement/Debug + review | done, APPROVED (self-review) | implementation.md, review.md |
-| 3 Perf + security | not started | |
+| 3 Perf + security | done: perf APPROVED—MONITOR, security APPROVED (self-review) | performance.md, security-review.md |
 | 4 DoD + merge | not started | |
 
 ## Next action
-Segment 3: Performance Reviewer → performance.md, Security (Mode 2) → security.md, over the Stage 1 batch.
+Record the user's A/B/C on security-review.md's low-risk finding (unbounded reply read); if B, mint
+an MI-B id for it; if C, Implementer → Reviewer of the fix first. Then Segment 4: DoD.
 
 ## User decisions this session
 - Request verbatim in plan.md (2026-12-15).
