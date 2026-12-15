@@ -272,3 +272,93 @@ decision / optional-refinement claims in `implementation.md`'s "Review fixes" se
 check numbers independently re-run, not taken on trust. Two mutation tests run directly against the
 new pure-core logic. Not independently re-run: the live two-tab/two-device acceptance (unchanged
 from round 1 — still Stage 3/6's own manual step).
+
+---
+
+## Re-review 2 (RC-5 timeout fix), 2026-12-15
+
+DCS World video game add-on (Mi-24P), single-player; nothing here touches real hardware.
+
+Diff: `6e2e052d80fd3db06e8efd5dd02dbdce4ebcfd8f..5f2674ec3313ee588f075be553e38f751f05970b`
+(`raster-chart-viewer/static/drawing.js`, `raster-chart-viewer/tests/js/drawing.test.mjs`,
+`plans/kneeboard-sync/implementation.md`'s "Review fixes" note). Scope: the Re-review round's
+single Required Fix 1 (bound `sendMissionOps`'s fetch to a fixed lifetime) only — nothing else in
+the diff.
+
+### What was checked
+
+- **The hung request now settles and the queue moves on.** `fetchWithTimeout` races the injected
+  `fetchImpl` against a `setTimeout(timeoutMs)`; on timeout it rejects with an `Error`, which flows
+  into `sendMissionOps`'s existing `.catch()` (warn-and-drop via `settle(null)`) — the same path a
+  real network error already took, so the enqueued task's promise always settles and
+  `makeSequentialQueue` starts the next queued task. Confirmed by reading the code and by running
+  `fetchWithTimeout inside makeSequentialQueue: a hung request does not block a later queued op`,
+  which reproduces exactly the regression named in the prior round (hung `fetch`, second queued op
+  must still start and complete) and passes.
+- **Timer cleared on success — no leaked timer, no late abort.** Both branches of
+  `fetchImpl(url, opts).then(...)` call `clearTimeout(timer)` before resolving/rejecting, so a
+  fetch that settles before `timeoutMs` leaves no pending timer and never calls `controller.abort()`.
+  Covered by the two fast-settle tests (resolve and reject paths), both passing.
+- **A late-arriving settlement after timeout cannot double-settle or fire late.** The `timedOut`
+  flag gates the `fetchImpl` callbacks: once the timeout has rejected the outer promise, a
+  subsequently-arriving real response or error still clears the timer but is not passed to
+  `resolve`/`reject`. (Native `Promise` would itself no-op a second settle attempt, so this is
+  belt-and-braces, not load-bearing — noted, not a finding.) No test exercises this exact ordering
+  (real response arriving *after* the timeout has already fired), but nothing in the mechanism
+  makes it plausible to fail; not required given how small and inspectable the guard is.
+- **An aborted request whose op the server actually applied causes no harm on the next poll.**
+  `controller.abort()` is best-effort cancellation of the client's own connection; it does not
+  retract work the server may have already completed before the abort signal reached it. On
+  timeout, `sendMissionOps`'s `.catch()` only calls `settle(null)` — removes the batch from
+  `state.missionPending`, does **not** roll back the optimistic apply already made to
+  `state.store`. If the server did apply the op, the next poll's snapshot will show the same
+  revision/state the client already optimistically holds, so nothing changes visibly. If the
+  server did not apply it, the existing (pre-existing, not part of this fix) "next poll reconciles"
+  design — already reviewed and approved in round 1 — is what governs, unchanged by this diff. No
+  new divergence is introduced by adding the timeout.
+- **Nothing else changed.** `git diff --name-only` on the two shas lists exactly the three expected
+  files; `git status --porcelain` on the worktree is clean. The only non-test, non-doc code change
+  is `fetchWithTimeout`, its export, the `MISSION_OPS_FETCH_TIMEOUT_MS` constant, and
+  `sendMissionOps`'s call site plus the comment naming the new third cause of a dropped batch — all
+  exactly the shape the dispatch described.
+
+### Checks (re-run directly, not taken on the implementer's word)
+
+- `node --check static/drawing.js`: pass.
+- `node --test tests/js/*.test.mjs`: pass — **356 passed**, 0 failed (matches
+  `implementation.md`'s reported count; +4 over the prior round's 352, matching the four new
+  `fetchWithTimeout` cases).
+
+### Tuning-constant check
+
+`MISSION_OPS_FETCH_TIMEOUT_MS = 5000` is a plain module-level literal, not routed through
+`body-layer/src/tuning.py` — correct, since the loader does not exist outside body-layer
+(root `CLAUDE.md`, "Behaviour-affecting constants"). Its comment names the source (RC-B9's own
+recommended server-side read-timeout figure) and flags that it would want the mechanism if this
+subproject grows one, per that rule.
+
+### Minor observation (optional, not a finding)
+
+The `.catch()` handler's `console.warn` text still reads "batch failed to reach the server
+(network error)" for a timeout-caused rejection, even though it is no longer only a network error.
+Purely diagnostic text with no functional effect — optional to distinguish the two in the log
+message, not required.
+
+### Verdict
+
+APPROVED
+
+Required Fix 1 (bound the fetch's lifetime) is closed correctly: the hung-request/head-of-line
+regression the prior round identified is demonstrably fixed (test reproduces it), the timer is
+cleaned up on every settlement path, a late real response after timeout cannot double-settle, and
+the existing "next poll reconciles" design already covers the one new edge case this fix could have
+introduced (a server-applied op whose client-side request was aborted). No other file in the diff
+changed outside this one fix's scope.
+
+### Review Confidence (re-review 2)
+
+Full read of the complete diff (all three changed files). All reported check numbers
+independently re-run (`node --check`, `node --test`), not taken on trust. Not independently
+re-run: the live two-tab/two-device and flaky-Wi-Fi acceptance (unchanged from prior rounds —
+still a manual step); the late-settle-after-timeout ordering above was reasoned through rather than
+reproduced with fake timers, flagged above as not required.
