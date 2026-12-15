@@ -85,10 +85,11 @@ cannot wipe newer work; same-item conflict is last-writer-wins.
 - **Sequential use** → last-writer-wins per item is enough; no merge machinery.
 - **On disk**, surviving a server restart or reboot.
 
-## Still open
+## Settled, 2026-12-15 (user, verbatim)
 
-- **HQ sheets (RC-4):** today per terrain on the server. In mission mode, are they the mission's
-  (shown only with that key) or the terrain's (always shown)? They are laid by the Mission
-  Interpreter "later", which suggests the mission's.
-- **"Short" key:** MI's mission key is a SHA-256 hex string. A fixed-length prefix (e.g. 12 hex
-  characters) is the obvious short form; its collision risk is negligible for one user's missions.
+- **HQ sheets:** *"change so that they are stored per mission"* — RC-4's sheets move from per
+  terrain to per mission key; shown only in mission mode for that mission.
+- **Short key:** first 12 hex characters of MI's mission key — *"ok"*.
+- **Workflow:** *"normal workflow"* — Architect → Implementer → Reviewer → Security → DoD.
+  Goal/Plan Aligner skipped: no Petrovich behaviour changes (`AGENTS.md`, "Behaviour alignment").
+  Complex enough for the diagram review after Architect.
