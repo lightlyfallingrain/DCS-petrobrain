@@ -183,6 +183,21 @@
     return "L" + (maxN + 1);
   }
 
+  // The next unused "S<n>" id on `layer` -- same algorithm as nextLayerId above, scoped to one
+  // layer's own strokes rather than the whole store (plan Stage 1, [[RC-5]]: a stroke id only
+  // has to be unique within the layer it lives on, mirroring `mission_layers.py`'s own
+  // per-layer duplicate check). Never reused, even across a deleted stroke.
+  function nextStrokeId(layer) {
+    var maxN = 0;
+    layer.strokes.forEach(function (stroke) {
+      var m = /^S(\d+)$/.exec(stroke.id || "");
+      if (m) {
+        maxN = Math.max(maxN, parseInt(m[1], 10));
+      }
+    });
+    return "S" + (maxN + 1);
+  }
+
   // Adds a new layer, makes it the active one (so "add a layer" and "draw on it" is one action,
   // not two), and returns it. `name` defaults to "Layer <n>" (n = how many layers exist after
   // adding, so the first default layer and this one are never both "Layer 1").
@@ -332,7 +347,10 @@
     if (isEraser && !isSaneEraserWidth(eraserWidthPx)) {
       return null;
     }
-    var stroke = { color: color, points: [[point[0], point[1]]] };
+    // Stable id (plan Stage 1, [[RC-5]]): mission mode names a stroke by id in its own
+    // add_stroke/delete_stroke ops, so every stroke needs one from the moment it exists, not
+    // only once (if ever) it is sent over the wire.
+    var stroke = { id: nextStrokeId(layer), color: color, points: [[point[0], point[1]]] };
     if (isEraser) {
       stroke.widthPx = eraserWidthPx;
     }
@@ -480,6 +498,29 @@
     return layer.strokes.pop();
   }
 
+  // Removes one stroke by id from `layerId` (plan Stage 1, [[RC-5]]) -- the id-based counterpart
+  // to undoStroke's positional pop. Mission mode needs this: a delete_stroke op names a stroke by
+  // id, not by position (there is no positional "undo" op in `mission_layers.py`'s own
+  // vocabulary), so "Undo" becomes "find the active layer's last stroke, then delete it by id"
+  // once a device is in mission mode -- and this is the primitive that removal goes through, in
+  // both modes, so the same local mutation is also what gets sent as an op. Returns whether a
+  // matching stroke was found and removed.
+  function deleteStroke(store, layerId, strokeId) {
+    for (var i = 0; i < store.layers.length; i++) {
+      if (store.layers[i].id === layerId) {
+        var strokes = store.layers[i].strokes;
+        for (var j = 0; j < strokes.length; j++) {
+          if (strokes[j].id === strokeId) {
+            strokes.splice(j, 1);
+            return true;
+          }
+        }
+        return false;
+      }
+    }
+    return false;
+  }
+
   // Empties the *active* layer only (U24: "Undo and Clear act on the selected layer only, not on
   // every layer") -- other layers, and the layer list itself, are untouched.
   function clearStrokes(store) {
@@ -620,15 +661,37 @@
     return { sheetId: raw.sheetId, marks: parseHqMarks(raw.marks) };
   }
 
+  // The next unused "S<n>" id, minting into (and tracking against) `usedIds` -- the local
+  // counterpart to nextStrokeId for parseStrokeList below, which must mint while scanning a list
+  // it has not finished building into a real layer yet.
+  function mintStrokeId(usedIds) {
+    var maxN = 0;
+    usedIds.forEach(function (id) {
+      var m = /^S(\d+)$/.exec(id);
+      if (m) {
+        maxN = Math.max(maxN, parseInt(m[1], 10));
+      }
+    });
+    var id = "S" + (maxN + 1);
+    usedIds.push(id);
+    return id;
+  }
+
   // Defensively parses a raw `stroke.points`-shaped value (used both for a layer's own strokes and
   // for migrating a legacy bare-array value, below): an unknown colour or a non-finite point never
   // throws -- each bad stroke or point is dropped and parsing continues with whatever is left. A
   // stroke left with zero points is dropped entirely.
+  //
+  // Stroke id (plan Stage 1, [[RC-5]]): a missing, non-string, empty, or duplicate id is backfilled
+  // with a freshly minted one rather than dropping the stroke -- a value written before this stage
+  // (or any other malformed source) must not lose strokes just for lacking an id, and mission mode
+  // needs every stroke to have exactly one id, never two sharing one.
   function parseStrokeList(data) {
     if (!Array.isArray(data)) {
       return [];
     }
     var result = [];
+    var usedIds = [];
     for (var i = 0; i < data.length; i++) {
       var stroke = data[i];
       if (!stroke || typeof stroke !== "object") {
@@ -648,7 +711,14 @@
         }
       }
       if (points.length > 0) {
-        var parsed = { color: stroke.color, points: points };
+        var id;
+        if (typeof stroke.id === "string" && stroke.id !== "" && usedIds.indexOf(stroke.id) === -1) {
+          id = stroke.id;
+          usedIds.push(id);
+        } else {
+          id = mintStrokeId(usedIds);
+        }
+        var parsed = { id: id, color: stroke.color, points: points };
         if (eraser) {
           parsed.widthPx = stroke.widthPx;
         }
@@ -662,10 +732,11 @@
     return JSON.stringify(store);
   }
 
-  // Parses a sessionStorage value back into a store, defensively: absent, malformed JSON, the
-  // wrong shape, an unknown layer id, or a non-finite point never throws -- each bad layer/stroke/
-  // point is dropped and parsing continues with whatever is left; a value that ends up with no
-  // layers at all falls back to a fresh store (createStore), never an empty layer list.
+  // Parses a persisted value back into a store, defensively (standalone mode's localStorage, or a
+  // mission's server-held document, [[RC-5]]): absent, malformed JSON, the wrong shape, an unknown
+  // layer id, or a non-finite point never throws -- each bad layer/stroke/point is dropped and
+  // parsing continues with whatever is left; a value that ends up with no layers at all falls
+  // back to a fresh store (createStore), never an empty layer list.
   //
   // Migration: a value that parses as a bare array is the *pre-layers* format (one flat stroke
   // list) -- it is wrapped into one default layer, "Layer 1", id L1, the same shape createStore
@@ -711,6 +782,138 @@
       ? data.hqSeen.filter(function (id) { return typeof id === "string" && id !== ""; })
       : [];
     return { layers: layers, activeLayerId: activeLayerId, hqSeen: hqSeen };
+  }
+
+  // --- Kneeboard sync (plan Stage 3, [[RC-5]]): mission-mode ops ---------------------------------
+  // Mirrors `mission_layers.py`'s own op vocabulary (add_layer/delete_layer/rename_layer/
+  // move_layer/set_layer_visible/add_stroke/delete_stroke) field-for-field, so the exact op object
+  // this device sends over the wire is also how it is applied locally: once for the optimistic
+  // apply at the moment of the user's own action, and again (the main-loop amendment, 2026-12-15)
+  // to replay a not-yet-confirmed op on top of a newer snapshot, so this device's own pending edit
+  // is never made to vanish by a poll that raced ahead of the POST response confirming it.
+  // Returns true on success, false on a malformed or conflicting op (sane values: never throws).
+  function findLayerById(store, layerId) {
+    for (var i = 0; i < store.layers.length; i++) {
+      if (store.layers[i].id === layerId) {
+        return store.layers[i];
+      }
+    }
+    return null;
+  }
+
+  function applyAddLayerOp(store, op) {
+    if (typeof op.layerId !== "string" || op.layerId === "" || findLayerById(store, op.layerId)) {
+      return false;
+    }
+    store.layers.push(makeLayer(op.layerId, typeof op.name === "string" ? op.name : op.layerId));
+    return true;
+  }
+
+  function applyAddStrokeOp(store, op) {
+    var layer = findLayerById(store, op.layerId);
+    if (!layer || typeof op.strokeId !== "string" || op.strokeId === "") {
+      return false;
+    }
+    var eraser = op.color === ERASER;
+    if (!(isAllowedColor(op.color) || eraser)) {
+      return false;
+    }
+    if (eraser && !isSaneEraserWidth(op.widthPx)) {
+      return false;
+    }
+    if (!Array.isArray(op.points) || op.points.length === 0) {
+      return false;
+    }
+    var points = [];
+    for (var i = 0; i < op.points.length; i++) {
+      if (!isFinitePoint(op.points[i])) {
+        return false;
+      }
+      points.push([op.points[i][0], op.points[i][1]]);
+    }
+    if (layer.strokes.some(function (s) { return s.id === op.strokeId; })) {
+      return false; // already applied (e.g. this op was already replayed once)
+    }
+    var stroke = { id: op.strokeId, color: op.color, points: points };
+    if (eraser) {
+      stroke.widthPx = op.widthPx;
+    }
+    layer.strokes.push(stroke);
+    return true;
+  }
+
+  function applyOpLocally(store, op) {
+    if (!store || !op || typeof op.op !== "string") {
+      return false;
+    }
+    switch (op.op) {
+      case "add_layer":
+        return applyAddLayerOp(store, op);
+      case "delete_layer":
+        return deleteLayer(store, op.layerId);
+      case "rename_layer":
+        return renameLayer(store, op.layerId, op.name);
+      case "move_layer":
+        return moveLayer(store, op.layerId, op.toIndex);
+      case "set_layer_visible":
+        return typeof op.visible === "boolean" ? setLayerVisible(store, op.layerId, op.visible) : false;
+      case "add_stroke":
+        return applyAddStrokeOp(store, op);
+      case "delete_stroke":
+        return deleteStroke(store, op.layerId, op.strokeId);
+      default:
+        return false;
+    }
+  }
+
+  // Replaces `store`'s player-drawn layers with the server's whole-document snapshot ("reads are
+  // a whole-document snapshot", plan Stage 2 Decisions) -- keeping every HQ-sheet layer currently
+  // merged into this tab (`layer.hq !== null`) untouched: an HQ layer is never part of this
+  // document (`mission_layers.py`'s own `Layer` has no `hq` field -- a merge is client-local,
+  // hq-sheets.js's own mechanism, untouched by this sync), so replacing only the non-HQ layers is
+  // what "replace the live store wholesale" has to mean for a tab that has one merged in. HQ
+  // layers are kept at the bottom of paint order, the same convention mergeSheets itself uses.
+  // `activeLayerId`/`hqSeen` (per-device, never on the wire, plan Decisions) are left exactly as
+  // they were, except activeLayerId falls back to the top layer if the one it named no longer
+  // exists. Malformed input (no `layers` array) is a no-op, not a throw.
+  //
+  // Known narrow limitation, accepted rather than solved (no merge machinery is this sync's own
+  // premise, plan Decisions: "last-writer-wins... sequential use in practice"): an HQ layer's id
+  // and a same-numbered ops layer independently minted by a *different* device could collide,
+  // since each device's own nextLayerId only sees its own store. Two devices editing the same
+  // mission at once is already the edge this project licenses rather than arbitrates.
+  function applyMissionSnapshot(store, document) {
+    if (!store || !document || !Array.isArray(document.layers)) {
+      return false;
+    }
+    var hqLayers = store.layers.filter(function (layer) {
+      return layer.hq !== null;
+    });
+    var freshLayers = [];
+    for (var i = 0; i < document.layers.length; i++) {
+      var raw = document.layers[i];
+      if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || raw.id === "") {
+        continue;
+      }
+      freshLayers.push({
+        id: raw.id,
+        name: typeof raw.name === "string" && raw.name !== "" ? raw.name : raw.id,
+        visible: raw.visible !== false,
+        strokes: parseStrokeList(raw.strokes),
+        hq: null
+      });
+    }
+    store.layers = hqLayers.concat(freshLayers);
+    if (store.layers.length === 0) {
+      var layer = makeLayer(FIRST_LAYER_ID, "Layer 1");
+      store.layers.push(layer);
+      store.activeLayerId = layer.id;
+      return true;
+    }
+    if (!store.layers.some(function (l) { return l.id === store.activeLayerId; })) {
+      activateTopVisible(store);
+    }
+    return true;
   }
 
   // U33 (user, 2026-12-09: "keypress: '1' -> select red pen, '2' -> select blue pen, '3' ->
@@ -803,6 +1006,9 @@
     screenLineWidth: screenLineWidth,
     serializeStore: serializeStore,
     parseStore: parseStore,
+    deleteStroke: deleteStroke,
+    applyOpLocally: applyOpLocally,
+    applyMissionSnapshot: applyMissionSnapshot,
     projectPointOnSegment: projectPointOnSegment,
     distanceBetweenPoints: distanceBetweenPoints,
     snapStateFromCandidate: snapStateFromCandidate,
@@ -1064,7 +1270,18 @@
         // drawing (user, 2026-12-08: "two finger tap, for zoom and pan, also leaves a drawing
         // dot -> should not").
         touchIds: {},
-        multiTouch: false
+        multiTouch: false,
+        // Kneeboard sync (plan Stage 3, [[RC-5]]): `options.missionKey`, or null in standalone
+        // mode (unchanged localStorage behaviour below) -- read once at construction, never
+        // re-read (plan Decisions: "?mission= read once"). `missionRevision` is this device's
+        // own last-known server revision; `missionPending` holds every ops batch POSTed but not
+        // yet confirmed (replayed on top of a snapshot that predates it, the main-loop amendment);
+        // `missionDeferredSnapshot` holds a poll snapshot that arrived mid-stroke, applied once
+        // the gesture ends (the same amendment's other half).
+        missionKey: typeof options.missionKey === "string" && options.missionKey !== "" ? options.missionKey : null,
+        missionRevision: 0,
+        missionPending: [],
+        missionDeferredSnapshot: null
       };
 
       // Click-to-zoom must be off while a marker is selected (U2), else a tap both places a mark
@@ -1106,10 +1323,15 @@
         return "petrobrain-rc2-drawing:" + terrainKey;
       }
 
+      // Standalone mode's persistence (plan Stage 1, [[RC-5]]): `localStorage`, not
+      // `sessionStorage` -- a drawing survives closing the tab/browser, not only a reload within
+      // the same session, same key scheme as before. Unused in mission mode (bootstrapMission/
+      // the ops POSTs below are that store's persistence instead; loadStrokes/saveStrokes are
+      // never called at all once state.missionKey is set, see onTierOpened).
       function loadStrokes(terrainKey) {
         var raw = null;
         try {
-          raw = window.sessionStorage.getItem(storageKey(terrainKey));
+          raw = window.localStorage.getItem(storageKey(terrainKey));
         } catch (e) {
           raw = null;
         }
@@ -1118,15 +1340,176 @@
       }
 
       function saveStrokes() {
-        if (!state.terrainKey) {
+        if (!state.terrainKey || state.missionKey) {
           return;
         }
         try {
-          window.sessionStorage.setItem(storageKey(state.terrainKey), serializeStore(state.store));
+          window.localStorage.setItem(storageKey(state.terrainKey), serializeStore(state.store));
         } catch (e) {
-          // sessionStorage unavailable (disabled) or full: strokes stay in memory for this tab
+          // localStorage unavailable (disabled) or full: strokes stay in memory for this tab
           // only, which is a quiet degradation of U4, not a thrown error.
         }
+      }
+
+      // --- Kneeboard sync (plan Stage 3, [[RC-5]]): mission mode -------------------------------
+      // First cut, by eye, same reasoning as hq-sheets.js's own POLL_INTERVAL_MS: a chart mark is
+      // not time-critical the way a pointer gesture is. Plain literal (this subproject has no
+      // tuning mechanism, root CLAUDE.md "Behaviour-affecting constants"); plan Stage 3: "every
+      // ~1.5s".
+      var MISSION_POLL_INTERVAL_MS = 1500;
+
+      function missionLayersUrl(since) {
+        return (
+          (options.apiBaseUrl || "") +
+          "/api/v1/missions/" +
+          encodeURIComponent(state.missionKey) +
+          "/layers?since=" +
+          encodeURIComponent(String(since))
+        );
+      }
+
+      function missionOpsUrl() {
+        return (options.apiBaseUrl || "") + "/api/v1/missions/" + encodeURIComponent(state.missionKey) + "/ops";
+      }
+
+      // Sends one ops batch, optimistically already applied to state.store by the caller. Kept in
+      // state.missionPending for the whole round trip, so a poll snapshot that lands before the
+      // response confirms it can still replay it on top (applyMissionSnapshotNow below) -- the
+      // main-loop amendment, 2026-12-15: "a poll must not undo this device's own just-sent edit".
+      // A failed POST (network error, or the server rejecting the batch -- e.g. a stale layer id
+      // after another device deleted it) is simply dropped from pending, not retried or rolled
+      // back: the next poll's snapshot reconciles this device's view with the server's either
+      // way (no merge machinery, "sequential use in practice" licenses this, plan Decisions).
+      function sendMissionOps(ops) {
+        if (!state.missionKey || !ops || !ops.length) {
+          return;
+        }
+        var batch = { ops: ops };
+        state.missionPending.push(batch);
+        function settle(revision) {
+          var i = state.missionPending.indexOf(batch);
+          if (i !== -1) {
+            state.missionPending.splice(i, 1);
+          }
+          if (isFiniteNumber(revision) && revision > state.missionRevision) {
+            state.missionRevision = revision;
+          }
+        }
+        fetch(missionOpsUrl(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(batch)
+        })
+          .then(function (resp) {
+            return resp.ok ? resp.json() : null;
+          })
+          .then(function (result) {
+            settle(result && result.revision);
+          })
+          .catch(function () {
+            settle(null);
+          });
+      }
+
+      function strokeAddOp(layerId, stroke) {
+        var op = { op: "add_stroke", layerId: layerId, strokeId: stroke.id, color: stroke.color, points: stroke.points };
+        if (stroke.widthPx !== undefined) {
+          op.widthPx = stroke.widthPx;
+        }
+        return op;
+      }
+
+      // Applies a snapshot that is known-safe to apply now (no stroke in progress): replaces the
+      // store's own layers, then replays every still-unconfirmed pending op on top, so this
+      // device's own edit never visibly disappears because the snapshot predates the server
+      // having processed it (the same amendment).
+      function applyMissionSnapshotNow(doc) {
+        applyMissionSnapshot(state.store, doc);
+        state.missionRevision = doc.revision;
+        state.missionPending.forEach(function (batch) {
+          batch.ops.forEach(function (op) {
+            applyOpLocally(state.store, op);
+          });
+        });
+        redraw();
+      }
+
+      // Applies `state.missionDeferredSnapshot` (set by onMissionSnapshot below, while a stroke
+      // was in progress) once it is safe to: called from onRelease/endExternalStroke right after
+      // a gesture ends (the amendment's other half: "apply it after pointerup").
+      function maybeApplyDeferredMissionSnapshot() {
+        if (state.missionDeferredSnapshot && !state.activeStroke) {
+          var doc = state.missionDeferredSnapshot;
+          state.missionDeferredSnapshot = null;
+          applyMissionSnapshotNow(doc);
+        }
+      }
+
+      function onMissionSnapshot(doc) {
+        if (!doc || !isFiniteNumber(doc.revision) || doc.revision < state.missionRevision) {
+          return; // malformed, or a stale/out-of-order response -- sane values: never regress
+        }
+        if (!Array.isArray(doc.layers)) {
+          state.missionRevision = doc.revision; // unchanged since last poll -- nothing to apply
+          return;
+        }
+        if (state.activeStroke) {
+          // Amendment: never replace the live store mid-stroke.
+          state.missionDeferredSnapshot = doc;
+          return;
+        }
+        applyMissionSnapshotNow(doc);
+      }
+
+      function pollMission() {
+        if (!state.missionKey) {
+          return;
+        }
+        fetch(missionLayersUrl(state.missionRevision))
+          .then(function (resp) {
+            return resp.ok ? resp.json() : null;
+          })
+          .then(function (doc) {
+            if (doc) {
+              onMissionSnapshot(doc);
+            }
+          })
+          .catch(function () {
+            // A LAN hiccup or a malformed response: try again next tick, same posture as
+            // hq-sheets.js's own poll.
+          });
+      }
+
+      // One-time bootstrap (plan Stage 3: "bootstrap mission mode via GET .../layers?since=0"):
+      // `since=0` always returns the whole document on a device's first fetch -- either no store
+      // exists yet server-side (a lazily-created store always answers with the fresh document
+      // regardless of `since`) or one does, and its revision is always >= 1 by the time it exists
+      // (`apply_ops` increments before ever registering the store), so `since=0` can never match
+      // it. Starts the poll loop either way, so a bootstrap that raced a LAN hiccup still recovers
+      // on the next tick.
+      function bootstrapMission() {
+        if (!state.missionKey) {
+          return;
+        }
+        fetch(missionLayersUrl(0))
+          .then(function (resp) {
+            return resp.ok ? resp.json() : null;
+          })
+          .then(function (doc) {
+            if (doc && Array.isArray(doc.layers)) {
+              applyMissionSnapshot(state.store, doc);
+              state.missionRevision = isFiniteNumber(doc.revision) ? doc.revision : 0;
+              redraw();
+            }
+          })
+          .catch(function () {
+            // Try again implicitly: the poll loop below keeps re-fetching at since=0 until a
+            // snapshot with layers actually lands (onMissionSnapshot only advances missionRevision
+            // once a real document is seen).
+          })
+          .then(function () {
+            window.setInterval(pollMission, MISSION_POLL_INTERVAL_MS);
+          });
       }
 
       function resizeCanvas() {
@@ -1740,14 +2123,24 @@
       }
 
       // The Undo button and Cmd-Z / Ctrl-Z (user, 2026-12-09: "Cmd-Z / Ctrl-Z act as undo"):
-      // removes the active layer's last stroke.
+      // removes the active layer's last stroke. Goes through deleteStroke (by id) rather than
+      // undoStroke's positional pop (plan Stage 1, [[RC-5]]: "Undo becomes delete my own
+      // most-recent stroke by id") -- in mission mode the removal is a delete_stroke op, which
+      // names a stroke by id; there is no positional "undo" op to send instead.
       function undoLastStroke() {
         if (!state.enabled) {
           return;
         }
-        undoStroke(state.store);
+        var layer = activeLayer(state.store);
+        var removedId = layer && layer.strokes.length > 0 ? layer.strokes[layer.strokes.length - 1].id : null;
+        if (layer && removedId) {
+          deleteStroke(state.store, layer.id, removedId);
+        }
         state.activeStroke = null;
         saveStrokes();
+        if (state.missionKey && layer && removedId) {
+          sendMissionOps([{ op: "delete_stroke", layerId: layer.id, strokeId: removedId }]);
+        }
         redraw();
       }
 
@@ -1976,11 +2369,20 @@
 
       function onRelease() {
         if (state.activeStroke) {
+          var finishedStroke = state.activeStroke;
+          var finishedLayer = activeLayer(state.store);
           state.activeStroke = null;
           state.lastScreenPoint = null;
           state.snap = { snapped: false };
           saveStrokes();
+          if (state.missionKey && finishedLayer) {
+            // A whole, completed stroke is one add_stroke op (plan Decisions: "writes are
+            // operations... reads are a whole-document snapshot") -- there is no incremental
+            // "append point" op, so nothing is sent while the stroke is still being drawn.
+            sendMissionOps([strokeAddOp(finishedLayer.id, finishedStroke)]);
+          }
           redraw();
+          maybeApplyDeferredMissionSnapshot(); // amendment: the gesture has now ended
         }
       }
 
@@ -2083,6 +2485,7 @@
 
       buildToolbar();
       setButtonStates();
+      bootstrapMission(); // plan Stage 3: a no-op in standalone mode (state.missionKey is null)
 
       viewer.addHandler("canvas-press", onPress);
       viewer.addHandler("canvas-drag", onDrag);
@@ -2139,11 +2542,13 @@
           filmOpacity = film.opacity;
           redraw();
         },
-        // Call on every terrain/tier open (U1): switches the sessionStorage bucket when the
+        // Call on every terrain/tier open (U1): switches the localStorage bucket when the
         // terrain changed, and enables/disables the whole tool group depending on whether `tier`
-        // is the 32m tier.
+        // is the 32m tier. In mission mode (state.missionKey) the store is never terrain-scoped
+        // localStorage -- bootstrapMission already loaded it once, from the mission's own server
+        // document, so loadStrokes is never called at all (plan Stage 3, [[RC-5]]).
         onTierOpened: function (terrainKey, tier) {
-          if (state.terrainKey !== terrainKey) {
+          if (!state.missionKey && state.terrainKey !== terrainKey) {
             state.terrainKey = terrainKey;
             loadStrokes(terrainKey);
           }
@@ -2264,9 +2669,15 @@
         endExternalStroke: function () {
           state.externalStroke = false;
           if (state.activeStroke) {
+            var finishedStroke = state.activeStroke;
+            var finishedLayer = activeLayer(state.store);
             state.activeStroke = null;
             saveStrokes();
+            if (state.missionKey && finishedLayer) {
+              sendMissionOps([strokeAddOp(finishedLayer.id, finishedStroke)]);
+            }
             redraw();
+            maybeApplyDeferredMissionSnapshot();
           }
         },
         // U24 layer actions, each a thin, guarded pass-through to the pure core above -- a no-op
@@ -2281,8 +2692,15 @@
           // sheet slides on like any layer switched on.
           startRoll(layer, "on");
           saveStrokes();
+          if (state.missionKey) {
+            // The id/name sent are the store's own, already-minted/trimmed values, not the raw
+            // `name` argument -- every other device must end up with exactly what this one has.
+            sendMissionOps([{ op: "add_layer", layerId: layer.id, name: layer.name }]);
+          }
           return layer;
         },
+        // Active-layer selection is per-device and never synced (plan Decisions: "where does
+        // *this* device's next stroke go" is a local UI cursor) -- no op is ever sent for it.
         selectLayer: function (layerId) {
           if (!state.enabled) {
             return false;
@@ -2301,6 +2719,12 @@
           var changed = renameLayer(state.store, layerId, name);
           if (changed) {
             saveStrokes();
+            if (state.missionKey) {
+              var layer = findLayerById(state.store, layerId);
+              if (layer) {
+                sendMissionOps([{ op: "rename_layer", layerId: layerId, name: layer.name }]);
+              }
+            }
           }
           return changed;
         },
@@ -2313,6 +2737,9 @@
           if (changed) {
             activateTopVisible(state.store); // L4: the top-most on may have changed
             saveStrokes();
+            if (state.missionKey) {
+              sendMissionOps([{ op: "move_layer", layerId: layerId, toIndex: toIndex }]);
+            }
             redraw();
           }
           return changed;
@@ -2333,6 +2760,9 @@
             startRoll(doomed, "off"); // L9: a deleted layer rolls off too
             activateTopVisible(state.store); // L4
             saveStrokes();
+            if (state.missionKey) {
+              sendMissionOps([{ op: "delete_layer", layerId: layerId }]);
+            }
             redraw();
           }
           return changed;
@@ -2357,6 +2787,9 @@
                 startRoll(l, visible ? "on" : "off"); // L9
               }
             });
+          }
+          if (changed && state.missionKey) {
+            sendMissionOps([{ op: "set_layer_visible", layerId: layerId, visible: Boolean(visible) }]);
           }
           if (changed) {
             activateTopVisible(state.store); // L4

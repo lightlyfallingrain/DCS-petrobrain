@@ -232,25 +232,42 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   never zip/folder names), `mosaic.py` (sheet/level -> tile-grid coordinate math, pinned against the
   research note's Syria 32m convention), `ddsmip.py` (mip byte-offset formula + decode),
   `cache.py` (disk cache + tile composition), `server.py` (`RasterChartViewerServer`,
-  `ThreadingHTTPServer`, the `/api/v1/...` HQ-sheet routes, see "API" below), `sheets.py` (RC-4,
-  plan Stage 3: `SheetStore` -- one per terrain, lock-guarded, persisted as
-  `<state-dir>/hq-sheets-<terrain>.json` via atomic `os.replace`; mark validation/conversion
-  through `ChartFit`; the draft/published/binned lifecycle, the per-terrain revision counter, and
-  the never-auto-evict published-sheet cap, see its own module docstring), `chartfit.py` (RC-4,
+  `ThreadingHTTPServer`, the `/api/v1/...` HQ-sheet and mission chart-layer routes, see "API"
+  below), `sheets.py` (RC-4, plan Stage 3; re-keyed from per-terrain to per-mission short key, RC-5
+  Stage 4: `SheetStore` -- one per mission, lock-guarded, persisted as
+  `<state-dir>/hq-sheets-<key>.json` via atomic `os.replace` (`terrain` kept as a field, set once
+  on a key's first sheet and read back on restart to resolve the fit); mark validation/conversion
+  through `ChartFit`; the draft/published/binned lifecycle, the per-mission revision counter, and
+  the never-auto-evict published-sheet cap, see its own module docstring), `mission_layers.py`
+  (RC-5 Stage 2: `MissionLayerStore` -- one per mission short key, the shared store for a
+  mission's drawn chart layers/strokes; writes are operations (`add_layer`/`delete_layer`/
+  `rename_layer`/`move_layer`/`set_layer_visible`/`add_stroke`/`delete_stroke`), reads are a
+  whole-document snapshot; lazily created on disk only by a first successful `apply_ops`, same
+  atomic-write/restart-scan discipline as `sheets.py`; see its own module docstring for the bounds
+  and why layer/stroke ids are client-minted, never server-assigned), `chartfit.py` (RC-4,
   plan Stage 3: `ChartFit`/`AffinePiece` -- the runtime chart<->DCS x/z mapping `sheets.py` and
   `send_test_sheet.py --fit-check` both read; `load_fit(path)` raises on a malformed file, but
   `load_fits_dir` catches that per file and only logs and skips it, so one bad fit file never
   takes the whole server down), `__main__.py`
   (CLI entry point, `--fits-dir`/`--state-dir`).
 - `static/` -- `index.html` (the OpenSeadragon viewer page: terrain/tier pickers, a custom
-  plain-object `TileSource` against this server's own endpoints), `drawing.js` (RC-2/RC-3: freehand
+  plain-object `TileSource` against this server's own endpoints; `?mission=<12-hex key>`, RC-5
+  Stage 3, read once at load -- a malformed value falls back silently to standalone mode with a
+  console warning, U2), `drawing.js` (RC-2/RC-3: freehand
   marker drawing over the 32m tier, organised into layers (U24; since L1-L5 a left-edge bar of
   vertical tabs: a click switches a layer on/off (its film sheet slides on/off, tilting as it is pulled off, L10/L17/L18), lines go on
   the top-most one that is on, a drag reorders, a drag onto the bar's bin deletes, a double-click
   renames; Undo (Ctrl/Cmd+Z only) acts on that layer only; no Clear button; tools are never on a layer) -- a DOM-free core (now
-  including the layer list and its sessionStorage format, with migration from the pre-layers bare
-  stroke array, and the RC-3 next-stage marker-snap-to-ruler-edge geometry/state machine,
-  snap-spec.md) plus the OpenSeadragon/DOM wiring on top, see its own module docstring),
+  including the layer list and its localStorage format (RC-5: moved from sessionStorage, Stage 1),
+  with migration from the pre-layers bare stroke array, the RC-3 next-stage
+  marker-snap-to-ruler-edge geometry/state machine (snap-spec.md), and (RC-5 Stage 3) every
+  stroke's own client-minted id plus `applyOpLocally`/`applyMissionSnapshot`, the mission-mode op
+  vocabulary mirroring `mission_layers.py`'s own) plus the OpenSeadragon/DOM wiring on top --
+  `?mission=<key>` (read once, index.html) switches a tab from localStorage to the shared,
+  polled mission store (`bootstrapMission`/`pollMission`, every ~1.5 s); every local layer/stroke
+  mutation is applied optimistically and sent as an op, and a poll's snapshot is deferred past an
+  in-progress stroke and never undoes a not-yet-confirmed op of this device's own (main-loop
+  amendment, 2026-12-15) -- see its own module docstring),
   `chart-tools.js` (RC-3, renamed from `glass-tools.js` 2026-12-08 once the "glass" (screen-fixed)
   anchoring model was abandoned for chart-anchored tools, U20: the handling shared by every chart
   tool -- the per-kind instance registry (U22: several instances of a kind, added/removed by hand,
@@ -297,15 +314,20 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   `config-comments.js` (RC-3 U29: strips `/* */` and `//`
   comments from `tools-config.json`, which documents its own fields in a block comment, before
   `JSON.parse`; markers inside strings are kept, an unterminated block is an error),
-  `hq-sheets.js` (RC-4, plan Stage 4: polls `GET /api/v1/terrains/<terrain>/sheets?since=<rev>`
-  for the open terrain while its tier is `32m`, and merges a newly-published sheet into
-  `drawing.js`'s store as a new bottom-of-stack layer, U2 -- see its own module docstring for why
-  the mark-parsing rules are duplicated from `drawing.js` rather than required cross-module, and
-  for the store-mutation narrow door it goes through) and
+  `hq-sheets.js` (RC-4, plan Stage 4; re-keyed from per-terrain to per-mission, RC-5 Stage 4:
+  polls `GET /api/v1/missions/<key>/sheets?since=<rev>` while the tier is `32m` *and* a mission
+  key is set (gated off entirely in standalone mode -- an HQ sheet is Mission Interpreter content,
+  meaningless without one), and merges a newly-published sheet into `drawing.js`'s store as a new
+  bottom-of-stack layer, U2 -- see its own module docstring for why the mark-parsing rules are
+  duplicated from `drawing.js` rather than required cross-module, and for the store-mutation
+  narrow door it goes through) and
   `openseadragon/` (vendored release, see Tech stack above).
-- `tools/send_test_sheet.py` (RC-4, plan Stage 3/4/5) -- stdlib-only (`urllib.request`), the
-  Mission Interpreter's stand-in until it exists: `--route` sends a numbered waypoint
-  circle/label/polyline sheet from a JSON list of `[x, y]` points; `--fit-check --points
+- `tools/send_test_sheet.py` (RC-4, plan Stage 3/4/5; RC-5 Stage 4 adds `--mission`) -- stdlib-only
+  (`urllib.request`), the Mission Interpreter's stand-in until it exists: `--mission <12-hex key>`
+  (required) picks which mission the sheet belongs to, validated client-side before the first
+  request; `--terrain` still picks the fit, but is only consulted by the server the first time
+  `--mission`'s key gets a sheet. `--route` sends a numbered waypoint circle/label/polyline sheet
+  from a JSON list of `[x, y]` points; `--fit-check --points
   POINTS.json` lays one circle and label per acceptance-role record in POINTS.json (`fit_chart.py
   fit-points`'s own output -- Stage 2.6; `--points` is required, since U12 means there is no
   committed default any more), refusing cleanly with no traceback if that file is missing or has
@@ -314,33 +336,51 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   directly). Like `world-model/tools/` and the other subprojects' `tools/`, this is a one-off desk
   script, not part of the canonical `ruff`/`mypy` invocation in Commands above -- checked anyway as
   a matter of course, not because the subproject's own convention requires it.
-- `tests/` -- one test module per `src/` module, plus `tests/fixtures/` (synthetic DDS + fake
-  terrain tree builders, never real DCS data); `tests/js/` -- Node's own test runner against
-  `drawing.js`'s, `chart-tools.js`'s, `ruler.js`'s, `harppi.js`'s, `rose.js`'s, `toolbox.js`'s, `config-comments.js`'s,
-  `wheel-pan.js`'s and `hq-sheets.js`'s pure cores
-  (see Commands/Testing above).
+- `tests/` -- one test module per `src/` module (including `test_mission_layers.py`, RC-5 Stage
+  2), plus `tests/fixtures/` (synthetic DDS + fake terrain tree builders, never real DCS data);
+  `tests/js/` -- Node's own test runner against `drawing.js`'s, `chart-tools.js`'s, `ruler.js`'s,
+  `harppi.js`'s, `rose.js`'s, `toolbox.js`'s, `config-comments.js`'s, `wheel-pan.js`'s and
+  `hq-sheets.js`'s pure cores (see Commands/Testing above).
 - `research/` -- dated findings from DCS RasterCharts investigation (root `CLAUDE.md`'s
   "investigator" section). `2026-11-16-rastercharts-all-terrains-recon.md` is the authority on file
   layout, naming, the sheet mosaic, and timing.
 
 ## API
 
-HQ chart layers (plan Stage 3/4, [[RC-4]]). Full contract (status codes, bounds, provenance
-fields) is `plans/hq-chart-layers/plan.md`'s own "Server API" / "Bounds" sections -- this is an
-index, not a restatement:
+HQ chart layers (plan Stage 3/4, [[RC-4]]; re-keyed from per-terrain to per-mission, RC-5 Stage
+4). Full contract (status codes, bounds, provenance fields) is `plans/hq-chart-layers/plan.md`'s
+own "Server API" / "Bounds" sections -- this is an index, not a restatement. Every route's
+`<key>` is a mission short key (12 lowercase hex characters); a malformed one is `400` on every
+route below, never 404:
 
-- `POST /api/v1/terrains/<terrain>/sheets` -- create a draft (`404` unknown terrain, `409
-  terrain_not_fitted` with no fit file for that terrain's `32m` tier, `429 too_many_sheets` at the
-  draft or published cap).
+- `POST /api/v1/missions/<key>/sheets` -- create a draft. `terrain` is a body field, consulted
+  only the first time this key gets a sheet (a mission is always exactly one terrain, plan
+  Decisions) -- a later create for the same key keeps using the store/fit it already has, even if
+  the body names a different terrain. `404` unknown terrain, `409 terrain_not_fitted` with no fit
+  file for that terrain's `32m` tier, `429 too_many_sheets` at the draft or published cap.
 - `POST /api/v1/sheets/<id>/marks` -- add marks to a draft, atomically (one bad mark stores none,
   `422` with the failing `mark_index` and `reason`).
 - `POST /api/v1/sheets/<id>/publish` -- `409 no_marks` with none added yet.
-- `GET /api/v1/terrains/<terrain>/sheets?since=<rev>` -- `{"revision": n}` only when unchanged;
+- `GET /api/v1/missions/<key>/sheets?since=<rev>` -- `{"revision": n}` only when unchanged;
   otherwise every published sheet with `marks_px` (chart px, ready to draw) and the fit's own
-  `confidence`. Never includes a draft.
+  `confidence`. Never includes a draft. A key with no store yet (no sheet ever created for it)
+  answers `{"revision": 0}`, never an error.
 - `POST /api/v1/sheets/<id>/bin` -- idempotent; stops further delivery (U4) but never retracts a
   sheet already merged into an open tab.
 - `DELETE /api/v1/sheets/<id>` -- a draft only (`409` once published).
+
+Kneeboard sync: mission chart layers/drawings (plan Stage 2, [[RC-5]], `mission_layers.py`'s own
+module docstring has the full account). **Writes are operations, reads are a whole-document
+snapshot** -- a layer/stroke id is always client-minted, never server-assigned:
+
+- `POST /api/v1/missions/<key>/ops` -- apply a batch of ops (`{"ops": [...]}`, at most
+  `MAX_OPS_PER_BATCH`); one bad op stores none of the batch, `422 invalid_op` with the failing
+  `op_index` and `reason`. `404 mission_layers_not_enabled` if the server has no `--state-dir`.
+  Lazily creates the on-disk store only on a *successful* batch -- a GET never does. Returns
+  `{"revision": n}` on success.
+- `GET /api/v1/missions/<key>/layers?since=<rev>` -- `{"revision": n}` only when unchanged;
+  otherwise the whole document (`{"revision": n, "layers": [...]}`). An unseen key answers the
+  fresh single-layer document (`{"revision": 0, "layers": [{"id": "L1", ...}]}`), never an error.
 
 Every route rejects NaN/Infinity in its JSON body as `400` (root `CLAUDE.md`'s "every float that
 crosses a boundary" rule) and drains an over-cap body before answering, so the client sees the
