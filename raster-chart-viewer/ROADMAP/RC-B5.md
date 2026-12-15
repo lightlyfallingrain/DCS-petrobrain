@@ -64,7 +64,7 @@
   Advisory, not a failure: sheet 1_4 has one navaid (NZ) at 1249 m.
 
   **Done 2026-12-15.** Desk check by the user on the fit-check sheet (84 crossings, 42 navaids):
-  *"good fit"*. Merged from `feature/rc-b5-caucasus-fit`.
+  *"good fit"*. Merged from `feature/rc-b5-caucasus-fit` as `0aff5b0e`.
 
   **Does this change what comes next?** Not the order (Afghanistan [[RC-B6]], then Kola
   [[RC-B7]]), but it lowers their cost: the seed `area` box limits a survey to the terrain
