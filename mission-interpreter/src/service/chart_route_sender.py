@@ -1,12 +1,18 @@
 """Video game add-on context: Petrobrain is a hobby add-on for the DCS World
 flight-simulation video game; nothing here touches real hardware.
 
-`plans/mi-b10-draw-route/plan.md` -- the brief page's "Draw on map". Turns
-the resolved `NavEditRow`s into the raster chart viewer's HQ-sheet marks and
-lays them on the chart: create a draft sheet "FPL", add the marks, publish
-(`raster-chart-viewer/CLAUDE.md`, "API"). Called only from
-`POST /missions/{key}/draw-route`, i.e. only when the pilot presses the
-button.
+The brief page's "Draw on map" buttons. Turns page content into the raster
+chart viewer's HQ-sheet marks and lays them on the chart: create a draft
+sheet, add the marks, publish (`raster-chart-viewer/CLAUDE.md`, "API"):
+
+- the Navigation plan's resolved `NavEditRow`s -> sheet "FPL"
+  (`plans/mi-b10-draw-route/plan.md`, `POST /missions/{key}/draw-route`);
+- Allied operations' listed flights -> "allied flights" (route lines) and
+  friendly ground -> "allied ground" (1 km circles), in the own coalition's
+  colour (`plans/mi-b13-draw-allied/plan.md`,
+  `POST /missions/{key}/draw-allied`).
+
+Called only when the pilot presses a button.
 
 Every press makes a new sheet; nothing is replaced, the player bins the old
 one in the viewer (user, `plans/hq-chart-layers/plan.md` explore round 3).
@@ -22,7 +28,8 @@ import json
 import math
 import urllib.error
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 from urllib.parse import quote, urlsplit
 
 from service.nav_edit import NavEditRow
@@ -49,6 +56,20 @@ WAYPOINT_RADIUS_M = 600.0
 #: px at 32 m/px, half the viewer's own pen (user, 2026-12-15: the first cut,
 #: 64 m = 2 chart px, drew "very thin"; "256m").
 LINE_WIDTH_M = 256.0
+
+
+#: Allied operations sheet names (user, 2026-12-15).
+ALLIED_FLIGHTS_SHEET_NAME = "allied flights"
+ALLIED_GROUND_SHEET_NAME = "allied ground"
+
+#: Circle radius on a friendly ground group's position (user, 2026-12-15:
+#: "draw circle at ground unit group positions (r=1km)").
+ALLIED_GROUND_RADIUS_M = 1000.0
+
+#: Own coalition -> mark colour; anything else (`"neutrals"`, unknown) is
+#: black (plan U3, user: "use black"). The viewer's palette is red/blue/black.
+_COALITION_COLORS = {"red": "red", "blue": "blue"}
+_FALLBACK_COLOR = "black"
 
 
 class ChartRouteError(Exception):
@@ -96,6 +117,82 @@ def rows_to_marks(rows: Sequence[NavEditRow]) -> list[dict[str, object]]:
                 "points": points,
                 "width_m": LINE_WIDTH_M,
                 "color": COLOR,
+            }
+        )
+    return marks
+
+
+def coalition_color(side: object) -> str:
+    """The own coalition's mark colour: `"red"`/`"blue"`, else black."""
+    return (
+        _COALITION_COLORS.get(side, _FALLBACK_COLOR)
+        if isinstance(side, str)
+        else _FALLBACK_COLOR
+    )
+
+
+def _stored_point(raw: Any, what: str) -> list[float]:
+    """`[x, y]` from a stored reading's `{"x", "y"}` -- refuses a missing,
+    boolean or non-finite coordinate rather than drawing it somewhere
+    wrong."""
+    x = raw.get("x") if isinstance(raw, Mapping) else None
+    y = raw.get("y") if isinstance(raw, Mapping) else None
+    for value in (x, y):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise ValueError(f"{what} has no finite position in the stored reading")
+    assert isinstance(x, (int, float)) and isinstance(y, (int, float))
+    return [float(x), float(y)]
+
+
+def allied_flight_marks(flights: Any, color: str) -> list[dict[str, object]]:
+    """One polyline per listed (`relevant`) friendly flight, through its
+    route points in order -- the same filter the page's Allied operations
+    table applies, so the chart shows what the page lists. A flight with
+    fewer than two route points has no route to draw and is skipped (plan
+    U2). No circles, no labels (U2)."""
+    marks: list[dict[str, object]] = []
+    if not isinstance(flights, Sequence):
+        return marks
+    for flight in flights:
+        if not isinstance(flight, Mapping) or flight.get("relevant") is not True:
+            continue
+        waypoints = flight.get("waypoints")
+        if not isinstance(waypoints, Sequence) or len(waypoints) < 2:
+            continue
+        name = flight.get("callsign") or flight.get("aircraft_type") or "flight"
+        points = [_stored_point(wp, f"allied flight {name}") for wp in waypoints]
+        marks.append(
+            {
+                "kind": "polyline",
+                "points": points,
+                "width_m": LINE_WIDTH_M,
+                "color": color,
+            }
+        )
+    return marks
+
+
+def allied_ground_marks(grounds: Any, color: str) -> list[dict[str, object]]:
+    """One circle of `ALLIED_GROUND_RADIUS_M` per listed (`relevant`)
+    friendly ground group -- the page's Friendly ground table's filter."""
+    marks: list[dict[str, object]] = []
+    if not isinstance(grounds, Sequence):
+        return marks
+    for ground in grounds:
+        if not isinstance(ground, Mapping) or ground.get("relevant") is not True:
+            continue
+        what = f"friendly ground {ground.get('unit_type') or 'group'}"
+        marks.append(
+            {
+                "kind": "circle",
+                "at": _stored_point(ground, what),
+                "radius_m": ALLIED_GROUND_RADIUS_M,
+                "width_m": LINE_WIDTH_M,
+                "color": color,
             }
         )
     return marks
@@ -150,15 +247,29 @@ def draw_route(
     marks: list[dict[str, object]],
     timeout_s: float = SEND_TIMEOUT_S,
 ) -> str:
-    """Create draft "FPL" for the mission, add `marks`, publish; returns the
-    sheet id. A failure after the draft exists deletes it (best effort) so a
-    refused route leaves no half-drawn draft behind. Raises
+    """The nav plan's sheet: `publish_sheet` named "FPL"."""
+    return publish_sheet(
+        viewer_url, mission_short_key, terrain, SHEET_NAME, marks, timeout_s
+    )
+
+
+def publish_sheet(
+    viewer_url: str,
+    mission_short_key: str,
+    terrain: str,
+    name: str,
+    marks: list[dict[str, object]],
+    timeout_s: float = SEND_TIMEOUT_S,
+) -> str:
+    """Create draft `name` for the mission, add `marks`, publish; returns
+    the sheet id. A failure after the draft exists deletes it (best effort)
+    so a refused sheet leaves no half-drawn draft behind. Raises
     `ChartRouteError` on any failure."""
     base = viewer_url.rstrip("/") + "/api/v1"
     created = _exchange(
         "POST",
         f"{base}/missions/{quote(mission_short_key, safe='')}/sheets",
-        {"name": SHEET_NAME, "terrain": terrain},
+        {"name": name, "terrain": terrain},
         timeout_s,
     )
     sheet_id = created.get("sheet_id")
