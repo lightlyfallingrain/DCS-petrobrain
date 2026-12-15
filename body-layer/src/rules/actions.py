@@ -53,6 +53,20 @@ if TYPE_CHECKING:
 #: until this fix.
 MAX_SAY_LEN: Final[int] = 500
 
+#: One row of a Lua-built effector table as it crosses into `body.py`
+#: (`plans/lua-trigger-rules/plan.md`): `(effector, value, says)` for a
+#: switch row, a bare number of seconds for a wait row. Plain values, so
+#: `rules/` never imports `belief.effector_sequences`' row types.
+TableRowSpec = tuple[str, str, str] | float
+
+#: Input limits for a Lua-built table -- a rule-file error past them, not
+#: behaviour tuning. The `.md` format bounds both only below (>= 0); the
+#: upper bounds are a first cut so one table cannot hold the serial queue
+#: (U4) for minutes: the longest shipped wait is 0.5 s and the largest
+#: shipped step delay is the 1.0 s default.
+TABLE_WAIT_MAX_S: Final[float] = 60.0
+TABLE_STEP_DELAY_MAX_S: Final[float] = 10.0
+
 #: DCS `x`/`z` bound, metres -- generous for every theatre map (the same
 #: +-2,000,000 `point.*` already accepts). The real off-map check is the
 #: loaded region's own extent, inside the `mark.add` closure.
@@ -170,6 +184,19 @@ class ActionContext:
     #: theatre) -- what `coord` conversions (lat/lon, MGRS, snail) project
     #: on. `None` (or a `None` answer) makes them answer `"NOT_READY"`.
     theatre: Callable[[], str | None] | None = None
+    #: `plans/lua-trigger-rules/plan.md` Stage 2 -- `t.row(effector,
+    #: value)`'s check against the live aircraft registry, built in
+    #: `body.py` like `request_effector_write`. Returns `None` when the
+    #: row is good, else the reason (a rule-file error at that line).
+    #: `None` here (a bare context) rejects every row.
+    validate_effector_row: Callable[[str, str], str | None] | None = None
+    #: `effector.execute(t)`'s hand-off: rows, the table's own step delay
+    #: (`None` = the engine default), and the rule file's name. Returns
+    #: `None` when queued, else the reason. `None` here makes `execute` a
+    #: no-op.
+    request_effector_table: (
+        Callable[[list[TableRowSpec], float | None, str], str | None] | None
+    ) = None
 
 
 @dataclass(frozen=True)
@@ -1157,6 +1184,46 @@ COORD_CONVERSIONS: tuple[Action, ...] = (
         invoke=_coord_snail,
     ),
 )
+
+
+def _param_flying(ctx: ActionContext) -> str:
+    """`param.flying()` (U8): `"petrovich"` while he flies, mode 1 or
+    mode 2, else `"player"`. A take still in progress (`"taking"`) reads
+    `"player"`: the take's own `controls-to-petrovich` fires when it lands
+    in mode 1."""
+    fd_mode = ctx.console.flight_authority_state.fd_mode
+    return "petrovich" if fd_mode in ("m1", "m2") else "player"
+
+
+def _param_flight_mode(ctx: ActionContext) -> int | None:
+    """`param.flight_mode()` (U8): `1`, `2`, or `nil` when Petrovich is
+    not flying."""
+    fd_mode = ctx.console.flight_authority_state.fd_mode
+    if fd_mode == "m1":
+        return 1
+    if fd_mode == "m2":
+        return 2
+    return None
+
+
+def _param_player_seat(ctx: ActionContext) -> str:
+    """`param.player_seat()`: `"pilot"` or `"operator"`. Before the first
+    seat reading it is `"pilot"` -- every mission starts with the player
+    in the pilot seat (U9)."""
+    if ctx.console.parked_flight_state.player_seat == "operator":
+        return "operator"
+    return "pilot"
+
+
+#: `param.<name>()` -- read-only state a rule branches on
+#: (`plans/lua-trigger-rules/plan.md`; the start of `[[BL-B94]]`'s
+#: catalogue). Petrovich's belief only, never DCS truth he could not
+#: have perceived.
+PARAMS: dict[str, Callable[[ActionContext], str | int | None]] = {
+    "flying": _param_flying,
+    "flight_mode": _param_flight_mode,
+    "player_seat": _param_player_seat,
+}
 
 #: namespace name -> the actions it exposes. `engine.py` builds one Lua
 #: table per entry and makes it a global visible to every rule file.

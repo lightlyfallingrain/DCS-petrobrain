@@ -69,12 +69,30 @@ class RawRegistration:
     category: str = "always"
 
 
+@dataclass(frozen=True)
+class RawTriggerBinding:
+    """One `when.trigger(trigger, role, handler)` call that ran cleanly
+    (`plans/lua-trigger-rules/plan.md`). `trigger` is a trigger name and
+    `role` one of `pilot`/`copilot`/`any`, both already validated by
+    `engine.py`. Collected through the same per-file sink as
+    `RawRegistration`, so a file that fails to load drops its bindings
+    too (D6)."""
+
+    trigger: str
+    role: str
+    handler: Any
+    file: str
+
+
 #: What `engine.py` passes in: given this file's own label plus the two
 #: sinks this load should append into, build and return a restricted
-#: `_ENV` table (based on `RuleSandbox.base_env()`) whose `when.speech`
-#: global appends a `RawRegistration`/`RuleLoadError` into the matching
-#: sink for every call the file makes while it runs.
-EnvBuilder = Callable[[str, list[RawRegistration], list[RuleLoadError]], Any]
+#: `_ENV` table (based on `RuleSandbox.base_env()`) whose `when.speech`/
+#: `when.trigger` globals append a `RawRegistration`/`RawTriggerBinding`/
+#: `RuleLoadError` into the matching sink for every call the file makes
+#: while it runs.
+EnvBuilder = Callable[
+    [str, list[RawRegistration | RawTriggerBinding], list[RuleLoadError]], Any
+]
 
 
 def load_rules(
@@ -82,7 +100,7 @@ def load_rules(
     sandbox: RuleSandbox,
     env_builder: EnvBuilder,
     instruction_budget: int,
-) -> tuple[list[RawRegistration], list[RuleLoadError]]:
+) -> tuple[list[RawRegistration | RawTriggerBinding], list[RuleLoadError]]:
     """Loads every `*.lua` file directly under `rules_dir`, sorted by
     filename for a deterministic load order (and so a second run with no
     file changes always produces the same `RuleSet.version`). A missing
@@ -90,13 +108,13 @@ def load_rules(
     no rules shipped yet behaves exactly like today" posture Stage 1b's
     own acceptance test pins, not a reportable error; `--rules-dir`'s own
     default always points at a real, committed directory."""
-    registrations: list[RawRegistration] = []
+    registrations: list[RawRegistration | RawTriggerBinding] = []
     failures: list[RuleLoadError] = []
     if not rules_dir.is_dir():
         return registrations, failures
     for path in sorted(rules_dir.glob("*.lua")):
         file_label = path.name
-        file_registrations: list[RawRegistration] = []
+        file_registrations: list[RawRegistration | RawTriggerBinding] = []
         file_failures: list[RuleLoadError] = []
         env = env_builder(file_label, file_registrations, file_failures)
         try:
