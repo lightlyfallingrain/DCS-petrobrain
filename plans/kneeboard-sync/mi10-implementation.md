@@ -45,7 +45,7 @@ this device's own last answered write (A3). The embedded chart viewer gets
   sections (U3)**, section removal, malformed ids (incl. trailing newline, `../x`), section cap,
   concurrent writes lose nothing, unreadable file → `EditsFileError`, `clear` keeps edits / removes
   an otherwise empty directory; HTTP — unseen-key GET, PUT/GET/`since`, two devices two sections,
-  DELETE as reset, nav round trip and reset seen by a poller, wrong-shaped paths 404, 13 bad
+  DELETE as reset, nav round trip and reset seen by a poller, wrong-shaped paths 404 (4), 14 bad
   requests 400 with nothing stored (incl. `NaN`, `-Infinity`, `1e999`), waypoint cap boundary,
   over-cap body is a 400 not a reset, unreadable file 500 and left untouched, the page loads and
   the service serves `edit-sync.js`.

@@ -842,7 +842,7 @@ var navChangedThisEdit = false;
 function onNavEditToggle(page) {
   if (!navEditMode) {
     navEditMode = true;
-    navStateBeforeEdit = navEditState;
+    navStateBeforeEdit = cloneJson(navEditState);
     navChangedThisEdit = false;
     if (!navEditState) { navEditState = navFreshEditState(page); }
   } else {
