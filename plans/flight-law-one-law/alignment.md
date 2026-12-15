@@ -2032,3 +2032,114 @@ No new number is unbounded or unsourced.
 None beyond Finding 1, which is a plan-document fix, not a decision — U110 is answered, and the fix is
 mechanical (rewrite Diagram 19, the two Decisions-block preamble lines, and test (dk) to the stored-goal
 formula before the Implementer builds D16-1).
+
+## Amendment 17, 2026-12-15 (Stage 8, removal)
+
+DCS World video game add-on; the simulated Mi-24P. Checked against `plans/flight-law-one-law/plan.md`
+section 1.28 at `d8ae1572` (architect pass at `1317907a`, design only), the goal check's OL1–OL22, OL21's
+2026-12-04 narrowing to three items (take/hand-back style, terrain avoidance with radar altitude following,
+SAU), OL22, `docs/acceptance/2026-12-14-bl-b154-card12-r3-flight.md`, `docs/acceptance/2026-12-15-bl-b154-card13-flight.md`
+and `body-layer/ROADMAP/BL-B154.md`. No code is changed by this pass. Grepped at this tip to check three of
+the plan's own claims: `max_accel_mps2`, `rotor_rpm_floor_pct` and `vrs_tight_ias_kmh` are each read only
+inside `law_speed_shaper`, `law_altitude_shaper` and `law_update` — all three in the "goes" list — confirming
+U116's "today's law alone reads these" claim against the code, not just the plan's say-so; `law_stopping_height`
+(a "stays" function) takes a `max_accel_mps2` parameter but every caller passes `profile.alt_accel_cap_mps2`,
+a different, one-law-owned value, so the name collision does not mean the shared code secretly depends on the
+wire value U116 proposes to remove.
+
+**Verdict:** ALIGNED. The removal changes no line of how the one law flies (the bench digest is the proof,
+not an assertion), the "three things that must be kept" all land on card 14, the silent fallback OL22
+exists to end becomes a refused take with a named cause and no new callout (OL18), and the amendment
+discloses its own biggest departure (the 2.5x line-count overrun) in the open rather than in a footnote.
+Two minor findings, neither behavioural.
+
+| expectation | stage | status |
+|---|---|---|
+| OL21, narrowed to take/hand-back style | card 14 rows 1, 2, 6 | met — row 1 (the flip, no flag file), row 2 (take in a bank, hand-back), row 6 (mode 2 to mode 1 mid-turn) are exactly the narrowed item; row 6's own entry discloses it has no fresh reference trace, read against the user's account of flight 24 instead (named in Risks (8)) |
+| OL21, narrowed to SAU | card 14 row 3 | met — reads the SAU channels and pedal-stops switch 5 s after a take and after a hand-back, the exact mechanism (D14-10) amendment 14 already verified as built |
+| OL21, narrowed to terrain avoidance + radar altitude following | card 14 rows 7, 8, 9 | met — floor/radar height, ground ahead, late ridge, all flown fresh on this removal even though cards 8 and 13 already exercised most of this content; re-flying it anyway for exactly the three "must keep" items is the stricter reading of OL21, not a shortcut |
+| OL22 (the stack is gone at the end) | 1.28 (1), (2); the seam, `fc_law_kind` and all 8 of its readers removed | met — the inventory's own rule count (309 values with both laws, 220 after) is the derived expectation's own check: "no rules acting on each other" is answered group by group (section 2's table), not by the value count alone, which the plan is explicit rises rather than falls |
+| OL18 (nothing new to hear) on the new "no_law" refusal | 1.28 (2) | met — "He says what he says today for a refused take; nothing new to hear." The refusal uses the existing refused-take line, not a new callout |
+| "The silent fallback to today's law becomes a refused take" (this task's own framing) | 1.28 (2), Diagram 25 | met — explicitly named as the one new box on Diagram 25 and as Risk (8)'s first item ("Nothing to fall back to in the air... That is the point of OL22, and it is said here so it is chosen and not found") |
+| `slow`/`min_take_ias_kmh` retired together | 1.28 (2) | met — the off form of `slow` has no meaning without the 100 km/h seam it bounded against; the on form (the only form kept) is proven unchanged by the same digest, so nothing a card has flown on `slow=on` moves |
+| Card 14 covers every row today's law served that no one-law card has flown, or defers it with a named reason | 1.28 (6) and its "Not flown again" / "Not flown at all" lists | met, with one open item — row 10 (landing and take-off by commands) stays a reading, not a go, pending **U115**; everything else either has a card number already flown (cards 1–13, listed by name) or a user-accepted reason not to fly it (crosswind weather ignored; the seat change parked to `[[BL-B160]]`, named and not silently dropped) |
+| U116 (three body-layer tuning values retired) | 1.28 (2), Decisions (9) | met against the code — grepped and confirmed above; see Finding 2 for a scope mismatch in how the table states it |
+| U117 (stage switches stay, filed as a backlog item) | 1.28 (2), (8) | met — no behaviour change claimed or needed; `slow` is named as the one exception and the plan gives the reason it differs (its off form cannot exist post-removal) |
+| Sane values, always (root `CLAUDE.md`) | 1.28, throughout | met — no new constant and no value parsed from outside the process is added by this stage (stated explicitly), so there is no new bound to source and nothing for this check to verify against a measurement; the rank (aircraft limits, then protective, then routine) is unchanged because no law code changes |
+
+### Findings
+
+1. **Row 10 left as a reading rather than a go is consistent with the narrowed OL21, not a gap.** Lens:
+   purpose.
+   - Landing and take-off by commands was never one of the three things 2026-12-04 said must be kept — it
+     was "not asked for... worth keeping" in the goal check's own table (S15). U115 asks the user directly
+     whether that's still the right call for this stage, with the cost of the alternative (about three more
+     flights re-measuring what cards 1–13 already closed) stated plainly. Not a finding; flagged only to
+     show the trace was checked, not assumed.
+
+2. **U116's own text names three tuning values; the table row that cites it lists a fourth (`min_ias_kmh`)
+   that does not exist in body-layer any more.** Lens: grounded in / world truth.
+   - Assumption: the table row "Limits only today's law read (`max_accel_mps2`, `rotor_rpm_floor_pct`,
+     `vrs_tight_ias_kmh`, `min_ias_kmh`) | **U116**" (1.28 (2)) and U116's own text (1.28 (9): "Three tuning
+     values in body-layer stop doing anything... (`MAX_ACCEL_MPS2`, `ROTOR_RPM_FLOOR_PCT`,
+     `VRS_TIGHT_IAS_KMH`). Remove them?") name the same set.
+   - In the sim: they do not. `body-layer/src/belief/flight_control.py`'s `MIN_IAS_KMH` was already removed
+     entirely under BL-16 lift-vector's Stage LV-1 (U1/U8, "the lower bound is gone entirely, not lowered"),
+     and no `min_ias_kmh` field appears anywhere in `flight_profile.lua` or the current
+     `flight_control_limits` wire bundle — only two stale comments mention the name. So the fourth item in
+     the table row is dead already, outside this stage's scope, and U116 as actually asked covers only
+     three values, correctly.
+   - The pilot would see: nothing — this changes no line of flying. The risk is to the Implementer, who
+     could go looking for a fourth live value to retire in commit 10 (1.28 (5)) and find none, or worse,
+     could misread `aircraft-layer/dcs-export/Petrobrain/flight_control.lua`'s own local `min_ias_kmh`
+     references (lines 234, 5565 — comments only, about a *different*, already-withdrawn bound) as the
+     thing U116 means.
+   - Grounded in: `body-layer/src/belief/flight_control.py:88` and `:602` (the BL-16/LV-1 removal note); a
+     grep of `flight_profile.lua` and `flight_control_limits` finding no live `min_ias_kmh` field; 1.28 (2)'s
+     table row against 1.28 (9)'s own U116 text, read side by side.
+   - Suggests: drop `min_ias_kmh` from the table row in 1.28 (2) (or mark it "already gone, pre-BL-16," as
+     the row does for other superseded items elsewhere in this plan) so commit 10 has exactly the three
+     names U116 actually asks about.
+
+### Whole-plan check — 2026-12-15 (amendment 17 against the full plan)
+
+This plan has run a whole-plan check at or after every amendment since 2026-12-04 (13 and 16 each carry one
+inline; 14's covers 11–14; 15's covers 13–15), so there is no backlog of un-audited amendments to catch up
+on. Amendment 17 is a removal, not a new mechanism, so the question this check asks is narrower than usual:
+does deleting the second law and its seam change what any earlier decision *means* for the one law that
+keeps flying?
+
+| amendment / decision touched | what amendment 17 does to it | meaning changed in flight? | finding |
+|---|---|---|---|
+| The seam (`fc_law_kind`, `ONE_LAW_ARMED`, the 100 km/h test) | Removed; every take is the one law's | no — cards 1–13 already flew the one law with the flag set; the seam's only remaining job was choosing which law, which removal makes moot. The bench digest (1.28 (5)) is the plan's own proof that nothing the one law writes moves | none |
+| `slow` / `min_take_ias_kmh` (D14-1 and earlier) | The off form (bounding the speed goal at a value that no longer exists) is removed; the on form, already the only form any card flew, is kept | no — the digest covers `slow=on` through a hover take explicitly (1.28 (5), step 1: "a take at 0 km/h and a hover turn (with `min_take_ias_kmh` 0)") | none |
+| D13-1 (280 km/h ceiling on the stored goal), D12-10/D9-6 (135 km/h floor and lift), D16-1 (break speed goal), D14-8 (speed-up to 60 km/h) — the whole speed-goal stack audited across amendments 12a–16 | Untouched; 1.28 (1) states the one law "is not edited except where it still reads the seam's number" | no — none of these read `fc_law_kind`, `ONE_LAW_ARMED` or the flag; they are pure functions of `limits`, `profile` and the stored state, already proven not to interact by amendments 13's, 14's, 15's and 16's own whole-plan checks | none |
+| D15-3 (the "sane values" rank: controllability, then protective, then routine) and D16-4's `floor_in_force` (protective, break-raised) | Untouched by this stage; no new protective or routine mechanism is added | no — a removal stage, by the plan's own statement, adds "no new constant and no new value parsed from outside the process," so there is nothing for a BL-16-shaped interaction (an uncapped protective branch fed a routine want) to attach to | none |
+| `fc_law_kind`'s 8 readers (hand-back reason, speed-up for control, break roll-out, break-ending-by-command, the IAS passed to `law_break_goal`, the take's debug line, the trace, the status) | Each becomes unconditional | no — each reader's *other* condition (the real precondition it was combined with via `and`) is unchanged; removing the `fc_law_kind == "one"` half of an `and` where the other half is already always true in practice (since every take flies the one law from card 1 onward) does not widen any of the eight — confirmed by reading 1.28 (4)'s table, which names each reader and each one's remaining precondition explicitly, not just "becomes unconditional" |
+| OL21's narrowing (2026-12-04) and OL22 (2026-12-04 goal check; Stage 8 target since the first plan check) | Card 14 is this amendment's build of both | no new interaction — these are the two decisions this entire stage exists to deliver, not a side effect of it |
+
+**Checking "the refusal" against its own name, per the BL-16 retro's step 3:** the new `"no_law"` refusal
+cause fires only when the module failed to load or the profile has no `one_law` block — a load-time fact,
+not a flight-state demand, and it fires through the existing `check_unpark_preconditions` path both the
+voice take and the unpark already call, not a new gate with its own trigger logic. There is no protective
+or routine quantity feeding it, so it cannot take on the Cause A shape (a protective branch widened by a
+routine want): it is closer to the opposite case, a precondition becoming stricter in a way that only ever
+refuses, never acts on the aircraft.
+
+**Sane values, always — checked against root `CLAUDE.md`.** No new constant is introduced by this stage, so
+there is nothing new to bound or source; the rank (aircraft limits/controllability, then protective, then
+routine) is unchanged because the code that embodies it (D9-5, D12-1/D15-3, D16-2 to D16-5, etc.) is not
+touched here — this stage's only product changes are the seam's removal and the two retired switches, none
+of which sit in that rank at all.
+
+### Questions for the user
+
+- **U115** (recommended: yes — card 14 is the short card, row 10 stays a reading). Named here because it is
+  the one place this stage's own scope still depends on the user's word before the Implementer builds the
+  card.
+- **U116** (recommended: yes, remove the three values — `MAX_ACCEL_MPS2`, `ROTOR_RPM_FLOOR_PCT`,
+  `VRS_TIGHT_IAS_KMH`). Grepped and confirmed as the right three; Finding 2 above asks for the table row
+  that cites U116 to drop the fourth, already-dead name so the Implementer isn't sent looking for it.
+- **U117** (recommended: keep the stage switches, file one backlog item). No alignment concern either way.
+- **U118** (are Diagrams 23–25 the design). Diagram 25's refusal box and the "which law?" removal between
+  Capture and the law starting are the only new content; everything else matches cards 1–13 as flown.
