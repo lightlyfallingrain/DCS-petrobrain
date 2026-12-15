@@ -1,9 +1,10 @@
 source ./petrobrain.env
-# BL-15 Stage 2 (plans/bl15-mission-start/plan-stage2.md, U3): the MI
-# service runs in its own Mac terminal tab, started by hand -- questions
-# are typed directly into this process's stdin, so it is deliberately
-# NOT in launcher/src/launcher/services.py's _MAC table (whose services
-# get a stdin pipe that is never written).
+# BL-15 Stage 2 (plans/bl15-mission-start/plan-stage2.md, U3) ran the MI
+# service in its own Mac terminal tab, questions typed into its stdin.
+# With --no-questions (below) stdin is never read, so it is now in
+# launcher/src/launcher/services.py's _MAC table (user, 2026-12-15). Drop
+# --no-questions and it must go back to its own tab: launcher services get
+# a stdin pipe that is never written.
 #
 # --host 0.0.0.0: body-layer reaches this service at
 # $MISSION_INTERPRETER_IP (run-body-layer.sh), and nothing ties the two to
