@@ -40,8 +40,9 @@ SHEET_NAME = "FPL"
 COLOR = "black"
 
 #: Waypoint circle radius (user, 2026-12-15, plan U2: "use 300 m"; 50 m was
-#: ~3 screen px across at the viewer's full zoom on the 32 m/px chart).
-WAYPOINT_RADIUS_M = 300.0
+#: ~3 screen px across at the viewer's full zoom on the 32 m/px chart. Then,
+#: once the line was 256 m wide: "double the WP circle radius").
+WAYPOINT_RADIUS_M = 600.0
 
 #: Pen width for circles and the route line. Must be given: the viewer's
 #: default is 512 m (16 chart px), which buries the circles. 256 m = 8 chart

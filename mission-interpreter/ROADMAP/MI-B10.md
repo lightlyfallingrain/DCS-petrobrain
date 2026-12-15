@@ -31,7 +31,7 @@
   `_resolve_nav_request`), then `service.chart_route_sender` creates draft "FPL" on the viewer
   for the mission's 12-hex short key and theatre, adds marks, publishes; a failure after create
   deletes the draft; a viewer refusal reaches the page with its reason (E8). Marks: black circle
-  r = 300 m per waypoint (user U2: *"use 300 m"* — 50 m was ~3 screen px at full zoom on the
+  r = 600 m per waypoint (user U2: *"use 300 m"*, then *"double the WP circle radius"* once the line was 256 m wide — 50 m was ~3 screen px at full zoom on the
   32 m/px chart) and one black line through them, both 256 m wide (first cut 64 m drew "very thin"; user, 2026-12-15: "256m") (the API's 512 m default buries
   the circles). Each press makes a new sheet (round 3). **Labels deferred to [[MI-B12]]** (user U1:
   *"later"*). Security: one low-risk finding (unbounded reply read, same as `waypoint_sender`)
@@ -39,6 +39,6 @@
 
   `#needs-flight` (desk check, no DCS): with the viewer running and the theatre fitted, press
   "Draw on map" and see the FPL layer on the Map tab. Fixtures cannot reach: the real viewer, a
-  real fit, and how 300 m / 256 m look on the real chart.
+  real fit, and how 600 m / 256 m look on the real chart.
 
   Next-milestone check: changes nothing downstream; MI-B12 (labels) is the only follow-on.

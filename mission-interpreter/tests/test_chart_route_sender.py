@@ -55,7 +55,7 @@ def test_marks_are_one_circle_per_row_then_one_line_in_row_order() -> None:
     for mark in marks:
         assert mark["color"] == COLOR == "black"
         assert mark["width_m"] == LINE_WIDTH_M
-    assert all(c["radius_m"] == WAYPOINT_RADIUS_M == 300.0 for c in circles)
+    assert all(c["radius_m"] == WAYPOINT_RADIUS_M == 600.0 for c in circles)
 
 
 def test_single_waypoint_is_a_circle_and_no_line() -> None:
