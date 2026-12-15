@@ -1,0 +1,433 @@
+"""`when.trigger`, `effector.sequence`/`effector.execute` and `param.*`
+through the real sandbox -- `plans/lua-trigger-rules/plan.md` Stage 2.
+Synthetic rule files in `tmp_path`; `config/rules/` is not read."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+import pytest
+
+from belief.ai_pilot_wheel import ParkedFlightState
+from belief.contacts import ContactStore
+from belief.crew_console import CrewConsole
+from belief.effector_sequences import EffectorTable
+from belief.flight_authority import FlightAuthorityState
+from rules.actions import ACTION_NAMESPACES, ActionContext, TableRowSpec
+from rules.engine import RuleSet, run_rule, run_trigger_handlers
+from rules.sandbox import RuleSandbox
+
+_EFFECTORS = {"stops": {"on", "off"}, "sau_h": {"on", "off"}}
+
+
+@dataclass
+class _Tables:
+    queued: list[tuple[list[TableRowSpec], float | None, str]] = field(
+        default_factory=list
+    )
+    refuse: str | None = None
+
+    def request(
+        self, rows: list[TableRowSpec], step: float | None, label: str
+    ) -> str | None:
+        if self.refuse is not None:
+            return self.refuse
+        self.queued.append((rows, step, label))
+        return None
+
+
+def _validate(name: str, value: str) -> str | None:
+    if name not in _EFFECTORS:
+        return f"unknown effector {name!r}"
+    if value not in _EFFECTORS[name]:
+        return f"effector {name!r} has no value {value!r}"
+    return None
+
+
+def _load(
+    tmp_path: Path, files: dict[str, str], console: CrewConsole | None = None
+) -> tuple[RuleSet, RuleSandbox, _Tables, CrewConsole]:
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    console = console or CrewConsole(store=ContactStore())
+    tables = _Tables()
+    ctx = ActionContext(
+        console=console,
+        validate_effector_row=_validate,
+        request_effector_table=tables.request,
+    )
+    sandbox = RuleSandbox()
+    return (
+        RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx),
+        sandbox,
+        tables,
+        console,
+    )
+
+
+# --- binding ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("call", "reason"),
+    [
+        ('when.trigger("no-such-trigger", "any", function() end)', "unknown trigger"),
+        ('when.trigger("seat-pilot", "gunner", function() end)', "role must be"),
+        ('when.trigger("seat-pilot", "any", 5)', "handler must be a function"),
+        ('when.trigger("seat-pilot", function() end)', "expected 3 arguments"),
+    ],
+)
+def test_bad_binding_is_a_load_error_for_that_binding_only(
+    tmp_path: Path, call: str, reason: str
+) -> None:
+    rule_set, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": call + '\nwhen.trigger("seat-pilot", "any", function() end)\n',
+        },
+    )
+    assert len(rule_set.failures) == 1
+    assert reason in rule_set.failures[0].reason
+    assert len(rule_set.trigger_handlers) == 1
+
+
+def test_a_file_that_fails_to_load_drops_its_bindings(tmp_path: Path) -> None:
+    rule_set, *_ = _load(
+        tmp_path,
+        {"a.lua": 'when.trigger("seat-pilot", "any", function() end)\nerror("x")\n'},
+    )
+    assert rule_set.trigger_handlers == ()
+    assert len(rule_set.failures) == 1
+
+
+def test_bindings_keep_load_order_file_then_declaration(tmp_path: Path) -> None:
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "b.lua": 'when.trigger("seat-pilot", "any", function() say("b1") end)\n',
+            "a.lua": (
+                'when.trigger("seat-pilot", "any", function() say("a1") end)\n'
+                'when.trigger("seat-pilot", "any", function() say("a2") end)\n'
+            ),
+        },
+    )
+    outcome = run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox)
+    assert outcome.lines == ["a1", "a2", "b1"]
+    assert not outcome.error
+
+
+@pytest.mark.parametrize(
+    ("role", "expected"),
+    [("copilot", ["copilot", "any"]), ("pilot", ["pilot", "any"])],
+)
+def test_role_filters_handlers(tmp_path: Path, role: str, expected: list[str]) -> None:
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": (
+                'when.trigger("seat-pilot", "pilot", function() say("pilot") end)\n'
+                'when.trigger("seat-pilot", "copilot", function() say("copilot") end)\n'
+                'when.trigger("seat-pilot", "any", function() say("any") end)\n'
+                'when.trigger("seat-copilot", "any", function() say("other") end)\n'
+            )
+        },
+    )
+    assert run_trigger_handlers(rule_set, "seat-pilot", role, sandbox).lines == expected
+
+
+def test_failing_handler_does_not_stop_the_next(tmp_path: Path) -> None:
+    rule_set, sandbox, tables, _ = _load(
+        tmp_path,
+        {
+            "a.lua": (
+                'when.trigger("seat-pilot", "any", function()\n'
+                "  local t = effector.sequence()\n"
+                '  t.row("stops", "on")\n'
+                "  effector.execute(t)\n"
+                '  say("lost")\n'
+                "  local x = nil + 1\n"
+                "end)\n"
+                'when.trigger("seat-pilot", "any", function() say("second") end)\n'
+            )
+        },
+    )
+    outcome = run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox)
+    assert outcome.error
+    assert outcome.lines == ["second"]
+    # No rollback: the table executed before the error stays queued.
+    assert len(tables.queued) == 1
+
+
+def test_unable_ends_the_handler_with_an_unable_line(tmp_path: Path) -> None:
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": (
+                'when.trigger("seat-pilot", "any", function()\n'
+                '  effector.write("stops", "on")\n'
+                '  say("not reached")\n'
+                "end)\n"
+            )
+        },
+    )
+    outcome = run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox)
+    assert not outcome.error
+    assert len(outcome.lines) == 1 and outcome.lines[0] != "not reached"
+
+
+# --- effector.sequence / execute --------------------------------------------
+
+
+def test_handler_builds_and_executes_a_table(tmp_path: Path) -> None:
+    rule_set, sandbox, tables, _ = _load(
+        tmp_path,
+        {
+            "switches.lua": (
+                'when.trigger("controls-to-petrovich", "any", function()\n'
+                "  local t = effector.sequence{step_delay_s = 0}\n"
+                '  for _, ch in ipairs({"sau_h"}) do\n'
+                '    t.row(ch, "on")\n'
+                "    t.wait(0.5)\n"
+                '    t.row(ch, "off")\n'
+                "  end\n"
+                '  t.row("stops", "off", "stops off")\n'
+                "  effector.execute(t)\n"
+                "end)\n"
+            )
+        },
+    )
+    outcome = run_trigger_handlers(
+        rule_set, "controls-to-petrovich", "copilot", sandbox
+    )
+    assert not outcome.error
+    assert tables.queued == [
+        (
+            [
+                ("sau_h", "on", ""),
+                0.5,
+                ("sau_h", "off", ""),
+                ("stops", "off", "stops off"),
+            ],
+            0.0,
+            "switches.lua",
+        )
+    ]
+
+
+def test_several_executes_queue_in_call_order_and_default_step(tmp_path: Path) -> None:
+    rule_set, sandbox, tables, _ = _load(
+        tmp_path,
+        {
+            "a.lua": (
+                'when.trigger("seat-pilot", "any", function()\n'
+                "  local a = effector.sequence()\n"
+                '  a.row("stops", "on")\n'
+                "  local b = effector.sequence()\n"
+                '  b.row("sau_h", "on")\n'
+                "  effector.execute(b)\n"
+                "  effector.execute(a)\n"
+                "end)\n"
+            )
+        },
+    )
+    run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox)
+    assert [rows for rows, _, _ in tables.queued] == [
+        [("sau_h", "on", "")],
+        [("stops", "on", "")],
+    ]
+    assert [step for _, step, _ in tables.queued] == [None, None]
+
+
+def test_empty_table_is_a_no_op(tmp_path: Path) -> None:
+    rule_set, sandbox, tables, _ = _load(
+        tmp_path,
+        {
+            "a.lua": (
+                'when.trigger("seat-pilot", "any", function()\n'
+                "  effector.execute(effector.sequence())\n"
+                "end)\n"
+            )
+        },
+    )
+    assert not run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox).error
+    assert tables.queued == []
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ('t.row("nope", "on")', "unknown effector"),
+        ('t.row("stops", "maybe")', "has no value"),
+        ('t.row("stops", "on", 5)', "says must be a string"),
+        ("t.wait(-1)", "seconds must be a number"),
+        ("t.wait(0/0)", "seconds must be a number"),
+        ("t.wait(61)", "seconds must be a number"),
+        ("t.wait(1/0)", "seconds must be a number"),
+        ("effector.execute({})", "needs a table from effector.sequence()"),
+    ],
+)
+def test_bad_row_is_an_error_at_the_rule_files_line(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, body: str, message: str
+) -> None:
+    rule_set, sandbox, tables, _ = _load(
+        tmp_path,
+        {
+            "a.lua": (
+                'when.trigger("seat-pilot", "any", function()\n'
+                "  local t = effector.sequence()\n"
+                f"  {body}\n"
+                "end)\n"
+            )
+        },
+    )
+    outcome = run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox)
+    assert outcome.error
+    assert tables.queued == []
+    logged = " ".join(r.getMessage() for r in caplog.records)
+    assert message in logged
+    assert '"a.lua"]:3:' in logged
+
+
+def test_bad_step_delay_is_an_error(tmp_path: Path) -> None:
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": (
+                'when.trigger("seat-pilot", "any", function()\n'
+                "  effector.sequence{step_delay_s = 11}\n"
+                "end)\n"
+            )
+        },
+    )
+    assert run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox).error
+
+
+def test_refused_table_is_an_error(tmp_path: Path) -> None:
+    rule_set, sandbox, tables, _ = _load(
+        tmp_path,
+        {
+            "a.lua": (
+                'when.trigger("seat-pilot", "any", function()\n'
+                "  local t = effector.sequence()\n"
+                '  t.row("stops", "on")\n'
+                "  effector.execute(t)\n"
+                "end)\n"
+            )
+        },
+    )
+    tables.refuse = "too many switches"
+    assert run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox).error
+
+
+def test_execute_works_from_a_speech_rule(tmp_path: Path) -> None:
+    rule_set, sandbox, tables, _ = _load(
+        tmp_path,
+        {
+            "a.lua": (
+                'when.speech("stops_on", "stops on", "always", function(s)\n'
+                "  local t = effector.sequence()\n"
+                '  t.row("stops", "on")\n'
+                "  effector.execute(t)\n"
+                "end)\n"
+            )
+        },
+    )
+    outcome = run_rule(rule_set, "stops_on", None, sandbox)
+    assert not outcome.error
+    assert len(tables.queued) == 1
+
+
+# --- param ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("fd_mode", "seat", "expected"),
+    [
+        ("off", None, "player nil pilot"),
+        ("taking", "pilot", "player nil pilot"),
+        ("m1", "operator", "petrovich 1 operator"),
+        ("m2", "pilot", "petrovich 2 pilot"),
+    ],
+)
+def test_params_read_who_flies_and_where_the_player_sits(
+    tmp_path: Path, fd_mode: str, seat: str | None, expected: str
+) -> None:
+    console = CrewConsole(store=ContactStore())
+    console.flight_authority_state = replace(FlightAuthorityState(), fd_mode=fd_mode)
+    console.parked_flight_state = ParkedFlightState(player_seat=seat)  # type: ignore[arg-type]
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": (
+                'when.trigger("seat-pilot", "any", function()\n'
+                "  say(param.flying() .. ' ' .. tostring(param.flight_mode())"
+                " .. ' ' .. param.player_seat())\n"
+                "end)\n"
+            )
+        },
+        console,
+    )
+    outcome = run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox)
+    assert outcome.lines == [expected]
+
+
+def test_param_with_an_argument_is_an_error(tmp_path: Path) -> None:
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": 'when.trigger("seat-pilot", "any", function() param.flying(1) end)\n'
+        },
+    )
+    assert run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox).error
+
+
+def test_speech_rule_table_commits_only_when_the_rule_succeeds(tmp_path: Path) -> None:
+    # Same buffer-then-commit path as `effector.write` (Stage 3d re-review
+    # Fix 4): a speech rule that errors after `execute` queues nothing.
+    for name, text in {
+        "a.lua": (
+            'when.speech("good", "good", "always", function(s)\n'
+            "  local t = effector.sequence()\n"
+            '  t.row("stops", "on")\n'
+            "  effector.execute(t)\n"
+            "end)\n"
+            'when.speech("bad", "bad", "always", function(s)\n'
+            "  local t = effector.sequence()\n"
+            '  t.row("stops", "on")\n'
+            "  effector.execute(t)\n"
+            "  local x = nil + 1\n"
+            "end)\n"
+        )
+    }.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    console = CrewConsole(store=ContactStore())
+
+    def request(rows: list[TableRowSpec], step: float | None, label: str) -> str | None:
+        console.queue_effector_table(
+            EffectorTable(
+                rows=(), read_args=frozenset(), step_delay_s=step, label=label
+            )
+        )
+        return None
+
+    ctx = ActionContext(
+        console=console,
+        validate_effector_row=_validate,
+        request_effector_table=request,
+    )
+    sandbox = RuleSandbox()
+    rule_set = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
+
+    def runner(
+        rule_id: str, slots: dict[str, int | str] | None
+    ) -> tuple[list[str], bool]:
+        outcome = run_rule(rule_set, rule_id, slots, sandbox)
+        return outcome.lines, outcome.error
+
+    console.rule_runner = runner
+    console._dispatch_rule("bad", None)
+    assert console.pending_effector_writes == []
+    console._dispatch_rule("good", None)
+    assert len(console.pending_effector_writes) == 1
+    assert isinstance(console.pending_effector_writes[0], EffectorTable)

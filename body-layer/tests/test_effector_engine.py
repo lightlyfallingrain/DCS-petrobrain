@@ -12,6 +12,7 @@ this file is only the engine's own transition logic against hand-built
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -301,7 +302,10 @@ def test_fire_trigger_second_pending_fire_is_a_noop() -> None:
     state = fire_trigger(state, EffectorTrigger.TAKEOFF, now_sim=11.0)
     again = fire_trigger(state, EffectorTrigger.TAKEOFF, now_sim=12.0)
 
-    assert again == state
+    # The `.md` run is a no-op; the firing itself is still recorded for the
+    # rules bound to it (`plans/lua-trigger-rules/plan.md`, alignment E1).
+    assert replace(again, fired=state.fired) == state
+    assert again.fired == (*state.fired, EffectorTrigger.TAKEOFF)
 
 
 def test_different_triggers_queue_independently() -> None:

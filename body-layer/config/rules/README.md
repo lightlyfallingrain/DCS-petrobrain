@@ -238,6 +238,60 @@ An action that works returns a table with whatever fields its row above names (e
 `r.altitude_m`) for the handler's readback. `effector.write`'s own failure reason is always
 `"UNKNOWN_EFFECTOR"`: an unknown `name`, or a `value` that effector does not know.
 
+## Trigger rules and effector tables
+
+A rule can also run when an effector trigger fires (`config/sequences/triggers.md` lists them),
+and build a switch table in Lua that the effector-table engine runs exactly as it runs a `.md`
+sequence file — readback, self-check, `says` lines, waits, step delay.
+
+```lua
+local function sau_channels(t, which)            -- reuse is a plain Lua function
+  for _, ch in ipairs({ "h", "k", "t" }) do
+    t.row("p_sau_" .. ch .. "_channel_" .. which, "on")   -- momentary press
+    t.wait(0.5)
+    t.row("p_sau_" .. ch .. "_channel_" .. which, "off")  -- release
+  end
+end
+
+when.trigger("controls-to-player", "any", function()
+  local t = effector.sequence{ step_delay_s = 0 }
+  sau_channels(t, "on")
+  t.row("p_spuu_power", "on", "stops on")         -- third argument: what Petrovich says
+  effector.execute(t)
+end)
+```
+
+- `when.trigger(trigger, role, handler)` — `role` is the seat Petrovich is in when the trigger
+  fires, the same meaning as a sequence file's `petrovich-role`: `pilot`, `copilot` or `any`.
+  For a `seat-*` trigger that is the seat **after** the change. Several handlers may bind one
+  trigger; they run in file-name order, then the order the file declares them, once per firing.
+  The handler gets no arguments; it reads state through `param.*`.
+- `effector.sequence([{ step_delay_s = n }])` — a new, empty table. `step_delay_s` (0–10 s) is
+  the gap after each write, as the `.md` header; left out, it is the tunable
+  `EFFECTOR_SEQUENCE_STEP_DELAY_S`.
+- `t.row(effector, value [, says])` — a switch row, checked against the aircraft's effector list
+  the moment it is added: an unknown name or value is an error at that line.
+- `t.wait(seconds)` — a wait row, 0–60 s. Use it between a momentary button's press and release.
+- `effector.execute(t)` — hands the table to the engine and returns at once. Tables run **one
+  after the other, in the order they were executed** — never two at once. An empty table does
+  nothing. Rows added to `t` after `execute(t)` are not in the queued table. Works from a
+  `when.speech` handler too.
+- There is no `condition` column: use Lua `if`. Reading a switch's live position
+  (`effector.get`) is not available yet.
+- `.md` sequence files keep working beside Lua tables while they are moved over one by one.
+  Nothing checks a Lua table and a `.md` file on the same trigger against each other.
+
+### `param.*` — what a rule can read
+
+| call | returns |
+|---|---|
+| `param.flying()` | `"petrovich"` while Petrovich flies (mode 1 or mode 2), else `"player"`. A take still in progress reads `"player"`. |
+| `param.flight_mode()` | `1`, `2`, or `nil` when Petrovich is not flying |
+| `param.player_seat()` | `"pilot"` or `"operator"`. Every mission starts with you in the pilot seat. |
+
+`check_rules.py` dry-runs every trigger handler with you in each seat, for each of you flying,
+Petrovich in mode 1 and Petrovich in mode 2.
+
 ## Failures
 
 Any rule-file failure — a pattern clash with another rule or with an existing spoken command, a
@@ -249,6 +303,9 @@ per-cause spoken description; the log is where the detail lives.
 
 - A Lua syntax error, or an error in a file's own top-level code, discards **that file's**
   rules only — other files are unaffected.
+- A bad `when.trigger` call (unknown trigger or role, wrong argument count) disables that one
+  binding. A trigger handler that errors says "Action file error."; the other handlers bound to
+  the same trigger still run, and any table it already executed still runs.
 - A duplicate rule id — within one file or across two — disables **every** rule carrying it.
 - Two rules that could both match the same wording, or a rule that collides with an existing
   spoken command, are **both** disabled.

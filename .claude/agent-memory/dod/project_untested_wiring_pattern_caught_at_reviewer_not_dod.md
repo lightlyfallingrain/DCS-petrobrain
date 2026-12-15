@@ -1,6 +1,6 @@
 ---
 name: project_untested_wiring_pattern_caught_at_reviewer_not_dod
-description: 6th occurrence (2026-11-18, BL-17/refactor-rule-action-unable-throw) of "a branch/condition that reads as tested but isn't" — caught at Reviewer each time, never reaching DoD as a live defect; now three distinct sub-shapes (leaf/wiring-gap, sibling-gate masking, new-case-into-existing-gate) sharing the same root cause and the same place in the sequence where it gets caught
+description: 7th occurrence (2026-12-15, lua-trigger-rules R1; 6th was 2026-11-18 BL-17/refactor-rule-action-unable-throw) of "a branch/condition that reads as tested but isn't" — caught at Reviewer each time, never reaching DoD as a live defect; now three distinct sub-shapes (leaf/wiring-gap, sibling-gate masking, new-case-into-existing-gate) sharing the same root cause and the same place in the sequence where it gets caught
 metadata:
   type: project
 ---
@@ -89,3 +89,12 @@ a new outcome/case added to code that already branches on existing outcomes of t
 there a test naming the new case specifically, not just inferred from symmetry with the old one?")
 rather than continuing to rely on each individual reviewer's own diligence catching it by hand,
 mutation-tested, every time.
+
+**Occurrence 7, `feature/lua-trigger-rules`, 2026-12-15 — sub-shape (a) again, under the
+non-agentic workflow.** `run_trigger_handlers`, `enqueue_table` and `drain_fired` each had unit
+tests; the ~25 poll-loop lines in `body.py` that drain fired triggers, run the bound rules with a
+fresh seat read and enqueue the resulting tables had none (Reviewer R1, three mutations green).
+Fixed with `tests/test_body_trigger_rules.py` (each mutation red). **New in this occurrence:** the
+implementer and the reviewer were the same main loop (`/non-agentic-workflow`), and the gap was
+still caught at Reviewer by mutation — so the hat change from Implementer to Reviewer works for
+this class when the Reviewer runs mutations instead of reading tests. Still never reached DoD live.

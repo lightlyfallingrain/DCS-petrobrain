@@ -149,6 +149,7 @@ from belief.callouts import (
 from belief.classification import AIR_DEFENSE_OP_CLASSES, parent_class_of
 from belief.contacts import ContactStore
 from belief.crew_state import CrewState
+from belief.effector_sequences import EffectorTable
 from belief.enrichment import EnrichmentContext
 from belief.escalation import (
     BrainClient,
@@ -1744,7 +1745,12 @@ class CrewConsole:
     #: `reset_for_new_mission`'s pass-through list) since `effector_state`
     #: itself is dropped wholesale then too (D11) -- a pre-restart request
     #: would otherwise apply against the wrong mission's state.
-    pending_effector_writes: list[PendingEffectorWrite] = field(default_factory=list)
+    #: Also carries Lua-built tables (`effector.execute(t)`,
+    #: `plans/lua-trigger-rules/plan.md`), in request order with the
+    #: writes, through the same buffer-then-commit path.
+    pending_effector_writes: list[PendingEffectorWrite | EffectorTable] = field(
+        default_factory=list
+    )
     #: Thread-local holding the calling thread's own in-flight
     #: `_dispatch_rule` call's write buffer (Stage 3d re-review, Fix 4
     #: round 2) -- `None` outside any dispatch, else the `list[
@@ -2366,6 +2372,12 @@ class CrewConsole:
     rule_runner: (
         Callable[[str, dict[str, int | str] | None], tuple[list[str], bool]] | None
     ) = field(default=None, repr=False)
+    #: `plans/lua-trigger-rules/plan.md` -- `(trigger, role) -> (lines,
+    #: error)`, running every rule bound to that trigger. Built in
+    #: `body.py` beside `rule_runner`; `None` when no rule engine is wired.
+    trigger_rule_runner: Callable[[str, str], tuple[list[str], bool]] | None = field(
+        default=None, repr=False
+    )
     #: The rule ids currently dispatchable -- loaded cleanly from
     #: `config/rules/*.lua` **and** accepted by the audio-adapter's own
     #: collision check (D4/D9). `DISPATCHED_COMMAND_TOKENS`'s own readers
@@ -3695,6 +3707,17 @@ class CrewConsole:
         else:
             self.pending_effector_writes.append(write)
 
+    def queue_effector_table(self, table: EffectorTable) -> None:
+        """`effector.execute(t)`'s queue entry (`plans/lua-trigger-
+        rules/plan.md`) -- same buffer-then-commit path as
+        `queue_effector_write`, so a speech rule that errors after
+        `execute` queues nothing, as for `effector.write`."""
+        buffer = getattr(self._dispatch_write_buffer_local, "buffer", None)
+        if buffer is not None:
+            buffer.append(table)
+        else:
+            self.pending_effector_writes.append(table)
+
     def _dispatch_rule(
         self, rule_id: str, slots: dict[str, int | str] | None
     ) -> list[str]:
@@ -3729,7 +3752,7 @@ class CrewConsole:
         poll, after this dispatch has already returned -- that is not a
         dispatch-time error at all, and stays unrolled-back exactly as
         D20 decided."""
-        buffer: list[PendingEffectorWrite] = []
+        buffer: list[PendingEffectorWrite | EffectorTable] = []
         self._dispatch_write_buffer_local.buffer = buffer
         try:
             assert self.rule_runner is not None

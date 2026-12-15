@@ -693,6 +693,56 @@ def _compute_read_args(
     return frozenset(args)
 
 
+@dataclass(frozen=True, slots=True)
+class EffectorTable:
+    """A table built by a Lua rule (`effector.sequence()`,
+    `plans/lua-trigger-rules/plan.md` U1) -- the same rows a `.md` file
+    loads into, run by the same `belief.effector_engine` row runner, so
+    nothing downstream can tell where the rows came from. No `condition`
+    column (U3: Lua `if` does it), so every `SwitchRow.condition` is
+    `None`. `label` names the rule file, for log lines only."""
+
+    rows: tuple[Row, ...]
+    read_args: frozenset[int]
+    step_delay_s: float | None
+    label: str
+
+
+def make_effector_table(
+    rows: list[Row],
+    step_delay_s: float | None,
+    label: str,
+    registry: Mapping[str, EffectorDef],
+) -> EffectorTable:
+    """Builds an `EffectorTable`, computing `read_args` the way a `.md`
+    file's load does. Raises `ValueError` for an effector or value
+    `registry` does not know, or a row set past the `read_args` wire
+    bound -- the checks a `.md` file fails to load on."""
+    for row in rows:
+        if isinstance(row, SwitchRow):
+            effector = registry.get(row.effector)
+            if effector is None:
+                raise ValueError(f"unknown effector {row.effector!r}")
+            if row.value not in effector.values:
+                raise ValueError(
+                    f"effector {row.effector!r} has no value {row.value!r}"
+                )
+            if row.condition is not None:
+                raise ValueError("a Lua table row has no condition (U3)")
+    read_args = _compute_read_args(rows, registry)
+    if len(read_args) > _MAX_READ_ARGS:
+        raise ValueError(
+            f"table's switches exceed the {_MAX_READ_ARGS}-arg wire bound "
+            f"({len(read_args)} distinct args)"
+        )
+    return EffectorTable(
+        rows=tuple(rows),
+        read_args=read_args,
+        step_delay_s=step_delay_s,
+        label=label,
+    )
+
+
 def _load_one_file(
     path: Path, registry: Mapping[str, EffectorDef]
 ) -> tuple[list[SequenceError], SequenceFile | None]:
