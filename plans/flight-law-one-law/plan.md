@@ -7853,7 +7853,7 @@ loss this stage can make without anyone seeing it.
 | Status fields nothing fills or reads (`fc_terrain_w_floor`, `fc_speed_giving`) | Removed |
 | The debug API | `profile set` on a value that no longer exists is refused as an unknown key (a test says so). The 49 other `one_law__` keys stay |
 | `body-layer/tools/flight_test.py` | There is no "old law" code path in the tool: card 12's part A was flown by leaving the flag file out. What changes: the `law` key above; the error text that names "the flag file" (it means the debug API's flag, and says so); the comments that cite `law_routine_sink_cap` for the sink guard. **The guard's numbers stay** (8 m/s at 80 km/h and up, down to 2 m/s at 0 km/h, plus 2 m/s): they are the tool's own now, taken from card 12 |
-| Limits only today's law read (`max_accel_mps2`, `rotor_rpm_floor_pct`, `vrs_tight_ias_kmh`, `min_ias_kmh`) | **U116** |
+| Limits only today's law read (`max_accel_mps2`, `rotor_rpm_floor_pct`, `vrs_tight_ias_kmh`) | **U116** (`min_ias_kmh` is already gone, removed before BL-16; plan-aligner amendment 17, finding 2) |
 | `EXPORT_SCRIPT_VERSION` | Bumped, so a card can tell the deployed file is the one without the second law |
 
 **The rule count, redone.** The inventory counted 114 rules in today's law and about 160 values. **Counted**
