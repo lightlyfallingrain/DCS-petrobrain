@@ -46,3 +46,7 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
   seconds (Security deep analysis, 2026-12-14; medium risk, fixed the same day)
 - [[RC-B12]] — The paper's roads do not sit on its own grid: slide each sheet to DCS's roads
   (deferred: the user declined it)
+- [[RC-B13]] — No cap on the number of distinct mission keys a store/file gets created for
+  (Security deep analysis, 2026-12-15; low-medium risk, not a blocker)
+- [[RC-B14]] — `apply_ops` deep-copies the whole mission document on every write, reachable within
+  the document's own stated bounds (Security deep analysis, 2026-12-15; Required Fix)
