@@ -1,7 +1,7 @@
 # RC-B5 — Chart fit for Caucasus (HQ chart layers)
 
-- [~] **RC-B5 — Fit Caucasus's chart pixels to DCS x/z, so that [[RC-4]]'s HQ sheets can be
-  drawn on that terrain.** #status/in-progress
+- [x] **RC-B5 — Fit Caucasus's chart pixels to DCS x/z, so that [[RC-4]]'s HQ sheets can be
+  drawn on that terrain.** #status/done
   Filed 2026-12-10 from `plans/hq-chart-layers/plan.md`. The user set the order: *"start with
   Syria. When it works, then Caucasus, Afhganistan, Kola."* It follows [[RC-4]].
 
@@ -62,3 +62,11 @@
   position** (2994 m; the tap was on the printed "NDB SOCHI" symbol south of Adler, the DCS
   beacon is at the runway's west end) -- ED's chart placement, the same kind as Syria's AKR.
   Advisory, not a failure: sheet 1_4 has one navaid (NZ) at 1249 m.
+
+  **Done 2026-12-15.** Desk check by the user on the fit-check sheet (84 crossings, 42 navaids):
+  *"good fit"*. Merged from `feature/rc-b5-caucasus-fit`.
+
+  **Does this change what comes next?** Not the order (Afghanistan [[RC-B6]], then Kola
+  [[RC-B7]]), but it lowers their cost: the seed `area` box limits a survey to the terrain
+  itself, and fit-check labels now stay inside a fit's border. Expect the same for Afghanistan
+  and Kola -- a chart that prints more than the terrain, fitted for the terrain only.
