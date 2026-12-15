@@ -37,9 +37,10 @@ for the file-layout/naming/sheet-mosaic facts this service is built against.
 
 A terrain/tier's chart<->DCS x/z fit is **one per 1 degree lat/lon cell** ("paper sheets" are seam
 bookkeeping only, U20), built offline from the printed graticule and a handful of the user's own
-clicks, never committed (U12: a fit is a measurement of Eagle Dynamics' own chart pictures, so it
-stays on the user's machine, in `<state-dir>/fits/` by default -- `--fits-dir` on both the server
-and the tool). The procedure, in order, all from `raster-chart-viewer/` with `fit_chart.py`'s own
+clicks. **The accepted fits are committed, in `raster-chart-viewer/fits/`**, the server's default
+`--fits-dir` (U12 reversed, user, 2026-12-15: *"Add the fits to git. These are important data and not likely to change."* -- a fit is numbers measured off ED's chart
+pictures, no imagery). A `PUT .../fits/...` writes there, so a new fit shows up as a git diff to
+commit. The calibration clicks and results stay machine-local in `<state-dir>/`. The procedure, in order, all from `raster-chart-viewer/` with `fit_chart.py`'s own
 `fit` dependency group installed and `dcs_coords` on `PYTHONPATH`:
 
 ```sh
@@ -166,7 +167,8 @@ raster-chart-viewer/.venv/bin/pip install "pillow>=9.1" "ruff==0.16.6" "mypy==2.
   rejection, an oversized body, persistence across a restart).
 - **HQ chart layers (plan Stage 3, [[RC-4]])**: `tests/test_chartfit.py` and `tests/test_sheets.py`
   use a **synthetic `ChartFit`** (an identity-scale piece over a plain box) rather than a real fit
-  file, which (U12) is never committed and is machine-local in any case -- so a server with no fit
+  file, so a test never depends on a real fit (`tests/test_committed_fits.py` alone loads the
+committed ones) -- so a server with no fit
   for a terrain/tier must answer `409 terrain_not_fitted` rather than guess; `test_server.py`'s
   `hq_server` fixture writes its own synthetic `fits/syria-32m.json` the same way. `api_point_to_xz`'s axis-renaming (`.miz`
   `y` -> DCS `z`) is pinned against a real, already-in-repo beacon
