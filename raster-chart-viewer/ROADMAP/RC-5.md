@@ -44,3 +44,7 @@ DCS World video game add-on (Mi-24P), single-player; nothing here touches real h
   appears on the other within ~1.5-3 s. Card: `docs/acceptance/2026-12-15-rc5-kneeboard-sync-card.md`
   (published: https://claude.ai/artifact/Mm2qBMz8DxyiPD6jwJr79H). DoD report:
   `plans/kneeboard-sync/dod.md`.
+
+  **2026-12-15: `[[MI-10]]` landed** — the brief page's Map tab now passes `?mission=` itself, so
+  Stage 6 is flown together with MI-10's card: `docs/acceptance/2026-12-15-mi10-kneeboard-sync-card.md`
+  (https://claude.ai/artifact/Qm8tfpMD5u7maJikxsLysu), block 6.
