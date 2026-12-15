@@ -45,3 +45,20 @@
   prerequisite either:** the Caucasus parameters already reproduce all 164 beacons'
   `positionGeo` to 0.066 m, and that is DCS's own lat/lon, the same source the probe would read.
   It can be run in passing on the next mission.
+
+  **Fit built and gated, 2026-12-15** (fit `caucasus-32m-rcb5`, DCS 2.9.32.30490; machine-local
+  per U12, never committed). Survey of 40-46N x 36-47E from a 7-crossing seed read off the
+  picture: **63 of 66 cells `good`**; the area is one continuous printed sheet except a seam
+  along 43E. User, on the paper border at 40N 42-43E: *"there *is* a paper seam, but it is so
+  well aligned that it matches"* -- so m43:40, p40:42 and p40:43 are set `not_seam` (fit across
+  as one line); m43:45 is set `seam` (the 46N parallel steps ~10 px at 43E). Left `needs_click`
+  but fitted: (44,45) and (45,43), 95% within 189 m / 161 m against the 150 m bar (paper warp
+  inside the cell), and (44,36), whose corner read disagrees with a neighbour's next to two
+  blue isogonic ticks. Close-ups of the fit's 10' crossings, which it never uses, land on the
+  printed lines in every cell checked (44N 36E, 45.5N 43E, 44.5N 45.5E, 43.5N 41.5E).
+
+  **Navaid gate (U21): PASS, median 450 m, max 1249 m, 12 navaids on 6 sheets.** One tap
+  dropped with the user's agreement (*"yes"*): **Sochi NDB `CO` is printed ~3 km from its DCS
+  position** (2994 m; the tap was on the printed "NDB SOCHI" symbol south of Adler, the DCS
+  beacon is at the runway's west end) -- ED's chart placement, the same kind as Syria's AKR.
+  Advisory, not a failure: sheet 1_4 has one navaid (NZ) at 1249 m.
