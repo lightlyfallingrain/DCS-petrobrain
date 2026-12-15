@@ -51,7 +51,9 @@ Full read. Self-review.
   `test_put_fit_gate_not_passed_is_409_and_not_written`, **a macOS-only artefact**: it asserts
   `Syria-32m.json` does not exist beside an existing `syria-32m.json`, and macOS's filesystem is
   case-insensitive (checked: `Path("…/Syria-32m.json").exists()` is `True` when only the lowercase
-  file exists). Not this branch's code; passes where the viewer's tests normally run (Windows/WSL).
+  file exists). Not this branch's code. Passes only on a case-sensitive filesystem (Linux, WSL's
+  own ext4); Windows' NTFS is case-insensitive too, so it likely fails there as well — unverified.
+  Worth its own backlog item.
   MI full suite 582 pass.
 
 ### Required Fixes
