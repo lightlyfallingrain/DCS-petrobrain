@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import urllib.error
 import urllib.request
@@ -229,10 +230,28 @@ def _fit_check_marks(points_path: Path, color: str) -> list[dict[str, Any]]:
                 "color": color,
             }
         )
+        if record.get("no_label") is True:
+            continue
+        # `fit_chart.py fit-points` names an on-fit label spot (RC-B5: the
+        # default east one can fall off a fit's own border); an older
+        # points file without one keeps the default.
+        try:
+            label_at = [
+                float(record.get("label_dcs_x", x)),
+                float(record.get("label_dcs_z", z + FIT_CHECK_LABEL_OFFSET_M)),
+            ]
+        except (TypeError, ValueError) as exc:
+            raise SystemExit(
+                f"--fit-check: {points_path}: record {label!r} has a bad label position: {exc}"
+            ) from exc
+        if not all(math.isfinite(v) for v in label_at):
+            raise SystemExit(
+                f"--fit-check: {points_path}: record {label!r} has a non-finite label position"
+            )
         marks.append(
             {
                 "kind": "text",
-                "at": [x, z + FIT_CHECK_LABEL_OFFSET_M],
+                "at": label_at,
                 "text": label,
                 "size_m": LABEL_SIZE_M,
                 "color": color,

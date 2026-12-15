@@ -1602,6 +1602,12 @@ def _latlon_label(lat: float, lon: float) -> str:
     return f"grid:{abs(lat):g}{lat_dir}_{abs(lon):g}{lon_dir}"
 
 
+#: Mirrors `send_test_sheet.py`'s own `FIT_CHECK_LABEL_OFFSET_M` (that
+#: script imports no in-repo package): how far from its point a
+#: fit-check label is drawn.
+FIT_CHECK_LABEL_OFFSET_M = 700.0
+
+
 def cmd_fit_points(
     fit_path: Path,
     dcs_install: Path,
@@ -1630,6 +1636,19 @@ def cmd_fit_points(
     terrain = fit.terrain
     lat_min, lat_max, lon_min, lon_max = _fit_latlon_search_box(fit, terrain)
 
+    def with_label(record: dict[str, Any]) -> dict[str, Any]:
+        """Where `send_test_sheet.py` draws this record's label: the first
+        of east/west/north/south, `FIT_CHECK_LABEL_OFFSET_M` away, that
+        the fit covers (RC-B5: a point on the fitted area's own border has
+        its default east label off the fit, which refuses the whole
+        batch); `no_label` when none is."""
+        x, z = record["dcs_x"], record["dcs_z"]
+        d = FIT_CHECK_LABEL_OFFSET_M
+        for lx, lz in ((x, z + d), (x, z - d), (x + d, z), (x - d, z)):
+            if fit.xz_to_px(lx, lz) is not None:
+                return {**record, "label_dcs_x": lx, "label_dcs_z": lz}
+        return {**record, "no_label": True}
+
     records: list[dict[str, Any]] = []
     for lat, lon in generate_graticule_crossings(
         lat_min, lat_max, lon_min, lon_max, graticule_step_deg
@@ -1638,13 +1657,15 @@ def cmd_fit_points(
         if fit.xz_to_px(x, z) is None:
             continue
         records.append(
-            {
-                "id": _latlon_label(lat, lon),
-                "kind": "graticule",
-                "role": "acceptance",
-                "dcs_x": x,
-                "dcs_z": z,
-            }
+            with_label(
+                {
+                    "id": _latlon_label(lat, lon),
+                    "kind": "graticule",
+                    "role": "acceptance",
+                    "dcs_x": x,
+                    "dcs_z": z,
+                }
+            )
         )
 
     beacons_path = navaid_beacons.beacons_lua_path(dcs_install, terrain)
@@ -1655,13 +1676,15 @@ def cmd_fit_points(
         if fit.xz_to_px(beacon.x, beacon.z) is None:
             continue
         records.append(
-            {
-                "id": f"navaid:{ring_id}",
-                "kind": "navaid",
-                "role": "acceptance",
-                "dcs_x": beacon.x,
-                "dcs_z": beacon.z,
-            }
+            with_label(
+                {
+                    "id": f"navaid:{ring_id}",
+                    "kind": "navaid",
+                    "role": "acceptance",
+                    "dcs_x": beacon.x,
+                    "dcs_z": beacon.z,
+                }
+            )
         )
 
     out_path.write_text(json.dumps(records, indent=2), encoding="utf-8")
