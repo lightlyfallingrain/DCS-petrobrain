@@ -6,6 +6,7 @@ HQ-sheet API."""
 from __future__ import annotations
 
 import json
+import math
 import socket
 import threading
 from collections.abc import Iterator
@@ -17,8 +18,12 @@ import pytest
 from service.chart_route_sender import (
     ALLIED_GROUND_RADIUS_M,
     COLOR,
+    LABEL_GAP_M,
+    LABEL_SIZE_M,
     LINE_WIDTH_M,
     SHEET_NAME,
+    TAG_DISTANCE_M,
+    TAG_LINE_WIDTH_M,
     WAYPOINT_RADIUS_M,
     ChartRouteError,
     allied_flight_marks,
@@ -26,8 +31,10 @@ from service.chart_route_sender import (
     chart_mission_key,
     coalition_color,
     draw_route,
+    ground_label,
     publish_sheet,
     rows_to_marks,
+    shape_count,
 )
 from service.nav_edit import NavEditRow
 
@@ -59,13 +66,22 @@ def test_marks_are_one_circle_per_row_then_one_line_in_row_order() -> None:
     assert lines[0]["points"] == [[10.0, 20.0], [30.0, 40.0], [5.0, 6.0]]
     for mark in marks:
         assert mark["color"] == COLOR == "black"
+    for mark in circles + lines:
         assert mark["width_m"] == LINE_WIDTH_M
     assert all(c["radius_m"] == WAYPOINT_RADIUS_M == 600.0 for c in circles)
 
 
+def test_each_waypoint_is_labelled_wp_n_beside_its_circle() -> None:
+    marks = rows_to_marks([_row(0, 10.0, 20.0), _row(1, 30.0, 40.0)])
+    labels = [m for m in marks if m["kind"] == "text"]
+    assert [m["text"] for m in labels] == ["WP0", "WP1"]
+    assert labels[1]["at"] == [30.0, 40.0 + WAYPOINT_RADIUS_M + LABEL_GAP_M]
+    assert all(m["size_m"] == LABEL_SIZE_M == 1200.0 for m in labels)
+
+
 def test_single_waypoint_is_a_circle_and_no_line() -> None:
     marks = rows_to_marks([_row(0, 1.0, 2.0)])
-    assert [m["kind"] for m in marks] == ["circle"]
+    assert [m["kind"] for m in marks] == ["circle", "text"]
 
 
 def test_unresolved_row_refuses_the_whole_route() -> None:
@@ -117,16 +133,87 @@ def test_allied_flights_are_one_line_per_listed_flight_in_route_order() -> None:
         ],
         "blue",
     )
-    assert [m["points"] for m in marks] == [
+    lines = [
+        m for m in marks if m["kind"] == "polyline" and m["width_m"] == LINE_WIDTH_M
+    ]
+    assert shape_count(marks) == 2
+    assert [m["points"] for m in lines] == [
         [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]],
         [[11.0, 12.0], [13.0, 14.0]],
     ]
-    assert all(
-        m["kind"] == "polyline"
-        and m["color"] == "blue"
-        and m["width_m"] == LINE_WIDTH_M
-        for m in marks
-    )
+    assert all(m["color"] == "blue" and m["width_m"] == LINE_WIDTH_M for m in lines)
+
+
+def test_allied_flight_gets_a_boxed_callsign_tag_led_to_its_start() -> None:
+    """User, 2026-12-15: "a tag and tag line pointing to the route. Kinda
+    like navaids" -- the first build's bare callsign sat on the lines."""
+    marks = allied_flight_marks([_flight(True, (0.0, 0.0), (3000.0, 4000.0))], "red")
+    route, leader, box, text = marks
+    assert route["width_m"] == LINE_WIDTH_M
+    assert leader["width_m"] == box["width_m"] == TAG_LINE_WIDTH_M
+    assert {leader["color"], box["color"], text["color"]} == {"red"}
+    # Leader: from the route's start to the tag, TAG_DISTANCE_M back from
+    # the first leg (first leg runs north-east, so the tag lies south-west).
+    (sx, sy), (tx, ty) = leader["points"]
+    assert (sx, sy) == (0.0, 0.0)
+    assert math.isclose(tx, -0.6 * TAG_DISTANCE_M)
+    assert math.isclose(ty, -0.8 * TAG_DISTANCE_M)
+    # Box: closed, the tag point on its east side (it lies west of the
+    # start), and it holds the text anchor.
+    corners = box["points"]
+    assert corners[0] == corners[-1] and len(corners) == 5
+    assert box["fill"] == "backdrop"
+    xs = [c[0] for c in corners]
+    ys = [c[1] for c in corners]
+    assert max(ys) == ty and min(xs) < tx < max(xs)
+    assert text["text"] == "Dodge11"
+    assert min(ys) < text["at"][1] < max(ys) and text["at"][0] == tx
+    # No waypoint labels on an allied flight.
+    assert [m["kind"] for m in marks].count("text") == 1
+
+
+def test_tag_puts_the_aircraft_type_below_the_callsign_inside_the_box() -> None:
+    """User, 2026-12-16: "add aircraft type below callsign"."""
+    flight = _flight(True, (0.0, 0.0), (3000.0, 4000.0))
+    flight["aircraft_type"] = "Ka-50_3"
+    _, _, box, top, bottom = allied_flight_marks([flight], "red")
+    assert (top["text"], bottom["text"]) == ("Dodge11", "Ka-50_3")
+    assert top["at"][0] > bottom["at"][0]  # x is north: callsign above
+    assert top["at"][1] == bottom["at"][1]
+    xs = [c[0] for c in box["points"]]
+    ys = [c[1] for c in box["points"]]
+    for text in (top, bottom):
+        assert min(xs) < text["at"][0] < max(xs)
+        assert min(ys) < text["at"][1] < max(ys)
+    # Box is taller than the one-line tag.
+    single = allied_flight_marks([_flight(True, (0.0, 0.0), (3000.0, 4000.0))], "red")
+    single_xs = [c[0] for c in single[2]["points"]]
+    assert max(xs) - min(xs) > max(single_xs) - min(single_xs)
+
+
+def test_tag_box_extends_east_when_the_tag_lies_east_of_the_start() -> None:
+    marks = allied_flight_marks([_flight(True, (0.0, 0.0), (0.0, -5000.0))], "blue")
+    _, leader, box, _ = marks
+    (_, _), (_, ty) = leader["points"]
+    assert ty == TAG_DISTANCE_M
+    assert min(c[1] for c in box["points"]) == ty
+
+
+def test_tag_for_a_route_that_never_leaves_its_start_goes_west() -> None:
+    marks = allied_flight_marks([_flight(True, (5.0, 5.0), (5.0, 5.0))], "blue")
+    _, leader, _, _ = marks
+    assert leader["points"][1] == [5.0, 5.0 - TAG_DISTANCE_M]
+
+
+def test_allied_flight_without_callsign_is_labelled_by_type_or_not_at_all() -> None:
+    by_type = _flight(True, (1.0, 2.0), (3.0, 4.0))
+    by_type["callsign"] = None
+    by_type["aircraft_type"] = "Mi-8MT"
+    unnamed = _flight(True, (1.0, 2.0), (3.0, 4.0))
+    unnamed["callsign"] = ""
+    marks = allied_flight_marks([by_type, unnamed], "red")
+    assert [m["text"] for m in marks if m["kind"] == "text"] == ["Mi-8MT"]
+    assert shape_count(marks) == 2
 
 
 def test_allied_flight_with_one_route_point_is_skipped() -> None:
@@ -158,16 +245,86 @@ def test_allied_ground_is_one_1km_circle_per_listed_group() -> None:
         ],
         "red",
     )
-    assert marks == [
-        {
-            "kind": "circle",
-            "at": [100.0, 200.0],
-            "radius_m": ALLIED_GROUND_RADIUS_M,
-            "width_m": LINE_WIDTH_M,
-            "color": "red",
-        }
-    ]
+    assert marks[0] == {
+        "kind": "circle",
+        "at": [100.0, 200.0],
+        "radius_m": ALLIED_GROUND_RADIUS_M,
+        "width_m": LINE_WIDTH_M,
+        "color": "red",
+    }
+    _, leader, box, text = marks
+    assert text["text"] == "armor"  # old reading: unit_type stands in
+    assert {leader["color"], box["color"], text["color"]} == {"red"}
+    # Tag goes north-east: leader from the circle's edge, box east of it,
+    # 4 km out from the centre.
+    (lx0, ly0), (lx1, ly1) = leader["points"]
+    assert math.isclose(math.hypot(lx0 - 100.0, ly0 - 200.0), ALLIED_GROUND_RADIUS_M)
+    assert math.isclose(math.hypot(lx1 - 100.0, ly1 - 200.0), TAG_DISTANCE_M)
+    assert lx1 > 100.0 and ly1 > 200.0
+    assert min(c[1] for c in box["points"]) == ly1
+    assert len(marks) == 4
     assert ALLIED_GROUND_RADIUS_M == 1000.0
+
+
+@pytest.mark.parametrize(
+    ("types", "label"),
+    [
+        (["T-72B", "T-72B", "BMP-2", "Infantry AK"], "armor INF"),
+        (["Infantry AK", "Infantry AK", "T-72B"], "INF armor"),
+        (["ZSU-23-4 Shilka", "Kub 2P25 ln", "T-72B"], "armor AAA SAM"),
+        (["T-72B", "ZU-23 Emplacement", "Kub 2P25 ln", "Infantry AK"], "armor AAA SAM"),
+        (["KAMAZ Truck", "UAZ-469"], "KAMAZ Truck"),
+        (["KAMAZ Truck", "Infantry AK"], "INF"),
+        ([], None),
+    ],
+)
+def test_ground_label_is_up_to_three_main_categories(
+    types: list[str], label: str | None
+) -> None:
+    assert ground_label(types) == label
+
+
+def test_ground_label_uses_stored_unit_types() -> None:
+    marks = allied_ground_marks(
+        [
+            {
+                "unit_type": "T-72B",
+                "unit_types": ["T-72B", "Infantry AK", "Infantry AK"],
+                "relevant": True,
+                "x": 1.0,
+                "y": 2.0,
+            }
+        ],
+        "blue",
+    )
+    assert [m["text"] for m in marks if m["kind"] == "text"] == ["INF armor"]
+
+
+def test_ground_tag_shows_callsign_over_class_when_it_has_one() -> None:
+    """User, 2026-12-16: "most don't, mission important ones may have"."""
+    marks = allied_ground_marks(
+        [
+            {
+                "unit_type": "T-72B",
+                "unit_types": ["T-72B"],
+                "callsign": "Axeman",
+                "relevant": True,
+                "x": 1.0,
+                "y": 2.0,
+            }
+        ],
+        "blue",
+    )
+    texts = [m for m in marks if m["kind"] == "text"]
+    assert [t["text"] for t in texts] == ["Axeman", "armor"]
+    assert texts[0]["at"][0] > texts[1]["at"][0]
+
+
+def test_label_text_is_clipped_to_forty_characters() -> None:
+    flight = _flight(True, (1.0, 2.0), (3.0, 4.0))
+    flight["callsign"] = "X" * 60 + "\n"
+    (label,) = [m for m in allied_flight_marks([flight], "red") if m["kind"] == "text"]
+    assert label["text"] == "X" * 40
 
 
 def test_allied_ground_with_non_finite_position_is_refused() -> None:

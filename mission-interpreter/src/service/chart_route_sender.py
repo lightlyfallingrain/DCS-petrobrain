@@ -32,6 +32,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+from filter.type_prior import op_class_for
 from service.nav_edit import NavEditRow
 
 #: One HTTP exchange with the chart viewer, seconds. The pilot is waiting
@@ -72,6 +73,53 @@ _COALITION_COLORS = {"red": "red", "blue": "blue"}
 _FALLBACK_COLOR = "black"
 
 
+#: Text label height for every drawn label (user, 2026-12-15, MI-B12 U1:
+#: "use waypoint circle diameter").
+LABEL_SIZE_M = 2 * WAYPOINT_RADIUS_M
+
+#: Gap between a mark and the start of its label. The viewer draws text
+#: left-aligned and vertically centred on its anchor, so a label anchored
+#: east (`.miz` +y) of a mark reads beside it. A first cut.
+LABEL_GAP_M = 200.0
+
+#: Allied flight callsign tag (user, 2026-12-15, after seeing the first
+#: build: "The allied flight callsign gets mixed in with the other lines
+#: and is nearly invisible. We'll need a tag and tag line pointing to the
+#: route. Kinda like navaids"): a boxed label set `TAG_DISTANCE_M` back
+#: from the route's start, opposite its first leg, joined to the start by a
+#: leader line. First cuts, not measured.
+TAG_DISTANCE_M = 4000.0
+TAG_LINE_WIDTH_M = LINE_WIDTH_M / 2
+TAG_PAD_M = 0.3 * LABEL_SIZE_M
+#: Glyph width per character as a fraction of text height -- an estimate
+#: for the viewer's sans-serif label font, used only to size the box.
+_TAG_CHAR_WIDTH = 0.65
+#: Distance between stacked tag lines' centres, as a fraction of text height.
+_TAG_LINE_SPACING = 1.2
+#: Unit direction of a ground group's tag from its circle (`.miz` x north,
+#: y east).
+_NORTH_EAST = (math.sqrt(0.5), math.sqrt(0.5))
+
+#: The viewer's own text bound (`raster_chart_viewer.sheets.TEXT_MAX`).
+_LABEL_MAX_CHARS = 40
+
+#: `filter.type_prior` op_class -> friendly ground label category, in tie
+#: order (user, 2026-12-15: "MBT"/"APC"/"IFV"/"AAA"/"SAM"/"INF", then "just
+#: use "armor" for now"). Trucks and unmapped types contribute nothing.
+_GROUND_CATEGORIES: tuple[tuple[str, str], ...] = (
+    ("OP_ARMORED", "armor"),
+    ("OP_SPAAG", "AAA"),
+    ("OP_ZU23", "AAA"),
+    ("OP_SRSAM", "SAM"),
+    ("OP_MRSAM", "SAM"),
+    ("OP_INFANTRY", "INF"),
+)
+_GROUND_CATEGORY_ORDER = ("armor", "AAA", "SAM", "INF")
+
+#: At most this many categories per ground label (user: "Max 3 types").
+_GROUND_CATEGORIES_MAX = 3
+
+
 class ChartRouteError(Exception):
     """The exchange with the chart viewer failed or was refused."""
 
@@ -100,16 +148,19 @@ def rows_to_marks(rows: Sequence[NavEditRow]) -> list[dict[str, object]]:
         if not (math.isfinite(row.x) and math.isfinite(row.y)):
             raise ValueError(f"waypoint {row.index} has a non-finite position")
         points.append([row.x, row.y])
-    marks: list[dict[str, object]] = [
-        {
-            "kind": "circle",
-            "at": point,
-            "radius_m": WAYPOINT_RADIUS_M,
-            "width_m": LINE_WIDTH_M,
-            "color": COLOR,
-        }
-        for point in points
-    ]
+    marks: list[dict[str, object]] = []
+    for i, (x, y) in enumerate(points):
+        marks.append(
+            {
+                "kind": "circle",
+                "at": [x, y],
+                "radius_m": WAYPOINT_RADIUS_M,
+                "width_m": LINE_WIDTH_M,
+                "color": COLOR,
+            }
+        )
+        # The nav table's own numbering: row i is WP<i>, WP0 the start.
+        marks.append(_label(f"WP{i}", x, y + WAYPOINT_RADIUS_M + LABEL_GAP_M, COLOR))
     if len(points) >= 2:
         marks.append(
             {
@@ -120,6 +171,140 @@ def rows_to_marks(rows: Sequence[NavEditRow]) -> list[dict[str, object]]:
             }
         )
     return marks
+
+
+def _label(text: str, x: float, y: float, color: str) -> dict[str, object]:
+    """A text mark anchored at `.miz` `[x, y]`, clipped to the viewer's
+    40 characters with control characters dropped."""
+    return {
+        "kind": "text",
+        "at": [x, y],
+        "text": _clean_label(text),
+        "size_m": LABEL_SIZE_M,
+        "color": color,
+    }
+
+
+def _clean_label(text: str) -> str:
+    return "".join(ch for ch in text if ord(ch) >= 0x20 and ord(ch) != 0x7F)[
+        :_LABEL_MAX_CHARS
+    ]
+
+
+def _tag(
+    lines: Sequence[str],
+    from_x: float,
+    from_y: float,
+    ux: float,
+    uy: float,
+    distance: float,
+    color: str,
+) -> list[dict[str, object]]:
+    """A navaid-style tag: `lines` stacked top to bottom in a box whose near
+    side sits `distance` from `(from_x, from_y)` along the unit direction
+    `(ux, uy)`, and a leader line from that point to the box. `.miz` axes:
+    `x` north, `y` east; the viewer draws text running east from its
+    anchor, vertically centred on it, so the box extends east of the tag
+    point when the tag lies east of the leader's start, west otherwise."""
+    clean = [_clean_label(line) for line in lines]
+    start_x, start_y = from_x, from_y
+    tag_x = start_x + distance * ux
+    tag_y = start_y + distance * uy
+
+    width = max(len(line) for line in clean) * _TAG_CHAR_WIDTH * LABEL_SIZE_M
+    width += 2 * TAG_PAD_M
+    line_step = LABEL_SIZE_M * _TAG_LINE_SPACING
+    half_height = (LABEL_SIZE_M + line_step * (len(clean) - 1)) / 2 + TAG_PAD_M
+    if tag_y >= start_y:
+        west, east, near_y = tag_y, tag_y + width, tag_y
+    else:
+        west, east, near_y = tag_y - width, tag_y, tag_y
+    south, north = tag_x - half_height, tag_x + half_height
+    # First line's centre, then each next one a line step further south.
+    top_x = tag_x + line_step * (len(clean) - 1) / 2
+    marks: list[dict[str, object]] = [
+        {
+            "kind": "polyline",
+            "points": [[start_x, start_y], [tag_x, near_y]],
+            "width_m": TAG_LINE_WIDTH_M,
+            "color": color,
+        },
+        {
+            "kind": "polyline",
+            "points": [
+                [south, west],
+                [north, west],
+                [north, east],
+                [south, east],
+                [south, west],
+            ],
+            "width_m": TAG_LINE_WIDTH_M,
+            "color": color,
+            # The viewer's translucent backdrop (user, 2026-12-16: "add
+            # dark grey transparent bg to those boxes so that they are easier
+            # to read"; then "replace grey with white"). A viewer that predates
+            # `fill` ignores it.
+            "fill": "backdrop",
+        },
+    ]
+    for i, line in enumerate(clean):
+        marks.append(
+            {
+                "kind": "text",
+                "at": [top_x - i * line_step, west + TAG_PAD_M],
+                "text": line,
+                "size_m": LABEL_SIZE_M,
+                "color": color,
+            }
+        )
+    return marks
+
+
+def _route_tag(
+    lines: Sequence[str], points: Sequence[Sequence[float]], color: str
+) -> list[dict[str, object]]:
+    """A route's tag, `TAG_DISTANCE_M` back from its start, opposite its
+    first leg, so clear of its own line."""
+    start_x, start_y = points[0][0], points[0][1]
+    dx, dy = 0.0, 0.0
+    for px, py in points[1:]:
+        dx, dy = px - start_x, py - start_y
+        if math.hypot(dx, dy) > 0.0:
+            break
+    length = math.hypot(dx, dy)
+    # A route that never leaves its start: put the tag due west.
+    ux, uy = (dx / length, dy / length) if length > 0.0 else (0.0, 1.0)
+    return _tag(lines, start_x, start_y, -ux, -uy, TAG_DISTANCE_M, color)
+
+
+def ground_label(unit_types: Sequence[str]) -> str | None:
+    """A friendly ground group's main categories, e.g. `"armor INF"`: up to
+    `_GROUND_CATEGORIES_MAX`, most units first, ties in `armor, AAA, SAM,
+    INF` order. The first unit's raw type when no unit maps to a category;
+    `None` for an empty group."""
+    if not unit_types:
+        return None
+    category_of = dict(_GROUND_CATEGORIES)
+    counts: dict[str, int] = {}
+    for unit_type in unit_types:
+        category = category_of.get(op_class_for(unit_type))
+        if category is not None:
+            counts[category] = counts.get(category, 0) + 1
+    if not counts:
+        return unit_types[0]
+    ranked = sorted(counts, key=lambda c: (-counts[c], _GROUND_CATEGORY_ORDER.index(c)))
+    return " ".join(ranked[:_GROUND_CATEGORIES_MAX])
+
+
+def shape_count(marks: Sequence[Mapping[str, object]]) -> int:
+    """How many routes and circles `marks` draw -- not their labels, tags or
+    leader lines (a tag's lines use `TAG_LINE_WIDTH_M`, a route
+    `LINE_WIDTH_M`)."""
+    return sum(
+        mark.get("kind") == "circle"
+        or (mark.get("kind") == "polyline" and mark.get("width_m") == LINE_WIDTH_M)
+        for mark in marks
+    )
 
 
 def coalition_color(side: object) -> str:
@@ -152,8 +337,10 @@ def allied_flight_marks(flights: Any, color: str) -> list[dict[str, object]]:
     """One polyline per listed (`relevant`) friendly flight, through its
     route points in order -- the same filter the page's Allied operations
     table applies, so the chart shows what the page lists. A flight with
-    fewer than two route points has no route to draw and is skipped (plan
-    U2). No circles, no labels (U2)."""
+    fewer than two route points has no route to draw and is skipped
+    (MI-B13 U2). No circles and no waypoint labels; one tag (`_tag`) on the
+    route's start: callsign over aircraft type, either alone when the other
+    is missing, no tag when both are (MI-B12 U3)."""
     marks: list[dict[str, object]] = []
     if not isinstance(flights, Sequence):
         return marks
@@ -163,7 +350,16 @@ def allied_flight_marks(flights: Any, color: str) -> list[dict[str, object]]:
         waypoints = flight.get("waypoints")
         if not isinstance(waypoints, Sequence) or len(waypoints) < 2:
             continue
-        name = flight.get("callsign") or flight.get("aircraft_type") or "flight"
+        callsign = _non_empty_str(flight.get("callsign"))
+        aircraft_type = _non_empty_str(flight.get("aircraft_type"))
+        # Callsign over aircraft type (user, 2026-12-16: "add aircraft type
+        # below callsign"); whichever is missing is left out.
+        tag_lines = [
+            line
+            for line in (callsign, aircraft_type)
+            if line is not None and _clean_label(line)
+        ]
+        name = callsign or aircraft_type or "flight"
         points = [_stored_point(wp, f"allied flight {name}") for wp in waypoints]
         marks.append(
             {
@@ -173,12 +369,21 @@ def allied_flight_marks(flights: Any, color: str) -> list[dict[str, object]]:
                 "color": color,
             }
         )
+        if tag_lines:
+            marks.extend(_route_tag(tag_lines, points, color))
     return marks
+
+
+def _non_empty_str(value: object) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
 
 
 def allied_ground_marks(grounds: Any, color: str) -> list[dict[str, object]]:
     """One circle of `ALLIED_GROUND_RADIUS_M` per listed (`relevant`)
-    friendly ground group -- the page's Friendly ground table's filter."""
+    friendly ground group -- the page's Friendly ground table's filter --
+    with a tag: callsign over main categories (`ground_label`). `unit_types` is
+    absent from a reading stored before MI-B12; the first unit's
+    `unit_type` stands in for it."""
     marks: list[dict[str, object]] = []
     if not isinstance(grounds, Sequence):
         return marks
@@ -186,15 +391,44 @@ def allied_ground_marks(grounds: Any, color: str) -> list[dict[str, object]]:
         if not isinstance(ground, Mapping) or ground.get("relevant") is not True:
             continue
         what = f"friendly ground {ground.get('unit_type') or 'group'}"
+        x, y = _stored_point(ground, what)
         marks.append(
             {
                 "kind": "circle",
-                "at": _stored_point(ground, what),
+                "at": [x, y],
                 "radius_m": ALLIED_GROUND_RADIUS_M,
                 "width_m": LINE_WIDTH_M,
                 "color": color,
             }
         )
+        stored_types = ground.get("unit_types")
+        types = (
+            [t for t in stored_types if isinstance(t, str)]
+            if isinstance(stored_types, Sequence) and not isinstance(stored_types, str)
+            else []
+        )
+        if not types and _non_empty_str(ground.get("unit_type")):
+            types = [ground["unit_type"]]
+        # A tag like the flights' (user, 2026-12-16: "do similar box for
+        # allied ground units. If they have a callsign, show, if not just
+        # class(/type)"): callsign over class, or class alone. Ground has no
+        # direction to keep clear of, so the tag goes north-east.
+        tag_lines = [
+            line
+            for line in (_non_empty_str(ground.get("callsign")), ground_label(types))
+            if line is not None and _clean_label(line)
+        ]
+        if tag_lines:
+            marks.extend(
+                _tag(
+                    tag_lines,
+                    x + ALLIED_GROUND_RADIUS_M * _NORTH_EAST[0],
+                    y + ALLIED_GROUND_RADIUS_M * _NORTH_EAST[1],
+                    *_NORTH_EAST,
+                    TAG_DISTANCE_M - ALLIED_GROUND_RADIUS_M,
+                    color,
+                )
+            )
     return marks
 
 

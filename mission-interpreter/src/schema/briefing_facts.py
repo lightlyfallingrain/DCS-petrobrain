@@ -261,6 +261,15 @@ class FriendlyGround:
     y: float
     mgrs: str | None
     relevant: bool
+    #: Every unit's `Unit.type`, in unit order (MI-B12: the chart label
+    #: summarises the group's main categories). Defaulted so a reading
+    #: stored before this field existed still loads; its readers fall back
+    #: to `unit_type`.
+    unit_types: tuple[str, ...] = ()
+    #: The first unit's callsign that has one (`_callsign_display`), for the
+    #: chart tag (user, 2026-12-16: "most don't, mission important ones may
+    #: have"). `None` for most ground groups.
+    callsign: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -978,6 +987,16 @@ def _build_friendly_ground(
                         y=unit.y,
                         mgrs=mgrs,
                         relevant=is_point_relevant_to_route(unit.x, unit.y, own_route),
+                        unit_types=tuple(u.type for u in raw_group.units),
+                        callsign=next(
+                            (
+                                display
+                                for u in raw_group.units
+                                if (display := _callsign_display(u.callsign))
+                                is not None
+                            ),
+                            None,
+                        ),
                     )
                 )
     return tuple(grounds)

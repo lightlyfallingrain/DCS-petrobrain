@@ -78,6 +78,13 @@ MARK_KINDS = (KIND_CIRCLE, KIND_POLYLINE, KIND_TEXT)
 #: Mirrors `static/drawing.js`'s own `ALLOWED_COLORS` -- the three pens.
 ALLOWED_COLORS = ("red", "blue", "black")
 
+#: Optional fill under a *closed* polyline -- a named, page-defined
+#: translucent backdrop, never a caller-chosen colour or alpha (MI-B12,
+#: user 2026-12-16: "add dark grey transparent bg to those boxes so that
+#: they are easier to read"). Mirrors `HQ_FILLS` in `static/drawing.js`
+#: and `static/hq-sheets.js`.
+ALLOWED_FILLS = ("backdrop",)
+
 #: --- Bounds (plan "Bounds" table, first cuts) --------------------------
 #: Every one of these is a behaviour-affecting constant in spirit (it
 #: changes what a sheet can hold or how long a draft lives), but
@@ -203,6 +210,7 @@ class StoredMark:
     radius_px: float | None
     width_px: float | None
     size_px: float | None
+    fill: str | None = None
 
     def point_count(self) -> int:
         return len(self.points) if self.points is not None else 1
@@ -218,6 +226,8 @@ class StoredMark:
         elif self.kind == KIND_POLYLINE:
             body["points"] = [list(p) for p in self.points_px] if self.points_px else []
             body["width_px"] = self.width_px
+            if self.fill is not None:
+                body["fill"] = self.fill
         else:  # KIND_TEXT
             body["at"] = list(self.at_px) if self.at_px else None
             body["text"] = self.text
@@ -234,6 +244,8 @@ class StoredMark:
         elif self.kind == KIND_POLYLINE:
             body["points"] = [list(p) for p in self.points] if self.points else []
             body["width_m"] = self.width_m
+            if self.fill is not None:
+                body["fill"] = self.fill
         else:
             body["at"] = list(self.at) if self.at else None
             body["text"] = self.text
@@ -380,6 +392,20 @@ def _parse_mark(raw: Any, fit: ChartFit) -> StoredMark:
         width_m = _validate_bounded(
             raw.get("width_m", DEFAULT_WIDTH_M), WIDTH_M_MIN, WIDTH_M_MAX, "width_m"
         )
+        fill = raw.get("fill")
+        if fill is not None:
+            if fill not in ALLOWED_FILLS:
+                raise SheetError(
+                    422,
+                    "invalid_mark",
+                    reason=f"fill must be one of {ALLOWED_FILLS}",
+                )
+            if raw_points[0] != raw_points[-1]:
+                raise SheetError(
+                    422,
+                    "invalid_mark",
+                    reason="fill needs a closed polyline (last point equal to the first)",
+                )
         dcs_points: list[tuple[float, float]] = []
         px_points: list[tuple[float, float]] = []
         for point in raw_points:
@@ -434,6 +460,7 @@ def _parse_mark(raw: Any, fit: ChartFit) -> StoredMark:
             radius_px=None,
             width_px=width_px,
             size_px=None,
+            fill=fill,
         )
 
     # KIND_TEXT
@@ -816,6 +843,7 @@ class SheetStore:
                     stored_px.get("width_px"),
                 ),
                 size_px=None,
+                fill=raw.get("fill") if raw.get("fill") in ALLOWED_FILLS else None,
             )
         # KIND_TEXT
         at = _finite_point(raw.get("at"))

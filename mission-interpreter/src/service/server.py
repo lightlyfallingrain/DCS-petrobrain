@@ -121,6 +121,7 @@ from service.chart_route_sender import (
     draw_route,
     publish_sheet,
     rows_to_marks,
+    shape_count,
 )
 from service.nav_edit import (
     NavEditRow,
@@ -907,7 +908,7 @@ def _make_handler(
                     return
                 drawn.append(name)
 
-            flights, ground = (len(marks) for _, marks in layers)
+            flights, ground = (shape_count(marks) for _, marks in layers)
             logger.info(
                 "draw-allied %s: %d flights, %d ground groups drawn",
                 key,
