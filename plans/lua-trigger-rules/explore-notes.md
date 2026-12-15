@@ -157,3 +157,19 @@ Mock shown: `sau_channels_off(t)` as a loop function (press / `t.wait(0.5)` / re
 - **E4:** *"mission always starts with Player in pilot seat and having controls."* — params have a
   known value from the start; no `unknown`.
 - **E6:** *"ok to reload at body-layer restart only"*.
+
+### Plan review, verbatim (2026-12-15)
+
+> *"`param.flying() returns petrovich only in mode 1 and player otherwise. This follows your "ignore
+> mode 2"` -> when petrovich in Mode 1 or Mode 2.*
+> *- my `ingore mode 2` means do not build any special rules for Mode 2 handling. Rules (and
+> effectors) still run in Mode 2.*
+> *In addition to param.flying() lua needs param.flight_mode() =1/2/none*
+>
+> *rename `effector.create_table()` to `effector.sequence()`*
+>
+> *D-A: as recommended*
+> *D-B: yes"*
+
+Corrects round 2's Q5 reading ("two-way … mode 2 ignored"): mode 2 is Petrovich flying; "ignore"
+means no special mode-2 rules, not that rules stop in mode 2.
