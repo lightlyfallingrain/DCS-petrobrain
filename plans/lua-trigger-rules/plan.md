@@ -40,6 +40,7 @@ end)
 | U9 | **Mission always starts with the player in the pilot seat, holding the controls** — so params have a known value from the start; no `unknown` | 2026-12-15, after round 3 |
 | U10 | Reloading rules at body-layer restart is enough — no ordering work between the mission-restart reload and `mission-start` | 2026-12-15, after round 3 |
 | U11 | Custom triggers later; the design must not block them | round 1 Q4 |
+| U13 | Mode 2 and the stops: *"stops: in mode 2, do nothing. Let DCS handle it the way it has been coded to do."* — `seat-pilot` writes the stops only when the player flies; in mode 2 (and mode 1) no stops row | 2026-12-15, plan check Q-P1 |
 
 ## Decisions settled at plan review (2026-12-15)
 
@@ -150,8 +151,9 @@ Each stage: body-layer checks (`ruff format`, `ruff check`, `mypy --strict`, `fa
 - `body.py`: closures for the two ctx fields (registry lives there); before `advance`: drain
   `fired`, run handlers, speak lines / "Action file error.", drain pending tables into
   `enqueue_table`.
-- `tools/check_rules.py`: dry-run every trigger handler across `player_seat × flying` (4
-  combinations) with role `pilot` and `copilot`; report errors as for speech handlers (E8).
+- `tools/check_rules.py`: dry-run every trigger handler across `player_seat` (2) × who flies
+  (player / Petrovich mode 1 / Petrovich mode 2 — 3, so `flight_mode()` is exercised; plan check
+  finding 1) with role `pilot` and `copilot`; report errors as for speech handlers (E8).
 - Docs: `config/rules/README.md` section "Trigger rules and effector tables";
   `config/sequences/triggers.md` notes rules bind the same names.
 
@@ -159,7 +161,7 @@ Each stage: body-layer checks (`ruff format`, `ruff check`, `mypy --strict`, `fa
 
 - `config/rules/switches.lua`: `controls-to-petrovich`, `controls-to-player`, `seat-pilot` as
   `any`-role handlers; SAU presses via a loop helper; `seat-pilot` stops-on only when the player
-  flies. Delete the three `.md` files. `#needs-flight`: you verify the switch sets in DCS.
+  flies — in mode 2 the stops are left to DCS (U13). Delete the three `.md` files. `#needs-flight`: you verify the switch sets in DCS.
 
 ## Alignment carried over
 
