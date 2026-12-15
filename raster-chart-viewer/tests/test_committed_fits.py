@@ -13,6 +13,7 @@ def test_every_committed_fit_loads_and_is_named_for_its_terrain() -> None:
         "Syria-32m.json",
         "Caucasus-32m.json",
         "Afghanistan-32m.json",
+        "Kola-32m.json",
     }
     for path in files:
         fit = load_fit(path)

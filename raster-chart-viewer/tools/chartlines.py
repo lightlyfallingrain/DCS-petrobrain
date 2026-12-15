@@ -93,6 +93,10 @@ MIN_CONTRAST = 25.0
 #: A printed graticule line is 2-4 px wide; wider is a blob or a label.
 #: Run 4's figure.
 MAX_FWHM_PX = 8.0
+#: The widest a seed may set `area.max_line_width_px` (RC-B7). Kola 32m's
+#: graticule is ~9 px (median), 12 px at the 90th percentile; past this a
+#: "line" is a label or a blob on any chart seen so far.
+MAX_LINE_WIDTH_LIMIT_PX = 16.0
 #: Fraction of the segment's length along which the ink must be present
 #: at the peak. Run 4's figure.
 MIN_COVERAGE = 0.75
@@ -373,12 +377,13 @@ def analyse_profile(
     off_lo: int,
     strip: Image.Image | None = None,
     peak_range: tuple[int, int] | None = None,
+    max_fwhm_px: float = MAX_FWHM_PX,
 ) -> Profile:
     """Peak, contrast, FWHM, dominance and (given the strip) coverage of
     one cross-line profile. The main peak is looked for within the index
     range `peak_range` (inclusive; default all of it), a competing one
-    anywhere within `DOUBLED_MAX_SEP_PX` of it. Pure apart from reading
-    `strip`'s pixels."""
+    anywhere within `DOUBLED_MAX_SEP_PX` of it; a peak wider than
+    `max_fwhm_px` is no line. Pure apart from reading `strip`'s pixels."""
     n = len(values)
     background = statistics.median(values)
     first, last = (0, n - 1) if peak_range is None else peak_range
@@ -405,9 +410,15 @@ def analyse_profile(
         right = float(n - 1)
     fwhm = right - left
     radius = max(2, math.ceil(fwhm / 2.0))
+    # The window also reaches both half-height edges: `peak` is the first
+    # maximum, so on a wide flat-topped line (Kola 32m, RC-B7) `peak +-
+    # radius` alone sat on the plateau's left end and read the centre
+    # 1.5 px left of it. On a 2-4 px line it already covers both edges.
+    lo_j = min(peak - radius, math.floor(left))
+    hi_j = max(peak + radius, math.ceil(right))
     weight = 0.0
     moment = 0.0
-    for j in range(max(0, peak - radius), min(n, peak + radius + 1)):
+    for j in range(max(0, lo_j), min(n, hi_j + 1)):
         w = max(0.0, values[j] - half)
         weight += w
         moment += w * j
@@ -437,7 +448,7 @@ def analyse_profile(
     reason = ""
     if contrast < MIN_CONTRAST:
         reason = "contrast"
-    elif fwhm > MAX_FWHM_PX:
+    elif fwhm > max_fwhm_px:
         reason = "fwhm"
     elif peak <= max(1, first) or peak >= min(n - 2, last):
         # The maximum sits on the search range's edge: the real peak, if
@@ -468,6 +479,7 @@ def localise(
     centre_offset: float,
     half_window: int,
     dominance_px: int = DOUBLED_MAX_SEP_PX,
+    max_fwhm_px: float = MAX_FWHM_PX,
 ) -> Profile:
     """Localise the printed line near `p0 -> p1`: the main peak within
     `half_window` of `centre_offset`, judged for dominance against
@@ -483,6 +495,7 @@ def localise(
         off_lo,
         strip,
         (centre_index - half_window, centre_index + half_window),
+        max_fwhm_px,
     )
 
 
@@ -628,6 +641,7 @@ def survey_edge(
     layer: Layer = "black",
     refine_window: int = 8,
     with_sides: bool = True,
+    max_fwhm_px: float = MAX_FWHM_PX,
 ) -> list[SegmentSample]:
     """Localise every segment of one edge in two passes: first within
     `half_window` of the prediction; then each segment again within
@@ -642,7 +656,8 @@ def survey_edge(
         if _inside(size, piece[2], 1.0) and _inside(size, piece[3], 1.0)
     ]
     first = [
-        localise(source, layer, p0, p1, 0.0, half_window) for (_, _, p0, p1) in pieces
+        localise(source, layer, p0, p1, 0.0, half_window, max_fwhm_px=max_fwhm_px)
+        for (_, _, p0, p1) in pieces
     ]
     trend = _robust_trend(
         [
@@ -656,7 +671,15 @@ def survey_edge(
         final = prof
         if trend is not None:
             expected = trend[0] + trend[1] * (t0 + t1) / 2.0
-            final = localise(source, layer, p0, p1, expected, refine_window)
+            final = localise(
+                source,
+                layer,
+                p0,
+                p1,
+                expected,
+                refine_window,
+                max_fwhm_px=max_fwhm_px,
+            )
             if final.accepted and abs(final.offset - expected) > TREND_TOLERANCE_PX:
                 final = _rejected(final, "off_trend")
         elif prof.accepted:
@@ -766,6 +789,7 @@ def near_crossing_point(
     samples: Sequence[SegmentSample],
     at_start: bool,
     layer: Layer = "black",
+    max_fwhm_px: float = MAX_FWHM_PX,
 ) -> tuple[Px, bool] | None:
     """Where the edge's printed line meets the crossing at its start or
     end: measured on a `JOG_SEGMENT_PX` segment next to the crossing,
@@ -788,7 +812,14 @@ def near_crossing_point(
     nx, ny = dy, -dx
     expected = (estimate[0] - base[0]) * nx + (estimate[1] - base[1]) * ny
     prof = localise(
-        source, layer, p0, p1, expected, JOG_WINDOW_PX, dominance_px=JOG_DOMINANCE_PX
+        source,
+        layer,
+        p0,
+        p1,
+        expected,
+        JOG_WINDOW_PX,
+        dominance_px=JOG_DOMINANCE_PX,
+        max_fwhm_px=max_fwhm_px,
     )
     if not prof.accepted:
         return estimate, False
@@ -800,10 +831,14 @@ def near_crossing_point(
 EdgeEnds = tuple[tuple[Px, bool] | None, tuple[Px, bool] | None]
 
 
-def edge_ends(source: PixelSource, samples: Sequence[SegmentSample]) -> EdgeEnds:
+def edge_ends(
+    source: PixelSource,
+    samples: Sequence[SegmentSample],
+    max_fwhm_px: float = MAX_FWHM_PX,
+) -> EdgeEnds:
     return (
-        near_crossing_point(source, samples, at_start=True),
-        near_crossing_point(source, samples, at_start=False),
+        near_crossing_point(source, samples, at_start=True, max_fwhm_px=max_fwhm_px),
+        near_crossing_point(source, samples, at_start=False, max_fwhm_px=max_fwhm_px),
     )
 
 
@@ -1049,7 +1084,7 @@ FIRST_PASS_WINDOW_PX = 100
 SECOND_PASS_WINDOW_PX = 50
 #: Bumped whenever the survey's method or output changes, so a cached
 #: survey from older code is never reused.
-SURVEY_VERSION = 4
+SURVEY_VERSION = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -1108,11 +1143,15 @@ class SurveyArea:
     land on is only clicking for the user. `lat_box`/`lon_box` are
     whole-degree, inclusive line ranges intersected with what the
     picture covers; `tm_lon0` replaces `SURVEY_TM_LON0_DEG` (Syria's)
-    as the starting model's central meridian."""
+    as the starting model's central meridian. `max_line_width_px`
+    replaces `MAX_FWHM_PX` (RC-B7): Kola's 32m picture prints its
+    graticule ~9 px wide (median FWHM), against Syria's 2-4 px, and at
+    8 px the survey rejected ~70% of Kola's line samples."""
 
     lat_box: tuple[int, int] | None = None
     lon_box: tuple[int, int] | None = None
     tm_lon0: float = SURVEY_TM_LON0_DEG
+    max_line_width_px: float = MAX_FWHM_PX
 
 
 def _whole_degree_box(raw: object, name: str, limit: int) -> tuple[int, int]:
@@ -1130,7 +1169,7 @@ def _whole_degree_box(raw: object, name: str, limit: int) -> tuple[int, int]:
 
 def parse_seed_area(raw: object) -> SurveyArea:
     """The seed file's optional `"area": {"lat": [lo, hi], "lon": [lo, hi],
-    "tm_lon0": deg}`, every key optional; no `area` is the whole picture
+    "tm_lon0": deg, "max_line_width_px": px}`, every key optional; no `area` is the whole picture
     from Syria's starting model, exactly as before. It lives in the seed
     file so the survey cache's seed hash covers it."""
     if not isinstance(raw, dict) or "area" not in raw:
@@ -1138,7 +1177,7 @@ def parse_seed_area(raw: object) -> SurveyArea:
     area = raw["area"]
     if not isinstance(area, dict):
         raise TypeError("seed 'area' must be an object")
-    unknown = set(area) - {"lat", "lon", "tm_lon0"}
+    unknown = set(area) - {"lat", "lon", "tm_lon0", "max_line_width_px"}
     if unknown:
         raise ValueError(f"seed area has unknown keys: {sorted(unknown)}")
     tm_lon0 = area.get("tm_lon0", SURVEY_TM_LON0_DEG)
@@ -1149,6 +1188,17 @@ def parse_seed_area(raw: object) -> SurveyArea:
         or not -180 <= tm_lon0 <= 180
     ):
         raise ValueError(f"seed area tm_lon0 needs finite degrees: {tm_lon0!r}")
+    width = area.get("max_line_width_px", MAX_FWHM_PX)
+    if (
+        not isinstance(width, (int, float))
+        or isinstance(width, bool)
+        or not math.isfinite(width)
+        or not MAX_FWHM_PX <= width <= MAX_LINE_WIDTH_LIMIT_PX
+    ):
+        raise ValueError(
+            "seed area max_line_width_px needs a finite width in "
+            f"[{MAX_FWHM_PX}, {MAX_LINE_WIDTH_LIMIT_PX}] px: {width!r}"
+        )
     return SurveyArea(
         lat_box=None
         if "lat" not in area
@@ -1157,6 +1207,7 @@ def parse_seed_area(raw: object) -> SurveyArea:
         if "lon" not in area
         else _whole_degree_box(area["lon"], "lon", 180),
         tm_lon0=float(tm_lon0),
+        max_line_width_px=float(width),
     )
 
 
@@ -1229,11 +1280,17 @@ def _survey_pass(
     model: ProjectionModel,
     window: int,
     with_sides: bool,
+    max_fwhm_px: float = MAX_FWHM_PX,
 ) -> dict[str, list[SegmentSample]]:
     out: dict[str, list[SegmentSample]] = {}
     for edge in edges:
         samples = survey_edge(
-            source, edge, model.latlon_to_px, window, with_sides=with_sides
+            source,
+            edge,
+            model.latlon_to_px,
+            window,
+            with_sides=with_sides,
+            max_fwhm_px=max_fwhm_px,
         )
         if samples:
             out[edge.key] = samples
@@ -1304,13 +1361,18 @@ def survey_graticule(
     lat_range, lon_range = survey_range(model, source.size, area)
     say(f"survey box: lat {lat_range}, lon {lon_range}")
     edges = all_edges(lat_range, lon_range)
-    first = _survey_pass(source, edges, model, FIRST_PASS_WINDOW_PX, with_sides=False)
+    width = area.max_line_width_px
+    first = _survey_pass(
+        source, edges, model, FIRST_PASS_WINDOW_PX, with_sides=False, max_fwhm_px=width
+    )
     controls = _controls(first)
     say(f"first pass: {len(controls)} accepted samples on {len(first)} edges")
     model = fit_projection_model(controls, model).model
     say(f"refitted predictor: TM lon0 {model.shape:.3f}")
-    second = _survey_pass(source, edges, model, SECOND_PASS_WINDOW_PX, with_sides=True)
-    ends = {key: edge_ends(source, samples) for key, samples in second.items()}
+    second = _survey_pass(
+        source, edges, model, SECOND_PASS_WINDOW_PX, with_sides=True, max_fwhm_px=width
+    )
+    ends = {key: edge_ends(source, samples, width) for key, samples in second.items()}
     jogs = {
         (lat, lon): crossing_jogs(ends, lat, lon)
         for lat in range(lat_range[0], lat_range[1] + 1)

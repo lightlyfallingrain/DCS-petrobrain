@@ -273,11 +273,44 @@ def test_seed_area_parses_box_and_meridian() -> None:
         {"tm_lon0": math.nan},
         {"tm_lon0": True},
         {"box": [1, 2]},
+        {"max_line_width_px": math.inf},
+        {"max_line_width_px": True},
+        {"max_line_width_px": 4},
+        {"max_line_width_px": cl.MAX_LINE_WIDTH_LIMIT_PX + 1},
     ],
 )
 def test_seed_area_refuses_bad_values(area: dict[str, object]) -> None:
     with pytest.raises(ValueError):
         cl.parse_seed_area({**_seed_json(), "area": area})
+
+
+# --- a chart printing its graticule wider (RC-B7, Kola 32m) ------------------
+
+
+def test_seed_area_line_width_defaults_to_syrias_and_parses() -> None:
+    assert cl.parse_seed_area(_seed_json()).max_line_width_px == cl.MAX_FWHM_PX
+    raw = {**_seed_json(), "area": {"max_line_width_px": 14}}
+    assert cl.parse_seed_area(raw).max_line_width_px == 14.0
+
+
+def test_a_wide_line_is_read_only_with_a_wider_limit() -> None:
+    """A 10 px line, as Kola's graticule prints, is no line at the 8 px
+    default -- the survey then lost ~70% of Kola's samples -- and is read
+    to half a pixel once the seed's width allows it."""
+    src = cl.ImagePixelSource(_render(lambda d: _vline(d, CENTRE, 0, SIZE, w=10.0)))
+    edge = GridEdge("meridian", 36, 36)
+    narrow = cl.survey_edge(src, edge, predict, 20, with_sides=False)
+    assert not any(s.profile.accepted for s in narrow)
+    assert {s.profile.reason for s in narrow} == {"fwhm"}
+    wide = cl.survey_edge(src, edge, predict, 20, with_sides=False, max_fwhm_px=14.0)
+    assert wide and all(s.profile.accepted for s in wide)
+    # Drawn southward: the normal points east (+x), as in the test above.
+    p0, p1 = (CENTRE - 3.0, 300.0), (CENTRE - 3.0, 500.0)
+    prof = cl.localise(src, "black", p0, p1, 0.0, 10, max_fwhm_px=14.0)
+    assert prof.accepted, prof.reason
+    assert abs(p0[0] + prof.offset - CENTRE) <= 0.5
+    start, end = cl.edge_ends(src, wide, 14.0)
+    assert start is not None and start[1] and end is not None and end[1]
 
 
 def test_seed_area_must_be_an_object() -> None:
