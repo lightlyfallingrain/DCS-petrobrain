@@ -469,7 +469,7 @@ Perception — observation *production*:
 - `src/perception/geometry.py` — bearing/range helpers; LOS is a thin wrapper delegating to world-model's own `query.line_of_sight`.
 - `src/perception/association.py` — pure within-one-poll detection ↔ world-object resolution. No network I/O.
 - `src/perception/hybrid_source.py` — `HybridPerceptionSource`: gates on HelperAI's real `list_indication` classification text, resolves geometry via `association`/`geometry`.
-- `src/perception/visibility.py` — `check_visibility`, the naked-eye channel's four composed gates (cockpit mask, per-optic FOV, angular-radius tier, terrain LOS). Owns `BINOCULAR_RANGE_MULTIPLIER`. **Heavily revised; read its entry.**
+- `src/perception/visibility.py` — `check_visibility`, the naked-eye channel's four composed gates (cockpit mask, per-optic FOV, angular-radius tier, terrain LOS). (`BINOCULAR_RANGE_MULTIPLIER` is retired, cones slice 2A; per-optic magnification lives in `optics.py`.) **Heavily revised; read its entry.**
 - `src/perception/optics.py` — `Optic` plus `UNAIDED_OPTIC` (the default) and `BINOCULAR_OPTIC`. The 9K113 sight is deliberately deferred to its own slice.
 - `src/perception/clustering.py` — position-only resolution clustering. Separability is a 3D angle subtended at the observer compared against apparent angular size, **not** a world-space ellipse. **Read its entry before changing the predicate.**
 - `src/perception/naked_eye_source.py` — `NakedEyePerceptionSource`; emits one `Observation` per *cluster*, not per candidate. `NAKED_EYE_MAX_NEW_GROUPS_PER_POLL` caps cluster admission, not per-object.
