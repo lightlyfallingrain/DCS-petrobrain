@@ -228,7 +228,7 @@ are new -- no pure test of `law_turn_rate_at_bank` existed), `test_flight_contro
   `luac5.1 -p` on every `dcs-export` Lua file pass, `fast-tests.sh --full aircraft-layer`: 2107
   passed, 16 xfailed (was 2606 passed, 18 xfailed at commit 4, before the four files went).
 - body-layer: `ruff format --check` pass, `ruff check` pass, `mypy src` pass (103 files),
-  `fast-tests.sh --full body-layer`: see the hand-off report.
+  `fast-tests.sh --full body-layer`: 4130 passed, 4 xfailed.
 
 Comment pruning: `flight_control.lua` (module header paragraph; 10 comments in `run_active_frame`
 that named the deleted functions; the `fc_law_kind` declaration; the take's seam comment),
