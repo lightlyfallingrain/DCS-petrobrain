@@ -18,15 +18,16 @@ this directory (`implementation.md`, `review.md`, `performance-review.md`, `secu
 |---|---|---|
 | 1 Goal/Arch/Plan align | done (U3 = a) | plan.md "Amendment, Architect re-check for Stage 5"; Goal/Plan Aligner skipped (no Petrovich behaviour, explore-notes "Workflow") |
 | 2 Implement + review | done — APPROVED WITH MINOR FIXES (applied), self-review | mi10-implementation.md, mi10-review.md |
-| 3 Perf + security | not started | mi10-performance.md, mi10-security.md |
+| 3 Perf + security | done except one user choice — perf APPROVED MONITOR; security APPROVED, low-risk key-gating finding awaits A-D; MI-B11 filed | mi10-performance.md, mi10-security.md |
 | 4 DoD + merge | not started | mi10-dod-check.md |
 
 ## Next action
-Segment 3 (after the user says go): Performance Reviewer → `mi10-performance.md`, Security
-(Mode 2, deep analysis) → `mi10-security.md`, over `git diff main..HEAD` in `mission-interpreter/`.
-A change request from either → Implementer → Reviewer of the fix, inside the segment.
-Stage 6 (two-device acceptance) is the user's; it can be flown before or after merge — DoD
-carries it as `#needs-flight` with a card if not done by then.
+User picks A/B/C/D for the security finding "edit writes accepted for any well-formed key"
+(`mi10-security.md`, recommended C). If C: Implementer adds `store.has_route(key)` check to
+`_handle_write_edits` (404) + test, then Reviewer of the fix, then re-check security; record in
+`mi10-implementation.md`/`mi10-review.md`/`mi10-security.md`. If A/B: record (B → mint `MI-B`
+item). Then Segment 4: DoD → `mi10-dod-check.md`, full suite, roadmap MI-10 + RC-5 Stage 6
+`#needs-flight`, test card naming `main`, delete this file, `/merge`.
 
 ## User decisions this session
 - 2026-12-15: run MI-10 under `/non-agentic-workflow` with `plans/kneeboard-sync/plan.md`.
