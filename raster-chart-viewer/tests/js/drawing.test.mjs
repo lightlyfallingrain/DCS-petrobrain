@@ -250,15 +250,15 @@ test("parseStore migrates a pre-U24 bare stroke array into one default layer", (
   assert.equal(parsed.layers[0].visible, true);
   assert.equal(parsed.activeLayerId, parsed.layers[0].id);
   assert.deepEqual(parsed.layers[0].strokes, [
-    { color: "red", points: [[0, 0], [1, 1]] },
-    { color: "black", points: [[5, 5]] }
+    { id: "S1", color: "red", points: [[0, 0], [1, 1]] },
+    { id: "S2", color: "black", points: [[5, 5]] }
   ]);
 });
 
 test("parseStore drops non-finite points but keeps the sane ones in the same stroke (legacy array)", () => {
   const legacy = JSON.stringify([{ color: "red", points: [[0, 0], [NaN, 1], [2, 2], ["x", 3]] }]);
   const parsed = Drawing.parseStore(legacy);
-  assert.deepEqual(parsed.layers[0].strokes, [{ color: "red", points: [[0, 0], [2, 2]] }]);
+  assert.deepEqual(parsed.layers[0].strokes, [{ id: "S1", color: "red", points: [[0, 0], [2, 2]] }]);
 });
 
 test("parseStore returns a fresh store for malformed JSON instead of throwing", () => {
@@ -588,7 +588,7 @@ test("an eraser stroke goes into the active layer with its own width; undo remov
   const store = Drawing.createStore();
   Drawing.beginStroke(store, "red", [0, 0]);
   const e = Drawing.beginStroke(store, Drawing.ERASER, [1, 1], 2 * K);
-  assert.deepEqual(e, { color: "eraser", points: [[1, 1]], widthPx: 2 * K });
+  assert.deepEqual(e, { id: "S2", color: "eraser", points: [[1, 1]], widthPx: 2 * K });
   assert.equal(Drawing.activeLayer(store).strokes.length, 2);
   Drawing.undoStroke(store);
   assert.deepEqual(Drawing.activeLayer(store).strokes.map((s) => s.color), ["red"]);
@@ -618,8 +618,8 @@ test("eraser strokes round-trip through storage; an eraser with a bad width is d
   Drawing.beginStroke(store, Drawing.ERASER, [2, 2], 1.5 * K);
   const back = Drawing.parseStore(Drawing.serializeStore(store));
   assert.deepEqual(back.layers[0].strokes, [
-    { color: "black", points: [[0, 0]] },
-    { color: "eraser", points: [[2, 2]], widthPx: 1.5 * K }
+    { id: "S1", color: "black", points: [[0, 0]] },
+    { id: "S2", color: "eraser", points: [[2, 2]], widthPx: 1.5 * K }
   ]);
   const bad = JSON.stringify({ layers: [{ id: "L1", name: "L", strokes: [
     { color: "eraser", points: [[0, 0]] },
@@ -770,4 +770,349 @@ test("paintHqMarks draws every mark kind at the given scale (RC-4)", () => {
     ["stroke", "blue", 32],
     ["fillText", "WP1", 102, 4, "20px x", "black"]
   ]);
+});
+
+// -- Kneeboard sync (plan Stage 1/3, [[RC-5]]): stroke ids, deleteStroke, ops ---------------------
+
+test("beginStroke mints a stable, per-layer-scoped S<n> id, never colliding with a stroke still on the layer", () => {
+  const store = Drawing.createStore();
+  const a = Drawing.beginStroke(store, "red", [0, 0]);
+  const b = Drawing.beginStroke(store, "blue", [1, 1]);
+  assert.equal(a.id, "S1");
+  assert.equal(b.id, "S2");
+  // Same convention nextLayerId's own comment states (deleteLayer: "ids are internal, nothing
+  // outside the store refers to a deleted one") -- a next id is the next unused one among what
+  // currently exists, not a forever-incrementing counter, so removing "S2" frees it again.
+  Drawing.undoStroke(store);
+  const c = Drawing.beginStroke(store, "black", [2, 2]);
+  assert.equal(c.id, "S2");
+});
+
+test("beginStroke's stroke ids are scoped per layer, not per store", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", [0, 0]); // layer 1's "S1"
+  const second = Drawing.addLayer(store, "Layer 2");
+  Drawing.selectLayer(store, second.id);
+  const onSecond = Drawing.beginStroke(store, "blue", [1, 1]);
+  assert.equal(onSecond.id, "S1"); // its own layer's first stroke, independent numbering
+});
+
+test("parseStrokeList backfills a missing, empty, or duplicate id rather than dropping the stroke", () => {
+  const data = {
+    layers: [
+      {
+        id: "L1",
+        name: "L1",
+        strokes: [
+          { color: "red", points: [[0, 0]] }, // no id at all
+          { id: "", color: "blue", points: [[1, 1]] }, // empty id
+          { id: "S1", color: "black", points: [[2, 2]] }, // collides with the backfilled first id
+          { id: 7, color: "red", points: [[3, 3]] } // non-string id
+        ]
+      }
+    ],
+    activeLayerId: "L1"
+  };
+  const parsed = Drawing.parseStore(JSON.stringify(data));
+  const ids = parsed.layers[0].strokes.map((s) => s.id);
+  assert.equal(ids.length, 4);
+  assert.equal(new Set(ids).size, 4, "every id must be unique: " + ids.join(","));
+  ids.forEach((id) => assert.match(id, /^S\d+$/));
+});
+
+test("deleteStroke removes one stroke by id from the named layer, leaving the rest", () => {
+  const store = Drawing.createStore();
+  const first = Drawing.beginStroke(store, "red", [0, 0]);
+  const second = Drawing.beginStroke(store, "blue", [1, 1]);
+  const layerId = Drawing.activeLayer(store).id;
+  assert.equal(Drawing.deleteStroke(store, layerId, first.id), true);
+  assert.deepEqual(Drawing.activeLayer(store).strokes, [second]);
+});
+
+test("deleteStroke returns false for an unknown stroke or layer id, without throwing", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", [0, 0]);
+  const layerId = Drawing.activeLayer(store).id;
+  assert.equal(Drawing.deleteStroke(store, layerId, "no-such-stroke"), false);
+  assert.equal(Drawing.deleteStroke(store, "no-such-layer", "S1"), false);
+});
+
+test("applyOpLocally: add_layer creates a layer with the given (client-minted) id and name", () => {
+  const store = Drawing.createStore();
+  const ok = Drawing.applyOpLocally(store, { op: "add_layer", layerId: "L7", name: "Targets" });
+  assert.equal(ok, true);
+  assert.deepEqual(store.layers[1], { id: "L7", name: "Targets", visible: true, strokes: [], hq: null });
+});
+
+test("applyOpLocally: add_layer fails on a duplicate id or a malformed layerId, without mutating the store", () => {
+  const store = Drawing.createStore();
+  const before = JSON.parse(JSON.stringify(store));
+  assert.equal(Drawing.applyOpLocally(store, { op: "add_layer", layerId: "L1", name: "x" }), false);
+  assert.equal(Drawing.applyOpLocally(store, { op: "add_layer", layerId: "", name: "x" }), false);
+  assert.deepEqual(store, before);
+});
+
+test("applyOpLocally: delete_layer, rename_layer, move_layer, set_layer_visible delegate to the pure core", () => {
+  const store = Drawing.createStore();
+  Drawing.addLayer(store, "Second");
+  assert.equal(Drawing.applyOpLocally(store, { op: "rename_layer", layerId: "L1", name: "Base" }), true);
+  assert.equal(store.layers[0].name, "Base");
+  assert.equal(Drawing.applyOpLocally(store, { op: "move_layer", layerId: "L1", toIndex: 1 }), true);
+  assert.equal(store.layers[1].id, "L1");
+  assert.equal(Drawing.applyOpLocally(store, { op: "set_layer_visible", layerId: "L1", visible: false }), true);
+  assert.equal(store.layers.find((l) => l.id === "L1").visible, false);
+  assert.equal(Drawing.applyOpLocally(store, { op: "delete_layer", layerId: "L2" }), true);
+  assert.equal(store.layers.length, 1);
+});
+
+test("applyOpLocally: set_layer_visible rejects a non-boolean visible (sane values)", () => {
+  const store = Drawing.createStore();
+  assert.equal(Drawing.applyOpLocally(store, { op: "set_layer_visible", layerId: "L1", visible: "yes" }), false);
+});
+
+test("applyOpLocally: add_stroke inserts a stroke with the op's own id/color/points/widthPx", () => {
+  const store = Drawing.createStore();
+  const ok = Drawing.applyOpLocally(store, {
+    op: "add_stroke",
+    layerId: "L1",
+    strokeId: "S9",
+    color: "red",
+    points: [[0, 0], [1, 1]]
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(store.layers[0].strokes, [{ id: "S9", color: "red", points: [[0, 0], [1, 1]] }]);
+});
+
+test("applyOpLocally: add_stroke is idempotent against its own replay -- a duplicate strokeId is a no-op failure", () => {
+  const store = Drawing.createStore();
+  const op = { op: "add_stroke", layerId: "L1", strokeId: "S9", color: "red", points: [[0, 0]] };
+  assert.equal(Drawing.applyOpLocally(store, op), true);
+  assert.equal(Drawing.applyOpLocally(store, op), false); // already applied -- not a second stroke
+  assert.equal(store.layers[0].strokes.length, 1);
+});
+
+test("applyOpLocally: add_stroke rejects an unknown color, a non-finite point, or a missing eraser width", () => {
+  const store = Drawing.createStore();
+  assert.equal(
+    Drawing.applyOpLocally(store, { op: "add_stroke", layerId: "L1", strokeId: "S1", color: "green", points: [[0, 0]] }),
+    false
+  );
+  assert.equal(
+    Drawing.applyOpLocally(store, { op: "add_stroke", layerId: "L1", strokeId: "S1", color: "red", points: [[NaN, 0]] }),
+    false
+  );
+  assert.equal(
+    Drawing.applyOpLocally(store, { op: "add_stroke", layerId: "L1", strokeId: "S1", color: Drawing.ERASER, points: [[0, 0]] }),
+    false
+  );
+  assert.equal(store.layers[0].strokes.length, 0);
+});
+
+test("applyOpLocally: delete_stroke removes by id; an unknown op kind, a malformed op, or a missing store is a no-op false", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", [0, 0]);
+  const strokeId = Drawing.activeLayer(store).strokes[0].id;
+  assert.equal(Drawing.applyOpLocally(store, { op: "delete_stroke", layerId: "L1", strokeId: strokeId }), true);
+  assert.equal(store.layers[0].strokes.length, 0);
+  assert.equal(Drawing.applyOpLocally(store, { op: "frobnicate_layer", layerId: "L1" }), false);
+  assert.equal(Drawing.applyOpLocally(store, null), false);
+  assert.equal(Drawing.applyOpLocally(store, {}), false);
+  assert.equal(Drawing.applyOpLocally(null, { op: "add_layer", layerId: "L2" }), false);
+});
+
+test("applyMissionSnapshot replaces the store's player-drawn layers with the server document", () => {
+  const store = Drawing.createStore();
+  Drawing.beginStroke(store, "red", [0, 0]); // local-only content the snapshot must replace
+  const doc = {
+    revision: 3,
+    layers: [{ id: "L1", name: "Base", visible: true, strokes: [{ id: "S1", color: "blue", points: [[9, 9]] }] }]
+  };
+  const ok = Drawing.applyMissionSnapshot(store, doc);
+  assert.equal(ok, true);
+  assert.equal(store.layers.length, 1);
+  assert.deepEqual(store.layers[0].strokes, [{ id: "S1", color: "blue", points: [[9, 9]] }]);
+});
+
+test("applyMissionSnapshot keeps every locally-merged HQ layer untouched, at the bottom of paint order", () => {
+  const store = Drawing.createStore();
+  const hqLayer = { id: "L9", name: "HQ Sheet", visible: true, strokes: [], hq: { sheetId: "sheet-1", marks: [] } };
+  store.layers.unshift(hqLayer);
+  const doc = { revision: 1, layers: [{ id: "L1", name: "Layer 1", visible: true, strokes: [] }] };
+  Drawing.applyMissionSnapshot(store, doc);
+  assert.equal(store.layers.length, 2);
+  assert.equal(store.layers[0].hq.sheetId, "sheet-1"); // HQ layer kept first (bottom), untouched
+  assert.equal(store.layers[1].id, "L1");
+});
+
+test("applyMissionSnapshot falls back activeLayerId to the top layer if its own layer no longer exists", () => {
+  const store = Drawing.createStore();
+  store.activeLayerId = "L1";
+  const doc = { revision: 1, layers: [{ id: "L5", name: "Renamed", visible: true, strokes: [] }] };
+  Drawing.applyMissionSnapshot(store, doc);
+  assert.equal(store.activeLayerId, "L5");
+});
+
+test("applyMissionSnapshot is a no-op on malformed input (no layers array), never throwing", () => {
+  const store = Drawing.createStore();
+  const before = JSON.parse(JSON.stringify(store));
+  assert.equal(Drawing.applyMissionSnapshot(store, { revision: 1 }), false);
+  assert.equal(Drawing.applyMissionSnapshot(store, null), false);
+  assert.deepEqual(store, before);
+});
+
+// -- RC-5 review round 1: the two main-loop amendment rules, extracted for testability ------------
+// (`onMissionSnapshot`/`applyMissionSnapshotNow` themselves stay inside createController, which
+// is DOM-gated and untested here, same convention as hq-sheets.test.mjs/calibration.test.mjs's
+// own header comments -- but the branch/replay logic they delegate to is pure core, below.)
+
+test("decideMissionSnapshotAction: a malformed doc, or one with a non-finite revision, is ignored", () => {
+  assert.equal(Drawing.decideMissionSnapshotAction(null, 0, false), "ignore");
+  assert.equal(Drawing.decideMissionSnapshotAction(undefined, 0, false), "ignore");
+  assert.equal(Drawing.decideMissionSnapshotAction({ revision: NaN, layers: [] }, 0, false), "ignore");
+  assert.equal(Drawing.decideMissionSnapshotAction({ layers: [] }, 0, false), "ignore"); // no revision field
+});
+
+test("decideMissionSnapshotAction: a revision older than this device's own is ignored (sane values: never regress)", () => {
+  assert.equal(Drawing.decideMissionSnapshotAction({ revision: 3, layers: [] }, 5, false), "ignore");
+});
+
+test("decideMissionSnapshotAction: a valid doc with no layers is revision-only -- unchanged since last poll", () => {
+  assert.equal(Drawing.decideMissionSnapshotAction({ revision: 5 }, 5, false), "revisionOnly");
+});
+
+test("decideMissionSnapshotAction: amendment -- a valid doc is deferred while a stroke/eraser gesture is in progress", () => {
+  assert.equal(Drawing.decideMissionSnapshotAction({ revision: 5, layers: [] }, 0, true), "defer");
+});
+
+test("decideMissionSnapshotAction: a valid doc with no gesture in progress is applied immediately", () => {
+  assert.equal(Drawing.decideMissionSnapshotAction({ revision: 5, layers: [] }, 0, false), "apply");
+});
+
+test("applyMissionSnapshotAndReplay replays every pending ops batch, in order, on top of the snapshot", () => {
+  const store = Drawing.createStore();
+  const doc = { revision: 2, layers: [{ id: "L1", name: "Layer 1", visible: true, strokes: [] }] };
+  const pending = [
+    { ops: [{ op: "add_stroke", layerId: "L1", strokeId: "S1", color: "red", points: [[0, 0]] }] },
+    { ops: [{ op: "add_stroke", layerId: "L1", strokeId: "S2", color: "blue", points: [[1, 1]] }] }
+  ];
+  Drawing.applyMissionSnapshotAndReplay(store, doc, pending);
+  assert.deepEqual(
+    Drawing.activeLayer(store).strokes.map((s) => s.id),
+    ["S1", "S2"]
+  );
+});
+
+test("applyMissionSnapshotAndReplay: amendment -- a snapshot that predates this device's own pending op never undoes it", () => {
+  // The server hasn't persisted this device's own add_stroke yet (the snapshot's own `doc` has
+  // no S1 at all), but the pending batch is replayed on top anyway, so S1 stays visible -- "a
+  // poll must not undo this device's own just-sent edit".
+  const store = Drawing.createStore();
+  const doc = { revision: 1, layers: [{ id: "L1", name: "Layer 1", visible: true, strokes: [] }] };
+  const pending = [{ ops: [{ op: "add_stroke", layerId: "L1", strokeId: "S1", color: "red", points: [[0, 0]] }] }];
+  Drawing.applyMissionSnapshotAndReplay(store, doc, pending);
+  assert.deepEqual(
+    Drawing.activeLayer(store).strokes.map((s) => s.id),
+    ["S1"]
+  );
+});
+
+test("applyMissionSnapshotAndReplay tolerates an empty or absent pending list, without throwing", () => {
+  const store = Drawing.createStore();
+  const doc = { revision: 1, layers: [{ id: "L1", name: "Layer 1", visible: true, strokes: [] }] };
+  Drawing.applyMissionSnapshotAndReplay(store, doc, []);
+  assert.equal(Drawing.activeLayer(store).strokes.length, 0);
+  Drawing.applyMissionSnapshotAndReplay(store, doc, null);
+  assert.equal(Drawing.activeLayer(store).strokes.length, 0);
+});
+
+// -- RC-5 review round 1, required fix 1: sendMissionOps's ordering guarantee ----------------------
+// sendMissionOps itself stays inside createController (DOM-gated, untested here); the sequential
+// queue it relies on (makeSequentialQueue, pure core) is the actual ordering mechanism, and is
+// tested directly.
+
+test("makeSequentialQueue: a later task is never started until every earlier task's own promise has settled", async () => {
+  const enqueue = Drawing.makeSequentialQueue();
+  const order = [];
+  let firstSettled = false;
+  const first = enqueue(
+    () =>
+      new Promise((resolve) => {
+        order.push("first-start");
+        setTimeout(() => {
+          firstSettled = true;
+          order.push("first-settle");
+          resolve();
+        }, 10);
+      })
+  );
+  const second = enqueue(() => {
+    order.push("second-start");
+    assert.equal(firstSettled, true, "second task must not start before the first settles");
+    return Promise.resolve();
+  });
+  await Promise.all([first, second]);
+  assert.deepEqual(order, ["first-start", "first-settle", "second-start"]);
+});
+
+test("makeSequentialQueue: an earlier task rejecting neither stalls nor skips a later one", async () => {
+  const enqueue = Drawing.makeSequentialQueue();
+  const order = [];
+  const first = enqueue(() => {
+    order.push("first");
+    return Promise.reject(new Error("boom"));
+  });
+  first.catch(() => {}); // the caller owns its own task's failure, per the queue's contract
+  const second = enqueue(() => {
+    order.push("second");
+    return Promise.resolve("ok");
+  });
+  assert.equal(await second, "ok");
+  assert.deepEqual(order, ["first", "second"]);
+});
+
+// -- RC-5 review round 2, required fix 1: sendMissionOps's fetch must have a bounded lifetime ----
+// sendMissionOps itself stays inside createController (DOM-gated, untested here); the helper it
+// now wraps every fetch with (fetchWithTimeout, pure core) is the actual bound, tested directly --
+// including combined with makeSequentialQueue, which is the exact regression the fix closes: a
+// hung fetch must not block every later queued op indefinitely.
+
+test("fetchWithTimeout: a fetch that never settles is rejected once the timeout elapses", async () => {
+  const neverSettles = () => new Promise(() => {});
+  await assert.rejects(
+    Drawing.fetchWithTimeout(neverSettles, "http://example.invalid/ops", {}, 20),
+    /no response within/
+  );
+});
+
+test("fetchWithTimeout: a fetch that settles before the timeout wins, and its result passes through", async () => {
+  const resolvesFast = () => Promise.resolve({ ok: true });
+  const resp = await Drawing.fetchWithTimeout(resolvesFast, "http://example.invalid/ops", {}, 1000);
+  assert.deepEqual(resp, { ok: true });
+});
+
+test("fetchWithTimeout: a fetch that rejects before the timeout passes its own error through", async () => {
+  const rejectsFast = () => Promise.reject(new Error("network down"));
+  await assert.rejects(
+    Drawing.fetchWithTimeout(rejectsFast, "http://example.invalid/ops", {}, 1000),
+    /network down/
+  );
+});
+
+test("fetchWithTimeout inside makeSequentialQueue: a hung request does not block a later queued op", async () => {
+  const enqueue = Drawing.makeSequentialQueue();
+  const order = [];
+  const hungFetch = () => new Promise(() => {}); // never settles, as a stalled device would see
+  const first = enqueue(() =>
+    Drawing.fetchWithTimeout(hungFetch, "http://example.invalid/ops", {}, 20).catch((err) => {
+      order.push("first-timed-out");
+      throw err; // sendMissionOps's own .catch handles this the same as any other failed POST
+    })
+  );
+  first.catch(() => {}); // the caller owns its own task's failure, per the queue's contract
+  const second = enqueue(() => {
+    order.push("second-start");
+    return Promise.resolve("ok");
+  });
+  assert.equal(await second, "ok");
+  assert.deepEqual(order, ["first-timed-out", "second-start"]);
 });

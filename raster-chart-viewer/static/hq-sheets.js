@@ -192,6 +192,10 @@
     // Wires the HQ-sheet poll loop onto an already-built drawingController. `options`:
     //   drawingController -- for hqMergeTarget()/finishHqMerge()/hasActiveStroke() (drawing.js's
     //                        own narrow door onto the store, see that module's comment).
+    //   missionKey        -- RC-5 Stage 4: the validated 12-hex mission key (index.html's own
+    //                        MISSION_KEY), or null/absent in standalone mode. HQ sheets are kept
+    //                        per mission now, not per terrain -- with no key, the poll never runs
+    //                        at all (there is nowhere to poll), same as before any terrain opened.
     //   onLayersAdded     -- optional; called after a merge that added at least one layer.
     //   baseUrl           -- optional; defaults to the page's own origin (a bare path).
     // Returns a controller with `onTierOpened(terrainKey, tier)`, the same convention every other
@@ -199,7 +203,10 @@
     core.createController = function (options) {
       var drawingController = options.drawingController;
       var baseUrl = options.baseUrl || "";
-      var currentTerrain = null;
+      var missionKey =
+        typeof options.missionKey === "string" && options.missionKey !== ""
+          ? options.missionKey
+          : null;
       var enabled = false;
       var sinceRevision = 0;
 
@@ -229,13 +236,13 @@
       }
 
       function poll() {
-        if (!enabled || !currentTerrain) {
+        if (!enabled || !missionKey) {
           return;
         }
         var url =
           baseUrl +
-          "/api/v1/terrains/" +
-          encodeURIComponent(currentTerrain) +
+          "/api/v1/missions/" +
+          encodeURIComponent(missionKey) +
           "/sheets?since=" +
           encodeURIComponent(String(sinceRevision));
         fetch(url)
@@ -257,15 +264,11 @@
 
       return {
         // Call on every terrain/tier open, the same convention drawingController/ruler/harppi/
-        // rose already use. A terrain change resets `since` to 0, so the first poll on a terrain
-        // this tab has not seen fetches its current full sheet list rather than waiting for the
-        // next change.
+        // rose already use. `terrainKey` is no longer part of the poll URL (RC-5: sheets are kept
+        // per mission, and the mission key is fixed for the page's whole lifetime, read once by
+        // index.html) -- only `tier` still matters here.
         onTierOpened: function (terrainKey, tier) {
-          if (currentTerrain !== terrainKey) {
-            currentTerrain = terrainKey;
-            sinceRevision = 0;
-          }
-          enabled = tier === "32m";
+          enabled = tier === "32m" && missionKey !== null;
         }
       };
     };

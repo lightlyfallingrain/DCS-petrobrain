@@ -74,6 +74,17 @@ effect only at the **next server restart** -- this route never
 hot-swaps a loaded `SheetStore`'s fit. 404 `fits_not_enabled` if the
 server was started with no `--fits-dir`.
 
+**Kneeboard sync (plan Stage 2, [[RC-5]])** -- `mission_layers.
+MissionLayerStore`, one per mission short key (the first 12 hex
+characters of mission-interpreter's own 64-char key), lazily created
+on first `POST /api/v1/missions/<key>/ops` (its own module docstring
+has the read/write split and the atomic-batch contract);
+`GET .../missions/<key>/layers?since=<rev>` answers the fresh, empty
+document for a key never written for, without touching disk. Needs
+only `--state-dir` (no fit, unlike HQ sheets) -- 404
+`mission_layers_not_enabled` on `POST .../ops` if the server was
+started with none.
+
 An optional `warmup.WarmupScheduler` is touched from the tier-info and
 tile handlers -- the two requests that name a specific `(terrain, tier)`
 (plan, "started the first time that terrain/tier is actually touched (its
@@ -107,6 +118,13 @@ from raster_chart_viewer.chartfit_solve import (
     GATE_MEDIAN_THRESHOLD_M,
 )
 from raster_chart_viewer.discovery import TerrainIndex, tier_label
+from raster_chart_viewer.mission_layers import (
+    OPS_BODY_MAX_BYTES,
+    MissionLayerStore,
+    OpsError,
+    fresh_layers_document,
+    is_valid_mission_key,
+)
 from raster_chart_viewer.mosaic import TILE_SIZE_PX, MosaicGrid
 from raster_chart_viewer.sheets import BODY_MAX_BYTES, SheetError, SheetStore
 from raster_chart_viewer.warmup import WarmupScheduler
@@ -140,7 +158,9 @@ _TILE_RE = re.compile(
 #: (plan "Settled by this plan": the page polls "while the tier is
 #: 32m") -- there is no `<tier>` segment in any of these routes.
 _HQ_TIER = "32m"
-_API_TERRAIN_SHEETS_RE = re.compile(r"^/api/v1/terrains/(?P<terrain>[^/]+)/sheets$")
+#: RC-5 Stage 4: keyed by mission short key, not terrain -- `terrain`
+#: moves into the create request's own body (`_handle_create_sheet`).
+_API_MISSION_SHEETS_RE = re.compile(r"^/api/v1/missions/(?P<key>[^/]+)/sheets$")
 _API_SHEET_MARKS_RE = re.compile(r"^/api/v1/sheets/(?P<id>[^/]+)/marks$")
 _API_SHEET_PUBLISH_RE = re.compile(r"^/api/v1/sheets/(?P<id>[^/]+)/publish$")
 _API_SHEET_BIN_RE = re.compile(r"^/api/v1/sheets/(?P<id>[^/]+)/bin$")
@@ -163,6 +183,14 @@ _API_CALIBRATION_CLICK_RE = re.compile(
 
 #: The runtime fit itself (Stage 2.5, U20): `PUT .../fits/<terrain>/<tier>`.
 _API_FITS_RE = re.compile(r"^/api/v1/fits/(?P<terrain>[^/]+)/(?P<tier>[^/]+)$")
+
+#: Kneeboard sync (plan Stage 2, [[RC-5]]): one mission's chart layers
+#: and drawings, shared across devices -- `mission_layers.py`'s own
+#: module docstring has the read/write split (whole-document GET,
+#: operation POST) and the lazy-creation contract these two routes
+#: implement.
+_API_MISSION_LAYERS_RE = re.compile(r"^/api/v1/missions/(?P<key>[^/]+)/layers$")
+_API_MISSION_OPS_RE = re.compile(r"^/api/v1/missions/(?P<key>[^/]+)/ops$")
 
 #: A fit document's own body cap -- same order of magnitude reasoning as
 #: `calibration.RESULTS_BODY_MAX_BYTES`: Syria 32m's per-cell `PolyPiece`
@@ -209,20 +237,62 @@ def _build_grids(
 
 
 def _build_sheet_stores(
-    terrains: dict[str, TerrainIndex],
     fits: dict[tuple[str, str], ChartFit],
     state_dir: Path,
 ) -> dict[str, SheetStore]:
-    """One `SheetStore` per terrain that has a `32m` `ChartFit` --
-    built once at server construction, like `_build_grids`. A terrain
-    with no such fit gets no store at all; the route handlers answer
-    409 `terrain_not_fitted` for it rather than probing a dict for
-    "store, or not yet"."""
+    """Re-opens every already-persisted mission's HQ sheets at startup
+    (RC-5: `SheetStore` re-keyed from terrain to mission short key,
+    created lazily from then on, on first `POST .../missions/<key>/
+    sheets` -- `_handle_create_sheet`'s own comment has the
+    lazy-registration mechanics, mirroring `_build_mission_layer_stores`
+    above). A persisted file whose terrain has no loaded `32m` fit is
+    skipped, logged, same posture as `chartfit.load_fits_dir`'s own
+    per-file catch (its module docstring): that mission's sheets stay
+    unreachable until the fit is restored, but one missing fit never
+    takes the whole server down."""
     stores: dict[str, SheetStore] = {}
-    for name in terrains:
-        fit = fits.get((name, _HQ_TIER))
-        if fit is not None:
-            stores[name] = SheetStore(name, fit, state_dir / f"hq-sheets-{name}.json")
+    if not state_dir.is_dir():
+        return stores
+    for path in sorted(state_dir.glob("hq-sheets-*.json")):
+        key = path.stem[len("hq-sheets-") :]
+        if not is_valid_mission_key(key):
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        terrain = raw.get("terrain") if isinstance(raw, dict) else None
+        if not isinstance(terrain, str):
+            continue
+        fit = fits.get((terrain, _HQ_TIER))
+        if fit is None:
+            logger.warning(
+                "mission %s: terrain %r has no loaded 32m fit; its HQ "
+                "sheets are not reachable until it is restored",
+                key,
+                terrain,
+            )
+            continue
+        stores[key] = SheetStore(key, terrain, fit, path)
+    return stores
+
+
+def _build_mission_layer_stores(state_dir: Path) -> dict[str, MissionLayerStore]:
+    """Re-opens every already-persisted mission's chart layers at
+    startup, for restart continuity (plan Stage 2) -- a `GET .../layers`
+    or `POST .../ops` for a key not found here is still perfectly
+    valid; `_make_handler`'s own route handlers create a store for it
+    lazily (`mission_layers.py`'s own module docstring: "only a
+    successful `apply_ops` call creates the on-disk file"), the same
+    lazy-creation posture `_build_sheet_stores` now also uses."""
+    stores: dict[str, MissionLayerStore] = {}
+    if not state_dir.is_dir():
+        return stores
+    for path in sorted(state_dir.glob("mission-layers-*.json")):
+        key = path.stem[len("mission-layers-") :]
+        if not is_valid_mission_key(key):
+            continue
+        stores[key] = MissionLayerStore(key, path)
     return stores
 
 
@@ -279,6 +349,9 @@ def _make_handler(
     sheet_stores: dict[str, SheetStore],
     calibration_stores: dict[tuple[str, str], CalibrationStore],
     fits_dir: Path | None,
+    mission_layer_stores: dict[str, MissionLayerStore],
+    state_dir: Path | None,
+    fits: dict[tuple[str, str], ChartFit],
 ) -> type[BaseHTTPRequestHandler]:
     resolved_static_dir = static_dir.resolve()
 
@@ -306,10 +379,10 @@ def _make_handler(
                 self._handle_tile(tile_match)
                 return
 
-            sheets_match = _API_TERRAIN_SHEETS_RE.match(path)
+            sheets_match = _API_MISSION_SHEETS_RE.match(path)
             if sheets_match is not None:
                 self._handle_list_sheets(
-                    sheets_match.group("terrain"), urlparse(self.path).query
+                    sheets_match.group("key"), urlparse(self.path).query
                 )
                 return
 
@@ -319,6 +392,13 @@ def _make_handler(
                     calibration_match.group("terrain"),
                     calibration_match.group("tier"),
                     urlparse(self.path).query,
+                )
+                return
+
+            mission_layers_match = _API_MISSION_LAYERS_RE.match(path)
+            if mission_layers_match is not None:
+                self._handle_get_mission_layers(
+                    mission_layers_match.group("key"), urlparse(self.path).query
                 )
                 return
 
@@ -475,9 +555,9 @@ def _make_handler(
         def do_POST(self) -> None:
             path = urlparse(self.path).path
 
-            create_match = _API_TERRAIN_SHEETS_RE.match(path)
+            create_match = _API_MISSION_SHEETS_RE.match(path)
             if create_match is not None:
-                self._handle_create_sheet(create_match.group("terrain"))
+                self._handle_create_sheet(create_match.group("key"))
                 return
 
             marks_match = _API_SHEET_MARKS_RE.match(path)
@@ -500,6 +580,11 @@ def _make_handler(
                 self._handle_post_click(
                     clicks_match.group("terrain"), clicks_match.group("tier")
                 )
+                return
+
+            mission_ops_match = _API_MISSION_OPS_RE.match(path)
+            if mission_ops_match is not None:
+                self._handle_post_mission_ops(mission_ops_match.group("key"))
                 return
 
             self._respond_json(404, {"error": f"not found: {path}"})
@@ -597,14 +682,7 @@ def _make_handler(
             self.end_headers()
             self.wfile.write(jpeg_bytes)
 
-        # --- HQ chart layers (plan Stage 3) ---------------------------
-
-        def _sheet_store_for_terrain(self, terrain: str) -> SheetStore | None:
-            """`None` for an unknown terrain (caller sends 404) or a
-            known one with no `32m` fit loaded (caller sends 409
-            `terrain_not_fitted`) -- these are different errors, so this
-            alone cannot tell them apart; callers check `terrains` first."""
-            return sheet_stores.get(terrain)
+        # --- HQ chart layers (plan Stage 3/4) --------------------------
 
         def _find_store_for_sheet(self, sheet_id: str) -> SheetStore | None:
             """`/api/v1/sheets/<id>/...` carries no terrain -- the one
@@ -663,17 +741,16 @@ def _make_handler(
         def _respond_sheet_error(self, exc: SheetError) -> None:
             self._respond_json(exc.status, exc.body())
 
-        def _handle_list_sheets(self, terrain: str, query: str) -> None:
-            if terrain not in terrains:
-                self._respond_json(404, {"error": f"unknown terrain: {terrain}"})
+        def _handle_list_sheets(self, key: str, query: str) -> None:
+            if not is_valid_mission_key(key):
+                self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
                 return
-            store = self._sheet_store_for_terrain(terrain)
+            store = sheet_stores.get(key)
             if store is None:
-                # Not listed as a GET error in the plan's contract table
-                # (only 404 "unknown terrain" is): an un-fitted terrain
-                # simply has no sheets to offer, so a page polling it
-                # gets the same shape as "nothing changed" rather than
-                # an error it would have to special-case.
+                # A mission key this process has never created a sheet
+                # for -- simply has no sheets to offer, so a page
+                # polling it gets the same shape as "nothing changed"
+                # rather than an error it would have to special-case.
                 self._respond_json(200, {"revision": 0})
                 return
             since_values = parse_qs(query).get("since", ["0"])
@@ -683,13 +760,9 @@ def _make_handler(
                 since = 0
             self._respond_json(200, store.list_since(since))
 
-        def _handle_create_sheet(self, terrain: str) -> None:
-            if terrain not in terrains:
-                self._respond_json(404, {"error": f"unknown terrain: {terrain}"})
-                return
-            store = self._sheet_store_for_terrain(terrain)
-            if store is None:
-                self._respond_json(409, {"error": "terrain_not_fitted"})
+        def _handle_create_sheet(self, key: str) -> None:
+            if not is_valid_mission_key(key):
+                self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
                 return
             body = self._read_json_body()
             if body is None:
@@ -697,11 +770,45 @@ def _make_handler(
             if not isinstance(body, dict):
                 self._respond_json(400, {"error": "body must be a JSON object"})
                 return
+            store = sheet_stores.get(key)
+            # Lazily created, same posture as mission layers'
+            # _handle_post_mission_ops: **a mission is always exactly
+            # one terrain** (plan "Decisions"), so `terrain` in the
+            # body is only consulted the first time this key is seen --
+            # a later create request for the same key keeps using the
+            # store (and its terrain/fit) that key already has, even if
+            # its own `terrain` field names something else.
+            candidate_only = store is None
+            if store is None:
+                terrain = body.get("terrain")
+                if not isinstance(terrain, str) or terrain not in terrains:
+                    self._respond_json(404, {"error": f"unknown terrain: {terrain!r}"})
+                    return
+                fit = fits.get((terrain, _HQ_TIER))
+                if fit is None:
+                    self._respond_json(409, {"error": "terrain_not_fitted"})
+                    return
+                if state_dir is None:
+                    # Defensive only: __init__ refuses a `fits_dir`
+                    # with no `state_dir` (ValueError), and `fits` is
+                    # only ever non-empty when `fits_dir` was given --
+                    # so `fit` could not have been found above if this
+                    # were reachable. Kept so a future change to that
+                    # invariant fails loudly here rather than crashing
+                    # on `state_dir / ...` below, and so mypy can
+                    # narrow `state_dir` to `Path` past this point.
+                    self._respond_json(404, {"error": "hq_sheets_not_enabled"})
+                    return
+                store = SheetStore(
+                    key, terrain, fit, state_dir / f"hq-sheets-{key}.json"
+                )
             try:
                 sheet = store.create_draft(body.get("name"))
             except SheetError as exc:
                 self._respond_sheet_error(exc)
                 return
+            if candidate_only:
+                sheet_stores[key] = store
             self._respond_json(
                 201,
                 {
@@ -766,6 +873,64 @@ def _make_handler(
             self.send_response(204)
             self.end_headers()
 
+        # --- Kneeboard sync: mission chart layers (plan Stage 2) -------
+
+        def _handle_get_mission_layers(self, key: str, query: str) -> None:
+            if not is_valid_mission_key(key):
+                self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
+                return
+            store = mission_layer_stores.get(key)
+            if store is None:
+                # A key this process has never written for -- the
+                # fresh, empty single-layer document, never persisted
+                # by a GET (mission_layers.py's own module docstring).
+                self._respond_json(200, fresh_layers_document())
+                return
+            since_values = parse_qs(query).get("since", ["0"])
+            try:
+                since = int(since_values[0])
+            except (ValueError, IndexError):
+                since = 0
+            # `snapshot_since_json`, not `snapshot_since` + `_respond_json`'s
+            # own `json.dumps` -- the full document is already
+            # serialized text here (each layer's own cached
+            # `wire_json()`), so this response costs O(changed
+            # layers), not O(document), on the poll that sees a
+            # revision change (`[[RC-B14]]`).
+            self._respond_json_raw(200, store.snapshot_since_json(since))
+
+        def _handle_post_mission_ops(self, key: str) -> None:
+            if not is_valid_mission_key(key):
+                self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
+                return
+            if state_dir is None:
+                self._respond_json(404, {"error": "mission_layers_not_enabled"})
+                return
+            body = self._read_json_body(OPS_BODY_MAX_BYTES)
+            if body is None:
+                return
+            if not isinstance(body, dict):
+                self._respond_json(400, {"error": "body must be a JSON object"})
+                return
+            store = mission_layer_stores.get(key)
+            # Lazily created (mission_layers.py's own module docstring:
+            # "only a successful apply_ops call creates the on-disk
+            # file") -- a candidate store is tried but only registered
+            # here, in the dict every other request reads from, once
+            # its own first batch actually succeeds; a failing first
+            # batch leaves no trace at all, in memory or on disk.
+            candidate_only = store is None
+            if store is None:
+                store = MissionLayerStore(key, state_dir / f"mission-layers-{key}.json")
+            try:
+                revision = store.apply_ops(body.get("ops"))
+            except OpsError as exc:
+                self._respond_json(exc.status, exc.body())
+                return
+            if candidate_only:
+                mission_layer_stores[key] = store
+            self._respond_json(200, {"revision": revision})
+
         def _serve_static(self, path: str) -> None:
             relative = "index.html" if path == "/" else path.lstrip("/")
             candidate = (resolved_static_dir / relative).resolve()
@@ -787,6 +952,20 @@ def _make_handler(
 
         def _respond_json(self, status: int, body: Any) -> None:
             payload = json.dumps(body).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def _respond_json_raw(self, status: int, json_text: str) -> None:
+            """Same wire shape as `_respond_json`, but `json_text` is
+            already-serialized JSON text -- skips a second `json.dumps`
+            pass over a payload that can be large (the mission-layers
+            GET route's full-document response,
+            `mission_layers.MissionLayerStore.snapshot_since_json`,
+            `[[RC-B14]]`)."""
+            payload = json_text.encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
@@ -830,17 +1009,22 @@ class RasterChartViewerServer:
         self._port = port
         self._warmup = warmup
         self._fits_dir = fits_dir
-        fits = load_fits_dir(fits_dir) if fits_dir is not None else {}
+        self._state_dir = state_dir
+        self._fits = load_fits_dir(fits_dir) if fits_dir is not None else {}
         self._sheet_stores = (
-            _build_sheet_stores(terrains, fits, state_dir)
-            if state_dir is not None
-            else {}
+            _build_sheet_stores(self._fits, state_dir) if state_dir is not None else {}
         )
         # Paper-sheet calibration needs only somewhere to persist, not a fit.
         self._calibration_stores = (
             _build_calibration_stores(terrains, self._grids, state_dir)
             if state_dir is not None
             else {}
+        )
+        # Kneeboard sync (plan Stage 2, [[RC-5]]): mission chart layers,
+        # same "only somewhere to persist" requirement as calibration --
+        # no fit needed, since this store holds no DCS-coordinate ink.
+        self._mission_layer_stores = (
+            _build_mission_layer_stores(state_dir) if state_dir is not None else {}
         )
         self._httpd: ThreadingHTTPServer | None = None
 
@@ -876,6 +1060,9 @@ class RasterChartViewerServer:
                 self._sheet_stores,
                 self._calibration_stores,
                 self._fits_dir,
+                self._mission_layer_stores,
+                self._state_dir,
+                self._fits,
             ),
         )
         logger.info("raster chart viewer listening on %s:%d", self._host, self.port)
