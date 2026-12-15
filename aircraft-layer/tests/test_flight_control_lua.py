@@ -965,12 +965,10 @@ class TestUnparkTakeSeedsFromMode2SetTargets:
     now reads `flight_desired.get()` (the one `desired` table) for an
     unpark take only, never a voice take -- `build_take_seed`'s own
     verbatim-carry branch (`fc_take_origin == "unpark"`), replacing the
-    pre-Stage-3 direct `ai_pilot_wheel.held_targets()` read
-    (`test_flight_control_law.py`'s own `TestUnparkTakeSeedFromMode2
-    SetTargets` exercises the resulting law state directly, including
-    the no-physics fallback; this covers the wiring end to end through
-    `run_flight_control`, using `fc_in_band_heading` as the one wire
-    field that reflects the law's internal heading mode/goal)."""
+    pre-Stage-3 direct `ai_pilot_wheel.held_targets()` read. This covers
+    the wiring end to end through `run_flight_control`, using
+    `fc_in_band_heading` as the one wire field that reflects the law's
+    internal heading mode/goal."""
 
     def test_unpark_take_adopts_the_held_heading_not_the_measured_one(self) -> None:
         """`in_band_heading` starts `false` unconditionally at
@@ -2276,10 +2274,9 @@ class TestEstimatorStatusFields:
     """BL-16 lift-vector law, Stage LV-0 (`plans/flight-lift-vector/
     plan.md`) -- the estimator runs every frame in every mode, so its
     `fc_est_*` status fields must show up on the wire even while
-    `fc_mode == "off"` (no take ever requested), the thing the toy-plant
-    harness (`test_flight_control_law.py`/`test_flight_control_
-    estimator.py`) cannot exercise since it never drives the whole
-    module end to end."""
+    `fc_mode == "off"` (no take ever requested), the thing
+    `test_flight_control_estimator.py` cannot exercise since it never
+    drives the whole module end to end."""
 
     def test_est_fields_are_present_and_finite_while_off(self) -> None:
         driver = """
@@ -2723,9 +2720,7 @@ class TestLv3HeldBankEndWriteBack:
     frame`'s own held-bank-end write-back branch
     (`prev_bank_hold ~= nil and fc_law.bank_hold_deg == nil`), exercised
     through the real `flight_control.lua` orchestration (`request_take`/
-    `run_flight_control`), not just `law_update` in isolation
-    (`TestLv3HeldBankEndsAtHover`, `test_flight_control_law.py`, only
-    ever reaches the law's own internal state)."""
+    `run_flight_control`), not the law's own internal state alone."""
 
     def test_held_bank_end_clears_bank_hold_in_flight_desired(self) -> None:
         driver = """
@@ -2968,38 +2963,6 @@ end
         # BL-B150 simple break: what a break had of its own is gone from the line.
         for label in ("break_hold_w", "u_c_hold", "s_turn", "s_h", "one_way"):
             assert label not in labels
-
-
-class TestCollectiveStepCalibrationFlag:
-    """Testing aid U40(b): the collective-step calibration is armed only by a flag file, and
-    reading it spends it (renamed to `.used`), so it cannot stay on into the next session.
-    Driven through the whole module: load, take, trace."""
-
-    def _cal_phases(self, flag_dir: Path) -> list[str]:
-        path = str(flag_dir / "aircraft_layer_collective_step.flag").replace("\\", "/")
-        lines = _run(
-            TestFlightTraceLineS12Fields._DRIVER,
-            patches={
-                "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
-                    "local FLIGHT_TRACE_ENABLED = true"
-                ),
-                "flight_trace_log(format_trace_line(": "print(format_trace_line(",
-                'local path = lfs.writedir() .. "Scripts\\\\aircraft_layer_collective_step.flag"': (
-                    f'local path = "{path}"'
-                ),
-            },
-        )
-        return [
-            token.split("=", 1)[1]
-            for line in lines
-            if line.startswith("t=") and " mode=active " in line
-            for token in line.split()
-            if token.startswith("cal_phase=")
-        ]
-
-    def test_no_flag_file_never_arms_it(self, tmp_path: Path) -> None:
-        phases = self._cal_phases(tmp_path)
-        assert phases and set(phases) == {"nil"}
 
 
 def test_file_parses_without_a_lua_interpreter_too() -> None:
