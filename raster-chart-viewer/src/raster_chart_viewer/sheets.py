@@ -1,15 +1,24 @@
-"""HQ chart layers: the sheet store (plan Stage 3, [[RC-4]]).
+"""HQ chart layers: the sheet store (plan Stage 3, [[RC-4]]; re-keyed
+from terrain to mission short key, plan Stage 4, [[RC-5]]).
 
 Video game add-on context: an HQ "sheet" is a transparent-film overlay
 the Mission Interpreter (later; `tools/send_test_sheet.py` stands in for
 it now) lays on the chart through the REST API `server.py` exposes --
 route lines, circles and text, nothing that touches real hardware.
 
-One `SheetStore` per terrain, lock-guarded, persisted as
-`<state-dir>/hq-sheets-<terrain>.json` (atomic `os.replace`, so a crash
+One `SheetStore` per **mission short key** (RC-5: HQ sheets move from
+per-terrain to per-mission, so a mission restart in DCS -- which keeps
+the same key -- never wipes them, matching chart layers/drawings'
+own persistence), lock-guarded, persisted as
+`<state-dir>/hq-sheets-<key>.json` (atomic `os.replace`, so a crash
 mid-write never leaves a half-written file for the next load to trust).
-A sheet moves `draft -> published -> binned` (plan "Sheet lifecycle"
-diagram):
+`terrain` is kept as a field (needed to pick the right `ChartFit` --
+unlike `mission_layers.MissionLayerStore`, this store draws DCS-
+coordinate ink and so always needs one) rather than part of the
+identity: **a mission is always exactly one terrain**, so it is looked
+up once per store, set the first time a sheet is created for that key,
+never threaded through a route's URL. A sheet moves
+`draft -> published -> binned` (plan "Sheet lifecycle" diagram):
 
 - a **draft** is invisible to `GET` and is where the caller batches
   marks (`add_marks`, atomic: a batch with any bad mark stores nothing);
@@ -456,12 +465,19 @@ def _parse_mark(raw: Any, fit: ChartFit) -> StoredMark:
 
 
 class SheetStore:
-    """One terrain's HQ sheets. Every public method takes the internal
-    lock for its whole duration, including persistence -- a read
-    (`list_since`) and a write never interleave, and a crash mid-persist
-    never leaves a torn file (atomic `os.replace`)."""
+    """One mission's HQ sheets (module docstring: keyed by mission
+    short key, `terrain` kept as a field for the fit lookup). Every
+    public method takes the internal lock for its whole duration,
+    including persistence -- a read (`list_since`) and a write never
+    interleave, and a crash mid-persist never leaves a torn file
+    (atomic `os.replace`)."""
 
-    def __init__(self, terrain: str, fit: ChartFit, state_path: Path) -> None:
+    def __init__(self, key: str, terrain: str, fit: ChartFit, state_path: Path) -> None:
+        # Not read back anywhere yet (optional refinement, RC-5 review round 1) -- kept on the
+        # instance rather than discarded because the caller (server.py) already has it and a
+        # future log/debug message naming which mission key a store's error belongs to would
+        # want it without re-deriving from `state_path`'s filename.
+        self._key = key
         self._terrain = terrain
         self._fit = fit
         self._state_path = state_path

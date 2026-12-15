@@ -25,6 +25,9 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
 - [[RC-3]] — Chart tools, stage 2: distance and bearing on the 32m chart
 - [[RC-4]] — HQ chart layers: a drawing API for sheets HQ lays on the 32m chart (Syria fit,
   shared `dcs-coords` library) — **DONE** 2026-12-14
+- [[RC-5]] — Kneeboard sync: mission layers and drawings shared across devices (Stages 1-4) —
+  **DONE** 2026-12-15, Stage 6 (two-device acceptance) `#needs-flight`; brief page side still
+  open, [[MI-10]]
 
 ## Backlog
 
@@ -45,3 +48,8 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
   seconds (Security deep analysis, 2026-12-14; medium risk, fixed the same day)
 - [[RC-B12]] — The paper's roads do not sit on its own grid: slide each sheet to DCS's roads
   (deferred: the user declined it)
+- [[RC-B13]] — No cap on the number of distinct mission keys a store/file gets created for
+  (Security deep analysis, 2026-12-15; low-medium risk, not a blocker)
+- [[RC-B14]] — `apply_ops` deep-copies the whole mission document on every write, reachable within
+  the document's own stated bounds (Security deep analysis, 2026-12-15; Required Fix) — **FIXED**
+  2026-12-15

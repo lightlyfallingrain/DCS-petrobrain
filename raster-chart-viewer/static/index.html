@@ -348,6 +348,24 @@ var URL_TIER = URL_PARAMS.get("tier");
   }
 })();
 
+// Kneeboard sync (plan Stage 3, [[RC-5]]): ?mission=<12 lowercase hex chars> switches
+// drawing/HQ sheets from this tab's own sessionStorage/localStorage scratch pad to the shared,
+// server-held store for that mission -- read once, here, at load; never re-read afterwards
+// (plan "Decisions"). U2 (settled): a malformed ?mission= falls back *silently* to standalone
+// mode, with only a console warning -- never a dialog or a blocked page.
+var MISSION_KEY_RE = /^[0-9a-f]{12}$/;
+var MISSION_KEY = (function () {
+  var raw = URL_PARAMS.get("mission");
+  if (!raw) {
+    return null;
+  }
+  if (!MISSION_KEY_RE.test(raw)) {
+    console.warn("?mission=" + raw + " is not 12 lowercase hex characters; using standalone mode");
+    return null;
+  }
+  return raw;
+})();
+
 function matchName(wanted, names) {
   if (!wanted) {
     return null;
@@ -446,15 +464,22 @@ drawingController = PetrobrainDrawing.createController({
   onModeChange: function () {
     chartTools.redraw();
     drawToolPreviews();
-  }
+  },
+  // Kneeboard sync (plan Stage 3): null in standalone mode (unchanged sessionStorage/
+  // localStorage behaviour); a validated 12-hex key switches to the shared, polled store.
+  missionKey: MISSION_KEY
 });
 
-// HQ chart layers (plan Stage 4, [[RC-4]]): polls the server for sheets published by the
-// (future) Mission Interpreter and merges them into drawingController's own store through its
-// narrow door (hqMergeTarget/finishHqMerge/hasActiveStroke); this page only tells it what
-// opened, the same onTierOpened convention as every other controller here.
+// HQ chart layers (plan Stage 4, [[RC-4]]; RC-5 Stage 4 re-keys this from per-terrain to
+// per-mission): polls the server for sheets published by the (future) Mission Interpreter and
+// merges them into drawingController's own store through its narrow door (hqMergeTarget/
+// finishHqMerge/hasActiveStroke); this page only tells it what opened, the same onTierOpened
+// convention as every other controller here. Gated on mission mode (null MISSION_KEY: the poll
+// never runs, same as before any terrain was open) -- an HQ sheet is Mission Interpreter content,
+// meaningless without a mission.
 var hqSheetsController = PetrobrainHqSheets.createController({
   drawingController: drawingController,
+  missionKey: MISSION_KEY,
   onLayersAdded: function () { renderLayers(); }
 });
 

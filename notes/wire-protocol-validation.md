@@ -48,3 +48,37 @@
   specific clamp expression** -- a `min`/`max` chain is not a NaN filter, and the direction it
   resolves to is a coincidence of argument order, not a guarantee (`plans/bl-b124-light-level/
   security.md` Finding 1, `[[BL-B137]]`).
+
+- **A client-side FIFO queue that waits for each response before sending the next request is
+  enough to guarantee arrival order at the server, with no monotonic/sequence id anywhere in the
+  wire format -- but only because the server applies and persists a batch synchronously before
+  responding.** `raster-chart-viewer`'s kneeboard-sync ops channel (`mission_layers.py`'s
+  `apply_ops`, called synchronously from `server.py`'s POST handler before the response is sent)
+  let `drawing.js`'s `makeSequentialQueue()` close a real race (an unsequenced `delete_stroke`
+  racing an unsequenced `add_stroke` reusing the just-freed id) purely by never starting a later
+  enqueued fetch until the earlier one's promise had settled -- send order became arrival order for
+  free. This only holds because the server-side handler is synchronous per request; an async or
+  fire-and-forget server apply would reopen the same race despite the client-side queue. Considered
+  and rejected monotonic ids as a second line of defence for the *same* reason: a client-cached
+  "max-ever-seen" counter does not survive two devices reconnecting from the same stale snapshot
+  (each mints from its own stale counter) -- the only thing that actually closes that residual
+  two-device case is server-minted ids, a larger design change out of scope for this pass (RC-5
+  kneeboard-sync, `plans/kneeboard-sync/review.md` Required Fix 1, `plans/kneeboard-sync/
+  implementation.md`).
+
+- **An op vocabulary that mixes "create" ops (reject on a colliding id) with "mutate/delete" ops
+  (match an existing id with no version check) gives silently different last-writer-wins behaviour
+  per op kind under the same client-minted-id collision, and the difference is easy to lose in a
+  single blanket description of the hazard.** `mission_layers.py`'s op handlers: `add_layer`/
+  `add_stroke` raise `422` the instant a batch names an id that already exists (an explicit refusal,
+  never touching the existing object's content), while `delete_layer`/`rename_layer`/`move_layer`/
+  `set_layer_visible`/`delete_stroke` match by id alone and act on whatever currently holds that id
+  -- so two devices independently minting the same id under the same key for a *create* fail loudly
+  (422), but for a *mutate/delete* one device can silently act on the other device's own
+  independently-created content. A plan's own risk-register prose describing this as one uniform
+  "colliding id simply overwrites" behaviour was wrong in exactly this way and had to be corrected
+  once the actual handler code was read line by line (RC-5 kneeboard-sync, `plans/kneeboard-sync/
+  implementation.md`, "Optional refinements applied"). Lesson for any future multi-device
+  last-writer-wins sync design (mission-interpreter's MI-10 brief/nav-edit sync is the next one to
+  need this): name which op kinds reject on collision and which match-and-act, per kind -- not once
+  for the whole vocabulary.
