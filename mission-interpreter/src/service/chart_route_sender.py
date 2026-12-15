@@ -44,9 +44,10 @@ COLOR = "black"
 WAYPOINT_RADIUS_M = 300.0
 
 #: Pen width for circles and the route line. Must be given: the viewer's
-#: default is 512 m (16 chart px), which buries the circles. 64 m = 2 chart
-#: px at 32 m/px (plan U2, first cut).
-LINE_WIDTH_M = 64.0
+#: default is 512 m (16 chart px), which buries the circles. 256 m = 8 chart
+#: px at 32 m/px, half the viewer's own pen (user, 2026-12-15: the first cut,
+#: 64 m = 2 chart px, drew "very thin"; "256m").
+LINE_WIDTH_M = 256.0
 
 
 class ChartRouteError(Exception):
