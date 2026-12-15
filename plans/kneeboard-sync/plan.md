@@ -332,3 +332,15 @@ device cannot wipe newer work"*. Options: (a) **brief edits per section** —
 last-writer-wins, exactly the granularity the user accepted; Navigation plan stays one document (it
 is one table, one item). (b) whole document plus `base_revision`, `409` on mismatch, client
 re-applies its own section and retries. (c) accept as planned. **Recommendation: (a).**
+**Settled 2026-12-15, user: *"U3 - a, continue"*.** Brief edits: `PUT/DELETE
+/missions/{key}/edits/brief/{section_id}` (one section's value; `DELETE` removes it), read back by
+`GET /missions/{key}/edits/brief?since=<rev>` as the whole `{section_id: value}` map. Nav edits:
+`PUT/DELETE/GET /missions/{key}/edits/nav` as one document (A1/A2).
+
+- **A7 (Implementer, local) — `--rebuild` keeps the edits.** `ReadingStore.clear` (MI `--rebuild`,
+  a fresh reading of the same mission) deletes everything except `brief-edits.json` /
+  `nav-edits.json`: the pilot's plan belongs to the mission (U1), not to one reading of it.
+- **A8 (Implementer, local) — the sync logic's pure core is a separate script with node tests**,
+  `mission-interpreter/static/edit-sync.js` + `tests/js/edit-sync.test.mjs`, the same shape as
+  RC's `drawing.js` core: the page's inline script has no test harness, and the hold/ignore rules
+  (A3) are exactly the "named rules with no test" shape RC-5's review caught.

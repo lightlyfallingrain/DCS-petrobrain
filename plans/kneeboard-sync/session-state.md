@@ -16,21 +16,22 @@ this directory (`implementation.md`, `review.md`, `performance-review.md`, `secu
 
 | Segment | State | Outputs |
 |---|---|---|
-| 1 Goal/Arch/Plan align | done except U3 | plan.md "Amendment, Architect re-check for Stage 5"; Goal/Plan Aligner skipped (no Petrovich behaviour, explore-notes "Workflow") |
-| 2 Implement + review | not started | mi10-implementation.md, mi10-review.md |
+| 1 Goal/Arch/Plan align | done (U3 = a) | plan.md "Amendment, Architect re-check for Stage 5"; Goal/Plan Aligner skipped (no Petrovich behaviour, explore-notes "Workflow") |
+| 2 Implement + review | in progress | mi10-implementation.md, mi10-review.md |
 | 3 Perf + security | not started | mi10-performance.md, mi10-security.md |
 | 4 DoD + merge | not started | mi10-dod-check.md |
 
 ## Next action
-Get the user's answer to U3 (plan.md, last section), record it in plan.md + here, then Segment 2:
-Implementer on Stage 5 per plan.md Stage 5 + U1 amendment + A1-A6 + U3 answer.
+Segment 2: Implementer on Stage 5 per plan.md Stage 5 + U1 amendment + A1-A8 + U3 (settled),
+then Reviewer → `mi10-review.md`. Check `git log main..HEAD` for how far the code got.
 
 ## User decisions this session
 - 2026-12-15: run MI-10 under `/non-agentic-workflow` with `plans/kneeboard-sync/plan.md`.
+- 2026-12-15: U3 = (a), brief edits per section: *"U3 - a, continue"*.
 - (earlier, in plan.md) U1 per mission not per run; U2 malformed `?mission=` → standalone.
 
 ## Open questions for the user
-- U3 — brief edits: per-section PUT (recommended) / whole doc + 409 / accept stale overwrite.
+- none
 
 ## Things a resuming session would otherwise get wrong
 - The plan's Stage 5 text still says `?run_id=` and "404 when empty": both superseded (U1 amendment;
