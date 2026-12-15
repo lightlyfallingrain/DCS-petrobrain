@@ -551,6 +551,12 @@
   // than local storage) -- see that module's comment for why this is duplicated rather than
   // required cross-module, matching chart-tools.js's own geometry duplication.
   var HQ_MARK_KINDS = ["circle", "polyline", "text"];
+  // Named fills under a closed polyline (MI-B12, 2026-12-16: "dark grey transparent bg to those
+  // boxes so that they are easier to read"); mirrors `sheets.ALLOWED_FILLS`. An unknown name
+  // drops the whole mark, like an unknown colour.
+  var HQ_FILLS = ["shade"];
+  // The "shade" fill: dark grey, translucent, so the chart still shows through. A first cut.
+  var HQ_SHADE_FILL = "rgba(40, 40, 40, 0.55)";
 
   function isPositiveFinite(value) {
     return isFiniteNumber(value) && value > 0;
@@ -590,7 +596,15 @@
         }
         points.push([raw.points[i][0], raw.points[i][1]]);
       }
-      return { kind: "polyline", color: raw.color, points: points, width_px: widthPx };
+      var fill = raw.fill === undefined || raw.fill === null ? null : raw.fill;
+      if (fill !== null && HQ_FILLS.indexOf(fill) === -1) {
+        return null;
+      }
+      var mark = { kind: "polyline", color: raw.color, points: points, width_px: widthPx };
+      if (fill !== null) {
+        mark.fill = fill;
+      }
+      return mark;
     }
     // text
     if (!isFinitePoint(raw.at) || typeof raw.text !== "string" || raw.text === "" || !isPositiveFinite(raw.size_px)) {
@@ -640,6 +654,12 @@
             targetCtx.lineTo(p[0], p[1]);
           }
         });
+        if (mark.fill === "shade") {
+          targetCtx.closePath();
+          targetCtx.fillStyle = HQ_SHADE_FILL;
+          targetCtx.fill();
+          targetCtx.fillStyle = mark.color;
+        }
         targetCtx.stroke();
       } else if (mark.kind === "text") {
         var at = toScreen(mark.at);

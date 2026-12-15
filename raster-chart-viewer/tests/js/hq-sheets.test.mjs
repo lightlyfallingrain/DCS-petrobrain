@@ -59,6 +59,21 @@ test("parseServerSheets parses each of the three mark kinds", () => {
   assert.deepEqual(result[0].marks.map((m) => m.kind), ["circle", "polyline", "text"]);
 });
 
+test("parseServerSheets keeps a polyline's shade fill and drops an unknown fill (MI-B12)", () => {
+  var box = [[0, 0], [0, 4], [2, 4], [2, 0], [0, 0]];
+  var raw = [
+    serverSheet("s1", [
+      { kind: "polyline", color: "red", points: box, fill: "shade" },
+      { kind: "polyline", color: "red", points: box, fill: "pink" },
+      { kind: "polyline", color: "red", points: box }
+    ])
+  ];
+  var marks = HqSheets.parseServerSheets(raw)[0].marks;
+  assert.equal(marks.length, 2);
+  assert.equal(marks[0].fill, "shade");
+  assert.equal("fill" in marks[1], false);
+});
+
 test("parseServerSheets drops a non-finite or NaN mark field rather than passing it through", () => {
   var raw = [serverSheet("s1", [circleMark({ at: [NaN, 1] }), circleMark({ radius_px: Infinity })])];
   assert.deepEqual(HqSheets.parseServerSheets(raw)[0].marks, []);

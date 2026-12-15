@@ -262,6 +262,54 @@ def test_add_marks_polyline_and_text_round_trip_px(tmp_path: Path) -> None:
     assert marks[1]["text"] == "Checkpoint"
 
 
+_BOX = [[0.0, 0.0], [0.0, 2000.0], [1000.0, 2000.0], [1000.0, 0.0], [0.0, 0.0]]
+
+
+def test_shade_fill_on_a_closed_polyline_reaches_the_page_and_survives_restart(
+    tmp_path: Path,
+) -> None:
+    """MI-B12 (user, 2026-12-16): tag boxes get a translucent dark backdrop."""
+    store = _store(tmp_path)
+    sheet = store.create_draft("Tags")
+    store.add_marks(
+        sheet.id,
+        [
+            {"kind": "polyline", "color": "red", "points": _BOX, "fill": "shade"},
+            {"kind": "polyline", "color": "red", "points": _BOX},
+        ],
+    )
+    store.publish(sheet.id)
+    marks = store.list_since(0)["sheets"][0]["marks_px"]
+    assert marks[0]["fill"] == "shade"
+    assert "fill" not in marks[1]
+    reloaded = SheetStore("Syria", "Syria", _fit(), tmp_path / "hq-sheets-Syria.json")
+    reloaded_marks = reloaded.list_since(0)["sheets"][0]["marks_px"]
+    assert reloaded_marks[0]["fill"] == "shade"
+    assert "fill" not in reloaded_marks[1]
+
+
+@pytest.mark.parametrize(
+    ("fill", "points", "reason"),
+    [
+        ("pink", _BOX, "fill must be one of"),
+        (1, _BOX, "fill must be one of"),
+        ("shade", _BOX[:-1], "fill needs a closed polyline"),
+    ],
+)
+def test_bad_fill_is_refused(
+    tmp_path: Path, fill: object, points: list[list[float]], reason: str
+) -> None:
+    store = _store(tmp_path)
+    sheet = store.create_draft("Tags")
+    with pytest.raises(SheetError) as exc:
+        store.add_marks(
+            sheet.id,
+            [{"kind": "polyline", "color": "red", "points": points, "fill": fill}],
+        )
+    assert exc.value.status == 422
+    assert reason in exc.value.extra["reason"]
+
+
 def test_add_marks_too_many_marks(tmp_path: Path) -> None:
     store = _store(tmp_path)
     sheet = store.create_draft("Route")

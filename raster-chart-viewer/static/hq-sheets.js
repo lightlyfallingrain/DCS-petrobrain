@@ -35,6 +35,10 @@
   // why duplicated rather than required.
   var ALLOWED_COLORS = ["red", "blue", "black"];
   var HQ_MARK_KINDS = ["circle", "polyline", "text"];
+  // Named fills under a closed polyline (MI-B12, 2026-12-16: "dark grey transparent bg to those
+  // boxes so that they are easier to read"); mirrors `sheets.ALLOWED_FILLS`. An unknown name
+  // drops the whole mark, like an unknown colour.
+  var HQ_FILLS = ["shade"];
 
   function isAllowedColor(color) {
     return ALLOWED_COLORS.indexOf(color) !== -1;
@@ -73,7 +77,15 @@
         }
         points.push([raw.points[i][0], raw.points[i][1]]);
       }
-      return { kind: "polyline", color: raw.color, points: points, width_px: widthPx };
+      var fill = raw.fill === undefined || raw.fill === null ? null : raw.fill;
+      if (fill !== null && HQ_FILLS.indexOf(fill) === -1) {
+        return null;
+      }
+      var mark = { kind: "polyline", color: raw.color, points: points, width_px: widthPx };
+      if (fill !== null) {
+        mark.fill = fill;
+      }
+      return mark;
     }
     // text
     if (!isFinitePoint(raw.at) || typeof raw.text !== "string" || raw.text === "" || !isPositiveFinite(raw.size_px)) {

@@ -81,3 +81,25 @@ class(/type)"*; on ground callsigns: *"most don't, mission important ones may ha
   readings stored before this need `--rebuild` to pick it up.
 - Tests: ground tag geometry; callsign over class; schema callsign pick-up. Full suite 582 passed.
 
+### Amendment 4 — shaded tag boxes; touches raster-chart-viewer (2026-12-16)
+
+User: *"add dark grey transparent bg to those boxes so that they are easier to read"*. The viewer
+had no fill and only red/blue/black pens, so this crosses into `raster-chart-viewer`:
+
+- `sheets.py`: polyline marks take an optional `fill`, one of `ALLOWED_FILLS = ("shade",)` — a
+  named, page-defined backdrop, never a caller colour/alpha; only on a closed polyline (last point =
+  first), else `422 invalid_mark`. Stored (`to_raw`), sent (`to_wire`), reloaded (`_mark_from_disk`).
+- `hq-sheets.js` / `drawing.js`: both mark parsers keep `fill` (unknown fill drops the mark, like an
+  unknown colour); `paintHqMarks` fills a shade polyline with `rgba(40, 40, 40, 0.55)` under its
+  outline, then restores the pen colour for the text drawn after it. First cut.
+- MI: tag boxes send `"fill": "shade"`. An older viewer ignores the extra field, so the two can
+  deploy in either order.
+- Tests: viewer `test_sheets.py` (fill reaches the page, survives restart, bad fill / open polyline
+  refused), `hq-sheets.test.mjs` (kept / unknown dropped), `drawing.test.mjs` (fill order, parse);
+  MI tag test asserts the fill. Viewer: ruff/mypy clean, node 359 + 3 new passing, pytest 475 passed
+  and 1 failed — `test_server.py::test_put_fit_gate_not_passed_is_409_and_not_written`, the chart-fit
+  upload gate, which this branch does not touch (its diff is `sheets.py`, two JS files and tests);
+  not investigated. MI full suite 582 passed.
+- The viewer had no venv on this Mac; one was made inside this worktree from its documented
+  reinstall line (+ `pyproj`, `pytest-xdist`) and goes with the worktree.
+

@@ -772,6 +772,49 @@ test("paintHqMarks draws every mark kind at the given scale (RC-4)", () => {
   ]);
 });
 
+test("paintHqMarks fills a shade polyline under its outline, then restores the pen colour (MI-B12)", () => {
+  const calls = [];
+  const ctx = {
+    beginPath: () => calls.push(["beginPath"]),
+    moveTo: () => {},
+    lineTo: () => {},
+    closePath: () => calls.push(["closePath"]),
+    fill: () => calls.push(["fill", ctx.fillStyle]),
+    stroke: () => calls.push(["stroke", ctx.strokeStyle]),
+    fillText: (text) => calls.push(["fillText", text, ctx.fillStyle])
+  };
+  Drawing.paintHqMarks(
+    ctx,
+    [
+      { kind: "polyline", color: "red", points: [[0, 0], [0, 4], [2, 4], [0, 0]], width_px: 2, fill: "shade" },
+      { kind: "text", color: "red", at: [1, 1], text: "63", size_px: 10 }
+    ],
+    1,
+    (p) => p,
+    (px) => px + "px x"
+  );
+  assert.deepEqual(calls, [
+    ["beginPath"],
+    ["closePath"],
+    ["fill", "rgba(40, 40, 40, 0.55)"],
+    ["stroke", "red"],
+    ["fillText", "63", "red"]
+  ]);
+});
+
+test("parseStore keeps an HQ polyline's fill through serializeStore and drops an unknown one (MI-B12)", () => {
+  const box = [[0, 0], [0, 4], [2, 4], [0, 0]];
+  const hq = Drawing.parseHqField({
+    sheetId: "s1",
+    marks: [
+      { kind: "polyline", color: "blue", points: box, fill: "shade" },
+      { kind: "polyline", color: "blue", points: box, fill: "glitter" }
+    ]
+  });
+  assert.equal(hq.marks.length, 1);
+  assert.equal(hq.marks[0].fill, "shade");
+});
+
 // -- Kneeboard sync (plan Stage 1/3, [[RC-5]]): stroke ids, deleteStroke, ops ---------------------
 
 test("beginStroke mints a stable, per-layer-scoped S<n> id, never colliding with a stroke still on the layer", () => {
