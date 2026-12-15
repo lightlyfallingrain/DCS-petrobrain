@@ -255,19 +255,26 @@ sequenceDiagram
   services — LAN-only, single-user, matches the project's standing threat model (RC-B8/RC-B9/
   RC-B11, MI-B9).
 
-### Decisions Requiring User Input
+### Decisions Requiring User Input — settled 2026-12-15
 
-- **U1: Should a mission restart still orphan brief/nav edits (today's behaviour — a new
-  `PUT`/new `run_id` starts both from empty), or should they now persist across a restart since
-  they are shared and the use case is "check my plan in flight"?** Recommend: keep today's
-  behaviour unchanged (orphan on new run) — it exists because a new run can re-synthesize
-  different briefing text/threats that the old free-text edits may not even apply to, and this is
-  the cheapest option (no change beyond moving storage location). If the user wants nav/brief
-  edits to survive a restart, the fix is small (key the files by mission key alone, drop `run_id`
-  from the filename) but changes what "orphan" means today.
-- **U2: A malformed `?mission=` value (not 12 lowercase hex characters) on the chart viewer —
-  fall back silently to standalone mode (with a console warning), or show a visible error?**
-  Recommend: fall back silently — the brief page always builds this value itself from a real
-  mission key, so a malformed value only arises from a hand-edited URL, and failing safe to the
-  mode that needs no key matches the project's "sane values, always" posture better than blocking
-  the page on a cosmetic URL typo.
+- **U1 — settled: brief and Navigation-plan edits are per mission, not per run.** User, verbatim:
+  *"U1 - accepted, make them per mission"*. This reverses MI-9's Decision U1 ("a new MI run of the
+  same file also wipes the edits") now that the edits are shared: a restart of the mission in DCS
+  bumps `run_seq` on every start (`runs.py`, `announce_mission_start`), which would leave the
+  tablet with an empty plan while the map keeps its marks. **Amendment to Stage 5:** the files are
+  `brief-edits.json` / `nav-edits.json` under the key's directory, keyed by mission key alone; the
+  routes drop `?run_id=`; `run_id` stays on the page for anything else that uses it but no longer
+  scopes the edits. **Amendment to Stage 6:** a mission restart must keep chart layers *and*
+  brief/nav edits.
+- **U2 — settled: a malformed `?mission=` falls back silently to standalone mode** (console
+  warning). User, verbatim: *"U2 - agreed"*.
+- **Diagrams approved** with the review page (user: *"continue"*).
+
+### Amendment, main loop, 2026-12-15 (local, reversible)
+
+- **A poll must not replace the live store mid-stroke.** If a server snapshot arrives while a
+  stroke or eraser gesture is in progress on this device, apply it after `pointerup`, so the
+  stroke being drawn is never dropped or redrawn against a store it no longer belongs to.
+- **A poll must not undo this device's own just-sent edit.** A snapshot whose revision predates
+  the response to this device's pending ops POST is ignored (or the pending ops are re-applied on
+  top of it), so an optimistic edit does not flicker out and back.
