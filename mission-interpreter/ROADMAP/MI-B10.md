@@ -1,8 +1,8 @@
 # MI-B10 — "Send" the player's edited route to the chart viewer as an HQ sheet
 
-- [>] **MI-B10 — When the player presses "send" on MI's briefing page, draw his edited flight plan
+- [~] **MI-B10 — When the player presses "send" on MI's briefing page, draw his edited flight plan
   on the raster chart viewer as an HQ sheet: waypoints as circles labelled by number (WP 0 is the
-  start), joined by lines, through [[RC-4]]'s API.** #status/deferred
+  start), joined by lines, through [[RC-4]]'s API.** #status/in-progress (feature/mi-b10-draw-route)
   Filed 2026-12-10 from `plans/hq-chart-layers/plan.md`, which builds the viewer side and leaves
   this side out of scope.
 
