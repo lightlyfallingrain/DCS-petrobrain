@@ -52,7 +52,7 @@ def _write_syria_32m_fit(fits_dir: Path) -> None:
     plan Stage 3 tests against a synthetic `ChartFit`, never waiting on
     the real one (Stage 2, not yet built)."""
     fits_dir.mkdir(parents=True, exist_ok=True)
-    (fits_dir / "syria-32m.json").write_text(
+    (fits_dir / "Syria-32m.json").write_text(
         json.dumps(
             {
                 "terrain": "Syria",
@@ -951,10 +951,12 @@ def test_put_fit_accepted_and_written_to_fits_dir(
 def test_put_fit_gate_not_passed_is_409_and_not_written(
     hq_server: RasterChartViewerServer, tmp_path: Path
 ) -> None:
-    # `_write_syria_32m_fit`'s own fixture fit (fit_id "test-fit") lives
-    # at `syria-32m.json` (lowercase, its own naming) and must stay
-    # untouched; a refused PUT must also leave no new `Syria-32m.json`
-    # (this route's own naming for a write it would have made).
+    # `_write_syria_32m_fit`'s fixture fit (fit_id "test-fit") sits at
+    # `Syria-32m.json`, the very file this PUT would write (the route's
+    # own naming, same as every committed fit). A refused PUT must leave
+    # it untouched and add no other file. One name for both, rather than
+    # a lowercase fixture name, keeps the check meaningful on
+    # case-insensitive filesystems (macOS, Windows), RC-B15.
     status, body = _request(
         hq_server,
         "PUT",
@@ -963,8 +965,8 @@ def test_put_fit_gate_not_passed_is_409_and_not_written(
     )
     assert status == 409
     assert body["error"] == "gate_not_passed"
-    assert not (tmp_path / "fits" / "Syria-32m.json").exists()
-    written = json.loads((tmp_path / "fits" / "syria-32m.json").read_text())
+    assert sorted(p.name for p in (tmp_path / "fits").iterdir()) == ["Syria-32m.json"]
+    written = json.loads((tmp_path / "fits" / "Syria-32m.json").read_text())
     assert written["fit_id"] == "test-fit"
 
 
@@ -1013,7 +1015,7 @@ def test_put_fit_unknown_tier_is_404(
         body=_fit_body(tier="999m"),
     )
     assert status == 404
-    assert sorted(p.name for p in (tmp_path / "fits").iterdir()) == ["syria-32m.json"]
+    assert sorted(p.name for p in (tmp_path / "fits").iterdir()) == ["Syria-32m.json"]
 
 
 def test_put_fit_backslash_traversal_tier_raw_is_404(
@@ -1040,7 +1042,7 @@ def test_put_fit_backslash_traversal_tier_raw_is_404(
     # still write one odd-looking file *inside* `fits_dir` rather than
     # escape it; the fix must mean there is no such file at all, which
     # is the one guarantee this test can make without a Windows host.
-    assert sorted(p.name for p in (tmp_path / "fits").iterdir()) == ["syria-32m.json"]
+    assert sorted(p.name for p in (tmp_path / "fits").iterdir()) == ["Syria-32m.json"]
 
 
 def test_put_fit_backslash_traversal_tier_percent_encoded_is_404(
@@ -1060,7 +1062,7 @@ def test_put_fit_backslash_traversal_tier_percent_encoded_is_404(
         body=_fit_body(tier=malicious_tier),
     )
     assert status == 404
-    assert sorted(p.name for p in (tmp_path / "fits").iterdir()) == ["syria-32m.json"]
+    assert sorted(p.name for p in (tmp_path / "fits").iterdir()) == ["Syria-32m.json"]
 
 
 def test_put_fit_nan_accept_median_m_is_400(
