@@ -882,6 +882,70 @@
   // and a same-numbered ops layer independently minted by a *different* device could collide,
   // since each device's own nextLayerId only sees its own store. Two devices editing the same
   // mission at once is already the edge this project licenses rather than arbitrates.
+  // A tiny FIFO promise queue: `enqueue(task)` never *starts* `task` until every previously
+  // enqueued task's own promise has settled (resolved or rejected) -- a later task's fetch is
+  // never even issued while an earlier one is still in flight. Used by sendMissionOps
+  // (createController, DOM-gated below) to keep a device's own ops batches arriving at the
+  // server in the order they were sent (Reviewer required fix, RC-5 review round 1): the server
+  // applies and persists each ops batch synchronously before responding
+  // (server.py's `_handle_post_mission_ops`), so waiting for one response before sending the next
+  // is enough to guarantee *arrival* order, not merely send order -- closing the race where an
+  // undo immediately followed by a redraw that reuses the freed id could otherwise have the add
+  // land at the server before the delete. A rejecting task never stalls or is skipped for the
+  // next one: the queue's own chain always continues regardless of outcome, and each task is
+  // responsible for handling its own failure (sendMissionOps's `.catch` below does). Exposed on
+  // `core` so the ordering guarantee itself is testable without fetch/DOM.
+  function makeSequentialQueue() {
+    var tail = Promise.resolve();
+    function enqueue(task) {
+      var result = tail.then(task);
+      tail = result.then(
+        function () {},
+        function () {}
+      );
+      return result;
+    }
+    return enqueue;
+  }
+
+  // Pure core of onMissionSnapshot (createController, DOM-gated below): decides what to do with
+  // an incoming poll snapshot, given this device's last-known revision and whether a stroke/
+  // eraser gesture is currently in progress -- the two main-loop amendment rules, 2026-12-15, as
+  // a decision table rather than inline branching, so each is testable without fetch/DOM:
+  //   "ignore"       -- malformed, or doc.revision < lastRevision (sane values: never regress)
+  //   "revisionOnly" -- valid, but doc.layers is absent (unchanged since last poll) -- advance
+  //                     the revision only, nothing to apply
+  //   "defer"        -- valid, but a gesture is in progress -- "a poll must not replace the live
+  //                     store mid-stroke", apply once the gesture ends
+  //   "apply"        -- safe to apply now
+  function decideMissionSnapshotAction(doc, lastRevision, strokeInProgress) {
+    if (!doc || !isFiniteNumber(doc.revision) || doc.revision < lastRevision) {
+      return "ignore";
+    }
+    if (!Array.isArray(doc.layers)) {
+      return "revisionOnly";
+    }
+    if (strokeInProgress) {
+      return "defer";
+    }
+    return "apply";
+  }
+
+  // Pure core of applyMissionSnapshotNow (createController, DOM-gated below): replaces `store`'s
+  // player-drawn layers from `doc` (applyMissionSnapshot), then replays every batch in
+  // `pendingBatches` (send order) on top, so a pending op this device sent but not yet reflected
+  // in `doc` is never made to vanish -- the main-loop amendment, 2026-12-15: "a poll must not
+  // undo this device's own just-sent edit". Exposed on `core` so the pending-replay order is
+  // testable without fetch/DOM/redraw.
+  function applyMissionSnapshotAndReplay(store, doc, pendingBatches) {
+    applyMissionSnapshot(store, doc);
+    (pendingBatches || []).forEach(function (batch) {
+      (batch.ops || []).forEach(function (op) {
+        applyOpLocally(store, op);
+      });
+    });
+  }
+
   function applyMissionSnapshot(store, document) {
     if (!store || !document || !Array.isArray(document.layers)) {
       return false;
@@ -1009,6 +1073,9 @@
     deleteStroke: deleteStroke,
     applyOpLocally: applyOpLocally,
     applyMissionSnapshot: applyMissionSnapshot,
+    applyMissionSnapshotAndReplay: applyMissionSnapshotAndReplay,
+    decideMissionSnapshotAction: decideMissionSnapshotAction,
+    makeSequentialQueue: makeSequentialQueue,
     projectPointOnSegment: projectPointOnSegment,
     distanceBetweenPoints: distanceBetweenPoints,
     snapStateFromCandidate: snapStateFromCandidate,
@@ -1372,6 +1439,15 @@
         return (options.apiBaseUrl || "") + "/api/v1/missions/" + encodeURIComponent(state.missionKey) + "/ops";
       }
 
+      // Required fix, RC-5 review round 1: every one of this device's own batches goes through
+      // the same sequential queue (makeSequentialQueue, pure core above), so a batch's own fetch
+      // is never even sent until the previous one has a response -- closing the race where an
+      // undo (`delete_stroke` on the highest-numbered, about-to-be-reused id) and an immediate
+      // redraw (`add_stroke` reusing that exact id) could otherwise arrive at the server out of
+      // send order and have the add rejected with 422 for colliding with the not-yet-deleted
+      // original.
+      var enqueueMissionOp = makeSequentialQueue();
+
       // Sends one ops batch, optimistically already applied to state.store by the caller. Kept in
       // state.missionPending for the whole round trip, so a poll snapshot that lands before the
       // response confirms it can still replay it on top (applyMissionSnapshotNow below) -- the
@@ -1379,7 +1455,9 @@
       // A failed POST (network error, or the server rejecting the batch -- e.g. a stale layer id
       // after another device deleted it) is simply dropped from pending, not retried or rolled
       // back: the next poll's snapshot reconciles this device's view with the server's either
-      // way (no merge machinery, "sequential use in practice" licenses this, plan Decisions).
+      // way (no merge machinery, "sequential use in practice" licenses this, plan Decisions). A
+      // console warning marks this -- the user's own stroke is not silently lost without a trace,
+      // even though nothing in the UI itself surfaces it (required fix, RC-5 review round 1).
       function sendMissionOps(ops) {
         if (!state.missionKey || !ops || !ops.length) {
           return;
@@ -1395,20 +1473,34 @@
             state.missionRevision = revision;
           }
         }
-        fetch(missionOpsUrl(), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(batch)
-        })
-          .then(function (resp) {
-            return resp.ok ? resp.json() : null;
+        enqueueMissionOp(function () {
+          return fetch(missionOpsUrl(), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(batch)
           })
-          .then(function (result) {
-            settle(result && result.revision);
-          })
-          .catch(function () {
-            settle(null);
-          });
+            .then(function (resp) {
+              if (!resp.ok) {
+                console.warn(
+                  "sendMissionOps: batch rejected by the server (status " +
+                    resp.status +
+                    "); dropped, not retried -- the next poll reconciles this device's view"
+                );
+                return null;
+              }
+              return resp.json();
+            })
+            .then(function (result) {
+              settle(result && result.revision);
+            })
+            .catch(function () {
+              console.warn(
+                "sendMissionOps: batch failed to reach the server (network error); dropped, " +
+                  "not retried -- the next poll reconciles this device's view"
+              );
+              settle(null);
+            });
+        });
       }
 
       function strokeAddOp(layerId, stroke) {
@@ -1419,18 +1511,13 @@
         return op;
       }
 
-      // Applies a snapshot that is known-safe to apply now (no stroke in progress): replaces the
-      // store's own layers, then replays every still-unconfirmed pending op on top, so this
-      // device's own edit never visibly disappears because the snapshot predates the server
-      // having processed it (the same amendment).
+      // Applies a snapshot that is known-safe to apply now (no stroke in progress): thin DOM/
+      // state wrapper over applyMissionSnapshotAndReplay (pure core above), which does the actual
+      // replace-then-replay so this device's own edit never visibly disappears because the
+      // snapshot predates the server having processed it (the same amendment).
       function applyMissionSnapshotNow(doc) {
-        applyMissionSnapshot(state.store, doc);
+        applyMissionSnapshotAndReplay(state.store, doc, state.missionPending);
         state.missionRevision = doc.revision;
-        state.missionPending.forEach(function (batch) {
-          batch.ops.forEach(function (op) {
-            applyOpLocally(state.store, op);
-          });
-        });
         redraw();
       }
 
@@ -1445,16 +1532,18 @@
         }
       }
 
+      // Thin DOM/state wrapper over decideMissionSnapshotAction (pure core above), which holds
+      // the actual branch logic so it is testable without fetch/DOM.
       function onMissionSnapshot(doc) {
-        if (!doc || !isFiniteNumber(doc.revision) || doc.revision < state.missionRevision) {
-          return; // malformed, or a stale/out-of-order response -- sane values: never regress
-        }
-        if (!Array.isArray(doc.layers)) {
-          state.missionRevision = doc.revision; // unchanged since last poll -- nothing to apply
+        var action = decideMissionSnapshotAction(doc, state.missionRevision, Boolean(state.activeStroke));
+        if (action === "ignore") {
           return;
         }
-        if (state.activeStroke) {
-          // Amendment: never replace the live store mid-stroke.
+        if (action === "revisionOnly") {
+          state.missionRevision = doc.revision;
+          return;
+        }
+        if (action === "defer") {
           state.missionDeferredSnapshot = doc;
           return;
         }

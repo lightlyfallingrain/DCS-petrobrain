@@ -959,3 +959,113 @@ test("applyMissionSnapshot is a no-op on malformed input (no layers array), neve
   assert.equal(Drawing.applyMissionSnapshot(store, null), false);
   assert.deepEqual(store, before);
 });
+
+// -- RC-5 review round 1: the two main-loop amendment rules, extracted for testability ------------
+// (`onMissionSnapshot`/`applyMissionSnapshotNow` themselves stay inside createController, which
+// is DOM-gated and untested here, same convention as hq-sheets.test.mjs/calibration.test.mjs's
+// own header comments -- but the branch/replay logic they delegate to is pure core, below.)
+
+test("decideMissionSnapshotAction: a malformed doc, or one with a non-finite revision, is ignored", () => {
+  assert.equal(Drawing.decideMissionSnapshotAction(null, 0, false), "ignore");
+  assert.equal(Drawing.decideMissionSnapshotAction(undefined, 0, false), "ignore");
+  assert.equal(Drawing.decideMissionSnapshotAction({ revision: NaN, layers: [] }, 0, false), "ignore");
+  assert.equal(Drawing.decideMissionSnapshotAction({ layers: [] }, 0, false), "ignore"); // no revision field
+});
+
+test("decideMissionSnapshotAction: a revision older than this device's own is ignored (sane values: never regress)", () => {
+  assert.equal(Drawing.decideMissionSnapshotAction({ revision: 3, layers: [] }, 5, false), "ignore");
+});
+
+test("decideMissionSnapshotAction: a valid doc with no layers is revision-only -- unchanged since last poll", () => {
+  assert.equal(Drawing.decideMissionSnapshotAction({ revision: 5 }, 5, false), "revisionOnly");
+});
+
+test("decideMissionSnapshotAction: amendment -- a valid doc is deferred while a stroke/eraser gesture is in progress", () => {
+  assert.equal(Drawing.decideMissionSnapshotAction({ revision: 5, layers: [] }, 0, true), "defer");
+});
+
+test("decideMissionSnapshotAction: a valid doc with no gesture in progress is applied immediately", () => {
+  assert.equal(Drawing.decideMissionSnapshotAction({ revision: 5, layers: [] }, 0, false), "apply");
+});
+
+test("applyMissionSnapshotAndReplay replays every pending ops batch, in order, on top of the snapshot", () => {
+  const store = Drawing.createStore();
+  const doc = { revision: 2, layers: [{ id: "L1", name: "Layer 1", visible: true, strokes: [] }] };
+  const pending = [
+    { ops: [{ op: "add_stroke", layerId: "L1", strokeId: "S1", color: "red", points: [[0, 0]] }] },
+    { ops: [{ op: "add_stroke", layerId: "L1", strokeId: "S2", color: "blue", points: [[1, 1]] }] }
+  ];
+  Drawing.applyMissionSnapshotAndReplay(store, doc, pending);
+  assert.deepEqual(
+    Drawing.activeLayer(store).strokes.map((s) => s.id),
+    ["S1", "S2"]
+  );
+});
+
+test("applyMissionSnapshotAndReplay: amendment -- a snapshot that predates this device's own pending op never undoes it", () => {
+  // The server hasn't persisted this device's own add_stroke yet (the snapshot's own `doc` has
+  // no S1 at all), but the pending batch is replayed on top anyway, so S1 stays visible -- "a
+  // poll must not undo this device's own just-sent edit".
+  const store = Drawing.createStore();
+  const doc = { revision: 1, layers: [{ id: "L1", name: "Layer 1", visible: true, strokes: [] }] };
+  const pending = [{ ops: [{ op: "add_stroke", layerId: "L1", strokeId: "S1", color: "red", points: [[0, 0]] }] }];
+  Drawing.applyMissionSnapshotAndReplay(store, doc, pending);
+  assert.deepEqual(
+    Drawing.activeLayer(store).strokes.map((s) => s.id),
+    ["S1"]
+  );
+});
+
+test("applyMissionSnapshotAndReplay tolerates an empty or absent pending list, without throwing", () => {
+  const store = Drawing.createStore();
+  const doc = { revision: 1, layers: [{ id: "L1", name: "Layer 1", visible: true, strokes: [] }] };
+  Drawing.applyMissionSnapshotAndReplay(store, doc, []);
+  assert.equal(Drawing.activeLayer(store).strokes.length, 0);
+  Drawing.applyMissionSnapshotAndReplay(store, doc, null);
+  assert.equal(Drawing.activeLayer(store).strokes.length, 0);
+});
+
+// -- RC-5 review round 1, required fix 1: sendMissionOps's ordering guarantee ----------------------
+// sendMissionOps itself stays inside createController (DOM-gated, untested here); the sequential
+// queue it relies on (makeSequentialQueue, pure core) is the actual ordering mechanism, and is
+// tested directly.
+
+test("makeSequentialQueue: a later task is never started until every earlier task's own promise has settled", async () => {
+  const enqueue = Drawing.makeSequentialQueue();
+  const order = [];
+  let firstSettled = false;
+  const first = enqueue(
+    () =>
+      new Promise((resolve) => {
+        order.push("first-start");
+        setTimeout(() => {
+          firstSettled = true;
+          order.push("first-settle");
+          resolve();
+        }, 10);
+      })
+  );
+  const second = enqueue(() => {
+    order.push("second-start");
+    assert.equal(firstSettled, true, "second task must not start before the first settles");
+    return Promise.resolve();
+  });
+  await Promise.all([first, second]);
+  assert.deepEqual(order, ["first-start", "first-settle", "second-start"]);
+});
+
+test("makeSequentialQueue: an earlier task rejecting neither stalls nor skips a later one", async () => {
+  const enqueue = Drawing.makeSequentialQueue();
+  const order = [];
+  const first = enqueue(() => {
+    order.push("first");
+    return Promise.reject(new Error("boom"));
+  });
+  first.catch(() => {}); // the caller owns its own task's failure, per the queue's contract
+  const second = enqueue(() => {
+    order.push("second");
+    return Promise.resolve("ok");
+  });
+  assert.equal(await second, "ok");
+  assert.deepEqual(order, ["first", "second"]);
+});
