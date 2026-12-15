@@ -38,6 +38,16 @@ review-stages5-7.md`) -- a bare `Path.exists()` check here would have let
 `RunManager.state_of`/`request_full` report a stale reading as "done"
 forever.
 
+**The pilot's brief and Navigation-plan edits live here too** (MI-10,
+`plans/kneeboard-sync/plan.md` Stage 5 and its amendments U1/U3/A1/A2/A7):
+`brief-edits.json` and `nav-edits.json`, one each per mission key (not per
+run), each `{"revision": n, "edits": ...}`. Every device showing the
+mission's brief reads and writes them, so a change made on the desktop
+shows on the tablet. `revision` goes up on every write, including a reset
+(`edits: null`), so a polling device can tell "changed" from "unchanged"
+without the whole document. Unlike everything else here they survive
+`clear` (`--rebuild`): the plan belongs to the mission, not to one reading.
+
 **Key format is validated before it ever names a directory** -- every
 public method routes through `_key_dir`, which raises `ValueError` on
 anything that is not 64 lowercase hex characters (`miz.mission_key.
@@ -53,6 +63,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Literal
@@ -81,12 +92,36 @@ _IMAGES_FILE = "images.json"
 
 QuestionsOutcome = Literal["answered", "skipped", "none"]
 
+#: MI-10: the two shared edit documents and their files (module docstring).
+EditDoc = Literal["brief", "nav"]
+_EDIT_FILES: dict[str, str] = {"brief": "brief-edits.json", "nav": "nav-edits.json"}
+
+#: A brief section id as `static/index.html` names them (`"mission"`,
+#: `"threat"`, `"comms"`, ...). Short lowercase words only: the id is a key
+#: in a stored JSON map, never a path, but there is no reason to accept more.
+_SECTION_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+#: Caps how many sections one mission's brief edits can hold. The page has
+#: eight editable sections; a protocol bound against a caller inventing
+#: ids, not a behaviour constant.
+MAX_BRIEF_SECTIONS = 64
+
 
 def is_valid_key(key: str) -> bool:
     """Whether `key` is a well-formed mission key (64 lowercase hex chars)
     -- the one check every path-building method in this module runs
     before `key` ever reaches a filesystem path."""
     return bool(_KEY_PATTERN.match(key))
+
+
+def is_valid_section_id(section_id: str) -> bool:
+    return _SECTION_ID_PATTERN.fullmatch(section_id) is not None
+
+
+class EditsFileError(Exception):
+    """A stored edit document that cannot be read back (not JSON, or no
+    valid `revision`) -- the service's own fault, not the caller's, so it
+    is kept apart from the `ValueError`s a bad request raises."""
 
 
 class ReadingStore:
@@ -100,6 +135,10 @@ class ReadingStore:
         # flooded the console at 1 line/s and buried the run's own
         # output (2026-12-07, live).
         self._stale_warned: set[str] = set()
+        # Guards each edit document's read-bump-write of `revision`: the
+        # service is a `ThreadingHTTPServer`, and two devices' writes must
+        # never both read revision n and both write n+1.
+        self._edits_lock = threading.Lock()
 
     def _key_dir(self, key: str) -> Path:
         if not is_valid_key(key):
@@ -124,14 +163,83 @@ class ReadingStore:
     def clear(self, key: str) -> bool:
         """Deletes everything stored for `key` -- `.miz`, route, images,
         reading, understanding, meta -- so the next `PUT /missions/{key}`
-        starts from nothing (`--rebuild`, user 2026-12-09). `True` if
-        there was anything to delete."""
+        starts from nothing (`--rebuild`, user 2026-12-09). The pilot's
+        edit documents stay (module docstring). `True` if there was
+        anything to delete."""
         key_dir = self._key_dir(key)
         self._stale_warned.discard(key)
         if not key_dir.exists():
             return False
-        shutil.rmtree(key_dir)
-        return True
+        kept = set(_EDIT_FILES.values())
+        cleared = False
+        for entry in key_dir.iterdir():
+            if entry.name in kept:
+                continue
+            if entry.is_dir():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+            cleared = True
+        if not any(key_dir.iterdir()):
+            key_dir.rmdir()
+        return cleared
+
+    # -- shared edit documents (MI-10) ----------------------------------
+
+    def load_edits(self, key: str, doc: EditDoc) -> tuple[int, Any]:
+        """`(revision, edits)`; `(0, None)` when nothing was ever written
+        for `key` -- and nothing is written by asking."""
+        with self._edits_lock:
+            return self._read_edits(key, doc)
+
+    def save_edits(self, key: str, doc: EditDoc, edits: Any) -> int:
+        """Replaces the whole document (`None` resets it) and returns the
+        new revision."""
+        with self._edits_lock:
+            revision, _ = self._read_edits(key, doc)
+            return self._write_edits(key, doc, revision + 1, edits)
+
+    def save_brief_section(self, key: str, section_id: str, value: Any) -> int:
+        """Sets one brief section's edit (`None` removes it), leaving every
+        other section as stored -- per-section last-writer-wins (U3), so a
+        device that has not seen another's newer edit to a different
+        section cannot undo it. Returns the new revision. `ValueError` on a
+        malformed id, or a new section past `MAX_BRIEF_SECTIONS`."""
+        if not is_valid_section_id(section_id):
+            raise ValueError(f"not a valid brief section id: {section_id!r}")
+        with self._edits_lock:
+            revision, edits = self._read_edits(key, "brief")
+            sections: dict[str, Any] = dict(edits) if isinstance(edits, dict) else {}
+            if value is None:
+                sections.pop(section_id, None)
+            else:
+                if section_id not in sections and len(sections) >= MAX_BRIEF_SECTIONS:
+                    raise ValueError(
+                        f"brief edits already hold {len(sections)} sections, "
+                        f"the most a brief can have ({MAX_BRIEF_SECTIONS})"
+                    )
+                sections[section_id] = value
+            return self._write_edits(key, "brief", revision + 1, sections)
+
+    def _read_edits(self, key: str, doc: EditDoc) -> tuple[int, Any]:
+        path = self._key_dir(key) / _EDIT_FILES[doc]
+        try:
+            data = _read_json(path)
+        except (ValueError, TypeError) as exc:  # JSONDecodeError is a ValueError
+            raise EditsFileError(f"{path.name} for {key} unreadable: {exc}") from exc
+        if data is None:
+            return 0, None
+        revision = data.get("revision")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+            raise EditsFileError(f"{path.name} for {key}: bad revision {revision!r}")
+        return revision, data.get("edits")
+
+    def _write_edits(self, key: str, doc: EditDoc, revision: int, edits: Any) -> int:
+        _atomic_write_json(
+            self._key_dir(key) / _EDIT_FILES[doc],
+            {"revision": revision, "edits": edits},
+        )
+        return revision
 
     # -- .miz bytes ---------------------------------------------------
 
