@@ -411,3 +411,15 @@ def test_an_unreadable_stored_file_is_500_not_a_crash(server: tuple[str, Path]) 
     )
     # The bad file is left for a human to look at, not overwritten.
     assert (readings / _KEY / "brief-edits.json").read_bytes() == b"not json"
+
+
+def test_the_page_loads_the_sync_core_and_it_is_served(
+    server: tuple[str, Path],
+) -> None:
+    base, _ = server
+    with urllib.request.urlopen(f"{base}/") as response:
+        assert b'<script src="edit-sync.js"></script>' in response.read()
+    with urllib.request.urlopen(f"{base}/edit-sync.js") as response:
+        assert response.status == 200
+        assert response.headers["Content-Type"] == "application/javascript"
+        assert b"window.PetrobrainEditSync = core" in response.read()

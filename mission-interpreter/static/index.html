@@ -231,6 +231,7 @@
 </section>
 </main>
 </div>
+<script src="edit-sync.js"></script>
 <script>
 "use strict";
 
@@ -284,7 +285,7 @@ document.getElementById("error-close").addEventListener("click", function () {
           return;
         }
         var frame = document.createElement("iframe");
-        frame.src = chartViewerSrc(cfg.chart_viewer_url, page && page.theatre);
+        frame.src = chartViewerSrc(cfg.chart_viewer_url, page && page.theatre, page && page.key);
         frame.title = "Raster chart viewer";
         note.replaceWith(frame);
       })
@@ -548,44 +549,127 @@ function renderNavTable(rows, editRows) {
   return table;
 }
 
-// `localStorage` key for one mission run's edit state (Decision U1):
-// keyed by `(mission_key, run_id)`, not the key alone -- a new MI run
-// of the *same* `.miz` bumps `run_id` and orphans the old entry, even
-// though the mission key itself didn't change.
-function navStorageKey(page) {
-  return "nav-edit:" + page.key + ":" + page.run_id;
+// -- Shared edits (MI-10, plans/kneeboard-sync/plan.md Stage 5) ---------
+//
+// The brief edits and the Navigation plan live on the MI service, per
+// mission (U1), so the desktop and the tablet show the same plan (user,
+// 2026-12-15: "brief - yes, sync all"). Each device polls; a write goes
+// out after a short pause in typing. Brief edits are written one section
+// at a time (U3), the Navigation plan whole. The rules for when a poll may
+// change what is on screen are `edit-sync.js`'s, tested there.
+
+var EditSync = window.PetrobrainEditSync;
+// First cuts (plan Stage 5: "the same 1.5 s poll shape as RC's"). Outside
+// body-layer there is no tuning loader; these would want it.
+var EDIT_POLL_INTERVAL_MS = 1500;
+var EDIT_SAVE_DELAY_MS = 400;
+var EDIT_FETCH_TIMEOUT_MS = 5000;
+
+var editsPage = null;  // the page whose edits are synced (set by `load`)
+
+// Adopted server state is copied: the edit code changes rows and cells in
+// place, which must never reach `briefServerDoc`/`navServerDoc` themselves.
+function cloneJson(value) {
+  return value === null || value === undefined ? null : JSON.parse(JSON.stringify(value));
+}
+var editsQueue = EditSync.makeSequentialQueue();
+
+function editsUrl(page, doc, sectionId) {
+  return "/missions/" + encodeURIComponent(page.key) + "/edits/" + doc +
+    (sectionId ? "/" + encodeURIComponent(sectionId) : "");
 }
 
-function loadNavEditState(page) {
-  try {
-    var raw = window.localStorage.getItem(navStorageKey(page));
-    if (!raw) { return null; }
-    var parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.rows) || !Array.isArray(parsed.recomputed)) {
-      return null;
-    }
-    return parsed;
-  } catch (e) {
-    // Private-browsing/blocked-storage: treat exactly like "nothing
-    // stored" (per-viewer convenience, never load-bearing state).
-    return null;
+function fetchEditsDoc(page, doc, since) {
+  var url = editsUrl(page, doc) + (since === null ? "" : "?since=" + since);
+  return EditSync.fetchWithTimeout(fetch, url, {}, EDIT_FETCH_TIMEOUT_MS)
+    .then(function (response) {
+      if (!response.ok) { throw new Error("HTTP " + response.status); }
+      return response.json();
+    });
+}
+
+// One write (`PUT` a value, `DELETE` for a reset), in order behind every
+// earlier write from this device. Settles with the new revision, or null
+// when the write failed -- which is shown: the other device will not see
+// this edit, and the next poll puts the server's version back on screen.
+function writeEdit(url, value) {
+  return editsQueue(function () {
+    var options = value === null
+      ? { method: "DELETE" }
+      : { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) };
+    return EditSync.fetchWithTimeout(fetch, url, options, EDIT_FETCH_TIMEOUT_MS)
+      .then(function (response) {
+        return response.json().then(function (body) {
+          if (!response.ok) { throw new Error(body.error || ("HTTP " + response.status)); }
+          return body.revision;
+        });
+      })
+      .catch(function (err) {
+        showError("edit not saved on the server: " + String(err.message || err));
+        return null;
+      });
+  });
+}
+
+// -- the Navigation plan, one document --
+
+var navRevision = 0;          // newest server revision seen
+var navServerDoc = null;      // newest whole document seen, {revision, edits}
+var navOwnRevision = 0;       // revision this device's last answered write produced
+var navLastSentJson = "null"; // what the server holds as far as this device knows
+
+var navSender = EditSync.createCoalescingSender({
+  delayMs: EDIT_SAVE_DELAY_MS,
+  setTimer: function (fn, ms) { return setTimeout(fn, ms); },
+  clearTimer: function (id) { clearTimeout(id); },
+  send: function () {
+    return writeEdit(editsUrl(editsPage, "nav"), navEditState).then(function (revision) {
+      if (typeof revision === "number" && revision > navOwnRevision) { navOwnRevision = revision; }
+      applyNavServerDoc();
+    });
   }
+});
+
+// Sends the plan if it differs from what the server holds; `state` null
+// is the Reset (A1).
+function saveNavEditState(page, state) {
+  var json = JSON.stringify(state);
+  if (json === navLastSentJson) { return; }
+  navLastSentJson = json;
+  navSender.schedule("nav");
 }
 
-function saveNavEditState(page, state) {
-  try {
-    window.localStorage.setItem(navStorageKey(page), JSON.stringify(state));
-  } catch (e) {
-    // Same posture as loadNavEditState -- a failed save just means the
-    // edit won't survive a refresh, it must not break editing itself.
+function navHeld() {
+  return navEditMode || navSender.isPending("nav") || Object.keys(navPendingInput).length > 0;
+}
+
+// Puts the server's plan on screen unless this device is mid-edit (A3);
+// re-run when the hold ends.
+function applyNavServerDoc() {
+  if (!navServerDoc || !editsPage) { return; }
+  var action = EditSync.decideNavAdopt(
+    navServerDoc.edits, navServerDoc.revision, navEditState, navHeld(), navOwnRevision);
+  if (action !== "adopt") { return; }
+  navEditState = cloneJson(EditSync.navEditsFrom(navServerDoc.edits));
+  navLastSentJson = JSON.stringify(navEditState);
+  renderNavCard(editsPage);
+}
+
+function onNavSnapshot(doc) {
+  var action = EditSync.decideSnapshot(doc, navRevision);
+  if (action === "ignore") { return; }
+  navRevision = doc.revision;
+  if (action === "apply") {
+    navServerDoc = doc;
+    applyNavServerDoc();
   }
 }
 
 // Edit-mode toggle (per page load; a browser refresh re-derives it from
-// `loadNavEditState`, never persisted on its own).
+// the shared plan, never persisted on its own).
 var navEditMode = false;
 // `{rows: [{place_name, mgrs, edited}, ...], recomputed: [NavEditRow, ...]}`
-// or `null` before anything has ever been edited this run ("Clean" in
+// or `null` before anything has ever been edited for this mission ("Clean" in
 // the plan's own state diagram).
 var navEditState = null;
 // Text typed into a Place/MGRS field but not yet committed (no blur or
@@ -682,6 +766,8 @@ function onNavSend(page, btn) {
 
 function runNavRecompute(page) {
   if (!navEditState) { return; }
+  // Every change to the plan comes through here (its answer is saved).
+  if (navEditMode) { navChangedThisEdit = true; }
   var body = navRequestBody(navEditState.rows);
   navRecomputeSeq += 1;
   var seq = navRecomputeSeq;
@@ -742,19 +828,33 @@ function onNavReset(page) {
   navPendingInput = {};
   navEditState = null;
   navEditMode = false;
-  try { window.localStorage.removeItem(navStorageKey(page)); } catch (e) { /* nothing stored */ }
+  saveNavEditState(page, null);
   renderNavCard(page);
 }
+
+// The plan as it was when Edit was pressed, and whether anything was
+// changed since: Done with no change puts that back rather than writing,
+// so merely opening Edit on one device never overwrites a plan another
+// device changed meanwhile (A3).
+var navStateBeforeEdit = null;
+var navChangedThisEdit = false;
 
 function onNavEditToggle(page) {
   if (!navEditMode) {
     navEditMode = true;
+    navStateBeforeEdit = navEditState;
+    navChangedThisEdit = false;
     if (!navEditState) { navEditState = navFreshEditState(page); }
   } else {
     navEditMode = false;
-    if (navEditState) { saveNavEditState(page, navEditState); }
+    if (navChangedThisEdit) {
+      saveNavEditState(page, navEditState);
+    } else {
+      navEditState = navStateBeforeEdit;
+    }
   }
   renderNavCard(page);
+  if (!navEditMode) { applyNavServerDoc(); }
 }
 
 function onNavFieldInput(rowIndex, field, value) {
@@ -1148,35 +1248,68 @@ function renderImages(page) {
 // ---- Plain section editing (MI-9 follow-up, 2026-12-10) -------------
 // Mission, Flight, Loadout, Threat, Weather: one free text box each.
 // Allied operations, Comms, Navaids: row add/edit/delete like the nav
-// plan. User: "No checks, no logic." -- nothing here is validated or sent
-// anywhere; it is kept in the browser per mission run, exactly like the
-// nav plan's edits (Decision U1), so a new MI run starts clean.
+// plan. User: "No checks, no logic." -- nothing here is validated. Held
+// on the MI service per mission and shared across devices (MI-10, see
+// "Shared edits" above), one section per write (U3).
 // Stored shape: {<section id>: {text: "..."} | {tables: {<sub id>: [{cells, edited}]}}}.
 var briefEdits = {};
 // Edit-mode copies not yet changed -- stored only on the first change,
 // so opening Edit and pressing Done leaves the section as read.
 var briefDrafts = {};
 
-function briefEditStorageKey(page) {
-  return "brief-edit:" + page.key + ":" + page.run_id;
-}
+var briefRevision = 0;     // newest server revision seen
+var briefServerDoc = null; // newest whole document seen, {revision, edits}
+var briefOwnRevision = {}; // section id -> revision this device's last answered write produced
+// Section id -> {isEditing(), redraw()} for the sections on screen, so a
+// poll can redraw one section without touching the others.
+var briefSections = {};
 
-function loadBriefEdits(page) {
-  try {
-    var raw = window.localStorage.getItem(briefEditStorageKey(page));
-    if (!raw) { return {}; }
-    var parsed = JSON.parse(raw);
-    return (parsed && typeof parsed === "object" && !Array.isArray(parsed)) ? parsed : {};
-  } catch (e) {
-    return {};
+var briefSender = EditSync.createCoalescingSender({
+  delayMs: EDIT_SAVE_DELAY_MS,
+  setTimer: function (fn, ms) { return setTimeout(fn, ms); },
+  clearTimer: function (id) { clearTimeout(id); },
+  send: function (id) {
+    var value = Object.prototype.hasOwnProperty.call(briefEdits, id) ? briefEdits[id] : null;
+    return writeEdit(editsUrl(editsPage, "brief", id), value).then(function (revision) {
+      if (typeof revision === "number" && revision > (briefOwnRevision[id] || 0)) {
+        briefOwnRevision[id] = revision;
+      }
+      applyBriefServerDoc();
+    });
   }
+});
+
+// Writes section `id` as it now stands in `briefEdits` (absent = Reset).
+function saveBriefEdits(page, id) {
+  briefSender.schedule(id);
 }
 
-function saveBriefEdits(page) {
-  try {
-    window.localStorage.setItem(briefEditStorageKey(page), JSON.stringify(briefEdits));
-  } catch (e) {
-    // Same posture as saveNavEditState: the edit just won't survive a refresh.
+function briefSectionHeld(id) {
+  var section = briefSections[id];
+  return Boolean(section && section.isEditing()) || briefSender.isPending(id);
+}
+
+// Puts the server's sections on screen, except any this device is
+// editing or has not finished writing (A3); re-run when such a hold ends.
+function applyBriefServerDoc() {
+  if (!briefServerDoc) { return; }
+  var result = EditSync.mergeBriefSnapshot(
+    briefEdits, briefServerDoc.edits, briefServerDoc.revision, briefSectionHeld,
+    function (id) { return briefOwnRevision[id] || 0; });
+  briefEdits = result.next;
+  result.changed.forEach(function (id) {
+    delete briefDrafts[id];
+    if (briefSections[id]) { briefSections[id].redraw(); }
+  });
+}
+
+function onBriefSnapshot(doc) {
+  var action = EditSync.decideSnapshot(doc, briefRevision);
+  if (action === "ignore") { return; }
+  briefRevision = doc.revision;
+  if (action === "apply") {
+    briefServerDoc = doc;
+    applyBriefServerDoc();
   }
 }
 
@@ -1217,7 +1350,13 @@ function editableSection(title, renderBody, edits) {
     body.innerHTML = "";
     body.appendChild(renderBody(editMode, redraw));
   }
-  btn.addEventListener("click", function () { editMode = !editMode; redraw(); });
+  btn.addEventListener("click", function () {
+    editMode = !editMode;
+    redraw();
+    // Leaving Edit ends this section's hold on another device's changes.
+    if (!editMode) { applyBriefServerDoc(); }
+  });
+  briefSections[edits.id] = { isEditing: function () { return editMode; }, redraw: redraw };
   redraw();
   return sec;
 }
@@ -1238,7 +1377,7 @@ function textSection(page, id, title, initialLines, renderOriginal, mono) {
     ta.value = current;
     ta.addEventListener("input", function () {
       briefEdits[id] = { text: ta.value };
-      saveBriefEdits(page);
+      saveBriefEdits(page, id);
     });
     return ta;
   }, sectionEdits(page, id));
@@ -1246,11 +1385,12 @@ function textSection(page, id, title, initialLines, renderOriginal, mono) {
 
 function sectionEdits(page, id) {
   return {
+    id: id,
     has: function () { return Object.prototype.hasOwnProperty.call(briefEdits, id); },
     clear: function () {
       delete briefEdits[id];
       delete briefDrafts[id];
-      saveBriefEdits(page);
+      saveBriefEdits(page, id);
     }
   };
 }
@@ -1305,7 +1445,7 @@ function renderEditedSubTable(sub, rows) {
 
 function renderEditSubTable(page, id, sub, state, redraw) {
   var rows = state.tables[sub.id];
-  function commit() { briefEdits[id] = state; saveBriefEdits(page); }
+  function commit() { briefEdits[id] = state; saveBriefEdits(page, id); }
   var colspan = String(sub.columns.length + 1);
   function separator(position) {
     var tr = el("tr", { class: "nav-row-separator" });
@@ -1389,8 +1529,9 @@ function render(page) {
   var left = document.getElementById("brief-left");
   left.innerHTML = "";
 
-  briefEdits = loadBriefEdits(page);
+  briefEdits = cloneJson(EditSync.briefEditsFrom(briefServerDoc && briefServerDoc.edits));
   briefDrafts = {};
+  briefSections = {};
 
   var topCard = el("div", { class: "card" });
   topCard.appendChild(textSection(page, "mission", "Mission",
@@ -1454,7 +1595,8 @@ function render(page) {
   // top-right of this card only, not global -- custom header instead of
   // the plain `section()` helper every other card uses.
   navEditMode = false;
-  navEditState = loadNavEditState(page);
+  navEditState = cloneJson(EditSync.navEditsFrom(navServerDoc && navServerDoc.edits));
+  navLastSentJson = JSON.stringify(navEditState);
   var navCard = el("div", { class: "card" });
   var navSec = el("div", { class: "sec" });
   var navHeader = el("div", { class: "sec-header" });
@@ -1515,10 +1657,15 @@ function render(page) {
 // 32m tier, toolbar hidden (2026-12-11, user: "set mission terrain, 32m
 // scale and hide the toolbar"; the viewer's ?terrain/&tier/&toolbar
 // parameters, RC-3 U56). No theatre -> the viewer's own default terrain;
-// an unknown name falls back there too (the viewer's rule).
-function chartViewerSrc(baseUrl, theatre) {
+// an unknown name falls back there too (the viewer's rule). `mission` is
+// the first 12 characters of the mission key, so the map shows this
+// mission's own layers and drawings (MI-10 A6, RC-5); none -> the
+// viewer's standalone mode.
+function chartViewerSrc(baseUrl, theatre, missionKey) {
   var url = new URL(baseUrl, window.location.href);
   if (theatre) { url.searchParams.set("terrain", theatre); }
+  var chartKey = EditSync.chartMissionKey(missionKey);
+  if (chartKey) { url.searchParams.set("mission", chartKey); }
   url.searchParams.set("tier", "32m");
   url.searchParams.set("toolbar", "0");
   return url.toString();
@@ -1538,11 +1685,45 @@ function load() {
       }
       return response.json();
     })
-    .then(function (page) { render(page); return page; })
+    .then(function (page) {
+      // A4: the shared edits are fetched before the first paint, so the
+      // brief opens showing them. If they cannot be read the mission
+      // file's values are shown with an error -- the other device's work
+      // is then not on screen, which must not pass silently.
+      return Promise.all([
+        fetchEditsDoc(page, "brief", null).then(onBriefSnapshot),
+        fetchEditsDoc(page, "nav", null).then(onNavSnapshot)
+      ]).catch(function (err) {
+        showError("shared brief edits could not be loaded: " + String(err.message || err));
+      }).then(function () {
+        // Set only now: until the page is drawn, a snapshot is just
+        // recorded (`applyNavServerDoc` draws nothing without it).
+        editsPage = page;
+        render(page);
+        window.setInterval(pollEdits, EDIT_POLL_INTERVAL_MS);
+        return page;
+      });
+    })
     .catch(function (err) {
       document.getElementById("mission-key").textContent = "No brief available";
       showError(String(err.message || err));
     });
+}
+
+// One poll of both documents. A poll still waiting is not doubled up;
+// a failed one is simply tried again next time (a LAN hiccup).
+var editsPollInFlight = false;
+function pollEdits() {
+  if (!editsPage || editsPollInFlight) { return; }
+  editsPollInFlight = true;
+  Promise.all([
+    fetchEditsDoc(editsPage, "brief", briefRevision).then(onBriefSnapshot),
+    fetchEditsDoc(editsPage, "nav", navRevision).then(onNavSnapshot)
+  ]).catch(function () {
+    // next tick
+  }).then(function () {
+    editsPollInFlight = false;
+  });
 }
 
 // -- Floating Navigation plan (Map tab) --------------------------------
