@@ -307,3 +307,184 @@ raster-chart-viewer/ (the only subproject touched):
   matching the 4 new `fetchWithTimeout` cases; all 4 confirmed individually by name in `-v`-style
   output, not just by count)
 - `node --check` on every changed `.js`/`.mjs` file (`static/drawing.js`): pass
+
+### RC-B14 fix (Security change request, 2026-12-15)
+
+**Disagreement between the two reviews, resolved by measuring.** Security's narrative blamed the
+per-write deep copy (`_copy_layer` over every layer); Performance had already measured that copy
+at ~3 ms and the two serialization steps (`to_wire()` ~154 ms, `json.dumps` ~216 ms at ~380k
+points) as the real dominant cost. Both are real and both needed fixing — fixing only the copy (as
+Security's own "Recommended fix" literally says) would have left the larger cost untouched;
+Performance's own mitigation sketch ("cache each layer's own serialized wire representation") is
+what actually closes the gap. `mission_layers.py`:
+
+1. **Copy only the layer(s) a batch's ops name** (`_copy_layer_if_targeted`, called once per `raw_op`
+   before `_apply_one_op`, keyed by that op's own `layerId`; `copied_ids` bounds it to at most once
+   per distinct layer per batch). `apply_ops` now builds `working` as a shallow `list(self._layers)`
+   instead of `[_copy_layer(layer) for layer in self._layers]`. The batch's existing
+   try-then-commit atomicity is unchanged: a failed batch's mutations live only in the discarded
+   `working` list, never reach `self._layers`, and the layer(s) copied into `working` are always
+   fresh objects (`_copy_layer` never carries over a cache).
+2. **Cache each layer's own serialized JSON text.** `Layer` gained `wire_json()` — `json.dumps(self.to_wire())`,
+   computed once and cached on the object (`_wire_json`, `init=False`/`compare=False`/`repr=False`,
+   so it is not part of the dataclass's own equality or the wire shape). The cache is invalidated
+   "for free": a `Layer(...)` constructor call (including inside `_copy_layer`) always starts
+   uncached, and copy-on-write (1) only ever replaces a layer's identity when its content changes
+   — so an untouched layer's cached text survives across every write and poll until it is next
+   named by a batch.
+3. **Assemble the whole document's JSON by joining cached per-layer text**, not by re-running
+   `json.dumps` over the whole nested structure. New module function `_document_json(revision,
+   layers)`: `', '.join(layer.wire_json() for layer in layers)` wrapped in the same
+   `'{"revision": ..., "layers": [...]}'` literal `json.dumps` would produce for the equivalent
+   dict — verified byte-identical (`test_document_json_matches_json_dumps`, and directly in
+   Python: `json.dumps(d) == manual_assembly` for a two-layer, eraser-stroke document). `_persist`
+   now writes `_document_json(self._revision, self._layers)` instead of
+   `json.dumps({"revision": ..., "layers": [l.to_wire() for l in self._layers]})` — same bytes to
+   disk, cheaper to produce.
+4. **The GET poll gets the same treatment.** New `MissionLayerStore.snapshot_since_json(since)` —
+   same contract as the existing `snapshot_since` (kept, dict-returning, used by tests and as the
+   pure/testable form) but pre-serialized, using `_document_json` for the changed-document case.
+   `server.py`'s `_handle_get_mission_layers` now calls it and writes the result through a new
+   `_respond_json_raw(status, json_text)` (same wire shape as `_respond_json`, skips the second
+   `json.dumps` pass). This is the half of `[[RC-B14]]`'s cost Performance's own review separately
+   flagged ("151 ms serialize" on a full-doc poll) that Security's narrower fix would not have
+   touched.
+
+**File format and wire shape: unchanged, verified, not merely argued.**
+`test_document_json_matches_json_dumps` and `test_persisted_file_bytes_equal_document_json` both
+assert equality against a plain `json.dumps` of the equivalent structure, so a future change to
+either assembly path that silently diverges (e.g. a different key order or separator) fails these
+tests rather than corrupting a stored mission document or a client's parse.
+
+**Counterfactual run** (this role's own standing practice, since several of the new assertions are
+negative-space — "the cache is reused", "the unrelated layer is untouched"): temporarily made
+`_copy_layer_if_targeted` copy every layer in `working` unconditionally (the pre-fix behaviour,
+reconstructed) — `test_apply_ops_leaves_unrelated_layer_object_and_cache_untouched` and
+`test_apply_ops_changed_layer_is_what_get_and_disk_return_unrelated_unchanged` went red exactly on
+the `is`-identity assertions (an unrelated layer was no longer the same object), nothing else;
+`test_apply_ops_rejected_batch_changes_nothing_including_cache` stayed green, correctly, since that
+test's own discriminator is atomicity-on-failure, not copy scope. Separately, changed
+`_document_json`'s join separator from `", "` to `","` — `test_document_json_matches_json_dumps`
+went red on exactly the character the separator controls. Restored both by hand and confirmed
+`shasum src/raster_chart_viewer/mission_layers.py` matched the pre-perturbation hash before
+re-running the suite clean.
+
+#### Measurement
+
+Script (not committed — a one-off benchmark, not a testing aid kept for reuse; command and full
+source below for reproducibility):
+
+```
+raster-chart-viewer/.venv/bin/python -I /tmp/.../bench_rc_b14.py
+```
+
+Method: for each scale, build a `MissionLayerStore` with one heavy layer (direct list
+construction, bypassing `apply_ops`'s own per-op overhead so building the fixture doesn't itself
+pay the cost under test), call `_persist()` once to establish the on-disk file, then measure:
+- **BEFORE** — the old cost, reconstructed from the exact same building blocks the old code called
+  unconditionally over every layer (`_copy_layer` is unchanged; `Layer.to_wire()` is unchanged):
+  `[_copy_layer(l) for l in store._layers]` then `json.dumps({"revision": ..., "layers": [l.to_wire()
+  for l in working]})`, timed as one unit.
+- **AFTER** — one real `store.apply_ops([op])` call naming a *different*, empty, untouched sibling
+  layer, matching Security's own reproduction methodology exactly (median of 15 trials, since disk
+  `os.replace` time is noisy on this filesystem).
+
+| scale | before | after (median of 15) | speedup |
+|---|---|---|---|
+| 2,000 strokes x 200 points = 400k pts (Security's own reproduction scale) | 235.9 ms | 21.3 ms | ~11x |
+| 300 strokes x ~1,267 points ≈ 380k pts (Performance's table) | 222.7 ms | 21.2 ms | ~11x |
+| 300 strokes x 2,500 points = 750k pts (Performance's table) | 458.3 ms | 50.2 ms | ~9x |
+
+`cProfile` on the 2,000x200 scale's `apply_ops` call (5 trials) attributes the remaining ~15-20 ms
+almost entirely to disk I/O, not CPU: `posix.replace` ~13 ms/call, `write_text` ~4.6 ms/call,
+`_document_json` ~1.8 ms/call (`wire_json()` cache hits for the untouched heavy layer, confirmed by
+the same profile showing no time in `Layer.to_wire()`/`json.dumps` for that layer). This matches
+Performance's own prior breakdown ("`write_text` + `os.replace` 8 ms" at a similar scale) and is a
+pre-existing, bounded-by-file-size cost already present in the old `_persist`, not something this
+fix introduces or could remove without changing the atomic-write contract.
+
+Full benchmark script, for reproducibility:
+
+```python
+"""RC-B14 before/after measurement. Run:
+raster-chart-viewer/.venv/bin/python -I bench_rc_b14.py"""
+from __future__ import annotations
+import json, sys, time
+from pathlib import Path
+
+sys.path.insert(0, "<raster-chart-viewer>/src")
+from raster_chart_viewer.mission_layers import (
+    FIRST_LAYER_ID, Layer, MissionLayerStore, Stroke, _copy_layer,
+)
+
+def build_store(tmp_dir, strokes, points_per_stroke):
+    store = MissionLayerStore("aaaaaaaaaaaa", tmp_dir / "mission-layers-aaaaaaaaaaaa.json")
+    layer = Layer(id=FIRST_LAYER_ID, name="Layer 1")
+    pts = [(float(i), float(i) * 0.5) for i in range(points_per_stroke)]
+    for i in range(strokes):
+        layer.strokes.append(Stroke(id=f"S{i}", color="red", points=list(pts)))
+    store._layers = [layer]
+    store._revision = 1
+    store._persist()
+    return store
+
+def before_cost(store):
+    t0 = time.perf_counter()
+    working = [_copy_layer(layer) for layer in store._layers]
+    json.dumps({"revision": store._revision, "layers": [l.to_wire() for l in working]})
+    return time.perf_counter() - t0
+
+def after_cost(store, trials=15):
+    store.apply_ops([{"op": "add_layer", "layerId": "SIDE", "name": "Side"}])
+    times = []
+    for i in range(trials):
+        t0 = time.perf_counter()
+        store.apply_ops([{"op": "rename_layer", "layerId": "SIDE", "name": f"Side {i}"}])
+        times.append(time.perf_counter() - t0)
+    return times
+
+# run_scale(...) builds a store at a given (strokes, points_per_stroke), prints
+# before_cost() and the median of after_cost()'s trials, for each of the three
+# scales in the table above -- see plans/kneeboard-sync/implementation.md.
+```
+
+### Files Changed (RC-B14 fix)
+
+- `raster-chart-viewer/src/raster_chart_viewer/mission_layers.py` — `Layer` gained `_wire_json`
+  (cache field) and `wire_json()`; new `_copy_layer_if_targeted` and `_document_json`; `apply_ops`
+  copies only named layers; `_persist` and new `snapshot_since_json` use `_document_json`.
+- `raster-chart-viewer/src/raster_chart_viewer/server.py` — `_handle_get_mission_layers` calls
+  `snapshot_since_json` + new `_respond_json_raw` instead of `snapshot_since` + `_respond_json`.
+- `raster-chart-viewer/tests/test_mission_layers.py` — 6 new tests (below).
+- `raster-chart-viewer/ROADMAP/RC-B14.md`, `raster-chart-viewer/ROADMAP/raster-chart-viewer-roadmap.md`
+  — marked done, fix/measurement summary appended.
+
+### Tests Added (RC-B14 fix)
+
+- `test_document_json_matches_json_dumps` — `_document_json`'s string-join assembly is
+  byte-identical to `json.dumps` of the equivalent structure (multi-layer, eraser `widthPx`
+  included), the safety property the whole caching scheme depends on.
+- `test_persisted_file_bytes_equal_document_json` — the on-disk file's bytes equal both
+  `_document_json`'s output and a plain `json.dumps` — file format unchanged.
+- `test_snapshot_since_json_matches_document_json_and_snapshot_since` — the new raw-JSON GET path
+  carries the same information as the old dict-returning `snapshot_since`, both for a changed
+  document and for the unchanged-revision cheap path.
+- `test_apply_ops_leaves_unrelated_layer_object_and_cache_untouched` — a batch naming only one
+  layer never copies or invalidates a sibling layer's cache (object-identity and cached-string
+  identity, not just equal content).
+- `test_apply_ops_changed_layer_is_what_get_and_disk_return_unrelated_unchanged` — a changed
+  layer's new content is what both the GET snapshot and the on-disk file show; the unrelated layer
+  in the same document is untouched in both places.
+- `test_apply_ops_rejected_batch_changes_nothing_including_cache` — a batch that fails partway
+  through leaves `self._layers`'s own live `Layer` object (and its cache) completely untouched,
+  including when the first op in the failing batch would have mutated that same layer.
+
+### Checks (RC-B14 fix)
+
+raster-chart-viewer/ (the only subproject touched):
+- `ruff format --check`: pass (70 files already formatted)
+- `ruff check`: pass (All checks passed!)
+- `mypy src` (run from inside the subproject): pass (Success: no issues found in 15 source files)
+- `pytest tests -q`: pass (452 passed, 2 skipped — +6 over the prior round's 446, matching the 6
+  new tests exactly; all 6 confirmed individually by name in `-v` output)
+- `node --test tests/js/*.test.mjs`: pass (356 passed — unchanged, no JS touched by this fix)

@@ -204,6 +204,13 @@ class Layer:
     name: str
     visible: bool = True
     strokes: list[Stroke] = field(default_factory=list)
+    #: This layer's own `json.dumps(to_wire())`, computed once and
+    #: reused by `wire_json()` below (`[[RC-B14]]`) -- not part of the
+    #: wire shape or this dataclass's own equality (`init=False`,
+    #: `compare=False`), so a `Layer(...)` constructor call anywhere
+    #: in this module (including `_copy_layer`) always starts
+    #: uncached.
+    _wire_json: str | None = field(default=None, init=False, repr=False, compare=False)
 
     def to_wire(self) -> dict[str, Any]:
         return {
@@ -213,10 +220,29 @@ class Layer:
             "strokes": [s.to_wire() for s in self.strokes],
         }
 
+    def wire_json(self) -> str:
+        """`json.dumps(self.to_wire())`, cached on this object and
+        reused across every call until this `Layer` is replaced by a
+        fresh copy -- which happens exactly when its own content
+        changes (`apply_ops`'s copy-on-write, via `_copy_layer`, never
+        carries over a source layer's cache). Lets `_document_json`
+        rebuild the whole document's JSON text in O(changed layers),
+        not O(document), on every write and poll (`[[RC-B14]]`)."""
+        cached = self._wire_json
+        if cached is None:
+            cached = json.dumps(self.to_wire())
+            self._wire_json = cached
+        return cached
+
 
 def _copy_layer(layer: Layer) -> Layer:
     """A deep-enough copy for a batch's try-then-commit: a failed batch
-    must never leave a partial mutation on the live document."""
+    must never leave a partial mutation on one of `self._layers`'s own
+    live `Layer` objects. `apply_ops` now calls this only for the
+    layer(s) a batch's own ops actually name, not for every layer in
+    the document (`[[RC-B14]]`'s required fix) -- the result is always
+    a fresh, uncached `Layer`, so a change to this layer's content
+    never looks like a cache hit on the one it was copied from."""
     return Layer(
         id=layer.id,
         name=layer.name,
@@ -226,6 +252,45 @@ def _copy_layer(layer: Layer) -> Layer:
             for s in layer.strokes
         ],
     )
+
+
+def _copy_layer_if_targeted(
+    working: list[Layer], raw_op: Any, copied_ids: set[str]
+) -> None:
+    """Copy-on-write for `apply_ops`: before a handler may mutate the
+    layer `raw_op` names in place (rename, visibility, add/delete
+    stroke -- or, harmlessly, a handler that only repositions the
+    list, such as move/delete/add_layer), swap in a fresh copy of
+    that one layer so a failed batch can never leave a partial
+    mutation on a `Layer` object `self._layers` still shares. Copies
+    at most once per distinct layer id per batch (`copied_ids`), so
+    the cost is O(the batch's own distinct layers), never O(document)
+    -- `[[RC-B14]]`. A `raw_op` that is not a dict, or names no
+    existing layer (a fresh `add_layer`'s own id, or garbage an
+    `_apply_one_op` will reject anyway), is left alone; validation
+    stays `_apply_one_op`'s job."""
+    layer_id = raw_op.get("layerId") if isinstance(raw_op, dict) else None
+    if not isinstance(layer_id, str) or layer_id in copied_ids:
+        return
+    index = _layer_index(working, layer_id)
+    if index is None:
+        return
+    working[index] = _copy_layer(working[index])
+    copied_ids.add(layer_id)
+
+
+def _document_json(revision: int, layers: list[Layer]) -> str:
+    """Byte-identical to
+    `json.dumps({"revision": revision, "layers": [l.to_wire() for l in layers]})`
+    (`test_document_json_matches_json_dumps`), built by joining each
+    layer's own cached `wire_json()` instead of re-serializing every
+    point on every call. An unchanged layer's JSON text is reused
+    across every write and poll until it is next copied by
+    `apply_ops`'s copy-on-write, so both `_persist` and the GET poll's
+    full-document response (`snapshot_since_json`) cost O(changed
+    layers) plus this cheap string join, not O(document) (`[[RC-B14]]`)."""
+    layers_json = ", ".join(layer.wire_json() for layer in layers)
+    return f'{{"revision": {revision}, "layers": [{layers_json}]}}'
 
 
 def fresh_layers_document() -> dict[str, Any]:
@@ -458,7 +523,10 @@ class MissionLayerStore:
 
     def snapshot_since(self, since: Any) -> dict[str, Any]:
         """`{"revision": n}` only when `since` already names the
-        current revision; otherwise the whole current document."""
+        current revision; otherwise the whole current document, as a
+        plain dict (correctness-testing/internal use; `server.py`'s
+        own GET route takes `snapshot_since_json` below instead, to
+        avoid a second `json.dumps` pass over a large document)."""
         with self._lock:
             if _is_finite_number(since) and int(since) == self._revision:
                 return {"revision": self._revision}
@@ -467,12 +535,32 @@ class MissionLayerStore:
                 "layers": [layer.to_wire() for layer in self._layers],
             }
 
+    def snapshot_since_json(self, since: Any) -> str:
+        """Same contract as `snapshot_since`, pre-serialized: the
+        exact JSON text `server.py`'s GET route writes to the wire
+        directly. Reuses each layer's own cached `wire_json()`
+        (`_document_json`), so building this costs O(changed layers),
+        not O(document) -- the GET-poll half of `[[RC-B14]]`'s
+        measured cost, alongside `apply_ops`'s own write-side fix
+        below."""
+        with self._lock:
+            if _is_finite_number(since) and int(since) == self._revision:
+                return f'{{"revision": {self._revision}}}'
+            return _document_json(self._revision, self._layers)
+
     def apply_ops(self, raw_ops: Any) -> int:
         """Applies every op in `raw_ops` atomically: one bad op (or one
         that would overflow a bound) stores none of the batch and
         raises `OpsError` carrying `op_index` (mirrors
         `sheets.SheetStore.add_marks`'s own "a failure on item N stores
-        none" contract). Returns the new revision on success."""
+        none" contract). Returns the new revision on success.
+
+        Copies only the layer(s) the batch's own ops actually name
+        (`_copy_layer_if_targeted`), not every layer in the document --
+        `[[RC-B14]]`'s required fix: the previous whole-document deep
+        copy made every single-op write cost O(document size), 340-400
+        ms at ~380k points, reachable well inside this module's own
+        declared per-layer bounds."""
         if not isinstance(raw_ops, list):
             raise OpsError(422, "invalid_op", op_index=0, reason="ops must be a list")
         if len(raw_ops) == 0:
@@ -487,11 +575,13 @@ class MissionLayerStore:
                 reason=f"at most {MAX_OPS_PER_BATCH} ops per batch",
             )
         with self._lock:
-            working = [_copy_layer(layer) for layer in self._layers]
+            working = list(self._layers)
             if not working:
                 working = [Layer(id=FIRST_LAYER_ID, name=FIRST_LAYER_NAME)]
+            copied_ids: set[str] = set()
             for index, raw_op in enumerate(raw_ops):
                 try:
+                    _copy_layer_if_targeted(working, raw_op, copied_ids)
                     _apply_one_op(working, raw_op)
                 except OpsError as exc:
                     exc.extra["op_index"] = index
@@ -504,13 +594,17 @@ class MissionLayerStore:
     # --- persistence -----------------------------------------------------
 
     def _persist(self) -> None:
-        payload = {
-            "revision": self._revision,
-            "layers": [layer.to_wire() for layer in self._layers],
-        }
+        # `_document_json`, not a fresh `json.dumps` over every layer's
+        # every point -- this is the write side of [[RC-B14]]'s fix:
+        # an unchanged layer's JSON text is reused from its own cache,
+        # so this call costs O(changed layers), not O(document). File
+        # format/on-disk bytes are unchanged (`_document_json`'s own
+        # docstring; `test_document_json_matches_json_dumps`).
         self._state_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = self._state_path.with_suffix(self._state_path.suffix + ".tmp")
-        tmp_path.write_text(json.dumps(payload), encoding="utf-8")
+        tmp_path.write_text(
+            _document_json(self._revision, self._layers), encoding="utf-8"
+        )
         os.replace(tmp_path, self._state_path)
 
     def _load(self) -> None:

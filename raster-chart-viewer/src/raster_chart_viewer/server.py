@@ -891,7 +891,13 @@ def _make_handler(
                 since = int(since_values[0])
             except (ValueError, IndexError):
                 since = 0
-            self._respond_json(200, store.snapshot_since(since))
+            # `snapshot_since_json`, not `snapshot_since` + `_respond_json`'s
+            # own `json.dumps` -- the full document is already
+            # serialized text here (each layer's own cached
+            # `wire_json()`), so this response costs O(changed
+            # layers), not O(document), on the poll that sees a
+            # revision change (`[[RC-B14]]`).
+            self._respond_json_raw(200, store.snapshot_since_json(since))
 
         def _handle_post_mission_ops(self, key: str) -> None:
             if not is_valid_mission_key(key):
@@ -946,6 +952,20 @@ def _make_handler(
 
         def _respond_json(self, status: int, body: Any) -> None:
             payload = json.dumps(body).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def _respond_json_raw(self, status: int, json_text: str) -> None:
+            """Same wire shape as `_respond_json`, but `json_text` is
+            already-serialized JSON text -- skips a second `json.dumps`
+            pass over a payload that can be large (the mission-layers
+            GET route's full-document response,
+            `mission_layers.MissionLayerStore.snapshot_since_json`,
+            `[[RC-B14]]`)."""
+            payload = json_text.encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))

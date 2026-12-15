@@ -14,6 +14,7 @@ from raster_chart_viewer.mission_layers import (
     STROKE_WIDTH_PX_MAX,
     MissionLayerStore,
     OpsError,
+    _document_json,
     fresh_layers_document,
     is_valid_mission_key,
 )
@@ -590,3 +591,205 @@ def test_load_drops_malformed_layers_and_strokes(tmp_path: Path) -> None:
     layers = store.snapshot_since(0)["layers"]
     assert len(layers) == 1
     assert [s["id"] for s in layers[0]["strokes"]] == ["S1"]
+
+
+# --- RC-B14: copy-on-write + per-layer wire-JSON cache ----------------------
+
+
+def test_document_json_matches_json_dumps(tmp_path: Path) -> None:
+    """`_document_json`'s manual string-join assembly (used by
+    `_persist` and `snapshot_since_json`) must produce the exact same
+    bytes `json.dumps` would for the same structure -- reusing a
+    layer's cached `wire_json()` instead of re-serializing the whole
+    document is only safe if the two never diverge."""
+    store = _store(tmp_path)
+    store.apply_ops(
+        [
+            _add_stroke_op(stroke_id="S1"),
+            {"op": "add_layer", "layerId": "L2", "name": "Second"},
+            {
+                "op": "add_stroke",
+                "layerId": "L2",
+                "strokeId": "S2",
+                "color": "eraser",
+                "points": [[0.0, 0.0], [1.0, 1.0]],
+                "widthPx": 42.0,
+            },
+            {"op": "set_layer_visible", "layerId": "L2", "visible": False},
+        ]
+    )
+    expected = json.dumps(
+        {
+            "revision": store.revision,
+            "layers": [layer.to_wire() for layer in store._layers],
+        }
+    )
+    assert _document_json(store.revision, store._layers) == expected
+
+
+def test_persisted_file_bytes_equal_document_json(tmp_path: Path) -> None:
+    """The on-disk file's bytes (`_persist`) are exactly
+    `_document_json`'s output, and exactly what plain `json.dumps`
+    would have written before this fix -- the file format is
+    unchanged by caching per-layer JSON instead of rebuilding it."""
+    store = _store(tmp_path)
+    store.apply_ops([_add_stroke_op(stroke_id="S1")])
+    on_disk_text = (tmp_path / f"mission-layers-{_KEY}.json").read_text(
+        encoding="utf-8"
+    )
+    assert on_disk_text == _document_json(store.revision, store._layers)
+    assert on_disk_text == json.dumps(
+        {
+            "revision": store.revision,
+            "layers": [layer.to_wire() for layer in store._layers],
+        }
+    )
+
+
+def test_snapshot_since_json_matches_document_json_and_snapshot_since(
+    tmp_path: Path,
+) -> None:
+    """`snapshot_since_json` (what `server.py`'s GET route now sends
+    raw) must carry exactly the same information as the older
+    dict-returning `snapshot_since`, for both the changed-document and
+    unchanged-revision cases."""
+    store = _store(tmp_path)
+    store.apply_ops([_add_stroke_op(stroke_id="S1")])
+
+    assert store.snapshot_since_json(0) == _document_json(store.revision, store._layers)
+    assert json.loads(store.snapshot_since_json(0)) == store.snapshot_since(0)
+
+    assert (
+        store.snapshot_since_json(store.revision) == f'{{"revision": {store.revision}}}'
+    )
+    assert store.snapshot_since_json(store.revision) == json.dumps(
+        store.snapshot_since(store.revision)
+    )
+
+
+def test_apply_ops_leaves_unrelated_layer_object_and_cache_untouched(
+    tmp_path: Path,
+) -> None:
+    """Copy-on-write (`_copy_layer_if_targeted`) must only replace the
+    layer(s) a batch's own ops name. An untouched layer must stay the
+    exact same `Layer` object -- not merely equal content -- so its
+    cached `wire_json()` is reused rather than recomputed on the next
+    write (`[[RC-B14]]`'s O(batch), not O(document), cost claim)."""
+    store = _store(tmp_path)
+    store.apply_ops(
+        [
+            _add_stroke_op(stroke_id="S1"),
+            {"op": "add_layer", "layerId": "L2", "name": "Second"},
+        ]
+    )
+    untouched = next(layer for layer in store._layers if layer.id == FIRST_LAYER_ID)
+    cached_before = untouched.wire_json()  # populate the cache
+
+    # This batch only names L2 -- L1 must never be copied or have its
+    # cache invalidated.
+    store.apply_ops(
+        [
+            {
+                "op": "add_stroke",
+                "layerId": "L2",
+                "strokeId": "S2",
+                "color": "blue",
+                "points": [[5.0, 6.0]],
+            }
+        ]
+    )
+
+    still_there = next(layer for layer in store._layers if layer.id == FIRST_LAYER_ID)
+    assert still_there is untouched
+    assert still_there.wire_json() is cached_before  # same cached string, not rebuilt
+    assert json.loads(cached_before)["strokes"][0]["id"] == "S1"
+
+
+def test_apply_ops_changed_layer_is_what_get_and_disk_return_unrelated_unchanged(
+    tmp_path: Path,
+) -> None:
+    """A changed layer's new content is what both the GET snapshot and
+    the on-disk file show; an unrelated layer in the same document is
+    neither recomputed (same cached `wire_json()` object) nor altered
+    on disk."""
+    store = _store(tmp_path)
+    store.apply_ops(
+        [
+            _add_stroke_op(stroke_id="S1"),
+            {"op": "add_layer", "layerId": "L2", "name": "Second"},
+            {
+                "op": "add_stroke",
+                "layerId": "L2",
+                "strokeId": "S2",
+                "color": "blue",
+                "points": [[1.0, 1.0]],
+            },
+        ]
+    )
+    unrelated = next(layer for layer in store._layers if layer.id == "L2")
+    unrelated_cached = unrelated.wire_json()
+
+    # Only L1 changes in this batch.
+    store.apply_ops(
+        [
+            {
+                "op": "add_stroke",
+                "layerId": FIRST_LAYER_ID,
+                "strokeId": "S3",
+                "color": "black",
+                "points": [[9.0, 9.0]],
+            }
+        ]
+    )
+
+    still_unrelated = next(layer for layer in store._layers if layer.id == "L2")
+    assert still_unrelated is unrelated
+    assert still_unrelated.wire_json() is unrelated_cached
+
+    get_layers = json.loads(store.snapshot_since_json(0))["layers"]
+    l1 = next(layer for layer in get_layers if layer["id"] == FIRST_LAYER_ID)
+    assert [s["id"] for s in l1["strokes"]] == ["S1", "S3"]
+
+    on_disk = json.loads(
+        (tmp_path / f"mission-layers-{_KEY}.json").read_text(encoding="utf-8")
+    )
+    disk_l1 = next(
+        layer for layer in on_disk["layers"] if layer["id"] == FIRST_LAYER_ID
+    )
+    assert [s["id"] for s in disk_l1["strokes"]] == ["S1", "S3"]
+    disk_l2 = next(layer for layer in on_disk["layers"] if layer["id"] == "L2")
+    assert [s["id"] for s in disk_l2["strokes"]] == ["S2"]
+
+
+def test_apply_ops_rejected_batch_changes_nothing_including_cache(
+    tmp_path: Path,
+) -> None:
+    """A batch that fails partway through must leave `self._layers`'s
+    own live `Layer` object (and its cached `wire_json()`) completely
+    untouched -- the copy-on-write mutation happened only in the
+    discarded `working` list, mirroring the whole-document deep copy's
+    old atomicity guarantee at a per-layer cost instead."""
+    store = _store(tmp_path)
+    store.apply_ops([_add_stroke_op(stroke_id="S1")])
+    layer_before = next(layer for layer in store._layers if layer.id == FIRST_LAYER_ID)
+    cached_before = layer_before.wire_json()
+    revision_before = store.revision
+
+    bad_batch = [
+        _add_stroke_op(stroke_id="S2"),  # names the same layer, valid on its own
+        {"op": "rename_layer", "layerId": "does-not-exist", "name": "x"},
+    ]
+    try:
+        store.apply_ops(bad_batch)
+        raised = False
+    except OpsError:
+        raised = True
+    assert raised
+
+    layer_after = next(layer for layer in store._layers if layer.id == FIRST_LAYER_ID)
+    assert layer_after is layer_before
+    assert layer_after.wire_json() is cached_before
+    assert store.revision == revision_before
+    assert json.loads(cached_before)["strokes"] == [
+        {"id": "S1", "color": "red", "points": [[1.0, 2.0], [3.0, 4.0]]}
+    ]

@@ -49,4 +49,5 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
 - [[RC-B13]] — No cap on the number of distinct mission keys a store/file gets created for
   (Security deep analysis, 2026-12-15; low-medium risk, not a blocker)
 - [[RC-B14]] — `apply_ops` deep-copies the whole mission document on every write, reachable within
-  the document's own stated bounds (Security deep analysis, 2026-12-15; Required Fix)
+  the document's own stated bounds (Security deep analysis, 2026-12-15; Required Fix) — **FIXED**
+  2026-12-15

@@ -1,10 +1,10 @@
 # RC-B14 — `apply_ops` deep-copies the whole mission document on every write, reachable within the document's own stated bounds
 
-- [ ] **RC-B14 — `MissionLayerStore.apply_ops` copies every layer's every stroke and every point
+- [x] **RC-B14 — `MissionLayerStore.apply_ops` copies every layer's every stroke and every point
   on every single `POST .../ops` call, regardless of which layer or how few points the batch's own
   ops touch. The cost is `O(document size)` per write, not `O(batch size)`, and is measurably
   severe well inside the per-layer bounds the plan itself calls "generous" — not only at an
-  adversarial extreme.** #status/open
+  adversarial extreme.** #status/done
 
   **Found during Security deep analysis (Mode 2) of `raster-chart-viewer` RC-5 Stages 1-4,
   2026-12-15** (`plans/kneeboard-sync/security-review.md`, Required Fix). New in this batch:
@@ -52,3 +52,35 @@
   ops touch exactly one `layerId`), reverting just those on failure, rather than deep-copying every
   layer in the document; or track a per-layer, not whole-document, rollback. Either removes the
   `O(document size)` cost per write without changing the batch's own all-or-nothing contract.
+
+  **Fixed 2026-12-15.** `apply_ops` now copies only the layer(s) a batch's own ops name
+  (`_copy_layer_if_targeted`, at most once per distinct layer id per batch) instead of every layer
+  in the document — Security's own recommended fix. Measuring the copy alone left Performance's own
+  dominant cost untouched (`to_wire()`+`json.dumps` over every point, every write and every GET poll
+  that sees a change), so each `Layer` now also caches its own `json.dumps(to_wire())`
+  (`wire_json()`), invalidated for free the moment a layer is replaced by a fresh copy (never
+  carried over from the layer it was copied from); `_document_json` assembles the whole document's
+  JSON text by joining each layer's cached text, verified byte-identical to a plain
+  `json.dumps` of the same structure (`test_document_json_matches_json_dumps`). `_persist` and the
+  new `snapshot_since_json` (what `server.py`'s GET route now sends raw, via a new
+  `_respond_json_raw`, skipping a second `json.dumps` pass) both use it, so a write/poll now costs
+  O(changed layers) + a cheap string join, not O(document). File format and wire shape are
+  unchanged (same test).
+
+  Measured (`raster-chart-viewer/.venv/bin/python -I <bench script>`, scratch state dirs, never the
+  live server; "before" is the old cost reconstructed from the still-present, unchanged building
+  blocks the old code called over every layer unconditionally — `_copy_layer` + `to_wire()` +
+  `json.dumps`; "after" is one real `apply_ops` call naming a different, untouched sibling layer,
+  median of 15 trials, same methodology as this entry's own reproduction):
+
+  | scale | before | after (median) | speedup |
+  |---|---|---|---|
+  | 2,000 strokes x 200 points (400k pts, this entry's own reproduction scale) | 235.9 ms | 21.3 ms | ~11x |
+  | 300 strokes x ~1,267 points (~380k pts, performance review's table) | 222.7 ms | 21.2 ms | ~11x |
+  | 300 strokes x 2,500 points (~750k pts, performance review's table) | 458.3 ms | 50.2 ms | ~9x |
+
+  The remaining cost is disk I/O (`write_text` + `os.replace`, confirmed by `cProfile`:
+  `_document_json` itself is 1-2 ms at these scales, `os.replace` ~10-13 ms), not CPU-bound
+  serialization — bounded by file size, not by how much of the document changed, and already present
+  (unmeasured) in the pre-fix code's own `_persist`. Full measurement script and command in
+  `plans/kneeboard-sync/implementation.md`'s "RC-B14 fix" section.
