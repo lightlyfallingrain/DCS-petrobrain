@@ -53,7 +53,37 @@ delay / `wait_s`, conditions read from a one-shot DCS readback at run start, wai
 - **Custom triggers (`fire` from Lua): later stage**, not this slice — but the design should not
   block it.
 
-## Still open, for goal-aligner / architect
+## Second round — answers to `alignment.md` Q1–Q8, verbatim (2026-12-15)
+
+Defaults stated to the user and not objected to: Q6 several latched switches in one instant is fine;
+Q7 several rules on one trigger run in file-name order, then declaration order; params can be
+*unknown* and never fall back to a guessed default; rule files reload **before** `mission-start`
+fires; Q8 `effector.get` is later.
+
+- **Gap today:** *"Gap today - known. The pilot/copilot seat detection logic itself is new, so the
+  gap is as well."*
+- **Q1 momentary buttons:** *"1 - A"* — a rule can **run a table**.
+- **Q2 table and rule write the same switch on one trigger:** *"2 - OK"* — the offline rule check
+  flags it before flight.
+- **Q3 switch matrix:** *"operator seat does have a stick, player (and Petrovich) can fly from
+  operator seat."* The draft matrix's "operator seat, player flies: n/a" cell was wrong.
+- **Q5 mode 2:** *"Mode 2 - DCS handles it, we ignore."* Rules are two-way on who flies: player or
+  Petrovich on the axes (mode 1). Mode 2 is not a case a switch rule needs to branch on.
+- **Which switches DCS changes on a seat swap:** *"I will test and handle, I'll update the rules."*
+  The user owns the rule content; this slice supplies the mechanism, and ships at most the rules
+  needed to replace what the tables do today.
+- **Running a table from a rule:**
+
+  > *"An idea: since the table handling code exists, could that be modified to be called from lua
+  > rules? That way gaining the table handling behaviour fairly easily?"*
+
+  Yes — and `BL-B95` already says *"Switch checklists stay as BL-B90 tables, which a script can
+  run."* A `sequence.run(<name>)`-style action starts an existing table as a queued, timed run
+  through the same engine (self-check, readback, wait rows, `says`, step delay). A table may then
+  omit `run-on-trigger` and be callable only. Rules decide *when/which*; tables stay the checklists.
+  This is the answer to the maintenance concern: one mechanism per job, not two competing.
+
+## Still open, for goal-aligner / architect (first round — resolved above)
 
 - Run order when a table and a rule bind the same trigger (and among several rules).
 - Spacing of several `effector.write`s from one handler: today they would all be queued in one poll;
