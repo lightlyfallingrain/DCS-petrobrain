@@ -7,12 +7,12 @@ Branch: `feature/mi-b13-draw-allied` · worktree `/Users/sg/Code/DCS-petrobrain-
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | done (aligners skipped: no Petrovich behaviour) | plan.md |
-| 2 Implement/Debug + review | not started | |
+| 2 Implement/Debug + review | done, APPROVED (self-review) | implementation.md, review.md |
 | 3 Perf + security | not started | |
 | 4 DoD + merge | not started | |
 
 ## Next action
-Implementer, Stage 1.
+Segment 3: Performance Reviewer → performance.md, Security (Mode 2) → security-review.md.
 
 ## User decisions this session
 - Request verbatim in plan.md (2026-12-15).
