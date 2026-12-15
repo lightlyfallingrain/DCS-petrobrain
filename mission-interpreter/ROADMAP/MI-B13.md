@@ -9,7 +9,7 @@ DCS World video game add-on (Mi-24P), single-player; nothing here touches real h
   Filed 2026-12-15 from the user's request (verbatim in `plans/mi-b13-draw-allied/plan.md`).
   Builds on [[MI-B10]] (the nav plan's "Draw on map").
 
-  **Done 2026-12-15** (`feature/mi-b13-draw-allied`, merge hash below; `plans/mi-b13-draw-allied/`).
+  **Done 2026-12-15** (`feature/mi-b13-draw-allied`, merged `7067776a`; `plans/mi-b13-draw-allied/`).
   One "Draw on map" button under the Allied operations card (U1) → `POST /missions/{key}/draw-allied`
   → "allied flights" (one line per listed flight's route, U2; single-point flights skipped) and
   "allied ground" (1 km circle per listed group), red/blue by own coalition, black when neutral or
