@@ -51,8 +51,8 @@ def _fit() -> ChartFit:
     )
 
 
-def _store(tmp_path: Path, name: str = "Syria") -> SheetStore:
-    return SheetStore(name, _fit(), tmp_path / f"hq-sheets-{name}.json")
+def _store(tmp_path: Path, key: str = "Syria", terrain: str = "Syria") -> SheetStore:
+    return SheetStore(key, terrain, _fit(), tmp_path / f"hq-sheets-{key}.json")
 
 
 def _circle(x: float = 100.0, y: float = 200.0, **extra: object) -> dict[str, object]:
@@ -324,7 +324,9 @@ def _two_piece_fit() -> ChartFit:
 
 
 def test_add_marks_polyline_gains_a_split_point_at_a_piece_seam(tmp_path: Path) -> None:
-    store = SheetStore("Syria", _two_piece_fit(), tmp_path / "hq-sheets-seam.json")
+    store = SheetStore(
+        "Syria", "Syria", _two_piece_fit(), tmp_path / "hq-sheets-seam.json"
+    )
     sheet = store.create_draft("Route")
     store.add_marks(
         sheet.id,
@@ -341,7 +343,9 @@ def test_add_marks_polyline_gains_a_split_point_at_a_piece_seam(tmp_path: Path) 
 def test_add_marks_polyline_within_one_piece_gains_no_split_point(
     tmp_path: Path,
 ) -> None:
-    store = SheetStore("Syria", _two_piece_fit(), tmp_path / "hq-sheets-noseam.json")
+    store = SheetStore(
+        "Syria", "Syria", _two_piece_fit(), tmp_path / "hq-sheets-noseam.json"
+    )
     sheet = store.create_draft("Route")
     store.add_marks(
         sheet.id,
@@ -380,7 +384,7 @@ def test_add_marks_polyline_too_many_points_after_seam_splitting(
         accept_median_m=42.0,
         accept_max_m=95.0,
     )
-    store = SheetStore("Syria", fit, tmp_path / "hq-sheets-overflow.json")
+    store = SheetStore("Syria", "Syria", fit, tmp_path / "hq-sheets-overflow.json")
     sheet = store.create_draft("Route")
     with pytest.raises(SheetError) as exc:
         store.add_marks(
@@ -564,7 +568,7 @@ def test_persistence_across_restart(tmp_path: Path) -> None:
     sheet_id = _publish_one(store)
     rev = store.revision
 
-    reloaded = SheetStore("Syria", _fit(), tmp_path / "hq-sheets-Syria.json")
+    reloaded = SheetStore("Syria", "Syria", _fit(), tmp_path / "hq-sheets-Syria.json")
     assert reloaded.revision == rev
     listing = reloaded.list_since(0)
     assert [s["id"] for s in listing["sheets"]] == [sheet_id]
@@ -620,7 +624,10 @@ def test_reload_off_chart_under_new_fit_falls_back_to_stored_px(
         f=0.0,
     )
     reloaded = SheetStore(
-        "Syria", _fit_with_piece(excluding_piece), tmp_path / "hq-sheets-Syria.json"
+        "Syria",
+        "Syria",
+        _fit_with_piece(excluding_piece),
+        tmp_path / "hq-sheets-Syria.json",
     )
     listing = reloaded.list_since(0)
     marks = listing["sheets"][0]["marks_px"]
@@ -650,7 +657,10 @@ def test_reload_on_chart_under_new_fit_recomputes_px(tmp_path: Path) -> None:
         f=0.0,
     )
     reloaded = SheetStore(
-        "Syria", _fit_with_piece(doubled_piece), tmp_path / "hq-sheets-Syria.json"
+        "Syria",
+        "Syria",
+        _fit_with_piece(doubled_piece),
+        tmp_path / "hq-sheets-Syria.json",
     )
     listing = reloaded.list_since(0)
     marks = listing["sheets"][0]["marks_px"]

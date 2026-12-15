@@ -280,7 +280,13 @@ def test_unknown_path_returns_404(running_server: RasterChartViewerServer) -> No
     assert status == 404
 
 
-# --- HQ chart layers (plan Stage 3) ---------------------------------------
+# --- HQ chart layers (plan Stage 3/4) -------------------------------------
+
+#: Mission short key used by every HQ-sheet test below -- any
+#: 12-lowercase-hex string is valid (RC-5: sheets are now keyed by
+#: mission, not terrain; `terrain` moves into the create request's
+#: own body, plan "Affected Modules", `server.py`).
+_KEY = "aaaaaaaaaaaa"
 
 
 def _circle_mark(x: float = 100.0, y: float = 200.0) -> dict[str, object]:
@@ -292,7 +298,10 @@ def test_create_sheet_unfitted_terrain_returns_409(
 ) -> None:
     # running_server (not hq_server) has no --fits-dir at all.
     status, body = _request(
-        running_server, "POST", "/api/v1/terrains/Syria/sheets", body={"name": "Route"}
+        running_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "Route", "terrain": "Syria"},
     )
     assert status == 409
     assert body["error"] == "terrain_not_fitted"
@@ -302,7 +311,10 @@ def test_create_sheet_unknown_terrain_returns_404(
     hq_server: RasterChartViewerServer,
 ) -> None:
     status, _body = _request(
-        hq_server, "POST", "/api/v1/terrains/Nowhere/sheets", body={"name": "Route"}
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "Route", "terrain": "Nowhere"},
     )
     assert status == 404
 
@@ -311,14 +323,17 @@ def test_full_create_marks_publish_poll_bin_cycle(
     hq_server: RasterChartViewerServer,
 ) -> None:
     status, created = _request(
-        hq_server, "POST", "/api/v1/terrains/Syria/sheets", body={"name": "Route 1"}
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "Route 1", "terrain": "Syria"},
     )
     assert status == 201
     assert created["state"] == "draft"
     assert created["fit"]["confidence"] == "provisional"
     sheet_id = created["sheet_id"]
 
-    status, poll_body = _get_json(hq_server, "/api/v1/terrains/Syria/sheets?since=0")
+    status, poll_body = _get_json(hq_server, f"/api/v1/missions/{_KEY}/sheets?since=0")
     assert poll_body["revision"] == 0  # not published yet -- invisible
 
     status, marks_resp = _request(
@@ -336,7 +351,7 @@ def test_full_create_marks_publish_poll_bin_cycle(
     assert status == 200
     assert publish_resp["state"] == "published"
 
-    status, body = _get_json(hq_server, "/api/v1/terrains/Syria/sheets?since=0")
+    status, body = _get_json(hq_server, f"/api/v1/missions/{_KEY}/sheets?since=0")
     assert body["revision"] == 1
     assert len(body["sheets"]) == 1
     assert body["sheets"][0]["id"] == sheet_id
@@ -344,21 +359,32 @@ def test_full_create_marks_publish_poll_bin_cycle(
     assert body["sheets"][0]["marks_px"][0]["at"] == [100.0, 200.0]
 
     # since=1 (the current revision): unchanged, no sheets array.
-    status, unchanged = _get_json(hq_server, "/api/v1/terrains/Syria/sheets?since=1")
+    status, unchanged = _get_json(hq_server, f"/api/v1/missions/{_KEY}/sheets?since=1")
     assert unchanged == {"revision": 1}
 
     status, bin_resp = _request(hq_server, "POST", f"/api/v1/sheets/{sheet_id}/bin")
     assert status == 200
     assert bin_resp["state"] == "binned"
 
-    status, after = _get_json(hq_server, "/api/v1/terrains/Syria/sheets?since=1")
+    status, after = _get_json(hq_server, f"/api/v1/missions/{_KEY}/sheets?since=1")
     assert after["revision"] == 2
     assert after["sheets"] == []
 
 
+def test_list_sheets_unseen_mission_key_returns_revision_zero(
+    hq_server: RasterChartViewerServer,
+) -> None:
+    status, body = _get_json(hq_server, f"/api/v1/missions/{_KEY}/sheets?since=0")
+    assert status == 200
+    assert body == {"revision": 0}
+
+
 def test_publish_without_marks_is_409(hq_server: RasterChartViewerServer) -> None:
     _status, created = _request(
-        hq_server, "POST", "/api/v1/terrains/Syria/sheets", body={"name": "Empty"}
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "Empty", "terrain": "Syria"},
     )
     status, body = _request(
         hq_server, "POST", f"/api/v1/sheets/{created['sheet_id']}/publish"
@@ -379,7 +405,10 @@ def test_marks_on_unknown_sheet_404(hq_server: RasterChartViewerServer) -> None:
 
 def test_marks_on_published_sheet_409(hq_server: RasterChartViewerServer) -> None:
     _status, created = _request(
-        hq_server, "POST", "/api/v1/terrains/Syria/sheets", body={"name": "Route"}
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "Route", "terrain": "Syria"},
     )
     sheet_id = created["sheet_id"]
     _request(
@@ -403,7 +432,10 @@ def test_marks_invalid_mark_returns_422_with_index_and_reason(
     hq_server: RasterChartViewerServer,
 ) -> None:
     _status, created = _request(
-        hq_server, "POST", "/api/v1/terrains/Syria/sheets", body={"name": "Route"}
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "Route", "terrain": "Syria"},
     )
     sheet_id = created["sheet_id"]
     status, body = _request(
@@ -426,7 +458,10 @@ def test_marks_atomic_batch_nothing_stored_on_failure(
     hq_server: RasterChartViewerServer,
 ) -> None:
     _status, created = _request(
-        hq_server, "POST", "/api/v1/terrains/Syria/sheets", body={"name": "Route"}
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "Route", "terrain": "Syria"},
     )
     sheet_id = created["sheet_id"]
     _request(
@@ -449,7 +484,10 @@ def test_marks_atomic_batch_nothing_stored_on_failure(
 
 def test_marks_nan_in_json_is_400(hq_server: RasterChartViewerServer) -> None:
     _status, created = _request(
-        hq_server, "POST", "/api/v1/terrains/Syria/sheets", body={"name": "Route"}
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "Route", "terrain": "Syria"},
     )
     sheet_id = created["sheet_id"]
     raw = b'{"marks": [{"kind": "circle", "at": [100.0, NaN], "radius_m": 500.0, "color": "red"}]}'
@@ -466,7 +504,10 @@ def test_marks_nan_in_json_is_400(hq_server: RasterChartViewerServer) -> None:
 
 def test_marks_infinity_in_json_is_400(hq_server: RasterChartViewerServer) -> None:
     _status, created = _request(
-        hq_server, "POST", "/api/v1/terrains/Syria/sheets", body={"name": "Route"}
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "Route", "terrain": "Syria"},
     )
     sheet_id = created["sheet_id"]
     raw = b'{"marks": [{"kind": "circle", "at": [100.0, Infinity], "radius_m": 500.0, "color": "red"}]}'
@@ -482,7 +523,10 @@ def test_marks_infinity_in_json_is_400(hq_server: RasterChartViewerServer) -> No
 
 def test_body_over_cap_is_400(hq_server: RasterChartViewerServer) -> None:
     _status, created = _request(
-        hq_server, "POST", "/api/v1/terrains/Syria/sheets", body={"name": "Route"}
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "Route", "terrain": "Syria"},
     )
     sheet_id = created["sheet_id"]
     from raster_chart_viewer.sheets import BODY_MAX_BYTES
@@ -501,7 +545,10 @@ def test_body_over_cap_is_400(hq_server: RasterChartViewerServer) -> None:
 
 def test_delete_draft_sheet(hq_server: RasterChartViewerServer) -> None:
     _status, created = _request(
-        hq_server, "POST", "/api/v1/terrains/Syria/sheets", body={"name": "Route"}
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "Route", "terrain": "Syria"},
     )
     sheet_id = created["sheet_id"]
     status, _body = _request(hq_server, "DELETE", f"/api/v1/sheets/{sheet_id}")
@@ -517,7 +564,10 @@ def test_delete_draft_sheet(hq_server: RasterChartViewerServer) -> None:
 
 def test_delete_published_sheet_409(hq_server: RasterChartViewerServer) -> None:
     _status, created = _request(
-        hq_server, "POST", "/api/v1/terrains/Syria/sheets", body={"name": "Route"}
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "Route", "terrain": "Syria"},
     )
     sheet_id = created["sheet_id"]
     _request(
@@ -551,7 +601,10 @@ def test_api_point_to_xz_pinned_with_real_beacon(
     point's `y` through as a bogus `x`, landing it outside the box and
     refusing with 422 `off_chart` instead."""
     _status, created = _request(
-        hq_server, "POST", "/api/v1/terrains/Syria/sheets", body={"name": "Route"}
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "Route", "terrain": "Syria"},
     )
     sheet_id = created["sheet_id"]
     status, body = _request(
@@ -595,7 +648,10 @@ def test_persistence_across_server_restart(tmp_path: Path) -> None:
     server, thread = start()
     try:
         _status, created = _request(
-            server, "POST", "/api/v1/terrains/Syria/sheets", body={"name": "Route"}
+            server,
+            "POST",
+            f"/api/v1/missions/{_KEY}/sheets",
+            body={"name": "Route", "terrain": "Syria"},
         )
         sheet_id = created["sheet_id"]
         _request(
@@ -611,9 +667,218 @@ def test_persistence_across_server_restart(tmp_path: Path) -> None:
 
     server2, thread2 = start()
     try:
-        _status, body = _get_json(server2, "/api/v1/terrains/Syria/sheets?since=0")
+        _status, body = _get_json(server2, f"/api/v1/missions/{_KEY}/sheets?since=0")
         assert body["revision"] == 1
         assert body["sheets"][0]["id"] == sheet_id
+    finally:
+        server2.close()
+        thread2.join(timeout=5)
+
+
+def test_create_sheet_second_create_ignores_a_different_terrain_field(
+    hq_server: RasterChartViewerServer,
+) -> None:
+    """RC-5 Decision: a mission is always exactly one terrain, set the
+    first time a sheet is created for that key -- a later create
+    request naming a different (even unknown) terrain still succeeds
+    and uses the store's own, already-fixed terrain/fit."""
+    status, created = _request(
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "First", "terrain": "Syria"},
+    )
+    assert status == 201
+    status, second = _request(
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_KEY}/sheets",
+        body={"name": "Second", "terrain": "Nowhere"},
+    )
+    assert status == 201
+    assert second["fit"]["confidence"] == created["fit"]["confidence"]
+
+
+# --- Kneeboard sync: mission chart layers (plan Stage 2) -------------------
+
+_LAYERS_KEY = "bbbbbbbbbbbb"
+
+
+def test_get_mission_layers_unseen_key_returns_fresh_document(
+    hq_server: RasterChartViewerServer,
+) -> None:
+    status, body = _get_json(hq_server, f"/api/v1/missions/{_LAYERS_KEY}/layers")
+    assert status == 200
+    assert body["revision"] == 0
+    assert len(body["layers"]) == 1
+    assert body["layers"][0]["id"] == "L1"
+    assert body["layers"][0]["strokes"] == []
+
+
+def test_get_mission_layers_invalid_key_is_400(
+    hq_server: RasterChartViewerServer,
+) -> None:
+    status, _body = _get_json(hq_server, "/api/v1/missions/not-hex/layers")
+    assert status == 400
+
+
+def _add_stroke_op(stroke_id: str = "S1") -> dict[str, object]:
+    return {
+        "op": "add_stroke",
+        "layerId": "L1",
+        "strokeId": stroke_id,
+        "color": "red",
+        "points": [[1.0, 2.0], [3.0, 4.0]],
+    }
+
+
+def test_mission_ops_add_stroke_then_poll(
+    hq_server: RasterChartViewerServer,
+) -> None:
+    status, body = _request(
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_LAYERS_KEY}/ops",
+        body={"ops": [_add_stroke_op()]},
+    )
+    assert status == 200
+    assert body["revision"] == 1
+
+    status, polled = _get_json(
+        hq_server, f"/api/v1/missions/{_LAYERS_KEY}/layers?since=0"
+    )
+    assert status == 200
+    assert polled["revision"] == 1
+    assert polled["layers"][0]["strokes"][0]["id"] == "S1"
+
+    status, unchanged = _get_json(
+        hq_server, f"/api/v1/missions/{_LAYERS_KEY}/layers?since=1"
+    )
+    assert unchanged == {"revision": 1}
+
+
+def test_mission_ops_invalid_op_returns_422_with_index_and_persists_nothing(
+    hq_server: RasterChartViewerServer,
+) -> None:
+    status, body = _request(
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_LAYERS_KEY}/ops",
+        body={
+            "ops": [
+                _add_stroke_op(),
+                {"op": "rename_layer", "layerId": "does-not-exist", "name": "x"},
+            ]
+        },
+    )
+    assert status == 422
+    assert body["op_index"] == 1
+    status, polled = _get_json(
+        hq_server, f"/api/v1/missions/{_LAYERS_KEY}/layers?since=0"
+    )
+    assert polled["revision"] == 0  # the whole batch stored nothing
+
+
+def test_mission_ops_invalid_key_is_400(hq_server: RasterChartViewerServer) -> None:
+    status, _body = _request(
+        hq_server,
+        "POST",
+        "/api/v1/missions/not-hex/ops",
+        body={"ops": [_add_stroke_op()]},
+    )
+    assert status == 400
+
+
+def test_mission_ops_nan_point_is_400(hq_server: RasterChartViewerServer) -> None:
+    raw = (
+        b'{"ops": [{"op": "add_stroke", "layerId": "L1", "strokeId": "S1", '
+        b'"color": "red", "points": [[1.0, NaN]]}]}'
+    )
+    status, body = _request(
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_LAYERS_KEY}/ops",
+        raw_body=raw,
+        headers={"Content-Length": str(len(raw)), "Content-Type": "application/json"},
+    )
+    assert status == 400
+    assert "error" in body
+
+
+def test_mission_ops_body_over_cap_is_400(hq_server: RasterChartViewerServer) -> None:
+    from raster_chart_viewer.mission_layers import OPS_BODY_MAX_BYTES
+
+    oversized = b"{" + b" " * (OPS_BODY_MAX_BYTES + 1) + b"}"
+    status, body = _request(
+        hq_server,
+        "POST",
+        f"/api/v1/missions/{_LAYERS_KEY}/ops",
+        raw_body=oversized,
+        headers={"Content-Length": str(len(oversized))},
+    )
+    assert status == 400
+    assert "error" in body
+
+
+def test_mission_ops_disabled_without_state_dir_is_404(
+    running_server: RasterChartViewerServer,
+) -> None:
+    # running_server has no --state-dir at all.
+    status, body = _request(
+        running_server,
+        "POST",
+        f"/api/v1/missions/{_LAYERS_KEY}/ops",
+        body={"ops": [_add_stroke_op()]},
+    )
+    assert status == 404
+    assert body["error"] == "mission_layers_not_enabled"
+
+
+def test_mission_layers_persist_across_server_restart(tmp_path: Path) -> None:
+    dcs_install = tmp_path / "dcs"
+    tile_data = build_multi_mip_dds(1024, 11)
+    entries = full_sheet_entries(32, "aa", 0, lambda _x, _z: tile_data)
+    build_single_zip_terrain(dcs_install, "Syria", entries)
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "index.html").write_text("<html></html>")
+    state_dir = tmp_path / "state"
+    terrains = discover_terrains(dcs_install)
+
+    def start() -> tuple[RasterChartViewerServer, threading.Thread]:
+        srv = RasterChartViewerServer(
+            terrains,
+            TileCache(tmp_path / "cache"),
+            static_dir,
+            host="127.0.0.1",
+            port=0,
+            state_dir=state_dir,
+        )
+        srv.open()
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        return srv, t
+
+    server, thread = start()
+    try:
+        status, _body = _request(
+            server,
+            "POST",
+            f"/api/v1/missions/{_LAYERS_KEY}/ops",
+            body={"ops": [_add_stroke_op()]},
+        )
+        assert status == 200
+    finally:
+        server.close()
+        thread.join(timeout=5)
+
+    server2, thread2 = start()
+    try:
+        _status, polled = _get_json(
+            server2, f"/api/v1/missions/{_LAYERS_KEY}/layers?since=0"
+        )
+        assert polled["revision"] == 1
+        assert polled["layers"][0]["strokes"][0]["id"] == "S1"
     finally:
         server2.close()
         thread2.join(timeout=5)
