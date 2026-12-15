@@ -7855,78 +7855,9 @@ def test_shipped_effector_config_loads_without_errors() -> None:
     assert had_errors is False
 
 
-def test_shipped_controls_to_petrovich_sequence_turns_every_sau_channel_off() -> None:
-    """The real shipped `controls-to-petrovich.md`: on Petrovich taking
-    the raw axes, H, K, T **and B (altitude)** are pressed OFF -- B is the
-    altitude channel, not the adjustable stops (user, 2026-11-28: "alt
-    channel - set off on take"), so an altitude hold never fights the
-    law's own collective -- and the adjustable stops (SPUU-52) power is
-    switched OFF for the extra right pedal (user, 2026-11-28, option 2).
-
-    **Debug 2026-11-29 (sortie-3 batch, item 4)**: each momentary SAU
-    button is now a press row, a `wait_s(0.5)` row and a release row
-    (`SwitchRow` value "off") -- the engine used to leave the button
-    held down, with nothing ever releasing it (defect 4's real cause:
-    the held-down arg read back as "already pressed," not a readback
-    timeout)."""
-    sequences, _registry, had_errors, _polled = body_module._load_effector_config()
-    assert had_errors is False
-
-    sequence = sequences[("Mi-24P", "copilot", "controls-to-petrovich")]
-    switch_rows = [row for row in sequence.rows if isinstance(row, SwitchRow)]
-    assert [(row.effector, row.value) for row in switch_rows] == [
-        ("p_sau_h_channel_off", "on"),
-        ("p_sau_h_channel_off", "off"),
-        ("p_sau_k_channel_off", "on"),
-        ("p_sau_k_channel_off", "off"),
-        ("p_sau_t_channel_off", "on"),
-        ("p_sau_t_channel_off", "off"),
-        ("p_sau_b_channel_off", "on"),
-        ("p_sau_b_channel_off", "off"),
-        ("p_spuu_power", "off"),
-    ]
-    for row in switch_rows:
-        assert row.condition is None
-        assert row.petrovich_says == ""
-    # One `wait_s(0.5)` row between each momentary channel's own press
-    # and release -- four channels, four waits.
-    wait_rows = [row for row in sequence.rows if isinstance(row, WaitRow)]
-    assert len(wait_rows) == 4
-    assert all(row.wait_s == 0.5 for row in wait_rows)
-
-
-def test_shipped_controls_to_player_sequence_targets_the_sau_channels() -> None:
-    """The one content check on the real shipped `controls-to-player.md`
-    (`plans/flight-lift-vector/explore-notes.md`, "SAU in mode 1") --
-    every SAU channel switch row is an unconditional press/release pair,
-    no `petrovich-says` text (silent, per the user's own "needs no other
-    actions"). `p_spuu_power` is a plain toggle, no release.
-
-    **Debug 2026-11-29 (sortie-3 batch, item 4)**: same press/wait/
-    release shape as `controls-to-petrovich.md` above -- the hand-back
-    channel-on presses carry the identical momentary-button exposure."""
-    sequences, _registry, had_errors, _polled = body_module._load_effector_config()
-    assert had_errors is False
-
-    sequence = sequences[("Mi-24P", "copilot", "controls-to-player")]
-    switch_rows = [row for row in sequence.rows if isinstance(row, SwitchRow)]
-    # B is the altitude channel (user, 2026-11-28): left off at hand-back,
-    # so the hand-back never presses it. The adjustable stops come back on.
-    assert [(row.effector, row.value) for row in switch_rows] == [
-        ("p_sau_h_channel_on", "on"),
-        ("p_sau_h_channel_on", "off"),
-        ("p_sau_k_channel_on", "on"),
-        ("p_sau_k_channel_on", "off"),
-        ("p_sau_t_channel_on", "on"),
-        ("p_sau_t_channel_on", "off"),
-        ("p_spuu_power", "on"),
-    ]
-    for row in switch_rows:
-        assert row.condition is None
-        assert row.petrovich_says == ""
-    wait_rows = [row for row in sequence.rows if isinstance(row, WaitRow)]
-    assert len(wait_rows) == 3
-    assert all(row.wait_s == 0.5 for row in wait_rows)
+# The shipped content checks for `controls-to-petrovich`/`controls-to-player`
+# moved to `test_shipped_switch_rules.py` with the tables themselves
+# (`plans/lua-trigger-rules/plan.md` Stage 4).
 
 
 def test_shipped_sau_channel_on_registry_entries_carry_blind_write() -> None:

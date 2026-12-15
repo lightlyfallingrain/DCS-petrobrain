@@ -131,7 +131,7 @@ blind_write = true
 # systems model is unverified -- no clickable-data or flight evidence
 # either way, same open question `effectors.cplr_distr` flags above.
 # `blind_write` (fix round 2026-11-29, extending the channel-off fix to
-# the hand-back channel-on presses `controls-to-player.md` fires --
+# the hand-back channel-on presses `controls-to-player` fires --
 # user, verbatim, "yes": the same readback-timeout exposure the
 # channel-off presses had now also applies here, so a stale/unknown
 # readback must never leave a channel off at hand-back). Scope is this

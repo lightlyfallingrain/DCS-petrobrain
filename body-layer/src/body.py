@@ -437,8 +437,9 @@ MISSION_START_RESOLVE_FALLBACK_S: Final[float] = tuning.real(
 #: cost of the retry directly: a re-fire restarts the WHOLE trigger run
 #: from row 1, re-pressing every channel again -- "once per channel per
 #: take... no repeats" (user, 2026-11-29). Now that each press is
-#: followed by an explicit release (`controls-to-petrovich.md`/
-#: `controls-to-player.md`, `wait_s(0.5)` rows) and `blind_write` makes
+#: followed by an explicit release (then `controls-to-petrovich.md`/
+#: `controls-to-player.md`, `wait_s(0.5)` rows; `config/rules/
+#: switches.lua` since 2026-12-15) and `blind_write` makes
 #: the press itself independent of the readback, a single fire is
 #: reliable on its own and the retry is both unnecessary and the thing
 #: causing repeats -- removed outright, not widened.
@@ -7317,8 +7318,8 @@ def _run_crew_text_poll_loop(
                             # to also open a 60 s re-fire window
                             # (`SAU_TAKEOVER_RETRY_WINDOW_S`). With each
                             # channel press now followed by an explicit
-                            # release (`controls-to-petrovich.md`'s own
-                            # `wait_s(0.5)` rows) and `blind_write` making
+                            # release (`config/rules/switches.lua`'s
+                            # `t.wait(0.5)` rows) and `blind_write` making
                             # the press independent of the readback, this
                             # single fire is reliable on its own -- a
                             # re-fire would now only ever re-press every
