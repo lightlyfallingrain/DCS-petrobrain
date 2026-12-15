@@ -362,3 +362,115 @@ independently re-run (`node --check`, `node --test`), not taken on trust. Not in
 re-run: the live two-tab/two-device and flaky-Wi-Fi acceptance (unchanged from prior rounds —
 still a manual step); the late-settle-after-timeout ordering above was reasoned through rather than
 reproduced with fake timers, flagged above as not required.
+
+---
+
+## Re-review 3 (RC-B14)
+
+DCS World video game add-on (Mi-24P), single-player; nothing here touches real hardware.
+
+Scope: Security change request RC-B14 (`raster-chart-viewer/ROADMAP/RC-B14.md`) — `apply_ops`'s
+whole-document deep copy on every write. Diff `1b8e8ff7..103a1055`:
+`raster-chart-viewer/src/raster_chart_viewer/mission_layers.py` (copy-on-write of only the
+layer(s) a batch's own ops name, plus a per-layer cached `json.dumps(to_wire())` and a
+`_document_json` string-join assembler), `server.py` (GET route sends the pre-serialized JSON text
+directly via a new `_respond_json_raw`), `tests/test_mission_layers.py` (6 new tests),
+`RC-B14.md` and the roadmap index entry marked fixed, `implementation.md`'s "RC-B14 fix" section.
+Inputs read: `raster-chart-viewer/ROADMAP/RC-B14.md`, `plans/kneeboard-sync/security-review.md`,
+`plans/kneeboard-sync/performance-review.md`.
+
+### What the fix could break — checked by reading every call site, not the file list
+
+**Every op handler that mutates a `Layer` object's own fields goes through copy-on-write, keyed on
+the same `"layerId"` field each handler itself reads first.** Grepped the module for every
+in-place mutation of a `Layer`'s fields: exactly four sites —
+`_apply_rename_layer`'s `.name =`, `_apply_set_layer_visible`'s `.visible =`,
+`_apply_add_stroke`'s `.strokes.append(...)`, `_apply_delete_stroke`'s `.strokes.pop(...)`. Each of
+those four functions reads `op.get("layerId")` as its own first step, before anything else — the
+exact field `_copy_layer_if_targeted` inspects to decide which layer to copy. There is no op type
+in `_OP_HANDLERS` that mutates a layer's fields through any other key (no nested id, no index-only
+addressing). `add_layer`, `delete_layer` and `move_layer` only reorder the `working` *list*
+(append/pop/insert) — never a `Layer` object's own fields — and `working` is already `list(self._layers)`,
+a fresh list object each call, so reordering it never touches `self._layers`'s own list. No missed
+mutation path exists.
+
+**Mutation test, not just reading.** Patched `_copy_layer_if_targeted` to a no-op (simulating the
+exact defect class this check is for — a handler whose mutation silently bypasses copy-on-write)
+and re-ran the suite: 3 of 452 tests failed —
+`test_apply_ops_batch_atomic_on_failure`, `test_persistence_across_restart`, and this round's own
+`test_apply_ops_changed_layer_is_what_get_and_disk_return_unrelated_unchanged`. The guard is
+load-bearing, not a comment; reverted the patch (confirmed `git status --porcelain` clean before
+continuing).
+
+**Cache can't be stale after restart.** `MissionLayerStore._load()` builds fresh `Layer` objects
+via `_layer_from_disk` for every layer on disk; `_wire_json` is a dataclass field with
+`default=None, init=False`, so every freshly constructed `Layer` — on load, on copy, on op-handler
+creation (`add_layer`, `delete_layer`'s replacement layer) — starts uncached regardless of path.
+No code path constructs a `Layer` with a pre-populated cache.
+
+**Raw-JSON response path (`_respond_json_raw`) matches `_respond_json` exactly**: same
+`send_response(status)`, same `Content-Type: application/json`, same `Content-Length` computed
+from the actual payload bytes, same body bytes (`test_snapshot_since_json_matches_document_json_and_snapshot_since`
+confirms `json.loads(snapshot_since_json(...))  == snapshot_since(...)` for both the
+changed-document and unchanged-revision branches). Only difference is skipping a second
+`json.dumps` pass — not a wire-shape change.
+
+**HQ-sheet layers unaffected** — `sheets.py`/`hq-sheets.js` are untouched by this diff (not in the
+file list), and this module's own docstring already states an HQ-sheet layer never passes through
+`apply_ops`.
+
+**Atomicity preserved.** `test_apply_ops_rejected_batch_changes_nothing_including_cache` fails a
+batch partway through *after* a mutating op on the same layer already ran in `working`, and
+confirms the live `self._layers` object (and its cache) is untouched — the copy-on-write mutation
+only ever lands on the discarded `working` list until the whole batch succeeds.
+
+### Checks (re-run directly)
+
+From inside `raster-chart-viewer/`: `.venv/bin/ruff format --check` — 70 files already formatted.
+`.venv/bin/ruff check` — all checks passed. `.venv/bin/mypy src` — success, no issues, 15 source
+files. `.venv/bin/python -m pytest -q` — **452 passed, 2 skipped** (89s), matching
+`implementation.md`'s reported count (+6 over the prior round's 446, matching the six new RC-B14
+tests).
+
+### Test coverage
+
+The six new tests cover: byte-identity of the cached-join assembly vs. plain `json.dumps`
+(`test_document_json_matches_json_dumps`), the on-disk file's bytes (`test_persisted_file_bytes_equal_document_json`),
+`snapshot_since_json` vs. the old dict-returning `snapshot_since` in both branches, object-identity
+proof that an untouched layer is the *same* object (not merely equal) across a batch that names a
+different layer, the same for a batch where one layer changes and a sibling's on-disk bytes don't,
+and atomicity-with-cache on a rejected batch. No dedicated test exercises `rename_layer` or
+`set_layer_visible` going through copy-on-write specifically (only `add_stroke` is used as the
+mutating example in the object-identity tests) — not required, since the guard it would exercise
+is the same single `"layerId"`-keyed lookup already proven load-bearing by the mutation test above,
+not per-handler logic. Noted as optional, not a gap.
+
+### Scope
+
+No more and no less than the required fix: the module's own op-handler surface and GET route are
+touched, nothing in `sheets.py`, the mission-interpreter side, or the JS client. The roadmap entry
+and index line are updated to `#status/done` with the measurement table from
+`implementation.md`. `git status --porcelain` on the worktree is clean; nothing left uncommitted.
+
+### Verdict
+
+APPROVED
+
+RC-B14's required fix is closed correctly: the previous whole-document deep copy is replaced by a
+copy limited to the layer(s) a batch's own ops name, verified against every op handler's own
+mutation site (not just the two the tests exercise), confirmed load-bearing by mutation testing,
+and the companion per-layer JSON cache this fix needed to actually remove the dominant cost
+(Performance's own finding) is proven byte-identical to plain serialization and correctly
+invalidated by construction rather than by an explicit invalidation step.
+
+### Review Confidence (re-review 3)
+
+Full read of both changed source files end to end (not diff-only), plus a targeted check of every
+op handler for mutation sites not reachable through the stated checklist concern (layer targeted by
+something other than `layerId`) — none found. Verified by mutation (disabling the copy-on-write
+guard), not only by reading: 3 failures confirm it is load-bearing. All checks re-run directly from
+inside the subproject, not taken from `implementation.md`'s own report. Not independently
+re-verified: the measured timing table in `RC-B14.md` (before/after ms, the benchmark script
+referenced in `implementation.md`) — plausible given the mechanism (copy + serialize only changed
+layers vs. the whole document) and consistent with Performance's prior findings, but the benchmark
+script itself was not re-run in this pass.
