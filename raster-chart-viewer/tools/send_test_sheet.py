@@ -30,6 +30,14 @@ refusing cleanly before the first request if that batch would exceed
 `MARKS_PER_BATCH` (the server's own per-sheet cap, mirrored here rather
 than imported, since this script deliberately pulls in no in-repo
 package).
+
+**`--mission <key>` (plan Stage 4, [[RC-5]])**: HQ sheets are now kept
+per mission short key, not per terrain (`sheets.SheetStore`'s own
+module docstring) -- `--terrain` is still required (it picks which
+`ChartFit` a sheet is drawn against, and is only ever consulted by the
+server the *first* time a given mission key gets a sheet), but the
+sheet itself lives under `--mission`.
+
 `urllib.request` only (stdlib) -- this is a throwaway test/ops script,
 not pipeline code, so it does not pull in `dcs_coords` or any other
 in-repo dependency.
@@ -39,12 +47,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
 
 DEFAULT_BASE_URL = "http://127.0.0.1:7801"
+
+#: Mirrors `raster_chart_viewer.mission_layers.is_valid_mission_key`'s
+#: own pattern (12 lowercase hex characters) -- this script imports no
+#: in-repo package (module docstring), so a plain re-check here gives a
+#: clean error before the first request rather than a bare 400/404 from
+#: the server.
+_MISSION_KEY_RE = re.compile(r"^[0-9a-f]{12}$")
 
 #: Mirrors `raster_chart_viewer.sheets.MARKS_PER_SHEET_MAX` -- this
 #: script deliberately does not import any in-repo package (module
@@ -87,8 +103,14 @@ def _post(base_url: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
         raise SystemExit(f"{path}: HTTP {exc.code}: {detail}") from exc
 
 
-def _create_draft(base_url: str, terrain: str, name: str) -> dict[str, Any]:
-    return _post(base_url, f"/api/v1/terrains/{terrain}/sheets", {"name": name})
+def _create_draft(
+    base_url: str, mission: str, terrain: str, name: str
+) -> dict[str, Any]:
+    return _post(
+        base_url,
+        f"/api/v1/missions/{mission}/sheets",
+        {"name": name, "terrain": terrain},
+    )
 
 
 def _add_marks(
@@ -102,7 +124,7 @@ def _publish(base_url: str, sheet_id: str) -> dict[str, Any]:
 
 
 def _send_sheet(
-    base_url: str, terrain: str, name: str, marks: list[dict[str, Any]]
+    base_url: str, mission: str, terrain: str, name: str, marks: list[dict[str, Any]]
 ) -> str:
     if len(marks) > MARKS_PER_BATCH:
         raise SystemExit(
@@ -110,13 +132,13 @@ def _send_sheet(
             f"{MARKS_PER_BATCH} -- split the points file and send more than "
             "one sheet, rather than one that the server will refuse."
         )
-    created = _create_draft(base_url, terrain, name)
+    created = _create_draft(base_url, mission, terrain, name)
     sheet_id = str(created["sheet_id"])
     print(f"draft {sheet_id} (fit confidence: {created['fit']['confidence']})")
     _add_marks(base_url, sheet_id, marks)
     print(f"added {len(marks)} marks")
     _publish(base_url, sheet_id)
-    print(f"published {sheet_id} on {terrain}")
+    print(f"published {sheet_id} on mission {mission} ({terrain})")
     return sheet_id
 
 
@@ -238,7 +260,23 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--base-url", default=DEFAULT_BASE_URL, help="Viewer server base URL."
     )
-    parser.add_argument("--terrain", default="Syria", help="Terrain name.")
+    parser.add_argument(
+        "--mission",
+        required=True,
+        help=(
+            "Mission short key (12 lowercase hex characters) the sheet "
+            "belongs to -- RC-5: HQ sheets are kept per mission, not per "
+            "terrain any more."
+        ),
+    )
+    parser.add_argument(
+        "--terrain",
+        default="Syria",
+        help=(
+            "Terrain name, to pick the fit -- only consulted by the "
+            "server the first time --mission's key gets a sheet."
+        ),
+    )
     parser.add_argument(
         "--name", default=None, help="Sheet name (default depends on mode)."
     )
@@ -260,6 +298,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "`fit_chart.py fit-points` -- there is no committed default "
             "any more, U12)"
         )
+    if not _MISSION_KEY_RE.match(args.mission):
+        parser.error(f"--mission {args.mission!r} must be 12 lowercase hex characters")
     return args
 
 
@@ -274,7 +314,7 @@ def main(argv: list[str] | None = None) -> int:
         marks = _fit_check_marks(args.points, args.color)
         name = args.name or "Fit check"
 
-    _send_sheet(args.base_url, args.terrain, name, marks)
+    _send_sheet(args.base_url, args.mission, args.terrain, name, marks)
     return 0
 
 
