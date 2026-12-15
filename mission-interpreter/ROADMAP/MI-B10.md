@@ -23,7 +23,7 @@
   Renumbered from MI-B9 on 2026-12-14, when the branch met `main`: that number had meanwhile been
   used there for the nav-recompute row cap.
 
-  **Done 2026-12-15** (`feature/mi-b10-draw-route`, merge hash added at merge;
+  **Done 2026-12-15** (`feature/mi-b10-draw-route`, merged `8daab112`;
   `plans/mi-b10-draw-route/`). Built as its own button, **"Draw on map"**, beside "Send to
   Petrovich" in the brief page's Navigation plan card (user, 2026-12-15: *"add button "draw on
   map"... add new draft layer, "FPL"... use black color... publish draft"*), not on Send itself.
