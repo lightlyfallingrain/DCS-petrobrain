@@ -1,7 +1,7 @@
 # RC-B6 — Chart fit for Afghanistan (HQ chart layers)
 
-- [~] **RC-B6 — Fit Afghanistan's chart pixels to DCS x/z, for [[RC-4]]'s HQ sheets.**
-  #status/in-progress
+- [x] **RC-B6 — Fit Afghanistan's chart pixels to DCS x/z, for [[RC-4]]'s HQ sheets.**
+  #status/done
   Filed 2026-12-10 from `plans/hq-chart-layers/plan.md`. It comes after [[RC-B5]], in the user's
   order (Syria, then Caucasus, Afghanistan, Kola).
 
@@ -51,3 +51,11 @@
   (misclicks, user) and **PR NDB, printed ~3 km from its DCS position** (the tap is on the
   printed "NDB OKTYABRSKY" symbol near Dushanbe) -- ED's placement, as Sochi CO in [[RC-B5]].
   The fit was PUT by hand with those numbers, since `navaid-gate --report` refuses under 12.
+
+  **Done 2026-12-15.** Desk check by the user on the fit-check sheet (197 crossings, 49 navaids):
+  *"fit accepted"*. Merged from `feature/rc-b6-afghanistan-fit`.
+
+  **Does this change what comes next?** Kola [[RC-B7]] stays next. Two things carry over: set the
+  seed's `area.tm_lon0` to the middle of the terrain from the start (the survey's default is
+  Syria's 39.1E, and Kola is near 21E), and expect a navaid gate short of 12 tappable navaids --
+  the user's waiver here was for Afghanistan's airfield-sited beacons, so ask again for Kola.

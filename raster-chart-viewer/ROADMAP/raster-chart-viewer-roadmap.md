@@ -37,7 +37,7 @@ Plan: `plans/raster-chart-viewer/plan.md`. Facts: `raster-chart-viewer/research/
 - [[RC-B3]] — Hand-held instrument feel for the chart tools (deferred)
 - [[RC-B4]] — Drawing overlay redraw cost: double redraw per frame, no cache of finished strokes (monitor)
 - [[RC-B5]] — Chart fit for Caucasus (HQ chart layers; next after RC-4) — **DONE** 2026-12-15 (32m, DCS terrain area only)
-- [[RC-B6]] — Chart fit for Afghanistan (HQ chart layers; next after RC-4)
+- [[RC-B6]] — Chart fit for Afghanistan (HQ chart layers; next after RC-4) — **DONE** 2026-12-15 (32m, DCS terrain area only)
 - [[RC-B7]] — Chart fit for Kola (HQ chart layers; next after RC-4)
 - [[RC-B8]] — `_read_json_body`'s exception handling misses `RecursionError` on deeply nested
   JSON, any POST/PUT JSON route (Security deep analysis, 2026-12-11; low-risk, not a blocker)
