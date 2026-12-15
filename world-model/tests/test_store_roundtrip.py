@@ -10,7 +10,7 @@ import pytest
 
 from store.models import Region, Source, StoredFeature
 from store.reader import load_only_region, load_region
-from store.schema import SCHEMA_VERSION, check_schema_version
+from store.schema import SCHEMA_VERSION, check_schema_version, open_store_read_only
 from store.writer import insert_features, insert_region, insert_source, open_for_build
 
 
@@ -270,3 +270,43 @@ def test_check_schema_version_raises_when_meta_missing(tmp_path: Path) -> None:
             check_schema_version(conn)
     finally:
         conn.close()
+
+
+def _stamp_schema_version(db_path: Path, version: int) -> None:
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(version),)
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_open_store_read_only_opens_a_current_store_read_only(tmp_path: Path) -> None:
+    # WM-M11 Stage 5: every runtime read path opens through here.
+    db_path = tmp_path / "test.sqlite"
+    open_for_build(db_path).close()
+    conn = open_store_read_only(db_path)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            conn.execute("DELETE FROM meta")
+    finally:
+        conn.close()
+
+
+def test_open_store_read_only_refuses_another_schema_version(tmp_path: Path) -> None:
+    db_path = tmp_path / "test.sqlite"
+    open_for_build(db_path).close()
+    _stamp_schema_version(db_path, SCHEMA_VERSION - 1)
+    with pytest.raises(ValueError, match="rebuild the database"):
+        open_store_read_only(db_path)
+
+
+def test_open_store_read_only_never_creates_a_missing_store(tmp_path: Path) -> None:
+    # The old API path opened `--db` read-write, so a typo created an empty
+    # store and the server started cleanly.
+    db_path = tmp_path / "typo.sqlite"
+    with pytest.raises(sqlite3.OperationalError):
+        open_store_read_only(db_path)
+    assert not db_path.exists()

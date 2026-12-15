@@ -116,7 +116,7 @@ from store.chunks import CHUNK_SIZE_M
 from store.models import Region, Source, StoredFeature
 from store.reader import load_only_region
 from store.schema import SCHEMA_VERSION as BASE_SCHEMA_VERSION
-from store.schema import check_schema_version
+from store.schema import open_store_read_only
 from store.writer import (
     insert_features,
     insert_grid,
@@ -824,8 +824,10 @@ def build_region(
 
 
 def open_region_db(db_path: Path) -> sqlite3.Connection:
-    """Open an already-built `.sqlite` read-only for querying."""
-    return sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    """Open an already-built `.sqlite` read-only for querying, refusing a
+    store built at another `SCHEMA_VERSION` (`store.schema.
+    open_store_read_only`)."""
+    return open_store_read_only(db_path)
 
 
 @dataclass
@@ -885,7 +887,6 @@ def add_probe_chunk(
     """
     base_conn = open_region_db(base_db_path)
     try:
-        check_schema_version(base_conn)
         region = load_only_region(base_conn)
         if region is None:
             raise ValueError(f"{base_db_path} has no built region row")

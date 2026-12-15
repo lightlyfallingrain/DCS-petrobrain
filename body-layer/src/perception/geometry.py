@@ -34,6 +34,7 @@ from typing import Final
 from query.describe import describe_position
 from query.line_of_sight import line_of_sight_clear as _wm_line_of_sight_clear
 from store.reader import sample_grid
+from store.schema import open_store_read_only
 
 #: Default number of interior points sampled along the observer->target
 #: ground track for `line_of_sight_clear`. Interior only (excludes both
@@ -55,15 +56,19 @@ class GeoPosition:
 
 
 def open_world_model(db_path: Path) -> sqlite3.Connection:
-    """Open a world-model region `.sqlite` read-only.
+    """Open a world-model region `.sqlite` read-only, refusing a store built
+    at another `SCHEMA_VERSION` (world-model's WM-M11 Stage 5).
 
-    Deliberately does not import `build.pipeline.open_region_db` (which is
-    exactly this one-line stdlib call) -- that module transitively imports
-    the whole ingest pipeline (`build.ingest_osm`, `build.ingest_srtm`,
-    `terrain.*`, `dcs_data.*`, ...), none of which this read-only query path
-    needs. Kept as a local stdlib call instead of adding that coupling.
+    Calls `store.schema.open_store_read_only`, not `build.pipeline.
+    open_region_db` -- the latter transitively imports the whole ingest
+    pipeline (`build.ingest_osm`, `build.ingest_srtm`, `terrain.*`,
+    `dcs_data.*`, ...), none of which this read-only query path needs;
+    `store.*` is already imported here (`store.reader.sample_grid`).
+
+    Raises `sqlite3.Error` if the file cannot be opened, `ValueError` on a
+    schema-version mismatch; the connection is closed before either.
     """
-    return sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    return open_store_read_only(db_path)
 
 
 def bearing_deg(observer: GeoPosition, target: GeoPosition) -> float:

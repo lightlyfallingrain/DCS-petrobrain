@@ -453,7 +453,7 @@ def grid_provenance(conn: sqlite3.Connection, grid_kind: str) -> str | None:
     silently reported as DCS-probed or vice versa -- see `store/schema.py`'s
     version-3 note and `store/models.py`'s `ElevationGrid.provenance`.
     `None` for a grid row written before this field existed (schema version
-    2 or earlier), which `check_schema_version` already refuses to open, so
+    2 or earlier), which `store.schema.open_store_read_only` refuses to open, so
     in practice this is only `None` when no grid of `grid_kind` exists."""
     meta = _load_grid_meta(conn, grid_kind)
     return None if meta is None else meta.provenance

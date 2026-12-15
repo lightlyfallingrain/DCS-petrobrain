@@ -4305,6 +4305,18 @@ def _maybe_switch_theatre(
         )
         _enter_refusal_mode(runner, crew_console)
         return
+    except ValueError as exc:
+        # Built at another `SCHEMA_VERSION` (world-model WM-M11 Stage 5):
+        # the store exists but cannot be read -- same refusal, own wording.
+        logger.error(
+            "world model for %r is unusable: %s (%s); refusing player "
+            "commands until the next mission (re)start",
+            event_theatre,
+            candidate_db,
+            exc,
+        )
+        _enter_refusal_mode(runner, crew_console)
+        return
     try:
         built_region = load_only_region(new_conn)
     except sqlite3.Error as exc:
@@ -9294,6 +9306,8 @@ def main() -> None:
                 guard_conn.close()
         except (sqlite3.Error, OSError):
             parser.error(f"world model for {theatre} not built: {world_model_db}")
+        except ValueError as exc:
+            parser.error(f"world model {world_model_db} is unusable: {exc}")
         if built_region is not None and built_region.theatre != theatre:
             parser.error(
                 f"--world-model-db {world_model_db} was built for theatre "
