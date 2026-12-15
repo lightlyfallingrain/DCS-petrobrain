@@ -1924,112 +1924,40 @@ end
 local function format_trace_line(t, est, raw, law, mode, last_command)
     local l = law or {}
     local c = last_command or {}
+    -- BL-B154 Stage 8 (plan 1.28 (2)): the fields only today's law filled
+    -- (55 of them, `phi_d` to `u_c_rate_want`) left the line with it; the
+    -- tools read fields by name, not by position. What stays: the estimator,
+    -- the raw reads, the written command (`out_*`), the learnt pedal stops
+    -- and the goal fields the one law's state carries.
     local line = string.format(
         "t=%.3f v_n=%.3f v_u=%.3f v_e=%.3f a_f=%.4f a_r=%.4f a_u=%.4f vg=%.3f vgf=%.3f vgr=%.3f "
         .. "phidot=%.3f thetadot=%.3f psidot=%.3f ball=%.4f lambda=%.3f "
         .. "vec_n=%s vec_u=%s vec_e=%s au_x=%s au_y=%s au_z=%s aoa=%s aoss=%s "
-        .. "mode=%s phi_d=%s bank=%.3f theta_d=%s pitch=%.3f t_r=%s t_p=%s t_y=%s "
-        .. "turn_coord_pedal=%s u_c=%s u_c_rate=%s r_d=%s a_f_d=%s a_r_d=%s a_u_d=%s "
-        .. "phi_i=%s theta_i=%s out_pitch=%s out_roll=%s out_pedals=%s out_collective=%s "
+        .. "mode=%s bank=%.3f pitch=%.3f "
+        .. "out_pitch=%s out_roll=%s out_pedals=%s out_collective=%s "
         .. "phi_bar=%.3f bank_hold=%s eng40=%s eng41=%s eng838=%s eng839=%s rot42=%s rot845=%s "
-        -- Debug 2026-11-29 (defect 6): the label order below now
-        -- matches the argument order further down (`p_ceil+`/`p_ceil-
-        -- `/`pedal_total`/`pedal_binding`/`a_ref_pedal`, THEN `terrain_
-        -- return`/`terrain_w_floor`) -- it used to list the terrain
-        -- pair first while the args passed the pedal block first, so
-        -- seven labels printed the wrong value (verified against the
-        -- 2026-11-29 sortie trace, which is why its own analysis had
-        -- to apply a correction table before reading it).
-        .. "v_ref=%s h_ref=%s w_ref=%s "
-        .. "p_ceil+=%s p_ceil-=%s pedal_total=%s pedal_binding=%s a_ref_pedal=%s "
-        .. "terrain_return=%s terrain_w_floor=%s "
-        .. "floor_binding=%s terrain_routine=%s ias=%s "
-        -- "Fly it like the pilot" (2026-11-30) -- new fields appended at
-        -- the END of the line (after `ias=`), so an existing parser
-        -- keeps working. Items 2/C(a), 3(b), 4 respectively.
-        .. "stick_ff_rate=%s pedal_speed_ff=%s w_yaw=%s "
-        .. "vff_target=%s u_c_vff=%s vff_gate=%s "
-        -- Debug 2026-11-30 (sortie 12) -- appended at the END again:
-        -- measured AGL, the protective terrain flag (Cause A had to be
-        -- inferred from four side effects), measured load factor and
-        -- the ball's load-factor weight.
-        .. "h_m=%s terrain_binding=%s n_meas=%s ball_w=%s "
-        -- Sortie 12 design batch, item 7 -- appended at the END again.
-        -- `nil` until the item that sets a field is built.
-        .. "alt_goal_m=%s alt_ref=%s speed_goal=%s a_u_goal_s=%s dv_ref=%s "
-        .. "shortfall=%s shortfall_src=%s "
-        .. "ped_ball_p=%s ped_ball_i=%s ped_ff=%s ped_yaw_damp=%s "
-        .. "routine_v=%s w_target=%s power_limited=%s accel_scale=%s "
-        .. "sink_wall=%s uc_floor=%s "
-        .. "speed_i_rate=%s speed_i_frozen=%s "
-        .. "tf_mode=%s tf_offset=%s "
-        -- Testing aid U40(b), appended at the END: the calibration's phase
-        -- and the collective trim it stepped from (nil unless armed).
-        .. "cal_phase=%s cal_trim=%s "
-        -- Sortie 14 design pass, item 1, appended at the END: the ground's rise rate the
-        -- routine early climb flies (`terrain_routine=` above reads it as `w_tf > 0`).
-        .. "w_tf=%s "
-        -- BL-B150 Stage 1, appended at the END: the three states, the two
-        -- stick coefficients and the raise lag in use, and the lever rate
-        -- the law asked for (`u_c_rate=` above is how the lever moved).
-        .. "stick_lead=%s stick_trim_pending=%s u_c_lag=%s "
-        .. "k_stick_stay=%s k_stick_fade=%s u_c_lag_s=%s u_c_rate_want=%s",
+        .. "h_ref=%s p_ceil+=%s p_ceil-=%s pedal_binding=%s terrain_return=%s "
+        .. "floor_binding=%s ias=%s terrain_binding=%s "
+        .. "alt_goal_m=%s alt_ref=%s speed_goal=%s tf_mode=%s tf_offset=%s",
         t, est.v.n, est.v.u, est.v.e, est.a.f, est.a.r, est.a.u, est.v_g, est.v_g_f, est.v_g_r,
         est.euler.phi_dot, est.euler.theta_dot, est.euler.psi_dot, est.ball, est.lambda,
         tostring(raw.vec_n), tostring(raw.vec_u), tostring(raw.vec_e),
         tostring(raw.accel_units_x), tostring(raw.accel_units_y), tostring(raw.accel_units_z),
         tostring(raw.aoa), tostring(raw.aoss),
-        tostring(mode), tostring(l.phi_d), raw.phi_deg, tostring(l.theta_d), raw.theta_deg,
-        tostring(l.t_r), tostring(l.t_p), tostring(l.t_y),
-        tostring(l.turn_coord_pedal), tostring(l.u_c), tostring(l.dbg_u_c_rate),
-        tostring(l.dbg_r_d), tostring(l.dbg_a_f_d), tostring(l.dbg_a_r_d), tostring(l.dbg_a_u_d),
-        tostring(l.phi_i), tostring(l.theta_i),
+        tostring(mode), raw.phi_deg, raw.theta_deg,
         tostring(c.pitch), tostring(c.roll), tostring(c.pedals), tostring(c.collective),
         est.phi_bar, tostring(l.bank_hold_deg),
         tostring(raw.eng_rpm_40), tostring(raw.eng_rpm_41),
         tostring(raw.eng_rpm_838), tostring(raw.eng_rpm_839),
         tostring(raw.rotor_rpm_42), tostring(raw.rotor_rpm_845),
-        -- M3 (`plans/flight-lift-vector/plan.md`, Implementation Plan
-        -- item 4) -- the law's own vertical-channel internals.
-        tostring(l.v_ref), tostring(l.h_ref), tostring(l.w_ref),
-        -- Low-speed yaw authority amendment, section D -- the two
-        -- learned ceilings read off module state directly (same
-        -- posture `trace_write_bias` already has for `fc_write_bias`),
-        -- never read by any `law_*` function, trace/diagnostic only.
+        tostring(l.h_ref),
+        -- The two learnt pedal stops, read off module state directly (same
+        -- posture `trace_write_bias` has for `fc_write_bias`).
         tostring(fc_pedal_ceiling.positive), tostring(fc_pedal_ceiling.negative),
-        tostring(l.pedal_total), tostring(l.pedal_binding), tostring(l.dbg_a_ref_pedal),
-        tostring(l.terrain_return), tostring(l.dbg_terrain_w_floor),
-        -- Floor protection -- needed means needed (2026-11-28) -- beyond
-        -- the plan's own text (not asked for there), added here only
-        -- so the live cards (which explicitly ask to watch this
-        -- mechanism engage) have something to read it from, same
-        -- posture as `pedal_binding`/`terrain_return` above.
-        tostring(l.floor_binding),
-        -- Review 2026-11-30 (`plans/flight-lift-vector/review-2026-11-30-s7s8.md`):
-        -- `terrain_routine` (since the sortie 14 design pass: `w_tf > 0`, the
-        -- routine early climb acting) was never logged; IAS gates two
-        -- branches (VRS cap, low-speed pedal regime) and
-        -- every debug pass had to infer it from ground speed.
-        tostring(l.dbg_terrain_routine_binding), tostring(l.measured_ias_kmh),
-        tostring(l.dbg_stick_ff_rate), tostring(l.dbg_pedal_speed_ff), tostring(l.dbg_w_yaw),
-        tostring(l.dbg_vff_target), tostring(l.dbg_u_c_vff), tostring(l.dbg_vff_gate),
-        tostring(l.dbg_h_m), tostring(l.terrain_binding), tostring(l.dbg_n_meas),
-        tostring(l.dbg_ball_weight),
+        tostring(l.pedal_binding), tostring(l.terrain_return), tostring(l.floor_binding),
+        tostring(l.measured_ias_kmh), tostring(l.terrain_binding),
         tostring(l.alt_goal_m), tostring(l.alt_goal_ref), tostring(l.speed_goal_mps),
-        tostring(l.a_u_goal_s), tostring(l.dv_ref),
-        tostring(l.dbg_shortfall), tostring(l.dbg_shortfall_src),
-        tostring(l.dbg_ped_ball_p), tostring(l.dbg_ped_ball_i), tostring(l.dbg_ped_ff),
-        tostring(l.yaw_damp_pedal),
-        tostring(l.dbg_routine_v), tostring(l.dbg_w_target), tostring(l.dbg_power_limited),
-        tostring(l.dbg_accel_scale),
-        tostring(l.dbg_sink_wall), tostring(l.dbg_uc_floor),
-        tostring(l.dbg_speed_i_rate), tostring(l.dbg_speed_i_frozen),
-        tostring(l.tf_mode), tostring(l.tf_offset),
-        tostring(l.cal_phase), tostring(l.cal_trim),
-        tostring(l.w_tf),
-        tostring(l.stick_lead), tostring(l.stick_trim_pending), tostring(l.u_c_lag),
-        tostring(l.dbg_k_stick_stay), tostring(l.dbg_k_stick_fade),
-        tostring(l.dbg_u_c_lag_s), tostring(l.dbg_u_c_rate_want))
+        tostring(l.tf_mode), tostring(l.tf_offset))
     -- BL-B154 Stage 0 (`plans/flight-law-one-law/plan.md`, section 7),
     -- appended at the END again: `law=one` while he flies (`nil` with none;
     -- logs from before Stage 8 also say `rules`), the

@@ -2751,11 +2751,10 @@ print(tostring(desired.hdg_mode))
         assert lines[2] == "heading"
 
 
-#: The flight-trace labels in order up to and including `ball_w=` -- the
-#: line as it stood before the sortie 12 design batch (item 7), less the
-#: five break fields removed 2026-12-03 (BL-B150 simple break). A parser
-#: that reads these by position must keep working.
-_TRACE_LEADING_LABELS: tuple[str, ...] = (
+#: The flight-trace line's own labels, in order, up to the BL-B154 Stage 0 part (`law=`): the
+#: estimator, the raw reads, the written command, the learnt pedal stops and the goal fields.
+#: Since Stage 8 (plan 1.28 (2)) the 55 fields only today's law filled are gone from it.
+_TRACE_LABELS: tuple[str, ...] = (
     "t",
     "v_n",
     "v_u",
@@ -2780,22 +2779,8 @@ _TRACE_LEADING_LABELS: tuple[str, ...] = (
     "aoa",
     "aoss",
     "mode",
-    "phi_d",
     "bank",
-    "theta_d",
     "pitch",
-    "t_r",
-    "t_p",
-    "t_y",
-    "turn_coord_pedal",
-    "u_c",
-    "u_c_rate",
-    "r_d",
-    "a_f_d",
-    "a_r_d",
-    "a_u_d",
-    "phi_i",
-    "theta_i",
     "out_pitch",
     "out_roll",
     "out_pedals",
@@ -2808,19 +2793,43 @@ _TRACE_LEADING_LABELS: tuple[str, ...] = (
     "eng839",
     "rot42",
     "rot845",
-    "v_ref",
     "h_ref",
-    "w_ref",
     "p_ceil+",
     "p_ceil-",
-    "pedal_total",
     "pedal_binding",
-    "a_ref_pedal",
     "terrain_return",
-    "terrain_w_floor",
     "floor_binding",
-    "terrain_routine",
     "ias",
+    "terrain_binding",
+    "alt_goal_m",
+    "alt_ref",
+    "speed_goal",
+    "tf_mode",
+    "tf_offset",
+)
+
+#: The fields that left the line with today's law (plan 1.28 (2)).
+_TRACE_GONE_LABELS: tuple[str, ...] = (
+    "phi_d",
+    "theta_d",
+    "t_r",
+    "t_p",
+    "t_y",
+    "turn_coord_pedal",
+    "u_c",
+    "u_c_rate",
+    "r_d",
+    "a_f_d",
+    "a_r_d",
+    "a_u_d",
+    "phi_i",
+    "theta_i",
+    "v_ref",
+    "w_ref",
+    "pedal_total",
+    "a_ref_pedal",
+    "terrain_w_floor",
+    "terrain_routine",
     "stick_ff_rate",
     "pedal_speed_ff",
     "w_yaw",
@@ -2828,16 +2837,8 @@ _TRACE_LEADING_LABELS: tuple[str, ...] = (
     "u_c_vff",
     "vff_gate",
     "h_m",
-    "terrain_binding",
     "n_meas",
     "ball_w",
-)
-
-#: Sortie 12 design batch, item 7: the fields appended after `ball_w=`.
-_TRACE_S12_LABELS: tuple[str, ...] = (
-    "alt_goal_m",
-    "alt_ref",
-    "speed_goal",
     "a_u_goal_s",
     "dv_ref",
     "shortfall",
@@ -2854,17 +2855,24 @@ _TRACE_S12_LABELS: tuple[str, ...] = (
     "uc_floor",
     "speed_i_rate",
     "speed_i_frozen",
-    "tf_mode",
-    "tf_offset",
+    "cal_phase",
+    "cal_trim",
+    "w_tf",
+    "stick_lead",
+    "stick_trim_pending",
+    "u_c_lag",
+    "k_stick_stay",
+    "k_stick_fade",
+    "u_c_lag_s",
+    "u_c_rate_want",
 )
 
 
 class TestFlightTraceLineS12Fields:
-    """Sortie 12 design batch, item 7 (`plans/flight-lift-vector/plan.md`): the new trace fields
-    sit at the END of the line, after `ball_w=`, so an existing parser reading the leading fields
-    keeps working. `string.format` is wrapped in the harness to assert that the number of
-    arguments equals the number of `%` specifiers -- Lua silently ignores surplus arguments, so a
-    missing label would otherwise shift nothing visible."""
+    """The flight trace line's frame part (sortie 12 design batch, item 7; since BL-B154 Stage 8
+    without today's law's fields). `string.format` is wrapped in the harness to assert that the
+    number of arguments equals the number of `%` specifiers -- Lua silently ignores surplus
+    arguments, so a missing label would otherwise shift nothing visible."""
 
     _DRIVER = """
 local real_format = string.format
@@ -2915,48 +2923,35 @@ end
             pairs.append((label, value))
         return pairs
 
-    def test_new_fields_follow_ball_w_in_order(self) -> None:
-        active = [line for line in self._trace_lines() if " mode=active " in line]
-        assert active, "no trace line from an active take"
-        labels = [label for label, _ in self._pairs(active[-1])]
-        start = labels.index("ball_w") + 1
-        assert (
-            tuple(labels[start : start + len(_TRACE_S12_LABELS)]) == _TRACE_S12_LABELS
-        )
-
-    def test_old_parser_reads_the_leading_fields_by_position(self) -> None:
+    def test_the_frame_fields_lead_the_line_in_order(self) -> None:
         for line in self._trace_lines():
             labels = [label for label, _ in self._pairs(line)]
-            assert tuple(labels[: len(_TRACE_LEADING_LABELS)]) == _TRACE_LEADING_LABELS
+            assert tuple(labels[: labels.index("law")]) == _TRACE_LABELS
 
-    def test_w_tf_is_appended_after_the_calibration_fields(self) -> None:
-        """Sortie 14 design pass, item 1: `w_tf=` comes after the calibration's fields."""
-        line = [ln for ln in self._trace_lines() if " mode=active " in ln][-1]
-        labels = [label for label, _ in self._pairs(line)]
-        start = labels.index("cal_phase")
-        assert labels[start : start + 3] == ["cal_phase", "cal_trim", "w_tf"]
+    def test_no_field_of_todays_law_is_left(self) -> None:
+        assert len(_TRACE_GONE_LABELS) == 55
+        for line in self._trace_lines():
+            labels = {label for label, _ in self._pairs(line)}
+            assert not labels & set(_TRACE_GONE_LABELS), labels & set(
+                _TRACE_GONE_LABELS
+            )
 
-    def test_bl_b150_stage_1_fields_follow_w_tf(self) -> None:
-        """BL-B150 Stage 1: the three states, the coefficients and lag in use and the lever rate
-        asked for come last; the removed drop rule's field is gone."""
-        labels_s1 = [
-            "stick_lead",
-            "stick_trim_pending",
-            "u_c_lag",
-            "k_stick_stay",
-            "k_stick_fade",
-            "u_c_lag_s",
-            "u_c_rate_want",
-        ]
+    def test_an_active_line_carries_the_goals_and_the_written_command(self) -> None:
         line = [ln for ln in self._trace_lines() if " mode=active " in ln][-1]
-        pairs = self._pairs(line)
-        labels = [label for label, _ in pairs]
-        start = labels.index("w_tf") + 1
-        assert labels[start : start + len(labels_s1)] == labels_s1
-        assert "stick_ff_dropped" not in labels
-        # BL-B150 simple break: what a break had of its own is gone from the line.
-        for label in ("break_hold_w", "u_c_hold", "s_turn", "s_h", "one_way"):
-            assert label not in labels
+        values = dict(self._pairs(line))
+        for label in (
+            "out_pitch",
+            "out_roll",
+            "out_pedals",
+            "out_collective",
+            "h_ref",
+            "ias",
+            "alt_goal_m",
+            "speed_goal",
+            "tf_offset",
+        ):
+            assert math.isfinite(float(values[label])), label
+        assert values["alt_ref"] == "agl" and values["tf_mode"] in ("follow", "hold")
 
 
 def test_file_parses_without_a_lua_interpreter_too() -> None:

@@ -262,7 +262,7 @@ def test_the_one_laws_trace_fields_close_its_trace_lines() -> None:
         assert "ol_q_s" in labels
 
 
-#: BL-B154 Stage 0: the fields appended after BL-B150 Stage 1's `u_c_rate_want=`.
+#: BL-B154 Stage 0: the fields appended after the frame's own (since Stage 8, after `tf_offset=`).
 _TRACE_STAGE0_LABELS: tuple[str, ...] = (
     "law",
     "fdt",
@@ -307,13 +307,13 @@ def _stage0_trace_lines() -> list[str]:
     return trace
 
 
-def test_stage0_trace_fields_follow_u_c_rate_want_in_order() -> None:
-    """Appended at the END of the law's part of the line, so every existing parser keeps
-    working; the harness's `string.format` wrapper fails on a label without an argument."""
+def test_stage0_trace_fields_follow_the_frame_fields_in_order() -> None:
+    """Appended after the frame's own fields; the harness's `string.format` wrapper fails on a
+    label without an argument."""
     for line in _stage0_trace_lines():
         pairs = module.TestFlightTraceLineS12Fields._pairs(line)
         labels = [label for label, _ in pairs]
-        start = labels.index("u_c_rate_want") + 1
+        start = labels.index("tf_offset") + 1
         assert tuple(labels[start : start + len(_TRACE_STAGE0_LABELS)]) == (
             _TRACE_STAGE0_LABELS
         )
