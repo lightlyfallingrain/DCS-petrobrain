@@ -364,6 +364,21 @@ where:
 | The bench enters the regime of 1.13 on purpose before the card ((o4) P1 again at 200, 250 and 280 km/h) | 1.27 (5) (dm) | amendment 3; 1.13 |
 | New tests (de) to (do); the toy gets a collective top; card 13; new **U109** to **U114** | 1.27 (5), (6), (10); Decisions | |
 
+**Amendment 17, 2026-12-15** (architect pass at `1317907a`; design only). **Stage 8, removal**, at the user's
+word (*"1 - yes, on to stage 8"*). Cards 12 and 13 closed Stages 7 and 5; Stage 6a was not triggered. What the
+pass found, and where:
+
+| Finding or change | Where | What decides it |
+|---|---|---|
+| **The one law flies every take; there is no flag file and no second law.** A take with no law to fly it is refused through the existing refusal, with nothing new to hear | 1.28 (2), (3); Diagram 25 | OL22; section 5 |
+| **Today's law is 30 functions and about 2950 of `flight_control.lua`'s 6966 lines** (the plan said about 1200), and 86 of the profile's 154 top-level values. What stays is the frame loop, take and hand-back, the estimator, goals, the pedal-stop and write-bias learners and the output stage | 1.28 (1) | counted this pass |
+| **Existing tests must be rewritten, not only deleted.** 356 tests fly today's law and go. About 120 tests of the shared code run with today's law flying underneath and are re-seated on the one law | 1.28 (1), (5) | escalation rule |
+| The bench gate is the one law's own control writes through the whole frame loop, recorded before the first deletion and bit for bit after every commit | 1.28 (5) | the seam's digest, turned round |
+| `min_take_ias_kmh` goes, and the `slow` switch has to go with it (its off form is "the one law does not fly under 100 km/h") | 1.28 (2) | 1.25 D14-1 |
+| **The count of values goes up, not down**: about 160 when this began, about 220 after the removal. The 114 rules are what is redone | 1.28 (2), (7) | counted this pass |
+| Card 14 is short: the take with no flag file, the three things that must be kept, and the rows no card has flown on the one law | 1.28 (6) | OL21 as the user narrowed it |
+| New **U115** to **U118** | 1.28 (9); Decisions | |
+
 ---
 
 ## Part 1: for the pilot
@@ -436,7 +451,18 @@ manoeuvre to the next: where the controls rest is simply where they are when not
 
 ### What you must do
 
-**Amendment 16, 2026-12-14 (Stage 5, breaks), in place of the items below:**
+**Amendment 17, 2026-12-15 (Stage 8, removal), in place of the items below:**
+
+1. Look at **Diagrams 23 to 25** (1.28 (3)) and answer **U115** to **U118** (1.28 (9)). The build's first
+   three commits do not wait for them.
+2. Then the build (1.28 (5)), its review and the plan check, and **card 14** (1.28 (6)), branch
+   `feature/bl-b154-one-law`: `git checkout feature/bl-b154-one-law` in the root. **Delete
+   `Saved Games\DCS\Scripts\aircraft_layer_one_law.flag` before the mission**: the card shows it is no longer
+   needed.
+3. Row 6 is yours (the AI wheel, then unpark in a turn). No seat change while he flies (`[[BL-B160]]`).
+4. After card 14: Performance, Security and DoD once for the whole change, then the merge to `main`.
+
+**Amendment 16, 2026-12-14 (Stage 5, breaks), below, is done:**
 
 1. Look at **Diagrams 19 to 22** (1.27 (2)) and answer **U109** to **U114** (1.27 (10)). The build does not
    wait for U109 to U112: each is one value or one line.
@@ -1134,7 +1160,9 @@ the pedal line and its exits, is in 1.26 (2).)
 
 ### Decisions Requiring User Input
 
-**Amendment 16, 2026-12-14 (open): U109 to U114**, written out in 1.27 (10) and in Part 2's Decisions.
+**Amendment 17, 2026-12-15 (open): U115 to U118**, written out in 1.28 (9) and in Part 2's Decisions.
+
+**Amendment 16, 2026-12-14 (answered 2026-12-14): U109 to U114**, written out in 1.27 (10) and in Part 2's Decisions.
 
 **Amendment 15 answered 2026-12-14 (user, verbatim):** *"U107 - yes / U108 - yes. Needs flight testing."* So U107 as recommended (the pedal's last 0.05, `ped_margin_floor` 0.0, as built); U108 as recommended (`slip_rest_blend` 1, as built), proven on card 12 (A1 against B1).
 
@@ -7726,6 +7754,398 @@ set to 230 km/h he keeps 230 km/h; with the goal set to 150 km/h, slowing and at
 (answer 2's "always accelerate to 200 km/h, if below it", read against the set goal). Test (dk)'s cases and card
 13's speed reads follow this. Today's law stays bit for bit either way.
 
+**1.28 Stage 8 (2026-12-15): removal (amendment 17)**
+
+DCS World video game add-on; the simulated Mi-24P. Architect pass on `feature/bl-b154-one-law` at `1317907a`.
+Design only; no code is changed. Inputs: the user's word of 2026-12-15 (*"1 - yes, on to stage 8"*), OL21 and
+OL22 with "Settled by the user, 2026-12-04" (`alignment.md`), the stage table's row 8, section 5, 1.26 (10),
+1.27 (9), the code at this commit, cards 8, 12 and 13, `[[BL-B151]]`, `[[BL-B150]]`, `[[BL-B144]]`. Numbers
+are **counted** (a script or `luac5.1 -p -l -l` this pass), **read** (the code), **reckoned** (by hand) or
+**existing**. Counts by `grep` are the Implementer's to run again before deleting; a name here is a claim about
+`1317907a`.
+
+**(1) What goes, what stays, what moves**
+
+In the pilot's terms nothing changes in how he flies. The second law, the choice between the two and
+everything only the second law read are taken out. The one law, flown on cards 1 to 13, is not edited except
+where it still reads the seam's number (2).
+
+*`flight_control.lua`: goes (30 functions of today's law, about 2950 lines, and the seam; **counted**)*
+
+| What | Functions | Why it can go |
+|---|---|---|
+| Today's law | `law_init_at_take`, `law_update`, `law_outputs` | called only through the seam; the one law has its own three |
+| Its three shapers | `law_heading_shaper`, `law_altitude_shaper`, `law_speed_shaper` | called only by `law_update` |
+| Its ground handling | `law_terrain_w_floor`, `law_terrain_rise_rate`, `law_terrain_follow`, `law_terrain_follow_deadband`, `law_terrain_follow_rise_ahead` | the one law has its own ground line (Decision REVISED, amendment 9); the relay and its numbers stay |
+| Its routine and power rules | `law_routine_rate_band`, `law_routine_sink_cap`, `law_power_balance`, `law_speed_trim_rate`, `law_vff_target` | called only by today's law |
+| Its pedal and collective rules | `law_pedal_margin`, `law_pedal_from_collective`, `law_pedal_feedforward_rate`, `law_stick_counter`, `law_raise_lag_s`, `law_lever_follow` | the hover shaper, the pedal ease, both speed-up triggers, Y11's band and the yaw-hold band of 1.26 (10) |
+| Its small helpers | `law_tilt_ff_up`, `law_phi_ff_deg`, `law_theta_ff_deg`, `law_bank_target_limit_deg`, `law_ball_weight`, `law_lift_length_g`, `law_wrap180` | no other caller |
+| The collective-step aid | `law_collective_step_cal`, `COLLECTIVE_STEP_CAL_ARMED` and its flag read, `cal_phase`, `cal_trim` | a testing aid of today's law only; the written-step aid (`flight_step_aid.lua`) and the debug API replaced it in Stage 0 |
+| The seam | `law_call`, `ONE_LAW_ARMED` and its flag read, `fc_law_kind` (set at the take, reset at 5 sites, 8 readers) | (2) |
+| The test exports of all of the above | the `M.law_*` lines at the end of the file | their tests go |
+
+*`flight_control.lua`: stays, as the one law's frame (who reads it)*
+
+| What stays | Read by |
+|---|---|
+| The frame loop, take, release, park and unpark, the lease and limits, link-lost hand-back, reset | every take; `flight_desired.lua` through `M.mode_info` |
+| `read_measured`, the estimator (`est_*`, `read_estimator_raw`, `est_sample`), `law_lambda`, the rotor and engine RPM reads | the one law's `measured`; `flight_signals.lua`; `flight_desired.lua` through `M.get_lambda`, `M.get_phi_bar`, `M.get_take_speed_kmh`, `M.takeover_level_bank_deg` |
+| Goals: `law_apply_goal`, `law_break_goal`, `law_break_roll_out`, `seam_break_roll_out`, `apply_desired_changes_to_law`, `build_take_seed`, with `law_h_ref_agl`, `law_turn_rate_at_bank`, `law_stopping_height` | the one law's state, each frame; body-layer's commands |
+| The terrain relay (`parse_terrain_relay`, the projection in the frame, `terrain_max_age_s`) | the one law's ground line |
+| The output stage: `law_domain`, `command_for`, `write_outputs`, `output_hold_axis`, the write-bias learner, the pedal-stop learner and its gate | every written control; the one law's pedal line reads the learnt stop |
+| `law_due`, `law_clamp`, `law_is_finite`, `law_profile_num`, `law_wrap360` | the code above |
+| The status line, with `fc_pedal_binding`, the bands and the floor and terrain marks | body-layer |
+| The trace line's shared part and `flight_law_one.trace_fields` | the flight tool, the replay tool, every card |
+
+**Nothing is renamed or moved between files.** `flight_law_one.lua`, the profile's `one_law` block, the
+`ol_*` trace fields and the `one_law__KEY` debug keys keep their names: a rename would touch the 8496-line
+toy suite, the cards and the skill for no change in flying. The shared `law_*` helpers stay in
+`flight_control.lua` under their names. (Chosen here; local and reversible.)
+
+*`flight_profile.lua` (**counted**: 154 top-level values and 155 in `one_law`)*
+
+- **86 top-level values go**: every one whose only reader is a function in the first table (`omega_alt`,
+  `k_theta`, `k_vff_climb`, `hover_pedal_band`, `stick_counter_*`, `routine_power_*`, `pedal_limit_positive`
+  and the rest). The Implementer deletes by the rule, not by a list here: a value goes when, after the law is
+  deleted, nothing in `Petrobrain/`, `Export.lua`, the tools or the tests reads it.
+- **`ball_usable_range` goes**: nothing reads it today.
+- **67 top-level values stay**: 48 the one law reads (`omega_heading`, `k_vs_error`, `break_max_bank_deg`,
+  `routine_climb_rate_mps`, the terrain numbers, `k_yaw_damp`, the pedal-stop seeds) and 19 only the shared code
+  reads (`law_hz`, the estimator's windows, `lambda_hover_kmh`, `lambda_forward_kmh`, the write-bias and
+  pedal-stop learners, `output_hold_release_s`, `terrain_max_age_s`, `break_speed_goal_kmh`).
+- In `one_law`: `min_take_ias_kmh` and `slow` go (2). 153 stay.
+
+*Tests (`aircraft-layer/tests/`). Existing tests are rewritten here, not only extended or deleted; said
+plainly because the escalation rule asks for it.*
+
+| File | Tests | What happens |
+|---|---|---|
+| `test_flight_control_law.py` | 272 | **Deleted**: today's law on its toy plant. Before deletion its tests of functions that stay (`law_apply_goal`, `law_break_goal`, `law_lambda`, `law_turn_rate_at_bank`) are **moved** to a new `test_flight_control_goals.py`, seated on a state the one law's `init_at_take` makes |
+| `test_flight_control_law_review_2026_12_01.py`, `..._s14_2026_12_01.py`, `..._simple_break_2026_12_03.py` | 26, 41, 17 | **Deleted** with their strict xfails, the 60 m break among them (the one law's own test of it has no xfail, 1.27 D16-4). Same move first for any test that calls only functions that stay (the simple break's pure `law_break_goal` cases) |
+| `test_flight_control_lua.py` | 85 | **Rewritten in part.** It drives the frame loop with today's law flying. Its harness loads `flight_signals` and `flight_law_one`; tests of take, release, capture, refusal, pause, lease, terrain relay, learners and status keep their assertions; tests that assert today's law's own numbers (`test_arresting_a_climb_lowers_the_collective`, `test_pitch_below_theta_d_raises_the_written_command`, the trace-label order tests, the two collective-step flag tests) are rewritten on the one law or deleted with what they tested |
+| `test_flight_control_one_law_seam.py` | 16 | **Rewritten.** The flag patch, the bit-for-bit digest of today's law and the "under 100 km/h is today's law" cases go. Kept without the patch: the real one law through the frame loop, the hand-back reasons, the speed-up for control, the stop seen. New: the one law's digest (5), and the take refused with no law (2) |
+| `test_flight_control_break_roll_out_2026_12_14.py`, `test_flight_control_link_lost_lua.py` | 13, 6 | **Kept**, the flag patch and the today's-law halves of their parametrised cases removed |
+| `test_flight_control_estimator.py`, `test_flight_control_pedal_ceiling_profile_lua.py`, `test_flight_signals_lua.py`, `test_flight_step_aid_lua.py`, `test_flight_desired_lua.py`, `test_flight_control_api.py` | 22, 2, 11, 9, 33, 67 | **Stay.** One field leaves `test_flight_control_api.py`'s sample (`fc_law_kind`) |
+| `test_flight_law_one_lua.py`, `one_law_toy.lua` | 256 | **Stay**, untouched but for the `slow`-off and `min_take_ias_kmh` cases, which go with the switch. They never go through `flight_control.lua` |
+| `test_replay_one_law_tool.py`, `test_debug_api_lua.py` | 27, 15 | **Stay**; the `min_take_ias_kmh` key's test goes |
+
+The rule for sorting a test, which the Implementer applies one test at a time and writes down as a table
+(file, kept, moved, rewritten, deleted) for the Reviewer: a test that calls only code that stays is kept or
+moved; a test of shared behaviour that could only be reached with a law flying is rewritten on the one law; a
+test of today's law's own behaviour is deleted. A deleted test that guarded shared behaviour by accident is the
+loss this stage can make without anyone seeing it.
+
+**(2) The default flip and what is retired**
+
+| Thing | After Stage 8 |
+|---|---|
+| The flag file `Scripts\aircraft_layer_one_law.flag` | Nothing reads it. The user deletes it; one left on disk does nothing |
+| The choice at the take | None. Every take calls `flight_law_one.init_at_take`. At hover, at 50 km/h and at 250 km/h alike (until now a take under 100 km/h was today's law's unless the key was set) |
+| No law to fly (the module did not load, or the profile has no `one_law` block) | The take is refused before any control is captured, through `check_unpark_preconditions`, which both the voice take and the unpark already call. The status carries `fc_refuse_cause` `"no_law"`. He says what he says today for a refused take; nothing new to hear (OL18). Until now this case fell back to today's law without a word |
+| IAS not readable at the take | As today: the envelope check ahead of the take releases with `"nan"`. The one law never starts on a speed it cannot read |
+| `law=` in the trace | **Kept**, `one` while he flies and `nil` otherwise. Logs from before the removal say `rules` or `one`, so the field is what tells an old log from a new one, and the cards and the flight tool already read it |
+| `fc_law_kind` on the status line | **Removed**, with `law_kind` in `aircraft-layer/src/schema/flight_control.py` and in body-layer's `belief/flight_control.py`. Body-layer must not act on which law flies when there is one |
+| "Unable to maintain hover. Speed six zero." | Unchanged for the pilot. In `belief/flight_authority.py` the one law's wording becomes the only wording; the older branch (the bare line, silent above the hover boundary) goes with the law that needed it |
+| `min_take_ias_kmh` | Removed from the profile, the take, the debug keys (`ONE_LAW_KEYS`), the flight tool's `law` keys and the replay tool (which then replays from the first step that has the signals) |
+| The `slow` switch (`one_law.slow`, `M.slow_on`, 9 uses) | Removed with it, the on form kept as the only form. Its off form bounds the speed goal at `min_take_ias_kmh`, which no longer exists, and would let a key make him fly a hover with no hover content. The writes with `slow` on are unchanged (the digest of (5) shows it) |
+| The other stage switches (`speed_lift`, `climb_by_speed`, `ground_perf`, the ground and slip switches, `slip_rest_blend`) | Stay for now: **U117** |
+| The rules-only trace fields (about 55: `phi_d`, `theta_d`, `u_c`, `vff_*`, `stick_lead`, `tf_mode`, `cal_*`, `ias` and the rest) | Removed from the line. The one law never fills them, so each row carries them as `nil`. The tools read by name, not by position (**read**: `debug_buffer.py`, `flight_test.py`, `replay_one_law.py`); the flight tool takes the speed from `m_ias` alone |
+| Status fields nothing fills or reads (`fc_terrain_w_floor`, `fc_speed_giving`) | Removed |
+| The debug API | `profile set` on a value that no longer exists is refused as an unknown key (a test says so). The 49 other `one_law__` keys stay |
+| `body-layer/tools/flight_test.py` | There is no "old law" code path in the tool: card 12's part A was flown by leaving the flag file out. What changes: the `law` key above; the error text that names "the flag file" (it means the debug API's flag, and says so); the comments that cite `law_routine_sink_cap` for the sink guard. **The guard's numbers stay** (8 m/s at 80 km/h and up, down to 2 m/s at 0 km/h, plus 2 m/s): they are the tool's own now, taken from card 12 |
+| Limits only today's law read (`max_accel_mps2`, `rotor_rpm_floor_pct`, `vrs_tight_ias_kmh`, `min_ias_kmh`) | **U116** |
+| `EXPORT_SCRIPT_VERSION` | Bumped, so a card can tell the deployed file is the one without the second law |
+
+**The rule count, redone.** The inventory counted 114 rules in today's law and about 160 values. **Counted**
+today: 154 + 155 = 309 values with both laws on the branch; after the removal 67 + 153 = 220. So the number of
+values is higher than when this began, by about 60. What the user asked for was not fewer numbers but no rules
+acting on each other, so the count that answers OL22 is the inventory's: for each of its seven groups (section
+2's table), how many of the 114 are still a rule after the deletion, which became a number in a table, and
+which are gone. The Implementer fills that table from the code as it stands after the last commit and it goes
+to the user with the card. A first reading from section 2: the 15 limits stay as numbers, the lifecycle rules
+stay as shared code, and the 36 "should disappear" are the ones to check one by one.
+
+No new constant and no new value parsed from outside the process is added by this stage, so there is no new
+bound to source and no new non-finite case; `"no_law"` is a fixed string.
+
+**(3) Design Overview (diagrams)**
+
+**Diagram 23: before. Two laws behind a choice made at the take.**
+
+```mermaid
+flowchart TB
+  subgraph WIN["Saved Games, outside what is deployed"]
+    FLAG["Flag file<br/>aircraft_layer_one_law.flag"]
+  end
+  subgraph FC["flight_control.lua (6966 lines)"]
+    LOOP["Frame loop<br/>take, hand-back, park, lease, link lost"]
+    EST["Measured state and estimator<br/>speeds, rates, ball, lambda, rotor RPM"]
+    GOALS["Goals<br/>heading, height, speed, break"]
+    SEAM{"The choice, at each take<br/>flag present AND<br/>100 km/h or faster?"}
+    OLD["Today's law<br/>30 functions, about 2950 lines<br/>114 rules"]
+    OUT["Output stage<br/>pedal stop and write bias learnt,<br/>rate limit, the four controls written"]
+    STAT["Status line and trace<br/>law = rules or one"]
+  end
+  subgraph ONE["flight_law_one.lua (2915 lines)"]
+    NEW["The one law"]
+  end
+  subgraph PROF["flight_profile.lua"]
+    P1["154 values, 86 of them<br/>today's law's alone"]
+    P2["one_law block, 155 values"]
+  end
+  subgraph BODY["body-layer"]
+    SAY["Voice lines<br/>two wordings by which law flies"]
+  end
+  FLAG --> SEAM
+  LOOP --> SEAM
+  SEAM -->|"no"| OLD
+  SEAM -->|"yes"| NEW
+  EST --> OLD
+  EST --> NEW
+  GOALS --> OLD
+  GOALS --> NEW
+  P1 --> OLD
+  P1 --> NEW
+  P2 --> NEW
+  OLD --> OUT
+  NEW --> OUT
+  OUT --> STAT
+  STAT --> SAY
+```
+
+**Diagram 24: after. One law, and the frame around it.**
+
+```mermaid
+flowchart TB
+  subgraph FC["flight_control.lua (about 4000 lines): the frame"]
+    LOOP["Frame loop<br/>take, hand-back, park, lease, link lost"]
+    EST["Measured state and estimator<br/>speeds, rates, ball, lambda, rotor RPM"]
+    GOALS["Goals<br/>heading, height, speed, break"]
+    OUT["Output stage<br/>pedal stop and write bias learnt,<br/>rate limit, the four controls written"]
+    STAT["Status line and trace<br/>law = one"]
+  end
+  subgraph ONE["flight_law_one.lua: the law"]
+    NEW["The one law<br/>owns: the smooth changes, the wanted lift<br/>and turning, sharing when short,<br/>the limits as inputs, the solve"]
+  end
+  subgraph PROF["flight_profile.lua"]
+    P1["67 values<br/>48 the law reads, 19 the frame alone"]
+    P2["one_law block, 153 values"]
+  end
+  subgraph BODY["body-layer"]
+    SAY["Voice lines<br/>one wording"]
+  end
+  LOOP -->|"every take"| NEW
+  EST --> NEW
+  GOALS --> NEW
+  P1 --> NEW
+  P1 --> LOOP
+  P2 --> NEW
+  NEW -->|"four wanted controls,<br/>hand-back reason,<br/>speed-up for control"| OUT
+  NEW --> LOOP
+  OUT --> STAT
+  STAT --> SAY
+```
+
+Who owns what, after: the frame owns **when** he flies and **what was asked** (take, hand-back, goals, limits
+from body-layer, what the cockpit and the ground relay say). The law owns **how** the four controls move. The
+output stage owns **what is written** to the cockpit and what it learnt about the pedals. Body-layer owns the
+words.
+
+**Diagram 25: a take and a hand-back, after the seam goes.**
+
+```mermaid
+flowchart TB
+  ASK["'Take controls' by voice<br/>or the AI wheel is unparked"]
+  PRE{"Clear to take?<br/>in the air<br/>lease fresh (unpark)<br/>the law is loaded"}
+  REF["Refused. Controls untouched.<br/>He says what he says today<br/>for a refused take"]
+  CAP["Capture the four controls<br/>as they are in the seat he flies"]
+  ENV{"Aircraft alive,<br/>speed and bank readable?"}
+  INIT["The one law starts from what it has:<br/>height, speed and heading held<br/>(a bank of 5 deg or more is kept),<br/>or the goals carried from mode 2"]
+  FIRST["First frame writes the captured<br/>controls back unchanged:<br/>nothing jumps"]
+  FLY["Each law step:<br/>goals in, four controls out,<br/>written through the output stage"]
+  HB{"Hand back?"}
+  WHY["Why:<br/>the pilot asks or parks<br/>abnormal attitude, vortex ring, yaw rate<br/>link to body-layer lost for 5 s<br/>aircraft dead or a value unreadable"]
+  OFF["Mode off. No control written after it.<br/>'You have controls!' when it was his own decision.<br/>SAU channels and pedal stops set for the pilot"]
+  ASK --> PRE
+  PRE -->|"no"| REF
+  PRE -->|"yes"| CAP --> ENV
+  ENV -->|"no"| OFF
+  ENV -->|"yes"| INIT --> FIRST --> FLY --> HB
+  HB -->|"no"| FLY
+  HB -->|"yes"| WHY --> OFF
+```
+
+The only box that is new is the third line of "Clear to take?". Everything else on Diagram 25 is as flown on
+cards 1 to 13; what left the picture is the question "which law?" between "Capture" and "starts".
+
+**(4) Co-moving fields**
+
+Step 6a's trigger does not fire: no phase or mode is added. One co-moving field is **removed**, and the
+construction sites were found by `grep` (**read**):
+
+| Field | Sites | After |
+|---|---|---|
+| `fc_law_kind` | Reset beside `fc_law = nil` at 5 sites (release by request, `release_take`, the two mode-change resets in `run_flight_control`, `on_stop`); set at the take | Gone at all of them. `fc_law == nil` alone means "no law flying" |
+| Its 8 readers | the hand-back reason, the speed-up for control, the break's roll-out, the break ending by command, the IAS passed to `law_break_goal`, the take's debug line, the trace, the status | Each becomes unconditional (the one law's path is the only path). The trace prints `one` when `fc_law ~= nil` |
+
+`fc_break_stamp_alt`, `fc_law_last_update_t`, `fc_law_deferred_last_frame` and the applied stamps keep every
+reset they have. The Implementer checks each `fc_law = nil` site keeps its other four resets after the edit.
+
+**(5) Build order and the bench gate**
+
+Each commit leaves `fast-tests.sh aircraft-layer` green (and body-layer's for commit 7); `luac5.1 -p` on every
+Lua file after each.
+
+1. **The gate, first, with no product change.** A new test records the SHA-256 of every control written
+   through the whole frame loop with the one law flying (the existing digest driver, the flag patch on): a
+   take at 200 km/h with a height, a speed and a heading change; a break; a take at 0 km/h and a hover turn
+   (with `min_take_ias_kmh` 0); a hand-back and a second take. **This digest must not change in any later
+   commit.** Also recorded: the locals of the main chunk and of every function (`luac5.1 -p -l -l`).
+2. **Move the tests of what stays** into `test_flight_control_goals.py`, seated on the one law's state. The
+   old copies still pass beside them.
+3. **The harness loads the one law** in `test_flight_control_lua.py` (and in the link-lost and roll-out
+   files), still unarmed. No behaviour change.
+4. **The flip.** Every take is the one law's; the flag read, `law_call`'s choice and the 100 km/h test go;
+   the `"no_law"` refusal comes in. The seam file and the harness tests are rewritten in this commit. Today's
+   law is still in the file, reachable only by its own tests. The gate's scenario drops its flag patch and
+   its key; its digest does not move.
+5. **`min_take_ias_kmh` and `slow`** leave the law, the profile, the debug keys, the replay tool and their
+   tests.
+6. **Today's law is deleted**: the 30 functions, their exports, the collective-step aid, the four test files.
+7. **Status and words**: `fc_law_kind` leaves the status line, the schema, body-layer's state and
+   `flight_authority.py`; the two unread status fields go. Both subprojects' checks run.
+8. **The profile**: the 87 values go.
+9. **The trace**: the rules-only fields leave the line; the label tests are rewritten for the line as it is.
+10. **U116's limits**, if the answer is yes.
+11. **Tools and documents**: `flight_test.py`; `aircraft-layer/CLAUDE.md` (the seam paragraph and every
+    "today's law" beside a one-law value); the debug-flight skill if it names the flag; `EXPORT_SCRIPT_VERSION`;
+    the rule count table; `[[BL-B154]]`, `[[BL-B151]]` (the new counts) and `[[BL-B150]]` on the roadmap.
+
+**The bench gate before card 14:** the digest of commit 1 unchanged at the last commit; the one law's toy
+suite (256 tests) green and untouched but for the `slow`-off cases; the Reviewer's reading of the sorted test
+table; and the locals counted again. Locals now (**counted**): main chunk 182 of 200 (`[[BL-B151]]`'s entry
+says 175; it is 8 short of its 190 trigger), `law_update` 147, `run_active_frame` 37 with 44 of 60 upvalues.
+After (**reckoned**): the main chunk about 146, since 30 functions and 6 other locals leave it and none is
+added; `law_update` gone; the largest function left in either file is the one law's at 62.
+
+**(6) Card 14**
+
+OL21 as the user narrowed it (2026-12-04): **three things must be kept**, take and hand-back in the current
+style, terrain avoidance with radar altitude following, and the SAU; the rest of the table is a reference,
+*"maybe new is better than old"*. Stage 8 changes no line of how the one law flies, and the digest shows that
+on the bench. So the card flies what a bench cannot show and what no card has flown, and does not measure
+again what cards 1 to 13 closed (**U115**).
+
+Flown by the debug tool (`body-layer/tools/flight_test.py`), the user in the cockpit. Branch
+`feature/bl-b154-one-law`, pushed. **No flag file.** Calm air. About 40 minutes in two missions. Guards, the
+tool's own: nose 30°, bank 60°, the sink limit by speed, yaw 30 °/s for 1 s, pedal on its stop for 3 s,
+control left under 0.4 ends the row and the card. Floor 300 m in mission 1; mission 2 is flown with
+`--floor 0` and the user's hand near the controls. No seat change while he flies (`[[BL-B160]]`). At the end
+of the card, and on a lost link after 5 s, he hands back and the recorder stops.
+
+*Mission 1: over the sea, air start at 500 m and 200 km/h.*
+
+| Row | What | Met when |
+|---|---|---|
+| 1 The flip | Take at 200 km/h, hold 30 s | the trace says `law=one` with no flag file; nothing jumps; height, speed and heading inside 10 %, 10 % and 2° |
+| 2 Take in a bank | The user holds 20° of bank, take; hand back; the user holds 3°, take | the 20° bank is kept and he keeps turning; the 3° bank is levelled (card 5) |
+| 3 Hand-back and SAU | Hand back; read the SAU channels and the pedal-stops switch 5 s after a take and 5 s after a hand-back (from the trace if it is there, else the user looks) | channels off and stops off while he flies, on after the hand-back; no control written after "you have controls" |
+| 4 Slow takes | "Speed 50", hand back, take at 50 km/h; "speed 0", hold 60 s; hand back in the hover, take at 0 km/h | `law=one` at both takes; nothing jumps; in the hover ground speed within 0.5 m/s of 0, bank within 1°, heading within 2°, height within 10 % (card 12 part A's hover: about 0 m/s, 0.1°, 503 to 507 m at a 500 m goal) |
+| 5 One of each | Height 500 to 600 m; speed to 200 km/h; heading 90° right; break left | each as its own card found it; a check that nothing was lost, not a measurement |
+| 6 Mode 2 to mode 1 in a turn (the user's hands) | The user turns with the AI wheel and unparks in the turn | he keeps turning to the heading the wheel had, without levelling first. Passed on today's law's flight 24 after a fix; no re-flight on record |
+
+*Mission 2: card 8's air start off Polis, the legs of card 8.*
+
+| Row | What | Met when |
+|---|---|---|
+| 7 Floor and radar height | "Altitude 50" at 200 km/h over the bay for 2 minutes, then across the coast | settles at 50 m; never under 45 m |
+| 8 Ground ahead | "Altitude 100" at 150 km/h on heading 111 into the foothills | he climbs before the rise; no more than a brief dip under 90 m; never under 50 m |
+| 9 Late ridge | "Altitude 50" at 200 km/h along the hills | never under 45 m; the collective at its paces |
+| 10 Landing and take-off by commands (last; U115) | In the hover over flat ground, the user's hand on the controls | a reading, not a go: *"not asked for"* in the table, never flown on the one law |
+
+**Not flown again, each closed on the one law:** turns of 30° and 90° and the holds (cards 1, 2, 5 to 7);
+speed 150 to 250 km/h and back (cards 2, 6, 7); climbs, descents, level-offs and the reversal in a climb
+(cards 2 to 4); 250 to 280 km/h and the take at 290 km/h (card 11); hover turns, hover climb and sink, out
+and in (card 12, B2 to B7); every break, the low ones among them (card 13). **Not flown at all, on the user's
+word:** heading in a crosswind (weather is ignored; Stage 0's wind leg was never flown) and the seat change
+(2026-12-06).
+
+**Go:** rows 1 to 4 and 7 to 9 met, row 5 no worse than its cards, row 6 keeps the turn. **No-go:** a jump at
+a take, a take refused in the air, `law=` anything but `one`, or the floor broken by more than 10 %.
+
+**(7) Second-order effects**
+
+- **`[[BL-B151]]`** (group the module state before 190 locals): the main chunk falls from 182 to about 146
+  of 200. The item's trigger is far away again; it can be closed or left parked with the new count, the
+  user's or the main loop's call at the merge.
+- **`[[BL-B150]]` and `[[BL-B146]]`**: closed by card 13; the simple break's tests and the strict xfail at
+  60 m leave with this stage, and the roadmap entries say so.
+- **`[[BL-B144]]`** (hover commands) is unblocked at the merge. A spot hold, "move" and "move up" become goal
+  rows of the one law's generator; there is no second law to teach them to.
+- **Open items that name today's law's code** are read again at the merge, not silently left:
+  `[[AC-B17]]` (`law_update` copying its state each frame: its subject is deleted; does the one law's
+  `update` do the same?), `[[AC-B24]]` (`law_clamp` passing NaN: `law_clamp` stays as shared code, its
+  `u_c_rate` case goes), `[[BL-B149]]` (a 6 m step in the ground holding the descent bound: that was
+  `law_terrain_w_floor`; is it a fault of the one law's ground line?), `[[BL-B152]]` (implausible values:
+  the take-time reads it names are shared and stay).
+- **`plans/flight-lift-vector/plan.md`** (process step 10, when this merges): its open **U60** (the
+  "Stage 2 (a)" amendment, not built), its "Stage 2 seam (SAU), not built" and its simple-break section
+  (U62's "goals stand") all assume today's law. Each gets a `Decision REVISED` pointer to this plan (U60 and
+  the simple break: overtaken by the removal; the SAU: Stage 6a here), the original left in place.
+- **Documents:** `aircraft-layer/CLAUDE.md` is the one that describes the seam, the flag and
+  `min_take_ias_kmh` (its lines 45 to 50 and 154 to 185). `aircraft-layer/WORKFLOW.md` does not name the
+  one-law flag (**read**); nothing to change there. The cards in `docs/acceptance/` are records and stay as
+  written. Agent memory that names `min_take_ias_kmh` or the seam is corrected by whoever owns it.
+- **A second helicopter** is now what section 5 promised: a profile block and the cells of the matrix, with
+  no second rule stack to port.
+- **The knowledge graph** indexes `law_update` and its helpers as live code; `/graph-refresh` after the merge.
+
+**(8) Risks and unknowns**
+
+- **A deleted test that guarded shared code.** The sorted table of (1) and the Reviewer's reading of it are
+  the guard; the digest does not see it.
+- **A profile value deleted that something still reads** fails as a `nil` in arithmetic at the first frame
+  that reads it, which the frame-loop tests reach for the paths they fly. The one law's `valid()` reads would
+  turn a missing value into "no input" quietly, so commit 8 is checked by the digest **and** by a test that
+  every value the one law reads from the profile's top level is a number.
+- **Nothing to fall back to in the air.** Until now a fault in choosing the one law left today's law flying.
+  After, the take is refused. That is the point of OL22, and it is said here so it is chosen and not found.
+- **The harness tests re-seated on the one law fly it in a mock with no aircraft.** They prove the frame,
+  not the flying; the flying's proof stays the toy suite and the cards.
+- **`[[BL-B160]]`** (the seat change while he flies) is open and is not this stage's; the card avoids it.
+- **Row 6 has no reference trace** on either law; it is read against the user's own description of flight 24.
+- **Version skew for one deploy:** body-layer without `law_kind` talking to an older `Export.lua` uses the
+  one law's wording for a speed-up; an older body-layer with the new `Export.lua` says the bare "Unable to
+  maintain hover." Both sides deploy together for card 14.
+- **Not in this stage:** the stage switches inside the one law (U117), renaming `flight_law_one`, grouping
+  the module state (`[[BL-B151]]`).
+
+**(9) Decisions for the user (amendment 17)**
+
+Already decided and not asked again: the old law goes when the new one is accepted (OL22); the three things
+that must be kept (2026-12-04); weather ignored; no seat change on the card; Performance, Security and DoD
+once, then the merge.
+
+- **U115: Is card 14 the short card of 1.28 (6)?** recommend: yes; why: the removal changes no line of how
+  he flies and the bench shows that bit for bit, so the flight is for the take with no flag file, the three
+  things you said must be kept, and the two rows no card has flown on this law (the unpark in a turn; landing
+  and take-off by commands, as a reading with your hand on the controls). The other way: every row of the
+  table again, about three flights, measuring what cards 1 to 13 already closed. Say also if row 10 should be
+  left out.
+- **U116: Three tuning values in body-layer stop doing anything when today's law goes: the 1.4 m/s²
+  acceleration limit (`MAX_ACCEL_MPS2`), the 85 % rotor RPM floor (`ROTOR_RPM_FLOOR_PCT`) and the 25 km/h
+  tight vortex-ring speed (`VRS_TIGHT_IAS_KMH`). Remove them?** recommend: yes, in this stage; why: a value in
+  `defaults.toml` that changes nothing misleads whoever tunes it. What it costs you: if your own tuning file
+  sets one of them, body-layer will refuse to start until the line is removed. The other way: leave them and
+  mark each "not read by the flight law".
+- **U117: The one law has switches that turn a stage's content off again (the best-climb speed lift, the
+  climb by speed, the ground's performance end, the ground line, the sideslip terms). They were for flying a
+  stage with and without it. Keep them?** recommend: keep them in this stage and file one backlog item to take
+  them out; why: each removal edits the law you have just flown and closed, on the last commit before the
+  merge, for no change you would see. `slow` is the exception and goes now, because its off form cannot exist
+  without the 100 km/h seam. The other way: all out now, with a longer card.
+- **U118: Are Diagrams 23 to 25 the design?** recommend: yes, or mark what is wrong on them.
+
 ### 2. What is not a rule any more
 
 By the inventory's section 5 groups (114 rules; the break's own rules already left with the simple break).
@@ -8400,6 +8820,15 @@ runs on it; plan-aligner checks 1.23 against OL15 and as a whole with amendment 
 its guard. Stage 7 (slow flight and hover) follows, then Stage 5. Nothing is added to the in-flight list.
 Performance, security, DoD and the merge stay once for the whole one-law change (user, 2026-12-04).
 
+**Amendment 17, 2026-12-15: Stage 8, and card 14.** Cards 12 and 13 closed Stages 7 and 5; Stage 6a was not
+triggered (no swing at rest on either card). Row 8's build is 1.28 (5), eleven small commits behind one bench
+gate: the one law's control writes through the whole frame loop, recorded before the first deletion and bit
+for bit after each commit. Row 8's card is **card 14**, 1.28 (6). *Superseded 2026-12-15 (amendment 17), for
+the card only: "OL21 table re-flown row by row"*: the user narrowed OL21 on 2026-12-04 to three things that
+must be kept, and cards 1 to 13 closed the other rows on the one law, so card 14 flies the take with no flag
+file, those three, and the rows no card has flown (U115 asks). Then Performance, Security and DoD once for the
+whole change, and the merge.
+
 **Amendment 16, 2026-12-14: Stage 5 is built, and card 13 flies it.** Card 12 closed Stage 7. Row 5's
 build ("the break pace and 40°") is already in the law; the build is 1.27 (3): the bench's base table
 first, with the law unchanged ((de)); then D16-2 to D16-5 with (df) to (dl); D16-1; D16-6; the gate (dm)
@@ -8432,6 +8861,15 @@ card has it); the slow-flight effect and the pedal's effect (Stage 7). Vibration
 not looked at separately; the step fits' remainders (R² 0.94 to 0.99 for the stick) leave little room for it.
 
 ### Affected Modules / Files
+
+**Amendment 17 (1.28):** the inventory is 1.28 (1) and (2). `flight_control.lua` (today's law, the seam and
+the collective-step aid out; the `"no_law"` refusal in), `flight_law_one.lua` (`slow` and `min_take_ias_kmh`
+out, nothing else), `flight_profile.lua` (87 top-level values and 2 of `one_law` out), `debug_api.lua` (one
+key out), `Export.lua` (`EXPORT_SCRIPT_VERSION`), `aircraft-layer/src/schema/flight_control.py` and
+body-layer's `belief/flight_control.py` and `belief/flight_authority.py` (`law_kind` out, one wording),
+`aircraft-layer/tools/replay_one_law.py`, `body-layer/tools/flight_test.py`, the tests of 1.28 (1),
+`aircraft-layer/CLAUDE.md`, and with U116 body-layer's three tuning values, `config/defaults.toml` and
+`aircraft-layer/src/api/server.py`'s bounds.
 
 **Amendment 16 (1.27):** listed in 1.27 (7): `flight_law_one.lua` (new `M.break_spare`; `floor_in_force`,
 `slack_targets`, `step_wanted`, the trace), `flight_control.lua` (shared code, the one law's path only:
@@ -8659,6 +9097,9 @@ reading before the card. Then the Reviewer, then the plan check (per amendment a
 
 ### Co-moving Fields
 
+**Amendment 17 (1.28 (4)):** step 6a's trigger does not fire. One co-moving field, `fc_law_kind`, is removed
+at its 5 reset sites, its one set and its 8 readers; the other fields reset beside `fc_law` keep every reset.
+
 **Amendment 16 (1.27 (4)):** step 6a's trigger fires for the break marker (written by a command, cleared
 inside when the heading is in band): the bank limit, the heading row, the slack row, the floor in force and
 now two goal writes follow it. One new stored value, `fc_break_stamp_alt` in `flight_control.lua`; no new
@@ -8874,6 +9315,11 @@ row are functions of the present ground and speeds.
 
 
 ### Risks & Unknowns
+
+**Amendment 17, 2026-12-15 (Stage 8).** 1.28 (8) has the list. The three that matter most: a deleted test
+that guarded shared code by accident (the sorted test table and its review are the guard; the digest does not
+see it); a profile value deleted that something still reads; and that after this stage there is no second law
+to fall back to in the air, so a take with no law is refused.
 
 **Amendment 16, 2026-12-14 (Stage 5).** 1.27 (9) has the list. The three that matter most: nothing in 1.27
 is benched (its times and onsets are reckoned, and (de) replaces them first); the toy is not the aircraft
@@ -9213,6 +9659,11 @@ bound at 135 km/h (U102).
 
 ### Second-order effect
 
+**Amendment 17:** with today's law gone, `[[BL-B144]]` (hover commands) builds on one law and is unblocked at
+the merge; `[[BL-B151]]`'s main chunk falls from 182 to about 146 of 200 locals; a second helicopter is a
+profile block and a matrix with no rule stack to port; and the open items and the open decisions of
+`plans/flight-lift-vector/plan.md` that name today's law are read again at the merge (1.28 (7)).
+
 **Amendment 16:** card 13 closes `[[BL-B150]]` and the wobble of `[[BL-B146]]`; Stage 8 can then delete
 today's law with its simple-break tests and the strict xfail at 60 m; a later attack-run alignment inherits
 "break away" with a defined end state (the heading, the height he has, 200 km/h or more) to plan from
@@ -9305,7 +9756,24 @@ while he flies and on at hand-back; no SAU unless a card shows it is needed; wea
   asked.** recommend: yes; why: today's law, your reference, has none of them, and "speed 0" already holds
   zero ground speed. (1.25 (5).)
 
-**Amendment 16, 2026-12-14 (open).** Already decided by the user's four answers of 2026-12-14
+**Amendment 17, 2026-12-15 (open).** Already decided and not asked again: the old law goes when the new one
+is accepted (OL22); take and hand-back, terrain with radar altitude following and the SAU must be kept
+(2026-12-04); weather ignored; no seat change on a card. Full text with the other ways in 1.28 (9).
+
+- **U115: Is card 14 the short card of 1.28 (6)?** recommend: yes; why: the removal changes no line of how
+  he flies and the bench shows that bit for bit, so the flight is for the take with no flag file, the three
+  things that must be kept, and the two rows no card has flown on this law. Say also if row 10 (landing and
+  take-off by commands) should be left out.
+- **U116: Remove the three body-layer tuning values only today's law read (the 1.4 m/s² acceleration limit,
+  the 85 % rotor RPM floor, the 25 km/h tight vortex-ring speed)?** recommend: yes; why: a tuning value that
+  changes nothing misleads; cost: a line for one of them in your own tuning file stops body-layer starting
+  until it is removed.
+- **U117: Keep the one law's stage switches for now, and file one backlog item to take them out?**
+  recommend: yes; why: taking them out edits the law just flown and closed, on the last commit before the
+  merge, for no change you would see. `slow` goes now with the 100 km/h seam.
+- **U118: Are Diagrams 23 to 25 the design?** recommend: yes, or mark what is wrong on them.
+
+**Amendment 16, 2026-12-14 (answered 2026-12-14; 1.27 (10)).** Already decided by the user's four answers of 2026-12-14
 (`explore-stage5.md`) and built into 1.27, not asked again: height gives first and bank second; speed is not
 given in a break; the set speed goal, raised to 200 km/h if lower (U110); both floors hold; the end state is
 held. Full text with the other ways in 1.27 (10).
