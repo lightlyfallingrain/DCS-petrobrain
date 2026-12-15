@@ -107,6 +107,7 @@
      gray"); darkens on hover so it still reads as a button. */
   button.nav-btn:hover { color: var(--ink); border-color: var(--muted); }
   .sec-buttons { display: flex; gap: 6px; }
+  .sec-footer { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
   /* MGRS | Snail switch at the top of the Navigation plan (2026-12-11). */
   .coord-switch { display: inline-flex; border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; }
   .coord-switch button {
@@ -1618,12 +1619,6 @@ function render(page) {
   var navToggleBtn = el("button", { type: "button", id: "nav-edit-toggle", class: "nav-btn", text: "Edit" });
   navToggleBtn.addEventListener("click", function () { onNavEditToggle(page); });
   var navButtons = el("span", { class: "sec-buttons" });
-  var navDrawBtn = el("button", { type: "button", id: "nav-draw", class: "nav-btn", text: NAV_DRAW.label });
-  navDrawBtn.addEventListener("click", function () { postNavPlan(page, navDrawBtn, NAV_DRAW); });
-  navButtons.appendChild(navDrawBtn);
-  var navSendBtn = el("button", { type: "button", id: "nav-send", class: "nav-btn", text: NAV_SEND.label });
-  navSendBtn.addEventListener("click", function () { postNavPlan(page, navSendBtn, NAV_SEND); });
-  navButtons.appendChild(navSendBtn);
   navButtons.appendChild(resetButton("Navigation plan",
     function () { return navEditState !== null; },
     function () { onNavReset(page); }));
@@ -1631,6 +1626,16 @@ function render(page) {
   navHeader.appendChild(navButtons);
   navSec.appendChild(navHeader);
   navSec.appendChild(el("div", { id: "nav-table-container" }));
+  // Below the table rows, not in the header (2026-12-15, user: "nav plan
+  // section top is getting crowded with buttons").
+  var navActions = el("div", { class: "sec-footer" });
+  var navDrawBtn = el("button", { type: "button", id: "nav-draw", class: "nav-btn", text: NAV_DRAW.label });
+  navDrawBtn.addEventListener("click", function () { postNavPlan(page, navDrawBtn, NAV_DRAW); });
+  navActions.appendChild(navDrawBtn);
+  var navSendBtn = el("button", { type: "button", id: "nav-send", class: "nav-btn", text: NAV_SEND.label });
+  navSendBtn.addEventListener("click", function () { postNavPlan(page, navSendBtn, NAV_SEND); });
+  navActions.appendChild(navSendBtn);
+  navSec.appendChild(navActions);
   navCard.appendChild(navSec);
   navCard.id = "nav-card";
   // `display: contents` slot: keeps the card's place in the Briefing
