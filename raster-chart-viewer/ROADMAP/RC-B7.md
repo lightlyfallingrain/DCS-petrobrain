@@ -1,7 +1,7 @@
 # RC-B7 — Chart fit for Kola (HQ chart layers)
 
-- [ ] **RC-B7 — Fit Kola's chart pixels to DCS x/z, for [[RC-4]]'s HQ sheets.**
-  #status/in-progress
+- [x] **RC-B7 — Fit Kola's chart pixels to DCS x/z, for [[RC-4]]'s HQ sheets.**
+  #status/done
   Filed 2026-12-10 from `plans/hq-chart-layers/plan.md`. It is last in the user's order.
 
   It uses the same tool and the same gate as Syria. Kola's tmerc is still `provisional`, so do the
@@ -56,3 +56,11 @@
   mostly on airfields and the Kola terrain in DCS does not have all the real navaids. Use the
   reached alignment."*). 3 of 19 rings tapped, on 2 sheets: BNA 243 m, OP 431 m, NAT 1347 m
   (median 431 m, max 1347 m). PUT by hand with those numbers, as [[RC-B6]].
+
+  **Done 2026-12-16.** Desk check by the user on the fit-check sheets (270 crossings, 19 navaids,
+  two sheets over the 500-mark cap): *"fit accepted"*. Merged from `feature/rc-b7-kola-fit`.
+
+  **Does this change what comes next?** It ends the user's terrain order (Syria, Caucasus,
+  Afghanistan, Kola); Mariana Islands was never in it. One thing carries over to any later fit:
+  check the picture's line width first (`area.max_line_width_px`), since a chart printed wider
+  than Syria's fails quietly as "fewer than 3 sides" rather than as a width error.
