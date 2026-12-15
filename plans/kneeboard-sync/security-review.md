@@ -126,3 +126,82 @@ boundary), squarely this role's own scope.
 measurements and recommended fixes at `raster-chart-viewer/ROADMAP/RC-B13.md` and
 `raster-chart-viewer/ROADMAP/RC-B14.md`, and are indexed in
 `raster-chart-viewer/ROADMAP/raster-chart-viewer-roadmap.md`.
+
+---
+
+## Confirmation (RC-B14)
+
+Re-run against the fix, `review/rc5-b14-sec` at `103a10558e66f994f9998e1bfb6a5a7d5eb25bdc`
+(`git diff 1b8e8ff79aa1c0ab1b345baaf6f1ca55e816465e..103a10558e66f994f9998e1bfb6a5a7d5eb25bdc` —
+`mission_layers.py`/`server.py` + tests + `RC-B14.md`/roadmap index/`implementation.md`; no manifest
+or lock-file change).
+
+**Independent re-repro, own scratch script, own scratch state dirs (never the live server, never
+reusing the Implementer's own benchmark code), same methodology as the original finding** — one
+layer filled to 1,900-2,000 strokes x 200 points (~380k points, the same corner of the document's
+own declared bounds the original finding used: 1 of 50 layers, well under `MAX_POINTS_PER_STROKE`),
+then timing a single, minimal, **unrelated** op (renaming a different, empty sibling layer):
+
+| scale | OLD (reconstructed `_copy_layer`+`to_wire`+`json.dumps` path, same machine) | NEW (fixed `apply_ops`, same machine, same document) | speedup |
+|---|---|---|---|
+| 1,900 strokes x 200 pts (~380k pts) | median 243.9 ms (8 trials: 211.6-274.4 ms) | median 10.1 ms (8 trials: 8.7-17.2 ms) | ~24x |
+| 300 strokes x 2,500 pts (~750k pts) | median 462.0 ms (8 trials: 415.7-479.7 ms) | median 32.4 ms (8 trials: 21.7-83.1 ms) | ~14x |
+
+Both the absolute "OLD" numbers (211-480 ms) and the improvement direction match the Implementer's
+own cross-machine table in `raster-chart-viewer/ROADMAP/RC-B14.md` (235.9/458.3 ms before,
+~9-11x), confirming the original finding and the fix on an independently-built document and an
+independently-reconstructed "before" path, not by re-reading the Implementer's numbers. **Per-write
+cost no longer scales with document size** — it is now in the same low-millisecond range regardless
+of how large the untouched sibling layer is, consistent with the new O(batch's own layers) +
+cheap-string-join + disk-I/O cost shape `RC-B14.md` describes.
+
+**Checked that the fix opens nothing new** (the three things this task flagged to look for,
+plus what copy-on-write and a manual string-join assembly generally risk getting wrong):
+
+- **A crafted op defeating copy-on-write** — tried a batch that first mutates the big layer
+  (`add_stroke`) then fails on a second, unrelated op (`rename_layer` on a nonexistent layer id).
+  The live `self._layers`' `Layer` object for the big layer, and its `.strokes` list object, are
+  byte-for-byte the same object after the failed batch as before it (`is` identity, not just equal
+  content) — the copy-on-write mutation happened only in the discarded `working` list, exactly the
+  all-or-nothing guarantee `_copy_layer`'s own deep copy used to provide at whole-document cost.
+  Also confirmed a 20-op batch that repeatedly names the *same* layer id calls `_copy_layer` exactly
+  once (counted directly), not once per op — `copied_ids` does its job, so there is no way to force
+  `O(batch length)` copies of one layer by repeating its id.
+- **Unbounded cache memory** — after a warm-up, took a `tracemalloc` snapshot, ran 50 further
+  single-op writes to the same large layer (rename-only, so stroke/point count does not grow), GC'd,
+  and snapshotted again. Steady-state growth was a few hundred bytes of `pathlib`/`tracemalloc`
+  bookkeeping, nothing attributable to `wire_json()` or `_copy_layer` — each write's superseded
+  `Layer` object and its cached string are reclaimed once `self._layers` no longer references them;
+  nothing keeps history, an undo log, or multiple cached generations alive. The cache's own memory
+  footprint is bounded by the same per-layer caps (`MAX_STROKES_PER_LAYER`/`MAX_POINTS_PER_STROKE`)
+  this module already enforces, not a new unbounded dimension.
+- **The new raw-JSON response path (`_respond_json_raw`, `snapshot_since_json`)** — identical
+  headers/status/content-type/`Content-Length` framing to the existing `_respond_json`, differing
+  only in skipping a redundant `json.dumps` call; `Content-Length` is computed from the actual
+  encoded payload, so no desync between the declared and sent length. `_document_json`'s manual
+  `f'{{"revision": {revision}, "layers": [{layers_json}]}}'` string-join is exercised by
+  `test_document_json_matches_json_dumps` and `test_persisted_file_bytes_equal_document_json`
+  (byte-identical to plain `json.dumps` of the same structure) — each joined fragment is itself a
+  complete, independently-`json.dumps`-escaped object, so the join cannot produce malformed or
+  injected JSON regardless of what a layer's name/stroke data contains (already-validated by
+  `_apply_*`'s own bounds/finite-number checks, unchanged by this fix).
+- Every op kind in `_OP_HANDLERS` (`add_layer`, `delete_layer`, `rename_layer`, `move_layer`,
+  `set_layer_visible`, `add_stroke`, `delete_stroke`) carries a `layerId`, so
+  `_copy_layer_if_targeted` sees and can copy-on-write every mutating op; the three
+  list-repositioning handlers (`move_layer`/`delete_layer`/`add_layer`) are copied too even though
+  they only reposition `working` rather than mutating a `Layer`'s own fields — harmless (per that
+  function's own docstring), not a gap.
+- `ruff check`/`ruff format --check` clean on both touched files; `mypy src` (run from inside
+  `raster-chart-viewer/`, per this project's own CWD-only mypy discovery rule) reports no issues;
+  full `pytest` run (452 passed, 2 skipped, including the eight new RC-B14 tests in
+  `test_mission_layers.py` covering byte-identity, object/cache identity across untouched layers,
+  and the rejected-batch-changes-nothing-including-cache case) — no regressions.
+
+### Verdict (RC-B14)
+
+**CONFIRMED FIXED.** `apply_ops` no longer pays `O(document size)` per write; measured cost is now
+`O(batch's own touched layers)` plus a cheap string join and disk I/O, independently reproduced at
+~14-24x speedup on the same scale that originally showed 340-400 ms (and, at the stated per-layer
+maximum, multi-second) per unrelated single-op write. No new vulnerability found in the copy-on-write
+mechanism, the per-layer cache, or the new raw-JSON response path. `[[RC-B13]]` (unbounded distinct
+mission-key stores) is unaffected by this fix and correctly stays backlog, not re-opened here.
