@@ -14,8 +14,12 @@ line of how the one law flies, so it must not move in any later commit."""
 from __future__ import annotations
 
 import hashlib
+import re
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
 import test_flight_control_lua as module
 
 _PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petrobrain"
@@ -208,3 +212,35 @@ def test_the_digest_tells_a_changed_law_apart() -> None:
         + _GATE_DRIVER
     )
     assert _digest(lines) != _ONE_LAW_DIGEST
+
+
+def test_every_top_level_value_the_one_law_reads_is_a_number() -> None:
+    """1.28 (8): the one law reads a missing profile value as "no input" quietly (its `valid()`
+    reads), so a value deleted from the profile while the law still reads it would not fail the
+    frame loop. Every `profile.NAME` the law's code reads (comments stripped) is a finite number
+    in the shipped profile; `one_law` is the law's own block."""
+    code = "\n".join(
+        line.split("--", 1)[0]
+        for line in (_PETROBRAIN_DIR / "flight_law_one.lua")
+        .read_text(encoding="utf-8")
+        .split("\n")
+    )
+    names = sorted(set(re.findall(r"\bprofile\.([a-z_0-9]+)", code)) - {"one_law"})
+    assert len(names) >= 40, names
+    lua = shutil.which("luajit") or shutil.which("lua5.1")
+    if lua is None:
+        pytest.skip("no Lua interpreter")
+    script = f"""
+local P = dofile("{_lua_path("flight_profile.lua")}").PROFILES["Mi-24P"]
+for _, name in ipairs({{ {", ".join(repr(n) for n in names)} }}) do
+    local v = P[name]
+    local ok = type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+    io.write(name, " ", tostring(ok), "\\n")
+end
+"""
+    result = subprocess.run(
+        [lua, "-e", script], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    bad = [line for line in result.stdout.splitlines() if not line.endswith(" true")]
+    assert bad == [], bad

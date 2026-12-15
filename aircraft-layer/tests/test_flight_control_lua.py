@@ -2336,16 +2336,12 @@ print(sent_lines[#sent_lines])
 #: Toy pedal plant for `TestPedalWriteBias` (debug-2026-11-24c, finding
 #: 1): what the 2026-11-24 data flight measured -- in flight the pedal
 #: arg settles at `PLANT_OFFSET - command`, first order with the pedal's
-#: own ~0.25 s lag (M0-B). Holds still while nothing is written. Every
-#: pedal-moving law term is zeroed so the law's intended pedal is the
-#: captured one for the whole run; the test then reads only the write
-#: stage.
+#: own ~0.25 s lag (M0-B). Holds still while nothing is written. The
+#: test reads only the write stage. (Until Stage 8 three of today's law's
+#: pedal gains were zeroed here; the one law has none of them.)
 _PEDAL_PLANT = """
 local PLANT_OFFSET = 0.32
 local PLANT_TAU = 0.25
-flight_profile.ACTIVE.k_ball_pedal = 0.0
-flight_profile.ACTIVE.k_pedal_from_collective_rate = 0.0
-flight_profile.ACTIVE.k_turn_coord_pedal = 0.0
 local function plant_step(dt)
     local cmd = written[2003]
     if cmd == nil then return end
@@ -2463,8 +2459,6 @@ _PEDAL_PLANT_WITH_STOP = """
 local PLANT_OFFSET = 0.32
 local PLANT_TAU = 0.25
 local PLANT_STOP = 0.5
-flight_profile.ACTIVE.k_pedal_from_collective_rate = 0.0
-flight_profile.ACTIVE.k_turn_coord_pedal = 0.0
 local function plant_step_pinned(dt)
     local cmd = written[2003]
     if cmd == nil then return end

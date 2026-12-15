@@ -2836,8 +2836,8 @@ def test_am_with_no_floor_a_descent_is_bounded_by_its_goal(
 def test_am_the_one_law_does_not_read_routine_collective_min() -> None:
     """(am): `routine_collective_min` set to -0.2 changes no write of the one law, step for step,
     over a 100 m descent at 200 km/h whose collective goes below -0.2 (so a floor read anywhere
-    would have bound). The shipped value stays -0.5 for today's law (U71), whose pinned digest is
-    `test_flight_control_one_law_seam.py`'s."""
+    would have bound). The shipped -0.5 was today's law's (U71) and left the profile with it at
+    Stage 8 (plan 1.28)."""
     out = _run(
         """
 local function fly(profile)
@@ -2866,7 +2866,7 @@ print(#base, show(diff), show(lo), show(P.routine_collective_min))
     assert steps > 1000
     assert diff == 0.0
     assert lowest is not None and lowest < -0.2
-    assert shipped == -0.5
+    assert out[3] == "nil" and shipped is None
 
 
 # (an) The height clock by itself (D6-2).
@@ -5748,8 +5748,9 @@ print(show(L.climb_open(135, CFG)), show(L.climb_open(135, P140.one_law)),
 
 def test_bx_no_other_copy_of_the_best_climb_speed() -> None:
     """(bx): the one law's block holds the best-climb speed once: no `speed_give_floor_kmh` (it left
-    the block; today's law keeps its own at the top level), no other `one_law` value equal to
-    135, and no 135 or `speed_give_floor_kmh` written in the law's source."""
+    the block, and today's law's own top-level one left with that law at Stage 8), no other
+    `one_law` value equal to 135, and no 135 or `speed_give_floor_kmh` written in the law's
+    source."""
     out = _run(
         """
 local n = 0
@@ -5760,7 +5761,7 @@ print(show(CFG.best_climb_kmh), tostring(CFG.speed_give_floor_kmh), n,
     show(P.speed_give_floor_kmh))
 """
     )
-    assert out == ["135.000000000", "nil", "0", "100.000000000"]
+    assert out == ["135.000000000", "nil", "0", "nil"]
     source = _LAW_LUA.read_text(encoding="utf-8")
     assert "speed_give_floor_kmh" not in source
     assert "135" not in source
