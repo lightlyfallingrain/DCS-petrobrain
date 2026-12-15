@@ -37,3 +37,20 @@ ruff/mypy clean; full suite 577 passed, 5 skipped; node 22 passed.
   "armor" for now.
 - `type_prior._TYPE_TO_OP_CLASS` is deliberately incomplete (types from two sample missions): an
   unmapped ground type shows as its raw DCS name until the table grows.
+
+### Amendment 1 — allied callsign as a navaid-style tag (2026-12-15)
+
+User, after looking at the first build: *"The allied flight callsign gets mixed in with the other
+lines and is nearly invisible. We'll need a tag and tag line pointing to the route. Kinda like
+navaids"* (with screenshots: a bare label on a red route; a boxed navaid name joined to its symbol).
+
+- `_tag`: box (closed polyline) around the text, set `TAG_DISTANCE_M` 4 km back from the route's
+  start, opposite its first leg; leader line from the start to the box's near side; tag lines at
+  `TAG_LINE_WIDTH_M` 128 m (half the route pen). Box width estimated at 0.65 × text height per
+  character + padding (viewer font is sans-serif; no text measurement server-side). All first cuts.
+- `shape_count` replaces the server's `kind != "text"` count, which tag lines would inflate; it
+  counts circles and `LINE_WIDTH_M` polylines only.
+- Tests: tag geometry (leader start/end, opposite first leg, box closed and on the correct side,
+  text inside), east/west box side, zero-length first leg; route-line counts via `shape_count`.
+  Full suite 579 passed.
+

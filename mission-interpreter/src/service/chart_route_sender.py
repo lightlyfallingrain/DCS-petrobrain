@@ -82,6 +82,19 @@ LABEL_SIZE_M = 2 * WAYPOINT_RADIUS_M
 #: east (`.miz` +y) of a mark reads beside it. A first cut.
 LABEL_GAP_M = 200.0
 
+#: Allied flight callsign tag (user, 2026-12-15, after seeing the first
+#: build: "The allied flight callsign gets mixed in with the other lines
+#: and is nearly invisible. We'll need a tag and tag line pointing to the
+#: route. Kinda like navaids"): a boxed label set `TAG_DISTANCE_M` back
+#: from the route's start, opposite its first leg, joined to the start by a
+#: leader line. First cuts, not measured.
+TAG_DISTANCE_M = 4000.0
+TAG_LINE_WIDTH_M = LINE_WIDTH_M / 2
+TAG_PAD_M = 0.3 * LABEL_SIZE_M
+#: Glyph width per character as a fraction of text height -- an estimate
+#: for the viewer's sans-serif label font, used only to size the box.
+_TAG_CHAR_WIDTH = 0.65
+
 #: The viewer's own text bound (`raster_chart_viewer.sheets.TEXT_MAX`).
 _LABEL_MAX_CHARS = 40
 
@@ -158,14 +171,77 @@ def rows_to_marks(rows: Sequence[NavEditRow]) -> list[dict[str, object]]:
 def _label(text: str, x: float, y: float, color: str) -> dict[str, object]:
     """A text mark anchored at `.miz` `[x, y]`, clipped to the viewer's
     40 characters with control characters dropped."""
-    clean = "".join(ch for ch in text if ord(ch) >= 0x20 and ord(ch) != 0x7F)
     return {
         "kind": "text",
         "at": [x, y],
-        "text": clean[:_LABEL_MAX_CHARS],
+        "text": _clean_label(text),
         "size_m": LABEL_SIZE_M,
         "color": color,
     }
+
+
+def _clean_label(text: str) -> str:
+    return "".join(ch for ch in text if ord(ch) >= 0x20 and ord(ch) != 0x7F)[
+        :_LABEL_MAX_CHARS
+    ]
+
+
+def _tag(
+    text: str, points: Sequence[Sequence[float]], color: str
+) -> list[dict[str, object]]:
+    """A navaid-style tag for a route: a boxed `text` set `TAG_DISTANCE_M`
+    back from the route's start (opposite its first leg, so clear of its
+    own line), and a leader line from the start to the box's near side.
+    `.miz` axes: `x` north, `y` east; the viewer draws text running east
+    from its anchor, so the box extends east of the tag point when the
+    tag lies east of the start, west of it otherwise."""
+    clean = _clean_label(text)
+    start_x, start_y = points[0][0], points[0][1]
+    dx, dy = 0.0, 0.0
+    for px, py in points[1:]:
+        dx, dy = px - start_x, py - start_y
+        if math.hypot(dx, dy) > 0.0:
+            break
+    length = math.hypot(dx, dy)
+    # A route that never leaves its start: put the tag due west.
+    ux, uy = (dx / length, dy / length) if length > 0.0 else (0.0, 1.0)
+    tag_x = start_x - TAG_DISTANCE_M * ux
+    tag_y = start_y - TAG_DISTANCE_M * uy
+
+    width = len(clean) * _TAG_CHAR_WIDTH * LABEL_SIZE_M + 2 * TAG_PAD_M
+    half_height = LABEL_SIZE_M / 2 + TAG_PAD_M
+    if tag_y >= start_y:
+        west, east, near_y = tag_y, tag_y + width, tag_y
+    else:
+        west, east, near_y = tag_y - width, tag_y, tag_y
+    south, north = tag_x - half_height, tag_x + half_height
+    return [
+        {
+            "kind": "polyline",
+            "points": [[start_x, start_y], [tag_x, near_y]],
+            "width_m": TAG_LINE_WIDTH_M,
+            "color": color,
+        },
+        {
+            "kind": "polyline",
+            "points": [
+                [south, west],
+                [north, west],
+                [north, east],
+                [south, east],
+                [south, west],
+            ],
+            "width_m": TAG_LINE_WIDTH_M,
+            "color": color,
+        },
+        {
+            "kind": "text",
+            "at": [tag_x, west + TAG_PAD_M],
+            "text": clean,
+            "size_m": LABEL_SIZE_M,
+            "color": color,
+        },
+    ]
 
 
 def ground_label(unit_types: Sequence[str]) -> str | None:
@@ -185,6 +261,17 @@ def ground_label(unit_types: Sequence[str]) -> str | None:
         return unit_types[0]
     ranked = sorted(counts, key=lambda c: (-counts[c], _GROUND_CATEGORY_ORDER.index(c)))
     return " ".join(ranked[:_GROUND_CATEGORIES_MAX])
+
+
+def shape_count(marks: Sequence[Mapping[str, object]]) -> int:
+    """How many routes and circles `marks` draw -- not their labels, tags or
+    leader lines (a tag's lines use `TAG_LINE_WIDTH_M`, a route
+    `LINE_WIDTH_M`)."""
+    return sum(
+        mark.get("kind") == "circle"
+        or (mark.get("kind") == "polyline" and mark.get("width_m") == LINE_WIDTH_M)
+        for mark in marks
+    )
 
 
 def coalition_color(side: object) -> str:
@@ -218,8 +305,9 @@ def allied_flight_marks(flights: Any, color: str) -> list[dict[str, object]]:
     route points in order -- the same filter the page's Allied operations
     table applies, so the chart shows what the page lists. A flight with
     fewer than two route points has no route to draw and is skipped
-    (MI-B13 U2). No circles and no waypoint labels; one label at the route's
-    start: the callsign, else the aircraft type, else none (MI-B12 U3)."""
+    (MI-B13 U2). No circles and no waypoint labels; one tag (`_tag`) on the
+    route's start: the callsign, else the aircraft type, else none (MI-B12
+    U3)."""
     marks: list[dict[str, object]] = []
     if not isinstance(flights, Sequence):
         return marks
@@ -242,9 +330,8 @@ def allied_flight_marks(flights: Any, color: str) -> list[dict[str, object]]:
                 "color": color,
             }
         )
-        if label is not None:
-            start_x, start_y = points[0]
-            marks.append(_label(label, start_x, start_y + LABEL_GAP_M, color))
+        if label is not None and _clean_label(label):
+            marks.extend(_tag(label, points, color))
     return marks
 
 

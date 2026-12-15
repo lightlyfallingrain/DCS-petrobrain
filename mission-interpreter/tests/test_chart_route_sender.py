@@ -6,6 +6,7 @@ HQ-sheet API."""
 from __future__ import annotations
 
 import json
+import math
 import socket
 import threading
 from collections.abc import Iterator
@@ -21,6 +22,8 @@ from service.chart_route_sender import (
     LABEL_SIZE_M,
     LINE_WIDTH_M,
     SHEET_NAME,
+    TAG_DISTANCE_M,
+    TAG_LINE_WIDTH_M,
     WAYPOINT_RADIUS_M,
     ChartRouteError,
     allied_flight_marks,
@@ -31,6 +34,7 @@ from service.chart_route_sender import (
     ground_label,
     publish_sheet,
     rows_to_marks,
+    shape_count,
 )
 from service.nav_edit import NavEditRow
 
@@ -129,7 +133,10 @@ def test_allied_flights_are_one_line_per_listed_flight_in_route_order() -> None:
         ],
         "blue",
     )
-    lines = [m for m in marks if m["kind"] == "polyline"]
+    lines = [
+        m for m in marks if m["kind"] == "polyline" and m["width_m"] == LINE_WIDTH_M
+    ]
+    assert shape_count(marks) == 2
     assert [m["points"] for m in lines] == [
         [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]],
         [[11.0, 12.0], [13.0, 14.0]],
@@ -137,18 +144,45 @@ def test_allied_flights_are_one_line_per_listed_flight_in_route_order() -> None:
     assert all(m["color"] == "blue" and m["width_m"] == LINE_WIDTH_M for m in lines)
 
 
-def test_allied_flight_label_is_the_callsign_at_its_start_and_no_wp_labels() -> None:
-    marks = allied_flight_marks([_flight(True, (1.0, 2.0), (3.0, 4.0))], "red")
-    labels = [m for m in marks if m["kind"] == "text"]
-    assert labels == [
-        {
-            "kind": "text",
-            "at": [1.0, 2.0 + LABEL_GAP_M],
-            "text": "Dodge11",
-            "size_m": LABEL_SIZE_M,
-            "color": "red",
-        }
-    ]
+def test_allied_flight_gets_a_boxed_callsign_tag_led_to_its_start() -> None:
+    """User, 2026-12-15: "a tag and tag line pointing to the route. Kinda
+    like navaids" -- the first build's bare callsign sat on the lines."""
+    marks = allied_flight_marks([_flight(True, (0.0, 0.0), (3000.0, 4000.0))], "red")
+    route, leader, box, text = marks
+    assert route["width_m"] == LINE_WIDTH_M
+    assert leader["width_m"] == box["width_m"] == TAG_LINE_WIDTH_M
+    assert {leader["color"], box["color"], text["color"]} == {"red"}
+    # Leader: from the route's start to the tag, TAG_DISTANCE_M back from
+    # the first leg (first leg runs north-east, so the tag lies south-west).
+    (sx, sy), (tx, ty) = leader["points"]
+    assert (sx, sy) == (0.0, 0.0)
+    assert math.isclose(tx, -0.6 * TAG_DISTANCE_M)
+    assert math.isclose(ty, -0.8 * TAG_DISTANCE_M)
+    # Box: closed, the tag point on its east side (it lies west of the
+    # start), and it holds the text anchor.
+    corners = box["points"]
+    assert corners[0] == corners[-1] and len(corners) == 5
+    xs = [c[0] for c in corners]
+    ys = [c[1] for c in corners]
+    assert max(ys) == ty and min(xs) < tx < max(xs)
+    assert text["text"] == "Dodge11"
+    assert min(ys) < text["at"][1] < max(ys) and text["at"][0] == tx
+    # No waypoint labels on an allied flight.
+    assert [m["kind"] for m in marks].count("text") == 1
+
+
+def test_tag_box_extends_east_when_the_tag_lies_east_of_the_start() -> None:
+    marks = allied_flight_marks([_flight(True, (0.0, 0.0), (0.0, -5000.0))], "blue")
+    _, leader, box, _ = marks
+    (_, _), (_, ty) = leader["points"]
+    assert ty == TAG_DISTANCE_M
+    assert min(c[1] for c in box["points"]) == ty
+
+
+def test_tag_for_a_route_that_never_leaves_its_start_goes_west() -> None:
+    marks = allied_flight_marks([_flight(True, (5.0, 5.0), (5.0, 5.0))], "blue")
+    _, leader, _, _ = marks
+    assert leader["points"][1] == [5.0, 5.0 - TAG_DISTANCE_M]
 
 
 def test_allied_flight_without_callsign_is_labelled_by_type_or_not_at_all() -> None:
@@ -159,7 +193,7 @@ def test_allied_flight_without_callsign_is_labelled_by_type_or_not_at_all() -> N
     unnamed["callsign"] = ""
     marks = allied_flight_marks([by_type, unnamed], "red")
     assert [m["text"] for m in marks if m["kind"] == "text"] == ["Mi-8MT"]
-    assert sum(m["kind"] == "polyline" for m in marks) == 2
+    assert shape_count(marks) == 2
 
 
 def test_allied_flight_with_one_route_point_is_skipped() -> None:
