@@ -194,6 +194,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B154]] — Mode 1: one flight law from the required changes, instead of a stack of rules (in progress)
 - [[BL-B155]] — Say a location aloud as a snail reference (Petrovich and the player, voice recognition), later stage
 - [[BL-B160]] — Seat-change sequences as a Lua rule that checks who has the controls (a seat change while he flew lost the aircraft, BL-B154 card 12)
+- [[BL-B162]] — Remove the one flight law's stage on/off switches (BL-B154 U117, after the merge)
 - [[BL-B156]] — mark_geometry's UTM round-trip has no isfinite/range guard of its own; correct today only because an unrelated bound comparison happens to reject NaN/Inf (BL-19 security deep analysis) (done, `feature/bl19-set-mark` review-fix round 3)
 
 **Brain-layer backlog items moved out of this index on 2026-10-17** (user direction: *"Put brain

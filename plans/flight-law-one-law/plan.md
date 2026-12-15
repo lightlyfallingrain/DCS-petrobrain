@@ -1160,7 +1160,14 @@ the pedal line and its exits, is in 1.26 (2).)
 
 ### Decisions Requiring User Input
 
-**Amendment 17, 2026-12-15 (open): U115 to U118**, written out in 1.28 (9) and in Part 2's Decisions.
+**Amendment 17, 2026-12-15 (answered 2026-12-15): U115 to U118**, written out in 1.28 (9) and in Part 2's Decisions.
+
+**Amendment 17 answered 2026-12-15 (user, verbatim):** *"U115 - skip completely. I will fly test and come back
+with observations. / U116 - yes, remove / U117 - agreed / U118 - approved / go ahead"*. So: **no card 14**; the
+user flies the merged law himself and brings observations back as flight feedback (captured, then explored).
+U116 as recommended (the three body-layer values go in this stage). U117 as recommended (the stage switches stay;
+`slow` goes; filed as `[[BL-B162]]`). U118: Diagrams 23 to 25 are the design. Section 1.28 (6) (card 14) is
+superseded by U115 and is not flown.
 
 **Amendment 16, 2026-12-14 (answered 2026-12-14): U109 to U114**, written out in 1.27 (10) and in Part 2's Decisions.
 
@@ -8145,6 +8152,13 @@ once, then the merge.
   merge, for no change you would see. `slow` is the exception and goes now, because its off form cannot exist
   without the 100 km/h seam. The other way: all out now, with a longer card.
 - **U118: Are Diagrams 23 to 25 the design?** recommend: yes, or mark what is wrong on them.
+
+**Amendment 17 answered 2026-12-15 (user, verbatim):** *"U115 - skip completely. I will fly test and come back
+with observations. / U116 - yes, remove / U117 - agreed / U118 - approved / go ahead"*. So: **no card 14**; the
+user flies the merged law himself and brings observations back as flight feedback (captured, then explored).
+U116 as recommended (the three body-layer values go in this stage). U117 as recommended (the stage switches stay;
+`slow` goes; filed as `[[BL-B162]]`). U118: Diagrams 23 to 25 are the design. Section 1.28 (6) (card 14) is
+superseded by U115 and is not flown.
 
 ### 2. What is not a rule any more
 
