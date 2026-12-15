@@ -498,3 +498,15 @@ def test_detect_cuts_reports_nothing_on_a_continuous_chart() -> None:
     size = 2048
     source = cl.ImagePixelSource(_cut_image(size, cut_row=1024, shift_px=0))
     assert cl.detect_cuts(source) == ()
+
+
+def test_data_cells_stay_inside_the_surveyed_range() -> None:
+    """RC-B5: an edge on the range's border also borders a cell outside
+    it; that cell has one side only and must not be listed."""
+    import dataclasses
+
+    survey = _synthetic_survey(_graticule())
+    whole = cl.data_cells(survey)
+    assert whole == {(35, 35), (35, 36), (36, 35), (36, 36)}
+    narrowed = dataclasses.replace(survey, lat_range=(35, 36))
+    assert cl.data_cells(narrowed) == {(35, 35), (35, 36)}

@@ -1618,12 +1618,18 @@ def _clamp(size: tuple[int, int], p: Px) -> Px:
 
 def data_cells(survey: Survey) -> set[Cell]:
     """Cells with at least one accepted segment on one of their edges --
-    the part of the mosaic with a graticule to work from."""
+    the part of the mosaic with a graticule to work from -- and only those
+    inside the surveyed range. An edge on the range's own border also
+    borders a cell outside it, which has that one side and nothing else;
+    with a seed `area` (RC-B5) that is a whole ring of such cells, each
+    asking for a click it can never use. (Syria's whole-picture range:
+    every cell was already inside it, so nothing there changes.)"""
+    (lat0, lat1), (lon0, lon1) = survey.lat_range, survey.lon_range
     cells: set[Cell] = set()
     for key, samples in survey.edges.items():
         if any(s.profile.accepted for s in samples):
             cells.update(GridEdge.from_key(key).cells())
-    return cells
+    return {c for c in cells if lat0 <= c[0] < lat1 and lon0 <= c[1] < lon1}
 
 
 def _curve_json(curve: EdgeCurve | None) -> dict[str, object] | None:
