@@ -251,10 +251,17 @@ def test_allied_ground_is_one_1km_circle_per_listed_group() -> None:
         "width_m": LINE_WIDTH_M,
         "color": "red",
     }
-    assert marks[1]["kind"] == "text"
-    assert marks[1]["at"] == [100.0, 200.0 + ALLIED_GROUND_RADIUS_M + LABEL_GAP_M]
-    assert marks[1]["text"] == "armor"  # old reading: unit_type stands in
-    assert len(marks) == 2
+    _, leader, box, text = marks
+    assert text["text"] == "armor"  # old reading: unit_type stands in
+    assert {leader["color"], box["color"], text["color"]} == {"red"}
+    # Tag goes north-east: leader from the circle's edge, box east of it,
+    # 4 km out from the centre.
+    (lx0, ly0), (lx1, ly1) = leader["points"]
+    assert math.isclose(math.hypot(lx0 - 100.0, ly0 - 200.0), ALLIED_GROUND_RADIUS_M)
+    assert math.isclose(math.hypot(lx1 - 100.0, ly1 - 200.0), TAG_DISTANCE_M)
+    assert lx1 > 100.0 and ly1 > 200.0
+    assert min(c[1] for c in box["points"]) == ly1
+    assert len(marks) == 4
     assert ALLIED_GROUND_RADIUS_M == 1000.0
 
 
@@ -289,7 +296,27 @@ def test_ground_label_uses_stored_unit_types() -> None:
         ],
         "blue",
     )
-    assert marks[1]["text"] == "INF armor"
+    assert [m["text"] for m in marks if m["kind"] == "text"] == ["INF armor"]
+
+
+def test_ground_tag_shows_callsign_over_class_when_it_has_one() -> None:
+    """User, 2026-12-16: "most don't, mission important ones may have"."""
+    marks = allied_ground_marks(
+        [
+            {
+                "unit_type": "T-72B",
+                "unit_types": ["T-72B"],
+                "callsign": "Axeman",
+                "relevant": True,
+                "x": 1.0,
+                "y": 2.0,
+            }
+        ],
+        "blue",
+    )
+    texts = [m for m in marks if m["kind"] == "text"]
+    assert [t["text"] for t in texts] == ["Axeman", "armor"]
+    assert texts[0]["at"][0] > texts[1]["at"][0]
 
 
 def test_label_text_is_clipped_to_forty_characters() -> None:

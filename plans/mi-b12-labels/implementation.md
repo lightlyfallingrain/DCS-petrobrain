@@ -67,3 +67,17 @@ built.
   are.
 - Test: `test_tag_puts_the_aircraft_type_below_the_callsign_inside_the_box`. Full suite 580 passed.
 
+### Amendment 3 — ground tags (2026-12-16)
+
+User: *"do similar box for allied ground units. If they have a callsign, show, if not just
+class(/type)"*; on ground callsigns: *"most don't, mission important ones may have"*.
+
+- `_tag` generalised (leader start, direction, distance); `_route_tag` keeps the flights' placement.
+- Ground: the beside-circle label is replaced by a tag north-east of the circle (no direction to keep
+  clear of), leader from the circle's edge, tag 4 km from the centre; lines = callsign (when present)
+  over `ground_label`'s class/type.
+- `FriendlyGround.callsign` (additive, default `None`): the first unit's callsign that has one,
+  via the existing `_callsign_display`. None of the three stored missions' ground units has one;
+  readings stored before this need `--rebuild` to pick it up.
+- Tests: ground tag geometry; callsign over class; schema callsign pick-up. Full suite 582 passed.
+

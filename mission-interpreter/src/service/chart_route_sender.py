@@ -96,6 +96,9 @@ TAG_PAD_M = 0.3 * LABEL_SIZE_M
 _TAG_CHAR_WIDTH = 0.65
 #: Distance between stacked tag lines' centres, as a fraction of text height.
 _TAG_LINE_SPACING = 1.2
+#: Unit direction of a ground group's tag from its circle (`.miz` x north,
+#: y east).
+_NORTH_EAST = (math.sqrt(0.5), math.sqrt(0.5))
 
 #: The viewer's own text bound (`raster_chart_viewer.sheets.TEXT_MAX`).
 _LABEL_MAX_CHARS = 40
@@ -189,27 +192,24 @@ def _clean_label(text: str) -> str:
 
 
 def _tag(
-    lines: Sequence[str], points: Sequence[Sequence[float]], color: str
+    lines: Sequence[str],
+    from_x: float,
+    from_y: float,
+    ux: float,
+    uy: float,
+    distance: float,
+    color: str,
 ) -> list[dict[str, object]]:
-    """A navaid-style tag for a route: `lines` stacked top to bottom in a
-    box set `TAG_DISTANCE_M` back from the route's start (opposite its first
-    leg, so clear of its own line), and a leader line from the start to the
-    box's near side. `.miz` axes: `x` north, `y` east; the viewer draws text
-    running east from its anchor, vertically centred on it, so the box
-    extends east of the tag point when the tag lies east of the start, west
-    of it otherwise."""
+    """A navaid-style tag: `lines` stacked top to bottom in a box whose near
+    side sits `distance` from `(from_x, from_y)` along the unit direction
+    `(ux, uy)`, and a leader line from that point to the box. `.miz` axes:
+    `x` north, `y` east; the viewer draws text running east from its
+    anchor, vertically centred on it, so the box extends east of the tag
+    point when the tag lies east of the leader's start, west otherwise."""
     clean = [_clean_label(line) for line in lines]
-    start_x, start_y = points[0][0], points[0][1]
-    dx, dy = 0.0, 0.0
-    for px, py in points[1:]:
-        dx, dy = px - start_x, py - start_y
-        if math.hypot(dx, dy) > 0.0:
-            break
-    length = math.hypot(dx, dy)
-    # A route that never leaves its start: put the tag due west.
-    ux, uy = (dx / length, dy / length) if length > 0.0 else (0.0, 1.0)
-    tag_x = start_x - TAG_DISTANCE_M * ux
-    tag_y = start_y - TAG_DISTANCE_M * uy
+    start_x, start_y = from_x, from_y
+    tag_x = start_x + distance * ux
+    tag_y = start_y + distance * uy
 
     width = max(len(line) for line in clean) * _TAG_CHAR_WIDTH * LABEL_SIZE_M
     width += 2 * TAG_PAD_M
@@ -253,6 +253,23 @@ def _tag(
             }
         )
     return marks
+
+
+def _route_tag(
+    lines: Sequence[str], points: Sequence[Sequence[float]], color: str
+) -> list[dict[str, object]]:
+    """A route's tag, `TAG_DISTANCE_M` back from its start, opposite its
+    first leg, so clear of its own line."""
+    start_x, start_y = points[0][0], points[0][1]
+    dx, dy = 0.0, 0.0
+    for px, py in points[1:]:
+        dx, dy = px - start_x, py - start_y
+        if math.hypot(dx, dy) > 0.0:
+            break
+    length = math.hypot(dx, dy)
+    # A route that never leaves its start: put the tag due west.
+    ux, uy = (dx / length, dy / length) if length > 0.0 else (0.0, 1.0)
+    return _tag(lines, start_x, start_y, -ux, -uy, TAG_DISTANCE_M, color)
 
 
 def ground_label(unit_types: Sequence[str]) -> str | None:
@@ -348,7 +365,7 @@ def allied_flight_marks(flights: Any, color: str) -> list[dict[str, object]]:
             }
         )
         if tag_lines:
-            marks.extend(_tag(tag_lines, points, color))
+            marks.extend(_route_tag(tag_lines, points, color))
     return marks
 
 
@@ -359,7 +376,7 @@ def _non_empty_str(value: object) -> str | None:
 def allied_ground_marks(grounds: Any, color: str) -> list[dict[str, object]]:
     """One circle of `ALLIED_GROUND_RADIUS_M` per listed (`relevant`)
     friendly ground group -- the page's Friendly ground table's filter --
-    with its main categories beside it (`ground_label`). `unit_types` is
+    with a tag: callsign over main categories (`ground_label`). `unit_types` is
     absent from a reading stored before MI-B12; the first unit's
     `unit_type` stands in for it."""
     marks: list[dict[str, object]] = []
@@ -387,10 +404,25 @@ def allied_ground_marks(grounds: Any, color: str) -> list[dict[str, object]]:
         )
         if not types and _non_empty_str(ground.get("unit_type")):
             types = [ground["unit_type"]]
-        label = ground_label(types)
-        if label is not None:
-            marks.append(
-                _label(label, x, y + ALLIED_GROUND_RADIUS_M + LABEL_GAP_M, color)
+        # A tag like the flights' (user, 2026-12-16: "do similar box for
+        # allied ground units. If they have a callsign, show, if not just
+        # class(/type)"): callsign over class, or class alone. Ground has no
+        # direction to keep clear of, so the tag goes north-east.
+        tag_lines = [
+            line
+            for line in (_non_empty_str(ground.get("callsign")), ground_label(types))
+            if line is not None and _clean_label(line)
+        ]
+        if tag_lines:
+            marks.extend(
+                _tag(
+                    tag_lines,
+                    x + ALLIED_GROUND_RADIUS_M * _NORTH_EAST[0],
+                    y + ALLIED_GROUND_RADIUS_M * _NORTH_EAST[1],
+                    *_NORTH_EAST,
+                    TAG_DISTANCE_M - ALLIED_GROUND_RADIUS_M,
+                    color,
+                )
             )
     return marks
 
