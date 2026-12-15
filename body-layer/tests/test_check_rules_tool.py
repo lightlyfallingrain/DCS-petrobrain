@@ -73,6 +73,9 @@ def test_trigger_rule_mistakes_are_reported(tmp_path: Path) -> None:
         "  local t = effector.sequence()\n"
         '  t.row("no_such_switch", "on")\n'
         "end)\n"
+        'when.trigger("seat-copilot", "any", function()\n'
+        '  effector.write("no_such_switch", "on")\n'
+        "end)\n"
         'when.trigger("controls-to-player", "any", function()\n'
         "  if param.flight_mode() == 2 then\n"
         "    local x = nil + 1\n"
@@ -86,3 +89,4 @@ def test_trigger_rule_mistakes_are_reported(tmp_path: Path) -> None:
     assert "when.trigger: unknown trigger 'no-such-trigger'" in out
     assert "trigger 'seat-pilot'" in out and "no_such_switch" in out and ":4:" in out
     assert "trigger 'controls-to-player'" in out and "Petrovich mode 2" in out
+    assert "trigger 'seat-copilot': effector.write('no_such_switch', 'on')" in out

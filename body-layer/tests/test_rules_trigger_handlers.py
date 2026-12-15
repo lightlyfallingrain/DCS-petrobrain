@@ -263,6 +263,7 @@ def test_empty_table_is_a_no_op(tmp_path: Path) -> None:
         ("t.wait(-1)", "seconds must be a number"),
         ("t.wait(0/0)", "seconds must be a number"),
         ("t.wait(61)", "seconds must be a number"),
+        ("t.wait(1/0)", "seconds must be a number"),
         ("effector.execute({})", "needs a table from effector.sequence()"),
     ],
 )

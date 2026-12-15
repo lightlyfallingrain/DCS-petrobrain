@@ -356,17 +356,36 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
             return f"effector.execute: {exc}"
         return None
 
+    current: dict[str, str] = {}
+
+    def request_effector_write(
+        name: str, value: str, _says: str | None
+    ) -> dict[str, object]:
+        why = validate_row(name, value)
+        if why is not None:
+            message = f"effector.write({name!r}, {value!r}): {why}"
+            key = (current["where"], message)
+            if key not in reported:
+                reported.add(key)
+                findings.append(
+                    Finding(current["file"], None, f"{current['where']}: {message}")
+                )
+            return {"ok": False, "reason": "UNKNOWN_EFFECTOR"}
+        return {"ok": True, "reason": None}
+
     console = CrewConsole(store=ContactStore())
     sandbox = RuleSandbox()
     ctx = ActionContext(
         console=console,
-        request_effector_write=lambda _n, _v, _s: {"ok": True, "reason": None},
+        request_effector_write=request_effector_write,
         validate_effector_row=validate_row,
         request_effector_table=request_table,
     )
     rule_set = RuleSet.load(rules_dir, sandbox, ACTION_NAMESPACES, ctx)
     sink = rule_set._sink_holder
     for binding in rule_set.trigger_handlers:
+        current["file"] = binding.file
+        current["where"] = f"trigger {binding.trigger!r}"
         for seat in _PLAYER_SEATS:
             for flies_label, fd_mode in _WHO_FLIES:
                 for role in ("pilot", "copilot"):
@@ -386,7 +405,7 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
                         pass
                     except Exception as exc:  # noqa: BLE001 -- report every failure
                         message = _first_line(exc)
-                        key = (f"{binding.file}:{binding.trigger}", message)
+                        key = (current["where"], message)
                         if key not in reported:
                             reported.add(key)
                             findings.append(
