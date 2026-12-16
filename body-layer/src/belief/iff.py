@@ -57,10 +57,10 @@ Verdict = Literal["friendly", "enemy", "neutral"]
 Strength = Literal["plain", "suspected"]
 
 #: How close to a briefed friendly ground position a contact must be for
-#: Petrovich to call it friendly -- the radius of the circle the pilot is
-#: shown on the map. Too large and an enemy near a friendly position is
-#: called friendly, the costly mistake. User, 2026-12-16 (U4): the 1 km
-#: drawn circle (mission-interpreter `ALLIED_GROUND_RADIUS_M`).
+#: Petrovich to call it friendly, in metres -- larger risks calling an enemy
+#: next to a friendly position friendly, the costly mistake. User,
+#: 2026-12-16 (U4): the 1 km circle the pilot is shown on the map
+#: (mission-interpreter `ALLIED_GROUND_RADIUS_M`).
 IFF_BRIEFED_POSITION_MATCH_M: float = tuning.real(
     "belief.iff.IFF_BRIEFED_POSITION_MATCH_M",
     1000.0,

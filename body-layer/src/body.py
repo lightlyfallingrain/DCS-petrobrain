@@ -159,6 +159,7 @@ from belief.altimeter_qnh_sync import (
     advance_altimeter_qnh_sync,
     start_altimeter_qnh_sync,
 )
+from belief.area_picture import AreaPicture
 from belief.atgm_config import default_atgm_config_path, load_atgm_config
 from belief.atgm_run import AtgmInputs, AtgmPhase, AtgmRunState
 from belief.atgm_run import Fire as AtgmFire
@@ -232,6 +233,7 @@ from belief.flight_control import (
     flight_control_limits,
     goal_request_fields,
 )
+from belief.iff import evaluate_iff, iff_context
 from belief.mission_phase import (
     MissionPhaseInfo,
     MissionPhaseTracker,
@@ -1245,6 +1247,30 @@ class ConsolePerceptionRunner:
         # restart).
         self._los_cache = None
 
+    def _refresh_iff(self) -> None:
+        """BL-B12 Stage 6: every contact's IFF belief and the pilot's areas
+        onto `self.enrichment`, where every report's facts read them
+        (`belief.tools._add_enrichment_facts`). Judged from belief and the
+        briefing only (`belief.iff`), once per poll."""
+        if self.enrichment is None:
+            return
+        reading = self.mission_reading
+        picture = reading.area_picture if reading is not None else AreaPicture()
+        context = iff_context(
+            reading.compact_artifact if reading is not None else None, picture
+        )
+        beliefs = evaluate_iff(context, self.store.contacts, self.store.groups)
+        self.enrichment.iff_facts = {
+            contact_id: {
+                "verdict": belief.verdict,
+                "strength": belief.strength,
+                "basis": belief.basis,
+                "friendly_position": belief.friendly_position,
+            }
+            for contact_id, belief in beliefs.items()
+        }
+        self.enrichment.area_picture = picture
+
     def run_once(
         self, *, flying: bool = False, seat: Literal["pilot", "copilot"] = "copilot"
     ) -> list[Observation]:
@@ -1337,6 +1363,7 @@ class ConsolePerceptionRunner:
                 )
             else:
                 self.enrichment.ownship = ownship
+            self._refresh_iff()
         # 2B: resolve whatever scan sector is currently commanded and hand
         # the naked-eye source a frozen Gaze before it polls (`_active_
         # gaze`'s own docstring) -- a no-op for every other source, and

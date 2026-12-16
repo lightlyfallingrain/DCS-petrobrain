@@ -86,6 +86,12 @@ ALTIMETER_QNH_SETTLE_S = 0.3
 # source: belief/altimeter_qnh_sync.py:ALTIMETER_QNH_TOLERANCE_MMHG
 ALTIMETER_QNH_TOLERANCE_MMHG = 0.3
 
+[belief.area_picture]
+# How near a border a contact must be for Petrovich to say whose area it is in, in metres -- farther in, the pilot already knows from where he is flying.
+# status: judgement | range: 1000.0 .. 5000.0
+# source: belief/area_picture.py:IFF_AREA_BORDER_SPEAK_M
+IFF_AREA_BORDER_SPEAK_M = 2000.0
+
 [belief.association_over_time]
 # How fast an unobserved-moving contact's position uncertainty grows, metres/second, when `Contact.motion` is `"stopped"` or `None` ("never observed moving") -- user direction, 2026-10-30 (explore-notes.md, "E5 fold on a closing run"): "not observed moving -> not expected to move -> tiny growth".
 # status: judgement | range: 0.0 .. 1.0
@@ -337,6 +343,27 @@ VRS_MAX_DESCENT_MPS = 4.0
 # status: agreed-guess | range: 0.5 .. 10.0
 # source: belief/flight_control.py:VRS_TIGHT_MAX_DESCENT_MPS
 VRS_TIGHT_MAX_DESCENT_MPS = 2.0
+
+[belief.iff]
+# How close to a briefed friendly ground position a contact must be for Petrovich to call it friendly, in metres -- larger risks calling an enemy next to a friendly position friendly, the costly mistake.
+# status: judgement | range: 300.0 .. 3000.0
+# source: belief/iff.py:IFF_BRIEFED_POSITION_MATCH_M
+IFF_BRIEFED_POSITION_MATCH_M = 1000.0
+
+# How far from straight across the border a group may be heading and still count as moving deeper into an area, in degrees.
+# status: judgement | range: 20.0 .. 80.0
+# source: belief/iff.py:IFF_MOVEMENT_DEEPER_MAX_ANGLE_DEG
+IFF_MOVEMENT_DEEPER_MAX_ANGLE_DEG = 60.0
+
+# How near the front a moving armoured group must be for its direction to hint at its side -- farther than this its movement says nothing.
+# status: judgement | range: 2000.0 .. 30000.0
+# source: belief/iff.py:IFF_MOVEMENT_FRONT_BAND_M
+IFF_MOVEMENT_FRONT_BAND_M = 10000.0
+
+# How steady a group's believed heading must be (0-1, the mean resultant length of its recent steps) before its direction counts as a side hint.
+# status: judgement | range: 0.3 .. 0.95
+# source: belief/iff.py:IFF_MOVEMENT_MIN_HEADING_CONFIDENCE
+IFF_MOVEMENT_MIN_HEADING_CONFIDENCE = 0.7
 
 [belief.mark_flight]
 # D8 -- the closest-point-of-approach range (metres) below which the overflight is declared even if range is technically still falling (a mark passed very close abeam) -- the other declaration condition is range starting to *increase* (the pass has already happened).

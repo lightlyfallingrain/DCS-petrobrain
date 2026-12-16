@@ -94,6 +94,7 @@ from dataclasses import dataclass, field
 from typing import Final
 
 import tuning
+from belief.area_picture import AreaPicture
 from belief.association_over_time import implied_position
 from belief.contacts import Contact, ContactStore
 from belief.decay import position_confidence
@@ -899,3 +900,10 @@ class EnrichmentContext:
     theatre: str
     ownship: OwnshipState
     cache: WorldEnrichmentCache = field(default_factory=WorldEnrichmentCache)
+    #: BL-B12: each contact's IFF belief as plain facts (`belief.iff.
+    #: IffBelief` fields), refreshed every poll by the runner; a contact
+    #: with no verdict is absent. Plain dicts so this module needs no
+    #: import of `belief.iff`.
+    iff_facts: dict[str, dict[str, object]] = field(default_factory=dict)
+    #: BL-B12: the pilot's front and areas, for the area word.
+    area_picture: AreaPicture = field(default_factory=AreaPicture)

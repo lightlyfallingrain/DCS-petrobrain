@@ -2265,6 +2265,61 @@ def _landmark_speech_text(fact: dict[str, object]) -> str:
     return _strip_trailing_distance(text)
 
 
+#: BL-B12 (`plans/bl-b12-iff/plan.md` Stage 6): the verdict word ahead of
+#: the unit type. "Suspected" for a weak cue (user, Q6: *"yes, but
+#: "suspected" instead of likely"*); never "unknown" (round 1, Q2).
+_IFF_WORDS: dict[tuple[str, str], str] = {
+    ("enemy", "plain"): "Enemy",
+    ("enemy", "suspected"): "Suspected enemy",
+    ("friendly", "plain"): "Friendly",
+    ("friendly", "suspected"): "Suspected friendly",
+    ("neutral", "plain"): "Neutral",
+    ("neutral", "suspected"): "Suspected neutral",
+}
+
+
+def _iff_lead(facts: dict[str, object]) -> str | None:
+    """`"Enemy"`/`"Suspected enemy"`/... from `facts["iff"]`, or `None`."""
+    iff = facts.get("iff")
+    if not isinstance(iff, dict):
+        return None
+    return _IFF_WORDS.get((str(iff.get("verdict")), str(iff.get("strength"))))
+
+
+def _area_clause(facts: dict[str, object]) -> str | None:
+    """`", enemy area"` and the like, or `", friendly position"` when the
+    contact sits in a briefed friendly circle while another cue says enemy
+    (user, Q5: *"suspected enemy, friendly position"*); `None` when there
+    is nothing new to say (the rule is `belief.area_picture.area_to_
+    speak`'s)."""
+    iff = facts.get("iff")
+    if isinstance(iff, dict) and iff.get("friendly_position") is True:
+        return ", friendly position"
+    area = facts.get("area")
+    return f", {area} area" if isinstance(area, str) else None
+
+
+def render_iff_update(facts: dict[str, object]) -> OutgoingSpeech | None:
+    """BL-B12 (U6, user 2026-12-16: *"update, <what> <where> is <IFF>"*):
+    a verdict changed for something already reported. `None` when `facts`
+    carries no verdict -- a verdict that is lost is not announced."""
+    lead = _iff_lead(facts)
+    if lead is None:
+        return None
+    classification = facts["classification"]
+    assert isinstance(classification, dict)
+    what = _unit_type_display(classification.get("value"), classification.get("level"))
+    relative_now = facts.get("relative_now")
+    where = (
+        f" {relative_now['clock_position']} o'clock"
+        if isinstance(relative_now, dict)
+        else ""
+    )
+    return OutgoingSpeech(
+        text=f"Update, {what}{where} is {lead.lower()}.", template="contact_report"
+    )
+
+
 def _contact_report_text(
     facts: dict[str, object],
     *,
@@ -2335,8 +2390,11 @@ def _contact_report_text(
             f"{phrase} "
             f"{_plural_unit_type_display(classification.get('value'), classification.get('level'))}"
         )
+    iff_lead = _iff_lead(facts)
     if lead is not None:
         text = f"{lead}{text}"
+    elif iff_lead is not None:
+        text = f"{iff_lead} {text}"
     relative_now = facts.get("relative_now")
     if relative_now is not None:
         assert isinstance(relative_now, dict)
@@ -2344,6 +2402,9 @@ def _contact_report_text(
         range_m = relative_now["range_m"]
         assert isinstance(range_m, float)
         text += f", {clock} o'clock, {_format_range_km(range_m)}"
+    area_clause = _area_clause(facts)
+    if area_clause is not None:
+        text += area_clause
     terrain_qualifier = facts.get("terrain_qualifier")
     if isinstance(terrain_qualifier, str):
         # Decision 5 (`plans/terrain-feature-probing/plan.md` Revision 3):
@@ -2475,9 +2536,32 @@ def render_group_report(facts_list: list[dict[str, object]]) -> OutgoingSpeech:
     if nearest_relative_now is not None:
         clock = nearest_relative_now["clock_position"]
         text += f", {clock} o'clock, {_format_range_km(nearest_range_m)}"
+    text = _with_group_iff(text, facts_list)
 
     text += "."
     return OutgoingSpeech(text=text, template="contact_report")
+
+
+def _with_group_iff(text: str, facts_list: Sequence[dict[str, object]]) -> str:
+    """BL-B12: a group line's verdict lead and area word. The lead only
+    when every member shares one verdict (`belief.iff.evaluate_iff` gives a
+    group one verdict or none); the area word from the nearest member, the
+    same member the clock and range come from."""
+    leads = {_iff_lead(facts) for facts in facts_list}
+    if len(leads) == 1:
+        (lead,) = leads
+        if lead is not None and not text.startswith("Danger"):
+            text = f"{lead}, {text[0].lower()}{text[1:]}"
+    nearest: dict[str, object] | None = None
+    nearest_range = math.inf
+    for facts in facts_list:
+        relative_now = facts.get("relative_now")
+        if isinstance(relative_now, dict):
+            range_m = relative_now.get("range_m")
+            if isinstance(range_m, float) and range_m < nearest_range:
+                nearest, nearest_range = facts, range_m
+    area_clause = _area_clause(nearest) if nearest is not None else None
+    return text + area_clause if area_clause is not None else text
 
 
 def _classification_key(facts: dict[str, object]) -> tuple[object, object]:
@@ -3116,6 +3200,10 @@ def _render_full_group_composition(
     if nearest_relative_now is not None and within_spoken_extent:
         clock = nearest_relative_now["clock_position"]
         text += f", {clock} o'clock, {_format_range_km(nearest_range_m)}"
+    # BL-B12: after `content_signature` was taken, on purpose -- a verdict
+    # change is told by the "Update, ..." line (`belief.callouts`), not by
+    # re-disclosing the whole group.
+    text = _with_group_iff(text, member_facts)
 
     # BL-12 Stage 4, D7's spoken direction ("that column, now 2 o'clock,
     # three kilometres, still moving north on the road") -- the "on the

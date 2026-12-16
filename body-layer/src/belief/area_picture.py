@@ -34,11 +34,25 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+import tuning
+
 AreaKind = Literal["friendly", "enemy", "known_enemy", "neutral"]
 Side = Literal["friendly", "enemy", "neutral"]
 _KINDS: frozenset[str] = frozenset({"friendly", "enemy", "known_enemy", "neutral"})
 
 Point = tuple[float, float]
+
+#: How near a border a contact must be for Petrovich to say whose area it
+#: is in, in metres -- farther in, the pilot already knows from where he is
+#: flying. User, 2026-12-16 (round 3, G): *"Say "enemy/friendly area" when
+#: they are near to the borderline (say <= 2km, configurable)."*
+IFF_AREA_BORDER_SPEAK_M: float = tuning.real(
+    "belief.area_picture.IFF_AREA_BORDER_SPEAK_M",
+    2000.0,
+    lo=1000.0,
+    hi=5000.0,
+    status="judgement",
+)
 
 #: Wire bounds -- far above what the brief page's own caps can produce.
 _MAX_SHAPES = 2000
@@ -240,3 +254,23 @@ def border_distance_m(picture: AreaPicture, x: float, z: float) -> float | None:
         if one is not None and two is not None and one != two:
             best = dist
     return best
+
+
+def area_to_speak(
+    picture: AreaPicture, x: float, z: float, own_x: float, own_z: float
+) -> Side | None:
+    """The area word for a contact at `(x, z)` seen from ownship at
+    `(own_x, own_z)`, or `None` when it would tell the pilot nothing new
+    (user, round 3 G and Q1): spoken when the contact is within
+    `IFF_AREA_BORDER_SPEAK_M` of a border, or in a different area from
+    ownship; a neutral area always (U10: *"a neutral side that must not be
+    engaged"*)."""
+    side = area_at(picture, x, z)
+    if side is None:
+        return None
+    if side == "neutral":
+        return side
+    distance = border_distance_m(picture, x, z)
+    if distance is not None and distance <= IFF_AREA_BORDER_SPEAK_M:
+        return side
+    return side if area_at(picture, own_x, own_z) != side else None
