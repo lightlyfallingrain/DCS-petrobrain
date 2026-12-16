@@ -429,3 +429,38 @@ class TestMarkRules:
             "letter2": "B",
             "digits": "5-1-6",
         }
+
+    def test_set_mark_snail_heard_in_flight_matches(self) -> None:
+        """Speech log, 2026-12-17: *"six mark snail bravo victor to desk
+        nine"* got "say again". User direction: "to" where a number is
+        expected is 2, "desk" is "dash", and a command never opens with a
+        number ("six" -> "set")."""
+        result = match_transcript(
+            "six mark snail bravo victor to desk nine",
+            rules=(self._SET_MARK_SNAIL_RULE,),
+        )
+        assert result.token == "set_mark_snail"
+        assert result.slots == {"letter1": "B", "letter2": "V", "digits": "2-9"}
+        assert not result.ambiguous
+
+    @pytest.mark.parametrize(
+        "heard",
+        [
+            "set mark snail bravo victor 2 9",
+            "set mark snail bravo victor two nine",
+            "set mark snail bravo victor to task nine",
+        ],
+    )
+    def test_set_mark_snail_heard_forms_match(self, heard: str) -> None:
+        """2026-12-17 speech log: each of these got "say again"."""
+        result = match_transcript(heard, rules=(self._SET_MARK_SNAIL_RULE,))
+        assert result.token == "set_mark_snail", heard
+        assert result.slots == {"letter1": "B", "letter2": "V", "digits": "2-9"}
+
+    def test_a_number_word_opening_is_not_read_as_the_wrong_rule(self) -> None:
+        """The opening-number repair only stands in for the first literal;
+        the rest of the pattern still has to match."""
+        result = match_transcript(
+            "six alpha bravo victor 2 9", rules=(self._SET_MARK_SNAIL_RULE,)
+        )
+        assert result.token is None

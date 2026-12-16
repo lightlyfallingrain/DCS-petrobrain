@@ -1171,7 +1171,7 @@ class TestDistanceSlot:
 
 class TestSnailDigitsSlot:
     """`plans/set-mark/plan.md` Stage 1, D8 -- 1-4 digits, each 1-9,
-    joined by the literal word "dash"."""
+    optionally joined by the literal word "dash" (2026-12-17)."""
 
     def _parse(self, text: str) -> dict[str, object] | None:
         elements = parse_pattern("<digits:snail_digits>")
@@ -1202,12 +1202,40 @@ class TestSnailDigitsSlot:
         # matching fails the whole pattern, same as a missing dash below.
         assert self._parse("five dash zero") is None
 
-    def test_a_missing_dash_leaves_the_second_digit_unconsumed(self) -> None:
-        """No "dash" between two digits -- the slot stops after the
-        first digit, leaving "one" unconsumed by this (single-slot)
-        pattern, so the whole match fails rather than silently reading
-        "five one" as "5-1"."""
-        assert self._parse("five one") is None
+    @pytest.mark.parametrize(
+        ("text", "value"),
+        [
+            ("five one", "5-1"),
+            ("2 9", "2-9"),
+            ("five one six two", "5-1-6-2"),
+            ("five dash one six", "5-1-6"),
+            ("29", "2-9"),
+            ("51 6", "5-1-6"),
+            ("5 dash 16", "5-1-6"),
+        ],
+    )
+    def test_dash_is_optional(self, text: str, value: str) -> None:
+        """User direction, 2026-12-17: "set mark bravo victor 2 9" is
+        accepted -- "dash" between digits is optional, and a numeral
+        word the recognizer joined ("29") reads as its digits."""
+        assert self._parse(text) == {"digits": value}
+
+    @pytest.mark.parametrize("text", ["five one six two one", "51621", "516 21", "20"])
+    def test_more_than_four_digits_or_a_zero_without_dashes_does_not_match(
+        self, text: str
+    ) -> None:
+        assert self._parse(text) is None
+
+    @pytest.mark.parametrize(
+        ("text", "value"),
+        [("to desk nine", "2-9"), ("to nine", "2-9"), ("five desk too", "5-2")],
+    )
+    def test_homophones_and_desk(self, text: str, value: str) -> None:
+        """2026-12-17 flight: "to" is 2, "desk" is "dash"."""
+        assert self._parse(text) == {"digits": value}
+
+    def test_a_trailing_dash_is_not_consumed(self) -> None:
+        assert self._parse("five dash") is None
 
 
 class TestRuleWordsNeverCarriesComposedNumberWords:
@@ -1352,6 +1380,11 @@ class TestNamedWordSetIrsa:
         assert match_pattern(
             elements, _words("set mark snail charlie uniform five dash one dash six")
         ) == {"letter1": "C", "letter2": "U", "digits": "5-1-6"}
+        assert match_pattern(elements, _words("set mark snail bravo victor 2 9")) == {
+            "letter1": "B",
+            "letter2": "V",
+            "digits": "2-9",
+        }
 
     def test_no_named_set_shadows_a_slot_type(self) -> None:
         assert not set(rule_patterns.NAMED_WORD_SETS) & set(rule_patterns.SLOT_TYPES)
