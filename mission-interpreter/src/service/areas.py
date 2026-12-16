@@ -40,7 +40,6 @@ from miz.reader import read_miz
 from miz.tree import Group, RawMission
 from nav_edit.mgrs_input import complete_mgrs
 from nav_edit.snail_input import complete_snail
-from player_intent.questions import colour_name
 from schema.area_picture import (
     AREA_BOXES,
     BOXES,
@@ -55,7 +54,11 @@ from schema.area_picture import (
     resolve_frontlines,
 )
 from schema.build import find_ownship, find_ownship_side
-from schema.territory import candidate_legend_colours, extract_territory
+from schema.territory import (
+    candidate_legend_colours,
+    colour_name,
+    extract_territory,
+)
 
 #: Drawn-row choices (user round 8, 3). `"ignore"` drops the drawing.
 DRAWN_AREA_CHOICES: tuple[str, ...] = (*AREA_BOXES, "ignore")

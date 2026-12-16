@@ -361,7 +361,7 @@ def test_mission_start_and_reused_reading_are_printed_to_the_console(
     _wait_for_terminal_state(base_url, synthetic_key)
     assert f"mission start: key {synthetic_key[:12]}..." in output.getvalue()
     assert "no saved reading" in output.getvalue()
-    assert "=== done: reading saved (questions: none) ===" in output.getvalue()
+    assert "=== done: reading saved ===" in output.getvalue()
 
     output.seek(0)
     output.truncate()
@@ -371,10 +371,7 @@ def test_mission_start_and_reused_reading_are_printed_to_the_console(
     assert (status, body["state"]) == (200, "done")
     text = output.getvalue()
     assert "saved reading on file" in text
-    assert (
-        f"=== using saved reading, key {synthetic_key[:12]}... (questions: none) ==="
-        in text
-    )
+    assert f"=== using saved reading, key {synthetic_key[:12]}... ===" in text
     # The fixed-template Stage 7 brief (`service.briefing_text.
     # render_pilot_briefing`), built from the stored `understanding.json`'s
     # `briefing_facts`/`narrative` -- `HAPPY_OLLAMA_RESPONSE` (conftest.py)

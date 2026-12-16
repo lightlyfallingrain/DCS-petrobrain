@@ -79,34 +79,31 @@ def test_request_full_queues_a_fresh_run_for_a_stale_reading(
     assert state == "queued"
 
 
-def test_run_forwards_no_questions_to_interpret(
+def test_run_never_asks_questions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """MI-B7: the service's `--no-questions` reaches `interpret` as
-    `ask_questions=False`; the default stays `True`."""
+    """BL-B12 (2026-12-16): the console is retired -- a run calls
+    `interpret` with no console or question arguments at all."""
     from service import runs
 
-    seen: list[object] = []
+    seen: list[dict[str, object]] = []
 
     def _fake_interpret(*_args: object, **kwargs: object) -> object:
-        seen.append(kwargs.get("ask_questions"))
+        seen.append(dict(kwargs))
         raise RuntimeError("stop here")
 
     monkeypatch.setattr(runs, "interpret", _fake_interpret)
-    store = ReadingStore(tmp_path)
-    for ask in (True, False):
-        manager = RunManager(
-            store,
-            world_model_url="http://127.0.0.1:1",
-            ollama_model="unused",
-            ollama_url="http://127.0.0.1:1",
-            console_output=io.StringIO(),
-            ask_questions=ask,
-        )
-        manager._records[_VALID_KEY] = runs._RunRecord(key=_VALID_KEY)
-        manager._run_one(_VALID_KEY)
-        assert manager._records[_VALID_KEY].state == "failed"
-    assert seen == [True, False]
+    manager = RunManager(
+        ReadingStore(tmp_path),
+        world_model_url="http://127.0.0.1:1",
+        ollama_model="unused",
+        ollama_url="http://127.0.0.1:1",
+        console_output=io.StringIO(),
+    )
+    manager._records[_VALID_KEY] = runs._RunRecord(key=_VALID_KEY)
+    manager._run_one(_VALID_KEY)
+    assert manager._records[_VALID_KEY].state == "failed"
+    assert set(seen[0]) == {"world_model_url", "ollama_model", "ollama_url"}
 
 
 def _rebuild_manager(store: ReadingStore, *, rebuild: bool) -> RunManager:

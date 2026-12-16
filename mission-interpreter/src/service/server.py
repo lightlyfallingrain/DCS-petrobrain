@@ -647,7 +647,9 @@ def _make_handler(
             if not is_valid_key(key):
                 self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
                 return
-            manager.finish_without_answers(key)
+            # BL-B12: no questions console any more; body-layer sent this at
+            # lift-off, so it now means the same as `/airborne`.
+            airborne.add(key)
             self._respond_json(200, {"ok": True})
 
         def _handle_post_airborne(self, key: str) -> None:

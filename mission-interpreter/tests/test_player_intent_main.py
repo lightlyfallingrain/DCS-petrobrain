@@ -14,7 +14,6 @@ rather than by shelling out to `main()`.
 
 from __future__ import annotations
 
-import io
 import json
 from pathlib import Path
 from typing import Any
@@ -22,7 +21,6 @@ from typing import Any
 import pytest
 from fixtures.synthetic_mission import write_synthetic_miz
 
-from player_intent.console import PlayerIntentConsole
 from player_intent.main import write_compact
 from schema.tags import Tagged
 from schema.understanding import SCHEMA_VERSION, MissionUnderstanding, Ownship
@@ -57,17 +55,17 @@ def test_emit_compact_writes_parseable_round_tripping_json(tmp_path: Path) -> No
     assert parsed["route"] == []
 
 
-def test_no_questions_flag_turns_questions_off() -> None:
-    """MI-B7 (user, 2026-12-08: "command line arg to disable questions"):
-    questions are asked by default; `--no-questions` switches them off."""
+def test_no_questions_flag_is_gone() -> None:
+    """BL-B12 (user, 2026-12-16): the console is retired, so `--no-questions`
+    (MI-B7) no longer exists and `interpret()` takes no console."""
     import inspect
 
     from player_intent import main as mi_main
 
-    default = inspect.signature(mi_main.interpret).parameters["ask_questions"].default
-    assert default is True
-    assert mi_main._parse_args(["x.miz"]).no_questions is False
-    assert mi_main._parse_args(["x.miz", "--no-questions"]).no_questions is True
+    params = inspect.signature(mi_main.interpret).parameters
+    assert "console" not in params and "ask_questions" not in params
+    with pytest.raises(SystemExit):
+        mi_main._parse_args(["x.miz", "--no-questions"])
 
 
 class _FakeWorldModelClient:
@@ -112,52 +110,24 @@ class _FakeOllamaClient:
         }
 
 
-def test_no_questions_flag_actually_skips_console_run(
+def test_interpret_runs_end_to_end_without_asking_anything(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The review-round4.md optional item: `test_no_questions_flag_turns_
-    questions_off` above only checks the signature default and CLI arg
-    parsing; `test_run_forwards_no_questions_to_interpret`
-    (`test_service_runs.py`) only checks that `RunManager` forwards the
-    kwarg, via a fake `interpret` that raises before reaching the real
-    branch. Neither proves `interpret()`'s own `if ask_questions: ...
-    else: on_question_count(0)` branch actually skips `console.run` and
-    actually calls `on_question_count(0)`.
-
-    Exercised against the real `interpret()` over the committed
-    synthetic `.miz` fixture, with only the two network seams
-    (`WorldModelClient`, `OllamaClient` -- both module-level names
-    `player_intent.main` constructs itself) replaced by minimal fakes;
-    every other pipeline stage (`read_miz`, the filter/enrich/build/
-    synthesize/territory calls) runs for real. `PlayerIntentConsole.run`
-    is patched to raise, so a regression that calls it anyway fails loud
-    rather than passing by accident."""
+    """The real `interpret()` over the committed synthetic `.miz`, only the
+    two network seams faked: it finishes with no answers recorded and the
+    drawn territory unlabelled (the brief page labels it, BL-B12)."""
     from player_intent import main as mi_main
 
     miz_path = write_synthetic_miz(tmp_path / "synthetic.miz")
-
     monkeypatch.setattr(
         mi_main, "WorldModelClient", lambda **_kwargs: _FakeWorldModelClient()
     )
     monkeypatch.setattr(mi_main, "OllamaClient", lambda **_kwargs: _FakeOllamaClient())
 
-    def _run_must_not_be_called(
-        self: PlayerIntentConsole, *_args: object, **_kwargs: object
-    ) -> MissionUnderstanding:
-        raise AssertionError("console.run must not be called when ask_questions=False")
-
-    monkeypatch.setattr(PlayerIntentConsole, "run", _run_must_not_be_called)
-
-    question_counts: list[int] = []
-    console = PlayerIntentConsole(input_=io.StringIO(), output=io.StringIO())
-
-    mi_main.interpret(
-        miz_path,
-        world_model_url="unused",
-        ollama_model="unused",
-        console=console,
-        ask_questions=False,
-        on_question_count=question_counts.append,
+    understanding = mi_main.interpret(
+        miz_path, world_model_url="unused", ollama_model="unused"
     )
 
-    assert question_counts == [0]
+    assert understanding.player_intent == ()
+    assert understanding.territory is not None
+    assert all(area.legend is None for area in understanding.territory.value.areas)

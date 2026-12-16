@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fixtures.synthetic_mission import write_synthetic_miz
 
 from coords import position_to_mgrs, position_to_snail
 from runtime.route_read import read_route
@@ -22,7 +23,6 @@ from service.areas import AreasInputError, compile_areas, drawn_rows
 from service.runs import RunManager
 from service.server import MissionInterpreterServer
 from service.store import ReadingStore
-from fixtures.synthetic_mission import write_synthetic_miz
 
 THEATRE = "Syria"
 _KEY = "c" * 64

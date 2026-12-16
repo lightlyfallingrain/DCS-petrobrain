@@ -1,10 +1,7 @@
 source ./petrobrain.env
-# BL-15 Stage 2 (plans/bl15-mission-start/plan-stage2.md, U3) ran the MI
-# service in its own Mac terminal tab, questions typed into its stdin.
-# With --no-questions (below) stdin is never read, so it is now in
-# launcher/src/launcher/services.py's _MAC table (user, 2026-12-15). Drop
-# --no-questions and it must go back to its own tab: launcher services get
-# a stdin pipe that is never written.
+# The MI service never reads stdin: its questions console was retired by
+# BL-B12 (user, 2026-12-16: "all interaction is to be via briefing page"),
+# so it runs from launcher/src/launcher/services.py's _MAC table.
 #
 # --host 0.0.0.0: body-layer reaches this service at
 # $MISSION_INTERPRETER_IP (run-body-layer.sh), and nothing ties the two to
@@ -32,7 +29,6 @@ fi
 pushd ../mission-interpreter/
 PYTHONPATH=src:../dcs-coords/src .venv/bin/python -m service \
     --host 0.0.0.0 \
-    --no-questions \
     "${CHART_VIEWER_ARGS[@]}" \
     "${BODY_LAYER_ARGS[@]}" \
     $@

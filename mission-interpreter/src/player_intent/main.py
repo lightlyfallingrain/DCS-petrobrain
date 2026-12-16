@@ -2,8 +2,10 @@
 Plan stage 4): wires MI-1 through MI-5 into one script -- parse a `.miz`,
 filter author-only knowledge, enrich against world-model, build the
 mechanical `MissionUnderstanding`, synthesize the briefing narrative
-against a local Ollama daemon, run the player-question console over real
-stdin/stdout, and print the final `MissionUnderstanding` as JSON.
+against a local Ollama daemon, and print the final `MissionUnderstanding`
+as JSON. **The player-question console is gone** (BL-B12, user 2026-12-16:
+*"all interaction is to be via briefing page"*): the pilot answers on the
+brief page's questions box (`service.areas`), not in a terminal.
 
 **`plans/mi-briefing-reading/plan.md` Stages 1-6** resolve the player's
 own side once (`schema.build.find_ownship_side`) and thread it through:
@@ -16,8 +18,8 @@ briefing_facts` builds the pilot's printed-brief facts from the resolved
 ownship group; `synth.synthesize` produces one `BriefingNarrative`
 (Stage 5, replacing the original `purpose`/`task` fields) from the
 own side's own text only; `schema.territory` extracts the drawing
-geometry once and joins it to the pilot's legend answers after the
-console finishes (Stage 6, U5). The old threat-signal mechanism
+geometry (Stage 6, U5; the legend is now chosen per drawn colour on the
+brief page, BL-B12, so `legend` stays `None` here). The old threat-signal mechanism
 (`filter.threat_signals`, `known_threats`) was removed by Stage 1 -- the
 own-side-hidden-units-as-threats defect, E3.
 
@@ -42,7 +44,7 @@ theatre) is a `WorldModelClientError` the caller sees, same as any other
 world-model failure -- not a second check duplicated here.
 
 `--emit-compact PATH` (MI-6, `plans/mi6-runtime-compilation/plan.md`) is
-additive: after `console.run(...)`, if given, the full
+additive: if given, the full
 `MissionUnderstanding` is also compiled into the compact
 `RuntimeMissionUnderstanding` and written to that path as JSON. The
 existing unconditional stdout dump of the full `MissionUnderstanding` is
@@ -56,17 +58,14 @@ import dataclasses
 import json
 import logging
 import sys
-import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from coords import position_to_mgrs
 from filter.crew_available import filter_crew_available
 from filter.type_prior import derive_type_priors
 from miz.reader import read_miz
-from player_intent.console import PlayerIntentConsole
 from runtime.compile import compile_current_mission
 from schema.briefing_facts import build_briefing_facts
 from schema.build import (
@@ -76,13 +75,7 @@ from schema.build import (
     find_ownship_side,
 )
 from schema.tags import Tagged
-from schema.territory import (
-    LEGEND_QUESTION_ID_PREFIX,
-    LegendColourCandidate,
-    candidate_legend_colours,
-    extract_territory,
-    join_legend_answers,
-)
+from schema.territory import extract_territory
 from schema.understanding import MissionUnderstanding
 from synth.ollama_client import OllamaClient
 from synth.synthesize import synthesize_mission_understanding
@@ -121,26 +114,13 @@ def interpret(
     *,
     world_model_url: str,
     ollama_model: str,
-    console: PlayerIntentConsole,
     ollama_url: str = DEFAULT_OLLAMA_URL,
-    stop_event: threading.Event | None = None,
-    on_question_count: Callable[[int], None] | None = None,
-    ask_questions: bool = True,
 ) -> MissionUnderstanding:
-    """MI-1 through MI-5 over one `.miz`, end to end -- parse, filter
+    """MI-1 through MI-4 over one `.miz`, end to end -- parse, filter
     author-only knowledge, enrich against world-model, build the
     mechanical `MissionUnderstanding`, synthesize the briefing narrative,
-    then run `console` over whatever questions remain (including the
-    legend question, Stage 6), and join the territory legend answers in.
-    **`ask_questions=False`** (the `--no-questions` flag on this CLI and on
-    the MI service, MI-B7 -- nothing consumes the answers yet): the console
-    is never run, no answer is
-    recorded, territory keeps `legend=None`, and `on_question_count(0)`
-    is still called once.
-    `stop_event`/`on_question_count` (the MI service's own seams, Stage 2)
-    are forwarded to `console.run` unchanged; the CLI's own call passes
-    neither, so only true EOF can end its console session early
-    (`console.py`'s own docstring)."""
+    and extract the drawn territory geometry. No questions are asked
+    (BL-B12: the brief page carries them)."""
     with _stage(f"reading mission file {Path(miz_path).name}"):
         raw = read_miz(miz_path)
     own_side = find_ownship_side(raw)
@@ -187,67 +167,16 @@ def interpret(
             understanding, raw.briefing, ollama_client, own_side
         )
 
-    # Stage 6 (U5): geometry is extracted once, independently of the
-    # console (`legend` left `None` on every area); the legend question
-    # is asked alongside the rest, and the two are joined only after the
-    # console finishes -- see `schema.territory`'s module docstring.
-    legend_candidates = tuple(
-        _with_mgrs(candidate, world_client)
-        for candidate in candidate_legend_colours(raw, own_side)
-    )
-    territory_pending = extract_territory(raw, own_side)
-
-    if ask_questions:
-        with _stage("questions"):
-            understanding = console.run(
-                understanding,
-                stop_event,
-                on_question_count,
-                legend_candidates=legend_candidates,
-            )
-    elif on_question_count is not None:
-        # Same contract `console.run` keeps: always called, `0` when there
-        # is nothing to ask -- the service then reports "questions: none".
-        on_question_count(0)
-
-    legend_answers = {
-        answer.question_id[len(LEGEND_QUESTION_ID_PREFIX) :]: answer.parsed
-        for tagged in understanding.player_intent
-        for answer in (tagged.value,)
-        if answer.question_id.startswith(LEGEND_QUESTION_ID_PREFIX)
-        and isinstance(answer.parsed, str)
-    }
-    territory = join_legend_answers(territory_pending, legend_answers)
     understanding = dataclasses.replace(
         understanding,
         territory=Tagged(
-            value=territory,
+            value=extract_territory(raw, own_side),
             epistemic_status="FACT",
-            basis=(
-                ("miz:mission.drawings.layers", "player:console")
-                if legend_answers
-                else ("miz:mission.drawings.layers",)
-            ),
+            basis=("miz:mission.drawings.layers",),
         ),
     )
 
     return understanding
-
-
-def _with_mgrs(
-    candidate: LegendColourCandidate, world_client: WorldModelClient
-) -> LegendColourCandidate:
-    """The legend question's location: the area's own MGRS, converted
-    in-process by the shared `dcs_coords` library (`coords`), not asked of
-    world-model (user, 2026-12-11). `world_client` supplies only the
-    theatre. Left `None` when the area has no readable outline or the
-    point has no MGRS -- the question then names the label only."""
-    if candidate.anchor is None:
-        return candidate
-    mgrs = position_to_mgrs(world_client.theatre, *candidate.anchor)
-    if mgrs is None:
-        return candidate
-    return dataclasses.replace(candidate, mgrs=mgrs)
 
 
 def _resolve_ownship_group(
@@ -278,14 +207,11 @@ def _resolve_ownship_group(
 def main(argv: list[str] | None = None) -> None:
     args = _parse_args(argv)
 
-    console = PlayerIntentConsole(input_=sys.stdin, output=sys.stdout)
     understanding = interpret(
         args.miz_path,
         world_model_url=args.world_model_url,
         ollama_model=args.ollama_model,
         ollama_url=args.ollama_url,
-        console=console,
-        ask_questions=not args.no_questions,
     )
 
     json.dump(dataclasses.asdict(understanding), sys.stdout, indent=2)
@@ -331,12 +257,6 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=None,
         help="If given, also compile the runtime-facing "
         "RuntimeMissionUnderstanding and write it as JSON to this path.",
-    )
-    parser.add_argument(
-        "--no-questions",
-        action="store_true",
-        help="Do not ask the player questions (MI-B7: nothing consumes the "
-        "answers yet).",
     )
     return parser.parse_args(argv)
 
