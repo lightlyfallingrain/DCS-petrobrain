@@ -308,6 +308,26 @@ A keep, B one rule from the store's engagement state for every enemy. The user:
 - Recon (main loop): the collector resolves a firing unit's target only as *"ownship or not"*
   (`perception/emitters.py`, `Emitter.targets_ownship`); "at friendlies" is not observable as such.
 
+## Round 11 — proposals answered, 2026-12-16, verbatim
+
+Proposals shown: (1) a look = any eye/optic sighting, verdict judged then and held; (2) firing at
+us → hostile always; firing not at us → hostile only if already believed enemy (silent), else no
+change; (3) no-verdict unit firing at us says *"Hostile, truck 2 o'clock"*; (4) "drops out of
+attention" = contact lost.
+
+> *"1 - yes*
+> *2 - yes*
+> *3 - firing report only. the hostile report is more usefull for 'contact is firing at friendlies'
+> but that is not yet possible*
+> *4 - On secong though, it should go to mission memory and stay as hostile."*
+
+### Reading (main loop)
+
+- **"Hostile" is never spoken for now.** Any firing gives the existing firing report only; the
+  word waits for "firing at friendlies" becoming observable.
+- **Hostile is kept, not expired**: when the contact is lost it goes to mission memory still
+  hostile (and, by the same path, with its verdict).
+
 ## State at the end of the conversation (rounds 1–4; superseded on area sources by round 5)
 
 Explore complete (no speculative questions left). Next: goal-aligner with these notes, then
