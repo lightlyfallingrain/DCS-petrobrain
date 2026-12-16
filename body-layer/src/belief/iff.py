@@ -265,7 +265,10 @@ def _cue_movement(
 
 
 def _evaluate_one(
-    context: IffContext, contact: Contact, group: Group | None
+    context: IffContext,
+    contact: Contact,
+    group: Group | None,
+    movement_of: dict[str, Side | None],
 ) -> IffBelief | None:
     if contact.firing_targets_ownship:
         return IffBelief("enemy", "plain", "firing_at_us")
@@ -274,7 +277,16 @@ def _evaluate_one(
     if in_known_enemy(picture, x, z):
         return IffBelief("enemy", "plain", "known_enemy_location")
     type_side = _cue_type(context, contact)
-    movement = _cue_movement(context, contact, group)
+    # The movement cue is a property of the group, so it is worked out
+    # once per group per evaluation (the border search is the costly part,
+    # `plans/bl-b12-iff/performance.md`); armour only, as `_cue_movement`.
+    movement: Side | None
+    if group is None or _op_class(contact) != _ARMOURED:
+        movement = None
+    elif group.id in movement_of:
+        movement = movement_of[group.id]
+    else:
+        movement = movement_of[group.id] = _cue_movement(context, contact, group)
     if _cue_briefed_position(context, contact):
         if type_side == "enemy" or movement == "friendly":
             return IffBelief(
@@ -306,8 +318,10 @@ def evaluate_iff(
     for group in groups:
         for member in group.member_contact_ids:
             group_of[member] = group
+    movement_of: dict[str, Side | None] = {}
     own = {
-        cid: _evaluate_one(context, c, group_of.get(cid)) for cid, c in by_id.items()
+        cid: _evaluate_one(context, c, group_of.get(cid), movement_of)
+        for cid, c in by_id.items()
     }
 
     result: dict[str, IffBelief] = {}

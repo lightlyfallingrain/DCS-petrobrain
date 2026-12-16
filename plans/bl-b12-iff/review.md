@@ -98,3 +98,19 @@ Full read of the two fixed functions; self-review as stated at the top.
 User: *"`Questions for Petrovich` -> "Questions for Player" otherwise the form looks ok."* Card
 title changed in `static/index.html` (one string, no logic). Re-checked: no other occurrence in
 code or tests. Verdict stays APPROVED.
+
+## Round 4 — 2026-12-16, performance mitigations (`performance.md`)
+
+Change request from the Performance Reviewer re-entered the loop (AGENTS.md): implemented, then
+reviewed here from the diff.
+- `border_distance_m`: nearest-edge-first search. Same answer by construction (the first side-
+  changing edge in ascending distance is the minimum the old loop found); `test_area_picture.py`
+  border tests unchanged and passing.
+- `evaluate_iff`: movement cue memoised per group id per call. Same answer: `_cue_movement`
+  reads only the group and the picture, never the member, except the armour check, which now runs
+  before the memo lookup — a non-armoured member of an armoured group gets no movement cue, as
+  before. `test_iff.py` passes.
+- `area_to_speak`: ownship-side check first. Same truth table (contact on another side → spoken;
+  same side → spoken only near a border; neutral → always); `test_iff_speech.py` area tests pass.
+
+Verdict stays APPROVED.

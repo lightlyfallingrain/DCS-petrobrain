@@ -238,11 +238,13 @@ def border_distance_m(picture: AreaPicture, x: float, z: float) -> float | None:
     either to neutral). An edge with the same side, or nothing, beyond it
     (a known enemy square inside enemy ground, the outer edge of a lone
     area) is not a border. `None` when there is none."""
-    best: float | None = None
-    for a, b in _segments(picture):
-        dist, t = _segment_distance(x, z, a, b)
-        if best is not None and dist >= best:
-            continue
+    candidates = sorted(
+        (_segment_distance(x, z, a, b) + (a, b) for a, b in _segments(picture)),
+        key=lambda item: item[0],
+    )
+    # Nearest edge first: the first one across which the side changes is
+    # the answer, so most calls probe one or two edges, not all of them.
+    for dist, t, a, b in candidates:
         (ax, az), (bx, bz) = a, b
         length = math.hypot(bx - ax, bz - az)
         if length == 0:
@@ -252,8 +254,8 @@ def border_distance_m(picture: AreaPicture, x: float, z: float) -> float | None:
         one = area_at(picture, cx + _EDGE_PROBE_M * nx, cz + _EDGE_PROBE_M * nz)
         two = area_at(picture, cx - _EDGE_PROBE_M * nx, cz - _EDGE_PROBE_M * nz)
         if one is not None and two is not None and one != two:
-            best = dist
-    return best
+            return dist
+    return None
 
 
 def area_to_speak(
@@ -270,7 +272,9 @@ def area_to_speak(
         return None
     if side == "neutral":
         return side
-    distance = border_distance_m(picture, x, z)
-    if distance is not None and distance <= IFF_AREA_BORDER_SPEAK_M:
+    if area_at(picture, own_x, own_z) != side:
         return side
-    return side if area_at(picture, own_x, own_z) != side else None
+    distance = border_distance_m(picture, x, z)
+    return (
+        side if distance is not None and distance <= IFF_AREA_BORDER_SPEAK_M else None
+    )
