@@ -1519,7 +1519,11 @@ class ConsolePerceptionRunner:
             self.optic_state,
             now_sim=ownship.t_sim,
             scan_cycle_period_s=sector_period_s,
-            targets=_look_targets(self.store, ownship),
+            targets=_look_targets(
+                self.store,
+                ownship,
+                self.enrichment.iff_facts if self.enrichment is not None else None,
+            ),
             steady=is_steady(list(self.attitude_history)),
             search=_search_sweep(self.scan_plan, ownship),
             # `plans/expected-area-check/plan.md` Stage 1: this poll's
@@ -2098,7 +2102,11 @@ def _look_target_position(contact: Contact) -> GeoPosition:
     return replace(contact.last_position, alt_m=better_alt_m)
 
 
-def _look_targets(store: ContactStore, ownship: OwnshipState) -> list[LookTarget]:
+def _look_targets(
+    store: ContactStore,
+    ownship: OwnshipState,
+    iff_facts: Mapping[str, Mapping[str, object]] | None = None,
+) -> list[LookTarget]:
     """Every live contact, as the binocular policy needs to see it.
 
     `watched` comes from `belief.attention.effective_attention` -- the same
@@ -2120,6 +2128,9 @@ def _look_targets(store: ContactStore, ownship: OwnshipState) -> list[LookTarget
     last_position` directly** (`plans/atgm-run-sight-tracking/debug.md`) --
     see that function's own docstring for why the altitude needs
     correcting before it reaches `body_relative_direction`'s elevation.
+
+    `believed_enemy` (BL-B12 Stage 9) is this poll's IFF verdict from
+    `iff_facts` (`EnrichmentContext.iff_facts`); `None` means no verdicts.
 
     **`area_check` is set for A's own target** (`plans/expected-area-look/
     plan.md` Stage 3a) whenever this contact's own id is the `a_id` of a
@@ -2146,6 +2157,8 @@ def _look_targets(store: ContactStore, ownship: OwnshipState) -> list[LookTarget
             )[0]
             in ("watch", "priority"),
             area_check=contact.id in open_check_a_ids,
+            believed_enemy=(iff_facts or {}).get(contact.id, {}).get("verdict")
+            == "enemy",
         )
         for contact in store.contacts
     ]

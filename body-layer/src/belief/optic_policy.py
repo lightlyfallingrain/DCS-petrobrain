@@ -638,6 +638,13 @@ class LookTarget:
     #: default) is a true no-op for every pre-Stage-1 caller/test.
     location_gain_m: float = 0.0
 
+    #: BL-B12 Stage 9 (`plans/bl-b12-iff/plan.md`): Petrovich believes this
+    #: contact is enemy (any strength; hostile is a kind of enemy). Joins
+    #: `watched` in `_glass_can_improve`'s exact-location clause -- the
+    #: user wants exact location *"for enemy units especially"*
+    #: (`[[BL-B110]]`, 2026-11-02). Ordering is unchanged.
+    believed_enemy: bool = False
+
 
 #: Which leg of the idle sight's search cycle is current --
 #: `plans/9k113-scan-procedure/plan.md` Stage 1: a wide S-scan
@@ -1739,7 +1746,8 @@ def _glass_can_improve(
     `sun_elevation_deg` (`BL-B124` Stage 4) defaults to `None`, a true
     no-op, same callback-contract reasoning as `can_still_improve`."""
     return can_still_improve(target, sun_elevation_deg=sun_elevation_deg) or (
-        target.watched and target.location_gain_m >= EXACT_LOCATION_MIN_GAIN_M
+        (target.watched or target.believed_enemy)
+        and target.location_gain_m >= EXACT_LOCATION_MIN_GAIN_M
     )
 
 
@@ -4062,6 +4070,7 @@ def look_target_for(
     bank_deg: float = 0.0,
     area_check: bool = False,
     sun_elevation_deg: float | None = None,
+    believed_enemy: bool = False,
 ) -> LookTarget:
     """Build a `LookTarget` from a contact's believed position.
 
@@ -4136,5 +4145,6 @@ def look_target_for(
             position, observer, object_type, sun_elevation_deg=sun_elevation_deg
         ),
         area_check=area_check,
+        believed_enemy=believed_enemy,
         **kwargs,
     )
