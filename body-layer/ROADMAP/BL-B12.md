@@ -45,7 +45,7 @@
   `#needs-flight`: card https://claude.ai/artifact/BPJVV4mGDNG4PRhjGYuHcL (source
   `docs/acceptance/2026-12-16-bl-b12-iff-card.md`), fly from `main`, ground start.
 
-  **Second batch done 2026-12-16** (`feature/bl-b12-iff`, merged `MERGE_SHA`; Stages 3, 7, 8, 9 and
+  **Second batch done 2026-12-16** (`feature/bl-b12-iff`, merged `8d6e9c4b`; Stages 3, 7, 8, 9 and
   Amendment 3's 10, 11, 12). Explore rounds 9–11 changed "hostile" before it flew: **every IFF
   verdict is perceived** — judged only on a new look at the unit and held until the next one
   (*"Petrovich needs to *look at* a unit to IFF it"*); **hostile = seen firing** (at us, or a
