@@ -4055,15 +4055,15 @@ def _dispatch_briefing_events(
         client.ensure_route(events.start_route_key)
     if events.request_full_key is not None:
         client.request_full(events.request_full_key)
-    if events.finish_without_answers_key is not None:
-        client.finish_without_answers(events.finish_without_answers_key)
+    if events.airborne_key is not None:
+        client.mark_airborne(events.airborne_key, events.areas_since)
+    if events.fetch_areas_key is not None:
+        client.fetch_areas(events.fetch_areas_key, events.areas_since)
     if events.cancel_key is not None:
         client.cancel(events.cancel_key)
     if crew_console is not None:
         if events.say_ready:
             crew_console.briefing_ready_pending = True
-        if events.say_questions:
-            crew_console.briefing_questions_pending = True
         if events.say_unable:
             crew_console.briefing_unable_pending = True
 
@@ -4187,6 +4187,7 @@ def _advance_mission_briefing(
         status_result=results.status,
         lifted_off=lifted_off,
         now_wall=time.monotonic(),
+        areas_result=results.areas,
     )
     runner.briefing_state = new_state
     runner.mission_reading = new_reading
@@ -7888,7 +7889,6 @@ def _run_crew_text_poll_loop(
                             # Stage 6 -- same reasoning, a third set of
                             # one-shot flags sharing this same fetch.
                             or crew_console.briefing_ready_pending
-                            or crew_console.briefing_questions_pending
                             or crew_console.briefing_unable_pending
                         ):
                             spu8_latest = aircraft_client.get_spu8_state_latest()
@@ -7915,9 +7915,6 @@ def _run_crew_text_poll_loop(
                             runner.last_t_sim, intercom_open=intercom_open
                         )
                         crew_console.drain_briefing_ready(
-                            runner.last_t_sim, intercom_open=intercom_open
-                        )
-                        crew_console.drain_briefing_questions(
                             runner.last_t_sim, intercom_open=intercom_open
                         )
                         crew_console.drain_briefing_unable(

@@ -60,10 +60,11 @@ reconstruct by hand. Grep-enforced by `test_briefing.py`."""
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 import tuning
+from belief.area_picture import AreaPicture
 from belief.mission_phase import (
     CompactRoutePoint,
     MissionPhaseInfo,
@@ -113,6 +114,9 @@ class MissionReading:
     route: tuple[CompactRoutePoint, ...]
     phases: tuple[MissionPhaseInfo, ...] = ()
     compact_artifact: dict[str, Any] | None = None
+    #: BL-B12: the front and areas the pilot sent from the brief page's
+    #: questions box (`belief.area_picture`), empty until one arrives.
+    area_picture: AreaPicture = field(default_factory=AreaPicture)
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,17 +131,24 @@ class BriefingState:
     key: str | None = None
     theatre: str | None = None
     #: `None` until a route result has classified this mission's start
-    #: kind; thereafter `True`/`False` for the rest of this mission.
-    cold: bool | None = None
+    #: kind; thereafter whether it is a **ground start** -- cold or hot
+    #: (BL-B12 U12, 2026-12-16: "hot ground start - do run MI properly";
+    #: an air start stays route-only) -- for the rest of this mission.
+    ground_start: bool | None = None
     #: The last `GET /readings/{key}` `state` string seen for this key, or
-    #: `None` before any status result has arrived -- used only to
-    #: edge-detect `"awaiting_answers"` (so the questions line fires once,
-    #: not once per poll it stays true).
+    #: `None` before any status result has arrived -- for the record only
+    #: since BL-B12 retired MI's questions console.
     mi_status: str | None = None
-    #: Set once `finish-without-answers` has been sent for this key (the
-    #: lift-off edge, plan's Co-moving row 10) -- guards against sending it
-    #: twice if lift-off is somehow observed again before the run ends.
-    finish_sent: bool = False
+    #: Set once the lift-off edge has told MI this key is airborne (BL-B12:
+    #: the questions box locks; `plans/bl-b12-iff/plan.md` Stage 4) --
+    #: guards against sending it twice.
+    airborne_sent: bool = False
+    #: The newest `edits/areas` revision applied to `mission_reading`; a
+    #: result at or below it is stale and dropped.
+    areas_revision: int = 0
+    #: When the areas were last asked for (`time.monotonic()`), `None`
+    #: before the first ask.
+    areas_polled_wall: float | None = None
     #: `time.monotonic()` this key entered `"lookup"`/`"running"` -- the
     #: anchor `MI_UNREACHABLE_GIVE_UP_S` is measured from. Reset to the
     #: current call's `now_wall` on every phase entry into either state,
@@ -165,19 +176,39 @@ class BriefingEvents:
     only fires on the edge that produced it, not once per poll a
     condition happens to still hold.
 
-    The four `*_key` fields are commands for `body.py` to forward to
+    The `*_key` fields are commands for `body.py` to forward to
     `belief.mission_reading_client.MissionInterpreterClient` verbatim
     (an action with explicit params, root CLAUDE.md's "Behaviour as
     actions and params") -- this module decides *when*, the client
     decides *how*."""
 
     say_ready: bool = False
-    say_questions: bool = False
     say_unable: bool = False
     start_route_key: str | None = None
     request_full_key: str | None = None
-    finish_without_answers_key: str | None = None
     cancel_key: str | None = None
+    #: BL-B12: ask MI for the areas newer than `areas_since` ...
+    fetch_areas_key: str | None = None
+    #: ... or, at lift-off, tell MI this key is airborne and fetch them
+    #: one last time.
+    airborne_key: str | None = None
+    areas_since: int = 0
+
+
+#: How often, on the ground with the reading in, body-layer asks MI whether
+#: the pilot has sent new areas (BL-B12). How soon a Send reaches Petrovich
+#: while taxiing; nothing in flight depends on it, so a plain literal.
+AREAS_POLL_INTERVAL_S = 3.0
+
+
+@dataclass(frozen=True, slots=True)
+class AreasResultInput:
+    """A drained areas result: `picture` already parsed and checked
+    (`belief.area_picture.parse_area_picture`) by the client."""
+
+    key: str
+    revision: int
+    picture: AreaPicture
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,6 +311,7 @@ def advance_briefing_state(
     status_result: StatusResultInput | None,
     lifted_off: bool,
     now_wall: float,
+    areas_result: AreasResultInput | None = None,
 ) -> tuple[BriefingState, MissionReading | None, BriefingEvents]:
     """Advance `previous` by exactly one poll's worth of observations.
     Called every poll from `body.py`'s poll loop, unconditionally --
@@ -319,12 +351,55 @@ def advance_briefing_state(
             state, mission_reading, status_result, events, now_wall
         )
 
-    if lifted_off and state.phase == "running" and not state.finish_sent:
-        state = replace(state, finish_sent=True)
-        events = replace(events, finish_without_answers_key=state.key)
+    state, mission_reading, events = _apply_areas(
+        state, mission_reading, events, areas_result, lifted_off, on_ground, now_wall
+    )
 
     state, events = _apply_give_up_timer(state, events, now_wall, on_ground)
 
+    return state, mission_reading, events
+
+
+def _apply_areas(
+    state: BriefingState,
+    mission_reading: MissionReading | None,
+    events: BriefingEvents,
+    areas_result: AreasResultInput | None,
+    lifted_off: bool,
+    on_ground: bool,
+    now_wall: float,
+) -> tuple[BriefingState, MissionReading | None, BriefingEvents]:
+    """BL-B12 Stage 4: the pilot's areas. Applied when newer than what is
+    held; asked for every `AREAS_POLL_INTERVAL_S` while on the ground with
+    a ground-start reading in; at the lift-off edge, MI is told the key is
+    airborne (Send locks) and the areas are fetched one last time."""
+    if (
+        areas_result is not None
+        and areas_result.key == state.key
+        and mission_reading is not None
+        and areas_result.revision > state.areas_revision
+    ):
+        state = replace(state, areas_revision=areas_result.revision)
+        mission_reading = replace(mission_reading, area_picture=areas_result.picture)
+    if state.key is None or not state.ground_start or state.airborne_sent:
+        return state, mission_reading, events
+    if lifted_off and state.phase in ("running", "ready"):
+        state = replace(state, airborne_sent=True)
+        events = replace(
+            events, airborne_key=state.key, areas_since=state.areas_revision
+        )
+    elif (
+        on_ground
+        and state.phase == "ready"
+        and (
+            state.areas_polled_wall is None
+            or now_wall - state.areas_polled_wall >= AREAS_POLL_INTERVAL_S
+        )
+    ):
+        state = replace(state, areas_polled_wall=now_wall)
+        events = replace(
+            events, fetch_areas_key=state.key, areas_since=state.areas_revision
+        )
     return state, mission_reading, events
 
 
@@ -366,9 +441,11 @@ def _advance_on_reset(
                 phase="failed",
                 key=None,
                 theatre=event_theatre,
-                cold=None,
+                ground_start=None,
                 mi_status=None,
-                finish_sent=False,
+                airborne_sent=False,
+                areas_revision=0,
+                areas_polled_wall=None,
                 resolving_since_wall=None,
                 adopted=False,
             ),
@@ -381,9 +458,11 @@ def _advance_on_reset(
             phase="lookup",
             key=event_key,
             theatre=event_theatre,
-            cold=None,
+            ground_start=None,
             mi_status=None,
-            finish_sent=False,
+            airborne_sent=False,
+            areas_revision=0,
+            areas_polled_wall=None,
             resolving_since_wall=now_wall,
             adopted=adopted,
         ),
@@ -415,7 +494,7 @@ def _apply_route_result(
         logger.warning(
             "route read failed for key %s: %s", state.key, route_result.error
         )
-        # `say_unable=on_ground`, not `bool(state.cold)` (unlike `_apply_
+        # `say_unable=on_ground`, not `bool(state.ground_start)` (unlike `_apply_
         # status_result`'s two failure branches): the start kind is never
         # known at this point (the route fetch itself is what would have
         # supplied it), so there is no cold/hot/air to condition on. The
@@ -432,7 +511,7 @@ def _apply_route_result(
         )
     if route_result.route is None or route_result.start_kind is None:
         return state, mission_reading, BriefingEvents(), False
-    cold = route_result.start_kind == "cold"
+    ground_start = route_result.start_kind in ("cold", "hot")
     # Plan's Invariants ("Model work on the ground," E10): an adopted
     # mid-mission event never starts a full run, however it classifies --
     # `run_full` is `False` for an adopted cold start, so it takes the
@@ -441,14 +520,14 @@ def _apply_route_result(
     # new state for provenance, even though nothing further ever reads it
     # for this key -- no run is requested, so no status result or give-up
     # timer edge will ever fire for it).
-    run_full = cold and not state.adopted
+    run_full = ground_start and not state.adopted
     new_reading = mission_reading_from_route_result(
         state.key, state.theatre or "", route_result.route
     )
     new_state = replace(
         state,
         phase="running" if run_full else "route_only",
-        cold=cold,
+        ground_start=ground_start,
         resolving_since_wall=now_wall if run_full else None,
     )
     events = (
@@ -473,15 +552,9 @@ def _apply_status_result(
     the clock ran from the full-run request regardless, so every real
     run was given up on at 30 s while MI was answering every poll
     (2026-12-07, live)."""
-    questions_edge = (
-        status_result.state == "awaiting_answers"
-        and state.mi_status != "awaiting_answers"
-    )
     state = replace(state, mi_status=status_result.state)
     if state.phase == "running":
         state = replace(state, resolving_since_wall=now_wall)
-    if questions_edge:
-        events = replace(events, say_questions=True)
 
     if status_result.state == "done" and status_result.reading is not None:
         full_reading = mission_reading_from_full_reading(
@@ -491,6 +564,12 @@ def _apply_status_result(
         )
         if full_reading is None:
             return state, mission_reading, events
+        if mission_reading is not None:
+            # Areas already applied (sent while the run was still going)
+            # survive the full reading replacing the route-only one.
+            full_reading = replace(
+                full_reading, area_picture=mission_reading.area_picture
+            )
         if state.theatre is not None and full_reading.theatre != state.theatre:
             logger.error(
                 "full reading for key %s reports theatre %r, DCS reports %r -- "
@@ -503,19 +582,19 @@ def _apply_status_result(
             return (
                 new_state,
                 mission_reading,
-                replace(events, say_unable=bool(state.cold)),
+                replace(events, say_unable=bool(state.ground_start)),
             )
         was_ready = state.phase == "ready"
         new_state = replace(state, phase="ready", resolving_since_wall=None)
         if not was_ready:
-            events = replace(events, say_ready=bool(state.cold))
+            events = replace(events, say_ready=bool(state.ground_start))
         return new_state, full_reading, events
 
     if status_result.state in _MI_TERMINAL_FAILURE_STATES:
         was_failed = state.phase == "failed"
         new_state = replace(state, phase="failed", resolving_since_wall=None)
         if not was_failed:
-            events = replace(events, say_unable=bool(state.cold))
+            events = replace(events, say_unable=bool(state.ground_start))
         return new_state, mission_reading, events
 
     return state, mission_reading, events

@@ -39,7 +39,6 @@ from belief.crew_console import (
     BRIEFING_READY_LINE,
     COMMAND_RESET_STALE_LINE,
     DISPATCHED_COMMAND_TOKENS,
-    MISSION_QUESTIONS_LINE,
     NO_RETURN_VALUE_COMMAND_TOKENS,
     UNABLE_BRIEFING_LINE,
     CrewConsole,
@@ -8989,8 +8988,8 @@ class TestBrainCommandsAreRealDispatchTokens:
 
 
 class TestDrainBriefingLines:
-    """`CrewConsole.drain_briefing_ready`/`drain_briefing_questions`/
-    `drain_briefing_unable` -- `plans/bl15-mission-start/plan-stage2.md`
+    """`CrewConsole.drain_briefing_ready`/`drain_briefing_unable` (the
+    questions line went with MI's console, BL-B12) -- `plans/bl15-mission-start/plan-stage2.md`
     Stage 6. Same gated-until-open, deferred-while-silenced shape as
     `drain_config_error`, **plus** a channel-clear check ("when nothing
     else is being said") neither that line nor any other one-shot system
@@ -9011,15 +9010,6 @@ class TestDrainBriefingLines:
         assert output.getvalue() == BRIEFING_READY_LINE + "\n"
         assert console.briefing_ready_pending is False
 
-    def test_questions_speaks_once_gate_open_and_channel_clear(self) -> None:
-        console, output = self._console()
-        console.briefing_questions_pending = True
-
-        console.drain_briefing_questions(1.0, intercom_open=True)
-
-        assert output.getvalue() == MISSION_QUESTIONS_LINE + "\n"
-        assert console.briefing_questions_pending is False
-
     def test_unable_speaks_once_gate_open_and_channel_clear(self) -> None:
         console, output = self._console()
         console.briefing_unable_pending = True
@@ -9032,7 +9022,6 @@ class TestDrainBriefingLines:
     def test_silent_when_not_pending(self) -> None:
         console, output = self._console()
         console.drain_briefing_ready(1.0, intercom_open=True)
-        console.drain_briefing_questions(1.0, intercom_open=True)
         console.drain_briefing_unable(1.0, intercom_open=True)
         assert output.getvalue() == ""
 
@@ -9050,15 +9039,15 @@ class TestDrainBriefingLines:
     def test_held_while_silenced(self) -> None:
         console, output = self._console()
         console.silenced = True
-        console.briefing_questions_pending = True
+        console.briefing_unable_pending = True
 
-        console.drain_briefing_questions(1.0, intercom_open=True)
+        console.drain_briefing_unable(1.0, intercom_open=True)
         assert output.getvalue() == ""
-        assert console.briefing_questions_pending is True
+        assert console.briefing_unable_pending is True
 
         console.silenced = False
-        console.drain_briefing_questions(2.0, intercom_open=True)
-        assert output.getvalue() == MISSION_QUESTIONS_LINE + "\n"
+        console.drain_briefing_unable(2.0, intercom_open=True)
+        assert output.getvalue() == UNABLE_BRIEFING_LINE + "\n"
 
     def test_held_while_refused(self) -> None:
         """`BL-15` Stage 3's loud-refusal mode is a fourth gate these three
@@ -9096,13 +9085,11 @@ class TestDrainBriefingLines:
         (or not) a fresh one from the new mission's own transitions."""
         console, _ = self._console()
         console.briefing_ready_pending = True
-        console.briefing_questions_pending = True
         console.briefing_unable_pending = True
 
         console.reset_for_new_mission()
 
         assert console.briefing_ready_pending is False
-        assert console.briefing_questions_pending is False
         assert console.briefing_unable_pending is False
 
 

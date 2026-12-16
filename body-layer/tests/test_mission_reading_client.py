@@ -77,7 +77,7 @@ class _FakeMiServer:
     next one (sticking on the last once exhausted) -- deterministic
     scripting of a run's progress with no sleep-based racing. `put_bodies`
     records every `PUT /missions/{key}` request body received; `put_
-    response` is what every `PUT` returns. `full_calls`/`finish_calls`/
+    response` is what every `PUT` returns. `full_calls`/
     `cancel_calls` record every `POST` by key."""
 
     def __init__(self) -> None:
@@ -88,8 +88,10 @@ class _FakeMiServer:
             "start_kind": "cold",
         }
         self.full_calls: list[str] = []
-        self.finish_calls: list[str] = []
         self.cancel_calls: list[str] = []
+        # BL-B12: the areas document and the airborne POSTs, in order.
+        self.areas_doc: dict[str, Any] = {"revision": 0, "edits": None}
+        self.events: list[str] = []
 
     def _next_reading(self, key: str) -> dict[str, Any] | None:
         queue = self.readings_queue.get(key)
@@ -105,6 +107,15 @@ class _FakeMiServer:
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
                 parsed = urlparse(self.path)
+                if parsed.path.endswith("/edits/areas"):
+                    since = parse_qs(parsed.query).get("since", [None])[0]
+                    server.events.append(f"get-areas since={since}")
+                    doc = server.areas_doc
+                    if since is not None and int(since) == doc["revision"]:
+                        self._respond(200, {"revision": doc["revision"]})
+                    else:
+                        self._respond(200, doc)
+                    return
                 if not parsed.path.startswith("/readings/"):
                     self.send_response(404)
                     self.end_headers()
@@ -129,11 +140,8 @@ class _FakeMiServer:
                     key = parsed.path[len("/readings/") : -len("/full")]
                     server.full_calls.append(key)
                     self._respond(200, {"state": "queued"})
-                elif parsed.path.endswith("/finish-without-answers"):
-                    key = parsed.path[
-                        len("/readings/") : -len("/finish-without-answers")
-                    ]
-                    server.finish_calls.append(key)
+                elif parsed.path.endswith("/airborne"):
+                    server.events.append("airborne")
                     self._respond(200, {"ok": True})
                 elif parsed.path.endswith("/cancel"):
                     key = parsed.path[len("/readings/") : -len("/cancel")]
@@ -286,7 +294,7 @@ def test_request_full_polls_until_done_and_deposits_each_state() -> None:
     with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
         mi.readings_queue[_KEY] = [
             {
-                "state": "awaiting_answers",
+                "state": "running",
                 "start_kind": "cold",
                 "route": [],
                 "reading": None,
@@ -318,7 +326,7 @@ def test_request_full_polls_until_done_and_deposits_each_state() -> None:
             return seen_states[-1:] == ["done"]
 
         _wait_for(_collect_until_done)
-        assert "awaiting_answers" in seen_states
+        assert "running" in seen_states
         assert seen_states[-1] == "done"
 
 
@@ -346,39 +354,72 @@ def test_request_full_is_a_noop_while_already_in_flight_for_the_same_key() -> No
         client.cancel(_KEY)
 
 
-def test_finish_without_answers_is_sent_once_and_polling_continues() -> None:
+_PICTURE = {
+    "frontlines": [
+        {"points": [[0, 0], [10_000, 0]], "friendly_side": "left", "text": "f"}
+    ],
+    "areas": [],
+}
+
+
+def test_fetch_areas_deposits_the_parsed_picture_only_when_newer() -> None:
     with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
-        mi.readings_queue[_KEY] = [
-            {
-                "state": "awaiting_answers",
-                "start_kind": "cold",
-                "route": [],
-                "reading": None,
-                "reason": None,
-            },
-            {
-                "state": "done",
-                "start_kind": "cold",
-                "route": [],
-                "reading": {"theatre": {"value": "Syria"}},
-                "reason": None,
-            },
-        ]
         client = MissionInterpreterClient(
             base_url=mi.base_url,
             aircraft_client=AircraftLayerClient(base_url=collector.base_url),
-            status_poll_interval_s=0.01,
         )
-        client.request_full(_KEY)
-        _wait_for(lambda: mi.full_calls)
-        client.finish_without_answers(_KEY)
+        mi.areas_doc = {"revision": 2, "edits": {"picture": _PICTURE}}
+        client.fetch_areas(_KEY, 0)
+        _wait_for(
+            lambda: (
+                client._areas_worker is not None and not client._areas_worker.is_alive()
+            )
+        )
+        areas = client.drain_results().areas
+        assert areas is not None and areas.revision == 2
+        assert len(areas.picture.frontlines) == 1
 
-        def _done() -> bool:
-            status = _drain_status(client)
-            return status is not None and status.state == "done"
+        client.fetch_areas(_KEY, 2)  # unchanged: nothing deposited
+        _wait_for(lambda: not client._areas_worker.is_alive())
+        assert client.drain_results().areas is None
 
-        _wait_for(_done)
-        assert mi.finish_calls == [_KEY]
+
+def test_a_non_finite_picture_is_refused_not_deposited() -> None:
+    with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        client = MissionInterpreterClient(
+            base_url=mi.base_url,
+            aircraft_client=AircraftLayerClient(base_url=collector.base_url),
+        )
+        bad = {
+            "frontlines": [],
+            "areas": [{"kind": "enemy", "outline": [[0, 0], [1, 1e400], [2, 2]]}],
+        }
+        mi.areas_doc = {"revision": 1, "edits": {"picture": bad}}
+        client.fetch_areas(_KEY, 0)
+        _wait_for(
+            lambda: (
+                client._areas_worker is not None and not client._areas_worker.is_alive()
+            )
+        )
+        assert client.drain_results().areas is None
+
+
+def test_mark_airborne_posts_first_then_fetches_the_last_areas() -> None:
+    with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        client = MissionInterpreterClient(
+            base_url=mi.base_url,
+            aircraft_client=AircraftLayerClient(base_url=collector.base_url),
+        )
+        mi.areas_doc = {"revision": 5, "edits": {"picture": _PICTURE}}
+        client.mark_airborne(_KEY, 3)
+        _wait_for(
+            lambda: (
+                client._areas_worker is not None and not client._areas_worker.is_alive()
+            )
+        )
+        assert mi.events == ["airborne", "get-areas since=3"]
+        areas = client.drain_results().areas
+        assert areas is not None and areas.revision == 5
 
 
 def test_cancel_stops_polling_and_posts_cancel_even_with_no_local_worker() -> None:
