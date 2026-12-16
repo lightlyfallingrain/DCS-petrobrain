@@ -27,7 +27,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, cast
 
-SCHEMA_VERSION = 2
+#: 3 (BL-B12 Amendment 3, 2026-12-16): `Entry.iff` filled. A schema-2
+#: entry carries `"iff": null` and decodes unchanged.
+SCHEMA_VERSION = 3
 
 EntryKind = Literal["group", "air_defence", "attack_run", "mark", "fired_on"]
 Provenance = Literal["observed", "commanded", "briefed"]
@@ -124,6 +126,18 @@ class CompositionItem:
 
 
 @dataclass(frozen=True, slots=True)
+class IffInfo:
+    """Whose side Petrovich believed the contact was on when it was
+    written -- as the pilot heard it (`belief.iff`; BL-B12 Amendment 3).
+    `hostile` is also kept when the pilot's own side hid it (U17)."""
+
+    verdict: Literal["friendly", "enemy", "neutral"]
+    strength: Literal["plain", "suspected"]
+    hostile: bool
+    pilot_set: bool
+
+
+@dataclass(frozen=True, slots=True)
 class MotionInfo:
     state: MotionState | None
     dir: Direction | None
@@ -202,9 +216,9 @@ class Entry:
     seen: SeenHow | None
     belief_ref: str | None
     strikes: int | None
-    #: RESERVED -- always `None` in BL-8. Present so the schema never
-    #: changes when IFF modelling lands.
-    iff: None
+    #: The believed side on a lost-contact entry (BL-B12 Amendment 3);
+    #: `None` everywhere else and when there was no verdict.
+    iff: IffInfo | None
     payload: Payload
 
 
@@ -302,6 +316,28 @@ def _encode_payload(kind: EntryKind, payload: Payload) -> dict[str, object]:
     }
 
 
+def _encode_iff(iff: IffInfo | None) -> dict[str, object] | None:
+    if iff is None:
+        return None
+    return {
+        "verdict": iff.verdict,
+        "strength": iff.strength,
+        "hostile": iff.hostile,
+        "pilot_set": iff.pilot_set,
+    }
+
+
+def _decode_iff(data: dict[str, object] | None) -> IffInfo | None:
+    if data is None:
+        return None
+    return IffInfo(
+        verdict=cast('Literal["friendly", "enemy", "neutral"]', data["verdict"]),
+        strength=cast('Literal["plain", "suspected"]', data["strength"]),
+        hostile=cast(bool, data["hostile"]),
+        pilot_set=cast(bool, data["pilot_set"]),
+    )
+
+
 def encode_entry(entry: Entry) -> dict[str, object]:
     """`Entry` -> a JSON-safe `dict`. The only function in this module
     that walks the whole entry; `decode_entry` is its exact inverse."""
@@ -317,7 +353,7 @@ def encode_entry(entry: Entry) -> dict[str, object]:
         "seen": _encode_seen(entry.seen),
         "belief_ref": entry.belief_ref,
         "strikes": entry.strikes,
-        "iff": None,
+        "iff": _encode_iff(entry.iff),
         "payload": _encode_payload(entry.kind, entry.payload),
     }
 
@@ -468,6 +504,6 @@ def decode_entry(data: dict[str, object]) -> Entry:
         seen=_decode_seen(cast("dict[str, object] | None", data["seen"])),
         belief_ref=cast("str | None", data["belief_ref"]),
         strikes=cast("int | None", data["strikes"]),
-        iff=None,
+        iff=_decode_iff(cast("dict[str, object] | None", data["iff"])),
         payload=payload,
     )

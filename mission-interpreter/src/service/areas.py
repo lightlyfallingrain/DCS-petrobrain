@@ -45,6 +45,7 @@ from nav_edit.snail_input import complete_snail
 from schema.area_picture import (
     AREA_BOXES,
     BOXES,
+    MAX_BOX_CHARS,
     AreaKind,
     AreaPicture,
     AreaShape,
@@ -289,8 +290,9 @@ def compile_areas(
         entries = free_text.entries.get(box, [])
         if not entries:
             continue
+        joined = "\n".join(entries)
         box_lines, box_shapes, box_refusals = parse_box(
-            box, "\n".join(entries), resolve_point, resolve_square
+            box, joined, resolve_point, resolve_square
         )
         lines.extend(
             (points, f"from your text: {label}") for points, label in box_lines
@@ -303,6 +305,10 @@ def compile_areas(
         text_refusals.extend(
             {"box": r.box, "text": r.text, "reason": r.reason} for r in box_refusals
         )
+        if len(joined) > MAX_BOX_CHARS:
+            # `parse_box` refused the whole box (its refusal names only the
+            # first 60 characters), so nothing in it was read.
+            continue
         accepted.extend(
             {"box": box, "text": entry} for entry in entries if entry not in refused
         )

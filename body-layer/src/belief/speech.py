@@ -2278,24 +2278,14 @@ _IFF_WORDS: dict[tuple[str, str], str] = {
 }
 
 
-#: Stage 7: an enemy that is an active danger now is said "hostile" in
-#: place of "enemy" (round 1, Q3); same strength rule.
-_HOSTILE_WORDS: dict[str, str] = {
-    "plain": "Hostile",
-    "suspected": "Suspected hostile",
-}
-
-
 def _iff_lead(facts: dict[str, object]) -> str | None:
-    """`"Enemy"`/`"Suspected enemy"`/`"Hostile"`/... from `facts["iff"]`,
-    or `None`."""
+    """`"Enemy"`/`"Suspected enemy"`/... from `facts["iff"]`, or `None`.
+    Hostile is never said (Amendment 3; round 11, 3: *"firing report
+    only"*); a hostile contact is said "enemy"."""
     iff = facts.get("iff")
     if not isinstance(iff, dict):
         return None
-    strength = str(iff.get("strength"))
-    if iff.get("verdict") == "enemy" and iff.get("hostile") is True:
-        return _HOSTILE_WORDS.get(strength)
-    return _IFF_WORDS.get((str(iff.get("verdict")), strength))
+    return _IFF_WORDS.get((str(iff.get("verdict")), str(iff.get("strength"))))
 
 
 def _area_clause(facts: dict[str, object]) -> str | None:

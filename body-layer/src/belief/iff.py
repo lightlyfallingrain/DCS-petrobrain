@@ -29,14 +29,17 @@ Cue order, strongest first (user, explore round 1, Q5/Q6, U8):
 A group whose members' verdicts disagree, or that straddles a border, gets
 no verdict (Q2): *"a contact that may hold both sides gets the area only"*.
 
-**Hostile** (Stage 7; user, round 1, Q3: *"something that is an active
-danger, not just enemy unit. Air defense within range, fighters, ground
-units firing at us/friendly"*) is a flag on an enemy verdict, not a fourth
-verdict: an enemy whose believed engagement envelope (`belief.threat.
-envelope_for`) reaches ownship now, or that is seen firing. It moves with
-ownship, so its changes are never announced (Q4: *"say nothing on
-enemy/hostile transitions"*). Fighters wait for an aircraft class
-(`[[BL-B163]]`).
+**Perceived and held** (Amendment 3; user, round 10: *"Petrovich needs to
+*look at* a unit to IFF it"*). A contact is judged only when a new percept
+of it arrives (`judge_seen`), and the result is held until the next one.
+
+**Hostile** is a flag on an enemy verdict, not a fourth verdict: perceived
+firing only -- at us, or seen firing by a unit already believed enemy
+(round 10, 2: *"`enemy` is "passive" enemy unit. `hostile` is enemy
+actively shooting at us or other friendly units"*). It sticks for the
+contact's life and is never spoken (round 11, 3: *"firing report only"*).
+"At friendlies" and "tracking us" are not observable yet (`[[BL-B165]]`);
+fighters wait for an aircraft class (`[[BL-B163]]`).
 
 "Unknown" is never a value (round 1, Q2): `None` means no verdict, and
 nothing is said about it.
@@ -60,10 +63,7 @@ from belief.area_picture import (
 )
 from belief.contacts import Contact
 from belief.groups import Group
-from belief.threat import envelope_for
 from perception import object_model
-from perception.geometry import GeoPosition, range_m
-from perception.source import OwnshipState
 
 Verdict = Literal["friendly", "enemy", "neutral"]
 Strength = Literal["plain", "suspected"]
@@ -131,13 +131,13 @@ class IffBelief:
     strength: Strength
     #: Short cue name, for logs and the truth log (`"firing_at_us"`,
     #: `"known_enemy_location"`, `"briefed_position"`, `"type"`,
-    #: `"movement"`).
+    #: `"movement"`, `"firing_seen"`, `"pilot"`).
     basis: str
     #: Inside a briefed friendly circle while another cue says enemy (Q5):
     #: spoken *"suspected enemy, friendly position"*.
     friendly_position: bool = False
-    #: An enemy that is an active danger now (module docstring, "Hostile");
-    #: only ever `True` with `verdict == "enemy"`.
+    #: An enemy seen firing (module docstring, "Hostile"); only ever `True`
+    #: with `verdict == "enemy"`.
     hostile: bool = False
     #: Stage 8: the pilot set this side by voice; it stands until the pilot
     #: changes it (Q3).
@@ -282,67 +282,7 @@ def _cue_movement(
     return here if ahead - distance >= needed else None
 
 
-def _cue_in_reach(contact: Contact, ownship: OwnshipState | None) -> bool:
-    """Ownship inside the contact's believed engagement envelope now --
-    range and minimum height only, as the watch engagement check
-    (`ContactStore`'s seventh block) without its hysteresis or masking:
-    a hostile word is said once in a report, not tracked."""
-    if ownship is None:
-        return False
-    envelope = envelope_for(contact.classification)
-    if envelope is None:
-        return False
-    observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
-    distance = range_m(observer, contact.last_position)
-    if not math.isfinite(distance):
-        return False
-    return (
-        envelope.range_min_m <= distance <= envelope.range_max_m
-        and ownship.alt_agl_m >= envelope.alt_min_m
-    )
-
-
-def _cue_hostile(contact: Contact, ownship: OwnshipState | None) -> bool:
-    return (
-        contact.firing_targets_ownship
-        or contact.firing_visible
-        or _cue_in_reach(contact, ownship)
-    )
-
-
 # -- the "when" -------------------------------------------------------------
-
-
-def _evaluate_one(
-    context: IffContext,
-    contact: Contact,
-    group: Group | None,
-    movement_of: dict[str, Side | None],
-    ownship: OwnshipState | None,
-    pilot_side: str | None = None,
-) -> IffBelief | None:
-    belief = _evaluate_side(context, contact, group, movement_of)
-    if pilot_side in ("friendly", "enemy", "neutral"):
-        verdict: Verdict = (
-            "friendly"
-            if pilot_side == "friendly"
-            else "enemy"
-            if pilot_side == "enemy"
-            else "neutral"
-        )
-        against = (
-            belief.verdict if belief is not None and belief.verdict != verdict else None
-        )
-        belief = IffBelief(
-            verdict, "plain", "pilot", pilot_set=True, contradicted_by=against
-        )
-    if (
-        belief is not None
-        and belief.verdict == "enemy"
-        and _cue_hostile(contact, ownship)
-    ):
-        return replace(belief, hostile=True)
-    return belief
 
 
 def _evaluate_side(
@@ -352,7 +292,7 @@ def _evaluate_side(
     movement_of: dict[str, Side | None],
 ) -> IffBelief | None:
     if contact.firing_targets_ownship:
-        return IffBelief("enemy", "plain", "firing_at_us")
+        return IffBelief("enemy", "plain", "firing_at_us", hostile=True)
     picture = context.area_picture
     x, z = contact.position.x, contact.position.z
     if in_known_enemy(picture, x, z):
@@ -383,20 +323,114 @@ def _evaluate_side(
     return None
 
 
+def _judge(
+    context: IffContext,
+    contact: Contact,
+    group: Group | None,
+    movement_of: dict[str, Side | None],
+    held: IffBelief | None,
+    believed_enemy: Strength | None,
+) -> IffBelief | None:
+    """One look at `contact` (Amendment 3, "When a contact is seen"):
+    firing at us -> enemy, hostile; a held hostile is kept; seen firing
+    makes a believed enemy hostile -- believed by its own cues, its held
+    verdict, or its group (`believed_enemy`, the strength the pilot last
+    heard); otherwise the cues decide."""
+    fresh = _evaluate_side(context, contact, group, movement_of)
+    if fresh is not None and fresh.hostile:
+        return fresh
+    if held is not None and held.hostile:
+        return held
+    if contact.firing_visible:
+        if fresh is not None and fresh.verdict == "enemy":
+            return replace(fresh, hostile=True)
+        if held is not None and held.verdict == "enemy":
+            return replace(held, hostile=True)
+        if believed_enemy is not None:
+            return IffBelief("enemy", believed_enemy, "firing_seen", hostile=True)
+    return fresh
+
+
+def judge_seen(
+    context: IffContext,
+    contacts: Iterable[Contact],
+    groups: Sequence[Group],
+    held: dict[str, IffBelief | None],
+    judged_at: dict[str, float],
+    believed_enemy: Mapping[str, Strength] | None = None,
+) -> None:
+    """Amendment 3 (user, round 10: *"Petrovich needs to *look at* a unit
+    to IFF it"*): judges only the contacts with a percept newer than their
+    last judgement, and holds the result (a judged "no verdict" too) in
+    `held`. A contact not seen since keeps what was held -- a cue that
+    changes while he is not looking (an area revision, a unit driving
+    into a known-enemy circle unseen) is not seen either."""
+    group_of = {
+        member: group for group in groups for member in group.member_contact_ids
+    }
+    movement_of: dict[str, Side | None] = {}
+    enemies = believed_enemy or {}
+    for contact in contacts:
+        if contact.last_percept is None:
+            continue
+        last = judged_at.get(contact.id)
+        if last is not None and contact.last_seen_sim <= last:
+            continue
+        held[contact.id] = _judge(
+            context,
+            contact,
+            group_of.get(contact.id),
+            movement_of,
+            held.get(contact.id),
+            enemies.get(contact.id),
+        )
+        judged_at[contact.id] = contact.last_seen_sim
+
+
+def _with_pilot(own: IffBelief | None, pilot_side: str | None) -> IffBelief | None:
+    """Stage 8: the pilot's side wins (Q3, U17); Petrovich's own differing
+    verdict stays underneath as `contradicted_by` (spoken once). Hostile
+    shows only under a pilot "enemy"."""
+    if pilot_side not in ("friendly", "enemy", "neutral"):
+        return own
+    verdict: Verdict = (
+        "friendly"
+        if pilot_side == "friendly"
+        else "enemy"
+        if pilot_side == "enemy"
+        else "neutral"
+    )
+    against = own.verdict if own is not None and own.verdict != verdict else None
+    hostile = verdict == "enemy" and own is not None and own.hostile
+    return IffBelief(
+        verdict,
+        "plain",
+        "pilot",
+        hostile=hostile,
+        pilot_set=True,
+        contradicted_by=against,
+    )
+
+
 def evaluate_iff(
     context: IffContext,
     contacts: Iterable[Contact],
     groups: Sequence[Group],
-    ownship: OwnshipState | None = None,
     pilot_set: Mapping[str, str] | None = None,
+    held: Mapping[str, IffBelief | None] | None = None,
 ) -> dict[str, IffBelief]:
     """Every contact's verdict, by contact id; a contact with no verdict is
-    absent. A group is judged as one: members with no cue take the group's
-    verdict (they belong together), and the strongest member belief
+    absent. `held` is what Petrovich judged on his last look at each
+    contact (`judge_seen`); `None` judges every contact now, as if each
+    had just been seen (nothing held yet).
+
+    A group is judged as one: members with no verdict of their own take
+    the group's (they belong together), and the strongest member belief
     stands for all; two members with *different* verdicts, or a group
     whose members lie on different sides of a border, give the whole
-    group no verdict (Q2). One hostile member makes the group hostile: an
-    air-defence unit inside a column is the column's danger.
+    group no verdict (Q2). One hostile member makes an enemy group
+    hostile. A mate takes the group's verdict, never another member's
+    pilot mark or contradiction.
 
     `pilot_set` (Stage 8) is the side the pilot gave by voice, by contact
     id: it is that contact's verdict whatever its cues or its group say."""
@@ -405,30 +439,25 @@ def evaluate_iff(
     for group in groups:
         for member in group.member_contact_ids:
             group_of[member] = group
-    movement_of: dict[str, Side | None] = {}
-    own = {
-        cid: _evaluate_one(
-            context,
-            c,
-            group_of.get(cid),
-            movement_of,
-            ownship,
-            (pilot_set or {}).get(cid),
-        )
-        for cid, c in by_id.items()
-    }
+    if held is None:
+        movement_of: dict[str, Side | None] = {}
+        held = {
+            cid: _judge(context, c, group_of.get(cid), movement_of, None, None)
+            for cid, c in by_id.items()
+        }
+    pilot = pilot_set or {}
+    own = {cid: _with_pilot(held.get(cid), pilot.get(cid)) for cid in by_id}
 
     result: dict[str, IffBelief] = {}
     for cid in by_id:
         maybe_group = group_of.get(cid)
-        pilot_belief = own[cid]
-        if pilot_belief is not None and pilot_belief.pilot_set:
-            result[cid] = pilot_belief
+        mine = own[cid]
+        if mine is not None and mine.pilot_set:
+            result[cid] = mine
             continue
         if maybe_group is None:
-            belief = own[cid]
-            if belief is not None:
-                result[cid] = belief
+            if mine is not None:
+                result[cid] = mine
             continue
         members = [m for m in maybe_group.member_contact_ids if m in by_id]
         beliefs = [b for b in (own[m] for m in members) if b is not None]
@@ -441,7 +470,9 @@ def evaluate_iff(
         if len(sides - {None}) > 1:
             continue
         chosen = min(beliefs, key=lambda b: (b.strength != "plain", b.basis))
-        if any(b.hostile for b in beliefs) and not chosen.hostile:
+        if chosen.pilot_set or chosen.contradicted_by is not None:
+            chosen = replace(chosen, pilot_set=False, contradicted_by=None)
+        if chosen.verdict == "enemy" and any(b.hostile for b in beliefs):
             chosen = replace(chosen, hostile=True)
         result[cid] = chosen
     return result

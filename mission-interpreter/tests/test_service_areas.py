@@ -20,9 +20,10 @@ from fixtures.synthetic_mission import write_synthetic_miz
 from coords import position_to_mgrs, position_to_snail
 from runtime.route_read import read_route
 from service.areas import AreasInputError, FreeTextRead, compile_areas, drawn_rows
-from service.runs import RunManager
+from service.runs import RunManager, _free_text_reason
 from service.server import MissionInterpreterServer
 from service.store import ReadingStore
+from synth.ollama_client import OllamaUnavailableError
 
 THEATRE = "Syria"
 _KEY = "c" * 64
@@ -138,6 +139,38 @@ def test_a_model_that_did_not_answer_counts_nothing(miz: Path) -> None:
     assert len(out["picture"]["frontlines"]) == 1
     assert out["picture"]["areas"] == []
     assert out["free_text_read"]["reason"] == "the model is not running"
+
+
+def test_an_over_long_box_from_the_model_lists_nothing_as_read(miz: Path) -> None:
+    # 20 entries x 400 chars fits the model's bounds but not one box.
+    square = _snail(10, 20)
+    entries = [square + " " + "x" * 380 for _ in range(20)]
+    read = FreeTextRead("read", {"enemy": entries}, [])
+    out = compile_areas(miz, {"free_text": "whatever"}, read)
+    text_read = out["free_text_read"]
+    assert text_read["entries"] == []
+    assert [r["reason"] for r in text_read["refusals"]] == [
+        "longer than 4000 characters"
+    ]
+    assert out["picture"]["areas"] == []
+
+
+def test_a_model_timeout_is_not_said_as_not_running() -> None:
+    def _unavailable(cause: BaseException) -> OllamaUnavailableError:
+        try:
+            raise OllamaUnavailableError("x") from cause
+        except OllamaUnavailableError as exc:
+            return exc
+
+    assert _free_text_reason(_unavailable(TimeoutError())).startswith(
+        "the model took too long"
+    )
+    connect_timeout = urllib.error.URLError(TimeoutError())
+    assert _free_text_reason(_unavailable(connect_timeout)).startswith(
+        "the model took too long"
+    )
+    refused = urllib.error.URLError(ConnectionRefusedError())
+    assert _free_text_reason(_unavailable(refused)) == "the model is not running"
 
 
 def test_drawn_rows_empty_without_drawings(miz: Path) -> None:

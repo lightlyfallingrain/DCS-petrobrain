@@ -210,3 +210,84 @@ test_free_text_is_stored_not_read_yet` renamed `test_compile_alone_does_not_read
 - Stage 3 waits for the model inside Send (ThreadingHTTPServer: only that request waits; body-layer
   polls are unaffected). A slow model shows as a slow Send, with the button saying why.
 - The voice-command map (`/command-map`) is now one command behind.
+
+## Amendment 3 — Stages 10, 11, 12 + plan check fixes + two MI items (2026-12-16)
+
+Main loop as Implementer (`/non-agentic-workflow`, session model Opus; role file names sonnet).
+Base tip `31eed444`.
+
+### Implementation Summary
+Every IFF verdict is now judged when Petrovich has a new percept of the contact and held until the
+next one (`judge_seen`); hostile is set only by perceived firing and sticks; "hostile" is never
+said and a change to a hostile verdict gives no "Update" line; a lost contact's entry carries the
+side the pilot heard (hostile kept under a pilot side), and a hostile contact is always written.
+The two MI items from the second-batch security pass are fixed.
+
+### Files Changed
+- `body-layer/src/belief/iff.py` — `_cue_in_reach`/`_cue_hostile`/`_evaluate_one` removed;
+  `_judge` (one look: firing at us → enemy·hostile; held hostile kept; seen firing → hostile on an
+  enemy believed by its cues, its held verdict, or its group); `judge_seen` (judges only contacts
+  whose `last_seen_sim` is newer than their last judgement, and that have a percept);
+  `_with_pilot`; `evaluate_iff(context, contacts, groups, pilot_set=None, held=None)` — the
+  `ownship` parameter is gone; `held=None` judges everything now (tests). Group mates no longer
+  inherit `pilot_set`/`contradicted_by`; hostile propagates only to an enemy group. Module
+  docstring: the "Hostile" paragraph rewritten for Amendment 3.
+- `body-layer/src/belief/contacts.py` — `ContactStore.held_iff` and `iff_judged_at` (mission-scoped,
+  cleared by `reset_for_new_mission` through `__init__`); `merge_contact` merges the held judgement
+  (hostile from either side kept; one side carried; disagreement → `None`). `IffBelief` imported
+  under `TYPE_CHECKING` only (`belief.iff` imports this module).
+- `body-layer/src/body.py` — `_refresh_iff` runs `judge_seen` then `evaluate_iff` over the held map;
+  `believed_enemy` comes from the previous poll's `iff_facts`.
+- `body-layer/src/belief/speech.py` — `_HOSTILE_WORDS` removed; `_iff_lead` says "Enemy" for a
+  hostile contact.
+- `body-layer/src/belief/callouts.py` — `_iff_update` moves `_told_iff` silently when the contact is
+  hostile (the firing report was the announcement).
+- `body-layer/src/mission_memory/entries.py`, `store.py`, `admission.py` — `IffInfo` fills the
+  **existing reserved `Entry.iff` field** (its comment: *"Present so the schema never changes when
+  IFF modelling lands"*) instead of the plan's "new optional payload field"; `SCHEMA_VERSION`
+  2 → 3 as planned. `MissionMemory.append(iff=…)`; `_iff_info` reads `EnrichmentContext.iff_facts`
+  (the combined belief) plus the held hostile; `_write_lost_entry` writes a hostile contact past
+  the first-entry floor.
+- `mission-interpreter/src/service/areas.py` — a model box over `MAX_BOX_CHARS` lists nothing as
+  read (it was all listed as "read as" while `parse_box` refused the whole box).
+- `mission-interpreter/src/service/runs.py` — `_timed_out`; a model timeout reads *"the model took
+  too long (it may be busy with the reading)"*, not "the model is not running".
+
+### Tests Added
+- `test_iff.py` — firing at us whatever the cues; seen firing only on a believed enemy; never
+  perceived → not judged; unseen keeps its verdict (moved into a known-enemy circle, new type
+  prior), seen again → re-judged; hostile sticks through a friendly-cue look; seen firing on a
+  group-made enemy (`firing_seen`); one hostile member makes the group hostile.
+  **Removed** (plan: in-reach cue removed): `test_enemy_air_defence_in_reach_is_hostile_out_of_
+  reach_is_not`, `test_no_ownship_or_no_envelope_is_not_hostile`; the two firing tests rewritten
+  without `ownship`.
+- `test_iff_override.py` — pilot enemy still hostile (by firing now, not reach); pilot friendly
+  over hostile → contradicted (U16/U17); a mate takes the side, not the mark; held merge (5 cases);
+  reset clears the held map.
+- `test_iff_speech.py` — hostile said "Enemy" (replaces `test_hostile_replaces_the_enemy_word`);
+  scheduler: a no-verdict truck turning enemy·hostile gets no "Update" and no "hostile", then or later.
+- `test_mission_memory_admission.py` — hostile below the floor always written, stays hostile; no
+  verdict → no side; combined side and hostile-under-pilot via `_iff_info`.
+- `test_mission_memory_entries.py` — `IffInfo` round trip; schema-2 entry decodes `iff=None`.
+- `mission-interpreter/tests/test_service_areas.py` — over-long model box lists nothing as read;
+  timeout on read and on connect vs refused.
+
+Counterfactuals run (mechanism broken, test red, file restored by `shasum`): unseen-keeps,
+hostile-sticks, firing-change-silent, hostile-always-written, mate-without-mark, never-perceived,
+hostile-said-enemy, over-long box, timeout reason — 9 of 9 red.
+
+### Checks
+- body-layer: ruff format/check pass; mypy src pass (108 files); fast-tests 4117 passed, 4 xfailed.
+- mission-interpreter: ruff format/check pass; mypy src pass (56 files); fast-tests 383 passed,
+  4 skipped.
+
+### Notable Discoveries
+- **Judgement lags one poll**: `_refresh_iff` runs before this poll's ingest, so a percept is judged
+  on the next poll (~1 s). The firing report is not affected (it comes from the event), only the
+  held verdict.
+- `judge_seen` keys on `last_seen_sim` advancing, not on "seen this poll", so `mark_lost_now`'s
+  rewind never triggers a look, and a merge that folds newer percepts into a contact re-judges it.
+- `held_iff` entries are not pruned when a contact leaves the store (as `pilot_iff` today) —
+  mission-scoped, small.
+- A no-IFF contact report starts lowercase (*"truck, 2 o'clock, …"*) — pre-existing, asserted in
+  `test_speech.py`; not changed.

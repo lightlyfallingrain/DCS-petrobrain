@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import replace
 
 from mission_memory.entries import (
     AirDefencePayload,
@@ -14,6 +15,7 @@ from mission_memory.entries import (
     EntryPosition,
     FiredOnPayload,
     GroupPayload,
+    IffInfo,
     MarkPayload,
     MotionInfo,
     PhaseInfo,
@@ -233,6 +235,27 @@ def test_schema_1_composition_without_immobile_decodes_as_false() -> None:
     payload = result.payload
     assert isinstance(payload, GroupPayload)
     assert payload.composition[0].immobile is False
+
+
+def test_iff_round_trips_and_a_schema_2_entry_has_none() -> None:
+    """BL-B12 Amendment 3: the side on a lost entry; entries written before
+    it carry `"iff": null` and decode to `None`."""
+    kwargs = {
+        **_base_kwargs(),
+        "schema": 3,
+        "iff": IffInfo("enemy", "plain", hostile=True, pilot_set=False),
+    }
+    entry = Entry(
+        **kwargs,  # type: ignore[arg-type]
+        kind="group",
+        payload=GroupPayload(
+            composition=(), motion=MotionInfo(state=None, dir=None), ad_link=None
+        ),
+    )
+    assert _roundtrip(entry) == entry
+    old = encode_entry(replace(entry, schema=2, iff=None))
+    assert old["iff"] is None
+    assert decode_entry(json.loads(json.dumps(old))).iff is None
 
 
 def test_open_ended_cardinality_bucket_hi_is_infinite() -> None:

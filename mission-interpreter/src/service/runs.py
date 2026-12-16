@@ -31,6 +31,7 @@ import logging
 import queue
 import sys
 import threading
+import urllib.error
 import zipfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -54,7 +55,19 @@ from world_enrich.world_model_client import WorldModelClientError
 logger = logging.getLogger(__name__)
 
 
+def _timed_out(exc: Exception) -> bool:
+    """`OllamaClient` maps a timeout to `OllamaUnavailableError` (a
+    `TimeoutError` is an `OSError`); the cause tells them apart -- raised
+    on read directly, or inside a `URLError` on connect."""
+    cause = exc.__cause__
+    if isinstance(cause, urllib.error.URLError):
+        cause = cause.reason  # type: ignore[assignment]
+    return isinstance(cause, TimeoutError)
+
+
 def _free_text_reason(exc: Exception) -> str:
+    if isinstance(exc, OllamaUnavailableError) and _timed_out(exc):
+        return "the model took too long (it may be busy with the reading)"
     if isinstance(exc, OllamaUnavailableError):
         return "the model is not running"
     if isinstance(exc, OllamaModelNotPulledError):

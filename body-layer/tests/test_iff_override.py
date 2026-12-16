@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 from test_crew_console import _enrichment_context, _observation_for_follow
-from test_iff import _contact, _context, _group, _ownship
+from test_iff import _contact, _context, _group
 
 from belief.callouts import CalloutScheduler
 from belief.contacts import ContactStore
@@ -33,11 +33,33 @@ def test_no_contrary_cue_means_no_contradiction() -> None:
 
 
 def test_a_pilot_enemy_can_still_be_hostile() -> None:
-    shilka = _contact("C1", 5000, 3000, "OP_SPAAG")
-    result = evaluate_iff(
-        _context(), [shilka], [], _ownship(5000, 1000), pilot_set={"C1": "enemy"}
-    )
+    shooter = _contact("C1", 5000, 3000)
+    shooter.firing_targets_ownship = True
+    result = evaluate_iff(_context(), [shooter], [], pilot_set={"C1": "enemy"})
     assert result["C1"].pilot_set and result["C1"].hostile
+
+
+def test_the_pilots_friendly_wins_over_hostile_and_is_contradicted() -> None:
+    # U16/U17: the pilot's side wins; hostile stays underneath, and his own
+    # "enemy" is the contradiction told once.
+    shooter = _contact("C1", 5000, -3000)
+    shooter.firing_targets_ownship = True
+    result = evaluate_iff(_context(), [shooter], [], pilot_set={"C1": "friendly"})
+    assert result["C1"] == IffBelief(
+        "friendly", "plain", "pilot", pilot_set=True, contradicted_by="enemy"
+    )
+
+
+def test_a_mate_takes_the_pilots_side_but_not_the_pilots_mark() -> None:
+    truck = _contact("C1", 5000, 8000)
+    mate = _contact("C2", 5050, 8000)
+    group = _group({"C1", "C2"}, 5025, 8000)
+    result = evaluate_iff(
+        _context(), [truck, mate], [group], pilot_set={"C1": "friendly"}
+    )
+    assert result["C1"].pilot_set
+    assert result["C2"].verdict == "friendly"
+    assert not result["C2"].pilot_set and result["C2"].contradicted_by is None
 
 
 def test_a_pilot_set_member_keeps_its_side_inside_a_disagreeing_group() -> None:
@@ -101,11 +123,41 @@ def test_merge_keeps_an_agreed_side_and_drops_a_disputed_one(
     assert b not in store.pilot_iff
 
 
+_ENEMY = IffBelief("enemy", "plain", "type")
+_HOSTILE = IffBelief("enemy", "plain", "firing_at_us", hostile=True)
+_FRIENDLY = IffBelief("friendly", "plain", "type")
+
+
+@pytest.mark.parametrize(
+    ("into_held", "source_held", "after"),
+    [
+        (_ENEMY, _HOSTILE, _HOSTILE),
+        (_HOSTILE, _FRIENDLY, _HOSTILE),
+        (None, _FRIENDLY, _FRIENDLY),
+        (_ENEMY, None, _ENEMY),
+        (_ENEMY, _FRIENDLY, None),
+    ],
+)
+def test_merge_keeps_hostile_from_either_side(
+    into_held: IffBelief | None, source_held: IffBelief | None, after: IffBelief | None
+) -> None:
+    store, a, b = _store_with_two()
+    store.held_iff[a] = into_held
+    store.held_iff[b] = source_held
+    store.iff_judged_at[b] = 0.0
+    store.merge_contact(into=a, source=b)
+    assert store.held_iff.get(a) == after
+    assert b not in store.held_iff and b not in store.iff_judged_at
+
+
 def test_mission_reset_clears_the_pilots_sides() -> None:
     store, a, _ = _store_with_two()
     store.pilot_iff[a] = "enemy"
+    store.held_iff[a] = _HOSTILE
+    store.iff_judged_at[a] = 1.0
     store.reset_for_new_mission()
     assert store.pilot_iff == {}
+    assert store.held_iff == {} and store.iff_judged_at == {}
 
 
 # -- the command ----------------------------------------------------------------

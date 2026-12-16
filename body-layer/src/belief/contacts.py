@@ -40,7 +40,7 @@ import copy
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from belief.association_over_time import (
     contact_growth_rate_mps,
@@ -126,6 +126,10 @@ from belief.threat import envelope_for
 from perception.association import RANGE_CAP_M as _HYBRID_RANGE_CAP_M
 from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT, is_visible
 from perception.emitters import EmitterKind
+
+if TYPE_CHECKING:
+    # `belief.iff` imports this module; the held map only names the type.
+    from belief.iff import IffBelief
 from perception.geometry import (
     GeoPosition,
     body_relative_direction,
@@ -964,6 +968,11 @@ class ContactStore:
         #: sticks until the pilot changes it (Q3); `belief.iff.
         #: evaluate_iff` reads it. Mission-scoped like everything here.
         self.pilot_iff: dict[str, str] = {}
+        #: BL-B12 Amendment 3 -- what Petrovich judged on his last look at
+        #: each contact (`None`: looked, no verdict), and that look's
+        #: `last_seen_sim`. Written only by `belief.iff.judge_seen`.
+        self.held_iff: dict[str, IffBelief | None] = {}
+        self.iff_judged_at: dict[str, float] = {}
 
     def reset_for_new_mission(self) -> None:
         """Give a clean slate on a genuine DCS mission (re)start (`BL-15`
@@ -1143,6 +1152,16 @@ class ContactStore:
                 self.pilot_iff[into] = source_side
             elif into_side != source_side:
                 del self.pilot_iff[into]
+        # Amendment 3's Co-moving Fields: the held judgement merges the same
+        # way, except that hostile, once seen on either side, is kept.
+        source_held = self.held_iff.pop(source, None)
+        into_held = self.held_iff.get(into)
+        self.iff_judged_at.pop(source, None)
+        if source_held is not None:
+            if into_held is None or (source_held.hostile and not into_held.hostile):
+                self.held_iff[into] = source_held
+            elif into_held.verdict != source_held.verdict and not into_held.hostile:
+                self.held_iff[into] = None
         self._checks.pop(source, None)
         self._believed_distinct = {
             pair for pair in self._believed_distinct if source not in pair

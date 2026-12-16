@@ -52,6 +52,7 @@ from mission_memory.entries import (
     EntryPosition,
     FiredOnPayload,
     GroupPayload,
+    IffInfo,
     MotionInfo,
     PhaseInfo,
     SeenHow,
@@ -542,6 +543,35 @@ class LostContactTracker:
         self.__init__()  # type: ignore[misc]
 
 
+def _iff_info(
+    contacts: ContactStore, contact: Contact, enrichment: EnrichmentContext | None
+) -> IffInfo | None:
+    """What the pilot last heard of `contact`'s side (`EnrichmentContext.
+    iff_facts`, after group combination and the pilot's side -- BL-B12 plan
+    check fixes), with the hostile Petrovich saw kept even under a pilot
+    side that hides it (U17), and a hostile his group's disagreement left
+    unsaid. `None` when there was no verdict."""
+    facts = enrichment.iff_facts.get(contact.id) if enrichment is not None else None
+    held = contacts.held_iff.get(contact.id)
+    if facts is None:
+        if held is None or not held.hostile:
+            return None
+        return IffInfo(
+            verdict=held.verdict, strength=held.strength, hostile=True, pilot_set=False
+        )
+    verdict, strength = facts.get("verdict"), facts.get("strength")
+    if verdict not in ("friendly", "enemy", "neutral"):
+        return None
+    if strength not in ("plain", "suspected"):
+        return None
+    return IffInfo(
+        verdict=verdict,
+        strength=strength,
+        hostile=facts.get("hostile") is True or (held is not None and held.hostile),
+        pilot_set=facts.get("pilot_set") is True,
+    )
+
+
 def _write_lost_entry(
     memory: MissionMemory,
     contacts: ContactStore,
@@ -581,8 +611,14 @@ def _write_lost_entry(
         classification.value is not None
         and parent_class_of(classification.value) in AIR_DEFENSE_OP_CLASSES
     )
+    iff = _iff_info(contacts, contact, enrichment)
     last_entry = memory.latest_entry(contact.id)
-    if not is_air_defence and last_entry is None:
+    # A hostile contact is always written, like air defence (BL-B12 plan
+    # check fixes): one known only by its fire never cleared the first-
+    # entry floor, and the user wants it remembered (round 11, 4: *"it
+    # should go to mission memory and stay as hostile"*).
+    hostile = iff is not None and iff.hostile
+    if not is_air_defence and not hostile and last_entry is None:
         return
 
     composition = _composition_for(contact)
@@ -610,6 +646,7 @@ def _write_lost_entry(
             seen=seen,
             belief_ref=contact.id,
             strikes=strikes,
+            iff=iff,
             payload=AirDefencePayload(
                 composition=composition,
                 group_link=_group_link_for(contacts, memory, contact),
@@ -627,6 +664,7 @@ def _write_lost_entry(
         seen=seen,
         belief_ref=contact.id,
         strikes=strikes,
+        iff=iff,
         payload=GroupPayload(
             composition=composition,
             motion=motion,

@@ -233,7 +233,7 @@ from belief.flight_control import (
     flight_control_limits,
     goal_request_fields,
 )
-from belief.iff import evaluate_iff, iff_context
+from belief.iff import Strength, evaluate_iff, iff_context, judge_seen
 from belief.mission_phase import (
     MissionPhaseInfo,
     MissionPhaseTracker,
@@ -1251,7 +1251,9 @@ class ConsolePerceptionRunner:
         """BL-B12 Stage 6: every contact's IFF belief and the pilot's areas
         onto `self.enrichment`, where every report's facts read them
         (`belief.tools._add_enrichment_facts`). Judged from belief and the
-        briefing only (`belief.iff`), once per poll."""
+        briefing only (`belief.iff`): contacts seen since their last look
+        are judged and held (Amendment 3), then groups and the pilot's
+        sides are combined over what is held."""
         if self.enrichment is None:
             return
         reading = self.mission_reading
@@ -1259,12 +1261,25 @@ class ConsolePerceptionRunner:
         context = iff_context(
             reading.compact_artifact if reading is not None else None, picture
         )
+        believed_enemy: dict[str, Strength] = {
+            cid: "suspected" if facts.get("strength") == "suspected" else "plain"
+            for cid, facts in self.enrichment.iff_facts.items()
+            if facts.get("verdict") == "enemy"
+        }
+        judge_seen(
+            context,
+            self.store.contacts,
+            self.store.groups,
+            self.store.held_iff,
+            self.store.iff_judged_at,
+            believed_enemy,
+        )
         beliefs = evaluate_iff(
             context,
             self.store.contacts,
             self.store.groups,
-            self.enrichment.ownship,
             self.store.pilot_iff,
+            self.store.held_iff,
         )
         self.enrichment.iff_facts = {
             contact_id: {

@@ -1070,7 +1070,10 @@ class CalloutScheduler:
         """BL-B12 Stage 6: the first reported group or lone contact whose
         verdict now differs from the one told, as *"Update, <what> <where>
         is <IFF>."*. Enemy and hostile are one verdict here (Q4: nothing is
-        said on enemy/hostile transitions)."""
+        said on enemy/hostile transitions), and a change to a hostile
+        verdict is not said either: it came from firing, and the firing
+        report was the announcement (Amendment 3; round 11, 3: *"firing
+        report only"*)."""
         if enrichment is None or not self._told_iff:
             return None
         groups = {group.id: group for group in store.groups}
@@ -1086,9 +1089,10 @@ class CalloutScheduler:
             if current is None or current == told:
                 continue
             member_iff = enrichment.iff_facts.get(member_ids[0], {})
-            if member_iff.get("pilot_set") is True:
+            if member_iff.get("pilot_set") is True or member_iff.get("hostile") is True:
                 # The pilot's own side: the readback was the announcement
-                # (plan's Co-moving Fields, `pilot_set` row).
+                # (plan's Co-moving Fields, `pilot_set` row); hostile: the
+                # firing report was.
                 self._told_iff[key] = current
                 continue
             nearest = _nearest_member_facts(store, member_ids, now_sim, enrichment)

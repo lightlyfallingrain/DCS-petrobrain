@@ -163,16 +163,61 @@ def test_group_lead_keeps_an_acronym_capitalised() -> None:
     assert _with_group_iff("Pair of trucks", [{"iff": iff}]) == "Enemy, pair of trucks"
 
 
-# -- Stage 7: hostile ---------------------------------------------------------
+# -- hostile: never said (Amendment 3; round 11, 3: "firing report only") ------
 
 
-def test_hostile_replaces_the_enemy_word() -> None:
+def test_hostile_is_said_enemy() -> None:
     hostile = {"verdict": "enemy", "strength": "plain", "hostile": True}
-    assert _contact_report_text(_facts(iff=hostile)) == "Hostile armor, 2 o'clock, far."
+    assert _contact_report_text(_facts(iff=hostile)) == "Enemy armor, 2 o'clock, far."
     weak = {"verdict": "enemy", "strength": "suspected", "hostile": True}
-    assert _contact_report_text(_facts(iff=weak)).startswith("Suspected hostile armor")
+    assert _contact_report_text(_facts(iff=weak)).startswith("Suspected enemy armor")
     group = [_facts(iff=hostile), _facts(iff=hostile)]
-    assert render_group_report(group).text.startswith("Hostile, ")
+    assert render_group_report(group).text.startswith("Enemy, ")
+
+
+def test_a_verdict_changed_by_firing_is_not_announced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A no-verdict truck fires at us: the firing report is the announcement.
+    enrichment = _enrichment_context(monkeypatch)
+    store = ContactStore()
+    scheduler = CalloutScheduler()
+    ox, oz = _xz_for_clock(2, 3000.0)
+    store.ingest(
+        [
+            _observation(
+                obs_id="OBS_1",
+                t_sim=0.0,
+                classification_raw="OP_TRUCK",
+                classification_level=2,
+                ownship_x=ox,
+                ownship_z=oz,
+            )
+        ],
+        now_sim=0.0,
+    )
+    store.tick(now_sim=0.0)
+    (contact,) = store.contacts
+    first = scheduler.tick(store, now_sim=0.0, enrichment=enrichment)
+    assert len(first) == 1 and first[0].startswith("truck")
+    enrichment.iff_facts = {
+        contact.id: {
+            "verdict": "enemy",
+            "strength": "plain",
+            "basis": "firing_at_us",
+            "hostile": True,
+        }
+    }
+    lines = scheduler.tick(
+        store, now_sim=scheduler.busy_until_sim + 1.0, enrichment=enrichment
+    )
+    assert not any(line.startswith("Update") for line in lines)
+    assert not any("ostile" in line for line in lines)
+    # Not deferred either: the told verdict moved on silently.
+    later = scheduler.tick(
+        store, now_sim=scheduler.busy_until_sim + 30.0, enrichment=enrichment
+    )
+    assert not any(line.startswith("Update") for line in later)
 
 
 def test_enemy_hostile_transition_is_not_announced(
