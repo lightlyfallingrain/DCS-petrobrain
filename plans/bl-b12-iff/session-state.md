@@ -7,14 +7,22 @@ Branch: `feature/bl-b12-iff` · worktree `/Users/sg/Code/DCS-petrobrain-bl-b12-i
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | **done** — Amendments 1–2, plan check ALIGNED, all U answered; boundary reached, awaiting go for segment 2 | explore-notes.md (rounds 1–8), alignment.md (goal check + 2 plan checks), plan.md, `body-layer/ROADMAP/BL-B163.md` |
-| 2 Implement/Debug + review | not started | — |
+| 2 Implement/Debug + review | in progress — Stage 1 (1a–1d) and Stage 2 committed (MI suite 590 passed); next Stage 4 (body-layer); no implementation.md/review.md yet | commits 5a3e4e4c, 11d5c6e8, 6ef2d210, 4632b247, ad9b8282 |
 | 3 Perf + security | not started | — |
 | 4 DoD + merge | not started | — |
 
 ## Next action
-Segment 2: read `.claude/agents/implementer.md` in full, then Implementer on the first batch,
-Stages **1, 2, 4, 5, 6** (U9), starting with Stage 1 (MI questions box, entry syntax, Send,
-console removal). Reviewer per the segment loop. Write `implementation.md` / `review.md`.
+Segment 2, Implementer: Stage 4 (body-layer: POST `/missions/{key}/airborne` at every lift-off
+instead of finish-without-answers; poll `GET /missions/{key}/edits/areas?since=n` while on the
+ground; drop `say_questions`; full MI run on hot ground starts), then Stages 5, 6. Then write
+`implementation.md`, Reviewer → `review.md`.
+
+MI wire shape body-layer reads: `edits.picture = {"frontlines":[{"points":[[x,z],…],
+"friendly_side":"left|right|null","text"}], "areas":[{"kind":"friendly|enemy|known_enemy|neutral",
+"outline":[[x,z],…],"text"}]}` (`schema/area_picture.picture_to_json`). left/right = relative to
+the line's start→end direction, DCS x north, z east.
+
+Worktree has no venvs: run tools from the root's `<subproject>/.venv/bin/…` with cwd in the worktree subproject.
 
 ## User decisions this session
 - U1–U10 + map answered 2026-12-16 (verbatim in plan.md). U1 rejected inferred anchors: the
