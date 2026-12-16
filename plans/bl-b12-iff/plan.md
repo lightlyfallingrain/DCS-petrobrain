@@ -386,7 +386,7 @@ the real scheduler: firing at us from a no-verdict truck → firing report, no u
 "hostile" anywhere.
 
 **Stage 12 — mission memory.** The lost-contact entry (`admission._write_lost_entry`,
-`[[BL-B112]]`) records the contact's held IFF — verdict, strength, hostile, pilot-set — as a new
+`[[BL-B112]]`) records the contact's last combined IFF (see "Plan check fixes" below) — verdict, strength, hostile, pilot-set — as a new
 optional payload field; `SCHEMA_VERSION` 2 → 3, decode of older entries gives `None`. No readback
 wording here (the kneeboard readback `[[BL-B115]]` can use it later). Tests: lost hostile →
 entry carries hostile; lost no-verdict → no IFF; schema-2 entry still decodes.
@@ -404,7 +404,7 @@ Construction/write sites to grep: `IffBelief(` in `belief/iff.py`, `pilot_iff[`,
 | `pilot_iff` | pilot command | set identification | pilot's side wins over held (incl. hostile) for display and speech; held kept underneath, so `contradicted_by` still works |
 | `_told_iff` | speech | verdict change with basis firing | set to the new key, nothing said |
 | held IFF, `pilot_iff` | association merge | merge | same rule as `pilot_iff` today; hostile if either side was hostile |
-| held IFF | contact lost | `CONTACT_LOST` | written to the lost entry before the contact is pruned |
+| last combined IFF | contact lost | `CONTACT_LOST` | written to the lost entry before the contact is pruned; hostile → entry always written (plan check fixes) |
 | all | mission reset | new mission | cleared |
 
 **Constants:** none new (step 3a grep: "seen this poll" is the store's own percept record, no
@@ -417,9 +417,27 @@ at us marks it even unseen — round 10, 2 says *"immediately"*. (3) Perf: cues 
 contacts seen this poll — cheaper than the measured 7.6 ms at 150 contacts.
 
 **Second-order.** Kneeboard readback (`[[BL-B115]]`) and BR-2 can cite "hostile" from memory;
-"firing at friendlies" (spoken "hostile") waits for the collector resolving a shot's target side.
+"firing at friendlies" (spoken "hostile") waits for the collector resolving a shot's target side
+(`[[BL-B165]]`).
 
-**Open (Amendment 3):**
+**Plan check fixes (2026-12-16, `alignment.md` "Plan check — Amendment 3").**
+- **What goes to mission memory is what Petrovich believed, as the pilot heard it**: the
+  contact's last **combined** belief (after group combination and the pilot's side), not its own
+  held judgement. A truck that only took its column's verdict, or whose column-mate fired, holds
+  nothing of its own. Stage 10 therefore also keeps the last combined result per contact in
+  `ContactStore` (`iff_facts` as last computed), and Stage 12 reads that.
+- **A hostile contact always gets its lost entry**, as air defence already does
+  (`_write_lost_entry`'s "always, no floor"). Otherwise a unit seen only by its firing at us never
+  cleared the first-entry floor and would leave no trace (round 11, 4: *"it should go to mission
+  memory and stay as hostile"*). Stage 12 test: a contact whose only percept was firing at us →
+  lost entry with hostile.
+- "Firing at friendlies" (the spoken "hostile") and "tracking us" are filed as `[[BL-B165]]`.
+
+**Answered 2026-12-16 (user, verbatim):** *"continue as recommended"* — U16 keep the contradiction
+line; U17 the pilot's side wins, hostile kept underneath; diagrams approved; contradiction wording
+*"Check identification, truck 2 o'clock looks enemy."* stands; security low finding accepted (A).
+
+**Open (Amendment 3) — now answered:**
 - **U16: Contradiction line on firing.** The pilot set a truck *friendly*; it then fires at us. Its
   held belief becomes enemy·hostile, so the existing one-time *"Check identification, truck
   2 o'clock looks enemy."* would be said **as well as** the firing report. Recommend: keep it —

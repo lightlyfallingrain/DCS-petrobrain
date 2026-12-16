@@ -9,16 +9,16 @@ Branch: `feature/bl-b12-iff` · worktree `/Users/sg/Code/DCS-petrobrain-bl-b12-i
 
 | Segment | State | Outputs |
 |---|---|---|
-| 1 Goal/Arch/Plan align | **reopened for Amendment 3** (perceived IFF) — plan amended, diagrams published for user review; Plan Aligner not yet run | explore-notes.md rounds 9–11, plan.md "Amendment 3", artifact https://claude.ai/artifact/7EbFk4tKtb41C1h1RUGcEk (throwaway) |
+| 1 Goal/Arch/Plan align | **done for Amendment 3** — diagrams approved, U16/U17 answered, plan check + whole-plan check ALIGNED after two plan fixes | explore-notes.md rounds 9–11, plan.md "Amendment 3" (+ "Plan check fixes"), alignment.md, BL-B165 filed, BL-B163 noted |
 | 2 Implement + review | Stages 7, 9, 8, 3 done and APPROVED; **Stages 10, 11, 12 not started** | implementation.md ("Second batch"), review.md |
 | 3 Perf + security | done for Stages 3/7/8/9 — **re-run after Stages 10–12** (one batch) | performance.md, security-review.md ("Second batch") |
 | 4 DoD + merge | not started | dod-check.md (append), test card, roadmap |
 
 ## Next action
-Wait for the user's review of the Amendment 3 diagrams and U16/U17. Then: record answers in
-plan.md (`**Answered <date> (user, verbatim):**`), run **Plan Aligner** (append to alignment.md,
-whole-plan check — Amendment 3 interacts with Stages 5–9), stop at the segment-1 boundary. Then
-segment 2: Stages 10, 11, 12 → Reviewer; then segment 3 again over 3/7/8/9/10/11/12.
+Segment 1 boundary reached — wait for the user's go. Then segment 2: **Implementer** Stages 10, 11,
+12 per plan.md "Amendment 3" **and its "Plan check fixes"** (combined belief to memory; hostile
+always written), plus the two small Reviewer items (below) → `implementation.md` → **Reviewer** →
+`review.md`. Then segment 3 again over 3/7/8/9/10/11/12 as one batch.
 
 ## User decisions this session
 - 2026-12-16, *"Go ahead"* — second batch (Stages 3, 7, 8, 9) before flying.
@@ -26,13 +26,14 @@ segment 2: Stages 10, 11, 12 → Reviewer; then segment 3 again over 3/7/8/9/10/
   or optics), hostile = firing at us / at friendlies (only "at us" observable), never spoken (firing
   report only), sticks and goes to mission memory as hostile; built on this branch.
 
+- 2026-12-16, *"continue as recommended"* — diagrams approved; U16 keep the contradiction line;
+  U17 pilot wins, hostile underneath; contradiction wording stands; security low finding accepted (A).
+  The two small MI items had no recommendation; main loop chose **fix on this branch** in segment 2
+  (local, reversible): no "✓ read as" for a box `parse_box` refused (> 4000 chars); a model timeout
+  says it timed out, not "the model is not running".
+
 ## Open questions for the user
-- U16 (contradiction line when a pilot-friendly unit fires at us) — recommend keep.
-- U17 (pilot side vs hostile) — recommend pilot wins, hostile kept underneath.
-- Contradiction line wording (first cut): *"Check identification, truck 2 o'clock looks enemy."*
-- Security low finding (free-text model call outside `RunManager`'s queue) — recommend (A) accept.
-- Passed to Reviewer: group mates inherit `pilot_set` (now folded into Stage 10); "✓ read as" shown
-  for a box refused as > 4000 chars; timeout reason says "model is not running" — fix or file?
+- None.
 
 ## Things a resuming session would otherwise get wrong
 - Free-text reference check: match with optional spaces between characters against the

@@ -63,7 +63,7 @@ bounded per request (64 KiB body, 120 s timeout).
 **Recommended action:** (A) accept.
 Options: (A) Ignore — document acceptance · (B) backlog · (C) fix now (one lock so only one
 free-text read runs at a time) · (D) stop.
-**Not filed, intentionally** — pending the user's choice; filed under MI's `ROADMAP/` if (B).
+**Accepted (A), 2026-12-16** — user: *"continue as recommended"*. Not filed.
 
 ### Passed to Reviewer
 - Group mates inherit `pilot_set=True` and the named member's `contradicted_by` through the group's

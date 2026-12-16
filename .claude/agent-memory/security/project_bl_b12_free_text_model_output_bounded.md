@@ -21,7 +21,7 @@ later pass need not re-derive it:
 **Low finding, user's call:** the model call runs on the request thread outside `RunManager`'s
 run queue — a LAN peer with a stored-mission key can tie up threads ≤ 120 s each and keep Ollama
 busy. Recommended accept (valid LAN requests are not a threat by project rule; cost is wait time).
-See `plans/bl-b12-iff/security-review.md`, second batch, for the decision.
+Accepted (A) by the user 2026-12-16; not filed.
 
 **Pattern worth reusing:** any new route that calls the model should be checked for whether it goes
 through `RunManager`'s queue — the reading runs do, this one does not.
