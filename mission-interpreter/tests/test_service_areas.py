@@ -260,3 +260,18 @@ def test_a_resend_with_the_same_text_does_not_ask_the_model_again(
     doc["free_text"] = f"{square} is enemy ground"
     _call(server, "PUT", f"/missions/{_KEY}/edits/areas", doc)
     assert len(asked) == 2
+
+
+def test_lift_off_while_the_model_reads_refuses_the_send(
+    server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def read_then_lift_off(self: RunManager, text: str) -> FreeTextRead:
+        assert _call(server, "POST", f"/missions/{_KEY}/airborne")[0] == 200
+        return FreeTextRead("read", {}, [])
+
+    monkeypatch.setattr(RunManager, "read_free_text", read_then_lift_off)
+    status, body = _call(
+        server, "PUT", f"/missions/{_KEY}/edits/areas", {"free_text": "CU 5 is enemy"}
+    )
+    assert status == 409 and "ground" in body["error"]
+    assert _call(server, "GET", f"/missions/{_KEY}/edits/areas")[1]["revision"] == 0

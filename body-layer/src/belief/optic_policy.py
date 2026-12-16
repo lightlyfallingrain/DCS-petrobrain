@@ -1735,8 +1735,8 @@ def _glass_can_improve(
 ) -> bool:
     """`GLASSING`'s own `can_improve` -- `plans/expected-area-check/
     plan.md` Stage 1, Decision 8 REVERSED: the ordinary classification
-    window, **or** a watched contact whose exact-location gain still
-    clears `EXACT_LOCATION_MIN_GAIN_M`. Passed through the existing
+    window, **or** a watched or believed-enemy contact (BL-B12 Stage 9)
+    whose exact-location gain still clears `EXACT_LOCATION_MIN_GAIN_M`. Passed through the existing
     `can_improve` parameter to both `is_worth_a_look` and `look_is_
     finished`, so a location-only look neither fails to start nor ends
     on its first poll (the 9K113 narrow-search trap, `look_is_finished`'s
@@ -1935,8 +1935,9 @@ def choose_glass_look(targets: Sequence[LookTarget]) -> LookTarget | None:
     `can_still_improve`. `0`/`1` are `choose_sighting_look`'s own
     `_classification_bucket` (a `class` contact in its type window beats
     any other target `can_still_improve` still admits); `2` is a target
-    `can_still_improve` no longer admits but whose `watched`/`location_
-    gain_m` qualifies it for an exact-location look anyway (`_glass_can_
+    `can_still_improve` no longer admits but whose `watched` (or
+    `believed_enemy`) and `location_gain_m` qualify it for an
+    exact-location look anyway (`_glass_can_
     improve`'s own second clause) -- ranked last, per the user's *"exact
     location... classification"* order (Decision 8 REVERSED). Within a
     bucket, `choose_look`'s own order (watched -> coverage -> nearest)

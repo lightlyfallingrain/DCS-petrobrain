@@ -1207,6 +1207,17 @@ def _make_handler(
                 try:
                     free_text = self._read_free_text(key, validate_areas(value))
                     stored = compile_areas(store.miz_path(key), value, free_text)
+                    if key in airborne:
+                        # Lift-off while the model was reading: body-layer
+                        # has made its last fetch, so storing now would
+                        # show areas Petrovich never got.
+                        self._respond_json(
+                            409,
+                            {
+                                "error": "airborne: the areas can be sent on the ground only"
+                            },
+                        )
+                        return
                 except AreasInputError as exc:
                     self._respond_json(400, {"error": str(exc)})
                     return
