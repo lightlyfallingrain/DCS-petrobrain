@@ -2311,6 +2311,36 @@ def _area_clause(facts: dict[str, object]) -> str | None:
     return f", {area} area" if isinstance(area, str) else None
 
 
+def _what_where(facts: dict[str, object]) -> str:
+    """`"armor 2 o'clock"` -- the unit word and its clock, as the update,
+    readback and contradiction lines name a contact."""
+    classification = facts["classification"]
+    assert isinstance(classification, dict)
+    what = _unit_type_display(classification.get("value"), classification.get("level"))
+    relative_now = facts.get("relative_now")
+    if isinstance(relative_now, dict):
+        return f"{what} {relative_now['clock_position']} o'clock"
+    return what
+
+
+def render_iff_readback(facts: dict[str, object], verdict: str) -> OutgoingSpeech:
+    """BL-B12 Stage 8 (U7, user: *"yes"* to *"Copy, <what> <clock>
+    <IFF>"*): the pilot set a side by voice."""
+    return OutgoingSpeech(
+        text=f"Copy, {_what_where(facts)} {verdict}.", template="contact_report"
+    )
+
+
+def render_iff_contradiction(facts: dict[str, object], against: str) -> OutgoingSpeech:
+    """BL-B12 Stage 8 (Q3): Petrovich sees something against the side the
+    pilot set; said once, the side unchanged. Wording is a first cut
+    (main loop, 2026-12-16), named after the pilot's own command."""
+    return OutgoingSpeech(
+        text=f"Check identification, {_what_where(facts)} looks {against}.",
+        template="contact_report",
+    )
+
+
 def render_iff_update(facts: dict[str, object]) -> OutgoingSpeech | None:
     """BL-B12 (U6, user 2026-12-16: *"update, <what> <where> is <IFF>"*):
     a verdict changed for something already reported. `None` when `facts`
@@ -2318,17 +2348,9 @@ def render_iff_update(facts: dict[str, object]) -> OutgoingSpeech | None:
     lead = _iff_lead(facts)
     if lead is None:
         return None
-    classification = facts["classification"]
-    assert isinstance(classification, dict)
-    what = _unit_type_display(classification.get("value"), classification.get("level"))
-    relative_now = facts.get("relative_now")
-    where = (
-        f" {relative_now['clock_position']} o'clock"
-        if isinstance(relative_now, dict)
-        else ""
-    )
     return OutgoingSpeech(
-        text=f"Update, {what}{where} is {lead.lower()}.", template="contact_report"
+        text=f"Update, {_what_where(facts)} is {lead.lower()}.",
+        template="contact_report",
     )
 
 

@@ -959,6 +959,11 @@ class ContactStore:
         #: store has already told apart must never be silenced as an echo
         #: of each other again.
         self._believed_distinct: set[frozenset[str]] = set()
+        #: BL-B12 Stage 8 (`plans/bl-b12-iff/plan.md`) -- the side the pilot
+        #: set by voice ("set identification ..."), by contact id. It
+        #: sticks until the pilot changes it (Q3); `belief.iff.
+        #: evaluate_iff` reads it. Mission-scoped like everything here.
+        self.pilot_iff: dict[str, str] = {}
 
     def reset_for_new_mission(self) -> None:
         """Give a clean slate on a genuine DCS mission (re)start (`BL-15`
@@ -1128,6 +1133,16 @@ class ContactStore:
             a.record(percept_of(observation))
             self._observation_id_to_contact_id[observation_id] = into
         del self._contacts[source]
+        # The plan's Co-moving Fields: a pilot-set side survives a merge
+        # only if both sides agree; set on one side only, it carries over;
+        # two different sides -> neither (nothing spoken).
+        source_side = self.pilot_iff.pop(source, None)
+        into_side = self.pilot_iff.get(into)
+        if source_side is not None:
+            if into_side is None:
+                self.pilot_iff[into] = source_side
+            elif into_side != source_side:
+                del self.pilot_iff[into]
         self._checks.pop(source, None)
         self._believed_distinct = {
             pair for pair in self._believed_distinct if source not in pair

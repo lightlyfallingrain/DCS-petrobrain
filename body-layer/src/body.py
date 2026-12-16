@@ -1264,6 +1264,7 @@ class ConsolePerceptionRunner:
             self.store.contacts,
             self.store.groups,
             self.enrichment.ownship,
+            self.store.pilot_iff,
         )
         self.enrichment.iff_facts = {
             contact_id: {
@@ -1272,6 +1273,8 @@ class ConsolePerceptionRunner:
                 "basis": belief.basis,
                 "friendly_position": belief.friendly_position,
                 "hostile": belief.hostile,
+                "pilot_set": belief.pilot_set,
+                "contradicted_by": belief.contradicted_by,
             }
             for contact_id, belief in beliefs.items()
         }

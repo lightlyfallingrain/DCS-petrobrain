@@ -139,6 +139,12 @@ class IffBelief:
     #: An enemy that is an active danger now (module docstring, "Hostile");
     #: only ever `True` with `verdict == "enemy"`.
     hostile: bool = False
+    #: Stage 8: the pilot set this side by voice; it stands until the pilot
+    #: changes it (Q3).
+    pilot_set: bool = False
+    #: Stage 8: what Petrovich's own cues say when they disagree with the
+    #: pilot's side -- spoken once, the verdict unchanged (Q3).
+    contradicted_by: Verdict | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,8 +319,23 @@ def _evaluate_one(
     group: Group | None,
     movement_of: dict[str, Side | None],
     ownship: OwnshipState | None,
+    pilot_side: str | None = None,
 ) -> IffBelief | None:
     belief = _evaluate_side(context, contact, group, movement_of)
+    if pilot_side in ("friendly", "enemy", "neutral"):
+        verdict: Verdict = (
+            "friendly"
+            if pilot_side == "friendly"
+            else "enemy"
+            if pilot_side == "enemy"
+            else "neutral"
+        )
+        against = (
+            belief.verdict if belief is not None and belief.verdict != verdict else None
+        )
+        belief = IffBelief(
+            verdict, "plain", "pilot", pilot_set=True, contradicted_by=against
+        )
     if (
         belief is not None
         and belief.verdict == "enemy"
@@ -367,6 +388,7 @@ def evaluate_iff(
     contacts: Iterable[Contact],
     groups: Sequence[Group],
     ownship: OwnshipState | None = None,
+    pilot_set: Mapping[str, str] | None = None,
 ) -> dict[str, IffBelief]:
     """Every contact's verdict, by contact id; a contact with no verdict is
     absent. A group is judged as one: members with no cue take the group's
@@ -374,7 +396,10 @@ def evaluate_iff(
     stands for all; two members with *different* verdicts, or a group
     whose members lie on different sides of a border, give the whole
     group no verdict (Q2). One hostile member makes the group hostile: an
-    air-defence unit inside a column is the column's danger."""
+    air-defence unit inside a column is the column's danger.
+
+    `pilot_set` (Stage 8) is the side the pilot gave by voice, by contact
+    id: it is that contact's verdict whatever its cues or its group say."""
     by_id = {c.id: c for c in contacts}
     group_of: dict[str, Group] = {}
     for group in groups:
@@ -382,13 +407,24 @@ def evaluate_iff(
             group_of[member] = group
     movement_of: dict[str, Side | None] = {}
     own = {
-        cid: _evaluate_one(context, c, group_of.get(cid), movement_of, ownship)
+        cid: _evaluate_one(
+            context,
+            c,
+            group_of.get(cid),
+            movement_of,
+            ownship,
+            (pilot_set or {}).get(cid),
+        )
         for cid, c in by_id.items()
     }
 
     result: dict[str, IffBelief] = {}
     for cid in by_id:
         maybe_group = group_of.get(cid)
+        pilot_belief = own[cid]
+        if pilot_belief is not None and pilot_belief.pilot_set:
+            result[cid] = pilot_belief
+            continue
         if maybe_group is None:
             belief = own[cid]
             if belief is not None:

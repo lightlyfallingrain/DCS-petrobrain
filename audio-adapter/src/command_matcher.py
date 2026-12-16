@@ -100,6 +100,7 @@ from vocabulary import (
     _RANGE_NUMBER_WORDS,
     _RANGE_UNIT_WORDS,
     _WORD_REPAIR_FLOOR,
+    IDENTIFICATION_NOUNS,
     PHRASES,
     SEPARATION_MIN,
     TOKENS,
@@ -109,6 +110,7 @@ from vocabulary import (
     parse_bearing,
     parse_clock,
     parse_descriptor,
+    parse_identification,
     parse_range_km,
     parse_referent,
     parse_relative_word,
@@ -388,6 +390,11 @@ _WHERE_SLOT_NAMES: tuple[str, ...] = ("clock", "sector", "relative")
 #: *selecting*, matching the user's own worked example ("target that" is
 #: the thing just described, not yet attacked).
 _SELECT_TARGET_VERBS: tuple[str, ...] = ("select", "set", "target")
+
+#: `set identification`'s verb (BL-B12 Stage 8), fuzzy-matched like the
+#: others; the branch also needs an `IDENTIFICATION_NOUNS` word, which is
+#: what keeps "set target ..." and "set speed ..." out of it.
+_SET_IDENTIFICATION_VERB = "set"
 
 #: `step`'s own verb (`plans/attack-run/plan.md` Decision 6), fuzzy-
 #: matched for the same reason every other slotted token's verb is.
@@ -821,6 +828,32 @@ def _parse_select_slots(text: str) -> dict[str, int | str] | None:
     if parse_referent(text):
         slots["referent"] = True
     return slots if slots else None
+
+
+def _parse_identification_slots(text: str) -> dict[str, int | str] | None:
+    """`set identification <what> <where> is friendly|enemy|neutral`
+    (BL-B12 Stage 8). `None` when no identification noun is heard (not
+    this command -- fall through); otherwise a dict that carries the
+    `identification` verdict only when exactly one was heard, so the
+    body-layer handler can answer "say again" for a missing verdict
+    rather than the phrase table guessing another token. What/where are
+    `follow`'s own slots (`descriptor`/`clock`/`referent`)."""
+    words = normalize_for_match(text).split()
+    if not any(noun in words for noun in IDENTIFICATION_NOUNS):
+        return None
+    slots: dict[str, int | str] = {}
+    identification = parse_identification(text)
+    if identification is not None:
+        slots["identification"] = identification
+    descriptor = parse_descriptor(text)
+    if descriptor is not None:
+        slots["descriptor"] = descriptor
+    clock = parse_clock(text)
+    if clock is not None:
+        slots["clock"] = clock
+    if parse_referent(text):
+        slots["referent"] = True
+    return slots
 
 
 def _parse_step_slots(text: str) -> dict[str, int | str] | None:
@@ -1260,6 +1293,23 @@ def _match_legacy(
                 return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
             return MatchResult(
                 token="report", match_ratio=1.0, verb_anchored=True, slots=report_slots
+            )
+
+    # `set identification ...` (BL-B12 Stage 8), ahead of `select
+    # target`: both take the verb "set", and the identification noun is
+    # what tells them apart (`_parse_identification_slots` returns `None`
+    # without it, so "set target ..." falls through unchanged).
+    if (
+        difflib.SequenceMatcher(None, verb, _SET_IDENTIFICATION_VERB).ratio()
+        >= VERB_FLOOR
+    ):
+        identification_slots = _parse_identification_slots(text)
+        if identification_slots is not None:
+            return MatchResult(
+                token="set_identification",
+                match_ratio=1.0,
+                verb_anchored=True,
+                slots=identification_slots,
             )
 
     # `select target`/`set target` (`plans/attack-run/plan.md` Decision

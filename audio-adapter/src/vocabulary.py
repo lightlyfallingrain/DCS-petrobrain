@@ -190,6 +190,12 @@ VOICE_ONLY_TOKENS: tuple[str, ...] = (
         # weapon slot (`parse_weapon` below) that nothing on the body-
         # layer side reads yet (Decision 15: accepted, not required).
         "engage",
+        # `set identification <what> <where> is friendly|enemy|neutral`
+        # (BL-B12 Stage 8, `plans/bl-b12-iff/plan.md`; user, round 1, Q4)
+        # -- the pilot sets a contact's side. The what/where slots are
+        # `follow`'s (`descriptor`/`clock`/`referent`), the verdict is
+        # `parse_identification` below; parsed, never enumerated.
+        "set_identification",
         # `disengage` / `stop attack` / `abort` (Decision 2) -- a plain,
         # slot-free phrase, like `drop_target`.
         "disengage",
@@ -636,6 +642,12 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # the plan's Stage 5 wiring actually dispatches; the `attack`
     # synonym is flagged here rather than silently dropped.
     "engage": ("engage", "engage target"),
+    # BL-B12 Stage 8 -- recogniser bias hints only, one per verdict word.
+    "set_identification": (
+        "set identification armor two o'clock is enemy",
+        "set identification that is friendly",
+        "set identification truck ten o'clock is neutral",
+    ),
     # `disengage` / `stop attack` / `abort` (Decision 2) -- a plain,
     # slot-free phrase, matching `drop_target`'s own posture.
     "disengage": ("disengage", "stop attack", "abort"),
@@ -1370,6 +1382,26 @@ def parse_band(text: str) -> str | None:
 #: matching gain, and both words carry real meaning here, the referent
 #: itself.
 REFERENT_WORDS: tuple[str, ...] = ("it", "that")
+
+
+#: BL-B12 Stage 8: the verdicts the pilot can set (user, round 1, Q4:
+#: *"set identification, <what> <where> is friendly/enemy/neutral"*).
+#: Hand-synced with body-layer's `belief.iff.Verdict` (module
+#: independence); "hostile" is Petrovich's own judgement, not settable.
+IDENTIFICATION_WORDS: tuple[str, ...] = ("friendly", "enemy", "neutral")
+
+#: The words that commit a transcript to `set identification` -- the
+#: noun the pilot says, plus the short forms a recogniser may write.
+IDENTIFICATION_NOUNS: tuple[str, ...] = ("identification", "identity", "ident", "id")
+
+
+def parse_identification(text: str) -> str | None:
+    """The verdict slot -- the `IDENTIFICATION_WORDS` member heard, or
+    `None` when none or more than one is (a detected recognition error,
+    not a pick)."""
+    words = set(normalize_for_match(text).split())
+    heard = [word for word in IDENTIFICATION_WORDS if word in words]
+    return heard[0] if len(heard) == 1 else None
 
 
 def parse_referent(text: str) -> bool:
