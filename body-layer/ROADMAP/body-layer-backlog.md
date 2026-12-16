@@ -50,7 +50,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B9]] — F10 Watch Nearest reply in contact-report format
 - [[BL-B10]] — Movement detection
 - [[BL-B11]] — Threat-based report prioritisation
-- [[BL-B12]] — Coalition/IFF for contact reports
+- [[BL-B12]] — Coalition/IFF for contact reports (opened 2026-12-16, explore done, `feature/bl-b12-iff`)
 - [[BL-B13]] — Own perception end-to-end, dropping DCS ambient detection
 - [[BL-B14]] — Contact report fine tuning
 - [[BL-B15]] — Petrovich's voice has no character
