@@ -122,3 +122,48 @@ it. Read the containing handlers whole: key validation still first, response unc
 either way, so a scanner learns nothing). The new test checks that our own mission is unaffected;
 it cannot see the closure-local set directly, so the growth itself is covered by reading, not by a
 test — stated plainly. Verdict stays APPROVED.
+
+---
+
+## Round 6 — second batch, Stages 3, 7, 8, 9 (2026-12-16)
+
+Performed by the main loop under `/non-agentic-workflow` — **self-review** of code the same session
+wrote, from `git diff main..c155f8ca` and `plan.md` as written. Mitigations: checklist walked item
+by item; the two absence tests (enemy↔hostile silent, no update after the pilot's side) were
+mutated red and restored by checksum; the STT prompt was checked by calling `recognised_words()` /
+`to_prompt()`; the ledger and invariant scripts were run.
+
+### Review Summary
+Scope matches the plan's Stages 3, 7, 8, 9. Hostile is a flag on an enemy verdict (Q4: changes
+silent, update key unchanged); believed enemy joins the exact-location clause without changing the
+glass order; the voice override follows the Co-moving Fields table (pilot side wins, merge rule,
+reset via `__init__`, readback is the announcement, contrary cue once); the free text is rewritten
+by the model and admitted only through a written-reference check and the same parser. No new
+behaviour constant (MI's `MAX_ENTRIES_PER_BOX`/`MAX_ENTRY_CHARS` are protocol bounds). No DCS truth
+read. Spoken words `identification`/`friendly`/`enemy`/`neutral` are in `recognised_words()` and the
+prompt. Invariant check: one FAIL, a docstring in `raster-chart-viewer/…/sheets.py` this branch does
+not touch (pre-existing false positive). Ledger: U7 (readback) built in Stage 8; U1–U10 are in
+the plan's answered section, read by hand.
+
+### Required Fixes
+1. **A Send can be stored after lift-off.** `server._write_areas` checks `airborne` once, then
+   waits for the model (up to the client's 120 s timeout). Lift-off during that wait →
+   the document is saved after body-layer's final fetch, so the page shows areas Petrovich never
+   received, against "Airborne — areas locked". Re-check after the read and answer `409`; test it.
+2. **Stale docstrings next to changed code.** `optic_policy._glass_can_improve` ("a watched contact
+   whose exact-location gain…") and `choose_glass_look` (bucket 2 "whose `watched`/`location_gain_m`
+   qualifies it") now also admit a believed enemy.
+
+### Optional Refinements
+- The contradiction line's wording (*"Check identification, … looks enemy."*) is a first cut; ask
+  the user at the boundary.
+- `_cue_in_reach`'s `alt_min_m` clause has no test: every envelope in `threat_envelopes.json` has
+  `alt_min_m = 0`, so no data row can exercise it.
+- `identity`/`ident` are matched but not in the prompt (alternatives for a misheard noun, not words
+  to bias toward) — fine as is.
+
+### Verdict
+NEEDS REVISION (two small fixes).
+
+### Review Confidence
+Full read of the diff (21 files).
