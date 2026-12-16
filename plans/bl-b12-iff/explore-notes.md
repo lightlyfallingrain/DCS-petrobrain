@@ -210,6 +210,28 @@ Shown: a mock "Areas" card (frontline points, friendly side, enemy squares/polyg
 - **Nothing given → no front, no areas, silent** (peace-time missions are normal).
 - **In-flight changes: later.**
 
+## Round 7 — 2026-12-16, verbatim
+
+Shown: a mock of the brief page's top box (frontline / friendly / enemy areas / enemy units at /
+neutral, Send).
+
+> *1 - separate "known enemy locations" and "enemy area". First is know to contain units, latter
+>   is suspected to contain units.*
+> *2 - no, only what player specifies*
+> *3 - fixed + extra box that model will read and analyze if user enters text*
+> *4 - what are the questions that console asks? Explore this with me before starting.*
+> *5 - on ground*
+
+### Reading (main loop, not yet confirmed)
+
+- **Two enemy kinds:** *known enemy locations* (known to contain units → a contact there is plain
+  "enemy", the twin of a briefed friendly circle) and *enemy areas* (suspected → area token only).
+- **No inference between areas**: a gap the player did not cover has no area.
+- **Input:** fixed boxes per kind, **plus** one free-text box the model reads and turns into the
+  same kinds when the player writes in it.
+- **Console questions:** to be explored (round 8) before any build.
+- **Send accepted on the ground only.**
+
 ## State at the end of the conversation (rounds 1–4; superseded on area sources by round 5)
 
 Explore complete (no speculative questions left). Next: goal-aligner with these notes, then
