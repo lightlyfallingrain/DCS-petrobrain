@@ -48,3 +48,61 @@ scale.md`; belief contacts are far fewer — what he has seen). Budget: body-lay
 
 ### Verdict
 APPROVED — MONITOR (the 150-contact worst case above; mitigations built and tested).
+
+---
+
+## Second batch
+
+### Performance Review
+Batch: Stages 7, 9, 8, 3 · `main` `de443593` .. `97f1fc97`.
+Self-review by the main loop (`/non-agentic-workflow`), again by **measurement**: `bench_iff2.py`
+(scratchpad, not committed) — the first batch's heavy picture (11-point front, 30 snail squares,
+5 known-enemy circles), n contacts in groups of 5 **clustered within 200 m** (OP_SPAAG, half of
+them TYPE-level names so `envelope_for` takes `_match_type_row`'s row scan), ownship at 100 m AGL
+among them, one pilot-set side per 10 contacts. **Can-this-fail probe asserted before timing**:
+enough enemy verdicts, ≥ 1 hostile, every pilot side present. It failed three times while the
+scenario was wrong (groups spread over 16 km straddle borders → no verdicts, so the hostile path
+never ran; no group within the 2.4 km SPAAG reach) — the numbers below are from the run where it
+passed.
+
+### Findings
+
+#### Hostile cue, per enemy contact per poll (`iff._cue_in_reach` → `threat.envelope_for`)
+- **Location:** `_evaluate_one`, every contact with an enemy verdict, every 1 s poll.
+- **Measured:** `_cue_hostile` alone **1.5 ms per poll at 565 contacts** (half TYPE-level).
+  Whole `evaluate_iff` with ownship + pilot sides: 4.0 / 7.6 / 55 ms at n = 50 / 150 / 565,
+  against 4.1 / 10.0 / 71 ms without — the difference is noise and the pilot path's early
+  `continue`, not a cost.
+- **Action:** none.
+
+#### Contradiction line (`CalloutScheduler._iff_contradiction`)
+- **Location:** every scheduler tick that is not busy.
+- **Risk:** one pass over `iff_facts` (dict lookups); `describe_contact` per group member only until
+  the line is told once per (group, side, cue). Same shape as `_iff_update`.
+- **Action:** none.
+
+#### Believed-enemy looks (Stage 9)
+- One bool on `LookTarget`, read in `_glass_can_improve`. No new per-poll work. Whether it spends
+  more glass time on enemies is behaviour (Reviewer's).
+- **Action:** none.
+
+#### Send waits for the model (Stage 3, `server._write_areas` → `RunManager.read_free_text`)
+- **Location:** `PUT …/edits/areas`, a pilot action on the ground, not a loop. Only that request's
+  thread waits (ThreadingHTTPServer); body-layer's areas poll and every other route are unaffected.
+  An unchanged text reuses the stored reading (no model call).
+- **Risk:** the call bypasses `RunManager`'s run queue, but Ollama serialises generation, so a
+  Send pressed **while a mission reading is still running on the same daemon** waits behind it —
+  up to the client's 120 s socket timeout (`_DEFAULT_TIMEOUT_S`), then shows "not read". The same
+  queue effect is recorded for brain-layer
+  (`.claude/agent-memory/performance-reviewer/project_ollama_deliberation_chained_drops.md`).
+- **Action:** MONITOR — on the ground, the pilot sees "Sending… (reading your text)", and a re-Send
+  after the reading finishes works. The timeout's misleading reason is passed to the Reviewer
+  (`security-review.md`, second batch, "Passed to Reviewer").
+
+#### Reference check on the model's answer (`free_text_areas._written`)
+- Measured with adversarial output (100 entries of 400 chars vs a 4000-char note): **9–14 ms**.
+  The look-behind pins every match to a word start, so no quadratic scan.
+- **Action:** none.
+
+### Verdict
+APPROVED — MONITOR (Send behind a running reading; first batch's 150-contact MONITOR unchanged).

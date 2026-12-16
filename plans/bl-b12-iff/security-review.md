@@ -28,3 +28,52 @@ round 5).
 
 ### Required Fixes (if any)
 None outstanding.
+
+---
+
+## Security Deep Analysis: BL-B12 second batch (Stages 7, 9, 8, 3)
+
+Batch: Stages 7, 9, 8, 3 · `main` `de443593` .. `97f1fc97`.
+Mode 2, performed by the main loop under `/non-agentic-workflow` — **self-review**, from the diff
+`de443593..97f1fc97` read fresh, not from memory of writing it. Threat model as above.
+
+### Dependency Status
+No dependency change (the diff touches no `pyproject.toml`/requirements).
+
+### Code Findings
+
+| File:Line | Pattern | Assessment | Action Required |
+|---|---|---|---|
+| `mission-interpreter/src/synth/free_text_areas.py` `read_free_text` | **LLM prompt injection** — pilot's note (LAN page input, ≤ 4000 chars) as the user message | The model has no tools and no side effects; its answer is treated as untrusted: `chat_json` guarantees a JSON object; per box only strings, ≤ 20 entries × 400 chars; every grid reference must be written in the note (`_written`); survivors go through `parse_box` (caps, finite checks) like typed input. A hijacked model can at most re-arrange references the note already contains. | None |
+| `free_text_areas._written`, `_SHAPE_RE` | regex over model output | Escaped literals joined by `\s*` (whitespace cannot match a literal), look-behind pins matches to word starts: linear. Measured worst case 9–14 ms (`performance.md`). `_SHAPE_RE` over ≤ 400 chars. No ReDoS. | None |
+| `mission-interpreter/static/index.html` `renderQuestionsBox` | model output into the DOM | "read as"/refusal lines through `el(…, {text})` (`textContent`); no `innerHTML`. | None |
+| `service/server.py` `_write_areas` → `_read_free_text` | model call on a LAN write route | Key validated and `404` without a stored mission **before** any model call; `409` once airborne, re-checked after the call; body cap 64 KiB unchanged. | None |
+| `server._prior_free_text` | reuse of stored model answer | Reads only the server's own stored document (the route stores `compile_areas` output, never the client's body); types re-checked; re-parsed by `parse_box` on reuse. | None |
+| `server._write_areas` model call outside `RunManager`'s queue | resource use from LAN | Each Send with a *new* text holds one request thread for up to 120 s; reading runs are queued, this is not. Needs a stored-mission key; Ollama serialises generation, so the cost is wait time, not memory; per-request threads are a pre-existing property of every slow route. Risk block below. | Low — user's call |
+| `audio-adapter` `parse_identification`, `command_matcher._parse_identification_slots` | new voice slot | Word-set membership only; verdict is one of three literals. | None |
+| `body-layer` `CrewConsole._handle_set_identification` | slot → state | Verdict re-checked against the three literals before `ContactStore.pilot_iff` is written; ids come from the store's own resolvers, not the wire. `pilot_iff` grows only by voice commands, mission-scoped. | None |
+| `body-layer` `iff._cue_in_reach` | float arithmetic | `range_m` result `math.isfinite`-checked; ownship from the existing telemetry parse. | None |
+
+**Finding (low):** a Send with a new free text calls the model outside the reading queue.
+**Location:** `mission-interpreter/src/service/server.py` `_write_areas` → `RunManager.read_free_text`.
+**Probability:** low — a LAN machine would need a stored mission key and to keep sending changing
+text; per project rule, a valid request from LAN is not itself a threat.
+**Impact:** low — slow Sends and a busy Ollama while it lasts; no code execution, no data exposure,
+bounded per request (64 KiB body, 120 s timeout).
+**Recommended action:** (A) accept.
+Options: (A) Ignore — document acceptance · (B) backlog · (C) fix now (one lock so only one
+free-text read runs at a time) · (D) stop.
+**Not filed, intentionally** — pending the user's choice; filed under MI's `ROADMAP/` if (B).
+
+### Passed to Reviewer
+- Group mates inherit `pilot_set=True` and the named member's `contradicted_by` through the group's
+  `min(...)` (basis `"pilot"` sorts before `"type"`), so a contact the pilot never named (one that
+  joined the group after the command) reads as pilot-set — `iff.evaluate_iff`.
+- The page's "✓ read as …" lists every model entry even when `parse_box` refused the whole box for
+  > 4000 chars (that refusal's text is `text[:60]`, not an entry, so the `refused` set misses it);
+  20 × 400 chars allows 8000 — `service/areas.py` `compile_areas`.
+- A model timeout behind a running reading surfaces as "not read: the model is not running"
+  (`TimeoutError` is an `OSError` → `OllamaUnavailableError`) — `runs._free_text_reason`.
+
+### Verdict
+APPROVED — one low-risk finding for the user to decide (above); nothing blocking.
