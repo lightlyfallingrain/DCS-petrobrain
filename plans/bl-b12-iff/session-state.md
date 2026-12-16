@@ -7,15 +7,18 @@ Branch: `feature/bl-b12-iff` · worktree `/Users/sg/Code/DCS-petrobrain-bl-b12-i
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | **done** — Amendments 1–2, plan check ALIGNED, all U answered; boundary reached, awaiting go for segment 2 | explore-notes.md (rounds 1–8), alignment.md (goal check + 2 plan checks), plan.md, `body-layer/ROADMAP/BL-B163.md` |
-| 2 Implement/Debug + review | in progress — Stage 1 (1a–1d) and Stage 2 committed (MI suite 590 passed); next Stage 4 (body-layer); no implementation.md/review.md yet | commits 5a3e4e4c, 11d5c6e8, 6ef2d210, 4632b247, ad9b8282 |
+| 2 Implement/Debug + review | **done** — first batch Stages 1, 2, 4, 5, 6 built; review round 2 APPROVED (self-review); boundary reached, awaiting go for segment 3 | implementation.md, review.md, BL-B164 filed |
 | 3 Perf + security | not started | — |
 | 4 DoD + merge | not started | — |
 
 ## Next action
-Segment 2, Implementer: Stage 4 (body-layer: POST `/missions/{key}/airborne` at every lift-off
-instead of finish-without-answers; poll `GET /missions/{key}/edits/areas?since=n` while on the
-ground; drop `say_questions`; full MI run on hot ground starts), then Stages 5, 6. Then write
-`implementation.md`, Reviewer → `review.md`.
+Segment 3 for the first batch (Stages 1, 2, 4, 5, 6): read `.claude/agents/performance-reviewer.md`
+→ `performance.md` (watch: `evaluate_iff` runs every poll over all contacts; `border_distance_m`
+probes area_at per segment — only on moving-armour and at report time), then
+`.claude/agents/security.md` Mode 2 → `security.md` (new LAN endpoints: `PUT edits/areas`,
+`POST airborne`, `POST draw-areas`; parsing of untrusted boxes; MI reads the stored `.miz` on Send).
+Then segment 4 (DoD + merge), OR the user may choose to build the second batch (Stages 3, 7, 8, 9)
+first — ask.
 
 MI wire shape body-layer reads: `edits.picture = {"frontlines":[{"points":[[x,z],…],
 "friendly_side":"left|right|null","text"}], "areas":[{"kind":"friendly|enemy|known_enemy|neutral",
