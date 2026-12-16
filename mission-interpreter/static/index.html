@@ -1612,7 +1612,7 @@ function renderQuestionsBox(page) {
   var questions = page.area_questions || { drawn_areas: [], drawn_lines: [] };
 
   var sec = el("div", { class: "sec qbox" });
-  sec.appendChild(el("h2", { text: "Questions for Petrovich" }));
+  sec.appendChild(el("h2", { text: "Questions for Player" }));
   sec.appendChild(el("p", { class: "note", text:
     "One entry per line. A point is always its centre: line(p, p, …) for the front; " +
     "a snail square, area(square, …) or polygon(p, p, p) for an area." }));

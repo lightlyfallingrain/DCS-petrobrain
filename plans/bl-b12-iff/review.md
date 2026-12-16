@@ -92,3 +92,9 @@ row is a known deviation carried to the DoD report.
 ### Review Confidence
 
 Full read of the two fixed functions; self-review as stated at the top.
+
+## Round 3 — 2026-12-16, user desk check
+
+User: *"`Questions for Petrovich` -> "Questions for Player" otherwise the form looks ok."* Card
+title changed in `static/index.html` (one string, no logic). Re-checked: no other occurrence in
+code or tests. Verdict stays APPROVED.
