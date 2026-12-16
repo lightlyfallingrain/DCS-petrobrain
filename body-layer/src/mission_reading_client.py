@@ -54,7 +54,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from aircraft_client import AircraftLayerClient, AircraftLayerError
-from belief.briefing import RouteResultInput, StatusResultInput
+from belief.area_picture import parse_area_picture
+from belief.briefing import AreasResultInput, RouteResultInput, StatusResultInput
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +83,7 @@ _TERMINAL_STATES = frozenset({"done", "failed", "cancelled"})
 class MissionInterpreterError(RuntimeError):
     """Raised internally, inside this client's own background workers, on
     a transport/parse failure talking to the MI service -- never raised to
-    a caller of `ensure_route`/`request_full`/`finish_without_answers`/
+    a caller of `ensure_route`/`request_full`/`fetch_areas`/`mark_airborne`/
     `cancel` (all fire-and-forget); caught and turned into an `error`
     field on the deposited result instead, same posture `belief.
     brain_client.BrainLayerError` already has for its own background
@@ -99,6 +100,8 @@ class ClientResults:
 
     route: RouteResultInput | None = None
     status: StatusResultInput | None = None
+    #: BL-B12: the newest areas result (highest revision) this interval.
+    areas: AreasResultInput | None = None
 
 
 def _parse_plain_route(raw: object) -> tuple[tuple[int, float, float], ...]:
@@ -157,12 +160,12 @@ class MissionInterpreterClient:
     #: a mismatch means a later `request_full`/`cancel` has superseded it,
     #: so it exits without depositing anything more (module docstring).
     _status_generation: int = field(default=0, repr=False)
-    _finish_requested: set[int] = field(default_factory=set, repr=False)
     _cancel_requested: set[int] = field(default_factory=set, repr=False)
     _results_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
-    _results: deque[RouteResultInput | StatusResultInput] = field(
+    _results: deque[RouteResultInput | StatusResultInput | AreasResultInput] = field(
         default_factory=deque, repr=False
     )
+    _areas_worker: threading.Thread | None = field(default=None, repr=False)
 
     # -- public, fire-and-forget -----------------------------------------
 
@@ -209,18 +212,27 @@ class MissionInterpreterClient:
             self._status_worker = worker
             worker.start()
 
-    def finish_without_answers(self, key: str) -> None:
-        """Marks the currently-tracked run for `key` (if any) to be told
-        `finish-without-answers` at its own next poll iteration. A no-op
-        if no worker is currently tracking `key` -- `belief.briefing`
-        only ever calls this while its own `BriefingState.phase ==
-        "running"`, which implies a `request_full` was already issued for
-        this key, but a worker that has already reached a terminal state
-        (and exited) between that and this call is a race this method
-        tolerates silently, same posture as `cancel` below."""
+    def fetch_areas(self, key: str, since: int) -> None:
+        """BL-B12: fetch the pilot's areas for `key` newer than revision
+        `since` on a short-lived thread; a no-op while one is in flight.
+        Never blocks."""
+        self._start_areas(key, since, airborne=False)
+
+    def mark_airborne(self, key: str, since: int) -> None:
+        """BL-B12 lift-off: tell MI `key` is airborne (the questions box
+        locks), then fetch the areas one last time. Never blocks."""
+        self._start_areas(key, since, airborne=True)
+
+    def _start_areas(self, key: str, since: int, *, airborne: bool) -> None:
         with self._lock:
-            if self._status_key == key:
-                self._finish_requested.add(self._status_generation)
+            busy = self._areas_worker is not None and self._areas_worker.is_alive()
+            if busy and not airborne:
+                return
+            worker = threading.Thread(
+                target=self._fetch_areas, args=(key, since, airborne), daemon=True
+            )
+            self._areas_worker = worker
+            worker.start()
 
     def cancel(self, key: str) -> None:
         """Marks any currently-tracked run for `key` to stop polling, and
@@ -246,16 +258,22 @@ class MissionInterpreterClient:
             self._results.clear()
         route: RouteResultInput | None = None
         status: StatusResultInput | None = None
+        areas: AreasResultInput | None = None
         for item in items:
             if isinstance(item, RouteResultInput):
                 route = item
+            elif isinstance(item, AreasResultInput):
+                if areas is None or item.revision > areas.revision:
+                    areas = item
             else:
                 status = item
-        return ClientResults(route=route, status=status)
+        return ClientResults(route=route, status=status, areas=areas)
 
     # -- background workers ----------------------------------------------
 
-    def _deposit(self, item: RouteResultInput | StatusResultInput) -> None:
+    def _deposit(
+        self, item: RouteResultInput | StatusResultInput | AreasResultInput
+    ) -> None:
         with self._results_lock:
             self._results.append(item)
 
@@ -323,19 +341,14 @@ class MissionInterpreterClient:
                 )
             )
             return
-        finish_sent = False
         while True:
             with self._lock:
                 if generation != self._status_generation:
                     return
                 should_cancel = generation in self._cancel_requested
-                should_finish = generation in self._finish_requested
             if should_cancel:
                 self._post_cancel_best_effort(key)
                 return
-            if should_finish and not finish_sent:
-                self._post_finish_without_answers(key)
-                finish_sent = True
             try:
                 result = self._get_reading(key)
             except MissionInterpreterError as exc:
@@ -413,15 +426,41 @@ class MissionInterpreterClient:
     def _post_full(self, key: str) -> None:
         self._post_empty(f"/readings/{urllib.parse.quote(key)}/full")
 
-    def _post_finish_without_answers(self, key: str) -> None:
+    def _fetch_areas(self, key: str, since: int, airborne: bool) -> None:
+        """BL-B12: optionally tell MI the key is airborne first (so the
+        last fetch sees the last Send), then `GET .../edits/areas?since=`
+        and deposit the parsed picture when it changed. Failures are
+        logged; the next poll asks again."""
+        quoted = urllib.parse.quote(key)
+        if airborne:
+            try:
+                self._post_empty(f"/missions/{quoted}/airborne")
+            except MissionInterpreterError:
+                logger.warning("airborne POST failed for key %s (continuing)", key)
+        url = f"{self.base_url}/missions/{quoted}/edits/areas?since={since}"
         try:
-            self._post_empty(
-                f"/readings/{urllib.parse.quote(key)}/finish-without-answers"
+            with urllib.request.urlopen(
+                url, timeout=self.request_timeout_s
+            ) as response:
+                body = self._parse_json_object(response.read(), url)
+        except (urllib.error.URLError, OSError, MissionInterpreterError) as exc:
+            logger.warning("areas fetch failed for key %s: %s", key, exc)
+            return
+        revision = body.get("revision")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+            logger.warning("areas for key %s: bad revision %r", key, revision)
+            return
+        if "edits" not in body or revision <= since:
+            return
+        edits = body["edits"]
+        try:
+            picture = parse_area_picture(
+                edits.get("picture") if isinstance(edits, dict) else None
             )
-        except MissionInterpreterError:
-            logger.warning(
-                "finish-without-answers POST failed for key %s (continuing)", key
-            )
+        except ValueError as exc:
+            logger.warning("areas for key %s refused: %s", key, exc)
+            return
+        self._deposit(AreasResultInput(key=key, revision=revision, picture=picture))
 
     def _post_cancel_best_effort(self, key: str) -> None:
         try:

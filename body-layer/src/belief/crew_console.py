@@ -1418,7 +1418,7 @@ COMMAND_RESET_STALE_LINE: Final[str] = "System error, aircraft scripts out of da
 #: freely)" -- the three proactive briefing-status lines, each held
 #: (never dropped) while the SPU-8 intercom is closed, `silenced` is on,
 #: or the channel is modeled busy (`drain_briefing_ready`/`drain_
-#: briefing_questions`/`drain_briefing_unable`'s own shared gating), and
+#: briefing_unable`'s own shared gating), and
 #: spoken at most once per mission -- same deferral `CONFIG_ERROR_LINE`
 #: already uses, plus the channel-clear check neither that line nor any
 #: of the other one-shot system lines above needs ("when nothing else is
@@ -1427,7 +1427,6 @@ COMMAND_RESET_STALE_LINE: Final[str] = "System error, aircraft scripts out of da
 #: _UNABLE_TEMPLATES["NO_BRIEFING_YET"]`, the `briefing` rule's own fixed
 #: `unable(...)` reply, not a proactive one-shot.
 BRIEFING_READY_LINE: Final[str] = "Briefing ready."
-MISSION_QUESTIONS_LINE: Final[str] = "Mission questions, commander."
 UNABLE_BRIEFING_LINE: Final[str] = "Unable briefing."
 #: `[[BL-B143]]` (`plans/waypoints/plan.md`, amendment 4) -- spoken once
 #: after the brief page's "Send to Petrovich" has replaced his waypoints,
@@ -2348,7 +2347,6 @@ class CrewConsole:
     #: mission's own transitions, never from whatever the previous
     #: mission left pending.
     briefing_ready_pending: bool = field(default=False, repr=False)
-    briefing_questions_pending: bool = field(default=False, repr=False)
     briefing_unable_pending: bool = field(default=False, repr=False)
     #: `[[BL-B143]]` -- set by the waypoint listener thread after MI's Send
     #: (a single bool store), drained by `drain_waypoints_received` on the
@@ -2847,18 +2845,6 @@ class CrewConsole:
             line=BRIEFING_READY_LINE,
         ):
             self.briefing_ready_pending = False
-
-    def drain_briefing_questions(self, now_sim: float, *, intercom_open: bool) -> None:
-        """Speaks `MISSION_QUESTIONS_LINE` the first poll `self.briefing_
-        questions_pending` and every gate in `_drain_briefing_line`
-        passes."""
-        if self._drain_briefing_line(
-            now_sim,
-            intercom_open=intercom_open,
-            pending=self.briefing_questions_pending,
-            line=MISSION_QUESTIONS_LINE,
-        ):
-            self.briefing_questions_pending = False
 
     def drain_briefing_unable(self, now_sim: float, *, intercom_open: bool) -> None:
         """Speaks `UNABLE_BRIEFING_LINE` the first poll `self.briefing_

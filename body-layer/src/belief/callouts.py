@@ -260,6 +260,7 @@ from belief.speech import (
     group_membership_state,
     render_contact_report,
     render_group_disclosure,
+    render_iff_update,
     route_event,
 )
 from belief.tools import acknowledge_event, describe_contact
@@ -875,6 +876,13 @@ class CalloutScheduler:
     #: against `WATCH_REPORT_MIN_GAP_S` in `tick` below. Absent-not-null:
     #: no entry means "never spoken yet."
     _last_spoken_sim: dict[str, float] = field(default_factory=dict, repr=False)
+    #: BL-B12: the verdict last told for each reported group (by group id)
+    #: or lone contact (by contact id) -- `None` when it was reported with
+    #: no verdict. A later different verdict is told once as an update
+    #: (U6); one that is lost is not announced.
+    _told_iff: dict[str, tuple[str, str] | None] = field(
+        default_factory=dict, repr=False
+    )
     #: `plans/group-reporting/plan.md` Stage 1 -- per-contact rendered-
     #: signature gating for `CONTACT_DETECTED`/`CONTACT_REACQUIRED`
     #: (see `_render_event`'s singleton branch): the exact text `render_
@@ -1049,6 +1057,60 @@ class CalloutScheduler:
             self._last_spoken_signature[event.contact_id] = speech.text
         return speech.text
 
+    def _iff_update(
+        self, store: ContactStore, now_sim: float, enrichment: EnrichmentContext | None
+    ) -> str | None:
+        """BL-B12 Stage 6: the first reported group or lone contact whose
+        verdict now differs from the one told, as *"Update, <what> <where>
+        is <IFF>."*. Enemy and hostile are one verdict here (Q4: nothing is
+        said on enemy/hostile transitions)."""
+        if enrichment is None or not self._told_iff:
+            return None
+        groups = {group.id: group for group in store.groups}
+        for key, told in list(self._told_iff.items()):
+            group = groups.get(key)
+            if group is not None:
+                member_ids = sorted(group.member_contact_ids)
+            elif store.contact(key) is not None:
+                member_ids = [key]
+            else:
+                continue
+            current = _iff_key(enrichment, member_ids[0])
+            if current is None or current == told:
+                continue
+            nearest: dict[str, object] | None = None
+            nearest_range = math.inf
+            for member_id in member_ids:
+                result = describe_contact(
+                    store, member_id, now_sim, enrichment=enrichment
+                )
+                if result is None:
+                    continue
+                relative_now = result["facts"].get("relative_now")
+                range_m = (
+                    relative_now.get("range_m")
+                    if isinstance(relative_now, dict)
+                    else None
+                )
+                if isinstance(range_m, float) and range_m < nearest_range:
+                    nearest, nearest_range = result["facts"], range_m
+            speech = render_iff_update(nearest) if nearest is not None else None
+            if speech is None:
+                continue
+            self._told_iff[key] = current
+            self.busy_until_sim = (
+                now_sim
+                + estimate_speech_duration_s(speech.text)
+                + INTER_UTTERANCE_GAP_S
+            )
+            self.last_spoken_mention = (
+                Mention(kind="group", id=key, t_sim=now_sim)
+                if group is not None
+                else Mention(kind="contact", id=key, t_sim=now_sim)
+            )
+            return speech.text
+        return None
+
     def tick(
         self,
         store: ContactStore,
@@ -1096,6 +1158,10 @@ class CalloutScheduler:
         self.last_spoken_mention = None
         if now_sim < self.busy_until_sim:
             return []
+        if not hold_routine:
+            update = self._iff_update(store, now_sim, enrichment)
+            if update is not None:
+                return [update]
 
         live: list[Event] = []
         #: Per-tick memo of `group_callout_member_id` -- one lookup per
@@ -1454,6 +1520,9 @@ class CalloutScheduler:
                     ):
                         acknowledge_event(store, member_event.id)
                 text = speech.text
+                self._told_iff[candidate.id] = _iff_key(
+                    enrichment, next(iter(candidate.member_contact_ids), None)
+                )
                 # `[[BL-B102]]` -- the group itself is the subject, not
                 # any one member; `resolve_referent`'s own group-reduction
                 # step is what turns this into a single contact id later.
@@ -1467,6 +1536,10 @@ class CalloutScheduler:
                     continue
                 if candidate.kind in _WATCHED_ONLY_KINDS:
                     self._last_spoken_sim[candidate.contact_id] = now_sim
+                if candidate.kind in (CONTACT_DETECTED, CONTACT_REACQUIRED):
+                    self._told_iff[candidate.contact_id] = _iff_key(
+                        enrichment, candidate.contact_id
+                    )
                 if candidate.kind == CONTACT_REACQUIRED:
                     # `plans/expected-area-look/plan.md` Stage 3b --
                     # "Suppress RELOCATED when REACQUIRED is spoken in
@@ -1493,3 +1566,15 @@ class CalloutScheduler:
             return [text]
 
         return []
+
+
+def _iff_key(
+    enrichment: EnrichmentContext | None, contact_id: str | None
+) -> tuple[str, str] | None:
+    """`(verdict, strength)` for `contact_id` from this poll's IFF facts."""
+    if enrichment is None or contact_id is None:
+        return None
+    iff = enrichment.iff_facts.get(contact_id)
+    if iff is None:
+        return None
+    return (str(iff.get("verdict")), str(iff.get("strength")))

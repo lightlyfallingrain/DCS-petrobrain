@@ -100,9 +100,9 @@ class ImportantLocation:
 
 @dataclass(frozen=True, slots=True)
 class PlayerAnswer:
-    """One player answer to a MI-5 `player_intent.questions.Question`,
-    collected by `player_intent.console.PlayerIntentConsole` (MI-5 --
-    `plans/mi5-player-questions/plan.md`).
+    """One player answer to a MI-5 question (`plans/mi5-player-questions/
+    plan.md`). **Nothing produces these since BL-B12 retired the console**
+    (2026-12-16); kept so stored readings keep their shape.
 
     `question_kind` is copied from the originating `Question`, not
     re-derived from `parsed`'s runtime type -- this is what lets a
@@ -153,7 +153,7 @@ class MissionUnderstanding:
     # never rendered into the printed brief. `None` until Stage 6
     # populates it.
     territory: Tagged[Territory] | None = None
-    # MI-5 (player_intent/questions.py, console.py) populates this --
+    # Empty since BL-B12 retired the MI-5 console (2026-12-16). Was --
     # every populated entry uses epistemic_status="FACT" (the player
     # stating their own intent directly is the most ground-truth a value
     # can be in this schema's vocabulary) and basis=("player:console",).

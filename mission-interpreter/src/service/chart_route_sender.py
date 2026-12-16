@@ -11,7 +11,9 @@ sheet, add the marks, publish (`raster-chart-viewer/CLAUDE.md`, "API"):
   friendly ground -> "allied ground" (1 km circles, close ones merged into
   one), in the own coalition's
   colour (`plans/mi-b13-draw-allied/plan.md`,
-  `POST /missions/{key}/draw-allied`).
+  `POST /missions/{key}/draw-allied`);
+- the questions box's sent front and areas -> "areas" (BL-B12,
+  `plans/bl-b12-iff/plan.md` Stage 2, `POST /missions/{key}/draw-areas`).
 
 Called only when the pilot presses a button.
 
@@ -545,6 +547,119 @@ def _exchange(
     if not isinstance(payload, dict):
         raise ChartRouteError(f"{what} bad response: {payload!r}")
     return payload
+
+
+#: BL-B12 Stage 2: the questions box's sheet name.
+AREAS_SHEET_NAME = "areas"
+#: Word drawn in each area, so a kind never depends on colour alone (the
+#: viewer has three pens).
+_AREA_WORDS = {
+    "friendly": "FRIENDLY",
+    "enemy": "ENEMY",
+    "known_enemy": "KNOWN ENEMY",
+    "neutral": "NEUTRAL",
+}
+#: How far the "friendly" word sits off the frontline, on its friendly side.
+FRONT_SIDE_LABEL_OFFSET_M = 2000.0
+
+
+def _other_color(color: str) -> str:
+    return {"red": "blue", "blue": "red"}.get(color, _FALLBACK_COLOR)
+
+
+def _picture_points(raw: Any, what: str) -> list[list[float]]:
+    if not isinstance(raw, Sequence) or isinstance(raw, str):
+        raise ValueError(f"{what}: no points")  # noqa: TRY004
+    points: list[list[float]] = []
+    for item in raw:
+        if (
+            not isinstance(item, Sequence)
+            or isinstance(item, str)
+            or len(item) != 2
+            or not all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) for v in item
+            )
+            or not all(math.isfinite(float(v)) for v in item)
+        ):
+            raise ValueError(f"{what}: a point is not two finite numbers")
+        points.append([float(item[0]), float(item[1])])
+    return points
+
+
+def areas_marks(picture: Any, own_color: str) -> list[dict[str, object]]:
+    """The sent area picture (`schema.area_picture.picture_to_json`'s
+    shape, as stored) -> viewer marks. Friendly in the own coalition's
+    colour, enemy and known enemy in the other's, neutral in black; each
+    area closed and labelled with its kind once per entry; each frontline
+    black with "friendly" written on its friendly side. Raises
+    `ValueError` on a stored point that is not finite."""
+    if not isinstance(picture, Mapping):
+        return []
+    enemy_color = _other_color(own_color)
+    colors = {
+        "friendly": own_color,
+        "enemy": enemy_color,
+        "known_enemy": enemy_color,
+        "neutral": _FALLBACK_COLOR,
+    }
+    marks: list[dict[str, object]] = []
+    for front in picture.get("frontlines") or []:
+        if not isinstance(front, Mapping):
+            continue
+        points = _picture_points(front.get("points"), "frontline")
+        if len(points) < 2:
+            continue
+        marks.append(
+            {
+                "kind": "polyline",
+                "points": points,
+                "width_m": LINE_WIDTH_M,
+                "color": COLOR,
+            }
+        )
+        side = front.get("friendly_side")
+        if side in ("left", "right"):
+            i = (len(points) - 1) // 2
+            (ax, az), (bx, bz) = points[i], points[i + 1]
+            length = math.hypot(bx - ax, bz - az) or 1.0
+            # Left of travel, in (x north, z east): heading north
+            # (dx > 0) the left is west (z < 0), so left = (dz, -dx).
+            nx, nz = (bz - az) / length, -(bx - ax) / length
+            if side == "right":
+                nx, nz = -nx, -nz
+            mx, mz = (ax + bx) / 2, (az + bz) / 2
+            marks.append(
+                _label(
+                    "friendly",
+                    mx + nx * FRONT_SIDE_LABEL_OFFSET_M,
+                    mz + nz * FRONT_SIDE_LABEL_OFFSET_M,
+                    own_color,
+                )
+            )
+    labelled: set[tuple[str, str]] = set()
+    for area in picture.get("areas") or []:
+        if not isinstance(area, Mapping) or area.get("kind") not in colors:
+            continue
+        kind = str(area["kind"])
+        points = _picture_points(area.get("outline"), f"{kind} area")
+        if len(points) < 3:
+            continue
+        color = colors[kind]
+        marks.append(
+            {
+                "kind": "polyline",
+                "points": [*points, points[0]],
+                "width_m": LINE_WIDTH_M,
+                "color": color,
+            }
+        )
+        entry = (kind, str(area.get("text", "")))
+        if entry not in labelled:
+            labelled.add(entry)
+            cx = sum(p[0] for p in points) / len(points)
+            cz = sum(p[1] for p in points) / len(points)
+            marks.append(_label(_AREA_WORDS[kind], cx, cz, color))
+    return marks
 
 
 def draw_route(

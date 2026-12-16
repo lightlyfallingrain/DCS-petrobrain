@@ -1,6 +1,6 @@
 ---
 name: one-law-goal-2026-12-04
-description: BL-B154 one flight law goal check (CONCERNS) — the why, the three fillings that break it, and questions A1-A4 that were unconfirmed on 2026-12-04; update when the user answers
+description: BL-B154 one flight law goal check (CONCERNS) — the why, the three fillings that break it, and questions A1-A4, answered by the user 2026-12-04
 metadata:
   type: project
 ---
@@ -13,10 +13,11 @@ Fillings that break it: (1) "pace slows when not following" applied to correctio
 said in the same message that fast movement needs a fast correction. (2) Protection as "just an input" at today's
 size: that is still sortie 15. (3) One axis new at a time, or new law above a speed and old below.
 
-**Unconfirmed, update when the user answers:** A1 nose before collective with a hill ahead (main-loop "direction before
-length" was offered and not answered); A2 pace near ground; A3 what gives at full collective in ordinary flight, and
-whether a climb may cost speed (2026-11-28 and sortie 12 words pull apart); A4 new law first above 100 km/h, law
-picked before the flight.
+**Answered by the user 2026-12-04** (`plans/flight-law-one-law/alignment.md`, "Settled by the user"; closed out
+2026-12-16): A1 collective comes down when the rate of change exceeds what cyclic and pedals can compensate; A2 as
+suggested (ground pace: as quick as he can keep in hand); A3 no fixed order, the axis most in danger gets control, what
+is stable gives, a temporary 10 % deviation in speed or another parameter is allowed to reach a new target; A4 yes.
+OL21 narrowed to three must-keeps: take/hand-back style, terrain avoidance + radar altitude following, SAU.
 
 **Why:** the user's later words ("no learning", "two paces", "level flight at zero bank") read literally take away
 holding, ground urgency and hover bank.

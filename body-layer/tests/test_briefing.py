@@ -12,12 +12,16 @@ import json
 import re
 from pathlib import Path
 
+from belief.area_picture import AreaPicture, parse_area_picture
 from belief.briefing import (
+    AREAS_POLL_INTERVAL_S,
+    AreasResultInput,
     BriefingEvents,
     BriefingState,
     RouteResultInput,
     StatusResultInput,
     advance_briefing_state,
+    mission_reading_from_route_result,
 )
 
 _FIXTURE_PATH = Path(__file__).parent / "fixtures" / "mission_understanding_sample.json"
@@ -57,6 +61,7 @@ def _advance(
     status_result: StatusResultInput | None = None,
     lifted_off: bool = False,
     now_wall: float = 1000.0,
+    areas_result: AreasResultInput | None = None,
 ):
     return advance_briefing_state(
         previous if previous is not None else BriefingState(),
@@ -70,6 +75,7 @@ def _advance(
         status_result=status_result,
         lifted_off=lifted_off,
         now_wall=now_wall,
+        areas_result=areas_result,
     )
 
 
@@ -154,24 +160,25 @@ def test_row4_cold_route_result_enters_running_and_requests_full() -> None:
     )
     state, reading, events = _advance(previous, route_result=route_result)
     assert state.phase == "running"
-    assert state.cold is True
+    assert state.ground_start is True
     assert reading is not None
     assert [p.index for p in reading.route] == [0, 1]
     assert reading.route[0].epistemic_status == "FACT"
     assert events.request_full_key == _KEY
 
 
-def test_row4_hot_route_result_enters_route_only_and_requests_nothing() -> None:
+def test_row4_hot_route_result_runs_full_like_a_cold_one() -> None:
+    """BL-B12 U12 (user, 2026-12-16): "hot ground start - do run MI
+    properly" -- a hot start is a ground start."""
     previous = BriefingState(phase="lookup", key=_KEY, theatre="Syria")
     route_result = RouteResultInput(
         key=_KEY, route=((0, 0.0, 0.0),), start_kind="hot", error=None
     )
     state, reading, events = _advance(previous, route_result=route_result)
-    assert state.phase == "route_only"
-    assert state.cold is False
+    assert state.phase == "running"
+    assert state.ground_start is True
     assert reading is not None
-    assert events.request_full_key is None
-    assert events.say_ready is False
+    assert events.request_full_key == _KEY
 
 
 def test_row4_air_route_result_enters_route_only() -> None:
@@ -179,7 +186,7 @@ def test_row4_air_route_result_enters_route_only() -> None:
     route_result = RouteResultInput(key=_KEY, route=(), start_kind="air", error=None)
     state, _, events = _advance(previous, route_result=route_result)
     assert state.phase == "route_only"
-    assert state.cold is False
+    assert state.ground_start is False
     assert events.request_full_key is None
 
 
@@ -197,7 +204,7 @@ def test_row4_adopted_cold_route_result_never_requests_a_full_run() -> None:
     state, reading, events = _advance(previous, route_result=route_result)
     assert events.request_full_key is None
     assert state.phase == "route_only"
-    assert state.cold is True  # still recorded, just never acted on
+    assert state.ground_start is True  # still recorded, just never acted on
     assert state.resolving_since_wall is None  # no give-up timer either
     assert reading is not None  # the route itself is still loaded, silently
 
@@ -271,7 +278,7 @@ def test_route_result_error_in_air_stays_silent() -> None:
 
 def test_row6_full_reading_theatre_mismatch_fails_and_says_unable_if_cold() -> None:
     previous = BriefingState(
-        phase="running", key=_KEY, theatre="Afghanistan", cold=True
+        phase="running", key=_KEY, theatre="Afghanistan", ground_start=True
     )
     status_result = StatusResultInput(
         key=_KEY, state="done", reading=_FULL_READING, reason=None
@@ -284,7 +291,7 @@ def test_row6_full_reading_theatre_mismatch_fails_and_says_unable_if_cold() -> N
 
 def test_row6_full_reading_theatre_mismatch_stays_silent_if_not_cold() -> None:
     previous = BriefingState(
-        phase="route_only", key=_KEY, theatre="Afghanistan", cold=False
+        phase="route_only", key=_KEY, theatre="Afghanistan", ground_start=False
     )
     status_result = StatusResultInput(
         key=_KEY, state="done", reading=_FULL_READING, reason=None
@@ -293,28 +300,30 @@ def test_row6_full_reading_theatre_mismatch_stays_silent_if_not_cold() -> None:
     assert events.say_unable is False
 
 
-# --- row 7: awaiting_answers edge ---------------------------------------
+# --- row 7: MI status is recorded, no questions edge (BL-B12) -----------
 
 
-def test_row7_awaiting_answers_edge_says_questions_once() -> None:
-    previous = BriefingState(phase="running", key=_KEY, theatre="Syria", cold=True)
+def test_row7_status_is_recorded_and_says_nothing() -> None:
+    """BL-B12 retired MI's questions console: no status means "ask the
+    pilot" any more; the state is recorded for the record only."""
+    previous = BriefingState(
+        phase="running", key=_KEY, theatre="Syria", ground_start=True
+    )
     status_result = StatusResultInput(
-        key=_KEY, state="awaiting_answers", reading=None, reason=None
+        key=_KEY, state="running", reading=None, reason=None
     )
     state, _, events = _advance(previous, status_result=status_result)
-    assert events.say_questions is True
-    assert state.mi_status == "awaiting_answers"
-
-    # Polling again with the same status is not a new edge.
-    _, _, events2 = _advance(state, status_result=status_result)
-    assert events2.say_questions is False
+    assert state.mi_status == "running"
+    assert events == BriefingEvents()
 
 
 # --- row 8: done, key current -------------------------------------------
 
 
 def test_row8_done_full_reading_replaces_route_only_and_says_ready_if_cold() -> None:
-    previous = BriefingState(phase="running", key=_KEY, theatre="Syria", cold=True)
+    previous = BriefingState(
+        phase="running", key=_KEY, theatre="Syria", ground_start=True
+    )
     status_result = StatusResultInput(
         key=_KEY, state="done", reading=_FULL_READING, reason=None
     )
@@ -327,7 +336,9 @@ def test_row8_done_full_reading_replaces_route_only_and_says_ready_if_cold() -> 
 
 
 def test_row8_done_on_hot_start_never_says_ready() -> None:
-    previous = BriefingState(phase="route_only", key=_KEY, theatre="Syria", cold=False)
+    previous = BriefingState(
+        phase="route_only", key=_KEY, theatre="Syria", ground_start=False
+    )
     status_result = StatusResultInput(
         key=_KEY, state="done", reading=_FULL_READING, reason=None
     )
@@ -336,7 +347,9 @@ def test_row8_done_on_hot_start_never_says_ready() -> None:
 
 
 def test_row8_done_fires_say_ready_only_on_the_edge_into_ready() -> None:
-    previous = BriefingState(phase="running", key=_KEY, theatre="Syria", cold=True)
+    previous = BriefingState(
+        phase="running", key=_KEY, theatre="Syria", ground_start=True
+    )
     status_result = StatusResultInput(
         key=_KEY, state="done", reading=_FULL_READING, reason=None
     )
@@ -354,7 +367,9 @@ def test_row8_done_fires_say_ready_only_on_the_edge_into_ready() -> None:
 
 
 def test_row9_mi_reports_failed_says_unable_if_cold() -> None:
-    previous = BriefingState(phase="running", key=_KEY, theatre="Syria", cold=True)
+    previous = BriefingState(
+        phase="running", key=_KEY, theatre="Syria", ground_start=True
+    )
     status_result = StatusResultInput(
         key=_KEY, state="failed", reading=None, reason="model_not_pulled"
     )
@@ -364,7 +379,9 @@ def test_row9_mi_reports_failed_says_unable_if_cold() -> None:
 
 
 def test_row9_mi_reports_cancelled_does_not_say_unable_twice() -> None:
-    previous = BriefingState(phase="running", key=_KEY, theatre="Syria", cold=True)
+    previous = BriefingState(
+        phase="running", key=_KEY, theatre="Syria", ground_start=True
+    )
     status_result = StatusResultInput(
         key=_KEY, state="cancelled", reading=None, reason=None
     )
@@ -400,7 +417,7 @@ def test_row9_give_up_timer_fires_unable_from_running() -> None:
         phase="running",
         key=_KEY,
         theatre="Syria",
-        cold=True,
+        ground_start=True,
         resolving_since_wall=0.0,
     )
     state, _, events = _advance(previous, now_wall=1000.0)
@@ -416,7 +433,7 @@ def test_row9_mi_answers_keep_a_long_run_alive() -> None:
         phase="running",
         key=_KEY,
         theatre="Syria",
-        cold=True,
+        ground_start=True,
         resolving_since_wall=0.0,
     )
     for t, mi_state in (
@@ -445,7 +462,7 @@ def test_row9_status_for_other_key_does_not_restart_the_clock() -> None:
         phase="running",
         key=_KEY,
         theatre="Syria",
-        cold=True,
+        ground_start=True,
         resolving_since_wall=0.0,
     )
     state, _, events = _advance(
@@ -478,34 +495,80 @@ def test_row9_give_up_timer_never_fires_from_route_only_or_ready() -> None:
         assert events.say_unable is False
 
 
-# --- row 10: lift-off while running sends finish-without-answers once ---
+# --- row 10: lift-off tells MI "airborne" once, with a last areas fetch --
 
 
-def test_row10_liftoff_while_running_sends_finish_once() -> None:
-    previous = BriefingState(phase="running", key=_KEY, theatre="Syria", cold=True)
-    state, _, events = _advance(previous, lifted_off=True)
-    assert state.phase == "running"
-    assert state.finish_sent is True
-    assert events.finish_without_answers_key == _KEY
+def test_row10_liftoff_on_a_ground_start_marks_airborne_once() -> None:
+    for phase in ("running", "ready"):
+        previous = BriefingState(
+            phase=phase, key=_KEY, theatre="Syria", ground_start=True, areas_revision=4
+        )
+        state, _, events = _advance(previous, lifted_off=True)
+        assert state.airborne_sent is True
+        assert events.airborne_key == _KEY and events.areas_since == 4
+        _, _, events2 = _advance(state, lifted_off=True)
+        assert events2.airborne_key is None and events2.fetch_areas_key is None
 
-    # A second lift-off observation (should not happen, but must not
-    # re-send) is a no-op.
-    _, _, events2 = _advance(state, lifted_off=True)
-    assert events2.finish_without_answers_key is None
 
-
-def test_row10_liftoff_outside_running_sends_nothing() -> None:
-    for phase in ("lookup", "route_only", "ready", "failed"):
+def test_row10_liftoff_without_a_ground_start_reading_sends_nothing() -> None:
+    for phase in ("lookup", "route_only", "failed"):
         previous = BriefingState(phase=phase, key=_KEY, theatre="Syria")
         _, _, events = _advance(previous, lifted_off=True)
-        assert events.finish_without_answers_key is None
+        assert events.airborne_key is None
+    air = BriefingState(
+        phase="route_only", key=_KEY, theatre="Syria", ground_start=False
+    )
+    assert _advance(air, lifted_off=True)[2].airborne_key is None
+
+
+# --- BL-B12: the pilot's areas ------------------------------------------
+
+
+def test_areas_polled_on_the_ground_once_ready_at_the_interval() -> None:
+    ready = BriefingState(phase="ready", key=_KEY, theatre="Syria", ground_start=True)
+    state, _, events = _advance(ready, on_ground=True, now_wall=100.0)
+    assert events.fetch_areas_key == _KEY and events.areas_since == 0
+    _, _, events2 = _advance(state, on_ground=True, now_wall=101.0)
+    assert events2.fetch_areas_key is None
+    _, _, events3 = _advance(
+        state, on_ground=True, now_wall=100.0 + AREAS_POLL_INTERVAL_S
+    )
+    assert events3.fetch_areas_key == _KEY
+    # Not in the air, not before the reading is in.
+    assert _advance(ready, on_ground=False)[2].fetch_areas_key is None
+    running = BriefingState(
+        phase="running", key=_KEY, theatre="Syria", ground_start=True
+    )
+    assert _advance(running, on_ground=True)[2].fetch_areas_key is None
+
+
+def test_newer_areas_applied_older_dropped_and_survive_the_full_reading() -> None:
+    picture = parse_area_picture(
+        {"areas": [{"kind": "enemy", "outline": [[0, 0], [0, 1], [1, 1]]}]}
+    )
+    reading = mission_reading_from_route_result(_KEY, "Syria", ((0, 0.0, 0.0),))
+    previous = BriefingState(
+        phase="running", key=_KEY, theatre="Syria", ground_start=True, areas_revision=2
+    )
+    stale = AreasResultInput(key=_KEY, revision=2, picture=picture)
+    state, held, _ = _advance(previous, reading, areas_result=stale)
+    assert held is not None and held.area_picture.empty
+    fresh = AreasResultInput(key=_KEY, revision=3, picture=picture)
+    state, held, _ = _advance(previous, reading, areas_result=fresh)
+    assert state.areas_revision == 3 and held is not None
+    assert held.area_picture == picture
+    other_key = AreasResultInput(key=_OTHER_KEY, revision=9, picture=AreaPicture())
+    _, held2, _ = _advance(state, held, areas_result=other_key)
+    assert held2 is not None and held2.area_picture == picture
 
 
 # --- row 11: mission start, different key, previous run running ---------
 
 
 def test_row11_reset_with_different_key_while_running_cancels_old_run() -> None:
-    previous = BriefingState(phase="running", key=_KEY, theatre="Syria", cold=True)
+    previous = BriefingState(
+        phase="running", key=_KEY, theatre="Syria", ground_start=True
+    )
     state, reading, events = _advance(
         previous, reset=True, event_key=_OTHER_KEY, event_theatre="Syria"
     )
@@ -528,7 +591,9 @@ def test_row11_reset_with_different_key_not_running_does_not_cancel() -> None:
 
 
 def test_row12_reset_with_same_key_while_running_does_not_cancel() -> None:
-    previous = BriefingState(phase="running", key=_KEY, theatre="Syria", cold=True)
+    previous = BriefingState(
+        phase="running", key=_KEY, theatre="Syria", ground_start=True
+    )
     state, _, events = _advance(
         previous, reset=True, event_key=_KEY, event_theatre="Syria"
     )

@@ -1,0 +1,346 @@
+"""Whose side a contact is on -- `plans/bl-b12-iff/plan.md` Stage 5 (BL-B12).
+DCS World video game add-on; friend and foe are simulated mission units,
+nothing here touches real hardware.
+
+**Inferred, never read from DCS.** Every cue is something Petrovich holds:
+his own classification of the contact, his own group motion estimate, the
+firing he saw, and what the briefing told him (the pilot's front and areas,
+the briefed friendly ground positions, the per-side type classes). The DCS
+coalition of a unit is never an input -- `belief.percept` keeps it out.
+
+**Shape (root `CLAUDE.md`, "Behaviour as actions and params").** The cues
+are state params (`_cue_*`, pure queries over belief); the order they are
+weighed in -- the "when" -- is `evaluate_iff`, in one place; speech is a
+separate action (`belief.speech`). Nothing here speaks or decides when to.
+
+Cue order, strongest first (user, explore round 1, Q5/Q6, U8):
+
+1. firing at us -> enemy;
+2. inside a known enemy location -> enemy;
+3. inside a briefed friendly circle -> friendly, unless an enemy cue
+   (an enemy-only class, or movement deeper into the friendly area) says
+   otherwise -> "suspected enemy, friendly position" (Q5);
+4. a class only one side fields -> that side;
+5. armour near the front moving deeper into one area -> "suspected": into
+   the friendly area, suspected enemy; into the enemy area, suspected
+   friendly (U8);
+6. otherwise no verdict -- the area alone is not a verdict (round 2, C).
+
+A group whose members' verdicts disagree, or that straddles a border, gets
+no verdict (Q2): *"a contact that may hold both sides gets the area only"*.
+
+"Unknown" is never a value (round 1, Q2): `None` means no verdict, and
+nothing is said about it.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
+
+import tuning
+from belief import classification
+from belief.area_picture import (
+    AreaPicture,
+    Side,
+    area_at,
+    border_distance_m,
+    in_known_enemy,
+)
+from belief.contacts import Contact
+from belief.groups import Group
+from perception import object_model
+
+Verdict = Literal["friendly", "enemy", "neutral"]
+Strength = Literal["plain", "suspected"]
+
+#: How close to a briefed friendly ground position a contact must be for
+#: Petrovich to call it friendly, in metres -- larger risks calling an enemy
+#: next to a friendly position friendly, the costly mistake. User,
+#: 2026-12-16 (U4): the 1 km circle the pilot is shown on the map
+#: (mission-interpreter `ALLIED_GROUND_RADIUS_M`).
+IFF_BRIEFED_POSITION_MATCH_M: float = tuning.real(
+    "belief.iff.IFF_BRIEFED_POSITION_MATCH_M",
+    1000.0,
+    lo=300.0,
+    hi=3000.0,
+    status="judgement",
+)
+
+#: How near the front a moving armoured group must be for its direction to
+#: hint at its side -- farther than this its movement says nothing. User,
+#: round 1: *"near frontline: which way units are facing/moving"*; 10 km is
+#: a stated first cut.
+IFF_MOVEMENT_FRONT_BAND_M: float = tuning.real(
+    "belief.iff.IFF_MOVEMENT_FRONT_BAND_M",
+    10_000.0,
+    lo=2000.0,
+    hi=30_000.0,
+    status="judgement",
+)
+
+#: How steady a group's believed heading must be (0-1, the mean resultant
+#: length of its recent steps) before its direction counts as a side hint.
+#: Lower lets a wandering group be called "suspected"; a stated first cut.
+IFF_MOVEMENT_MIN_HEADING_CONFIDENCE: float = tuning.real(
+    "belief.iff.IFF_MOVEMENT_MIN_HEADING_CONFIDENCE",
+    0.7,
+    lo=0.3,
+    hi=0.95,
+    status="judgement",
+)
+
+#: How far from straight across the border a group may be heading and
+#: still count as moving deeper into an area, in degrees. Wider counts
+#: groups driving along the front; a stated first cut.
+IFF_MOVEMENT_DEEPER_MAX_ANGLE_DEG: float = tuning.real(
+    "belief.iff.IFF_MOVEMENT_DEEPER_MAX_ANGLE_DEG",
+    60.0,
+    lo=20.0,
+    hi=80.0,
+    status="judgement",
+)
+
+#: The look-ahead step used to test "deeper": a geometric probe, not
+#: behaviour (any step much shorter than the front band gives the same
+#: answer).
+_MOVEMENT_PROBE_M = 500.0
+
+_ARMOURED = "OP_ARMORED"
+
+
+@dataclass(frozen=True, slots=True)
+class IffBelief:
+    """One contact's side, as Petrovich believes it."""
+
+    verdict: Verdict
+    strength: Strength
+    #: Short cue name, for logs and the truth log (`"firing_at_us"`,
+    #: `"known_enemy_location"`, `"briefed_position"`, `"type"`,
+    #: `"movement"`).
+    basis: str
+    #: Inside a briefed friendly circle while another cue says enemy (Q5):
+    #: spoken *"suspected enemy, friendly position"*.
+    friendly_position: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class IffContext:
+    """What the briefing gave, read once per reading."""
+
+    area_picture: AreaPicture
+    #: op_class -> the sides that field it (`"own"`/`"enemy"`/`"neutral"`).
+    class_sides: Mapping[str, frozenset[str]]
+    friendly_positions: tuple[tuple[float, float], ...]
+
+
+EMPTY_CONTEXT = IffContext(AreaPicture(), {}, ())
+
+
+def _finite_xy(item: Any) -> tuple[float, float] | None:
+    if not isinstance(item, Mapping):
+        return None
+    x, y = item.get("x"), item.get("y")
+    if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
+        return None
+    if isinstance(x, bool) or isinstance(y, bool):
+        return None
+    fx, fy = float(x), float(y)
+    return (fx, fy) if math.isfinite(fx) and math.isfinite(fy) else None
+
+
+def _value(tagged: Any) -> Any:
+    return tagged.get("value") if isinstance(tagged, Mapping) else None
+
+
+def iff_context(
+    compact_artifact: Mapping[str, Any] | None, picture: AreaPicture
+) -> IffContext:
+    """Builds the context from the reading's compact artifact (MI's
+    `RuntimeMissionUnderstanding` as received) and the pilot's areas.
+    Malformed parts are skipped, never guessed at: a missing own side
+    means no class cue; a non-finite position is dropped."""
+    artifact = compact_artifact if isinstance(compact_artifact, Mapping) else {}
+    facts = _value(artifact.get("briefing_facts"))
+    facts = facts if isinstance(facts, Mapping) else {}
+    own_side = facts.get("side") if isinstance(facts.get("side"), str) else None
+
+    class_sides: dict[str, set[str]] = {}
+    priors = artifact.get("type_prior")
+    if own_side is not None and isinstance(priors, list):
+        for tagged in priors:
+            prior = _value(tagged)
+            if not isinstance(prior, Mapping) or not isinstance(prior.get("side"), str):
+                continue
+            side = prior["side"]
+            role = (
+                "own"
+                if side == own_side
+                else "neutral"
+                if side == "neutrals"
+                else "enemy"
+            )
+            categories = prior.get("categories")
+            if not isinstance(categories, list):
+                continue
+            for op_class in categories:
+                if (
+                    isinstance(op_class, str)
+                    and op_class != object_model.DEFAULT_OP_CLASS
+                ):
+                    class_sides.setdefault(op_class, set()).add(role)
+
+    grounds = facts.get("friendly_ground")
+    positions = (
+        tuple(p for p in (_finite_xy(g) for g in grounds) if p is not None)
+        if isinstance(grounds, list)
+        else ()
+    )
+    return IffContext(
+        area_picture=picture,
+        class_sides={k: frozenset(v) for k, v in class_sides.items()},
+        friendly_positions=positions,
+    )
+
+
+# -- cues (state params over belief) ---------------------------------------
+
+
+def _op_class(contact: Contact) -> str | None:
+    value = contact.classification.value
+    return classification.parent_class_of(value) if value else None
+
+
+def _cue_type(context: IffContext, contact: Contact) -> Verdict | None:
+    """The side that alone fields this contact's believed class."""
+    op_class = _op_class(contact)
+    sides = context.class_sides.get(op_class) if op_class is not None else None
+    if sides is None or len(sides) != 1:
+        return None
+    (role,) = sides
+    return "friendly" if role == "own" else "neutral" if role == "neutral" else "enemy"
+
+
+def _cue_briefed_position(context: IffContext, contact: Contact) -> bool:
+    x, z = contact.position.x, contact.position.z
+    return any(
+        math.hypot(x - fx, z - fz) <= IFF_BRIEFED_POSITION_MATCH_M
+        for fx, fz in context.friendly_positions
+    )
+
+
+def _cue_movement(
+    context: IffContext, contact: Contact, group: Group | None
+) -> Side | None:
+    """The area an armoured group near the front is driving deeper into."""
+    if group is None or group.movement_state != "moving" or group.heading_deg is None:
+        return None
+    if group.heading_confidence < IFF_MOVEMENT_MIN_HEADING_CONFIDENCE:
+        return None
+    if _op_class(contact) != _ARMOURED:
+        return None
+    picture = context.area_picture
+    x, z = group.centroid_x, group.centroid_z
+    here = area_at(picture, x, z)
+    distance = border_distance_m(picture, x, z)
+    if here not in ("friendly", "enemy") or distance is None:
+        return None
+    if distance > IFF_MOVEMENT_FRONT_BAND_M:
+        return None
+    heading = math.radians(group.heading_deg)
+    ax = x + _MOVEMENT_PROBE_M * math.cos(heading)
+    az = z + _MOVEMENT_PROBE_M * math.sin(heading)
+    ahead = border_distance_m(picture, ax, az)
+    if area_at(picture, ax, az) != here or ahead is None:
+        return None
+    needed = _MOVEMENT_PROBE_M * math.cos(
+        math.radians(IFF_MOVEMENT_DEEPER_MAX_ANGLE_DEG)
+    )
+    return here if ahead - distance >= needed else None
+
+
+# -- the "when" -------------------------------------------------------------
+
+
+def _evaluate_one(
+    context: IffContext,
+    contact: Contact,
+    group: Group | None,
+    movement_of: dict[str, Side | None],
+) -> IffBelief | None:
+    if contact.firing_targets_ownship:
+        return IffBelief("enemy", "plain", "firing_at_us")
+    picture = context.area_picture
+    x, z = contact.position.x, contact.position.z
+    if in_known_enemy(picture, x, z):
+        return IffBelief("enemy", "plain", "known_enemy_location")
+    type_side = _cue_type(context, contact)
+    # The movement cue is a property of the group, so it is worked out
+    # once per group per evaluation (the border search is the costly part,
+    # `plans/bl-b12-iff/performance.md`); armour only, as `_cue_movement`.
+    movement: Side | None
+    if group is None or _op_class(contact) != _ARMOURED:
+        movement = None
+    elif group.id in movement_of:
+        movement = movement_of[group.id]
+    else:
+        movement = movement_of[group.id] = _cue_movement(context, contact, group)
+    if _cue_briefed_position(context, contact):
+        if type_side == "enemy" or movement == "friendly":
+            return IffBelief(
+                "enemy", "suspected", "briefed_position", friendly_position=True
+            )
+        return IffBelief("friendly", "plain", "briefed_position")
+    if type_side is not None:
+        return IffBelief(type_side, "plain", "type")
+    if movement == "friendly":
+        return IffBelief("enemy", "suspected", "movement")
+    if movement == "enemy":
+        return IffBelief("friendly", "suspected", "movement")
+    return None
+
+
+def evaluate_iff(
+    context: IffContext,
+    contacts: Iterable[Contact],
+    groups: Sequence[Group],
+) -> dict[str, IffBelief]:
+    """Every contact's verdict, by contact id; a contact with no verdict is
+    absent. A group is judged as one: members with no cue take the group's
+    verdict (they belong together), and the strongest member belief
+    stands for all; two members with *different* verdicts, or a group
+    whose members lie on different sides of a border, give the whole
+    group no verdict (Q2)."""
+    by_id = {c.id: c for c in contacts}
+    group_of: dict[str, Group] = {}
+    for group in groups:
+        for member in group.member_contact_ids:
+            group_of[member] = group
+    movement_of: dict[str, Side | None] = {}
+    own = {
+        cid: _evaluate_one(context, c, group_of.get(cid), movement_of)
+        for cid, c in by_id.items()
+    }
+
+    result: dict[str, IffBelief] = {}
+    for cid in by_id:
+        maybe_group = group_of.get(cid)
+        if maybe_group is None:
+            belief = own[cid]
+            if belief is not None:
+                result[cid] = belief
+            continue
+        members = [m for m in maybe_group.member_contact_ids if m in by_id]
+        beliefs = [b for b in (own[m] for m in members) if b is not None]
+        if not beliefs or len({b.verdict for b in beliefs}) != 1:
+            continue
+        sides = {
+            area_at(context.area_picture, by_id[m].position.x, by_id[m].position.z)
+            for m in members
+        }
+        if len(sides - {None}) > 1:
+            continue
+        result[cid] = min(beliefs, key=lambda b: (b.strength != "plain", b.basis))
+    return result

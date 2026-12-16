@@ -69,7 +69,7 @@ sibling follows.
 - [[MI-B6]] — **done 2026-12-08 (9f61b9b8)** — filed 2026-12-08, mi-brief-prose security deep analysis: same zip-bomb gap as
   `[[MI-B5]]` plus the same narrow-exception-catch gap as `[[MI-B2]]`, both at the new
   `GET /brief/<key>/images/<n>.png` site, repeatable via GET with no new upload needed
-- [[MI-B7]] — filed 2026-12-08: nothing consumes the player-question answers; `--no-questions` skips them until a consumer is built
+- [[MI-B7]] — filed 2026-12-08: nothing consumes the player-question answers (done 2026-12-16 by BL-B12: console retired, legend answered on the brief page)
 - [[MI-B8]] — filed 2026-12-09: Navaids table MGRS column empty; match theatre beacons by frequency (designer beacons stay blank)
 - [[MI-B9]] — **done 2026-12-10 (9bd82562)** — filed 2026-12-10: nav-recompute has no waypoint-array row-count cap, only the shared 100 MB body cap, so an oversized body wedges world-model's single-threaded listener via a per-row synchronous HTTP call
 - [[MI-B10]] — **done 2026-12-15 (8daab112)** `#needs-flight` — filed 2026-12-10: "Send" the player's edited route to the chart viewer as an HQ sheet (built as "Draw on map"; viewer side is [[RC-4]])

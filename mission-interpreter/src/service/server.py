@@ -110,12 +110,15 @@ from urllib.parse import parse_qs, urlparse
 from miz.reader import MAX_IMAGE_MEMBER_BYTES, MizParseError, read_capped_zip_member
 from runtime.route_read import RouteRead, read_briefing_images, read_route
 from schema.pilot_brief_page import build_pilot_brief_json
+from service.areas import AreasInputError, compile_areas, drawn_rows
 from service.chart_route_sender import (
     ALLIED_FLIGHTS_SHEET_NAME,
     ALLIED_GROUND_SHEET_NAME,
+    AREAS_SHEET_NAME,
     ChartRouteError,
     allied_flight_marks,
     allied_ground_marks,
+    areas_marks,
     chart_mission_key,
     coalition_color,
     draw_route,
@@ -163,13 +166,23 @@ _NAV_RECOMPUTE_SUFFIX = "/nav-recompute"
 _SEND_WAYPOINTS_SUFFIX = "/send-waypoints"
 _DRAW_ROUTE_SUFFIX = "/draw-route"
 _DRAW_ALLIED_SUFFIX = "/draw-allied"
+_DRAW_AREAS_SUFFIX = "/draw-areas"
 _BRIEF_CURRENT_PATH = "/brief/current"
 _PAGE_CONFIG_PATH = "/page-config"
 _BRIEF_IMAGE_RE = re.compile(r"^/brief/(?P<key>[^/]+)/images/(?P<index>\d+)\.png$")
 #: MI-10's shared edit documents: `/missions/{key}/edits/brief`,
 #: `/missions/{key}/edits/brief/{section_id}`, `/missions/{key}/edits/nav`.
 _EDITS_RE = re.compile(
-    r"^/missions/(?P<key>[^/]+)/edits/(?P<doc>brief|nav)(?:/(?P<section>[^/]+))?$"
+    r"^/missions/(?P<key>[^/]+)/edits/(?P<doc>brief|nav|areas)(?:/(?P<section>[^/]+))?$"
+)
+#: BL-B12: body-layer's lift-off signal -- the questions box (`edits/areas`)
+#: is accepted on the ground only (user, round 7: "on ground").
+_AIRBORNE_SUFFIX = "/airborne"
+#: Reading the stored `.miz` for the questions box can fail like any
+#: mission read (plus a missing file).
+_AREAS_MISSION_ERRORS: tuple[type[Exception], ...] = (
+    OSError,
+    *BAD_MISSION_FILE_EXCEPTIONS,
 )
 
 #: Body caps for MI-10's edit routes (plan Stage 5, first cuts): one brief
@@ -178,6 +191,9 @@ _EDITS_RE = re.compile(
 #: recomputed twin). Protocol bounds, not behaviour constants.
 _MAX_BRIEF_SECTION_BODY_BYTES = 64 * 1024
 _MAX_NAV_EDITS_BODY_BYTES = 256 * 1024
+#: The questions box: five typed boxes, the free text and the drawn-row
+#: choices (`service.areas`' own per-field caps sum well under this).
+_MAX_AREAS_EDITS_BODY_BYTES = 64 * 1024
 #: An over-cap body up to this size is read and dropped before the 400, so
 #: the client gets the 400 rather than a TCP reset (same reasoning as
 #: `raster_chart_viewer.server`'s `_BODY_DRAIN_MAX_BYTES`, which is 10 MiB
@@ -369,6 +385,10 @@ def _make_handler(
     body_layer_url: str | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     resolved_static_dir = static_dir.resolve()
+    # BL-B12: mission keys whose lift-off body-layer has reported -- in
+    # memory only; a service restart in flight would re-open Send, which
+    # is harmless (body-layer stops reading the areas at lift-off).
+    airborne: set[str] = set()
 
     class MissionInterpreterRequestHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -431,6 +451,10 @@ def _make_handler(
             if finish_key is not None:
                 self._handle_post_finish(finish_key)
                 return
+            airborne_key = _key_from(path, _MISSIONS_PREFIX, _AIRBORNE_SUFFIX)
+            if airborne_key is not None:
+                self._handle_post_airborne(airborne_key)
+                return
             cancel_key = _key_from(path, _READINGS_PREFIX, _CANCEL_SUFFIX)
             if cancel_key is not None:
                 self._handle_post_cancel(cancel_key)
@@ -452,6 +476,10 @@ def _make_handler(
             draw_allied_key = _key_from(path, _MISSIONS_PREFIX, _DRAW_ALLIED_SUFFIX)
             if draw_allied_key is not None:
                 self._handle_post_draw_allied(draw_allied_key)
+                return
+            draw_areas_key = _key_from(path, _MISSIONS_PREFIX, _DRAW_AREAS_SUFFIX)
+            if draw_areas_key is not None:
+                self._handle_post_draw_areas(draw_areas_key)
                 return
             self._respond_json(404, {"error": f"not found: {path}"})
 
@@ -482,6 +510,7 @@ def _make_handler(
                 self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
                 return
             manager.clear_for_rebuild(key)
+            airborne.discard(key)
             data = self._read_body()
             if data is None:
                 return
@@ -541,6 +570,16 @@ def _make_handler(
             page["images"] = [
                 {"index": index, "filename": name} for index, name in enumerate(images)
             ]
+            # BL-B12's questions box: the drawn rows to offer, and whether
+            # Send is still open (ground only).
+            try:
+                page["area_questions"] = drawn_rows(store.miz_path(key))
+            except _AREAS_MISSION_ERRORS as exc:
+                logger.warning(
+                    "area questions for %s: mission unreadable: %s", key, exc
+                )
+                page["area_questions"] = {"drawn_areas": [], "drawn_lines": []}
+            page["airborne"] = key in airborne
             self._respond_json(200, page)
 
         def _handle_get_brief_image(self, key: str, index: int) -> None:
@@ -615,7 +654,23 @@ def _make_handler(
             if not is_valid_key(key):
                 self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
                 return
-            manager.finish_without_answers(key)
+            # BL-B12: no questions console any more; body-layer sent this at
+            # lift-off, so it now means the same as `/airborne`.
+            if store.has_route(key):
+                airborne.add(key)
+            self._respond_json(200, {"ok": True})
+
+        def _handle_post_airborne(self, key: str) -> None:
+            """`POST /missions/{key}/airborne` (BL-B12): body-layer's
+            lift-off edge. From here until the mission is started again
+            (`PUT /missions/{key}`), the questions box refuses Send."""
+            if not is_valid_key(key):
+                self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
+                return
+            # Only a stored mission's key: a LAN scanner posting invented
+            # keys must not grow this set (BL-B12 security pass).
+            if store.has_route(key):
+                airborne.add(key)
             self._respond_json(200, {"ok": True})
 
         def _handle_post_cancel(self, key: str) -> None:
@@ -917,6 +972,77 @@ def _make_handler(
             )
             self._respond_json(200, {"ok": True, "flights": flights, "ground": ground})
 
+        def _handle_post_draw_areas(self, key: str) -> None:
+            """`POST /missions/{key}/draw-areas` (BL-B12 Stage 2): the
+            questions box's "Draw on map" -- the front and areas as last
+            **sent** (the stored `edits/areas` picture, not what is typed
+            but unsent), as a new "areas" sheet in the own coalition's
+            colours. The only way the areas reach the map (user: "Drawing
+            on map from briefing *requires* use to press button"). `503`
+            with no viewer URL; `404` no reading/theatre; `409` nothing
+            sent; `500` a stored non-finite point; `502` viewer failure;
+            success `200 {"ok": true, "count": marks}`."""
+            if chart_viewer_url is None:
+                self._respond_json(
+                    503,
+                    {"error": "no chart viewer URL configured (--chart-viewer-url)"},
+                )
+                return
+            if not is_valid_key(key):
+                self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
+                return
+            understanding = store.load_understanding(key)
+            theatre = (
+                _theatre_from_understanding(understanding)
+                if understanding is not None
+                else None
+            )
+            if understanding is None or theatre is None:
+                self._respond_json(
+                    404,
+                    {
+                        "error": f"no reading for key {key!r} -- run a full reading first"
+                    },
+                )
+                return
+            facts_tagged = understanding.get("briefing_facts")
+            facts = (
+                facts_tagged.get("value") if isinstance(facts_tagged, Mapping) else None
+            )
+            color = coalition_color(
+                facts.get("side") if isinstance(facts, Mapping) else None
+            )
+            try:
+                _, stored = store.load_edits(key, "areas")
+            except EditsFileError as exc:
+                self._respond_json(500, {"error": str(exc)})
+                return
+            picture = stored.get("picture") if isinstance(stored, Mapping) else None
+            try:
+                marks = areas_marks(picture, color)
+            except ValueError as exc:
+                logger.warning("draw-areas %s: refused, %s", key, exc)
+                self._respond_json(500, {"error": str(exc)})
+                return
+            if not marks:
+                self._respond_json(
+                    409, {"error": "nothing to draw: send a front or an area first"}
+                )
+                return
+            try:
+                publish_sheet(
+                    chart_viewer_url,
+                    chart_mission_key(key),
+                    theatre,
+                    AREAS_SHEET_NAME,
+                    marks,
+                )
+            except ChartRouteError as exc:
+                logger.warning("draw-areas %s: chart viewer failed, %s", key, exc)
+                self._respond_json(502, {"error": f"chart viewer: {exc}"})
+                return
+            self._respond_json(200, {"ok": True, "count": len(marks)})
+
         # -- shared edit documents (MI-10) ---------------------------------
 
         def _edits_target(
@@ -927,7 +1053,13 @@ def _make_handler(
             meaningful on a brief write (U3: one section per write); the
             reads and the nav document take none."""
             key = match["key"]
-            doc: EditDoc = "brief" if match["doc"] == "brief" else "nav"
+            doc: EditDoc = (
+                "brief"
+                if match["doc"] == "brief"
+                else "areas"
+                if match["doc"] == "areas"
+                else "nav"
+            )
             section = match["section"]
             if not is_valid_key(key):
                 self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
@@ -991,6 +1123,8 @@ def _make_handler(
                 cap = (
                     _MAX_BRIEF_SECTION_BODY_BYTES
                     if doc == "brief"
+                    else _MAX_AREAS_EDITS_BODY_BYTES
+                    if doc == "areas"
                     else _MAX_NAV_EDITS_BODY_BYTES
                 )
                 ok, value = self._read_json_body(cap)
@@ -999,6 +1133,8 @@ def _make_handler(
                 try:
                     if doc == "nav":
                         _check_nav_edits(value)
+                    elif doc == "areas":
+                        pass  # validated by `compile_areas` below
                     elif not isinstance(value, Mapping):
                         raise ValueError("a brief section's edit must be a JSON object")
                 except ValueError as exc:
@@ -1006,6 +1142,9 @@ def _make_handler(
                     return
             if not store.has_route(key):
                 self._respond_json(404, {"error": f"no mission stored for key {key!r}"})
+                return
+            if doc == "areas":
+                self._write_areas(key, value)
                 return
             try:
                 if section is not None:
@@ -1020,6 +1159,35 @@ def _make_handler(
                 self._respond_json(400, {"error": str(exc)})
                 return
             self._respond_json(200, {"revision": revision})
+
+        def _write_areas(self, key: str, value: Any) -> None:
+            """Send (or Reset, `value is None`) of the questions box:
+            refused once airborne (`409`); a malformed document is `400`;
+            otherwise the compiled document is stored and returned whole,
+            refusals included, so the page shows them at once."""
+            if key in airborne:
+                self._respond_json(
+                    409, {"error": "airborne: the areas can be sent on the ground only"}
+                )
+                return
+            stored: Any = None
+            if value is not None:
+                try:
+                    stored = compile_areas(store.miz_path(key), value)
+                except AreasInputError as exc:
+                    self._respond_json(400, {"error": str(exc)})
+                    return
+                except _AREAS_MISSION_ERRORS as exc:
+                    logger.warning("areas for %s: mission unreadable: %s", key, exc)
+                    self._respond_json(500, {"error": f"mission unreadable: {exc}"})
+                    return
+            try:
+                revision = store.save_edits(key, "areas", stored)
+            except EditsFileError as exc:
+                logger.warning("edits areas for %s: %s", key, exc)
+                self._respond_json(500, {"error": str(exc)})
+                return
+            self._respond_json(200, {"revision": revision, "edits": stored})
 
         # -- plumbing -----------------------------------------------------
 

@@ -1,0 +1,124 @@
+# BL-B12 — review (first batch: Stages 1, 2, 4, 5, 6)
+
+DCS World video game add-on (Mi-24P), single-player; nothing here touches real hardware.
+
+**Self-review**, performed by the main loop under `/non-agentic-workflow` in the same session that
+wrote the code — no independent read. Mitigation: worked from `git diff main..HEAD`, the plan as
+written and the checklist item by item; probed the renderers by running them rather than reading
+them.
+
+## Round 1 — 2026-12-16, branch tip `635b0191`
+
+### Review Summary
+
+Scope matches the plan's first batch (U9): Stages 1, 2, 4, 5, 6; Stage 3/7/8/9 not built and named
+as the second batch; Stage 4 (briefing-text model reading) dropped by U2. Responsibility sits where
+the plan put it: parsing and side resolution in MI (`schema.area_picture`, `service.areas`),
+belief-side geometry in a leaf (`belief.area_picture`), cue order in one "when" function
+(`belief.iff.evaluate_iff`), wording in `belief.speech`, the update timing in `belief.callouts`.
+
+Checklist:
+- **No omniscience**: every IFF cue reads belief (`Contact.classification`, `.position`,
+  `.firing_targets_ownship`, `Group` motion) or briefing (compact artifact, the pilot's areas).
+  No DCS coalition anywhere (`grep -rn coalition body-layer/src/belief/iff.py` — none).
+- **Finite floats at every boundary**: MI `_resolve_points`/`_finite`; body-layer
+  `parse_area_picture` (NaN/inf/bool tested), `iff._finite_xy` (NaN/bool tested), client refuses a
+  non-finite picture (`1e400` → `Infinity` on the wire, tested).
+- **Tuning**: 5 new body-layer constants via `tuning.real`, bounds literal; **rendered
+  `defaults.toml` read** — first sentences say what each does; `IFF_BRIEFED_POSITION_MATCH_M`'s
+  dangerous direction was second-sentence and was moved into the first before this review. MI's
+  `KNOWN_ENEMY_POINT_RADIUS_M` is a plain constant with a note (no loader outside body-layer).
+  No cross-key coupling enforced or needed (border speak band and front band are independent).
+- **Ledger**: U1–U15 each named in `implementation.md` with where it is built or that it is
+  second-batch (U7 → Stage 8).
+- **Co-moving fields** (`BriefingState`): both reset construction sites clear `airborne_sent`,
+  `areas_revision`, `areas_polled_wall`; the construction-site grep test still passes.
+- **Vocabulary/STT**: no new voice words in this batch (Stage 8 is where they land).
+- **Tests meaningful**: the scheduler update test runs the real `CalloutScheduler`; MI Send runs
+  over HTTP against a real synthetic `.miz` in a registered theatre.
+- Checks: MI ruff/mypy/pytest pass (590), body-layer ruff/mypy/fast-tests pass (3768).
+
+### Required Fixes
+
+1. **Group lines lower-case an acronym** — `_with_group_iff` lower-cases the first letter of the
+   composition: `"SAM and something"` → `"Enemy, sAM and something"` (run, not read). Shown in the
+   overlay and odd to TTS. Lower-case only when the first word is not all caps.
+2. **Plural single-contact lead reads as a defect** — `"Enemy several trucks."` (run). A listener
+   hears it as a missing word, the case the speech module's own grammar note says to fix. The
+   verdict belongs after the count phrase: *"several enemy trucks"*, *"a handful of suspected
+   friendly trucks"*.
+
+### Optional Refinements
+
+- **Plan Co-moving row not built**: "no update line for a change caused only by an areas revision
+  before lift-off". On the ground there are rarely reported contacts, so the cost is low; either
+  build it (suppress updates while on the ground) or strike the row. Recorded, not blocking.
+- A lone contact reported, then folded into a group, keeps both keys in `_told_iff` and could be
+  told twice on one change. Rare; drop the contact key when a group containing it is told.
+- `service.areas._point_resolver`/`_square_resolver` return `Any`; a `Callable` return type would
+  let mypy check the closure.
+- The questions box does not poll other devices (brief/nav edits do). One device is the expected
+  use; say so in the test card.
+
+### Verdict
+
+NEEDS REVISION — two small wording fixes (1, 2), then re-check.
+
+### Review Confidence
+
+Full read of the new modules (`schema/area_picture.py`, `service/areas.py`, `belief/area_picture.py`,
+`belief/iff.py`) and of every changed hunk in `briefing.py`, `mission_reading_client.py`,
+`speech.py`, `callouts.py`, `server.py`; spot-checked the console-removal hunks in `runs.py`/
+`main.py` (mechanical deletions, covered by their tests) and the page JS (syntax-checked only — it
+renders only in a browser; the card is a desk check for the user).
+
+## Round 2 — 2026-12-16, fixes for round 1
+
+- **Fix 1** (acronym) — `_with_group_iff` lower-cases the first letter only when the first word is
+  not all caps; `test_group_lead_keeps_an_acronym_capitalised` (`"Enemy, SAM and something"`,
+  `"Enemy, pair of trucks"`). Red before the fix: the round-1 probe printed `"sAM"`.
+- **Fix 2** (plural) — the verdict follows the count phrase:
+  `test_count_phrase_comes_before_the_verdict` (`"several suspected enemy trucks"`). Red before:
+  the round-1 probe printed `"Enemy several trucks."`.
+- Re-checked the whole `_contact_report_text`/`_with_group_iff` hunks after the edit (containing
+  unit, not only the edited lines): the `lead` (Danger) path still wins over the verdict; the
+  singular path is unchanged. body-layer ruff/mypy/fast-tests pass.
+
+### Verdict
+
+APPROVED — optional refinements stay recorded above; the Co-moving "revision on the ground"
+row is a known deviation carried to the DoD report.
+
+### Review Confidence
+
+Full read of the two fixed functions; self-review as stated at the top.
+
+## Round 3 — 2026-12-16, user desk check
+
+User: *"`Questions for Petrovich` -> "Questions for Player" otherwise the form looks ok."* Card
+title changed in `static/index.html` (one string, no logic). Re-checked: no other occurrence in
+code or tests. Verdict stays APPROVED.
+
+## Round 4 — 2026-12-16, performance mitigations (`performance.md`)
+
+Change request from the Performance Reviewer re-entered the loop (AGENTS.md): implemented, then
+reviewed here from the diff.
+- `border_distance_m`: nearest-edge-first search. Same answer by construction (the first side-
+  changing edge in ascending distance is the minimum the old loop found); `test_area_picture.py`
+  border tests unchanged and passing.
+- `evaluate_iff`: movement cue memoised per group id per call. Same answer: `_cue_movement`
+  reads only the group and the picture, never the member, except the armour check, which now runs
+  before the memo lookup — a non-armoured member of an armoured group gets no movement cue, as
+  before. `test_iff.py` passes.
+- `area_to_speak`: ownship-side check first. Same truth table (contact on another side → spoken;
+  same side → spoken only near a border; neutral → always); `test_iff_speech.py` area tests pass.
+
+Verdict stays APPROVED.
+
+## Round 5 — 2026-12-16, security fix (`security-review.md`)
+
+`/airborne` and its `finish-without-answers` alias record a key only when a mission is stored for
+it. Read the containing handlers whole: key validation still first, response unchanged (`200`
+either way, so a scanner learns nothing). The new test checks that our own mission is unaffected;
+it cannot see the closure-local set directly, so the growth itself is covered by reading, not by a
+test — stated plainly. Verdict stays APPROVED.

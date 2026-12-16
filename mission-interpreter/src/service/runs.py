@@ -7,16 +7,16 @@ returned, never a second run"). `request_full` checks `ReadingStore.
 has_reading` and this manager's own in-memory record before ever queuing
 anything new.
 
-**Cancel/finish-without-answers are honoured at the next stage boundary**
-(plan: "the in-flight model call completes and is thrown away"): both set
-the run's `threading.Event`, which `player_intent.console.
-PlayerIntentConsole.run` already checks before/during each question
-(`console.py`'s own "stop signal" docstring) -- there is no cooperative
-cancellation point inside a blocking Ollama/world-model HTTP call, so a
-cancel requested mid-model-call still lets that one call finish before the
-worker notices; `_run_one` checks `cancel_requested` again immediately
-before publishing a result, mirroring `brain-layer/src/server.py`'s
-`JobSlot.is_current` check at the one point that matters.
+**A cancel is honoured when the run ends** (plan: "the in-flight model
+call completes and is thrown away"): there is no cooperative cancellation
+point inside a blocking Ollama/world-model HTTP call, so `_run_one` checks
+`cancel_requested` immediately before publishing a result, mirroring
+`brain-layer/src/server.py`'s `JobSlot.is_current` check at the one point
+that matters.
+
+**No questions console** (BL-B12, user 2026-12-16: *"all interaction is to
+be via briefing page"*): a run never pauses for answers; the pilot's areas
+arrive through the brief page's questions box (`service.areas`).
 
 **Failure reasons are a closed set** (plan): `ollama_unavailable`,
 `model_not_pulled`, `world_model_unavailable`, `bad_mission_file`,
@@ -33,16 +33,14 @@ import sys
 import threading
 import zipfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass
 from typing import Any, Literal, TextIO
 
 from miz.reader import MizParseError
-from player_intent.console import PlayerIntentConsole
 from player_intent.main import DEFAULT_OLLAMA_URL, interpret
 from runtime.compile import compile_current_mission
 from service.briefing_text import answers_from_understanding, render_briefing_report
-from service.store import QuestionsOutcome, ReadingStore
+from service.store import ReadingStore
 from synth.ollama_client import (
     OllamaModelNotPulledError,
     OllamaUnavailableError,
@@ -55,7 +53,6 @@ RunState = Literal[
     "route_ready",
     "queued",
     "running",
-    "awaiting_answers",
     "done",
     "failed",
     "cancelled",
@@ -95,8 +92,6 @@ class _RunRecord:
     key: str
     state: RunState = "queued"
     reason: FailureReason | None = None
-    pending_questions: int = 0
-    stop_event: threading.Event = field(default_factory=threading.Event)
     cancel_requested: bool = False
 
 
@@ -117,7 +112,6 @@ class RunManager:
         ollama_model: str,
         ollama_url: str = DEFAULT_OLLAMA_URL,
         console_output: TextIO | None = None,
-        ask_questions: bool = True,
         rebuild: bool = False,
     ) -> None:
         self._store = store
@@ -129,11 +123,8 @@ class RunManager:
         self._rebuild = rebuild
         self._rebuilt: set[str] = set()
         self._rebuild_lock = threading.Lock()
-        # `--no-questions` (MI-B7, user 2026-12-08): skip the player
-        # questions -- nothing downstream consumes the answers yet.
-        self._ask_questions = ask_questions
-        # The questions console's own stream (`sys.stdout` unless a test
-        # passes one) -- also where mission starts and reused readings are
+        # The service terminal's stream (`sys.stdout` unless a test passes
+        # one) -- where mission starts, runs and reused readings are
         # announced, so the person at this terminal sees every reading
         # Petrovich is given (user, 2026-12-07).
         self._out = console_output
@@ -184,7 +175,7 @@ class RunManager:
     def state_of(self, key: str) -> RunState | None:
         """The key's lifecycle, combining the store (ground truth for
         `done`, survives a restart) with this process's own in-memory
-        record (`queued`/`running`/`awaiting_answers`/`failed`/
+        record (`queued`/`running`/`failed`/
         `cancelled`, lost on restart -- "runs in flight at a service
         restart are lost," plan Stage 2). `None` means nothing is known
         for this key at all -- never `PUT`."""
@@ -309,17 +300,13 @@ class RunManager:
         understanding = self._store.load_understanding(key)
         if understanding is None:
             return
-        meta = self._store.load_meta(key) or {}
         out = self._output()
         out.write(
             render_briefing_report(
                 _tagged_value(understanding.get("briefing_facts")) or {},
                 _tagged_value(understanding.get("narrative")),
                 answers_from_understanding(understanding),
-                title=(
-                    f"using saved reading, key {key[:12]}... "
-                    f"(questions: {meta.get('questions', 'unknown')})"
-                ),
+                title=f"using saved reading, key {key[:12]}...",
             )
         )
         out.flush()
@@ -327,16 +314,10 @@ class RunManager:
     def _output(self) -> TextIO:
         return self._out if self._out is not None else sys.stdout
 
-    def finish_without_answers(self, key: str) -> None:
-        record = self._records.get(key)
-        if record is not None:
-            record.stop_event.set()
-
     def cancel(self, key: str) -> None:
         record = self._records.get(key)
         if record is not None:
             record.cancel_requested = True
-            record.stop_event.set()
 
     def _run_loop(self) -> None:
         while True:
@@ -355,28 +336,16 @@ class RunManager:
         miz_path = self._store.miz_path(key)
         record.state = "running"
         logger.info("MI run: key %s... started", key[:12])
-        console = PlayerIntentConsole(
-            input_=sys.stdin,
-            output=self._output(),
-            discard_pending=_discard_typed_ahead,
-        )
-        self._print_run_header(console, key, miz_path)
-
-        def _on_question_count(count: int) -> None:
-            record.pending_questions = count
-            if count > 0 and not record.cancel_requested:
-                record.state = "awaiting_answers"
+        out = self._output()
+        out.write(f"--- {miz_path.name} (key {key[:12]}...) ---\n")
+        out.flush()
 
         try:
             understanding = interpret(
                 miz_path,
                 world_model_url=self._world_model_url,
                 ollama_model=self._ollama_model,
-                console=console,
                 ollama_url=self._ollama_url,
-                ask_questions=self._ask_questions,
-                stop_event=record.stop_event,
-                on_question_count=_on_question_count,
             )
         except Exception as exc:
             reason = _reason_for(exc)
@@ -389,20 +358,13 @@ class RunManager:
             record.state = "cancelled"
             return
 
-        questions: QuestionsOutcome
-        if record.pending_questions == 0:
-            questions = "none"
-        elif len(understanding.player_intent) >= record.pending_questions:
-            questions = "answered"
-        else:
-            questions = "skipped"
         compact = compile_current_mission(understanding)
         self._store.save_reading(
             key,
             compact=compact,
             full=understanding,
             model=self._ollama_model,
-            questions=questions,
+            questions="none",
         )
         record.state = "done"
         logger.info("MI run: key %s... done, reading saved", key[:12])
@@ -416,28 +378,12 @@ class RunManager:
             if understanding.narrative is not None
             else None
         )
-        console.output.write(
+        out.write(
             render_briefing_report(
-                facts_dict,
-                narrative_dict,
-                [
-                    (tagged.value.question_text, tagged.value.parsed)
-                    for tagged in understanding.player_intent
-                ],
-                title=f"done: reading saved (questions: {questions})",
+                facts_dict, narrative_dict, [], title="done: reading saved"
             )
         )
-        console.output.flush()
-
-    def _print_run_header(
-        self, console: PlayerIntentConsole, key: str, miz_path: Path
-    ) -> None:
-        # The console prints a header naming the mission file before its
-        # first question (plan Stage 2) -- written directly to the
-        # console's own output stream rather than a second console
-        # wrapper, since nothing else about `PlayerIntentConsole` needs
-        # changing for this.
-        console.output.write(f"--- {miz_path.name} (key {key[:12]}...) ---\n")
+        out.flush()
 
 
 def _tagged_value(tagged: Any) -> Mapping[str, Any] | None:
@@ -451,17 +397,3 @@ def _tagged_value(tagged: Any) -> Mapping[str, Any] | None:
         if isinstance(value, Mapping):
             return value
     return None
-
-
-def _discard_typed_ahead() -> None:
-    """Drop whatever was typed into the terminal before a question appeared
-    (`player_intent.console`'s own docstring): `TCIFLUSH` discards the
-    tty's pending input. A no-op when stdin is not a terminal (tests, a
-    pipe) or `termios` is unavailable -- never fails a run over this."""
-    try:
-        import termios
-
-        if sys.stdin.isatty():
-            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
-    except (ImportError, OSError, ValueError):
-        pass

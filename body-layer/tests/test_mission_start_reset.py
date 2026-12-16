@@ -705,7 +705,7 @@ def test_adopted_first_event_cold_start_never_requests_a_full_run() -> None:
 
     assert reading_client.request_full_calls == []  # never requested
     assert runner.briefing_state.phase == "route_only"  # not "running"
-    assert runner.briefing_state.cold is True
+    assert runner.briefing_state.ground_start is True
 
 
 def test_reset_mission_state_resets_store_tasks_sources_and_mission_memory() -> None:

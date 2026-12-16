@@ -100,6 +100,7 @@ import math
 from dataclasses import asdict
 from typing import Literal, TypedDict
 
+from belief.area_picture import area_to_speak
 from belief.attention import (
     Attention,
     AttentionArea,
@@ -400,6 +401,22 @@ def _add_enrichment_facts(
     )
     facts["semantic"] = [asdict(fact) for fact in semantic_facts]
     facts["relative_now"] = relative_geometry(enrichment.ownship, world_position)
+
+    # BL-B12 (`plans/bl-b12-iff/plan.md` Stage 6): the verdict and the area
+    # word ride the same facts every report reads; absent when there is
+    # nothing to say -- never "unknown".
+    iff = enrichment.iff_facts.get(contact.id)
+    if iff is not None:
+        facts["iff"] = dict(iff)
+    area = area_to_speak(
+        enrichment.area_picture,
+        contact.position.x,
+        contact.position.z,
+        enrichment.ownship.x,
+        enrichment.ownship.z,
+    )
+    if area is not None:
+        facts["area"] = area
 
     terrain_qualifier = terrain_divide_qualifier(
         enrichment.conn, enrichment.theatre, enrichment.ownship, world_position

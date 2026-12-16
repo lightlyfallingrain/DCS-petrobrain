@@ -85,3 +85,5 @@
   span past the old bound. For any give-up/timeout/staleness clock: name explicitly which
   *recurring* event resets it (not just which event starts it), and write at least one test with
   several samples spanning longer than the bound (`plans/briefing-give-up-timer/review.md`).
+
+- **A short grid reference typed on the brief page completes from WP0's zone and 100 km square** (MGRS shorthand and snail alike, `nav_edit`). A place in another UTM zone or square must be typed in full — in the synthetic test mission WP0 sat in 36S while ground 30 km away was in 37S, and the short form was (correctly) refused (`plans/bl-b12-iff/implementation.md`).

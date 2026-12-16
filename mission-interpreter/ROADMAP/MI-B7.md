@@ -1,7 +1,7 @@
 # MI-B7 — player questions can be switched off (`--no-questions`) until something consumes the answers
 
-- [ ] **MI-B7 — give the MI player questions a consumer; until then `--no-questions` skips them.**
-  #status/open · filed 2026-12-08
+- [x] **MI-B7 — give the MI player questions a consumer; until then `--no-questions` skips them.**
+  #status/done · filed 2026-12-08 · closed 2026-12-16 by `[[BL-B12]]`
 
   User, 2026-12-08: *"Temporarily disable the questions until a consumer is built."* Asked after
   checking what the answers feed. They are folded into MI's own reading:
@@ -26,3 +26,9 @@
   - Petrovich uses the territory legend (which side holds which ground — the likeliest consumer);
   - the brief page honours a rejected or confirmed summary;
   - something reads the ownship answer.
+
+  **Done 2026-12-16 by `[[BL-B12]]`** (first batch, `plans/bl-b12-iff/`): the user retired the
+  console instead (*"all interaction is to be via briefing page"*). The ownship and summary
+  questions were dropped; the legend question became a brief-page row per drawn colour whose answer
+  Petrovich uses (enemy area / known enemy / friendly / neutral). `--no-questions` is gone with the
+  console. Next-milestone check: changes nothing else downstream.

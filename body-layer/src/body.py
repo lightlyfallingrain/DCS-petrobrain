@@ -159,6 +159,7 @@ from belief.altimeter_qnh_sync import (
     advance_altimeter_qnh_sync,
     start_altimeter_qnh_sync,
 )
+from belief.area_picture import AreaPicture
 from belief.atgm_config import default_atgm_config_path, load_atgm_config
 from belief.atgm_run import AtgmInputs, AtgmPhase, AtgmRunState
 from belief.atgm_run import Fire as AtgmFire
@@ -232,6 +233,7 @@ from belief.flight_control import (
     flight_control_limits,
     goal_request_fields,
 )
+from belief.iff import evaluate_iff, iff_context
 from belief.mission_phase import (
     MissionPhaseInfo,
     MissionPhaseTracker,
@@ -1245,6 +1247,30 @@ class ConsolePerceptionRunner:
         # restart).
         self._los_cache = None
 
+    def _refresh_iff(self) -> None:
+        """BL-B12 Stage 6: every contact's IFF belief and the pilot's areas
+        onto `self.enrichment`, where every report's facts read them
+        (`belief.tools._add_enrichment_facts`). Judged from belief and the
+        briefing only (`belief.iff`), once per poll."""
+        if self.enrichment is None:
+            return
+        reading = self.mission_reading
+        picture = reading.area_picture if reading is not None else AreaPicture()
+        context = iff_context(
+            reading.compact_artifact if reading is not None else None, picture
+        )
+        beliefs = evaluate_iff(context, self.store.contacts, self.store.groups)
+        self.enrichment.iff_facts = {
+            contact_id: {
+                "verdict": belief.verdict,
+                "strength": belief.strength,
+                "basis": belief.basis,
+                "friendly_position": belief.friendly_position,
+            }
+            for contact_id, belief in beliefs.items()
+        }
+        self.enrichment.area_picture = picture
+
     def run_once(
         self, *, flying: bool = False, seat: Literal["pilot", "copilot"] = "copilot"
     ) -> list[Observation]:
@@ -1337,6 +1363,7 @@ class ConsolePerceptionRunner:
                 )
             else:
                 self.enrichment.ownship = ownship
+            self._refresh_iff()
         # 2B: resolve whatever scan sector is currently commanded and hand
         # the naked-eye source a frozen Gaze before it polls (`_active_
         # gaze`'s own docstring) -- a no-op for every other source, and
@@ -4055,15 +4082,15 @@ def _dispatch_briefing_events(
         client.ensure_route(events.start_route_key)
     if events.request_full_key is not None:
         client.request_full(events.request_full_key)
-    if events.finish_without_answers_key is not None:
-        client.finish_without_answers(events.finish_without_answers_key)
+    if events.airborne_key is not None:
+        client.mark_airborne(events.airborne_key, events.areas_since)
+    if events.fetch_areas_key is not None:
+        client.fetch_areas(events.fetch_areas_key, events.areas_since)
     if events.cancel_key is not None:
         client.cancel(events.cancel_key)
     if crew_console is not None:
         if events.say_ready:
             crew_console.briefing_ready_pending = True
-        if events.say_questions:
-            crew_console.briefing_questions_pending = True
         if events.say_unable:
             crew_console.briefing_unable_pending = True
 
@@ -4187,6 +4214,7 @@ def _advance_mission_briefing(
         status_result=results.status,
         lifted_off=lifted_off,
         now_wall=time.monotonic(),
+        areas_result=results.areas,
     )
     runner.briefing_state = new_state
     runner.mission_reading = new_reading
@@ -7888,7 +7916,6 @@ def _run_crew_text_poll_loop(
                             # Stage 6 -- same reasoning, a third set of
                             # one-shot flags sharing this same fetch.
                             or crew_console.briefing_ready_pending
-                            or crew_console.briefing_questions_pending
                             or crew_console.briefing_unable_pending
                         ):
                             spu8_latest = aircraft_client.get_spu8_state_latest()
@@ -7915,9 +7942,6 @@ def _run_crew_text_poll_loop(
                             runner.last_t_sim, intercom_open=intercom_open
                         )
                         crew_console.drain_briefing_ready(
-                            runner.last_t_sim, intercom_open=intercom_open
-                        )
-                        crew_console.drain_briefing_questions(
                             runner.last_t_sim, intercom_open=intercom_open
                         )
                         crew_console.drain_briefing_unable(
