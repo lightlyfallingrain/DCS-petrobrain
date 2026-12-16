@@ -221,12 +221,13 @@ and MGRS shorthand as points; `area(...)` of mixed depths; a point refused outsi
 refused entry is reported and nothing else in that box is lost; friendly
 side on both sample missions; ambiguous side → page asks; a Send after `finish` is refused.
 
-**Stage 2 — MI: show it.** "Draw on map" areas sheet (frontline + outlines by kind in their
+**Stage 2 — MI: show it.** Drawn **only when the pilot presses "Draw on map"** (U13 correction);
+Send never draws. "Draw on map" areas sheet (frontline + outlines by kind in their
 colours, known enemy locations distinct), and the page lists what was accepted.
 
 **Stage 3 — MI: free-text box.** Model (existing `synth` Ollama client) reads the box into the
-same kinds; result shown in the page's accepted list and on the sheet; never counted unless it
-parsed into a kind with valid grid references (U13).
+same kinds; result shown in the page's accepted list (U13, corrected below) — **not** drawn on the
+map by itself; never counted unless it parsed into a kind with valid grid references.
 
 **Stage 4 — body-layer: get it.** Poll `edits/areas` while on the ground (revision-keyed), final
 fetch at lift-off; "briefing ready" as now, `say_questions` removed; full MI run on hot ground
@@ -282,7 +283,7 @@ with it. The Implementer builds the final table by grepping every construction s
 ### Risks & Unknowns
 
 - **Free text read by a model** (Stage 3) can misread a place — mitigated: it must yield valid grid
-  references and is shown back on the page and the sheet; it is not in the first batch.
+  references and is shown back on the page; it is not in the first batch.
 - **Snail square as a frontline point** uses its centre; a depth-1 square (~33 km) is a coarse
   point. The pilot's choice (*"increasing precision, or larger area"*).
 - **`op_class` is coarse**; aircraft have none (`[[BL-B163]]`).
@@ -334,6 +335,12 @@ U10 neutral area always said.
 > *U12 - hot ground start - do run MI properly. Air start - leave as is, this is a "instant action"
 > mission type, Petrobrain is intended for ground start missions primarily.*
 > *U13 - yes · U14 - yes · U15 - yes*
+
+**U13 corrected 2026-12-16 (user, verbatim):** *"free text is applied straight away and shown on
+the page and the map -> change: shown on briefing page, not automatically on map. Drawing on map
+from briefing *requires* use to press button."* — so **nothing in this item draws on the chart
+viewer except the "Draw on map" button** (Stage 2); Send and the free-text reading update the page
+only.
 
 Applied in **Amendment 2** below. The questions as asked follow, for the record.
 

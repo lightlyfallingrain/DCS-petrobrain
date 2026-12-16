@@ -27,6 +27,8 @@ console removal). Reviewer per the segment loop. Write `implementation.md` / `re
 
 - U11–U15 answered 2026-12-16 (verbatim in plan.md): entry syntax `line(…)`/`polygon(…)`/`area(…)`/bare snail, points = centre points; hot ground start gets full MI run, air start unchanged; U13–U15 as recommended.
 
+- U13 corrected 2026-12-16: free-text result shown on the **brief page only**; the chart viewer is drawn **only by the "Draw on map" button**, never by Send.
+
 ## Open questions for the user
 - none
 
