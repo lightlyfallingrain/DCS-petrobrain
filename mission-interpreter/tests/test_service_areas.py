@@ -19,7 +19,7 @@ from fixtures.synthetic_mission import write_synthetic_miz
 
 from coords import position_to_mgrs, position_to_snail
 from runtime.route_read import read_route
-from service.areas import AreasInputError, compile_areas, drawn_rows
+from service.areas import AreasInputError, FreeTextRead, compile_areas, drawn_rows
 from service.runs import RunManager
 from service.server import MissionInterpreterServer
 from service.store import ReadingStore
@@ -106,10 +106,38 @@ def test_malformed_document_raises(miz: Path) -> None:
             compile_areas(miz, doc)
 
 
-def test_free_text_is_stored_not_read_yet(miz: Path) -> None:
+def test_compile_alone_does_not_read_the_free_text(miz: Path) -> None:
+    # The model reads it before compile (Stage 3); without a reading the
+    # text is stored and counts for nothing.
     out = compile_areas(miz, {"free_text": "CU 5 is friendly"})
     assert out["input"]["free_text"] == "CU 5 is friendly"
     assert out["picture"] == {"frontlines": [], "areas": []}
+    assert out["free_text_read"]["status"] == "empty"
+
+
+def test_model_entries_go_through_the_same_parser(miz: Path) -> None:
+    square = _snail(10, 20)
+    read = FreeTextRead(
+        "read",
+        {"enemy": [square], "neutral": ["polygon(nonsense)"]},
+        [{"box": "friendly", "text": "CU 9", "reason": "not in your text: CU 9"}],
+    )
+    out = compile_areas(miz, {"free_text": "whatever"}, read)
+    (area,) = out["picture"]["areas"]
+    assert area["kind"] == "enemy" and area["text"].startswith("from your text:")
+    text_read = out["free_text_read"]
+    assert text_read["entries"] == [{"box": "enemy", "text": square}]
+    # The model's own refusal and the parser's refusal are both listed.
+    assert [r["box"] for r in text_read["refusals"]] == ["friendly", "neutral"]
+    assert out["refusals"] == []  # the typed boxes' list is untouched
+
+
+def test_a_model_that_did_not_answer_counts_nothing(miz: Path) -> None:
+    read = FreeTextRead("not_read", {}, [], reason="the model is not running")
+    out = compile_areas(miz, {"boxes": {"frontline": LINE}, "free_text": "x"}, read)
+    assert len(out["picture"]["frontlines"]) == 1
+    assert out["picture"]["areas"] == []
+    assert out["free_text_read"]["reason"] == "the model is not running"
 
 
 def test_drawn_rows_empty_without_drawings(miz: Path) -> None:
@@ -199,3 +227,36 @@ def test_airborne_for_an_unknown_key_is_not_remembered(server: str) -> None:
     assert (
         _call(server, "PUT", f"/missions/{_KEY}/edits/areas", {"boxes": {}})[0] == 200
     )
+
+
+def test_send_with_free_text_and_no_model_still_counts_the_boxes(server: str) -> None:
+    doc = {"boxes": {"frontline": LINE}, "free_text": "CU 5 is friendly"}
+    status, body = _call(server, "PUT", f"/missions/{_KEY}/edits/areas", doc)
+    assert status == 200
+    assert body["edits"]["free_text_read"]["status"] == "not_read"
+    assert body["edits"]["free_text_read"]["reason"] == "the model is not running"
+    assert len(body["edits"]["picture"]["frontlines"]) == 1
+
+
+def test_a_resend_with_the_same_text_does_not_ask_the_model_again(
+    server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    square = _snail(10, 20)
+    asked: list[str] = []
+
+    def fake_read(self: RunManager, text: str) -> FreeTextRead:
+        asked.append(text)
+        return FreeTextRead("read", {"enemy": [square]}, [])
+
+    monkeypatch.setattr(RunManager, "read_free_text", fake_read)
+    doc = {"free_text": f"{square} has enemy units"}
+    for _ in range(2):
+        status, body = _call(server, "PUT", f"/missions/{_KEY}/edits/areas", doc)
+        assert status == 200
+        assert body["edits"]["free_text_read"]["entries"] == [
+            {"box": "enemy", "text": square}
+        ]
+    assert len(asked) == 1
+    doc["free_text"] = f"{square} is enemy ground"
+    _call(server, "PUT", f"/missions/{_KEY}/edits/areas", doc)
+    assert len(asked) == 2

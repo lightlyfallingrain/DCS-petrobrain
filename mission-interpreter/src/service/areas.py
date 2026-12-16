@@ -16,7 +16,9 @@ Two jobs, both read the mission file on demand (never stored separately):
 **Send never draws on the map** (user, 2026-12-16: *"Drawing on map from
 briefing *requires* use to press button."*); this module only compiles.
 
-The free-text box is stored with the input but read later (plan Stage 3).
+The free-text box (plan Stage 3) is read by the model before this runs
+(`synth.free_text_areas`); its checked entries arrive here as
+`FreeTextRead` and go through the same parser as the typed boxes.
 """
 
 from __future__ import annotations
@@ -71,6 +73,21 @@ MAX_DRAWN_CHOICES = 200
 
 class AreasInputError(ValueError):
     """The input document is malformed (not a per-entry refusal)."""
+
+
+@dataclass(frozen=True, slots=True)
+class FreeTextRead:
+    """What the model made of the free-text box. `status` is `"read"`,
+    `"empty"` (nothing typed) or `"not_read"` (the model could not answer;
+    `reason` says why, and nothing from the text counts)."""
+
+    status: str
+    entries: Mapping[str, list[str]]
+    refusals: list[dict[str, str]]
+    reason: str | None = None
+
+
+NO_FREE_TEXT = FreeTextRead("empty", {}, [])
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,11 +254,19 @@ def _validate(doc: Any) -> dict[str, Any]:
     }
 
 
-def compile_areas(miz_path: Path, doc: Any) -> dict[str, Any]:
+def validate_areas(doc: Any) -> dict[str, Any]:
+    """The normalised input document; raises `AreasInputError`."""
+    return _validate(doc)
+
+
+def compile_areas(
+    miz_path: Path, doc: Any, free_text: FreeTextRead = NO_FREE_TEXT
+) -> dict[str, Any]:
     """Send: the stored areas document -- the normalised `input`, the
-    compiled `picture` (body-layer's wire shape), the `refusals`, and
+    compiled `picture` (body-layer's wire shape), the `refusals`,
     `side_unknown` (a frontline whose friendly side could not be decided:
-    the page asks). Raises `AreasInputError` on a malformed document."""
+    the page asks) and `free_text_read` (what the model's reading added,
+    for the page). Raises `AreasInputError` on a malformed document."""
     clean = _validate(doc)
     mission = _mission(miz_path)
     resolve_point = _point_resolver(mission)
@@ -257,6 +282,30 @@ def compile_areas(miz_path: Path, doc: Any) -> dict[str, Any]:
         lines.extend(box_lines)
         shapes.extend(box_shapes)
         refusals.extend(box_refusals)
+
+    accepted: list[dict[str, str]] = []
+    text_refusals = list(free_text.refusals)
+    for box in BOXES:
+        entries = free_text.entries.get(box, [])
+        if not entries:
+            continue
+        box_lines, box_shapes, box_refusals = parse_box(
+            box, "\n".join(entries), resolve_point, resolve_square
+        )
+        lines.extend(
+            (points, f"from your text: {label}") for points, label in box_lines
+        )
+        shapes.extend(
+            AreaShape(shape.kind, shape.outline, f"from your text: {shape.text}")
+            for shape in box_shapes
+        )
+        refused = {r.text for r in box_refusals}
+        text_refusals.extend(
+            {"box": r.box, "text": r.text, "reason": r.reason} for r in box_refusals
+        )
+        accepted.extend(
+            {"box": box, "text": entry} for entry in entries if entry not in refused
+        )
 
     for fill_color, outline in mission.drawn_areas:
         choice = clean["drawn_areas"].get(fill_color)
@@ -279,4 +328,14 @@ def compile_areas(miz_path: Path, doc: Any) -> dict[str, Any]:
             {"box": r.box, "text": r.text, "reason": r.reason} for r in refusals
         ],
         "side_unknown": any(f.friendly_side is None for f in frontlines),
+        "free_text_read": {
+            "status": free_text.status,
+            "reason": free_text.reason,
+            "entries": accepted,
+            "refusals": text_refusals,
+            # The model's checked answer, kept so a re-Send with the same
+            # text does not ask the model again.
+            "model_entries": {k: list(v) for k, v in free_text.entries.items()},
+            "model_refusals": list(free_text.refusals),
+        },
     }

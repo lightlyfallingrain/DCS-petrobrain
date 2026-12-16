@@ -1578,6 +1578,10 @@ var AREA_BOX_ROWS = [
   { id: "known_enemy", label: "Known enemy locations", hint: "CU 6-1-3  ·  a point = 1 km circle" },
   { id: "neutral", label: "Neutral areas", hint: "area(...)  ·  polygon(...)" }
 ];
+var BOX_LABELS = {
+  frontline: "frontline", friendly: "friendly area", enemy: "enemy area",
+  known_enemy: "known enemy location", neutral: "neutral area"
+};
 var DRAWN_AREA_LABELS = {
   enemy: "enemy area", known_enemy: "known enemy location",
   friendly: "friendly area", neutral: "neutral area", ignore: "ignore"
@@ -1690,7 +1694,19 @@ function renderQuestionsBox(page) {
   free.value = input.free_text || "";
   free.disabled = airborne;
   freeCell.appendChild(free);
-  freeCell.appendChild(el("div", { class: "qhint", text: "free text, e.g. \"CU 5 is friendly\" -- read by the model (later)" }));
+  freeCell.appendChild(el("div", { class: "qhint", text: "free text, e.g. \"CU 5 is friendly\" -- read by the model at Send" }));
+  var read = (stored && stored.free_text_read) || null;
+  if (read && read.status === "not_read") {
+    freeCell.appendChild(el("div", { class: "qrefusal", text: "✕ not read: " + (read.reason || "the model did not answer") }));
+  }
+  if (read) {
+    (read.entries || []).forEach(function (x) {
+      freeCell.appendChild(el("div", { class: "qhint", text: "✓ read as " + (BOX_LABELS[x.box] || x.box) + ": " + x.text }));
+    });
+    (read.refusals || []).forEach(function (x) {
+      freeCell.appendChild(el("div", { class: "qrefusal", text: "✕ " + x.text + " — " + x.reason }));
+    });
+  }
   fr.appendChild(freeCell);
   sec.appendChild(fr);
 
@@ -1710,7 +1726,7 @@ function renderQuestionsBox(page) {
       Object.keys(drawnLines).forEach(function (k) { doc.drawn_lines[k] = drawnLines[k].value === "yes"; });
       areasSending = true;
       send.disabled = true;
-      send.textContent = "Sending…";
+      send.textContent = free.value.trim() ? "Sending… (reading your text)" : "Sending…";
       fetch(editsUrl(page, "areas"), {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc)
       }).then(function (response) {

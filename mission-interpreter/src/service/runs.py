@@ -39,15 +39,28 @@ from typing import Any, Literal, TextIO
 from miz.reader import MizParseError
 from player_intent.main import DEFAULT_OLLAMA_URL, interpret
 from runtime.compile import compile_current_mission
+from service.areas import FreeTextRead
 from service.briefing_text import answers_from_understanding, render_briefing_report
 from service.store import ReadingStore
+from synth.free_text_areas import read_free_text
 from synth.ollama_client import (
+    OllamaClient,
+    OllamaClientError,
     OllamaModelNotPulledError,
     OllamaUnavailableError,
 )
 from world_enrich.world_model_client import WorldModelClientError
 
 logger = logging.getLogger(__name__)
+
+
+def _free_text_reason(exc: Exception) -> str:
+    if isinstance(exc, OllamaUnavailableError):
+        return "the model is not running"
+    if isinstance(exc, OllamaModelNotPulledError):
+        return "the model is not installed"
+    return "the model's answer was unusable"
+
 
 RunState = Literal[
     "route_ready",
@@ -313,6 +326,21 @@ class RunManager:
 
     def _output(self) -> TextIO:
         return self._out if self._out is not None else sys.stdout
+
+    def read_free_text(self, text: str) -> FreeTextRead:
+        """BL-B12 Stage 3: the brief page's free-text box, read by the same
+        model the reading uses (`synth.free_text_areas`). A model that
+        cannot answer gives `"not_read"`, never an error: the typed boxes
+        still count."""
+        if not text.strip():
+            return FreeTextRead("empty", {}, [])
+        client = OllamaClient(model=self._ollama_model, base_url=self._ollama_url)
+        try:
+            entries, refusals = read_free_text(text, client)
+        except OllamaClientError as exc:
+            logger.warning("free text not read: %s", exc)
+            return FreeTextRead("not_read", {}, [], reason=_free_text_reason(exc))
+        return FreeTextRead("read", entries, refusals)
 
     def cancel(self, key: str) -> None:
         record = self._records.get(key)
