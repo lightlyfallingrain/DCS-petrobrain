@@ -44,8 +44,12 @@ _MAC: tuple[Service, ...] = (
     # BL-15 Stage 2 (plans/bl15-mission-start/plan-stage2.md Stage 3):
     # world-model's multi-theatre API, which body-layer and MI talk to.
     Service("world-model", "run-world-model-api.sh"),
-    # MI never reads stdin: its questions console was retired by BL-B12
-    # (2026-12-16); the pilot answers on the brief page.
+    # MI was kept out while its player-intent questions were typed into its
+    # stdin (U3). Questions are off (run-mission-interpreter.sh passes
+    # --no-questions), so stdin is never read and it can run here (user,
+    # 2026-12-15). Superseded 2026-12-16 by BL-B12: the console and
+    # --no-questions are gone; MI never reads stdin, the pilot answers on the
+    # brief page.
     Service("mission-interpreter", "run-mission-interpreter.sh"),
     Service("body-layer", "run-body-layer.sh", _BODY_HIDDEN),
 )
