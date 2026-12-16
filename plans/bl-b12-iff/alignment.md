@@ -182,3 +182,17 @@ cues conflict. The two rules disagree, and only the user can rank them. Q5.
    questions?
 8. Should free-text answers (*"what's between us and the target?"*) use IFF in this item, or only
    the contact callouts?
+
+### Answers — user, 2026-12-16, verbatim
+
+> *1 - yes / 2 - yes / 3 - yes / 4 - say nothing on enemy/hostile transitions. / 5 - "suspected
+> enemy, friendly position" / 6 - yes, but "suspected" instead of likely / 7 - both. drawing is
+> for me, text answers for Petrovich / 8 - callouts only at this stage. Later freetext as well.*
+>
+> *Nothing detects weapon fire yet -> I think perception already does.*
+
+**Correction to the Findings above (main loop, checked 2026-12-16):** weapon fire *is* perceived —
+firing at ownship, a visible unit firing at others, and emitter firing
+(`perception/naked_eye_source.py`, aircraft-layer `GET /firing/latest`, `AC-B8`). The "nothing
+detects weapon fire" gap is withdrawn. Readings of each answer: `explore-notes.md`, Round 4.
+Status after answers: concerns 1–3 settled by Q1–Q3.
