@@ -122,3 +122,91 @@ U9 (batching) — this batch · U10 (neutral always) — `area_to_speak` · U11 
   at DoD.
 - Behaviour constant outside body-layer: MI's `KNOWN_ENEMY_POINT_RADIUS_M` (1000 m) would want
   the tuning mechanism if MI grows one.
+
+---
+
+## Second batch — Stages 3, 7, 8, 9 (2026-12-16)
+
+Performed by the main loop under `/non-agentic-workflow`, on `feature/bl-b12-iff` fast-forwarded to
+`main` `de443593`. Built in the order 7, 9, 8, 3 (smallest and body-layer-only first).
+
+### Files Changed
+- **Stage 7 — hostile.** `body-layer/src/belief/iff.py`: `IffBelief.hostile`; `_cue_in_reach`
+  (ownship inside `threat.envelope_for` range and minimum height, no hysteresis or LOS — a word in a
+  report, not a tracked state), `_cue_hostile` (in reach, `firing_targets_ownship`,
+  `firing_visible`); applied only to an `enemy` verdict; one hostile member makes its group
+  hostile. `evaluate_iff(..., ownship)`. `body.py` passes `enrichment.ownship`, adds `hostile` to
+  the facts. `speech._iff_lead`: "Hostile"/"Suspected hostile" in place of "Enemy". The update
+  key stays `(verdict, strength)`, so enemy↔hostile is never announced (Q4).
+- **Stage 9 — looks.** `optic_policy.LookTarget.believed_enemy`; `_glass_can_improve`'s
+  exact-location clause is `(watched or believed_enemy) and gain ≥ EXACT_LOCATION_MIN_GAIN_M`;
+  ordering unchanged (exact location stays last). `look_target_for(..., believed_enemy)`;
+  `body._look_targets(store, ownship, iff_facts)`.
+- **Stage 8 — voice override.**
+  - audio-adapter: token `set_identification` (`vocabulary.TOKENS`, three bias phrasings),
+    `IDENTIFICATION_WORDS`/`IDENTIFICATION_NOUNS`, `parse_identification` (exactly one verdict
+    word, else none); `command_matcher._parse_identification_slots` (needs an identification noun;
+    slots `identification`/`descriptor`/`clock`/`referent`), branch ahead of `select target`
+    (both take "set").
+  - body-layer: `ContactStore.pilot_iff` (mission-scoped via `__init__`); `merge_contact` keeps an
+    agreed or one-sided side and drops a disputed one (plan's Co-moving row).
+    `IffBelief.pilot_set`, `.contradicted_by`; `evaluate_iff(..., pilot_set)` — the pilot's side
+    stands whatever the cues or group say; hostile still applies to a pilot enemy.
+    `CrewConsole._handle_set_identification` (target via `_resolve_referent_target` or
+    `_resolve_follow_target`, called not extended; side set on every group member; readback
+    `render_iff_readback` "Copy, <what> <clock> <IFF>." U7). `CalloutScheduler`: a pilot-set change
+    updates `_told_iff` silently; `_iff_contradiction` says *"Check identification, <what> <clock>
+    looks <IFF>."* once per (group, pilot side, contrary cue). `_nearest_member_facts` and `_spoke`
+    factored out of `_iff_update`; `speech._what_where` shared by update/readback/contradiction.
+- **Stage 3 — free text.** `mission-interpreter/src/synth/free_text_areas.py` (new): the model
+  rewrites the note into entry lines per box (JSON schema, one list per box); code keeps an entry
+  only if every grid reference in it is written in the note (spaces/case aside, whole-reference:
+  "CU 5" is not in "CU 5-2"), bounded 20 entries × 400 chars per box. `service.areas`:
+  `FreeTextRead`, `validate_areas`, `compile_areas(..., free_text)` runs those entries through the
+  same `parse_box`, tags them "from your text: …", returns `free_text_read` (status, reason,
+  accepted entries, refusals, and the model's checked answer for reuse). `RunManager.read_free_text`
+  (same model/URL as the reading; any `OllamaClientError` → `"not_read"` with a plain reason).
+  `server._write_areas` reads before compiling; `_prior_free_text` reuses the stored reading when
+  the text is unchanged. Page: "✓ read as …" / "✕ … — reason" / "✕ not read: …" under the box;
+  Send says "Sending… (reading your text)".
+
+### Tests Added
+- `body-layer/tests/test_iff.py` (+5): hostile in/out of reach, no ownship/no envelope, firing
+  (at us, seen), firing seen on a no-verdict or friendly contact is not hostile, group hostile.
+- `body-layer/tests/test_iff_speech.py` (+2): hostile wording (lone, suspected, group); enemy↔hostile
+  transition not announced through the real scheduler (**red shown**: `_iff_key` including
+  `hostile` fails it; restored by checksum).
+- `body-layer/tests/test_iff_looks.py` (new, 3): believed enemy admitted at/above the gain floor
+  only; exact location still last; `_look_targets` carries the verdict from facts.
+- `body-layer/tests/test_iff_override.py` (new, 15): pilot side wins with `contradicted_by`; no
+  contradiction without a contrary cue; pilot enemy can be hostile; pilot member keeps its side in
+  a disagreeing group; unknown pilot word ignored; merge ×4; reset; command sets side + readback;
+  say-again without side/target; "no contact"; wording; scheduler — no update after the pilot's
+  side, contradiction told once (**red shown**: removing the `pilot_set` skip yields "Update,
+  truck … is friendly.").
+- `audio-adapter/tests/test_set_identification.py` (new, 8).
+- `mission-interpreter/tests/test_synth_free_text_areas.py` (new, 4);
+  `tests/test_service_areas.py` (+4, one renamed).
+
+**Changed existing tests (own, batch 1):** `test_iff.py::test_firing_at_us_is_enemy` now expects
+`hostile=True` (the plan: firing at us is enemy·hostile); `test_service_areas.py::
+test_free_text_is_stored_not_read_yet` renamed `test_compile_alone_does_not_read_the_free_text`
+(+ status assertion).
+
+### Checks
+- body-layer: ruff format/check pass; mypy pass; `fast-tests.sh body-layer` 4038 passed, 4 xfailed.
+- audio-adapter: ruff pass; mypy pass; full suite 650 passed, 2 skipped.
+- mission-interpreter: ruff pass; mypy pass; `fast-tests.sh mission-interpreter` 380 passed,
+  4 skipped; node `tests/js` 22 passed.
+
+### Notable Discoveries
+- **The first reference check glued words together** (squashing all spaces out of the note made
+  "RUNS CU…" one token, so the boundary test rejected real references). Caught by the first test;
+  now the reference is matched with optional spaces between its characters against the note.
+- `parse_descriptor` has no plural "trucks" (pre-existing): "set identification trucks …" hears no
+  descriptor and resolves by clock alone.
+- The contradiction line's wording is a main-loop first cut (*"Check identification, … looks
+  enemy."*) — the user gave the command's wording and the readback, not this line.
+- Stage 3 waits for the model inside Send (ThreadingHTTPServer: only that request waits; body-layer
+  polls are unaffected). A slow model shows as a slow Send, with the button saying why.
+- The voice-command map (`/command-map`) is now one command behind.
