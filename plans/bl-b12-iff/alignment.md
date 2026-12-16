@@ -196,3 +196,60 @@ firing at ownship, a visible unit firing at others, and emitter firing
 (`perception/naked_eye_source.py`, aircraft-layer `GET /firing/latest`, `AC-B8`). The "nothing
 detects weapon fire" gap is withdrawn. Readings of each answer: `explore-notes.md`, Round 4.
 Status after answers: concerns 1–3 settled by Q1–Q3.
+
+## Plan check — 2026-12-16
+
+Performed by the main loop under `/non-agentic-workflow` — **self-review of a plan the same
+session wrote**, checked from `plan.md` as written. All three findings were amended into the plan
+in the same pass.
+
+**Verdict:** CONCERNS
+
+| expectation | stage | status |
+|---|---|---|
+| E1 | 2, 3 | met — "Draw on map" areas sheet + Areas card; console answers correct anchors. Which map: question 1 |
+| E2 | 6 | met — area rule = ≤ 2 km of border OR area ≠ ownship's (Q1); never "unknown" |
+| E3 | 5 | met — briefed position, one-side class, movement; area alone gives no verdict |
+| E4 | 5 | met — friendly only from briefed position, one-side class or pilot; Q5 wording leans enemy; U8 keeps movement from saying friendly |
+| E5 | 7 | met in part — AD in reach, firing at us, firing visible on an enemy; fighters deferred → [[BL-B163]] (entry cites E5) |
+| E6 | 6 | met — change line; enemy↔hostile silent (Q4) |
+| E7 | 8 | met — voice override, readback U7 |
+| E8 | 3, 6 | met after amendment — neutral area from answers/legend, always spoken (U10) |
+| E9 | 5, 6 | met — absent picture → no area token; amended: one-sided anchors count as absent (finding 1) |
+| E10 | 9 | met |
+| E11 | 8, Co-moving Fields | met — `pilot_set` wins, contradiction spoken once |
+| E12 | 5 | met — member disagreement or border straddle → area only |
+
+Open assumptions: all eight settled in the plan (area rule Q1; unit = contact with group unanimity
+Q2; pilot verdict Q3; hostile not a change-called verdict Q4; reach from ownship via
+`envelope_for`; briefed match = the drawn 1 km circle (U4), with an enemy cue giving "suspected
+enemy, friendly position"; movement from belief heading only, no facing; sources as the user
+listed, correction shipped in the first batch per U9).
+
+### Findings
+
+1. **One-sided anchors would paint the whole theatre friendly** — lens: Bounded knowledge
+   - Assumption: nearest-anchor partition over whatever anchors Stage 1 finds.
+   - In the sim: the only attack task is on a mobile target and the briefing text is not read
+     (Stage 4 deferred) → friendly anchors only.
+   - The pilot would see no border and hear no area token, while the brief page shows everything
+     friendly — the picture claims more than the briefing said.
+   - Grounded in: E9 (*"Petrobrain needs briefing data about *where* is friendly and *where* is
+     enemy area"*).
+   - **Amended**: fewer than two sides → no picture; the page asks for an enemy place.
+
+2. **Neutral area could go unsaid** — lens: Purpose
+   - Assumption: the neutral area token follows the same border/ownship rule as enemy/friendly.
+   - In the sim: ownship over a neutral town; contacts there share ownship's area, so nothing is said.
+   - The pilot would not hear "neutral" over exactly the ground where it matters (*"a neutral side
+     that must not be engaged"*, round 2 D).
+   - **Amended** as U10 (recommend: always say "neutral area"), for the user to confirm.
+
+3. **Fighters deferral had no home** — lens: Purpose. "New backlog entry at DoD" is missing, not
+   deferred. **Amended**: `[[BL-B163]]` filed, cites E5.
+
+### Questions for the user
+
+- Is the raster chart viewer ("Draw on map") the map you meant for seeing the area picture, or a
+  map on the brief page itself?
+- U10 — see plan.
