@@ -235,3 +235,39 @@ APPROVED (after required fix 1).
 ### Review Confidence
 Medium-high: self-review; every negative-space test has a recorded red run; live behaviour is
 `#needs-flight` (a ground start with a unit firing at us).
+
+---
+
+## Round 9 — performance change request: group verdict once per group (2026-12-16)
+
+Self-review by the main loop (`/non-agentic-workflow`), from `git diff 6b0c2959` read fresh, not
+from memory. Scope: `body-layer/src/belief/iff.py`, `body-layer/tests/test_iff.py`,
+`implementation.md`. Source of the request: `performance.md`, "Group border-straddle check"
+(user chose B at the segment 3 boundary).
+
+### Review Summary
+- **Equivalence**: the loop body moved verbatim into `_group_verdict`; its inputs (`group`,
+  `by_id`, `own`) do not depend on the asking member, and pilot-set members `continue` before it,
+  so every member gets the value it got before. Bench verdict counts identical (40 / 140 / 540).
+- **Test**: `…once_per_member_not_per_member_pair` — red on the previous `iff.py` (`9 == 3`).
+- Grepped callers: `evaluate_iff` — `body._refresh_iff` and tests; none passes groups it mutates
+  during the call.
+- No constants, no vocabulary, no float parse, no comment pruned; the new comment states its why.
+
+### Required Fixes
+1. **Cache keyed on `Group.id`** — `GroupStore._new_group_id` makes runtime ids unique, but the
+   tests' `_group` helper names every group "G1", so two groups in one call would share a verdict
+   silently, and no test passes two groups. **Fixed**: keyed on `id(group)`;
+   `test_two_groups_sharing_an_id_keep_their_own_verdicts` (red when keyed on `Group.id`).
+2. **`implementation.md` named `GroupTracker._new_group_id`** — the class is `GroupStore`. A
+   wrong reason for a right decision. **Fixed** (the reason is now the object key, which needs none).
+
+### Optional Refinements
+None.
+
+### Verdict
+APPROVED (after both required fixes). body-layer: ruff format/check, mypy src, fast-tests
+4119 passed, 4 xfailed.
+
+### Review Confidence
+Full read of a small diff; self-review; both tests' red runs executed.

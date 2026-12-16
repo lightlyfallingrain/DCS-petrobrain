@@ -456,6 +456,13 @@ def evaluate_iff(
     own = {cid: _with_pilot(held.get(cid), pilot.get(cid)) for cid in by_id}
 
     result: dict[str, IffBelief] = {}
+    # A group's verdict is the same for every member that is not pilot-set,
+    # so it is worked out once per group (its border test is one point-in-
+    # shapes test per member; per member per member it was the poll's
+    # largest IFF cost -- performance.md, Amendment 3 re-run).
+    # Keyed on the object, not `Group.id`: callers' groups need not have
+    # distinct ids (the tests' `_group` names every group "G1").
+    group_verdict: dict[int, IffBelief | None] = {}
     for cid in by_id:
         maybe_group = group_of.get(cid)
         mine = own[cid]
@@ -466,20 +473,36 @@ def evaluate_iff(
             if mine is not None:
                 result[cid] = mine
             continue
-        members = [m for m in maybe_group.member_contact_ids if m in by_id]
-        beliefs = [b for b in (own[m] for m in members) if b is not None]
-        if not beliefs or len({b.verdict for b in beliefs}) != 1:
-            continue
-        sides = {
-            area_at(context.area_picture, by_id[m].position.x, by_id[m].position.z)
-            for m in members
-        }
-        if len(sides - {None}) > 1:
-            continue
-        chosen = min(beliefs, key=lambda b: (b.strength != "plain", b.basis))
-        if chosen.pilot_set or chosen.contradicted_by is not None:
-            chosen = replace(chosen, pilot_set=False, contradicted_by=None)
-        if chosen.verdict == "enemy" and any(b.hostile for b in beliefs):
-            chosen = replace(chosen, hostile=True)
-        result[cid] = chosen
+        key = id(maybe_group)
+        if key not in group_verdict:
+            group_verdict[key] = _group_verdict(context, maybe_group, by_id, own)
+        chosen = group_verdict[key]
+        if chosen is not None:
+            result[cid] = chosen
     return result
+
+
+def _group_verdict(
+    context: IffContext,
+    group: Group,
+    by_id: Mapping[str, Contact],
+    own: Mapping[str, IffBelief | None],
+) -> IffBelief | None:
+    """The verdict a group's members share (`evaluate_iff`'s docstring), or
+    `None` when its members disagree or straddle a border."""
+    members = [m for m in group.member_contact_ids if m in by_id]
+    beliefs = [b for b in (own[m] for m in members) if b is not None]
+    if not beliefs or len({b.verdict for b in beliefs}) != 1:
+        return None
+    sides = {
+        area_at(context.area_picture, by_id[m].position.x, by_id[m].position.z)
+        for m in members
+    }
+    if len(sides - {None}) > 1:
+        return None
+    chosen = min(beliefs, key=lambda b: (b.strength != "plain", b.basis))
+    if chosen.pilot_set or chosen.contradicted_by is not None:
+        chosen = replace(chosen, pilot_set=False, contradicted_by=None)
+    if chosen.verdict == "enemy" and any(b.hostile for b in beliefs):
+        chosen = replace(chosen, hostile=True)
+    return chosen

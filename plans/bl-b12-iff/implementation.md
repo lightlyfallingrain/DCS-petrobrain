@@ -291,3 +291,34 @@ hostile-said-enemy, over-long box, timeout reason — 9 of 9 red.
   mission-scoped, small.
 - A no-IFF contact report starts lowercase (*"truck, 2 o'clock, …"*) — pre-existing, asserted in
   `test_speech.py`; not changed.
+
+## Performance change request — group verdict once per group (2026-12-16)
+
+Main loop as Implementer (`/non-agentic-workflow`); user chose **B** at the segment 3 boundary
+("fix the group check first, then DoD"). Source: `performance.md`, "Group border-straddle check".
+
+### Implementation Summary
+`evaluate_iff` worked out a group's shared verdict — including its border test, one `area_at` per
+member — once **per member**, so k² point-in-shape tests per group per poll. The group verdict
+does not depend on which member asks (pilot-set members leave the loop before it), so it is now
+computed once per group (`_group_verdict`) and reused, keyed on the group object. Behaviour unchanged. No comments pruned.
+
+### Files Changed
+- `body-layer/src/belief/iff.py` — `_group_verdict` (moved from the loop body, unchanged logic);
+  `evaluate_iff` caches it per group object (`id(group)`), not `Group.id` — the tests' `_group`
+  helper names every group "G1" (review round 9).
+- `body-layer/tests/test_iff.py` — one test.
+
+### Tests Added
+- `test_a_groups_border_test_runs_once_per_member_not_per_member_pair` — three members, three
+  `area_at` calls. Counterfactual run: against the previous `iff.py` it fails `assert 9 == 3`;
+  restored by `shasum`.
+- `test_two_groups_sharing_an_id_keep_their_own_verdicts` — counterfactual: keyed on `Group.id`
+  it fails (B and C take A's enemy); restored by `shasum`.
+
+### Checks
+- body-layer: ruff format/check pass; mypy src pass (108 files); fast-tests 4119 passed, 4 xfailed (after round 9).
+
+### Measured (`bench_iff3.py`, same scenario as `performance.md`)
+Nobody seen: 5.1 / 15.3 / 58.1 → **1.0 / 3.2 / 12.4 ms** at n = 50 / 150 / 565. Every contact
+seen: 10.6 / 39.5 / 164.5 → 6.6 / 27.3 / 120.5 ms. Verdict counts identical (40 / 140 / 540).

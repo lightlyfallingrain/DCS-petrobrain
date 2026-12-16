@@ -159,3 +159,9 @@ verdicts: both sides fielded both types; no hostile: the firing member had no ve
 ### Verdict
 APPROVED — MONITOR (the straddle check above; first batch's MONITOR unchanged and now cheaper;
 Send-behind-a-reading MONITOR unchanged).
+
+#### Re-check after the change request (review round 9)
+Group verdict now once per group (`_group_verdict`, `implementation.md`). Same bench, same probe:
+nobody seen **1.0 / 3.2 / 12.4 ms**, every contact seen 6.6 / 27.3 / 120.5 ms at n = 50 / 150 /
+565; verdict counts identical. The straddle-check MONITOR above is **closed**. Remaining worst
+case is the every-contact-seen row, i.e. the cues themselves (first batch's MONITOR).

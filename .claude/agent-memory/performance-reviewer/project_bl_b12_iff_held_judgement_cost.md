@@ -1,6 +1,6 @@
 ---
 name: BL-B12 IFF cost after held judgement
-description: BL-B12 Amendment 3 judges IFF only on new percepts; residual per-poll cost is evaluate_iff's k² group border-straddle check (area_at per member per member); old-vs-new bench needs body-layer/data in the git archive
+description: BL-B12 Amendment 3 judges IFF only on new percepts; k² group border-straddle check found and fixed; old-vs-new bench needs body-layer/data in the git archive
 type: project
 ---
 
@@ -13,6 +13,6 @@ The nobody-seen residual is all `evaluate_iff`'s group loop calling `area_at` fo
 of the group **once per member** (k² per group, 565×5 calls per poll). Pre-existing since Stage
 5b; MONITOR. Fix when wanted: compute sides once per group id per call.
 
-**How to apply:** if a sortie shows IFF cost, start there, not in the cues. To bench old code on
+**How to apply:** if a sortie shows IFF cost now, it is the cues on newly seen contacts. To bench old code on
 the same scenario: `git archive <sha> body-layer/src body-layer/tests body-layer/data` into the
 scratchpad — `belief.threat` loads `data/threat_envelopes.json` at import and fails without it.

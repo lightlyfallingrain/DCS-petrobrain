@@ -8,6 +8,9 @@ import math
 from dataclasses import replace
 from typing import Any, cast
 
+import pytest
+
+from belief import iff as iff_module
 from belief.area_picture import parse_area_picture
 from belief.classification import SpecificityLevel, new_classification_belief
 from belief.contacts import Contact
@@ -211,6 +214,42 @@ def test_group_straddling_the_front_gets_no_verdict() -> None:
     a = _contact("A", 5000, -300, "OP_SPAAG")
     b = _contact("B", 5000, 300, "OP_SPAAG")
     assert evaluate_iff(_context(), [a, b], [_group({"A", "B"}, 5000, 0)]) == {}
+
+
+def test_a_groups_border_test_runs_once_per_member_not_per_member_pair(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Performance (Amendment 3 re-run): the group verdict is shared, so its
+    # border test is worked out once per group -- three members, three tests.
+    calls: list[tuple[float, float]] = []
+    real = iff_module.area_at
+
+    def counting(picture: Any, x: float, z: float) -> Any:
+        calls.append((x, z))
+        return real(picture, x, z)
+
+    monkeypatch.setattr(iff_module, "area_at", counting)
+    members = [
+        _contact(cid, 5000 + 50 * i, 3000, "OP_SPAAG") for i, cid in enumerate("ABC")
+    ]
+    result = evaluate_iff(_context(), members, [_group({"A", "B", "C"}, 5050, 3000)])
+    assert {cid: b.verdict for cid, b in result.items()} == dict.fromkeys(
+        "ABC", "enemy"
+    )
+    assert len(calls) == 3
+
+
+def test_two_groups_sharing_an_id_keep_their_own_verdicts() -> None:
+    # The once-per-group verdict is keyed on the group, not its id.
+    a = _contact("A", 5000, 3000, "OP_SPAAG")  # enemy by type
+    b = _contact("B", 9000, 3000, "OP_TRUCK")  # both sides field it: none
+    c = _contact("C", 9050, 3000, "OP_TRUCK")
+    result = evaluate_iff(
+        _context(),
+        [a, b, c],
+        [_group({"A"}, 5000, 3000), _group({"B", "C"}, 9025, 3000)],
+    )
+    assert set(result) == {"A"}
 
 
 # -- Amendment 3: judged when seen, then held; hostile = perceived firing ------
