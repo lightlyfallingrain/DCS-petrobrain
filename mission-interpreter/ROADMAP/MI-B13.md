@@ -20,6 +20,13 @@ DCS World video game add-on (Mi-24P), single-player; nothing here touches real h
   **Performance, security and the DoD report were skipped by the user's direction** (2026-12-15:
   *"just merge"*); Reviewer (self-review) APPROVED, full suite passed before merge.
 
+  **2026-12-16 follow-up** (`feature/mi-allied-ground-clusters`, merged `b1f6f701`, no review by
+  user direction *"merge"*): friendly ground groups within 3 km of each other (chained) are drawn as
+  one circle covering all of them, its tag listing unique callsigns then unique classes — user:
+  *"if allied ground circles overlap … just draw a larger circle to cover the area and then list
+  the (unique) classes in the label box"*. 3 km, not strict 2 km overlap, because the user's WP0
+  example (SA-11 SR/Tor ~2.3 km from a T-80 + SKP-11s) wanted one circle; a first cut.
+
   `#needs-flight` (desk check, no DCS): press it with the viewer up; see both layers in coalition
   colour on the Map tab.
 
