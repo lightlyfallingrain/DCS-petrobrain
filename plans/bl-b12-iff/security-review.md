@@ -77,3 +77,37 @@ free-text read runs at a time) · (D) stop.
 
 ### Verdict
 APPROVED — one low-risk finding for the user to decide (above); nothing blocking.
+
+---
+
+## Security Deep Analysis: BL-B12 second batch re-run with Amendment 3 (Stages 3, 7, 8, 9, 10, 11, 12)
+
+Batch: Stages 3, 7, 8, 9, 10, 11, 12 · `main` `de443593` .. `17f68bb1`. The Stage 3/7/8/9 analysis
+above stands; this pass reads the Amendment 3 diff `97f1fc97..17f68bb1` fresh.
+Mode 2, performed by the main loop under `/non-agentic-workflow` — **self-review**. Threat model as
+above.
+
+### Dependency Status
+No dependency change (no `pyproject.toml`/requirements in the diff).
+
+### Code Findings
+
+| File:Line | Pattern | Assessment | Action Required |
+|---|---|---|---|
+| `body-layer/src/belief/iff.py` `judge_seen`, `_judge`, `_with_pilot` | state from belief | Reads only the contact store and the area picture already validated at `_fetch_areas`; no wire input, no arithmetic on received floats (the `range_m` path left with `_cue_in_reach`). | None |
+| `body-layer/src/belief/contacts.py` `held_iff`, `iff_judged_at` | unbounded growth | One entry per contact judged; contacts come from perception, not a LAN request; mission-scoped and cleared on reset. | None |
+| `body-layer/src/mission_memory/entries.py` `_decode_iff` | deserialisation with `cast`, no type checks | `decode_entry` has **no caller in `src/`** (tests only); mission memory is written, not read back from disk or the wire. Not reachable. If a loader ever lands, it needs the same per-field checks as `_fetch_areas`. | None (not reachable) |
+| `mission_memory/admission.py` `_iff_info` | facts dict → typed record | Verdict and strength checked against their literals before `IffInfo` is built; `hostile`/`pilot_set` by `is True`. | None |
+| `mission-interpreter/src/service/runs.py` `_timed_out` | exception inspection | Reads `__cause__`/`reason`; no I/O, cannot raise. | None |
+| `mission-interpreter/src/service/areas.py` over-long box | model output on the page | Lists less, not more; the earlier "Passed to Reviewer" item is fixed. | None |
+
+No `eval`/`exec`/subprocess/file-path/`json.loads`/`int(` on received data added in the diff
+(grep of the added lines: one hit, a test).
+
+### Passed to Reviewer
+- None new. The three second-batch items: the group-mate `pilot_set` inheritance and the over-long
+  box are fixed by this diff; the timeout reason is fixed (`runs._free_text_reason`).
+
+### Verdict
+APPROVED — no findings. Nothing to file (no finding without an ID: the one earlier low finding
+was accepted (A) on 2026-12-16 and stays not filed, intentionally).

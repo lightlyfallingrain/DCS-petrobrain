@@ -106,3 +106,56 @@ passed.
 
 ### Verdict
 APPROVED — MONITOR (Send behind a running reading; first batch's 150-contact MONITOR unchanged).
+
+---
+
+## Second batch, re-run with Amendment 3
+
+### Performance Review
+Batch: Stages 3, 7, 8, 9, 10, 11, 12 · `main` `de443593` .. `17f68bb1` (the Stage 3/7/8/9 pass
+above stands; this pass covers what Amendment 3 changed, `97f1fc97..17f68bb1`).
+Self-review by the main loop (`/non-agentic-workflow`), by **measurement**: `bench_iff3.py`
+(scratchpad, not committed) — 11-point front, 30 squares, 5 known-enemy circles of 24 vertices;
+n contacts in groups of 5, **every group moving with a heading**; armour enemy by type prior, one
+armour member in every seventh group firing. Same scenario run against the pre-Amendment-3 code
+(`git archive 97f1fc97`). **Can-this-fail probe asserted before timing** (every contact judged on
+the first poll, > n/4 verdicts, ≥ 1 hostile); it failed twice while the scenario was wrong (no
+verdicts: both sides fielded both types; no hostile: the firing member had no verdict of its own).
+
+### Findings
+
+#### `judge_seen` + `evaluate_iff(held=…)` per 1 s poll (`body._refresh_iff`)
+- **Measured** (median of 20, ms per poll, n = 50 / 150 / 565):
+
+  | | 50 | 150 | 565 |
+  |---|---|---|---|
+  | before Amendment 3 (every contact judged every poll) | 10.6 | 39.6 | 164.5 |
+  | now, every contact seen this poll (worst case) | 10.6 | 39.5 | 164.5 |
+  | now, nobody seen this poll | 5.1 | 15.3 | 58.1 |
+
+  A real poll sees a few contacts, so it sits near the bottom row. The worst case equals the old
+  cost; the in-reach cue's removal took `envelope_for` off the path.
+- **Action:** none — a saving.
+
+#### Group border-straddle check (`evaluate_iff`, group loop) — now the residual cost
+- **Location:** `belief/iff.py` `evaluate_iff`: for **each member**, `area_at` over **every member
+  of its group** — k² point-in-shape tests per group per poll, whether or not anyone was seen.
+  All of the 58 ms "nobody seen" figure at 565 (profile: 2,825 `area_at` calls per poll =
+  565 × 5). Pre-existing since Stage 5b; Amendment 3 made it the largest share by removing the rest.
+- **Risk:** 15 ms per 1 s poll at 150 contacts; a long column (k = 20–30) multiplies its share by k.
+  Not a budget violation at believed-contact counts.
+- **Action:** MONITOR. Cheap fix when wanted: compute the group's sides once per group per call
+  (a dict keyed on group id) — k× fewer tests, pure and local.
+
+#### Held maps (`ContactStore.held_iff`, `iff_judged_at`)
+- Mission-scoped, one entry per contact ever judged, not pruned when a contact leaves (as
+  `pilot_iff`). Bounded by contacts seen in one mission — small. **Action:** none.
+
+#### Mission memory and MI items
+- `_iff_info` per lost-contact entry: two dict lookups. `_write_lost_entry` now also writes hostile
+  contacts below the floor — per lost contact, event-driven. MI: `_timed_out` inspects one
+  exception; the over-long box check is one `len`. **Action:** none.
+
+### Verdict
+APPROVED — MONITOR (the straddle check above; first batch's MONITOR unchanged and now cheaper;
+Send-behind-a-reading MONITOR unchanged).

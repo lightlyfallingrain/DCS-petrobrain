@@ -11,14 +11,14 @@ Branch: `feature/bl-b12-iff` · worktree `/Users/sg/Code/DCS-petrobrain-bl-b12-i
 |---|---|---|
 | 1 Goal/Arch/Plan align | **done for Amendment 3** — diagrams approved, U16/U17 answered, plan check + whole-plan check ALIGNED after two plan fixes | explore-notes.md rounds 9–11, plan.md "Amendment 3" (+ "Plan check fixes"), alignment.md, BL-B165 filed, BL-B163 noted |
 | 2 Implement + review | Stages 7, 9, 8, 3 and **10, 11, 12** (+ plan check fixes, two MI items) done; review round 8 APPROVED | implementation.md ("Amendment 3"), review.md (round 8) |
-| 3 Perf + security | done for Stages 3/7/8/9 — **re-run over 3/7/8/9/10/11/12** (one batch) | performance.md, security-review.md ("Second batch") |
+| 3 Perf + security | **done** over Stages 3/7/8/9/10/11/12 (one batch): perf APPROVED — MONITOR, security APPROVED, no change requests | performance.md ("re-run with Amendment 3"), security-review.md ("re-run with Amendment 3") |
 | 4 DoD + merge | not started | dod-check.md (append), test card, roadmap |
 
 ## Next action
-Segment 2 boundary reached — wait for the user's go. Then segment 3: **Performance Reviewer** and
-**Security** (Mode 2) over Stages 3/7/8/9/10/11/12 as one batch, appending to `performance.md` and
-`security-review.md`. Perf note: `bench_iff2.py` (scratchpad, may be gone) measured the old
-per-poll evaluation; re-measure `judge_seen` + `evaluate_iff` with the held map.
+Segment 3 boundary reached — wait for the user's go. Then segment 4: **DoD** → append to
+`dod-check.md` (full suite `fast-tests.sh --full` for body-layer and mission-interpreter, notes
+harvest, roadmap entry with the next-milestone line, test card naming `main`), delete this file in
+the DoD commit, then `/merge` via a disposable worktree.
 
 ## User decisions this session
 - 2026-12-16, *"Go ahead"* — second batch (Stages 3, 7, 8, 9) before flying.
@@ -44,6 +44,8 @@ per-poll evaluation; re-measure `judge_seen` + `evaluate_iff` with the held map.
 - Worktree has no `.venv`: run body-layer/MI Python with the root's
   `/Users/sg/Code/DCS-petrobrain/<subproject>/.venv/bin/python` and `PYTHONPATH` from the
   subproject's `pyproject.toml`.
+- Perf residual (MONITOR, not a change request): `evaluate_iff`'s group straddle check is k² per
+  group; fix = sides once per group id. Recorded in performance.md and perf agent memory.
 - After DoD: run `/command-map` (voice vocabulary gained `set_identification`) and `/graph-refresh`
   only if they spawn no agents in this mode; otherwise tell the user.
 - Root is the user's, detached at `b21b533f`; merge via a disposable worktree as in the first batch.
