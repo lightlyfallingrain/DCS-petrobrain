@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from service.chart_route_sender import (
+    ALLIED_GROUND_MERGE_DISTANCE_M,
     ALLIED_GROUND_RADIUS_M,
     COLOR,
     LABEL_GAP_M,
@@ -318,6 +319,88 @@ def test_ground_tag_shows_callsign_over_class_when_it_has_one() -> None:
     texts = [m for m in marks if m["kind"] == "text"]
     assert [t["text"] for t in texts] == ["Axeman", "armor"]
     assert texts[0]["at"][0] > texts[1]["at"][0]
+
+
+def _ground(
+    unit_type: str, north: float, east: float, **extra: object
+) -> dict[str, object]:
+    return {
+        "unit_type": unit_type,
+        "unit_types": [unit_type],
+        "relevant": True,
+        "x": north,
+        "y": east,
+        **extra,
+    }
+
+
+#: The user's example (2026-12-16), MGRS 37T EJ easting/northing in metres:
+#: seven groups beside WP0 drawn as a tangle of circles and tags.
+_WP0_GROUPS = [
+    ("SA-11 Buk SR 9S18M1", 11034.0, 78795.0),
+    ("Tor 9A331", 9756.0, 78906.0),
+    ("T-80UD", 10462.0, 76558.0),
+    ("SKP-11", 9425.0, 75871.0),
+    ("SKP-11", 10220.0, 76150.0),
+    ("SKP-11", 10029.0, 75994.0),
+    ("SKP-11", 10015.0, 76236.0),
+]
+
+
+def test_close_ground_groups_are_one_circle_covering_all_listing_unique_classes() -> (
+    None
+):
+    """User, 2026-12-16: "just draw one circle that covers all of them"."""
+    grounds = [_ground(t, n, e) for t, n, e in _WP0_GROUPS]
+    marks = allied_ground_marks(grounds, "blue")
+    circles = [m for m in marks if m["kind"] == "circle"]
+    assert len(circles) == 1
+    (cx, cy), radius = circles[0]["at"], circles[0]["radius_m"]
+    for _, n, e in _WP0_GROUPS:
+        assert math.hypot(n - cx, e - cy) + ALLIED_GROUND_RADIUS_M <= radius + 1e-6
+    texts = [m["text"] for m in marks if m["kind"] == "text"]
+    assert texts == ["SA-11 Buk SR 9S18M1", "Tor 9A331", "T-80UD", "SKP-11"]
+    # One tag: one leader, one box.
+    assert sum(m["kind"] == "polyline" for m in marks) == 2
+    assert shape_count(marks) == 1
+
+
+def test_cluster_tag_lists_unique_callsigns_before_classes() -> None:
+    marks = allied_ground_marks(
+        [
+            _ground("T-72B", 0.0, 0.0, callsign="Axeman"),
+            _ground("T-72B", 0.0, 1500.0),
+            _ground("Infantry AK", 1500.0, 0.0, callsign="Axeman"),
+        ],
+        "red",
+    )
+    assert [m["text"] for m in marks if m["kind"] == "text"] == [
+        "Axeman",
+        "armor",
+        "INF",
+    ]
+
+
+def test_far_ground_groups_stay_separate_circles() -> None:
+    marks = allied_ground_marks(
+        [
+            _ground("T-72B", 0.0, 0.0),
+            _ground("T-72B", 0.0, ALLIED_GROUND_MERGE_DISTANCE_M + 1.0),
+        ],
+        "red",
+    )
+    circles = [m for m in marks if m["kind"] == "circle"]
+    assert [c["radius_m"] for c in circles] == [ALLIED_GROUND_RADIUS_M] * 2
+
+
+def test_closeness_chains_through_a_middle_group() -> None:
+    step = ALLIED_GROUND_MERGE_DISTANCE_M - 1.0
+    marks = allied_ground_marks(
+        [_ground("T-72B", 0.0, i * step) for i in (0, 2, 1)], "red"
+    )
+    (circle,) = [m for m in marks if m["kind"] == "circle"]
+    assert circle["at"] == [0.0, step]
+    assert math.isclose(circle["radius_m"], step + ALLIED_GROUND_RADIUS_M)
 
 
 def test_label_text_is_clipped_to_forty_characters() -> None:
