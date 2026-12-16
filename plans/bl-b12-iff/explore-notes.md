@@ -132,6 +132,42 @@ G, is "enemy area" on every first call too much:
 - **The area is spoken only near a border**: contact within 2 km (tunable) of an area boundary.
   Open for the plan: also when the contact's area differs from ownship's but is far from the line?
 
+## Round 4 — goal-check questions (`alignment.md` Q1–Q8), 2026-12-16, verbatim
+
+> *1 - yes*
+> *2 - yes*
+> *3 - yes*
+>
+> *4 - say nothing on enemy/hostile transitions.*
+> *5 - "suspected enemy, friendly position"*
+> *6 - yes, but "suspected" instead of likely*
+> *7 - both. drawing is for me, text answers for Petrovich*
+> *8 - callouts only at this stage. Later freetext as well.*
+>
+> *Nothing detects weapon fire yet -> I think perception already does.*
+
+### Reading (main loop, not yet confirmed)
+
+- **Q1:** the area is also spoken when the contact's area differs from ownship's, however far
+  from the line.
+- **Q2:** a contact that may hold both sides gets the area only, no verdict, until split.
+- **Q3:** a pilot-set verdict sticks until the pilot changes it; Petrovich only says when he sees
+  something against it.
+- **Q4:** enemy↔hostile transitions are not spoken (neither entering nor leaving reach).
+- **Q5:** briefed friendly position vs an enemy-like cue → *"suspected enemy, friendly position"*
+  (both facts spoken; the verdict leans enemy, per "missed enemy is more dangerous").
+- **Q6:** weak-cue verdicts (movement alone) say **"suspected enemy"**; briefed position or a
+  one-side type gives plain "enemy".
+- **Q7:** the brief-page map drawing is for the pilot; the text answers to briefing questions are
+  Petrovich's correction channel.
+- **Q8:** contact callouts only in this item; free-text answers later.
+- **Weapon fire is already perceived** (checked 2026-12-16): `perception/naked_eye_source.py`
+  carries `targets_ownship` (firing at us), a visible unit firing at others
+  (`plans/taking-fire-visible-shooter/debug.md`) and `PROVENANCE_EMITTER_FIRING`, fed by
+  aircraft-layer's `GET /firing/latest` (`AC-B8`, `plans/emitter-visibility/plan.md`). The goal
+  check's "nothing detects weapon fire" is wrong; the firing-at-us/at-others hostile rows have an
+  input. Open for the plan: whether "firing at others" knows the target is a friendly.
+
 ## State at the end of the conversation
 
 Explore complete (no speculative questions left). Next: goal-aligner with these notes, then
