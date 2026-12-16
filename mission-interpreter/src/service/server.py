@@ -656,7 +656,8 @@ def _make_handler(
                 return
             # BL-B12: no questions console any more; body-layer sent this at
             # lift-off, so it now means the same as `/airborne`.
-            airborne.add(key)
+            if store.has_route(key):
+                airborne.add(key)
             self._respond_json(200, {"ok": True})
 
         def _handle_post_airborne(self, key: str) -> None:
@@ -666,7 +667,10 @@ def _make_handler(
             if not is_valid_key(key):
                 self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
                 return
-            airborne.add(key)
+            # Only a stored mission's key: a LAN scanner posting invented
+            # keys must not grow this set (BL-B12 security pass).
+            if store.has_route(key):
+                airborne.add(key)
             self._respond_json(200, {"ok": True})
 
         def _handle_post_cancel(self, key: str) -> None:

@@ -189,3 +189,13 @@ def test_send_refused_once_airborne_and_reopened_by_mission_start(
 def test_draw_areas_needs_a_viewer_and_a_reading(server: str, tmp_path: Path) -> None:
     status, body = _call(server, "POST", f"/missions/{_KEY}/draw-areas")
     assert status == 503 and "chart viewer" in body["error"]
+
+
+def test_airborne_for_an_unknown_key_is_not_remembered(server: str) -> None:
+    other = "d" * 64
+    assert _call(server, "POST", f"/missions/{other}/airborne")[0] == 200
+    # Our own mission is unaffected, and nothing was recorded for `other`:
+    # marking our key afterwards is what locks it.
+    assert (
+        _call(server, "PUT", f"/missions/{_KEY}/edits/areas", {"boxes": {}})[0] == 200
+    )

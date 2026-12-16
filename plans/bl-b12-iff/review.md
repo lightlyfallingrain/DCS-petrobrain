@@ -114,3 +114,11 @@ reviewed here from the diff.
   same side → spoken only near a border; neutral → always); `test_iff_speech.py` area tests pass.
 
 Verdict stays APPROVED.
+
+## Round 5 — 2026-12-16, security fix (`security-review.md`)
+
+`/airborne` and its `finish-without-answers` alias record a key only when a mission is stored for
+it. Read the containing handlers whole: key validation still first, response unchanged (`200`
+either way, so a scanner learns nothing). The new test checks that our own mission is unaffected;
+it cannot see the closure-local set directly, so the growth itself is covered by reading, not by a
+test — stated plainly. Verdict stays APPROVED.
