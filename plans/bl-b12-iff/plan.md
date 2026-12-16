@@ -282,6 +282,30 @@ Unblocks MI-B7 (questions get a consumer); gives BR-2 free text an IFF fact to c
 
 ### Decisions Requiring User Input
 
+**Answered 2026-12-16 (user, verbatim):**
+> *U1*
+> *- frontline - it's a line, it has start point, possible midway points and end point. Those
+>   points can be given by user in any of the supported coordinates. This is players job, to
+>   define frontline and/or friendly/enemy areas.*
+> *- friendly/enemy areas are polygons or grid squares (that become polygons internally)*
+>
+> *U2 - player responsibility*
+> *U3 - when ground start, WP0 and WP1 and last landing waypoint.*
+> *U4 - yes · U5 - yes*
+> *U6 - "update, <what> <where> is <IFF>"*
+> *U7 - yes*
+> *U8 - yes, that is one case where it's important to check and not fire on friendlies*
+> *U9 - ok · U10 - yes · map - chart viewer.*
+> *continue exploring with me, methods of determining friendly/enemy areas*
+
+**Consequence (main loop):** U1 is **rejected as recommended** — the area picture is not inferred
+from anchors; the **player defines** a frontline (polyline, points in any supported coordinate)
+and/or friendly/enemy areas (polygons or grid squares). Briefing-text reading is the player's job
+(U2), so Stage 4 is dropped. U8 reverses the recommendation: movement deeper into the enemy area
+→ **"suspected friendly"**. The "Area picture — the model" section and Stages 1–3 are **superseded
+pending explore round 5** (`explore-notes.md`); they stay in place until the amendment replaces
+them.
+
 - **U1: Area picture as anchors (nearest-anchor partition) rather than drawn polygons?** —
   recommend: anchors; why: every named source is a point, and a text answer can correct one.
 - **U2: Read the briefing text with the model for enemy/front places (Stage 4) now, or later?** —

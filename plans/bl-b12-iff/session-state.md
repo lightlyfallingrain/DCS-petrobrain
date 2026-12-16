@@ -18,7 +18,11 @@ the Plan Aligner per-amendment check (append to alignment.md). Then segment 2: I
 stages the user picks (U9 recommends 1, 2, 3, 5, 6 first).
 
 ## User decisions this session
-- (none yet — segment 1 boundary reached 2026-12-16)
+- U1–U10 + map answered 2026-12-16, verbatim in `plan.md` "Decisions" and `explore-notes.md` round 5.
+  U1 rejected anchors: **player defines frontline (polyline) and/or areas (polygons / grid squares)**.
+  U2 Stage 4 dropped. U6 wording *"update, <what> <where> is <IFF>"*. U8: say "suspected friendly".
+- **In progress: explore round 6 — methods of defining areas** (user asked to continue exploring).
+  Plan amendment waits for it.
 
 ## Open questions for the user
 - U1–U10 in `plan.md`; "which map" in `alignment.md` Plan check.

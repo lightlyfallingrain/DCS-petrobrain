@@ -168,7 +168,20 @@ G, is "enemy area" on every first call too much:
   check's "nothing detects weapon fire" is wrong; the firing-at-us/at-others hostile rows have an
   input. Open for the plan: whether "firing at others" knows the target is a friendly.
 
-## State at the end of the conversation
+## Round 5 — plan answers U1–U10, 2026-12-16, verbatim (also in `plan.md`)
+
+> *U1 - frontline - it's a line, it has start point, possible midway points and end point. Those
+> points can be given by user in any of the supported coordinates. This is players job, to define
+> frontline and/or friendly/enemy areas. - friendly/enemy areas are polygons or grid squares (that
+> become polygons internally)*
+> *U2 - player responsibility · U3 - when ground start, WP0 and WP1 and last landing waypoint.*
+> *U6 - "update, <what> <where> is <IFF>" · U8 - yes, that is one case where it's important to
+> check and not fire on friendlies · map - chart viewer.*
+> *continue exploring with me, methods of determining friendly/enemy areas*
+
+Explore continues on how areas are defined (round 6, below, once answered).
+
+## State at the end of the conversation (rounds 1–4; superseded on area sources by round 5)
 
 Explore complete (no speculative questions left). Next: goal-aligner with these notes, then
 Architect. Spans two subprojects: mission-interpreter (area picture from the briefing, brief-page
