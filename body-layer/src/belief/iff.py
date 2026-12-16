@@ -29,6 +29,15 @@ Cue order, strongest first (user, explore round 1, Q5/Q6, U8):
 A group whose members' verdicts disagree, or that straddles a border, gets
 no verdict (Q2): *"a contact that may hold both sides gets the area only"*.
 
+**Hostile** (Stage 7; user, round 1, Q3: *"something that is an active
+danger, not just enemy unit. Air defense within range, fighters, ground
+units firing at us/friendly"*) is a flag on an enemy verdict, not a fourth
+verdict: an enemy whose believed engagement envelope (`belief.threat.
+envelope_for`) reaches ownship now, or that is seen firing. It moves with
+ownship, so its changes are never announced (Q4: *"say nothing on
+enemy/hostile transitions"*). Fighters wait for an aircraft class
+(`[[BL-B163]]`).
+
 "Unknown" is never a value (round 1, Q2): `None` means no verdict, and
 nothing is said about it.
 """
@@ -37,7 +46,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 import tuning
@@ -51,7 +60,10 @@ from belief.area_picture import (
 )
 from belief.contacts import Contact
 from belief.groups import Group
+from belief.threat import envelope_for
 from perception import object_model
+from perception.geometry import GeoPosition, range_m
+from perception.source import OwnshipState
 
 Verdict = Literal["friendly", "enemy", "neutral"]
 Strength = Literal["plain", "suspected"]
@@ -124,6 +136,9 @@ class IffBelief:
     #: Inside a briefed friendly circle while another cue says enemy (Q5):
     #: spoken *"suspected enemy, friendly position"*.
     friendly_position: bool = False
+    #: An enemy that is an active danger now (module docstring, "Hostile");
+    #: only ever `True` with `verdict == "enemy"`.
+    hostile: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,10 +276,55 @@ def _cue_movement(
     return here if ahead - distance >= needed else None
 
 
+def _cue_in_reach(contact: Contact, ownship: OwnshipState | None) -> bool:
+    """Ownship inside the contact's believed engagement envelope now --
+    range and minimum height only, as the watch engagement check
+    (`ContactStore`'s seventh block) without its hysteresis or masking:
+    a hostile word is said once in a report, not tracked."""
+    if ownship is None:
+        return False
+    envelope = envelope_for(contact.classification)
+    if envelope is None:
+        return False
+    observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
+    distance = range_m(observer, contact.last_position)
+    if not math.isfinite(distance):
+        return False
+    return (
+        envelope.range_min_m <= distance <= envelope.range_max_m
+        and ownship.alt_agl_m >= envelope.alt_min_m
+    )
+
+
+def _cue_hostile(contact: Contact, ownship: OwnshipState | None) -> bool:
+    return (
+        contact.firing_targets_ownship
+        or contact.firing_visible
+        or _cue_in_reach(contact, ownship)
+    )
+
+
 # -- the "when" -------------------------------------------------------------
 
 
 def _evaluate_one(
+    context: IffContext,
+    contact: Contact,
+    group: Group | None,
+    movement_of: dict[str, Side | None],
+    ownship: OwnshipState | None,
+) -> IffBelief | None:
+    belief = _evaluate_side(context, contact, group, movement_of)
+    if (
+        belief is not None
+        and belief.verdict == "enemy"
+        and _cue_hostile(contact, ownship)
+    ):
+        return replace(belief, hostile=True)
+    return belief
+
+
+def _evaluate_side(
     context: IffContext,
     contact: Contact,
     group: Group | None,
@@ -306,13 +366,15 @@ def evaluate_iff(
     context: IffContext,
     contacts: Iterable[Contact],
     groups: Sequence[Group],
+    ownship: OwnshipState | None = None,
 ) -> dict[str, IffBelief]:
     """Every contact's verdict, by contact id; a contact with no verdict is
     absent. A group is judged as one: members with no cue take the group's
     verdict (they belong together), and the strongest member belief
     stands for all; two members with *different* verdicts, or a group
     whose members lie on different sides of a border, give the whole
-    group no verdict (Q2)."""
+    group no verdict (Q2). One hostile member makes the group hostile: an
+    air-defence unit inside a column is the column's danger."""
     by_id = {c.id: c for c in contacts}
     group_of: dict[str, Group] = {}
     for group in groups:
@@ -320,7 +382,7 @@ def evaluate_iff(
             group_of[member] = group
     movement_of: dict[str, Side | None] = {}
     own = {
-        cid: _evaluate_one(context, c, group_of.get(cid), movement_of)
+        cid: _evaluate_one(context, c, group_of.get(cid), movement_of, ownship)
         for cid, c in by_id.items()
     }
 
@@ -342,5 +404,8 @@ def evaluate_iff(
         }
         if len(sides - {None}) > 1:
             continue
-        result[cid] = min(beliefs, key=lambda b: (b.strength != "plain", b.basis))
+        chosen = min(beliefs, key=lambda b: (b.strength != "plain", b.basis))
+        if any(b.hostile for b in beliefs) and not chosen.hostile:
+            chosen = replace(chosen, hostile=True)
+        result[cid] = chosen
     return result

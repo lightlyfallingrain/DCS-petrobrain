@@ -19,6 +19,7 @@ from belief.iff import (
     iff_context,
 )
 from belief.position_belief import Covariance2D, PositionEstimate
+from perception.source import OwnshipState
 
 FRONT: dict[str, Any] = {
     "points": [[0, 0], [20_000, 0]],
@@ -110,7 +111,7 @@ def test_firing_at_us_is_enemy() -> None:
     contact = _contact("C1", 5000, -3000)
     contact.firing_targets_ownship = True
     assert evaluate_iff(_context(), [contact], [])["C1"] == IffBelief(
-        "enemy", "plain", "firing_at_us"
+        "enemy", "plain", "firing_at_us", hostile=True
     )
 
 
@@ -208,3 +209,59 @@ def test_group_straddling_the_front_gets_no_verdict() -> None:
     a = _contact("A", 5000, -300, "OP_SPAAG")
     b = _contact("B", 5000, 300, "OP_SPAAG")
     assert evaluate_iff(_context(), [a, b], [_group({"A", "B"}, 5000, 0)]) == {}
+
+
+# -- Stage 7: hostile ---------------------------------------------------------
+
+
+def _ownship(x: float, z: float, agl: float = 100.0) -> OwnshipState:
+    return OwnshipState(
+        t_sim=0.0, x=x, z=z, alt_m=agl, alt_agl_m=agl, heading_true_deg=0.0
+    )
+
+
+def test_enemy_air_defence_in_reach_is_hostile_out_of_reach_is_not() -> None:
+    # OP_SPAAG: a red-only class, believed reach 2408 m.
+    shilka = _contact("C1", 5000, 3000, "OP_SPAAG")
+    near = evaluate_iff(_context(), [shilka], [], _ownship(5000, 1000))
+    assert near["C1"] == IffBelief("enemy", "plain", "type", hostile=True)
+    far = evaluate_iff(_context(), [shilka], [], _ownship(5000, -5000))
+    assert far["C1"] == IffBelief("enemy", "plain", "type")
+
+
+def test_no_ownship_or_no_envelope_is_not_hostile() -> None:
+    shilka = _contact("C1", 5000, 3000, "OP_SPAAG")
+    assert not evaluate_iff(_context(), [shilka], [])["C1"].hostile
+    truck = _contact("C2", 10_000, 6000)  # known enemy location, no envelope
+    result = evaluate_iff(_context(), [truck], [], _ownship(10_000, 5900))
+    assert result["C2"].verdict == "enemy" and not result["C2"].hostile
+
+
+def test_firing_makes_an_enemy_hostile_and_firing_at_us_needs_no_other_cue() -> None:
+    at_us = _contact("C1", 5000, -3000)
+    at_us.firing_targets_ownship = True
+    result = evaluate_iff(_context(), [at_us], [])
+    assert result["C1"] == IffBelief("enemy", "plain", "firing_at_us", hostile=True)
+    seen = _contact("C2", 10_000, 6000)
+    seen.firing_visible = True
+    assert evaluate_iff(_context(), [seen], [])["C2"].hostile
+
+
+def test_firing_seen_from_a_no_verdict_or_friendly_contact_is_not_hostile() -> None:
+    # `firing_visible` does not know its target's side (plan, Risks).
+    unknown = _contact("C1", 5000, 8000)
+    unknown.firing_visible = True
+    assert evaluate_iff(_context(), [unknown], []) == {}
+    own = _contact("C2", 0, 0, "OP_SRSAM")
+    own.firing_visible = True
+    own_only = _context(priors={"blue": ["OP_SRSAM"], "red": ["OP_TRUCK"]})
+    result = evaluate_iff(own_only, [own], [], _ownship(0, 100))
+    assert result["C2"].verdict == "friendly" and not result["C2"].hostile
+
+
+def test_one_hostile_member_makes_the_group_hostile() -> None:
+    shilka = _contact("C1", 5000, 3000, "OP_SPAAG")
+    truck = _contact("C2", 5050, 3000)
+    group = _group({"C1", "C2"}, 5025, 3000)
+    result = evaluate_iff(_context(), [shilka, truck], [group], _ownship(5000, 1000))
+    assert result["C1"].hostile and result["C2"].hostile

@@ -1259,13 +1259,19 @@ class ConsolePerceptionRunner:
         context = iff_context(
             reading.compact_artifact if reading is not None else None, picture
         )
-        beliefs = evaluate_iff(context, self.store.contacts, self.store.groups)
+        beliefs = evaluate_iff(
+            context,
+            self.store.contacts,
+            self.store.groups,
+            self.enrichment.ownship,
+        )
         self.enrichment.iff_facts = {
             contact_id: {
                 "verdict": belief.verdict,
                 "strength": belief.strength,
                 "basis": belief.basis,
                 "friendly_position": belief.friendly_position,
+                "hostile": belief.hostile,
             }
             for contact_id, belief in beliefs.items()
         }

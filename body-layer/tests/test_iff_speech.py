@@ -161,3 +161,50 @@ def test_group_lead_keeps_an_acronym_capitalised() -> None:
         == "Enemy, SAM and something"
     )
     assert _with_group_iff("Pair of trucks", [{"iff": iff}]) == "Enemy, pair of trucks"
+
+
+# -- Stage 7: hostile ---------------------------------------------------------
+
+
+def test_hostile_replaces_the_enemy_word() -> None:
+    hostile = {"verdict": "enemy", "strength": "plain", "hostile": True}
+    assert _contact_report_text(_facts(iff=hostile)) == "Hostile armor, 2 o'clock, far."
+    weak = {"verdict": "enemy", "strength": "suspected", "hostile": True}
+    assert _contact_report_text(_facts(iff=weak)).startswith("Suspected hostile armor")
+    group = [_facts(iff=hostile), _facts(iff=hostile)]
+    assert render_group_report(group).text.startswith("Hostile, ")
+
+
+def test_enemy_hostile_transition_is_not_announced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Q4: "say nothing on enemy/hostile transitions".
+    enrichment = _enrichment_context(monkeypatch)
+    store = ContactStore()
+    scheduler = CalloutScheduler()
+    ox, oz = _xz_for_clock(2, 3000.0)
+    store.ingest(
+        [
+            _observation(
+                obs_id="OBS_1",
+                t_sim=0.0,
+                classification_raw="OP_TRUCK",
+                classification_level=2,
+                ownship_x=ox,
+                ownship_z=oz,
+            )
+        ],
+        now_sim=0.0,
+    )
+    store.tick(now_sim=0.0)
+    (contact,) = store.contacts
+    enemy = {"verdict": "enemy", "strength": "plain", "hostile": False}
+    enrichment.iff_facts = {contact.id: enemy}
+    first = scheduler.tick(store, now_sim=0.0, enrichment=enrichment)
+    assert len(first) == 1 and first[0].startswith("Enemy truck")
+    for hostile in (True, False):
+        enrichment.iff_facts = {contact.id: {**enemy, "hostile": hostile}}
+        lines = scheduler.tick(
+            store, now_sim=scheduler.busy_until_sim + 1.0, enrichment=enrichment
+        )
+        assert not any(line.startswith("Update") for line in lines)
