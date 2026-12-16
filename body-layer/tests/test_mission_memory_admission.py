@@ -6,6 +6,9 @@ directly into its private dict, which is this codebase's own established
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import Any, cast
+
 import pytest
 
 from belief.cardinality import (
@@ -19,6 +22,7 @@ from belief.contacts import Contact, ContactStore, SightingSpan
 from belief.events import CONTACT_FIRING_SEEN, CONTACT_LOST, Event
 from belief.expected_area import ExpectedAreaCheck
 from belief.groups import Group
+from belief.iff import IffBelief
 from belief.motion import MotionBelief
 from belief.position_belief import Covariance2D, PositionEstimate
 from mission_memory.admission import (
@@ -28,9 +32,15 @@ from mission_memory.admission import (
     RESIGHT_MOVE_M,
     FiredOnTracker,
     LostContactTracker,
+    _iff_info,
     step,
 )
-from mission_memory.entries import AirDefencePayload, FiredOnPayload, GroupPayload
+from mission_memory.entries import (
+    AirDefencePayload,
+    FiredOnPayload,
+    GroupPayload,
+    IffInfo,
+)
 from mission_memory.query import recall_memory
 from mission_memory.store import MissionMemory
 
@@ -644,6 +654,71 @@ def test_lost_group_contact_never_entered_writes_nothing() -> None:
 
     step(memory, store, now_sim=0.0, lost_contact_tracker=tracker)
     assert len(memory.entries) == 0
+
+
+# BL-B12 Amendment 3 / plan check fixes: the lost entry carries the side.
+
+
+def test_lost_hostile_contact_always_writes_and_stays_hostile() -> None:
+    """Round 11, 4: *"it should go to mission memory and stay as hostile"* --
+    a unit known only by its fire never cleared the first-entry floor."""
+    contact = _contact(confidence=GROUP_ENTRY_CONFIDENCE_FLOOR - 0.1)
+    store = _store_with(contact)
+    store.held_iff[contact.id] = IffBelief(
+        "enemy", "plain", "firing_at_us", hostile=True
+    )
+    store._events.append(_lost_event(contact.id, "EVENT_1", 0.0))
+    memory = MissionMemory()
+    step(memory, store, now_sim=0.0, lost_contact_tracker=LostContactTracker())
+    (entry,) = memory.entries
+    assert entry.iff == IffInfo("enemy", "plain", hostile=True, pilot_set=False)
+
+
+def test_lost_entry_without_a_verdict_carries_no_side() -> None:
+    contact = _contact(confidence=GROUP_ENTRY_CONFIDENCE_FLOOR + 0.1)
+    store = _store_with(contact)
+    memory = MissionMemory()
+    tracker = LostContactTracker()
+    step(memory, store, now_sim=0.0, lost_contact_tracker=tracker)
+    store._events.append(_lost_event(contact.id, "EVENT_1", 0.0))
+    step(memory, store, now_sim=0.0, lost_contact_tracker=tracker)
+    assert [e.iff for e in memory.entries] == [None, None]
+
+
+def test_lost_side_is_what_the_pilot_heard_with_hostile_kept_underneath() -> None:
+    """Plan check finding 1: the combined belief (a mate's group verdict, the
+    pilot's side), not the contact's own held judgement; U17: hostile kept
+    under the pilot's side."""
+    contact = _contact()
+    store = _store_with(contact)
+    mate_view = cast(
+        Any,
+        SimpleNamespace(
+            iff_facts={contact.id: {"verdict": "enemy", "strength": "suspected"}}
+        ),
+    )
+    assert _iff_info(store, contact, mate_view) == IffInfo(
+        "enemy", "suspected", hostile=False, pilot_set=False
+    )
+    store.held_iff[contact.id] = IffBelief(
+        "enemy", "plain", "firing_at_us", hostile=True
+    )
+    pilot_view = cast(
+        Any,
+        SimpleNamespace(
+            iff_facts={
+                contact.id: {
+                    "verdict": "friendly",
+                    "strength": "plain",
+                    "hostile": False,
+                    "pilot_set": True,
+                }
+            }
+        ),
+    )
+    assert _iff_info(store, contact, pilot_view) == IffInfo(
+        "friendly", "plain", hostile=True, pilot_set=True
+    )
 
 
 def test_lost_contact_tracker_never_rescans_already_seen_events() -> None:

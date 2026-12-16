@@ -20,6 +20,12 @@ original U1–U10 and their answers stay below, verbatim.
 starts unchanged. The "A reference is" column of the boxes table is superseded by the "Entry
 syntax" table beneath it.
 
+**Amendment 3 (2026-12-16) — every IFF verdict is perceived** (explore rounds 9–11). Stages 5 and 7
+as built judge every contact from geometry every poll; the user: *"Petrovich needs to *look at* a
+unit to IFF it"*, and hostile = firing at us (or at friendlies, not observable yet), kept into
+mission memory. Section **"Amendment 3 — perceived IFF"** below supersedes the "Verdict" diagram's
+"every reconcile" and its hostile node, Stage 7's in-reach cue, and Stage 6's hostile wording.
+
 ### Goal
 
 Petrovich tells the pilot whose side a contact is on — an **area** from a front and areas **the
@@ -302,6 +308,142 @@ with it. The Implementer builds the final table by grepping every construction s
 Closes MI-B7. Gives BR-2 free text an IFF fact to cite later (Q8). "Believed enemy" becomes
 available to attack-run and danger logic. In-flight front changes (round 6, 7: *"later"*) would
 reuse the same `edits/areas` doc with the ground-only gate lifted.
+
+### Amendment 3 — perceived IFF (2026-12-16)
+
+Inputs: `explore-notes.md` rounds 9–11 (verbatim). Built on `feature/bl-b12-iff` before DoD
+(round 10, 4).
+
+**What changes, in one line each.**
+- **A verdict is judged when Petrovich sees the unit** — any percept recorded for that contact this
+  poll, by eyes or optics (round 11, 1) — **and then held** as belief. A contact not seen this poll
+  keeps what he last judged. Today's per-poll evaluation of every contact goes.
+- **Hostile = seen firing**, from perception's own firing flags, nothing else (round 10, 1–2):
+  firing at us (`firing_targets_ownship`) → enemy · hostile, whatever was believed; firing not at us
+  (`firing_visible`) → hostile only on a contact already believed enemy; otherwise no change (the
+  collector knows only "at us or not", `perception/emitters.py`). `_cue_in_reach` is **removed**;
+  "tracking us" deferred (not observable).
+- **Hostile is never spoken** (round 11, 3): a firing gives the existing firing report
+  (`CONTACT_FIRING_SEEN`) only. A verdict that changed *because of* firing is not announced either —
+  the firing report is the announcement.
+- **Hostile sticks** for the contact's life and **goes to mission memory as hostile** when the
+  contact is lost (round 11, 4); a later look does not clear it. Only the pilot's voice side
+  replaces it.
+
+**Design Overview (diagrams).**
+
+Who owns what — perception is the source, IFF holds belief:
+
+```mermaid
+flowchart LR
+  subgraph P[perception · this poll]
+    eye[eyes / optics percept] --> rec[ContactStore.record]
+    fire[firing percept<br/>at us · seen firing] --> rec
+  end
+  rec -- "contact seen this poll" --> judge[IFF judge<br/>cues for seen contacts only]
+  ctx[area picture · type prior ·<br/>briefed friendly · group motion] --> judge
+  judge --> held[(held IFF belief<br/>per contact, ContactStore)]
+  pilot[voice: set identification] --> pset[(pilot side<br/>ContactStore.pilot_iff)]
+  held & pset --> group[group combine<br/>+ pilot side wins]
+  group --> facts[iff_facts]
+  facts --> speech[reports · update line]
+  facts --> looks[exact-location looks]
+  held -- "contact lost" --> mm[(mission memory<br/>lost entry + IFF)]
+```
+
+When a contact is seen:
+
+```mermaid
+flowchart TD
+  seen([percept for contact this poll]) --> fu{firing at us?}
+  fu -- yes --> H[enemy · hostile<br/>silent; firing report said]
+  fu -- no --> fv{seen firing and<br/>held/judged enemy?}
+  fv -- yes --> H2[hostile, silent]
+  fv -- no --> wasH{held hostile?}
+  wasH -- yes --> keep[keep enemy · hostile]
+  wasH -- no --> cues[judge from cues<br/>Stage 5 order, unchanged]
+  cues --> hold[hold the result<br/>incl. no verdict]
+  notseen([no percept this poll]) --> unchanged[held belief unchanged]
+```
+
+**Stages (second batch, continued).**
+
+**Stage 10 — held, perceived verdict.** `ContactStore` gains the held belief by contact id (beside
+`pilot_iff`, mission-scoped, `reset_for_new_mission` clears it). Per poll, only contacts with a
+percept recorded this poll are judged (`_evaluate_side` unchanged as the cue order) and their held
+entry replaced — except a held hostile, which stays. Firing rules as above. Group combination and
+the pilot override then run over held beliefs, as now; **group mates take the group's verdict but
+not `pilot_set`/`contradicted_by`** (fixes the item passed to Reviewer, `security-review.md` second
+batch). `_cue_in_reach` and `evaluate_iff`'s `ownship` parameter removed. Tests: a contact not seen
+keeps its verdict when its cue changes (area revision, moved into a known-enemy circle unseen);
+seen again → re-judged; firing at us on a no-verdict contact → enemy·hostile; firing seen on a
+believed enemy → hostile, on a no-verdict/friendly → unchanged; hostile survives a later look
+whose cues say friendly; pilot side replaces hostile.
+
+**Stage 11 — speech.** `speech._iff_lead` loses "Hostile"/"Suspected hostile" (says "Enemy"); a
+verdict change whose basis is firing updates `_told_iff` silently (no *"Update …"*). Tests through
+the real scheduler: firing at us from a no-verdict truck → firing report, no update line, no
+"hostile" anywhere.
+
+**Stage 12 — mission memory.** The lost-contact entry (`admission._write_lost_entry`,
+`[[BL-B112]]`) records the contact's last combined IFF (see "Plan check fixes" below) — verdict, strength, hostile, pilot-set — as a new
+optional payload field; `SCHEMA_VERSION` 2 → 3, decode of older entries gives `None`. No readback
+wording here (the kneeboard readback `[[BL-B115]]` can use it later). Tests: lost hostile →
+entry carries hostile; lost no-verdict → no IFF; schema-2 entry still decodes.
+
+### Co-moving Fields (Amendment 3)
+
+Construction/write sites to grep: `IffBelief(` in `belief/iff.py`, `pilot_iff[`, the new held map,
+`_told_iff`, `_told_contradiction`.
+
+| Field | Written by | Transition | Must hold after |
+|---|---|---|---|
+| held IFF (per contact) | judge (internal) | percept this poll | re-judged, **unless** held hostile (kept) |
+| held IFF | judge | no percept this poll | unchanged |
+| held `hostile` | judge | firing at us / seen firing on believed enemy | `True`, verdict `enemy`; never cleared by a look |
+| `pilot_iff` | pilot command | set identification | pilot's side wins over held (incl. hostile) for display and speech; held kept underneath, so `contradicted_by` still works |
+| `_told_iff` | speech | verdict change with basis firing | set to the new key, nothing said |
+| held IFF, `pilot_iff` | association merge | merge | same rule as `pilot_iff` today; hostile if either side was hostile |
+| last combined IFF | contact lost | `CONTACT_LOST` | written to the lost entry before the contact is pruned; hostile → entry always written (plan check fixes) |
+| all | mission reset | new mission | cleared |
+
+**Constants:** none new (step 3a grep: "seen this poll" is the store's own percept record, no
+window).
+
+**Risks.** (1) Ground start: the areas arrive before any contact is seen, so nothing is judged
+against a stale picture; an in-flight picture change (later work) would re-judge only on the next
+look — intended. (2) A contact seen only by its firing (not visible) is still a percept, so firing
+at us marks it even unseen — round 10, 2 says *"immediately"*. (3) Perf: cues now run only for
+contacts seen this poll — cheaper than the measured 7.6 ms at 150 contacts.
+
+**Second-order.** Kneeboard readback (`[[BL-B115]]`) and BR-2 can cite "hostile" from memory;
+"firing at friendlies" (spoken "hostile") waits for the collector resolving a shot's target side
+(`[[BL-B165]]`).
+
+**Plan check fixes (2026-12-16, `alignment.md` "Plan check — Amendment 3").**
+- **What goes to mission memory is what Petrovich believed, as the pilot heard it**: the
+  contact's last **combined** belief (after group combination and the pilot's side), not its own
+  held judgement. A truck that only took its column's verdict, or whose column-mate fired, holds
+  nothing of its own. Stage 10 therefore also keeps the last combined result per contact in
+  `ContactStore` (`iff_facts` as last computed), and Stage 12 reads that.
+- **A hostile contact always gets its lost entry**, as air defence already does
+  (`_write_lost_entry`'s "always, no floor"). Otherwise a unit seen only by its firing at us never
+  cleared the first-entry floor and would leave no trace (round 11, 4: *"it should go to mission
+  memory and stay as hostile"*). Stage 12 test: a contact whose only percept was firing at us →
+  lost entry with hostile.
+- "Firing at friendlies" (the spoken "hostile") and "tracking us" are filed as `[[BL-B165]]`.
+
+**Answered 2026-12-16 (user, verbatim):** *"continue as recommended"* — U16 keep the contradiction
+line; U17 the pilot's side wins, hostile kept underneath; diagrams approved; contradiction wording
+*"Check identification, truck 2 o'clock looks enemy."* stands; security low finding accepted (A).
+
+**Open (Amendment 3) — now answered:**
+- **U16: Contradiction line on firing.** The pilot set a truck *friendly*; it then fires at us. Its
+  held belief becomes enemy·hostile, so the existing one-time *"Check identification, truck
+  2 o'clock looks enemy."* would be said **as well as** the firing report. Recommend: keep it —
+  the one case where the pilot's own side is about to get him shot at.
+- **U17: Hostile after the pilot's side.** Pilot sets a hostile unit *friendly* — recommend: pilot
+  wins (as Stage 8), hostile kept underneath for memory and the contradiction line.
 
 ### Decisions Requiring User Input
 

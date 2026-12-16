@@ -51,3 +51,8 @@ each one grep or one render away. **This is now the single most-repeated finding
 repo's reviews**, and it is being caught at Reviewer rather than prevented at Implementer. Worth
 raising as an explicit Implementer-stage habit — *when you write "because X", say what would make X
 false* — rather than a third branch's worth of rounds.
+
+**Again 2026-12-16 (BL-B12 review round 9):** `implementation.md` justified keying a memo on
+`Group.id` with "unique: `GroupTracker._new_group_id`" — the class is `GroupStore`, and the
+uniqueness held only at runtime, not in the tests' `_group` helper (every group "G1"). One grep
+away, like the others. Fixed by removing the need for the reason (key on the object).

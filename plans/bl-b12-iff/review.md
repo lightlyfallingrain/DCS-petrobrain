@@ -122,3 +122,152 @@ it. Read the containing handlers whole: key validation still first, response unc
 either way, so a scanner learns nothing). The new test checks that our own mission is unaffected;
 it cannot see the closure-local set directly, so the growth itself is covered by reading, not by a
 test — stated plainly. Verdict stays APPROVED.
+
+---
+
+## Round 6 — second batch, Stages 3, 7, 8, 9 (2026-12-16)
+
+Performed by the main loop under `/non-agentic-workflow` — **self-review** of code the same session
+wrote, from `git diff main..c155f8ca` and `plan.md` as written. Mitigations: checklist walked item
+by item; the two absence tests (enemy↔hostile silent, no update after the pilot's side) were
+mutated red and restored by checksum; the STT prompt was checked by calling `recognised_words()` /
+`to_prompt()`; the ledger and invariant scripts were run.
+
+### Review Summary
+Scope matches the plan's Stages 3, 7, 8, 9. Hostile is a flag on an enemy verdict (Q4: changes
+silent, update key unchanged); believed enemy joins the exact-location clause without changing the
+glass order; the voice override follows the Co-moving Fields table (pilot side wins, merge rule,
+reset via `__init__`, readback is the announcement, contrary cue once); the free text is rewritten
+by the model and admitted only through a written-reference check and the same parser. No new
+behaviour constant (MI's `MAX_ENTRIES_PER_BOX`/`MAX_ENTRY_CHARS` are protocol bounds). No DCS truth
+read. Spoken words `identification`/`friendly`/`enemy`/`neutral` are in `recognised_words()` and the
+prompt. Invariant check: one FAIL, a docstring in `raster-chart-viewer/…/sheets.py` this branch does
+not touch (pre-existing false positive). Ledger: U7 (readback) built in Stage 8; U1–U10 are in
+the plan's answered section, read by hand.
+
+### Required Fixes
+1. **A Send can be stored after lift-off.** `server._write_areas` checks `airborne` once, then
+   waits for the model (up to the client's 120 s timeout). Lift-off during that wait →
+   the document is saved after body-layer's final fetch, so the page shows areas Petrovich never
+   received, against "Airborne — areas locked". Re-check after the read and answer `409`; test it.
+2. **Stale docstrings next to changed code.** `optic_policy._glass_can_improve` ("a watched contact
+   whose exact-location gain…") and `choose_glass_look` (bucket 2 "whose `watched`/`location_gain_m`
+   qualifies it") now also admit a believed enemy.
+
+### Optional Refinements
+- The contradiction line's wording (*"Check identification, … looks enemy."*) is a first cut; ask
+  the user at the boundary.
+- `_cue_in_reach`'s `alt_min_m` clause has no test: every envelope in `threat_envelopes.json` has
+  `alt_min_m = 0`, so no data row can exercise it.
+- `identity`/`ident` are matched but not in the prompt (alternatives for a misheard noun, not words
+  to bias toward) — fine as is.
+
+### Verdict
+NEEDS REVISION (two small fixes).
+
+### Review Confidence
+Full read of the diff (21 files).
+
+## Round 7 — review of the round 6 fixes (2026-12-16)
+
+Self-review, from the fix commit's diff.
+
+1. `_write_areas` re-checks `airborne` after the model read and compile, before `save_edits`; the
+   whole handler was read again: the early check, `400`/`500` paths and the `200` response are
+   unchanged. `test_lift_off_while_the_model_reads_refuses_the_send` lifts off from inside the
+   (faked) read and expects `409` and revision `0` — **red shown** with the re-check removed,
+   restored by checksum.
+2. Both `optic_policy` docstrings now name the believed-enemy clause; nothing else in the blocks
+   changed.
+
+Checks: mission-interpreter ruff/mypy pass, `test_service_areas.py` passes; body-layer ruff/mypy
+pass.
+
+### Verdict
+APPROVED.
+
+## Round 8 — Amendment 3: Stages 10, 11, 12, plan check fixes, two MI items (2026-12-16)
+
+Self-review (same session that implemented it), from `git diff 31eed444..6b841a1c` and `plan.md`
+"Amendment 3" + "Plan check fixes" as written — not from memory of the build.
+
+### Review Summary
+Matches the plan. Walked as the pilot:
+- **A truck that fires at us** (no verdict before): next poll held enemy·hostile; the firing report
+  is the only line; no "Update", no "hostile" (`test_a_verdict_changed_by_firing_is_not_announced`,
+  red shown).
+- **Units he is not looking at** keep their verdict; a new look re-judges, except a held hostile
+  (`test_an_unseen_contact_keeps…`, `test_hostile_sticks…`, both red shown).
+- **A column with one shooter**: mates show enemy·hostile through the group; each mate's lost entry
+  carries the combined side (`_iff_info` reads `iff_facts`, which is that); the shooter's entry is
+  written even below the floor.
+- **U16** (contradiction line kept): built by Stage 8's `_iff_contradiction`, fed by `_with_pilot`'s
+  `contradicted_by`; evaluator test added, Stage 8's scheduler test still passes. **U17** (pilot
+  wins, hostile underneath): `_with_pilot` hides hostile under a non-enemy pilot side; `_iff_info`
+  restores it for memory. The ledger script lists only U11–U15 (U16/U17 sit in "Answered" prose);
+  read by hand.
+- Departures from the plan, accepted: "keep the last combined result in `ContactStore`" — the
+  existing `EnrichmentContext.iff_facts` already is that, and admission already receives it; a
+  second copy would be a second source. `Entry.iff` (the field reserved for exactly this) instead of
+  a new payload field; schema 2 → 3 as planned.
+- Grepped the new mechanism's call sites: `judge_seen` — `body._refresh_iff` only; `held_iff`
+  writers — `judge_seen`, `merge_contact`, reset; `"Hostile"` — none left in `speech.py`;
+  `evaluate_iff` with `ownship` — no caller left.
+- No new constants (tuning check n/a); no vocabulary change; no new float parse.
+- MI: over-long model box → nothing listed as read; timeout reason (read and connect); both red
+  shown.
+
+### Required Fixes
+1. **Two verbatim user quotes deleted from `belief/iff.py`'s module docstring** (round 1, Q3's
+   definition of hostile; Q4's *"say nothing on enemy/hostile transitions"*). A verbatim line is
+   superseded, not deleted. **Fixed in this round** (restored, marked superseded by rounds 10–11);
+   format/lint/IFF tests re-run green.
+
+### Optional Refinements
+- Judgement lags one poll (`_refresh_iff` runs before ingest) — harmless at 1 s; noted in
+  `implementation.md`.
+- The plan's "area revision" unseen case is tested with a changed type prior (same mechanism: the
+  context changes, the contact is not seen).
+
+### Verdict
+APPROVED (after required fix 1).
+
+### Review Confidence
+Medium-high: self-review; every negative-space test has a recorded red run; live behaviour is
+`#needs-flight` (a ground start with a unit firing at us).
+
+---
+
+## Round 9 — performance change request: group verdict once per group (2026-12-16)
+
+Self-review by the main loop (`/non-agentic-workflow`), from `git diff 6b0c2959` read fresh, not
+from memory. Scope: `body-layer/src/belief/iff.py`, `body-layer/tests/test_iff.py`,
+`implementation.md`. Source of the request: `performance.md`, "Group border-straddle check"
+(user chose B at the segment 3 boundary).
+
+### Review Summary
+- **Equivalence**: the loop body moved verbatim into `_group_verdict`; its inputs (`group`,
+  `by_id`, `own`) do not depend on the asking member, and pilot-set members `continue` before it,
+  so every member gets the value it got before. Bench verdict counts identical (40 / 140 / 540).
+- **Test**: `…once_per_member_not_per_member_pair` — red on the previous `iff.py` (`9 == 3`).
+- Grepped callers: `evaluate_iff` — `body._refresh_iff` and tests; none passes groups it mutates
+  during the call.
+- No constants, no vocabulary, no float parse, no comment pruned; the new comment states its why.
+
+### Required Fixes
+1. **Cache keyed on `Group.id`** — `GroupStore._new_group_id` makes runtime ids unique, but the
+   tests' `_group` helper names every group "G1", so two groups in one call would share a verdict
+   silently, and no test passes two groups. **Fixed**: keyed on `id(group)`;
+   `test_two_groups_sharing_an_id_keep_their_own_verdicts` (red when keyed on `Group.id`).
+2. **`implementation.md` named `GroupTracker._new_group_id`** — the class is `GroupStore`. A
+   wrong reason for a right decision. **Fixed** (the reason is now the object key, which needs none).
+
+### Optional Refinements
+None.
+
+### Verdict
+APPROVED (after both required fixes). body-layer: ruff format/check, mypy src, fast-tests
+4119 passed, 4 xfailed.
+
+### Review Confidence
+Full read of a small diff; self-review; both tests' red runs executed.

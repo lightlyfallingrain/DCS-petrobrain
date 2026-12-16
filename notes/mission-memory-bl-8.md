@@ -36,3 +36,5 @@
   `audio-adapter/src/vocabulary.py` explicitly, and the check is to probe `match_transcript` on
   the intended phrasings, not to trust the `!voice` harness, which tests dispatch rather than
   recognition (`plans/bl8-mission-memory/dod-check.md`).
+
+- **Mission memory is write-only today: `decode_entry` has no caller in `src/`.** BL-B12 filled the reserved `Entry.iff` field (schema 2 → 3) and decodes it with bare `cast`s, which is safe only because nothing reads entries back from disk or the wire. The first loader to land must add per-field type checks, as `_fetch_areas` does (`plans/bl-b12-iff/security-review.md`, Amendment 3 re-run).

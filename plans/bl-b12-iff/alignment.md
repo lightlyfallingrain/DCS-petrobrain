@@ -310,3 +310,57 @@ Interaction check (two amendments since the goal check): Amendment 1 moved the p
 the pilot; Amendment 2 only fixes its syntax and widens the run to hot starts. Neither changes what
 an earlier verdict rule means — the evaluator reads the same `AreaPicture`, whoever filled it.
 No finding.
+
+## Plan check — 2026-12-16, Amendment 3
+
+Self-review (same session, `/non-agentic-workflow`; the role file names sonnet, the session runs
+Opus). Inputs: `plan.md` "Amendment 3 — perceived IFF", explore rounds 9–11, U16/U17 answered.
+
+**Verdict:** CONCERNS → settled in the plan (both findings follow the user's own words; no question
+left for the user)
+
+| expectation | stage | status |
+|---|---|---|
+| E3 | 10 | met — same cue order, now judged when seen; movement still from successive sightings |
+| E4 | 10 | met — unchanged lean; a held verdict only firms up on the next look |
+| E5 | 10, 11 | met as **narrowed by the user** (rounds 10–11): hostile = firing at us / seen firing by a believed enemy; air defence in reach dropped; not spoken. At friendlies and tracking us deferred → [[BL-B165]] (filed, cites E5); fighters → [[BL-B163]] (note added: hostile now by firing, type IFF still owed) |
+| E6 | 10, 11 | met — change line on a re-look; firing-caused change silent (round 11, 3: firing report only) |
+| E10 | 9, 10 | met — looks read combined facts; a held enemy keeps getting looks while unseen |
+| E11 | 8, 10 | met — U17 pilot wins over hostile; U16 contradiction line kept |
+| E12 | 10 | met — group combine unchanged, now over held beliefs; mates no longer inherit `pilot_set` |
+| (round 11, 4) hostile to memory | 12 | **missing before fix** — findings 1–2; met after the plan check fixes |
+
+### Findings
+1. **Memory would record the contact's own judgement, not what Petrovich believed** — lens: Unit of
+   action
+   - Assumption: Stage 12 writes the contact's *held* IFF to its lost entry.
+   - In the sim: a column of four trucks; one fires at us. Held: that truck enemy·hostile, the other
+     three nothing of their own — they show "enemy, hostile" only through group combination. Lost
+     entries are per contact (`_write_lost_entry`), so three of four kneeboard notes say no side.
+   - The pilot would read back (later, `[[BL-B115]]`) "trucks" with no side for a column that shot
+     at him.
+   - Fixed in plan: record the last **combined** belief per contact (Stage 10 keeps it, Stage 12
+     reads it).
+2. **A unit seen only by its fire never reaches memory** — lens: Purpose
+   - `_write_lost_entry` writes non-air-defence contacts only if they cleared the first-entry
+     floor; a truck known only from firing at us usually has not.
+   - Grounded in: round 11, 4, *"it should go to mission memory and stay as hostile"*.
+   - Fixed in plan: hostile → lost entry always, like air defence.
+
+## Whole-plan check — 2026-12-16
+
+Three amendments since the goal check. **Verdict:** ALIGNED (after the two fixes above)
+
+| amendment | earlier decision it touches | meaning changed? | finding |
+|---|---|---|---|
+| 1 (pilot gives areas) | E1–E3 cue sources | no — same `AreaPicture` | — |
+| 2 (syntax, hot starts) | U12 hot-start run | no | — |
+| 3 (perceived, held) | Q4 "say nothing on enemy/hostile transitions" | narrower — hostile never said at all; consistent with Q4 | — |
+| 3 | E5 / Stage 7 "AD in reach" | **yes, by the user** — removed | recorded in E5 row; BL-B163 note |
+| 3 | Stage 5 "every reconcile" + area revision row of Co-moving Fields | yes — an area revision no longer re-judges unseen contacts | intended (plan risk 1); on a ground start contacts in view are re-judged every poll anyway |
+| 3 | Stage 8 group-wide `pilot_iff` | no — handler still sets every member | mates' `pilot_set` mark fixed |
+| 3 | `[[BL-B112]]` lost-entry floor | **yes** — hostile is a new "always" class | finding 2 |
+| 3 | group combination (Stage 5) | **yes** — the believed side of a mate lives only in the combined result | finding 1 |
+
+No protective or flying behaviour is touched ("Sane values" not engaged). No questions for the
+user.

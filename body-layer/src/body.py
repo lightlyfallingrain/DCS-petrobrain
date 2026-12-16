@@ -233,7 +233,7 @@ from belief.flight_control import (
     flight_control_limits,
     goal_request_fields,
 )
-from belief.iff import evaluate_iff, iff_context
+from belief.iff import Strength, evaluate_iff, iff_context, judge_seen
 from belief.mission_phase import (
     MissionPhaseInfo,
     MissionPhaseTracker,
@@ -1251,7 +1251,9 @@ class ConsolePerceptionRunner:
         """BL-B12 Stage 6: every contact's IFF belief and the pilot's areas
         onto `self.enrichment`, where every report's facts read them
         (`belief.tools._add_enrichment_facts`). Judged from belief and the
-        briefing only (`belief.iff`), once per poll."""
+        briefing only (`belief.iff`): contacts seen since their last look
+        are judged and held (Amendment 3), then groups and the pilot's
+        sides are combined over what is held."""
         if self.enrichment is None:
             return
         reading = self.mission_reading
@@ -1259,13 +1261,35 @@ class ConsolePerceptionRunner:
         context = iff_context(
             reading.compact_artifact if reading is not None else None, picture
         )
-        beliefs = evaluate_iff(context, self.store.contacts, self.store.groups)
+        believed_enemy: dict[str, Strength] = {
+            cid: "suspected" if facts.get("strength") == "suspected" else "plain"
+            for cid, facts in self.enrichment.iff_facts.items()
+            if facts.get("verdict") == "enemy"
+        }
+        judge_seen(
+            context,
+            self.store.contacts,
+            self.store.groups,
+            self.store.held_iff,
+            self.store.iff_judged_at,
+            believed_enemy,
+        )
+        beliefs = evaluate_iff(
+            context,
+            self.store.contacts,
+            self.store.groups,
+            self.store.pilot_iff,
+            self.store.held_iff,
+        )
         self.enrichment.iff_facts = {
             contact_id: {
                 "verdict": belief.verdict,
                 "strength": belief.strength,
                 "basis": belief.basis,
                 "friendly_position": belief.friendly_position,
+                "hostile": belief.hostile,
+                "pilot_set": belief.pilot_set,
+                "contradicted_by": belief.contradicted_by,
             }
             for contact_id, belief in beliefs.items()
         }
@@ -1513,7 +1537,11 @@ class ConsolePerceptionRunner:
             self.optic_state,
             now_sim=ownship.t_sim,
             scan_cycle_period_s=sector_period_s,
-            targets=_look_targets(self.store, ownship),
+            targets=_look_targets(
+                self.store,
+                ownship,
+                self.enrichment.iff_facts if self.enrichment is not None else None,
+            ),
             steady=is_steady(list(self.attitude_history)),
             search=_search_sweep(self.scan_plan, ownship),
             # `plans/expected-area-check/plan.md` Stage 1: this poll's
@@ -2092,7 +2120,11 @@ def _look_target_position(contact: Contact) -> GeoPosition:
     return replace(contact.last_position, alt_m=better_alt_m)
 
 
-def _look_targets(store: ContactStore, ownship: OwnshipState) -> list[LookTarget]:
+def _look_targets(
+    store: ContactStore,
+    ownship: OwnshipState,
+    iff_facts: Mapping[str, Mapping[str, object]] | None = None,
+) -> list[LookTarget]:
     """Every live contact, as the binocular policy needs to see it.
 
     `watched` comes from `belief.attention.effective_attention` -- the same
@@ -2114,6 +2146,9 @@ def _look_targets(store: ContactStore, ownship: OwnshipState) -> list[LookTarget
     last_position` directly** (`plans/atgm-run-sight-tracking/debug.md`) --
     see that function's own docstring for why the altitude needs
     correcting before it reaches `body_relative_direction`'s elevation.
+
+    `believed_enemy` (BL-B12 Stage 9) is this poll's IFF verdict from
+    `iff_facts` (`EnrichmentContext.iff_facts`); `None` means no verdicts.
 
     **`area_check` is set for A's own target** (`plans/expected-area-look/
     plan.md` Stage 3a) whenever this contact's own id is the `a_id` of a
@@ -2140,6 +2175,8 @@ def _look_targets(store: ContactStore, ownship: OwnshipState) -> list[LookTarget
             )[0]
             in ("watch", "priority"),
             area_check=contact.id in open_check_a_ids,
+            believed_enemy=(iff_facts or {}).get(contact.id, {}).get("verdict")
+            == "enemy",
         )
         for contact in store.contacts
     ]

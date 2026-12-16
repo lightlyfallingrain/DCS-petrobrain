@@ -256,6 +256,78 @@ colour) and what each answer does today (nothing downstream, MI-B7).
 
 Explore on area definition considered complete; open details go to the plan as `U<n>`.
 
+## Round 9 — hostile must be perceived, 2026-12-16, verbatim
+
+Context: segment 3 found Stage 7's in-reach check (`iff._cue_in_reach`) is a second, simpler copy of
+the store's watched-contact engagement check, run for every enemy contact every poll. Offered:
+A keep, B one rule from the store's engagement state for every enemy. The user:
+
+> *"since hostile is someone firing (at us) and there is already detection in preception for when
+> someone is firing (at us), why not have it a push event from perception to IFF?"*
+
+> *"B, but with the following*
+> *- not for every contact, use perception's logic.*
+> *- `hostile` is also something that needs to be perceived*
+> *- therefore, perception must be the source*
+> *- do `hostile` check *only* for units Petrovich is currently looking at with eyes or optics*
+> *- if perception detects someone firing, check `hostility`"*
+
+### Reading (main loop, not yet confirmed)
+
+- Hostile is a **perceived** property, like classification — set by perception, not computed by
+  IFF from geometry every poll. Stage 7's `_cue_in_reach` over all enemies goes.
+- Checked **only** for a unit under Petrovich's eyes or optics right now.
+- A detected firing **triggers** a hostility check (not merely sets the flag).
+- Open: what he must see to judge hostile; whether firing makes him look; how long it sticks;
+  this branch or a new entry.
+
+## Round 10 — the whole IFF is perceived, 2026-12-16, verbatim
+
+> *"The whole IFF feature has to work like that as well. Petrovich needs to *look at* a unit to IFF
+> it.*
+>
+> *1 - it tracking us. But that we cannot tell atm. defer. For only, only unit firing at us.*
+> *2 - firing at us or at friendlies immediately marks it hostile. Treat it like an enemy alert
+> level. `enemy` is "passive" enemy unit. `hostile` is enemy actively shooting at us or other
+> friendly units. If unit IFF is already enemy, no need to say 'hostile' aloud, instead report a
+> unit firing.*
+> *3 - until drops out of his attention*
+> *4 - this branch"*
+
+### Reading (main loop, not yet confirmed)
+
+- **Every IFF verdict is perceived**: judged when Petrovich looks at the unit (eyes or optics), then
+  held as belief — not recomputed for every contact every poll. Applies to Stages 1–9, not only
+  hostile.
+- **Hostile = firing at us or at friendlies, nothing else for now.** "Tracking us" (radar/turret)
+  deferred — not observable today. Stage 7's in-reach check goes.
+- **Hostile is an alert level above enemy**, set immediately by a detected firing. A unit already
+  believed enemy that starts firing: no "hostile" word, the existing firing report is said instead.
+- **Hostile lasts until the unit drops out of his attention.**
+- **Built on `feature/bl-b12-iff`**, before DoD.
+- Recon (main loop): the collector resolves a firing unit's target only as *"ownship or not"*
+  (`perception/emitters.py`, `Emitter.targets_ownship`); "at friendlies" is not observable as such.
+
+## Round 11 — proposals answered, 2026-12-16, verbatim
+
+Proposals shown: (1) a look = any eye/optic sighting, verdict judged then and held; (2) firing at
+us → hostile always; firing not at us → hostile only if already believed enemy (silent), else no
+change; (3) no-verdict unit firing at us says *"Hostile, truck 2 o'clock"*; (4) "drops out of
+attention" = contact lost.
+
+> *"1 - yes*
+> *2 - yes*
+> *3 - firing report only. the hostile report is more usefull for 'contact is firing at friendlies'
+> but that is not yet possible*
+> *4 - On secong though, it should go to mission memory and stay as hostile."*
+
+### Reading (main loop)
+
+- **"Hostile" is never spoken for now.** Any firing gives the existing firing report only; the
+  word waits for "firing at friendlies" becoming observable.
+- **Hostile is kept, not expired**: when the contact is lost it goes to mission memory still
+  hostile (and, by the same path, with its verdict).
+
 ## State at the end of the conversation (rounds 1–4; superseded on area sources by round 5)
 
 Explore complete (no speculative questions left). Next: goal-aligner with these notes, then

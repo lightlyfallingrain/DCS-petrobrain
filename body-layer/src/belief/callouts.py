@@ -260,6 +260,7 @@ from belief.speech import (
     group_membership_state,
     render_contact_report,
     render_group_disclosure,
+    render_iff_contradiction,
     render_iff_update,
     route_event,
 )
@@ -883,6 +884,12 @@ class CalloutScheduler:
     _told_iff: dict[str, tuple[str, str] | None] = field(
         default_factory=dict, repr=False
     )
+    #: BL-B12 Stage 8: for each group (by group id) or lone contact the
+    #: pilot set a side for, the `(pilot side, contrary cue)` last told as
+    #: a "check identification" line -- told once per pair (Q3).
+    _told_contradiction: dict[str, tuple[str, str]] = field(
+        default_factory=dict, repr=False
+    )
     #: `plans/group-reporting/plan.md` Stage 1 -- per-contact rendered-
     #: signature gating for `CONTACT_DETECTED`/`CONTACT_REACQUIRED`
     #: (see `_render_event`'s singleton branch): the exact text `render_
@@ -1063,7 +1070,10 @@ class CalloutScheduler:
         """BL-B12 Stage 6: the first reported group or lone contact whose
         verdict now differs from the one told, as *"Update, <what> <where>
         is <IFF>."*. Enemy and hostile are one verdict here (Q4: nothing is
-        said on enemy/hostile transitions)."""
+        said on enemy/hostile transitions), and a change to a hostile
+        verdict is not said either: it came from firing, and the firing
+        report was the announcement (Amendment 3; round 11, 3: *"firing
+        report only"*)."""
         if enrichment is None or not self._told_iff:
             return None
         groups = {group.id: group for group in store.groups}
@@ -1078,38 +1088,65 @@ class CalloutScheduler:
             current = _iff_key(enrichment, member_ids[0])
             if current is None or current == told:
                 continue
-            nearest: dict[str, object] | None = None
-            nearest_range = math.inf
-            for member_id in member_ids:
-                result = describe_contact(
-                    store, member_id, now_sim, enrichment=enrichment
-                )
-                if result is None:
-                    continue
-                relative_now = result["facts"].get("relative_now")
-                range_m = (
-                    relative_now.get("range_m")
-                    if isinstance(relative_now, dict)
-                    else None
-                )
-                if isinstance(range_m, float) and range_m < nearest_range:
-                    nearest, nearest_range = result["facts"], range_m
+            member_iff = enrichment.iff_facts.get(member_ids[0], {})
+            if member_iff.get("pilot_set") is True or member_iff.get("hostile") is True:
+                # The pilot's own side: the readback was the announcement
+                # (plan's Co-moving Fields, `pilot_set` row); hostile: the
+                # firing report was.
+                self._told_iff[key] = current
+                continue
+            nearest = _nearest_member_facts(store, member_ids, now_sim, enrichment)
             speech = render_iff_update(nearest) if nearest is not None else None
             if speech is None:
                 continue
             self._told_iff[key] = current
-            self.busy_until_sim = (
-                now_sim
-                + estimate_speech_duration_s(speech.text)
-                + INTER_UTTERANCE_GAP_S
-            )
-            self.last_spoken_mention = (
-                Mention(kind="group", id=key, t_sim=now_sim)
-                if group is not None
-                else Mention(kind="contact", id=key, t_sim=now_sim)
-            )
-            return speech.text
+            return self._spoke(speech.text, key, group is not None, now_sim)
         return None
+
+    def _iff_contradiction(
+        self, store: ContactStore, now_sim: float, enrichment: EnrichmentContext | None
+    ) -> str | None:
+        """BL-B12 Stage 8 (Q3: *"yes"* to "a pilot-set verdict sticks;
+        Petrovich only says when he sees something against it"): the first
+        pilot-set group or contact whose own cues now say otherwise, told
+        once as *"Check identification, <what> <where> looks <IFF>."*; the
+        pilot's side is unchanged."""
+        if enrichment is None:
+            return None
+        for contact_id, iff in enrichment.iff_facts.items():
+            against = iff.get("contradicted_by")
+            if iff.get("pilot_set") is not True or not isinstance(against, str):
+                continue
+            group = store.group_for_contact(contact_id)
+            key = group.id if group is not None else contact_id
+            told = (str(iff.get("verdict")), against)
+            if self._told_contradiction.get(key) == told:
+                continue
+            member_ids = (
+                sorted(group.member_contact_ids) if group is not None else [contact_id]
+            )
+            nearest = _nearest_member_facts(store, member_ids, now_sim, enrichment)
+            speech = (
+                render_iff_contradiction(nearest, against)
+                if nearest is not None
+                else None
+            )
+            if speech is None:
+                continue
+            self._told_contradiction[key] = told
+            return self._spoke(speech.text, key, group is not None, now_sim)
+        return None
+
+    def _spoke(self, text: str, key: str, is_group: bool, now_sim: float) -> str:
+        self.busy_until_sim = (
+            now_sim + estimate_speech_duration_s(text) + INTER_UTTERANCE_GAP_S
+        )
+        self.last_spoken_mention = (
+            Mention(kind="group", id=key, t_sim=now_sim)
+            if is_group
+            else Mention(kind="contact", id=key, t_sim=now_sim)
+        )
+        return text
 
     def tick(
         self,
@@ -1159,7 +1196,9 @@ class CalloutScheduler:
         if now_sim < self.busy_until_sim:
             return []
         if not hold_routine:
-            update = self._iff_update(store, now_sim, enrichment)
+            update = self._iff_update(
+                store, now_sim, enrichment
+            ) or self._iff_contradiction(store, now_sim, enrichment)
             if update is not None:
                 return [update]
 
@@ -1566,6 +1605,29 @@ class CalloutScheduler:
             return [text]
 
         return []
+
+
+def _nearest_member_facts(
+    store: ContactStore,
+    member_ids: Sequence[str],
+    now_sim: float,
+    enrichment: EnrichmentContext,
+) -> dict[str, object] | None:
+    """The facts of the member nearest ownship -- the one a group line's
+    clock and range come from."""
+    nearest: dict[str, object] | None = None
+    nearest_range = math.inf
+    for member_id in member_ids:
+        result = describe_contact(store, member_id, now_sim, enrichment=enrichment)
+        if result is None:
+            continue
+        relative_now = result["facts"].get("relative_now")
+        range_m = (
+            relative_now.get("range_m") if isinstance(relative_now, dict) else None
+        )
+        if isinstance(range_m, float) and range_m < nearest_range:
+            nearest, nearest_range = result["facts"], range_m
+    return nearest
 
 
 def _iff_key(

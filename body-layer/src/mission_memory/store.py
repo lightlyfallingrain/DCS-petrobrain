@@ -27,6 +27,7 @@ from mission_memory.entries import (
     Entry,
     EntryKind,
     EntryPosition,
+    IffInfo,
     MarkPayload,
     Payload,
     PhaseInfo,
@@ -145,6 +146,7 @@ class MissionMemory:
         payload: Payload,
         t_wall: float | None = None,
         keep_struck_mark_index: bool = False,
+        iff: IffInfo | None = None,
     ) -> Entry:
         """Append one new entry and return it. `strikes`, when given, must
         name an existing, not-yet-struck `seq` -- a second strike of one
@@ -215,7 +217,7 @@ class MissionMemory:
                 seen=seen,
                 belief_ref=belief_ref,
                 strikes=strikes,
-                iff=None,
+                iff=iff,
                 payload=payload,
             )
             self._entries.append(entry)

@@ -50,7 +50,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B9]] — F10 Watch Nearest reply in contact-report format
 - [[BL-B10]] — Movement detection
 - [[BL-B11]] — Threat-based report prioritisation
-- [[BL-B12]] — Coalition/IFF for contact reports (first batch merged 2026-12-16, `#needs-flight`; second batch open: free text, hostile, voice override, looks)
+- [[BL-B12]] — Coalition/IFF for contact reports (done 2026-12-16, both batches, `#needs-flight`; follow-ups BL-B163/B164/B165)
 - [[BL-B13]] — Own perception end-to-end, dropping DCS ambient detection
 - [[BL-B14]] — Contact report fine tuning
 - [[BL-B15]] — Petrovich's voice has no character
@@ -197,6 +197,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B162]] — Remove the one flight law's stage on/off switches (BL-B154 U117, after the merge)
 - [[BL-B163]] — "Hostile" for enemy fighters, once aircraft have an identification class (deferred from BL-B12 Stage 7)
 - [[BL-B164]] — Score IFF verdicts against DCS truth in the belief/truth log (deferred from BL-B12 Stage 5; needs coalition in the detection trace)
+- [[BL-B165]] — "Hostile" spoken for a unit firing at friendlies; "tracking us" (deferred from BL-B12 Amendment 3; needs shot target side)
 - [[BL-B156]] — mark_geometry's UTM round-trip has no isfinite/range guard of its own; correct today only because an unrelated bound comparison happens to reject NaN/Inf (BL-19 security deep analysis) (done, `feature/bl19-set-mark` review-fix round 3)
 - [[BL-B157]] — "say again" repeats the last message the pilot heard in full at ICS press (first build done 2026-12-12, `#needs-flight`; "heard in full" determination split to BL-B158)
 - [[BL-B158]] — "say again": know which message the pilot heard in full at ICS press (split out of BL-B157, later)

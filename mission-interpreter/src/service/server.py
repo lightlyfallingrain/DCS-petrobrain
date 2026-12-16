@@ -110,7 +110,13 @@ from urllib.parse import parse_qs, urlparse
 from miz.reader import MAX_IMAGE_MEMBER_BYTES, MizParseError, read_capped_zip_member
 from runtime.route_read import RouteRead, read_briefing_images, read_route
 from schema.pilot_brief_page import build_pilot_brief_json
-from service.areas import AreasInputError, compile_areas, drawn_rows
+from service.areas import (
+    AreasInputError,
+    FreeTextRead,
+    compile_areas,
+    drawn_rows,
+    validate_areas,
+)
 from service.chart_route_sender import (
     ALLIED_FLIGHTS_SHEET_NAME,
     ALLIED_GROUND_SHEET_NAME,
@@ -375,6 +381,32 @@ def _since_from(query: str) -> int | None:
     if re.fullmatch(r"[0-9]{1,18}", raw) is None:
         raise ValueError(f"since must be a non-negative integer, got {raw!r}")
     return int(raw)
+
+
+def _prior_free_text(previous: Any, text: str) -> FreeTextRead | None:
+    """The stored model reading of `text`, when the last Send had the same
+    text and the model answered; otherwise `None` (ask again)."""
+    if not isinstance(previous, dict) or not text.strip():
+        return None
+    stored_input = previous.get("input")
+    read = previous.get("free_text_read")
+    if not isinstance(stored_input, dict) or not isinstance(read, dict):
+        return None
+    if stored_input.get("free_text") != text or read.get("status") != "read":
+        return None
+    entries = read.get("model_entries")
+    refusals = read.get("model_refusals")
+    if not isinstance(entries, dict) or not isinstance(refusals, list):
+        return None
+    return FreeTextRead(
+        "read",
+        {
+            box: [e for e in items if isinstance(e, str)]
+            for box, items in entries.items()
+            if isinstance(box, str) and isinstance(items, list)
+        },
+        [r for r in refusals if isinstance(r, dict)],
+    )
 
 
 def _make_handler(
@@ -1173,7 +1205,19 @@ def _make_handler(
             stored: Any = None
             if value is not None:
                 try:
-                    stored = compile_areas(store.miz_path(key), value)
+                    free_text = self._read_free_text(key, validate_areas(value))
+                    stored = compile_areas(store.miz_path(key), value, free_text)
+                    if key in airborne:
+                        # Lift-off while the model was reading: body-layer
+                        # has made its last fetch, so storing now would
+                        # show areas Petrovich never got.
+                        self._respond_json(
+                            409,
+                            {
+                                "error": "airborne: the areas can be sent on the ground only"
+                            },
+                        )
+                        return
                 except AreasInputError as exc:
                     self._respond_json(400, {"error": str(exc)})
                     return
@@ -1188,6 +1232,18 @@ def _make_handler(
                 self._respond_json(500, {"error": str(exc)})
                 return
             self._respond_json(200, {"revision": revision, "edits": stored})
+
+        def _read_free_text(self, key: str, clean: dict[str, Any]) -> FreeTextRead:
+            """The model's reading of the free-text box (plan Stage 3),
+            reused from the stored document when the text is unchanged, so
+            a re-Send does not wait for the model again."""
+            text = clean["free_text"]
+            try:
+                _, previous = store.load_edits(key, "areas")
+            except EditsFileError:
+                previous = None
+            prior = _prior_free_text(previous, text)
+            return prior if prior is not None else manager.read_free_text(text)
 
         # -- plumbing -----------------------------------------------------
 

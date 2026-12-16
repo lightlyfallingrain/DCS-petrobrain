@@ -201,6 +201,7 @@ from belief.speech import (
     render_greeting,
     render_group_full_disclosure,
     render_group_report,
+    render_iff_readback,
     render_lost_contact,
     render_memory_entry,
     render_no_contact,
@@ -1099,6 +1100,20 @@ def _describe_token_for_confirm(
             if select_parts
             else "select target"
         )
+    if token == "set_identification":
+        # BL-B12 Stage 8 -- every heard slot read back, as above.
+        heard: list[str] = []
+        heard_slots = slots if slots is not None else {}
+        what = heard_slots.get("descriptor")
+        when = heard_slots.get("clock")
+        side = heard_slots.get("identification")
+        if isinstance(what, str):
+            heard.append(what)
+        if isinstance(when, int) and when in _CLOCK_REPORT_LABELS:
+            heard.append(f"{_CLOCK_REPORT_LABELS[when]} o'clock")
+        if isinstance(side, str):
+            heard.append(side)
+        return " ".join(["set identification", *heard])
     if token == "drop_target":
         return "drop target"
     if token == "step":
@@ -1195,6 +1210,9 @@ DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
         # no-return-value exemption.
         "select_target",
         "drop_target",
+        # BL-B12 Stage 8 -- always a readback or a "say again"/no-contact
+        # line.
+        "set_identification",
         # Stage 4/5 of the same plan -- `step` always returns a readback
         # or an `"say again"`/`render_unable` line; `engage` always
         # returns a readback or a "no target selected"/"no such contact"
@@ -3994,6 +4012,8 @@ class CrewConsole:
             lines = self._handle_select_target(
                 now_sim, slots, correlation_id=correlation_id
             )
+        elif token == "set_identification":
+            lines = self._handle_set_identification(now_sim, slots)
         elif token == "drop_target":
             lines = self._handle_drop_target()
         elif token == "step":
@@ -4815,6 +4835,57 @@ class CrewConsole:
             if isinstance(raw_band, str) and raw_band in _REPORT_BAND_BOUNDS_M:
                 band = raw_band
         return descriptor, clock, sector, relative, band
+
+    def _handle_set_identification(
+        self, now_sim: float, slots: dict[str, int | str] | None
+    ) -> list[str]:
+        """`set identification <what> <where> is friendly|enemy|neutral`
+        (BL-B12 Stage 8, `plans/bl-b12-iff/plan.md`; user, round 1, Q4).
+        The target resolves as `follow`'s does (`_resolve_referent_target`
+        for "that"/"it", else `_resolve_follow_target` -- called, not
+        extended); the side is set on every member of its group
+        (`ContactStore.pilot_iff`) and sticks until the pilot changes it
+        (Q3). Readback *"Copy, <what> <clock> <IFF>"* (U7)."""
+        verdict = slots.get("identification") if slots is not None else None
+        if verdict not in ("friendly", "enemy", "neutral"):
+            return ["say again -- friendly, enemy or neutral"]
+        descriptor = slots.get("descriptor") if slots is not None else None
+        clock = slots.get("clock") if slots is not None else None
+        referent = bool(slots.get("referent")) if slots is not None else False
+        if not isinstance(descriptor, str):
+            descriptor = None
+        if not isinstance(clock, int):
+            clock = None
+        if descriptor is None and clock is None and not referent:
+            return ["say again -- set identification needs what and/or where"]
+        if self.enrichment is None:
+            return ["no world-model connection configured"]
+        if referent:
+            contact_id, no_match_lines = self._resolve_referent_target(
+                now_sim, descriptor=descriptor, clock=clock
+            )
+        else:
+            contact_id, no_match_lines = self._resolve_follow_target(
+                now_sim, descriptor, clock, None
+            )
+            # `_resolve_follow_target` words its empty case for `follow`.
+            no_match_lines = [
+                "no contact" if line == "no contact to watch" else line
+                for line in no_match_lines
+            ]
+        if contact_id is None:
+            return no_match_lines
+        result = describe_contact(
+            self.store, contact_id, now_sim, enrichment=self.enrichment
+        )
+        if result is None:
+            return [f"no such contact: {contact_id}"]
+        group = self.store.group_for_contact(contact_id)
+        members = group.member_contact_ids if group is not None else {contact_id}
+        for member_id in members:
+            self.store.pilot_iff[member_id] = verdict
+        self.last_command_target_contact_id = contact_id
+        return [render_iff_readback(result["facts"], verdict).text]
 
     def _handle_select_target(
         self,

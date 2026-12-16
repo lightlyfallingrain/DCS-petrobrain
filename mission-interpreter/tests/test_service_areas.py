@@ -19,10 +19,11 @@ from fixtures.synthetic_mission import write_synthetic_miz
 
 from coords import position_to_mgrs, position_to_snail
 from runtime.route_read import read_route
-from service.areas import AreasInputError, compile_areas, drawn_rows
-from service.runs import RunManager
+from service.areas import AreasInputError, FreeTextRead, compile_areas, drawn_rows
+from service.runs import RunManager, _free_text_reason
 from service.server import MissionInterpreterServer
 from service.store import ReadingStore
+from synth.ollama_client import OllamaUnavailableError
 
 THEATRE = "Syria"
 _KEY = "c" * 64
@@ -106,10 +107,70 @@ def test_malformed_document_raises(miz: Path) -> None:
             compile_areas(miz, doc)
 
 
-def test_free_text_is_stored_not_read_yet(miz: Path) -> None:
+def test_compile_alone_does_not_read_the_free_text(miz: Path) -> None:
+    # The model reads it before compile (Stage 3); without a reading the
+    # text is stored and counts for nothing.
     out = compile_areas(miz, {"free_text": "CU 5 is friendly"})
     assert out["input"]["free_text"] == "CU 5 is friendly"
     assert out["picture"] == {"frontlines": [], "areas": []}
+    assert out["free_text_read"]["status"] == "empty"
+
+
+def test_model_entries_go_through_the_same_parser(miz: Path) -> None:
+    square = _snail(10, 20)
+    read = FreeTextRead(
+        "read",
+        {"enemy": [square], "neutral": ["polygon(nonsense)"]},
+        [{"box": "friendly", "text": "CU 9", "reason": "not in your text: CU 9"}],
+    )
+    out = compile_areas(miz, {"free_text": "whatever"}, read)
+    (area,) = out["picture"]["areas"]
+    assert area["kind"] == "enemy" and area["text"].startswith("from your text:")
+    text_read = out["free_text_read"]
+    assert text_read["entries"] == [{"box": "enemy", "text": square}]
+    # The model's own refusal and the parser's refusal are both listed.
+    assert [r["box"] for r in text_read["refusals"]] == ["friendly", "neutral"]
+    assert out["refusals"] == []  # the typed boxes' list is untouched
+
+
+def test_a_model_that_did_not_answer_counts_nothing(miz: Path) -> None:
+    read = FreeTextRead("not_read", {}, [], reason="the model is not running")
+    out = compile_areas(miz, {"boxes": {"frontline": LINE}, "free_text": "x"}, read)
+    assert len(out["picture"]["frontlines"]) == 1
+    assert out["picture"]["areas"] == []
+    assert out["free_text_read"]["reason"] == "the model is not running"
+
+
+def test_an_over_long_box_from_the_model_lists_nothing_as_read(miz: Path) -> None:
+    # 20 entries x 400 chars fits the model's bounds but not one box.
+    square = _snail(10, 20)
+    entries = [square + " " + "x" * 380 for _ in range(20)]
+    read = FreeTextRead("read", {"enemy": entries}, [])
+    out = compile_areas(miz, {"free_text": "whatever"}, read)
+    text_read = out["free_text_read"]
+    assert text_read["entries"] == []
+    assert [r["reason"] for r in text_read["refusals"]] == [
+        "longer than 4000 characters"
+    ]
+    assert out["picture"]["areas"] == []
+
+
+def test_a_model_timeout_is_not_said_as_not_running() -> None:
+    def _unavailable(cause: BaseException) -> OllamaUnavailableError:
+        try:
+            raise OllamaUnavailableError("x") from cause
+        except OllamaUnavailableError as exc:
+            return exc
+
+    assert _free_text_reason(_unavailable(TimeoutError())).startswith(
+        "the model took too long"
+    )
+    connect_timeout = urllib.error.URLError(TimeoutError())
+    assert _free_text_reason(_unavailable(connect_timeout)).startswith(
+        "the model took too long"
+    )
+    refused = urllib.error.URLError(ConnectionRefusedError())
+    assert _free_text_reason(_unavailable(refused)) == "the model is not running"
 
 
 def test_drawn_rows_empty_without_drawings(miz: Path) -> None:
@@ -199,3 +260,51 @@ def test_airborne_for_an_unknown_key_is_not_remembered(server: str) -> None:
     assert (
         _call(server, "PUT", f"/missions/{_KEY}/edits/areas", {"boxes": {}})[0] == 200
     )
+
+
+def test_send_with_free_text_and_no_model_still_counts_the_boxes(server: str) -> None:
+    doc = {"boxes": {"frontline": LINE}, "free_text": "CU 5 is friendly"}
+    status, body = _call(server, "PUT", f"/missions/{_KEY}/edits/areas", doc)
+    assert status == 200
+    assert body["edits"]["free_text_read"]["status"] == "not_read"
+    assert body["edits"]["free_text_read"]["reason"] == "the model is not running"
+    assert len(body["edits"]["picture"]["frontlines"]) == 1
+
+
+def test_a_resend_with_the_same_text_does_not_ask_the_model_again(
+    server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    square = _snail(10, 20)
+    asked: list[str] = []
+
+    def fake_read(self: RunManager, text: str) -> FreeTextRead:
+        asked.append(text)
+        return FreeTextRead("read", {"enemy": [square]}, [])
+
+    monkeypatch.setattr(RunManager, "read_free_text", fake_read)
+    doc = {"free_text": f"{square} has enemy units"}
+    for _ in range(2):
+        status, body = _call(server, "PUT", f"/missions/{_KEY}/edits/areas", doc)
+        assert status == 200
+        assert body["edits"]["free_text_read"]["entries"] == [
+            {"box": "enemy", "text": square}
+        ]
+    assert len(asked) == 1
+    doc["free_text"] = f"{square} is enemy ground"
+    _call(server, "PUT", f"/missions/{_KEY}/edits/areas", doc)
+    assert len(asked) == 2
+
+
+def test_lift_off_while_the_model_reads_refuses_the_send(
+    server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def read_then_lift_off(self: RunManager, text: str) -> FreeTextRead:
+        assert _call(server, "POST", f"/missions/{_KEY}/airborne")[0] == 200
+        return FreeTextRead("read", {}, [])
+
+    monkeypatch.setattr(RunManager, "read_free_text", read_then_lift_off)
+    status, body = _call(
+        server, "PUT", f"/missions/{_KEY}/edits/areas", {"free_text": "CU 5 is enemy"}
+    )
+    assert status == 409 and "ground" in body["error"]
+    assert _call(server, "GET", f"/missions/{_KEY}/edits/areas")[1]["revision"] == 0
