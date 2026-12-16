@@ -1226,6 +1226,14 @@ class TestSnailDigitsSlot:
     ) -> None:
         assert self._parse(text) is None
 
+    @pytest.mark.parametrize(
+        ("text", "value"),
+        [("to desk nine", "2-9"), ("to nine", "2-9"), ("five desk too", "5-2")],
+    )
+    def test_homophones_and_desk(self, text: str, value: str) -> None:
+        """2026-12-17 flight: "to" is 2, "desk" is "dash"."""
+        assert self._parse(text) == {"digits": value}
+
     def test_a_trailing_dash_is_not_consumed(self) -> None:
         assert self._parse("five dash") is None
 

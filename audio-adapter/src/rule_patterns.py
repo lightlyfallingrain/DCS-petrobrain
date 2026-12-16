@@ -515,6 +515,14 @@ def _consume_distance(words: list[str], idx: int) -> tuple[object, int] | None:
     return int(distance_m), i
 
 
+#: The words `_consume_snail_digits` reads as the "dash" between two
+#: snail digits. "desk" and "task" are whisper's measured mishearings of
+#: it (speech log, 2026-12-17: *"six mark snail bravo victor to desk
+#: nine"*, *"set mark snail bravo victor to task nine"*). Only
+#: read between two digits, so it cannot take a word from anything else.
+_SNAIL_DASH_WORDS: frozenset[str] = frozenset({"dash", "desk", "task"})
+
+
 def _consume_snail_digits(words: list[str], idx: int) -> tuple[object, int] | None:
     """`snail_digits` (`plans/set-mark/plan.md` Stage 1, D8): 1-4 digits,
     each 1-9 ("0" is not a snail digit) -- "five dash one dash six" ->
@@ -525,7 +533,11 @@ def _consume_snail_digits(words: list[str], idx: int) -> tuple[object, int] | No
     accepted"*): "five one six", "5 1 6" and "five dash one six" all read
     `"5-1-6"`. A recognizer writing the run back as one numeral word
     ("29", "516") is split into its digits the same way, since that is
-    the same spoken form in a different representation.
+    the same spoken form in a different representation. A digit
+    homophone (`_DIGIT_WORD_HOMOPHONES`, "to" -> 2) reads as its digit,
+    as in every other numeric slot, and "desk"/"task" as "dash"
+    (`_SNAIL_DASH_WORDS`) -- both heard in flight, 2026-12-17: *"six mark
+    snail bravo victor to desk nine"*.
 
     Greedy: stops after 4 digits, or at a 0/non-digit word, or before a
     word whose digits would take the run past 4. A trailing "dash" with
@@ -540,6 +552,8 @@ def _consume_snail_digits(words: list[str], idx: int) -> tuple[object, int] | No
         word = words[i]
         if word in _WORD_DIGITS:
             chars = [_WORD_DIGITS[word]]
+        elif word in _DIGIT_WORD_HOMOPHONES:
+            chars = [_WORD_DIGITS[_DIGIT_WORD_HOMOPHONES[word]]]
         elif word.isdigit():
             chars = list(word)
         else:
@@ -551,7 +565,7 @@ def _consume_snail_digits(words: list[str], idx: int) -> tuple[object, int] | No
     digits: list[str] = []
     i = idx
     while len(digits) < 4:
-        j = i + 1 if digits and i < len(words) and words[i] == "dash" else i
+        j = i + 1 if digits and i < len(words) and words[i] in _SNAIL_DASH_WORDS else i
         nxt = _digits_at(j)
         if nxt is None or len(digits) + len(nxt) > 4:
             break
@@ -861,6 +875,11 @@ def _char_ratio(heard: str, candidate: str) -> float:
     return difflib.SequenceMatcher(None, heard, candidate).ratio()
 
 
+def _is_number_word(word: str) -> bool:
+    """A digit word ("six") or numeral ("6")."""
+    return word in _WORD_DIGITS or word.isdigit()
+
+
 def _literal_ratio(heard: str, literal: str) -> float | None:
     """`_char_ratio`, or `None` if it fails to clear `_WORD_REPAIR_FLOOR`
     (`[[BL-17]]` D13) -- the one place a `LiteralElement` tolerates a
@@ -921,6 +940,23 @@ def _match_elements(
             if i >= len(words):
                 return None
             ratio = _literal_ratio(words[i], element.word)
+            # **A command never opens with a number** (user direction,
+            # 2026-12-17: *"first word is never number -> "six" > "set""*,
+            # from the heard "six mark snail ..."). A number word where a
+            # pattern's opening literal stands is read as that literal,
+            # mis-heard, at the lowest ratio a repair may score -- the
+            # rest of the pattern still has to match, and two rules that
+            # differ only in their first word come back ambiguous. A
+            # pattern that opens with a slot is untouched (no literal),
+            # and so is a number *run* ("three zero zero"): that is a
+            # number said without its command word, not a mis-heard verb.
+            if (
+                ratio is None
+                and i == 0
+                and _is_number_word(words[0])
+                and not (len(words) > 1 and _is_number_word(words[1]))
+            ):
+                ratio = _WORD_REPAIR_FLOOR
             if ratio is None:
                 return None
             word_ratios.append(ratio)
