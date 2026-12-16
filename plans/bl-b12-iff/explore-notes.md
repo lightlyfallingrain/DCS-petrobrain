@@ -256,6 +256,31 @@ colour) and what each answer does today (nothing downstream, MI-B7).
 
 Explore on area definition considered complete; open details go to the plan as `U<n>`.
 
+## Round 9 — hostile must be perceived, 2026-12-16, verbatim
+
+Context: segment 3 found Stage 7's in-reach check (`iff._cue_in_reach`) is a second, simpler copy of
+the store's watched-contact engagement check, run for every enemy contact every poll. Offered:
+A keep, B one rule from the store's engagement state for every enemy. The user:
+
+> *"since hostile is someone firing (at us) and there is already detection in preception for when
+> someone is firing (at us), why not have it a push event from perception to IFF?"*
+
+> *"B, but with the following*
+> *- not for every contact, use perception's logic.*
+> *- `hostile` is also something that needs to be perceived*
+> *- therefore, perception must be the source*
+> *- do `hostile` check *only* for units Petrovich is currently looking at with eyes or optics*
+> *- if perception detects someone firing, check `hostility`"*
+
+### Reading (main loop, not yet confirmed)
+
+- Hostile is a **perceived** property, like classification — set by perception, not computed by
+  IFF from geometry every poll. Stage 7's `_cue_in_reach` over all enemies goes.
+- Checked **only** for a unit under Petrovich's eyes or optics right now.
+- A detected firing **triggers** a hostility check (not merely sets the flag).
+- Open: what he must see to judge hostile; whether firing makes him look; how long it sticks;
+  this branch or a new entry.
+
 ## State at the end of the conversation (rounds 1–4; superseded on area sources by round 5)
 
 Explore complete (no speculative questions left). Next: goal-aligner with these notes, then
