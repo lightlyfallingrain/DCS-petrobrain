@@ -35,7 +35,10 @@ def point(text: str) -> tuple[float, float] | None:
     outline = SQUARES.get(text)
     if outline is None:
         return None
-    return (sum(p[0] for p in outline) / len(outline), sum(p[1] for p in outline) / len(outline))
+    return (
+        sum(p[0] for p in outline) / len(outline),
+        sum(p[1] for p in outline) / len(outline),
+    )
 
 
 def square(text: str) -> tuple[tuple[float, float], ...] | None:
@@ -62,7 +65,9 @@ def test_snail_in_line_is_its_centre_point() -> None:
 
 
 def test_frontline_refuses_anything_but_line() -> None:
-    _, _, refusals = parse_box("frontline", "CU 5\npolygon(A, B, C)\nline(A)", point, square)
+    _, _, refusals = parse_box(
+        "frontline", "CU 5\npolygon(A, B, C)\nline(A)", point, square
+    )
     assert [r.text for r in refusals] == ["CU 5", "polygon(A, B, C)", "line(A)"]
 
 
@@ -78,8 +83,14 @@ def test_area_call_marks_every_square() -> None:
 
 
 def test_polygon_needs_three_points() -> None:
-    _, shapes, refusals = parse_box("neutral", "polygon(A, B)\npolygon(A, B, C)", point, square)
-    assert len(shapes) == 1 and shapes[0].outline == (POINTS["A"], POINTS["B"], POINTS["C"])
+    _, shapes, refusals = parse_box(
+        "neutral", "polygon(A, B)\npolygon(A, B, C)", point, square
+    )
+    assert len(shapes) == 1 and shapes[0].outline == (
+        POINTS["A"],
+        POINTS["B"],
+        POINTS["C"],
+    )
     assert refusals[0].text == "polygon(A, B)"
 
 
@@ -87,14 +98,17 @@ def test_point_alone_is_circle_in_known_enemy_only() -> None:
     _, shapes, refusals = parse_box("known_enemy", "A", point, square)
     assert refusals == [] and len(shapes[0].outline) == CIRCLE_VERTICES
     assert all(
-        math.isclose(math.hypot(x, z), KNOWN_ENEMY_POINT_RADIUS_M) for x, z in shapes[0].outline
+        math.isclose(math.hypot(x, z), KNOWN_ENEMY_POINT_RADIUS_M)
+        for x, z in shapes[0].outline
     )
     _, shapes, refusals = parse_box("enemy", "A", point, square)
     assert shapes == [] and len(refusals) == 1
 
 
 def test_bad_entry_refused_alone_rest_kept() -> None:
-    _, shapes, refusals = parse_box("enemy", "CU 5; nonsense; area(CU 5-8)", point, square)
+    _, shapes, refusals = parse_box(
+        "enemy", "CU 5; nonsense; area(CU 5-8)", point, square
+    )
     assert len(shapes) == 2
     assert [r.text for r in refusals] == ["nonsense"]
 
@@ -105,7 +119,9 @@ def test_line_in_area_box_refused() -> None:
 
 
 def test_non_finite_coordinates_refuse_the_entry() -> None:
-    _, shapes, refusals = parse_box("enemy", "polygon(A, B, NAN)\nCU INF", point, square)
+    _, shapes, refusals = parse_box(
+        "enemy", "polygon(A, B, NAN)\nCU INF", point, square
+    )
     assert shapes == [] and len(refusals) == 2
     lines, _, refusals = parse_box("frontline", "line(A, NAN)", point, square)
     assert lines == [] and len(refusals) == 1
@@ -148,7 +164,11 @@ def test_picture_json_shape() -> None:
     _, shapes, _ = parse_box("enemy", "CU 5", point, square)
     data = picture_to_json(AreaPicture(frontlines=frontlines, areas=tuple(shapes)))
     assert data["frontlines"] == [
-        {"points": [[0.0, 0.0], [10_000.0, 0.0]], "friendly_side": None, "text": "line(A, B)"}
+        {
+            "points": [[0.0, 0.0], [10_000.0, 0.0]],
+            "friendly_side": None,
+            "text": "line(A, B)",
+        }
     ]
     assert data["areas"] == [
         {"kind": "enemy", "outline": [list(p) for p in SQUARES["CU 5"]], "text": "CU 5"}

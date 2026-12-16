@@ -100,7 +100,9 @@ def snail_cell_outline(theatre: str, ref: str) -> tuple[tuple[float, float], ...
         ce = min(max(east + de * half, 0.0), SNAIL_SQUARE_M - 1)
         cn = min(max(north + dn * half, 0.0), SNAIL_SQUARE_M - 1)
         corners.append(
-            mgrs_to_position(theatre, f"{zone_band} {square} {int(ce):05d} {int(cn):05d}")
+            mgrs_to_position(
+                theatre, f"{zone_band} {square} {int(ce):05d} {int(cn):05d}"
+            )
         )
     return tuple(corners)
 

@@ -10,7 +10,9 @@ import pytest
 from coords import snail_cell_outline, snail_to_position
 
 
-@pytest.mark.parametrize("ref", ["37S CU 5", "37S CU 5-8", "37S CU 5-8-2", "37S CU 5-8-2-9"])
+@pytest.mark.parametrize(
+    "ref", ["37S CU 5", "37S CU 5-8", "37S CU 5-8-2", "37S CU 5-8-2-9"]
+)
 def test_outline_is_a_square_around_the_cell_centre(ref: str) -> None:
     outline = snail_cell_outline("Syria", ref)
     assert len(outline) == 4

@@ -249,6 +249,7 @@ def write_synthetic_miz(
     path: Path,
     first_point_type: str = "TakeOffGround",
     include_briefing_images: bool = False,
+    theatre: str = THEATRE_NAME,
 ) -> Path:
     """Write the synthetic fixture as a real `.miz` (zip) file at `path`
     and return it, so tests can pass it straight to `miz.reader.read_miz`.
@@ -262,8 +263,12 @@ def write_synthetic_miz(
     `include_briefing_images` (Stage 1 above) adds a red-side
     `pictureFileNameR` entry plus the matching `l10n/DEFAULT/mapResource`
     zip member -- defaults to `False` so `test_miz_mission_key.py`'s
-    pinned hash (computed over the default output) is unaffected."""
+    pinned hash (computed over the default output) is unaffected.
+
+    `theatre` (BL-B12) names a theatre `dcs_coords` registers, for tests
+    that convert grid references; the default keeps the pinned hash."""
     mission_lua = _MISSION_LUA.replace('"TakeOffGround"', f'"{first_point_type}"', 1)
+    mission_lua = mission_lua.replace(f'"{THEATRE_NAME}"', f'"{theatre}"', 1)
     if include_briefing_images:
         mission_lua = mission_lua.replace(
             '["weather"] = {},',
@@ -275,7 +280,7 @@ def write_synthetic_miz(
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("mission", mission_lua)
         archive.writestr("l10n/DEFAULT/dictionary", _DICTIONARY_LUA)
-        archive.writestr("theatre", THEATRE_NAME)
+        archive.writestr("theatre", theatre)
         archive.writestr(KNEEBOARD_IMAGE_PATH, b"\x89PNG\r\n\x1a\nfake-png-bytes")
         if include_briefing_images:
             archive.writestr(

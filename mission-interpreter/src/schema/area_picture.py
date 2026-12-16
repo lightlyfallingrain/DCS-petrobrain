@@ -174,11 +174,19 @@ def parse_box(
     shapes: list[AreaShape] = []
     refusals: list[EntryRefusal] = []
     if len(text) > MAX_BOX_CHARS:
-        return [], [], [EntryRefusal(box, text[:60], f"longer than {MAX_BOX_CHARS} characters")]
+        return (
+            [],
+            [],
+            [EntryRefusal(box, text[:60], f"longer than {MAX_BOX_CHARS} characters")],
+        )
     entries = split_entries(text)
     if len(entries) > MAX_ENTRIES_PER_BOX:
         refusals.append(
-            EntryRefusal(box, entries[MAX_ENTRIES_PER_BOX], f"more than {MAX_ENTRIES_PER_BOX} entries")
+            EntryRefusal(
+                box,
+                entries[MAX_ENTRIES_PER_BOX],
+                f"more than {MAX_ENTRIES_PER_BOX} entries",
+            )
         )
         entries = entries[:MAX_ENTRIES_PER_BOX]
 
@@ -243,9 +251,14 @@ def parse_box(
             if point is None or not _finite([point]):
                 refuse(entry, "cannot read this as a snail square or a point")
             elif box == "known_enemy":
-                shapes.append(AreaShape(kind, _circle(point, KNOWN_ENEMY_POINT_RADIUS_M), entry))
+                shapes.append(
+                    AreaShape(kind, _circle(point, KNOWN_ENEMY_POINT_RADIUS_M), entry)
+                )
             else:
-                refuse(entry, "a single point is not an area: use area(...) or polygon(...)")
+                refuse(
+                    entry,
+                    "a single point is not an area: use area(...) or polygon(...)",
+                )
     return lines, shapes, refusals
 
 
@@ -280,7 +293,9 @@ def _side_of(line: Sequence[Point], point: Point) -> FriendlySide | None:
     return None
 
 
-def friendly_side(line: Sequence[Point], friendly_points: Sequence[Point]) -> FriendlySide | None:
+def friendly_side(
+    line: Sequence[Point], friendly_points: Sequence[Point]
+) -> FriendlySide | None:
     """The side every one of `friendly_points` that lies beside the line
     agrees on; `None` if none lies beside it or they disagree (U3)."""
     sides = {_side_of(line, p) for p in friendly_points} - {None}
@@ -320,7 +335,11 @@ def picture_to_json(picture: AreaPicture) -> dict[str, object]:
             for line in picture.frontlines
         ],
         "areas": [
-            {"kind": shape.kind, "outline": [[x, z] for x, z in shape.outline], "text": shape.text}
+            {
+                "kind": shape.kind,
+                "outline": [[x, z] for x, z in shape.outline],
+                "text": shape.text,
+            }
             for shape in picture.areas
         ],
     }

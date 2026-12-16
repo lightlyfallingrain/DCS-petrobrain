@@ -92,9 +92,15 @@ _IMAGES_FILE = "images.json"
 
 QuestionsOutcome = Literal["answered", "skipped", "none"]
 
-#: MI-10: the two shared edit documents and their files (module docstring).
-EditDoc = Literal["brief", "nav"]
-_EDIT_FILES: dict[str, str] = {"brief": "brief-edits.json", "nav": "nav-edits.json"}
+#: MI-10: the shared edit documents and their files (module docstring).
+#: `areas` is BL-B12's questions box (`service.areas`): the pilot's typed
+#: front and areas as sent, with what they compiled to.
+EditDoc = Literal["brief", "nav", "areas"]
+_EDIT_FILES: dict[str, str] = {
+    "brief": "brief-edits.json",
+    "nav": "nav-edits.json",
+    "areas": "areas-edits.json",
+}
 
 #: A brief section id as `static/index.html` names them (`"mission"`,
 #: `"threat"`, `"comms"`, ...). Short lowercase words only: the id is a key
