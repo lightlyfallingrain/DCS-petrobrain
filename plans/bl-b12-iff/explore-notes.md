@@ -181,6 +181,35 @@ G, is "enemy area" on every first call too much:
 
 Explore continues on how areas are defined (round 6, below, once answered).
 
+## Round 6 — how areas are defined, 2026-12-16, verbatim
+
+Shown: a mock "Areas" card (frontline points, friendly side, enemy squares/polygon). Then:
+
+> *1 - yes, U3 points tell the friendly side*
+> *2 - past the ends, no activity is expected. Eg. impassable terrain.*
+> *3 - any grid, use the briefing pages setting.*
+> *  - snail is particularly usefull here, I could say CU 5 is friendly. Or CU 6-1-3 has enemy
+>   units. Or CU 1-1-3, CU 3-5-2-1, CU 4-3-3 id frontline. Of CU 7-5 is enemy and CU7-7 friendly.
+>   Increasing presicion, or larger area.*
+> *4 - area beats line*
+> *5 - console answer, but console quesions and answers need to be moved to the briefing page: at
+>   top of page, quesions and text boxes. Send button.*
+> *6 - then behave as if there is no front, no areas. Say nothing. In peace time missions, this is
+>   normal.*
+> *7 - later*
+
+### Reading (main loop, not yet confirmed)
+
+- **Friendly side of the line** = the side holding WP0, WP1 and the landing waypoint (ground start).
+- **The line has no area past its ends** — nothing expected there; no extension.
+- **Coordinates in the brief page's own grid setting** (MGRS or snail). Snail fits naturally: a
+  square at any depth is an area (`CU 5` large, `CU 6-1-3` small); a list of squares is a line.
+- **Area beats line** where both apply.
+- **Input moves to the brief page**: questions + text boxes at the top, a Send button — replacing
+  the console for these answers.
+- **Nothing given → no front, no areas, silent** (peace-time missions are normal).
+- **In-flight changes: later.**
+
 ## State at the end of the conversation (rounds 1–4; superseded on area sources by round 5)
 
 Explore complete (no speculative questions left). Next: goal-aligner with these notes, then
