@@ -203,19 +203,40 @@ def area_at(picture: AreaPicture, x: float, z: float) -> Side | None:
     return sides.pop() if len(sides) == 1 else None
 
 
-def border_distance_m(picture: AreaPicture, x: float, z: float) -> float | None:
-    """Distance from `(x, z)` to the nearest frontline or area edge; `None`
-    with nothing given."""
-    best: float | None = None
+#: How far either side of an edge to look when deciding whether the side
+#: changes across it -- a geometric probe, not behaviour.
+_EDGE_PROBE_M = 25.0
+
+
+def _segments(picture: AreaPicture) -> list[tuple[Point, Point]]:
+    segments: list[tuple[Point, Point]] = []
     for front in picture.frontlines:
-        for a, b in zip(front.points, front.points[1:], strict=False):
-            dist, _ = _segment_distance(x, z, a, b)
-            best = dist if best is None else min(best, dist)
+        segments.extend(zip(front.points, front.points[1:], strict=False))
     for area in picture.areas:
         n = len(area.outline)
-        for i in range(n):
-            dist, _ = _segment_distance(
-                x, z, area.outline[i], area.outline[(i + 1) % n]
-            )
-            best = dist if best is None else min(best, dist)
+        segments.extend((area.outline[i], area.outline[(i + 1) % n]) for i in range(n))
+    return segments
+
+
+def border_distance_m(picture: AreaPicture, x: float, z: float) -> float | None:
+    """Distance from `(x, z)` to the nearest **border** -- a frontline or
+    area edge across which the side actually changes (friendly to enemy,
+    either to neutral). An edge with the same side, or nothing, beyond it
+    (a known enemy square inside enemy ground, the outer edge of a lone
+    area) is not a border. `None` when there is none."""
+    best: float | None = None
+    for a, b in _segments(picture):
+        dist, t = _segment_distance(x, z, a, b)
+        if best is not None and dist >= best:
+            continue
+        (ax, az), (bx, bz) = a, b
+        length = math.hypot(bx - ax, bz - az)
+        if length == 0:
+            continue
+        cx, cz = ax + t * (bx - ax), az + t * (bz - az)
+        nx, nz = (bz - az) / length, -(bx - ax) / length
+        one = area_at(picture, cx + _EDGE_PROBE_M * nx, cz + _EDGE_PROBE_M * nz)
+        two = area_at(picture, cx - _EDGE_PROBE_M * nx, cz - _EDGE_PROBE_M * nz)
+        if one is not None and two is not None and one != two:
+            best = dist
     return best

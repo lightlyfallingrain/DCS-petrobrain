@@ -100,3 +100,23 @@ def test_malformed_or_non_finite_picture_is_refused_whole(raw: object) -> None:
 
 def test_dataclass_default_is_empty() -> None:
     assert AreaPicture().empty
+
+
+def test_border_is_only_where_the_side_changes() -> None:
+    picture = parse_area_picture(
+        {
+            "frontlines": [FRONT],
+            "areas": [
+                {"kind": "known_enemy", "outline": square(4000, 5000, 1000)},
+                {"kind": "friendly", "outline": square(40_000, 40_000, 1000)},
+            ],
+        }
+    )
+    # Next to the known-enemy square, deep in enemy ground: the front is
+    # the nearest border, not the square's edge.
+    assert border_distance_m(picture, 4500, 6100) == pytest.approx(6100)
+    # A lone area's outer edge, nothing beyond: no border at all near it.
+    lone = parse_area_picture(
+        {"areas": [{"kind": "friendly", "outline": square(0, 0, 1000)}]}
+    )
+    assert border_distance_m(lone, 500, 500) is None
