@@ -10,15 +10,15 @@ Branch: `feature/bl-b12-iff` · worktree `/Users/sg/Code/DCS-petrobrain-bl-b12-i
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | **done for Amendment 3** — diagrams approved, U16/U17 answered, plan check + whole-plan check ALIGNED after two plan fixes | explore-notes.md rounds 9–11, plan.md "Amendment 3" (+ "Plan check fixes"), alignment.md, BL-B165 filed, BL-B163 noted |
-| 2 Implement + review | Stages 7, 9, 8, 3 done and APPROVED; **Stages 10, 11, 12 not started** | implementation.md ("Second batch"), review.md |
-| 3 Perf + security | done for Stages 3/7/8/9 — **re-run after Stages 10–12** (one batch) | performance.md, security-review.md ("Second batch") |
+| 2 Implement + review | Stages 7, 9, 8, 3 and **10, 11, 12** (+ plan check fixes, two MI items) done; review round 8 APPROVED | implementation.md ("Amendment 3"), review.md (round 8) |
+| 3 Perf + security | done for Stages 3/7/8/9 — **re-run over 3/7/8/9/10/11/12** (one batch) | performance.md, security-review.md ("Second batch") |
 | 4 DoD + merge | not started | dod-check.md (append), test card, roadmap |
 
 ## Next action
-Segment 1 boundary reached — wait for the user's go. Then segment 2: **Implementer** Stages 10, 11,
-12 per plan.md "Amendment 3" **and its "Plan check fixes"** (combined belief to memory; hostile
-always written), plus the two small Reviewer items (below) → `implementation.md` → **Reviewer** →
-`review.md`. Then segment 3 again over 3/7/8/9/10/11/12 as one batch.
+Segment 2 boundary reached — wait for the user's go. Then segment 3: **Performance Reviewer** and
+**Security** (Mode 2) over Stages 3/7/8/9/10/11/12 as one batch, appending to `performance.md` and
+`security-review.md`. Perf note: `bench_iff2.py` (scratchpad, may be gone) measured the old
+per-poll evaluation; re-measure `judge_seen` + `evaluate_iff` with the held map.
 
 ## User decisions this session
 - 2026-12-16, *"Go ahead"* — second batch (Stages 3, 7, 8, 9) before flying.

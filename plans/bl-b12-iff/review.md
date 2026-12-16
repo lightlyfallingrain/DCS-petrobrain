@@ -185,3 +185,53 @@ pass.
 
 ### Verdict
 APPROVED.
+
+## Round 8 — Amendment 3: Stages 10, 11, 12, plan check fixes, two MI items (2026-12-16)
+
+Self-review (same session that implemented it), from `git diff 31eed444..6b841a1c` and `plan.md`
+"Amendment 3" + "Plan check fixes" as written — not from memory of the build.
+
+### Review Summary
+Matches the plan. Walked as the pilot:
+- **A truck that fires at us** (no verdict before): next poll held enemy·hostile; the firing report
+  is the only line; no "Update", no "hostile" (`test_a_verdict_changed_by_firing_is_not_announced`,
+  red shown).
+- **Units he is not looking at** keep their verdict; a new look re-judges, except a held hostile
+  (`test_an_unseen_contact_keeps…`, `test_hostile_sticks…`, both red shown).
+- **A column with one shooter**: mates show enemy·hostile through the group; each mate's lost entry
+  carries the combined side (`_iff_info` reads `iff_facts`, which is that); the shooter's entry is
+  written even below the floor.
+- **U16** (contradiction line kept): built by Stage 8's `_iff_contradiction`, fed by `_with_pilot`'s
+  `contradicted_by`; evaluator test added, Stage 8's scheduler test still passes. **U17** (pilot
+  wins, hostile underneath): `_with_pilot` hides hostile under a non-enemy pilot side; `_iff_info`
+  restores it for memory. The ledger script lists only U11–U15 (U16/U17 sit in "Answered" prose);
+  read by hand.
+- Departures from the plan, accepted: "keep the last combined result in `ContactStore`" — the
+  existing `EnrichmentContext.iff_facts` already is that, and admission already receives it; a
+  second copy would be a second source. `Entry.iff` (the field reserved for exactly this) instead of
+  a new payload field; schema 2 → 3 as planned.
+- Grepped the new mechanism's call sites: `judge_seen` — `body._refresh_iff` only; `held_iff`
+  writers — `judge_seen`, `merge_contact`, reset; `"Hostile"` — none left in `speech.py`;
+  `evaluate_iff` with `ownship` — no caller left.
+- No new constants (tuning check n/a); no vocabulary change; no new float parse.
+- MI: over-long model box → nothing listed as read; timeout reason (read and connect); both red
+  shown.
+
+### Required Fixes
+1. **Two verbatim user quotes deleted from `belief/iff.py`'s module docstring** (round 1, Q3's
+   definition of hostile; Q4's *"say nothing on enemy/hostile transitions"*). A verbatim line is
+   superseded, not deleted. **Fixed in this round** (restored, marked superseded by rounds 10–11);
+   format/lint/IFF tests re-run green.
+
+### Optional Refinements
+- Judgement lags one poll (`_refresh_iff` runs before ingest) — harmless at 1 s; noted in
+  `implementation.md`.
+- The plan's "area revision" unseen case is tested with a changed type prior (same mechanism: the
+  context changes, the contact is not seen).
+
+### Verdict
+APPROVED (after required fix 1).
+
+### Review Confidence
+Medium-high: self-review; every negative-space test has a recorded red run; live behaviour is
+`#needs-flight` (a ground start with a unit firing at us).

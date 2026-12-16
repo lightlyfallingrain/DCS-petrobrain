@@ -39,7 +39,14 @@ firing only -- at us, or seen firing by a unit already believed enemy
 actively shooting at us or other friendly units"*). It sticks for the
 contact's life and is never spoken (round 11, 3: *"firing report only"*).
 "At friendlies" and "tracking us" are not observable yet (`[[BL-B165]]`);
-fighters wait for an aircraft class (`[[BL-B163]]`).
+fighters wait for an aircraft class (`[[BL-B163]]`). Its changes are never
+announced (Q4: *"say nothing on enemy/hostile transitions"*).
+
+Superseded by the above (2026-12-16, rounds 10-11), kept for the record:
+round 1, Q3 defined hostile as *"something that is an active danger, not
+just enemy unit. Air defense within range, fighters, ground units firing at
+us/friendly"*; Stage 7 built "air defence within reach of ownship now" from
+it, and Amendment 3 removed that cue.
 
 "Unknown" is never a value (round 1, Q2): `None` means no verdict, and
 nothing is said about it.
