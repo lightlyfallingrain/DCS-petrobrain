@@ -31,7 +31,7 @@
   exact-location looks to watched contacts. When this entry is built, "believed enemy" joins that
   exact-location predicate (`plans/expected-area-check/plan.md`, Stage 1, "Priority 4").
 
-  **First batch done 2026-12-16** (`feature/bl-b12-iff`, merged `<merge-sha>`; Stages 1, 2, 4, 5, 6
+  **First batch done 2026-12-16** (`feature/bl-b12-iff`, merged `84456a1c`; Stages 1, 2, 4, 5, 6
   of `plans/bl-b12-iff/plan.md`, Amendments 1–2). Explore rounds 5–8 changed the shape: **the
   pilot defines** the front and the areas (U1, nothing inferred) on the brief page's "Questions for
   Player" card in an explicit syntax (`line(…)`, `polygon(…)`, `area(…)`, a bare snail square; U11),
