@@ -281,6 +281,33 @@ A keep, B one rule from the store's engagement state for every enemy. The user:
 - Open: what he must see to judge hostile; whether firing makes him look; how long it sticks;
   this branch or a new entry.
 
+## Round 10 — the whole IFF is perceived, 2026-12-16, verbatim
+
+> *"The whole IFF feature has to work like that as well. Petrovich needs to *look at* a unit to IFF
+> it.*
+>
+> *1 - it tracking us. But that we cannot tell atm. defer. For only, only unit firing at us.*
+> *2 - firing at us or at friendlies immediately marks it hostile. Treat it like an enemy alert
+> level. `enemy` is "passive" enemy unit. `hostile` is enemy actively shooting at us or other
+> friendly units. If unit IFF is already enemy, no need to say 'hostile' aloud, instead report a
+> unit firing.*
+> *3 - until drops out of his attention*
+> *4 - this branch"*
+
+### Reading (main loop, not yet confirmed)
+
+- **Every IFF verdict is perceived**: judged when Petrovich looks at the unit (eyes or optics), then
+  held as belief — not recomputed for every contact every poll. Applies to Stages 1–9, not only
+  hostile.
+- **Hostile = firing at us or at friendlies, nothing else for now.** "Tracking us" (radar/turret)
+  deferred — not observable today. Stage 7's in-reach check goes.
+- **Hostile is an alert level above enemy**, set immediately by a detected firing. A unit already
+  believed enemy that starts firing: no "hostile" word, the existing firing report is said instead.
+- **Hostile lasts until the unit drops out of his attention.**
+- **Built on `feature/bl-b12-iff`**, before DoD.
+- Recon (main loop): the collector resolves a firing unit's target only as *"ownship or not"*
+  (`perception/emitters.py`, `Emitter.targets_ownship`); "at friendlies" is not observable as such.
+
 ## State at the end of the conversation (rounds 1–4; superseded on area sources by round 5)
 
 Explore complete (no speculative questions left). Next: goal-aligner with these notes, then
