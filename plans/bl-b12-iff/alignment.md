@@ -288,3 +288,25 @@ rounds 5–8; only rows whose status changed are listed.
 
 ### Questions for the user
 - U11–U15 in `plan.md`.
+
+**Answered 2026-12-16** — verbatim in `plan.md`.
+
+## Plan check — 2026-12-16, Amendment 2
+
+Self-review (same session).
+
+**Verdict:** ALIGNED
+
+| expectation | stage | status |
+|---|---|---|
+| E1 | 1, 2 | met — entry syntax makes what the pilot means explicit; refusals shown per entry |
+| E2, E9 | 6 | met — unchanged |
+
+Finding 1 of the Amendment 1 check (air starts never get areas) is **settled by the user**: air
+starts are "instant action", out of the intended use; IFF cards are ground starts. Hot ground
+starts now get the full run, so a hot-start card works.
+
+Interaction check (two amendments since the goal check): Amendment 1 moved the picture's source to
+the pilot; Amendment 2 only fixes its syntax and widens the run to hot starts. Neither changes what
+an earlier verdict rule means — the evaluator reads the same `AreaPicture`, whoever filled it.
+No finding.

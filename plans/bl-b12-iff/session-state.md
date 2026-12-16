@@ -6,15 +6,15 @@ Branch: `feature/bl-b12-iff` · worktree `/Users/sg/Code/DCS-petrobrain-bl-b12-i
 
 | Segment | State | Outputs |
 |---|---|---|
-| 1 Goal/Arch/Plan align | plan **Amendment 1** done, plan check ALIGNED; **awaiting U11–U15** | explore-notes.md (rounds 1–8), alignment.md (goal check + 2 plan checks), plan.md, `body-layer/ROADMAP/BL-B163.md` |
+| 1 Goal/Arch/Plan align | **done** — Amendments 1–2, plan check ALIGNED, all U answered; boundary reached, awaiting go for segment 2 | explore-notes.md (rounds 1–8), alignment.md (goal check + 2 plan checks), plan.md, `body-layer/ROADMAP/BL-B163.md` |
 | 2 Implement/Debug + review | not started | — |
 | 3 Perf + security | not started | — |
 | 4 DoD + merge | not started | — |
 
 ## Next action
-Record answers to U11–U15 in plan.md (`**Answered <date> (user, verbatim):**` under "Open
-(Amendment 1)"), amend, append a per-amendment plan check. Then segment 2: Implementer, first
-batch Stages **1, 2, 4, 5, 6** (U9), starting with Stage 1 (MI questions box + Send).
+Segment 2: read `.claude/agents/implementer.md` in full, then Implementer on the first batch,
+Stages **1, 2, 4, 5, 6** (U9), starting with Stage 1 (MI questions box, entry syntax, Send,
+console removal). Reviewer per the segment loop. Write `implementation.md` / `review.md`.
 
 ## User decisions this session
 - U1–U10 + map answered 2026-12-16 (verbatim in plan.md). U1 rejected inferred anchors: the
@@ -25,8 +25,10 @@ batch Stages **1, 2, 4, 5, 6** (U9), starting with Stage 1 (MI questions box + S
   on the ground; console retired, ownship/summary questions and "questions waiting" line dropped;
   drawn colours/lines become page rows; ready line when page is up.
 
+- U11–U15 answered 2026-12-16 (verbatim in plan.md): entry syntax `line(…)`/`polygon(…)`/`area(…)`/bare snail, points = centre points; hot ground start gets full MI run, air start unchanged; U13–U15 as recommended.
+
 ## Open questions for the user
-- U11 box syntax · U12 hot/air starts · U13 free-text applied directly? · U14 known-enemy point = 1 km circle · U15 overlaps.
+- none
 
 ## Things a resuming session would otherwise get wrong
 - No model override was asked; roles ran on the session model (Opus).

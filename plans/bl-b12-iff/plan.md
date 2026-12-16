@@ -15,6 +15,11 @@ console retired). Rewritten here: Goal, "Area picture", sources, MI stages, diag
 Unchanged in substance: the verdict evaluator, speech, hostile, voice override, looks. The
 original U1–U10 and their answers stay below, verbatim.
 
+**Amendment 2 (2026-12-16)** — U11–U15 answered: explicit entry syntax (`line(…)`, `polygon(…)`,
+`area(…)`, bare snail; points are always centre points), hot ground starts get the full MI run, air
+starts unchanged. The "A reference is" column of the boxes table is superseded by the "Entry
+syntax" table beneath it.
+
 ### Goal
 
 Petrovich tells the pilot whose side a contact is on — an **area** from a front and areas **the
@@ -71,10 +76,30 @@ All in the brief page's grid setting (MGRS or snail), entered at the top of the 
 | **Drawn lines** (one row each) | *"Line near … : frontline? [yes/no]"* (round 8, 3) | the drawn polyline | as Frontline |
 | **Anything else** (free text) | model reads it into the kinds above (round 7, 3) | — | as the kind it was read into (U13) |
 
+**Entry syntax (Amendment 2, U11 answered).** The box says the *kind*; the entry says the *shape*.
+One entry per line, or several separated by `;`.
+
+| Entry | Shape | Allowed in |
+|---|---|---|
+| `line(<p>, <p>, …)` | polyline through the points, in order (≥ 2) | Frontline |
+| `polygon(<p>, <p>, <p>, …)` | closed polygon through the points (≥ 3) | every area box, Known enemy |
+| `area(<snail>, <snail>, …)` | the union of those snail squares, each at its own depth | every area box, Known enemy |
+| `<snail>` alone | same as `area(<snail>)` | every area box, Known enemy |
+| `<p>` alone (a point) | 1 km circle (U14) | Known enemy only; refused elsewhere |
+
+`<p>` is a **point** in any supported format (MGRS shorthand, snail): **always its centre point,
+never an area** — so `line(CU 1-1-3, CU 3-5-2-1)` runs through the squares' centres. Anything that
+does not parse is refused for that entry only, with the reason shown beside the box; the rest of
+the box is kept. Snail vs MGRS cannot collide: MGRS needs 5+5 digits, snail is dash-separated keypad
+digits (`nav_edit` already tells them apart).
+
 Rules (rounds 5–7):
 - **Friendly side of the frontline** = the side holding WP0, WP1 and the landing waypoint (ground
   start, U3). MI decides it at Send and stores it; ambiguous (those points on both sides) → the
-  page asks *"Which side is friendly?"* instead of guessing (U12 covers air/hot starts).
+  page asks *"Which side is friendly?"* instead of guessing.
+- **Hot ground starts get the full MI run** (U12): `briefing.py`'s `run_full = cold and not
+  adopted` becomes "ground start (cold or hot) and not adopted". **Air starts stay as they are** —
+  no full run, no questions box, no areas (*"instant action"*; Petrobrain is for ground starts).
 - **Past the frontline's ends there is no area** (*"no activity is expected"*): a point is on a
   side only when its nearest point on the line is not an end point.
 - **Areas beat the line** (round 6, 4); among areas, a known enemy location beats an enemy area,
@@ -189,10 +214,11 @@ audio-adapter
 
 ### Implementation Plan
 
-**Stage 1 — MI: the questions box and Send (fixed boxes + drawn rows).** Page box, parse, side
-resolution, `edits/areas` store and endpoints, ground-only acceptance; console and dropped
-questions removed; run no longer pauses. Tests: snail at depths 1–4 and MGRS shorthand in every
-box; polygon of 3+ refs; a refused line is reported and nothing else in that box is lost; friendly
+**Stage 1 — MI: the questions box and Send (fixed boxes + drawn rows).** Page box, the entry
+syntax (U11), side resolution, `edits/areas` store and endpoints, ground-only acceptance; console
+and dropped questions removed; run no longer pauses. Tests: every syntax row, snail at depths 1–4
+and MGRS shorthand as points; `area(...)` of mixed depths; a point refused outside Known enemy; a
+refused entry is reported and nothing else in that box is lost; friendly
 side on both sample missions; ambiguous side → page asks; a Send after `finish` is refused.
 
 **Stage 2 — MI: show it.** "Draw on map" areas sheet (frontline + outlines by kind in their
@@ -203,8 +229,8 @@ same kinds; result shown in the page's accepted list and on the sheet; never cou
 parsed into a kind with valid grid references (U13).
 
 **Stage 4 — body-layer: get it.** Poll `edits/areas` while on the ground (revision-keyed), final
-fetch at lift-off; "briefing ready" as now, `say_questions` removed; parse type prior and
-friendly ground.
+fetch at lift-off; "briefing ready" as now, `say_questions` removed; full MI run on hot ground
+starts too (U12); parse type prior and friendly ground.
 
 **Stage 5 — body-layer: belief.** `area_picture.py`; `iff.py` evaluator per the diagram;
 `IffBelief(verdict, strength: plain|suspected, basis, pilot_set, since_sim)`; group unanimity /
@@ -264,8 +290,9 @@ with it. The Implementer builds the final table by grepping every construction s
   category set.
 - **Movement cue from belief only**; facing not used.
 - **`firing_visible` does not know the target side** — raises hostile only on an existing enemy.
-- **Hot and air starts get no full MI run today** (`run_full = cold and not adopted`) — so no page
-  questions phase; U12.
+- **Hot starts get a full run from this item** (U12) — a model run (minutes) now also starts on a
+  hot ground start; the "briefing ready" line and the MI give-up timer were only ever exercised on
+  cold starts. Air starts unchanged: an IFF test card must be a ground start.
 - **Removing the console** touches `runs.py`'s questions bookkeeping (`QuestionsOutcome`,
   `pending_questions`) and the stored reading's `questions` field — Implementer greps every reader.
 
@@ -299,7 +326,18 @@ briefed position = 1 km circle; U5 area token also with a verdict; U6 update wor
 *"Copy, <what> <clock> <IFF>"*; U8 "suspected friendly" from movement (→ yes); U9 first batch;
 U10 neutral area always said.
 
-**Open (Amendment 1):**
+**Answered 2026-12-16 (user, verbatim) — Amendment 1's U11–U15:**
+> *U11 - to make it obvious and clear use: "line(<points>)" "polygon(<points>)" "area<snail>",
+> where point is point in any coordinate/grid format, but handled as (center) point not area.
+> "area(<snail>,<snail>)" marks all those snaill squares as that area. Single "<snail>" defaults to
+> same as "area(<signle snail>)".*
+> *U12 - hot ground start - do run MI properly. Air start - leave as is, this is a "instant action"
+> mission type, Petrobrain is intended for ground start missions primarily.*
+> *U13 - yes · U14 - yes · U15 - yes*
+
+Applied in **Amendment 2** below. The questions as asked follow, for the record.
+
+**Open (Amendment 1) — now answered:**
 - **U11: Area box syntax** — recommend: one area per line; a line with **one** reference = that
   square (or, for a 10-digit MGRS point, refused in area boxes, a 1 km circle in Known enemy); a
   line with **three or more** = polygon through them in order; two = refused with a reason. Why:
