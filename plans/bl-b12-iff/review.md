@@ -167,3 +167,21 @@ NEEDS REVISION (two small fixes).
 
 ### Review Confidence
 Full read of the diff (21 files).
+
+## Round 7 — review of the round 6 fixes (2026-12-16)
+
+Self-review, from the fix commit's diff.
+
+1. `_write_areas` re-checks `airborne` after the model read and compile, before `save_edits`; the
+   whole handler was read again: the early check, `400`/`500` paths and the `200` response are
+   unchanged. `test_lift_off_while_the_model_reads_refuses_the_send` lifts off from inside the
+   (faked) read and expects `409` and revision `0` — **red shown** with the re-check removed,
+   restored by checksum.
+2. Both `optic_policy` docstrings now name the believed-enemy clause; nothing else in the blocks
+   changed.
+
+Checks: mission-interpreter ruff/mypy pass, `test_service_areas.py` passes; body-layer ruff/mypy
+pass.
+
+### Verdict
+APPROVED.
