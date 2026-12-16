@@ -2393,6 +2393,10 @@ def _contact_report_text(
     iff_lead = _iff_lead(facts)
     if lead is not None:
         text = f"{lead}{text}"
+    elif iff_lead is not None and phrase is not None:
+        # After the count phrase: "several enemy trucks", not "Enemy
+        # several trucks" (BL-B12 review, required fix 2).
+        text = f"{phrase} {iff_lead.lower()} {text[len(phrase) + 1 :]}"
     elif iff_lead is not None:
         text = f"{iff_lead} {text}"
     relative_now = facts.get("relative_now")
@@ -2551,7 +2555,10 @@ def _with_group_iff(text: str, facts_list: Sequence[dict[str, object]]) -> str:
     if len(leads) == 1:
         (lead,) = leads
         if lead is not None and not text.startswith("Danger"):
-            text = f"{lead}, {text[0].lower()}{text[1:]}"
+            first_word = text.split(" ", 1)[0].rstrip(",")
+            if not first_word.isupper():
+                text = text[0].lower() + text[1:]
+            text = f"{lead}, {text}"
     nearest: dict[str, object] | None = None
     nearest_range = math.inf
     for facts in facts_list:

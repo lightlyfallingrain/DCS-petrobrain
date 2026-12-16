@@ -143,3 +143,21 @@ def test_scheduler_tells_a_changed_verdict_once(
         store, now_sim=scheduler.busy_until_sim + 1.0, enrichment=enrichment
     )
     assert not any(line.startswith("Update") for line in again)
+
+
+def test_count_phrase_comes_before_the_verdict() -> None:
+    iff = {"verdict": "enemy", "strength": "suspected", "friendly_position": False}
+    facts = _facts(iff=iff, cardinality={"lo": 3, "hi": 6})
+    facts["classification"] = {"value": "OP_TRUCK", "level": "class"}
+    assert _contact_report_text(facts).startswith("several suspected enemy trucks")
+
+
+def test_group_lead_keeps_an_acronym_capitalised() -> None:
+    from belief.speech import _with_group_iff
+
+    iff = {"verdict": "enemy", "strength": "plain", "friendly_position": False}
+    assert (
+        _with_group_iff("SAM and something", [{"iff": iff}])
+        == "Enemy, SAM and something"
+    )
+    assert _with_group_iff("Pair of trucks", [{"iff": iff}]) == "Enemy, pair of trucks"
