@@ -232,6 +232,30 @@ neutral, Send).
 - **Console questions:** to be explored (round 8) before any build.
 - **Send accepted on the ground only.**
 
+## Round 8 — the console questions, 2026-12-16, verbatim
+
+Shown: the console's three question kinds (ownship; mission summary 2a/2b; map legend per filled
+colour) and what each answer does today (nothing downstream, MI-B7).
+
+> *1 - drop it*
+> *2 - drop these*
+> *3 - yes to all these*
+> *4 - yes, launcher.sh already starts MI, all interaction is to be via briefing page*
+> *5 - drop it. There's the briefing ready line (has to trigger at quesions phase) that already
+>   directs user to look at the briefing.*
+
+### Reading (main loop, not yet confirmed)
+
+- **Ownship and summary questions are dropped.**
+- **Map legend** becomes a page row per drawn colour — *"Red shaded area near Kafr Nubl: [enemy
+  area ▾]"* (enemy area / known enemy location / friendly / neutral / ignore) — filling the area
+  boxes; a **drawn line** is offered as "frontline?".
+- **The console goes away**; all interaction is via the brief page (`launcher.sh` starts MI).
+- **Petrovich's "questions waiting" line is dropped**; the existing "briefing ready" line must fire
+  when the page reaches its questions phase, not only when the run is done.
+
+Explore on area definition considered complete; open details go to the plan as `U<n>`.
+
 ## State at the end of the conversation (rounds 1–4; superseded on area sources by round 5)
 
 Explore complete (no speculative questions left). Next: goal-aligner with these notes, then

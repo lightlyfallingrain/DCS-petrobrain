@@ -3,49 +3,96 @@
 DCS World video game add-on (Mi-24P), single-player; nothing here touches real hardware.
 
 Architect pass 2026-12-16, performed by the main loop (`/non-agentic-workflow`), session model
-Opus. Inputs: `plans/bl-b12-iff/explore-notes.md` (rounds 1–4, verbatim), `alignment.md` (goal
-check E1–E12, answers Q1–Q8), `body-layer/ROADMAP/BL-B12.md`, `mission-interpreter/ROADMAP/MI-B7.md`.
+Opus. Inputs: `plans/bl-b12-iff/explore-notes.md` (rounds 1–8, verbatim), `alignment.md` (goal
+check E1–E12, answers Q1–Q8, plan check), `body-layer/ROADMAP/BL-B12.md`,
+`mission-interpreter/ROADMAP/MI-B7.md`.
+
+**Amendment 1 (2026-12-16).** The first version (commit `1c5f144f`) inferred the area picture
+from anchor points (own airfields, briefed groups, attack waypoints) by nearest-anchor partition.
+**The user rejected that (U1): defining the front and the areas is the player's job.** Explore
+rounds 6–8 settled how the player gives them (brief page boxes in the page's grid, Send, the
+console retired). Rewritten here: Goal, "Area picture", sources, MI stages, diagrams, decisions.
+Unchanged in substance: the verdict evaluator, speech, hostile, voice override, looks. The
+original U1–U10 and their answers stay below, verbatim.
 
 ### Goal
 
-Petrovich tells the pilot whose side a contact is on — an **area** from a briefing-derived,
-pilot-correctable area picture, and an **IFF verdict** (friendly / enemy / neutral / hostile,
+Petrovich tells the pilot whose side a contact is on — an **area** from a front and areas **the
+pilot gave on the brief page**, and an **IFF verdict** (friendly / enemy / neutral / hostile,
 "suspected" when weak) only when something about the unit supports it — never from DCS truth,
 never "unknown", leaning enemy when unsure; the pilot can set a verdict by voice and it sticks.
+With nothing given, there is no front and no area, and he says nothing about areas (round 6, 6).
 
 ### Effort/value (step 1a)
 
-Large: three subprojects (mission-interpreter, body-layer, audio-adapter), nine stages. The value
-is high and squarely in the copilot's job (identification is his main responsibility, `CLAUDE.md`
-"Whose job is whose"; IFF ranked second after detection, 2026-11-02). Not flagged as a bad trade.
-**The cheap path to most of the value is the order of the stages**: Stages 1 and 5–6 alone give
-"Vehicles, 2 o'clock, 6 km, enemy area" and "Enemy BMPs" from briefed positions and one-side
-types. Correction (Stage 3), hostile (7), voice override (8) and looks (9) each add on top and can
-be cut or reordered at any boundary (U9).
+Large: three subprojects (mission-interpreter, body-layer, audio-adapter), nine stages, and MI's
+console is retired. Value is high and squarely the copilot's job (identification, `CLAUDE.md`
+"Whose job is whose"; IFF ranked second after detection, 2026-11-02). The player-entered front is
+**cheaper and more honest** than the inferred one it replaces: no geometry guessing, no model in
+the first batch. Stage order is the cut line (U9).
 
 ### What already exists (reused, not rebuilt)
 
 | Need | Existing thing | Where |
 |---|---|---|
-| Carry briefing data to body-layer | `RuntimeMissionUnderstanding` → `MissionReading.compact_artifact` (opaque dict) | `mission-interpreter/src/runtime/compact.py`, `body-layer/src/belief/briefing.py` |
-| Type prior per side (incl. hidden groups, IFF only) | `type_prior: CoalitionTypePrior(side, categories=op_class set)` | `mission-interpreter/src/filter/type_prior.py` |
-| Drawn territory + legend | `territory: Territory(areas, lines)`, legend question | `mission-interpreter/src/schema/territory.py` |
-| Briefed friendly positions | `BriefingFacts.friendly_ground` (x, y, unit_types), `friendly_flights` (waypoints) | `mission-interpreter/src/schema/briefing_facts.py` |
-| Drawing on the pilot's map | "Draw on map" → HQ sheet on raster-chart-viewer (`chart_route_sender`) | MI-B10/B12/B13 |
-| Briefing questions | MI-5 console questions (`detect_questions`), `--no-questions` | `player_intent/questions.py`, MI-B7 |
-| "Within reach of us" | `threat.envelope_for(ClassificationBelief)` — belief-keyed, no fallback | `body-layer/src/belief/threat.py` |
-| Firing at us / visible firing | `Percept.targets_ownship`, `Percept.firing_visible` | `body-layer/src/belief/percept.py` |
-| Group movement, heading | `Group.movement_state`, `heading_deg`, `heading_confidence` (mean resultant length) | `body-layer/src/belief/groups.py` |
-| "<what> <clock>" target resolution | `CrewConsole._resolve_follow_target` (call it, do not extend — its docstring) | `body-layer/src/belief/crew_console.py` |
+| Grid references in the page's grid | MGRS shorthand (`complete_mgrs`), snail (`complete_snail`, any depth), page grid setting | `mission-interpreter/src/nav_edit/`, `plans/mi-snail-grid/` |
+| Page input stored per mission, revisioned | `/missions/{key}/edits/brief|nav` (`store.load_edits/save_edits`, `?since=n`) | `service/server.py`, `service/store.py` (`plans/mi-brief-edit-all/`) |
+| Drawing on the chart viewer | "Draw on map" → HQ sheet (`chart_route_sender`) | MI-B10/B12/B13 |
+| Drawn areas + lines, colour names | `schema.territory` (`Territory`, `candidate_legend_colours`, `colour_name`) | `mission-interpreter/src/schema/territory.py`, `player_intent/questions.py` |
+| Type prior per side (incl. hidden groups, IFF only) | `type_prior: CoalitionTypePrior` | `mission-interpreter/src/filter/type_prior.py` |
+| Briefed friendly positions | `BriefingFacts.friendly_ground` (x, y, unit_types) | `schema/briefing_facts.py` |
+| Reading to body-layer | `GET /readings/{key}` → `MissionReading.compact_artifact` | `belief/briefing.py`, `belief/mission_reading_client.py` |
+| Lift-off edge | `finish_without_answers_key` sent at lift-off | `belief/briefing.py` |
+| "Within reach of us" | `threat.envelope_for(ClassificationBelief)` | `body-layer/src/belief/threat.py` |
+| Firing at us / visible firing | `Percept.targets_ownship`, `firing_visible` | `body-layer/src/belief/percept.py` |
+| Group movement | `Group.movement_state`, `heading_deg`, `heading_confidence` | `body-layer/src/belief/groups.py` |
+| "<what> <clock>" target | `CrewConsole._resolve_follow_target` (call it, do not extend) | `body-layer/src/belief/crew_console.py` |
 | "that"/"it" | `belief.referent` | `body-layer/src/belief/referent.py` |
-| Re-report when a group changes | group delta taxonomy (`last_spoken_signature`) | `body-layer/src/belief/groups.py`, `callouts.py` |
-| Exact-location looks for watched contacts | `optic_policy` "Priority 4" predicate | `body-layer/src/belief/optic_policy.py` ~l.1731 |
+| Re-report on change | group delta taxonomy (`last_spoken_signature`) | `groups.py`, `callouts.py` |
+| Exact-location looks | `optic_policy` "Priority 4" predicate | `optic_policy.py` ~l.1731 |
 
-Constants grep (step 3a): no existing constant governs border distance, briefed-position match,
-or movement-into-area. Near neighbours, deliberately **not** reused: `range_bands.CLOSE_RANGE_M`
-(2 km) is a spoken range band, a different question; `chart_route_sender.ALLIED_GROUND_RADIUS_M`
-(1 km) **is** reused in spirit as the briefed-position match radius (U4) — the pilot sees that
-circle on his map, so "friendly position" means "inside the circle you were shown".
+Constants grep (step 3a): nothing governs border distance or movement-into-area. Not reused:
+`range_bands.CLOSE_RANGE_M` (spoken range band, different question). Reused in spirit:
+`chart_route_sender.ALLIED_GROUND_RADIUS_M` (1 km) as the briefed-position radius (U4, answered).
+
+### The area picture — what the pilot gives
+
+All in the brief page's grid setting (MGRS or snail), entered at the top of the page, sent with
+**Send**, accepted **on the ground only** (round 7, 5).
+
+| Box | Means | A reference is | Speech effect |
+|---|---|---|---|
+| **Frontline** | ordered points, start → end (round 5 U1) | a point; a snail square = its centre | splits the ground beside it into friendly / enemy side |
+| **Friendly areas** | ground held by own side | a square, or ≥ 3 points = polygon (U11) | "friendly area" |
+| **Enemy areas** | *suspected* to contain enemy units (round 7, 1) | same | "enemy area" (area token only) |
+| **Known enemy locations** | *known* to contain enemy units (round 7, 1) | same; a 10-digit MGRS point = 1 km circle (U14) | a contact inside → plain **"Enemy"** (twin of a briefed friendly circle) |
+| **Neutral areas** | must not be engaged (round 2 D) | same | "neutral area", always said (U10) |
+| **Drawn colours** (one row per filled colour the author drew) | *"Red shaded area near Kafr Nubl: [enemy area ▾]"* — enemy area / known enemy location / friendly / neutral / ignore (round 8, 3) | the drawn polygon | as the chosen kind |
+| **Drawn lines** (one row each) | *"Line near … : frontline? [yes/no]"* (round 8, 3) | the drawn polyline | as Frontline |
+| **Anything else** (free text) | model reads it into the kinds above (round 7, 3) | — | as the kind it was read into (U13) |
+
+Rules (rounds 5–7):
+- **Friendly side of the frontline** = the side holding WP0, WP1 and the landing waypoint (ground
+  start, U3). MI decides it at Send and stores it; ambiguous (those points on both sides) → the
+  page asks *"Which side is friendly?"* instead of guessing (U12 covers air/hot starts).
+- **Past the frontline's ends there is no area** (*"no activity is expected"*): a point is on a
+  side only when its nearest point on the line is not an end point.
+- **Areas beat the line** (round 6, 4); among areas, a known enemy location beats an enemy area,
+  and otherwise overlapping different kinds → no area there (U15).
+- **Only what the player gave** (round 7, 2): no extension, no fill between areas, no inference.
+- **Nothing given → no picture**; no area tokens, no "no front" line (round 6, 6).
+- **Distance to the border** = distance to the frontline, or to the edge of the area the contact
+  is in, whichever applies — used for the ≤ 2 km area rule (Q1, G).
+
+### Console retired, page carries the questions (round 8)
+
+- Ownship and mission-summary questions **dropped**; `player_intent/console.py` and the console
+  path in `service/runs.py` removed. The MI run no longer pauses at `awaiting_answers`: it saves
+  the reading and is `done`. MI-B7 closes (its "Done when": Petrovich uses the territory legend).
+- `--no-questions` loses its purpose; removed with the console (`run-scripts/` updated).
+- Petrovich's "questions waiting" line (`say_questions`) **dropped**; the existing "briefing ready"
+  line fires when the reading is done, which is now when the page and its questions box are up
+  (round 8, 5).
 
 ### Design Overview (diagrams)
 
@@ -53,236 +100,184 @@ circle on his map, so "friendly position" means "inside the circle you were show
 
 ```mermaid
 flowchart LR
-  subgraph MI[mission-interpreter · pre-flight]
-    miz[.miz + briefing] --> anchors[Area anchors<br/>side · point · source · confidence]
-    miz --> terr[Drawn territory + legend]
-    miz --> prior[Type prior per side]
-    miz --> fg[Briefed friendly ground]
-    anchors --> page[Brief page Areas card<br/>+ Draw on map sheet]
-    page -. pilot reads .-> pilot((Pilot))
-    pilot -- console answers --> anchors
+  subgraph MI[mission-interpreter · on the ground]
+    miz[.miz] --> page[Brief page: questions box at top<br/>frontline · areas · known enemy · neutral<br/>drawn colours/lines · free text]
+    pilot((Pilot)) -- types, Send --> page
+    page -- grid refs → coordinates,<br/>friendly side from WP0/WP1/landing --> ap[Area picture<br/>edits doc 'areas', revisioned]
+    ap --> sheet[Draw on map: areas sheet] -. pilot checks .-> pilot
+    miz --> prior[Type prior per side] & fg[Briefed friendly ground]
   end
-  anchors & terr & prior & fg --> rmu[RuntimeMissionUnderstanding<br/>area_picture added]
-  rmu -->|GET /readings| BL
+  ap -->|GET areas ?since=n<br/>until lift-off| BL
+  prior & fg -->|GET /readings| BL
   subgraph BL[body-layer · in flight]
-    ap[AreaPicture<br/>area_of · border distance] --> iff[IFF evaluator<br/>pure, per contact]
-    cues[Belief cues:<br/>classification · group motion · firing] --> iff
+    area[area_of · border distance] --> iff[IFF evaluator<br/>pure, per contact]
+    cues[Belief: class · group motion · firing] --> iff
     ovr[Pilot verdicts] --> iff
-    iff --> ib[IffBelief per contact<br/>verdict · strength · basis]
-    ib --> speech[Report tokens<br/>+ change callout]
-    ib --> looks[Exact-location looks]
+    iff --> speech[Report tokens + update line]
+    iff --> looks[Exact-location looks]
   end
   voice[audio-adapter:<br/>set identification ...] --> ovr
 ```
 
-**How a verdict is reached** (per contact, every reconcile; strongest cue first, user round 1):
+**Verdict** (per contact, every reconcile; strongest cue first):
 
 ```mermaid
 flowchart TD
   start([contact]) --> p{pilot set a verdict?}
-  p -- yes --> pv[pilot verdict stands<br/>contradicting cue → reported once, not applied]
+  p -- yes --> pv[pilot's stands<br/>contradicting cue → said once, not applied]
   p -- no --> fire{firing at us?}
   fire -- yes --> H[enemy · hostile]
-  fire -- no --> bf{inside a briefed<br/>friendly position?}
-  bf -- yes --> en{enemy-only type<br/>or enemy movement?}
+  fire -- no --> ke{inside a known<br/>enemy location?}
+  ke -- yes --> E[enemy]
+  ke -- no --> bf{inside a briefed<br/>friendly circle?}
+  bf -- yes --> en{enemy-only class or<br/>enemy-like movement?}
   en -- yes --> sef["suspected enemy, friendly position" (Q5)]
   en -- no --> F[friendly]
   bf -- no --> ty{class fielded by<br/>one side only?}
-  ty -- yes --> T[that side, plain]
-  ty -- no --> mv{armour moving deeper<br/>into one area, near front?}
+  ty -- yes --> T[that side]
+  ty -- no --> mv{armour moving deeper<br/>into one area, near the front?}
   mv -- into friendly --> SE[suspected enemy]
-  mv -- into enemy --> U8{{U8}}
+  mv -- into enemy --> SF[suspected friendly (U8)]
   mv -- no --> none[no verdict — area only]
-  T & SE & F --> mix{group members disagree<br/>or group straddles border?}
+  E & T & SE & SF & F --> mix{group members disagree<br/>or straddles a border?}
   mix -- yes --> none
-  mix -- no --> hz{enemy and in reach /<br/>firing visible?}
+  mix -- no --> hz{enemy and in reach,<br/>or seen firing?}
   hz -- yes --> H2[hostile]
   hz -- no --> out([verdict])
 ```
 
-**What gets spoken** (user rounds 2–4):
-
-```mermaid
-flowchart LR
-  r[report line] --> v{verdict?}
-  v -- yes --> vw["Enemy / Suspected enemy / Friendly / Neutral / Hostile + what, clock, range"]
-  v -- no --> w["what, clock, range"]
-  vw & w --> a{area picture exists AND<br/>contact ≤ 2 km of border<br/>OR contact area ≠ ownship area?}
-  a -- yes --> at[", enemy area"]
-  a -- no --> done[.]
-```
-
-Verdict change (not enemy↔hostile, Q4): one line, *"<what> <clock>, now enemy"* (wording U6).
-
-### Area picture — the model
-
-**Anchors, not polygons.** The area picture MI sends is a list of **side-labelled anchor points**
-(friendly / enemy / neutral, each with source and confidence). A point's area is the side of its
-nearest anchor (a Voronoi partition); its distance to the border is the distance to the
-perpendicular bisector of its nearest friendly–enemy anchor pair,
-`(|p−e|² − |p−f|²) / (2|e−f|)`, signed. Beyond `AREA_ANCHOR_REACH_M` of every anchor there is no
-area. Why anchors: (1) every source the user named is a point or a few points (an airfield, a
-group, a target, a waypoint, a named place); (2) a correction is adding, removing or relabelling
-one anchor — exactly what a text answer can do (Q7: *"text answers for Petrovich"*); (3) runtime
-cost is a nearest-neighbour over tens of points. The drawn border on the pilot's map is derived
-from the same anchors, so what he corrects is what Petrovich uses.
-
-**One side only is no picture** (plan check finding 1). With anchors of only one side there is no
-border, and nearest-anchor would call the whole theatre that side's area — "friendly area"
-everywhere, including over enemy ground the briefing never mentioned. So an area picture needs
-anchors of at least two sides (or a legended drawing); otherwise it is absent, E9 applies (no area
-token), and the brief page says *"No enemy area known — answer the question to add one."*
-
-**Precedence.** Drawn, legend-answered filled areas (`territory`) win where they cover a point;
-anchors fill the rest. Unlegended drawings are ignored (`legend is None` → not an area).
-
-**Sources (round 2 A), first cut:**
-
-| Source | Side | Confidence | Stage |
-|---|---|---|---|
-| Own-side known groups (ground, and parked/starting aircraft = own airfields) — `crew_available` | friendly | high | 1 |
-| Own route: start point and legs before the first attack waypoint | friendly | medium | 1 |
-| A waypoint carrying an attack task (own flight or a friendly flight) — the waypoint's position; a **static** target's own position (the same no-omniscience rule `briefing_facts._target_place_name` already applies: a mobile target's position is never read) | enemy | medium | 1 |
-| Briefing text: places named as enemy / front (model reading → world-model place lookup) | enemy/friendly | low | 4 (U2) |
-| Pilot console answers | any | FACT | 3 |
-
-Own airfields by coalition from the `.miz` `warehouses` file is **not** used: unverified, and own
-aircraft parked at an airfield already anchor it. Recorded as a risk, not investigated now.
+**Spoken**: verdict word ahead of the type; `, <side> area` when the contact is ≤ 2 km from a
+border or in a different area from ownship (always for neutral); change → *"Update, <what>
+<where> is <IFF>"* (U6); enemy↔hostile silent (Q4).
 
 ### Affected Modules / Files
 
 mission-interpreter
-- `src/schema/area_picture.py` (new) — `AreaAnchor(side, x, y, source, confidence, label)`,
-  `AreaPicture(anchors)`; derivation from `CrewAvailableMission` + route + briefing facts. Pure code.
-- `src/schema/understanding.py`, `src/runtime/compact.py`, `src/runtime/compile.py` — add
-  `area_picture: Tagged[AreaPicture] | None`, carried through like `territory`.
-- `src/player_intent/questions.py`, `main.py` — area questions; answers fold into anchors.
-- `src/service/chart_route_sender.py`, `server.py`, brief page (`schema/pilot_brief_page.py` and
-  static page) — Areas card + "Draw on map" areas sheet (border polyline + anchor marks).
-- `src/synth/` — Stage 4 only (U2).
+- `src/schema/area_picture.py` (new) — `Frontline(points, friendly_side)`, `AreaShape(kind,
+  outline, source)`, `AreaPicture(frontline, areas)`; parse of the boxes via `nav_edit` inputs;
+  side resolution from WP0/WP1/landing. Pure code, every coordinate `math.isfinite`-checked.
+- `src/service/server.py`, `store.py` — `EditDoc` gains `"areas"`: `PUT /missions/{key}/edits/areas`
+  (validated; per-line refusals returned to the page), `GET …?since=n`; refused after lift-off
+  (`finish` received). 
+- Brief page (`schema/pilot_brief_page.py` + static page) — questions box at top, drawn-colour and
+  drawn-line rows, free-text box, Send; "Airborne — areas locked" after lift-off.
+- `src/service/chart_route_sender.py` — "areas" sheet: frontline, area outlines by kind/colour.
+- `src/player_intent/` — console and ownship/narrative/legend questions removed;
+  `schema.territory` stays (drawn shapes feed the rows).
+- `src/service/runs.py`, `service/__main__.py`, `run-scripts/run-mission-interpreter.sh` — no
+  console, no `awaiting_answers` pause, no `--no-questions` (also `launcher/src/launcher/services.py`,
+  which runs MI with it today — a fourth subproject touched, comment and argument only).
+- `src/synth/` — Stage 3: free-text box → kinds.
+- `mission-interpreter/ROADMAP/MI-B7.md` — closed by Stage 1.
 
 body-layer
-- `src/belief/mission_phase.py` — parse `area_picture`, `territory`, `type_prior`,
-  `briefing_facts.friendly_ground` out of the compact artifact (fail loud on malformed, absent =
-  none; `math.isfinite` on every coordinate, non-finite = absent).
-- `src/belief/area_picture.py` (new, leaf) — `area_of(x, z)`, `border_distance_m(x, z)`.
-- `src/belief/iff.py` (new) — `IffBelief` dataclass; state params (cue queries over belief) and one
-  `evaluate_iff(...)` "when" function, separate from the speech action (root `CLAUDE.md`,
-  "Behaviour as actions and params").
-- `src/belief/contacts.py` — `Contact` carries `iff: IffBelief | None` (or a side store keyed by
-  contact id — Implementer picks after grepping construction sites; see Co-moving Fields).
-- `src/belief/speech.py`, `callouts.py`, `groups.py` — verdict/area tokens in contact and group
-  reports; verdict joins the group's spoken signature so the existing delta path re-reports a
-  change.
-- `src/belief/utterance.py`, `crew_console.py` — `set identification …` handler, readback,
-  contradiction line.
-- `src/belief/optic_policy.py` — believed-enemy joins the exact-location predicate.
-- `src/tuning.py` → `config/defaults.toml` — every constant below.
+- `src/belief/mission_reading_client.py`, `briefing.py` — poll `edits/areas?since=n` while on the
+  ground, last fetch at lift-off; drop `say_questions`.
+- `src/belief/mission_phase.py` — parse `type_prior`, `briefing_facts.friendly_ground` from the
+  compact artifact (absent = none, malformed = fail loud).
+- `src/belief/area_picture.py` (new, leaf) — `area_of(x, z)`, `border_distance_m(x, z)`,
+  `in_known_enemy(x, z)`.
+- `src/belief/iff.py` (new) — `IffBelief`; state params (cue queries over belief) and one
+  `evaluate_iff` "when" function, apart from the speech action.
+- `src/belief/contacts.py` (or a side store keyed by contact id — Implementer picks after grepping
+  construction sites), `speech.py`, `callouts.py`, `groups.py`, `utterance.py`, `crew_console.py`,
+  `optic_policy.py`, `tuning.py` → `config/defaults.toml`.
 
 audio-adapter
-- `src/vocabulary.py`, `src/rule_patterns.py`, `src/command_matcher.py` — `set identification
-  <what> <where> is friendly|enemy|neutral` → structured command (descriptor/clock/range + verdict),
-  same shape as `follow`.
+- `src/vocabulary.py`, `rule_patterns.py`, `command_matcher.py` — `set identification <what>
+  <where> is friendly|enemy|neutral`, same structured shape as `follow`.
 
 ### Implementation Plan
 
-**Stage 1 — MI: area anchors from code-only sources.** `AreaPicture` schema, derivation from
-own-side groups, own route, target waypoints/friendly-flight targets; carried into
-`MissionUnderstanding` and `RuntimeMissionUnderstanding`. No model. Tests on both sample missions
-(`M04.miz`, Rescue Angels): anchor counts and sides, nothing from an enemy-side group's position
-(fog of war, `crew_available` boundary — a test asserts no anchor sits at an enemy unit's position).
+**Stage 1 — MI: the questions box and Send (fixed boxes + drawn rows).** Page box, parse, side
+resolution, `edits/areas` store and endpoints, ground-only acceptance; console and dropped
+questions removed; run no longer pauses. Tests: snail at depths 1–4 and MGRS shorthand in every
+box; polygon of 3+ refs; a refused line is reported and nothing else in that box is lost; friendly
+side on both sample missions; ambiguous side → page asks; a Send after `finish` is refused.
 
-**Stage 2 — MI: show it.** Brief page "Areas" card (anchors listed by side, source, MGRS) and a
-"Draw on map" areas sheet: border polyline (bisector segments between opposite-side Voronoi cells,
-clipped to the fitted chart) in own-coalition colour + small anchor marks. Reuses MI-B13's sheet
-path and 500-mark cap handling.
+**Stage 2 — MI: show it.** "Draw on map" areas sheet (frontline + outlines by kind in their
+colours, known enemy locations distinct), and the page lists what was accepted.
 
-**Stage 3 — MI: correct it (closes MI-B7 for the legend and area questions).** Console questions:
-per medium/low-confidence anchor *"<label> (<MGRS>): enemy, friendly or neutral? (enter = keep)"*;
-one free-text *"Places held by the enemy? (names, blank for none)"* resolved via world-model place
-lookup into enemy anchors at FACT; neutral question only when the type prior shows a neutral side
-with units (round 2 D). Legend question stays. Turn on only these (MI-B7 "Done when").
+**Stage 3 — MI: free-text box.** Model (existing `synth` Ollama client) reads the box into the
+same kinds; result shown in the page's accepted list and on the sheet; never counted unless it
+parsed into a kind with valid grid references (U13).
 
-**Stage 4 — MI: briefing text (U2, recommend defer).** Model extracts places named as enemy-held
-/ front from the narrative; world-model lookup; low-confidence anchors, always asked about in
-Stage 3's questions.
+**Stage 4 — body-layer: get it.** Poll `edits/areas` while on the ground (revision-keyed), final
+fetch at lift-off; "briefing ready" as now, `say_questions` removed; parse type prior and
+friendly ground.
 
-**Stage 5 — body-layer: belief.** Parse the four inputs; `area_picture.py`; `iff.py` evaluator per
-the verdict diagram; `IffBelief(verdict, strength: plain|suspected, basis, pilot_set,
-since_sim)`; group unanimity / straddle rule (Q2). No speech yet — `belief_truth_log` gains the
-verdict beside DCS truth so a sortie can score it (`#needs-flight`).
+**Stage 5 — body-layer: belief.** `area_picture.py`; `iff.py` evaluator per the diagram;
+`IffBelief(verdict, strength: plain|suspected, basis, pilot_set, since_sim)`; group unanimity /
+straddle (Q2). `belief_truth_log` gains the verdict beside DCS truth so a sortie can score it.
 
-**Stage 6 — body-layer: speech.** Verdict word ahead of the unit type; area token by the area rule
-(Q1, G); "suspected" (Q6); *"suspected enemy, friendly position"* (Q5); verdict-change line (not
-enemy↔hostile, Q4). Never "unknown".
+**Stage 6 — body-layer: speech.** Verdict word; area token by the area rule (Q1, G, U5, U10);
+"suspected" (Q6, U8); *"suspected enemy, friendly position"* (Q5); *"Update, <what> <where> is
+<IFF>"* (U6). Never "unknown".
 
-**Stage 7 — hostile.** `hostile` = verdict enemy AND (ownship inside `envelope_for(classification)`
-reach, range from ownship now; or `targets_ownship`; or `firing_visible`). Firing at us also makes
-an unknown contact enemy·hostile. Not a fourth verdict for change callouts (Q4). Fighters:
-deferred to `[[BL-B163]]` — no aircraft `op_class` exists.
+**Stage 7 — hostile.** Enemy AND (ownship inside `envelope_for` reach from ownship now; or
+`targets_ownship`; or `firing_visible`). Firing at us also makes a no-verdict contact enemy·hostile.
+Not a change-called verdict (Q4). Fighters → `[[BL-B163]]`.
 
-**Stage 8 — voice override.** audio-adapter rule → body-layer handler; target by referent or
-`_resolve_follow_target`; readback *"Copy, <what> <clock> friendly"*; sets `pilot_set` on every
-member contact; persists by contact id (survives lost/reacquired via object permanence); evidence
-against it → one line *"<what> <clock>, firing at us"* style, verdict unchanged (Q3).
+**Stage 8 — voice override.** audio-adapter rule → handler; target by referent or
+`_resolve_follow_target`; readback *"Copy, <what> <clock> <IFF>"* (U7); `pilot_set` on every
+member contact, persists by contact id; evidence against → one line, verdict unchanged (Q3).
 
-**Stage 9 — looks.** Believed enemy (plain or suspected, or hostile) joins `optic_policy`'s
-exact-location predicate (BL-B110 hook).
+**Stage 9 — looks.** Believed enemy (any strength, or hostile) joins the exact-location predicate.
 
-Batches for perf/sec: 1–3 (MI), 5–6, 7–9 — or one batch if built back to back.
+First batch (U9): **1, 2, 4, 5, 6**; then 3, 7, 8, 9.
 
 ### Co-moving Fields
 
-Trigger 6a fires: `verdict` is written internally (evaluator) and externally (pilot command), and
-`last_spoken_verdict` must move with it. Implementer builds the final table **by grepping every
-construction site** of `IffBelief` and of the carrier (`Contact(`/`replace(contact` or the side
-store) — this table is the transition view:
+`verdict` is written internally (evaluator) and externally (pilot), and `last_spoken_verdict` moves
+with it. The Implementer builds the final table by grepping every construction site of
+`IffBelief` and its carrier.
 
 | Field | Written by | Transition | Must hold after |
 |---|---|---|---|
 | `verdict`, `strength`, `basis` | evaluator | reconcile with new cue | recomputed unless `pilot_set` |
-| `pilot_set` | pilot command | set identification | `True`; `verdict` = pilot's; `last_spoken_verdict` = pilot's (readback is the announcement — no change line follows) |
-| `verdict` | evaluator | reconcile while `pilot_set` | unchanged; a contradicting cue sets `contradiction_spoken_for` once |
-| `last_spoken_verdict` | speech | report/change line spoken | equals the verdict spoken |
-| all | contact merge/split (association) | merge | `pilot_set` survives if any merged contact had it and they agree; disagree → keep neither, speak nothing, log |
-| all | mission reset | new mission | cleared (runner reset) |
+| `pilot_set` | pilot command | set identification | `True`; `verdict` = pilot's; `last_spoken_verdict` = pilot's (readback is the announcement) |
+| `verdict` | evaluator | reconcile while `pilot_set` | unchanged; a contradicting cue spoken once (`contradiction_spoken_for`) |
+| `last_spoken_verdict` | speech | report/update line spoken | equals the verdict spoken |
+| all | association merge | merge | `pilot_set` survives if merged contacts agree; disagree → neither, nothing spoken, logged |
+| all | area picture revision (on ground) | new `areas` revision | non-pilot verdicts recomputed next reconcile; no update line for a change caused only by the revision before lift-off |
+| all | mission reset | new mission | cleared |
 
-### Constants (all `tuning.py`, rendered in `defaults.toml`)
+### Constants (`tuning.py`, rendered in `defaults.toml`)
 
 | Constant | First cut | Source |
 |---|---|---|
 | `IFF_AREA_BORDER_SPEAK_M` | 2000 m (1000–5000) | user, round 3 G: *"<= 2km, configurable"* |
-| `IFF_BRIEFED_POSITION_MATCH_M` | 1000 m (300–3000) | the 1 km circle the pilot is shown (MI-B13); U4 |
+| `IFF_BRIEFED_POSITION_MATCH_M` | 1000 m (300–3000) | U4 answered: the 1 km circle the pilot is shown |
 | `IFF_MOVEMENT_FRONT_BAND_M` | 10 000 m (2–30 km) | stated first cut: "near frontline" (round 1) |
-| `IFF_MOVEMENT_MIN_HEADING_CONFIDENCE` | 0.7 (0.3–0.95) | stated first cut over `heading_confidence` (mean resultant length) |
+| `IFF_MOVEMENT_MIN_HEADING_CONFIDENCE` | 0.7 (0.3–0.95) | stated first cut over `heading_confidence` |
 | `IFF_MOVEMENT_DEEPER_MAX_ANGLE_DEG` | 60° (20–80) | stated first cut: heading within this of the border normal |
-| `AREA_ANCHOR_REACH_M` (MI side, plain constant — no loader outside body-layer) | 40 km | stated first cut |
+| MI: known-enemy point radius | 1000 m | U14, symmetry with U4 (plain constant, no loader outside body-layer) |
 
 ### Risks & Unknowns
 
-- **Voronoi borders are crude.** A front is rarely the bisector of a target and a friendly group.
-  Mitigated by the map drawing (the pilot sees it) and answers; it is why E1 makes correction
-  mandatory, and why near-border wording is "area", not a verdict.
-- **Sparse enemy anchors.** Many missions give one target; then the "enemy area" is a half-plane
-  away from it. Acceptable first cut; Stage 3's free-text question is the fix.
-- **`op_class` is coarse.** "One side fields this class" fails when both sides have armour —
-  correct behaviour (no verdict), just less useful. Aircraft have no `op_class` at all.
-- **Type prior includes hidden/late groups** — allowed for IFF only (MI-7), belief never knows a
-  specific hidden group exists. The evaluator reads only the category set.
-- **Movement cue from belief only** — group heading from successive sightings, never DCS heading;
-  facing is not used (finding 5).
-- **Firing at others does not know the target side** — so `firing_visible` raises hostile only on
-  an already-enemy verdict, never makes one.
-- **Old readings lack `area_picture`** → no area token (E9 behaviour), needs MI `--rebuild`.
+- **Free text read by a model** (Stage 3) can misread a place — mitigated: it must yield valid grid
+  references and is shown back on the page and the sheet; it is not in the first batch.
+- **Snail square as a frontline point** uses its centre; a depth-1 square (~33 km) is a coarse
+  point. The pilot's choice (*"increasing precision, or larger area"*).
+- **`op_class` is coarse**; aircraft have none (`[[BL-B163]]`).
+- **Type prior includes hidden/late groups** — IFF only (MI-7); the evaluator reads only the
+  category set.
+- **Movement cue from belief only**; facing not used.
+- **`firing_visible` does not know the target side** — raises hostile only on an existing enemy.
+- **Hot and air starts get no full MI run today** (`run_full = cold and not adopted`) — so no page
+  questions phase; U12.
+- **Removing the console** touches `runs.py`'s questions bookkeeping (`QuestionsOutcome`,
+  `pending_questions`) and the stored reading's `questions` field — Implementer greps every reader.
 
 ### Second-order effect
 
-Unblocks MI-B7 (questions get a consumer); gives BR-2 free text an IFF fact to cite later (Q8);
-"believed enemy" becomes available to attack-run and danger logic, which today key on class only.
+Closes MI-B7. Gives BR-2 free text an IFF fact to cite later (Q8). "Believed enemy" becomes
+available to attack-run and danger logic. In-flight front changes (round 6, 7: *"later"*) would
+reuse the same `edits/areas` doc with the ground-only gate lifted.
 
 ### Decisions Requiring User Input
 
-**Answered 2026-12-16 (user, verbatim):**
+**Answered 2026-12-16 (user, verbatim) — first version's U1–U10:**
 > *U1*
 > *- frontline - it's a line, it has start point, possible midway points and end point. Those
 >   points can be given by user in any of the supported coordinates. This is players job, to
@@ -296,39 +291,28 @@ Unblocks MI-B7 (questions get a consumer); gives BR-2 free text an IFF fact to c
 > *U7 - yes*
 > *U8 - yes, that is one case where it's important to check and not fire on friendlies*
 > *U9 - ok · U10 - yes · map - chart viewer.*
-> *continue exploring with me, methods of determining friendly/enemy areas*
 
-**Consequence (main loop):** U1 is **rejected as recommended** — the area picture is not inferred
-from anchors; the **player defines** a frontline (polyline, points in any supported coordinate)
-and/or friendly/enemy areas (polygons or grid squares). Briefing-text reading is the player's job
-(U2), so Stage 4 is dropped. U8 reverses the recommendation: movement deeper into the enemy area
-→ **"suspected friendly"**. The "Area picture — the model" section and Stages 1–3 are **superseded
-pending explore round 5** (`explore-notes.md`); they stay in place until the amendment replaces
-them.
+For the record, what each was asked (first version): U1 anchors vs drawn polygons (→ player
+defines); U2 model reads briefing text (→ player's job; dropped); U3 which route points are
+friendly (→ WP0, WP1, landing WP on a ground start — now the frontline's friendly side); U4
+briefed position = 1 km circle; U5 area token also with a verdict; U6 update wording; U7 readback
+*"Copy, <what> <clock> <IFF>"*; U8 "suspected friendly" from movement (→ yes); U9 first batch;
+U10 neutral area always said.
 
-- **U1: Area picture as anchors (nearest-anchor partition) rather than drawn polygons?** —
-  recommend: anchors; why: every named source is a point, and a text answer can correct one.
-- **U2: Read the briefing text with the model for enemy/front places (Stage 4) now, or later?** —
-  recommend: later; why: Stage 3's free-text answer covers it with the pilot as the source, no
-  model reading to trust.
-- **U3: Own route legs as friendly anchors?** — recommend: only the start point and legs before
-  the first attack waypoint; why: an ingress route crosses into enemy ground.
-- **U4: Briefed-position match = inside the 1 km circle drawn on the map?** — recommend: yes.
-- **U5: Is the area token said even when a verdict is given (e.g. "Enemy BMPs, 2 o'clock, 3 km,
-  friendly area")?** — recommend: yes, by the same border/ownship rule; it is the fact that makes a
-  verdict near the line checkable.
-- **U6: Change-line wording** — recommend *"<what> <clock>, now enemy"* / *"…, now friendly"*.
-- **U7: Readback wording for set identification** — recommend *"Copy, <what> <clock> friendly"*;
-  unresolved target → existing *"Say again"*; ambiguous → existing follow-resolver line.
-- **U8: Armour moving deeper into the enemy area — say "suspected friendly"?** Round 1 states the
-  rule; the 2026-11-16 pre-IFF rule (*"never called friendly unless a source says so"*) and
-  *"missed enemy is more dangerous"* pull the other way. Recommend: **no verdict, area only**;
-  why: the one cue that can call an enemy friendly is the weakest one.
-- **U10: Neutral (E8) — when the mission has a neutral area, is "neutral area" enough, or should
-  every contact inside it be called neutral?** — recommend: the area token is always spoken for a
-  neutral area (not only near its border or when ownship is elsewhere), and the verdict "neutral"
-  only from the pilot or a class only the neutral side fields; why: civilians and enemies can share
-  types and ground, and the cost of a missed enemy still holds — but the pilot must never fail to
-  hear that he is over ground he must not engage.
-- **U9: Stage order / cut** — recommend building 1, 2, 3, 5, 6 as the first batch (spoken area and
-  verdicts, correctable), then 7, 8, 9; Stage 4 deferred.
+**Open (Amendment 1):**
+- **U11: Area box syntax** — recommend: one area per line; a line with **one** reference = that
+  square (or, for a 10-digit MGRS point, refused in area boxes, a 1 km circle in Known enemy); a
+  line with **three or more** = polygon through them in order; two = refused with a reason. Why:
+  lets `CU 5` and a drawn-out polygon share a box without a separate syntax.
+- **U12: Hot and air starts.** Today they get no full MI run, so no questions box. Recommend: the
+  box and Send work for **hot starts** too (on the ground); for **air starts**, Send is accepted
+  until the first reading is fetched plus a short grace, and the frontline's friendly side is
+  taken from WP1 and the landing waypoint. Why: probes are flown from air start
+  (`project_probes_flown_air_start`), and IFF could otherwise never be flown from one.
+- **U13: Free-text box** — recommend: what the model reads is applied straight away and shown in
+  the accepted list and on the sheet (Send again to correct). Alternative: filled into the fixed
+  boxes for a second Send before it counts.
+- **U14: Known enemy location given as a point** (10-digit MGRS) — recommend: a 1 km circle, the
+  twin of the friendly circle (U4).
+- **U15: Overlapping areas of different kinds** — recommend: known enemy beats enemy area; any
+  other overlap → no area there, and the page warns at Send. Why: only what the player said.

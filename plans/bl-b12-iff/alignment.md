@@ -253,3 +253,38 @@ listed, correction shipped in the first batch per U9).
 - Is the raster chart viewer ("Draw on map") the map you meant for seeing the area picture, or a
   map on the brief page itself?
 - U10 — see plan.
+
+**Answered 2026-12-16** — map: *"chart viewer"*; U10: *"yes"* (verbatim in `plan.md`).
+
+## Plan check — 2026-12-16, Amendment 1
+
+Self-review again (same session). Checked the amended `plan.md` against E1–E12 and the user's
+rounds 5–8; only rows whose status changed are listed.
+
+**Verdict:** ALIGNED (open U11–U15 are details, none changes an expectation)
+
+| expectation | stage | status |
+|---|---|---|
+| E1 | 1, 2 | met — the pilot **gives** the picture (boxes + drawn rows, Send) and sees it on the chart viewer; correction = edit and Send again, on the ground |
+| E2 | 6 | met — unchanged rule; area now only from what the pilot gave |
+| E3 | 5 | met — known enemy location added as a plain-enemy cue (round 7, 1) |
+| E4 | 5 | met — U8 answered "suspected friendly" from movement: user's own call, "suspected" keeps it hedged; a briefed or known position still outranks it |
+| E8 | 1, 6 | met — neutral areas box and drawn-colour "neutral" row; always spoken (U10) |
+| E9 | 1, 6 | met — nothing given → no picture, silent (round 6, 6) |
+| Plan-check finding 1 (one-sided picture) | — | **resolved by design**: nothing is inferred, so a one-sided picture means the pilot gave one side; "only what player specifies" (round 7, 2) |
+
+### Findings
+
+1. **Air-start flights would never get areas** — lens: Unit of action (who can act, when)
+   - In the sim: probes and many test cards start in the air; today no full MI run happens for a
+     hot or air start, and Send is "on the ground".
+   - The pilot would fly an IFF test card from an air start and hear no area at all.
+   - Raised as U12 in the plan, with a recommendation. Not resolved here: it is the user's call.
+
+2. **An area-picture revision on the ground must not produce "Update…" lines** — lens: Crew sense
+   - Re-sending the boxes while taxiing would flip verdicts of contacts already seen (rare on the
+     ground, but possible at a forward base). Amended into Co-moving Fields: no update line for a
+     change caused only by a revision before lift-off.
+
+### Questions for the user
+- U11–U15 in `plan.md`.
