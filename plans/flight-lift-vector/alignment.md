@@ -2070,6 +2070,46 @@ governs.
    something else give first (for example, the nose yielding left into the wind)? *No rec: your
    call, and it depends on DCS behaviour this check cannot confirm.*
 
+### Answers — 2026-12-16
+
+Video game add-on context: the simulated Mi-24P in DCS World; nothing here touches real hardware.
+
+Questions 1, 3, 7 and 8 were already answered before today: Q1 by the user on 2026-11-29 (in
+`body-layer/ROADMAP/BL-B144.md`) and Q3 and Q8 in the one-law plan's Stage 7
+(`plans/flight-law-one-law/plan.md` 1.25 (5), D14-7, D14-8). The remaining four (2, 4, 5, 6) were
+asked again on 2026-12-16 in this shorter form:
+
+1. *How low can "move down" go? Stop at a lower limit you can set, first cut ~15 m, saying
+   "Holding, fifteen metres."?*
+2. *Which spot does "hold" keep: where he comes to rest after a gentle stop, within ~8 m in calm
+   air, error worked back slowly?*
+3. *Combining: should "heading …" / "altitude …" end a slide, or run alongside it?* (Recommendation:
+   alongside.)
+4. *Park/unpark during a move: end the move, hold the hover, say "Holding."?*
+
+The user, verbatim:
+
+> *"1 - if move moving down, stop at 15 m automatically. Allow further move down if player
+> commands. The automatic stop is then a safeguard against unintentional descend into terrain.
+> 2 - as recommended
+> 3 - as suggested
+> 4 - as suggested"*
+
+| Q | Answer |
+|---|---|
+| 1 "move up", little right pedal | (2026-11-29) climb slower, down to not at all; never leave the spot for a commanded climb. Since Stage 7: if the height or nose still cannot be held, speed up straight ahead to 60 km/h (D14-8) |
+| 2 lower stop for "move down" | **A "move down" stops by itself at 15 m AGL** (configurable first cut). The stop guards against an *unintended* descent into terrain. A further "move down" said at or below the stop goes on down: the player has then asked for it explicitly. The line at the stop is a design detail for Architect, e.g. *"Holding, fifteen metres."* |
+| 3 "speed 0" pins the spot? | no: zero ground speed, slow drift accepted (*"Ground speed 0 or whatever user set goals require"*, Stage 7) |
+| 4 which spot "hold" keeps | as recommended: where he comes to rest after a gentle stop (a few metres past the word from 10 km/h), held within about half a rotor diameter (~8 m) in calm air, the error worked back slowly with no rocking; no braking to the exact point, no backing up to it |
+| 5 combining moves | as suggested: a new direction replaces the old one; up/down runs alongside a slide; "speed …" ends a slide; **"heading …" and "altitude …" run alongside a slide**; "hold" stops everything |
+| 6 park/unpark during a move | as suggested: the move ends, he holds the hover and says *"Holding."* |
+| 7 hover words above 25 km/h | refuse and do nothing. Wording proposed 2026-12-16 as *"Unable, not in hover."* (today *"Unable, not ready."*); the user did not object |
+| 8 held low hover, pedal on stop, no height | (Stage 7) speed up straight ahead to 60 km/h, no special case (D14-8) |
+
+**Left for Architect to state, not asked:** what stops the explicit second "move down" (the
+player's "hold", ground contact, or both, and what the existing sink bound near the ground does
+with it); whether the 15 m stop is re-armed by a "move up" or "hold" above it.
+
 ## Plan check — 2026-11-29 — fix batch amendment (U21 revised, sane bounds, controllability first)
 
 Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game. "Terrain",

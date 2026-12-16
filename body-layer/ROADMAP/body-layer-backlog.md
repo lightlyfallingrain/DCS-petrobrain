@@ -181,7 +181,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B141]] — One mission-wide running number for every command to the aircraft layer (BL-16 sub-item)
 - [[BL-B142]] — Mode 1 deceleration pitch profile like the pilot's (BL-16 sub-item, contingent)
 - [[BL-B143]] — Petrovich knows the mission waypoints (Mission Interpreter route) as reference points for scanning, marks and later "fly to"; no next-waypoint tracking — [x] done, merged `edf8381a` (2026-12-13), `#needs-flight`
-- [[BL-B144]] — Mode 1 hover commands: hold, translate, move up/down, pedal turn at hover (next after BL-16 merges)
+- [[BL-B144]] — Mode 1 hover commands: hold, translate, move up/down, pedal turn at hover (goal-check questions answered 2026-12-16; Architect next)
 - [[BL-B145]] — Yaw-coupled regression for the controllability-first mechanism (BL-16 sub-item)
 - [[BL-B146]] — Mode 1 right break is wobbly (BL-16 follow-up, deferred by the user)
 - [[BL-B147]] — Split mode 1's `law_update` before the Lua 5.1 local limit (BL-16 follow-up, before the next law amendment)
