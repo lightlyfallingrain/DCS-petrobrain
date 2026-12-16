@@ -108,6 +108,17 @@
   button.nav-btn:hover { color: var(--ink); border-color: var(--muted); }
   .sec-buttons { display: flex; gap: 6px; }
   .sec-footer { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+  /* BL-B12: the questions box at the top of the brief (user, round 7:
+     "at top of page, quesions and text boxes. Send button."). */
+  .qbox { display: grid; gap: 12px; }
+  .qrow { display: grid; grid-template-columns: 13em minmax(0, 1fr); gap: 4px 12px; align-items: start; }
+  @media (max-width: 700px) { .qrow { grid-template-columns: minmax(0, 1fr); } }
+  .qrow label { font-weight: 600; font-size: 13px; padding-top: 4px; }
+  .qrow textarea, .qrow select { font-family: var(--mono); font-size: 13px; width: 100%; padding: 4px 6px; }
+  .qrow textarea { resize: vertical; }
+  .qhint { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+  .qrefusal { color: var(--red); font-size: 12.5px; font-family: var(--mono); }
+  .qaccepted { font-size: 13px; }
   /* MGRS | Snail switch at the top of the Navigation plan (2026-12-11). */
   .coord-switch { display: inline-flex; border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; }
   .coord-switch button {
@@ -216,6 +227,7 @@
     <h1>Pilot brief</h1>
     <p class="sub" id="mission-key">Loading...</p>
   </header>
+  <div class="card" id="questions-box" hidden></div>
   <div class="cols" id="brief" hidden>
     <div style="display:grid;gap:20px;min-width:0" id="brief-left"></div>
     <div class="card imgs" id="brief-images"></div>
@@ -1546,10 +1558,185 @@ function tableSection(page, id, title, subs, renderOriginal) {
   }, sectionEdits(page, id));
 }
 
+// BL-B12 (`plans/bl-b12-iff/plan.md` Stage 1): the questions box. The pilot
+// gives the front and the areas; nothing is inferred (user, 2026-12-16:
+// "This is players job"). Send compiles them on the MI service and stores
+// them (`edits/areas`); it never draws on the map -- that needs the button
+// (user: "Drawing on map from briefing *requires* use to press button").
+// Accepted on the ground only.
+var areasDoc = null;
+var areasSending = false;
+var AREA_BOX_ROWS = [
+  { id: "frontline", label: "Frontline", hint: "line(CU 1-1-3, CU 3-5-2-1, CU 4-3-3)" },
+  { id: "friendly", label: "Friendly areas", hint: "CU 7-7  ·  area(CU 7-7, CU 7-8-1)  ·  polygon(p, p, p)" },
+  { id: "enemy", label: "Enemy areas (suspected)", hint: "CU 7-5  ·  area(...)  ·  polygon(...)" },
+  { id: "known_enemy", label: "Known enemy locations", hint: "CU 6-1-3  ·  a point = 1 km circle" },
+  { id: "neutral", label: "Neutral areas", hint: "area(...)  ·  polygon(...)" }
+];
+var DRAWN_AREA_LABELS = {
+  enemy: "enemy area", known_enemy: "known enemy location",
+  friendly: "friendly area", neutral: "neutral area", ignore: "ignore"
+};
+
+function areasStored() {
+  return (areasDoc && areasDoc.edits) || null;
+}
+
+function areasSummary(stored) {
+  var picture = stored.picture || { frontlines: [], areas: [] };
+  var counts = {};
+  picture.areas.forEach(function (a) { counts[a.kind] = (counts[a.kind] || 0) + 1; });
+  var parts = picture.frontlines.map(function (f) {
+    return "frontline (friendly side: " + (f.friendly_side || "not known") + ")";
+  });
+  Object.keys(DRAWN_AREA_LABELS).forEach(function (kind) {
+    if (counts[kind]) { parts.push(counts[kind] + " × " + DRAWN_AREA_LABELS[kind]); }
+  });
+  return parts.length ? "Petrovich has: " + parts.join(", ") : "Petrovich has no front and no areas.";
+}
+
+function renderQuestionsBox(page) {
+  var box = document.getElementById("questions-box");
+  box.innerHTML = "";
+  box.hidden = false;
+  var stored = areasStored();
+  var input = (stored && stored.input) || {};
+  var boxes = input.boxes || {};
+  var refusals = (stored && stored.refusals) || [];
+  var airborne = page.airborne === true;
+  var questions = page.area_questions || { drawn_areas: [], drawn_lines: [] };
+
+  var sec = el("div", { class: "sec qbox" });
+  sec.appendChild(el("h2", { text: "Questions for Petrovich" }));
+  sec.appendChild(el("p", { class: "note", text:
+    "One entry per line. A point is always its centre: line(p, p, …) for the front; " +
+    "a snail square, area(square, …) or polygon(p, p, p) for an area." }));
+
+  var fields = {};
+  AREA_BOX_ROWS.forEach(function (row) {
+    var r = el("div", { class: "qrow" });
+    var id = "q-" + row.id;
+    r.appendChild(el("label", { for: id, text: row.label }));
+    var cell = el("div", { style: "display:grid;gap:2px;min-width:0" });
+    var ta = el("textarea", { id: id, rows: "2" });
+    ta.value = boxes[row.id] || "";
+    ta.disabled = airborne;
+    fields[row.id] = ta;
+    cell.appendChild(ta);
+    cell.appendChild(el("div", { class: "qhint", text: row.hint }));
+    refusals.filter(function (x) { return x.box === row.id; }).forEach(function (x) {
+      cell.appendChild(el("div", { class: "qrefusal", text: "✕ " + x.text + " — " + x.reason }));
+    });
+    r.appendChild(cell);
+    sec.appendChild(r);
+  });
+
+  var drawnChoices = {};
+  questions.drawn_areas.forEach(function (d) {
+    var r = el("div", { class: "qrow" });
+    var id = "q-drawn-" + d.fill_color;
+    var where = d.near ? " near " + d.near : (d.at ? " at " + d.at : "");
+    r.appendChild(el("label", { for: id, text: d.colour + " shaded area" + where }));
+    var sel = el("select", { id: id });
+    ["ignore", "enemy", "known_enemy", "friendly", "neutral"].forEach(function (kind) {
+      var opt = el("option", { value: kind, text: DRAWN_AREA_LABELS[kind] });
+      sel.appendChild(opt);
+    });
+    sel.value = (input.drawn_areas || {})[d.fill_color] || "ignore";
+    sel.disabled = airborne;
+    drawnChoices[d.fill_color] = sel;
+    r.appendChild(sel);
+    sec.appendChild(r);
+  });
+
+  var drawnLines = {};
+  questions.drawn_lines.forEach(function (d) {
+    var r = el("div", { class: "qrow" });
+    var id = "q-line-" + d.index;
+    r.appendChild(el("label", { for: id, text: "Drawn line " + (d.from || "") + " → " + (d.to || "") }));
+    var sel = el("select", { id: id });
+    sel.appendChild(el("option", { value: "no", text: "not a frontline" }));
+    sel.appendChild(el("option", { value: "yes", text: "frontline" }));
+    sel.value = (input.drawn_lines || {})[String(d.index)] === true ? "yes" : "no";
+    sel.disabled = airborne;
+    drawnLines[String(d.index)] = sel;
+    r.appendChild(sel);
+    sec.appendChild(r);
+  });
+
+  var sideSel = null;
+  if ((stored && stored.side_unknown) || input.frontline_side) {
+    var sr = el("div", { class: "qrow" });
+    sr.appendChild(el("label", { for: "q-side", text: "Which side of the front is friendly?" }));
+    sideSel = el("select", { id: "q-side" });
+    sideSel.appendChild(el("option", { value: "", text: "— choose —" }));
+    sideSel.appendChild(el("option", { value: "left", text: "left, looking from its first point to its last" }));
+    sideSel.appendChild(el("option", { value: "right", text: "right, looking from its first point to its last" }));
+    sideSel.value = input.frontline_side || "";
+    sideSel.disabled = airborne;
+    sr.appendChild(sideSel);
+    sec.appendChild(sr);
+  }
+
+  var fr = el("div", { class: "qrow" });
+  fr.appendChild(el("label", { for: "q-free", text: "Anything else" }));
+  var freeCell = el("div", { style: "display:grid;gap:2px;min-width:0" });
+  var free = el("textarea", { id: "q-free", rows: "2" });
+  free.value = input.free_text || "";
+  free.disabled = airborne;
+  freeCell.appendChild(free);
+  freeCell.appendChild(el("div", { class: "qhint", text: "free text, e.g. \"CU 5 is friendly\" -- read by the model (later)" }));
+  fr.appendChild(freeCell);
+  sec.appendChild(fr);
+
+  if (stored) { sec.appendChild(el("p", { class: "qaccepted", text: areasSummary(stored) })); }
+
+  var footer = el("div", { class: "sec-footer" });
+  if (airborne) {
+    footer.appendChild(el("span", { class: "note", text: "Airborne — areas locked" }));
+  } else {
+    var send = el("button", { type: "button", id: "areas-send", class: "nav-btn", text: "Send" });
+    send.addEventListener("click", function () {
+      if (areasSending) { return; }
+      var doc = { boxes: {}, free_text: free.value, drawn_areas: {}, drawn_lines: {},
+        frontline_side: sideSel && sideSel.value ? sideSel.value : null };
+      AREA_BOX_ROWS.forEach(function (row) { doc.boxes[row.id] = fields[row.id].value; });
+      Object.keys(drawnChoices).forEach(function (k) { doc.drawn_areas[k] = drawnChoices[k].value; });
+      Object.keys(drawnLines).forEach(function (k) { doc.drawn_lines[k] = drawnLines[k].value === "yes"; });
+      areasSending = true;
+      send.disabled = true;
+      send.textContent = "Sending…";
+      fetch(editsUrl(page, "areas"), {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc)
+      }).then(function (response) {
+        return response.json().then(function (body) {
+          if (!response.ok) {
+            if (response.status === 409) { page.airborne = true; }
+            throw new Error(body.error || ("HTTP " + response.status));
+          }
+          return body;
+        });
+      }).then(function (body) {
+        areasDoc = body;
+      }).catch(function (err) {
+        showError("send to Petrovich failed: " + String(err.message || err));
+      }).then(function () {
+        areasSending = false;
+        renderQuestionsBox(page);
+      });
+    });
+    footer.appendChild(send);
+  }
+  sec.appendChild(footer);
+  box.appendChild(sec);
+}
+
 function render(page) {
   // The mission's own name (`sortie`, falling back to the theatre),
   // never the storage key hash -- 2026-12-08 brief-page feedback, item 1.
   document.getElementById("mission-key").textContent = page.mission_name || "Mission";
+
+  renderQuestionsBox(page);
 
   var left = document.getElementById("brief-left");
   left.innerHTML = "";
@@ -1733,7 +1920,8 @@ function load() {
       // is then not on screen, which must not pass silently.
       return Promise.all([
         fetchEditsDoc(page, "brief", null).then(onBriefSnapshot),
-        fetchEditsDoc(page, "nav", null).then(onNavSnapshot)
+        fetchEditsDoc(page, "nav", null).then(onNavSnapshot),
+        fetchEditsDoc(page, "areas", null).then(function (doc) { areasDoc = doc; })
       ]).catch(function (err) {
         showError("shared brief edits could not be loaded: " + String(err.message || err));
       }).then(function () {

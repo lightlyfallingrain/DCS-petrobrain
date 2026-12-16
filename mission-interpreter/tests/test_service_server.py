@@ -654,6 +654,12 @@ def test_brief_current_after_full_run_returns_the_page_json(
     assert body["key"] == synthetic_key
     assert body["flight"]["side"] == "blue"
     assert body["images"] == []
+    # BL-B12: the questions box's drawn rows (none in the synthetic
+    # mission) and whether Send is still open.
+    assert body["area_questions"] == {"drawn_areas": [], "drawn_lines": []}
+    assert body["airborne"] is False
+    _post(base_url, f"/missions/{synthetic_key}/airborne")
+    assert _get(base_url, "/brief/current")[1]["airborne"] is True
 
 
 def test_brief_current_run_id_bumps_on_every_put_of_the_same_key(
