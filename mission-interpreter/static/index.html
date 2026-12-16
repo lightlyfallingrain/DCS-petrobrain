@@ -795,6 +795,11 @@ var NAV_DRAW = {
   failed: "draw on map failed", body: navPlanBody,
   doneText: function (r) { return "Drew " + r.count + " waypoints"; }
 };
+var AREAS_DRAW = {
+  path: "draw-areas", label: "Draw on map", busy: "Drawing…",
+  failed: "draw areas on map failed", body: null,
+  doneText: function () { return "Drew the areas"; }
+};
 var ALLIED_DRAW = {
   path: "draw-allied", label: "Draw on map", busy: "Drawing…",
   failed: "draw allied operations on map failed", body: null,
@@ -1726,6 +1731,13 @@ function renderQuestionsBox(page) {
       });
     });
     footer.appendChild(send);
+  }
+  // Draws what was last sent, never what is typed but unsent.
+  var picture = stored && stored.picture;
+  if (picture && (picture.frontlines.length || picture.areas.length)) {
+    var drawBtn = el("button", { type: "button", id: "areas-draw", class: "nav-btn", text: AREAS_DRAW.label });
+    drawBtn.addEventListener("click", function () { postPageAction(page, drawBtn, AREAS_DRAW); });
+    footer.appendChild(drawBtn);
   }
   sec.appendChild(footer);
   box.appendChild(sec);

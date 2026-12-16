@@ -184,3 +184,8 @@ def test_send_refused_once_airborne_and_reopened_by_mission_start(
     assert (
         _call(server, "PUT", f"/missions/{_KEY}/edits/areas", {"boxes": {}})[0] == 200
     )
+
+
+def test_draw_areas_needs_a_viewer_and_a_reading(server: str, tmp_path: Path) -> None:
+    status, body = _call(server, "POST", f"/missions/{_KEY}/draw-areas")
+    assert status == 503 and "chart viewer" in body["error"]

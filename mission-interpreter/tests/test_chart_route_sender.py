@@ -510,3 +510,57 @@ def test_unreachable_viewer_is_a_chart_route_error() -> None:
 def test_publish_sheet_uses_the_given_name(fake_viewer: _FakeViewer) -> None:
     publish_sheet(fake_viewer.url, "0123456789ab", "Syria", "allied ground", [])
     assert fake_viewer.requests[0][2] == {"name": "allied ground", "terrain": "Syria"}
+
+
+# -- BL-B12 Stage 2: the questions box's "areas" sheet ---------------------
+
+
+def test_areas_marks_colours_by_side_and_labels_each_entry_once() -> None:
+    from service.chart_route_sender import areas_marks
+
+    square = [[0.0, 0.0], [0.0, 100.0], [100.0, 100.0], [100.0, 0.0]]
+    picture = {
+        "frontlines": [
+            {
+                "points": [[0.0, 0.0], [10_000.0, 0.0]],
+                "friendly_side": "left",
+                "text": "f",
+            }
+        ],
+        "areas": [
+            {"kind": "enemy", "outline": square, "text": "area(a, b)"},
+            {"kind": "enemy", "outline": square, "text": "area(a, b)"},
+            {"kind": "friendly", "outline": square, "text": "CU 7"},
+            {"kind": "neutral", "outline": square, "text": "CU 8"},
+        ],
+    }
+    marks = areas_marks(picture, "blue")
+    lines = [m for m in marks if m["kind"] == "polyline"]
+    texts = [(m["text"], m["color"]) for m in marks if m["kind"] == "text"]
+    assert lines[0]["color"] == "black"  # the front
+    assert [m["color"] for m in lines[1:]] == ["red", "red", "blue", "black"]
+    assert all(m["points"][0] == m["points"][-1] for m in lines[1:])  # closed
+    assert texts == [
+        ("friendly", "blue"),
+        ("ENEMY", "red"),
+        ("FRIENDLY", "blue"),
+        ("NEUTRAL", "black"),
+    ]
+    # The front runs north; its left (friendly) side is west, z < 0.
+    friendly_word = next(m for m in marks if m.get("text") == "friendly")
+    assert friendly_word["at"][1] < 0
+
+
+def test_areas_marks_refuse_a_non_finite_stored_point() -> None:
+    import math as _math
+
+    import pytest as _pytest
+
+    from service.chart_route_sender import areas_marks
+
+    with _pytest.raises(ValueError):
+        areas_marks(
+            {"areas": [{"kind": "enemy", "outline": [[0, 0], [1, _math.nan], [2, 2]]}]},
+            "red",
+        )
+    assert areas_marks(None, "red") == []

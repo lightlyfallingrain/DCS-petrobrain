@@ -114,9 +114,11 @@ from service.areas import AreasInputError, compile_areas, drawn_rows
 from service.chart_route_sender import (
     ALLIED_FLIGHTS_SHEET_NAME,
     ALLIED_GROUND_SHEET_NAME,
+    AREAS_SHEET_NAME,
     ChartRouteError,
     allied_flight_marks,
     allied_ground_marks,
+    areas_marks,
     chart_mission_key,
     coalition_color,
     draw_route,
@@ -164,6 +166,7 @@ _NAV_RECOMPUTE_SUFFIX = "/nav-recompute"
 _SEND_WAYPOINTS_SUFFIX = "/send-waypoints"
 _DRAW_ROUTE_SUFFIX = "/draw-route"
 _DRAW_ALLIED_SUFFIX = "/draw-allied"
+_DRAW_AREAS_SUFFIX = "/draw-areas"
 _BRIEF_CURRENT_PATH = "/brief/current"
 _PAGE_CONFIG_PATH = "/page-config"
 _BRIEF_IMAGE_RE = re.compile(r"^/brief/(?P<key>[^/]+)/images/(?P<index>\d+)\.png$")
@@ -473,6 +476,10 @@ def _make_handler(
             draw_allied_key = _key_from(path, _MISSIONS_PREFIX, _DRAW_ALLIED_SUFFIX)
             if draw_allied_key is not None:
                 self._handle_post_draw_allied(draw_allied_key)
+                return
+            draw_areas_key = _key_from(path, _MISSIONS_PREFIX, _DRAW_AREAS_SUFFIX)
+            if draw_areas_key is not None:
+                self._handle_post_draw_areas(draw_areas_key)
                 return
             self._respond_json(404, {"error": f"not found: {path}"})
 
@@ -960,6 +967,77 @@ def _make_handler(
                 ground,
             )
             self._respond_json(200, {"ok": True, "flights": flights, "ground": ground})
+
+        def _handle_post_draw_areas(self, key: str) -> None:
+            """`POST /missions/{key}/draw-areas` (BL-B12 Stage 2): the
+            questions box's "Draw on map" -- the front and areas as last
+            **sent** (the stored `edits/areas` picture, not what is typed
+            but unsent), as a new "areas" sheet in the own coalition's
+            colours. The only way the areas reach the map (user: "Drawing
+            on map from briefing *requires* use to press button"). `503`
+            with no viewer URL; `404` no reading/theatre; `409` nothing
+            sent; `500` a stored non-finite point; `502` viewer failure;
+            success `200 {"ok": true, "count": marks}`."""
+            if chart_viewer_url is None:
+                self._respond_json(
+                    503,
+                    {"error": "no chart viewer URL configured (--chart-viewer-url)"},
+                )
+                return
+            if not is_valid_key(key):
+                self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
+                return
+            understanding = store.load_understanding(key)
+            theatre = (
+                _theatre_from_understanding(understanding)
+                if understanding is not None
+                else None
+            )
+            if understanding is None or theatre is None:
+                self._respond_json(
+                    404,
+                    {
+                        "error": f"no reading for key {key!r} -- run a full reading first"
+                    },
+                )
+                return
+            facts_tagged = understanding.get("briefing_facts")
+            facts = (
+                facts_tagged.get("value") if isinstance(facts_tagged, Mapping) else None
+            )
+            color = coalition_color(
+                facts.get("side") if isinstance(facts, Mapping) else None
+            )
+            try:
+                _, stored = store.load_edits(key, "areas")
+            except EditsFileError as exc:
+                self._respond_json(500, {"error": str(exc)})
+                return
+            picture = stored.get("picture") if isinstance(stored, Mapping) else None
+            try:
+                marks = areas_marks(picture, color)
+            except ValueError as exc:
+                logger.warning("draw-areas %s: refused, %s", key, exc)
+                self._respond_json(500, {"error": str(exc)})
+                return
+            if not marks:
+                self._respond_json(
+                    409, {"error": "nothing to draw: send a front or an area first"}
+                )
+                return
+            try:
+                publish_sheet(
+                    chart_viewer_url,
+                    chart_mission_key(key),
+                    theatre,
+                    AREAS_SHEET_NAME,
+                    marks,
+                )
+            except ChartRouteError as exc:
+                logger.warning("draw-areas %s: chart viewer failed, %s", key, exc)
+                self._respond_json(502, {"error": f"chart viewer: {exc}"})
+                return
+            self._respond_json(200, {"ok": True, "count": len(marks)})
 
         # -- shared edit documents (MI-10) ---------------------------------
 
