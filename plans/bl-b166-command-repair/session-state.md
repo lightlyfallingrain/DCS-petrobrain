@@ -10,13 +10,14 @@ Branch: `feature/bl-b166-command-repair` · worktree `/Users/sg/Code/DCS-petrobr
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | done 2026-12-17, all U answered | alignment.md (goal check + plan check), plan.md |
-| 2 Implement/Debug + review | not started | implementation.md, review.md |
+| 2 Implement/Debug + review | in progress: Stages 0-2 committed (6b074b25, e946dfa3, 41b688aa), Stage 3 next | implementation.md, review.md |
 | 3 Perf + security | not started | performance.md, security.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Segment 2 (on the user's go): Implementer role, **Stage 0** (Amendment 1, fuzzy digits in
-audio-adapter), then Stages 1–3, per `plan.md`; Reviewer loop inside the segment.
+Implementer, **Stage 3** (body-layer hold): `body._poll_transcripts` validates `partial`/`continuations`
+(sent only when present), `belief/voice_repair.py`, `PendingRepair` in `crew_console.handle_transcript`,
+`render_repair_ask`, tunables, log dispositions. Then `implementation.md`, then Reviewer.
 
 ## User decisions this session
 - Goal check Q1–Q5 answered before this session's architect pass (in `alignment.md`).
@@ -38,3 +39,8 @@ audio-adapter), then Stages 1–3, per `plan.md`; Reviewer loop inside the segme
 - The adapter stays stateless by design: it emits `partial` and `continuations` for every
   transcript with no exact match; body-layer holds the dialogue state.
 - Plan aligner and architect were both performed by the main loop: self-review.
+- Stage 0-2 discoveries: `_DIGIT_WORD_HOMOPHONES` existed already (now an alias of
+  `vocabulary.DIGIT_SOUND_ALIKES`); a digit fuzzed into IRSA "mike" at 0.5 (fixed in
+  `_resolve_word_set`); repairs need `REPAIR_WORD_FLOOR` 0.75 ("bearing" fuzzed to IRSA "tango").
+  A free sentence opening with a short command word ("altitude is fine") now yields a partial
+  → "Say again altitude." instead of falling through — note for the review/user.
