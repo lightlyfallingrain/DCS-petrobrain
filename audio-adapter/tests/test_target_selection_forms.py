@@ -129,3 +129,9 @@ class TestChooseGroup:
             "descriptor": "group",
             "clock": 12,
         }
+
+
+def test_target_that_with_a_stray_word_does_not_ask() -> None:
+    """Review round 1: the referent is a complete where."""
+    slots = _select("target that banana")
+    assert slots == {"referent": True}

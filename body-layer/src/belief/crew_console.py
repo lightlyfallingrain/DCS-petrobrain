@@ -4892,7 +4892,19 @@ class CrewConsole:
         band), or the mark frame -- the compass sector seen *from* mark N,
         within `TARGET_MARK_RADIUS_M` of it (Q4). A spoken range keeps units
         within `TARGET_RANGE_TOLERANCE_FRAC` of it (U2) and measures
-        nearness from it; otherwise nearness is from the mark or ownship."""
+        nearness from it; otherwise nearness is from the mark or ownship.
+
+        **Does not reuse `_resolve_follow_target`** -- that resolver's own
+        docstring forbids it ("a stopgap... delete the resolver and these
+        constants with it"). Candidates come from `_report_scope`, as
+        `_handle_report`'s do.
+
+        BL-14 Decision 14 held that refusing as ambiguous would be wrong
+        here, `step` being the correction. **Superseded for set/select
+        target by `[[BL-B168]]` Q6** (user, 2026-12-17: *"ask: "which one?
+        group 1, trucks, near. group 2, ZSU, mid distance.""*): a nearest-
+        versus-most-dangerous conflict is asked (`Choice`); `engage` still
+        never asks."""
         if self.enrichment is None:
             return None, ["no world-model connection configured"]
         mark_xz: tuple[float, float] | None = None

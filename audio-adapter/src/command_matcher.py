@@ -902,7 +902,8 @@ def _select_unheard(text: str, slots: Mapping[str, object]) -> str | None:
     leftover = [
         w for w in words if w not in accounted and resolve_digit_word(w) is None
     ]
-    if not leftover:
+    if not leftover or "referent" in slots:
+        # "target that" is complete on its own: the referent is the where.
         return None
     where = any(
         name in slots
