@@ -243,6 +243,10 @@ such rule is a few Lua lines.
 
 ### Decisions requiring user input
 
+**Answered 2026-12-17 (user, verbatim):** *"U1 - yes / U2 - why is 9K113 and eyes behaviour
+different? / U3 - yes"* — U1 and U3 accepted; U2 open (follow-up asked: the difference is two
+existing mechanisms, not a design reason).
+
 - **U1: The existing "look <where>" → "need observ, confirm" → yes path also waits for gyro
   alignment (up to 25 s) before its two sweeps, instead of starting while the gyros are caged.**
   — recommend: yes; why: today its sweep clock runs while the sight cannot point, so it can say

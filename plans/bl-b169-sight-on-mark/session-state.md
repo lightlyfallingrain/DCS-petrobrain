@@ -21,12 +21,14 @@ Record the user's answers to U1–U3 at the top of `plan.md`'s "Decisions requir
 D10), then Stage 2 (marks.lua), Reviewer loop.
 
 ## User decisions this session
-- (none yet — U1–U3 asked at the segment-1 boundary, 2026-12-17)
+- U1 — yes (2026-12-17). U3 — yes (2026-12-17).
+- U2 — user asked *"why is 9K113 and eyes behaviour different?"* Answer given: no design reason —
+  eyes use `point.scan` (standing, user 2026-12-13), sight reuses `look`'s bounded look. Offered:
+  sight also stays on the mark while the scan stands, "mark N, clear." once after the first full
+  pass, "cancel scan" ends both (main loop's recommendation).
 
 ## Open questions for the user
-- U1 — existing "look" → "need observ, confirm" path also waits for alignment (rec. yes)
-- U2 — sight: two sweeps, "mark three, clear.", then normal search; eyes keep the mark (rec. yes)
-- U3 — after any "observ on", eyes/binoculars until gyros align, then sight (rec. yes)
+- U2 follow-up — sight standing like the eyes (rec.) vs bounded two sweeps.
 
 ## Things a resuming session would otherwise get wrong
 - `POINT_READY_TIMEOUT_S` is **re-tuned** (5 → 25 s, range 5..60), not duplicated by a new constant.
