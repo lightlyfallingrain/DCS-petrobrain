@@ -126,11 +126,11 @@ when.speech(
 )
 
 -- "scan mark N [radius <distance>]" (user, 2026-12-13): eyes on the
--- mark, binoculars sweep a box of +-radius around it (`point.scan`, a
--- standing scan -- "cancel scan" ends it). The look angle needs the
--- mark's ground height, which DCS supplies ~1-2 s after the mark is set
--- (`mark.get(...).altitude`); until then the scan is refused rather
--- than aimed at a guessed height.
+-- mark, binoculars and (OBSERV on) the 9K113 sweep a box of +-radius
+-- around it (`point.scan`, a standing scan -- "cancel scan" ends it).
+-- The look angle needs the mark's ground height, which DCS supplies
+-- ~1-2 s after the mark is set (`mark.get(...).altitude`); until then
+-- the scan is refused rather than aimed at a guessed height.
 -- 1 km by default -- the user's own number (`plans/use-marks/explore-notes.md`:
 -- "set default radius to 1 km, make it configurable"); edit it here.
 local SCAN_MARK_DEFAULT_RADIUS_M = 1000
@@ -165,6 +165,16 @@ when.speech(
       math.floor(m.altitude + 0.5),
       math.floor(radius + 0.5)
     )
-    say("scanning mark " .. digits(s.index) .. ".")
+    -- `[[BL-B169]]` (user, 2026-12-17): every optic works the mark --
+    -- the 9K113 too once OBSERV is on and its gyros have aligned, and
+    -- only where its gimbal reaches. With OBSERV off he recommends it
+    -- (no question is left open) when "observ on" would bring the sight
+    -- in: Petrovich in the operator seat and not flying.
+    if param.observ() == "off" and param.player_seat() == "pilot"
+        and param.flying() == "player" then
+      say("scanning mark " .. digits(s.index) .. ". Recommend observ on.")
+    else
+      say("scanning mark " .. digits(s.index) .. ".")
+    end
   end
 )

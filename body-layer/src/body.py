@@ -1535,6 +1535,49 @@ class ConsolePerceptionRunner:
                 self, ownship, firing_for_light
             )
         self.light_level_sun_elevation_deg = sun_elevation_deg
+        # `plans/9k113-scan-procedure/plan.md` Stage 1 -- the sight's own
+        # search cycle legs (wide near-to-mid, wide far, narrow far) over
+        # the commanded area, or the default full-regard sector when no
+        # scan is commanded; `[[BL-B169]]` D11 -- a `scan_point` box (scan
+        # mark) is the commanded area too.
+        sight_wide_near = _sight_in_regard_sweep(
+            self.scan_plan,
+            ownship,
+            optic=SIGHT_WIDE_OPTIC,
+            near_m=SIGHT_SEARCH_NEAR_M,
+            far_m=SIGHT_SEARCH_WIDE_MID_M,
+        )
+        sight_wide_far = _sight_in_regard_sweep(
+            self.scan_plan,
+            ownship,
+            optic=SIGHT_WIDE_OPTIC,
+            near_m=SIGHT_SEARCH_WIDE_MID_M,
+            far_m=SIGHT_SEARCH_WIDE_FAR_M,
+        )
+        sight_narrow_far = _sight_in_regard_sweep(
+            self.scan_plan,
+            ownship,
+            optic=SIGHT_NARROW_OPTIC,
+            near_m=SIGHT_SEARCH_WIDE_FAR_M,
+            far_m=SIGHT_SEARCH_FAR_M,
+        )
+        # `[[BL-B80]]` v2: the head is `free` only with OBSERV on and the
+        # Л5 gyro-alignment lamp (898) lit. Both are the *previous* poll's
+        # readback (`refresh_cockpit_switch_readback` runs after
+        # `run_once`); the head advanced below reaches the same mode from
+        # the same inputs, so this prediction and that advance agree.
+        align_observed = self.guidance_unit_state.align_observed is True
+        head_will_be_free = observ_observed is True and align_observed
+        # `[[BL-B169]]` D10/D12: the sight serves the scan only once
+        # aligned, and -- with a scan commanded -- only if it can reach
+        # some of the commanded area ("one scan, all optics": no separate
+        # sight search elsewhere). A running bounded `look` is its own
+        # question and keeps the sight.
+        sight_usable = head_will_be_free and (
+            not _scan_is_commanded(self.scan_plan)
+            or bool(sight_wide_near or sight_wide_far or sight_narrow_far)
+            or self.optic_state.bounded_look is not None
+        )
         self.optic_state, optic_decision = decide_optic(
             self.optic_state,
             now_sim=ownship.t_sim,
@@ -1572,27 +1615,9 @@ class ConsolePerceptionRunner:
             # fourth leg here -- a binocular excursion for whatever a
             # commanded sector left outside the sight's own field of
             # regard.
-            sight_wide_near_search=_sight_in_regard_sweep(
-                self.scan_plan,
-                ownship,
-                optic=SIGHT_WIDE_OPTIC,
-                near_m=SIGHT_SEARCH_NEAR_M,
-                far_m=SIGHT_SEARCH_WIDE_MID_M,
-            ),
-            sight_wide_far_search=_sight_in_regard_sweep(
-                self.scan_plan,
-                ownship,
-                optic=SIGHT_WIDE_OPTIC,
-                near_m=SIGHT_SEARCH_WIDE_MID_M,
-                far_m=SIGHT_SEARCH_WIDE_FAR_M,
-            ),
-            sight_narrow_far_sweep_search=_sight_in_regard_sweep(
-                self.scan_plan,
-                ownship,
-                optic=SIGHT_NARROW_OPTIC,
-                near_m=SIGHT_SEARCH_WIDE_FAR_M,
-                far_m=SIGHT_SEARCH_FAR_M,
-            ),
+            sight_wide_near_search=sight_wide_near,
+            sight_wide_far_search=sight_wide_far,
+            sight_narrow_far_sweep_search=sight_narrow_far,
             sight_out_of_regard_search=_sight_out_of_regard_sweep(
                 self.scan_plan, ownship
             ),
@@ -1643,23 +1668,15 @@ class ConsolePerceptionRunner:
             # (computed just above), threaded through to every `tier_
             # ranges()` call `decide_optic`'s own call chain makes.
             sun_elevation_deg=sun_elevation_deg,
+            sight_usable=sight_usable,
         )
         # `[[BL-B80]]` v2: Petrovich must not perceive through the sight
         # while the simulated head is not `free` yet -- capped to
         # `BINOCULAR_OPTIC` immediately after `decide_optic` returns,
         # before anything downstream reads `optic_decision.optic`, the
         # same cap value `_apply_guidance` already uses for "home_phase
-        # is not SIGHTING". `align_observed`/`observ_observed` are the
-        # *previous* poll's readback (`refresh_cockpit_switch_readback`
-        # runs after `run_once` in the poll loop), the same one-poll lag
-        # `home_phase`'s own derivation above already accepts -- the head
-        # advanced a few lines below will reach the identical mode from
-        # the identical inputs, so this prediction and that advance never
-        # disagree. Re-derived fresh every poll (never cached), so the
-        # moment the head reaches `free` the very next poll's check
-        # simply passes.
-        align_observed = self.guidance_unit_state.align_observed is True
-        head_will_be_free = observ_observed is True and align_observed
+        # is not SIGHTING". Still needed beside `sight_usable`: an attack
+        # run's guidance request and an ATGM lock bypass that mask.
         if (
             optic_decision.optic
             in (
@@ -2728,10 +2745,9 @@ def _sight_commanded_sector(
     one entry) resolves to its own 30 deg wedge via `_gaze_for_clock_
     hour`'s existing azimuth formula -- *"one o'clock sector such scan is
     comanded"* -- the same geometry a named sector already gets. A
-    multi-leg `commanded_legs` (a compass-absolute scan converted to
-    several o'clock hours) is **not** handled here -- out of this stage's
-    own scope, same as today (falls through to the no-commanded-sector
-    default below, unchanged from before this function existed)."""
+    multi-leg `commanded_legs` (a compass-absolute scan) spans its legs.
+    A `scan_point` box is not a sector: `_sight_in_regard_sweep` and
+    `_sight_out_of_regard_sweep` read `ScanPlan.search_box` themselves."""
     if scan_plan.commanded_sector == "ahead":
         index = int(ownship.t_sim // SIGHT_AHEAD_WINDOW_DWELL_S) % len(SIGHT_AHEAD_LEGS)
         return SIGHT_AHEAD_LEGS[index]
@@ -2740,7 +2756,31 @@ def _sight_commanded_sector(
     if scan_plan.commanded_legs is not None and len(scan_plan.commanded_legs) == 1:
         gaze = _gaze_for_clock_hour(scan_plan.commanded_legs[0])
         return gaze.center_azimuth_deg, gaze.half_width_deg
+    if scan_plan.commanded_legs is not None:
+        # `[[BL-B169]]` D12: a compass-absolute scan (several o'clock
+        # legs, ordered left to right by `legs_within_wedge`) is a
+        # commanded area too -- the span from the first leg's left edge
+        # to the last leg's right edge, never the default sector.
+        first = _gaze_for_clock_hour(scan_plan.commanded_legs[0])
+        last = _gaze_for_clock_hour(scan_plan.commanded_legs[-1])
+        left_deg = first.center_azimuth_deg - first.half_width_deg
+        right_deg = last.center_azimuth_deg + last.half_width_deg
+        span_deg = (right_deg - left_deg) % 360.0
+        center_deg = (left_deg + span_deg / 2.0 + 180.0) % 360.0 - 180.0
+        return center_deg, span_deg / 2.0
     return None
+
+
+def _scan_is_commanded(scan_plan: ScanPlan) -> bool:
+    """Whether the pilot commanded a scan area (a sector, o'clock,
+    compass/bearing, or a `scan_point` box such as "scan mark") rather
+    than the default full scan -- `[[BL-B169]]` D12: with one commanded,
+    the sight searches only there or is not used."""
+    return (
+        scan_plan.commanded_sector is not None
+        or scan_plan.commanded_legs is not None
+        or scan_plan.search_box is not None
+    )
 
 
 def _commanded_or_default_sector(
@@ -2799,9 +2839,22 @@ def _sight_in_regard_sweep(
     is reachable again (`BL-B86.md`) the moment the nose comes back down,
     with no extra state to reset."""
     regard = SIGHT_WIDE_OPTIC.regard_azimuth_half_deg or 0.0
-    center_deg, half_width_deg = _commanded_or_default_sector(
-        scan_plan, ownship, regard
-    )
+    box = scan_plan.search_box
+    if box is not None:
+        # `[[BL-B169]]` D11: a `scan_point` box (scan mark) -- this leg
+        # covers the part of its own range band that falls inside the
+        # box, aimed at the box's ground (`height_m` is ownship height
+        # above the mark, not above the ground below ownship).
+        center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
+        near_m, far_m = max(near_m, box.near_m), min(far_m, box.far_m)
+        if near_m >= far_m:
+            return []
+        height_m = max(box.height_m, 0.0)
+    else:
+        center_deg, half_width_deg = _commanded_or_default_sector(
+            scan_plan, ownship, regard
+        )
+        height_m = max(ownship.alt_agl_m, 0.0)
     in_span, _ = _split_sector_by_regard(center_deg, half_width_deg, regard)
     if in_span is None:
         return []
@@ -2814,7 +2867,7 @@ def _sight_in_regard_sweep(
         sector_half_width_deg=in_half_width_deg,
         near_m=near_m,
         far_m=far_m,
-        altitude_agl_m=max(ownship.alt_agl_m, 0.0),
+        altitude_agl_m=height_m,
         fov_full_width_deg=fov_full_width_deg,
         max_half_width_deg=regard,
     )
@@ -2846,7 +2899,20 @@ def _sight_out_of_regard_sweep(
     regard to filter against, but the binocular aim frame still has to
     agree with every other optic's, or a step generated here would point
     at the wrong patch of ground whenever the aircraft is not level."""
-    commanded = _sight_commanded_sector(scan_plan, ownship)
+    box = scan_plan.search_box
+    commanded: tuple[float, float] | None
+    if box is not None:
+        # `[[BL-B169]]` D11: the part of a scan-mark box the sight cannot
+        # reach is the binoculars', at the box's own range and ground.
+        commanded = (box.center_azimuth_deg, box.half_width_deg)
+        near_m, far_m = box.near_m, box.far_m
+        height_m = max(box.height_m, 0.0)
+    else:
+        commanded = _sight_commanded_sector(scan_plan, ownship)
+        near_m, far_m = (
+            _SEARCH_BAND_M  # unchanged binocular band -- Stage 3 only touches the sight's own
+        )
+        height_m = max(ownship.alt_agl_m, 0.0)
     if commanded is None:
         return []
     regard = SIGHT_WIDE_OPTIC.regard_azimuth_half_deg or 0.0
@@ -2855,9 +2921,6 @@ def _sight_out_of_regard_sweep(
     fov_full_width_deg = (BINOCULAR_OPTIC.fov_half_angle_deg or 0.0) * 2.0
     if fov_full_width_deg <= 0.0:
         return []
-    near_m, far_m = (
-        _SEARCH_BAND_M  # unchanged binocular band -- Stage 3 only touches the sight's own
-    )
     steps: list[tuple[float, float]] = []
     for out_center_deg, out_half_width_deg in out_spans:
         steps.extend(
@@ -2866,7 +2929,7 @@ def _sight_out_of_regard_sweep(
                 sector_half_width_deg=out_half_width_deg,
                 near_m=near_m,
                 far_m=far_m,
-                altitude_agl_m=max(ownship.alt_agl_m, 0.0),
+                altitude_agl_m=height_m,
                 fov_full_width_deg=fov_full_width_deg,
             )
         )
@@ -7317,6 +7380,9 @@ def _run_crew_text_poll_loop(
                         crew_console.sight_phase_is_sighting = (
                             runner.optic_state.home_phase is OpticPhase.SIGHTING
                         )
+                        # `[[BL-B169]]` D3 -- gyros aligned, so a deferred
+                        # look can start its sweeps.
+                        crew_console.sight_aligned = runner.sight_head.mode == "free"
                         # `plans/effector-sequences/plan.md` Stage 2's own
                         # poll-block ordering: refresh readback -> takeoff
                         # edge fires -> transitions fire -> advance ->

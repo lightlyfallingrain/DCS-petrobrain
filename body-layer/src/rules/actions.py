@@ -1215,6 +1215,19 @@ def _param_player_seat(ctx: ActionContext) -> str:
     return "pilot"
 
 
+def _param_observ(ctx: ActionContext) -> str:
+    """`param.observ()` (`[[BL-B169]]` D6): `"off"`, `"aligning"` (OBSERV
+    commanded or on, gyros not yet aligned) or `"ready"` (on and aligned
+    -- the 9K113 can serve a scan). From the switch under Petrovich's own
+    hand and its lamps, never DCS truth he could not perceive."""
+    console = ctx.console
+    if console.sight_phase_is_sighting or console.observ_transition == "on":
+        if console.sight_phase_is_sighting and console.sight_aligned:
+            return "ready"
+        return "aligning"
+    return "off"
+
+
 #: `param.<name>()` -- read-only state a rule branches on
 #: (`plans/lua-trigger-rules/plan.md`; the start of `[[BL-B94]]`'s
 #: catalogue). Petrovich's belief only, never DCS truth he could not
@@ -1223,6 +1236,7 @@ PARAMS: dict[str, Callable[[ActionContext], str | int | None]] = {
     "flying": _param_flying,
     "flight_mode": _param_flight_mode,
     "player_seat": _param_player_seat,
+    "observ": _param_observ,
 }
 
 #: namespace name -> the actions it exposes. `engine.py` builds one Lua

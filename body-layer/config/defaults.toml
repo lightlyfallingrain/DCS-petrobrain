@@ -407,10 +407,10 @@ HANDS_BUSY_DURATION_S = 1.0
 # source: belief/optic_policy.py:POINT_DISTANCE_BAND_HALF_KM
 POINT_DISTANCE_BAND_HALF_KM = 1.0
 
-# How long a confirmed-on-OBSERV deferred `look <where>` waits for the sight to actually become usable (`home_phase is SIGHTING`) before giving up (`plans/9k113-scan-procedure/plan-stage2.md`, "What 'ready' means") -- a backstop, not the ordinary wait: the lamp (`sight_ready`) is already checked synchronously before this point is ever queued, so the ordinary case is one poll until the phase cycle catches up.
-# status: judgement | range: 2.0 .. 30.0
+# How long a `look <where>` waiting for OBSERV waits for the 9K113 to be usable (OBSERV on and the gyros aligned) before Petrovich gives up and says the guidance is not ready -- too short and the look is dropped before the gyros finish aligning.
+# status: judgement | range: 5.0 .. 60.0
 # source: belief/optic_policy.py:POINT_READY_TIMEOUT_S
-POINT_READY_TIMEOUT_S = 5.0
+POINT_READY_TIMEOUT_S = 25.0
 
 # `look <o'clock>`/`look <compass>`'s own bounded search (`plans/9k113-scan-procedure/plan-stage2.md`, "The sweep itself") -- how many complete traversals of the commanded wedge's own step list before reporting "<where> clear" and resuming.
 # status: judgement | range: 1.0 .. 5.0
