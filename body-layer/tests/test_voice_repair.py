@@ -467,3 +467,39 @@ class TestWireParse:
         )
         assert len(parsed) == 1
         assert _parse_continuations(None) == ()
+
+
+class TestReviewRound1:
+    def test_faint_completing_reply_keeps_the_hold(self) -> None:
+        """Review fix 1 (E8): a reply under `CONFIRM_FLOOR` that would
+        complete the command is not acted on and does not drop the hold."""
+        console = _held()
+        lines = _say(
+            console,
+            "five three one",
+            12.0,
+            continuations=(_digits("5-3-1"),),
+            confidence=0.1,
+        )
+        assert lines == ["Mark snail charlie uniform, say again rest."]
+        assert console.dispatched == []
+        pending = console._pending_repair
+        assert pending is not None and pending.asks == 2
+
+    def test_merge_into_confirm_band_carries_merged_slots(self) -> None:
+        """Co-moving row: confirm band after a merge -> pending confirmation
+        with the *merged* slots, hold cleared."""
+        console = _held()
+        lines = _say(
+            console,
+            "five three one",
+            12.0,
+            continuations=(_digits("5-3-1"),),
+            confidence=0.35,
+        )
+        assert lines[0].endswith("confirm?")
+        assert console._pending_repair is None
+        confirmation = console._pending_confirmation
+        assert confirmation is not None
+        assert confirmation.token == "set_mark_snail"
+        assert confirmation.slots == {"letter1": "C", "letter2": "U", "digits": "5-3-1"}

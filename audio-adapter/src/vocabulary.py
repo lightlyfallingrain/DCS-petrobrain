@@ -1025,8 +1025,11 @@ _WORD_DIGITS: dict[str, str] = {name: str(i) for i, name in enumerate(_DIGIT_NAM
 #: Words whisper writes for a spoken digit, each mapped to the digit word
 #: it sounds like -- read **only where a number is expected** (a numeric
 #: rule slot, the legacy bearing/clock/range readers; never a command word
-#: or a word-set). Started as `[[BL-B129]]` D3's bench-measured homophones
-#: ("heading **to** seven zero" -> 270); extended for `[[BL-B166]]` (user,
+#: or a word-set). Started as `[[BL-B129]]` D3's homophones -- bench
+#: evidence: "heading **to** seven zero" (x3) -> 270, "altitude 3 **to** 0
+#: radar" -> 320, both the one measured homophone, "to" for "two"; the rest
+#: of that first table was the plan's own named set, unmeasured on the
+#: corpus but the same kind of substitution. Extended for `[[BL-B166]]` (user,
 #: 2026-12-17: *"it's about speech, not writing ... souns alike is the
 #: correct approach"*). Grows from the speech log's garbled words.
 DIGIT_SOUND_ALIKES: dict[str, str] = {

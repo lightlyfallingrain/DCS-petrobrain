@@ -8495,7 +8495,6 @@ class CrewConsole:
                 correlation_id,
                 reason="still_missing",
             )
-        self._pending_repair = None
         decision = classify_response(
             pending.rule,
             merged.ratio,
@@ -8504,6 +8503,32 @@ class CrewConsole:
             False,
             has_controls=self.current_crew_state().has_controls,
         )
+        if decision.disposition == "say_again":
+            # The reply fit, but was heard too faintly to trust: keep what
+            # is held and ask again (E8), never act on it and never drop it.
+            if pending.asks >= REPAIR_MAX_ASKS:
+                self._pending_repair = None
+                self._log_repair(
+                    transcript,
+                    confidence,
+                    now_sim,
+                    "repair_dropped",
+                    correlation_id,
+                    rule=pending.rule,
+                    reason="max_asks",
+                )
+                lines = [render_say_again().text]
+                self._print(lines, now_sim, correlation_id=correlation_id)
+                return lines
+            return self._ask_repair(
+                replace(pending, asks=pending.asks + 1),
+                transcript,
+                confidence,
+                now_sim,
+                correlation_id,
+                reason="low_confidence",
+            )
+        self._pending_repair = None
         self._log_repair(
             transcript,
             confidence,

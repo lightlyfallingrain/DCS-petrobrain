@@ -92,3 +92,12 @@ sentence in `_consume_number_word_phrase`.
   not the words).
 - Two existing tests pinned the old wire shape / `handle_transcript` signature; resolved by sending
   the new fields only when present, not by editing the tests.
+
+### Review round 1 fixes (2026-12-17)
+
+1. `_apply_merge`: a completing reply in the `say_again` band keeps the hold and re-asks (counted),
+   test `test_faint_completing_reply_keeps_the_hold`.
+2. Restored the bench measurement ("altitude 3 **to** 0 radar" -> 320, ×3) in
+   `vocabulary.DIGIT_SOUND_ALIKES`'s comment.
+3. Restored D14's "thousand out of scope" sentence, marked superseded by BL-B166.
+4. Test `test_merge_into_confirm_band_carries_merged_slots` (co-moving row).

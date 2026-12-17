@@ -326,7 +326,9 @@ def _consume_number_word_phrase(
     units** multiplier (1-9) + the literal "hundred" + an optional
     trailing small-number group ("three hundred twenty", "one hundred
     fifty three"). Only a bare units word multiplies "hundred" --
-    "twenty hundred"/"thirteen hundred" are not forms Q10 names.
+    "twenty hundred"/"thirteen hundred" are not forms Q10 names, and
+    "thousand" composition is out of scope this stage (D14). **Superseded
+    for "thousand" by `[[BL-B166]]`, below.**
 
     **"X thousand" and "X thousand Y hundred"** (`[[BL-B166]]`, user
     2026-12-17: *"A couple of exceptions: "X hundred" "X thousand" "X
