@@ -464,3 +464,14 @@ class TestMarkRules:
             "six alpha bravo victor 2 9", rules=(self._SET_MARK_SNAIL_RULE,)
         )
         assert result.token is None
+
+
+def test_niner_fills_a_snail_digit() -> None:
+    """User direction, 2026-12-17: "niner" is 9 in every number slot."""
+    rule = _rule(
+        "set_mark_snail",
+        "set mark snail <letter1:IRSA> <letter2:IRSA> <digits:snail_digits>",
+    )
+    result = match_transcript("set mark snail bravo victor two niner", rules=(rule,))
+    assert result.token == "set_mark_snail"
+    assert result.slots == {"letter1": "B", "letter2": "V", "digits": "2-9"}

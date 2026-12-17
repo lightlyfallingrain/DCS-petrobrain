@@ -850,6 +850,13 @@ _DIGIT_WORDS: dict[str, str] = {
     "12": "twelve",
 }
 
+#: Radio-procedure spellings of a digit, read as the plain digit word
+#: everywhere a transcript is matched. User direction, 2026-12-17: *"in
+#: radio comms 9 is often spelled as "niner", add that as excepted word
+#: to whisper and map it to 9."* Also carried in the whisper prompt
+#: (`_static_recognised_words`), so whisper is biased toward hearing it.
+RADIO_DIGIT_WORDS: dict[str, str] = {"niner": "nine"}
+
 #: Compass words a recognizer may split or hyphenate ("north west",
 #: "north-west") where this vocabulary writes them solid ("northwest").
 _COMPASS_JOINS: tuple[tuple[str, str], ...] = (
@@ -983,6 +990,7 @@ def normalize_for_match(text: str) -> str:
             words.extend(_DIGIT_NAMES[int(d)] for d in word)
             continue
         after_bearing = word == "bearing"
+        word = RADIO_DIGIT_WORDS.get(word, word)
         words.append(_DIGIT_WORDS.get(word, word))
     return " ".join(_collapse_repeats(words))
 
@@ -1590,6 +1598,7 @@ def _static_recognised_words() -> tuple[str, ...]:
         *STEP_DIRECTION_WORDS,
         *WEAPON_WORDS,
         *REFERENT_WORDS,
+        *RADIO_DIGIT_WORDS,
     ]
     words: dict[str, None] = {}
     for source in sources:
