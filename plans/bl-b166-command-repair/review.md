@@ -1,0 +1,52 @@
+# BL-B166 — review
+
+Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
+game; Petrovich is a simulated crew member, nothing here touches real hardware.
+
+**Self-review.** Performed inline by the main loop under `/non-agentic-workflow`, from
+`git diff main...feature/bl-b166-command-repair` and `plan.md` as written on disk, checklist item by
+item — weaker than an independent read; the author has just understood this code.
+
+## Round 1 — 2026-12-17, tip `a0142385`
+
+### Review Summary
+
+Stages 0–3 match the plan and Amendment 1 REVISED. Adapter stateless, dialogue state in
+body-layer, values strict throughout; every accepted `U<n>` built (`accepted-items-ledger.sh`: U1–U4
+each name the code and test). Four required fixes, all small.
+
+Checklist: mypy/ruff clean in both subprojects; fast sets pass (adapter 765, body-layer 3326);
+boundary floats — `continuations[].ratio` checked with `math.isfinite` and 0..1, NaN/±inf tested;
+tuning — three body-layer constants via `tuning.*`, rendered `defaults.toml` read: first sentences
+say what each does, the buffer's coupling to `SPEECH_RATE_WPS` is in its rendered sentence (an
+earlier draft had the direction backwards; fixed before this round); adapter constants are `Final`
+literals and flagged (no loader there); vocabulary/prompt — no new command words; "hundred"/
+"thousand" stay out of the whisper prompt per the existing documented decision
+(`rule_patterns.rule_words` docstring: whisper writes numerals — "altitude 2,500" → 2500 checked);
+new files staged; no debug output.
+
+### Required Fixes
+
+1. **A low-confidence reply that completes the held command drops the hold.** `_apply_merge` runs
+   `classify_response`; below `CONFIRM_FLOOR` (0.30) the disposition is `say_again`, and the hold
+   was already cleared — "Say again?" and everything kept is gone. Contradicts E8 (a reply that is
+   itself not trusted keeps what is held and asks again). Fix: on a `say_again` disposition keep
+   the hold and re-ask (counted against `REPAIR_MAX_ASKS`).
+2. **A durable measurement was pruned.** The `_DIGIT_WORD_HOMOPHONES` comment lost *"altitude 3
+   **to** 0 radar" -> 320* and the ×3 count on "heading to seven zero". Restore verbatim (in
+   `vocabulary.DIGIT_SOUND_ALIKES`, where the table now lives).
+3. **A superseded decision was deleted, not marked.** `_consume_number_word_phrase` lost
+   *"'thousand' composition is out of scope this stage (D14)"*. Restore with a superseded marker
+   pointing at BL-B166 (`docs/PROCESS.md`, "Superseding a decision").
+4. **Co-moving row untested**: "merge completes into confirm band → `_pending_confirmation` set with
+   the *merged* slots, `_pending_repair is None`". Add the test.
+
+### Optional Refinements
+
+- IRSA word-sets still fuzz at the shared 0.5 floor on the exact path ("bearing" ~ "tango" 0.5);
+  repairs use 0.75 and a digit can no longer become a letter. Worth a backlog item, not this one.
+- "Copy." on disregard is a wording choice the user did not make — mention it at the boundary.
+
+### Verdict
+
+CHANGES REQUESTED — 4 required fixes.
