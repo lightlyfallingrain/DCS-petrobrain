@@ -491,6 +491,14 @@ consume.
   applied one level up. `anchor_words` (D15) lets the caller pass a precomputed
   `rule_anchor_words(rules)` (`server.py`'s own `RuleRegistry.anchor_words`, refreshed once per
   `PUT /rules` rather than once per transcript); omitted, it falls back to computing it here.
+  **When nothing matches as heard (`[[BL-B166]]`, `[[BL-B171]]`)** the order is: a rule's *likely*
+  template (`rule_patterns.likely_match` — one fixed word may be mis-heard, values strict; long
+  rules need two fixed words heard, short ones `LIKELY_SHORT_FLOOR`), then a rule *partial*
+  ("say again heading"), then a phrase-table command *by sound* (`_sound_phrase_match` — an exactly
+  heard non-number word anchors, the rest scored by `vocabulary.sound_key`; numbers never by sound,
+  a clock hour by `consonant_skeleton`; ≥ `SOUND_PHRASE_FLOOR`). `MatchResult.match_step` names the
+  step (`exact`/`likely`/`sound`) and a step-3 tie between different commands carries
+  `alternatives` for body-layer's "which one?".
 - `tools/stt_bench.py` (Slice 3 Stage 1) — the recognition bench, and the whole slice's stop/go
   gate. Runs whisper.cpp plain and with `--prompt` (and with `--grammar` behind `--with-grammar`) over
   a recorded corpus of the user's own voice, reporting top-1 token accuracy, every confusion pair
