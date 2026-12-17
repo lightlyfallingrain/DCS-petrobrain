@@ -722,3 +722,13 @@ def test_prompt_fits_whisper_prompt_budget() -> None:
     is ~200 tokens at that ratio, leaving margin; past it, re-measure
     before raising the bound."""
     assert len(to_prompt().split()) <= 180
+
+
+def test_niner_reads_as_nine_and_reaches_the_prompt() -> None:
+    """User direction, 2026-12-17: radio "niner" is 9, and whisper is told
+    the word exists."""
+    from vocabulary import recognised_words
+
+    assert normalize_for_match("heading three one niner") == "heading three one nine"
+    assert "niner" in recognised_words()
+    assert "niner" in to_prompt()
