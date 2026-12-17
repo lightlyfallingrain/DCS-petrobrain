@@ -259,6 +259,22 @@ Build at implementation by `grep -n 'PendingConfirmation(\|PendingRepair(\|_pend
 `NEVER_GUESS_TOKENS` and Q4's "asking is not guessing" without new machinery; the brain-layer
 template pick, later, slots in where a non-unique partial now falls back to "Say again?".
 
+### Amendment 2 (2026-12-17) — IRSA letters read by sound where a letter is expected
+
+**User, verbatim:** *"the IRSA phonetic alphabet may need similar fuzzy mathcing where it is
+expected, similar to numbers."*
+
+Measured (sound key vs spelling, against the 26 IRSA words): the sound key resolves alfa, charly,
+juliet, leema, kebec, siera, yanky, keylo, zoolu, novembre at 0.9–1.0, and keeps command words out
+(bearing 0.36, heading 0.55, mark 0.57, from 0.67, the 0.57). Spelling alone scored bearing/tango
+0.5 — at today's word-set floor. Not closed by either: gulf→golf, mic→mike (table). Whisper writes
+"x-ray"/"fox trot" as **two words** after normalisation.
+
+Built: `rule_patterns.resolve_irsa(words, i, stop)` for every IRSA word-set position (exact,
+`IRSA_SOUND_ALIKES` table, two-word forms, sound key ≥ 0.8 and ≥ 0.2 ahead), replacing the 0.5
+spelling fuzz there; a digit is still never a letter; `stop` as for digits. Other word-sets
+(directive sets like left|right) are unchanged.
+
 ### Amendment 1 REVISED (2026-12-17) — sound-alike digits, replaces item 2 of Amendment 1 below
 
 Measured first: `_DIGIT_WORD_HOMOPHONES` already existed (to/too/for/fore/free/tree/won/ate/niner/

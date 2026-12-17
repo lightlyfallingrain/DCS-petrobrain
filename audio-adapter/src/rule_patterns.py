@@ -111,6 +111,7 @@ from vocabulary import (
     _WORD_REPAIR_FLOOR,
     DIGIT_SOUND_ALIKES,
     SEPARATION_MIN,
+    _digit_sound_key,
     resolve_digit_word,
 )
 
@@ -144,6 +145,7 @@ __all__ = [
     "match_rule_with_ratio",
     "parse_pattern",
     "partial_match",
+    "resolve_irsa",
     "rule_anchor_words",
     "rule_words",
 ]
@@ -795,6 +797,81 @@ NAMED_WORD_SETS: Final[dict[str, tuple[tuple[str, str], ...]]] = {
         ("zulu", "Z"),
     ),
 }
+_IRSA_WORDS: Final[frozenset[str]] = frozenset(w for w, _ in NAMED_WORD_SETS["irsa"])
+
+#: Whisper's spellings of IRSA words the sound key cannot close (measured,
+#: `plans/bl-b166-command-repair/plan.md` Amendment 2) -- each maps to the
+#: IRSA word it sounds like. Read only where a letter is expected. Grows
+#: from the speech log's garbled words, as `DIGIT_SOUND_ALIKES` does.
+IRSA_SOUND_ALIKES: Final[dict[str, str]] = {
+    "alfa": "alpha",
+    "gulf": "golf",
+    "mic": "mike",
+    "juliet": "juliett",
+    "whisky": "whiskey",
+}
+
+#: IRSA words whisper writes as two words once `normalize_for_match` has
+#: split them ("x-ray" -> "x ray", "fox trot").
+IRSA_TWO_WORD_FORMS: Final[dict[tuple[str, str], str]] = {
+    ("x", "ray"): "xray",
+    ("ex", "ray"): "xray",
+    ("fox", "trot"): "foxtrot",
+    ("zoo", "loo"): "zulu",
+    ("zoo", "lu"): "zulu",
+}
+
+#: Sound-key ratio a non-table word needs against one IRSA word, and its
+#: lead over the next one. First cuts from Amendment 2's measurement: keeps
+#: "bearing" (0.36), "mark" (0.57), "the" (0.57) out, admits "leema",
+#: "yanky", "keylo" (0.89-1.0).
+IRSA_SOUND_KEY_FLOOR: Final[float] = 0.8
+IRSA_SOUND_KEY_MARGIN: Final[float] = 0.2
+
+_IRSA_SOUND_KEYS: Final[dict[str, str]] = {w: _digit_sound_key(w) for w in _IRSA_WORDS}
+
+
+def resolve_irsa(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[str, float, int] | None:
+    """The IRSA word at `words[idx]` **where a letter is expected**, as
+    `(irsa_word, ratio, words_consumed)`, or `None`. User, 2026-12-17: *"the
+    IRSA phonetic alphabet may need similar fuzzy mathcing where it is
+    expected, similar to numbers."* Exact (1.0) -> a two-word form ->
+    `IRSA_SOUND_ALIKES` -> the sound key. A digit is never a letter, and
+    the sound key never reads a `stop` word (the pattern's next word)."""
+    if idx >= len(words):
+        return None
+    word = words[idx]
+    if word in _IRSA_WORDS:
+        return word, 1.0, 1
+    if idx + 1 < len(words):
+        joined = IRSA_TWO_WORD_FORMS.get((word, words[idx + 1]))
+        if joined is not None:
+            return joined, 1.0, 2
+    if word in IRSA_SOUND_ALIKES:
+        return IRSA_SOUND_ALIKES[word], 1.0, 1
+    if word in stop or resolve_digit_word(word) is not None or len(word) < 3:
+        return None
+    key = _digit_sound_key(word)
+    scored = sorted(
+        (
+            (difflib.SequenceMatcher(None, key, spoken).ratio(), name)
+            for name, spoken in _IRSA_SOUND_KEYS.items()
+        ),
+        reverse=True,
+    )
+    (best_ratio, best_word), (second_ratio, _) = scored[0], scored[1]
+    if (
+        best_ratio < IRSA_SOUND_KEY_FLOOR
+        or best_ratio - second_ratio < IRSA_SOUND_KEY_MARGIN
+    ):
+        return None
+    return best_word, best_ratio, 1
+
+
+def _is_irsa(element: WordSetElement) -> bool:
+    return element.values is not None and frozenset(element.words) == _IRSA_WORDS
 
 
 # ---------------------------------------------------------------------------
@@ -1014,6 +1091,15 @@ def _match_elements(
             # slightly differently, not a command plus an opaque token.
             if i >= len(words):
                 return None
+            if _is_irsa(element):
+                irsa = resolve_irsa(words, i, _lead_words(elements, position + 1))
+                if irsa is None:
+                    return None
+                irsa_word, ratio, consumed = irsa
+                slots[element.name] = element.value_of(irsa_word)
+                word_ratios.append(ratio)
+                i += consumed
+                continue
             resolved = _resolve_word_set(words[i], element.words)
             if resolved is None:
                 return None
@@ -1201,8 +1287,6 @@ LIKELY_MIN_LITERALS_HEARD: Final[int] = 2
 #: 2026-12-17 (U3): derived from the pattern, never a per-rule flag.
 HOLDABLE_MIN_VALUES: Final[int] = 3
 
-_IRSA_WORDS: Final[frozenset[str]] = frozenset(w for w, _ in NAMED_WORD_SETS["irsa"])
-
 
 @dataclass(frozen=True)
 class Alignment:
@@ -1256,7 +1340,7 @@ def _expansions(elements: tuple[Element, ...]) -> list[tuple[Element, ...]]:
 def _could_be_value(word: str, elements: tuple[Element, ...]) -> bool:
     """A word the aligner must never discard: a digit by sound, an IRSA
     letter, or an alternative of one of this pattern's own word-sets."""
-    if resolve_digit_word(word) is not None or word in _IRSA_WORDS:
+    if resolve_digit_word(word) is not None or resolve_irsa([word], 0) is not None:
         return True
     return any(isinstance(e, WordSetElement) and word in e.words for e in elements)
 
@@ -1382,6 +1466,17 @@ def _align_flat(
             branch.ratios.append(0.0)
             walk(e + 1, i, ws, branch)
             return
+        if isinstance(element, WordSetElement) and _is_irsa(element):
+            irsa = resolve_irsa(ws, i, _lead_words(elements, e + 1))
+            if irsa is not None and irsa[1] >= min_word_ratio:
+                irsa_word, ratio, consumed = irsa
+                branch = path.fork()
+                branch.slots[element.name] = element.value_of(irsa_word)
+                branch.ratios.append(ratio)
+                walk(e + 1, i + consumed, ws, branch)
+            if allow_missing:
+                mark_missing(e, i, ws, path)
+            return
         if isinstance(element, WordSetElement):
             if i < len(ws):
                 resolved = _resolve_word_set(ws[i], element.words)
@@ -1478,10 +1573,6 @@ REPAIR_WORD_FLOOR: Final[float] = 0.75
 
 #: At most this many garbled words travel on a partial (speech-log use).
 PARTIAL_GARBLED_MAX_WORDS: Final[int] = 8
-
-
-def _is_irsa(element: WordSetElement) -> bool:
-    return element.values is not None and frozenset(element.words) == _IRSA_WORDS
 
 
 def _lead_item(element: Element, slots: Mapping[str, object]) -> dict[str, str] | None:
