@@ -548,6 +548,22 @@ ACT_FLOOR_CANCEL = 0.6
 # source: belief/voice_commands.py:CONFIRM_FLOOR
 CONFIRM_FLOOR = 0.3
 
+[belief.voice_repair]
+# Slack added to the estimated end of Petrovich's ask before the hold window starts -- covers the speech-length estimate being short, which happens when `SPEECH_RATE_WPS` is faster than the voice really speaks.
+# status: uncalibrated | range: 0.0 .. 5.0
+# source: belief/voice_repair.py:REPAIR_HEARD_BUFFER_S
+REPAIR_HEARD_BUFFER_S = 1.5
+
+# How long a half-heard long command stays open after the pilot has heard Petrovich ask for the missing part -- longer gives more time to answer, shorter frees the next command sooner.
+# status: agreed-guess | range: 3.0 .. 30.0
+# source: belief/voice_repair.py:REPAIR_HOLD_S
+REPAIR_HOLD_S = 10.0
+
+# How many times Petrovich asks for the same missing part before giving up with a plain "Say again?" -- more keeps a noisy exchange going, fewer drops it sooner.
+# status: agreed-guess | range: 1.0 .. 4.0
+# source: belief/voice_repair.py:REPAIR_MAX_ASKS
+REPAIR_MAX_ASKS = 2
+
 [body]
 # How long body-layer waits, once the aircraft layer's own flight- control/AI-wheel status feed has produced at least one sample this process, for its process-start reset to confirm before giving up on silence and speaking up (BL-16 fail-loud, 2026-11-20, `docs/acceptance/2026-11-20-sortie-feedback.md`): a mismatched deployed `Export.lua`/`Petrobrain/*.lua` (no `reset` op, so the epoch is never echoed) otherwise holds every flight goal/take/break forever with no trace but a DEBUG log line, while voice commands still sound acknowledged.
 # status: judgement | range: 2.0 .. 120.0
