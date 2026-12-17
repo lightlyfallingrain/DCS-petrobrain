@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from clip_log import ClipLogWriter
 from latency_log import LatencyLogWriter
 from server import TTSAdapterServer
 from stt_engine import STTRecognitionError, Transcript
@@ -543,6 +544,60 @@ def test_transcribe_recognition_failure_still_writes_latency_log_row(
     assert rows[0]["outcome"] == "recognition_failed"
     assert rows[0]["correlation_id"] == "corr-trans-fail"
     assert "match_duration_s" not in rows[0]
+
+
+def _post_with_clip_log(
+    tmp_path: Path, engine: _FakeSTTEngine, expect: int
+) -> ClipLogWriter:
+    clip_log = ClipLogWriter(tmp_path)
+    server = TTSAdapterServer(
+        _FakeTTSEngine(),
+        _NullSink(),
+        host="127.0.0.1",
+        port=0,
+        stt_engine=engine,
+        clip_log=clip_log,
+        prompt_info=lambda: {"prompt": "scan left right", "prompt_removed": ["romeo"]},
+    )
+    server.open()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, _body = _post(
+            server,
+            "/transcribe",
+            {"wav_b64": _wav_b64(b"CLIP-AUDIO"), "correlation_id": "corr-clip"},
+        )
+        assert status == expect
+    finally:
+        server.close()
+        thread.join(timeout=5)
+    return clip_log
+
+
+def test_transcribe_keeps_the_clip_with_transcript_match_and_prompt(
+    tmp_path: Path,
+) -> None:
+    """`[[BL-B175]]` D: the WAV is kept and its row says what was heard,
+    what it matched, and which prompt it was decoded with."""
+    clip_log = _post_with_clip_log(tmp_path, _FakeSTTEngine(text="scan left"), 200)
+
+    (row,) = _read_jsonl(clip_log.directory / "clips.jsonl")
+    assert row["outcome"] == "ok"
+    assert row["correlation_id"] == "corr-clip"
+    assert row["transcript"] == "scan left"
+    assert row["token"] is not None
+    assert row["prompt"] == "scan left right"
+    assert row["prompt_removed"] == ["romeo"]
+    assert (clip_log.directory / str(row["wav"])).read_bytes() == b"CLIP-AUDIO"
+
+
+def test_transcribe_failure_still_keeps_the_clip(tmp_path: Path) -> None:
+    clip_log = _post_with_clip_log(tmp_path, _FakeSTTEngine(should_fail=True), 503)
+
+    (row,) = _read_jsonl(clip_log.directory / "clips.jsonl")
+    assert row["outcome"] == "recognition_failed"
+    assert (clip_log.directory / str(row["wav"])).read_bytes() == b"CLIP-AUDIO"
 
 
 # -- Content-Length guard (security review, 2026-09-26) --------------------

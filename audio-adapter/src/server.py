@@ -63,6 +63,7 @@ from typing import Any, Protocol, Self
 from urllib.parse import urlparse
 
 import vocabulary
+from clip_log import ClipLogWriter
 from command_matcher import match_transcript
 from latency_log import LatencyLogWriter
 from rule_patterns import (
@@ -214,6 +215,8 @@ def _make_handler(
     rule_registry: RuleRegistry | None = None,
     debug_api: bool = False,
     prompt_truncation: Callable[[], tuple[str, ...]] | None = None,
+    clip_log: ClipLogWriter | None = None,
+    prompt_info: Callable[[], dict[str, Any]] | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     rule_state = rule_registry if rule_registry is not None else RuleRegistry()
 
@@ -421,11 +424,28 @@ def _make_handler(
                 )
                 return
 
+            # `[[BL-B175]]` D: the prompt this clip is decoded with, read
+            # before the decode so a mid-decode `PUT /rules` cannot mislabel it.
+            clip_prompt = (
+                prompt_info()
+                if clip_log is not None and prompt_info is not None
+                else {}
+            )
             transcribe_start = time.monotonic()
             try:
                 transcript = stt_engine.transcribe(wav)
             except STTRecognitionError as exc:
                 logger.warning("speech recognition failed: %s", exc)
+                if clip_log is not None:
+                    clip_log.write(
+                        wav,
+                        correlation_id,
+                        {
+                            "outcome": "recognition_failed",
+                            "error": str(exc),
+                            **clip_prompt,
+                        },
+                    )
                 _log_latency(
                     latency_log,
                     stage="transcribe",
@@ -444,6 +464,23 @@ def _make_handler(
                 anchor_words=rule_state.anchor_words,
             )
             match_duration_s = time.monotonic() - match_start
+            if clip_log is not None:
+                clip_log.write(
+                    wav,
+                    correlation_id,
+                    {
+                        "outcome": "ok",
+                        "transcript": transcript.text,
+                        "confidence": transcript.confidence,
+                        "token": match.token,
+                        "match_ratio": match.match_ratio,
+                        "ambiguous": match.ambiguous,
+                        "partial": match.partial,
+                        "slots": match.slots,
+                        "transcribe_duration_s": transcribe_duration_s,
+                        **clip_prompt,
+                    },
+                )
 
             transcript_queue.push(
                 TranscriptEvent(
@@ -733,8 +770,15 @@ class TTSAdapterServer:
         rule_registry: RuleRegistry | None = None,
         debug_api: bool = False,
         prompt_truncation: Callable[[], tuple[str, ...]] | None = None,
+        clip_log: ClipLogWriter | None = None,
+        prompt_info: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._engine = engine
+        #: `--clip-log` (`[[BL-B175]]` D, testing aid): every `/transcribe`
+        #: clip and what was heard, with the prompt from `prompt_info`.
+        #: `None` is a true no-op.
+        self._clip_log = clip_log
+        self._prompt_info = prompt_info
         #: `[[BL-B130]]` -- reports what whisper will cut from the fitted
         #: prompt after each `PUT /rules`; `None` (no whisper model) is a
         #: true no-op and `prompt_truncated` answers empty.
@@ -788,6 +832,8 @@ class TTSAdapterServer:
                 self._rule_registry,
                 self._debug_api,
                 self._prompt_truncation,
+                self._clip_log,
+                self._prompt_info,
             ),
         )
         logger.info("audio-adapter listening on %s:%d", self._host, self.port)
