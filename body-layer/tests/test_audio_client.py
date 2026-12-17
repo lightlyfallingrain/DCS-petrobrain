@@ -293,6 +293,22 @@ def test_put_rules_parses_accepted_and_rejected() -> None:
     assert result.version == "v1"
     assert result.accepted == ("turn_heading_relative",)
     assert result.rejected == (("bad_rule", "bad grammar"),)
+    assert result.prompt_truncated == ()  # older adapter: field absent
+
+
+def test_put_rules_parses_prompt_truncated() -> None:
+    """`[[BL-B130]]` -- the words whisper will still drop from its prompt."""
+    with _start_server(
+        put_rules_response={
+            "version": "v1",
+            "accepted": [],
+            "rejected": [],
+            "prompt_truncated": ["Helicopter", "crew", 7],
+        }
+    ) as httpd:
+        client = AudioAdapterClient(f"http://127.0.0.1:{httpd.server_port}")
+        result = client.put_rules("v1", [])
+    assert result.prompt_truncated == ("Helicopter", "crew")
 
 
 def test_put_rules_unreachable_host_raises() -> None:

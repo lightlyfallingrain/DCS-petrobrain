@@ -282,3 +282,39 @@ def test_pushing_the_same_set_twice_is_harmless(
     status2, response2 = _put_rules(running_server, body)
     assert status1 == status2 == 200
     assert response1 == response2
+
+
+def test_no_prompt_check_answers_an_empty_truncation(
+    running_server: TTSAdapterServer,
+) -> None:
+    """`[[BL-B130]]` -- without a whisper model there is no prompt to fit."""
+    status, body = _put_rules(running_server, {"version": "v1", "rules": []})
+    assert status == 200
+    assert body["prompt_truncated"] == []
+
+
+def test_put_rules_reports_what_whisper_will_drop() -> None:
+    """`[[BL-B130]]` -- the check runs after the swap, so it sees the new
+    version, and its answer rides back to body-layer to be reported loudly."""
+    seen_versions: list[str | None] = []
+    server = TTSAdapterServer(
+        _FakeTTSEngine(),
+        _NullSink(),
+        host="127.0.0.1",
+        port=0,
+        prompt_truncation=lambda: (
+            seen_versions.append(server._rule_registry.version)
+            or ("Helicopter", "crew")
+        ),
+    )
+    server.open()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _put_rules(server, {"version": "v9", "rules": []})
+    finally:
+        server.close()
+        thread.join(timeout=5)
+    assert status == 200
+    assert body["prompt_truncated"] == ["Helicopter", "crew"]
+    assert seen_versions == ["v9"]

@@ -2414,11 +2414,11 @@ class CachedRulePromptProvider:
     (via `RuleRegistry.swap`), so rebuilding on every `/transcribe` call
     (one per utterance) bought nothing.
 
-    `build_prompt` is injected -- the actual `vocabulary.to_prompt(...)`
-    call plus `server.py`'s own 224-token-cap warning stay there, where
-    the warning's own constant is declared; this class owns only the
-    version-keyed caching, so it is testable with a plain call-count
-    spy rather than needing a live server."""
+    `build_prompt` is injected -- `whisper_prompt.RulePromptFitter` (the
+    prompt fitted inside whisper's 224-token budget, `[[BL-B130]]`) when a
+    whisper model is configured, plain `vocabulary.to_prompt` otherwise;
+    this class owns only the version-keyed caching, so it is testable with
+    a plain call-count spy rather than needing a live server."""
 
     def __init__(
         self, registry: RuleRegistry, build_prompt: Callable[[list[str]], str]

@@ -1868,7 +1868,9 @@ def recognised_words(extra_words: Iterable[str] = ()) -> tuple[str, ...]:
     return tuple(words)
 
 
-def to_prompt(extra_words: Iterable[str] = ()) -> str:
+def to_prompt(
+    extra_words: Iterable[str] = (), omit: frozenset[str] = frozenset()
+) -> str:
     """An initial prompt biasing whisper toward this vocabulary.
 
     Unlike `to_gbnf`, this is a **soft** bias: it makes these words more
@@ -1899,9 +1901,13 @@ def to_prompt(extra_words: Iterable[str] = ()) -> str:
     `extra_words` (`[[BL-17]]` D10) is forwarded to `recognised_words`
     unchanged -- the active rule words, when any rule is loaded. The
     224-token cap above is a test for the *shipped* vocabulary only; at
-    runtime, a large set of user rules that pushes the prompt past the
-    cap is `server.py`'s own concern (logs a warning, not spoken here),
-    not this function's.
+    runtime, fitting the prompt with rule words inside the cap is
+    `whisper_prompt.fit_prompt`'s job (`[[BL-B130]]`), which calls this
+    with `omit` -- lowercase words left out of the prompt to make it fit.
     """
-    words = [_PROMPT_DISPLAY_FORMS.get(w, w) for w in recognised_words(extra_words)]
+    words = [
+        _PROMPT_DISPLAY_FORMS.get(w, w)
+        for w in recognised_words(extra_words)
+        if w not in omit
+    ]
     return f"{_PROMPT_FRAMING} {' '.join(words)}."
