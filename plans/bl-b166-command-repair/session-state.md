@@ -10,14 +10,13 @@ Branch: `feature/bl-b166-command-repair` · worktree `/Users/sg/Code/DCS-petrobr
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | done 2026-12-17, all U answered | alignment.md (goal check + plan check), plan.md |
-| 2 Implement/Debug + review | in progress: Stages 0-2 committed (6b074b25, e946dfa3, 41b688aa), Stage 3 next | implementation.md, review.md |
+| 2 Implement/Debug + review | done 2026-12-17: Stages 0-3 built, review APPROVED after 2 rounds (self-review) | implementation.md, review.md |
 | 3 Perf + security | not started | performance.md, security.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Implementer, **Stage 3** (body-layer hold): `body._poll_transcripts` validates `partial`/`continuations`
-(sent only when present), `belief/voice_repair.py`, `PendingRepair` in `crew_console.handle_transcript`,
-`render_repair_ask`, tunables, log dispositions. Then `implementation.md`, then Reviewer.
+Waiting on the user at the segment-2 boundary. Then segment 3: Performance Reviewer →
+`performance.md`, Security Mode 2 → `security.md`, once over the whole branch.
 
 ## User decisions this session
 - Goal check Q1–Q5 answered before this session's architect pass (in `alignment.md`).
