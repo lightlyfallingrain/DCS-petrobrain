@@ -167,7 +167,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B127]] — `effector.write` is not coupled to the calling rule's category/seat; deferred by the user (rule writer's responsibility for now); found in `[[BL-17]]` Stages 3a–4 security analysis
 - [[BL-B128]] — `drain_pending_rule_dispatch`'s unconditional clear can drop a concurrent REPL-thread hold; low probability, the pilot repeats; found in `[[BL-17]]` Stages 3a–4 security analysis
 - [[BL-B129]] — Speech word fixes from the Stage 3c corpus bench: altitude-only wording, numbers, fuzzy numeric slots, "alright" → "right" (done, merged to `main` 2026-11-18; `#needs-flight`)
-- [[BL-B130]] — Whisper prompt over the 224-token cap fails loud, naming the dropped words (BL-17 follow-up)
+- [[BL-B130]] — Whisper prompt over the 224-token cap fails loud, naming the dropped words (BL-17 follow-up) (done 2026-12-17, `#needs-flight`; prompt fitted in tokens, IRSA letters go first)
 - [[BL-B131]] — Recording/bench phrase list generated from the rule files (BL-17 follow-up)
 - [[BL-B132]] — Readable cockpit args (lamps, gauges, rotor RPM) in the switch reference
 - [[BL-B133]] — Petrovich does not start talking while the player keys ICS or RADIO

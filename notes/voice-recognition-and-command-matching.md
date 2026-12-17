@@ -251,3 +251,11 @@
   picks the truck in front of the Shilka; ranking groups (IFF, believed danger, nearness) and
   then units inside the winner is what the pilot means by *"default to most dangerous target in
   the group"*.
+- **A prompt budget is in tokens, and whisper cuts the front, not the end** (`[[BL-B130]]`,
+  2026-12-17). A 200-word guard passed a 197-word, ~237-token prompt silently; whisper kept the
+  last 224 tokens and lost the framing sentence and "scan ahead" — the only "scan" in the list.
+  Spelling-alphabet words cost 2–3 tokens each, so one rule (`set_mark_snail`) tipped it over.
+  The word list is ordered by when a word was first added, so the oldest command words sit at the
+  front and are the first to go. Benched on the user's 252 clips: 236 → 240 correct, misses 6 → 3,
+  almost all in the scan family. Count with the model's own vocabulary (whisper.cpp tokenizes by
+  greedy longest match, no merges) and choose what to drop rather than letting the cut choose.
