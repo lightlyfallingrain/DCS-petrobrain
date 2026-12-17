@@ -9,20 +9,23 @@ Branch: `feature/bl-b171-short-fuzzy` · worktree `/Users/sg/Code/DCS-petrobrain
 
 | Segment | State | Outputs |
 |---|---|---|
-| 1 Goal/Arch/Plan align | done, awaiting user U1–U3 | alignment.md (goal CONCERNS → settled by plan; plan ALIGNED), plan.md |
+| 1 Goal/Arch/Plan align | done; U1–U3 answered → Amendment 1, re-checked ALIGNED | alignment.md, plan.md (Amendment 1) |
 | 2 Implement + review | not started | implementation.md, review.md |
 | 3 Perf + security | not started | performance.md, security.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Record the user's U1–U3 answers in `plan.md` ("Answered <date> (user, verbatim):"), then segment 2:
-Implementer, Stage 1 ("mark them") of `plan.md`.
+Segment 2 on the user's go: Implementer, Stage 1 ("mark them") of `plan.md`, stage order per
+Amendment 1 item 5 (1 them → 2 likely rules → 3 phrase sound + hour guess → 4 clarification → 5 match_step → 6 card).
 
 ## User decisions this session
-- (pending) U1 act on closest-sounding hour; U2 keep confirm for different-command ties; U3 bearing phrases out of the sound pass.
+- U1 yes (act on closest hour) — but user hears "develop a clock" as twelve → consonant-skeleton hour guess.
+- U2 "which one?" clarification, not confirm; "have controls" → plain say again.
+- U3 all digits from BL-B166 digit logic, run before this stage; "fly heading seven zero" → "say again heading".
+(Verbatim in plan.md Amendment 1.)
 
 ## Open questions for the user
-- U1–U3 in `plan.md`.
+- None.
 
 ## Things a resuming session would otherwise get wrong
 - **Corpus for Stage 3's gate**: every `disposition in (say_again, fallthrough, repair_ask_short)`

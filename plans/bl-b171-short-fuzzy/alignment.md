@@ -119,3 +119,27 @@ garbled phrase (U1); different-command ties (U2).
 
 ### Questions for the user
 - None beyond the plan's U1–U3.
+
+## Plan check — 2026-12-17 (Amendment 1)
+
+Inline self-check, as above.
+
+**Verdict:** ALIGNED
+
+| expectation | stage | status |
+|---|---|---|
+| E1 | 3 (hour guess) | met, and now on the hour the user hears — consonant skeleton gives "develop" → twelve (0.57 vs 0.40) |
+| E2 | 2 | met, unchanged |
+| E3 | 1 | met, unchanged |
+| E4 | 2, 3 | met; "fly heading seven zero" now pinned as "say again heading", not a scan |
+| E5 | 3, 4 | met; a tie now asks "Scan or report?" — one short answer, not a loop |
+| E6 | 2, 3 | met; existing exact-path confirms unchanged |
+| E7 | — | met |
+
+### Findings
+1. **One open question at a time** — lens: Crew sense. Four pending-question kinds now exist
+   (confirm, repair, target choice, clarification). Amendment 1 makes a new one clear the others
+   ("newest wins"); stated in the Co-moving table, to be tested, not assumed.
+
+### Questions for the user
+- None new. Assumed (main loop): ties on the old exact path keep today's confirm; only step-3 ties ask "which one?".

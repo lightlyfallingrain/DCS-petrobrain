@@ -163,7 +163,70 @@ None: the adapter is stateless and body-layer state machines are untouched (step
 ranked candidate scores and Stage 2's alignments are that data; keeping `_sound_phrase_match`'s
 ranking a separate pure function (not inlined) lets BL-B174 take its top-N directly.
 
+### Amendment 1 (2026-12-17) — numbers from digit logic first; "which one?" instead of confirm
+
+**User, verbatim:** *""fly heading seven zero" - is actually very close to correct form "fly heading
+0 7 0". Though it could also be 170 or 270. -> "say again heading"* / *U1 - yes. (Though, how does
+"develop a clock" sound like eleven o'clock? The way I've learned to pronounce it it's much closer to
+twelve o'clock. )* / *U2 - not confirm, but clarification request, which one? In "have controls"
+case just "say again".* / *U3 - all digits and digit matching from digit specific BL-B166 logic.
+Note that it must run before this matcher stage so the digits are already in."*
+
+**Why eleven came out (measured):** the BL-B166 sound key is a *respelling* — it compares letters,
+vowels included, so "develop" scores seven 0.50 / eleven 0.46 / twelve 0.33 on shared e-v-e-l
+letters. Compared as a **consonant skeleton with voiced/unvoiced merged** (d=t, v=f, b=p, g=k, z=s;
+vowels, h, w dropped), "develop" → `tflp` scores **twelve 0.57**, two 0.40, eight 0.40 — your ear.
+Same skeleton: delve/twelf → twelve 1.0, elven → eleven 1.0, tree → three, won → one. And "a clock"
+is the "o'clock": "develop · a · clock" ≈ "twelve · o' · clock", so the sound pass must not lose the
+"a" to filler stripping.
+
+**Changes:**
+
+1. **Stage 3 never derives a number from whole-phrase sound (U3).** Number positions are read by
+   BL-B166's step-1 logic, which runs first (it already does: `_match_rules`/`parse_clock` resolve
+   digits by sound before any phrase scoring). The sound pass scores only the **non-number** words;
+   phrases are grouped by template, the number position a slot (`scan <hour> o'clock`).
+   Bearing/heading phrases are therefore out of the sound pass entirely (U3 as recommended).
+2. **Multi-digit value incomplete → "say again <label>"**: "fly heading seven zero" is already a
+   `turn_heading` partial (label "heading", BL-B166 Q5 → `repair_ask_short`). Stage 3 never runs
+   when a partial exists, so it cannot turn it into a scan; pinned as a test.
+3. **Clock hour only — U1's guess, as step 3 after step 1:** when the command is clear (verb and
+   "o'clock"/"clock" anchored) and step 1 read no hour, the hour is the closest by **consonant
+   skeleton** among the command's own hours, if ≥ `HOUR_GUESS_MARGIN` (first cut 0.1) ahead of the
+   next; otherwise the short partial "say again clock". A single closed 1–12 value, read back
+   ("Scanning twelve o'clock") — unlike a heading, it cannot be "missing a digit". The skeleton is
+   a new function beside `sound_key`; the BL-B166 digit key is not changed (its floors were measured
+   on it).
+4. **U2 → "which one?" clarification, not a confirm**, for a step-3 near-tie between different
+   commands: *"Scan or report?"* naming each candidate's distinguishing word. Body-layer holds
+   `PendingClarification(candidates: [(token, slots, word)], expires_sim)`, shaped like BL-B168's
+   `PendingTargetChoice` and BL-B166's `PendingRepair` (window = heard + `REPAIR_HOLD_S`, reused). A
+   reply containing exactly one candidate's word (fuzzy ≥ `REPAIR_WORD_FLOOR`) acts that candidate;
+   anything else drops the hold and takes the normal path; expiry is silent. **When the
+   distinguishing words are pronouns** (I / you — "have controls"), no question: plain "say again"
+   (the user's case; "I" in a reply is ambiguous about whose seat). Ties on the existing exact path
+   (e.g. "ten twelve o'clock") keep today's confirm — out of this item's scope.
+   Wire: `MatchResult.alternatives: [{token, slots, word}]` (≤ 3) on an ambiguous step-3 result.
+5. Stage order now: 1 "them" → 2 likely rules → 3 phrase sound (template words only) + hour guess
+   → 4 clarification (body-layer) → 5 `match_step` log → 6 flight card.
+
+**Co-moving Fields (new, Stage 4):** `_pending_clarification` beside `_pending_confirmation`,
+`_pending_repair`, `_pending_target_choice`. Build by grep of their construction sites at
+implementation.
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `_pending_clarification` | internal | step-3 different-command tie (non-pronoun) | set; ask spoken; `expires_sim` from `busy_until_sim` after the ask |
+| `_pending_clarification` | external (pilot) | reply names one candidate | `None` before the handler runs; that candidate dispatched through `classify_response` |
+| `_pending_clarification` | external | any other command / addressed / "disregard" | `None`; transcript takes today's path |
+| `_pending_clarification` | internal | expiry (lazy, next transcript) | `None`; no speech |
+| `_pending_repair`, `_pending_target_choice`, `_pending_confirmation` | internal | clarification opened | each `None` — one open question at a time, newest wins |
+| `_pending_clarification` | external | pilot "say again" | ask repeated, window restarted (BL-B157 pattern) |
+
 ### Decisions Requiring User Input
+
+**Answered 2026-12-17 (user, verbatim):** see Amendment 1 — U1 yes; U2 clarification ("which
+one?"), "have controls" → say again; U3 all digits from BL-B166 digit logic, run before this stage.
 
 - **U1: Clear command, number only from the sound of the whole phrase ("and develop a clock" →
   closest-sounding hour, eleven): act on it and read it back** — recommend: yes; why: scan is cheap,
