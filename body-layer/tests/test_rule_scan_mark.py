@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import io
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 
+from belief.ai_pilot_wheel import ParkedFlightState
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
+from belief.flight_authority import FlightAuthorityState
 from perception.geometry import GeoPosition
 from rules.actions import ACTION_NAMESPACES, ActionContext, MarkActionOps
 from rules.engine import RuleSet, run_rule
@@ -62,10 +65,18 @@ def _mark(altitude: float | None) -> dict[str, object]:
     }
 
 
+def _observ_ready(console: CrewConsole) -> None:
+    console.sight_phase_is_sighting = True
+    console.sight_aligned = True
+
+
 def _run(
-    marks: dict[int, dict[str, object]], slots: dict[str, Any]
+    marks: dict[int, dict[str, object]],
+    slots: dict[str, Any],
+    setup: Callable[[CrewConsole], None] = _observ_ready,
 ) -> tuple[list[str], _Console]:
     console = _Console()
+    setup(console)
     ctx = ActionContext(
         console=console,
         mark_ops=_mark_ops(marks),
@@ -117,3 +128,49 @@ def test_scan_mark_radius_out_of_range(radius: int) -> None:
     lines, console = _run({3: _mark(10.0)}, {"index": 3, "radius": radius})
     assert lines == ["unable, radius out of range."]
     assert console.scans == []
+
+
+# -- `[[BL-B169]]`: "Recommend observ on." with OBSERV off --------------------
+
+
+def _observ_off(console: CrewConsole) -> None:
+    pass
+
+
+def _observ_commanded(console: CrewConsole) -> None:
+    console.observ_transition = "on"
+
+
+def _player_in_operator_seat(console: CrewConsole) -> None:
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+
+def _petrovich_flying(console: CrewConsole) -> None:
+    console.flight_authority_state = FlightAuthorityState(fd_mode="m2")
+
+
+def test_scan_mark_observ_off_recommends_observ_on() -> None:
+    lines, console = _run({3: _mark(312.6)}, {"index": 3}, _observ_off)
+    assert lines == ["scanning mark 3. Recommend observ on."]
+    assert len(console.scans) == 1
+    # A recommendation, not a question: nothing waits for yes/no.
+    assert console._pending_confirmation is None
+
+
+def test_scan_mark_observ_aligning_no_recommendation() -> None:
+    lines, _ = _run({3: _mark(312.6)}, {"index": 3}, _observ_commanded)
+    assert lines == ["scanning mark 3."]
+
+
+@pytest.mark.parametrize("setup", [_player_in_operator_seat, _petrovich_flying])
+def test_scan_mark_no_recommendation_where_observ_cannot_help(
+    setup: Callable[[CrewConsole], None],
+) -> None:
+    lines, console = _run({3: _mark(312.6)}, {"index": 3}, setup)
+    assert lines == ["scanning mark 3."]
+    assert len(console.scans) == 1
+
+
+def test_scan_mark_height_unknown_never_recommends() -> None:
+    lines, _ = _run({3: _mark(None)}, {"index": 3}, _observ_off)
+    assert lines == ["unable, mark 3 height not known yet."]
