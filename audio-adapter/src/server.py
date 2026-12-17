@@ -459,6 +459,8 @@ def _make_handler(
                     addressed=match.addressed,
                     partial=match.partial,
                     continuations=match.continuations,
+                    match_step=match.match_step,
+                    alternatives=match.alternatives,
                     # `plans/set-mark/plan.md` Stage 3 -- already parsed
                     # above for the latency log; now also carried onto
                     # the row itself (`TranscriptEvent.t_ptt_release_wall`'s
@@ -527,6 +529,8 @@ def _make_handler(
                     addressed=match.addressed,
                     partial=match.partial,
                     continuations=match.continuations,
+                    match_step=match.match_step,
+                    alternatives=match.alternatives,
                 )
             )
             logger.info("debug say: %r -> %s", text, match.token)

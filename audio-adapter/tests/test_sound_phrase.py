@@ -26,6 +26,7 @@ from rule_patterns import (
     CompiledRule,
     parse_pattern,
 )
+from transcript_queue import TranscriptEvent
 from vocabulary import consonant_skeleton
 
 
@@ -171,3 +172,34 @@ def test_cost_on_the_miss_path() -> None:
     for _ in range(20):
         match_transcript("and develop a clock over the ridge line now", RULES)
     assert (time.perf_counter() - start) / 20 < 0.05
+
+
+def test_wire_row_carries_step_and_alternatives() -> None:
+    result = match_transcript("have controls", RULES)
+    row = TranscriptEvent(
+        transcript="have controls",
+        confidence=0.9,
+        token=result.token,
+        match_ratio=result.match_ratio,
+        verb_anchored=result.verb_anchored,
+        ambiguous=result.ambiguous,
+        t_wall=0.0,
+        match_step=result.match_step,
+        alternatives=result.alternatives,
+    ).to_dict()
+    assert row["match_step"] == "likely"
+    assert {a["word"] for a in row["alternatives"]} == {"i", "you"}
+
+
+def test_wire_row_omits_unset_fields() -> None:
+    row = TranscriptEvent(
+        transcript="x",
+        confidence=0.9,
+        token=None,
+        match_ratio=0.0,
+        verb_anchored=False,
+        ambiguous=False,
+        t_wall=0.0,
+    ).to_dict()
+    assert "match_step" not in row
+    assert "alternatives" not in row
