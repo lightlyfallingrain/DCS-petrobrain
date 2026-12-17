@@ -74,6 +74,7 @@ from urllib.parse import urlparse
 
 from decider import Decider
 from job import Job, JobSlot, ReplyQueue
+from template_pick import PICK_DECIDE_TIMEOUT_S, TEMPLATE_PICK_MODE, StubTemplatePicker
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +161,8 @@ def _make_handler(
     job_slot: JobSlot,
     reply_queue: ReplyQueue,
     decide_timeout_s: float,
+    picker: Decider,
+    pick_slot: JobSlot,
 ) -> type[BaseHTTPRequestHandler]:
     class BrainRequestHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -236,16 +239,22 @@ def _make_handler(
                 return
 
             job = Job(utterance_id=utterance_id, payload=data)
-            generation = job_slot.submit(job)
+            # `[[BL-B174]]` D5: a step-4 pick has its own slot and decider,
+            # so it never supersedes (or is superseded by) a brain turn.
+            if data.get("mode") == TEMPLATE_PICK_MODE:
+                run_decider, slot, timeout_s = picker, pick_slot, PICK_DECIDE_TIMEOUT_S
+            else:
+                run_decider, slot, timeout_s = decider, job_slot, decide_timeout_s
+            generation = slot.submit(job)
             worker = threading.Thread(
                 target=_run_job,
                 args=(
-                    decider,
+                    run_decider,
                     job,
                     generation,
-                    job_slot,
+                    slot,
                     reply_queue,
-                    decide_timeout_s,
+                    timeout_s,
                 ),
                 daemon=True,
             )
@@ -281,8 +290,11 @@ class BrainLayerServer:
         job_slot: JobSlot | None = None,
         reply_queue: ReplyQueue | None = None,
         decide_timeout_s: float = DEFAULT_DECIDE_TIMEOUT_S,
+        picker: Decider | None = None,
     ) -> None:
         self._decider = decider
+        self._picker: Decider = picker if picker is not None else StubTemplatePicker()
+        self._pick_slot = JobSlot()
         self._host = host
         self._port = port
         self._job_slot = job_slot if job_slot is not None else JobSlot()
@@ -318,6 +330,8 @@ class BrainLayerServer:
                 self._job_slot,
                 self._reply_queue,
                 self._decide_timeout_s,
+                self._picker,
+                self._pick_slot,
             ),
         )
         logger.info("brain-layer listening on %s:%d", self._host, self.port)

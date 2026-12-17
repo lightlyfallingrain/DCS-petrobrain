@@ -107,6 +107,11 @@ class OllamaClient:
 
     base_url: str = "http://127.0.0.1:11434"
     timeout_s: float = DEFAULT_TIMEOUT_S
+    #: Ollama's own `keep_alive` on `generate` requests (`"60m"`): how long
+    #: the model stays loaded after the call. `None` sends nothing (Ollama's
+    #: default, 5 min). `[[BL-B174]]`: a cold load measured 9.7 s against a
+    #: 1.5 s pick budget, and picks come minutes apart.
+    keep_alive: str | None = None
 
     def _post_json(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         """Shared request/response handling for every endpoint this
@@ -180,6 +185,7 @@ class OllamaClient:
                 "prompt": prompt,
                 "stream": False,
                 "options": {"num_ctx": num_ctx, "num_predict": num_predict},
+                **({"keep_alive": self.keep_alive} if self.keep_alive else {}),
             },
         )
         if not isinstance(result.get("response"), str):
