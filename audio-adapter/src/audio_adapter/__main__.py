@@ -40,6 +40,11 @@ and the whisper prompt (when `--whisper-model` is given) is rebuilt from
 the active rule set's own words on every recognition, via a *provider*
 callable rather than a fixed string computed once at startup.
 
+**Clip log** (`[[BL-B175]]` D, testing aid): with `--whisper-model`, every
+recognised clip is kept as a WAV plus a `clips.jsonl` row in
+`audio-adapter/logs/clips-<stamp>/` (`clip_log.py`); `--no-clip-log` turns
+it off.
+
 Usage: python -m audio_adapter [--host HOST] [--port PORT] [--target local]
        [--piper-url URL] [--piper-voice VOICE] [--whisper-model PATH]
        [--whisper-binary NAME]
@@ -51,7 +56,9 @@ from __future__ import annotations
 import argparse
 import logging
 from pathlib import Path
+from typing import Any
 
+from clip_log import ClipLogWriter
 from latency_log import LatencyLogWriter
 from local_playback import make_local_sink
 from rule_patterns import CachedRulePromptProvider, RuleRegistry
@@ -62,6 +69,10 @@ from vocabulary import to_prompt
 from whisper_prompt import RulePromptFitter, WhisperTokenCounter
 
 logger = logging.getLogger(__name__)
+
+#: `--clip-log`'s default: `audio-adapter/logs`, resolved from this file so
+#: it does not depend on the directory the adapter is started from.
+DEFAULT_CLIP_LOG_DIR = Path(__file__).resolve().parents[2] / "logs"
 
 
 def main() -> None:
@@ -149,6 +160,23 @@ def main() -> None:
             "tools/join_voice_latency.py. Omitted (default): a true no-op."
         ),
     )
+    parser.add_argument(
+        "--clip-log",
+        type=Path,
+        default=DEFAULT_CLIP_LOG_DIR,
+        help=(
+            "testing aid ([[BL-B175]] D): keep every recognised clip as a WAV "
+            "plus a clips.jsonl row (transcript, match, the whisper prompt it "
+            "was decoded with) in DIR/clips-<stamp>/, one directory per run. "
+            "On by default when --whisper-model is given; default DIR is "
+            "audio-adapter/logs (git-ignored)."
+        ),
+    )
+    parser.add_argument(
+        "--no-clip-log",
+        action="store_true",
+        help="do not keep recognised clips (turns --clip-log off)",
+    )
     args = parser.parse_args()
 
     if args.target == "aircraft-layer" and args.aircraft_layer_url is None:
@@ -213,6 +241,25 @@ def main() -> None:
         LatencyLogWriter(args.latency_log) if args.latency_log is not None else None
     )
 
+    clip_log = (
+        ClipLogWriter(args.clip_log)
+        if stt_engine is not None and not args.no_clip_log
+        else None
+    )
+    if clip_log is not None:
+        logger.info("keeping recognised clips in %s", clip_log.directory)
+
+    def _prompt_info() -> dict[str, Any]:
+        info: dict[str, Any] = {
+            "prompt": rule_prompt_provider(),
+            "rules_version": rule_registry.version,
+        }
+        if fitter is not None and fitter.last is not None:
+            info["prompt_tokens"] = fitter.last.tokens
+            info["prompt_removed"] = list(fitter.last.removed)
+            info["prompt_truncated"] = list(fitter.last.truncated)
+        return info
+
     server = TTSAdapterServer(
         engine,
         sink,
@@ -223,6 +270,8 @@ def main() -> None:
         rule_registry=rule_registry,
         debug_api=args.debug_api,
         prompt_truncation=_prompt_truncation if fitter is not None else None,
+        clip_log=clip_log,
+        prompt_info=_prompt_info,
     )
     server.open()
     logger.info(
