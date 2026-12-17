@@ -76,7 +76,7 @@ sibling follows.
 - [[MI-B11]] — filed 2026-12-15: no read timeout on the MI service socket; a stalled client holds a thread (same as [[RC-B9]])
 - [[MI-B12]] — **done 2026-12-16 (9f83cac5)** `#needs-flight` — filed 2026-12-15: waypoint numbers on the drawn FPL route (deferred from [[MI-B10]] U1); widened to allied flight/ground tags
 - [[MI-B13]] — **done 2026-12-15 (7067776a)** `#needs-flight` — filed 2026-12-15: "Draw on map" for Allied operations, allied flights and friendly ground
-- [[MI-B14]] — filed 2026-12-17: **bug** — brief page says "no mission has started yet" when MI already has the mission stored (body-layer skips the PUT); fix: send the key every mission start
+- [[MI-B14]] — **done 2026-12-17** `#needs-flight` (desk check) — filed 2026-12-17: **bug** — brief page says "no mission has started yet" when MI already has the mission stored (body-layer skips the PUT); fix: send the key every mission start
 
 `MI-6` was the last planned Mission Interpreter stage per the parent plan's own stage list. The
 two sections below are orientation narrative rather than entries, and are kept here verbatim: the
