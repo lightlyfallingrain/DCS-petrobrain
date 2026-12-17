@@ -9,15 +9,14 @@ Branch: `feature/bl-b166-command-repair` · worktree `/Users/sg/Code/DCS-petrobr
 
 | Segment | State | Outputs |
 |---|---|---|
-| 1 Goal/Arch/Plan align | done, waiting on user (U1–U4, diagram review) | alignment.md (goal check + plan check), plan.md |
+| 1 Goal/Arch/Plan align | done 2026-12-17, all U answered | alignment.md (goal check + plan check), plan.md |
 | 2 Implement/Debug + review | not started | implementation.md, review.md |
 | 3 Perf + security | not started | performance.md, security.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Record the user's answers to U1–U4 in `plan.md` ("Decisions Requiring User Input", an
-`**Answered <date> (user, verbatim):**` line) and amend the plan if any differs from the
-recommendation; then segment 2: Implementer role, Stage 1 (audio-adapter aligner), per `plan.md`.
+Segment 2 (on the user's go): Implementer role, **Stage 0** (Amendment 1, fuzzy digits in
+audio-adapter), then Stages 1–3, per `plan.md`; Reviewer loop inside the segment.
 
 ## User decisions this session
 - Goal check Q1–Q5 answered before this session's architect pass (in `alignment.md`).
@@ -26,8 +25,8 @@ recommendation; then segment 2: Implementer role, Stage 1 (audio-adapter aligner
   also drop only the hold. All recorded verbatim in `plan.md`.
 
 ## Open questions for the user
-- U2 re-ask cap 3: user asked for an example; given 2026-12-17, answer pending.
-- Amendment 1 assumption: fuzzy digits apply to flight commands too (stated, not yet confirmed).
+- None. U2 = 2 asks max; fuzzy digits everywhere a digit is expected; long-command matching is
+  generic, not mark-specific (all verbatim in `plan.md`).
 - Diagram review artifact: https://claude.ai/artifact/XkpS59JZao1FoCtsMbCmgA (throwaway).
 
 ## Things a resuming session would otherwise get wrong

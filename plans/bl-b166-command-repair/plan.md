@@ -91,7 +91,7 @@ stateDiagram-v2
   Idle --> Idle: partial of a short rule / "say again heading" (no hold)
   Held --> Act: reply completes it (merge)
   Held --> Held: reply fills some, still missing / ask for what is left
-  Held --> Held: unrecognised reply or noise / re-ask (cap REPAIR_MAX_ASKS)
+  Held --> Held: unrecognised reply or noise / re-ask (cap REPAIR_MAX_ASKS = 2)
   Held --> Held: pilot "say again" / repeat ask, window restarts
   Held --> Held: same rule half-heard again / merge two attempts, ask again
   Held --> Idle: different command or "Petrovich, ..." / drop hold, handle it normally
@@ -192,7 +192,7 @@ the guess is only about fixed words, and the readback is the ordinary "mark N".
 2. `belief/voice_repair.py` (pure): `choose_continuation(pending, continuations) -> merged | None |
    AMBIGUOUS`, `missing_after(...)`. Tunables (`tuning.real`, bounds, `#:`): `REPAIR_HOLD_S` 10
    (3–30, user number), `REPAIR_HEARD_BUFFER_S` 1.5 (0–5, first cut over the uncalibrated
-   `SPEECH_RATE_WPS` estimate), `REPAIR_MAX_ASKS` 3 (1–6, first cut). `NEVER_GUESS_TOKENS` here.
+   `SPEECH_RATE_WPS` estimate), `REPAIR_MAX_ASKS` 2 (1–4, user U2). `NEVER_GUESS_TOKENS` here.
 3. `crew_console.handle_transcript`: after the confirm and late-answer blocks, before
    `classify_response`:
    - pending and expired → drop silently, continue as a fresh transcript (Q3);
@@ -291,6 +291,14 @@ Measured (difflib char ratio, the matcher's own measure): `tree`→three 0.89, `
 U3 - yes / U4 - yes, also "disregard""* — U1 yes with Amendment 1; U3 yes; U4 yes, and
 "disregard"/"never mind" (`cancel_nevermind`) also drop only the hold, never anything else; U2
 pending an example.
+
+**Answered 2026-12-17 (user, verbatim), after the example:** *"3 is too many. max 2. This is the
+reason for the fuzzy matching, this kind of multiple say-again must be rare. / fuzzy digits, yes
+everywhere a digit is expected. / Similarly, long command matching is not about marks only, they
+are just the example at hand."* — **U2: `REPAIR_MAX_ASKS` = 2** (bounds 1–4). Amendment 1's scope
+confirmed: every digit position. Holdability and likely-template matching are **generic** — derived
+from any rule's pattern (U3), never keyed on mark tokens; Stage 1–3 tests include a synthetic
+non-mark long rule so nothing set-mark-specific creeps into the code.
 
 - **U1: A likely-template match (fixed words mis-heard, values exact) acts like an exact one —
   same bands, ordinary "mark N" readback.** — recommend: yes; why: values are as strict as an exact
