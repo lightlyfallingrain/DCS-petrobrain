@@ -35,3 +35,5 @@ than 12 digits is not a digit word (no command takes one), which also closes the
 
 ### Verdict
 APPROVED — no blocking finding; L1 awaits the user's choice.
+
+**L1 answered 2026-12-17 (user, verbatim):** *"L1 - a"* — accepted as is; no change.
