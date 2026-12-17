@@ -63,6 +63,12 @@ def test_explicit_poll_hz_flag_is_parsed() -> None:
     assert args.poll_hz == 12.5
 
 
+def test_normalize_is_on_by_default_and_can_be_turned_off() -> None:
+    assert _build_parser().parse_args(["--ptt", "dcs"]).normalize is True
+    args = _build_parser().parse_args(["--ptt", "dcs", "--no-normalize"])
+    assert args.normalize is False
+
+
 def test_rec_marker_survives_a_cp1252_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
     """Windows Python writing to a pipe defaults to cp1252; "●" crashed it."""
     raw = io.BytesIO()

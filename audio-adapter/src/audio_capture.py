@@ -28,6 +28,7 @@ from __future__ import annotations
 import array
 import contextlib
 import io
+import math
 import os
 import shutil
 import subprocess
@@ -92,6 +93,24 @@ DEFAULT_MIN_CLIP_S = 0.35
 #: value `tools/record_corpus.py` calibrated against real clips.
 DEFAULT_MIN_PEAK = 0.05
 
+#: Peak-normalization target (0-1), about -3 dBFS. **Measured reason**
+#: (2026-12-17): the user's 700 corpus clips peak at a median 0.13-0.16
+#: with speech RMS near -40 dBFS, about 20 dB quieter than normal speech,
+#: with the Windows mic level already at maximum -- and in flight the user
+#: speaks quieter still. Benching whisper small.en over the 252-clip raw
+#: corpus as recorded against the same clips normalized to this target:
+#: prompted accuracy 94.8% -> 95.6%, and the lowest confidence of a
+#: correctly heard clip 0.44 -> 0.60, the part that matters for the
+#: say-again bands. Per-clip normalization rather than a fixed gain: a few
+#: clips already reach full scale, and a fixed gain would clip them.
+NORMALIZE_TARGET_PEAK = 0.7
+
+#: Ceiling on normalization gain, in dB (x31.6). The gate already rejects
+#: raw peaks under `DEFAULT_MIN_PEAK` (which needs at most ~+23 dB), so
+#: this binds only when `--min-peak` is lowered: it stops a near-silent
+#: clip of headset hiss being blown up into a full-scale one.
+MAX_NORMALIZE_GAIN_DB = 30.0
+
 
 class CaptureError(RuntimeError):
     """Raised when capture itself fails -- sox missing, device refused,
@@ -139,11 +158,17 @@ def input_args(driver: str | None, device: str | None) -> list[str]:
 
 @dataclass(frozen=True)
 class Clip:
-    """One recorded utterance: the WAV bytes and how long it ran."""
+    """One recorded utterance: the WAV bytes and how long it ran.
+
+    `peak` is always the level **as captured**, before any normalization,
+    so the gate judges what the microphone actually delivered; `gain_db`
+    is what normalization then applied to `wav` (0.0 when it was off).
+    """
 
     wav: bytes
     duration_s: float
     peak: float
+    gain_db: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -228,6 +253,44 @@ def wav_peak_and_duration(wav: bytes) -> tuple[float, float]:
     return (peak, duration_s)
 
 
+def normalize_wav(
+    wav: bytes,
+    target_peak: float = NORMALIZE_TARGET_PEAK,
+    max_gain_db: float = MAX_NORMALIZE_GAIN_DB,
+) -> tuple[bytes, float]:
+    """`(wav, gain_db)`: 16-bit PCM WAV scaled so its peak is `target_peak`.
+
+    Gain only, never attenuation: a clip already at or above the target
+    is returned unchanged with 0.0 dB. Silent or non-16-bit audio is also
+    returned unchanged, for the same reason `wav_peak_and_duration`
+    refuses to guess at it. The gain is capped at `max_gain_db`. Stdlib
+    only, like the peak measurement, and for the same hot-path reason.
+    """
+    with contextlib.closing(wave.open(io.BytesIO(wav), "rb")) as reader:
+        params = reader.getparams()
+        raw = reader.readframes(reader.getnframes())
+    if params.sampwidth != 2 or not raw:
+        return (wav, 0.0)
+    samples = array.array("h")
+    samples.frombytes(raw[: len(raw) - (len(raw) % 2)])
+    if not samples:
+        return (wav, 0.0)
+    peak = max(abs(int(sample)) for sample in samples) / 32768.0
+    if peak <= 0.0 or peak >= target_peak:
+        return (wav, 0.0)
+    factor = min(target_peak / peak, 10.0 ** (max_gain_db / 20.0))
+    # The clamp is belt-and-braces: target_peak < 1 and the factor is
+    # derived from the true peak, so no sample can overflow int16.
+    scaled = array.array(
+        "h", (max(-32768, min(32767, round(s * factor))) for s in samples)
+    )
+    out = io.BytesIO()
+    with contextlib.closing(wave.open(out, "wb")) as writer:
+        writer.setparams(params)
+        writer.writeframes(scaled.tobytes())
+    return (out.getvalue(), 20.0 * math.log10(factor))
+
+
 class SoxRecorder:
     """Records one clip per press, start to release, via `sox`.
 
@@ -248,11 +311,13 @@ class SoxRecorder:
         device: str | None = None,
         max_clip_s: float = DEFAULT_MAX_CLIP_S,
         sox_binary: str = DEFAULT_SOX_BINARY,
+        normalize: bool = True,
     ) -> None:
         self._driver = driver
         self._device = device
         self._max_clip_s = max_clip_s
         self._sox_binary = sox_binary
+        self._normalize = normalize
         self._process: subprocess.Popen[bytes] | None = None
         self._path: Path | None = None
         self._started_at = 0.0
@@ -331,7 +396,10 @@ class SoxRecorder:
                 process.stderr.close()
             path.unlink(missing_ok=True)
         peak, duration_s = wav_peak_and_duration(wav)
-        return Clip(wav=wav, duration_s=duration_s, peak=peak)
+        gain_db = 0.0
+        if self._normalize:
+            wav, gain_db = normalize_wav(wav)
+        return Clip(wav=wav, duration_s=duration_s, peak=peak, gain_db=gain_db)
 
     def abort(self) -> None:
         """Stop and discard, for shutdown paths that want no clip."""

@@ -19,12 +19,15 @@ import wave
 import pytest
 
 from audio_capture import (
+    MAX_NORMALIZE_GAIN_DB,
+    NORMALIZE_TARGET_PEAK,
     SAMPLE_RATE,
     CaptureError,
     Clip,
     ClipGate,
     SoxRecorder,
     input_args,
+    normalize_wav,
     sox_available,
     wav_peak_and_duration,
 )
@@ -67,6 +70,39 @@ def test_silence_reads_as_zero_peak() -> None:
     peak, duration = wav_peak_and_duration(make_wav(duration_s=0.8, amplitude=0.0))
     assert peak == 0.0
     assert 0.79 < duration < 0.81
+
+
+def test_normalize_raises_a_quiet_clip_to_the_target_peak() -> None:
+    """The user's real clips peak around 0.14; that is the case to fix."""
+    wav = make_wav(duration_s=0.5, amplitude=0.14)
+    out, gain_db = normalize_wav(wav)
+    peak, duration = wav_peak_and_duration(out)
+    assert abs(peak - NORMALIZE_TARGET_PEAK) < 0.01
+    assert 13.5 < gain_db < 14.5  # 20*log10(0.7/0.14) ~= 14.0 dB
+    assert 0.49 < duration < 0.51
+
+
+def test_normalize_never_attenuates_a_loud_clip() -> None:
+    wav = make_wav(duration_s=0.5, amplitude=0.95)
+    out, gain_db = normalize_wav(wav)
+    assert out == wav
+    assert gain_db == 0.0
+
+
+def test_normalize_leaves_silence_alone() -> None:
+    wav = make_wav(duration_s=0.5, amplitude=0.0)
+    out, gain_db = normalize_wav(wav)
+    assert out == wav
+    assert gain_db == 0.0
+
+
+def test_normalize_gain_is_capped() -> None:
+    """Near-silent hiss must not be blown up to full scale."""
+    wav = make_wav(duration_s=0.5, amplitude=0.001)
+    out, gain_db = normalize_wav(wav)
+    peak, _ = wav_peak_and_duration(out)
+    assert gain_db == pytest.approx(MAX_NORMALIZE_GAIN_DB)
+    assert peak < 0.05
 
 
 def test_gate_accepts_an_ordinary_utterance() -> None:

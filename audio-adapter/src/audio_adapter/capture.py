@@ -128,6 +128,16 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-clip-s", type=float, default=DEFAULT_MIN_CLIP_S)
     parser.add_argument("--min-peak", type=float, default=DEFAULT_MIN_PEAK)
     parser.add_argument(
+        "--normalize",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "raise each clip's peak to about -3 dBFS before sending it "
+            "(on by default; --no-normalize sends the clip as captured). "
+            "The --min-peak gate always judges the level as captured."
+        ),
+    )
+    parser.add_argument(
         "--poll-hz",
         type=float,
         default=None,
@@ -202,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
         device=args.input_device,
         max_clip_s=args.max_clip_s,
         sox_binary=args.sox_binary,
+        normalize=args.normalize,
     )
     gate = ClipGate(min_duration_s=args.min_clip_s, min_peak=args.min_peak)
     client = TranscribeClient(args.adapter_url)

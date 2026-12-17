@@ -250,6 +250,7 @@ button 7 is DCS's `JOY_BTN8`.
 | `--input-device` | system default | sox input device, index or name substring. **The system default is rarely the headset** |
 | `--input-driver` | `waveaudio` on Windows | sox input driver |
 | `--min-clip-s` / `--max-clip-s` / `--min-peak` / `--tail-s` | see `--help` | the clip gate — too short or too quiet is dropped before it is sent |
+| `--normalize` / `--no-normalize` | on | raises each clip's peak to about −3 dBFS (at most +30 dB) before sending; the gate still judges the level as captured. The console shows `peak 0.14, +14 dB` per clip |
 | `--poll-hz` | 30 for `dcs`, 60 otherwise | talk-control poll rate |
 
 ## 4. Check it end to end
