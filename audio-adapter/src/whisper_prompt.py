@@ -13,8 +13,11 @@ Two pieces:
   does -- the GPT-2 pre-split regex, then a greedy longest match against the
   model's vocabulary -- with the vocabulary read from the ggml model file the
   adapter already runs with (`--whisper-model`), so no tokenizer dependency.
-  whisper.cpp does not apply BPE merges, so greedy longest match is its actual
-  algorithm, not an approximation of it.
+  whisper.cpp applies no BPE merges -- greedy longest match is its own
+  algorithm (from its `tokenize()` source, read from memory: the source is not
+  vendored here). The 252-clip bench on 2026-12-17 agreed with the count:
+  fitting under it recovered the dropped "scan" bias
+  (`plans/whisper-prompt-cap/debug.md`).
 - `fit_prompt` builds the prompt and, when it is over budget, leaves out
   `EXPENDABLE_WORDS` (the IRSA alphabet -- general English whisper already
   knows) most-tokens-first until it fits. If it is still over budget with all
@@ -33,7 +36,7 @@ import struct
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import BinaryIO, Final
 
 from rule_patterns import NAMED_WORD_SETS
 from vocabulary import to_prompt
@@ -122,9 +125,8 @@ class WhisperTokenCounter:
         return n
 
 
-def _read(f: object, n: int) -> bytes:
-    data = f.read(n)  # type: ignore[attr-defined]
-    assert isinstance(data, bytes)
+def _read(f: BinaryIO, n: int) -> bytes:
+    data = f.read(n)
     if len(data) != n:
         raise WhisperModelError("model file ended early")
     return data
