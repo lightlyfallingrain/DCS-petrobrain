@@ -93,7 +93,10 @@ from dataclasses import dataclass, replace
 from rule_patterns import (
     _DIGIT_WORD_HOMOPHONES,
     CompiledRule,
+    continuation_matches,
+    likely_match,
     match_rule_with_ratio,
+    partial_match,
     rule_anchor_words,
 )
 from vocabulary import (
@@ -540,6 +543,14 @@ class MatchResult:
     #: word" case -- those two are both `verb_anchored=False` but only one
     #: of them is addressed.
     addressed: bool = False
+    #: `[[BL-B166]]` -- `rule_patterns.partial_match`: a command whose
+    #: fixed words were all heard but a value was not (what was kept, what
+    #: is missing, how to ask for it). Only when nothing resolved.
+    partial: Mapping[str, object] | None = None
+    #: `[[BL-B166]]` -- `rule_patterns.continuation_matches`: every way this
+    #: transcript could be part of a long command, for body-layer to merge
+    #: into a command it is holding. Only when no rule matched as heard.
+    continuations: tuple[Mapping[str, object], ...] = ()
 
 
 def opens_with_wake_word(words: list[str]) -> bool:
@@ -609,6 +620,14 @@ def _match_rules(
         if result is not None:
             slots, ratio, word_set_ambiguous = result
             matches.append((rule, slots, ratio, word_set_ambiguous))
+    if not matches:
+        # `[[BL-B166]]` Stage 1: no rule matched as heard, so try each long
+        # rule as its *likely* template -- fixed words may be mis-heard,
+        # values may not. The same tie-break below applies.
+        for rule in rules:
+            likely = likely_match(rule, words)
+            if likely is not None:
+                matches.append((rule, likely.slots, likely.ratio, likely.ambiguous))
     if not matches:
         return None
     matches.sort(key=lambda m: (-m[2], m[0].id))
@@ -1096,6 +1115,35 @@ def _where_slot_count(slots: dict[str, int | str]) -> int:
 
 
 def match_transcript(
+    text: str,
+    rules: tuple[CompiledRule, ...] | None = None,
+    anchor_words: frozenset[str] | None = None,
+) -> MatchResult:
+    """`_match_transcript_core` plus `[[BL-B166]]`'s repair fields: a
+    `partial` when nothing resolved, and `continuations` whenever no rule
+    matched exactly as heard (a reply to "say again <part>" may also read
+    as some legacy command; body-layer decides which it is)."""
+    result = _match_transcript_core(text, rules, anchor_words)
+    if not rules or result.addressed:
+        return result
+    words = strip_filler(
+        normalize_for_match(text), preserve=_RULE_FILLER_PRESERVE
+    ).split()
+    if not words or any(match_rule_with_ratio(rule, words) for rule in rules):
+        return result
+    continuations = tuple(continuation_matches(rules, words))
+    partial = partial_match(rules, words) if result.token is None else None
+    if partial is None and not continuations:
+        return result
+    return replace(
+        result,
+        partial=partial,
+        continuations=continuations,
+        verb_anchored=result.verb_anchored or partial is not None,
+    )
+
+
+def _match_transcript_core(
     text: str,
     rules: tuple[CompiledRule, ...] | None = None,
     anchor_words: frozenset[str] | None = None,

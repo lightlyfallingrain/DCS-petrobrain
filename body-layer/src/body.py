@@ -135,6 +135,7 @@ from typing import Any, Final, Literal, TextIO, cast
 
 import tuning
 from aircraft_client import AircraftLayerClient, AircraftLayerError
+from belief import voice_repair
 from belief.ai_pilot_wheel import (
     CBTM_BREAK_ACTIONS,
     AiPilotWheelGoal,
@@ -6276,6 +6277,140 @@ def _is_valid_slot_value(value: object) -> bool:
     return _is_bounded_slot_dict(value)
 
 
+#: `[[BL-B166]]` wire bounds for `partial`/`continuations` -- far above
+#: what a real command produces; a row past them is treated as malformed.
+_REPAIR_MAX_ITEMS = 64
+_REPAIR_MAX_TEXT = 64
+
+
+def _short_str(value: object) -> str | None:
+    if isinstance(value, str) and 0 < len(value) <= _REPAIR_MAX_TEXT:
+        return value
+    return None
+
+
+def _str_tuple(
+    value: object, max_items: int = _REPAIR_MAX_ITEMS
+) -> tuple[str, ...] | None:
+    if not isinstance(value, list) or len(value) > max_items:
+        return None
+    items = tuple(_short_str(item) for item in value)
+    if any(item is None for item in items):
+        return None
+    return tuple(item for item in items if item is not None)
+
+
+def _scalar_slots(value: object) -> dict[str, int | str] | None:
+    """Repair slots: `int`/`str` only (no held command carries a union
+    slot), bounded keys and text."""
+    if not isinstance(value, dict) or len(value) > _REPAIR_MAX_ITEMS:
+        return None
+    slots: dict[str, int | str] = {}
+    for key, inner in value.items():
+        if _short_str(key) is None or isinstance(inner, bool):
+            return None
+        if not isinstance(inner, (int, str)) or (
+            isinstance(inner, str) and _short_str(inner) is None
+        ):
+            return None
+        slots[key] = inner
+    return slots
+
+
+def _parse_partial(raw: object) -> voice_repair.Partial | None:
+    """`[[BL-B166]]` -- a malformed `partial` is dropped (the transcript is
+    still handled as if none came), never trusted in part."""
+    if not isinstance(raw, dict):
+        return None
+    rule = _short_str(raw.get("rule"))
+    holdable = raw.get("holdable")
+    missing = _str_tuple(raw.get("missing"))
+    held = _scalar_slots(raw.get("held"))
+    label = _short_str(raw.get("label"))
+    garbled = _str_tuple(raw.get("garbled", []))
+    lead_raw = raw.get("lead")
+    if (
+        rule is None
+        or not isinstance(holdable, bool)
+        or not missing
+        or held is None
+        or label is None
+        or garbled is None
+        or not isinstance(lead_raw, list)
+        or len(lead_raw) > _REPAIR_MAX_ITEMS
+    ):
+        return None
+    lead: list[voice_repair.LeadItem] = []
+    for item in lead_raw:
+        if not isinstance(item, dict):
+            return None
+        kind = item.get("kind")
+        text = _short_str(item.get("text"))
+        if (
+            not isinstance(kind, str)
+            or not voice_repair.is_lead_kind(kind)
+            or text is None
+        ):
+            return None
+        if kind in ("number", "metres") and not text.isdigit():
+            return None
+        lead.append(voice_repair.LeadItem(kind=kind, text=text))  # type: ignore[arg-type]
+    return voice_repair.Partial(
+        rule=rule,
+        holdable=holdable,
+        missing=missing,
+        held=held,
+        label=label,
+        lead=tuple(lead),
+        garbled=garbled,
+    )
+
+
+def _parse_continuations(raw: object) -> tuple[voice_repair.Continuation, ...]:
+    """`[[BL-B166]]` -- malformed entries are skipped one by one; `ratio`
+    must be finite and in 0..1 (the boundary-float rule)."""
+    if not isinstance(raw, list):
+        return ()
+    found: list[voice_repair.Continuation] = []
+    for item in raw[:_REPAIR_MAX_ITEMS]:
+        if not isinstance(item, dict):
+            continue
+        rule = _short_str(item.get("rule"))
+        slots = _scalar_slots(item.get("slots"))
+        covers = _str_tuple(item.get("covers"))
+        ratio = item.get("ratio")
+        if (
+            rule is None
+            or slots is None
+            or not covers
+            or not isinstance(ratio, (int, float))
+            or isinstance(ratio, bool)
+            or not math.isfinite(ratio)
+            or not 0.0 <= ratio <= 1.0
+        ):
+            continue
+        found.append(
+            voice_repair.Continuation(
+                rule=rule, slots=slots, covers=covers, ratio=float(ratio)
+            )
+        )
+    return tuple(found)
+
+
+def _repair_kwargs(item: dict[str, Any]) -> dict[str, Any]:
+    """`[[BL-B166]]`'s two optional `handle_transcript` arguments, passed
+    only when the row carries them -- the same "only when present" the
+    adapter applies on the wire."""
+    kwargs: dict[str, Any] = {}
+    partial = _parse_partial(item.get("partial"))
+    if partial is not None:
+        kwargs["partial"] = partial
+    continuations = _parse_continuations(item.get("continuations"))
+    if continuations:
+        kwargs["continuations"] = continuations
+    return kwargs
+
+
 def _poll_transcripts(
     audio_client: AudioAdapterClient, crew_console: CrewConsole, now_sim: float
 ) -> str | None:
@@ -6425,6 +6560,7 @@ def _poll_transcripts(
             correlation_id=correlation_id_raw,
             addressed=addressed_raw,
             ptt_release_wall=ptt_release_wall,
+            **_repair_kwargs(item),
         )
     return rules_version
 
@@ -6692,6 +6828,8 @@ def _push_rules(
         lines = [f"{rule_id}: {reason}" for rule_id, reason in result.rejected]
         _print_rule_banner("RULE REJECTED BY ADAPTER", lines)
         crew_console.action_file_error_pending = True
+    if result.warnings:
+        _print_rule_banner("RULE DIGIT HAZARD (loaded)", list(result.warnings))
 
 
 def _apply_point_request_transition(

@@ -64,7 +64,12 @@ from urllib.parse import urlparse
 import vocabulary
 from command_matcher import match_transcript
 from latency_log import LatencyLogWriter
-from rule_patterns import LegacyProbeResult, RuleRegistry, compile_rules
+from rule_patterns import (
+    LegacyProbeResult,
+    RuleRegistry,
+    compile_rules,
+    digit_hazards,
+)
 from stt_engine import STTEngine, STTRecognitionError
 from transcript_queue import TranscriptEvent, TranscriptQueue
 from tts_engine import TTSEngine, TTSSynthesisError
@@ -450,6 +455,8 @@ def _make_handler(
                     slots=match.slots,
                     correlation_id=correlation_id,
                     addressed=match.addressed,
+                    partial=match.partial,
+                    continuations=match.continuations,
                     # `plans/set-mark/plan.md` Stage 3 -- already parsed
                     # above for the latency log; now also carried onto
                     # the row itself (`TranscriptEvent.t_ptt_release_wall`'s
@@ -516,6 +523,8 @@ def _make_handler(
                     slots=match.slots,
                     correlation_id=None,
                     addressed=match.addressed,
+                    partial=match.partial,
+                    continuations=match.continuations,
                 )
             )
             logger.info("debug say: %r -> %s", text, match.token)
@@ -640,6 +649,9 @@ def _make_handler(
                 replace(rule, category=categories[rule.id]) for rule in accepted
             ]
             rule_state.swap(tuple(accepted), version)
+            hazards = digit_hazards(accepted)
+            for hazard in hazards:
+                logger.warning("rule digit hazard: %s", hazard)
             self._respond_json(
                 200,
                 {
@@ -649,6 +661,7 @@ def _make_handler(
                         {"id": rejection.id, "reason": rejection.reason}
                         for rejection in rejected
                     ],
+                    "warnings": hazards,
                 },
             )
 

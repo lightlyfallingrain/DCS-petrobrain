@@ -253,12 +253,28 @@ from belief.utterance import (
     parse_utterance,
 )
 from belief.voice_commands import (
+    CONFIRM_FLOOR,
     CONFIRM_LATE_ANSWER_GRACE_S,
     CONFIRM_WINDOW_S,
     BandDecision,
     PendingConfirmation,
     classify_response,
     classify_yes_no,
+)
+from belief.voice_repair import (
+    AMBIGUOUS,
+    NEVER_GUESS_TOKENS,
+    REPAIR_HEARD_BUFFER_S,
+    REPAIR_HOLD_S,
+    REPAIR_MAX_ASKS,
+    Continuation,
+    Merged,
+    Partial,
+    PendingRepair,
+    choose_continuation,
+    merge_attempts,
+    render_repair_ask,
+    spoken_name,
 )
 from connection_reporter import ConnectionReporter
 from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT, STATION_PILOT
@@ -912,6 +928,9 @@ class LastSpokenMessage:
     urgent: bool
     confirm: PendingConfirmation | None
     mentions: list[Mention] | None
+    #: `[[BL-B166]]` -- the held command this message asked to complete, so
+    #: a "say again" repeats the ask and restarts its window (E9).
+    repair: PendingRepair | None = None
 
 
 #: `descriptor_verdict`'s three outcomes. Named rather than booleans
@@ -1017,6 +1036,13 @@ _TOKEN_DESCRIPTIONS: dict[str, str] = {
     "cancel_watch": "stop watch",
     "report_all": "report",
 }
+
+
+def _is_bare_cancel(transcript: str) -> bool:
+    """The transcript is just "cancel" (U4: inside a repair hold it drops
+    the held command only, never a standing task)."""
+    words = [w.strip(".,!?").lower() for w in transcript.split()]
+    return words == ["cancel"]
 
 
 def _describe_token_for_confirm(
@@ -2082,6 +2108,10 @@ class CrewConsole:
     #: answered, discarded, or expired (`CONFIRM_WINDOW_S`). `None` means
     #: no question is currently open.
     _pending_confirmation: PendingConfirmation | None = field(default=None, repr=False)
+    #: `[[BL-B166]]` -- a long command heard with a part missing, held while
+    #: Petrovich waits for that part (`belief.voice_repair`). Expiry is
+    #: checked lazily on the next transcript: a silent drop needs no tick.
+    _pending_repair: PendingRepair | None = field(default=None, repr=False)
     #: `now_sim` at which the last confirm question stopped being
     #: answerable -- set when one expires, so a yes/no word arriving just
     #: after the window can still be recognised as a *late answer* rather
@@ -4243,6 +4273,13 @@ class CrewConsole:
             confirm=confirm,
             record_as_last_message=False,
         )
+        if last.repair is not None and self._pending_repair is not None:
+            # `[[BL-B166]]` E9: the ask was repeated, so its window restarts
+            # from when this repeat will have been heard. Only while the
+            # hold is still live -- a dropped hold is not brought back.
+            self._pending_repair = replace(
+                self._pending_repair, expires_sim=self._repair_expiry()
+            )
         return lines
 
     def _believed_air_defence(self, facts: dict[str, object]) -> bool:
@@ -7983,6 +8020,8 @@ class CrewConsole:
         correlation_id: str | None = None,
         addressed: bool = False,
         ptt_release_wall: float | None = None,
+        partial: Partial | None = None,
+        continuations: tuple[Continuation, ...] = (),
     ) -> list[str]:
         """`plans/inbound-speech/plan.md` Stage 2's voice-command entry
         point -- a sibling of `handle_line`/`handle_command`, per the
@@ -8137,6 +8176,20 @@ class CrewConsole:
                 self._print(lines, now_sim, correlation_id=correlation_id)
                 return lines
 
+        repair_lines = self._handle_repair(
+            transcript,
+            confidence,
+            token,
+            addressed,
+            now_sim,
+            partial,
+            continuations,
+            correlation_id=correlation_id,
+            ptt_release_wall=ptt_release_wall,
+        )
+        if repair_lines is not None:
+            return repair_lines
+
         decision = classify_response(
             token,
             match_ratio,
@@ -8164,6 +8217,333 @@ class CrewConsole:
             slots,
             correlation_id=correlation_id,
             addressed=addressed,
+            ptt_release_wall=ptt_release_wall,
+        )
+
+    def _repair_expiry(self) -> float:
+        """When a hold whose ask was just budgeted runs out: the estimated
+        end of everything queued up to and including the ask
+        (`scheduler.busy_until_sim`), plus slack, plus the hold itself (E5:
+        counted from when the pilot has *heard* the ask)."""
+        return self.scheduler.busy_until_sim + REPAIR_HEARD_BUFFER_S + REPAIR_HOLD_S
+
+    def _ask_repair(
+        self,
+        pending: PendingRepair,
+        transcript: str,
+        confidence: float,
+        now_sim: float,
+        correlation_id: str | None,
+        reason: str,
+        garbled: tuple[str, ...] = (),
+    ) -> list[str]:
+        """Speak the ask for `pending`'s first missing part and (re)arm the
+        hold from when the ask will have been heard."""
+        text = render_repair_ask(pending.lead, pending.label, holdable=True)
+        armed = replace(pending, ask_text=text)
+        lines = [text]
+        self._print(lines, now_sim, correlation_id=correlation_id, repair=armed)
+        self._pending_repair = replace(armed, expires_sim=self._repair_expiry())
+        self._log_repair(
+            transcript,
+            confidence,
+            now_sim,
+            "repair_ask",
+            correlation_id,
+            rule=pending.rule,
+            reason=reason,
+            missing=list(pending.missing),
+            garbled=list(garbled),
+        )
+        return lines
+
+    def _log_repair(
+        self,
+        transcript: str,
+        confidence: float,
+        now_sim: float,
+        disposition: str,
+        correlation_id: str | None,
+        **extra: object,
+    ) -> None:
+        self._log_transcript(
+            transcript=transcript,
+            confidence=confidence,
+            now_sim=now_sim,
+            disposition=disposition,
+            correlation_id=correlation_id,
+            **extra,
+        )
+
+    def _handle_repair(
+        self,
+        transcript: str,
+        confidence: float,
+        token: str | None,
+        addressed: bool,
+        now_sim: float,
+        partial: Partial | None,
+        continuations: tuple[Continuation, ...],
+        *,
+        correlation_id: str | None,
+        ptt_release_wall: float | None,
+    ) -> list[str] | None:
+        """`[[BL-B166]]` -- the repair hold (`plans/bl-b166-command-repair/
+        plan.md` Stage 3, "The hold, as the pilot meets it"). Returns the
+        lines spoken when this transcript was the hold's business, `None`
+        to let it take the ordinary path.
+
+        While a hold is open, in this order: expired -> dropped silently
+        (Q3); "say again" -> the ordinary path, whose `_handle_say_again`
+        repeats the ask and restarts the window (E9); a reply that fills
+        the asked part -> merged, and acted on through the ordinary bands
+        once complete (E3, E11) or asked again for what is left (E8);
+        "disregard"/"never mind"/bare "cancel" -> dropped, and nothing
+        else is cancelled (U4); any other command or "Petrovich, ..." ->
+        dropped, that transcript handled normally (Q1, Q2); the same
+        command half-heard again -> both attempts merged; anything else
+        -> asked again, up to `REPAIR_MAX_ASKS` (U2).
+
+        With no hold open, a half-heard command opens one (holdable) or
+        gets "Say again <part>." (short, Q5); a never-guess command keeps
+        today's "Say again?" (E7)."""
+        pending = self._pending_repair
+        if pending is not None and now_sim > pending.expires_sim:
+            self._pending_repair = None
+            self._log_repair(
+                transcript,
+                confidence,
+                now_sim,
+                "repair_dropped",
+                correlation_id,
+                rule=pending.rule,
+                reason="expired",
+            )
+            pending = None
+        if pending is not None:
+            if token == "say_again":
+                return None
+            merged = choose_continuation(pending, continuations)
+            if isinstance(merged, Merged):
+                return self._apply_merge(
+                    pending,
+                    merged,
+                    transcript,
+                    confidence,
+                    now_sim,
+                    correlation_id=correlation_id,
+                    ptt_release_wall=ptt_release_wall,
+                )
+            if token == "cancel_nevermind" or _is_bare_cancel(transcript):
+                self._pending_repair = None
+                self._log_repair(
+                    transcript,
+                    confidence,
+                    now_sim,
+                    "repair_dropped",
+                    correlation_id,
+                    rule=pending.rule,
+                    reason="disregard",
+                )
+                lines = ["Copy."]
+                self._print(lines, now_sim, correlation_id=correlation_id)
+                return lines
+            if merged != AMBIGUOUS and (addressed or token is not None):
+                self._pending_repair = None
+                self._log_repair(
+                    transcript,
+                    confidence,
+                    now_sim,
+                    "repair_dropped",
+                    correlation_id,
+                    rule=pending.rule,
+                    reason="other_command",
+                )
+                return None
+            if (
+                merged != AMBIGUOUS
+                and partial is not None
+                and partial.rule == pending.rule
+            ):
+                again = merge_attempts(pending, partial)
+                if not again.missing:
+                    return self._apply_merge(
+                        pending,
+                        Merged(slots=again.held, missing=(), ratio=1.0),
+                        transcript,
+                        confidence,
+                        now_sim,
+                        correlation_id=correlation_id,
+                        ptt_release_wall=ptt_release_wall,
+                    )
+                pending = again
+            elif merged != AMBIGUOUS and partial is not None:
+                self._pending_repair = None
+                self._log_repair(
+                    transcript,
+                    confidence,
+                    now_sim,
+                    "repair_dropped",
+                    correlation_id,
+                    rule=pending.rule,
+                    reason="other_command",
+                )
+                return self._open_repair(
+                    partial, transcript, confidence, now_sim, correlation_id
+                )
+            if pending.asks >= REPAIR_MAX_ASKS:
+                self._pending_repair = None
+                self._log_repair(
+                    transcript,
+                    confidence,
+                    now_sim,
+                    "repair_dropped",
+                    correlation_id,
+                    rule=pending.rule,
+                    reason="max_asks",
+                )
+                lines = [render_say_again().text]
+                self._print(lines, now_sim, correlation_id=correlation_id)
+                return lines
+            return self._ask_repair(
+                replace(pending, asks=pending.asks + 1),
+                transcript,
+                confidence,
+                now_sim,
+                correlation_id,
+                reason="ambiguous" if merged == AMBIGUOUS else "not_understood",
+                garbled=partial.garbled if partial is not None else (),
+            )
+        if partial is None or token is not None or addressed:
+            return None
+        return self._open_repair(
+            partial, transcript, confidence, now_sim, correlation_id
+        )
+
+    def _open_repair(
+        self,
+        partial: Partial,
+        transcript: str,
+        confidence: float,
+        now_sim: float,
+        correlation_id: str | None,
+    ) -> list[str] | None:
+        """A half-heard command with no hold open. Too low a confidence to
+        trust what was kept, or a never-guess command -> today's path."""
+        if partial.rule in NEVER_GUESS_TOKENS or confidence < CONFIRM_FLOOR:
+            return None
+        if not partial.holdable:
+            text = render_repair_ask((), partial.label, holdable=False)
+            lines = [text]
+            self._print(lines, now_sim, correlation_id=correlation_id)
+            self._log_repair(
+                transcript,
+                confidence,
+                now_sim,
+                "repair_ask_short",
+                correlation_id,
+                rule=partial.rule,
+                missing=list(partial.missing),
+                garbled=list(partial.garbled),
+            )
+            return lines
+        pending = PendingRepair(
+            rule=partial.rule,
+            held=dict(partial.held),
+            missing=partial.missing,
+            label=partial.label,
+            lead=partial.lead,
+            ask_text="",
+            asks=1,
+            expires_sim=now_sim,
+        )
+        return self._ask_repair(
+            pending,
+            transcript,
+            confidence,
+            now_sim,
+            correlation_id,
+            reason="half_heard",
+            garbled=partial.garbled,
+        )
+
+    def _apply_merge(
+        self,
+        pending: PendingRepair,
+        merged: Merged,
+        transcript: str,
+        confidence: float,
+        now_sim: float,
+        *,
+        correlation_id: str | None,
+        ptt_release_wall: float | None,
+    ) -> list[str]:
+        """The reply filled what was asked: ask for what is still missing
+        (E8 -- progress, not a failed ask, so `asks` is unchanged), or act
+        on the complete command through the ordinary bands (E11)."""
+        if confidence < CONFIRM_FLOOR:
+            # The reply fit, but was heard too faintly to trust: nothing it
+            # carries is kept or acted on; ask again (E8, review round 1-2).
+            if pending.asks >= REPAIR_MAX_ASKS:
+                self._pending_repair = None
+                self._log_repair(
+                    transcript,
+                    confidence,
+                    now_sim,
+                    "repair_dropped",
+                    correlation_id,
+                    rule=pending.rule,
+                    reason="max_asks",
+                )
+                lines = [render_say_again().text]
+                self._print(lines, now_sim, correlation_id=correlation_id)
+                return lines
+            return self._ask_repair(
+                replace(pending, asks=pending.asks + 1),
+                transcript,
+                confidence,
+                now_sim,
+                correlation_id,
+                reason="low_confidence",
+            )
+        if merged.missing:
+            return self._ask_repair(
+                replace(
+                    pending,
+                    held=merged.slots,
+                    missing=merged.missing,
+                    label=spoken_name(merged.missing[0]),
+                ),
+                transcript,
+                confidence,
+                now_sim,
+                correlation_id,
+                reason="still_missing",
+            )
+        decision = classify_response(
+            pending.rule,
+            merged.ratio,
+            confidence,
+            True,
+            False,
+            has_controls=self.current_crew_state().has_controls,
+        )
+        self._pending_repair = None
+        self._log_repair(
+            transcript,
+            confidence,
+            now_sim,
+            "repair_merged",
+            correlation_id,
+            rule=pending.rule,
+            acted_disposition=decision.disposition,
+        )
+        return self._act_on_voice_decision(
+            decision,
+            transcript,
+            now_sim,
+            dict(merged.slots),
+            correlation_id=correlation_id,
             ptt_release_wall=ptt_release_wall,
         )
 
@@ -8613,6 +8993,7 @@ class CrewConsole:
         confirm: PendingConfirmation | None = None,
         record_as_last_message: bool = True,
         override_silence: bool = False,
+        repair: PendingRepair | None = None,
     ) -> None:
         """Prints each line to `output` (unchanged) and, when
         `speech_client` is configured, pushes the same
@@ -8755,6 +9136,7 @@ class CrewConsole:
                 urgent=bypass_gate,
                 confirm=confirm,
                 mentions=mentions,
+                repair=repair,
             )
         if lines and mentions:
             self._referent_memory.record(mentions, now_sim)

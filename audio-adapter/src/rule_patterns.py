@@ -102,15 +102,23 @@ from __future__ import annotations
 
 import difflib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Final
 
-from vocabulary import _WORD_DIGITS, _WORD_REPAIR_FLOOR, SEPARATION_MIN
+from vocabulary import (
+    _WORD_DIGITS,
+    _WORD_REPAIR_FLOOR,
+    DIGIT_SOUND_ALIKES,
+    SEPARATION_MIN,
+    _digit_sound_key,
+    resolve_digit_word,
+)
 
 __all__ = [
     "NAMED_WORD_SETS",
     "SLOT_TYPES",
+    "Alignment",
     "CachedRulePromptProvider",
     "CompiledPattern",
     "CompiledRule",
@@ -125,12 +133,19 @@ __all__ = [
     "SlotElement",
     "SlotType",
     "WordSetElement",
+    "align_pattern",
     "compile_rules",
+    "continuation_matches",
+    "digit_hazards",
     "generate_samples",
+    "is_holdable",
+    "likely_match",
     "match_pattern",
     "match_pattern_with_ratio",
     "match_rule_with_ratio",
     "parse_pattern",
+    "partial_match",
+    "resolve_irsa",
     "rule_anchor_words",
     "rule_words",
 ]
@@ -189,52 +204,32 @@ Element = LiteralElement | SlotElement | WordSetElement | OptionalElement
 # below.
 # ---------------------------------------------------------------------------
 
-#: Homophones for the ten digit words, resolved **only** inside an
-#: already-anchored numeric slot's own digit run (`[[BL-B129]]` D3, user
-#: direction 2026-11-18: *"when numeric input is expected (heading
-#: <number>, speed <number>, etc) fuzzy match the part after the verb to
-#: numbers since that is expected there."*). Deterministic, not
-#: ratio-based: each of these *is* a genuine homophone of the digit word
-#: it maps to, found on the bench corpus, not merely similar-sounding.
-#: Bench evidence: "heading **to** seven zero" (x3) -> 270, "altitude 3
-#: **to** 0 radar" -> 320 -- both the one measured homophone, "to" for
-#: "two"; the rest of this table is the plan's own named set, unmeasured
-#: on this corpus but the same kind of substitution.
+#: Digit sound-alikes, read **only** inside an already-anchored numeric
+#: slot (`[[BL-B129]]` D3, user direction 2026-11-18: *"when numeric input
+#: is expected (heading <number>, speed <number>, etc) fuzzy match the part
+#: after the verb to numbers since that is expected there."*). The table
+#: and its sound-key fallback live in `vocabulary.resolve_digit_word`
+#: (`[[BL-B166]]`), shared with the legacy readers; this name stays for
+#: `command_matcher`'s filler-preserve set.
 #:
-#: **D3's own "existing char-ratio fuzz... with a cutoff" fallback is
-#: deliberately NOT implemented.** Measured directly: at the shared
-#: `_WORD_REPAIR_FLOOR` (0.5), ordinary words that appear right next to a
-#: numeric slot in the real rule set score at or above it against a
-#: digit word -- `_char_ratio("degrees", "three") == 0.5` (the angle
-#: slot's own name, which a pilot saying "turn left two zero degrees"
-#: could plausibly speak), `_char_ratio("down", "one") == 0.571`,
-#: `_char_ratio("level", "seven") == 0.6`, `_char_ratio("speed", "seven")
-#: == 0.6`, `_char_ratio("flight", "eight") == 0.727`,
-#: `_char_ratio("right", "eight") == 0.8`. A blind fallback would have
-#: turned "turn left two zero degrees" (today: unconsumed trailing word,
-#: no match, "say again") into angle 203 -- a wrong command, not a
-#: forgiven mishearing. Flagged rather than shipped; the deterministic
-#: table above already covers every case the bench actually measured.
-_DIGIT_WORD_HOMOPHONES: dict[str, str] = {
-    "to": "two",
-    "too": "two",
-    "for": "four",
-    "fore": "four",
-    "free": "three",
-    "tree": "three",
-    "won": "one",
-    "ate": "eight",
-    "niner": "nine",
-    "oh": "zero",
-}
+#: **Spelling-ratio digit fuzz stays rejected** (measured for D3:
+#: `_char_ratio("right", "eight") == 0.8`, `("flight", "eight") == 0.727`,
+#: `("degrees", "three") == 0.5` -- "turn left two zero degrees" would have
+#: become angle 203). The `[[BL-B166]]` fallback compares *sound keys*,
+#: under which none of those reaches the floor.
+_DIGIT_WORD_HOMOPHONES: dict[str, str] = DIGIT_SOUND_ALIKES
 
 
 def _consume_digit_run(
-    words: list[str], idx: int, min_digits: int, max_digits: int
+    words: list[str],
+    idx: int,
+    min_digits: int,
+    max_digits: int,
+    stop: frozenset[str] = frozenset(),
 ) -> tuple[str, int] | None:
     """Consumes consecutive digit tokens starting at `idx` -- a digit
-    word ("three"), a whole numeral string ("315"), or (D3) a known
-    homophone (`_DIGIT_WORD_HOMOPHONES`) each contribute their own digit
+    word ("three"), a whole numeral string ("315"), or a sound-alike
+    (`vocabulary.resolve_digit_word`; never a `stop` word) each contribute their own digit
     characters to one concatenated run, mirroring
     `vocabulary._read_digits_after`'s own number-collapse convention
     ("315" = "3 1 5" = "three one five"), but also returning how many
@@ -244,18 +239,11 @@ def _consume_digit_run(
     digits: list[str] = []
     i = idx
     while i < len(words):
-        word = words[i]
-        if word in _WORD_DIGITS:
-            digits.append(_WORD_DIGITS[word])
-            i += 1
-        elif word.isdigit():
-            digits.append(word)
-            i += 1
-        elif word in _DIGIT_WORD_HOMOPHONES:
-            digits.append(_WORD_DIGITS[_DIGIT_WORD_HOMOPHONES[word]])
-            i += 1
-        else:
+        resolved = resolve_digit_word(words[i], stop)
+        if resolved is None:
             break
+        digits.append(resolved)
+        i += 1
     if not digits:
         return None
     digit_str = "".join(digits)
@@ -264,22 +252,8 @@ def _consume_digit_run(
     return digit_str, i
 
 
-#: Units (0-9) for the composed natural-number grammar below (D14) --
-#: deliberately its own table rather than reusing `_WORD_DIGITS` (whose
-#: values are *digit characters* for `_consume_digit_run`'s concatenation,
-#: not integers for arithmetic).
-_UNITS_WORDS: dict[str, int] = {
-    "zero": 0,
-    "one": 1,
-    "two": 2,
-    "three": 3,
-    "four": 4,
-    "five": 5,
-    "six": 6,
-    "seven": 7,
-    "eight": 8,
-    "nine": 9,
-}
+#: "3 hundred" as whisper may write it -- the multiplier as a numeral.
+_ONE_DIGIT_NUMERALS: frozenset[str] = frozenset("123456789")
 
 #: Teens (10-19), for the composed natural-number grammar (D14).
 _TEENS_WORDS: dict[str, int] = {
@@ -309,7 +283,18 @@ _TENS_WORDS: dict[str, int] = {
 }
 
 
-def _consume_small_number_word(words: list[str], idx: int) -> tuple[int, int] | None:
+def _units_value(word: str, stop: frozenset[str]) -> int | None:
+    """A single digit 0-9 spoken as a word, a sound-alike, or a one-digit
+    numeral -- the multiplier of "X hundred"/"X thousand"."""
+    resolved = resolve_digit_word(word, stop)
+    if resolved is None or len(resolved) != 1:
+        return None
+    return int(resolved)
+
+
+def _consume_small_number_word(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[int, int] | None:
     """One grammar unit of the composed natural-number phrase (D14): a
     bare unit (0-9), a teen (10-19), or a tens word optionally followed
     by a non-zero unit ("twenty two"). Used both standalone (a plain
@@ -321,26 +306,38 @@ def _consume_small_number_word(words: list[str], idx: int) -> tuple[int, int] | 
     if word in _TENS_WORDS:
         value = _TENS_WORDS[word]
         next_idx = idx + 1
-        if next_idx < len(words) and words[next_idx] in _UNITS_WORDS:
-            unit = _UNITS_WORDS[words[next_idx]]
-            if unit != 0:
+        if next_idx < len(words):
+            unit = _units_value(words[next_idx], stop)
+            if unit is not None and unit != 0 and not words[next_idx].isdigit():
                 return value + unit, next_idx + 1
         return value, next_idx
     if word in _TEENS_WORDS:
         return _TEENS_WORDS[word], idx + 1
-    if word in _UNITS_WORDS:
-        return _UNITS_WORDS[word], idx + 1
+    if not word.isdigit():
+        unit = _units_value(word, stop)
+        if unit is not None:
+            return unit, idx + 1
     return None
 
 
-def _consume_number_word_phrase(words: list[str], idx: int) -> tuple[int, int] | None:
+def _consume_number_word_phrase(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[int, int] | None:
     """A composed English number word/phrase (D14): one small-number
     group (above), optionally extended into the hundreds by a **bare
     units** multiplier (1-9) + the literal "hundred" + an optional
     trailing small-number group ("three hundred twenty", "one hundred
     fifty three"). Only a bare units word multiplies "hundred" --
     "twenty hundred"/"thirteen hundred" are not forms Q10 names, and
-    "thousand" composition is out of scope this stage (D14).
+    "thousand" composition is out of scope this stage (D14). **Superseded
+    for "thousand" by `[[BL-B166]]`, below.**
+
+    **"X thousand" and "X thousand Y hundred"** (`[[BL-B166]]`, user
+    2026-12-17: *"A couple of exceptions: "X hundred" "X thousand" "X
+    thousand Y hundred" that are usefull for altitude commands."*) -- the
+    only composed forms beside the hundreds; digit-by-digit stays the
+    default spoken number. X and Y are single units, word, sound-alike or
+    one-digit numeral ("2 thousand").
 
     **Terminates at the first complete number, never concatenates two**
     (D14's own design principle): a paired form like "three fifteen"
@@ -349,13 +346,29 @@ def _consume_number_word_phrase(words: list[str], idx: int) -> tuple[int, int] |
     function stops and leaves it for the caller (full-consumption
     matching) to reject as unconsumed, rather than silently combining
     the two into 315 or 15."""
-    small = _consume_small_number_word(words, idx)
+    if idx < len(words) and idx + 1 < len(words) and words[idx + 1] == "thousand":
+        thousands = _units_value(words[idx], stop)
+        if thousands is not None and thousands != 0:
+            value = thousands * 1000
+            after = idx + 2
+            if after + 1 < len(words) and words[after + 1] == "hundred":
+                hundreds = _units_value(words[after], stop)
+                if hundreds is not None and hundreds != 0:
+                    return value + hundreds * 100, after + 2
+            return value, after
+    if (
+        idx + 1 < len(words)
+        and words[idx + 1] == "hundred"
+        and words[idx] in _ONE_DIGIT_NUMERALS
+    ):
+        return int(words[idx]) * 100, idx + 2
+    small = _consume_small_number_word(words, idx, stop)
     if small is None:
         return None
     value, next_idx = small
     if 1 <= value <= 9 and next_idx < len(words) and words[next_idx] == "hundred":
         after_hundred = next_idx + 1
-        remainder = _consume_small_number_word(words, after_hundred)
+        remainder = _consume_small_number_word(words, after_hundred, stop)
         if remainder is not None:
             remainder_value, remainder_idx = remainder
             return value * 100 + remainder_value, remainder_idx
@@ -364,7 +377,11 @@ def _consume_number_word_phrase(words: list[str], idx: int) -> tuple[int, int] |
 
 
 def _consume_natural_number(
-    words: list[str], idx: int, digit_min: int, digit_max: int
+    words: list[str],
+    idx: int,
+    digit_min: int,
+    digit_max: int,
+    stop: frozenset[str] = frozenset(),
 ) -> tuple[int, int] | None:
     """A digit run (`_consume_digit_run`, bounded `[digit_min,
     digit_max]` digits -- today's "315" = "3 1 5" = "three one five"
@@ -374,20 +391,19 @@ def _consume_natural_number(
     2026-11-17" note: `angle` gains the same number-word grammar as
     `quantity`, keeping its own digit bound and range check).
 
-    **The one override**: a digit run that consumed a single bare
-    *units word* (not a numeral literal like "3") immediately followed
-    by the literal "hundred" defers to the word-phrase parse instead --
+    **The one override**: a digit run that consumed a single word
+    immediately followed by "hundred"/"thousand" defers to the word-phrase
+    parse instead --
     "three" followed by "hundred" is one number composed across
     "hundred", not "three" cut short by a word the digit grammar does
     not know. Without this override, `_consume_digit_run` would
     (correctly, by its own rules) stop at "three" and hand back `(3, 1
     word)`, leaving "hundred" to break the rest of the pattern."""
-    digit_result = _consume_digit_run(words, idx, digit_min, digit_max)
-    word_result = _consume_number_word_phrase(words, idx)
+    digit_result = _consume_digit_run(words, idx, digit_min, digit_max, stop)
+    word_result = _consume_number_word_phrase(words, idx, stop)
     if (
         digit_result is not None
         and digit_result[1] - idx == 1
-        and words[idx] in _UNITS_WORDS
         and word_result is not None
         and word_result[1] > digit_result[1]
     ):
@@ -398,13 +414,15 @@ def _consume_natural_number(
     return word_result
 
 
-def _consume_angle(words: list[str], idx: int) -> tuple[object, int] | None:
+def _consume_angle(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
     """1-3 digits or a composed number word, no anchor word of its own,
     value 1-359 (D7: the bare number in e.g. "turn left <degrees:angle>").
     Gained the number-word grammar in D14's own "Corrected 2026-11-17"
     note -- the user's own example for wanting number words at all is
     this slot ("turn left thirty")."""
-    result = _consume_natural_number(words, idx, 1, 3)
+    result = _consume_natural_number(words, idx, 1, 3, stop)
     if result is None:
         return None
     value, next_idx = result
@@ -413,19 +431,23 @@ def _consume_angle(words: list[str], idx: int) -> tuple[object, int] | None:
     return value, next_idx
 
 
-def _consume_quantity(words: list[str], idx: int) -> tuple[object, int] | None:
+def _consume_quantity(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
     """`quantity` (D14): a digit run (any count 1-4 digits) or a
     composed natural-number word/phrase -- see `_consume_natural_number`.
     No range check of its own; a command using this slot (e.g. an
     altitude/speed amount) applies whatever range makes sense for it."""
-    result = _consume_natural_number(words, idx, 1, 4)
+    result = _consume_natural_number(words, idx, 1, 4, stop)
     if result is None:
         return None
     value, next_idx = result
     return value, next_idx
 
 
-def _consume_speed_target(words: list[str], idx: int) -> tuple[object, int] | None:
+def _consume_speed_target(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
     """`speed_target` (D14): a union slot, the literal word "max"
     (`{"kind": "max"}`) or else `quantity`'s own grammar (`{"kind":
     "number", "value": N}`) -- what lets "speed max" and "speed two
@@ -434,7 +456,7 @@ def _consume_speed_target(words: list[str], idx: int) -> tuple[object, int] | No
     `direction`/`origin` union types)."""
     if idx < len(words) and words[idx] == "max":
         return {"kind": "max"}, idx + 1
-    quantity_result = _consume_quantity(words, idx)
+    quantity_result = _consume_quantity(words, idx, stop)
     if quantity_result is None:
         return None
     value, next_idx = quantity_result
@@ -463,7 +485,9 @@ _M_UNIT_WORDS = frozenset({"meter", "meters", "metre", "metres", "m"})
 MARK_MAX_DISTANCE_M: Final[int] = 1_000_000
 
 
-def _consume_distance(words: list[str], idx: int) -> tuple[object, int] | None:
+def _consume_distance(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
     """`distance` (`plans/set-mark/plan.md` Stage 1, Amendment 1):
     **spoken digits concatenate positionally into one integer** -- "1 5
     kilometers" is "1" then "5" read as "15", not 1.5 and not 1+5 --
@@ -486,13 +510,14 @@ def _consume_distance(words: list[str], idx: int) -> tuple[object, int] | None:
     it used to. The function itself needed no change for this -- it
     already read "point" as its only decimal marker; only the caller's
     normalization changed."""
-    int_result = _consume_digit_run(words, idx, 1, 6)
+    inner_stop = stop | _KM_UNIT_WORDS | _M_UNIT_WORDS | {"point"}
+    int_result = _consume_digit_run(words, idx, 1, 6, inner_stop)
     if int_result is None:
         return None
     int_digits, i = int_result
     frac_digits: str | None = None
     if i < len(words) and words[i] == "point":
-        frac_result = _consume_digit_run(words, i + 1, 1, 3)
+        frac_result = _consume_digit_run(words, i + 1, 1, 3, inner_stop)
         if frac_result is None:
             return None
         frac_digits, i = frac_result
@@ -523,7 +548,9 @@ def _consume_distance(words: list[str], idx: int) -> tuple[object, int] | None:
 _SNAIL_DASH_WORDS: frozenset[str] = frozenset({"dash", "desk", "task"})
 
 
-def _consume_snail_digits(words: list[str], idx: int) -> tuple[object, int] | None:
+def _consume_snail_digits(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
     """`snail_digits` (`plans/set-mark/plan.md` Stage 1, D8): 1-4 digits,
     each 1-9 ("0" is not a snail digit) -- "five dash one dash six" ->
     `"5-1-6"`.
@@ -549,15 +576,10 @@ def _consume_snail_digits(words: list[str], idx: int) -> tuple[object, int] | No
     def _digits_at(i: int) -> list[str] | None:
         if i >= len(words):
             return None
-        word = words[i]
-        if word in _WORD_DIGITS:
-            chars = [_WORD_DIGITS[word]]
-        elif word in _DIGIT_WORD_HOMOPHONES:
-            chars = [_WORD_DIGITS[_DIGIT_WORD_HOMOPHONES[word]]]
-        elif word.isdigit():
-            chars = list(word)
-        else:
+        resolved = resolve_digit_word(words[i], stop | _SNAIL_DASH_WORDS)
+        if resolved is None:
             return None
+        chars = list(resolved)
         if any(c == "0" for c in chars):
             return None
         return chars
@@ -576,7 +598,9 @@ def _consume_snail_digits(words: list[str], idx: int) -> tuple[object, int] | No
     return "-".join(digits), i
 
 
-def _consume_heading(words: list[str], idx: int) -> tuple[object, int] | None:
+def _consume_heading(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
     """Exactly 3 digits, 0-360 inclusive (360 normalises to 0), no
     checksum -- user direction, 2026-11-17 (module docstring). **Pure
     digits, no anchor word of its own** (`[[BL-B129]]` D6, module
@@ -620,15 +644,10 @@ def _consume_heading(words: list[str], idx: int) -> tuple[object, int] | None:
     contributions: list[tuple[int, str]] = []
     i = idx
     while i < len(words):
-        word = words[i]
-        if word in _WORD_DIGITS:
-            contributions.append((i, _WORD_DIGITS[word]))
-        elif word in _DIGIT_WORD_HOMOPHONES:
-            contributions.append((i, _WORD_DIGITS[_DIGIT_WORD_HOMOPHONES[word]]))
-        elif word.isdigit():
-            contributions.append((i, word))
-        else:
+        resolved = resolve_digit_word(words[i], stop)
+        if resolved is None:
             break
+        contributions.append((i, resolved))
         i += 1
     total_digits = "".join(chars for _, chars in contributions)
     if len(total_digits) < 3:
@@ -675,17 +694,19 @@ _OCLOCK_WORDS: dict[str, int] = {
 }
 
 
-def _consume_oclock(words: list[str], idx: int) -> tuple[object, int] | None:
+def _consume_oclock(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
     """1-12 + "o'clock" (D7). `normalize_for_match` has already folded
     every apostrophe spelling onto `"o'clock"` before this ever runs."""
     if idx >= len(words):
         return None
     word = words[idx]
     hour: int | None = _OCLOCK_WORDS.get(word)
-    if hour is None and word.isdigit():
-        candidate = int(word)
-        if 1 <= candidate <= 12:
-            hour = candidate
+    if hour is None:
+        resolved = resolve_digit_word(word, stop | {"o'clock"})
+        if resolved is not None and 1 <= int(resolved) <= 12:
+            hour = int(resolved)
     if hour is None:
         return None
     next_idx = idx + 1
@@ -697,7 +718,9 @@ def _consume_oclock(words: list[str], idx: int) -> tuple[object, int] | None:
 @dataclass(frozen=True)
 class SlotType:
     name: str
-    consume: Callable[[list[str], int], tuple[object, int] | None]
+    #: `(words, idx, stop)` -- `stop` is the set of words the pattern's
+    #: next element could take, never read as a digit (`[[BL-B166]]`).
+    consume: Callable[[list[str], int, frozenset[str]], tuple[object, int] | None]
     #: One concrete spoken form, for `generate_samples`'s own collision
     #: probes (D9) -- not required to be the *only* legal form, just one
     #: this type's own `consume` is guaranteed to accept.
@@ -774,6 +797,81 @@ NAMED_WORD_SETS: Final[dict[str, tuple[tuple[str, str], ...]]] = {
         ("zulu", "Z"),
     ),
 }
+_IRSA_WORDS: Final[frozenset[str]] = frozenset(w for w, _ in NAMED_WORD_SETS["irsa"])
+
+#: Whisper's spellings of IRSA words the sound key cannot close (measured,
+#: `plans/bl-b166-command-repair/plan.md` Amendment 2) -- each maps to the
+#: IRSA word it sounds like. Read only where a letter is expected. Grows
+#: from the speech log's garbled words, as `DIGIT_SOUND_ALIKES` does.
+IRSA_SOUND_ALIKES: Final[dict[str, str]] = {
+    "alfa": "alpha",
+    "gulf": "golf",
+    "mic": "mike",
+    "juliet": "juliett",
+    "whisky": "whiskey",
+}
+
+#: IRSA words whisper writes as two words once `normalize_for_match` has
+#: split them ("x-ray" -> "x ray", "fox trot").
+IRSA_TWO_WORD_FORMS: Final[dict[tuple[str, str], str]] = {
+    ("x", "ray"): "xray",
+    ("ex", "ray"): "xray",
+    ("fox", "trot"): "foxtrot",
+    ("zoo", "loo"): "zulu",
+    ("zoo", "lu"): "zulu",
+}
+
+#: Sound-key ratio a non-table word needs against one IRSA word, and its
+#: lead over the next one. First cuts from Amendment 2's measurement: keeps
+#: "bearing" (0.36), "mark" (0.57), "the" (0.57) out, admits "leema",
+#: "yanky", "keylo" (0.89-1.0).
+IRSA_SOUND_KEY_FLOOR: Final[float] = 0.8
+IRSA_SOUND_KEY_MARGIN: Final[float] = 0.2
+
+_IRSA_SOUND_KEYS: Final[dict[str, str]] = {w: _digit_sound_key(w) for w in _IRSA_WORDS}
+
+
+def resolve_irsa(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[str, float, int] | None:
+    """The IRSA word at `words[idx]` **where a letter is expected**, as
+    `(irsa_word, ratio, words_consumed)`, or `None`. User, 2026-12-17: *"the
+    IRSA phonetic alphabet may need similar fuzzy mathcing where it is
+    expected, similar to numbers."* Exact (1.0) -> a two-word form ->
+    `IRSA_SOUND_ALIKES` -> the sound key. A digit is never a letter, and
+    the sound key never reads a `stop` word (the pattern's next word)."""
+    if idx >= len(words):
+        return None
+    word = words[idx]
+    if word in _IRSA_WORDS:
+        return word, 1.0, 1
+    if idx + 1 < len(words):
+        joined = IRSA_TWO_WORD_FORMS.get((word, words[idx + 1]))
+        if joined is not None:
+            return joined, 1.0, 2
+    if word in IRSA_SOUND_ALIKES:
+        return IRSA_SOUND_ALIKES[word], 1.0, 1
+    if word in stop or resolve_digit_word(word) is not None or len(word) < 3:
+        return None
+    key = _digit_sound_key(word)
+    scored = sorted(
+        (
+            (difflib.SequenceMatcher(None, key, spoken).ratio(), name)
+            for name, spoken in _IRSA_SOUND_KEYS.items()
+        ),
+        reverse=True,
+    )
+    (best_ratio, best_word), (second_ratio, _) = scored[0], scored[1]
+    if (
+        best_ratio < IRSA_SOUND_KEY_FLOOR
+        or best_ratio - second_ratio < IRSA_SOUND_KEY_MARGIN
+    ):
+        return None
+    return best_word, best_ratio, 1
+
+
+def _is_irsa(element: WordSetElement) -> bool:
+    return element.values is not None and frozenset(element.words) == _IRSA_WORDS
 
 
 # ---------------------------------------------------------------------------
@@ -907,6 +1005,10 @@ def _resolve_word_set(
     (it still returns the best word and its ratio, for the caller's own
     bookkeeping/samples, but folds `near_tie` into the overall match's
     `ambiguous` flag rather than committing to either alternative)."""
+    # A digit is never fuzzed into a word-set alternative (`[[BL-B166]]`:
+    # "five" scored 0.5 against IRSA "mike" and set the letter M).
+    if heard not in options and resolve_digit_word(heard) is not None:
+        return None
     scored = sorted(
         ((_char_ratio(heard, option), option) for option in options),
         key=lambda pair: -pair[0],
@@ -916,6 +1018,27 @@ def _resolve_word_set(
         return None
     near_tie = len(scored) > 1 and (best_ratio - scored[1][0]) < SEPARATION_MIN
     return best_word, best_ratio, near_tie
+
+
+def _lead_words(elements: tuple[Element, ...], start: int) -> frozenset[str]:
+    """Every word the element at `start` could open with -- a literal's
+    word, a word-set's alternatives, an optional group's own lead words
+    plus whatever follows it (it may be skipped). A numeric slot passes
+    these as `stop` so it never reads the next element's word as a digit
+    (`[[BL-B166]]`). Empty at the end of the pattern or before a slot."""
+    words: set[str] = set()
+    for element in elements[start:]:
+        if isinstance(element, LiteralElement):
+            words.add(element.word)
+            return frozenset(words)
+        if isinstance(element, WordSetElement):
+            words.update(element.words)
+            return frozenset(words)
+        if isinstance(element, OptionalElement):
+            words.update(_lead_words(element.elements, 0))
+            continue
+        return frozenset(words)
+    return frozenset(words)
 
 
 def _match_elements(
@@ -935,7 +1058,7 @@ def _match_elements(
     word_ratios: list[float] = []
     ambiguous = False
     i = idx
-    for element in elements:
+    for position, element in enumerate(elements):
         if isinstance(element, LiteralElement):
             if i >= len(words):
                 return None
@@ -968,6 +1091,15 @@ def _match_elements(
             # slightly differently, not a command plus an opaque token.
             if i >= len(words):
                 return None
+            if _is_irsa(element):
+                irsa = resolve_irsa(words, i, _lead_words(elements, position + 1))
+                if irsa is None:
+                    return None
+                irsa_word, ratio, consumed = irsa
+                slots[element.name] = element.value_of(irsa_word)
+                word_ratios.append(ratio)
+                i += consumed
+                continue
             resolved = _resolve_word_set(words[i], element.words)
             if resolved is None:
                 return None
@@ -989,7 +1121,7 @@ def _match_elements(
             slot_type = SLOT_TYPES.get(element.type_name)
             if slot_type is None:
                 return None
-            result = slot_type.consume(words, i)
+            result = slot_type.consume(words, i, _lead_words(elements, position + 1))
             if result is None:
                 return None
             value, i = result
@@ -1130,6 +1262,521 @@ def match_rule_with_ratio(
         if best is None or result[1] > best[1]:
             best = result
     return best
+
+
+# ---------------------------------------------------------------------------
+# `[[BL-B166]]` -- the tolerant aligner: a long command whose *fixed* words
+# were mis-heard (Stage 1, "likely template"), or whose shape was heard but
+# a value was not (Stage 2, "partial"). Values are never guessed: a slot
+# consumes exactly as in `_match_elements`, a word-set resolves with the
+# same fuzzy floor, and a word that could be a value is never thrown away.
+# `plans/bl-b166-command-repair/plan.md`, "Definitions".
+# ---------------------------------------------------------------------------
+
+#: How many fixed words of a long command may be mis-heard beyond repair
+#: (substituted, dropped, or one extra word in front of a fixed word) for it
+#: still to match as that command. First cut (plan, Stage 1). A matching
+#: constant: no tuning loader exists in this subproject.
+LIKELY_MAX_LITERAL_MISSES: Final[int] = 1
+
+#: A likely-template match must still have heard this many fixed words.
+LIKELY_MIN_LITERALS_HEARD: Final[int] = 2
+
+#: A rule is "holdable" -- long enough to repair rather than repeat -- when
+#: one of its patterns carries this many values (slots or word-sets). User,
+#: 2026-12-17 (U3): derived from the pattern, never a per-rule flag.
+HOLDABLE_MIN_VALUES: Final[int] = 3
+
+
+@dataclass(frozen=True)
+class Alignment:
+    """One pattern laid over one transcript. `missing` and `garbled` are
+    empty unless the aligner was allowed to leave values out."""
+
+    slots: dict[str, object]
+    #: Value-element names left unfilled, in pattern order.
+    missing: tuple[str, ...]
+    literal_misses: int
+    literals_heard: int
+    #: Mean ratio over fixed-word and word-set positions, a miss scoring 0.
+    ratio: float
+    ambiguous: bool
+    #: The words skipped where a missing value stood (for the speech log).
+    garbled: tuple[str, ...]
+    #: The flat element sequence this alignment used (optionals resolved).
+    elements: tuple[Element, ...]
+
+
+def _value_element_count(elements: tuple[Element, ...]) -> int:
+    count = 0
+    for element in elements:
+        if isinstance(element, (SlotElement, WordSetElement)):
+            count += 1
+        elif isinstance(element, OptionalElement):
+            count += _value_element_count(element.elements)
+    return count
+
+
+def is_holdable(rule: CompiledRule) -> bool:
+    """A rule long enough that repairing it beats repeating it (U3)."""
+    return any(
+        _value_element_count(p.elements) >= HOLDABLE_MIN_VALUES for p in rule.patterns
+    )
+
+
+def _expansions(elements: tuple[Element, ...]) -> list[tuple[Element, ...]]:
+    """Every flat element sequence an optional group allows (each group
+    in or out). Shipped patterns hold at most one group."""
+    results: list[tuple[Element, ...]] = [()]
+    for element in elements:
+        if isinstance(element, OptionalElement):
+            inner = _expansions(element.elements)
+            results = [r + tail for r in results for tail in [(), *inner]]
+        else:
+            results = [r + (element,) for r in results]
+    return results
+
+
+def _could_be_value(word: str, elements: tuple[Element, ...]) -> bool:
+    """A word the aligner must never discard: a digit by sound, an IRSA
+    letter, or an alternative of one of this pattern's own word-sets."""
+    if resolve_digit_word(word) is not None or resolve_irsa([word], 0) is not None:
+        return True
+    return any(isinstance(e, WordSetElement) and word in e.words for e in elements)
+
+
+@dataclass
+class _Path:
+    slots: dict[str, object]
+    missing: list[str]
+    misses: int
+    heard: int
+    ratios: list[float]
+    ambiguous: bool
+    garbled: list[str]
+    end: int = 0
+
+    def fork(self) -> _Path:
+        return _Path(
+            dict(self.slots),
+            list(self.missing),
+            self.misses,
+            self.heard,
+            list(self.ratios),
+            self.ambiguous,
+            list(self.garbled),
+        )
+
+
+def _align_flat(
+    elements: tuple[Element, ...],
+    words: list[str],
+    max_misses: int,
+    allow_missing: bool,
+    start: int = 0,
+    early_end: bool = False,
+    min_word_ratio: float = 0.0,
+) -> list[_Path]:
+    """Every complete alignment of `elements` over all of `words` within
+    the miss budget. Bounded backtracking; `words` is copied wherever a
+    slot consumer may splice it (`_consume_heading`).
+
+    `start`/`early_end` align a *span* instead (a reply that repeats part
+    of a command): begin at element `start`, and finish wherever the words
+    run out, recording that element index as `end`."""
+    done: list[_Path] = []
+
+    def literal_ratio(e: int, i: int, word: str, literal: str) -> float | None:
+        ratio = _literal_ratio(word, literal)
+        if (
+            ratio is None
+            and e == 0
+            and i == 0
+            and _is_number_word(word)
+            and not (len(words) > 1 and _is_number_word(words[1]))
+        ):
+            return _WORD_REPAIR_FLOOR
+        if ratio is not None and ratio < min_word_ratio:
+            return None
+        return ratio
+
+    def mark_missing(e: int, i: int, ws: list[str], path: _Path) -> None:
+        # The value at `e` (and every value up to the next fixed word) was
+        # not heard: skip words until that fixed word is heard, or to the end.
+        nxt = next(
+            (
+                k
+                for k in range(e, len(elements))
+                if isinstance(elements[k], LiteralElement)
+            ),
+            len(elements),
+        )
+        names = [
+            el.name
+            for el in elements[e:nxt]
+            if isinstance(el, (SlotElement, WordSetElement))
+        ]
+        if nxt == len(elements):
+            stops = [len(ws)]
+        else:
+            literal = elements[nxt]
+            assert isinstance(literal, LiteralElement)
+            stops = [
+                j
+                for j in range(i, len(ws))
+                if _literal_ratio(ws[j], literal.word) is not None
+            ]
+        for j in stops:
+            branch = path.fork()
+            branch.missing.extend(names)
+            branch.garbled.extend(ws[i:j])
+            walk(nxt, j, ws, branch)
+
+    def walk(e: int, i: int, ws: list[str], path: _Path) -> None:
+        if e == len(elements) or (early_end and i == len(ws) and e > start):
+            if i == len(ws):
+                path.end = e
+                done.append(path)
+            return
+        element = elements[e]
+        prev_is_value = e > 0 and isinstance(
+            elements[e - 1], (SlotElement, WordSetElement)
+        )
+        if isinstance(element, LiteralElement):
+            if i < len(ws):
+                ratio = literal_ratio(e, i, ws[i], element.word)
+                if ratio is not None:
+                    branch = path.fork()
+                    branch.ratios.append(ratio)
+                    branch.heard += 1
+                    walk(e + 1, i + 1, ws, branch)
+            if path.misses >= max_misses:
+                return
+            if i < len(ws) and not _could_be_value(ws[i], elements):
+                branch = path.fork()  # substituted
+                branch.misses += 1
+                branch.ratios.append(0.0)
+                walk(e + 1, i + 1, ws, branch)
+                if not prev_is_value:
+                    branch = path.fork()  # one extra word before it
+                    branch.misses += 1
+                    walk(e, i + 1, ws, branch)
+            branch = path.fork()  # dropped
+            branch.misses += 1
+            branch.ratios.append(0.0)
+            walk(e + 1, i, ws, branch)
+            return
+        if isinstance(element, WordSetElement) and _is_irsa(element):
+            irsa = resolve_irsa(ws, i, _lead_words(elements, e + 1))
+            if irsa is not None and irsa[1] >= min_word_ratio:
+                irsa_word, ratio, consumed = irsa
+                branch = path.fork()
+                branch.slots[element.name] = element.value_of(irsa_word)
+                branch.ratios.append(ratio)
+                walk(e + 1, i + consumed, ws, branch)
+            if allow_missing:
+                mark_missing(e, i, ws, path)
+            return
+        if isinstance(element, WordSetElement):
+            if i < len(ws):
+                resolved = _resolve_word_set(ws[i], element.words)
+                if resolved is not None and resolved[1] >= min_word_ratio:
+                    best_word, ratio, near_tie = resolved
+                    branch = path.fork()
+                    branch.slots[element.name] = element.value_of(best_word)
+                    branch.ratios.append(ratio)
+                    branch.ambiguous = branch.ambiguous or near_tie
+                    walk(e + 1, i + 1, ws, branch)
+            if allow_missing:
+                mark_missing(e, i, ws, path)
+            return
+        if isinstance(element, SlotElement):
+            slot_type = SLOT_TYPES.get(element.type_name)
+            if slot_type is not None:
+                local = list(ws)
+                result = slot_type.consume(local, i, _lead_words(elements, e + 1))
+                if result is not None:
+                    value, j = result
+                    branch = path.fork()
+                    branch.slots[element.name] = value
+                    walk(e + 1, j, local, branch)
+            if allow_missing:
+                mark_missing(e, i, ws, path)
+            return
+        raise TypeError(f"unexpected element {element!r}")  # pragma: no cover
+
+    walk(start, 0, list(words), _Path({}, [], 0, 0, [], False, []))
+    return done
+
+
+def align_pattern(
+    elements: tuple[Element, ...],
+    words: list[str],
+    *,
+    max_misses: int,
+    allow_missing: bool,
+    min_word_ratio: float = 0.0,
+) -> Alignment | None:
+    """The best alignment of one pattern (optionals expanded) over all of
+    `words`: fewest missing values, then fewest misses, then highest ratio.
+    `None` if nothing aligns within the budget."""
+    best: tuple[tuple[int, int, float], Alignment] | None = None
+    for flat in _expansions(elements):
+        for path in _align_flat(
+            flat, words, max_misses, allow_missing, min_word_ratio=min_word_ratio
+        ):
+            ratio = sum(path.ratios) / len(path.ratios) if path.ratios else 1.0
+            key = (len(path.missing), path.misses, -ratio)
+            if best is None or key < best[0]:
+                best = (
+                    key,
+                    Alignment(
+                        slots=path.slots,
+                        missing=tuple(path.missing),
+                        literal_misses=path.misses,
+                        literals_heard=path.heard,
+                        ratio=ratio,
+                        ambiguous=path.ambiguous,
+                        garbled=tuple(path.garbled),
+                        elements=flat,
+                    ),
+                )
+    return best[1] if best is not None else None
+
+
+def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
+    """Stage 1: every value heard, fixed words allowed
+    `LIKELY_MAX_LITERAL_MISSES` misses. Only for holdable rules."""
+    if not is_holdable(rule):
+        return None
+    best: Alignment | None = None
+    for pattern in rule.patterns:
+        found = align_pattern(
+            pattern.elements,
+            words,
+            max_misses=LIKELY_MAX_LITERAL_MISSES,
+            allow_missing=False,
+        )
+        if found is None or found.literals_heard < LIKELY_MIN_LITERALS_HEARD:
+            continue
+        if best is None or found.ratio > best.ratio:
+            best = found
+    return best
+
+
+#: In a partial or a reply span, every fixed word and word-set value must
+#: be heard at least this clearly. The shared 0.5 repair floor let
+#: "charlie" pass for "altitude" and "bearing" for IRSA "tango" (measured,
+#: Stage 2 probe) -- loose enough to set a wrong letter from a reply.
+#: First cut.
+REPAIR_WORD_FLOOR: Final[float] = 0.75
+
+#: At most this many garbled words travel on a partial (speech-log use).
+PARTIAL_GARBLED_MAX_WORDS: Final[int] = 8
+
+
+def _lead_item(element: Element, slots: Mapping[str, object]) -> dict[str, str] | None:
+    """One readback item: a fixed word as said, or a held value tagged with
+    how body-layer should speak it."""
+    if isinstance(element, LiteralElement):
+        return {"kind": "word", "text": element.word}
+    if isinstance(element, WordSetElement):
+        value = slots.get(element.name)
+        if not isinstance(value, str):
+            return None
+        return {"kind": "letter" if _is_irsa(element) else "word", "text": value}
+    if isinstance(element, SlotElement):
+        value = slots.get(element.name)
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int):
+            if element.type_name == "distance":
+                return {"kind": "metres", "text": str(value)}
+            return {"kind": "number", "text": str(value)}
+        if isinstance(value, str):
+            return {"kind": "digits", "text": value}
+    return None
+
+
+def _repair_label(
+    elements: tuple[Element, ...],
+    first_missing: int,
+    missing: tuple[str, ...],
+    slots: Mapping[str, object],
+) -> str:
+    """What Petrovich names in "say again <label>": the fixed word (or a
+    plain word-set's heard word) right before the first missing value;
+    else "rest" when everything missing is the pattern's tail; else the
+    value's own name."""
+    if first_missing > 0:
+        before = elements[first_missing - 1]
+        if isinstance(before, LiteralElement):
+            return before.word
+        held = slots.get(before.name) if isinstance(before, WordSetElement) else None
+        if (
+            isinstance(before, WordSetElement)
+            and before.values is None
+            and isinstance(held, str)
+        ):
+            return held
+    value_names = [
+        e.name for e in elements if isinstance(e, (SlotElement, WordSetElement))
+    ]
+    if value_names[len(value_names) - len(missing) :] == list(missing):
+        return "rest"
+    target = elements[first_missing]
+    assert isinstance(target, (SlotElement, WordSetElement))
+    return target.name.replace("_", " ")
+
+
+def _partial_payload(rule: CompiledRule, found: Alignment) -> dict[str, object]:
+    elements = found.elements
+    first_missing = next(
+        k
+        for k, e in enumerate(elements)
+        if isinstance(e, (SlotElement, WordSetElement)) and e.name in found.missing
+    )
+    label = _repair_label(elements, first_missing, found.missing, found.slots)
+    lead: list[dict[str, str]] = []
+    for element in elements[1:first_missing]:
+        item = _lead_item(element, found.slots)
+        if item is not None:
+            lead.append(item)
+    if lead and lead[-1] == {"kind": "word", "text": label}:
+        lead.pop()
+    held = {
+        name: value
+        for name, value in found.slots.items()
+        if isinstance(value, (int, str, dict))
+    }
+    return {
+        "rule": rule.id,
+        "holdable": is_holdable(rule),
+        "missing": list(found.missing),
+        "held": held,
+        "label": label,
+        "lead": lead,
+        "garbled": list(found.garbled[:PARTIAL_GARBLED_MAX_WORDS]),
+    }
+
+
+def _opening_missing(found: Alignment) -> bool:
+    """The command's own first element was not heard -- not a command
+    whose shape was clear ("say again verb" helps nobody)."""
+    first = found.elements[0]
+    return isinstance(first, (SlotElement, WordSetElement)) and (
+        first.name in found.missing
+    )
+
+
+def partial_match(
+    rules: tuple[CompiledRule, ...], words: list[str]
+) -> dict[str, object] | None:
+    """Stage 2: the one rule whose every fixed word was heard but at least
+    one value was not -- with what was kept, what is missing, and how to
+    ask for it. `None` if no rule fits, or two rules fit about equally
+    ("set mark <garbage>" -- never pick)."""
+    found: list[tuple[CompiledRule, Alignment]] = []
+    for rule in rules:
+        best: Alignment | None = None
+        for pattern in rule.patterns:
+            candidate = align_pattern(
+                pattern.elements,
+                words,
+                max_misses=0,
+                allow_missing=True,
+                min_word_ratio=REPAIR_WORD_FLOOR,
+            )
+            if (
+                candidate is None
+                or not candidate.missing
+                or candidate.literals_heard == 0
+                or _opening_missing(candidate)
+            ):
+                continue
+            if best is None or (len(candidate.missing), -candidate.ratio) < (
+                len(best.missing),
+                -best.ratio,
+            ):
+                best = candidate
+        if best is not None:
+            found.append((rule, best))
+    if not found:
+        return None
+
+    # Rank by how much of the command was heard -- fixed words *and* kept
+    # values: "turn heading banana" heard "turn" (a value of `turn_heading`)
+    # and "heading", so it is that rule, not `turn <left|right>`, which
+    # heard "turn" alone (DoD card check, 2026-12-17).
+    def heard(found_alignment: Alignment) -> int:
+        return found_alignment.literals_heard + len(found_alignment.slots)
+
+    found.sort(key=lambda pair: (len(pair[1].missing), -heard(pair[1]), pair[0].id))
+    rule, best = found[0]
+    if len(found) > 1:
+        other = found[1][1]
+        if len(other.missing) == len(best.missing) and heard(other) == heard(best):
+            return None
+    return _partial_payload(rule, best)
+
+
+def continuation_matches(
+    rules: tuple[CompiledRule, ...], words: list[str]
+) -> list[dict[str, object]]:
+    """Stage 2: every way the transcript could be a *span* of a holdable
+    rule -- a reply repeating part of a long command ("five three one",
+    "bearing three one five", "snail charlie uniform five three one").
+    Strict: no fixed word mis-heard, no value missing. `covers` names the
+    values the span carries; body-layer keeps only spans covering what it
+    asked for. Deduplicated."""
+    out: list[dict[str, object]] = []
+    seen: set[tuple[str, str]] = set()
+    if not words:
+        return out
+    for rule in rules:
+        if not is_holdable(rule):
+            continue
+        for pattern in rule.patterns:
+            for flat in _expansions(pattern.elements):
+                for start in range(len(flat)):
+                    for path in _align_flat(
+                        flat,
+                        words,
+                        0,
+                        False,
+                        start=start,
+                        early_end=True,
+                        min_word_ratio=REPAIR_WORD_FLOOR,
+                    ):
+                        covers = [
+                            e.name
+                            for e in flat[start : path.end]
+                            if isinstance(e, (SlotElement, WordSetElement))
+                        ]
+                        if not covers:
+                            continue
+                        slots = {
+                            name: value
+                            for name, value in path.slots.items()
+                            if isinstance(value, (int, str, dict))
+                        }
+                        key = (rule.id, repr(sorted(slots.items())) + repr(covers))
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        out.append(
+                            {
+                                "rule": rule.id,
+                                "slots": slots,
+                                "covers": covers,
+                                "ratio": (
+                                    sum(path.ratios) / len(path.ratios)
+                                    if path.ratios
+                                    else 1.0
+                                ),
+                            }
+                        )
+    return out
 
 
 @dataclass(frozen=True)
@@ -1715,6 +2362,47 @@ def compile_rules(
         del accepted[rule_id]
 
     return [accepted[rid] for rid in sorted(accepted)], rejected
+
+
+def _slot_followers(
+    elements: tuple[Element, ...], tail: frozenset[str]
+) -> list[tuple[str, frozenset[str]]]:
+    """Every `SlotElement` in `elements` (optional groups included) with
+    the words that may follow it -- `tail` being what may follow the whole
+    sequence."""
+    found: list[tuple[str, frozenset[str]]] = []
+    for position, element in enumerate(elements):
+        after = _lead_words(elements, position + 1)
+        if all(isinstance(e, OptionalElement) for e in elements[position + 1 :]):
+            after = after | tail
+        if isinstance(element, SlotElement):
+            found.append((element.name, after))
+        elif isinstance(element, OptionalElement):
+            found.extend(_slot_followers(element.elements, after))
+    return found
+
+
+def digit_hazards(rules: tuple[CompiledRule, ...] | list[CompiledRule]) -> list[str]:
+    """Words a rule lets follow a numeric slot that would themselves be
+    read as a digit -- the "warn me if we're about to create command
+    structures that cause problems when fuzzy matching" check (user,
+    2026-12-17, `[[BL-B166]]`). At match time such a word is kept out of
+    the digit run when it is a sound-key match (`stop`), but a
+    `DIGIT_SOUND_ALIKES` word ("to", "for") is not, and either way the
+    pilot's own speech is ambiguous there. One line per hazard, for the
+    `PUT /rules` response."""
+    hazards: list[str] = []
+    for rule in rules:
+        for pattern in rule.patterns:
+            for slot_name, followers in _slot_followers(pattern.elements, frozenset()):
+                for word in sorted(followers):
+                    digit = resolve_digit_word(word)
+                    if digit is not None:
+                        hazards.append(
+                            f"{rule.id}: '{word}' after <{slot_name}> "
+                            f"sounds like the digit {digit}"
+                        )
+    return hazards
 
 
 class CachedRulePromptProvider:
