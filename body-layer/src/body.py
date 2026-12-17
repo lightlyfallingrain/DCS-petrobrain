@@ -136,7 +136,7 @@ from typing import Any, Final, Literal, TextIO, cast
 
 import tuning
 from aircraft_client import AircraftLayerClient, AircraftLayerError
-from belief import voice_repair
+from belief import voice_clarify, voice_repair
 from belief.ai_pilot_wheel import (
     CBTM_BREAK_ACTIONS,
     AiPilotWheelGoal,
@@ -6467,10 +6467,28 @@ def _parse_continuations(raw: object) -> tuple[voice_repair.Continuation, ...]:
     return tuple(found)
 
 
+def _parse_alternatives(raw: object) -> tuple[voice_clarify.Alternative, ...]:
+    """`[[BL-B171]]` -- all or nothing: a "which one?" over a partly
+    malformed list could offer a command that was never tied."""
+    if not isinstance(raw, list) or not 2 <= len(raw) <= voice_clarify.MAX_ALTERNATIVES:
+        return ()
+    found: list[voice_clarify.Alternative] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            return ()
+        token = _short_str(item.get("token"))
+        slots = _scalar_slots(item.get("slots"))
+        word = _short_str(item.get("word"))
+        if token is None or slots is None or word is None:
+            return ()
+        found.append(voice_clarify.Alternative(token=token, slots=slots, word=word))
+    return tuple(found)
+
+
 def _repair_kwargs(item: dict[str, Any]) -> dict[str, Any]:
-    """`[[BL-B166]]`'s two optional `handle_transcript` arguments, passed
-    only when the row carries them -- the same "only when present" the
-    adapter applies on the wire."""
+    """`[[BL-B166]]`'s and `[[BL-B171]]`'s optional `handle_transcript`
+    arguments, passed only when the row carries them -- the same "only when
+    present" the adapter applies on the wire."""
     kwargs: dict[str, Any] = {}
     partial = _parse_partial(item.get("partial"))
     if partial is not None:
@@ -6478,6 +6496,12 @@ def _repair_kwargs(item: dict[str, Any]) -> dict[str, Any]:
     continuations = _parse_continuations(item.get("continuations"))
     if continuations:
         kwargs["continuations"] = continuations
+    match_step = item.get("match_step")
+    if isinstance(match_step, str) and match_step in voice_clarify.MATCH_STEPS:
+        kwargs["match_step"] = match_step
+    alternatives = _parse_alternatives(item.get("alternatives"))
+    if alternatives:
+        kwargs["alternatives"] = alternatives
     return kwargs
 
 
