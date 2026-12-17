@@ -127,10 +127,10 @@ when.speech(
 
 -- "scan mark N [radius <distance>]" (user, 2026-12-13): eyes on the
 -- mark, binoculars and (OBSERV on) the 9K113 sweep a box of +-radius
--- around it (`point.scan`, a standing scan -- "cancel scan" ends it). The look angle needs the
--- mark's ground height, which DCS supplies ~1-2 s after the mark is set
--- (`mark.get(...).altitude`); until then the scan is refused rather
--- than aimed at a guessed height.
+-- around it (`point.scan`, a standing scan -- "cancel scan" ends it).
+-- The look angle needs the mark's ground height, which DCS supplies
+-- ~1-2 s after the mark is set (`mark.get(...).altitude`); until then
+-- the scan is refused rather than aimed at a guessed height.
 -- 1 km by default -- the user's own number (`plans/use-marks/explore-notes.md`:
 -- "set default radius to 1 km, make it configurable"); edit it here.
 local SCAN_MARK_DEFAULT_RADIUS_M = 1000

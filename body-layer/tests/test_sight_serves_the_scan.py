@@ -12,16 +12,21 @@ flight-simulation video game; the 9K113 is a simulated sight.
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
+import body as body_module
 from belief.optic_policy import (
     SIGHT_GLANCE_AWAY_S,
     OpticPhase,
     OpticState,
     decide,
 )
+from belief.tasks import TaskStore
+from belief.tools import scan_point_task
 from body import (
+    ConsolePerceptionRunner,
     _scan_is_commanded,
     _sight_commanded_sector,
     _sight_in_regard_sweep,
@@ -201,3 +206,89 @@ class TestEyesUntilTheSightCanServe:
         )
         state, _ = _step(state, 1.0, usable=False, sight_lock_contact_id="C1")
         assert state.phase is OpticPhase.SIGHTING
+
+
+# -- run_once wiring (review R1) ---------------------------------------------
+
+
+class _Client:
+    """Telemetry only: ownship at DCS (5000, 8000), heading north, 350 m."""
+
+    def __init__(self) -> None:
+        self.look_direction_pushes: list[tuple[int, int]] = []
+        self.probe_points_pushes: list[tuple[int, list[list[int]]]] = []
+
+    def get_telemetry_latest(self) -> dict[str, Any]:
+        return {
+            "dcs_model_time_s": 200.0,
+            "position_x_m": 5000.0,
+            "position_y_m": 400.0,
+            "position_z_m": 8000.0,
+            "heading_true_rad": 0.0,
+            "pitch_rad": 0.0,
+            "bank_rad": 0.0,
+            "altitude_msl_m": 350.0,
+            "altitude_agl_m": 350.0,
+        }
+
+    def get_line_of_sight_latest(self) -> None:
+        return None
+
+    def post_look_direction(self, hour: int, fov_half_deg: int) -> None:
+        self.look_direction_pushes.append((hour, fov_half_deg))
+
+    def post_probe_points(self, seq: int, points: list[tuple[int, int]]) -> None:
+        pass
+
+
+def _usable_seen(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    observ: bool,
+    aligned: bool,
+    mark_x: float | None,
+) -> bool:
+    seen: list[bool] = []
+    real = body_module.decide_optic
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs["sight_usable"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(body_module, "decide_optic", spy)
+    runner = ConsolePerceptionRunner(aircraft_client=_Client(), sources=[])  # type: ignore[arg-type]
+    runner.guidance_unit_state = replace(
+        runner.guidance_unit_state, observ_observed=observ, align_observed=aligned
+    )
+    if mark_x is not None:
+        assert isinstance(runner.tasks, TaskStore)
+        scan_point_task(
+            runner.tasks, GeoPosition(x=mark_x, z=8000.0, alt_m=0.0), 1000.0, 190.0
+        )
+    runner.run_once()
+    assert seen
+    return seen[-1]
+
+
+def test_run_once_sight_not_usable_while_the_gyros_align(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert not _usable_seen(monkeypatch, observ=True, aligned=False, mark_x=None)
+
+
+def test_run_once_sight_usable_once_aligned_on_the_full_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert _usable_seen(monkeypatch, observ=True, aligned=True, mark_x=None)
+
+
+def test_run_once_sight_usable_for_a_mark_ahead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert _usable_seen(monkeypatch, observ=True, aligned=True, mark_x=10000.0)
+
+
+def test_run_once_sight_not_usable_for_a_mark_behind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert not _usable_seen(monkeypatch, observ=True, aligned=True, mark_x=0.0)
