@@ -6818,6 +6818,7 @@ def test_drain_pending_point_request_waits_for_sighting_phase() -> None:
 
     console.sight_ready = True
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True  # `[[BL-B169]]` D3: the gyros must have aligned too
     lines = console.drain_pending_point_request(now_sim=1.0)
     assert lines == ["Two o'clock."]
     assert console.pending_point_request is None

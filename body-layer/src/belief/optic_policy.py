@@ -452,23 +452,20 @@ POINT_SWEEP_COUNT: Final[int] = tuning.whole(
     "belief.optic_policy.POINT_SWEEP_COUNT", 2, lo=1, hi=5, status="judgement"
 )
 
-#: How long a confirmed-on-OBSERV deferred `look <where>` waits for the
-#: sight to actually become usable (`home_phase is SIGHTING`) before
-#: giving up (`plans/9k113-scan-procedure/plan-stage2.md`, "What 'ready'
-#: means") -- a backstop, not the ordinary wait: the lamp (`sight_ready`)
-#: is already checked synchronously before this point is ever queued, so
-#: the ordinary case is one poll until the phase cycle catches up. A
-#: starting value comfortably above a handful of polls, in case something
-#: else (a violated `sight_steady`) intervenes between the affirm and the
-#: next phase boundary. `lo=2.0` (below a couple of polls this would fire
-#: on perfectly ordinary lag) and `hi=30.0` (beyond that the pilot has
-#: long since moved on, and holding the request any longer just delays
-#: the "unable" they should have heard already).
+#: How long a `look <where>` waiting for OBSERV waits for the 9K113 to be
+#: usable (OBSERV on and the gyros aligned) before Petrovich gives up and
+#: says the guidance is not ready -- too short and the look is dropped
+#: before the gyros finish aligning. `[[BL-B169]]` D3 (user U1, 2026-12-17):
+#: the wait includes gyro alignment (lamp 898), measured 10-13 s after
+#: "observ on" (`aircraft-layer/research/2026-10-22-9k113-ai-axis-
+#: obedience-prior-art.md`), so 25 s is about twice that -- a stated first
+#: cut. `plans/9k113-scan-procedure/plan-stage2.md`, "What 'ready' means",
+#: has the original phase-lag reasoning.
 POINT_READY_TIMEOUT_S: Final[float] = tuning.real(
     "belief.optic_policy.POINT_READY_TIMEOUT_S",
-    5.0,
-    lo=2.0,
-    hi=30.0,
+    25.0,
+    lo=5.0,
+    hi=60.0,
     status="judgement",
 )
 

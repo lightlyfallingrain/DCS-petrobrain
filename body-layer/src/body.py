@@ -7380,6 +7380,9 @@ def _run_crew_text_poll_loop(
                         crew_console.sight_phase_is_sighting = (
                             runner.optic_state.home_phase is OpticPhase.SIGHTING
                         )
+                        # `[[BL-B169]]` D3 -- gyros aligned, so a deferred
+                        # look can start its sweeps.
+                        crew_console.sight_aligned = runner.sight_head.mode == "free"
                         # `plans/effector-sequences/plan.md` Stage 2's own
                         # poll-block ordering: refresh readback -> takeoff
                         # edge fires -> transitions fire -> advance ->

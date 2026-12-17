@@ -2294,6 +2294,14 @@ class CrewConsole:
     #: poll resolves it from real `OpticState`.
     sight_phase_is_sighting: bool = field(default=False, repr=False)
 
+    #: `[[BL-B169]]` D3 -- refreshed every poll (`body.py`, beside
+    #: `sight_phase_is_sighting`) from `runner.sight_head.mode == "free"`:
+    #: the gyros have aligned (lamp 898), 10-13 s after "observ on" in
+    #: DCS (`aircraft-layer/research/2026-10-22-9k113-ai-axis-obedience-
+    #: prior-art.md`). A deferred look waits for it, so its sweeps never
+    #: run while the sight cannot point. `False` until the first poll.
+    sight_aligned: bool = field(default=False, repr=False)
+
     #: BL-16 mode 2 Stage P2a/P2b (`plans/flight-control/plan.md`, "Stage
     #: P2 ready to build") -- refreshed every poll (`body.py`, the same
     #: place `sight_ready`/`on_ground` are) from `runner.parked_flight_
@@ -4046,6 +4054,9 @@ class CrewConsole:
         # nothing.
         if token in _POINT_LOOK_SUPERSEDING_TOKENS:
             self.point_request_transition = "clear"
+            # `[[BL-B169]]` D5: a look still waiting for the sight is
+            # superseded too -- otherwise it would start after "cancel scan".
+            self.pending_point_request = None
         bearing_degrees = slots.get("bearing_degrees") if slots is not None else None
         if not isinstance(bearing_degrees, int):
             bearing_degrees = None
@@ -5855,6 +5866,9 @@ class CrewConsole:
         if self.current_crew_state().seat != "copilot":
             return [render_unable("PILOT_SEAT").text]
         self.observ_transition = "off"
+        # `[[BL-B169]]` D5: the pilot's own "observ off" drops a look still
+        # waiting for the sight, silently.
+        self.pending_point_request = None
         return []
 
     def _handle_weapons_armed(self) -> list[str]:
@@ -7295,6 +7309,7 @@ class CrewConsole:
         except ValueError:
             return {"ok": False, "reason": None}
         self.point_request_transition = "clear"
+        self.pending_point_request = None
         return {"ok": True, "reason": None, "task_id": task.id}
 
     def look_at_point(
@@ -7373,7 +7388,14 @@ class CrewConsole:
         affirm and the next phase boundary."""
         if self.refused or self.pending_point_request is None:
             return []
-        if not (self.sight_ready and self.sight_phase_is_sighting):
+        if self.attack_run_engaged:
+            # `[[BL-B169]]` D5: an attack run owns the sight; the waiting
+            # look is dropped silently, as `_handle_point` refuses one.
+            self.pending_point_request = None
+            return []
+        if not (
+            self.sight_ready and self.sight_phase_is_sighting and self.sight_aligned
+        ):
             pending = self.pending_point_request
             if now_sim - pending.requested_sim > POINT_READY_TIMEOUT_S:
                 self.pending_point_request = None
