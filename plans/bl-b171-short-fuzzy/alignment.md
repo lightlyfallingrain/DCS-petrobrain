@@ -89,3 +89,33 @@ announced action**, not looser matching for its own sake.
 - **Q2** — When two **different** commands fit equally ("have controls" → I have / you have), keep
   today's one confirm question rather than pick? *Recommend: keep — one question, not a loop, and a
   wrong pick swaps who flies.*
+
+## Plan check — 2026-12-17
+
+Performed inline by the main loop (`/non-agentic-workflow`); self-check of a plan the same loop
+wrote — the independent read a fresh agent gives is missing here.
+
+**Verdict:** ALIGNED
+
+| expectation | stage | status |
+|---|---|---|
+| E1 | 3 | met, conditional — the corpus gate must admit "and develop a clock"; if no floor does, Stage 3 stops and reports (plan says so) |
+| E2 | 2 | met for break/controls/level flight/align; "brake lift" stays say-again (lift≠left by spelling), named as a risk |
+| E3 | 1 | met — "them" in `REFERENT_WORDS`; today's wrong `mark_here` removed |
+| E4 | 2, 3 | met — short-rule floor and anchored sound pass; noise list pinned as must-not-act |
+| E5 | — | met by existing readbacks ("Scanning …", rule `say(...)`); no stage changes them |
+| E6 | 2, 3 | met — both passes run only after step 2 found nothing; logged `act` transcripts pinned |
+| E7 | — | met — no exclusion list added; `NEVER_GUESS_TOKENS` governs only BL-B166 holds |
+
+Open assumptions settled: where step 3 applies (rules *and* phrase table, Stage 2+3); how close
+(`MATCH_FLOOR` for short rules, `SOUND_PHRASE_FLOOR` + anchor for phrases); the value inside a
+garbled phrase (U1); different-command ties (U2).
+
+### Findings
+1. **A guessed act can be a switch, not just a scan** — lens: Crew sense. "open so armed" →
+   `weapons_armed` passes Stage 3. Accepted by the user's BL-B173 answer (no exceptions); the
+   readback ("Weapons armed") is the pilot's cue. Not a concern; named so the flight card covers
+   one switch-type guess.
+
+### Questions for the user
+- None beyond the plan's U1–U3.
