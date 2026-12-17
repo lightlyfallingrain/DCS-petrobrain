@@ -40,6 +40,7 @@ footer{color:var(--muted);font-size:.8rem}
 <header>
   <h1>Petrovich Command Map</h1>
   <p>Every deterministic voice command on <code>main</code>, updated 2026-12-17. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
+  <p><span class="badge">new</span> <b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”.</p>
 </header>
 
 <div class="legend">
@@ -67,7 +68,7 @@ flowchart LR
 
 <section>
   <h2><span class="n">2</span> Shared slots</h2>
-  <p class="note">Report, select target, engage and follow reuse these lists. Where a card shows a slot, say any one word from it. <b>It / that</b> means the contact or group Petrovich last talked about (within 60 s, even if he can no longer see it). Add a what/where to pick among what he mentioned recently — “that AAA”, “that 11 o'clock armor”; if your target matches, the target wins. Nothing to refer to: “Unable, no contact.”</p>
+  <p class="note">Report, select target, engage and follow reuse these lists. Where a card shows a slot, say any one word from it. <span class="badge">new</span> <b>It / that / them</b> means the contact or group Petrovich last talked about (within 60 s, even if he can no longer see it). Add a what/where to pick among what he mentioned recently — “that AAA”, “that 11 o'clock armor”; if your target matches, the target wins. Nothing to refer to: “Unable, no contact.”</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   WHAT{{"what"}} --> W1["armor · truck · infantry · sam · aaa · ship · group"]
@@ -75,7 +76,7 @@ flowchart LR
   WHERE --> C2["north · northeast · east · southeast<br/>south · southwest · west · northwest"]
   WHERE --> C3["left · right · ahead"]
   FAR{{"how far"}} --> F1["near / close · medium / mid · far / distant / long"]
-  REF{{"it / that"}} --> R1["last contact he talked about<br/>“that group” = the whole group"]
+  REF{{"it / that / them"}} --> R1["last contact he talked about<br/>“that group” = the whole group"]
   </pre></div>
 </section>
 
@@ -94,7 +95,7 @@ flowchart LR
   CS(["cancel scan / stop scan / stop scanning"])
   PS(["scan mark · scan waypoint"]) --> PSn["N (waypoint 0 = mission start)"] -.-> PSr(["radius"]) --> PSd["distance, default 1 km"]
   PSn --> PSa["“Scanning waypoint 2.”<br/>eyes on the ground there, binoculars sweep around it<br/>“Unable, waypoint 2 height not known yet.”"]
-  PSn --> PSm["OBSERV off: “Scanning mark 3. Recommend observ on.”  ⟵ new<br/>OBSERV on: the 9K113 sweeps it too, once the gyros align, where it can reach"]
+  PSn --> PSm["OBSERV off: “Scanning mark 3. Recommend observ on.”<br/>OBSERV on: the 9K113 sweeps it too, once the gyros align, where it can reach"]
   PSd --> PSa
   </pre></div>
 </section>
@@ -106,7 +107,7 @@ flowchart LR
 flowchart LR
   WN(["watch nearest / follow nearest"]) -.-> AD["air defence"]
   FO(["follow"]) -.-> WH{{"what"}}
-  FO -.-> RF{{"it / that"}}
+  FO -.-> RF{{"it / that / them"}}
   WT(["watch"]) --> RF
   FO -.-> CK["8 … 4  o'clock"]
   FO -.-> KM["n km<br/>(km · klicks · kilometres)"]
@@ -132,11 +133,11 @@ flowchart LR
 
 <section>
   <h2><span class="n">6</span> Attack run</h2>
-  <p class="note">Select a target, step the selection if he picked the wrong one, then engage. Guidance is o'clock and “come left/higher”; silence means lined up. “Where is target” repeats the guidance on demand. “Where is it” now means the last thing he talked about — usually the target during a run, since steering keeps mentioning it. “Target it” selects what he just called out. <span class="badge">new</span> He picks the group first, then its most dangerous unit; a range (“2 km”) or a compass from a mark (“north east of mark 3”) narrows it. If the nearest group is not the most dangerous he asks “Which one? Group 1, …” — answer “group one/two/three”. A part he missed gets “Say again where / class.”</p>
+  <p class="note">Select a target, step the selection if he picked the wrong one, then engage. Guidance is o'clock and “come left/higher”; silence means lined up. “Where is target” repeats the guidance on demand. “Where is it” now means the last thing he talked about — usually the target during a run, since steering keeps mentioning it. “Target it” selects what he just called out. He picks the group first, then its most dangerous unit; a range (“2 km”) or a compass from a mark (“north east of mark 3”) narrows it. If the nearest group is not the most dangerous he asks “Which one? Group 1, …” — answer “group one/two/three”. A part he missed gets “Say again where / class.”</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   ST(["select target / set target / target"]) --> WHAT{{"what"}}
-  ST --> REF{{"it / that"}}
+  ST --> REF{{"it / that / them"}}
   ST --> WHERE{{"where"}}
   ST -.-> FAR{{"how far"}}
   ST -.-> KM["two km"]
@@ -191,7 +192,7 @@ flowchart LR
   GM(["good"]) --> TOD["morning · day · evening · night"] --> PV(["petrovich"])
   MK(["mark"]) --> MH["here / this position / current position"]
   MK --> MT["target"]
-  MK --> MI["it / that"]
+  MK --> MI["it / that / them"]
   RM(["remember"]) --> RL["this location"]
   RM --> RT["target"]
   MH & MT & MI & RL & RT --> MKa["“Mark 3.”"]
@@ -252,7 +253,7 @@ flowchart LR
 <footer>Source: <code>audio-adapter/src/vocabulary.py</code> (PHRASES and the slot word lists) and, for card 9, <code>body-layer/config/rules/flight.lua</code> (flying commands are Lua rules since BL-17) and, for “briefing” and “fence in / out” on card 8, <code>body-layer/config/rules/briefing.lua</code> and <code>fence.lua</code>, and for the marks, <code>marks.lua</code>. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
 <script type="application/json" id="command-map-manifest">
 {
- "vocabulary_sha256": "3fe105edd2d0cc5e5742f4dcebf94d808ae125f99c6dfae7d6827399900a8be5",
+ "vocabulary_sha256": "c54e26a098d5b48da516b70eedb6e98c4a1ff1d4f7fd3bd3fb19f7acf7a4c1bb",
  "cards": {
   "set_identification": 5,
   "point": 7,
