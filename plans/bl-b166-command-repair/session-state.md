@@ -11,12 +11,13 @@ Branch: `feature/bl-b166-command-repair` · worktree `/Users/sg/Code/DCS-petrobr
 |---|---|---|
 | 1 Goal/Arch/Plan align | done 2026-12-17, all U answered | alignment.md (goal check + plan check), plan.md |
 | 2 Implement/Debug + review | done 2026-12-17: Stages 0-3 built, review APPROVED after 2 rounds (self-review) | implementation.md, review.md |
-| 3 Perf + security | not started | performance.md, security.md |
+| 3 Perf + security | done 2026-12-17: perf APPROVED-MONITOR, security APPROVED; L1 low-risk awaits user | performance.md, security-review.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Waiting on the user at the segment-2 boundary. Then segment 3: Performance Reviewer →
-`performance.md`, Security Mode 2 → `security.md`, once over the whole branch.
+User's answer on security L1 (accept, or one-line cap on numeral length in `resolve_digit_word` →
+Implementer → Reviewer). Then segment 4: DoD (`fast-tests.sh --full` both subprojects, dod-check.md,
+BL-B166 roadmap entry, test card, delete this file) → `/merge`.
 
 ## User decisions this session
 - Goal check Q1–Q5 answered before this session's architect pass (in `alignment.md`).
