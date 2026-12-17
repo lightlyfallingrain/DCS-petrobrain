@@ -10,13 +10,13 @@ Branch: `feature/bl-b169-sight-on-mark` · worktree `/Users/sg/Code/DCS-petrobra
 
 | Segment | State | Outputs |
 |---|---|---|
-| 1 Goal/Arch/Plan align | done — U1–U3 answered | alignment.md (goal check; plan checks, latest ALIGNED after Amendment 2), plan.md (D1–D11, Amendments 1–2) |
+| 1 Goal/Arch/Plan align | done — U1–U3 answered | alignment.md (goal check; plan checks, latest ALIGNED after Amendment 2), plan.md (D1–D12, Amendments 1–3) |
 | 2 Implement/Debug + review | not started | implementation.md, review.md |
 | 3 Perf + security | not started | performance.md, security.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Segment 2: Implementer per plan Amendment 2 "Revised stages" (Stage 1 D10+D11, Stage 2 D3-D5,
+Segment 2: Implementer per plan Amendment 2 "Revised stages" (Stage 1 D10+D11+D12 (Amendment 3), Stage 2 D3-D5,
 Stage 3 rule), Reviewer loop. Earlier D1/D2/D7/D8-trigger/D9 are superseded -- do not build them.
 
 
@@ -25,7 +25,7 @@ Stage 3 rule), Reviewer loop. Earlier D1/D2/D7/D8-trigger/D9 are superseded -- d
 - U2 — user asked *"why is 9K113 and eyes behaviour different?"* Answer given: no design reason —
   eyes use `point.scan` (standing, user 2026-12-13), sight reuses `look`'s bounded look. Offered:
   sight also stays on the mark while the scan stands, "mark N, clear." once after the first full
-  pass, "cancel scan" ends both. User (2026-12-17): *"sight like eyes, wherever commanded (within gimbal limits of course)"* -> plan Amendment 2 (D11, standing, no "clear").
+  pass, "cancel scan" ends both. User (2026-12-17): *"sight like eyes, wherever commanded (within gimbal limits of course)"* -> plan Amendment 2 (D11, standing, no "clear"). Then on the gimbal fallback, user: *"Any scan command applies to all optics ... If one or more is not available (off or out of limits) simply do not use it. There must not be a separate scan where 9K113 looks somewhere completely different."* -> Amendment 3 (D12).
 
 ## Open questions for the user
 - (none)

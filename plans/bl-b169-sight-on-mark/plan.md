@@ -221,6 +221,38 @@ on."*; else *"scanning mark N."*. Nothing else changes in the rule.
 Co-moving Fields: `pending_point_request` rows stand for the "look" path only; the `active_mark_scan`
 Lua row and the `point.sight` rows are void.
 
+### Amendment 3 (user, 2026-12-17) — one scan, all optics; an optic that cannot point is not used
+
+User, verbatim, on Amendment 2's "mark past the gimbal limit → the 9K113 falls back to its normal
+search":
+
+> *"if scan mark is commanded and 9K113 can not point there, then do not use 9K113. Any scan
+> command applies to all optics (eyes, binocular, 9K113). Is one or more is not available (off or
+> out of limits) simply do not use it. There must not be a separate scan where 9K113 looks
+> somewhere completely different."*
+
+**D12 — With a commanded scan, the 9K113 searches only the commanded area or nothing.** The
+fallback to the default (flight-direction) search applies only when **no** scan is commanded.
+When a scan is commanded and the sight cannot reach any part of it this poll (box/sector wholly
+outside the gimbal's field of regard), the sight is **not used**: `decide()` stays on the eyes and
+binoculars branch exactly as D10 does for a caged head. D10's input generalises to
+**`sight_usable`** = head aligned **and** (no commanded scan **or** the commanded area yields at
+least one in-regard step). Partly reachable → the sight sweeps the reachable part (today's
+in-regard split; the out-of-regard remainder stays the binoculars'). Recomputed every poll, so the
+sight comes back as the turn brings the area into the gimbal.
+
+**Applies to every scan command, not only the mark** (sector, o'clock, compass, bearing, mark).
+Implementer checks `_sight_commanded_sector`/`_commanded_or_default_sector` for the case where a
+commanded sector wholly outside the regard currently falls through to the default sector — that
+path must become "not usable", not "default".
+
+**Unchanged by this amendment:** "look <o'clock|compass>" (a bounded question, its own two-sweep
+lifecycle) and the attack run's sight (its own target). Without OBSERV the 9K113 is simply off.
+
+Stage 1 gains D12. Tests: commanded mark/sector wholly outside regard → no SIGHTING, eyes and
+binoculars; partly inside → sight on the in-regard part only; no scan commanded → default search as
+today; area re-enters regard → sight resumes.
+
 ### Affected modules / files
 
 - `body-layer/config/rules/marks.lua` — D8.
