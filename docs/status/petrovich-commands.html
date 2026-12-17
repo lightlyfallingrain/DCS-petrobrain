@@ -39,7 +39,7 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-16. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
+  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-17. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
 </header>
 
 <div class="legend">
@@ -116,7 +116,7 @@ flowchart LR
 
 <section>
   <h2><span class="n">5</span> Ask what's out there</h2>
-  <p class="note">One slotted command. Use any, all or none of the three slots; “report” and “describe” are the same. With no slot he summarises everything. <span class="badge">new</span> “Set identification” gives a contact your side; it sticks, and if he later sees something against it he says once “Check identification, truck 2 o'clock looks enemy.” Say it without “Petrovich,” in front.</p>
+  <p class="note">One slotted command. Use any, all or none of the three slots; “report” and “describe” are the same. With no slot he summarises everything. “Set identification” gives a contact your side; it sticks, and if he later sees something against it he says once “Check identification, truck 2 o'clock looks enemy.” Say it without “Petrovich,” in front.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   R(["report / describe"]) -.-> WHAT{{"what"}}
@@ -125,19 +125,22 @@ flowchart LR
   R --> ALL["nothing more = everything"]
   WYS(["what do you see"]) --> ALL
   R --> B(["bearing"]) --> D["three digits"]
-  SI(["set identification  ⟵ new"]) --> SIW{{"what + where<br/>or that"}} --> SIis["is"] --> SIv["friendly · enemy · neutral"] --> SIa["“Copy, truck 2 o'clock enemy.”"]
+  SI(["set identification"]) --> SIW{{"what + where<br/>or that"}} --> SIis["is"] --> SIv["friendly · enemy · neutral"] --> SIa["“Copy, truck 2 o'clock enemy.”"]
   </pre></div>
 </section>
 
 <section>
   <h2><span class="n">6</span> Attack run</h2>
-  <p class="note">Select a target, step the selection if he picked the wrong one, then engage. Guidance is o'clock and “come left/higher”; silence means lined up. “Where is target” repeats the guidance on demand. “Where is it” now means the last thing he talked about — usually the target during a run, since steering keeps mentioning it. “Target it” selects what he just called out.</p>
+  <p class="note">Select a target, step the selection if he picked the wrong one, then engage. Guidance is o'clock and “come left/higher”; silence means lined up. “Where is target” repeats the guidance on demand. “Where is it” now means the last thing he talked about — usually the target during a run, since steering keeps mentioning it. “Target it” selects what he just called out. <span class="badge">new</span> He picks the group first, then its most dangerous unit; a range (“2 km”) or a compass from a mark (“north east of mark 3”) narrows it. If the nearest group is not the most dangerous he asks “Which one? Group 1, …” — answer “group one/two/three”. A part he missed gets “Say again where / class.”</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   ST(["select target / set target / target"]) --> WHAT{{"what"}}
   ST --> REF{{"it / that"}}
   ST --> WHERE{{"where"}}
   ST -.-> FAR{{"how far"}}
+  ST -.-> KM["two km  ⟵ new"]
+  ST -.-> MK["north east of mark three  ⟵ new"]
+  WC["“Which one? Group 1, …”"] --> GN(["group  one · two · three  ⟵ new"])
   STP(["step"]) -.-> N["one … nine"]
   STP --> DIR["left · right<br/>near / closer · far / further / away"]
   N --> DIR
@@ -248,7 +251,7 @@ flowchart LR
 <footer>Source: <code>audio-adapter/src/vocabulary.py</code> (PHRASES and the slot word lists) and, for card 9, <code>body-layer/config/rules/flight.lua</code> (flying commands are Lua rules since BL-17) and, for “briefing” and “fence in / out” on card 8, <code>body-layer/config/rules/briefing.lua</code> and <code>fence.lua</code>, and for the marks, <code>marks.lua</code>. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
 <script type="application/json" id="command-map-manifest">
 {
- "vocabulary_sha256": "f6bd771be0650d5d0a0a842c202c74d7fb65e224db74c98e07a11815e150910e",
+ "vocabulary_sha256": "d80c8ff399df0b9750747cd83f7aa31f049f6be7505aa9032123e4c778f48195",
  "cards": {
   "set_identification": 5,
   "point": 7,
@@ -302,6 +305,7 @@ flowchart LR
   "report_clock_3": 5,
   "report_clock_4": 5,
   "select_target": 6,
+  "choose_group": 6,
   "drop_target": 6,
   "step": 6,
   "engage": 6,
