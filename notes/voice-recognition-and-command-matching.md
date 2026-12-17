@@ -242,3 +242,12 @@
   faint-reply check first sat only on the "complete → act" branch; the "partial fill → store"
   sibling kept storing faint values until the fix diff was re-read (`.claude/agent-memory/
   reviewer/feedback_gate_every_branch_of_a_merge.md`).
+- **`handle_command`'s tail speaks whatever a handler returns** (`[[BL-B168]]`). A handler that
+  also `_print`s is spoken twice; a branch that returns early from `handle_command` is never
+  spoken (a `_speak_or_defer` readback hands its lines to the tail). A question that must be
+  re-armable by "say again" is attached in the tail by a same-dispatch timestamp
+  (`PendingTargetChoice.asked_sim`, the `[[BL-B157]]` confirm precedent).
+- **Selection is a choice of group, then of unit** (`[[BL-B168]]`). "Nearest" applied to units
+  picks the truck in front of the Shilka; ranking groups (IFF, believed danger, nearness) and
+  then units inside the winner is what the pilot means by *"default to most dangerous target in
+  the group"*.
