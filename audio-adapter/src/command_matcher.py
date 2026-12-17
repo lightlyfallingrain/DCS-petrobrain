@@ -103,10 +103,16 @@ from vocabulary import (
     _RANGE_NUMBER_WORDS,
     _RANGE_UNIT_WORDS,
     _WORD_REPAIR_FLOOR,
+    BAND_WORDS,
+    DESCRIPTOR_WORDS,
     IDENTIFICATION_NOUNS,
     PHRASES,
+    REFERENT_WORDS,
+    RELATIVE_WORDS,
+    SECTOR_WORDS,
     SEPARATION_MIN,
     TOKENS,
+    descriptor_spoken_words,
     normalize_for_match,
     normalized_phrase_index,
     parse_band,
@@ -114,6 +120,7 @@ from vocabulary import (
     parse_clock,
     parse_descriptor,
     parse_identification,
+    parse_mark_origin,
     parse_range_km,
     parse_referent,
     parse_relative_word,
@@ -123,6 +130,7 @@ from vocabulary import (
     parse_time_of_day,
     parse_weapon,
     report_verbs,
+    resolve_digit_word,
 )
 
 #: `point`'s own verbs (`plans/9k113-scan-procedure/plan-stage2.md`,
@@ -846,7 +854,85 @@ def _parse_select_slots(text: str) -> dict[str, int | str] | None:
         slots["band"] = band
     if parse_referent(text):
         slots["referent"] = True
+    # `[[BL-B168]]`: "<compass> of|from mark N" is the mark's frame, not
+    # ownship's -- the compass word is not also a plain `sector`.
+    mark_origin = parse_mark_origin(text)
+    if mark_origin is not None:
+        mark_sector, mark_index = mark_origin
+        slots["mark_sector"] = mark_sector
+        slots["mark"] = mark_index
+        slots.pop("sector", None)
+    range_km = parse_range_km(text)
+    if range_km is not None:
+        slots["range_km"] = range_km
+    unheard = _select_unheard(text, slots)
+    if unheard is not None:
+        slots["unheard"] = unheard
     return slots if slots else None
+
+
+#: Words a target command may contain that are not themselves a slot
+#: value: the verbs, glue around a mark, filler. `[[BL-B168]]`.
+_SELECT_GLUE_WORDS: frozenset[str] = frozenset(
+    {"select", "set", "target", "of", "from", "mark", "o'clock", "at", "on", "in"}
+)
+
+
+def _select_unheard(text: str, slots: Mapping[str, object]) -> str | None:
+    """`[[BL-B168]]` Q3 (user: *"ask"*): which part of a target command was
+    mis-heard, from the words no slot accounts for. `"where"` when no
+    where-part was parsed, else `"class"` when no class was (U3, user:
+    *"More likely case is class, not type"*), else `None` -- the command is
+    complete and a stray word is ignored. The first word is the verb,
+    whatever whisper made of it."""
+    accounted = (
+        _SELECT_GLUE_WORDS
+        | FILLER_WORDS
+        | set(DESCRIPTOR_WORDS)
+        | set(descriptor_spoken_words())
+        | set(SECTOR_WORDS)
+        | set(RELATIVE_WORDS)
+        | set(BAND_WORDS)
+        | set(REFERENT_WORDS)
+        | set(_RANGE_UNIT_WORDS)
+        | set(_RANGE_NUMBER_WORDS)
+        | {"ten", "eleven", "twelve"}
+    )
+    words = normalize_for_match(text).split()[1:]
+    leftover = [
+        w for w in words if w not in accounted and resolve_digit_word(w) is None
+    ]
+    if not leftover or "referent" in slots:
+        # "target that" is complete on its own: the referent is the where.
+        return None
+    where = any(
+        name in slots
+        for name in ("clock", "sector", "relative", "band", "mark", "range_km")
+    )
+    if not where:
+        return "where"
+    if "descriptor" not in slots and "referent" not in slots:
+        return "class"
+    return None
+
+
+#: `[[BL-B168]]` -- "group <N>", the answer to the target question.
+_CHOOSE_GROUP_VERB = "group"
+
+
+def _parse_choose_group(words: list[str]) -> int | None:
+    """`group <N>` -> N (1-9), read by sound, or `None`."""
+    if len(words) < 2 or words[0] != _CHOOSE_GROUP_VERB:
+        return None
+    digits = ""
+    for word in words[1:3]:
+        resolved = resolve_digit_word(word)
+        if resolved is None:
+            return None
+        digits += resolved
+    if len(digits) != 1 or digits == "0":
+        return None
+    return int(digits)
 
 
 def _parse_identification_slots(text: str) -> dict[str, int | str] | None:
@@ -1374,7 +1460,7 @@ def _match_legacy(
     ):
         select_slots = _parse_select_slots(text)
         if select_slots is not None:
-            if _where_slot_count(select_slots) > 1:
+            if _where_slot_count(select_slots) + ("mark" in select_slots) > 1:
                 return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
             return MatchResult(
                 token="select_target",
@@ -1382,6 +1468,17 @@ def _match_legacy(
                 verb_anchored=True,
                 slots=select_slots,
             )
+
+    # `[[BL-B168]]` "group <N>" -- an exact first word: "group" is also a
+    # descriptor, so this must not fuzz onto other verbs.
+    option = _parse_choose_group(words)
+    if option is not None:
+        return MatchResult(
+            token="choose_group",
+            match_ratio=1.0,
+            verb_anchored=True,
+            slots={"option": option},
+        )
 
     # `step [<count>] left/right/near/far` (`plans/attack-run/plan.md`
     # Decision 6), tried before the generic phrase table for the

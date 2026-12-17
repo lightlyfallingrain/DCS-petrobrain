@@ -117,6 +117,7 @@ until it answers.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import itertools
 import logging
@@ -5838,6 +5839,17 @@ def _mark_now_sim(runner: ConsolePerceptionRunner) -> float:
     return runner.last_t_sim if runner.last_t_sim is not None else 0.0
 
 
+def _mark_position_xz(memory: MissionMemory, index: int) -> tuple[float, float] | None:
+    """Mark `index`'s position `(x, z)` -- its latest entry -- or `None`.
+    Shared by the mark actions and `[[BL-B168]]`'s "<compass> of mark N"."""
+    for entry in reversed(memory.entries):
+        if entry.kind == "mark":
+            assert isinstance(entry.payload, MarkPayload)
+            if entry.payload.index == index and entry.pos is not None:
+                return entry.pos.x, entry.pos.z
+    return None
+
+
 def _mark_ops_fn(
     memory: MissionMemory, runner: ConsolePerceptionRunner, console: CrewConsole
 ) -> MarkActionOps:
@@ -5918,12 +5930,7 @@ def _mark_ops_fn(
         return {"ok": True, "found": found}
 
     def _origin_position(origin_index: int) -> tuple[float, float] | None:
-        for entry in reversed(memory.entries):
-            if entry.kind == "mark":
-                assert isinstance(entry.payload, MarkPayload)
-                if entry.payload.index == origin_index and entry.pos is not None:
-                    return entry.pos.x, entry.pos.z
-        return None
+        return _mark_position_xz(memory, origin_index)
 
     def from_mark(
         origin_index: int, bearing_deg: int, distance_m: int
@@ -7022,6 +7029,8 @@ def _run_crew_text_poll_loop(
     # harness that never wires rules at all -- a true no-op then, same
     # posture every other `rule_runtime`-gated line in this function
     # already has.
+    # `[[BL-B168]]` -- "<compass> of mark N" reads mark positions directly.
+    crew_console.mark_position = functools.partial(_mark_position_xz, mission_memory)
     if rule_runtime is not None:
         rule_runtime.ctx.mark_ops = _mark_ops_fn(mission_memory, runner, crew_console)
         rule_runtime.ctx.waypoint_ops = _waypoint_ops_fn(runner, crew_console)
