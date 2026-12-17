@@ -7,39 +7,39 @@ game; nothing here touches real hardware.
 
 Branch: `fix/whisper-prompt-cap` · worktree `../DCS-petrobrain-whisper-prompt-cap` · base `main` at `8261d03b`
 
-Sequence: bug fix → Debugger → Reviewer → Security → DoD (no behavioural goal content beyond
-recognition; goal/plan aligners skipped — it restores bias whisper was meant to have).
+Sequence: bug fix → Debugger → Reviewer → Security → DoD. Goal/plan aligners skipped: no new
+behaviour, it restores bias whisper was meant to have.
 
 | Segment | State | Outputs |
 |---|---|---|
-| 1 Investigation | in progress | measurement in `docs/acceptance/2026-12-17-sortie-feedback.md` ("BL-B130 measured"); bench pending |
-| 2 Debug + review | not started | debug.md, review.md |
+| 1 Investigation | done | measurement + bench in `debug.md` |
+| 2 Debug + review | done — APPROVED (self-review) | `debug.md` (c70b9107), `review.md` (940eafc4) |
 | 3 Perf + security | not started | performance.md, security.md |
 | 4 DoD + merge | not started | dod-check.md |
 
+Segments 1 and 2 ran without a stop between them (the bug-fix segment 1 was investigation only;
+the main loop carried straight on — noted to the user).
+
 ## Next action
-Read the bench result (scratchpad `prompt_bench.py`, over-cap vs fitted prompt on
-`audio-adapter/data/corpus/raw`, 252 clips — corpus lives only in the root checkout, git-ignored),
-record it in `debug.md`, then implement the fix below.
+Segment 3: Performance Reviewer (`.claude/agents/performance-reviewer.md`) → `performance.md`;
+Security Mode 2 (`.claude/agents/security.md`) → `security.md`. Surfaces to look at: the ggml
+reader (reads a local file named on the command line; sizes validated), the fit loop (runs once
+per `PUT /rules`, ≤26 removals × a count over ~1.2 kB), `PUT /rules` response field parsed in
+body-layer (capped: 200 words × 40 chars).
 
 ## User decisions this session
-- U1 (2026-12-17) — approved the main loop's recommendation: *"fix BL-B130, recommendation above
-  approved"*. The recommendation: the guard counts real whisper tokens, not words, and warns
-  loudly; the prompt is made to fit by letting the IRSA alphabet go first and keeping command words.
+- U1 (2026-12-17) — *"fix BL-B130, recommendation above approved"*. The recommendation: the
+  guard counts real whisper tokens, not words, and warns loudly; the prompt is made to fit by
+  letting the IRSA alphabet go first and keeping command words.
 
-## Fix shape (main loop's, from U1)
-1. `audio-adapter`: count prompt tokens exactly the way whisper.cpp does — GPT-2 regex pre-split,
-   then greedy longest match against the vocabulary read from the ggml model file given by
-   `--whisper-model`. (whisper.cpp's `tokenize()` is greedy longest-match, not BPE merges, so this
-   is exact, not an approximation.)
-2. Fit: if over 224, remove IRSA words from the prompt, most tokens first, until it fits. If still
-   over: warn loudly, naming the words whisper will drop.
-3. Loud: the overflow (if any remains) is reported in the `PUT /rules` response; body-layer prints
-   a banner and speaks the existing system-error line (`action_file_error_pending`).
+## Open questions for the user
+- None blocking. Flight owed after merge (`#needs-flight`): scan commands in the cockpit.
 
 ## Things a resuming session would otherwise get wrong
 - Prior bench (`audio-adapter/research/2026-11-18-state-hint-bench.md`): reordering *within* the cap
   bought nothing. This fix is about what falls *off* past the cap — a different question.
-- The adapter's old guard counted words (cap 200); prompt was 197 words, ~236 tokens: silent.
-- Corpus is in the root checkout only (`audio-adapter/data/corpus/`, ignored); run benches there,
-  read-only.
+- Bench result (252 clips, small.en): over-cap prompt 236 ok / 10 wrong / 6 miss; fitted
+  240 / 9 / 3. Corpus is only in the root checkout (`audio-adapter/data/corpus/`, ignored).
+- whisper.cpp's tokenizer = GPT-2 regex pre-split + greedy longest match (from its source, read
+  from memory; not vendored). 4-token headroom (`PROMPT_TOKEN_BUDGET` 220).
+- Shipped rules after the fix: 219 tokens, left out foxtrot juliett november romeo sierra yankee.
