@@ -59,15 +59,9 @@ from server import DEFAULT_HOST, DEFAULT_PORT, AudioSink, TTSAdapterServer
 from stt_engine import DEFAULT_WHISPER_BINARY, WhisperCliEngine
 from tts_engine import DEFAULT_PIPER_URL, DEFAULT_PIPER_VOICE, PiperEngine
 from vocabulary import to_prompt
+from whisper_prompt import RulePromptFitter, WhisperTokenCounter
 
 logger = logging.getLogger(__name__)
-
-#: whisper.cpp keeps only the last `n_text_ctx/2` = 224 prompt tokens
-#: (`vocabulary.to_prompt`'s own docstring) -- the shipped vocabulary
-#: measures at ~135 tokens for ~135 words (roughly one BPE token per
-#: word for this short, plain-English list), so a word count is a
-#: reasonable, dependency-free proxy for the runtime check above.
-_WHISPER_PROMPT_WORD_CAP = 200
 
 
 def main() -> None:
@@ -182,28 +176,28 @@ def main() -> None:
     # changes the very next `/transcribe` call's prompt.
     rule_registry = RuleRegistry()
 
-    def _build_rule_prompt(extra_words: list[str]) -> str:
-        prompt = to_prompt(extra_words)
-        # D10/risk R3: the shipped vocabulary's own 224-token cap is
-        # tested statically (`test_vocabulary.py`); a user's own rule
-        # words are not, so this is the runtime check for that case.
-        # Word count, not a real BPE token count (no tokenizer
-        # dependency here) -- a conservative-enough proxy for this
-        # short, plain-English vocabulary.
-        if len(prompt.split()) > _WHISPER_PROMPT_WORD_CAP:
-            logger.warning(
-                "whisper prompt is ~%d words, over the ~%d-word cap -- "
-                "whisper drops the front of the prompt, so some active "
-                "rule words may not be biased",
-                len(prompt.split()),
-                _WHISPER_PROMPT_WORD_CAP,
-            )
-        return prompt
+    # `[[BL-B130]]` -- the prompt is fitted inside whisper.cpp's 224-token
+    # prompt budget, counted with the model's own vocabulary (read from
+    # the same file whisper runs), so a rule push that would overflow it
+    # drops the IRSA alphabet first and a remaining overflow is reported
+    # back on `PUT /rules` rather than whisper silently cutting the front.
+    fitter = (
+        RulePromptFitter(WhisperTokenCounter.from_ggml(args.whisper_model))
+        if args.whisper_model
+        else None
+    )
 
     # D15: only rebuilds the prompt when `rule_registry.version` actually
     # changes (a `PUT /rules`), not on every `/transcribe` call -- see
     # `CachedRulePromptProvider`'s own docstring.
-    rule_prompt_provider = CachedRulePromptProvider(rule_registry, _build_rule_prompt)
+    rule_prompt_provider = CachedRulePromptProvider(
+        rule_registry, fitter if fitter is not None else to_prompt
+    )
+
+    def _prompt_truncation() -> tuple[str, ...]:
+        rule_prompt_provider()  # rebuilds for the version just swapped in
+        assert fitter is not None and fitter.last is not None
+        return fitter.last.truncated
 
     stt_engine = (
         WhisperCliEngine(
@@ -228,6 +222,7 @@ def main() -> None:
         latency_log=latency_log,
         rule_registry=rule_registry,
         debug_api=args.debug_api,
+        prompt_truncation=_prompt_truncation if fitter is not None else None,
     )
     server.open()
     logger.info(

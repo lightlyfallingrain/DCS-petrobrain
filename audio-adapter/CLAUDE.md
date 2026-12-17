@@ -431,7 +431,12 @@ consume.
   **The whisper prompt is in sync with this file by construction, and that is a rule** (user
   direction, 2026-10-23): `to_prompt()` carries every word of `recognised_words()` — every
   `PHRASES` word plus every slot table — and `test_vocabulary.py` fails if any word is missing or
-  the prompt outgrows whisper's 224-token cap. So a new command or slot word goes into these tables,
+  the prompt outgrows whisper's 224-token cap. **At runtime the rule words are added on top, and
+  `whisper_prompt.fit_prompt` fits the result** (`[[BL-B130]]`, 2026-12-17): tokens counted the way
+  whisper.cpp counts them, from the `--whisper-model` file's own vocabulary; over budget, IRSA
+  alphabet words are left out first (most tokens first); still over, `PUT /rules` answers
+  `prompt_truncated` and body-layer speaks "Action file error." Before this, a 200-*word* guard let
+  a ~236-token prompt through silently and whisper cut "scan ahead" off the front. So a new command or slot word goes into these tables,
   never only into `command_matcher.py` or body-layer, or whisper is never biased toward it. Before
   2026-10-23 the prompt sampled 24 of 66 tokens' phrasings and missed silence, engage, set target,
   describe and every slot word — the cause of "violence"/"same ahead" in the speech logs.

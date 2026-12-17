@@ -6900,6 +6900,16 @@ def _push_rules(
         crew_console.action_file_error_pending = True
     if result.warnings:
         _print_rule_banner("RULE DIGIT HAZARD (loaded)", list(result.warnings))
+    if result.prompt_truncated:
+        # `[[BL-B130]]` -- the loaded rules' words overflow whisper's prompt
+        # budget even after the adapter left out the IRSA alphabet, so
+        # whisper silently loses these words' bias. Same loud posture as a
+        # rejected rule: banner plus the spoken action-file error.
+        _print_rule_banner(
+            "WHISPER PROMPT OVER BUDGET -- whisper drops these words",
+            [" ".join(result.prompt_truncated)],
+        )
+        crew_console.action_file_error_pending = True
 
 
 def _apply_point_request_transition(
@@ -9514,6 +9524,11 @@ def main() -> None:
                 print(f"adapter accepted: {sorted(result.accepted)}")
                 for rule_id, reason in result.rejected:
                     print(f"  REJECTED {rule_id}: {reason}")
+                if result.prompt_truncated:
+                    print(
+                        "  WHISPER PROMPT OVER BUDGET, whisper drops: "
+                        + " ".join(result.prompt_truncated)
+                    )
         return
     print(render_startup_block(tuning_resolution))
 

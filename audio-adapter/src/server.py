@@ -55,6 +55,7 @@ import binascii
 import json
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import TracebackType
@@ -212,6 +213,7 @@ def _make_handler(
     latency_log: LatencyLogWriter | None = None,
     rule_registry: RuleRegistry | None = None,
     debug_api: bool = False,
+    prompt_truncation: Callable[[], tuple[str, ...]] | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     rule_state = rule_registry if rule_registry is not None else RuleRegistry()
 
@@ -566,7 +568,9 @@ def _make_handler(
             `RuleRegistry.swap` (D8, widened by D15 to also recompute
             `anchor_words` here, once, rather than per transcript).
             Answers `{"version", "accepted":
-            [ids], "rejected": [{"id", "reason"}]}` -- `version` is always
+            [ids], "rejected": [{"id", "reason"}], "warnings": [str],
+            "prompt_truncated": [words whisper will drop, `[[BL-B130]]`]}`
+            -- `version` is always
             the value the caller sent, even when every rule in the push
             was rejected, so body-layer can tell "the adapter is current
             with this push" from "the adapter never got the push at all"
@@ -649,6 +653,10 @@ def _make_handler(
                 replace(rule, category=categories[rule.id]) for rule in accepted
             ]
             rule_state.swap(tuple(accepted), version)
+            # `[[BL-B130]]` -- the words whisper will still cut off the
+            # front of the prompt even after fitting it; non-empty is a
+            # failure body-layer reports loudly, never silently.
+            truncated = prompt_truncation() if prompt_truncation is not None else ()
             hazards = digit_hazards(accepted)
             for hazard in hazards:
                 logger.warning("rule digit hazard: %s", hazard)
@@ -662,6 +670,7 @@ def _make_handler(
                         for rejection in rejected
                     ],
                     "warnings": hazards,
+                    "prompt_truncated": list(truncated),
                 },
             )
 
@@ -719,8 +728,13 @@ class TTSAdapterServer:
         latency_log: LatencyLogWriter | None = None,
         rule_registry: RuleRegistry | None = None,
         debug_api: bool = False,
+        prompt_truncation: Callable[[], tuple[str, ...]] | None = None,
     ) -> None:
         self._engine = engine
+        #: `[[BL-B130]]` -- reports what whisper will cut from the fitted
+        #: prompt after each `PUT /rules`; `None` (no whisper model) is a
+        #: true no-op and `prompt_truncated` answers empty.
+        self._prompt_truncation = prompt_truncation
         self._debug_api = debug_api
         self._sink = sink
         self._host = host
@@ -769,6 +783,7 @@ class TTSAdapterServer:
                 self._latency_log,
                 self._rule_registry,
                 self._debug_api,
+                self._prompt_truncation,
             ),
         )
         logger.info("audio-adapter listening on %s:%d", self._host, self.port)

@@ -242,6 +242,15 @@ class AudioAdapterClient:
                 )[:50]
                 if isinstance(line, str)
             ),
+            prompt_truncated=tuple(
+                str(word)[:40]
+                for word in (
+                    result.get("prompt_truncated", [])
+                    if isinstance(result.get("prompt_truncated", []), list)
+                    else []
+                )[:200]
+                if isinstance(word, str)
+            ),
         )
 
 
@@ -259,3 +268,9 @@ class PutRulesResult:
     #: still loads; this only tells the author. Absent from an older
     #: adapter, so empty by default.
     warnings: tuple[str, ...] = ()
+    #: `[[BL-B130]]` -- words whisper will still cut from the front of its
+    #: prompt after the adapter fitted it (the rule set's words do not fit
+    #: whisper's 224-token prompt budget). Non-empty is a rule-file
+    #: failure, reported loudly. Absent from an older adapter, so empty by
+    #: default.
+    prompt_truncated: tuple[str, ...] = ()
