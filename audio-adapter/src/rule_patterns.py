@@ -102,7 +102,7 @@ from __future__ import annotations
 
 import difflib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Final
 
@@ -134,6 +134,7 @@ __all__ = [
     "WordSetElement",
     "align_pattern",
     "compile_rules",
+    "continuation_matches",
     "digit_hazards",
     "generate_samples",
     "is_holdable",
@@ -142,6 +143,7 @@ __all__ = [
     "match_pattern_with_ratio",
     "match_rule_with_ratio",
     "parse_pattern",
+    "partial_match",
     "rule_anchor_words",
     "rule_words",
 ]
@@ -1266,6 +1268,7 @@ class _Path:
     ratios: list[float]
     ambiguous: bool
     garbled: list[str]
+    end: int = 0
 
     def fork(self) -> _Path:
         return _Path(
@@ -1284,10 +1287,17 @@ def _align_flat(
     words: list[str],
     max_misses: int,
     allow_missing: bool,
+    start: int = 0,
+    early_end: bool = False,
+    min_word_ratio: float = 0.0,
 ) -> list[_Path]:
     """Every complete alignment of `elements` over all of `words` within
     the miss budget. Bounded backtracking; `words` is copied wherever a
-    slot consumer may splice it (`_consume_heading`)."""
+    slot consumer may splice it (`_consume_heading`).
+
+    `start`/`early_end` align a *span* instead (a reply that repeats part
+    of a command): begin at element `start`, and finish wherever the words
+    run out, recording that element index as `end`."""
     done: list[_Path] = []
 
     def literal_ratio(e: int, i: int, word: str, literal: str) -> float | None:
@@ -1300,6 +1310,8 @@ def _align_flat(
             and not (len(words) > 1 and _is_number_word(words[1]))
         ):
             return _WORD_REPAIR_FLOOR
+        if ratio is not None and ratio < min_word_ratio:
+            return None
         return ratio
 
     def mark_missing(e: int, i: int, ws: list[str], path: _Path) -> None:
@@ -1335,8 +1347,9 @@ def _align_flat(
             walk(nxt, j, ws, branch)
 
     def walk(e: int, i: int, ws: list[str], path: _Path) -> None:
-        if e == len(elements):
+        if e == len(elements) or (early_end and i == len(ws) and e > start):
             if i == len(ws):
+                path.end = e
                 done.append(path)
             return
         element = elements[e]
@@ -1370,7 +1383,7 @@ def _align_flat(
         if isinstance(element, WordSetElement):
             if i < len(ws):
                 resolved = _resolve_word_set(ws[i], element.words)
-                if resolved is not None:
+                if resolved is not None and resolved[1] >= min_word_ratio:
                     best_word, ratio, near_tie = resolved
                     branch = path.fork()
                     branch.slots[element.name] = element.value_of(best_word)
@@ -1395,7 +1408,7 @@ def _align_flat(
             return
         raise TypeError(f"unexpected element {element!r}")  # pragma: no cover
 
-    walk(0, 0, list(words), _Path({}, [], 0, 0, [], False, []))
+    walk(start, 0, list(words), _Path({}, [], 0, 0, [], False, []))
     return done
 
 
@@ -1405,13 +1418,16 @@ def align_pattern(
     *,
     max_misses: int,
     allow_missing: bool,
+    min_word_ratio: float = 0.0,
 ) -> Alignment | None:
     """The best alignment of one pattern (optionals expanded) over all of
     `words`: fewest missing values, then fewest misses, then highest ratio.
     `None` if nothing aligns within the budget."""
     best: tuple[tuple[int, int, float], Alignment] | None = None
     for flat in _expansions(elements):
-        for path in _align_flat(flat, words, max_misses, allow_missing):
+        for path in _align_flat(
+            flat, words, max_misses, allow_missing, min_word_ratio=min_word_ratio
+        ):
             ratio = sum(path.ratios) / len(path.ratios) if path.ratios else 1.0
             key = (len(path.missing), path.misses, -ratio)
             if best is None or key < best[0]:
@@ -1449,6 +1465,221 @@ def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
         if best is None or found.ratio > best.ratio:
             best = found
     return best
+
+
+#: In a partial or a reply span, every fixed word and word-set value must
+#: be heard at least this clearly. The shared 0.5 repair floor let
+#: "charlie" pass for "altitude" and "bearing" for IRSA "tango" (measured,
+#: Stage 2 probe) -- loose enough to set a wrong letter from a reply.
+#: First cut.
+REPAIR_WORD_FLOOR: Final[float] = 0.75
+
+#: At most this many garbled words travel on a partial (speech-log use).
+PARTIAL_GARBLED_MAX_WORDS: Final[int] = 8
+
+
+def _is_irsa(element: WordSetElement) -> bool:
+    return element.values is not None and frozenset(element.words) == _IRSA_WORDS
+
+
+def _lead_item(element: Element, slots: Mapping[str, object]) -> dict[str, str] | None:
+    """One readback item: a fixed word as said, or a held value tagged with
+    how body-layer should speak it."""
+    if isinstance(element, LiteralElement):
+        return {"kind": "word", "text": element.word}
+    if isinstance(element, WordSetElement):
+        value = slots.get(element.name)
+        if not isinstance(value, str):
+            return None
+        return {"kind": "letter" if _is_irsa(element) else "word", "text": value}
+    if isinstance(element, SlotElement):
+        value = slots.get(element.name)
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int):
+            if element.type_name == "distance":
+                return {"kind": "metres", "text": str(value)}
+            return {"kind": "number", "text": str(value)}
+        if isinstance(value, str):
+            return {"kind": "digits", "text": value}
+    return None
+
+
+def _repair_label(
+    elements: tuple[Element, ...],
+    first_missing: int,
+    missing: tuple[str, ...],
+    slots: Mapping[str, object],
+) -> str:
+    """What Petrovich names in "say again <label>": the fixed word (or a
+    plain word-set's heard word) right before the first missing value;
+    else "rest" when everything missing is the pattern's tail; else the
+    value's own name."""
+    if first_missing > 0:
+        before = elements[first_missing - 1]
+        if isinstance(before, LiteralElement):
+            return before.word
+        held = slots.get(before.name) if isinstance(before, WordSetElement) else None
+        if (
+            isinstance(before, WordSetElement)
+            and before.values is None
+            and isinstance(held, str)
+        ):
+            return held
+    value_names = [
+        e.name for e in elements if isinstance(e, (SlotElement, WordSetElement))
+    ]
+    if value_names[len(value_names) - len(missing) :] == list(missing):
+        return "rest"
+    target = elements[first_missing]
+    assert isinstance(target, (SlotElement, WordSetElement))
+    return target.name.replace("_", " ")
+
+
+def _partial_payload(rule: CompiledRule, found: Alignment) -> dict[str, object]:
+    elements = found.elements
+    first_missing = next(
+        k
+        for k, e in enumerate(elements)
+        if isinstance(e, (SlotElement, WordSetElement)) and e.name in found.missing
+    )
+    label = _repair_label(elements, first_missing, found.missing, found.slots)
+    lead: list[dict[str, str]] = []
+    for element in elements[1:first_missing]:
+        item = _lead_item(element, found.slots)
+        if item is not None:
+            lead.append(item)
+    if lead and lead[-1] == {"kind": "word", "text": label}:
+        lead.pop()
+    held = {
+        name: value
+        for name, value in found.slots.items()
+        if isinstance(value, (int, str, dict))
+    }
+    return {
+        "rule": rule.id,
+        "holdable": is_holdable(rule),
+        "missing": list(found.missing),
+        "held": held,
+        "label": label,
+        "lead": lead,
+        "garbled": list(found.garbled[:PARTIAL_GARBLED_MAX_WORDS]),
+    }
+
+
+def _opening_missing(found: Alignment) -> bool:
+    """The command's own first element was not heard -- not a command
+    whose shape was clear ("say again verb" helps nobody)."""
+    first = found.elements[0]
+    return isinstance(first, (SlotElement, WordSetElement)) and (
+        first.name in found.missing
+    )
+
+
+def partial_match(
+    rules: tuple[CompiledRule, ...], words: list[str]
+) -> dict[str, object] | None:
+    """Stage 2: the one rule whose every fixed word was heard but at least
+    one value was not -- with what was kept, what is missing, and how to
+    ask for it. `None` if no rule fits, or two rules fit about equally
+    ("set mark <garbage>" -- never pick)."""
+    found: list[tuple[CompiledRule, Alignment]] = []
+    for rule in rules:
+        best: Alignment | None = None
+        for pattern in rule.patterns:
+            candidate = align_pattern(
+                pattern.elements,
+                words,
+                max_misses=0,
+                allow_missing=True,
+                min_word_ratio=REPAIR_WORD_FLOOR,
+            )
+            if (
+                candidate is None
+                or not candidate.missing
+                or candidate.literals_heard == 0
+                or _opening_missing(candidate)
+            ):
+                continue
+            if best is None or (len(candidate.missing), -candidate.ratio) < (
+                len(best.missing),
+                -best.ratio,
+            ):
+                best = candidate
+        if best is not None:
+            found.append((rule, best))
+    if not found:
+        return None
+    found.sort(
+        key=lambda pair: (len(pair[1].missing), -pair[1].literals_heard, pair[0].id)
+    )
+    rule, best = found[0]
+    if len(found) > 1:
+        other = found[1][1]
+        if len(other.missing) == len(best.missing) and (
+            other.literals_heard == best.literals_heard
+        ):
+            return None
+    return _partial_payload(rule, best)
+
+
+def continuation_matches(
+    rules: tuple[CompiledRule, ...], words: list[str]
+) -> list[dict[str, object]]:
+    """Stage 2: every way the transcript could be a *span* of a holdable
+    rule -- a reply repeating part of a long command ("five three one",
+    "bearing three one five", "snail charlie uniform five three one").
+    Strict: no fixed word mis-heard, no value missing. `covers` names the
+    values the span carries; body-layer keeps only spans covering what it
+    asked for. Deduplicated."""
+    out: list[dict[str, object]] = []
+    seen: set[tuple[str, str]] = set()
+    if not words:
+        return out
+    for rule in rules:
+        if not is_holdable(rule):
+            continue
+        for pattern in rule.patterns:
+            for flat in _expansions(pattern.elements):
+                for start in range(len(flat)):
+                    for path in _align_flat(
+                        flat,
+                        words,
+                        0,
+                        False,
+                        start=start,
+                        early_end=True,
+                        min_word_ratio=REPAIR_WORD_FLOOR,
+                    ):
+                        covers = [
+                            e.name
+                            for e in flat[start : path.end]
+                            if isinstance(e, (SlotElement, WordSetElement))
+                        ]
+                        if not covers:
+                            continue
+                        slots = {
+                            name: value
+                            for name, value in path.slots.items()
+                            if isinstance(value, (int, str, dict))
+                        }
+                        key = (rule.id, repr(sorted(slots.items())) + repr(covers))
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        out.append(
+                            {
+                                "rule": rule.id,
+                                "slots": slots,
+                                "covers": covers,
+                                "ratio": (
+                                    sum(path.ratios) / len(path.ratios)
+                                    if path.ratios
+                                    else 1.0
+                                ),
+                            }
+                        )
+    return out
 
 
 @dataclass(frozen=True)

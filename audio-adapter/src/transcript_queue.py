@@ -92,8 +92,22 @@ class TranscriptEvent:
     #: process, or a direct `curl`) -- the caller then falls back to a
     #: `now_sim`-derived wall time, same posture as `correlation_id`.
     t_ptt_release_wall: float | None = None
+    #: `[[BL-B166]]` -- `command_matcher.MatchResult.partial`/`.continuations`,
+    #: carried through. Additive: absent keys read as none.
+    partial: Mapping[str, object] | None = None
+    continuations: tuple[Mapping[str, object], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
+        row = self._base_dict()
+        # Sent only when they carry something: an ordinary command's row is
+        # unchanged on the wire.
+        if self.partial is not None:
+            row["partial"] = self.partial
+        if self.continuations:
+            row["continuations"] = list(self.continuations)
+        return row
+
+    def _base_dict(self) -> dict[str, Any]:
         return {
             "transcript": self.transcript,
             "confidence": self.confidence,
