@@ -111,8 +111,8 @@ from vocabulary import (
     _WORD_REPAIR_FLOOR,
     DIGIT_SOUND_ALIKES,
     SEPARATION_MIN,
-    _digit_sound_key,
     resolve_digit_word,
+    sound_key,
 )
 
 __all__ = [
@@ -828,7 +828,7 @@ IRSA_TWO_WORD_FORMS: Final[dict[tuple[str, str], str]] = {
 IRSA_SOUND_KEY_FLOOR: Final[float] = 0.8
 IRSA_SOUND_KEY_MARGIN: Final[float] = 0.2
 
-_IRSA_SOUND_KEYS: Final[dict[str, str]] = {w: _digit_sound_key(w) for w in _IRSA_WORDS}
+_IRSA_SOUND_KEYS: Final[dict[str, str]] = {w: sound_key(w) for w in _IRSA_WORDS}
 
 
 def resolve_irsa(
@@ -853,7 +853,7 @@ def resolve_irsa(
         return IRSA_SOUND_ALIKES[word], 1.0, 1
     if word in stop or resolve_digit_word(word) is not None or len(word) < 3:
         return None
-    key = _digit_sound_key(word)
+    key = sound_key(word)
     scored = sorted(
         (
             (difflib.SequenceMatcher(None, key, spoken).ratio(), name)
@@ -1279,8 +1279,18 @@ def match_rule_with_ratio(
 #: constant: no tuning loader exists in this subproject.
 LIKELY_MAX_LITERAL_MISSES: Final[int] = 1
 
-#: A likely-template match must still have heard this many fixed words.
+#: A likely-template match of a long (holdable) rule must still have heard
+#: this many fixed words.
 LIKELY_MIN_LITERALS_HEARD: Final[int] = 2
+
+#: `[[BL-B171]]`: a short rule's likely match needs one fixed word heard and
+#: at least this ratio -- `command_matcher.MATCH_FLOOR`'s value (not
+#: importable here, circular), so a short rule clears the bar a short phrase
+#: does. Measured over every logged say-again (2026-12-17): the wanted
+#: repairs ("break right" 0.67, "brake left" 0.60, "you will have controls"
+#: 1.0) all sit at or above it, the noise ("you" 0.33, "uh" 0.25, "roll up"
+#: 0.50) below. A matching constant: no tuning loader in this subproject.
+LIKELY_SHORT_FLOOR: Final[float] = 0.6
 
 #: A rule is "holdable" -- long enough to repair rather than repeat -- when
 #: one of its patterns carries this many values (slots or word-sets). User,
@@ -1545,10 +1555,14 @@ def align_pattern(
 
 
 def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
-    """Stage 1: every value heard, fixed words allowed
-    `LIKELY_MAX_LITERAL_MISSES` misses. Only for holdable rules."""
-    if not is_holdable(rule):
-        return None
+    """Every value heard, fixed words allowed `LIKELY_MAX_LITERAL_MISSES`
+    misses. A holdable rule needs `LIKELY_MIN_LITERALS_HEARD` fixed words
+    heard ([[BL-B166]]); a short one needs one, and a ratio of at least
+    `LIKELY_SHORT_FLOOR` ([[BL-B171]] -- one miss in a two-word command is
+    half of it, so the floor is what keeps noise out)."""
+    holdable = is_holdable(rule)
+    min_heard = LIKELY_MIN_LITERALS_HEARD if holdable else 1
+    min_ratio = 0.0 if holdable else LIKELY_SHORT_FLOOR
     best: Alignment | None = None
     for pattern in rule.patterns:
         found = align_pattern(
@@ -1557,7 +1571,7 @@ def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
             max_misses=LIKELY_MAX_LITERAL_MISSES,
             allow_missing=False,
         )
-        if found is None or found.literals_heard < LIKELY_MIN_LITERALS_HEARD:
+        if found is None or found.literals_heard < min_heard or found.ratio < min_ratio:
             continue
         if best is None or found.ratio > best.ratio:
             best = found

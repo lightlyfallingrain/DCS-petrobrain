@@ -263,6 +263,13 @@ from belief.utterance import (
     opens_with_vocative,
     parse_utterance,
 )
+from belief.voice_clarify import (
+    Alternative,
+    PendingClarification,
+    choose_alternative,
+    is_pronoun_tie,
+    render_clarify_ask,
+)
 from belief.voice_commands import (
     CONFIRM_FLOOR,
     CONFIRM_LATE_ANSWER_GRACE_S,
@@ -2152,6 +2159,11 @@ class CrewConsole:
     #: `[[BL-B168]]` -- the open "Which one? Group 1, ..." question; cleared
     #: by any other command, "disregard", an addressed utterance or expiry.
     _pending_target_choice: PendingTargetChoice | None = field(default=None, repr=False)
+    #: `[[BL-B171]]` -- the open "Scan or report?" question over a step-3
+    #: tie; cleared by its answer, any other input, "disregard" or expiry.
+    _pending_clarification: PendingClarification | None = field(
+        default=None, repr=False
+    )
     #: `[[BL-B168]]` -- mark N's believed position `(x, z)`, or `None` when
     #: there is no mark N; set by `body.py` over the mission memory.
     mark_position: Callable[[int], tuple[float, float] | None] | None = field(
@@ -8318,6 +8330,8 @@ class CrewConsole:
         ptt_release_wall: float | None = None,
         partial: Partial | None = None,
         continuations: tuple[Continuation, ...] = (),
+        match_step: str | None = None,
+        alternatives: tuple[Alternative, ...] = (),
     ) -> list[str]:
         """`plans/inbound-speech/plan.md` Stage 2's voice-command entry
         point -- a sibling of `handle_line`/`handle_command`, per the
@@ -8481,6 +8495,17 @@ class CrewConsole:
                 lines = ["Copy."]
                 self._print(lines, now_sim, correlation_id=correlation_id)
                 return lines
+        clarify_lines = self._handle_clarification(
+            transcript,
+            confidence,
+            token,
+            addressed,
+            now_sim,
+            correlation_id=correlation_id,
+            ptt_release_wall=ptt_release_wall,
+        )
+        if clarify_lines is not None:
+            return clarify_lines
         repair_lines = self._handle_repair(
             transcript,
             confidence,
@@ -8494,6 +8519,17 @@ class CrewConsole:
         )
         if repair_lines is not None:
             return repair_lines
+        if ambiguous and alternatives and not addressed:
+            open_lines = self._open_clarification(
+                transcript,
+                confidence,
+                now_sim,
+                alternatives,
+                match_step,
+                correlation_id=correlation_id,
+            )
+            if open_lines is not None:
+                return open_lines
 
         decision = classify_response(
             token,
@@ -8514,6 +8550,7 @@ class CrewConsole:
             disposition=decision.disposition,
             acted_token=decision.token,
             correlation_id=correlation_id,
+            match_step=match_step,
         )
         return self._act_on_voice_decision(
             decision,
@@ -8523,6 +8560,151 @@ class CrewConsole:
             correlation_id=correlation_id,
             addressed=addressed,
             ptt_release_wall=ptt_release_wall,
+        )
+
+    def _handle_clarification(
+        self,
+        transcript: str,
+        confidence: float,
+        token: str | None,
+        addressed: bool,
+        now_sim: float,
+        *,
+        correlation_id: str | None,
+        ptt_release_wall: float | None,
+    ) -> list[str] | None:
+        """`[[BL-B171]]` -- the reply to an open "Scan or report?". `None`
+        means the transcript takes the normal path (the question, if any,
+        is gone by then)."""
+        pending = self._pending_clarification
+        if pending is None:
+            return None
+        if now_sim > pending.expires_sim:
+            self._pending_clarification = None
+            self._log_clarify(
+                transcript,
+                confidence,
+                now_sim,
+                "clarify_dropped",
+                correlation_id,
+                reason="expired",
+            )
+            return None
+        if token == "say_again":
+            # BL-B157's re-arm, for this question: repeat it, restart the window.
+            lines = [pending.ask_text]
+            self._print(lines, now_sim, correlation_id=correlation_id)
+            self._pending_clarification = replace(
+                pending, expires_sim=self._repair_expiry()
+            )
+            return lines
+        chosen = None if addressed else choose_alternative(pending, transcript, token)
+        self._pending_clarification = None
+        if chosen is None:
+            self._log_clarify(
+                transcript,
+                confidence,
+                now_sim,
+                "clarify_dropped",
+                correlation_id,
+                reason="addressed" if addressed else "other",
+            )
+            if token == "cancel_nevermind":
+                lines = ["Copy."]
+                self._print(lines, now_sim, correlation_id=correlation_id)
+                return lines
+            return None
+        self._log_clarify(
+            transcript,
+            confidence,
+            now_sim,
+            "clarify_answered",
+            correlation_id,
+            reason=chosen.token,
+        )
+        return self.handle_transcript(
+            transcript,
+            confidence,
+            chosen.token,
+            1.0,
+            True,
+            False,
+            now_sim,
+            slots=dict(chosen.slots) or None,
+            correlation_id=correlation_id,
+            ptt_release_wall=ptt_release_wall,
+        )
+
+    def _open_clarification(
+        self,
+        transcript: str,
+        confidence: float,
+        now_sim: float,
+        alternatives: tuple[Alternative, ...],
+        match_step: str | None,
+        *,
+        correlation_id: str | None,
+    ) -> list[str] | None:
+        """A step-3 tie between different commands (U2). Too faint to
+        trust -> today's path. An I/you tie -> plain "Say again?" (the
+        user's "have controls" case). Otherwise ask which one; the new
+        question replaces any other open one (one question at a time)."""
+        if confidence < CONFIRM_FLOOR:
+            return None
+        if is_pronoun_tie(alternatives):
+            lines = [render_say_again().text]
+            self._print(lines, now_sim, correlation_id=correlation_id)
+            self._log_clarify(
+                transcript,
+                confidence,
+                now_sim,
+                "say_again",
+                correlation_id,
+                reason="pronoun_tie",
+                match_step=match_step,
+            )
+            return lines
+        self._pending_confirmation = None
+        self._pending_repair = None
+        self._pending_target_choice = None
+        text = render_clarify_ask(alternatives)
+        lines = [text]
+        self._print(lines, now_sim, correlation_id=correlation_id)
+        self._pending_clarification = PendingClarification(
+            alternatives=alternatives,
+            ask_text=text,
+            expires_sim=self._repair_expiry(),
+        )
+        self._log_clarify(
+            transcript,
+            confidence,
+            now_sim,
+            "clarify_ask",
+            correlation_id,
+            reason=" / ".join(a.token for a in alternatives),
+            match_step=match_step,
+        )
+        return lines
+
+    def _log_clarify(
+        self,
+        transcript: str,
+        confidence: float,
+        now_sim: float,
+        disposition: str,
+        correlation_id: str | None,
+        *,
+        reason: str,
+        match_step: str | None = None,
+    ) -> None:
+        self._log_transcript(
+            transcript=transcript,
+            confidence=confidence,
+            now_sim=now_sim,
+            disposition=disposition,
+            reason=reason,
+            correlation_id=correlation_id,
+            match_step=match_step,
         )
 
     def _repair_expiry(self) -> float:

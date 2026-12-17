@@ -96,6 +96,10 @@ class TranscriptEvent:
     #: carried through. Additive: absent keys read as none.
     partial: Mapping[str, object] | None = None
     continuations: tuple[Mapping[str, object], ...] = ()
+    #: `[[BL-B171]]` -- `command_matcher.MatchResult.match_step`/
+    #: `.alternatives`; absent on the wire when unset.
+    match_step: str | None = None
+    alternatives: tuple[Mapping[str, object], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         row = self._base_dict()
@@ -105,6 +109,10 @@ class TranscriptEvent:
             row["partial"] = self.partial
         if self.continuations:
             row["continuations"] = list(self.continuations)
+        if self.match_step is not None:
+            row["match_step"] = self.match_step
+        if self.alternatives:
+            row["alternatives"] = list(self.alternatives)
         return row
 
     def _base_dict(self) -> dict[str, Any]:

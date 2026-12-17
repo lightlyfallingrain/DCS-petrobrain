@@ -172,7 +172,10 @@ def test_transcribe_then_poll_round_trips_a_matched_command(
         "correlation_id",
         "addressed",
         "t_ptt_release_wall",
+        # `[[BL-B171]]`: which matching step resolved the token.
+        "match_step",
     }
+    assert event["match_step"] == "exact"
 
 
 def test_transcribe_carries_a_parsed_bearing_through_to_poll(

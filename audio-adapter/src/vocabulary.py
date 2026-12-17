@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import difflib
 import re
+import unicodedata
 from collections.abc import Iterable
 
 #: The 15 tokens that also existed in the now-removed F10 radio menu, in
@@ -961,7 +962,10 @@ def normalize_for_match(text: str) -> str:
     elsewhere (trailing sentence punctuation, "1." with nothing after
     the dot) is unaffected either way.
     """
-    normalized = text.strip().lower()
+    # NFKC first: "²"/"①" pass `str.isdigit()` but `int()` rejects them, and
+    # every numeric reader downstream pairs the two (`[[BL-B171]]` security
+    # pass: "report ³ o'clock" raised `ValueError` out of `parse_clock`).
+    normalized = unicodedata.normalize("NFKC", text).strip().lower()
     normalized = re.sub(r"(?<!\d\.)(\d+)\.(\d+)(?!\.\d)", r"\1 point \2", normalized)
     for variant in _OCLOCK_VARIANTS:
         normalized = normalized.replace(variant, "o'clock")
@@ -1058,7 +1062,7 @@ DIGIT_SOUND_ALIKES: dict[str, str] = {
     "oh": "zero",
 }
 
-#: How each digit word is *said*, respelled so `_digit_sound_key` compares
+#: How each digit word is *said*, respelled so `sound_key` compares
 #: sound rather than spelling ("one" is said "wan", "eight" "eit").
 _DIGIT_SPOKEN: dict[str, str] = {
     "zero": "ziro",
@@ -1073,7 +1077,7 @@ _DIGIT_SPOKEN: dict[str, str] = {
     "nine": "nain",
 }
 
-#: Ordered spelling-to-sound rewrites for `_digit_sound_key` -- crude on
+#: Ordered spelling-to-sound rewrites for `sound_key` -- crude on
 #: purpose: enough that "tree"/"three" and "nain"/"nine" meet while
 #: "right"/"eight", "the"/"three" and "fine"/"nine" stay apart (measured,
 #: `plans/bl-b166-command-repair/plan.md` Amendment 1 REVISED).
@@ -1133,7 +1137,7 @@ _NUMBER_WORDS_NOT_DIGITS: frozenset[str] = frozenset(
 DIGIT_SOUND_KEY_MARGIN: float = 0.2
 
 
-def _digit_sound_key(word: str) -> str:
+def sound_key(word: str) -> str:
     """A crude phonetic key: the rewrites above, doubled letters
     collapsed, a silent trailing "e" dropped."""
     key = word.lower()
@@ -1149,8 +1153,35 @@ def _digit_sound_key(word: str) -> str:
     return key
 
 
+#: Voiced and unvoiced pairs a mis-hearing swaps freely, folded together
+#: by `consonant_skeleton`.
+_VOICING_PAIRS: tuple[tuple[str, str], ...] = (
+    ("d", "t"),
+    ("b", "p"),
+    ("v", "f"),
+    ("g", "k"),
+    ("z", "s"),
+    ("c", "k"),
+)
+
+
+def consonant_skeleton(word: str) -> str:
+    """`sound_key` with vowels, "h", "w" and "y" dropped and voicing
+    folded (d=t, v=f ...): the consonants in the order they are said.
+
+    `[[BL-B171]]` Amendment 1: `sound_key` compares respellings, vowels
+    included, and heard "develop" as seven/eleven on shared letters; the
+    user hears it as *twelve* (*"The way I've learned to pronounce it it's
+    much closer to twelve o'clock"*). As skeletons, "develop" `tflp`
+    against twelve `tlf` 0.57, two/eight 0.40 -- the ear's pick."""
+    key = sound_key(word)
+    for voiced, unvoiced in _VOICING_PAIRS:
+        key = key.replace(voiced, unvoiced)
+    return re.sub(r"[aeiouhwy']", "", key)
+
+
 _DIGIT_SPOKEN_KEYS: dict[str, str] = {
-    name: _digit_sound_key(spoken) for name, spoken in _DIGIT_SPOKEN.items()
+    name: sound_key(spoken) for name, spoken in _DIGIT_SPOKEN.items()
 }
 
 
@@ -1178,7 +1209,7 @@ def resolve_digit_word(
         or not word.isalpha()
     ):
         return None
-    key = _digit_sound_key(word)
+    key = sound_key(word)
     scored = sorted(
         (
             (difflib.SequenceMatcher(None, key, spoken).ratio(), name)
@@ -1621,8 +1652,10 @@ def parse_band(text: str) -> str | None:
 #: `command_matcher.FILLER_WORDS`'s own docstring already measured that
 #: adding "that" there inflates adversarial false-positive scores for no
 #: matching gain, and both words carry real meaning here, the referent
-#: itself.
-REFERENT_WORDS: tuple[str, ...] = ("it", "that")
+#: itself. "them" added by `[[BL-B171]]` (user, 2026-12-17: *"mark
+#: it/that/them" is better*); before that "mark them" fell to the phrase
+#: table and matched `mark_here` -- ownship's position -- at 0.75.
+REFERENT_WORDS: tuple[str, ...] = ("it", "that", "them")
 
 
 #: BL-B12 Stage 8: the verdicts the pilot can set (user, round 1, Q4:

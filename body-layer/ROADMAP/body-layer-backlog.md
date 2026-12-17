@@ -203,7 +203,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B168]] — Target selection forms the pilot actually says; default to the most dangerous unit in the group (done 2026-12-17, `#needs-flight`)
 - [[BL-B169]] — 9K113 on a scanned mark when OBSERV is on; "Recommend observ on" otherwise (split from BL-20) (done 2026-12-17, `#needs-flight`; one scan drives all optics)
 - [[BL-B170]] — "look <where>" within ~10–13 s of "observ on" sweeps before the gyros align (from BL-B169); also a racy poll-loop test
-- [[BL-B171]] — Garbled short commands act on the likely match (BL-B166's matching widened past long commands), not "say again"; "mark them" referent (queued after BL-B130)
+- [[BL-B171]] — Garbled short commands act on the likely match (rules one word off, phrases by sound, hour by ear), "which one?" on ties, "mark them" (done 2026-12-17, `#needs-flight`)
 - [[BL-B172]] — "scan / target / engage boresight": nose line first, then within the pilot's HUD limits (queued after BL-B174)
 - [[BL-B173]] — One ordered voice pipeline for every command: typed values → exact pattern → fuzzy structure → brain small-model template pick (umbrella; work in BL-B171, BL-B174)
 - [[BL-B174]] — Step 4: brain small model picks the command a garbled transcript meant from filtered templates; acts (queued after BL-B171, before BL-B172)

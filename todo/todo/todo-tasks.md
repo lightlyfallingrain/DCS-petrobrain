@@ -32,7 +32,7 @@ send every session to this file for User priority tasks — so the priority item
 on the index without opening anything.
 
 - [[X-T32]] — **Current priorities, 2026-12-17 — read first.** Voice commands without "say again"
-  loops: BL-B171 (next) → BL-B174 (brain template pick) → BL-B175 (whisper vocabulary; clip logging first) → BL-B172 (boresight). BL-B130 done.
+  loops: BL-B174 (next; brain template pick) → BL-B175 (whisper vocabulary; clip logging first) → BL-B172 (boresight). BL-B130, BL-B171 done.
   Comes before X-T29, which resumes after
 - [[X-T25]] — Compact the agent-memory indexes — **DONE 2026-10-16**, closed by user direction and
   resolved by deleting the indexes rather than compacting them: each is now a 747-byte pointer to
