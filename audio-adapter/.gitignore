@@ -10,3 +10,6 @@ __pycache__/
 # still audio and still belong outside the repo.
 data/corpus/
 *.egg-info/
+# Kept flight clips and their index (`--clip-log`, BL-B175) -- voice
+# recordings, never committed.
+logs/
