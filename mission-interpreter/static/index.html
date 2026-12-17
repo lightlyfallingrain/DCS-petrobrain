@@ -111,6 +111,19 @@
   /* BL-B12: the questions box at the top of the brief (user, round 7:
      "at top of page, quesions and text boxes. Send button."). */
   .qbox { display: grid; gap: 12px; }
+  /* Collapsible (2026-12-17, user: "make 'questions for player' section
+     collapsible"); the summary line stays visible when it is shut. */
+  details.qdetails > summary {
+    cursor: pointer; list-style: none; display: flex; align-items: baseline;
+    gap: 10px; flex-wrap: wrap;
+  }
+  details.qdetails > summary::-webkit-details-marker { display: none; }
+  details.qdetails > summary::before {
+    content: "\25B8"; color: var(--muted); font-size: 12px; transition: transform .1s;
+  }
+  details.qdetails[open] > summary::before { transform: rotate(90deg); }
+  details.qdetails > summary h2 { display: inline; }
+  details.qdetails[open] > summary { margin-bottom: 12px; }
   .qrow { display: grid; grid-template-columns: 13em minmax(0, 1fr); gap: 4px 12px; align-items: start; }
   @media (max-width: 700px) { .qrow { grid-template-columns: minmax(0, 1fr); } }
   .qrow label { font-weight: 600; font-size: 13px; padding-top: 4px; }
@@ -1604,6 +1617,13 @@ function areasSummary(stored) {
   return parts.length ? "Petrovich has: " + parts.join(", ") : "Petrovich has no front and no areas.";
 }
 
+// Open or shut, remembered in this browser; open until first shut.
+var QUESTIONS_OPEN_KEY = "mi-brief-questions-open";
+function questionsOpen() {
+  try { return window.localStorage.getItem(QUESTIONS_OPEN_KEY) !== "no"; }
+  catch (e) { return true; }
+}
+
 function renderQuestionsBox(page) {
   var box = document.getElementById("questions-box");
   box.innerHTML = "";
@@ -1615,8 +1635,17 @@ function renderQuestionsBox(page) {
   var airborne = page.airborne === true;
   var questions = page.area_questions || { drawn_areas: [], drawn_lines: [] };
 
+  var details = el("details", { class: "qdetails" });
+  details.open = questionsOpen();
+  details.addEventListener("toggle", function () {
+    try { window.localStorage.setItem(QUESTIONS_OPEN_KEY, details.open ? "yes" : "no"); }
+    catch (e) { /* not kept */ }
+  });
+  var summary = el("summary");
+  summary.appendChild(el("h2", { text: "Questions for Player" }));
+  if (stored) { summary.appendChild(el("span", { class: "qaccepted", text: areasSummary(stored) })); }
+  details.appendChild(summary);
   var sec = el("div", { class: "sec qbox" });
-  sec.appendChild(el("h2", { text: "Questions for Player" }));
   sec.appendChild(el("p", { class: "note", text:
     "One entry per line. A point is always its centre: line(p, p, …) for the front; " +
     "a snail square, area(square, …) or polygon(p, p, p) for an area." }));
@@ -1710,8 +1739,6 @@ function renderQuestionsBox(page) {
   fr.appendChild(freeCell);
   sec.appendChild(fr);
 
-  if (stored) { sec.appendChild(el("p", { class: "qaccepted", text: areasSummary(stored) })); }
-
   var footer = el("div", { class: "sec-footer" });
   if (airborne) {
     footer.appendChild(el("span", { class: "note", text: "Airborne — areas locked" }));
@@ -1756,7 +1783,8 @@ function renderQuestionsBox(page) {
     footer.appendChild(drawBtn);
   }
   sec.appendChild(footer);
-  box.appendChild(sec);
+  details.appendChild(sec);
+  box.appendChild(details);
 }
 
 function render(page) {
