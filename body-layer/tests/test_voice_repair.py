@@ -503,3 +503,31 @@ class TestReviewRound1:
         assert confirmation is not None
         assert confirmation.token == "set_mark_snail"
         assert confirmation.slots == {"letter1": "C", "letter2": "U", "digits": "5-3-1"}
+
+    def test_faint_partial_reply_fills_nothing(self) -> None:
+        """Review round 2: a faint reply that would fill only part of the
+        command is not stored either."""
+        console = _Console()
+        _say(
+            console,
+            "set mark from waypoint two bearing banana",
+            10.0,
+            partial=FROM_PARTIAL,
+        )
+        reply = Continuation(
+            "set_mark_from",
+            {"anchor": "bearing", "bearing_deg": 315},
+            ("anchor", "bearing_deg"),
+            1.0,
+        )
+        _say(
+            console,
+            "bearing three one five",
+            12.0,
+            continuations=(reply,),
+            confidence=0.1,
+        )
+        pending = console._pending_repair
+        assert pending is not None
+        assert "bearing_deg" not in pending.held
+        assert pending.missing == ("bearing_deg", "distance")

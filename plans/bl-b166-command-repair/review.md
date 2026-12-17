@@ -50,3 +50,20 @@ new files staged; no debug output.
 ### Verdict
 
 CHANGES REQUESTED — 4 required fixes.
+
+## Round 2 — 2026-12-17, tip `5efdf4bc`
+
+Self-review of the fix diff (`a0142385..5efdf4bc`). Fixes 2–4 verified: the measurement and the
+D14 sentence restored verbatim (D14 marked superseded); the confirm-band test asserts the merged
+slots and the cleared hold.
+
+**Fix 1 was incomplete** (required, applied in round 2): the faint-reply check sat after the
+"still missing" branch, so a faint reply that filled *part* of a held command was still stored.
+Moved to the top of `_apply_merge` (`confidence < CONFIRM_FLOOR` → nothing kept, re-ask, counted);
+test `test_faint_partial_reply_fills_nothing`. Re-checked: ruff/mypy clean, body-layer fast set
+3329 passed.
+
+### Verdict
+
+APPROVED (after the round-2 fix) — self-review; segment 3 (performance, security) is the next
+independent-ish read.

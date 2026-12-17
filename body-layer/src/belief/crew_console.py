@@ -8481,31 +8481,9 @@ class CrewConsole:
         """The reply filled what was asked: ask for what is still missing
         (E8 -- progress, not a failed ask, so `asks` is unchanged), or act
         on the complete command through the ordinary bands (E11)."""
-        if merged.missing:
-            return self._ask_repair(
-                replace(
-                    pending,
-                    held=merged.slots,
-                    missing=merged.missing,
-                    label=spoken_name(merged.missing[0]),
-                ),
-                transcript,
-                confidence,
-                now_sim,
-                correlation_id,
-                reason="still_missing",
-            )
-        decision = classify_response(
-            pending.rule,
-            merged.ratio,
-            confidence,
-            True,
-            False,
-            has_controls=self.current_crew_state().has_controls,
-        )
-        if decision.disposition == "say_again":
-            # The reply fit, but was heard too faintly to trust: keep what
-            # is held and ask again (E8), never act on it and never drop it.
+        if confidence < CONFIRM_FLOOR:
+            # The reply fit, but was heard too faintly to trust: nothing it
+            # carries is kept or acted on; ask again (E8, review round 1-2).
             if pending.asks >= REPAIR_MAX_ASKS:
                 self._pending_repair = None
                 self._log_repair(
@@ -8528,6 +8506,28 @@ class CrewConsole:
                 correlation_id,
                 reason="low_confidence",
             )
+        if merged.missing:
+            return self._ask_repair(
+                replace(
+                    pending,
+                    held=merged.slots,
+                    missing=merged.missing,
+                    label=spoken_name(merged.missing[0]),
+                ),
+                transcript,
+                confidence,
+                now_sim,
+                correlation_id,
+                reason="still_missing",
+            )
+        decision = classify_response(
+            pending.rule,
+            merged.ratio,
+            confidence,
+            True,
+            False,
+            has_controls=self.current_crew_state().has_controls,
+        )
         self._pending_repair = None
         self._log_repair(
             transcript,

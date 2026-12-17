@@ -101,3 +101,5 @@ sentence in `_consume_number_word_phrase`.
    `vocabulary.DIGIT_SOUND_ALIKES`'s comment.
 3. Restored D14's "thousand out of scope" sentence, marked superseded by BL-B166.
 4. Test `test_merge_into_confirm_band_carries_merged_slots` (co-moving row).
+5. Round 2: the faint-reply check moved to the top of `_apply_merge`, so a faint *partial* fill
+   is not stored either; test `test_faint_partial_reply_fills_nothing`.
