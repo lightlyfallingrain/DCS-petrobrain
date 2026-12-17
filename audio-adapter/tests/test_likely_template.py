@@ -160,7 +160,18 @@ FENCE_OUT = _rule("fence_out", "fence out")
 MOVE_UP = _rule("hvrt_step_up", "move up")
 HOLD = _rule("hvrt_hold", "hold")
 LAMP = _rule("lamp_bright", "lamp <level:bright|dim>")  # made up
-SHORT = (BREAK, YOU_HAVE, I_HAVE, LEVEL, ALIGN, ALIGN_LAUNCH, FENCE_OUT, MOVE_UP, HOLD, LAMP)
+SHORT = (
+    BREAK,
+    YOU_HAVE,
+    I_HAVE,
+    LEVEL,
+    ALIGN,
+    ALIGN_LAUNCH,
+    FENCE_OUT,
+    MOVE_UP,
+    HOLD,
+    LAMP,
+)
 
 
 class TestShortRules:
@@ -190,7 +201,16 @@ class TestShortRules:
 
     @pytest.mark.parametrize(
         "heard",
-        ["you", "uh", "hit", "roll up", "market tool", "lift", "option one", "speed thin"],
+        [
+            "you",
+            "uh",
+            "hit",
+            "roll up",
+            "market tool",
+            "lift",
+            "option one",
+            "speed thin",
+        ],
     )
     def test_noise_does_not_act(self, heard: str) -> None:
         assert match_transcript(heard, SHORT).token is None

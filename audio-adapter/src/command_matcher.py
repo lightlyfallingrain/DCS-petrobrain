@@ -87,12 +87,14 @@ transcript and never as a coincidental fuzzy hit on an unrelated phrase.
 from __future__ import annotations
 
 import difflib
-from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Final
 
 from rule_patterns import (
     _DIGIT_WORD_HOMOPHONES,
     CompiledRule,
+    LiteralElement,
     continuation_matches,
     likely_match,
     match_rule_with_ratio,
@@ -100,6 +102,8 @@ from rule_patterns import (
     rule_anchor_words,
 )
 from vocabulary import (
+    _CLOCK_WORD_TO_HOUR,
+    _NUMBER_WORDS_NOT_DIGITS,
     _RANGE_NUMBER_WORDS,
     _RANGE_UNIT_WORDS,
     _WORD_REPAIR_FLOOR,
@@ -112,6 +116,7 @@ from vocabulary import (
     SECTOR_WORDS,
     SEPARATION_MIN,
     TOKENS,
+    consonant_skeleton,
     descriptor_spoken_words,
     normalize_for_match,
     normalized_phrase_index,
@@ -131,6 +136,7 @@ from vocabulary import (
     parse_weapon,
     report_verbs,
     resolve_digit_word,
+    sound_key,
 )
 
 #: `point`'s own verbs (`plans/9k113-scan-procedure/plan-stage2.md`,
@@ -559,6 +565,18 @@ class MatchResult:
     #: transcript could be part of a long command, for body-layer to merge
     #: into a command it is holding. Only when no rule matched as heard.
     continuations: tuple[Mapping[str, object], ...] = ()
+    #: `[[BL-B171]]` -- which step of `[[BL-B173]]`'s order produced
+    #: `token`: `"exact"` (a rule or phrase as heard, step 2), `"likely"` (a
+    #: rule with one fixed word mis-heard, step 3a) or `"sound"` (a phrase by
+    #: sound, step 3b). `None` when nothing resolved. For the speech log
+    #: only, so it takes no part in equality.
+    match_step: str | None = field(default=None, compare=False)
+    #: `[[BL-B171]]` Amendment 1 -- on an `ambiguous` step-3 result, the
+    #: commands that tied, each `{"token", "slots", "word"}` where `word` is
+    #: what tells it from the others ("scan" / "report"), so body-layer can
+    #: ask "which one?" instead of a yes/no confirm. Empty for ties on the
+    #: exact path, which keep today's confirm.
+    alternatives: tuple[Mapping[str, object], ...] = ()
 
 
 def opens_with_wake_word(words: list[str]) -> bool:
@@ -628,7 +646,9 @@ def _match_rules(
         if result is not None:
             slots, ratio, word_set_ambiguous = result
             matches.append((rule, slots, ratio, word_set_ambiguous))
+    step = "exact"
     if not matches:
+        step = "likely"
         # No rule matched as heard, so try each rule as its *likely*
         # template -- fixed words may be mis-heard, values may not
         # (`[[BL-B166]]` long rules, `[[BL-B171]]` short ones). The same
@@ -641,10 +661,15 @@ def _match_rules(
         return None
     matches.sort(key=lambda m: (-m[2], m[0].id))
     rule, slots, ratio, ambiguous = matches[0]
+    alternatives: tuple[Mapping[str, object], ...] = ()
     if len(matches) > 1:
         second_ratio = matches[1][2]
         if (ratio - second_ratio) < SEPARATION_MIN:
             ambiguous = True
+            if step == "likely":
+                alternatives = _rule_alternatives(
+                    [(m[0], m[1]) for m in matches if ratio - m[2] < SEPARATION_MIN]
+                )
     # `isinstance(value, (int, str, dict))` -- widened from `(int, str)`
     # alone in `[[BL-17]]` Stage 4 to admit a union slot's own tagged
     # table (`speed_target`'s `{"kind": ..., ...}`, `SlotValue`'s own
@@ -664,6 +689,49 @@ def _match_rules(
         verb_anchored=True,
         ambiguous=ambiguous,
         slots=typed_slots or None,
+        match_step=step,
+        alternatives=alternatives,
+    )
+
+
+def _rule_literals(rule: CompiledRule) -> list[str]:
+    """Every fixed word of a rule's first pattern, in order."""
+    return [
+        element.word
+        for element in rule.patterns[0].elements
+        if isinstance(element, LiteralElement)
+    ]
+
+
+def _distinguishing_words(word_lists: Sequence[Sequence[str]]) -> list[str] | None:
+    """For each candidate, its first word no other candidate has -- what
+    the pilot would say to pick it. `None` if any candidate has none."""
+    picked: list[str] = []
+    for index, words in enumerate(word_lists):
+        others = {w for j, other in enumerate(word_lists) if j != index for w in other}
+        word = next((w for w in words if w not in others), None)
+        if word is None:
+            return None
+        picked.append(word)
+    return picked
+
+
+def _rule_alternatives(
+    tied: list[tuple[CompiledRule, dict[str, object]]],
+) -> tuple[Mapping[str, object], ...]:
+    """`MatchResult.alternatives` for likely-matched rules that tied."""
+    words = _distinguishing_words([_rule_literals(rule) for rule, _ in tied])
+    if words is None:
+        return ()
+    return tuple(
+        {
+            "token": rule.id,
+            "slots": {
+                k: v for k, v in slots.items() if isinstance(v, (int, str, dict))
+            },
+            "word": word,
+        }
+        for (rule, slots), word in zip(tied, words, strict=True)
     )
 
 
@@ -1201,7 +1269,301 @@ def _where_slot_count(slots: dict[str, int | str]) -> int:
     return sum(1 for name in _WHERE_SLOT_NAMES if name in slots)
 
 
+# ---------------------------------------------------------------------------
+# `[[BL-B171]]` step 3b -- a phrase-table command by sound, for a short
+# command STT garbled past the word-sequence score ("and develop a clock" for
+# "scan twelve o'clock"). Runs only when nothing else resolved and no rule
+# partial was found. Numbers are never read from the sound of the whole
+# phrase (user, Amendment 1: *"all digits and digit matching from digit
+# specific BL-B166 logic"*): the scored words are the non-number ones, and
+# the only value it guesses is a clock hour, by consonant skeleton (U1).
+# `plans/bl-b171-short-fuzzy/plan.md` Stage 3 + Amendment 1.
+# ---------------------------------------------------------------------------
+
+#: A phrase must score at least this by sound to act. Set against every
+#: logged say-again (2026-12-17 corpus test): admits "and develop a clock"
+#: (0.86 as scan), keeps "you can", "lock it", "kind of life" out. A
+#: matching constant: no tuning loader in this subproject.
+SOUND_PHRASE_FLOOR: Final[float] = 0.6
+
+#: A guessed clock hour must lead the next-closest hour's consonant-skeleton
+#: ratio by this much; otherwise "say again clock". First cut ("develop":
+#: twelve 0.57 vs two/eight 0.40).
+HOUR_GUESS_MARGIN: Final[float] = 0.1
+
+#: Families whose numbers are values read by step 1 (U3): never by sound.
+_SOUND_EXCLUDED_TOKENS: frozenset[str] = frozenset(
+    {"scan_bearing_deg", "report_bearing_deg"}
+)
+
+_HOUR = "<hour>"
+_OCLOCK = "o'clock"
+
+#: How each hour is *said* (the digits' own respellings, plus 10-12).
+_HOUR_SPOKEN: dict[int, str] = {
+    1: "wan",
+    2: "tu",
+    3: "tri",
+    4: "for",
+    5: "faiv",
+    6: "siks",
+    7: "seven",
+    8: "eit",
+    9: "nain",
+    10: "ten",
+    11: "ileven",
+    12: "twelv",
+}
+_HOUR_SKELETONS: dict[int, str] = {
+    hour: consonant_skeleton(spoken) for hour, spoken in _HOUR_SPOKEN.items()
+}
+
+
+def _is_number(word: str) -> bool:
+    return (
+        word.isdigit()
+        or word in _NUMBER_WORDS_NOT_DIGITS
+        or resolve_digit_word(word) is not None
+    )
+
+
+def _build_sound_templates() -> dict[tuple[str, ...], dict[int | None, str]]:
+    """Phrase-table phrases as templates: a clock hour before "o'clock"
+    becomes `_HOUR` (one template per family, hour -> token); a phrase with
+    any other number word is left out (step 1 owns numbers), and so is one
+    whose own exact parse carries slots ("report right" is `report` with a
+    relative slot -- a sound match would act on the bare token)."""
+    templates: dict[tuple[str, ...], dict[int | None, str]] = {}
+    for phrase, phrase_words in _PHRASE_WORDS.items():
+        token = _PHRASE_INDEX[phrase]
+        if token in _SOUND_EXCLUDED_TOKENS:
+            continue
+        if _match_transcript_core(phrase).slots:
+            continue
+        words = list(phrase_words)
+        hour: int | None = None
+        if _OCLOCK in words:
+            k = words.index(_OCLOCK)
+            if k > 0 and words[k - 1] in _CLOCK_WORD_TO_HOUR:
+                hour = _CLOCK_WORD_TO_HOUR[words[k - 1]]
+                words[k - 1] = _HOUR
+        if any(_is_number(w) for w in words if w != _HOUR):
+            continue
+        templates.setdefault(tuple(words), {}).setdefault(hour, token)
+    return templates
+
+
+_sound_templates_cache: dict[tuple[str, ...], dict[int | None, str]] | None = None
+
+
+def _sound_templates() -> dict[tuple[str, ...], dict[int | None, str]]:
+    """Built on first use: the build runs the matcher over every phrase,
+    which is defined further down this module."""
+    global _sound_templates_cache
+    if _sound_templates_cache is None:
+        _sound_templates_cache = _build_sound_templates()
+    return _sound_templates_cache
+
+
+def _sound_words(text: str) -> list[str]:
+    """Normalised, filler-stripped words with "a clock"/"clock" folded onto
+    "o'clock" -- STT writes the "o'" as the article "a" ("develop a clock")."""
+    folded: list[str] = []
+    for word in normalize_for_match(text).split():
+        if word == "clock":
+            if folded and folded[-1] in ("a", "o", "oh", "of"):
+                folded.pop()
+            word = _OCLOCK
+        folded.append(word)
+    return strip_filler(" ".join(folded)).split()
+
+
+def _keys(words: Sequence[str]) -> str:
+    return "".join(sound_key(w) for w in words)
+
+
+def _sound_score(heard: Sequence[str], template: Sequence[str]) -> float:
+    """Word-aligned: equal words count 1; any other aligned stretch counts its
+    sound-key ratio per template word when >= `_WORD_REPAIR_FLOOR`. Zero
+    unless a non-number word was heard exactly -- what keeps "fly heading
+    seven zero" from scoring as a scan (whole-phrase sound alone did, 0.65)
+    and "you can" from "full scan" (a sound-alike anchor "can"/"scan" let
+    it through at 0.67)."""
+    matcher = difflib.SequenceMatcher(None, list(heard), list(template), autojunk=False)
+    score = 0.0
+    anchored = False
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            score += i2 - i1
+            anchored = anchored or any(
+                w != _HOUR and not _is_number(w) for w in heard[i1:i2]
+            )
+        elif i2 > i1 and j2 > j1:
+            ratio = difflib.SequenceMatcher(
+                None, _keys(heard[i1:i2]), _keys(template[j1:j2])
+            ).ratio()
+            if ratio >= _WORD_REPAIR_FLOOR:
+                score += ratio * (j2 - j1)
+    if not anchored:
+        return 0.0
+    return score / max(len(heard), len(template))
+
+
+def _resolve_hour(word: str | None, hours: Sequence[int]) -> int | None:
+    """Step 1 first (a clock word, or a digit by sound), then U1's guess:
+    the hour whose consonant skeleton is closest, if it leads clearly."""
+    if word is None:
+        return None
+    if word in _CLOCK_WORD_TO_HOUR:
+        hour = _CLOCK_WORD_TO_HOUR[word]
+        return hour if hour in hours else None
+    digit = resolve_digit_word(word)
+    if digit is not None:
+        return int(digit) if int(digit) in hours else None
+    skeleton = consonant_skeleton(word)
+    if not skeleton:
+        return None
+    ranked = sorted(
+        (
+            (difflib.SequenceMatcher(None, skeleton, _HOUR_SKELETONS[h]).ratio(), h)
+            for h in hours
+        ),
+        reverse=True,
+    )
+    if not ranked or ranked[0][0] == 0.0:
+        return None
+    if len(ranked) > 1 and ranked[0][0] - ranked[1][0] < HOUR_GUESS_MARGIN:
+        return None
+    return ranked[0][1]
+
+
+@dataclass(frozen=True)
+class SoundCandidate:
+    """One phrase-table template scored by sound -- the ranking
+    `[[BL-B174]]` (step 4) takes its candidate templates from."""
+
+    template: tuple[str, ...]
+    score: float
+    #: The token, or `None` when the template's hour could not be read.
+    token: str | None
+
+
+def rank_sound_candidates(words: Sequence[str]) -> list[SoundCandidate]:
+    """Every template, best first, with its score over `words`."""
+    ranked: list[SoundCandidate] = []
+    oclock_at = words.index(_OCLOCK) if _OCLOCK in words else None
+    for template, by_hour in _sound_templates().items():
+        if _HOUR in template:
+            if oclock_at is None:
+                continue
+            hour_word = words[oclock_at - 1] if oclock_at > 0 else None
+            heard = (
+                list(words[: oclock_at - 1]) + [_HOUR] + list(words[oclock_at:])
+                if hour_word is not None
+                else list(words[:oclock_at]) + [_HOUR] + list(words[oclock_at:])
+            )
+            hours = sorted(h for h in by_hour if h is not None)
+            hour = _resolve_hour(hour_word, hours)
+            token = by_hour[hour] if hour is not None else None
+            score = _sound_score(heard, template)
+        else:
+            token = by_hour[None]
+            score = _sound_score(words, template)
+        ranked.append(SoundCandidate(template, score, token))
+    ranked.sort(key=lambda c: (-c.score, c.template))
+    return ranked
+
+
+def _sound_phrase_match(text: str) -> MatchResult | None:
+    """Step 3b. `None` when nothing clears `SOUND_PHRASE_FLOOR`. A rival
+    with a *different first word* within `SEPARATION_MIN` makes the result
+    ambiguous with `alternatives` (U2); a same-first-word rival never
+    blocks. A clear command whose hour cannot be read becomes a short
+    partial -- "say again clock"."""
+    words = _sound_words(text)
+    if not words:
+        return None
+    ranked = rank_sound_candidates(words)
+    if not ranked or ranked[0].score < SOUND_PHRASE_FLOOR:
+        return None
+    best = ranked[0]
+    # A rival is a different command said with a different first word:
+    # "scan eleven" never blocks "scan twelve" (U1), and synonyms ("follow"
+    # / "watch nearest air defence", one token) are not a choice.
+    rival = next(
+        (
+            c
+            for c in ranked[1:]
+            if c.template[0] != best.template[0]
+            and (c.token is None or c.token != best.token)
+        ),
+        None,
+    )
+    if best.token is None:
+        if rival is not None and best.score - rival.score < SEPARATION_MIN:
+            return None
+        return MatchResult(
+            token=None,
+            match_ratio=0.0,
+            verb_anchored=True,
+            partial={
+                "rule": next(iter(_sound_templates()[best.template].values())),
+                "holdable": False,
+                "missing": ["clock"],
+                "held": {},
+                "label": "clock",
+                "lead": [],
+                "garbled": [],
+            },
+        )
+    if rival is not None and best.score - rival.score < SEPARATION_MIN:
+        if rival.token is None:
+            return None
+        words_each = _distinguishing_words([best.template, rival.template])
+        if words_each is None:
+            return None
+        return MatchResult(
+            token=best.token,
+            match_ratio=best.score,
+            verb_anchored=True,
+            ambiguous=True,
+            match_step="sound",
+            alternatives=tuple(
+                {"token": c.token, "slots": {}, "word": w}
+                for c, w in zip((best, rival), words_each, strict=True)
+            ),
+        )
+    return MatchResult(
+        token=best.token,
+        match_ratio=best.score,
+        verb_anchored=True,
+        match_step="sound",
+    )
+
+
 def match_transcript(
+    text: str,
+    rules: tuple[CompiledRule, ...] | None = None,
+    anchor_words: frozenset[str] | None = None,
+) -> MatchResult:
+    """`_with_repair_fields`, then `[[BL-B171]]`'s phrase-by-sound pass when
+    nothing resolved, no rule partial was found, and the clip is not
+    addressed to Petrovich by name."""
+    result = _with_repair_fields(text, rules, anchor_words)
+    if (
+        result.addressed
+        or result.token is not None
+        or result.ambiguous
+        or result.partial is not None
+    ):
+        return result
+    sound = _sound_phrase_match(text)
+    if sound is None:
+        return result
+    return replace(sound, continuations=result.continuations)
+
+
+def _with_repair_fields(
     text: str,
     rules: tuple[CompiledRule, ...] | None = None,
     anchor_words: frozenset[str] | None = None,
@@ -1211,6 +1573,8 @@ def match_transcript(
     matched exactly as heard (a reply to "say again <part>" may also read
     as some legacy command; body-layer decides which it is)."""
     result = _match_transcript_core(text, rules, anchor_words)
+    if result.token is not None and result.match_step is None:
+        result = replace(result, match_step="exact")
     if not rules or result.addressed:
         return result
     words = strip_filler(

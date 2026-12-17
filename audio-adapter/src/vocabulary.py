@@ -1058,7 +1058,7 @@ DIGIT_SOUND_ALIKES: dict[str, str] = {
     "oh": "zero",
 }
 
-#: How each digit word is *said*, respelled so `_digit_sound_key` compares
+#: How each digit word is *said*, respelled so `sound_key` compares
 #: sound rather than spelling ("one" is said "wan", "eight" "eit").
 _DIGIT_SPOKEN: dict[str, str] = {
     "zero": "ziro",
@@ -1073,7 +1073,7 @@ _DIGIT_SPOKEN: dict[str, str] = {
     "nine": "nain",
 }
 
-#: Ordered spelling-to-sound rewrites for `_digit_sound_key` -- crude on
+#: Ordered spelling-to-sound rewrites for `sound_key` -- crude on
 #: purpose: enough that "tree"/"three" and "nain"/"nine" meet while
 #: "right"/"eight", "the"/"three" and "fine"/"nine" stay apart (measured,
 #: `plans/bl-b166-command-repair/plan.md` Amendment 1 REVISED).
@@ -1133,7 +1133,7 @@ _NUMBER_WORDS_NOT_DIGITS: frozenset[str] = frozenset(
 DIGIT_SOUND_KEY_MARGIN: float = 0.2
 
 
-def _digit_sound_key(word: str) -> str:
+def sound_key(word: str) -> str:
     """A crude phonetic key: the rewrites above, doubled letters
     collapsed, a silent trailing "e" dropped."""
     key = word.lower()
@@ -1149,8 +1149,35 @@ def _digit_sound_key(word: str) -> str:
     return key
 
 
+#: Voiced and unvoiced pairs a mis-hearing swaps freely, folded together
+#: by `consonant_skeleton`.
+_VOICING_PAIRS: tuple[tuple[str, str], ...] = (
+    ("d", "t"),
+    ("b", "p"),
+    ("v", "f"),
+    ("g", "k"),
+    ("z", "s"),
+    ("c", "k"),
+)
+
+
+def consonant_skeleton(word: str) -> str:
+    """`sound_key` with vowels, "h", "w" and "y" dropped and voicing
+    folded (d=t, v=f ...): the consonants in the order they are said.
+
+    `[[BL-B171]]` Amendment 1: `sound_key` compares respellings, vowels
+    included, and heard "develop" as seven/eleven on shared letters; the
+    user hears it as *twelve* (*"The way I've learned to pronounce it it's
+    much closer to twelve o'clock"*). As skeletons, "develop" `tflp`
+    against twelve `tlf` 0.57, two/eight 0.40 -- the ear's pick."""
+    key = sound_key(word)
+    for voiced, unvoiced in _VOICING_PAIRS:
+        key = key.replace(voiced, unvoiced)
+    return re.sub(r"[aeiouhwy']", "", key)
+
+
 _DIGIT_SPOKEN_KEYS: dict[str, str] = {
-    name: _digit_sound_key(spoken) for name, spoken in _DIGIT_SPOKEN.items()
+    name: sound_key(spoken) for name, spoken in _DIGIT_SPOKEN.items()
 }
 
 
@@ -1178,7 +1205,7 @@ def resolve_digit_word(
         or not word.isalpha()
     ):
         return None
-    key = _digit_sound_key(word)
+    key = sound_key(word)
     scored = sorted(
         (
             (difflib.SequenceMatcher(None, key, spoken).ratio(), name)

@@ -111,8 +111,8 @@ from vocabulary import (
     _WORD_REPAIR_FLOOR,
     DIGIT_SOUND_ALIKES,
     SEPARATION_MIN,
-    _digit_sound_key,
     resolve_digit_word,
+    sound_key,
 )
 
 __all__ = [
@@ -828,7 +828,7 @@ IRSA_TWO_WORD_FORMS: Final[dict[tuple[str, str], str]] = {
 IRSA_SOUND_KEY_FLOOR: Final[float] = 0.8
 IRSA_SOUND_KEY_MARGIN: Final[float] = 0.2
 
-_IRSA_SOUND_KEYS: Final[dict[str, str]] = {w: _digit_sound_key(w) for w in _IRSA_WORDS}
+_IRSA_SOUND_KEYS: Final[dict[str, str]] = {w: sound_key(w) for w in _IRSA_WORDS}
 
 
 def resolve_irsa(
@@ -853,7 +853,7 @@ def resolve_irsa(
         return IRSA_SOUND_ALIKES[word], 1.0, 1
     if word in stop or resolve_digit_word(word) is not None or len(word) < 3:
         return None
-    key = _digit_sound_key(word)
+    key = sound_key(word)
     scored = sorted(
         (
             (difflib.SequenceMatcher(None, key, spoken).ratio(), name)
@@ -1571,11 +1571,7 @@ def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
             max_misses=LIKELY_MAX_LITERAL_MISSES,
             allow_missing=False,
         )
-        if (
-            found is None
-            or found.literals_heard < min_heard
-            or found.ratio < min_ratio
-        ):
+        if found is None or found.literals_heard < min_heard or found.ratio < min_ratio:
             continue
         if best is None or found.ratio > best.ratio:
             best = found
