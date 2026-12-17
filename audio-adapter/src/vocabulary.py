@@ -124,6 +124,10 @@ VOICE_ONLY_TOKENS: tuple[str, ...] = (
         "report_all",
         "stop_talking",
         "say_again",
+        # `[[BL-B168]]` -- "group <N>", the answer to Petrovich's
+        # "Which one? Group 1, ..." target question; valid only while that
+        # question is open (body-layer's `_pending_target_choice`).
+        "choose_group",
         # Absolute silence until the next dispatched command (`plans/
         # silence-command/implementation.md`, user direction 2026-10-04) --
         # body-layer's `handle_command` already dispatches this token; it
@@ -538,6 +542,9 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # bench measures. Asking beats both guessing and silence -- a crew
     # member who did not catch something says so.
     "say_again": ("say again", "repeat", "repeat that"),
+    # `[[BL-B168]]` -- the slot (`option`) is parsed, never enumerated
+    # past three (the question offers at most three groups).
+    "choose_group": ("group one", "group two", "group three"),
     # Mutes Petrovich absolutely -- including urgent threat callouts --
     # until any dispatched command clears it (body-layer's own call,
     # `plans/silence-command/implementation.md`). A misfire here is worse
@@ -1416,10 +1423,60 @@ def parse_descriptor(text: str) -> str | None:
     anywhere in the normalised transcript, or `None`. `DESCRIPTOR_WORDS`
     order is the tie-break when a transcript somehow contains more than
     one (not expected in practice for a single referring expression)."""
-    words = set(normalize_for_match(text).split())
+    words_list = normalize_for_match(text).split()
+    words = set(words_list)
     for descriptor in DESCRIPTOR_WORDS:
         if descriptor in words:
             return descriptor
+    for spoken, descriptor in DESCRIPTOR_SPOKEN_FORMS.items():
+        if _contains_run(words_list, spoken):
+            return descriptor
+    return None
+
+
+#: How the pilot says a class that the descriptor table spells otherwise
+#: (`[[BL-B168]]`: the user's own example is *"set target, triple A, 1
+#: o'clock, 3 km"*; whisper writes "triple A" / "triple-A", which
+#: normalisation turns into two words). Read only by `parse_descriptor`.
+DESCRIPTOR_SPOKEN_FORMS: dict[tuple[str, ...], str] = {
+    ("triple", "a"): "aaa",
+    ("anti", "aircraft"): "aaa",
+}
+
+
+def _contains_run(words: list[str], run: tuple[str, ...]) -> bool:
+    """Whether `run` occurs as consecutive words in `words`."""
+    width = len(run)
+    return any(
+        tuple(words[i : i + width]) == run for i in range(len(words) - width + 1)
+    )
+
+
+def descriptor_spoken_words() -> tuple[str, ...]:
+    """Every word of `DESCRIPTOR_SPOKEN_FORMS`, for the whisper prompt."""
+    return tuple(word for run in DESCRIPTOR_SPOKEN_FORMS for word in run)
+
+
+def parse_mark_origin(text: str) -> tuple[str, int] | None:
+    """`<compass> of|from mark <N>` (`[[BL-B168]]`: *"set target, armor,
+    north east of/from mark 3"*) -> `(sector, N)`, or `None`. The compass
+    word must come right before "of"/"from", which comes right before
+    "mark"; N is read by sound (`resolve_digit_word`), one or two words."""
+    words = normalize_for_match(text).split()
+    for i in range(len(words) - 3):
+        if (
+            words[i] in SECTOR_WORDS
+            and words[i + 1] in ("of", "from")
+            and words[i + 2] == "mark"
+        ):
+            digits = ""
+            for word in words[i + 3 : i + 5]:
+                resolved = resolve_digit_word(word)
+                if resolved is None:
+                    break
+                digits += resolved
+            if digits and len(digits) <= 3:
+                return words[i], int(digits)
     return None
 
 
@@ -1767,6 +1824,7 @@ def _static_recognised_words() -> tuple[str, ...]:
     sources: list[str] = [p for token in TOKENS for p in PHRASES[token]]
     sources += [
         *DESCRIPTOR_WORDS,
+        *descriptor_spoken_words(),
         *SECTOR_WORDS,
         *RELATIVE_WORDS,
         *TIME_OF_DAY_WORDS,
