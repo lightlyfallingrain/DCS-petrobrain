@@ -12,12 +12,12 @@ Branch: `feature/bl-b169-sight-on-mark` · worktree `/Users/sg/Code/DCS-petrobra
 |---|---|---|
 | 1 Goal/Arch/Plan align | done — U1–U3 answered | alignment.md (goal check; plan checks, latest ALIGNED after Amendment 2), plan.md (D1–D12, Amendments 1–3) |
 | 2 Implement/Debug + review | done — review APPROVED (pass 2, self-review) | implementation.md, review.md |
-| 3 Perf + security | not started | performance.md, security.md |
+| 3 Perf + security | done — both APPROVED (self-review) | performance.md, security-review.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Wait for the user at the segment-2 boundary. Then segment 3: Performance Reviewer
-(`performance.md`) and Security Mode 2 (`security.md`) over `main..HEAD`, once for the batch.
+Segment 4: DoD role (`.claude/agents/dod.md`) -> `dod-check.md`, full suite, roadmap entry, test
+card naming `main`; delete this file in the DoD commit; `/merge` on PASSED.
 
 ## User decisions this session
 - U1 — yes (2026-12-17). U3 — yes (2026-12-17).
