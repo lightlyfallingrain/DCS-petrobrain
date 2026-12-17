@@ -170,6 +170,57 @@ vs `home_phase` vs `sight_aligned` — `phase` may stay `SCANNING` while `home_p
 Stage 1 gains D10. Affected: `body-layer/src/belief/optic_policy.py` (`decide`,
 `_decide_without_guidance`), `body-layer/src/body.py` (the `decide` call).
 
+### Amendment 2 (user, 2026-12-17) — the sight searches whatever is commanded, standing, like the eyes
+
+U2 follow-up, user verbatim: *"sight like eyes, wherever commanded (within gimbal limits of
+course)"*.
+
+**What exists:** with OBSERV on, the 9K113's own standing search cycle (wide near, wide far,
+narrow far — `body._sight_in_regard_sweep`) already covers the **commanded** sector
+(`_commanded_or_default_sector` → `_sight_commanded_sector(scan_plan)`), filtered to the gimbal's
+field of regard. It ignores `ScanPlan.search_box`, so during a mark scan the sight searches the
+default (flight direction), not the mark. The binoculars already sweep the box
+(`_search_sweep`), and the bounded look already knows how to sweep a ground box with the sight
+(`_sight_point_sweep`'s `point` branch).
+
+**D11 — When the active scan is a `scan_point` (`ScanPlan.search_box` set), the sight's standing
+search legs sweep that box** — near/far from the box, the box's azimuth span — rebuilt every poll
+from the current pose, filtered through the same `within_field_of_regard` body-frame check
+(gimbal limits; a box wholly outside yields no steps and the existing
+leg-advance/`_idle_sight_rest` fallback applies). The box-to-steps code is shared with
+`_sight_point_sweep`'s point branch, not copied. Standing: ends when the scan ends ("cancel scan",
+a newer scan). **No "clear" callout** — the eyes' mark scan has none either; contacts found are
+reported as any sighting is.
+
+**Superseded by D11** (originals stay above for the record):
+- **D1/D8's `point.sight` call and the `observ-on` trigger handler — dropped.** No rule calls
+  `point.sight`; nothing in Lua remembers the scan. The sight follows the scan by itself: OBSERV
+  on → (D10) eyes until aligned → the sight's normal cycle, which now covers the mark box.
+- **D2 (point.sight defers), D4's "point" variant, D7 (`point.scan_active`), D9 — dropped.**
+  `point.sight` stays as it is on `main`.
+- **U2 — answered by this amendment.**
+
+**Kept:** D3 (the deferred "look" path waits for alignment; `POINT_READY_TIMEOUT_S` 5 → 25 s;
+`PendingPointRequest` keeps only `slots` — no `look` variant needed), D4 for that path (timeout →
+"unable, guidance not ready."), D5 (supersession / observ off / engage clear the pending "look"),
+D6 (`param.observ()` — the readback's off/on branch), D10 (U3).
+
+**D8 revised — `marks.lua`:** after `point.scan` succeeds: if the player is in the pilot seat,
+Petrovich is not flying, and `param.observ() == "off"` → *"scanning mark N. Recommend observ
+on."*; else *"scanning mark N."*. Nothing else changes in the rule.
+
+**Revised stages:**
+1. **Stage 1 — sight/optic (body-layer code):** D10 (`decide(sight_aligned=…)`), D11 (box legs),
+   `sight_aligned` console mirror. Tests: caged → no SIGHTING, eyes/binoculars; aligned → sight
+   legs over the mark box when a `scan_point` task is active; box outside gimbal → no steps;
+   sector scans unchanged.
+2. **Stage 2 — deferred "look" path:** D3/D4/D5 (alignment wait, timeout re-tune, clears).
+3. **Stage 3 — rule:** `param.observ`, D8 revised, README rows, `check_rules.py`; tests through
+   the sandbox for each readback branch and E6.
+
+Co-moving Fields: `pending_point_request` rows stand for the "look" path only; the `active_mark_scan`
+Lua row and the `point.sight` rows are void.
+
 ### Affected modules / files
 
 - `body-layer/config/rules/marks.lua` — D8.

@@ -136,4 +136,30 @@ refused / forced off → D4/D5 ✔.
 
 ### Questions for the user
 
-- U3 in `plan.md` (the general "eyes until aligned" rule).
+- U3 in `plan.md` (the general "eyes until aligned" rule). — answered yes, 2026-12-17.
+
+## Plan check — 2026-12-17 (after Amendment 2)
+
+**Verdict:** ALIGNED
+
+User's U2 answer (*"sight like eyes, wherever commanded (within gimbal limits of course)"*)
+replaces the goal check's assumption "how long the sight looks" with: standing, for as long as the
+scan stands, over the commanded area, inside the gimbal. E1/E4 read accordingly; E7 holds
+trivially (no "clear" from this path).
+
+| expectation | stage | status |
+|---|---|---|
+| E1 | 1, 3 | met — D11: with OBSERV on and aligned, the sight's own cycle sweeps the mark box; readback D8 revised |
+| E2 | 3 | met — D8 revised; no confirmation is pending |
+| E3 | 3 | met |
+| E4 | 1 | met — D10 eyes/binoculars while caged; then D11 sight on the box, no command needed |
+| E5 | 1 | met — the box is `scan_point_box` around the mark's DCS ground height |
+| E6 | 3 | met — unchanged refusal |
+| E7 | 1, 2 | met — D11 says no "clear"; the "look" path waits for alignment (D3) |
+| user's U2 answer | 1 | met — D11, gimbal filter reused |
+
+Walked as the pilot: "scan mark 3" with OBSERV on, mark 40° left → sight HUD swings left onto the
+mark and keeps working it; mark goes past 60° in a turn → sight drops to its fallback, eyes and
+binoculars still on the mark (glance-aways); "cancel scan" → sight back to searching ahead. One
+non-obvious case: a "scan left" after the mark scan — the newer scan wins on recency, the sight
+moves to the left sector (same rule as the eyes).

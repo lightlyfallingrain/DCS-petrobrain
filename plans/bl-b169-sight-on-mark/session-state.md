@@ -10,25 +10,25 @@ Branch: `feature/bl-b169-sight-on-mark` · worktree `/Users/sg/Code/DCS-petrobra
 
 | Segment | State | Outputs |
 |---|---|---|
-| 1 Goal/Arch/Plan align | done — waiting on U1–U3 | alignment.md (goal check ALIGNED; plan check CONCERNS → ALIGNED after Amendment 1), plan.md (D1–D10) |
+| 1 Goal/Arch/Plan align | done — U1–U3 answered | alignment.md (goal check; plan checks, latest ALIGNED after Amendment 2), plan.md (D1–D11, Amendments 1–2) |
 | 2 Implement/Debug + review | not started | implementation.md, review.md |
 | 3 Perf + security | not started | performance.md, security.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Record the user's answers to U1–U3 at the top of `plan.md`'s "Decisions requiring user input"
-(`**Answered <date> (user, verbatim):**`), then segment 2: Implementer, Stage 1 (console + actions +
-D10), then Stage 2 (marks.lua), Reviewer loop.
+Segment 2: Implementer per plan Amendment 2 "Revised stages" (Stage 1 D10+D11, Stage 2 D3-D5,
+Stage 3 rule), Reviewer loop. Earlier D1/D2/D7/D8-trigger/D9 are superseded -- do not build them.
+
 
 ## User decisions this session
 - U1 — yes (2026-12-17). U3 — yes (2026-12-17).
 - U2 — user asked *"why is 9K113 and eyes behaviour different?"* Answer given: no design reason —
   eyes use `point.scan` (standing, user 2026-12-13), sight reuses `look`'s bounded look. Offered:
   sight also stays on the mark while the scan stands, "mark N, clear." once after the first full
-  pass, "cancel scan" ends both (main loop's recommendation).
+  pass, "cancel scan" ends both. User (2026-12-17): *"sight like eyes, wherever commanded (within gimbal limits of course)"* -> plan Amendment 2 (D11, standing, no "clear").
 
 ## Open questions for the user
-- U2 follow-up — sight standing like the eyes (rec.) vs bounded two sweeps.
+- (none)
 
 ## Things a resuming session would otherwise get wrong
 - `POINT_READY_TIMEOUT_S` is **re-tuned** (5 → 25 s, range 5..60), not duplicated by a new constant.
