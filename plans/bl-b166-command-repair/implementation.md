@@ -112,3 +112,11 @@ IRSA word-sets in `_match_elements` and the aligner; `_could_be_value` treats a 
 as a value. Directive word-sets unchanged. Tests: `audio-adapter/tests/test_irsa_sound_alikes.py`
 (29). Adapter suite 794 passed. New behaviour-affecting adapter literals (flagged, no loader):
 `IRSA_SOUND_KEY_FLOOR`, `IRSA_SOUND_KEY_MARGIN`.
+
+### DoD-found fix (2026-12-17)
+
+Running the flight card's phrases through the real shipped rules showed *"turn heading banana"*
+got no partial: it tied with `turn <left|right> [<degrees>]` on fixed words heard (1 each).
+`partial_match` now ranks by fixed words **plus kept values** heard (`turn_heading` heard "turn"
+as its verb value too) → *"Say again heading."*. Test `test_more_heard_wins_the_tie`. Known
+wording quirk left as is: *"turn banana"* → *"Say again turn."*

@@ -164,3 +164,21 @@ def test_wire_row_carries_both() -> None:
     ).to_dict()
     assert row["partial"]["rule"] == "set_mark_snail"
     assert isinstance(row["continuations"], list)
+
+
+def test_more_heard_wins_the_tie() -> None:
+    """DoD card check: "turn heading banana" fits both `turn_heading` (heard
+    "turn" as its verb value and "heading") and `turn <left|right>` (heard
+    "turn" only) -- the first is the command, so "say again heading"."""
+    from test_likely_template import _rule
+
+    turn_relative = _rule(
+        "turn_heading_relative", "turn <direction:left|right> [<degrees:angle>]"
+    )
+    turn_heading = _rule(
+        "turn_heading", "<verb:turn|fly> heading <heading_deg:heading>"
+    )
+    result = match_transcript("turn heading banana", (turn_relative, turn_heading))
+    assert result.partial is not None
+    assert result.partial["rule"] == "turn_heading"
+    assert result.partial["label"] == "heading"

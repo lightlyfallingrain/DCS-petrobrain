@@ -198,7 +198,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B163]] — "Hostile" for enemy fighters, once aircraft have an identification class (deferred from BL-B12 Stage 7)
 - [[BL-B164]] — Score IFF verdicts against DCS truth in the belief/truth log (deferred from BL-B12 Stage 5; needs coalition in the detection trace)
 - [[BL-B165]] — "Hostile" spoken for a unit firing at friendlies; "tracking us" (deferred from BL-B12 Amendment 3; needs shot target side)
-- [[BL-B166]] — Voice command repair: a half-matched long command stays open, Petrovich asks for the missed part (no "say again" loops)
+- [[BL-B166]] — Voice command repair: a half-matched long command stays open, Petrovich asks for the missed part (no "say again" loops) (done 2026-12-17, `#needs-flight`)
 - [[BL-B167]] — "Set mark, bearing …, distance …" from own position
 - [[BL-B168]] — Target selection forms the pilot actually says; default to the most dangerous unit in the group
 - [[BL-B156]] — mark_geometry's UTM round-trip has no isfinite/range guard of its own; correct today only because an unrelated bound comparison happens to reject NaN/Inf (BL-19 security deep analysis) (done, `feature/bl19-set-mark` review-fix round 3)

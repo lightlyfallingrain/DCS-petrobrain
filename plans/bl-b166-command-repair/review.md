@@ -81,3 +81,10 @@ Checks: ruff/mypy clean, adapter suite 794 passed.
 ### Verdict
 
 APPROVED — self-review.
+
+## Round 4 — DoD-found tie-break fix, 2026-12-17
+
+Self-review of the one-function change in `partial_match`: the tie rule and the sort use the same
+`heard()` measure, so a genuine tie ("set mark banana", both set-mark forms) is still no partial
+(re-checked against the shipped rules); the measure only adds kept values, never fixed-word
+misses (partials allow none). Adapter suite 795 passed. **APPROVED.**

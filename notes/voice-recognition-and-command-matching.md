@@ -224,3 +224,21 @@
   this class of collision is running the real rule file through the real collision check
   (`tools/check_rules.py` against the live rule set), not reasoning about two rules' literals in
   isolation and not trusting a hand-maintained test fixture to still mirror the shipped grammar.
+- **Compare by sound, not spelling, where a closed set of values is expected** (`[[BL-B166]]`,
+  2026-12-17). Character ratio against the digit/IRSA words reads spelling: "won" ties two/one,
+  "ate" goes to three, "the" to three (0.75), "five" to IRSA mike (0.5 — it once set a wrong snail
+  letter), "bearing" to tango (0.5). A crude phonetic key (th→t, igh→ai, eigh→ei, doubled letters
+  collapsed) compared against *spoken respellings* ("one"="wan", "eight"="eit") separates them:
+  tree/sven/leema/yanky resolve at 0.9–1.0, right/night/bearing/mark stay below 0.75. Three guards
+  keep it safe: only where the pattern expects that value type; never the pattern's next word
+  (`stop`); never a real number word ("seventy") or a 1–2 letter word. User: *"it's about speech,
+  not writing, even though we have to analyse it as text."*
+- **Repair state lives where the dialogue lives; the matcher stays stateless.** BL-B166's adapter
+  reports, per transcript, a `partial` (what a half-heard command kept and lacks) and every
+  `continuation` (each span of a long command the words could fill); body-layer, which knows what
+  Petrovich asked for, keeps only a reading that *covers the asked part*. That one filter is what
+  stops a bare "five three one" from filling an origin index instead of the snail digits.
+- **A gate on untrusted input belongs before every write of the state it guards.** BL-B166's
+  faint-reply check first sat only on the "complete → act" branch; the "partial fill → store"
+  sibling kept storing faint values until the fix diff was re-read (`.claude/agent-memory/
+  reviewer/feedback_gate_every_branch_of_a_merge.md`).

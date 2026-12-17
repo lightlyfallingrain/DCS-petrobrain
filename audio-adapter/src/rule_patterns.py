@@ -1703,15 +1703,19 @@ def partial_match(
             found.append((rule, best))
     if not found:
         return None
-    found.sort(
-        key=lambda pair: (len(pair[1].missing), -pair[1].literals_heard, pair[0].id)
-    )
+
+    # Rank by how much of the command was heard -- fixed words *and* kept
+    # values: "turn heading banana" heard "turn" (a value of `turn_heading`)
+    # and "heading", so it is that rule, not `turn <left|right>`, which
+    # heard "turn" alone (DoD card check, 2026-12-17).
+    def heard(found_alignment: Alignment) -> int:
+        return found_alignment.literals_heard + len(found_alignment.slots)
+
+    found.sort(key=lambda pair: (len(pair[1].missing), -heard(pair[1]), pair[0].id))
     rule, best = found[0]
     if len(found) > 1:
         other = found[1][1]
-        if len(other.missing) == len(best.missing) and (
-            other.literals_heard == best.literals_heard
-        ):
+        if len(other.missing) == len(best.missing) and heard(other) == heard(best):
             return None
     return _partial_payload(rule, best)
 
