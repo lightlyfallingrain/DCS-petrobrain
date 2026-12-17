@@ -10,7 +10,7 @@ Branch: `feature/bl-b168-target-selection` · worktree `/Users/sg/Code/DCS-petro
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | done 2026-12-17 (Amendment 1: choice question) | alignment.md, plan.md |
-| 2 Implement/Debug + review | not started | implementation.md, review.md |
+| 2 Implement/Debug + review | in progress (user: "go ahead") | implementation.md, review.md |
 | 3 Perf + security | not started | performance.md, security-review.md |
 | 4 DoD + merge | not started | dod-check.md |
 
@@ -19,6 +19,7 @@ On the user's go: segment 2, Implementer Stage 1 (adapter parsing: range_km, mar
 "triple a", unheard, `choose_group`), then Stages 2–3 per `plan.md` incl. Amendment 1.
 
 ## User decisions this session
+- Choice question: up to three groups, most dangerous first (Amendment 1 item 2 REVISED).
 - Started BL-B168 on the user's "yes" (2026-12-17), after BL-B166 merged (`29058851`).
 - Q1–Q5 answered + "put unknown above neutral" (verbatim in `alignment.md`).
 

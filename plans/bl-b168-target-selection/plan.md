@@ -133,10 +133,14 @@ the `engage`/9K113 path and future group callouts may want; it narrows nothing e
    **nearest** group *within the same IFF rank*, he asks instead of choosing. A different IFF rank
    is not a conflict (an enemy group beats a no-verdict one outright); the question is danger
    versus nearness, as in the user's example. Otherwise he selects as before.
-2. **The question.** *"Which one? Group 1, trucks, near. Group 2, ZSU-23-4, mid distance."* —
-   exactly those two groups, numbered by distance (nearest = 1); each named by the unit that would
-   be selected in it (its most dangerous) and a distance word from the report bands (near / mid
-   distance / far, `CLOSE_RANGE_M` / `FAR_RANGE_M`; "mid distance" is the user's word).
+2. **The question.** *"Which one? Group 1, ZSU-23-4, mid distance. Group 2, trucks, near."* —
+   each group named by the unit that would be selected in it (its most dangerous) and a distance
+   word from the report bands (near / mid distance / far, `CLOSE_RANGE_M` / `FAR_RANGE_M`; "mid
+   distance" is the user's word). **REVISED (user, verbatim): *"`Always just those two groups,
+   numbered by distance.` - no. Depends on situation. However, limit to three options. Most
+   dangerous first."*** — the options are the groups of the top IFF rank in ranking order
+   (danger, then near), **at most three**, numbered in that order (most dangerous = 1); the
+   nearest group is always among them (it replaces the third when it would fall outside).
 3. **The answer.** *"group <number>"* — a new voice command, valid only while a choice is open;
    selects that group's unit exactly as a direct selection would (task, readback, group-mates
    watched). Window: as BL-B166's hold — from when the question is heard (`busy_until_sim` +
