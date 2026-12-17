@@ -1621,8 +1621,10 @@ def parse_band(text: str) -> str | None:
 #: `command_matcher.FILLER_WORDS`'s own docstring already measured that
 #: adding "that" there inflates adversarial false-positive scores for no
 #: matching gain, and both words carry real meaning here, the referent
-#: itself.
-REFERENT_WORDS: tuple[str, ...] = ("it", "that")
+#: itself. "them" added by `[[BL-B171]]` (user, 2026-12-17: *"mark
+#: it/that/them" is better*); before that "mark them" fell to the phrase
+#: table and matched `mark_here` -- ownship's position -- at 0.75.
+REFERENT_WORDS: tuple[str, ...] = ("it", "that", "them")
 
 
 #: BL-B12 Stage 8: the verdicts the pilot can set (user, round 1, Q4:

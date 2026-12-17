@@ -1544,10 +1544,21 @@ class TestReferentSlots:
         referent branch (`_parse_mark_slots`) still resolves this
         independently of whether the rule's own literal pattern matches
         "it"/"that" (it does not)."""
-        for word in ("it", "that"):
+        for word in ("it", "that", "them"):
             result = match_transcript(f"mark {word}", rules=(_MARK_TARGET_RULE,))
             assert result.token == "mark_target", word
             assert result.slots == {"referent": True}, word
+
+    def test_mark_them_is_the_referent_not_ownship_position(self) -> None:
+        """`[[BL-B171]]`: with "them" unknown, "mark them" matched the
+        `mark_here` rule ("mark here", ownship's position) at 0.75."""
+        mark_here = CompiledRule(
+            id="mark_here",
+            patterns=(CompiledPattern("mark here", parse_pattern("mark here")),),
+        )
+        result = match_transcript("mark them", rules=(_MARK_TARGET_RULE, mark_here))
+        assert result.token == "mark_target"
+        assert result.slots == {"referent": True}
 
     def test_mark_target_stays_hard_bound_with_no_slots(self) -> None:
         for phrase in ("mark target", "remember target"):
@@ -1562,7 +1573,7 @@ class TestReferentSlots:
         """`_parse_watch_slots` reuses `follow`'s own token/handler --
         "watch" is deliberately not folded into `_FOLLOW_VERB`'s own
         branch (see that branch's module comment)."""
-        for word in ("it", "that"):
+        for word in ("it", "that", "them"):
             result = match_transcript(f"watch {word}")
             assert result.token == "follow", word
             assert result.slots == {"referent": True}, word
