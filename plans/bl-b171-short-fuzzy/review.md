@@ -70,3 +70,10 @@ APPROVED
 Full read of the source diff (adapter `command_matcher`, `rule_patterns`, `vocabulary`,
 `transcript_queue`, `server`; body-layer `voice_clarify`, `crew_console`, `body`); tests read for
 meaning, not only run. Self-review caveat above.
+
+### Re-review — security change request (segment 3)
+
+Fix: `normalize_for_match` NFKC-folds before lowercasing. Checked: typographic apostrophe in
+"o’clock" is untouched by NFKC (the variant table still folds it); fullwidth/superscript/circled
+digits become ASCII; no existing test changed; full audio-adapter suite 892 passed, ruff/mypy clean.
+New test `test_unicode_digits_never_raise`. **APPROVED.**

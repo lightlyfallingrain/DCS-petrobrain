@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import difflib
 import re
+import unicodedata
 from collections.abc import Iterable
 
 #: The 15 tokens that also existed in the now-removed F10 radio menu, in
@@ -961,7 +962,10 @@ def normalize_for_match(text: str) -> str:
     elsewhere (trailing sentence punctuation, "1." with nothing after
     the dot) is unaffected either way.
     """
-    normalized = text.strip().lower()
+    # NFKC first: "²"/"①" pass `str.isdigit()` but `int()` rejects them, and
+    # every numeric reader downstream pairs the two (`[[BL-B171]]` security
+    # pass: "report ³ o'clock" raised `ValueError` out of `parse_clock`).
+    normalized = unicodedata.normalize("NFKC", text).strip().lower()
     normalized = re.sub(r"(?<!\d\.)(\d+)\.(\d+)(?!\.\d)", r"\1 point \2", normalized)
     for variant in _OCLOCK_VARIANTS:
         normalized = normalized.replace(variant, "o'clock")

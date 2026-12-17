@@ -203,3 +203,12 @@ def test_wire_row_omits_unset_fields() -> None:
     ).to_dict()
     assert "match_step" not in row
     assert "alternatives" not in row
+
+
+@pytest.mark.parametrize(
+    "heard", ["report ³ o clock", "and ² a clock", "scan ① o clock", "heading ¹²³"]
+)
+def test_unicode_digits_never_raise(heard: str) -> None:
+    """Security pass: `str.isdigit()` accepts superscript and circled digits
+    that `int()` rejects; `normalize_for_match` folds them (NFKC)."""
+    match_transcript(heard, RULES)
