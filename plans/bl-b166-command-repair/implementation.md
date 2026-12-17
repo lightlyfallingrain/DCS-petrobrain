@@ -103,3 +103,12 @@ sentence in `_consume_number_word_phrase`.
 4. Test `test_merge_into_confirm_band_carries_merged_slots` (co-moving row).
 5. Round 2: the faint-reply check moved to the top of `_apply_merge`, so a faint *partial* fill
    is not stored either; test `test_faint_partial_reply_fills_nothing`.
+
+### Amendment 2 — IRSA by sound (2026-12-17, `31dbd6d5`)
+
+`rule_patterns.resolve_irsa` (exact → two-word forms → `IRSA_SOUND_ALIKES` → sound key ≥ 0.8 /
+0.2 lead, never a digit, never a `stop` word) replaces `_resolve_word_set`'s 0.5 spelling fuzz for
+IRSA word-sets in `_match_elements` and the aligner; `_could_be_value` treats a sound-alike letter
+as a value. Directive word-sets unchanged. Tests: `audio-adapter/tests/test_irsa_sound_alikes.py`
+(29). Adapter suite 794 passed. New behaviour-affecting adapter literals (flagged, no loader):
+`IRSA_SOUND_KEY_FLOOR`, `IRSA_SOUND_KEY_MARGIN`.

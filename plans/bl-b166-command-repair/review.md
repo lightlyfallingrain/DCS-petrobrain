@@ -67,3 +67,17 @@ test `test_faint_partial_reply_fills_nothing`. Re-checked: ruff/mypy clean, body
 
 APPROVED (after the round-2 fix) — self-review; segment 3 (performance, security) is the next
 independent-ish read.
+
+## Round 3 — Amendment 2, 2026-12-17, tip `31dbd6d5`
+
+Self-review of `ebc0716f..31dbd6d5`. Matches Amendment 2 as written: IRSA only (directive sets
+keep `_resolve_word_set` and its near-tie guard; IRSA gets the 0.2 sound-key lead instead); the
+measured "bearing"/"tango" path now rejects on both the exact and the repair path (tested); a
+two-word form advances the word index by two in both matchers (`i += consumed`, `walk(e + 1, i +
+consumed)`); the digit guard and `stop` hold; no new spoken vocabulary (IRSA words already reach
+the prompt via `rule_words`). The aligner's value guard now also protects sound-alike letters.
+Checks: ruff/mypy clean, adapter suite 794 passed.
+
+### Verdict
+
+APPROVED — self-review.

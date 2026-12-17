@@ -259,3 +259,10 @@ value word whisper mis-hears systematically ("tree") now resolves without a roun
 widening to watch: it applies to flight-command digits too (heading, altitude), where a wrong digit
 acts at once; the floor 0.8 + margin is a first cut, and every fuzzy digit lowers `match_ratio`
 so it is visible in the speech log after the first sortie.
+
+## Plan check, Amendment 2 — 2026-12-17
+
+Self-review (main loop). **Verdict:** ALIGNED. Same shape as Amendment 1 REVISED for the other
+value type the long commands carry: a closed set (26 letters), read by sound only where a letter
+is expected, a letter never taken from a digit or the next fixed word. Serves E4 better than
+before: the old 0.5 spelling floor could set a wrong letter ("five"→M, "bearing"→T).
