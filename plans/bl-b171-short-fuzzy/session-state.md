@@ -10,19 +10,20 @@ Branch: `feature/bl-b171-short-fuzzy` · worktree `/Users/sg/Code/DCS-petrobrain
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | done; U1–U3 answered → Amendment 1, re-checked ALIGNED | alignment.md, plan.md (Amendment 1) |
-| 2 Implement + review | not started | implementation.md, review.md |
+| 2 Implement + review | done — APPROVED (self-review) | implementation.md, review.md |
 | 3 Perf + security | not started | performance.md, security.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Segment 2 on the user's go: Implementer, Stage 1 ("mark them") of `plan.md`, stage order per
-Amendment 1 item 5 (1 them → 2 likely rules → 3 phrase sound + hour guess → 4 clarification → 5 match_step → 6 card).
+Segment 3 on the user's go: Performance Reviewer → `performance.md`, then Security (Mode 2) →
+`security.md`, once for the whole batch (Stages 1–5). Then segment 4 (DoD, test card, merge).
 
 ## User decisions this session
 - U1 yes (act on closest hour) — but user hears "develop a clock" as twelve → consonant-skeleton hour guess.
 - U2 "which one?" clarification, not confirm; "have controls" → plain say again.
 - U3 all digits from BL-B166 digit logic, run before this stage; "fly heading seven zero" → "say again heading".
 (Verbatim in plan.md Amendment 1.)
+- 2026-12-17: "you/I have controls is the only use of you/I in Petrobrain commands" → pronoun rule = the controls pair in practice.
 
 ## Open questions for the user
 - None.

@@ -1357,8 +1357,8 @@ _sound_templates_cache: dict[tuple[str, ...], dict[int | None, str]] | None = No
 
 
 def _sound_templates() -> dict[tuple[str, ...], dict[int | None, str]]:
-    """Built on first use: the build runs the matcher over every phrase,
-    which is defined further down this module."""
+    """The build runs the matcher over every phrase, defined further down
+    this module; called once at the end of it."""
     global _sound_templates_cache
     if _sound_templates_cache is None:
         _sound_templates_cache = _build_sound_templates()
@@ -2020,3 +2020,8 @@ def _match_legacy(
             )
 
     return MatchResult(token=best_token, match_ratio=best_ratio, verb_anchored=True)
+
+
+# Built here, once the matcher it runs over every phrase exists, so the first
+# missed transcript in flight does not pay for it (~80 ms measured).
+_sound_templates()
