@@ -9,22 +9,21 @@ Branch: `feature/bl-b168-target-selection` · worktree `/Users/sg/Code/DCS-petro
 
 | Segment | State | Outputs |
 |---|---|---|
-| 1 Goal/Arch/Plan align | in progress: goal check answered; plan + plan check done; waiting on user (Q6, U1–U3) | alignment.md, plan.md |
+| 1 Goal/Arch/Plan align | done 2026-12-17 (Amendment 1: choice question) | alignment.md, plan.md |
 | 2 Implement/Debug + review | not started | implementation.md, review.md |
 | 3 Perf + security | not started | performance.md, security-review.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Record the user's answers to Q6 (order everywhere vs tie-break) and U1–U3 in `plan.md` /
-`alignment.md`, amend the ranking section if needed, then segment 2: Implementer Stage 1.
+On the user's go: segment 2, Implementer Stage 1 (adapter parsing: range_km, mark origin,
+"triple a", unheard, `choose_group`), then Stages 2–3 per `plan.md` incl. Amendment 1.
 
 ## User decisions this session
 - Started BL-B168 on the user's "yes" (2026-12-17), after BL-B166 merged (`29058851`).
 - Q1–Q5 answered + "put unknown above neutral" (verbatim in `alignment.md`).
 
 ## Open questions for the user
-- Q6 (alignment plan check): priority order everywhere, or nearest first + order as tie-break.
-- U1 drop watched-first; U2 range tolerance ±50 %; U3 "Say again type."
+- None (Q6 and U1–U3 answered; Amendment 1's "same IFF rank" reading stated to the user).
 
 ## Things a resuming session would otherwise get wrong
 - Target selection is the **legacy** token `select_target` (`command_matcher._parse_select_slots`,

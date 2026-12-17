@@ -124,7 +124,47 @@ command (BL-B166 Q5 precedent). Test both, and that a clean command never asks.
 **Second-order effect:** the ranking module is the natural home for the "highest threat" default
 the `engage`/9K113 path and future group callouts may want; it narrows nothing else.
 
+### Amendment 1 (2026-12-17) — ask when nearest and most important disagree
+
+**User, verbatim:** *"Q6 - ask: "which one? group 1, trucks, near. group 2, ZSU, mid distance." >
+"group <number>" / U1 - yes, drop / U2 - yes / U3 - yes. More likely case is class, not type."*
+
+1. **When Petrovich asks.** After ranking (IFF → danger → near): if the top group is not also the
+   **nearest** group *within the same IFF rank*, he asks instead of choosing. A different IFF rank
+   is not a conflict (an enemy group beats a no-verdict one outright); the question is danger
+   versus nearness, as in the user's example. Otherwise he selects as before.
+2. **The question.** *"Which one? Group 1, trucks, near. Group 2, ZSU-23-4, mid distance."* —
+   exactly those two groups, numbered by distance (nearest = 1); each named by the unit that would
+   be selected in it (its most dangerous) and a distance word from the report bands (near / mid
+   distance / far, `CLOSE_RANGE_M` / `FAR_RANGE_M`; "mid distance" is the user's word).
+3. **The answer.** *"group <number>"* — a new voice command, valid only while a choice is open;
+   selects that group's unit exactly as a direct selection would (task, readback, group-mates
+   watched). Window: as BL-B166's hold — from when the question is heard (`busy_until_sim` +
+   `REPAIR_HEARD_BUFFER_S` + `REPAIR_HOLD_S`, reused, not new constants). "say again" repeats the
+   question and restarts the window; another command or "disregard" drops it; expiry is silent.
+   A "group N" with no choice open → "Say again?"; N not offered → "Say again?" and the choice
+   stays open.
+4. **U3 wording** — *"Say again class."* (user: the mis-heard word is more likely a class —
+   armor, AAA, SAM — than a type).
+
+Stage 3 grows by items 1–3 (body-layer `_pending_target_choice`, adapter token `choose_group`
+with a number slot read by the digit resolver).
+
+### Co-moving Fields (Amendment 1)
+
+| Field | Written by | Transition | Must hold true after |
+|---|---|---|---|
+| `_pending_target_choice` | internal | select resolves to a conflict | set: two `(contact_id, label)` options, `expires_sim` from the heard question |
+| `_pending_target_choice` | external | "group N" (N offered) | `None`; `attack_target` task for that option's unit |
+| `_pending_target_choice` | external | "say again" | unchanged options; `expires_sim` recomputed |
+| `_pending_target_choice` | external | other command / addressed / disregard | `None`, the transcript handled normally |
+| `_pending_target_choice` | internal | expiry (lazy) | `None`, silent |
+| `_pending_repair` | — | choice opened | untouched (independent; a select is never held) |
+
 ### Decisions Requiring User Input
+
+**Answered 2026-12-17 (user, verbatim):** *"U1 - yes, drop / U2 - yes / U3 - yes. More likely
+case is class, not type."* — all three as recommended; U3's wording is "Say again class."
 
 - **U1: Drop "watched first" from target selection** — the user's order (IFF, danger, near)
   replaces BL-14's "watched beats unwatched, then closest". — recommend: drop; why: the order you

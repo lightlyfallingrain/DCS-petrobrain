@@ -169,3 +169,9 @@ Self-review (main loop), against `plan.md` as written. **Verdict:** CONCERNS (on
 ### Questions for the user
 
 - Order everywhere, or nearest first with the order breaking near-ties? (Q6)
+
+**Q6 answered 2026-12-17 (user, verbatim):** *"ask: "which one? group 1, trucks, near. group 2,
+ZSU, mid distance." > "group <number>""* — when the nearest group and the most important one
+disagree, Petrovich asks and the pilot picks by number. Built as `plan.md` Amendment 1; the
+plan check's finding 1 is settled. Main-loop reading recorded there: a different IFF rank decides
+outright, the question is for danger versus nearness within one IFF rank.
