@@ -176,3 +176,15 @@ attempt 2. Brain-layer already has a "classify an unmatched utterance into a com
 
 So: the two weak matches that were acted on are **not** to be pursued. The problem is short,
 non-critical commands (scan family) garbled past matching — BL-B166 only repairs long commands.
+
+### Explore — user's answers, verbatim
+
+Asked: is "remember it" a natural form to add; what should he do with a garbled short command.
+
+> *1 - "mark it/that/them" is better*
+>
+> *garbled short commands - these should use similar fuzzy matching as long ones. I'll rather
+> Petrovich take action that I can correct than frustrating say-again loops where nothing happens.*
+
+So "remember it" is **not** added; "mark them" is (today only "it"/"that" are referent words,
+`audio-adapter/src/vocabulary.py` `REFERENT_WORDS`). Filed as `[[BL-B171]]`.
