@@ -146,3 +146,33 @@ vocabulary and target choice, not matching).
 miss — each retry is matched as a brand-new utterance, so nothing learned from attempt 1 helps
 attempt 2. Brain-layer already has a "classify an unmatched utterance into a command" path
 (BR-1 `CONFIRM <token>`), token-level only, no slots.
+
+## Evening sortie — `body-layer/logs/speech-20261217-184856.jsonl` (after BL-B166 merged)
+
+22 utterances, 15 acted correctly. The misses, with the user's account of what was meant:
+
+| sim s | heard | result | user: meant |
+|---|---|---|---|
+| 669.9 | "Scrante" | acted `cancel_task` (match 0.62) | (main loop's guess: "scan right") |
+| 858.0 | "front seat" | acted `report_bearing_e` (match 0.65) | mis-STT |
+| 1128.5 | "kind of life" | fallthrough | mis-STT |
+| 1243.0 | "lock it" | say again | mis-STT, actual not remembered |
+| 1246.9 | "Remember it." | say again | **"mark it"** — `it` = the unit last reported |
+| 1266.8 | "ten twelve o'clock" | confirm `report_clock_10` | — |
+| 1274.0 | "and develop a clock" | say again | **"scan twelve o'clock"** |
+| 1487.3 | "hit" | say again | — |
+
+### User's words, verbatim
+
+> *"lock it" miss STT, I don't remember the actual.*
+> *"remember it" - my intention was "mark it" with `it` being the unit last reported*
+>
+> *"front seat", "kind of life", "lock it" - miss-STT*
+>
+> *"and develop a clock" -> "scan twelve o'clock"*
+>
+> *Don't dig action on the weak ones. The bigger problem is not getting action because of STT
+> errors.*
+
+So: the two weak matches that were acted on are **not** to be pursued. The problem is short,
+non-critical commands (scan family) garbled past matching — BL-B166 only repairs long commands.
