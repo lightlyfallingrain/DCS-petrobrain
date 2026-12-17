@@ -53,3 +53,21 @@ NEEDS REVISION (R1).
 ### Review Confidence
 
 Full read of the source and rule diff; tests read for what they assert.
+
+## Pass 2 — 2026-12-17 (tip `09290a29`)
+
+- **R1 fixed**: four `run_once` tests spy `decide_optic`'s `sight_usable` — aligning → `False`;
+  aligned, full scan → `True`; aligned, mark ahead → `True`; aligned, mark behind → `False`.
+  Mutation-checked: passing `True` unconditionally fails two of them; using `observ_observed`
+  instead of the alignment-aware value fails one. Source restored after the check.
+- Optional refinements taken: `marks.lua` comment re-wrapped; `[[BL-B170]]` filed for the
+  immediate-`look` gap and the racy poll-loop test.
+- Fix diff read in full; no new behaviour beyond tests, a comment and a backlog entry.
+
+### Verdict
+
+APPROVED.
+
+### Review Confidence
+
+Full read of the fix diff.

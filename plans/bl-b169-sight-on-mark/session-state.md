@@ -11,14 +11,13 @@ Branch: `feature/bl-b169-sight-on-mark` · worktree `/Users/sg/Code/DCS-petrobra
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | done — U1–U3 answered | alignment.md (goal check; plan checks, latest ALIGNED after Amendment 2), plan.md (D1–D12, Amendments 1–3) |
-| 2 Implement/Debug + review | not started | implementation.md, review.md |
+| 2 Implement/Debug + review | done — review APPROVED (pass 2, self-review) | implementation.md, review.md |
 | 3 Perf + security | not started | performance.md, security.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Segment 2: Implementer per plan Amendment 2 "Revised stages" (Stage 1 D10+D11+D12 (Amendment 3), Stage 2 D3-D5,
-Stage 3 rule), Reviewer loop. Earlier D1/D2/D7/D8-trigger/D9 are superseded -- do not build them.
-
+Wait for the user at the segment-2 boundary. Then segment 3: Performance Reviewer
+(`performance.md`) and Security Mode 2 (`security.md`) over `main..HEAD`, once for the batch.
 
 ## User decisions this session
 - U1 — yes (2026-12-17). U3 — yes (2026-12-17).
@@ -38,4 +37,8 @@ Stage 3 rule), Reviewer loop. Earlier D1/D2/D7/D8-trigger/D9 are superseded -- d
 - 960 (READY) is lit *before* "observ on" is accepted; alignment is 898, 10–13 s later.
 - The observ-on trigger handler runs in the poll loop before the switch is written — D2's defer
   makes the order irrelevant.
+- Superseded D1/D2/D7/D8-trigger/D9 were **not** built (Amendment 2); the 4 runner spy tests in
+  `test_sight_serves_the_scan.py` are what pins U3/D12 wiring.
+- `test_body.py::test_crew_text_poll_loop_survives_a_raising_poll_and_keeps_going` is a timing flake
+  under `fast-tests.sh` (BL-B170), not caused by this branch.
 - Goal check's Q-B was withdrawn (D9: out-of-regard box ends silently, no false "clear").
