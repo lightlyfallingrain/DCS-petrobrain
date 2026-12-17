@@ -259,3 +259,15 @@
   front and are the first to go. Benched on the user's 252 clips: 236 → 240 correct, misses 6 → 3,
   almost all in the scan family. Count with the model's own vocabulary (whisper.cpp tokenizes by
   greedy longest match, no merges) and choose what to drop rather than letting the cut choose.
+- **A "sounds like" score built from spelling can disagree with the pilot's ear** (`[[BL-B171]]`,
+  2026-12-17). The respelling key heard "develop" as seven/eleven (shared e-v-e-l letters); the
+  user hears *twelve*. Compared as a consonant skeleton with voicing folded (d=t, v=f; vowels,
+  h, w dropped) it ranks twelve first, 0.57 vs 0.40. And STT writes the "o'" of "o'clock" as the
+  article "a" — "develop a clock" is "twelve o'clock", so filler-stripping must not eat it first.
+- **Whole-phrase sound matching needs an exactly heard word to anchor it** (`[[BL-B171]]`).
+  Unanchored, "fly heading seven zero" scored 0.65 as "scan bearing 270" and "you can" 0.67 as
+  "full scan" (a sound-alike anchor "can"/"scan" was still too loose). Numbers are never read from
+  the phrase's sound — the digit readers own them — and a phrase-table *example* of a slotted
+  command ("report right") is not a template: matched by sound it acts on the bare token.
+- **`str.isdigit()` accepts "²"/"①", `int()` does not** — STT text is external input; NFKC in
+  `normalize_for_match` folds them before any numeric reader (`[[BL-B171]]` security pass).
