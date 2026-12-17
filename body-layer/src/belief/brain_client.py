@@ -164,6 +164,7 @@ def _payload_to_dict(payload: EscalationPayload) -> dict[str, Any]:
         "steps": list(payload.steps),
         "tools": list(payload.tools),
         "commands": list(payload.commands),
+        **({"candidates": list(payload.candidates)} if payload.candidates else {}),
     }
 
 
@@ -197,6 +198,7 @@ def _reply_from_dict(data: dict[str, Any]) -> BrainReply | None:
         "tool_call",
         "answer",
         "command",
+        "template",
     ):
         return None
     t_sim = data.get("t_sim")
@@ -226,6 +228,9 @@ def _reply_from_dict(data: dict[str, Any]) -> BrainReply | None:
     slots = data.get("slots")
     if slots is not None and not isinstance(slots, dict):
         return None
+    choice = data.get("choice")
+    if choice is not None and not isinstance(choice, str):
+        return None
     return BrainReply(
         utterance_id=utterance_id,
         kind=kind,
@@ -240,6 +245,7 @@ def _reply_from_dict(data: dict[str, Any]) -> BrainReply | None:
         refs=refs,
         target=target,
         slots=slots,
+        choice=choice,
     )
 
 
@@ -255,6 +261,9 @@ class BrainLayerClient:
     poll_timeout_s: float = _POLL_TIMEOUT_S
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _pending: dict[str, Any] | None = field(default=None, repr=False)
+    #: `[[BL-B174]]` D5: a step-4 pick has its own slot, so it never
+    #: replaces a not-yet-posted brain turn (or the reverse).
+    _pending_pick: dict[str, Any] | None = field(default=None, repr=False)
     _worker: threading.Thread | None = field(default=None, repr=False)
     #: `awaiting_reply_id()` is never non-`None` from this client in Stage
     #: 1 -- the A/B answer round trip that would set it is Stage 3's own
@@ -300,7 +309,10 @@ class BrainLayerClient:
         returns immediately -- see module docstring. Never raises and
         never blocks on the network."""
         with self._lock:
-            self._pending = _payload_to_dict(payload)
+            if payload.mode == "template_pick":
+                self._pending_pick = _payload_to_dict(payload)
+            else:
+                self._pending = _payload_to_dict(payload)
             if self._worker is None or not self._worker.is_alive():
                 self._worker = threading.Thread(
                     target=self._drain_pending_loop, daemon=True
@@ -317,8 +329,11 @@ class BrainLayerClient:
         mirror of D3)."""
         while True:
             with self._lock:
-                data = self._pending
-                self._pending = None
+                data = self._pending_pick or self._pending
+                if data is self._pending_pick:
+                    self._pending_pick = None
+                else:
+                    self._pending = None
                 if data is None:
                     return
             self._post_escalate(data)

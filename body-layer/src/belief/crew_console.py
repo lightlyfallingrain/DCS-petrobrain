@@ -155,6 +155,7 @@ from belief.escalation import (
     BrainClient,
     BrainReply,
     DebugPrintBrainClient,
+    EscalationPayload,
     handle_player_utterance,
 )
 from belief.flight_authority import (
@@ -238,6 +239,13 @@ from belief.target_choice import (
     choose,
 )
 from belief.tasks import PendingIntent, TaskKind, TaskStore
+from belief.template_pick import (
+    PendingPick,
+    PickCandidate,
+    PickRequest,
+    offered_on_wire,
+    resolve_pick,
+)
 from belief.threat import envelope_for as _envelope_for
 from belief.tool_api import (
     BRAIN_COMMAND_SPECS,
@@ -2156,6 +2164,9 @@ class CrewConsole:
     #: Petrovich waits for that part (`belief.voice_repair`). Expiry is
     #: checked lazily on the next transcript: a silent drop needs no tick.
     _pending_repair: PendingRepair | None = field(default=None, repr=False)
+    #: `[[BL-B174]]` -- the step-4 brain pick in flight, if any (plan
+    #: `plans/bl-b174-brain-template-pick/plan.md`, Co-moving Fields).
+    _pending_pick: PendingPick | None = field(default=None, repr=False)
     #: `[[BL-B168]]` -- the open "Which one? Group 1, ..." question; cleared
     #: by any other command, "disregard", an addressed utterance or expiry.
     _pending_target_choice: PendingTargetChoice | None = field(default=None, repr=False)
@@ -2672,7 +2683,12 @@ class CrewConsole:
         return lines
 
     def handle_line(
-        self, line: str, now_sim: float, addressed: bool | None = None
+        self,
+        line: str,
+        now_sim: float,
+        addressed: bool | None = None,
+        *,
+        pick: PickRequest | None = None,
     ) -> list[str]:
         """`addressed` (`plans/brain-tool-calls/plan.md` D4) is `None` for
         a typed console line -- this method's own entry point for that
@@ -2711,7 +2727,7 @@ class CrewConsole:
         self._pending_mentions = None
         if addressed is None:
             addressed = opens_with_vocative(stripped)
-        lines = self._handle_utterance(stripped, now_sim, addressed)
+        lines = self._handle_utterance(stripped, now_sim, addressed, pick=pick)
         self._print(lines, now_sim, bypass_gate=False, mentions=self._pending_mentions)
         return lines
 
@@ -3122,6 +3138,7 @@ class CrewConsole:
         `drain_events`'s identical choice -- see the review that required
         this (`plans/bl15-mission-start/review.md`, Batch 2 "(a)")."""
         if self.refused:
+            self._drop_pick(now_sim, "refused")
             try:
                 replies = self.brain_client.poll_replies()
             except Exception:
@@ -3145,6 +3162,9 @@ class CrewConsole:
         lines: list[str] = []
         tool_executed_this_poll = False
         for reply in replies:
+            if reply.kind == "template":
+                lines.extend(self._handle_pick_reply(reply, now_sim))
+                continue
             if reply.kind == "tool_call":
                 # D6: "at most one tool execution per poll" -- a second
                 # `tool_call` reply landing in the same poll's batch
@@ -3162,7 +3182,120 @@ class CrewConsole:
                     continue
                 tool_executed_this_poll = True
             lines.extend(self._handle_brain_reply(reply, now_sim))
+        lines.extend(self._expire_pick(now_sim))
         return lines
+
+    # -- `[[BL-B174]]` step 4: the brain's template pick -------------------
+
+    def _start_pick(self, request: PickRequest, now_sim: float) -> list[str]:
+        """Post the offered lines and hold them (D2/D7). Nothing is spoken
+        while the brain decides; with no brain, today's "say again". Returns
+        the lines to speak -- the caller prints them."""
+        if not self.brain_client.available():
+            self._log_pick(request, now_sim, "no_brain")
+            return [render_say_again().text]
+        utterance_id = self._new_utterance_id()
+        # Set before posting: a fast reply must find it (same reason as
+        # `_start_brain_turn`).
+        self._pending_pick = PendingPick(
+            request=request, utterance_id=utterance_id, started_sim=now_sim
+        )
+        self.brain_client.handle(
+            EscalationPayload(
+                utterance_id=utterance_id,
+                transcript=request.transcript,
+                transcript_confidence=request.confidence,
+                t_sim=now_sim,
+                partial_parse=PartialParse(
+                    matched_intent=None, confidence=0.0, disposition="escalated"
+                ),
+                situational_header={},
+                mode="template_pick",
+                candidates=offered_on_wire(request.candidates),
+            )
+        )
+        return []
+
+    def _drop_pick(self, now_sim: float, outcome: str) -> None:
+        """End a pick silently (a newer transcript, a refusal)."""
+        pending = self._pending_pick
+        if pending is None:
+            return
+        self._pending_pick = None
+        self._log_pick(pending.request, now_sim, outcome, pending=pending)
+
+    def _expire_pick(self, now_sim: float) -> list[str]:
+        """Past `TEMPLATE_PICK_TIMEOUT_S`: "say again", once (D7)."""
+        pending = self._pending_pick
+        if pending is None or now_sim < pending.deadline_sim:
+            return []
+        self._pending_pick = None
+        self._log_pick(pending.request, now_sim, "timeout", pending=pending)
+        lines = [render_say_again().text]
+        self._print(lines, now_sim, correlation_id=pending.request.correlation_id)
+        return lines
+
+    def _handle_pick_reply(self, reply: BrainReply, now_sim: float) -> list[str]:
+        """Act on the chosen line's own token and heard values, ask for an
+        unheard value, or say again (D3/D8). A reply for any pick but the
+        current one is dropped."""
+        pending = self._pending_pick
+        if pending is None or reply.utterance_id != pending.utterance_id:
+            return []
+        self._pending_pick = None
+        request = pending.request
+        outcome, candidate = resolve_pick(pending, reply.choice)
+        self._log_pick(request, now_sim, outcome, pending=pending, chosen=candidate)
+        if outcome == "act" and candidate is not None:
+            return self.handle_command(
+                candidate.token,
+                now_sim,
+                slots=cast(dict[str, int | str], dict(candidate.slots)),
+                correlation_id=request.correlation_id,
+                ptt_release_wall=request.ptt_release_wall,
+            )
+        if outcome == "ask" and candidate is not None and candidate.partial is not None:
+            lines = self._open_repair(
+                candidate.partial,
+                request.transcript,
+                request.confidence,
+                now_sim,
+                request.correlation_id,
+            )
+            if lines is not None:
+                return lines
+        lines = [render_say_again().text]
+        self._print(lines, now_sim, correlation_id=request.correlation_id)
+        return lines
+
+    def _log_pick(
+        self,
+        request: PickRequest,
+        now_sim: float,
+        outcome: str,
+        *,
+        pending: PendingPick | None = None,
+        chosen: PickCandidate | None = None,
+    ) -> None:
+        """One speech-log row per pick end (D9): what was offered, what was
+        chosen, how long it took -- the data for tuning the filter and the
+        wait from flight."""
+        self._log_transcript(
+            transcript=request.transcript,
+            confidence=request.confidence,
+            now_sim=now_sim,
+            disposition=f"pick_{outcome}",
+            correlation_id=request.correlation_id,
+            offered=[c.line for c in request.candidates],
+            chosen=chosen.line if chosen is not None else None,
+            acted_token=chosen.token
+            if chosen is not None and outcome == "act"
+            else None,
+            match_step="brain" if outcome == "act" else None,
+            wait_s=round(now_sim - pending.started_sim, 2)
+            if pending is not None
+            else None,
+        )
 
     def _expire_overdue_brain_turns(self, now_sim: float) -> None:
         """D9's turn budget: an addressed utterance that has waited
@@ -8332,6 +8465,7 @@ class CrewConsole:
         continuations: tuple[Continuation, ...] = (),
         match_step: str | None = None,
         alternatives: tuple[Alternative, ...] = (),
+        pick_candidates: tuple[PickCandidate, ...] = (),
     ) -> list[str]:
         """`plans/inbound-speech/plan.md` Stage 2's voice-command entry
         point -- a sibling of `handle_line`/`handle_command`, per the
@@ -8402,6 +8536,9 @@ class CrewConsole:
         # confirmation (if any) is left exactly as it was rather than
         # being resolved by this transcript, since the pilot's spoken
         # words during a system error are not being acted on at all.
+        # `[[BL-B174]]`: the pilot spoke again -- whatever he says now wins
+        # over a pick still waiting on the brain (Co-moving Fields).
+        self._drop_pick(now_sim, "superseded")
         refusal = self._refusal_response(now_sim, correlation_id=correlation_id)
         if refusal is not None:
             return refusal
@@ -8539,6 +8676,36 @@ class CrewConsole:
             ambiguous,
             has_controls=self.current_crew_state().has_controls,
         )
+        pick = (
+            PickRequest(
+                transcript=transcript,
+                confidence=confidence,
+                candidates=pick_candidates,
+                correlation_id=correlation_id,
+                ptt_release_wall=ptt_release_wall,
+            )
+            if pick_candidates and not addressed and token is None
+            else None
+        )
+        if pick is not None and decision.disposition == "say_again":
+            # `[[BL-B174]]` D2: what would have been "say again" goes to
+            # the brain's pick first.
+            self._log_transcript(
+                transcript=transcript,
+                confidence=confidence,
+                token=token,
+                match_ratio=match_ratio,
+                verb_anchored=verb_anchored,
+                ambiguous=ambiguous,
+                now_sim=now_sim,
+                disposition="pick_start",
+                acted_token=None,
+                correlation_id=correlation_id,
+                match_step=match_step,
+            )
+            lines = self._start_pick(pick, now_sim)
+            self._print(lines, now_sim, correlation_id=correlation_id)
+            return lines
         self._log_transcript(
             transcript=transcript,
             confidence=confidence,
@@ -8560,6 +8727,7 @@ class CrewConsole:
             correlation_id=correlation_id,
             addressed=addressed,
             ptt_release_wall=ptt_release_wall,
+            pick=pick,
         )
 
     def _handle_clarification(
@@ -9055,6 +9223,7 @@ class CrewConsole:
         correlation_id: str | None = None,
         addressed: bool = False,
         ptt_release_wall: float | None = None,
+        pick: PickRequest | None = None,
     ) -> list[str]:
         if decision.disposition == "fallthrough":
             # `handle_line` re-strips/re-checks the `!`-prefixed harness
@@ -9070,7 +9239,7 @@ class CrewConsole:
             # this is always the only disposition it can be `True` for,
             # since `command_matcher.match_transcript` forces `verb_
             # anchored=False` on a wake-prefixed utterance.
-            return self.handle_line(transcript, now_sim, addressed=addressed)
+            return self.handle_line(transcript, now_sim, addressed=addressed, pick=pick)
         if decision.disposition == "act":
             assert decision.token is not None
             return self.handle_command(
@@ -9221,7 +9390,12 @@ class CrewConsole:
         return f"{_UTTERANCE_ID_PREFIX}_{self._next_utterance_number}"
 
     def _handle_utterance(
-        self, transcript: str, now_sim: float, addressed: bool
+        self,
+        transcript: str,
+        now_sim: float,
+        addressed: bool,
+        *,
+        pick: PickRequest | None = None,
     ) -> list[str]:
         """`addressed` (`plans/brain-tool-calls/plan.md` D4) decides which
         of three things this utterance becomes: an *addressed* one always
@@ -9262,10 +9436,12 @@ class CrewConsole:
             self.silenced = False
             return self._act(parse, now_sim)
         if not addressed:
-            return self._handle_unaddressed_miss(parse)
+            return self._handle_unaddressed_miss(parse, now_sim, pick)
         return self._start_brain_turn(transcript, parse, now_sim)
 
-    def _handle_unaddressed_miss(self, parse: PartialParse) -> list[str]:
+    def _handle_unaddressed_miss(
+        self, parse: PartialParse, now_sim: float, pick: PickRequest | None = None
+    ) -> list[str]:
         """U1 (`plans/brain-tool-calls/plan.md`, user decision
         2026-11-01, verbatim: *"1,2,4 - as recommended"*): speech with no
         wake word that neither the phrasebook nor `parse_utterance`'s
@@ -9273,10 +9449,16 @@ class CrewConsole:
         model call -- "which one?" over the candidates the grammar
         itself already found, otherwise "say again". Follows A4 (the
         pilot picks fast or slow by how he speaks) and A10 (avoid
-        unnecessary model calls)."""
+        unnecessary model calls).
+
+        **Revised for voice by `[[BL-B174]]`** (user, 2026-12-18, answer 1:
+        verb-lost garbles act too): a voice clip that carries step-4
+        candidates goes to the brain's template pick instead of "say again"."""
         candidates = parse.referenced_contact_candidates
         if len(candidates) >= 2:
             return [render_disambiguation(candidates).text]
+        if pick is not None:
+            return self._start_pick(pick, now_sim)
         return [render_say_again().text]
 
     def _start_brain_turn(

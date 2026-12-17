@@ -447,6 +447,14 @@ consume.
   check — not a second copy of `test_command_matcher.py`'s full adversarial fixture list.
   `recognised_words`/`to_prompt` both take an optional `extra_words` iterable (D10) — the active
   rule set's own words, appended after this vocabulary's.
+- `src/template_pick.py` (`[[BL-B174]]`, `plans/bl-b174-brain-template-pick/plan.md`) — step 4
+  of `[[BL-B173]]`'s voice order: when nothing resolved, no partial and no tie, `build_candidates`
+  offers up to 8 command lines for the brain's small model — rule patterns laid over the clip
+  (`align_pattern` with every fixed word allowed to miss) and phrase sound templates
+  (`rank_sound_candidates(require_anchor=False)`), filtered by length and score. Values only as
+  step 1 read them; an unheard value travels as a partial ("say again <part>"); an unheard
+  opening word set (`<verb:turn|fly>`) becomes one line per alternative; handover is never
+  offered. `match_transcript` puts them on `MatchResult.pick_candidates` and the poll row.
 - `src/rule_patterns.py` (`plans/speech-rules/plan.md` D7-D9/D13-D15, `[[BL-17]]`) — the
   adapter-side half of spoken-commands-as-Lua-rules: pattern grammar v1 (a literal word,
   `[optional]` groups, `<name:type>` typed slots, `<name:w1|w2>` word-sets), the slot-type
