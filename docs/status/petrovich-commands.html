@@ -82,7 +82,7 @@ flowchart LR
 <div class="grid2">
 <section>
   <h2><span class="n">3</span> Search</h2>
-  <p class="note">Points Petrovich's search; he picks the optic himself (eyes, binoculars or 9K113). Clock and bearing are relative to the nose and to north respectively. “Look” is no longer a scan word — see card 7.</p>
+  <p class="note">Points Petrovich's search; every optic works the commanded area — eyes, binoculars, and the 9K113 when OBSERV is on, its gyros have aligned and it can reach (otherwise it is not used). Clock and bearing are relative to the nose and to north respectively. “Look” is no longer a scan word — see card 7.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   S(["scan"]) --> A["ahead · left · right"]
@@ -94,6 +94,7 @@ flowchart LR
   CS(["cancel scan / stop scan / stop scanning"])
   PS(["scan mark · scan waypoint"]) --> PSn["N (waypoint 0 = mission start)"] -.-> PSr(["radius"]) --> PSd["distance, default 1 km"]
   PSn --> PSa["“Scanning waypoint 2.”<br/>eyes on the ground there, binoculars sweep around it<br/>“Unable, waypoint 2 height not known yet.”"]
+  PSn --> PSm["OBSERV off: “Scanning mark 3. Recommend observ on.”  ⟵ new<br/>OBSERV on: the 9K113 sweeps it too, once the gyros align, where it can reach"]
   PSd --> PSa
   </pre></div>
 </section>
@@ -138,9 +139,9 @@ flowchart LR
   ST --> REF{{"it / that"}}
   ST --> WHERE{{"where"}}
   ST -.-> FAR{{"how far"}}
-  ST -.-> KM["two km  ⟵ new"]
-  ST -.-> MK["north east of mark three  ⟵ new"]
-  WC["“Which one? Group 1, …”"] --> GN(["group  one · two · three  ⟵ new"])
+  ST -.-> KM["two km"]
+  ST -.-> MK["north east of mark three"]
+  WC["“Which one? Group 1, …”"] --> GN(["group  one · two · three"])
   STP(["step"]) -.-> N["one … nine"]
   STP --> DIR["left · right<br/>near / closer · far / further / away"]
   N --> DIR
@@ -356,7 +357,7 @@ flowchart LR
   "rule:scan_mark": 3,
   "rule:scan_waypoint": 3
  },
- "rules_sha256": "f0f92ece37bfc896e2f28d4d2aa8398046dd69750cbb4355542049ba7c197d01"
+ "rules_sha256": "ac6601724f05a84f5037eb2926f798986afb1b3483bc10e85d7bda40468e8404"
 }
 </script>
 </div>
