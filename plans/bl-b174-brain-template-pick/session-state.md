@@ -9,25 +9,27 @@ Branch: `feature/bl-b174-brain-template-pick` · worktree `../DCS-petrobrain-bl-
 
 | Segment | State | Outputs |
 |---|---|---|
-| 1 Goal/Arch/Plan align | done — goal CONCERNS settled by user answers; plan check ALIGNED; waiting on U1 + diagram review | alignment.md, plan.md |
-| 2 Implement/Debug + review | not started | |
+| 1 Goal/Arch/Plan align | done — U1 answered, diagrams approved | alignment.md, plan.md |
+| 2 Implement/Debug + review | done — stages 1-3 built, stage 2 bench gate met, review APPROVED after one fix (self-review) | implementation.md, review.md |
 | 3 Perf + security | not started | |
 | 4 DoD + merge | not started | |
 
 ## Next action
-Record the user's U1 answer and any diagram comments in plan.md (`**Answered <date> (user,
-verbatim):**`); amend + plan-check again if the comments change the plan. Then segment 2:
-Implementer, plan Stage 1 (audio-adapter `template_pick.py`), Stage 2 (brain-layer, with the
-real-model bench gate), Stage 3 (body-layer); Reviewer after.
+Segment 3: Performance Reviewer (`.claude/agents/performance-reviewer.md`) → `performance.md`,
+then Security Mode 2 (`.claude/agents/security.md`) → `security.md`, over `git diff main` (tip
+`8f601c2b`). Focus for perf: `template_pick.build_candidates` 2-62 ms per unplaced clip inside the
+adapter's `/transcribe` handler; brain keep-alive memory. Focus for security: new wire fields
+(`pick_candidates` body parse, brain `offered_lines`), the model reply → action seam.
 
 ## User decisions this session
+- 2026-12-18 U1: *"leave out for now, note down in the conver-to-rule task to consider this item
+  when implementing"* (noted in BL-17). Diagrams: *"diagram ok. Go ahead"*.
 - 2026-12-18 goal-check answers (alignment.md "User answers"): 1 verb-lost garbles act — *"yes"*;
   2 values only as heard — *"yes"*; 3 lone "you" — *"say again"*; 4 ~1.5 s — *"acceptable. It is
   much faster that a say-again loop anyhow."*
 
 ## Open questions for the user
-- plan.md U1: legacy slotted commands out of step 4 for now (recommend yes).
-- Diagram review artifact (throwaway): https://claude.ai/artifact/XvcZ4fziYfLFUsmzB9m8LX
+(none)
 
 ## Things a resuming session would otherwise get wrong
 - **Goal check Finding 1 was partly wrong and is corrected in alignment.md**: a non-wake-word miss
