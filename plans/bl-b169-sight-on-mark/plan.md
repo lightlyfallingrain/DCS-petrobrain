@@ -249,6 +249,12 @@ path must become "not usable", not "default".
 **Unchanged by this amendment:** "look <o'clock|compass>" (a bounded question, its own two-sweep
 lifecycle) and the attack run's sight (its own target). Without OBSERV the 9K113 is simply off.
 
+**Clarified (user, 2026-12-17, verbatim):** *"`look` is ok as it is. Default scan mode is full
+scan. If observ is (turned) on, then 9K113 can/must be used to scan within it's available
+sector."* So the "no scan commanded" case is itself the full scan, and the sight's default search
+(its whole ±60° field of regard, centred on flight direction — `_commanded_or_default_sector`'s
+default) is the full scan's reachable part: D12 holds with no special case. `look` unchanged.
+
 Stage 1 gains D12. Tests: commanded mark/sector wholly outside regard → no SIGHTING, eyes and
 binoculars; partly inside → sight on the in-regard part only; no scan commanded → default search as
 today; area re-enters regard → sight resumes.
