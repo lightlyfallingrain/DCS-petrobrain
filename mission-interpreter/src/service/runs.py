@@ -166,7 +166,8 @@ class RunManager:
         # would see a 404 until the next PUT /missions/{key}").
         self._current_key: str | None = None
         # `plans/mi-brief-nav-edit/plan.md`, Decision U1 -- bumped on
-        # every `PUT /missions/{key}` (same event as `_current_key`
+        # every mission start (`POST .../start` or `PUT /missions/{key}`,
+        # MI-B14; same event as `_current_key`
         # above, same lock), so the page's own `localStorage` edit
         # entries can be keyed by `(mission_key, run_id)`: a re-run of
         # the *same* `.miz` still clears the pilot's page edits (the
@@ -242,7 +243,8 @@ class RunManager:
         return "queued"
 
     def clear_for_rebuild(self, key: str) -> None:
-        """Called first thing on every `PUT /missions/{key}`. With
+        """Called first thing on every `POST /missions/{key}/start` and
+        `PUT /missions/{key}` (MI-B14). With
         `--rebuild`, deletes the key's stored reading the first time this
         process sees the key, so the PUT re-reads the route and the full
         run builds a new understanding. No-op otherwise."""
@@ -294,10 +296,11 @@ class RunManager:
         return value
 
     def announce_mission_start(self, key: str) -> None:
-        """One line per `PUT /missions/{key}` -- every DCS mission start
-        body-layer hands over, reused or new, hot or cold. Also the one
-        place `current_key()`/`current_run_seq()` are updated -- "always
-        show the current active mission" (explore notes, 2026-12-08),
+        """One line per mission start (`POST /missions/{key}/start` for a
+        stored mission, else `PUT /missions/{key}`, MI-B14) -- every DCS
+        mission start body-layer hands over, reused or new, hot or cold. Also
+        the one place `current_key()`/`current_run_seq()` are updated --
+        "always show the current active mission" (explore notes, 2026-12-08),
         and "a new MI run of the same file also wipes the edits"
         (goal-check answer 1 / Decision U1)."""
         self._current_key = key

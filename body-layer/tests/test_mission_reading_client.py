@@ -5,8 +5,8 @@ Two small fake HTTP servers, built directly on `http.server` (module
 independence -- no import of `mission-interpreter/`'s or
 `aircraft-layer/`'s own server code), mirroring `tests/test_aircraft_
 client.py`/`tests/test_brain_client.py`'s existing pattern: a fake MI
-service (`GET /readings/{key}`, `PUT /missions/{key}`, the three `POST`
-actions) and a fake collector (`GET /mission_start/miz?key=`), queried
+service (`GET /readings/{key}`, `PUT /missions/{key}`, `POST /missions/
+{key}/start` and the other `POST` actions) and a fake collector (`GET /mission_start/miz?key=`), queried
 through the real `AircraftLayerClient.get_mission_file`.
 
 Every background-worker assertion polls `drain_results()` in a bounded
@@ -89,6 +89,10 @@ class _FakeMiServer:
         }
         self.full_calls: list[str] = []
         self.cancel_calls: list[str] = []
+        # MI-B14: what `POST /missions/{key}/start` returns; `None` = 404
+        # (no route stored -- also what an MI without the route answers).
+        self.start_response: dict[str, Any] | None = None
+        self.start_calls: list[str] = []
         # BL-B12: the areas document and the airborne POSTs, in order.
         self.areas_doc: dict[str, Any] = {"revision": 0, "edits": None}
         self.events: list[str] = []
@@ -136,7 +140,15 @@ class _FakeMiServer:
 
             def do_POST(self) -> None:
                 parsed = urlparse(self.path)
-                if parsed.path.endswith("/full"):
+                if parsed.path.endswith("/start"):
+                    key = parsed.path[len("/missions/") : -len("/start")]
+                    server.start_calls.append(key)
+                    if server.start_response is None:
+                        self.send_response(404)
+                        self.end_headers()
+                    else:
+                        self._respond(200, server.start_response)
+                elif parsed.path.endswith("/full"):
                     key = parsed.path[len("/readings/") : -len("/full")]
                     server.full_calls.append(key)
                     self._respond(200, {"state": "queued"})
@@ -202,16 +214,13 @@ def _drain_status(client: MissionInterpreterClient) -> StatusResultInput | None:
 
 
 def test_ensure_route_uses_stored_route_when_mi_already_has_one() -> None:
+    """MI-B14: a mission MI already stores is started by key alone --
+    `POST .../start` answers the route, no `.miz` fetch, no `PUT`."""
     with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
-        mi.readings_queue[_KEY] = [
-            {
-                "state": "route_ready",
-                "start_kind": "hot",
-                "route": [{"index": 0, "x": 1.0, "y": 2.0, "place_name": None}],
-                "reading": None,
-                "reason": None,
-            }
-        ]
+        mi.start_response = {
+            "start_kind": "hot",
+            "route": [{"index": 0, "x": 1.0, "y": 2.0, "place_name": None}],
+        }
         client = MissionInterpreterClient(
             base_url=mi.base_url,
             aircraft_client=AircraftLayerClient(base_url=collector.base_url),
@@ -223,6 +232,36 @@ def test_ensure_route_uses_stored_route_when_mi_already_has_one() -> None:
         assert result.route == ((0, 1.0, 2.0),)
         assert result.error is None
         # No .miz fetch/PUT was needed -- the stored route already existed.
+        assert mi.put_bodies == []
+        assert mi.start_calls == [_KEY]
+
+
+def test_ensure_route_sends_the_start_even_when_a_reading_is_stored() -> None:
+    """MI-B14's defect: a stored reading (`GET /readings/{key}` 200) used
+    to skip every mission-start call, so a restarted MI never learned the
+    current mission. The start call goes out whatever the reading says."""
+    with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        mi.readings_queue[_KEY] = [
+            {
+                "state": "done",
+                "start_kind": "hot",
+                "route": [{"index": 0, "x": 1.0, "y": 2.0, "place_name": None}],
+                "reading": {},
+                "reason": None,
+            }
+        ]
+        mi.start_response = {
+            "start_kind": "hot",
+            "route": [{"index": 0, "x": 1.0, "y": 2.0, "place_name": None}],
+        }
+        client = MissionInterpreterClient(
+            base_url=mi.base_url,
+            aircraft_client=AircraftLayerClient(base_url=collector.base_url),
+        )
+        client.ensure_route(_KEY)
+        result = _wait_for(lambda: _drain_route(client))
+        assert result.error is None
+        assert mi.start_calls == [_KEY]
         assert mi.put_bodies == []
 
 
@@ -237,6 +276,8 @@ def test_ensure_route_fetches_miz_and_puts_when_no_route_stored() -> None:
         assert result.key == _KEY
         assert result.start_kind == "cold"
         assert result.route == ((0, 0.0, 0.0),)
+        # MI-B14: the start call came first, answered 404, then the PUT.
+        assert mi.start_calls == [_KEY]
         assert mi.put_bodies == [_MIZ_BYTES]
 
 

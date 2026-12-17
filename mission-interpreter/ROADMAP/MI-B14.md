@@ -2,11 +2,11 @@
 
 DCS World video game add-on (Mi-24P), single-player; nothing here touches real hardware.
 
-- [ ] **MI-B14 — Bug: the pilot brief page (`GET /brief/current`) answers 404 "no mission has
+- [x] **MI-B14 — Bug: the pilot brief page (`GET /brief/current`) answers 404 "no mission has
   started yet" while body-layer has the route and has said "Briefing ready.", whenever MI already
   holds a stored reading for the mission. Fix: body-layer sends the mission key on every mission
   start; the `.miz` goes over the LAN only when MI does not have it.**
-  #status/open #bug
+  #status/done #bug #needs-flight
   Filed 2026-12-17 from the user's report (briefing page `no mission has started yet`; body-layer
   log `waypoints: 2 loaded from the mission route (key 4d4a0171…)` / `Briefing ready.`; MI log
   printing the full briefing).
@@ -69,3 +69,11 @@ DCS World video game add-on (Mi-24P), single-player; nothing here touches real h
 
   `#needs-flight` once fixed (desk check, no flight needed): start a mission MI has read before,
   with MI freshly restarted; the brief page shows it.
+
+  **Done 2026-12-17** on `fix/mission-start-key` (non-agentic workflow; perf/sec skipped by the
+  user). Built as designed: MI `POST /missions/{key}/start`; body-layer `_fetch_route` sends it on
+  every start and PUTs the `.miz` only on 404 (also an old MI's answer, so mixed versions work).
+  Reports: `plans/mission-start-key/debug.md`, `review.md` (self-review), `dod-check.md`.
+  Known edge, not filed: a body-layer restart **in flight** reopens the questions box's Send until
+  the next lift-off edge — the designed per-start reset; the PUT path did the same before.
+  Next milestone unchanged: a transport fix, no assumption downstream depends on.
