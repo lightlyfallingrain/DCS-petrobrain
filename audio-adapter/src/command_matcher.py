@@ -93,6 +93,7 @@ from dataclasses import dataclass, replace
 from rule_patterns import (
     _DIGIT_WORD_HOMOPHONES,
     CompiledRule,
+    likely_match,
     match_rule_with_ratio,
     rule_anchor_words,
 )
@@ -609,6 +610,14 @@ def _match_rules(
         if result is not None:
             slots, ratio, word_set_ambiguous = result
             matches.append((rule, slots, ratio, word_set_ambiguous))
+    if not matches:
+        # `[[BL-B166]]` Stage 1: no rule matched as heard, so try each long
+        # rule as its *likely* template -- fixed words may be mis-heard,
+        # values may not. The same tie-break below applies.
+        for rule in rules:
+            likely = likely_match(rule, words)
+            if likely is not None:
+                matches.append((rule, likely.slots, likely.ratio, likely.ambiguous))
     if not matches:
         return None
     matches.sort(key=lambda m: (-m[2], m[0].id))

@@ -117,6 +117,7 @@ from vocabulary import (
 __all__ = [
     "NAMED_WORD_SETS",
     "SLOT_TYPES",
+    "Alignment",
     "CachedRulePromptProvider",
     "CompiledPattern",
     "CompiledRule",
@@ -131,9 +132,12 @@ __all__ = [
     "SlotElement",
     "SlotType",
     "WordSetElement",
+    "align_pattern",
     "compile_rules",
     "digit_hazards",
     "generate_samples",
+    "is_holdable",
+    "likely_match",
     "match_pattern",
     "match_pattern_with_ratio",
     "match_rule_with_ratio",
@@ -920,6 +924,10 @@ def _resolve_word_set(
     (it still returns the best word and its ratio, for the caller's own
     bookkeeping/samples, but folds `near_tie` into the overall match's
     `ambiguous` flag rather than committing to either alternative)."""
+    # A digit is never fuzzed into a word-set alternative (`[[BL-B166]]`:
+    # "five" scored 0.5 against IRSA "mike" and set the letter M).
+    if heard not in options and resolve_digit_word(heard) is not None:
+        return None
     scored = sorted(
         ((_char_ratio(heard, option), option) for option in options),
         key=lambda pair: -pair[0],
@@ -1163,6 +1171,283 @@ def match_rule_with_ratio(
             continue
         if best is None or result[1] > best[1]:
             best = result
+    return best
+
+
+# ---------------------------------------------------------------------------
+# `[[BL-B166]]` -- the tolerant aligner: a long command whose *fixed* words
+# were mis-heard (Stage 1, "likely template"), or whose shape was heard but
+# a value was not (Stage 2, "partial"). Values are never guessed: a slot
+# consumes exactly as in `_match_elements`, a word-set resolves with the
+# same fuzzy floor, and a word that could be a value is never thrown away.
+# `plans/bl-b166-command-repair/plan.md`, "Definitions".
+# ---------------------------------------------------------------------------
+
+#: How many fixed words of a long command may be mis-heard beyond repair
+#: (substituted, dropped, or one extra word in front of a fixed word) for it
+#: still to match as that command. First cut (plan, Stage 1). A matching
+#: constant: no tuning loader exists in this subproject.
+LIKELY_MAX_LITERAL_MISSES: Final[int] = 1
+
+#: A likely-template match must still have heard this many fixed words.
+LIKELY_MIN_LITERALS_HEARD: Final[int] = 2
+
+#: A rule is "holdable" -- long enough to repair rather than repeat -- when
+#: one of its patterns carries this many values (slots or word-sets). User,
+#: 2026-12-17 (U3): derived from the pattern, never a per-rule flag.
+HOLDABLE_MIN_VALUES: Final[int] = 3
+
+_IRSA_WORDS: Final[frozenset[str]] = frozenset(w for w, _ in NAMED_WORD_SETS["irsa"])
+
+
+@dataclass(frozen=True)
+class Alignment:
+    """One pattern laid over one transcript. `missing` and `garbled` are
+    empty unless the aligner was allowed to leave values out."""
+
+    slots: dict[str, object]
+    #: Value-element names left unfilled, in pattern order.
+    missing: tuple[str, ...]
+    literal_misses: int
+    literals_heard: int
+    #: Mean ratio over fixed-word and word-set positions, a miss scoring 0.
+    ratio: float
+    ambiguous: bool
+    #: The words skipped where a missing value stood (for the speech log).
+    garbled: tuple[str, ...]
+    #: The flat element sequence this alignment used (optionals resolved).
+    elements: tuple[Element, ...]
+
+
+def _value_element_count(elements: tuple[Element, ...]) -> int:
+    count = 0
+    for element in elements:
+        if isinstance(element, (SlotElement, WordSetElement)):
+            count += 1
+        elif isinstance(element, OptionalElement):
+            count += _value_element_count(element.elements)
+    return count
+
+
+def is_holdable(rule: CompiledRule) -> bool:
+    """A rule long enough that repairing it beats repeating it (U3)."""
+    return any(
+        _value_element_count(p.elements) >= HOLDABLE_MIN_VALUES for p in rule.patterns
+    )
+
+
+def _expansions(elements: tuple[Element, ...]) -> list[tuple[Element, ...]]:
+    """Every flat element sequence an optional group allows (each group
+    in or out). Shipped patterns hold at most one group."""
+    results: list[tuple[Element, ...]] = [()]
+    for element in elements:
+        if isinstance(element, OptionalElement):
+            inner = _expansions(element.elements)
+            results = [r + tail for r in results for tail in [(), *inner]]
+        else:
+            results = [r + (element,) for r in results]
+    return results
+
+
+def _could_be_value(word: str, elements: tuple[Element, ...]) -> bool:
+    """A word the aligner must never discard: a digit by sound, an IRSA
+    letter, or an alternative of one of this pattern's own word-sets."""
+    if resolve_digit_word(word) is not None or word in _IRSA_WORDS:
+        return True
+    return any(isinstance(e, WordSetElement) and word in e.words for e in elements)
+
+
+@dataclass
+class _Path:
+    slots: dict[str, object]
+    missing: list[str]
+    misses: int
+    heard: int
+    ratios: list[float]
+    ambiguous: bool
+    garbled: list[str]
+
+    def fork(self) -> _Path:
+        return _Path(
+            dict(self.slots),
+            list(self.missing),
+            self.misses,
+            self.heard,
+            list(self.ratios),
+            self.ambiguous,
+            list(self.garbled),
+        )
+
+
+def _align_flat(
+    elements: tuple[Element, ...],
+    words: list[str],
+    max_misses: int,
+    allow_missing: bool,
+) -> list[_Path]:
+    """Every complete alignment of `elements` over all of `words` within
+    the miss budget. Bounded backtracking; `words` is copied wherever a
+    slot consumer may splice it (`_consume_heading`)."""
+    done: list[_Path] = []
+
+    def literal_ratio(e: int, i: int, word: str, literal: str) -> float | None:
+        ratio = _literal_ratio(word, literal)
+        if (
+            ratio is None
+            and e == 0
+            and i == 0
+            and _is_number_word(word)
+            and not (len(words) > 1 and _is_number_word(words[1]))
+        ):
+            return _WORD_REPAIR_FLOOR
+        return ratio
+
+    def mark_missing(e: int, i: int, ws: list[str], path: _Path) -> None:
+        # The value at `e` (and every value up to the next fixed word) was
+        # not heard: skip words until that fixed word is heard, or to the end.
+        nxt = next(
+            (
+                k
+                for k in range(e, len(elements))
+                if isinstance(elements[k], LiteralElement)
+            ),
+            len(elements),
+        )
+        names = [
+            el.name
+            for el in elements[e:nxt]
+            if isinstance(el, (SlotElement, WordSetElement))
+        ]
+        if nxt == len(elements):
+            stops = [len(ws)]
+        else:
+            literal = elements[nxt]
+            assert isinstance(literal, LiteralElement)
+            stops = [
+                j
+                for j in range(i, len(ws))
+                if _literal_ratio(ws[j], literal.word) is not None
+            ]
+        for j in stops:
+            branch = path.fork()
+            branch.missing.extend(names)
+            branch.garbled.extend(ws[i:j])
+            walk(nxt, j, ws, branch)
+
+    def walk(e: int, i: int, ws: list[str], path: _Path) -> None:
+        if e == len(elements):
+            if i == len(ws):
+                done.append(path)
+            return
+        element = elements[e]
+        prev_is_value = e > 0 and isinstance(
+            elements[e - 1], (SlotElement, WordSetElement)
+        )
+        if isinstance(element, LiteralElement):
+            if i < len(ws):
+                ratio = literal_ratio(e, i, ws[i], element.word)
+                if ratio is not None:
+                    branch = path.fork()
+                    branch.ratios.append(ratio)
+                    branch.heard += 1
+                    walk(e + 1, i + 1, ws, branch)
+            if path.misses >= max_misses:
+                return
+            if i < len(ws) and not _could_be_value(ws[i], elements):
+                branch = path.fork()  # substituted
+                branch.misses += 1
+                branch.ratios.append(0.0)
+                walk(e + 1, i + 1, ws, branch)
+                if not prev_is_value:
+                    branch = path.fork()  # one extra word before it
+                    branch.misses += 1
+                    walk(e, i + 1, ws, branch)
+            branch = path.fork()  # dropped
+            branch.misses += 1
+            branch.ratios.append(0.0)
+            walk(e + 1, i, ws, branch)
+            return
+        if isinstance(element, WordSetElement):
+            if i < len(ws):
+                resolved = _resolve_word_set(ws[i], element.words)
+                if resolved is not None:
+                    best_word, ratio, near_tie = resolved
+                    branch = path.fork()
+                    branch.slots[element.name] = element.value_of(best_word)
+                    branch.ratios.append(ratio)
+                    branch.ambiguous = branch.ambiguous or near_tie
+                    walk(e + 1, i + 1, ws, branch)
+            if allow_missing:
+                mark_missing(e, i, ws, path)
+            return
+        if isinstance(element, SlotElement):
+            slot_type = SLOT_TYPES.get(element.type_name)
+            if slot_type is not None:
+                local = list(ws)
+                result = slot_type.consume(local, i, _lead_words(elements, e + 1))
+                if result is not None:
+                    value, j = result
+                    branch = path.fork()
+                    branch.slots[element.name] = value
+                    walk(e + 1, j, local, branch)
+            if allow_missing:
+                mark_missing(e, i, ws, path)
+            return
+        raise TypeError(f"unexpected element {element!r}")  # pragma: no cover
+
+    walk(0, 0, list(words), _Path({}, [], 0, 0, [], False, []))
+    return done
+
+
+def align_pattern(
+    elements: tuple[Element, ...],
+    words: list[str],
+    *,
+    max_misses: int,
+    allow_missing: bool,
+) -> Alignment | None:
+    """The best alignment of one pattern (optionals expanded) over all of
+    `words`: fewest missing values, then fewest misses, then highest ratio.
+    `None` if nothing aligns within the budget."""
+    best: tuple[tuple[int, int, float], Alignment] | None = None
+    for flat in _expansions(elements):
+        for path in _align_flat(flat, words, max_misses, allow_missing):
+            ratio = sum(path.ratios) / len(path.ratios) if path.ratios else 1.0
+            key = (len(path.missing), path.misses, -ratio)
+            if best is None or key < best[0]:
+                best = (
+                    key,
+                    Alignment(
+                        slots=path.slots,
+                        missing=tuple(path.missing),
+                        literal_misses=path.misses,
+                        literals_heard=path.heard,
+                        ratio=ratio,
+                        ambiguous=path.ambiguous,
+                        garbled=tuple(path.garbled),
+                        elements=flat,
+                    ),
+                )
+    return best[1] if best is not None else None
+
+
+def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
+    """Stage 1: every value heard, fixed words allowed
+    `LIKELY_MAX_LITERAL_MISSES` misses. Only for holdable rules."""
+    if not is_holdable(rule):
+        return None
+    best: Alignment | None = None
+    for pattern in rule.patterns:
+        found = align_pattern(
+            pattern.elements,
+            words,
+            max_misses=LIKELY_MAX_LITERAL_MISSES,
+            allow_missing=False,
+        )
+        if found is None or found.literals_heard < LIKELY_MIN_LITERALS_HEARD:
+            continue
+        if best is None or found.ratio > best.ratio:
+            best = found
     return best
 
 
