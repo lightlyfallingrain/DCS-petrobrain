@@ -11,13 +11,13 @@ Branch: `feature/bl-b168-target-selection` · worktree `/Users/sg/Code/DCS-petro
 |---|---|---|
 | 1 Goal/Arch/Plan align | done 2026-12-17 (Amendment 1: choice question) | alignment.md, plan.md |
 | 2 Implement/Debug + review | done 2026-12-17: Stages 1-3, review APPROVED (self) | implementation.md, review.md |
-| 3 Perf + security | not started | performance.md, security-review.md |
+| 3 Perf + security | done 2026-12-17: both APPROVED | performance.md, security-review.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-At the segment-2 boundary, waiting on the user. Then segment 3: Performance Reviewer →
-`performance.md`, Security Mode 2 → `security-review.md`. At merge: command map redraw (new token
-`choose_group`).
+On the user's go: segment 4 — DoD (`fast-tests.sh --full` both subprojects; watch the flaky
+mission-reading test), `dod-check.md`, BL-B168 roadmap entry, card (run its phrases through the
+real matcher first), delete this file, `/merge` + command map redraw (`choose_group`).
 
 ## User decisions this session
 - Choice question: up to three groups, most dangerous first (Amendment 1 item 2 REVISED).
