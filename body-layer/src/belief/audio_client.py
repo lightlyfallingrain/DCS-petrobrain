@@ -233,6 +233,15 @@ class AudioAdapterClient:
                 for entry in rejected
                 if isinstance(entry, dict)
             ),
+            warnings=tuple(
+                str(line)[:200]
+                for line in (
+                    result.get("warnings", [])
+                    if isinstance(result.get("warnings", []), list)
+                    else []
+                )[:50]
+                if isinstance(line, str)
+            ),
         )
 
 
@@ -245,3 +254,8 @@ class PutRulesResult:
     version: str
     accepted: tuple[str, ...]
     rejected: tuple[tuple[str, str], ...]
+    #: `[[BL-B166]]` -- a word a rule lets follow a numeric slot that
+    #: itself sounds like a digit (`rule_patterns.digit_hazards`). The rule
+    #: still loads; this only tells the author. Absent from an older
+    #: adapter, so empty by default.
+    warnings: tuple[str, ...] = ()

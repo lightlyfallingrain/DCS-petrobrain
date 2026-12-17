@@ -106,7 +106,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
-from vocabulary import _WORD_DIGITS, _WORD_REPAIR_FLOOR, SEPARATION_MIN
+from vocabulary import (
+    _WORD_DIGITS,
+    _WORD_REPAIR_FLOOR,
+    DIGIT_SOUND_ALIKES,
+    SEPARATION_MIN,
+    resolve_digit_word,
+)
 
 __all__ = [
     "NAMED_WORD_SETS",
@@ -126,6 +132,7 @@ __all__ = [
     "SlotType",
     "WordSetElement",
     "compile_rules",
+    "digit_hazards",
     "generate_samples",
     "match_pattern",
     "match_pattern_with_ratio",
@@ -189,52 +196,32 @@ Element = LiteralElement | SlotElement | WordSetElement | OptionalElement
 # below.
 # ---------------------------------------------------------------------------
 
-#: Homophones for the ten digit words, resolved **only** inside an
-#: already-anchored numeric slot's own digit run (`[[BL-B129]]` D3, user
-#: direction 2026-11-18: *"when numeric input is expected (heading
-#: <number>, speed <number>, etc) fuzzy match the part after the verb to
-#: numbers since that is expected there."*). Deterministic, not
-#: ratio-based: each of these *is* a genuine homophone of the digit word
-#: it maps to, found on the bench corpus, not merely similar-sounding.
-#: Bench evidence: "heading **to** seven zero" (x3) -> 270, "altitude 3
-#: **to** 0 radar" -> 320 -- both the one measured homophone, "to" for
-#: "two"; the rest of this table is the plan's own named set, unmeasured
-#: on this corpus but the same kind of substitution.
+#: Digit sound-alikes, read **only** inside an already-anchored numeric
+#: slot (`[[BL-B129]]` D3, user direction 2026-11-18: *"when numeric input
+#: is expected (heading <number>, speed <number>, etc) fuzzy match the part
+#: after the verb to numbers since that is expected there."*). The table
+#: and its sound-key fallback live in `vocabulary.resolve_digit_word`
+#: (`[[BL-B166]]`), shared with the legacy readers; this name stays for
+#: `command_matcher`'s filler-preserve set.
 #:
-#: **D3's own "existing char-ratio fuzz... with a cutoff" fallback is
-#: deliberately NOT implemented.** Measured directly: at the shared
-#: `_WORD_REPAIR_FLOOR` (0.5), ordinary words that appear right next to a
-#: numeric slot in the real rule set score at or above it against a
-#: digit word -- `_char_ratio("degrees", "three") == 0.5` (the angle
-#: slot's own name, which a pilot saying "turn left two zero degrees"
-#: could plausibly speak), `_char_ratio("down", "one") == 0.571`,
-#: `_char_ratio("level", "seven") == 0.6`, `_char_ratio("speed", "seven")
-#: == 0.6`, `_char_ratio("flight", "eight") == 0.727`,
-#: `_char_ratio("right", "eight") == 0.8`. A blind fallback would have
-#: turned "turn left two zero degrees" (today: unconsumed trailing word,
-#: no match, "say again") into angle 203 -- a wrong command, not a
-#: forgiven mishearing. Flagged rather than shipped; the deterministic
-#: table above already covers every case the bench actually measured.
-_DIGIT_WORD_HOMOPHONES: dict[str, str] = {
-    "to": "two",
-    "too": "two",
-    "for": "four",
-    "fore": "four",
-    "free": "three",
-    "tree": "three",
-    "won": "one",
-    "ate": "eight",
-    "niner": "nine",
-    "oh": "zero",
-}
+#: **Spelling-ratio digit fuzz stays rejected** (measured for D3:
+#: `_char_ratio("right", "eight") == 0.8`, `("flight", "eight") == 0.727`,
+#: `("degrees", "three") == 0.5` -- "turn left two zero degrees" would have
+#: become angle 203). The `[[BL-B166]]` fallback compares *sound keys*,
+#: under which none of those reaches the floor.
+_DIGIT_WORD_HOMOPHONES: dict[str, str] = DIGIT_SOUND_ALIKES
 
 
 def _consume_digit_run(
-    words: list[str], idx: int, min_digits: int, max_digits: int
+    words: list[str],
+    idx: int,
+    min_digits: int,
+    max_digits: int,
+    stop: frozenset[str] = frozenset(),
 ) -> tuple[str, int] | None:
     """Consumes consecutive digit tokens starting at `idx` -- a digit
-    word ("three"), a whole numeral string ("315"), or (D3) a known
-    homophone (`_DIGIT_WORD_HOMOPHONES`) each contribute their own digit
+    word ("three"), a whole numeral string ("315"), or a sound-alike
+    (`vocabulary.resolve_digit_word`; never a `stop` word) each contribute their own digit
     characters to one concatenated run, mirroring
     `vocabulary._read_digits_after`'s own number-collapse convention
     ("315" = "3 1 5" = "three one five"), but also returning how many
@@ -244,18 +231,11 @@ def _consume_digit_run(
     digits: list[str] = []
     i = idx
     while i < len(words):
-        word = words[i]
-        if word in _WORD_DIGITS:
-            digits.append(_WORD_DIGITS[word])
-            i += 1
-        elif word.isdigit():
-            digits.append(word)
-            i += 1
-        elif word in _DIGIT_WORD_HOMOPHONES:
-            digits.append(_WORD_DIGITS[_DIGIT_WORD_HOMOPHONES[word]])
-            i += 1
-        else:
+        resolved = resolve_digit_word(words[i], stop)
+        if resolved is None:
             break
+        digits.append(resolved)
+        i += 1
     if not digits:
         return None
     digit_str = "".join(digits)
@@ -264,22 +244,8 @@ def _consume_digit_run(
     return digit_str, i
 
 
-#: Units (0-9) for the composed natural-number grammar below (D14) --
-#: deliberately its own table rather than reusing `_WORD_DIGITS` (whose
-#: values are *digit characters* for `_consume_digit_run`'s concatenation,
-#: not integers for arithmetic).
-_UNITS_WORDS: dict[str, int] = {
-    "zero": 0,
-    "one": 1,
-    "two": 2,
-    "three": 3,
-    "four": 4,
-    "five": 5,
-    "six": 6,
-    "seven": 7,
-    "eight": 8,
-    "nine": 9,
-}
+#: "3 hundred" as whisper may write it -- the multiplier as a numeral.
+_ONE_DIGIT_NUMERALS: frozenset[str] = frozenset("123456789")
 
 #: Teens (10-19), for the composed natural-number grammar (D14).
 _TEENS_WORDS: dict[str, int] = {
@@ -309,7 +275,18 @@ _TENS_WORDS: dict[str, int] = {
 }
 
 
-def _consume_small_number_word(words: list[str], idx: int) -> tuple[int, int] | None:
+def _units_value(word: str, stop: frozenset[str]) -> int | None:
+    """A single digit 0-9 spoken as a word, a sound-alike, or a one-digit
+    numeral -- the multiplier of "X hundred"/"X thousand"."""
+    resolved = resolve_digit_word(word, stop)
+    if resolved is None or len(resolved) != 1:
+        return None
+    return int(resolved)
+
+
+def _consume_small_number_word(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[int, int] | None:
     """One grammar unit of the composed natural-number phrase (D14): a
     bare unit (0-9), a teen (10-19), or a tens word optionally followed
     by a non-zero unit ("twenty two"). Used both standalone (a plain
@@ -321,26 +298,36 @@ def _consume_small_number_word(words: list[str], idx: int) -> tuple[int, int] | 
     if word in _TENS_WORDS:
         value = _TENS_WORDS[word]
         next_idx = idx + 1
-        if next_idx < len(words) and words[next_idx] in _UNITS_WORDS:
-            unit = _UNITS_WORDS[words[next_idx]]
-            if unit != 0:
+        if next_idx < len(words):
+            unit = _units_value(words[next_idx], stop)
+            if unit is not None and unit != 0 and not words[next_idx].isdigit():
                 return value + unit, next_idx + 1
         return value, next_idx
     if word in _TEENS_WORDS:
         return _TEENS_WORDS[word], idx + 1
-    if word in _UNITS_WORDS:
-        return _UNITS_WORDS[word], idx + 1
+    if not word.isdigit():
+        unit = _units_value(word, stop)
+        if unit is not None:
+            return unit, idx + 1
     return None
 
 
-def _consume_number_word_phrase(words: list[str], idx: int) -> tuple[int, int] | None:
+def _consume_number_word_phrase(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[int, int] | None:
     """A composed English number word/phrase (D14): one small-number
     group (above), optionally extended into the hundreds by a **bare
     units** multiplier (1-9) + the literal "hundred" + an optional
     trailing small-number group ("three hundred twenty", "one hundred
     fifty three"). Only a bare units word multiplies "hundred" --
-    "twenty hundred"/"thirteen hundred" are not forms Q10 names, and
-    "thousand" composition is out of scope this stage (D14).
+    "twenty hundred"/"thirteen hundred" are not forms Q10 names.
+
+    **"X thousand" and "X thousand Y hundred"** (`[[BL-B166]]`, user
+    2026-12-17: *"A couple of exceptions: "X hundred" "X thousand" "X
+    thousand Y hundred" that are usefull for altitude commands."*) -- the
+    only composed forms beside the hundreds; digit-by-digit stays the
+    default spoken number. X and Y are single units, word, sound-alike or
+    one-digit numeral ("2 thousand").
 
     **Terminates at the first complete number, never concatenates two**
     (D14's own design principle): a paired form like "three fifteen"
@@ -349,13 +336,29 @@ def _consume_number_word_phrase(words: list[str], idx: int) -> tuple[int, int] |
     function stops and leaves it for the caller (full-consumption
     matching) to reject as unconsumed, rather than silently combining
     the two into 315 or 15."""
-    small = _consume_small_number_word(words, idx)
+    if idx < len(words) and idx + 1 < len(words) and words[idx + 1] == "thousand":
+        thousands = _units_value(words[idx], stop)
+        if thousands is not None and thousands != 0:
+            value = thousands * 1000
+            after = idx + 2
+            if after + 1 < len(words) and words[after + 1] == "hundred":
+                hundreds = _units_value(words[after], stop)
+                if hundreds is not None and hundreds != 0:
+                    return value + hundreds * 100, after + 2
+            return value, after
+    if (
+        idx + 1 < len(words)
+        and words[idx + 1] == "hundred"
+        and words[idx] in _ONE_DIGIT_NUMERALS
+    ):
+        return int(words[idx]) * 100, idx + 2
+    small = _consume_small_number_word(words, idx, stop)
     if small is None:
         return None
     value, next_idx = small
     if 1 <= value <= 9 and next_idx < len(words) and words[next_idx] == "hundred":
         after_hundred = next_idx + 1
-        remainder = _consume_small_number_word(words, after_hundred)
+        remainder = _consume_small_number_word(words, after_hundred, stop)
         if remainder is not None:
             remainder_value, remainder_idx = remainder
             return value * 100 + remainder_value, remainder_idx
@@ -364,7 +367,11 @@ def _consume_number_word_phrase(words: list[str], idx: int) -> tuple[int, int] |
 
 
 def _consume_natural_number(
-    words: list[str], idx: int, digit_min: int, digit_max: int
+    words: list[str],
+    idx: int,
+    digit_min: int,
+    digit_max: int,
+    stop: frozenset[str] = frozenset(),
 ) -> tuple[int, int] | None:
     """A digit run (`_consume_digit_run`, bounded `[digit_min,
     digit_max]` digits -- today's "315" = "3 1 5" = "three one five"
@@ -374,20 +381,19 @@ def _consume_natural_number(
     2026-11-17" note: `angle` gains the same number-word grammar as
     `quantity`, keeping its own digit bound and range check).
 
-    **The one override**: a digit run that consumed a single bare
-    *units word* (not a numeral literal like "3") immediately followed
-    by the literal "hundred" defers to the word-phrase parse instead --
+    **The one override**: a digit run that consumed a single word
+    immediately followed by "hundred"/"thousand" defers to the word-phrase
+    parse instead --
     "three" followed by "hundred" is one number composed across
     "hundred", not "three" cut short by a word the digit grammar does
     not know. Without this override, `_consume_digit_run` would
     (correctly, by its own rules) stop at "three" and hand back `(3, 1
     word)`, leaving "hundred" to break the rest of the pattern."""
-    digit_result = _consume_digit_run(words, idx, digit_min, digit_max)
-    word_result = _consume_number_word_phrase(words, idx)
+    digit_result = _consume_digit_run(words, idx, digit_min, digit_max, stop)
+    word_result = _consume_number_word_phrase(words, idx, stop)
     if (
         digit_result is not None
         and digit_result[1] - idx == 1
-        and words[idx] in _UNITS_WORDS
         and word_result is not None
         and word_result[1] > digit_result[1]
     ):
@@ -398,13 +404,15 @@ def _consume_natural_number(
     return word_result
 
 
-def _consume_angle(words: list[str], idx: int) -> tuple[object, int] | None:
+def _consume_angle(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
     """1-3 digits or a composed number word, no anchor word of its own,
     value 1-359 (D7: the bare number in e.g. "turn left <degrees:angle>").
     Gained the number-word grammar in D14's own "Corrected 2026-11-17"
     note -- the user's own example for wanting number words at all is
     this slot ("turn left thirty")."""
-    result = _consume_natural_number(words, idx, 1, 3)
+    result = _consume_natural_number(words, idx, 1, 3, stop)
     if result is None:
         return None
     value, next_idx = result
@@ -413,19 +421,23 @@ def _consume_angle(words: list[str], idx: int) -> tuple[object, int] | None:
     return value, next_idx
 
 
-def _consume_quantity(words: list[str], idx: int) -> tuple[object, int] | None:
+def _consume_quantity(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
     """`quantity` (D14): a digit run (any count 1-4 digits) or a
     composed natural-number word/phrase -- see `_consume_natural_number`.
     No range check of its own; a command using this slot (e.g. an
     altitude/speed amount) applies whatever range makes sense for it."""
-    result = _consume_natural_number(words, idx, 1, 4)
+    result = _consume_natural_number(words, idx, 1, 4, stop)
     if result is None:
         return None
     value, next_idx = result
     return value, next_idx
 
 
-def _consume_speed_target(words: list[str], idx: int) -> tuple[object, int] | None:
+def _consume_speed_target(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
     """`speed_target` (D14): a union slot, the literal word "max"
     (`{"kind": "max"}`) or else `quantity`'s own grammar (`{"kind":
     "number", "value": N}`) -- what lets "speed max" and "speed two
@@ -434,7 +446,7 @@ def _consume_speed_target(words: list[str], idx: int) -> tuple[object, int] | No
     `direction`/`origin` union types)."""
     if idx < len(words) and words[idx] == "max":
         return {"kind": "max"}, idx + 1
-    quantity_result = _consume_quantity(words, idx)
+    quantity_result = _consume_quantity(words, idx, stop)
     if quantity_result is None:
         return None
     value, next_idx = quantity_result
@@ -463,7 +475,9 @@ _M_UNIT_WORDS = frozenset({"meter", "meters", "metre", "metres", "m"})
 MARK_MAX_DISTANCE_M: Final[int] = 1_000_000
 
 
-def _consume_distance(words: list[str], idx: int) -> tuple[object, int] | None:
+def _consume_distance(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
     """`distance` (`plans/set-mark/plan.md` Stage 1, Amendment 1):
     **spoken digits concatenate positionally into one integer** -- "1 5
     kilometers" is "1" then "5" read as "15", not 1.5 and not 1+5 --
@@ -486,13 +500,14 @@ def _consume_distance(words: list[str], idx: int) -> tuple[object, int] | None:
     it used to. The function itself needed no change for this -- it
     already read "point" as its only decimal marker; only the caller's
     normalization changed."""
-    int_result = _consume_digit_run(words, idx, 1, 6)
+    inner_stop = stop | _KM_UNIT_WORDS | _M_UNIT_WORDS | {"point"}
+    int_result = _consume_digit_run(words, idx, 1, 6, inner_stop)
     if int_result is None:
         return None
     int_digits, i = int_result
     frac_digits: str | None = None
     if i < len(words) and words[i] == "point":
-        frac_result = _consume_digit_run(words, i + 1, 1, 3)
+        frac_result = _consume_digit_run(words, i + 1, 1, 3, inner_stop)
         if frac_result is None:
             return None
         frac_digits, i = frac_result
@@ -523,7 +538,9 @@ def _consume_distance(words: list[str], idx: int) -> tuple[object, int] | None:
 _SNAIL_DASH_WORDS: frozenset[str] = frozenset({"dash", "desk", "task"})
 
 
-def _consume_snail_digits(words: list[str], idx: int) -> tuple[object, int] | None:
+def _consume_snail_digits(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
     """`snail_digits` (`plans/set-mark/plan.md` Stage 1, D8): 1-4 digits,
     each 1-9 ("0" is not a snail digit) -- "five dash one dash six" ->
     `"5-1-6"`.
@@ -549,15 +566,10 @@ def _consume_snail_digits(words: list[str], idx: int) -> tuple[object, int] | No
     def _digits_at(i: int) -> list[str] | None:
         if i >= len(words):
             return None
-        word = words[i]
-        if word in _WORD_DIGITS:
-            chars = [_WORD_DIGITS[word]]
-        elif word in _DIGIT_WORD_HOMOPHONES:
-            chars = [_WORD_DIGITS[_DIGIT_WORD_HOMOPHONES[word]]]
-        elif word.isdigit():
-            chars = list(word)
-        else:
+        resolved = resolve_digit_word(words[i], stop | _SNAIL_DASH_WORDS)
+        if resolved is None:
             return None
+        chars = list(resolved)
         if any(c == "0" for c in chars):
             return None
         return chars
@@ -576,7 +588,9 @@ def _consume_snail_digits(words: list[str], idx: int) -> tuple[object, int] | No
     return "-".join(digits), i
 
 
-def _consume_heading(words: list[str], idx: int) -> tuple[object, int] | None:
+def _consume_heading(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
     """Exactly 3 digits, 0-360 inclusive (360 normalises to 0), no
     checksum -- user direction, 2026-11-17 (module docstring). **Pure
     digits, no anchor word of its own** (`[[BL-B129]]` D6, module
@@ -620,15 +634,10 @@ def _consume_heading(words: list[str], idx: int) -> tuple[object, int] | None:
     contributions: list[tuple[int, str]] = []
     i = idx
     while i < len(words):
-        word = words[i]
-        if word in _WORD_DIGITS:
-            contributions.append((i, _WORD_DIGITS[word]))
-        elif word in _DIGIT_WORD_HOMOPHONES:
-            contributions.append((i, _WORD_DIGITS[_DIGIT_WORD_HOMOPHONES[word]]))
-        elif word.isdigit():
-            contributions.append((i, word))
-        else:
+        resolved = resolve_digit_word(words[i], stop)
+        if resolved is None:
             break
+        contributions.append((i, resolved))
         i += 1
     total_digits = "".join(chars for _, chars in contributions)
     if len(total_digits) < 3:
@@ -675,17 +684,19 @@ _OCLOCK_WORDS: dict[str, int] = {
 }
 
 
-def _consume_oclock(words: list[str], idx: int) -> tuple[object, int] | None:
+def _consume_oclock(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
     """1-12 + "o'clock" (D7). `normalize_for_match` has already folded
     every apostrophe spelling onto `"o'clock"` before this ever runs."""
     if idx >= len(words):
         return None
     word = words[idx]
     hour: int | None = _OCLOCK_WORDS.get(word)
-    if hour is None and word.isdigit():
-        candidate = int(word)
-        if 1 <= candidate <= 12:
-            hour = candidate
+    if hour is None:
+        resolved = resolve_digit_word(word, stop | {"o'clock"})
+        if resolved is not None and 1 <= int(resolved) <= 12:
+            hour = int(resolved)
     if hour is None:
         return None
     next_idx = idx + 1
@@ -697,7 +708,9 @@ def _consume_oclock(words: list[str], idx: int) -> tuple[object, int] | None:
 @dataclass(frozen=True)
 class SlotType:
     name: str
-    consume: Callable[[list[str], int], tuple[object, int] | None]
+    #: `(words, idx, stop)` -- `stop` is the set of words the pattern's
+    #: next element could take, never read as a digit (`[[BL-B166]]`).
+    consume: Callable[[list[str], int, frozenset[str]], tuple[object, int] | None]
     #: One concrete spoken form, for `generate_samples`'s own collision
     #: probes (D9) -- not required to be the *only* legal form, just one
     #: this type's own `consume` is guaranteed to accept.
@@ -918,6 +931,27 @@ def _resolve_word_set(
     return best_word, best_ratio, near_tie
 
 
+def _lead_words(elements: tuple[Element, ...], start: int) -> frozenset[str]:
+    """Every word the element at `start` could open with -- a literal's
+    word, a word-set's alternatives, an optional group's own lead words
+    plus whatever follows it (it may be skipped). A numeric slot passes
+    these as `stop` so it never reads the next element's word as a digit
+    (`[[BL-B166]]`). Empty at the end of the pattern or before a slot."""
+    words: set[str] = set()
+    for element in elements[start:]:
+        if isinstance(element, LiteralElement):
+            words.add(element.word)
+            return frozenset(words)
+        if isinstance(element, WordSetElement):
+            words.update(element.words)
+            return frozenset(words)
+        if isinstance(element, OptionalElement):
+            words.update(_lead_words(element.elements, 0))
+            continue
+        return frozenset(words)
+    return frozenset(words)
+
+
 def _match_elements(
     elements: tuple[Element, ...], words: list[str], idx: int
 ) -> tuple[dict[str, object], int, list[float], bool] | None:
@@ -935,7 +969,7 @@ def _match_elements(
     word_ratios: list[float] = []
     ambiguous = False
     i = idx
-    for element in elements:
+    for position, element in enumerate(elements):
         if isinstance(element, LiteralElement):
             if i >= len(words):
                 return None
@@ -989,7 +1023,7 @@ def _match_elements(
             slot_type = SLOT_TYPES.get(element.type_name)
             if slot_type is None:
                 return None
-            result = slot_type.consume(words, i)
+            result = slot_type.consume(words, i, _lead_words(elements, position + 1))
             if result is None:
                 return None
             value, i = result
@@ -1715,6 +1749,47 @@ def compile_rules(
         del accepted[rule_id]
 
     return [accepted[rid] for rid in sorted(accepted)], rejected
+
+
+def _slot_followers(
+    elements: tuple[Element, ...], tail: frozenset[str]
+) -> list[tuple[str, frozenset[str]]]:
+    """Every `SlotElement` in `elements` (optional groups included) with
+    the words that may follow it -- `tail` being what may follow the whole
+    sequence."""
+    found: list[tuple[str, frozenset[str]]] = []
+    for position, element in enumerate(elements):
+        after = _lead_words(elements, position + 1)
+        if all(isinstance(e, OptionalElement) for e in elements[position + 1 :]):
+            after = after | tail
+        if isinstance(element, SlotElement):
+            found.append((element.name, after))
+        elif isinstance(element, OptionalElement):
+            found.extend(_slot_followers(element.elements, after))
+    return found
+
+
+def digit_hazards(rules: tuple[CompiledRule, ...] | list[CompiledRule]) -> list[str]:
+    """Words a rule lets follow a numeric slot that would themselves be
+    read as a digit -- the "warn me if we're about to create command
+    structures that cause problems when fuzzy matching" check (user,
+    2026-12-17, `[[BL-B166]]`). At match time such a word is kept out of
+    the digit run when it is a sound-key match (`stop`), but a
+    `DIGIT_SOUND_ALIKES` word ("to", "for") is not, and either way the
+    pilot's own speech is ambiguous there. One line per hazard, for the
+    `PUT /rules` response."""
+    hazards: list[str] = []
+    for rule in rules:
+        for pattern in rule.patterns:
+            for slot_name, followers in _slot_followers(pattern.elements, frozenset()):
+                for word in sorted(followers):
+                    digit = resolve_digit_word(word)
+                    if digit is not None:
+                        hazards.append(
+                            f"{rule.id}: '{word}' after <{slot_name}> "
+                            f"sounds like the digit {digit}"
+                        )
+    return hazards
 
 
 class CachedRulePromptProvider:

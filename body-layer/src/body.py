@@ -6692,6 +6692,8 @@ def _push_rules(
         lines = [f"{rule_id}: {reason}" for rule_id, reason in result.rejected]
         _print_rule_banner("RULE REJECTED BY ADAPTER", lines)
         crew_console.action_file_error_pending = True
+    if result.warnings:
+        _print_rule_banner("RULE DIGIT HAZARD (loaded)", list(result.warnings))
 
 
 def _apply_point_request_transition(
