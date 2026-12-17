@@ -259,7 +259,43 @@ Build at implementation by `grep -n 'PendingConfirmation(\|PendingRepair(\|_pend
 `NEVER_GUESS_TOKENS` and Q4's "asking is not guessing" without new machinery; the brain-layer
 template pick, later, slots in where a non-unique partial now falls back to "Say again?".
 
-### Amendment 1 (2026-12-17) — digits fuzzy-resolved where a digit is expected
+### Amendment 1 REVISED (2026-12-17) — sound-alike digits, replaces item 2 of Amendment 1 below
+
+Measured first: `_DIGIT_WORD_HOMOPHONES` already existed (to/too/for/fore/free/tree/won/ate/niner/
+oh) and a December decision had rejected char-ratio digit fuzz (vocabulary words `height`/`eighty`
+0.91, `seventy` 0.83, `right`/`sight`/`night`/`on` 0.80 against a digit word). The legacy
+`vocabulary.parse_bearing` reader and the number-word phrase path did not use the table at all.
+
+**User, verbatim:** *"In command templates, *all* places that except number/digit must do that
+sound-alike matching. "seven" vs "seventy": we already use "7 0" for this reason. We can make it
+Petrobrain default. A couple of exceptions: "X hundred" "X thousand" "X thousand Y hundred" that
+are usefull for altitude commands. / "height" - not used, "altitude" is the correct word /
+"right/sight/night" - fuzzy match to digits *only when digit/number is excepted*. "scan <direction>
+o'clock" expects number for `direction`. "scan right|left|ahead" does not expect number. / 1 -
+sound-alike table only - yes. / 2 - yes and warn me if we're about to create command strutures that
+cause problems when fuzzy mathcing. / 3 - it's about speech, not writing, even though we have to
+analyse it as text. souns alike is the correct approach."*
+
+**Stage 0, as built:**
+1. One resolver, `vocabulary.resolve_digit_word(word, stop_words)`: exact digit word or numeral →
+   the sound-alike table (moved to `vocabulary.DIGIT_SOUND_ALIKES`, extended with fife, sex, nein,
+   wan, sven, tu) → a **sound-key** fallback: both words respelled to a crude phonetic key
+   (th→t, igh→ai, eigh→ei, ph→f, doubled letters collapsed …) against spoken respellings of the
+   digits, accepted at key ratio ≥ 0.8 and ≥ 0.2 ahead of the next digit (first cuts). Measured:
+   accepts wan, tree/tri, sven/seben, nain, zeero, sicks, too/tu; rejects right, sight, night,
+   the, then, fine, on, hero, degrees, radar, bearing — none of them *sounds* like a digit.
+2. **Only where a number is expected**: every numeric `SlotType` consumer (digit runs, heading,
+   snail digits, the units word of a number phrase, o'clock hours) and the legacy bearing reader.
+   A word the pattern's **next element** could take is never read as a digit (`stop_words`).
+3. Number-word phrases gain **"X thousand"** and **"X thousand Y hundred"**; digit-by-digit stays
+   the default spoken form. Tens/teens words ("thirty", D14's "turn left thirty") are **kept** —
+   with no spelling fuzz there is no seven/seventy clash to remove them for (main loop; say if they
+   should go).
+4. **Hazard warning** (user's "warn me"): `rule_patterns.digit_hazards(rules)` lists every word a
+   pattern lets follow a numeric slot that would itself read as a digit; `server.py` logs each on
+   `PUT /rules`, and a test asserts the shipped rule files have none.
+
+### Amendment 1 (2026-12-17) — digits fuzzy-resolved where a digit is expected (item 2 superseded above)
 
 User, on U1: *"There is a fixed set of possible digits, 0-9. When a digit is expected, fuzzy match
 to possible digit words. With that "five tree won" when expecting <heading> is known to be digits.
