@@ -219,6 +219,10 @@ a direct command call (BL-B174 entry: *"Later … brain may directly call action
 
 ### Decisions Requiring User Input
 
+**Answered 2026-12-18 (user, verbatim):** *"U1 - leave out for now, note down in the
+conver-to-rule task to consider this item when implementing"* — noted in `[[BL-17]]` ("Left when
+it resumes"). Diagram review: *"diagram ok. Go ahead"*.
+
 - **U1: Legacy slotted commands (scan bearing NNN, report <clock/bearing>, select target,
   set identification, step) stay out of step 4 for now** — recommend: yes, out; why: they need a
   pattern to lay over a garbled transcript, which is the legacy→rules port BL-B173 left open; the
