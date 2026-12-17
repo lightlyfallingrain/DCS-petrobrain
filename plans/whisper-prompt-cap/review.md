@@ -48,3 +48,22 @@ APPROVED
 
 ### Review Confidence
 Full read of the diff (14 files, ~600 lines incl. tests). Self-review — see summary.
+
+---
+
+### Security fix re-review (segment 3)
+
+Change: `_front_words_over` linear scan → binary search, plus
+`test_a_huge_rule_push_is_trimmed_in_logarithmic_counts` (`security-review.md`).
+
+- **Correct?** The predicate "tail from `k` fits the budget" is monotone in `k` (removing more
+  words never adds tokens: the pre-split makes each word's tokens independent of its neighbours,
+  apart from the joining space each carries). Search over `[1, len]` returns the smallest `k` that
+  fits, or `len` (all words) when none does — the linear scan's own fallback. Checked equal to the
+  linear scan on 300- and 1 000-word pushes against the real model.
+- **Test shows the red**: reverting to the linear scan fails it (3 s, thousands of counts);
+  the fix passes in 0.03 s.
+- **Player-facing**: none — the shipped rules never reach this path (219 tokens, nothing truncated).
+- Checks: ruff/mypy clean, `test_whisper_prompt.py` 11 passed.
+
+Verdict: APPROVED.

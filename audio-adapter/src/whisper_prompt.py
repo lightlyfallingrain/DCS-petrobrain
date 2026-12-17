@@ -205,9 +205,19 @@ def _front_words_over(
     prompt: str, counter: WhisperTokenCounter, budget: int
 ) -> tuple[str, ...]:
     """The leading words whisper will cut: the shortest front whose removal
-    brings the rest within `budget`."""
+    brings the rest within `budget`.
+
+    Binary search, because the tail's count only falls as `k` grows. A
+    linear scan recounts the whole tail per word -- quadratic, measured at
+    8 s for a 4 000-word rule push, which a malformed `PUT /rules` from the
+    LAN could use to stall recognition (`plans/whisper-prompt-cap/
+    security-review.md`)."""
     words = prompt.split()
-    for k in range(1, len(words) + 1):
-        if counter.count(" ".join(words[k:])) <= budget:
-            return tuple(words[:k])
-    return tuple(words)
+    lo, hi = 1, len(words)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if counter.count(" ".join(words[mid:])) <= budget:
+            hi = mid
+        else:
+            lo = mid + 1
+    return tuple(words[:lo])

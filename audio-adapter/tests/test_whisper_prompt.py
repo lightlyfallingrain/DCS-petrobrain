@@ -145,3 +145,32 @@ def test_omit_leaves_words_out_of_the_prompt() -> None:
 
 def test_budget_leaves_headroom_under_whisper_cap() -> None:
     assert PROMPT_TOKEN_BUDGET < 224
+
+
+class _CallCountingCounter(WhisperTokenCounter):
+    def __init__(self, vocab: frozenset[bytes]) -> None:
+        super().__init__(vocab)
+        self.calls = 0
+
+    def count(self, text: str) -> int:
+        self.calls += 1
+        return super().count(text)
+
+
+def test_a_huge_rule_push_is_trimmed_in_logarithmic_counts() -> None:
+    """Security review (`plans/whisper-prompt-cap/security-review.md`): a
+    linear front scan recounted the whole tail per word -- 8 s for 4 000
+    words from one `PUT /rules`. The search must stay logarithmic."""
+    words = [
+        f"q{chr(97 + i // 676)}{chr(97 + i // 26 % 26)}{chr(97 + i % 26)}"
+        for i in range(4000)
+    ]
+    vocab = frozenset({(" " + w).encode() for w in words}) | frozenset(
+        b.encode() for b in (" x", ".", ",")
+    )
+    counter = _CallCountingCounter(vocab)
+    fit = fit_prompt(words, counter, budget=100)
+    assert len(fit.truncated) > 3000
+    rest = fit.prompt.split()[len(fit.truncated) :]
+    assert counter.count(" ".join(rest)) <= 100
+    assert counter.calls < 60  # a linear scan needs thousands
