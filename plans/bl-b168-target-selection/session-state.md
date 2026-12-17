@@ -9,21 +9,22 @@ Branch: `feature/bl-b168-target-selection` · worktree `/Users/sg/Code/DCS-petro
 
 | Segment | State | Outputs |
 |---|---|---|
-| 1 Goal/Arch/Plan align | in progress: goal check done (CONCERNS), waiting on user Q1–Q5 | alignment.md |
+| 1 Goal/Arch/Plan align | in progress: goal check answered; plan + plan check done; waiting on user (Q6, U1–U3) | alignment.md, plan.md |
 | 2 Implement/Debug + review | not started | implementation.md, review.md |
 | 3 Perf + security | not started | performance.md, security-review.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Record the user's answers to Q1–Q5 under the goal check in `alignment.md` (verbatim), update the
-goal-aligner memory `bl-b168-target-selection-goal-2026-12-17.md`, then Architect → `plan.md`.
+Record the user's answers to Q6 (order everywhere vs tie-break) and U1–U3 in `plan.md` /
+`alignment.md`, amend the ranking section if needed, then segment 2: Implementer Stage 1.
 
 ## User decisions this session
 - Started BL-B168 on the user's "yes" (2026-12-17), after BL-B166 merged (`29058851`).
+- Q1–Q5 answered + "put unknown above neutral" (verbatim in `alignment.md`).
 
 ## Open questions for the user
-- Q1–Q5 in `alignment.md` (nearest group vs unit; range tie; ask vs select on a mis-heard where;
-  how far from a mark; nearest-member fallback).
+- Q6 (alignment plan check): priority order everywhere, or nearest first + order as tie-break.
+- U1 drop watched-first; U2 range tolerance ±50 %; U3 "Say again type."
 
 ## Things a resuming session would otherwise get wrong
 - Target selection is the **legacy** token `select_target` (`command_matcher._parse_select_slots`,

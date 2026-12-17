@@ -1,6 +1,6 @@
 ---
 name: bl-b168-target-selection-goal-2026-12-17
-description: BL-B168 target selection goal check (CONCERNS) — group first, then the believed most dangerous unit; today's resolver picks the nearest unit; Q1-Q5 unconfirmed 2026-12-17, update when the user answers
+description: BL-B168 target selection goal check (CONCERNS) — group first, then the believed most dangerous unit; today's resolver picks the nearest unit; Q1-Q5 answered 2026-12-17
 metadata:
   type: project
 ---
@@ -18,9 +18,10 @@ and just add distance/mark slots -- in a mixed group the nearest unit is a truck
 
 Spoken-form gap: the user says "triple A", the descriptor table holds "aaa".
 
-**Unconfirmed, update when the user answers:** Q1 nearest group vs nearest unit; Q2 range tie,
-closer fit vs more dangerous group; Q3 ask for a mis-heard where vs select from what was heard;
-Q4 how far from a mark counts; Q5 nearest-member fallback when nobody is a known threat.
+**Answered 2026-12-17:** Q1 nearest group, then most dangerous unit; Q2 rank candidates by IFF
+(hostile > enemy > neutral > friendly), then believed danger, then near over far -- friendly is
+ranked last, not excluded (my derived "never friendly" was wrong); Q3 ask for a mis-heard where;
+Q4 up to 5 km from a mark, configurable; Q5 nearest member when no known threat.
 
 **How to apply:** when a selection command names a place, ask which *unit of action* it resolves
 to -- group vs unit -- before extending an existing resolver. Related:

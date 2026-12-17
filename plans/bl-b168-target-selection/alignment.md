@@ -115,3 +115,57 @@ ZSU-23-4, 12 o'clock, 2 kilometres"*; if wrong, *"step far"*.
    or anything in that direction?
 5. When no unit in the chosen group is known to be dangerous, nearest member is the fallback —
    agree?
+
+### User's answers, 2026-12-17 (verbatim)
+
+> *"1 - yes*
+> *2 - priorities as follows*
+> *  - IFF: hostile, enemy, neutral, friendly*
+> *  - More dangerous over less dangerous*
+> *  - near over far*
+>
+> *3 - ask*
+> *4 - up to 5 km (configurable)*
+> *5 - yes"*
+
+Read as (main loop): Q1 nearest **group**, then its most dangerous unit. Q2 candidates ranked
+IFF first (hostile > enemy > neutral > friendly), then believed danger, then nearness. This
+**revises E8**: friendly and neutral are ranked last, not excluded. Belief also holds *no verdict*
+for most contacts (`belief.iff`: "unknown is never a value"), which the order does not place;
+left to the plan as a user decision. Q3 a mis-heard part of a target command is asked for
+("say again where"), not selected around. Q4 a group counts for "<compass> of mark N" up to 5 km
+from the mark, tunable. Q5 nearest member when no unit in the group is a known threat.
+
+**Later, 2026-12-17 (user, verbatim):** *"put unknown above neurtal"* — IFF order: hostile > enemy
+> no verdict > neutral > friendly.
+
+## Plan check — 2026-12-17
+
+Self-review (main loop), against `plan.md` as written. **Verdict:** CONCERNS (one, for the user).
+
+| expectation | stage | status |
+|---|---|---|
+| E1 | 2 | met — groups first, then the most dangerous unit; see finding 1 on "nearest" |
+| E2 | 1, 2 | met — `range_km`, tolerance (U2), nearness measured to the spoken range |
+| E3 | 1, 2 | met — descriptor filters groups and units; "triple A" spoken forms |
+| E4 | 1, 2 | met — mark frame, compass ±45° from the mark, ≤ 5 km (tunable, Q4) |
+| E5 | — | met — `target that` path untouched |
+| E6 | — | met — readback and `step` untouched |
+| E7 | 2 | met — danger = believed envelope only |
+| E8 (revised by Q2) | 2 | met — friendly/neutral ranked last, not excluded |
+| E9 | 3 | met — never held; "Say again where/type."; "no contact" unchanged |
+
+### Findings
+
+1. **Is the priority order the whole rule, or only a tie-break?** — lens: purpose
+   - The plan applies IFF → danger → near to every selection. With *"set target, 12 o'clock"* and
+     a truck convoy at 1 km (enemy) beside a no-verdict ZSU group at 4 km, IFF picks the convoy;
+     with both no-verdict, danger picks the ZSU at 4 km — not "the nearest group" (Q1).
+   - The user gave the order in answer to the range-tie question (Q2) and said "nearest" for Q1;
+     both readings fit the words.
+   - Suggests: ask. If the order is a tie-break only, nearness (to the spoken point) decides first
+     and the order settles groups that fit about equally.
+
+### Questions for the user
+
+- Order everywhere, or nearest first with the order breaking near-ties? (Q6)
