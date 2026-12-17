@@ -105,8 +105,9 @@ class ClientResults:
 
 
 def _parse_plain_route(raw: object) -> tuple[tuple[int, float, float], ...]:
-    """Parses the plain, untagged route shape `PUT /missions/{key}` and
-    `GET /readings/{key}`'s top-level `route` field both carry (`runtime.
+    """Parses the plain, untagged route shape `PUT /missions/{key}`,
+    `POST /missions/{key}/start` and `GET /readings/{key}`'s top-level
+    `route` field all carry (`runtime.
     route_read.RouteRead.route`'s own `dataclasses.asdict` JSON) --
     `[{"index", "x", "y", "place_name"}, ...]`. Raises `ValueError` on any
     malformed or non-finite value -- caught by this module's own callers
@@ -170,8 +171,8 @@ class MissionInterpreterClient:
     # -- public, fire-and-forget -----------------------------------------
 
     def ensure_route(self, key: str) -> None:
-        """Starts a background worker that resolves `key`'s route (via a
-        stored route, or a fresh `.miz` fetch + `PUT`) and deposits one
+        """Starts a background worker that resolves `key`'s route (via
+        `POST /missions/{key}/start` for a route MI already stores, or a fresh `.miz` fetch + `PUT`) and deposits one
         `RouteResultInput` -- a no-op if a worker for this exact key is
         already running. Never blocks."""
         with self._lock:
@@ -278,16 +279,20 @@ class MissionInterpreterClient:
             self._results.append(item)
 
     def _fetch_route(self, key: str) -> None:
+        """MI-B14: tell MI the mission started (`POST /missions/{key}/
+        start`) on every start, so its current mission is always set; the
+        `.miz` goes over the LAN (`PUT`) only when MI answers that it does
+        not have it."""
         try:
-            existing = self._get_reading(key)
+            started = self._post_start(key)
         except MissionInterpreterError as exc:
             self._deposit(
                 RouteResultInput(key=key, route=None, start_kind=None, error=str(exc))
             )
             return
-        route_raw = existing.get("route") if existing else None
-        start_kind_raw = existing.get("start_kind") if existing else None
-        if route_raw is None or start_kind_raw is None:
+        route_raw = started.get("route") if started else None
+        start_kind_raw = started.get("start_kind") if started else None
+        if started is None:
             try:
                 data = self.aircraft_client.get_mission_file(key)
             except AircraftLayerError as exc:
@@ -387,6 +392,29 @@ class MissionInterpreterClient:
             if exc.code == 404:
                 return None
             raise MissionInterpreterError(f"request to {url} failed: {exc}") from exc
+        except (urllib.error.URLError, OSError) as exc:
+            raise MissionInterpreterError(f"request to {url} failed: {exc}") from exc
+        return self._parse_json_object(body, url)
+
+    def _post_start(self, key: str) -> dict[str, Any] | None:
+        """`POST /missions/{key}/start` -> `{"route", "start_kind"}`, or
+        `None` on a `404` (MI holds no route for `key` -- also what an MI
+        without this route answers, so the caller's `PUT` path covers it).
+        Raises `MissionInterpreterError` on any other failure."""
+        url = f"{self.base_url}/missions/{urllib.parse.quote(key)}/start"
+        request = urllib.request.Request(url, data=b"", method="POST")
+        try:
+            with urllib.request.urlopen(
+                request, timeout=self.request_timeout_s
+            ) as response:
+                body = response.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return None
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise MissionInterpreterError(
+                f"POST {url} failed: {exc} ({detail})"
+            ) from exc
         except (urllib.error.URLError, OSError) as exc:
             raise MissionInterpreterError(f"request to {url} failed: {exc}") from exc
         return self._parse_json_object(body, url)

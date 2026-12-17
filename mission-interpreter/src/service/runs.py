@@ -242,7 +242,8 @@ class RunManager:
         return "queued"
 
     def clear_for_rebuild(self, key: str) -> None:
-        """Called first thing on every `PUT /missions/{key}`. With
+        """Called first thing on every `POST /missions/{key}/start` and
+        `PUT /missions/{key}` (MI-B14). With
         `--rebuild`, deletes the key's stored reading the first time this
         process sees the key, so the PUT re-reads the route and the full
         run builds a new understanding. No-op otherwise."""
@@ -294,7 +295,8 @@ class RunManager:
         return value
 
     def announce_mission_start(self, key: str) -> None:
-        """One line per `PUT /missions/{key}` -- every DCS mission start
+        """One line per mission start (`POST /missions/{key}/start` for a
+        stored mission, else `PUT /missions/{key}`, MI-B14) -- every DCS mission start
         body-layer hands over, reused or new, hot or cold. Also the one
         place `current_key()`/`current_run_seq()` are updated -- "always
         show the current active mission" (explore notes, 2026-12-08),

@@ -688,6 +688,133 @@ def test_brief_current_run_id_bumps_on_every_put_of_the_same_key(
     assert second["run_id"] == first_run_id + 1
 
 
+# -- mission start by key (MI-B14) ----------------------------------------
+
+
+def test_start_on_unknown_key_is_404_and_announces_nothing(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_key: str,
+) -> None:
+    base_url, _, manager = running_server
+    status, _body = _post(base_url, f"/missions/{synthetic_key}/start")
+    assert status == 404
+    assert manager.current_key() is None
+
+
+def test_start_invalid_key_is_400(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    base_url, _, _ = running_server
+    status, _body = _post(base_url, "/missions/not-a-key/start")
+    assert status == 400
+
+
+def test_start_on_a_stored_mission_in_a_fresh_process_sets_the_current_mission(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """MI-B14's defect: an MI restarted against a mission it read before
+    never learned the current mission, because body-layer skipped the
+    `PUT`. The start call alone now sets it, and returns what `PUT`
+    would."""
+    first = _running_server(
+        tmp_path, fake_world_model_server, "happy-model", fake_ollama_server
+    )
+    base_url, _, _ = next(first)
+    try:
+        _, put_body = _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+        _post(base_url, f"/readings/{synthetic_key}/full")
+        _wait_for_terminal_state(base_url, synthetic_key)
+    finally:
+        first.close()
+
+    second = _running_server(
+        tmp_path, fake_world_model_server, "happy-model", fake_ollama_server
+    )
+    base_url, _, manager = next(second)
+    try:
+        assert _get(base_url, "/brief/current")[0] == 404
+        status, body = _post(base_url, f"/missions/{synthetic_key}/start")
+        assert status == 200
+        assert body == put_body
+        assert manager.current_key() == synthetic_key
+        status, page = _get(base_url, "/brief/current")
+        assert status == 200
+        assert page["key"] == synthetic_key
+    finally:
+        second.close()
+
+
+def test_start_bumps_run_id_like_a_put(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, _, manager = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    seq = manager.current_run_seq()
+    _post(base_url, f"/missions/{synthetic_key}/start")
+    assert manager.current_run_seq() == seq + 1
+
+
+def test_start_clears_the_airborne_lock(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """BL-B12's questions-box lock resets on every mission start, not only
+    on a `PUT`."""
+    base_url, _, _ = running_server
+    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    _post(base_url, f"/readings/{synthetic_key}/full")
+    _wait_for_terminal_state(base_url, synthetic_key)
+    _post(base_url, f"/missions/{synthetic_key}/airborne")
+    assert _get(base_url, "/brief/current")[1]["airborne"] is True
+
+    assert _post(base_url, f"/missions/{synthetic_key}/start")[0] == 200
+    assert _get(base_url, "/brief/current")[1]["airborne"] is False
+
+
+def test_start_with_rebuild_clears_the_stored_mission_and_is_404(
+    tmp_path: Path,
+    fake_world_model_server: str,
+    fake_ollama_server: str,
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    """`--rebuild` fires on the start call (MI-B14): the old reading is
+    cleared, the answer is `404`, and the follow-up `PUT` re-reads the
+    mission -- the clear does not repeat on that `PUT`."""
+    old_dir = tmp_path / "readings" / synthetic_key
+    old_dir.mkdir(parents=True)
+    (old_dir / "understanding.json").write_text("{}")
+    (old_dir / "route.json").write_text('{"route": [], "start_kind": "hot"}')
+
+    servers = _running_server(
+        tmp_path,
+        fake_world_model_server,
+        "happy-model",
+        fake_ollama_server,
+        rebuild=True,
+    )
+    base_url, _, manager = next(servers)
+    try:
+        status, _body = _post(base_url, f"/missions/{synthetic_key}/start")
+        assert status == 404
+        assert not (old_dir / "understanding.json").exists()
+        assert manager.current_key() is None
+
+        status, body = _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+        assert status == 200
+        assert body["start_kind"] == "cold"
+        assert manager.current_key() == synthetic_key
+    finally:
+        servers.close()
+
+
 def test_nav_recompute_before_any_route_is_404(
     running_server: tuple[str, ReadingStore, RunManager], synthetic_key: str
 ) -> None:

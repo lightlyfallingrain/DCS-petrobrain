@@ -25,6 +25,14 @@ Routes:
   without re-parsing. Otherwise runs Stage 1's model-free `runtime.
   route_read.read_route` synchronously (seconds, no model, no world
   model), stores the result, and returns it.
+- `POST /missions/{key}/start` -- no body; body-layer sends it on every
+  mission start (MI-B14). Runs `PUT`'s opening steps (`--rebuild`'s
+  clear, the airborne lock's reset); then, if a route is stored for
+  `key`, returns it exactly as `PUT`'s stored-route branch does and
+  announces the mission start (so `GET /brief/current` names it).
+  `404` -- with nothing announced -- if no route is stored (never seen,
+  or `--rebuild` just cleared it): the caller then sends the `.miz` by
+  `PUT`. `400` for a malformed key.
 - `POST /readings/{key}/full` -- queues (or, idempotently, returns the
   state of) a full `interpret(...)` run for `key`. `400` if no route was
   ever stored for `key` (`RunManager.request_full`'s own `ValueError`).
@@ -184,6 +192,8 @@ _EDITS_RE = re.compile(
 #: BL-B12: body-layer's lift-off signal -- the questions box (`edits/areas`)
 #: is accepted on the ground only (user, round 7: "on ground").
 _AIRBORNE_SUFFIX = "/airborne"
+#: MI-B14: body-layer's per-mission-start signal, sent before any `.miz`.
+_START_SUFFIX = "/start"
 #: Reading the stored `.miz` for the questions box can fail like any
 #: mission read (plus a missing file).
 _AREAS_MISSION_ERRORS: tuple[type[Exception], ...] = (
@@ -483,6 +493,10 @@ def _make_handler(
             if finish_key is not None:
                 self._handle_post_finish(finish_key)
                 return
+            start_key = _key_from(path, _MISSIONS_PREFIX, _START_SUFFIX)
+            if start_key is not None:
+                self._handle_post_start(start_key)
+                return
             airborne_key = _key_from(path, _MISSIONS_PREFIX, _AIRBORNE_SUFFIX)
             if airborne_key is not None:
                 self._handle_post_airborne(airborne_key)
@@ -574,6 +588,22 @@ def _make_handler(
             # read once here (a second, cheap `read_miz` pass) and stored
             # in `images.json` -- never re-parsed by `GET /brief/...`.
             store.save_images(key, read_briefing_images(store.miz_path(key)))
+            self._respond_json(200, store.load_route(key))
+            manager.announce_mission_start(key)
+
+        def _handle_post_start(self, key: str) -> None:
+            """`POST /missions/{key}/start` (MI-B14): the mission-start
+            signal for a mission MI may already hold. Mirrors
+            `_handle_put_mission`'s opening steps and stored-route branch;
+            a `404` sends the caller on to `PUT` with the `.miz` bytes."""
+            if not is_valid_key(key):
+                self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
+                return
+            manager.clear_for_rebuild(key)
+            airborne.discard(key)
+            if not store.has_route(key):
+                self._respond_json(404, {"error": f"no mission stored for key {key!r}"})
+                return
             self._respond_json(200, store.load_route(key))
             manager.announce_mission_start(key)
 
