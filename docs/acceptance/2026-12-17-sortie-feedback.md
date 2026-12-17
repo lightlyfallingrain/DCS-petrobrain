@@ -214,3 +214,12 @@ approximation of whisper's BPE, within a few tokens):
   others 2.
 
 Correlation, not yet proof: no bench has compared recognition with and without the dropped words.
+
+### Boresight commands — user's words, verbatim
+
+> *actually: "scan boresight" "target boresight" "engange boresight" would all be really usefull.
+> Boresight here would mean first along boresight and also within pilot HUD limits. That'd be an
+> easy way for me as pilot to direct Petroviches attention to something specific.*
+> *Create item and queue.*
+
+Filed as `[[BL-B172]]`. Queue: `[[BL-B130]]` → flight → `[[BL-B171]]` → `[[BL-B172]]`.
