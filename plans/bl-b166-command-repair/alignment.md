@@ -171,3 +171,33 @@ loop. Had "to nine" been heard as "tonight", E8 keeps B V held and asks again. U
 5. For a heading or other short command with a garbled value, do you want "say again heading"
    (naming the part, with you repeating the full short command), or is a plain "Say again?" fine
    there?
+
+### User's answers, 2026-12-17 (verbatim)
+
+> *"1 - yes*
+> *2 - no*
+> *3 - silent drop*
+> *4 - probably*
+> *5 - as recommended"*
+
+Read as (main loop): Q1 keep and ask again; only a different command or "Petrovich, …" ends the
+hold. Q2 a short command **ends** the held mark (it does not stay open). Q3 silent drop at timeout.
+Q4 probably yes, settled when `[[BL-B168]]` is planned. Q5 "say again heading", the part named.
+
+On the Findings note that every logged loop was a confident non-match, not a band problem:
+
+> *"yes, but that is the same problem. Whisper confidently recognizes incorrectly.*
+> *` {"t_wall": 1797459882.878138, "transcript": "six mark snail bravo victor to desk nine",
+> "confidence": 0.7798543636363636, "token": null, "match_ratio": 0.0, "verb_anchored": true,
+> "ambiguous": false, "now_sim": 405.08, "disposition": "say_again", "acted_token": null,
+> "correlation_id": "2e91ebc82a44"}`*
+> *This is the form "set mark snail bravo victor two dash nine", some words have been miss-STT'd.
+> Say again is probably not going to help much with words that often get miss-STT'd."*
+
+**Consequence (main loop):** the repair exchange alone does not cover the case the user cares
+most about — a word whisper *systematically* mis-hears comes back mis-heard in the reply too. So
+BL-B166 needs a first stage that matches a long command to its most likely template when the
+*structure* fits even though several literal words do not ("six/set", "desk/task/dash"), with the
+typed value positions still strict (E4). Repair is the second stage, for a value that is genuinely
+missing; the brain-layer pick stays later. This is the user's original ask (*"match to likely
+sentence"*) and does not overturn anything settled.
