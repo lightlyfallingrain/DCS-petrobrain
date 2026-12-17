@@ -9,29 +9,41 @@ Branch: `feature/bl-b174-brain-template-pick` · worktree `../DCS-petrobrain-bl-
 
 | Segment | State | Outputs |
 |---|---|---|
-| 1 Goal/Arch/Plan align | in progress — goal check done (CONCERNS), waiting on user answers Q1–Q4 | alignment.md |
+| 1 Goal/Arch/Plan align | done — goal CONCERNS settled by user answers; plan check ALIGNED; waiting on U1 + diagram review | alignment.md, plan.md |
 | 2 Implement/Debug + review | not started | |
 | 3 Perf + security | not started | |
 | 4 DoD + merge | not started | |
 
 ## Next action
-Record the user's answers to alignment.md Q1–Q4 (append under the goal check), then perform
-Architect (`.claude/agents/architect.md`) → `plan.md`, then Plan Aligner.
+Record the user's U1 answer and any diagram comments in plan.md (`**Answered <date> (user,
+verbatim):**`); amend + plan-check again if the comments change the plan. Then segment 2:
+Implementer, plan Stage 1 (audio-adapter `template_pick.py`), Stage 2 (brain-layer, with the
+real-model bench gate), Stage 3 (body-layer); Reviewer after.
 
 ## User decisions this session
-(none yet)
+- 2026-12-18 goal-check answers (alignment.md "User answers"): 1 verb-lost garbles act — *"yes"*;
+  2 values only as heard — *"yes"*; 3 lone "you" — *"say again"*; 4 ~1.5 s — *"acceptable. It is
+  much faster that a say-again loop anyhow."*
 
 ## Open questions for the user
-alignment.md "Questions for the user" Q1–Q4.
+- plan.md U1: legacy slotted commands out of step 4 for now (recommend yes).
+- Diagram review artifact (throwaway): https://claude.ai/artifact/XvcZ4fziYfLFUsmzB9m8LX
 
 ## Things a resuming session would otherwise get wrong
-- **A step-4-like path already exists**: BR-1 unaddressed escalation. `verb_anchored=False`
-  (`fallthrough`) → `crew_console._handle_utterance` → brain `OllamaDecider` classify prompt
-  (`brain-layer/src/prompts.py` `CLASSIFY_PROMPT`, 7 tokens, mirrored in body as
-  `OFFERED_CONFIRM_VOCABULARY`) → `CONFIRM <token>` → `_handle_brain_confirm` asks "confirm?".
-  `run-scripts/run-brain.sh` runs `--decider ollama`.
-- Step-3 data for the filter: `audio-adapter/src/command_matcher.py` `rank_sound_candidates`
-  (phrase-table templates by sound). `match_step` field exists (`exact`/`likely`/`sound`).
-- December speech logs (`body-layer/logs/speech-202612*.jsonl` in the root, git-ignored): 47
-  say_again, 8 fallthrough, 843 act. Non-act transcripts listed in the goal check's findings.
-- Latency: warm classify ~130 ms (44-token list), discriminate ~320 ms; cold load ~2 s.
+- **Goal check Finding 1 was partly wrong and is corrected in alignment.md**: a non-wake-word miss
+  gets "say again" deterministically (`_handle_unaddressed_miss`, brain-tool-calls U1), not BR-1's
+  classify "confirm?". BL-B174 supersedes that U1 for clips carrying step-4 candidates — record
+  "U1 REVISED for voice" in `plans/brain-tool-calls/plan.md` at DoD.
+- Live brain runs `--decider ollama` (`run-scripts/run-brain.sh`); brain-layer has ONE job slot,
+  a new job supersedes the old — plan D5 adds a separate slot for picks.
+- `_handle_repair` keeps a hold on a garbled reply (asks again, then plain "say again" after
+  `REPAIR_MAX_ASKS`) — step 4 never sees held replies; leave that.
+- Step-3 data: `command_matcher.rank_sound_candidates` (66 phrase sound templates covering 44 of
+  69 legacy tokens); rules (~33 in `body-layer/config/rules/*.lua`) via
+  `rule_patterns.align_pattern(allow_missing=True)`.
+- Wire validator trap: `body.py:_poll_transcripts` silently drops unexpected shapes (memory
+  `project_bl17_stage4_wire_validator_drift_speed_target`) — test the new field through it.
+- December speech logs: root `body-layer/logs/speech-202612*.jsonl` (git-ignored): 47 say_again,
+  8 fallthrough, 843 act. The non-act transcripts are the stage-1 corpus.
+- Latency: warm BR-1 classify ~130 ms, discriminate ~320 ms; cold ~2 s; `STAND_BY_AFTER_S` 2.0
+  is for addressed turns only.

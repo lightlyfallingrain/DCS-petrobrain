@@ -113,3 +113,57 @@ The small model is the tool for "most likely" when the words no longer line up.
    the one pick that is not cheap to correct mid-manoeuvre.)
 4. Delay: a step-4 pick is expected to land well under 1 s after the clip when the model is warm,
    ~2 s if cold. Is up to ~1.5 s before he acts acceptable, and beyond that "say again"?
+
+### User answers — 2026-12-18
+
+1. Verb-lost garbles go to step 4 and act, replacing the old confirm path: *"yes"*.
+2. Values only from what was heard; the model never writes a number or letter: *"yes"*.
+3. Lone "you" / I-you lost in "have controls": *"say again"* (BL-B171 U2 stands for step 4).
+4. Up to ~1.5 s before he acts: *"acceptable. It is much faster that a say-again loop anyhow."*
+
+Findings 1–3 settled by these answers; the concerns carry into the plan as constraints, not open
+questions.
+
+**Correction to Finding 1 (main loop, Architect pass, 2026-12-18).** The BR-1 classify →
+"confirm?" path is **not** reached by voice any more: `plans/brain-tool-calls/plan.md` U1
+(2026-11-01) made `CrewConsole._handle_unaddressed_miss` answer a non-wake-word miss
+deterministically — "which one?" over contact candidates, otherwise "say again" — with no model
+call. So *"2nd 12 o'clock"* and *"no have controls"* got "say again", not "confirm?". The finding's
+substance stands (the obvious hook on `say_again` alone would miss verb-lost garbles), and the
+user's answer 1 (*"yes"*) is unchanged in effect; it now also supersedes brain-tool-calls U1 for
+voice clips that carry step-4 candidates.
+
+## Plan check — 2026-12-18
+
+Performed by the main loop under `/non-agentic-workflow` (role file `plan-aligner.md`) — the same
+session wrote the plan, so this is self-review: checked from `plan.md` as written, expectation by
+expectation.
+
+**Verdict:** ALIGNED
+
+| expectation | stage | status |
+|---|---|---|
+| E1 act, no confirm | 3 (D2 both dispositions, C1) | met |
+| E2 readback names what he does | 3 (act through `handle_command`, normal readback) | met |
+| E3 values only as heard | 1 (property test), 3 (D3 acts on the candidate's own slots, D8 asks for unheard) | met |
+| E4 unintelligible → say again | 1 (filter), 2 (`NONE`; bench measures `NONE` on noise), 3 | met — measured at the stage 2 gate |
+| E5 "Petrovich, …" untouched | 1 (not on addressed rows), 3 (addressed clears a pick) | met |
+| E6 fast | 2 (gate warm p90 ≤ 1.0 s), 3 (D7 1.5 s deadline) | met |
+| E7 newer utterance wins | 3 (co-moving table: any new transcript clears the pick) | met |
+| E8 no brain → today's behaviour | 3 (D7: no post, "say again") | met |
+
+Open assumptions: placement settled by D2/C1; values by D3/D8; filter by D4 (measured stage 1);
+ties, partials and held repairs by C7 — confirmed in code that `_handle_repair` keeps a hold on a
+garbled reply (asks again, then plain "say again" after `REPAIR_MAX_ASKS`), so step 4 never
+re-reads a held reply.
+
+### Findings
+
+None that change the plan. One pilot-side note for the flight card: the act now comes up to
+~1.5 s after the clip instead of an immediate "say again", so a pilot who starts repeating into
+that silence cancels the pick (E7) — the card should say "wait a moment before repeating".
+
+### Questions for the user
+
+- U1 (plan): legacy slotted commands (scan bearing NNN, report <clock/bearing>, select target,
+  set identification, step) stay out of step 4 for now?
