@@ -14,18 +14,17 @@ behaviour, it restores bias whisper was meant to have.
 |---|---|---|
 | 1 Investigation | done | measurement + bench in `debug.md` |
 | 2 Debug + review | done — APPROVED (self-review) | `debug.md` (c70b9107), `review.md` (940eafc4) |
-| 3 Perf + security | not started | performance.md, security.md |
+| 3 Perf + security | done — perf APPROVED; security found a quadratic trim on large `PUT /rules`, fixed + re-reviewed | performance.md, security-review.md, review.md (re-review) — 84320d7c |
 | 4 DoD + merge | not started | dod-check.md |
 
 Segments 1 and 2 ran without a stop between them (the bug-fix segment 1 was investigation only;
 the main loop carried straight on — noted to the user).
 
 ## Next action
-Segment 3: Performance Reviewer (`.claude/agents/performance-reviewer.md`) → `performance.md`;
-Security Mode 2 (`.claude/agents/security.md`) → `security.md`. Surfaces to look at: the ggml
-reader (reads a local file named on the command line; sizes validated), the fit loop (runs once
-per `PUT /rules`, ≤26 removals × a count over ~1.2 kB), `PUT /rules` response field parsed in
-body-layer (capped: 200 words × 40 chars).
+Segment 4: DoD (`.claude/agents/dod.md`) → `dod-check.md`: `fast-tests.sh --full` for
+audio-adapter and body-layer, checklist, notes harvest, BL-B130 entry done + `#needs-flight` with
+the "does this change the next milestone" line (yes: BL-B171 is re-sized by the flight), test card
+naming `main`; delete this file in the DoD commit; then `/merge`.
 
 ## User decisions this session
 - U1 (2026-12-17) — *"fix BL-B130, recommendation above approved"*. The recommendation: the
