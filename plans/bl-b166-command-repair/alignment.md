@@ -201,3 +201,51 @@ BL-B166 needs a first stage that matches a long command to its most likely templ
 typed value positions still strict (E4). Repair is the second stage, for a value that is genuinely
 missing; the brain-layer pick stays later. This is the user's original ask (*"match to likely
 sentence"*) and does not overturn anything settled.
+
+## Plan check — 2026-12-17
+
+Performed inline by the main loop under `/non-agentic-workflow`, on the plan it had just written —
+**self-review**, so weaker than an independent read. Checked against the plan as written on disk.
+
+**Verdict:** CONCERNS → resolved in the plan by amendment (findings 1–2); U4 open for the user.
+
+| expectation | stage | status |
+|---|---|---|
+| E1 | 2, 3 | met — `partial.lead`/`label` → `render_repair_ask` ("Mark snail charlie uniform, say again rest.") |
+| E2 | 2, 3 | met — continuations from any start covering the asked element; all three user forms tested |
+| E3 | 3 | met — span values overwrite the held group whole; `C U 5 3 1`, never `C U 5 5 3 1` |
+| E4 | 3 | met — acts only when `missing` is empty after merge; values strict in both stages |
+| E5 | 3 | met — `busy_until_sim` after the ask + `REPAIR_HEARD_BUFFER_S` + `REPAIR_HOLD_S` |
+| E6 | 3 | met after amendment — resolved token / `cancel_nevermind` drop it; bare "cancel" drops only the hold (finding 1, U4) |
+| E7 | 3 | met — `NEVER_GUESS_TOKENS` keep "Say again?"; none is holdable today |
+| E8 | 3 | met — unrecognised reply re-asks; partial merge asks for what is left; capped (U2) |
+| E9 | 3 | met — `_handle_say_again` repeats the ask, window restarts |
+| E10 | 2, 3 | met — earlier-start continuation overwrites its span; the readback shows the held values |
+| E11 | 1, 3 | met — exact path untouched; merged command goes through today's bands; U1 for likely matches |
+| Scope correction (systematic mis-hears) | 1, 3 | met for fixed words (Stage 1); for value words, partly — see finding 2 |
+
+Open assumptions from the goal check: merge (anchor-placed, group whole) — settled as the plan's
+"Merge"; "something else" — settled as Q1/Q2; half-matched — "Partial", zero literal misses,
+unique; confidence — the completing reply's, existing bands; window start — settled; expiry —
+silent (Q3); which commands are long — "Holdable", ≥ 3 values (U3).
+
+### Findings
+
+1. **Bare "cancel" would end the hold *and* cancel the standing task.** — lens: unit of action
+   - Assumption: a resolved token ends the hold and is then handled normally (E6, Q1).
+   - In the sim: "cancel" alone resolves to `cancel_task` (`vocabulary.py`), which stops a running
+     scan or watch.
+   - The pilot would see: he says "cancel" to drop a half-heard mark; Petrovich drops it and also
+     stops the scan he was flying for. E6 names "cancel" as a way to end the hold.
+   - Suggests: inside a hold, bare "cancel" drops the hold only. **Amended** (Stage 3.3), asked as U4.
+2. **A value word whisper mis-hears every time comes back mis-heard in the reply too.** — lens: purpose
+   - The user's correction: *"Say again is probably not going to help much with words that often
+     get miss-STT'd."* Stage 1 handles fixed words; a value word ("three" → "tree") cannot be
+     guessed (E4), so the repair asks again and may get "tree" again.
+   - Suggests: log what the missing element was heard as, so the next homophone fix (as "to" and
+     "niner" were) comes from sortie data. **Amended** (Stage 3.6, `partial.garbled`). A deeper fix
+     is a homophone pass per value type, not this item.
+
+### Questions for the user
+
+- U4 (in the plan): bare "cancel" during a hold drops only the held command?
