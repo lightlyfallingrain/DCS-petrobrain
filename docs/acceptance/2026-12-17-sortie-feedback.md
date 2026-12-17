@@ -188,3 +188,29 @@ Asked: is "remember it" a natural form to add; what should he do with a garbled 
 
 So "remember it" is **not** added; "mark them" is (today only "it"/"that" are referent words,
 `audio-adapter/src/vocabulary.py` `REFERENT_WORDS`). Filed as `[[BL-B171]]`.
+
+Asked to confirm the never-guess list stays exact. User, verbatim:
+
+> *target selection need some fuzzyness, it can be a complicated command.*
+> *Target selection is also something that needs a fast and reliable way to say something like
+> "target/engage the thing in front, about at HUD area" with a short command like "target ahead"
+> or "target boresight" or something like that.*
+>
+> *Do check BL-B130 first.*
+
+### BL-B130 measured (main loop, 2026-12-17)
+
+Prompt rebuilt from the shipped vocabulary plus the 38 patterns in `body-layer/config/rules/*.lua`,
+tokenised against the vocabulary inside `ggml-small.en.bin` (greedy longest-match, an
+approximation of whisper's BPE, within a few tokens):
+
+- **197 words, ~236 tokens; the cap is 224** (`n_text_ctx` 448 / 2).
+- **Dropped from the front: the framing sentence and "scan ahead"** — the only place "scan" and
+  "ahead" appear in the prompt. The scan family is exactly what garbled this evening ("Scrante",
+  "and develop a clock").
+- The adapter's own guard counts **words** against 200, so at 197 it never warned.
+- Multi-token words that pushed it over are mostly the IRSA alphabet (`set_mark_snail`, BL-19
+  Stage 5, merged 2026-12-11): foxtrot/juliett/november/romeo/sierra/yankee 3 tokens each, most
+  others 2.
+
+Correlation, not yet proof: no bench has compared recognition with and without the dropped words.
