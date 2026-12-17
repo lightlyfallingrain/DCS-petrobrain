@@ -2,11 +2,11 @@
 
 DCS World video game add-on (Mi-24P), single-player; nothing here touches real hardware.
 
-- [ ] **MI-B14 — Bug: the pilot brief page (`GET /brief/current`) answers 404 "no mission has
+- [~] **MI-B14 — Bug: the pilot brief page (`GET /brief/current`) answers 404 "no mission has
   started yet" while body-layer has the route and has said "Briefing ready.", whenever MI already
   holds a stored reading for the mission. Fix: body-layer sends the mission key on every mission
   start; the `.miz` goes over the LAN only when MI does not have it.**
-  #status/open #bug
+  #status/in-progress #bug (branch `fix/mission-start-key`)
   Filed 2026-12-17 from the user's report (briefing page `no mission has started yet`; body-layer
   log `waypoints: 2 loaded from the mission route (key 4d4a0171…)` / `Briefing ready.`; MI log
   printing the full briefing).
