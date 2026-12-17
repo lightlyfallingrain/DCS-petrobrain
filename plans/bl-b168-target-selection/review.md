@@ -33,3 +33,7 @@ Amendment 1 each have a test. Spoken-once behaviour pinned on the console output
 ### Verdict
 APPROVED after the two fixes (applied in this round; re-checked: adapter 29/29 forms tests,
 body-layer ruff/mypy clean).
+
+**Flaky, unrelated:** `body-layer/tests/test_mission_reading_client.py::test_request_full_polls_until_done_and_deposits_each_state`
+failed 2 of 5 fast-set runs (3476/3477 passed); the branch does not touch `mission_reading_client`
+or its test (polling/timing). Recorded for DoD's full run, not a finding of this change.

@@ -10,13 +10,14 @@ Branch: `feature/bl-b168-target-selection` · worktree `/Users/sg/Code/DCS-petro
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | done 2026-12-17 (Amendment 1: choice question) | alignment.md, plan.md |
-| 2 Implement/Debug + review | in progress (user: "go ahead") | implementation.md, review.md |
+| 2 Implement/Debug + review | done 2026-12-17: Stages 1-3, review APPROVED (self) | implementation.md, review.md |
 | 3 Perf + security | not started | performance.md, security-review.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-On the user's go: segment 2, Implementer Stage 1 (adapter parsing: range_km, mark origin,
-"triple a", unheard, `choose_group`), then Stages 2–3 per `plan.md` incl. Amendment 1.
+At the segment-2 boundary, waiting on the user. Then segment 3: Performance Reviewer →
+`performance.md`, Security Mode 2 → `security-review.md`. At merge: command map redraw (new token
+`choose_group`).
 
 ## User decisions this session
 - Choice question: up to three groups, most dangerous first (Amendment 1 item 2 REVISED).
@@ -34,3 +35,7 @@ On the user's go: segment 2, Implementer Stage 1 (adapter parsing: range_km, mar
 - "Most dangerous" precedent: `speech.py` group readout — widest `belief.threat.envelope_for`
   envelope leads (*"Danger, {type}"*). Belief-only (no omniscience).
 - Descriptor table has `aaa`, the user says "triple A".
+- `engage <what> <where>` now shares the ranking (top unit, never asks) — told to the user.
+- Flaky unrelated test: `test_mission_reading_client.py::test_request_full_polls_until_done_and_deposits_each_state`.
+- `handle_command`'s tail speaks returned lines: a handler must not also `_print` (the question is
+  attached via `PendingTargetChoice.asked_sim`, the confirm precedent).
