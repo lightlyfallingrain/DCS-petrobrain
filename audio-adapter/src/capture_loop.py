@@ -231,7 +231,8 @@ class CaptureLoop:
             events.append(
                 CaptureEvent(
                     "sent",
-                    f"{clip.duration_s:.2f}s, peak {clip.peak:.2f}",
+                    f"{clip.duration_s:.2f}s, peak {clip.peak:.2f}"
+                    + (f", +{clip.gain_db:.0f} dB" if clip.gain_db > 0.0 else ""),
                     correlation_id=correlation_id,
                     t_ptt_release_wall=t_ptt_release_wall,
                     post_duration_s=self._monotonic() - post_start,
