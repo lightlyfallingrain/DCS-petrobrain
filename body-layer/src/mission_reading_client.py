@@ -107,8 +107,8 @@ class ClientResults:
 def _parse_plain_route(raw: object) -> tuple[tuple[int, float, float], ...]:
     """Parses the plain, untagged route shape `PUT /missions/{key}`,
     `POST /missions/{key}/start` and `GET /readings/{key}`'s top-level
-    `route` field all carry (`runtime.
-    route_read.RouteRead.route`'s own `dataclasses.asdict` JSON) --
+    `route` field all carry (`runtime.route_read.RouteRead.route`'s own
+    `dataclasses.asdict` JSON) --
     `[{"index", "x", "y", "place_name"}, ...]`. Raises `ValueError` on any
     malformed or non-finite value -- caught by this module's own callers
     and turned into a `RouteResultInput.error`, never passed on as a
@@ -172,8 +172,9 @@ class MissionInterpreterClient:
 
     def ensure_route(self, key: str) -> None:
         """Starts a background worker that resolves `key`'s route (via
-        `POST /missions/{key}/start` for a route MI already stores, or a fresh `.miz` fetch + `PUT`) and deposits one
-        `RouteResultInput` -- a no-op if a worker for this exact key is
+        `POST /missions/{key}/start` for a route MI already stores, or a
+        fresh `.miz` fetch + `PUT`) and deposits one `RouteResultInput` --
+        a no-op if a worker for this exact key is
         already running. Never blocks."""
         with self._lock:
             if (

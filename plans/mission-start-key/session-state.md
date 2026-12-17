@@ -13,16 +13,18 @@ segment 3 is skipped.
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Investigation | done | cause confirmed in code; design is the user's, in `mission-interpreter/ROADMAP/MI-B14.md` |
-| 2 Debug (fix) + review | not started | `plans/mission-start-key/debug.md`, `review.md` |
+| 2 Debug (fix) + review | done — review APPROVED (self-review) | `plans/mission-start-key/debug.md`, `review.md` |
 | 3 Perf + security | skipped (user) | — |
 | 4 DoD + merge | not started | `dod-check.md` |
 
 ## Next action
-Segment 2: perform Debugger (`.claude/agents/debugger.md`) — implement the fix exactly as
-`MI-B14.md` "Fix — the user's design" states; write `debug.md`; then Reviewer → `review.md`.
+Segment 4: perform DoD (`.claude/agents/dod.md`) — `fast-tests.sh --full` for body-layer and
+mission-interpreter, `dod-check.md`, MI-B14 entry to done (with the "next milestone" line), desk-check
+card (`#needs-flight` from the entry), delete this file in the DoD commit, then `/merge`.
 
 ## User decisions this session
 - 2026-12-17: lightweight (non-agentic) workflow for MI-B14.
+- 2026-12-17: segment 2 approved ("go ahead").
 
 ## Open questions for the user
 None.
