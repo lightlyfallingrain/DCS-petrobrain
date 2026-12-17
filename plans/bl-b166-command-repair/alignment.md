@@ -249,3 +249,13 @@ silent (Q3); which commands are long — "Holdable", ≥ 3 values (U3).
 ### Questions for the user
 
 - U4 (in the plan): bare "cancel" during a hold drops only the held command?
+
+## Plan check, Amendment 1 — 2026-12-17
+
+Self-review (main loop). **Verdict:** ALIGNED. Fuzzy digits keep E4: the set is closed (0–9),
+resolved per word, and a word that is not clearly one digit stays missing and is asked for, never
+guessed (floor + margin; `won`/`fine` ties measured). It serves the scope correction directly: a
+value word whisper mis-hears systematically ("tree") now resolves without a round trip. One
+widening to watch: it applies to flight-command digits too (heading, altitude), where a wrong digit
+acts at once; the floor 0.8 + margin is a first cut, and every fuzzy digit lowers `match_ratio`
+so it is visible in the speech log after the first sortie.

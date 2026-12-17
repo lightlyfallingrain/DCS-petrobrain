@@ -259,7 +259,38 @@ Build at implementation by `grep -n 'PendingConfirmation(\|PendingRepair(\|_pend
 `NEVER_GUESS_TOKENS` and Q4's "asking is not guessing" without new machinery; the brain-layer
 template pick, later, slots in where a non-unique partial now falls back to "Say again?".
 
+### Amendment 1 (2026-12-17) — digits fuzzy-resolved where a digit is expected
+
+User, on U1: *"There is a fixed set of possible digits, 0-9. When a digit is expected, fuzzy match
+to possible digit words. With that "five tree won" when expecting <heading> is known to be digits.
+five is 5. tree is most probably three. won is phonetically very close to one. So digits must be
+individually fuzzy mathced, when a digit is expected."*
+
+Measured (difflib char ratio, the matcher's own measure): `tree`→three 0.89, `for`→four 0.86,
+`sven`→seven 0.89 resolve cleanly; `won` ties two/one at 0.67, `ate`→three 0.50, `the`→three 0.75,
+`fine` ties nine/five 0.75. Spelling is not sound, so char ratio alone would read wrong digits.
+
+**So, Stage 0 (before Stage 1), audio-adapter, every digit-consuming slot** (`_consume_digit_run`,
+`_consume_heading`, `_consume_snail_digits`, the natural-number path's digit words):
+1. A per-digit **sound-alike table**, extending `_DIGIT_WORD_HOMOPHONES` (today "to"→2): won/wan→1,
+   tree/free→3, for/fore→4, fife→5, sex→6, ate→8, nein→9 (first cut; grows from `partial.garbled`
+   in the speech log, finding 2).
+2. Otherwise **char-ratio fuzzy against the closed digit set**, accepted only at ≥ `DIGIT_FUZZY_FLOOR`
+   (0.8, first cut) **and** ≥ `SEPARATION_MIN` ahead of the second-best digit. Not accepted → the
+   word is not a digit; the slot is short/garbled and, for a holdable rule, becomes a repair ask.
+3. A fuzzy digit never takes a word that matches the pattern's **next literal** (greedy guard,
+   e.g. a `quantity` run before "bearing").
+4. Each fuzzy-resolved digit lowers the match's ratio as a repaired literal does, so it shows in
+   `match_ratio` and the speech log. Bands unchanged.
+5. Applies to **every** digit position, flight commands included (main-loop assumption, stated to
+   the user). Tests: the table above as cases; the whole matcher suite unchanged.
+
 ### Decisions Requiring User Input
+
+**Answered 2026-12-17 (user, verbatim):** *"U1 - yes, but [Amendment 1] … U2 - show an example /
+U3 - yes / U4 - yes, also "disregard""* — U1 yes with Amendment 1; U3 yes; U4 yes, and
+"disregard"/"never mind" (`cancel_nevermind`) also drop only the hold, never anything else; U2
+pending an example.
 
 - **U1: A likely-template match (fixed words mis-heard, values exact) acts like an exact one —
   same bands, ordinary "mark N" readback.** — recommend: yes; why: values are as strict as an exact

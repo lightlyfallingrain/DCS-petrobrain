@@ -21,11 +21,14 @@ recommendation; then segment 2: Implementer role, Stage 1 (audio-adapter aligner
 
 ## User decisions this session
 - Goal check Q1–Q5 answered before this session's architect pass (in `alignment.md`).
-- U1–U4: pending.
+- U1 yes + Amendment 1 (digits fuzzy-resolved per word where a digit is expected — sound-alike
+  table + char-ratio ≥ 0.8 with margin; new Stage 0). U3 yes. U4 yes, "disregard"/"never mind"
+  also drop only the hold. All recorded verbatim in `plan.md`.
 
 ## Open questions for the user
-- U1 likely-template acts like exact (rec. yes) · U2 re-ask cap 3 · U3 holdable = ≥ 3 values, derived · U4 bare "cancel" in a hold drops only the hold.
-- Diagram review: the plan's "Design Overview (diagrams)" were published as a throwaway artifact.
+- U2 re-ask cap 3: user asked for an example; given 2026-12-17, answer pending.
+- Amendment 1 assumption: fuzzy digits apply to flight commands too (stated, not yet confirmed).
+- Diagram review artifact: https://claude.ai/artifact/XkpS59JZao1FoCtsMbCmgA (throwaway).
 
 ## Things a resuming session would otherwise get wrong
 - **IRSA letters and `mark|waypoint` are `WordSetElement`s (fuzzy), not `SlotElement`s.** "Value
