@@ -201,7 +201,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B166]] — Voice command repair: a half-matched long command stays open, Petrovich asks for the missed part (no "say again" loops) (done 2026-12-17, `#needs-flight`)
 - [[BL-B167]] — "Set mark, bearing …, distance …" from own position
 - [[BL-B168]] — Target selection forms the pilot actually says; default to the most dangerous unit in the group (done 2026-12-17, `#needs-flight`)
-- [[BL-B169]] — 9K113 on a scanned mark when OBSERV is on; "Recommend observ on" otherwise (split from BL-20) (in progress, `feature/bl-b169-sight-on-mark`)
+- [[BL-B169]] — 9K113 on a scanned mark when OBSERV is on; "Recommend observ on" otherwise (split from BL-20) (done 2026-12-17, `#needs-flight`; one scan drives all optics)
 - [[BL-B170]] — "look <where>" within ~10–13 s of "observ on" sweeps before the gyros align (from BL-B169); also a racy poll-loop test
 - [[BL-B156]] — mark_geometry's UTM round-trip has no isfinite/range guard of its own; correct today only because an unrelated bound comparison happens to reject NaN/Inf (BL-19 security deep analysis) (done, `feature/bl19-set-mark` review-fix round 3)
 - [[BL-B157]] — "say again" repeats the last message the pilot heard in full at ICS press (first build done 2026-12-12, `#needs-flight`; "heard in full" determination split to BL-B158)

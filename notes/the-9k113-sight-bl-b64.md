@@ -264,3 +264,9 @@
   about `0.0` being present in the offset list in the first place. A feature needing "index 0 is
   exactly the believed point" (the bearing-line depression search, `fix/atgm-run-sight-tracking`,
   2026-10-30) needed a different, bespoke offset function rather than reusing this one.
+- **"Usable" is not "OBSERV on" (BL-B169, 2026-12-17).** `home_phase is SIGHTING` and the 960
+  READY lamp are both true ~10-13 s before the gyros align (898); the sight head is `free` only
+  after 898. Anything that starts sight work on "OBSERV on" (a bounded look's time-based sweeps, a
+  phase change into `SIGHTING`) runs blind for that window. `decide(sight_usable=...)` masks the
+  sight while caged or while a commanded scan area is wholly outside the gimbal; the immediate
+  `look` path still does not wait (`[[BL-B170]]`).
