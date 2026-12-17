@@ -31,6 +31,9 @@ They are listed first, and marked, because root `CLAUDE.md`'s Session Start step
 send every session to this file for User priority tasks — so the priority items have to be visible
 on the index without opening anything.
 
+- [[X-T32]] — **Current priorities, 2026-12-17 — read first.** Voice commands without "say again"
+  loops: BL-B171 (next) → BL-B174 (brain template pick) → BL-B172 (boresight). BL-B130 done.
+  Comes before X-T29, which resumes after
 - [[X-T25]] — Compact the agent-memory indexes — **DONE 2026-10-16**, closed by user direction and
   resolved by deleting the indexes rather than compacting them: each is now a 747-byte pointer to
   `memory-search.py`, which derives the index on demand, and the hook that nagged six agents is gone
