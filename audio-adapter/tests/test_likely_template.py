@@ -143,9 +143,66 @@ class TestValuesAreNeverGuessed:
         result = match_transcript("banana mark apple bravo victor two nine", RULES)
         assert result.token is None
 
-    def test_short_rule_gets_no_likely_match(self) -> None:
+    def test_no_extra_word_after_a_short_rules_value(self) -> None:
         result = match_transcript("altitood three zero zero banana", RULES)
         assert result.token is None
+
+
+#: `[[BL-B171]]` short rules, hand-copied from `config/rules/flight.lua`,
+#: plus a made-up one so nothing is keyed on a shipped id.
+BREAK = _rule("cbtm_break", "break turn <direction:left|right>")
+YOU_HAVE = _rule("you_have_controls", "you have controls")
+I_HAVE = _rule("i_have_controls", "i have controls")
+LEVEL = _rule("level_flight", "level <form:flight|off>")
+ALIGN = _rule("cbtm_align", "align")
+ALIGN_LAUNCH = _rule("cbtm_align_for_launch", "align for launch")
+FENCE_OUT = _rule("fence_out", "fence out")
+MOVE_UP = _rule("hvrt_step_up", "move up")
+HOLD = _rule("hvrt_hold", "hold")
+LAMP = _rule("lamp_bright", "lamp <level:bright|dim>")  # made up
+SHORT = (BREAK, YOU_HAVE, I_HAVE, LEVEL, ALIGN, ALIGN_LAUNCH, FENCE_OUT, MOVE_UP, HOLD, LAMP)
+
+
+class TestShortRules:
+    """Logged say-agains (`docs/acceptance/2026-12-17-sortie-feedback.md`,
+    every speech log to date) that now act, and the noise that must not."""
+
+    @pytest.mark.parametrize(
+        ("heard", "token", "slots"),
+        [
+            ("break right", "cbtm_break", {"direction": "right"}),
+            ("brake left", "cbtm_break", {"direction": "left"}),
+            ("break down right", "cbtm_break", {"direction": "right"}),
+            ("you will have controls", "you_have_controls", None),
+            ("now i have controls", "i_have_controls", None),
+            ("line level flight", "level_flight", {"form": "flight"}),
+            ("align the four lords", "cbtm_align_for_launch", None),
+            ("lamp bride", "lamp_bright", {"level": "bright"}),
+        ],
+    )
+    def test_misheard_fixed_word_acts(
+        self, heard: str, token: str, slots: dict[str, object] | None
+    ) -> None:
+        result = match_transcript(heard, SHORT)
+        assert result.token == token
+        assert result.slots == slots
+        assert not result.ambiguous
+
+    @pytest.mark.parametrize(
+        "heard",
+        ["you", "uh", "hit", "roll up", "market tool", "lift", "option one", "speed thin"],
+    )
+    def test_noise_does_not_act(self, heard: str) -> None:
+        assert match_transcript(heard, SHORT).token is None
+
+    def test_a_value_is_still_never_guessed(self) -> None:
+        """One fixed word heard, the value not: no likely match."""
+        assert match_transcript("break turn banana", SHORT).token is None
+
+    def test_have_controls_alone_is_a_tie(self) -> None:
+        """Both controls rules fit equally -- never a silent pick."""
+        result = match_transcript("have controls", SHORT)
+        assert result.ambiguous
 
 
 def test_cost_on_the_longest_pattern() -> None:

@@ -407,10 +407,12 @@ def test_parse_referent_returns_false_without_a_referent_word() -> None:
     assert parse_referent("follow nearest") is False
 
 
-def test_referent_words_is_exactly_it_and_that() -> None:
+def test_referent_words_is_exactly_it_that_and_them() -> None:
     """Explore-notes decision 6: "keep current vocabulary" -- no other
-    pronoun form ("him", "this one", "the second one") is admitted."""
-    assert REFERENT_WORDS == ("it", "that")
+    pronoun form ("him", "this one", "the second one") is admitted.
+    "them" joined by user direction (`[[BL-B171]]`, 2026-12-17: *"mark
+    it/that/them" is better*)."""
+    assert REFERENT_WORDS == ("it", "that", "them")
 
 
 # --- the slotted crew query's three new parsers and its mirror tables

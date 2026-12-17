@@ -629,9 +629,10 @@ def _match_rules(
             slots, ratio, word_set_ambiguous = result
             matches.append((rule, slots, ratio, word_set_ambiguous))
     if not matches:
-        # `[[BL-B166]]` Stage 1: no rule matched as heard, so try each long
-        # rule as its *likely* template -- fixed words may be mis-heard,
-        # values may not. The same tie-break below applies.
+        # No rule matched as heard, so try each rule as its *likely*
+        # template -- fixed words may be mis-heard, values may not
+        # (`[[BL-B166]]` long rules, `[[BL-B171]]` short ones). The same
+        # tie-break below applies.
         for rule in rules:
             likely = likely_match(rule, words)
             if likely is not None:
