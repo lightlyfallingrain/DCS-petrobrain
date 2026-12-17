@@ -72,19 +72,15 @@ while time.monotonic() < deadline:
 
 worst = max(gaps)
 mean = sum(gaps) / len(gaps)
-print(
-    f"2. polled {ticks} times while thinking; tick interval mean "
-    f"{mean * 1000:.1f} ms, worst {worst * 1000:.1f} ms  (target 200 ms)"
-)
+print(f"2. polled {ticks} times while thinking; tick interval mean "
+      f"{mean * 1000:.1f} ms, worst {worst * 1000:.1f} ms  (target 200 ms)")
 
 # --- 3. the reply must actually arrive, after the delay -------------------
 if replies:
     elapsed, got = replies[0]
     r = got[0]
-    print(
-        f"3. reply arrived after      {elapsed:7.2f} s   kind={r.kind!r} "
-        f"reason={r.reason!r} utterance_id={r.utterance_id!r}"
-    )
+    print(f"3. reply arrived after      {elapsed:7.2f} s   kind={r.kind!r} "
+          f"reason={r.reason!r} utterance_id={r.utterance_id!r}")
 else:
     print("3. NO REPLY within 12 s — FAIL")
 

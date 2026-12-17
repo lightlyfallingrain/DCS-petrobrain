@@ -24,6 +24,7 @@ from belief.escalation import BrainReply, EscalationPayload
 from belief.speech import render_say_again
 from belief.template_pick import TEMPLATE_PICK_TIMEOUT_S, PickCandidate
 from belief.utterance import PartialParse
+from belief.voice_commands import CONFIRM_FLOOR
 from belief.voice_repair import Partial
 
 SAY_AGAIN = render_say_again().text
@@ -158,6 +159,15 @@ class TestStart:
         console, brain = _console()
         _say(console, "Petrovich, heading", 10.0, verb_anchored=False, addressed=True)
         assert all(p.mode != "template_pick" for p in brain.payloads)
+
+    def test_a_garble_below_the_confirm_floor_is_not_picked(self) -> None:
+        """Review fix: an exact command that faint is "say again" too."""
+        console, brain = _console()
+        lines = _say(
+            console, "heading one two zero", 10.0, confidence=CONFIRM_FLOOR - 0.01
+        )
+        assert lines == [SAY_AGAIN]
+        assert brain.payloads == []
 
     def test_a_heard_command_with_low_confidence_is_not_picked(self) -> None:
         console, brain = _console()

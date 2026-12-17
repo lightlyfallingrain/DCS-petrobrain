@@ -8684,7 +8684,12 @@ class CrewConsole:
                 correlation_id=correlation_id,
                 ptt_release_wall=ptt_release_wall,
             )
-            if pick_candidates and not addressed and token is None
+            # Below `CONFIRM_FLOOR` even an exact command is "say again"
+            # (`classify_response`); a garble that faint is not picked either.
+            if pick_candidates
+            and not addressed
+            and token is None
+            and confidence >= CONFIRM_FLOOR
             else None
         )
         if pick is not None and decision.disposition == "say_again":
