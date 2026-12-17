@@ -219,6 +219,7 @@ from belief.speech import (
     render_scan_readback,
     render_silence_ack,
     render_stand_by,
+    render_target_choice,
     render_target_readback,
     render_tracking,
     render_unable,
@@ -227,7 +228,17 @@ from belief.speech import (
     route_event,
 )
 from belief.speech_worker import SpeechWorker
+from belief.target_choice import (
+    TARGET_MARK_RADIUS_M,
+    TARGET_RANGE_TOLERANCE_FRAC,
+    Choice,
+    PendingTargetChoice,
+    Selected,
+    candidates_from,
+    choose,
+)
 from belief.tasks import PendingIntent, TaskKind, TaskStore
+from belief.threat import envelope_for as _envelope_for
 from belief.tool_api import (
     BRAIN_COMMAND_SPECS,
     BRAIN_TOOL_LIST_CAP,
@@ -285,7 +296,12 @@ from perception.gaze import (
     compass_wedge_body_relative,
     scan_point_box,
 )
-from perception.geometry import GeoPosition, angular_delta_deg, signed_angular_delta_deg
+from perception.geometry import (
+    GeoPosition,
+    angular_delta_deg,
+    bearing_deg,
+    signed_angular_delta_deg,
+)
 from perception.optics import UNAIDED_OPTIC, Optic
 from perception.source import OwnshipState
 from rules.gates import check_gate
@@ -931,6 +947,9 @@ class LastSpokenMessage:
     #: `[[BL-B166]]` -- the held command this message asked to complete, so
     #: a "say again" repeats the ask and restarts its window (E9).
     repair: PendingRepair | None = None
+    #: `[[BL-B168]]` -- the target question this message asked, so a "say
+    #: again" repeats it and restarts its window.
+    target_choice: PendingTargetChoice | None = None
 
 
 #: `descriptor_verdict`'s three outcomes. Named rather than booleans
@@ -1036,6 +1055,22 @@ _TOKEN_DESCRIPTIONS: dict[str, str] = {
     "cancel_watch": "stop watch",
     "report_all": "report",
 }
+
+
+def _fact_range_m(facts: Mapping[str, object]) -> float:
+    relative_now = facts.get("relative_now")
+    assert isinstance(relative_now, dict)
+    range_m = relative_now["range_m"]
+    assert isinstance(range_m, float)
+    return range_m
+
+
+def _fact_xz(facts: Mapping[str, object]) -> tuple[float, float]:
+    position = facts.get("position")
+    assert isinstance(position, dict)
+    dcs = position["dcs"]
+    assert isinstance(dcs, dict)
+    return float(dcs["x"]), float(dcs["z"])
 
 
 def _is_bare_cancel(transcript: str) -> bool:
@@ -1219,6 +1254,8 @@ DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
         # of the generic `elif` chain (`_handle_say_again` always returns
         # a non-empty line: the repeat, "Unable, silence.", or "Unable.").
         "say_again",
+        # `[[BL-B168]]` -- "group N", dispatched ahead of the generic chain.
+        "choose_group",
         # The slotted crew query (`plans/crew-query-path/plan.md`). Like
         # `scan_bearing_deg`/`report_bearing_deg` above it is included even
         # though every slot is optional: a zero-slot `report` is a legal
@@ -2112,6 +2149,14 @@ class CrewConsole:
     #: Petrovich waits for that part (`belief.voice_repair`). Expiry is
     #: checked lazily on the next transcript: a silent drop needs no tick.
     _pending_repair: PendingRepair | None = field(default=None, repr=False)
+    #: `[[BL-B168]]` -- the open "Which one? Group 1, ..." question; cleared
+    #: by any other command, "disregard", an addressed utterance or expiry.
+    _pending_target_choice: PendingTargetChoice | None = field(default=None, repr=False)
+    #: `[[BL-B168]]` -- mark N's believed position `(x, z)`, or `None` when
+    #: there is no mark N; set by `body.py` over the mission memory.
+    mark_position: Callable[[int], tuple[float, float] | None] | None = field(
+        default=None, repr=False
+    )
     #: `now_sim` at which the last confirm question stopped being
     #: answerable -- set when one expires, so a yes/no word arriving just
     #: after the window can still be recognised as a *late answer* rather
@@ -3947,6 +3992,17 @@ class CrewConsole:
         # 8). `_handle_say_again` returns a non-empty list on every branch.
         if token == "say_again":
             return self._handle_say_again(now_sim, correlation_id=correlation_id)
+        # `[[BL-B168]]` -- an open target question is answered only by
+        # "group N"; any other command drops it (Amendment 1).
+        if (
+            token == "choose_group"
+            and self._target_choice_option(now_sim, slots) is None
+        ):
+            lines = [render_say_again().text]
+            self._print(lines, now_sim, correlation_id=correlation_id)
+            return lines
+        if token != "choose_group":
+            self._pending_target_choice = None
         self._note_player_command()
         self._reset_one_shot_command_state()
         # `plans/set-mark/plan.md` Stage 3 -- set on every dispatch (not
@@ -4042,6 +4098,8 @@ class CrewConsole:
             lines = self._handle_select_target(
                 now_sim, slots, correlation_id=correlation_id
             )
+        elif token == "choose_group":
+            lines = self._handle_choose_group(now_sim, slots, correlation_id)
         elif token == "set_identification":
             lines = self._handle_set_identification(now_sim, slots)
         elif token == "drop_target":
@@ -4180,6 +4238,10 @@ class CrewConsole:
                 and self._pending_confirmation.pending_since_sim == now_sim
                 else None
             )
+            asked = self._pending_target_choice
+            target_choice = (
+                asked if asked is not None and asked.asked_sim == now_sim else None
+            )
             self._print(
                 lines,
                 now_sim,
@@ -4187,7 +4249,12 @@ class CrewConsole:
                 correlation_id=correlation_id,
                 mentions=self._pending_mentions,
                 confirm=confirm,
+                target_choice=target_choice,
             )
+            if target_choice is not None:
+                self._pending_target_choice = replace(
+                    target_choice, expires_sim=self._repair_expiry()
+                )
         return lines
 
     def _handle_say_again(
@@ -4273,6 +4340,10 @@ class CrewConsole:
             confirm=confirm,
             record_as_last_message=False,
         )
+        if last.target_choice is not None and self._pending_target_choice is not None:
+            self._pending_target_choice = replace(
+                self._pending_target_choice, expires_sim=self._repair_expiry()
+            )
         if last.repair is not None and self._pending_repair is not None:
             # `[[BL-B166]]` E9: the ask was repeated, so its window restarts
             # from when this repeat will have been heard. Only while the
@@ -4787,26 +4858,50 @@ class CrewConsole:
         relative: RelativeSector | None,
         band: str | None,
     ) -> tuple[str | None, list[str]]:
-        """`select target <what> <where>`'s own tie-break (`plans/
-        attack-run/plan.md` Decision 14): units matching `<what>`/
-        `<where>`, **watched beats unwatched, then closest**.
+        """`engage <what> <where>`'s unit (`plans/attack-run/plan.md`
+        Decision 15): the `[[BL-B168]]` ranking, taking the top unit
+        outright -- engage never asks (only *set/select target* does)."""
+        outcome, lines = self._choose_attack_target(
+            now_sim, descriptor, clock, sector, relative, band
+        )
+        if isinstance(outcome, Choice):
+            return outcome.contact_ids[0], []
+        if outcome is None:
+            return None, lines
+        return outcome.contact_id, []
 
-        **Does not reuse `_resolve_follow_target`** -- that resolver's own
-        docstring forbids it ("a stopgap... delete the resolver and these
-        constants with it; do not tune them as if they modelled anything
-        real"). Its weighted score plus `FOLLOW_SEPARATION` ambiguity
-        refusal is a different rule from the spec's own tie-break. Candidate
-        set and `<where>` filtering instead reuse `_report_scope` directly,
-        exactly as `_handle_report` does -- the same five-slot schema
-        (`descriptor`/`clock`/`sector`/`relative`/`band`) `BL-13` Stage 1
-        already parses.
+    def _choose_attack_target(
+        self,
+        now_sim: float,
+        descriptor: str | None,
+        clock: int | None,
+        sector: Sector | None,
+        relative: RelativeSector | None,
+        band: str | None,
+        *,
+        range_km: int | None = None,
+        mark: int | None = None,
+        mark_sector: Sector | None = None,
+    ) -> tuple[Selected | Choice | None, list[str]]:
+        """`[[BL-B168]]` -- the units that fit what and where, ranked group
+        first by IFF, believed danger and nearness (`belief.target_choice`).
+        Replaces BL-14 Decision 14's "watched first, then closest unit"
+        (U1, user: *"yes, drop"*).
 
-        Refusing as ambiguous (the `follow` family's own answer to a tie)
-        would be wrong here: `step` is the spec's own correction mechanism,
-        so picking one and letting the pilot step is strictly better than a
-        "say again"."""
+        Where: the ownship frame (`_report_scope`'s clock/sector/relative/
+        band), or the mark frame -- the compass sector seen *from* mark N,
+        within `TARGET_MARK_RADIUS_M` of it (Q4). A spoken range keeps units
+        within `TARGET_RANGE_TOLERANCE_FRAC` of it (U2) and measures
+        nearness from it; otherwise nearness is from the mark or ownship."""
         if self.enrichment is None:
             return None, ["no world-model connection configured"]
+        mark_xz: tuple[float, float] | None = None
+        if mark is not None:
+            mark_xz = (
+                self.mark_position(mark) if self.mark_position is not None else None
+            )
+            if mark_xz is None:
+                return None, [f"Unable, no mark {self._digit_readback(mark)}."]
         scope = self._report_scope(
             now_sim,
             clock=clock,
@@ -4815,25 +4910,90 @@ class CrewConsole:
             relative=relative,
             band=band,
         )
-        if not scope.facts:
+        facts_list = list(scope.facts)
+        if mark_xz is not None and mark_sector is not None:
+            facts_list = [
+                f for f in facts_list if self._in_mark_sector(f, mark_xz, mark_sector)
+            ]
+        if range_km is not None:
+            spoken_m = range_km * 1000.0
+            facts_list = [
+                f
+                for f in facts_list
+                if abs(_fact_range_m(f) - spoken_m)
+                <= TARGET_RANGE_TOLERANCE_FRAC * spoken_m
+            ]
+        if not facts_list:
             return None, [render_no_contact().text]
 
-        def _range_m(facts: dict[str, object]) -> float:
-            relative_now = facts.get("relative_now")
-            assert isinstance(relative_now, dict)
-            range_m = relative_now["range_m"]
-            assert isinstance(range_m, float)
-            return range_m
+        def _near(facts: Mapping[str, object]) -> float:
+            if range_km is not None:
+                return abs(_fact_range_m(facts) - range_km * 1000.0)
+            if mark_xz is not None:
+                x, z = _fact_xz(facts)
+                return math.hypot(x - mark_xz[0], z - mark_xz[1])
+            return _fact_range_m(facts)
 
-        def _is_watched(facts: dict[str, object]) -> bool:
-            return facts.get("attention") in ("watch", "priority")
+        def _group_key(contact_id: str) -> str:
+            group = self.store.group_for_contact(contact_id)
+            return f"group:{group.id}" if group is not None else f"contact:{contact_id}"
 
-        winner = min(
-            scope.facts, key=lambda facts: (not _is_watched(facts), _range_m(facts))
+        def _danger(contact_id: str) -> float:
+            contact = self.store.contact(contact_id)
+            if contact is None:
+                return 0.0
+            envelope = _envelope_for(contact.classification)
+            return envelope.range_max_m if envelope is not None else 0.0
+
+        outcome = choose(candidates_from(facts_list, _group_key, _danger, _near))
+        if outcome is None:
+            return None, [render_no_contact().text]
+        return outcome, []
+
+    @staticmethod
+    def _in_mark_sector(
+        facts: Mapping[str, object], mark_xz: tuple[float, float], sector: Sector
+    ) -> bool:
+        """Within `TARGET_MARK_RADIUS_M` of the mark and inside the compass
+        sector (centre +/-45 degrees) seen from it."""
+        x, z = _fact_xz(facts)
+        if math.hypot(x - mark_xz[0], z - mark_xz[1]) > TARGET_MARK_RADIUS_M:
+            return False
+        bearing = bearing_deg(
+            GeoPosition(x=mark_xz[0], z=mark_xz[1], alt_m=0.0),
+            GeoPosition(x=x, z=z, alt_m=0.0),
         )
-        contact_id = winner["id"]
-        assert isinstance(contact_id, str)
-        return contact_id, []
+        return angular_delta_deg(bearing, _SECTOR_CENTER_DEG[sector]) <= 45.0
+
+    def _parse_target_extras(
+        self, slots: dict[str, int | str] | None
+    ) -> tuple[int | None, int | None, Sector | None]:
+        """`[[BL-B168]]`'s `range_km`, `mark` and `mark_sector`, validated."""
+        if slots is None:
+            return None, None, None
+        raw_range = slots.get("range_km")
+        range_km = (
+            raw_range
+            if isinstance(raw_range, int)
+            and not isinstance(raw_range, bool)
+            and 1 <= raw_range <= 20
+            else None
+        )
+        raw_mark = slots.get("mark")
+        mark = (
+            raw_mark
+            if isinstance(raw_mark, int)
+            and not isinstance(raw_mark, bool)
+            and 0 <= raw_mark <= 999
+            else None
+        )
+        raw_sector = slots.get("mark_sector")
+        mark_sector = (
+            _SECTOR_FOR_WORD.get(raw_sector) if isinstance(raw_sector, str) else None
+        )
+        if mark is None or mark_sector is None:
+            mark, mark_sector = None, None
+        return range_km, mark, mark_sector
 
     def _parse_target_slots(
         self, slots: dict[str, int | str] | None
@@ -4955,12 +5115,22 @@ class CrewConsole:
         qualifier set either way."""
         descriptor, clock, sector, relative, band = self._parse_target_slots(slots)
         referent = bool(slots.get("referent")) if slots is not None else False
+        range_km, mark, mark_sector = self._parse_target_extras(slots)
+        unheard = slots.get("unheard") if slots is not None else None
+        # `[[BL-B168]]` Q3 (user: *"ask"*) -- a mis-heard part is asked for,
+        # never selected around; the pilot repeats the whole command.
+        if unheard == "where":
+            return ["Say again where."]
+        if unheard == "class":
+            return ["Say again class."]
         if (
             descriptor is None
             and clock is None
             and sector is None
             and relative is None
             and band is None
+            and range_km is None
+            and mark is None
             and not referent
         ):
             return ["say again -- select target needs what and/or where"]
@@ -4968,7 +5138,6 @@ class CrewConsole:
             return ["no world-model connection configured"]
         if self.tasks is None:
             return ["no task store configured"]
-
         if referent:
             contact_id, no_match_lines = self._resolve_referent_target(
                 now_sim,
@@ -4978,19 +5147,44 @@ class CrewConsole:
                 relative=relative,
                 band=band,
             )
-        else:
-            contact_id, no_match_lines = self._resolve_attack_target(
-                now_sim, descriptor, clock, sector, relative, band
-            )
-        if contact_id is None:
+            if contact_id is None:
+                return no_match_lines
+            return self._select_contact(now_sim, contact_id, descriptor, correlation_id)
+        outcome, no_match_lines = self._choose_attack_target(
+            now_sim,
+            descriptor,
+            clock,
+            sector,
+            relative,
+            band,
+            range_km=range_km,
+            mark=mark,
+            mark_sector=mark_sector,
+        )
+        if isinstance(outcome, Choice):
+            return self._ask_target_choice(now_sim, outcome, descriptor, correlation_id)
+        if outcome is None:
             return no_match_lines
+        return self._select_contact(
+            now_sim, outcome.contact_id, descriptor, correlation_id
+        )
 
+    def _select_contact(
+        self,
+        now_sim: float,
+        contact_id: str,
+        descriptor: str | None,
+        correlation_id: str | None,
+    ) -> list[str]:
+        """Select `contact_id` as the attack-run target: the standing
+        `attack_target` task, its group-mates watched, the deferred readback
+        (BL-14 Decision 14 and Stage 6, unchanged by `[[BL-B168]]`)."""
+        assert self.tasks is not None
         task = attack_target_task(
             self.store, self.tasks, contact_id, now_sim, descriptor=descriptor
         )
         if task is None:
             return [f"no such contact: {contact_id}"]
-
         belief_group = self.store.group_for_contact(contact_id)
         if belief_group is not None and len(belief_group.member_contact_ids) > 1:
             for member_id in belief_group.member_contact_ids:
@@ -4999,13 +5193,11 @@ class CrewConsole:
                 watch_contact_task(
                     self.store, self.tasks, member_id, now_sim, source="attack_target"
                 )
-
         result = describe_contact(
             self.store, contact_id, now_sim, enrichment=self.enrichment
         )
         if result is None:
             return [f"no such contact: {contact_id}"]
-
         mentions = [Mention(kind="contact", id=contact_id, t_sim=now_sim)]
 
         def _render(render_now_sim: float) -> list[str]:
@@ -5017,6 +5209,76 @@ class CrewConsole:
             return [render_target_readback(redone["facts"]).text]
 
         return self._speak_or_defer(now_sim, correlation_id, _render, mentions=mentions)
+
+    def _ask_target_choice(
+        self,
+        now_sim: float,
+        choice: Choice,
+        descriptor: str | None,
+        correlation_id: str | None,
+    ) -> list[str]:
+        """`[[BL-B168]]` Amendment 1 -- *"Which one? Group 1, ZSU-23-4, mid
+        distance. Group 2, trucks, near."*, open until heard + the hold."""
+        options: list[dict[str, object]] = []
+        for contact_id in choice.contact_ids:
+            described = describe_contact(
+                self.store, contact_id, now_sim, enrichment=self.enrichment
+            )
+            if described is None:
+                return [render_lost_contact().text]
+            options.append(described["facts"])
+        text = render_target_choice(options).text
+        # Spoken by `handle_command`'s tail, which attaches this question to
+        # the message and starts its window from when it will be heard.
+        self._pending_target_choice = PendingTargetChoice(
+            contact_ids=choice.contact_ids,
+            descriptor=descriptor,
+            question_text=text,
+            asked_sim=now_sim,
+            expires_sim=now_sim,
+        )
+        return [text]
+
+    def _target_choice_option(
+        self, now_sim: float, slots: dict[str, int | str] | None
+    ) -> int | None:
+        """The usable option number of a "group N", or `None`: no question
+        open, the question expired (dropped silently), or N not offered --
+        then "Say again?" and an unexpired question stays open (Amendment 1,
+        item 3)."""
+        pending = self._pending_target_choice
+        if pending is not None and now_sim > pending.expires_sim:
+            self._pending_target_choice = None
+            return None
+        option = slots.get("option") if slots is not None else None
+        if (
+            pending is None
+            or not isinstance(option, int)
+            or isinstance(option, bool)
+            or not 1 <= option <= len(pending.contact_ids)
+        ):
+            return None
+        return option
+
+    def _handle_choose_group(
+        self,
+        now_sim: float,
+        slots: dict[str, int | str] | None,
+        correlation_id: str | None,
+    ) -> list[str]:
+        """ "group N" -- selects option N of the open question, exactly as a
+        direct selection would. `handle_command` has already checked the
+        option (`_target_choice_option`)."""
+        option = self._target_choice_option(now_sim, slots)
+        pending = self._pending_target_choice
+        if option is None or pending is None:
+            return [render_say_again().text]
+        self._pending_target_choice = None
+        if self.tasks is None:
+            return ["no task store configured"]
+        return self._select_contact(
+            now_sim, pending.contact_ids[option - 1], pending.descriptor, correlation_id
+        )
 
     def _handle_drop_target(self) -> list[str]:
         """`drop target` (`plans/attack-run/plan.md` Decision 2) -- ends
@@ -8176,6 +8438,15 @@ class CrewConsole:
                 self._print(lines, now_sim, correlation_id=correlation_id)
                 return lines
 
+        if self._pending_target_choice is not None and (
+            addressed or token == "cancel_nevermind"
+        ):
+            dropped_by_disregard = token == "cancel_nevermind"
+            self._pending_target_choice = None
+            if dropped_by_disregard and self._pending_repair is None:
+                lines = ["Copy."]
+                self._print(lines, now_sim, correlation_id=correlation_id)
+                return lines
         repair_lines = self._handle_repair(
             transcript,
             confidence,
@@ -8994,6 +9265,7 @@ class CrewConsole:
         record_as_last_message: bool = True,
         override_silence: bool = False,
         repair: PendingRepair | None = None,
+        target_choice: PendingTargetChoice | None = None,
     ) -> None:
         """Prints each line to `output` (unchanged) and, when
         `speech_client` is configured, pushes the same
@@ -9137,6 +9409,7 @@ class CrewConsole:
                 confirm=confirm,
                 mentions=mentions,
                 repair=repair,
+                target_choice=target_choice,
             )
         if lines and mentions:
             self._referent_memory.record(mentions, now_sim)

@@ -239,7 +239,7 @@ from belief.events import (
 from belief.group_view import CollapseDepth, CollapseNode, collapse_members
 from belief.groups import Group
 from belief.position_belief import Covariance2D, PositionEstimate
-from belief.range_bands import VERY_CLOSE_RANGE_M, band_word
+from belief.range_bands import CLOSE_RANGE_M, FAR_RANGE_M, VERY_CLOSE_RANGE_M, band_word
 from belief.threat import envelope_for
 from belief.tools import (
     ContactResult,
@@ -613,6 +613,44 @@ def render_target_readback(facts: dict[str, object]) -> OutgoingSpeech:
         if isinstance(clock, int):
             parts.append(f"{clock} o'clock")
     return OutgoingSpeech(text=f"Target, {', '.join(parts)}.", template="readback")
+
+
+#: `[[BL-B168]]` -- the distance word for one offered group, from the
+#: report bands; "mid distance" is the user's own word (*"group 2, ZSU,
+#: mid distance"*).
+def _choice_distance_word(facts: Mapping[str, object]) -> str | None:
+    relative_now = facts.get("relative_now")
+    if not isinstance(relative_now, dict):
+        return None
+    range_m = relative_now.get("range_m")
+    if not isinstance(range_m, float):
+        return None
+    if range_m < CLOSE_RANGE_M:
+        return "near"
+    if range_m < FAR_RANGE_M:
+        return "mid distance"
+    return "far"
+
+
+def render_target_choice(options: Sequence[Mapping[str, object]]) -> OutgoingSpeech:
+    """`[[BL-B168]]` Amendment 1 -- *"Which one? Group 1, ZSU-23-4, mid
+    distance. Group 2, trucks, near."*: each offered group named by the unit
+    that would be selected in it, in number order."""
+    parts = ["Which one?"]
+    for number, facts in enumerate(options, start=1):
+        classification = facts.get("classification")
+        value = (
+            classification.get("value") if isinstance(classification, dict) else None
+        )
+        level = (
+            classification.get("level") if isinstance(classification, dict) else None
+        )
+        words = [f"Group {number}", _unit_type_display(value, level)]
+        distance = _choice_distance_word(facts)
+        if distance is not None:
+            words.append(distance)
+        parts.append(", ".join(words) + ".")
+    return OutgoingSpeech(text=" ".join(parts), template="readback")
 
 
 def render_engage_readback(facts: dict[str, object]) -> OutgoingSpeech:
