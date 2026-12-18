@@ -31,7 +31,10 @@ They are listed first, and marked, because root `CLAUDE.md`'s Session Start step
 send every session to this file for User priority tasks — so the priority items have to be visible
 on the index without opening anything.
 
-- [[X-T32]] — **Current priorities, 2026-12-17 — read first.** Voice commands without "say again"
+- [[X-T33]] — **Standing priority order, 2026-12-18 — read first.** X-T32 (command recognition) →
+  BL-17 Lua rules incl. BL-B160 → BR-2 on the Lua rules → X-T29. In parallel when the user picks:
+  BL-B144 hover commands as Lua rules, WB-1 on Windows
+- [[X-T32]] — **Current priorities, 2026-12-17 — step 1 of X-T33.** Voice commands without "say again"
   loops: BL-B174 (next; brain template pick) → BL-B175 (whisper vocabulary; clip logging first) → BL-B172 (boresight). BL-B130, BL-B171 done.
   Comes before X-T29, which resumes after
 - [[X-T25]] — Compact the agent-memory indexes — **DONE 2026-10-16**, closed by user direction and

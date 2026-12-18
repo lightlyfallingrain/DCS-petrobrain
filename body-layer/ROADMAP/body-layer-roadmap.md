@@ -130,7 +130,7 @@ Ahead:
 - [[BL-14]] — Attack run: target selection and run guidance
 - [[BL-15]] — Mission start actions: clean slate, theatre, briefing
 - [[BL-16]] — Petrovich flies the helicopter (done 2026-12-01: parked mode via ED AI wheel, raw-axes mode 1; `#needs-flight` items stand)
-- [[BL-17]] — Spoken commands as Lua rules (parked 2026-11-18; Stages 0/1b/2 + 3a/3b/3d/4 and
+- [[BL-17]] — Spoken commands as Lua rules (un-parked 2026-12-18, X-T33 step 2; parked 2026-11-18–12-18; Stages 0/1b/2 + 3a/3b/3d/4 and
   the rule checker merged — fuzzy/number-word matching, category gates, effector-write action
   surface, 18 flight-control commands ported; both merges `#needs-flight` on `main`; Stage 3c
   corpus recorded and benched, 3c deferred (no gain); Stages 1a/10 (bearing/heading rename)
