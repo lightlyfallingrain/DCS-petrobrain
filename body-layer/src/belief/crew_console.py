@@ -110,6 +110,11 @@ from belief.attack_run import decide as decide_attack_run
 from belief.attack_run import query as query_attack_run
 from belief.attention import _SECTOR_CENTER_DEG, SECTORS, RelativeSector, Sector
 from belief.audio_client import AudioAdapterClient, AudioAdapterError
+from belief.boresight import (
+    BORESIGHT_TARGET_SCAN_TIMEOUT_S,
+    PendingBoresightTarget,
+    contact_in_boresight_box,
+)
 from belief.brain_reply import (
     validate_brain_reply,
     validate_tool_call,
@@ -2010,6 +2015,11 @@ class CrewConsole:
     #: The open "Which one? Group 1, ..." question; cleared by any other
     #: command, "disregard", an addressed utterance or expiry.
     _pending_target_choice: PendingTargetChoice | None = field(default=None, repr=False)
+    #: a scan-first "target boresight" waiting for a
+    #: contact to appear in the HUD box (`drain_boresight_target`).
+    _pending_boresight_target: PendingBoresightTarget | None = field(
+        default=None, repr=False
+    )
     #: The open "Scan or report?" question over a step-3 tie; cleared by
     #: its answer, any other input, "disregard" or expiry.
     _pending_clarification: PendingClarification | None = field(
@@ -3937,6 +3947,26 @@ class CrewConsole:
             # A look still waiting for the sight is superseded too --
             # otherwise it would start after "cancel scan".
             self.pending_point_request = None
+        # a newer scan/target/engage (or a
+        # cancel) supersedes a scan-first "target boresight" still
+        # waiting for something to appear in the box. A boresight
+        # select re-arms it in its own handler, after this.
+        if (
+            token in _RELATIVE_SCAN_TOKENS
+            or token in _BEARING_SCAN_TOKENS
+            or token in _CLOCK_SCAN_TOKENS
+            or token
+            in {
+                "scan_bearing_deg",
+                "scan_boresight",
+                "select_target",
+                "engage",
+                "cancel_scan",
+                "cancel_task",
+                "point",
+            }
+        ):
+            self._pending_boresight_target = None
         bearing_degrees = slots.get("bearing_degrees") if slots is not None else None
         if not isinstance(bearing_degrees, int):
             bearing_degrees = None
@@ -4749,6 +4779,7 @@ class CrewConsole:
         range_km: int | None = None,
         mark: int | None = None,
         mark_sector: Sector | None = None,
+        boresight: bool = False,
     ) -> tuple[Selected | Choice | None, list[str]]:
         """The units that fit what and where, ranked group first by IFF,
         believed danger and nearness (`belief.target_choice`).
@@ -4797,6 +4828,10 @@ class CrewConsole:
                 if abs(_fact_range_m(f) - spoken_m)
                 <= TARGET_RANGE_TOLERANCE_FRAC * spoken_m
             ]
+        if boresight:
+            # the HUD box filters, target ranking
+            # (below, unchanged) decides among what is inside it.
+            facts_list = [f for f in facts_list if self._fact_in_boresight(f)]
         if not facts_list:
             return None, [render_no_contact().text]
 
@@ -4823,6 +4858,19 @@ class CrewConsole:
         if outcome is None:
             return None, [render_no_contact().text]
         return outcome, []
+
+    def _fact_in_boresight(self, facts: Mapping[str, object]) -> bool:
+        """Does this believed contact sit inside the
+        HUD box from ownship right now (the pure predicate over
+        the contact's believed position)?"""
+        assert self.enrichment is not None
+        contact_id = facts.get("id")
+        if not isinstance(contact_id, str):
+            return False
+        contact = self.store.contact(contact_id)
+        if contact is None:
+            return False
+        return contact_in_boresight_box(self.enrichment.ownship, contact.last_position)
 
     @staticmethod
     def _in_mark_sector(
@@ -4985,6 +5033,8 @@ class CrewConsole:
         way."""
         descriptor, clock, sector, relative, band = self._parse_target_slots(slots)
         referent = bool(slots.get("referent")) if slots is not None else False
+        # the HUD box as the where (matcher exact word).
+        boresight = bool(slots.get("boresight")) if slots is not None else False
         range_km, mark, mark_sector = self._parse_target_extras(slots)
         unheard = slots.get("unheard") if slots is not None else None
         # A mis-heard part is asked for, never selected around (user:
@@ -5002,12 +5052,34 @@ class CrewConsole:
             and range_km is None
             and mark is None
             and not referent
+            and not boresight
         ):
             return ["say again -- select target needs what and/or where"]
         if self.enrichment is None:
             return ["no world-model connection configured"]
         if self.tasks is None:
             return ["no task store configured"]
+        if boresight:
+            outcome, _no_match_lines = self._choose_attack_target(
+                now_sim, descriptor, None, None, None, None, boresight=True
+            )
+            if isinstance(outcome, Choice):
+                return self._ask_target_choice(
+                    now_sim, outcome, descriptor, correlation_id
+                )
+            if outcome is not None:
+                return self._select_contact(
+                    now_sim, outcome.contact_id, descriptor, correlation_id
+                )
+            # Nothing known in the box yet: scan first, then let
+            # `drain_boresight_target` target whatever the scan finds
+            # there -- the pilot holding his nose on it is the mechanism.
+            self._pending_boresight_target = PendingBoresightTarget(
+                asked_sim=now_sim,
+                expires_sim=now_sim + BORESIGHT_TARGET_SCAN_TIMEOUT_S,
+                descriptor=descriptor,
+            )
+            return self._handle_scan_boresight(now_sim)
         if referent:
             contact_id, no_match_lines = self._resolve_referent_target(
                 now_sim,
@@ -7093,6 +7165,50 @@ class CrewConsole:
         pending = self.pending_point_request
         self.pending_point_request = None
         lines = self._start_point(pending.slots, now_sim)
+        self._print(lines, now_sim)
+        return lines
+
+    def drain_boresight_target(self, now_sim: float) -> list[str]:
+        """The per-poll half of a scan-first
+        "target boresight" (`body.py` calls this beside
+        `drain_pending_point_request`). Each poll re-runs the
+        known-in-box choice against the *current* nose position: the
+        first hit selects exactly as an immediate "target boresight"
+        would (target ranking, question included); expiry with no
+        hit speaks "Unable, nothing on the nose." once. An engaged
+        attack run drops the intent silently -- the run owns the
+        target by then."""
+        pending = self._pending_boresight_target
+        if pending is None or self.refused:
+            return []
+        if self.attack_run_engaged:
+            self._pending_boresight_target = None
+            return []
+        if now_sim > pending.expires_sim:
+            self._pending_boresight_target = None
+            lines = [render_unable("BORESIGHT_CLEAR").text]
+            self._print(lines, now_sim)
+            return lines
+        if self.enrichment is None or self.tasks is None:
+            return []
+        outcome, _no_match_lines = self._choose_attack_target(
+            now_sim, pending.descriptor, None, None, None, None, boresight=True
+        )
+        if outcome is None:
+            return []
+        self._pending_boresight_target = None
+        if isinstance(outcome, Choice):
+            lines = self._ask_target_choice(now_sim, outcome, pending.descriptor, None)
+            choice = self._pending_target_choice
+            if choice is not None:
+                self._print(lines, now_sim, target_choice=choice)
+                self._pending_target_choice = replace(
+                    choice, expires_sim=self._repair_expiry()
+                )
+            return lines
+        lines = self._select_contact(
+            now_sim, outcome.contact_id, pending.descriptor, None
+        )
         self._print(lines, now_sim)
         return lines
 

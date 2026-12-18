@@ -8308,6 +8308,9 @@ def _run_crew_text_poll_loop(
                     # was off and now confirmed on, once the sight phase
                     # actually reaches `SIGHTING`.
                     crew_console.drain_pending_point_request(runner.last_t_sim)
+                    # completes a scan-first "target
+                    # boresight" once a contact is known in the HUD box.
+                    crew_console.drain_boresight_target(runner.last_t_sim)
                     # Advances "fly to mark N", same per-poll hook point.
                     crew_console.drain_mark_flight(runner.last_t_sim)
                     # Drains whatever `brain_client.poll_replies()` has
