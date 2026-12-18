@@ -55,7 +55,11 @@ Per-layer design docs (status: draft/provisional): `docs/concept/WORLD_MODEL_BUI
 
 ## Priority order
 
-**The user's own standing priority order lives in `todo/todo/X-T29.md`** (given 2026-11-17,
+**Read `todo/todo/X-T33.md` first (2026-12-18):** X-T32 (voice command recognition) → BL-17
+(in-code commands to Lua rules, incl. BL-B160) → BR-2 on the Lua rules → X-T29; BL-B144 hover
+commands as Lua rules and WB-1 on Windows run in parallel when the user picks them.
+
+**The user's earlier standing priority order lives in `todo/todo/X-T29.md`** (given 2026-11-17,
 superseding `X-T27`): `BL-17` (spoken commands as Lua rules), then `BL-16`'s raw-axes flight in
 `BL-17`'s config style, the pilot/copilot seats (`BL-B123`), light and weather on perception
 (`BL-B124`), offset marks (`BL-17`'s marks stage), the launcher (`X-B40`), Mi-24P gating

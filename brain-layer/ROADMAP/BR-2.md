@@ -130,6 +130,10 @@
   questions become basic-function tests. The plan's stage order and Stage 5's gate need a re-plan
   against the feedback doc's explore notes before any build.
 
+  **Re-sequenced 2026-12-18 by the user (`[[X-T33]]` step 3):** *"when that is done, BR-2 so that
+  it uses the lua rules"* — BR-2 resumes after `[[BL-17]]` (incl. `[[BL-B160]]`), and its command
+  allowlist targets Lua rule ids.
+
   **Inspect-and-adapt.** This batch does not change what the next milestone should be — Stage 4
   was always the next planned increment and is unaffected — but it does invalidate one downstream
   assumption: `plans/inbound-speech/plan.md`'s implicit "heard clearly, no match → brain" route is
