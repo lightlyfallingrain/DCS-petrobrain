@@ -54,6 +54,8 @@ _DIGIT_WORDS: Final[tuple[str, ...]] = (
     "seven",
     "eight",
     "nine",
+    # Radio "nine", primed like the first pass does (user, 2026-12-17, `vocabulary.RADIO_DIGIT_WORDS`).
+    "niner",
 )
 
 #: `snail_digits` values are spoken with "dash" between groups ("five dash one dash six").

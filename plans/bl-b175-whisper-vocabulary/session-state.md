@@ -7,14 +7,15 @@ Branch: `feature/bl-b175-whisper-vocabulary` · worktree `../DCS-petrobrain-bl-b
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | done, waiting on U1/U2 | alignment.md (goal check + plan check), plan.md |
-| 2 Implement/Debug + review | Stage 1 built (`66561cec`), bench gate settled by U3 = A; Stage 2 next | audio-adapter/research/2026-12-18-tiered-prompt-bench.md |
-| 3 Perf + security | not started | performance.md, security.md |
+| 2 Implement/Debug + review | **done**: Stages 1-3 built, benched, self-reviewed APPROVED | implementation.md, review.md, research/2026-12-18-tiered-prompt-bench.md |
+| 3 Perf + security | not started (next, once for the Stage 1-3 batch) | performance.md, security.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Implementer, Stage 2 (plan.md): body-layer `CATEGORY_MODE` + `active_modes` in `rules/gates.py`,
-`put_rules` sends `mode`, `get_transcripts(modes=...)`, body.py passes the modes; tests. Then
-Stage 3 (second pass), Reviewer.
+Segment 3: Performance Reviewer (`.claude/agents/performance-reviewer.md`) then Security deep
+analysis (`.claude/agents/security.md`, Mode 2) over `git diff main...HEAD`. Hand to Security: the
+unbounded `unknown_modes_seen` set (review.md). Stage 4 (letter bench) waits on the user's
+recording (U1) and gets its own pass.
 
 ## User decisions this session
 - Q1/Q2/Q3 of the goal check: recommendations accepted ("continue"), 2026-12-18 — alignment.md "Answers".
@@ -36,3 +37,8 @@ None.
 - Mode signal: `rules/gates.py` categories. Only `flight_control*` → `flying`; there are no
   seat-tagged commands yet (9K113 commands are legacy phrases), see the line added to `BL-B173.md`.
 - No `--clip-log` flight has run yet, so there are no flight clips.
+- `main` moved on (BL-B172 merged) after the branch base; `git merge-tree` showed no conflicts.
+  Review used the merge-base diff (`main...HEAD`), and so must perf and security; DoD runs the full
+  suite on the branch.
+- Bench rules JSON: session scratchpad `rules.json` (gone after a reboot). Regenerate with the
+  command in `tools/phrase_bench.py`'s docstring (add `../dcs-coords/src` to PYTHONPATH).

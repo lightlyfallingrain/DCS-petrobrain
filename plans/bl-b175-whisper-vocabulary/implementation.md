@@ -18,6 +18,10 @@ Performed by the main loop in the Implementer role (non-agentic mode, `session-s
   `STTEngine.transcribe(wav, prompt=None)` override, wiring in `_handle_transcribe`, clip log
   `second_pass`, latency log `second_pass_duration_s`, `phrase_bench.py` `D_tiered` + `--two-pass`.
 
+- **U1** (letter corpus): **deferred to Stage 4**. The phrase list is
+  `audio-adapter/tests/fixtures/corpus/bl-b175-letters-phrases.txt`; the bench runs once the user
+  has recorded it.
+
 ### Files Changed
 
 audio-adapter:

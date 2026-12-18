@@ -101,7 +101,7 @@ class TestTargetedPrompt:
 
     def test_number_rule_gets_no_alphabet(self) -> None:
         words = targeted_prompt(TURN).rstrip(".").split()
-        assert "heading" in words and "zero" in words
+        assert "heading" in words and "zero" in words and "niner" in words
         assert "alpha" not in words and "dash" not in words
 
     def test_nothing_outside_the_rule_and_its_value_words(self) -> None:
