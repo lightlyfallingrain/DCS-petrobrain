@@ -14,6 +14,7 @@ Find defects and gaps before final acceptance.
 - Check integration, state transitions, error paths, regressions and meaningful test coverage.
 - Challenge assumptions and verify claims independently.
 - Ensure negative tests can fail for the intended reason; check real call sites and generated output.
+- Flag newly added historical prose in code comments; preserve meaningful documentation and tool directives.
 - Run relevant fast checks independently.
 
 ## Boundaries

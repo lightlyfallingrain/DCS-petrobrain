@@ -27,4 +27,4 @@ Update `plans/<feature>/implementation.md` with:
 - Tests/checks and result
 - Remaining limitations
 
-No routine file-by-file narrative; the diff is authoritative.
+No routine file-by-file narrative; the diff is authoritative. Code comments explain non-obvious contracts or invariants, not history. Preserve functional docstrings, directives and licences.

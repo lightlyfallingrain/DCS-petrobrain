@@ -23,3 +23,5 @@ Useful current references:
 - Chart fitting procedure and thresholds: raster-chart-viewer/CHART_FIT.md.
 - World-model data lifecycle: world-model/docs/CONVENTIONS.md and M8_PROBE_STORE.md.
 - Cross-component architecture: current code/interfaces and docs/concept/ (draft rationale, not current-state authority).
+
+Plan cleanup snapshot: `93de149e0dbeea7d79f38ba998471a27d32f588c`. Retrieve archived plan files or the original version of condensed plans with `git show 93de149e0dbeea7d79f38ba998471a27d32f588c:plans/<path>`. See `plans/README.md` for current plan practice.

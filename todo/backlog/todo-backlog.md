@@ -22,6 +22,7 @@
 
 ## Deferred
 
+- [[X-B47]] — Remove historical prose from source comments
 - [[X-B25]] — Destructive tokens share the ordinary confirm window
 - [[X-B27]] — Topology: body-layer and world-model stay together
 - [[X-B32]] — DCS's per-tree placement is behind the payload-addressing wall

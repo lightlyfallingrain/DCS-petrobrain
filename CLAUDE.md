@@ -38,7 +38,8 @@ Petrobrain is a single-player DCS World flight-simulation video game add-on. Its
 ## Information discipline
 
 - Write current truth, not chronicles. Git preserves history.
-- Store information once; reference it elsewhere.
+- Code comments explain non-obvious invariants, contracts or rationale; no decision history. Preserve tooling directives and licences.
+- Store information once; reference it elsewhere. Plans follow plans/README.md.
 - Use concise bullets, tables and diagrams. Keep only actionable facts, decisions, rationale and evidence.
 - Replace superseded information. No routine reports or mandatory memory creation.
 - Generalise recurring lessons; consolidate before adding instructions.

@@ -23,6 +23,6 @@ Merged, DoD-complete scope is closed. Routine flight/use feedback is collected i
 | Raster Chart Viewer | Standalone LAN chart | RC-5 (2026-12-15) | RC-B13; see backlog | [`raster-chart-viewer/ROADMAP/`](raster-chart-viewer/ROADMAP/raster-chart-viewer-roadmap.md) |
 | Wingbrain | Roadmap only | — | WB-1 at user direction | [`wingbrain/ROADMAP/`](wingbrain/ROADMAP/wingbrain-roadmap.md) |
 | Launcher | Helper | X-B40 | — | [`todo/backlog/X-B40.md`](todo/backlog/X-B40.md) |
-| dcs-coords | Shared math | Coordinate refactor (2026-12-11) | — | [`plans/dcs-coords-refactor/review.md`](plans/dcs-coords-refactor/review.md) |
+| dcs-coords | Shared math | Coordinate refactor (2026-12-11) | — | `dcs-coords/` |
 
 Update affected entries and this table on milestone merges. Keep only current state. Historical details: `docs/LEAN_REFERENCE.md`.

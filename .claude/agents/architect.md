@@ -28,4 +28,4 @@ Maintain `plans/<feature>/plan.md`:
 - Risks and verification
 - Decisions Requiring User Input, numbered **U1**, **U2**...; add an **Answered** line when all are settled
 
-Keep rationale only where it changes interpretation or implementation.
+Keep rationale only where it changes interpretation or implementation. Replace superseded sections; do not append revisions. Follow plans/README.md budgets. Split genuinely independent scope, not prose.

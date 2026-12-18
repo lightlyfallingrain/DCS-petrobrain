@@ -15,6 +15,17 @@ MEMORY_NOTE_MAX_WORDS = 80
 BUDGETS = {"CLAUDE.md": 500, "AGENTS.md": 350}
 
 
+def plan_budget(path):
+    if not path.startswith("plans/") or not path.endswith(".md") or path == "plans/README.md":
+        return None
+    name = Path(path).stem
+    if name.startswith("plan"):
+        return 1500
+    if name.startswith(("alignment", "implementation", "review", "risk-review", "dod", "performance", "security", "explore-notes")):
+        return 500
+    return 800
+
+
 def budget(path):
     if path in BUDGETS:
         return BUDGETS[path]
@@ -54,7 +65,24 @@ def check_commit(cwd, args):
     for path in paths.split("\0"):
         limit = budget(path)
         if limit is None:
-            continue
+            plimit = plan_budget(path)
+            if plimit is None:
+                continue
+            staged = git(cwd, "show", ":" + path)
+            count = len(staged.split())
+            if count <= plimit:
+                continue
+            # Existing oversized documents can shrink without losing accepted decisions.
+            try:
+                old_count = len(git(cwd, "show", "HEAD:" + path).split())
+            except subprocess.CalledProcessError:
+                old_count = 0
+            if old_count > plimit and count < old_count:
+                continue
+            # A user-approved exception records the reason, not a generic opt-out.
+            if any(line.startswith("Budget exception (user approved): ") and len(line.split()) >= 7 for line in staged.splitlines()[:12]):
+                continue
+            return f"{path}: {count} words exceeds {plimit}. Consolidate or obtain explicit user approval."
         count = len(git(cwd, "show", ":" + path).split())
         if count > limit:
             return f"{path}: {count} words exceeds {limit}. Consolidate before committing."
