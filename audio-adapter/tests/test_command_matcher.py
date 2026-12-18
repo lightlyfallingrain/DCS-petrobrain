@@ -856,6 +856,68 @@ def test_engage_attack_synonym_is_deliberately_not_admitted() -> None:
     assert result.token != "engage"
 
 
+# -- Commands ("scan/target/engage boresight") ----------------------------
+
+
+def test_scan_boresight_resolves_with_the_slot() -> None:
+    result = match_transcript("scan boresight")
+    assert result.token == "scan_boresight"
+    assert result.slots == {"boresight": True}
+    assert result.verb_anchored is True
+
+
+def test_target_boresight_forms_resolve_as_select_target() -> None:
+    for phrase in (
+        "target boresight",
+        "set target boresight",
+        "select target boresight",
+    ):
+        result = match_transcript(phrase)
+        assert result.token == "select_target", phrase
+        assert result.slots.get("boresight") is True, phrase
+
+
+def test_target_boresight_with_a_second_where_is_a_detected_error() -> None:
+    result = match_transcript("target boresight two o'clock")
+    assert result.token is None
+    assert result.verb_anchored is True
+
+
+def test_engage_boresight_exact_verb_and_word_resolves() -> None:
+    result = match_transcript("engage boresight")
+    assert result.token == "engage"
+    assert result.slots == {"boresight": True}
+
+    result = match_transcript("engage boresight missiles")
+    assert result.token == "engage"
+    assert result.slots == {"boresight": True, "weapon": "missiles"}
+
+
+def test_engage_boresight_garbled_verb_never_engages() -> None:
+    """A boresight attempt whose verb was mis-heard is a detected
+    error -- never the bare-engage fall-through (which would resume
+    the already-selected target)."""
+    result = match_transcript("engaje boresight")
+    assert result.token is None
+    assert result.verb_anchored is True
+
+
+def test_engage_boresight_garbled_boresight_word_never_engages() -> None:
+    """The slot word itself must be exact; "bore sight" is heard
+    as a boresight attempt and refused, not guessed."""
+    result = match_transcript("engage bore sight")
+    assert result.token is None
+    assert result.verb_anchored is True
+
+
+def test_ordinary_engage_still_fuzzy_matches_its_verb() -> None:
+    """The exactness is scoped to the boresight branch: ordinary
+    `engage <what> <where>` keeps its fuzzy verb."""
+    result = match_transcript("engage armor north")
+    assert result.token == "engage"
+    assert result.slots == {"descriptor": "armor", "sector": "north"}
+
+
 def test_disengage_matches_its_phrasings() -> None:
     for phrase in ("disengage", "stop attack", "abort"):
         result = match_transcript(phrase)
