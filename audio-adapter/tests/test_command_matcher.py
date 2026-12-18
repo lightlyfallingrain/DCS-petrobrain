@@ -918,6 +918,19 @@ def test_ordinary_engage_still_fuzzy_matches_its_verb() -> None:
     assert result.slots == {"descriptor": "armor", "sector": "north"}
 
 
+def test_boresight_free_speech_never_resolves_to_a_command() -> None:
+    """Ordinary sentences mentioning boresight
+    (or the split "bore sight") resolve to no token at all."""
+    for phrase in (
+        "check your boresight",
+        "bore sight",
+        "the boresight is fine",
+        "scan bore sight",
+    ):
+        result = match_transcript(phrase)
+        assert result.token is None, phrase
+
+
 def test_disengage_matches_its_phrasings() -> None:
     for phrase in ("disengage", "stop attack", "abort"):
         result = match_transcript(phrase)

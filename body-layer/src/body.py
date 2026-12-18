@@ -1864,8 +1864,12 @@ def _active_gaze(
             # `scan_point`, and the sight's half joins only where
             # OBSERV is already on, never turning it on). Rebuilt
             # every poll from the live pose; the near/far band is the
-            # player bubble, `height_m` ownship's AGL, the same
-            # construction a commanded sector's sweep uses.
+            # player bubble (the sight half intersects it with its own
+            # search bands and regard-filters the result; the
+            # binocular half sweeps the same geometric bands a
+            # `scan_point` box does, steep close-range ones included
+            # -- pinned by test_body's boresight sweep test), and
+            # `height_m` is ownship's AGL.
             return replace(
                 ScanPlan.fixed_look_at(azimuth_deg=0.0, elevation_deg=0.0),
                 search_box=SearchBox(
