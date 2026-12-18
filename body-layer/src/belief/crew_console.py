@@ -1103,6 +1103,8 @@ def _describe_token_for_confirm(
                     select_parts.append(f"{_CLOCK_REPORT_LABELS[value]} o'clock")
             elif isinstance(value, str):
                 select_parts.append(value)
+        if slots is not None and slots.get("boresight") is True:
+            select_parts.append("boresight")
         return (
             f"select target {' '.join(select_parts)}"
             if select_parts
@@ -1147,6 +1149,8 @@ def _describe_token_for_confirm(
                     engage_parts.append(f"{_CLOCK_REPORT_LABELS[value]} o'clock")
             elif isinstance(value, str):
                 engage_parts.append(value)
+        if slots is not None and slots.get("boresight") is True:
+            engage_parts.append("boresight")
         return f"engage {' '.join(engage_parts)}" if engage_parts else "engage"
     if token == "disengage":
         return "disengage"
@@ -4746,6 +4750,23 @@ class CrewConsole:
 
         return self._speak_or_defer(now_sim, correlation_id, _render, mentions=mentions)
 
+    def _resolve_boresight_target(
+        self, now_sim: float, descriptor: str | None
+    ) -> tuple[str | None, list[str]]:
+        """Return the
+        highest-ranked unit among contacts already known inside the HUD
+        box, taken outright (engage never asks). Unlike "target
+        boresight" there is **no scan-first here** -- nothing known
+        there is the unable line, immediately."""
+        outcome, _lines = self._choose_attack_target(
+            now_sim, descriptor, None, None, None, None, boresight=True
+        )
+        if isinstance(outcome, Choice):
+            return outcome.contact_ids[0], []
+        if outcome is None:
+            return None, [render_unable("BORESIGHT_CLEAR").text]
+        return outcome.contact_id, []
+
     def _resolve_attack_target(
         self,
         now_sim: float,
@@ -5552,6 +5573,9 @@ class CrewConsole:
             return [render_unable("GUIDANCE_NOT_READY").text]
         descriptor, clock, sector, relative, band = self._parse_target_slots(slots)
         referent = bool(slots.get("referent")) if slots is not None else False
+        # the HUD box as the where; resolved below
+        # with no scan-first and no question (engage never asks).
+        boresight = bool(slots.get("boresight")) if slots is not None else False
         if (
             descriptor is not None
             or clock is not None
@@ -5559,12 +5583,17 @@ class CrewConsole:
             or relative is not None
             or band is not None
             or referent
+            or boresight
         ):
             if self.enrichment is None:
                 return ["no world-model connection configured"]
             if self.tasks is None:
                 return ["no task store configured"]
-            if referent:
+            if boresight:
+                contact_id, no_match_lines = self._resolve_boresight_target(
+                    now_sim, descriptor
+                )
+            elif referent:
                 contact_id, no_match_lines = self._resolve_referent_target(
                     now_sim,
                     descriptor=descriptor,
