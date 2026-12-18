@@ -15,7 +15,7 @@
   theatre centre) because the dominant cost turned out to be the road lookup, not the rare-kind
   scan the milestone was filed against — filed as `[[WM-B17]]`, out of this stage's scope. The
   `SCHEMA_VERSION` bump requires the rebuild the user already accepted (2026-12-03) and orphans
-  any existing `<region>-probe.sqlite` (U2, accepted: "orphan them, it's fine") — **`#needs-flight`:
+  any existing `<region>-probe.sqlite` (U2, accepted: "orphan them, it's fine") — **live check not recorded:
   the user runs the rebuild on the Windows/DCS box and a fresh probe-data mission before this is
   live on `main`.** DoD (full suite, both touched subprojects): world-model 630 passed/3 skipped;
   body-layer 3,506 passed/4 xfailed, plus 2 pre-existing failures and 15 pre-existing collection

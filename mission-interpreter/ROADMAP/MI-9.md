@@ -14,7 +14,7 @@ approved / U3 - approved / diagrams ok").
 ## Stage 1 — the edit itself, stateless/lookup-only
 
 - [x] **Stage 1 — MGRS inverse, `/mgrs_to_position`, `nav-recompute`, edit-mode UI.**
-  #status/done · #needs-flight · merged `7c4f2f48` (2026-12-10)
+  #status/done · live check not recorded · merged `7c4f2f48` (2026-12-10)
 
   DoD-passed 2026-12-10 against tip `b19e06f0` (fast-forwarded cleanly from this worktree's
   `main`-tip base). Built:
@@ -81,7 +81,7 @@ approved / U3 - approved / diagrams ok").
   the right shape, that the trash/`+` row controls mutate the right array index, that
   `localStorage` round-trips correctly across a real browser refresh, or that the rendered
   course/distance actually matches what a pilot reading the kneeboard would expect. All of that is
-  exactly what Stage 1's own Risks section named as live-only. **`#needs-flight`** until a real
+  exactly what Stage 1's own Risks section named as live-only. **live check not recorded** until a real
   session exercises the edit-mode UI in a browser against a running mission-interpreter service.
   Acceptance card: `docs/acceptance/2026-12-10-mi9-nav-edit-card.md` (branch `main`).
 
@@ -95,7 +95,7 @@ approved / U3 - approved / diagrams ok").
 ### Follow-up — the MGRS | Snail switch (DoD, 2026-12-11)
 
 - [x] **A second coordinate format, Soviet "snail" grid references, alongside MGRS on the
-  Navigation plan.** #status/done · #needs-flight · `feature/mi-snail-grid`, merged `468196e9`
+  Navigation plan.** #status/done · live check not recorded · `feature/mi-snail-grid`, merged `468196e9`
   (2026-12-11). User-directed MI-9 follow-up, no `plan.md` — reviewed and security-analysed
   against the user's own words directly (`plans/mi-snail-grid/review.md`,
   `plans/mi-snail-grid/security.md`), done on the light path since it is a small, additive display/
@@ -129,14 +129,14 @@ approved / U3 - approved / diagrams ok").
   for (review.md's own note).
 
   **Acceptance boundary:** every check above exercises the server-side math and the parser/
-  resolver, not the browser. **`#needs-flight`** — folded into the existing Stage 1 card rather than
+  resolver, not the browser. **live check not recorded** — folded into the existing Stage 1 card rather than
   a new one (card: `docs/acceptance/2026-12-10-mi9-nav-edit-card.md`, published
   https://claude.ai/artifact/MdtyaFM8Br6928ja38AuLe, branch `main`, new Test Cases 12–14).
 
 ## Stage 2 — Send to Petrovich (outline only, not built)
 
 - [x] **Stage 2 — send the edited, resolved waypoint list somewhere body-layer can read it, and
-  acknowledge it.** #status/done #needs-flight — **built under `[[BL-B143]]`**, merged `edf8381a`
+  acknowledge it.** #status/done live check not recorded — **built under `[[BL-B143]]`**, merged `edf8381a`
   (2026-12-13), `plans/waypoints/plan.md`: the brief page's "Send to Petrovich" posts to
   `POST /missions/{key}/send-waypoints`; MI resolves the rows and pushes them to body-layer (delete
   all, then the set; transport shape (b)-reversed: MI calls body-layer, `--body-layer-url`).

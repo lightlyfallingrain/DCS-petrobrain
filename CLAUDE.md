@@ -24,6 +24,7 @@ Petrobrain is a single-player DCS World flight-simulation video game add-on. Its
 - Understand the need before designing. Challenge assumptions and distinguish facts from inference.
 - The owner sets goals and consequential decisions; agents own technical execution.
 - Preserve user feedback before changing behaviour. Explore ambiguous feedback with the user.
+- Close merged, DoD-complete scope. Treat flight feedback as batch observations; only require a specific live check when explicitly agreed.
 - Communicate briefly: decisions, findings, reasoning and required action. Prefer diagrams where they replace prose.
 - This is a public repository: no secrets, personal data or local addresses in tracked content.
 

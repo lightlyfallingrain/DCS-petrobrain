@@ -23,7 +23,7 @@ Skip irrelevant roles for non-behavioural or routine tasks; never skip necessary
 - All work uses worktrees; leave the user's root untouched except an explicitly permitted clean merge. Create feature branches from the integration baseline.
 - Agent briefs specify expected commit and inputs. Verify HEAD before work; stop if it cannot safely be aligned. Commit outputs, report SHA and harvest before removing worktrees; never force-delete unharvested work.
 - One active feature per worktree. Check actual branch status before duplicating work.
-- DoD must account for all accepted decisions, resolved findings and full checks against the tested revision. Record pending live acceptance separately as #needs-flight and name the branch to test.
+- DoD must account for all accepted decisions, resolved findings and full checks against the tested revision. Report checks actually performed. Merged, DoD-complete work is closed; flight feedback is triaged in batches. Specific live checks are required only by explicit agreement.
 - On the experimental profile, integrate only into its own branch; never automatically merge it into main. DoD approval permits integration. Stop on dirty roots, conflicts or failed checks.
 
 ## Handoffs

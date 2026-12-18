@@ -4,7 +4,7 @@
   a browser, from a server on the Windows DCS machine, readable from any device on the LAN. One
   more standalone service, independent of every other one.** #status/done
   **Accepted and closed 2026-11-16 by the user:** *"RC-1 accepted and done. Mark it closed."*
-  That acceptance cleared the Stage 7 live check (`#needs-flight`) and covers the page changes
+  That acceptance cleared the Stage 7 live check (live check not recorded) and covers the page changes
   merged as `87cbbb9b`. It was run with WSL Python rather than the Windows venv the README
   describes. Low-risk security finding [[RC-B1]] stays open in the backlog. Filed 2026-11-16 by user direction. **Planning started 2026-11-16 on `feature/raster-chart-viewer`**; plan:
   `plans/raster-chart-viewer/plan.md`.
@@ -26,7 +26,7 @@
     difference, since the service reads only installed files.
 
   Record the result (which terrains/tiers looked right, which didn't, and the warm-up timing) on
-  this entry, and clear `#needs-flight` once flown — naming which sortie/session cleared it.
+  this entry, and clear live check not recorded once flown — naming which sortie/session cleared it.
 
   **Acceptance card:** https://claude.ai/artifact/21AkKixYQcXaLDKfnbRSvN (source:
   `docs/acceptance/2026-11-16-raster-chart-viewer-rc1-stage7-sortie.md`).

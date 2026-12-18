@@ -2,7 +2,7 @@
 
 - [x] **MI-8 — The pilot's brief as a LAN page: a condensed, relevance-filtered brief beside the
   mission's own briefing images, served by the MI service the way the chart viewer serves its
-  charts.** #status/done #needs-flight Opened 2026-12-08 from `/explore the prose section and what
+  charts.** #status/done live check not recorded Opened 2026-12-08 from `/explore the prose section and what
   is relevant in briefing`, after a story-heavy CSAR mission's MI-7 brief came out padded with
   world news and missing the actual task. Branch `feature/mi-brief-prose` (based on
   `fix/briefing-give-up-timer`). Explore notes, with every decision in the user's words:
@@ -28,7 +28,7 @@
 
   **Merge hash:** `e6a9ee2a` (2026-12-08).
 
-  **Live acceptance: PENDING (live), carries `#needs-flight`.** Acceptance card:
+  **Live acceptance: PENDING (live), carries live check not recorded.** Acceptance card:
   https://claude.ai/artifact/EBo7zEnVipKs6zrisrZWjW (source `docs/acceptance/
   2026-12-08-mi8-brief-prose-card.md`/`.html`), naming `main` and
   `bash run-scripts/run-mission-interpreter.sh`. Not yet flown with a real mission and a live
@@ -43,7 +43,7 @@
   identification/territory-aware consumer's design space by giving it one worked example — a
   constraint for that future work to respect, not a reason to replan it now. No other MI milestone
   is open; mission-interpreter has no further planned stage beyond this one and MI-7's own
-  `#needs-flight`.
+  live check not recorded.
 
   **Follow-up, 2026-12-08 — brief-page fixes from the first real flight test.** The user's `#needs-
   flight` flight above surfaced nine concrete issues, captured verbatim in
@@ -68,7 +68,7 @@
   (`plans/mi-brief-page-fixes/dod-check.md`) — full `mission-interpreter` suite (346 passed, 5
   skipped), ruff format/check, `mypy --strict` all clean.
 
-  **Live acceptance: still PENDING (live), `#needs-flight` carries forward.** This pass could not
+  **Live acceptance: still PENDING (live), live check not recorded carries forward.** This pass could not
   re-fly the mission; it reproduced the real stored mission's page output directly against the
   current code (read-only replay of `understanding.json`) and confirmed it matches the
   implementation log's own figures exactly, but the condensed-layout readability, the prompt-tweak
@@ -124,7 +124,7 @@
   fresh mission; MI-B7/MI-B8 remain their own open backlog items with their own done-when
   criteria.** The branch's other fixes were each driven by and re-verified against a real flight
   already (acceptance docs above are the user's own verbatim words from those flights) — unusually
-  far along for this gate. Batches with MI-8's own still-open `#needs-flight` items; one sortie on
+  far along for this gate. Batches with MI-8's own still-open live check not recorded items; one sortie on
   `main` can clear several at once. See "Acceptance Boundary" in `dod-check.md`.
 
   **Merge hash:** `d26e6baa` (2026-12-09).

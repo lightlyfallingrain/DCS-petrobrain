@@ -8,7 +8,7 @@ description: Integrate a completed feature into experiment/lean-agents only.
 - Require a clean integration checkout and feature worktree. Stop on user changes or ambiguous conflicts.
 - Merge with `git merge --no-ff <feature-branch>` in the integration checkout.
 - If the merged tree differs from the DoD-tested tree, run affected full checks before pushing. If checks fail, stop; do not push or remove worktrees.
-- Ensure pending DCS acceptance is marked #needs-flight and the test card names the experimental branch.
+- Close merged scope; do not create a flight-test queue. Record only explicitly agreed live checks.
 - Push only `git push origin experiment/lean-agents` from its checkout.
 - After verifying integration and the feature tip, remove clean harvested worktrees without force and remove only merged feature branches.
 

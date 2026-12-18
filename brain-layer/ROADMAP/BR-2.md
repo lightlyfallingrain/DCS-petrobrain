@@ -53,7 +53,7 @@
   Four user decisions (U1–U4) open. Status stays open until implemented.
 
   **Stages 0–3 merged 2026-11-13 (`feature/brain-tool-calls`, merge commit `e804b686`, DoD-PASSED,
-  `#needs-flight`). Status stays open — this milestone is not done.**
+  live check not recorded). Status stays open — this milestone is not done.**
 
   **What shipped.** The tool loop end to end, on real `qwen3:4b-instruct-2507-q4_K_M` behind
   native `/api/chat` `tools` (Stage 0's own measured pick). Addressed utterances
@@ -113,12 +113,12 @@
   (`remember_location` + closing `[[BL-B79]]`'s live path), Stage 7 (fly and tune the three
   tunables, and remove BR-1's now-unreachable classify/discriminate prompts if U1 holds up).
 
-  **`#needs-flight`.** Nothing in this batch has talked to a live Ollama from body-layer end to
+  **live check not recorded.** Nothing in this batch has talked to a live Ollama from body-layer end to
   end (Stage 0's probe did, standalone, against the real tool-loop prompts but not through body's
   own escalate/poll wire) — and BR-1 itself has never flown. Test card:
   `docs/acceptance/2026-11-13-br2-brain-tool-calls-sortie.md`.
 
-  **First partial flight 2026-11-16 — still `#needs-flight`.** One utterance reached the tool loop
+  **First partial flight 2026-11-16 — still live check not recorded.** One utterance reached the tool loop
   ("what do you see on the left": asked "which one" over two contacts on the right, reading tool
   summaries aloud with raw `OP_*` codes); two more went to BR-1's decider by launch default.
   Captured and explored: `docs/acceptance/2026-11-16-br2-brain-sortie-feedback.md`.

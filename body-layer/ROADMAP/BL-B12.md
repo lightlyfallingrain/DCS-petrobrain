@@ -1,6 +1,6 @@
 # BL-B12 — Coalition/IFF for contact reports
 
-- [x] **BL-B12 — Coalition/IFF for contact reports — inferred not omniscient.** #status/done #needs-flight
+- [x] **BL-B12 — Coalition/IFF for contact reports — inferred not omniscient.** #status/done live check not recorded
 
   **Opened 2026-12-16 by the user** (*"open it, start with /explore"*), branch
   `feature/bl-b12-iff`. Explore complete: `plans/bl-b12-iff/explore-notes.md` (three rounds,
@@ -42,7 +42,7 @@
   (neutral always), and "Update, <what> <where> is <IFF>." on a change. Self-reviewed (non-agentic
   mode); performance measured and mitigated (17 ms/poll at 150 contacts); security APPROVED.
 
-  `#needs-flight`: card https://claude.ai/artifact/BPJVV4mGDNG4PRhjGYuHcL (source
+  live check not recorded: card https://claude.ai/artifact/BPJVV4mGDNG4PRhjGYuHcL (source
   `docs/acceptance/2026-12-16-bl-b12-iff-card.md`), fly from `main`, ground start.
 
   **Second batch done 2026-12-16** (`feature/bl-b12-iff`, merged `8d6e9c4b`; Stages 3, 7, 8, 9 and

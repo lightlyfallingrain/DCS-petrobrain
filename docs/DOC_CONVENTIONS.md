@@ -1,5 +1,7 @@
 # Documentation conventions: split roadmaps/backlogs, IDs, Obsidian
 
+Lean experiment: mark merged, DoD-complete scope done; do not create a routine `#needs-flight` queue. Existing IDs remain resolvable. Flight/use feedback is triaged as new observations. Specific live checks only by explicit agreement. Keep active entries compact; Git is the history.
+
 How a subproject's `ROADMAP.md`/`BACKLOG.md` gets split into one file per entry, how entries are
 identified and linked, and the one-time Obsidian setup that makes the result pleasant to browse.
 Full rationale and the decision trail: `plans/obsidian-links-and-tags/plan.md`. This file states
