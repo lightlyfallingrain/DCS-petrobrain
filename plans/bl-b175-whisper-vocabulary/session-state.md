@@ -8,14 +8,13 @@ Branch: `feature/bl-b175-whisper-vocabulary` · worktree `../DCS-petrobrain-bl-b
 |---|---|---|
 | 1 Goal/Arch/Plan align | done, waiting on U1/U2 | alignment.md (goal check + plan check), plan.md |
 | 2 Implement/Debug + review | **done**: Stages 1-3 built, benched, self-reviewed APPROVED | implementation.md, review.md, research/2026-12-18-tiered-prompt-bench.md |
-| 3 Perf + security | not started (next, once for the Stage 1-3 batch) | performance.md, security.md |
+| 3 Perf + security | perf APPROVED — MONITOR; security APPROVED, one low-risk finding awaiting user (U4) | performance.md, security-review.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Segment 3: Performance Reviewer (`.claude/agents/performance-reviewer.md`) then Security deep
-analysis (`.claude/agents/security.md`, Mode 2) over `git diff main...HEAD`. Hand to Security: the
-unbounded `unknown_modes_seen` set (review.md). Stage 4 (letter bench) waits on the user's
-recording (U1) and gets its own pass.
+Waiting on U4. If (C): Implementer caps `unknown_modes_seen` in `audio-adapter/src/server.py` +
+test → Reviewer of the fix → security re-check → Segment 4 (DoD). If (A)/(B): record it in
+security-review.md (B: mint an AA-B id) → Segment 4.
 
 ## User decisions this session
 - Q1/Q2/Q3 of the goal check: recommendations accepted ("continue"), 2026-12-18 — alignment.md "Answers".
@@ -27,7 +26,8 @@ recording (U1) and gets its own pass.
 - U3: *"A"* (2026-12-18) — keep the tiered prompt despite +1 WRONG; false-accepts filed as AA-B9.
 
 ## Open questions for the user
-None.
+- U4 (security, low risk): the unknown-mode set in `_parse_modes` grows without bound. Options
+  A ignore / B backlog / C fix now (recommended) / D stop.
 
 ## Things a resuming session would otherwise get wrong
 - **Tiers must not reorder the prompt.** The 2026-11-18 bench measured reordering as worse (an
