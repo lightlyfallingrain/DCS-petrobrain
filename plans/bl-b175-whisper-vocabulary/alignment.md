@@ -142,3 +142,46 @@ replied *"continue"*, taken as acceptance of all three recommendations:
 - **Q2 → keep all flight clips until the user deletes them**; no automatic retention.
 - **Q3** (main loop's): bench on the ~252 offline recorded clips now; flight clips from
   `--clip-log` refine later. Building does not wait for BL-B171/BL-B174 flights.
+
+## Plan check — 2026-12-18
+
+Performed inline by the main loop (`/non-agentic-workflow`). The same session wrote the plan, so
+this is a self-check, not an independent read.
+
+**Verdict:** ALIGNED
+
+| expectation | stage | status |
+|---|---|---|
+| E1 | 1 | met — bench gate `A_full` vs `D_tiered` before Stage 2, threshold U2, stop-and-ask on failure |
+| E2 | 1 | met — synthetic oversized set: out-of-mode cut first, `prompt_truncated` names in-mode words only |
+| E3 | 1 | met — digits are static vocabulary, never-cut tier, test (d) |
+| E4 | 3 | met — no trigger for legacy tokens, bare words, complete numbers; tested |
+| E5 | 3, 4 | met if U1 = record; otherwise deferred → flight card, `#needs-flight` on [[BL-B175]] |
+| E6 | 3 | met — pass 2 inside `/transcribe`, before the row is queued; "say again" / BL-B174 question only when pass 2 fails |
+| E7 | 1, 2 | met — `flight_handover` has no mode, never cut; the new mode reaches the prompt within one 1.0 s poll (finding 2) |
+| E8 | 1 | met — mode change never touches the `PUT /rules` response; overflow is judged at push time across every mode |
+| E9 | 3 | met — clip log: audio, pass-1 prompt and cut words, modes, `second_pass` with its prompt and transcript; `correlation_id` joins the speech log |
+| E10 | 1 | met — `channel` other than `ics` is a 400; capture still drops radio clips, unchanged |
+
+Open assumptions: all settled in the plan's "Answers to the goal check's open assumptions". The seat
+axis is the one partial: carried on the wire, tiers nothing until the 9K113 commands have a
+category. That deferral now has its home: a line added to [[BL-B173]]'s open question.
+
+### Findings
+
+1. **No reordering, by design.** Lens: world truth (measured). The goal check's B said "ordered by
+   mode". The plan keeps the prompt order and uses mode only to choose what gets cut. Grounded in the
+   2026-11-18 bench: reordering alone added a wrong command. This serves E1. In the cockpit, the
+   pilot notices no change.
+2. **One-poll lag after a handover.** Lens: the non-obvious case. Vignette: the pilot says "you have
+   controls", then "fly heading two seven zero" within a second, on an over-budget rule set where
+   flight words were cut while not flying. The heading command could be decoded with the old
+   prompt. Today nothing is cut, so this costs nothing. If it ever bites, the fix is for body-layer
+   to push the mode at the handover itself. Not a Stage now.
+3. **Pass 2 overrides a complete pass-1 letter match.** Lens: purpose. Correct: pass 1 has no
+   letters in its prompt, so its letters are the weaker guess. Pass 2 is used only when it matches
+   the same rule completely.
+
+### Questions for the user
+
+None beyond the plan's U1 and U2.
