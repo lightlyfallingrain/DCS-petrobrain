@@ -56,7 +56,7 @@ Per-layer design docs (status: draft/provisional): `docs/concept/WORLD_MODEL_BUI
 ## Priority order
 
 **Read `todo/todo/X-T33.md` first (2026-12-18):** X-T32 (voice command recognition) → BL-17
-(in-code commands to Lua rules, incl. BL-B160) → BR-2 on the Lua rules → X-T29; BL-B144 hover
+(in-code commands to Lua rules; BL-B160 rejected 2026-12-18) → BR-2 on the Lua rules → X-T29; BL-B144 hover
 commands as Lua rules and WB-1 on Windows run in parallel when the user picks them.
 
 **The user's earlier standing priority order lives in `todo/todo/X-T29.md`** (given 2026-11-17,

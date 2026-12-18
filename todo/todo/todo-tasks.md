@@ -32,7 +32,7 @@ send every session to this file for User priority tasks — so the priority item
 on the index without opening anything.
 
 - [[X-T33]] — **Standing priority order, 2026-12-18 — read first.** X-T32 (command recognition) →
-  BL-17 Lua rules incl. BL-B160 → BR-2 on the Lua rules → X-T29. In parallel when the user picks:
+  BL-17 Lua rules (BL-B160 rejected) → BR-2 on the Lua rules → X-T29. In parallel when the user picks:
   BL-B144 hover commands as Lua rules, WB-1 on Windows
 - [[X-T32]] — **Current priorities, 2026-12-17 — step 1 of X-T33.** Voice commands without "say again"
   loops: BL-B174 (next; brain template pick) → BL-B175 (whisper vocabulary; clip logging first) → BL-B172 (boresight). BL-B130, BL-B171 done.

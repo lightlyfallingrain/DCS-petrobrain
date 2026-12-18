@@ -193,7 +193,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B153]] — "Launch": Petrovich presses the operator's launch button; a testing aid that became a required command (done, flown)
 - [[BL-B154]] — Mode 1: one flight law from the required changes, instead of a stack of rules (done, merged 48a1ba50, #needs-flight)
 - [[BL-B155]] — Say a location aloud as a snail reference (Petrovich and the player, voice recognition), later stage
-- [[BL-B160]] — Seat-change sequences as a Lua rule that checks who has the controls (a seat change while he flew lost the aircraft, BL-B154 card 12)
+- [[BL-B160]] — Seat-change sequences as a Lua rule that checks who has the controls (a seat change while he flew lost the aircraft, BL-B154 card 12) — REJECTED 2026-12-18 (user); rule half done by BL-B161, trace points at DCS/write path
 - [[BL-B162]] — Remove the one flight law's stage on/off switches (BL-B154 U117, after the merge)
 - [[BL-B163]] — "Hostile" for enemy fighters, once aircraft have an identification class (deferred from BL-B12 Stage 7)
 - [[BL-B164]] — Score IFF verdicts against DCS truth in the belief/truth log (deferred from BL-B12 Stage 5; needs coalition in the detection trace)
