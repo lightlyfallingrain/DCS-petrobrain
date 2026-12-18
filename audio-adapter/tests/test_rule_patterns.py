@@ -22,6 +22,7 @@ from rule_patterns import (
     WordSetElement,
     compile_rules,
     generate_samples,
+    has_letter_slot,
     match_pattern,
     match_pattern_with_ratio,
     match_rule_with_ratio,
@@ -1312,30 +1313,67 @@ class TestRuleAnchorWordsAndRegistrySwap:
 
 class TestCachedRulePromptProvider:
     """`[[BL-17]]` D15 item 2 -- the prompt builder is only called again
-    when `registry.version` changes."""
+    when `registry.version` changes, or (`[[BL-B175]]`) Petrovich's modes."""
+
+    @staticmethod
+    def _provider(
+        registry: RuleRegistry,
+    ) -> tuple[CachedRulePromptProvider, list[tuple[str, ...]]]:
+        calls: list[tuple[str, ...]] = []
+
+        def build(rules: tuple[CompiledRule, ...], modes: frozenset[str]) -> str:
+            calls.append(tuple(sorted(modes)))
+            return (
+                "PROMPT:"
+                + ",".join(r.id for r in rules)
+                + ":"
+                + ",".join(sorted(modes))
+            )
+
+        return CachedRulePromptProvider(registry, build), calls
 
     def test_caches_until_version_changes(self) -> None:
         registry = RuleRegistry()
-        calls: list[list[str]] = []
-
-        def build(extra_words: list[str]) -> str:
-            calls.append(extra_words)
-            return "PROMPT:" + ",".join(extra_words)
-
-        provider = CachedRulePromptProvider(registry, build)
-        assert provider() == "PROMPT:"
-        assert provider() == "PROMPT:"
+        provider, calls = self._provider(registry)
+        assert provider() == "PROMPT::"
+        assert provider() == "PROMPT::"
         assert len(calls) == 1
 
         scan_rule = _rule("scan_rule", "scan <degrees:angle>")
         registry.swap((scan_rule,), "v2")
-        assert provider() == "PROMPT:scan"
+        assert provider() == "PROMPT:scan_rule:"
         assert len(calls) == 2
 
         # Calling again with the same (now non-empty) version is still
         # cached.
-        assert provider() == "PROMPT:scan"
+        assert provider() == "PROMPT:scan_rule:"
         assert len(calls) == 2
+
+    def test_rebuilds_when_modes_change(self) -> None:
+        registry = RuleRegistry()
+        provider, calls = self._provider(registry)
+        provider()
+        registry.modes = frozenset({"flying"})
+        assert provider() == "PROMPT::flying"
+        assert provider() == "PROMPT::flying"
+        registry.modes = frozenset()
+        assert provider() == "PROMPT::"
+        assert calls == [(), ("flying",), ()]
+
+
+class TestLetterSlots:
+    """`[[BL-B175]]` -- letters leave the first pass; a rule with letters is
+    known so it can get its own second pass."""
+
+    def test_rule_words_without_letters(self) -> None:
+        snail = _rule("snail", "set mark snail <a:IRSA> [<b:IRSA>]")
+        words = rule_words(snail, letters=False)
+        assert words == ["set", "mark", "snail"]
+        assert "foxtrot" in rule_words(snail)
+
+    def test_has_letter_slot(self) -> None:
+        assert has_letter_slot(_rule("snail", "snail [<b:IRSA>]"))
+        assert not has_letter_slot(_rule("turn", "turn <direction:left|right>"))
 
 
 class TestNamedWordSetIrsa:

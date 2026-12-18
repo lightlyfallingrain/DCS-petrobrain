@@ -232,6 +232,9 @@ further structure. BL-B172 (next in X-T32) is unaffected.
 
 ### Decisions Requiring User Input
 
+**Answered 2026-12-18 (user, verbatim):** *"U1 - ok / U2 - ok"* — both recommendations accepted:
+the user records the letter set before DoD; Stage 1's line is no new WRONG and ok ≥ `A_full`.
+
 - **U1: How is "letters heard better" (E5) measured?** No recorded clip has letters. Recommend:
   you record a small set with `tools/record_corpus.py --phrases-file` (~8 snail phrases × 4 takes,
   about 10 minutes, on the Mac), before DoD. Alternative: ship on unit tests and let `--clip-log`

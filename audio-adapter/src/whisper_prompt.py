@@ -18,28 +18,32 @@ Two pieces:
   vendored here). The 252-clip bench on 2026-12-17 agreed with the count:
   fitting under it recovered the dropped "scan" bias
   (`plans/whisper-prompt-cap/debug.md`).
-- `fit_prompt` builds the prompt and, when it is over budget, leaves out
-  `EXPENDABLE_WORDS` (the IRSA alphabet -- general English whisper already
-  knows) most-tokens-first until it fits. If it is still over budget with all
-  of them gone, the prompt is returned whole and `truncated` names the words
-  whisper will drop from the front, so the caller can fail loud.
+- `fit_prompt` builds the first-pass prompt for Petrovich's current modes
+  and, when it is over budget, cuts the words only out-of-mode rules use,
+  most-tokens-first. If it is still over budget, the prompt is returned
+  whole and `truncated` names the words whisper will drop from the front;
+  `worst_overflow` judges that over every mode at `PUT /rules`, so the
+  caller can fail loud.
 
 User decision, 2026-12-17 (BL-B130, U1): count real tokens, warn loudly, and
-let the IRSA alphabet go first so command words stay in.
+let the IRSA alphabet go first so command words stay in. Superseded in part
+by `[[BL-B175]]` (2026-12-17): the alphabet leaves the first pass entirely
+and gets a targeted second pass; out-of-mode rule words are what is cut.
 """
 
 from __future__ import annotations
 
+import itertools
 import logging
 import re
 import struct
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Final
 
-from rule_patterns import NAMED_WORD_SETS
-from vocabulary import to_prompt
+from rule_patterns import CompiledRule, rule_words
+from vocabulary import recognised_words, to_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -52,11 +56,9 @@ WHISPER_PROMPT_TOKEN_CAP: Final = 224
 #: a few tokens of margin keeps a one-off difference from costing a word.
 PROMPT_TOKEN_BUDGET: Final = WHISPER_PROMPT_TOKEN_CAP - 4
 
-#: Words left out of the prompt first when it is over budget. The IRSA
-#: alphabet: ordinary English words whisper hears without a bias, and the
-#: bulk of the 2026-12-17 overflow (foxtrot/juliett/november/... are 3
-#: tokens each).
-EXPENDABLE_WORDS: Final[tuple[str, ...]] = tuple(w for w, _ in NAMED_WORD_SETS["irsa"])
+#: The words that are never cut: every word the hand-written vocabulary
+#: recognises (`vocabulary.recognised_words()`), digits 0-9 included.
+_STATIC_WORDS: Final[frozenset[str]] = frozenset(recognised_words())
 
 #: whisper.cpp's pre-split pattern (`whisper.cpp`, `tokenize()`), with the
 #: POSIX classes written out for Python's `re`.
@@ -138,29 +140,50 @@ class PromptFit:
 
     prompt: str
     tokens: int
-    #: Expendable words left out to make it fit, in the order removed.
+    #: Out-of-mode rule words left out to make it fit, in the order removed.
     removed: tuple[str, ...]
     #: Words whisper will still drop from the front -- empty when it fits.
     truncated: tuple[str, ...]
+    #: The modes this prompt was fitted for.
+    modes: frozenset[str] = frozenset()
+
+
+def _lower_words(words: Iterable[str]) -> list[str]:
+    return [found for word in words for found in re.findall(r"[a-z']+", word.lower())]
 
 
 def fit_prompt(
-    extra_words: Iterable[str],
+    rules: Sequence[CompiledRule],
+    modes: frozenset[str],
     counter: WhisperTokenCounter,
     budget: int = PROMPT_TOKEN_BUDGET,
 ) -> PromptFit:
-    """`vocabulary.to_prompt(extra_words)`, made to fit `budget` tokens."""
-    extra = list(extra_words)
+    """The first-pass prompt for `rules` in `modes`, made to fit `budget`.
+
+    `[[BL-B175]]`: the spelling alphabet is never in it (letters get their
+    own second pass). Word order is always `to_prompt`'s -- the 2026-11-18
+    bench measured reordering as worse (`research/2026-11-18-state-hint-
+    bench.md`) -- so tiers only decide what is cut when over budget: first
+    the words only out-of-mode rules use (most tokens first); never the
+    framing, the static vocabulary (digits included), or a word any in-mode
+    or modeless rule uses. Over budget with nothing left to cut, `truncated`
+    names what whisper will drop."""
+    extra = [w for rule in rules for w in rule_words(rule, letters=False)]
+    kept = set(_STATIC_WORDS)
+    kept.update(
+        _lower_words(
+            w
+            for rule in rules
+            if rule.mode is None or rule.mode in modes
+            for w in rule_words(rule, letters=False)
+        )
+    )
+    cuttable = [w for w in dict.fromkeys(_lower_words(extra)) if w not in kept]
     removed: list[str] = []
     prompt = to_prompt(extra)
     tokens = counter.count(prompt)
     if tokens > budget:
-        present = set(prompt.lower().rstrip(".").split())
-        candidates = sorted(
-            (w for w in EXPENDABLE_WORDS if w in present),
-            key=lambda w: -counter.count(" " + w),
-        )
-        for word in candidates:
+        for word in sorted(cuttable, key=lambda w: -counter.count(" " + w)):
             removed.append(word)
             prompt = to_prompt(extra, omit=frozenset(removed))
             tokens = counter.count(prompt)
@@ -169,36 +192,67 @@ def fit_prompt(
     truncated: tuple[str, ...] = ()
     if tokens > budget:
         truncated = _front_words_over(prompt, counter, budget)
-    return PromptFit(prompt, tokens, tuple(removed), truncated)
+    return PromptFit(prompt, tokens, tuple(removed), truncated, modes)
+
+
+def worst_overflow(
+    rules: Sequence[CompiledRule],
+    counter: WhisperTokenCounter,
+    budget: int = PROMPT_TOKEN_BUDGET,
+) -> tuple[str, ...]:
+    """Words whisper would drop in *some* mode the rules use -- judged at
+    `PUT /rules`, so the loud "action file error" (`[[BL-B130]]`) reflects
+    the rule files, never a handover in flight (`[[BL-B175]]` E8). Every
+    combination of the modes the rules name is fitted; `KNOWN_MODES` is
+    small, so this is a handful of fits."""
+    used = sorted({rule.mode for rule in rules if rule.mode is not None})
+    dropped: dict[str, None] = {}
+    for subset in itertools.product((False, True), repeat=len(used)):
+        modes = frozenset(m for m, on in zip(used, subset, strict=True) if on)
+        dropped.update(
+            dict.fromkeys(fit_prompt(rules, modes, counter, budget).truncated)
+        )
+    return tuple(dropped)
 
 
 class RulePromptFitter:
     """The `CachedRulePromptProvider` build callable: fits the prompt,
-    logs what fitting cost, and keeps the latest `PromptFit` so `PUT /rules`
-    can report a remaining overflow back to body-layer (fail loud)."""
+    logs what fitting cost, and keeps the latest `PromptFit` for the clip
+    log; `overflow` answers `PUT /rules`'s `prompt_truncated` (fail loud)."""
 
     def __init__(self, counter: WhisperTokenCounter) -> None:
         self._counter = counter
         self.last: PromptFit | None = None
 
-    def __call__(self, extra_words: list[str]) -> str:
-        fit = fit_prompt(extra_words, self._counter)
+    def __call__(self, rules: Sequence[CompiledRule], modes: frozenset[str]) -> str:
+        fit = fit_prompt(rules, modes, self._counter)
         self.last = fit
         if fit.truncated:
             logger.warning(
-                "whisper prompt is %d tokens, over the %d-token budget even "
-                "without the IRSA alphabet -- whisper will drop: %s",
+                "whisper prompt is %d tokens in modes %s, over the %d-token "
+                "budget -- whisper will drop: %s",
                 fit.tokens,
+                sorted(modes),
                 PROMPT_TOKEN_BUDGET,
                 " ".join(fit.truncated),
             )
         elif fit.removed:
             logger.info(
-                "whisper prompt fitted to %d tokens by leaving out: %s",
+                "whisper prompt fitted to %d tokens in modes %s by leaving out: %s",
                 fit.tokens,
+                sorted(modes),
                 " ".join(fit.removed),
             )
         return fit.prompt
+
+    def overflow(self, rules: Sequence[CompiledRule]) -> tuple[str, ...]:
+        return worst_overflow(rules, self._counter)
+
+
+def first_pass_prompt(rules: Sequence[CompiledRule], modes: frozenset[str]) -> str:
+    """The unfitted fallback when no whisper model is configured: today's
+    prompt with the spelling alphabet left out."""
+    return to_prompt(w for rule in rules for w in rule_words(rule, letters=False))
 
 
 def _front_words_over(

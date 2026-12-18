@@ -589,7 +589,29 @@ def test_transcribe_keeps_the_clip_with_transcript_match_and_prompt(
     assert row["token"] is not None
     assert row["prompt"] == "scan left right"
     assert row["prompt_removed"] == ["romeo"]
+    assert row["channel"] == "ics"
     assert (clip_log.directory / str(row["wav"])).read_bytes() == b"CLIP-AUDIO"
+
+
+def test_transcribe_on_the_intercom_channel_is_accepted(
+    running_server_with_stt: tuple[TTSAdapterServer, _FakeSTTEngine],
+) -> None:
+    server, _engine = running_server_with_stt
+    status, _ = _post(server, "/transcribe", {"wav_b64": _wav_b64(), "channel": "ics"})
+    assert status == 200
+
+
+def test_transcribe_on_a_channel_with_no_vocabulary_is_a_400(
+    running_server_with_stt: tuple[TTSAdapterServer, _FakeSTTEngine],
+) -> None:
+    """`[[BL-B175]]` A/E10 -- the radio has no vocabulary until wingbrain."""
+    server, engine = running_server_with_stt
+    status, body = _post(
+        server, "/transcribe", {"wav_b64": _wav_b64(), "channel": "radio"}
+    )
+    assert status == 400
+    assert isinstance(body, dict) and "channel" in str(body["error"])
+    assert engine.requested_wav == []
 
 
 def test_transcribe_failure_still_keeps_the_clip(tmp_path: Path) -> None:

@@ -116,6 +116,7 @@ from vocabulary import (
 )
 
 __all__ = [
+    "KNOWN_MODES",
     "NAMED_WORD_SETS",
     "SLOT_TYPES",
     "Alignment",
@@ -138,6 +139,7 @@ __all__ = [
     "continuation_matches",
     "digit_hazards",
     "generate_samples",
+    "has_letter_slot",
     "is_holdable",
     "likely_match",
     "match_pattern",
@@ -1207,6 +1209,13 @@ class CompiledPattern:
     elements: tuple[Element, ...]
 
 
+#: Petrovich's operating modes a rule may belong to and body-layer may
+#: report (`[[BL-B175]]` B): `flying` -- he has the controls; `operator` --
+#: he sits in the operator seat (the 9K113 is his). Closed: an unknown mode
+#: on `PUT /rules` is a 400, on the poll it is ignored.
+KNOWN_MODES: Final[frozenset[str]] = frozenset({"flying", "operator"})
+
+
 @dataclass(frozen=True)
 class CompiledRule:
     """`category` (`[[BL-17]]` D16/Stage 3b) rides along on `PUT /rules`'s
@@ -1225,6 +1234,11 @@ class CompiledRule:
     id: str
     patterns: tuple[CompiledPattern, ...]
     category: str = "always"
+    #: The Petrovich mode this rule's command belongs to (`KNOWN_MODES`),
+    #: or `None` for a command that is in mode always. Sent by body-layer
+    #: beside `category` (`[[BL-B175]]` B); read only by the whisper prompt
+    #: fitter, which cuts an out-of-mode rule's words first when over budget.
+    mode: str | None = None
 
     def first_literals(self) -> frozenset[str]:
         """The union of every pattern's own first-literal word (D8,
@@ -2185,19 +2199,35 @@ def _collides_with_free_speech(
     return False
 
 
-def _words_in(elements: tuple[Element, ...]) -> list[str]:
+def _words_in(elements: tuple[Element, ...], letters: bool = True) -> list[str]:
     words: list[str] = []
     for element in elements:
         if isinstance(element, LiteralElement):
             words.append(element.word)
         elif isinstance(element, WordSetElement):
-            words.extend(element.words)
+            if letters or not _is_irsa(element):
+                words.extend(element.words)
         elif isinstance(element, OptionalElement):
-            words.extend(_words_in(element.elements))
+            words.extend(_words_in(element.elements, letters))
     return words
 
 
-def rule_words(rule: CompiledRule) -> list[str]:
+def _has_letters(elements: tuple[Element, ...]) -> bool:
+    for element in elements:
+        if isinstance(element, WordSetElement) and _is_irsa(element):
+            return True
+        if isinstance(element, OptionalElement) and _has_letters(element.elements):
+            return True
+    return False
+
+
+def has_letter_slot(rule: CompiledRule) -> bool:
+    """Any of `rule`'s patterns has an IRSA word set (`[[BL-B175]]` C: such
+    a rule always gets the second whisper pass, prompted with the alphabet)."""
+    return any(_has_letters(pattern.elements) for pattern in rule.patterns)
+
+
+def rule_words(rule: CompiledRule, letters: bool = True) -> list[str]:
     """Every literal/word-set word this rule's pattern can produce --
     what `server.py` adds to the whisper prompt bias (D10) alongside the
     existing vocabulary. A slot's own *value* words are never included,
@@ -2233,10 +2263,15 @@ def rule_words(rule: CompiledRule) -> list[str]:
     unioned (concatenated, duplicates kept, same as a single pattern's
     own word-set alternatives already could repeat) -- a rule with
     several patterns must bias the prompt with every one's own words,
-    not just its first."""
+    not just its first.
+
+    `letters=False` leaves IRSA word sets out: the first whisper pass
+    carries no spelling alphabet; a rule with letters gets its own second
+    pass for them (`[[BL-B175]]`, user 2026-12-17: *"IRSA for second pass
+    is good idea"*)."""
     words: list[str] = []
     for pattern in rule.patterns:
-        words.extend(_words_in(pattern.elements))
+        words.extend(_words_in(pattern.elements, letters))
     return words
 
 
@@ -2260,6 +2295,10 @@ class RuleRegistry:
     rules: tuple[CompiledRule, ...] = ()
     version: str | None = None
     anchor_words: frozenset[str] = frozenset()
+    #: Petrovich's current modes (`KNOWN_MODES`), as body-layer's last
+    #: transcript poll reported them (`[[BL-B175]]` B). Replaced whole,
+    #: never mutated, for the same reason as `rules`.
+    modes: frozenset[str] = frozenset()
 
     def swap(self, rules: tuple[CompiledRule, ...], version: str) -> None:
         """The one state transition `PUT /rules` performs (D8/D15):
@@ -2431,25 +2470,29 @@ class CachedRulePromptProvider:
     `build_prompt` is injected -- `whisper_prompt.RulePromptFitter` (the
     prompt fitted inside whisper's 224-token budget, `[[BL-B130]]`) when a
     whisper model is configured, plain `vocabulary.to_prompt` otherwise;
-    this class owns only the version-keyed caching, so it is testable with
-    a plain call-count spy rather than needing a live server."""
+    this class owns only the caching, so it is testable with a plain
+    call-count spy rather than needing a live server.
+
+    Keyed by `(version, modes)` (`[[BL-B175]]` B): a handover changes which
+    rule words may be cut when over budget. Version and modes are read
+    before the rules, so a push landing mid-build is rebuilt on the next
+    call rather than cached under the new key."""
 
     def __init__(
-        self, registry: RuleRegistry, build_prompt: Callable[[list[str]], str]
+        self,
+        registry: RuleRegistry,
+        build_prompt: Callable[[tuple[CompiledRule, ...], frozenset[str]], str],
     ) -> None:
         self._registry = registry
         self._build_prompt = build_prompt
         self._initialized = False
-        self._cached_version: str | None = None
+        self._cached_key: tuple[str | None, frozenset[str]] = (None, frozenset())
         self._cached_prompt = ""
 
     def __call__(self) -> str:
-        version = self._registry.version
-        if not self._initialized or version != self._cached_version:
-            extra_words = [
-                word for rule in self._registry.rules for word in rule_words(rule)
-            ]
-            self._cached_prompt = self._build_prompt(extra_words)
-            self._cached_version = version
+        key = (self._registry.version, self._registry.modes)
+        if not self._initialized or key != self._cached_key:
+            self._cached_prompt = self._build_prompt(self._registry.rules, key[1])
+            self._cached_key = key
             self._initialized = True
         return self._cached_prompt
