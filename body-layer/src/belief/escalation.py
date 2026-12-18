@@ -71,7 +71,7 @@ from belief.utterance import PartialParse, PlayerUtterance
 #: `confirm` stay exactly as they were for the BR-1 decider's own replies
 #: -- nothing in BR-2 removes them.
 BrainReplyKind = Literal[
-    "pick", "ask", "confirm", "unable", "tool_call", "answer", "command"
+    "pick", "ask", "confirm", "unable", "tool_call", "answer", "command", "template"
 ]
 
 
@@ -118,6 +118,9 @@ class BrainReply:
     refs: tuple[str, ...] | None = None
     target: str | None = None
     slots: dict[str, object] | None = None
+    #: `[[BL-B174]]` -- a `template` reply's chosen candidate id, `None`
+    #: when the model chose none.
+    choice: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,11 +147,14 @@ class EscalationPayload:
     partial_parse: PartialParse
     situational_header: dict[str, object]
     awaiting_reply_to: str | None = None
-    mode: Literal["addressed", "unaddressed"] = "unaddressed"
+    mode: Literal["addressed", "unaddressed", "template_pick"] = "unaddressed"
     round: int = 0
     steps: tuple[dict[str, object], ...] = ()
     tools: tuple[dict[str, object], ...] = ()
     commands: tuple[dict[str, object], ...] = ()
+    #: `[[BL-B174]]` -- `mode="template_pick"` only: `{"id", "line"}` per
+    #: offered command line (`belief.template_pick.offered_on_wire`).
+    candidates: tuple[dict[str, object], ...] = ()
 
 
 class BrainClient(Protocol):

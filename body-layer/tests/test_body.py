@@ -34,6 +34,7 @@ from belief.atgm_run import AtgmRunState
 from belief.attack_run import AttackRunState
 from belief.attention import AttentionArea
 from belief.audio_client import AudioAdapterError
+from belief.brain_client import BrainLayerClient
 from belief.contacts import ContactStore
 from belief.crew_console import CONFIG_ERROR_LINE, CrewConsole
 from belief.effector_engine import (
@@ -7164,6 +7165,98 @@ def test_air_start_then_land_then_takeoff_fires_takeoff_once(tmp_path: Path) -> 
         assert aircraft_client.cockpit_switch_writes.count(write) == 1, (
             aircraft_client.cockpit_switch_writes
         )
+
+
+def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -> None:
+    """`[[BL-B174]]` (user, 2026-12-18): *"Load small model on take off. ...
+    For air-start missions, no special rules."* An air start asks nothing;
+    a real ground->air transition afterwards asks the brain once."""
+    db_path = tmp_path / "region.sqlite"
+    conn = open_for_build(db_path)
+    conn.close()
+
+    telemetry = _console_telemetry_dict()
+    telemetry["altitude_agl_m"] = 5.0
+    sim_t = 50.0
+    telemetry["dcs_model_time_s"] = sim_t
+
+    aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
+    aircraft_client.raw_args = _MISSION_START_RAW_ARGS
+    runner = _settled_mission_start_runner(aircraft_client)
+    brain = BrainLayerClient(base_url="http://127.0.0.1:9")
+    warmed: list[float] = []
+    brain.warm_up = lambda: warmed.append(time.monotonic())  # type: ignore[method-assign]
+    crew_console = CrewConsole(
+        store=runner.store, tasks=runner.tasks, brain_client=brain
+    )
+    effector_sequences, effector_registry = (
+        _effector_config_with_mission_start_sequences()
+    )
+
+    stop_event = threading.Event()
+    poll_thread = threading.Thread(
+        target=_run_crew_text_poll_loop,
+        args=(
+            runner,
+            crew_console,
+            aircraft_client,
+            "Syria",
+            db_path,
+            0.01,
+            stop_event,
+        ),
+        kwargs={
+            "effector_sequences": effector_sequences,
+            "effector_registry": effector_registry,
+        },
+    )
+    poll_thread.start()
+    try:
+        deadline = time.monotonic() + 5.0
+        while runner.last_t_sim is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert runner.last_t_sim is not None
+
+        # Air start: no warm-up.
+        sim_t = 0.5
+        telemetry["dcs_model_time_s"] = sim_t
+        telemetry["altitude_agl_m"] = 500.0
+        aircraft_client.mission_start_sequence = 2
+        deadline = time.monotonic() + 5.0
+        while (
+            _MISSION_START_IN_AIR_WRITE not in aircraft_client.cockpit_switch_writes
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.01)
+        assert _MISSION_START_IN_AIR_WRITE in aircraft_client.cockpit_switch_writes
+        for _ in range(5):
+            time.sleep(0.02)
+        assert warmed == [], "an air start must not ask for a warm-up"
+
+        # Land, then take off for real.
+        telemetry["altitude_agl_m"] = 5.0
+        sim_t += 1.0
+        telemetry["dcs_model_time_s"] = sim_t
+        deadline = time.monotonic() + 5.0
+        while not crew_console.on_ground and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert crew_console.on_ground is True
+        assert warmed == []
+
+        telemetry["altitude_agl_m"] = 500.0
+        sim_t += 1.0
+        telemetry["dcs_model_time_s"] = sim_t
+        deadline = time.monotonic() + 5.0
+        while not warmed and time.monotonic() < deadline:
+            time.sleep(0.01)
+        for _ in range(5):
+            time.sleep(0.02)
+    finally:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+
+    assert not poll_thread.is_alive()
+    assert len(warmed) == 1
 
 
 def test_body_layer_start_mid_mission_fires_neither_mission_start_trigger(

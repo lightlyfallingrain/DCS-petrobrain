@@ -529,6 +529,12 @@ flight.
   - Why: it follows A4 (the pilot picks fast or slow by how he speaks) and A10 (avoid unnecessary
     model calls).
   - Effect: supersedes inbound-speech Decision 4 REVISED AGAIN's implicit second route.
+  - **U1 REVISED for voice by `[[BL-B174]]` (2026-12-18).** A voice clip that audio-adapter could
+    not place but for which it offers step-4 template lines goes to the brain's small model as a
+    *template pick* (choose one offered line or none), not "say again" — user: verb-lost garbles act
+    too (*"yes"*, `plans/bl-b174-brain-template-pick/alignment.md`). Typed lines and clips with no
+    candidates keep U1 as written. The pick never writes a value and runs in its own brain-layer
+    job slot (`plans/bl-b174-brain-template-pick/plan.md` C1/D2/D5).
 - **U2: weapons and sight commands in free speech.** A2 says "read back and do". A1 says weapons
   employment is unlikely, and the pilot owns weapon deployment.
   - **Recommend** excluding `engage`, `disengage`, `weapons_armed`, `weapons_safe`, `observ_on`,

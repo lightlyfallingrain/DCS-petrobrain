@@ -67,6 +67,7 @@ import concurrent.futures
 import json
 import logging
 import threading
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import TracebackType
 from typing import Any, Self
@@ -74,6 +75,7 @@ from urllib.parse import urlparse
 
 from decider import Decider
 from job import Job, JobSlot, ReplyQueue
+from template_pick import PICK_DECIDE_TIMEOUT_S, TEMPLATE_PICK_MODE, StubTemplatePicker
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +90,8 @@ DEFAULT_PORT = 7796
 _ESCALATE_PATH = "/escalate"
 _REPLIES_POLL_PATH = "/replies/poll"
 _HEALTH_PATH = "/health"
+#: `[[BL-B174]]`: body-layer asks for the pick model to be loaded at take-off.
+_WARM_UP_PATH = "/warm_up"
 
 #: Bounds one `Decider.decide()` call (module docstring's "`Decider.decide()`
 #: runs under its own bounded timeout"). Generous relative to `OllamaDecider`'s
@@ -160,7 +164,21 @@ def _make_handler(
     job_slot: JobSlot,
     reply_queue: ReplyQueue,
     decide_timeout_s: float,
+    picker: Decider,
+    pick_slot: JobSlot,
+    warm_up: Callable[[], None] | None = None,
 ) -> type[BaseHTTPRequestHandler]:
+    # At most one warm-up runs at a time; a request during one is a no-op.
+    warming = threading.Lock()
+
+    def _run_warm_up(run: Callable[[], None]) -> None:
+        try:
+            run()
+        except Exception:  # a warm-up must never end in a noisy thread death
+            logger.warning("warm-up failed", exc_info=True)
+        finally:
+            warming.release()
+
     class BrainRequestHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             path = urlparse(self.path).path
@@ -176,6 +194,9 @@ def _make_handler(
             path = urlparse(self.path).path
             if path == _ESCALATE_PATH:
                 self._handle_escalate()
+                return
+            if path == _WARM_UP_PATH:
+                self._handle_warm_up()
                 return
             self._respond_json(404, {"error": f"not found: {path}"})
 
@@ -215,6 +236,19 @@ def _make_handler(
                 return None
             return self.rfile.read(length) if length > 0 else b""
 
+        def _handle_warm_up(self) -> None:
+            """`[[BL-B174]]`: load the pick model in the background and
+            answer 202 at once. The body is ignored (but read, bounded, so
+            the connection stays clean). No warm-up configured (stub
+            picker) or one already running: still 202, nothing started."""
+            if self._read_body() is None:
+                return
+            if warm_up is not None and warming.acquire(blocking=False):
+                threading.Thread(
+                    target=_run_warm_up, args=(warm_up,), daemon=True
+                ).start()
+            self._respond_json(202, {"ok": True})
+
         def _handle_escalate(self) -> None:
             raw_body = self._read_body()
             if raw_body is None:
@@ -236,16 +270,22 @@ def _make_handler(
                 return
 
             job = Job(utterance_id=utterance_id, payload=data)
-            generation = job_slot.submit(job)
+            # `[[BL-B174]]` D5: a step-4 pick has its own slot and decider,
+            # so it never supersedes (or is superseded by) a brain turn.
+            if data.get("mode") == TEMPLATE_PICK_MODE:
+                run_decider, slot, timeout_s = picker, pick_slot, PICK_DECIDE_TIMEOUT_S
+            else:
+                run_decider, slot, timeout_s = decider, job_slot, decide_timeout_s
+            generation = slot.submit(job)
             worker = threading.Thread(
                 target=_run_job,
                 args=(
-                    decider,
+                    run_decider,
                     job,
                     generation,
-                    job_slot,
+                    slot,
                     reply_queue,
-                    decide_timeout_s,
+                    timeout_s,
                 ),
                 daemon=True,
             )
@@ -281,8 +321,13 @@ class BrainLayerServer:
         job_slot: JobSlot | None = None,
         reply_queue: ReplyQueue | None = None,
         decide_timeout_s: float = DEFAULT_DECIDE_TIMEOUT_S,
+        picker: Decider | None = None,
+        warm_up: Callable[[], None] | None = None,
     ) -> None:
         self._decider = decider
+        self._warm_up = warm_up
+        self._picker: Decider = picker if picker is not None else StubTemplatePicker()
+        self._pick_slot = JobSlot()
         self._host = host
         self._port = port
         self._job_slot = job_slot if job_slot is not None else JobSlot()
@@ -318,6 +363,9 @@ class BrainLayerServer:
                 self._job_slot,
                 self._reply_queue,
                 self._decide_timeout_s,
+                self._picker,
+                self._pick_slot,
+                self._warm_up,
             ),
         )
         logger.info("brain-layer listening on %s:%d", self._host, self.port)

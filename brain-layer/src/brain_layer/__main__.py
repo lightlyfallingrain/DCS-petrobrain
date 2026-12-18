@@ -31,6 +31,12 @@ from server import (
     DEFAULT_PORT,
     BrainLayerServer,
 )
+from template_pick import (
+    PICK_KEEP_ALIVE,
+    PICK_TIMEOUT_S,
+    StubTemplatePicker,
+    TemplatePicker,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +69,20 @@ def _build_decider(args: argparse.Namespace) -> Decider:
             exc_info=True,
         )
     return decider
+
+
+def _build_picker(args: argparse.Namespace) -> StubTemplatePicker | TemplatePicker:
+    """`[[BL-B174]]` step 4: the real picker whenever a real decider runs
+    (it shares the model and the daemon), the stub otherwise. No warm-up
+    here: body-layer asks for one at take-off (`POST /warm_up`), because
+    on the ground the larger mission-interpreter model may need the memory
+    and Ollama would swap the two (user, 2026-12-18)."""
+    if args.decider == "stub":
+        return StubTemplatePicker()
+    client = OllamaClient(
+        base_url=args.ollama_url, timeout_s=PICK_TIMEOUT_S, keep_alive=PICK_KEEP_ALIVE
+    )
+    return TemplatePicker(model=args.brain_model, ollama_client=client)
 
 
 def main() -> None:
@@ -120,11 +140,14 @@ def main() -> None:
     )
 
     decider = _build_decider(args)
+    picker = _build_picker(args)
     server = BrainLayerServer(
         decider,
         host=args.host,
         port=args.port,
         decide_timeout_s=args.decide_timeout_s,
+        picker=picker,
+        warm_up=picker.warm_up if isinstance(picker, TemplatePicker) else None,
     )
     server.open()
     logger.info(

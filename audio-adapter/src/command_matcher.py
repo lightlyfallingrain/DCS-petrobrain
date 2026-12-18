@@ -577,6 +577,11 @@ class MatchResult:
     #: ask "which one?" instead of a yes/no confirm. Empty for ties on the
     #: exact path, which keep today's confirm.
     alternatives: tuple[Mapping[str, object], ...] = ()
+    #: `[[BL-B174]]` step 4 -- when nothing resolved, no partial and no tie:
+    #: the template lines offered to the brain's small model, each
+    #: `{"id", "line", "token", "slots"[, "partial"]}` (`template_pick`).
+    #: Empty otherwise. For body-layer to post, so no part of equality.
+    pick_candidates: tuple[Mapping[str, object], ...] = field(default=(), compare=False)
 
 
 def opens_with_wake_word(words: list[str]) -> bool:
@@ -1382,13 +1387,17 @@ def _keys(words: Sequence[str]) -> str:
     return "".join(sound_key(w) for w in words)
 
 
-def _sound_score(heard: Sequence[str], template: Sequence[str]) -> float:
+def _sound_score(
+    heard: Sequence[str], template: Sequence[str], require_anchor: bool = True
+) -> float:
     """Word-aligned: equal words count 1; any other aligned stretch counts its
     sound-key ratio per template word when >= `_WORD_REPAIR_FLOOR`. Zero
     unless a non-number word was heard exactly -- what keeps "fly heading
     seven zero" from scoring as a scan (whole-phrase sound alone did, 0.65)
     and "you can" from "full scan" (a sound-alike anchor "can"/"scan" let
-    it through at 0.67)."""
+    it through at 0.67). `[[BL-B174]]`'s step 4 drops the anchor
+    (`require_anchor=False`): there the score only ranks what the model is
+    offered, and the model decides."""
     matcher = difflib.SequenceMatcher(None, list(heard), list(template), autojunk=False)
     score = 0.0
     anchored = False
@@ -1404,7 +1413,7 @@ def _sound_score(heard: Sequence[str], template: Sequence[str]) -> float:
             ).ratio()
             if ratio >= _WORD_REPAIR_FLOOR:
                 score += ratio * (j2 - j1)
-    if not anchored:
+    if require_anchor and not anchored:
         return 0.0
     return score / max(len(heard), len(template))
 
@@ -1448,7 +1457,9 @@ class SoundCandidate:
     token: str | None
 
 
-def rank_sound_candidates(words: Sequence[str]) -> list[SoundCandidate]:
+def rank_sound_candidates(
+    words: Sequence[str], require_anchor: bool = True
+) -> list[SoundCandidate]:
     """Every template, best first, with its score over `words`."""
     ranked: list[SoundCandidate] = []
     oclock_at = words.index(_OCLOCK) if _OCLOCK in words else None
@@ -1465,10 +1476,10 @@ def rank_sound_candidates(words: Sequence[str]) -> list[SoundCandidate]:
             hours = sorted(h for h in by_hour if h is not None)
             hour = _resolve_hour(hour_word, hours)
             token = by_hour[hour] if hour is not None else None
-            score = _sound_score(heard, template)
+            score = _sound_score(heard, template, require_anchor)
         else:
             token = by_hour[None]
-            score = _sound_score(words, template)
+            score = _sound_score(words, template, require_anchor)
         ranked.append(SoundCandidate(template, score, token))
     ranked.sort(key=lambda c: (-c.score, c.template))
     return ranked
@@ -1548,7 +1559,8 @@ def match_transcript(
 ) -> MatchResult:
     """`_with_repair_fields`, then `[[BL-B171]]`'s phrase-by-sound pass when
     nothing resolved, no rule partial was found, and the clip is not
-    addressed to Petrovich by name."""
+    addressed to Petrovich by name; when that finds nothing either,
+    `[[BL-B174]]`'s step-4 candidates."""
     result = _with_repair_fields(text, rules, anchor_words)
     if (
         result.addressed
@@ -1558,9 +1570,12 @@ def match_transcript(
     ):
         return result
     sound = _sound_phrase_match(text)
-    if sound is None:
-        return result
-    return replace(sound, continuations=result.continuations)
+    if sound is not None:
+        return replace(sound, continuations=result.continuations)
+    # Imported here: `template_pick` builds on this module's sound ranking.
+    from template_pick import build_candidates, to_wire
+
+    return replace(result, pick_candidates=to_wire(build_candidates(text, rules or ())))
 
 
 def _with_repair_fields(

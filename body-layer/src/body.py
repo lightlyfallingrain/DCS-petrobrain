@@ -136,7 +136,7 @@ from typing import Any, Final, Literal, TextIO, cast
 
 import tuning
 from aircraft_client import AircraftLayerClient, AircraftLayerError
-from belief import voice_clarify, voice_repair
+from belief import template_pick, voice_clarify, voice_repair
 from belief.ai_pilot_wheel import (
     CBTM_BREAK_ACTIONS,
     AiPilotWheelGoal,
@@ -6485,6 +6485,63 @@ def _parse_alternatives(raw: object) -> tuple[voice_clarify.Alternative, ...]:
     return tuple(found)
 
 
+def _warm_brain_on_takeoff(crew_console: CrewConsole) -> None:
+    """`[[BL-B174]]`: load the brain's pick model at take-off, not before --
+    on the ground the larger mission-interpreter model may need the memory
+    (user, 2026-12-18: *"Load small model on take off. MI is not needed
+    after that. For air-start missions, no special rules."*). An air start
+    never reaches here (the take-off edge is suppressed for it). Only the
+    HTTP client has a model behind it; the stand-ins have nothing to load."""
+    if isinstance(crew_console.brain_client, BrainLayerClient):
+        crew_console.brain_client.warm_up()
+
+
+def _parse_pick_candidates(raw: object) -> tuple[template_pick.PickCandidate, ...]:
+    """`[[BL-B174]]` -- all or nothing: a pick over a partly malformed list
+    could act on a line nobody offered. A candidate's `partial` must parse
+    too, or the whole list is dropped (an unheard value would otherwise read
+    as heard)."""
+    if (
+        not isinstance(raw, list)
+        or not 1 <= len(raw) <= template_pick.MAX_PICK_CANDIDATES
+    ):
+        return ()
+    found: list[template_pick.PickCandidate] = []
+    ids: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            return ()
+        cid = _short_str(item.get("id"))
+        line = item.get("line")
+        token = _short_str(item.get("token"))
+        slots = item.get("slots")
+        if (
+            cid is None
+            or cid in ids
+            or token is None
+            or not isinstance(line, str)
+            or not 0 < len(line) <= template_pick.MAX_LINE_CHARS
+            or not isinstance(slots, dict)
+            or len(slots) > _REPAIR_MAX_ITEMS
+            or not all(
+                isinstance(k, str) and _is_valid_slot_value(v) for k, v in slots.items()
+            )
+        ):
+            return ()
+        partial: voice_repair.Partial | None = None
+        if "partial" in item:
+            partial = _parse_partial(item["partial"])
+            if partial is None:
+                return ()
+        ids.add(cid)
+        found.append(
+            template_pick.PickCandidate(
+                id=cid, line=line, token=token, slots=dict(slots), partial=partial
+            )
+        )
+    return tuple(found)
+
+
 def _repair_kwargs(item: dict[str, Any]) -> dict[str, Any]:
     """`[[BL-B166]]`'s and `[[BL-B171]]`'s optional `handle_transcript`
     arguments, passed only when the row carries them -- the same "only when
@@ -6502,6 +6559,9 @@ def _repair_kwargs(item: dict[str, Any]) -> dict[str, Any]:
     alternatives = _parse_alternatives(item.get("alternatives"))
     if alternatives:
         kwargs["alternatives"] = alternatives
+    pick_candidates = _parse_pick_candidates(item.get("pick_candidates"))
+    if pick_candidates:
+        kwargs["pick_candidates"] = pick_candidates
     return kwargs
 
 
@@ -7851,6 +7911,7 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.TAKEOFF,
                                 runner.last_t_sim,
                             )
+                            _warm_brain_on_takeoff(crew_console)
                         # `plans/bl15-mission-start/plan-stage2.md` Stage 6
                         # (Co-moving row 10) -- the per-poll briefing
                         # advance, run every poll regardless of whether

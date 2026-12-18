@@ -516,6 +516,12 @@ TARGET_MARK_RADIUS_M = 5000.0
 # source: belief/target_choice.py:TARGET_RANGE_TOLERANCE_FRAC
 TARGET_RANGE_TOLERANCE_FRAC = 0.5
 
+[belief.template_pick]
+# How long Petrovich waits for the brain to pick which command a garbled clip was, before he says "say again" instead.
+# status: agreed-guess | range: 0.5 .. 5.0
+# source: belief/template_pick.py:TEMPLATE_PICK_TIMEOUT_S
+TEMPLATE_PICK_TIMEOUT_S = 1.5
+
 [belief.terrain_ahead]
 # Column half-width across the nose -- the user's own number.
 # status: agreed-guess | range: 0.0 .. 1000.0

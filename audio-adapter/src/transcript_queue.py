@@ -100,6 +100,8 @@ class TranscriptEvent:
     #: `.alternatives`; absent on the wire when unset.
     match_step: str | None = None
     alternatives: tuple[Mapping[str, object], ...] = ()
+    #: `[[BL-B174]]` -- `command_matcher.MatchResult.pick_candidates`.
+    pick_candidates: tuple[Mapping[str, object], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         row = self._base_dict()
@@ -113,6 +115,8 @@ class TranscriptEvent:
             row["match_step"] = self.match_step
         if self.alternatives:
             row["alternatives"] = list(self.alternatives)
+        if self.pick_candidates:
+            row["pick_candidates"] = list(self.pick_candidates)
         return row
 
     def _base_dict(self) -> dict[str, Any]:

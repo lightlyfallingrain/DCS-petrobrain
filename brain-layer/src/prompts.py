@@ -116,6 +116,29 @@ UNABLE
 Use UNABLE unless the pilot's words clearly mean one of the listed commands. Reply with nothing else."""
 
 
+#: `[[BL-B174]]` step 4 (`plans/bl-b174-brain-template-pick/plan.md` D3/D6):
+#: the voice pipeline could not place a clip, and audio-adapter offers a few
+#: command lines built from the clip's own heard words. The model copies one
+#: line or answers NONE; it never writes a value (user answer 2,
+#: 2026-12-18), and brain-layer accepts only an exact copy of an offered
+#: line (`template_pick.parse_pick_reply`). Opens with the same one-line
+#: format instruction BR-1 measured as necessary for small models.
+TEMPLATE_PICK_PROMPT = """Reply with EXACTLY ONE line, nothing else, no explanation.
+
+A pilot in a helicopter flight-simulator game spoke one command on the intercom, and speech recognition garbled it. Decide which of the command lines below the pilot most likely said, judging by how the heard words sound and in what order they come.
+
+Heard: "{transcript}"
+
+Command lines:
+{lines}
+
+Reply with the chosen command line copied exactly as written above, or NONE if the heard words do not sound like any of them."""
+
+
+def render_template_pick_prompt(transcript: str, lines: list[str]) -> str:
+    return TEMPLATE_PICK_PROMPT.format(transcript=transcript, lines="\n".join(lines))
+
+
 def render_discriminate_prompt(
     transcript: str, candidates: list[tuple[str, str]]
 ) -> str:
@@ -135,6 +158,8 @@ __all__ = [
     "CLASSIFY_COMMAND_VOCABULARY",
     "CLASSIFY_PROMPT",
     "DISCRIMINATE_PROMPT",
+    "TEMPLATE_PICK_PROMPT",
     "render_classify_prompt",
     "render_discriminate_prompt",
+    "render_template_pick_prompt",
 ]

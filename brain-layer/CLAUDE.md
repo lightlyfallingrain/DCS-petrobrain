@@ -160,6 +160,18 @@ design ... is provable at the REPL without Ollama running").
   (`DEFAULT_TIMEOUT_S`, 5.0s) is the actual fix for a hung Ollama daemon,
   not `server.py`'s wrapper (see that module's own docstring).
   `warm_up()` is D8's mitigation, called once at `__main__.py` startup.
+- `src/template_pick.py` (`[[BL-B174]]`) -- `TemplatePicker`: a
+  `mode == "template_pick"` payload's offered command lines go to the
+  model (`prompts.TEMPLATE_PICK_PROMPT`), which copies one line or says
+  NONE; `parse_pick_reply` accepts only an exact copy, replying
+  `{"kind": "template", "choice": <id> | None}`. Runs in its **own**
+  `JobSlot` (`server.py`), so a pick and an addressed turn never
+  supersede each other; its client keeps the model loaded
+  (`PICK_KEEP_ALIVE`), loaded on body-layer's take-off request
+  (`POST /warm_up`), not at startup -- on the ground the larger
+  mission-interpreter model may need the memory. `StubTemplatePicker`
+  with `--decider stub`.
+  Bench: `tools/template_pick_bench.py`.
 - `src/job.py` -- `JobSlot` (D3's single-in-flight-job, newest-wins
   policy, generation-counter based so a superseded job's late-arriving
   result is silently dropped rather than published) and `ReplyQueue` (a
