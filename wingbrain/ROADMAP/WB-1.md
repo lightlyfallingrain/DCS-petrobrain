@@ -6,7 +6,21 @@
   #status/in-progress **2026-12-18 (`[[X-T33]]`): parallel track on Windows, when the user picks it.** Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Prerequisites". An
   investigator task.
 
-  **2026-12-18: flight half researched, waiting on a probe flight; attack half not started.**
+  **2026-12-19: both halves researched; two probe flights pending.** Attack findings:
+  `wingbrain/research/2026-12-19-wingman-attack-control.md`. `AttackUnit` targets one unit by id,
+  pushed on the wingman's own unit controller, and detects its target by itself. It needs the
+  rules of engagement set to `OPEN_FIRE` (fire only at the assigned target). `weaponType` takes
+  `Weapon.flag` values (ATGM 131072, rockets 30720). Forum reports say it is honoured
+  inconsistently on other airframes, and that choosing a weapon may be what triggers the known
+  rejoin-after-attack bug. `FireAtPoint` is ground and ship only. No event marks a task as done, so
+  the report back to the pilot comes from shot/hit/dead events. Probe:
+  `wingbrain/research/probes/petrobrain-wingman-attack-control-probe-hook.lua` (ATGM, rockets,
+  then a deliberately wrong weapon, each followed by cancel and rejoin). **Fly the two probes in
+  separate missions, not together.** Both command the same wingman during the same 30–240 s
+  window, so together their effects mix. Both time from mission start, so use an **air start**
+  with the wingman already in formation.
+
+  **2026-12-18: flight half researched, waiting on a probe flight.**
   Findings: `wingbrain/research/2026-12-18-wingman-flight-control.md`. `Controller:setSpeed` and
   `setAltitude` are documented (DCS 2.7.11+). No script call sets heading directly: heading needs a
   task, either a `Mission` steering waypoint or an `Orbit`. `setTask` wipes the route and
@@ -14,7 +28,7 @@
   whether any of this works on an AI wingman *inside the player's own group*, because every source
   describes AI-only flights. The drafted probe
   (`wingbrain/research/probes/petrobrain-wingman-flight-control-probe-hook.lua`, about 4 minutes
-  with one AI wingman) settles that; fly it together with the never-run
+  with one AI wingman) settles that; fly it in the same mission as the never-run
   `aircraft-layer/dcs-export/petrobrain-api-surface-probe-hook.lua`.
 
   **Moved here from `[[X-B41]]` on 2026-11-19**, when wingbrain got its own roadmap. X-B41 asked
