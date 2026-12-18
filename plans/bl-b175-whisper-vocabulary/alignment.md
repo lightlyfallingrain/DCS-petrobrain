@@ -132,3 +132,13 @@ words costs the most, and it is one more reason removal needs a measured gain (E
 - **Q2** — Flight clips (~5 MB per sortie): keep every sortie's clips until you delete them, or
   keep the last N sorties automatically? Recommend: keep all. They are git-ignored and small, and
   the data is the point of D.
+
+### Answers (2026-12-18)
+
+Main loop put Q1, Q2 and a third question to the user with a recommendation on each; the user
+replied *"continue"*, taken as acceptance of all three recommendations:
+
+- **Q1 → build B now, thin**, proven on a deliberately oversized synthetic rule set; no flight.
+- **Q2 → keep all flight clips until the user deletes them**; no automatic retention.
+- **Q3** (main loop's): bench on the ~252 offline recorded clips now; flight clips from
+  `--clip-log` refine later. Building does not wait for BL-B171/BL-B174 flights.
