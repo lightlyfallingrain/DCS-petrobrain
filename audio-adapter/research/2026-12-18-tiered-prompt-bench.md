@@ -58,3 +58,30 @@ raw "look left/right" clips are labelled for an older vocabulary).
 **Keep D_tiered** (user, 2026-12-18: *"A"*). Net +4 ok and -5 miss outweigh one extra WRONG,
 because both new WRONGs are matcher false-accepts with small effect (`hvrt_hold` acts only in HVRT
 mode; `point` only turns his look). The false-accepts are filed as [[AA-B9]].
+
+## Stage 3: the targeted second pass on bl17-stage3c
+
+`tools/phrase_bench.py --two-pass` (same model, rules and corpus; `D_two_pass` is `D_tiered`
+followed by `second_pass.py` exactly as `/transcribe` runs it).
+
+| prompt | ok | miss | WRONG |
+|---|---|---|---|
+| D_tiered | 133 | 25 | 6 |
+| D_two_pass | 133 | 25 | 6 |
+
+The second pass fired on **2 of 164 clips**, both T2 (a missing number slot), and was used on
+neither:
+
+| clip | pass 1 | pass 2 |
+|---|---|---|
+| speed_max_1 | "Speed X." → miss | "speed X." → miss |
+| speed_max_2 | "speed maximum" → miss | "speed maximum." → miss |
+
+So on this corpus it is neutral: no change in outcome, ~2 extra decodes in 164 clips. That is
+expected. The corpus holds no letters (T1/T3 never fire), and its number commands mostly match
+complete in pass 1. "speed maximum" fails in the matcher, not in hearing. The targeted prompt
+carries digit words, not `speed_target`'s own value words ("max", "maximum"), so for that slot
+pass 2 adds nothing. Letter accuracy (E5) is still Stage 4's measurement (U1).
+
+(`A_full` here is `vocabulary.to_prompt` with every rule word, unfitted; it differs from Stage 1's
+`A_main`, which was main's fitted prompt.)

@@ -433,9 +433,13 @@ consume.
   `PHRASES` word plus every slot table — and `test_vocabulary.py` fails if any word is missing or
   the prompt outgrows whisper's 224-token cap. **At runtime the rule words are added on top, and
   `whisper_prompt.fit_prompt` fits the result** (`[[BL-B130]]`, 2026-12-17): tokens counted the way
-  whisper.cpp counts them, from the `--whisper-model` file's own vocabulary; over budget, IRSA
-  alphabet words are left out first (most tokens first); still over, `PUT /rules` answers
-  `prompt_truncated` and body-layer speaks "Action file error." Before this, a 200-*word* guard let
+  whisper.cpp counts them, from the `--whisper-model` file's own vocabulary. **Since `[[BL-B175]]`
+  (2026-12-18) the first pass never carries the IRSA alphabet** (letters get the targeted second
+  pass, `src/second_pass.py`); over budget, words used only by rules of a mode Petrovich is not in
+  (body-layer's poll `?modes=`, a rule's `mode` from its category) are left out first, most tokens
+  first, and the prompt is never reordered (reordering measured worse, 2026-11-18). Still over in
+  some mode combination, `PUT /rules` answers `prompt_truncated` and body-layer speaks "Action file
+  error." Before this, a 200-*word* guard let
   a ~236-token prompt through silently and whisper cut "scan ahead" off the front. So a new command or slot word goes into these tables,
   never only into `command_matcher.py` or body-layer, or whisper is never biased toward it. Before
   2026-10-23 the prompt sampled 24 of 66 tokens' phrasings and missed silence, engage, set target,
@@ -447,6 +451,12 @@ consume.
   check — not a second copy of `test_command_matcher.py`'s full adversarial fixture list.
   `recognised_words`/`to_prompt` both take an optional `extra_words` iterable (D10) — the active
   rule set's own words, appended after this vocabulary's.
+- `src/second_pass.py` (`[[BL-B175]]` C, `plans/bl-b175-whisper-vocabulary/plan.md`) — the
+  targeted re-listen inside `/transcribe`: when pass 1 matched a rule with a letter slot (T1), left a
+  letter or number slot missing (T2), or its best step-4 candidate is a letter rule (T3), the clip is
+  decoded again with that rule's fixed words plus the IRSA and/or digit words only
+  (`STTEngine.transcribe(wav, prompt=...)`). Pass 2 is used only if it matches the same rule
+  completely; otherwise pass 1 goes out unchanged. `--clip-log` rows carry it as `second_pass`.
 - `src/template_pick.py` (`[[BL-B174]]`, `plans/bl-b174-brain-template-pick/plan.md`) — step 4
   of `[[BL-B173]]`'s voice order: when nothing resolved, no partial and no tie, `build_candidates`
   offers up to 8 command lines for the brain's small model — rule patterns laid over the clip
