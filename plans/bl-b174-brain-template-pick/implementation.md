@@ -102,3 +102,15 @@ chatter is not a live case.
 - Behaviour constants outside body-layer (audio-adapter `MAX_CANDIDATES`, `RULE_FLOOR`,
   `PHRASE_FLOOR`, `ONE_WORD_PHRASE_FLOOR`, `MAX_WORDS`; brain-layer `PICK_*`) are plain literals —
   they would want the tuning mechanism if those subprojects grow one.
+
+### Segment 3 change — take-off warm-up (D11, user direction 2026-12-18)
+
+- `brain-layer/src/template_pick.py` — `TemplatePicker.warm_up()` (`PICK_WARM_TIMEOUT_S` 60 s,
+  never raises); `__main__._build_picker` no longer warms at startup; `server.py` `POST /warm_up`
+  (202, background thread, a lock keeps it to one at a time, no-op without a real picker).
+- `body-layer/src/belief/brain_client.py` — `warm_up()` on the same background worker
+  (`_pending_warm`, posted before a queued pick/turn); `_post_escalate` generalised to `_post(path, …)`.
+- `body-layer/src/body.py` — `_warm_brain_on_takeoff` on the existing take-off edge (HTTP client only).
+- Tests: brain `TestWarmUp` (4); body client warm-up ordering (1); body poll-loop test — air start
+  asks nothing, a later real take-off asks once. Counterfactual: take-off call removed → loop test red.
+- Checks: brain 125 passed, body 3450 passed / 4 xfailed; ruff/mypy clean in both.

@@ -167,7 +167,10 @@ design ... is provable at the REPL without Ollama running").
   `{"kind": "template", "choice": <id> | None}`. Runs in its **own**
   `JobSlot` (`server.py`), so a pick and an addressed turn never
   supersede each other; its client keeps the model loaded
-  (`PICK_KEEP_ALIVE`). `StubTemplatePicker` with `--decider stub`.
+  (`PICK_KEEP_ALIVE`), loaded on body-layer's take-off request
+  (`POST /warm_up`), not at startup -- on the ground the larger
+  mission-interpreter model may need the memory. `StubTemplatePicker`
+  with `--decider stub`.
   Bench: `tools/template_pick_bench.py`.
 - `src/job.py` -- `JobSlot` (D3's single-in-flight-job, newest-wins
   policy, generation-counter based so a superseded job's late-arriving

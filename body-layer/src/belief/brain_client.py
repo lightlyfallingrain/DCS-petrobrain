@@ -264,6 +264,8 @@ class BrainLayerClient:
     #: `[[BL-B174]]` D5: a step-4 pick has its own slot, so it never
     #: replaces a not-yet-posted brain turn (or the reverse).
     _pending_pick: dict[str, Any] | None = field(default=None, repr=False)
+    #: `[[BL-B174]]`: a take-off warm-up request not yet posted.
+    _pending_warm: bool = field(default=False, repr=False)
     _worker: threading.Thread | None = field(default=None, repr=False)
     #: `awaiting_reply_id()` is never non-`None` from this client in Stage
     #: 1 -- the A/B answer round trip that would set it is Stage 3's own
@@ -313,11 +315,22 @@ class BrainLayerClient:
                 self._pending_pick = _payload_to_dict(payload)
             else:
                 self._pending = _payload_to_dict(payload)
-            if self._worker is None or not self._worker.is_alive():
-                self._worker = threading.Thread(
-                    target=self._drain_pending_loop, daemon=True
-                )
-                self._worker.start()
+            self._ensure_worker()
+
+    def warm_up(self) -> None:
+        """`[[BL-B174]]`: ask brain-layer to load the pick model now (called
+        at take-off). Same background worker as `handle()`; never blocks."""
+        with self._lock:
+            self._pending_warm = True
+            self._ensure_worker()
+
+    def _ensure_worker(self) -> None:
+        """Caller holds `_lock`."""
+        if self._worker is None or not self._worker.is_alive():
+            self._worker = threading.Thread(
+                target=self._drain_pending_loop, daemon=True
+            )
+            self._worker.start()
 
     def _drain_pending_loop(self) -> None:
         """Runs on the background worker thread: repeatedly take whatever
@@ -329,6 +342,11 @@ class BrainLayerClient:
         mirror of D3)."""
         while True:
             with self._lock:
+                warm, self._pending_warm = self._pending_warm, False
+            if warm:
+                self._post("/warm_up", {})
+                continue
+            with self._lock:
                 data = self._pending_pick or self._pending
                 if data is self._pending_pick:
                     self._pending_pick = None
@@ -336,10 +354,10 @@ class BrainLayerClient:
                     self._pending = None
                 if data is None:
                     return
-            self._post_escalate(data)
+            self._post("/escalate", data)
 
-    def _post_escalate(self, data: dict[str, Any]) -> None:
-        url = f"{self.base_url}/escalate"
+    def _post(self, path: str, data: dict[str, Any]) -> None:
+        url = f"{self.base_url}{path}"
         body = json.dumps(data).encode("utf-8")
         request = urllib.request.Request(
             url,

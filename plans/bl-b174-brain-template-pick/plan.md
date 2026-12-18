@@ -153,6 +153,14 @@ set travels on the wire per call, like BR-1's `PICK` contact list — implemente
   NNN`, `report <clock|bearing|direction>`, `select target …`, `set identification`, `step`,
   `greeting`, `choose group` have no sound template and no rule pattern to lay over a transcript.
   44 of 69 legacy tokens are covered through the phrase sound templates; every rule is covered.
+- **D11 — The pick model is loaded at take-off, not at brain startup** (added 2026-12-18, segment 3,
+  user direction after the residency measurement in `performance.md`): *"Typical Petrobrain use is
+  cold start missions. MI runs on ground, when aircraft has not been started. Load small model on
+  take off. MI is not needed after that. For air-start missions, no special rules."* Body-layer's
+  existing take-off edge (`EffectorTrigger.TAKEOFF`, already suppressed on an air start) calls
+  `BrainLayerClient.warm_up()` → brain `POST /warm_up` (202, background, one at a time) →
+  `TemplatePicker.warm_up()` with `PICK_KEEP_ALIVE` and a 60 s load bound. The picker's startup
+  warm-up is removed. Air start: the first pick may be cold (one "say again").
 
 ### Implementation Plan
 

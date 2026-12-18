@@ -67,6 +67,7 @@ import concurrent.futures
 import json
 import logging
 import threading
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import TracebackType
 from typing import Any, Self
@@ -89,6 +90,8 @@ DEFAULT_PORT = 7796
 _ESCALATE_PATH = "/escalate"
 _REPLIES_POLL_PATH = "/replies/poll"
 _HEALTH_PATH = "/health"
+#: `[[BL-B174]]`: body-layer asks for the pick model to be loaded at take-off.
+_WARM_UP_PATH = "/warm_up"
 
 #: Bounds one `Decider.decide()` call (module docstring's "`Decider.decide()`
 #: runs under its own bounded timeout"). Generous relative to `OllamaDecider`'s
@@ -163,7 +166,19 @@ def _make_handler(
     decide_timeout_s: float,
     picker: Decider,
     pick_slot: JobSlot,
+    warm_up: Callable[[], None] | None = None,
 ) -> type[BaseHTTPRequestHandler]:
+    # At most one warm-up runs at a time; a request during one is a no-op.
+    warming = threading.Lock()
+
+    def _run_warm_up(run: Callable[[], None]) -> None:
+        try:
+            run()
+        except Exception:  # a warm-up must never end in a noisy thread death
+            logger.warning("warm-up failed", exc_info=True)
+        finally:
+            warming.release()
+
     class BrainRequestHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             path = urlparse(self.path).path
@@ -179,6 +194,9 @@ def _make_handler(
             path = urlparse(self.path).path
             if path == _ESCALATE_PATH:
                 self._handle_escalate()
+                return
+            if path == _WARM_UP_PATH:
+                self._handle_warm_up()
                 return
             self._respond_json(404, {"error": f"not found: {path}"})
 
@@ -217,6 +235,19 @@ def _make_handler(
                 )
                 return None
             return self.rfile.read(length) if length > 0 else b""
+
+        def _handle_warm_up(self) -> None:
+            """`[[BL-B174]]`: load the pick model in the background and
+            answer 202 at once. The body is ignored (but read, bounded, so
+            the connection stays clean). No warm-up configured (stub
+            picker) or one already running: still 202, nothing started."""
+            if self._read_body() is None:
+                return
+            if warm_up is not None and warming.acquire(blocking=False):
+                threading.Thread(
+                    target=_run_warm_up, args=(warm_up,), daemon=True
+                ).start()
+            self._respond_json(202, {"ok": True})
 
         def _handle_escalate(self) -> None:
             raw_body = self._read_body()
@@ -291,8 +322,10 @@ class BrainLayerServer:
         reply_queue: ReplyQueue | None = None,
         decide_timeout_s: float = DEFAULT_DECIDE_TIMEOUT_S,
         picker: Decider | None = None,
+        warm_up: Callable[[], None] | None = None,
     ) -> None:
         self._decider = decider
+        self._warm_up = warm_up
         self._picker: Decider = picker if picker is not None else StubTemplatePicker()
         self._pick_slot = JobSlot()
         self._host = host
@@ -332,6 +365,7 @@ class BrainLayerServer:
                 self._decide_timeout_s,
                 self._picker,
                 self._pick_slot,
+                self._warm_up,
             ),
         )
         logger.info("brain-layer listening on %s:%d", self._host, self.port)

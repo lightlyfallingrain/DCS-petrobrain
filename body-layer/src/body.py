@@ -6485,6 +6485,17 @@ def _parse_alternatives(raw: object) -> tuple[voice_clarify.Alternative, ...]:
     return tuple(found)
 
 
+def _warm_brain_on_takeoff(crew_console: CrewConsole) -> None:
+    """`[[BL-B174]]`: load the brain's pick model at take-off, not before --
+    on the ground the larger mission-interpreter model may need the memory
+    (user, 2026-12-18: *"Load small model on take off. MI is not needed
+    after that. For air-start missions, no special rules."*). An air start
+    never reaches here (the take-off edge is suppressed for it). Only the
+    HTTP client has a model behind it; the stand-ins have nothing to load."""
+    if isinstance(crew_console.brain_client, BrainLayerClient):
+        crew_console.brain_client.warm_up()
+
+
 def _parse_pick_candidates(raw: object) -> tuple[template_pick.PickCandidate, ...]:
     """`[[BL-B174]]` -- all or nothing: a pick over a partly malformed list
     could act on a line nobody offered. A candidate's `partial` must parse
@@ -7900,6 +7911,7 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.TAKEOFF,
                                 runner.last_t_sim,
                             )
+                            _warm_brain_on_takeoff(crew_console)
                         # `plans/bl15-mission-start/plan-stage2.md` Stage 6
                         # (Co-moving row 10) -- the per-poll briefing
                         # advance, run every poll regardless of whether

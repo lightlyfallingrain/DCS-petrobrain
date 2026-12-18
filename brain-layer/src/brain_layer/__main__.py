@@ -33,7 +33,6 @@ from server import (
 )
 from template_pick import (
     PICK_KEEP_ALIVE,
-    PICK_NUM_CTX,
     PICK_TIMEOUT_S,
     StubTemplatePicker,
     TemplatePicker,
@@ -72,22 +71,17 @@ def _build_decider(args: argparse.Namespace) -> Decider:
     return decider
 
 
-def _build_picker(args: argparse.Namespace) -> Decider:
+def _build_picker(args: argparse.Namespace) -> StubTemplatePicker | TemplatePicker:
     """`[[BL-B174]]` step 4: the real picker whenever a real decider runs
-    (it shares the model and the daemon), the stub otherwise."""
+    (it shares the model and the daemon), the stub otherwise. No warm-up
+    here: body-layer asks for one at take-off (`POST /warm_up`), because
+    on the ground the larger mission-interpreter model may need the memory
+    and Ollama would swap the two (user, 2026-12-18)."""
     if args.decider == "stub":
         return StubTemplatePicker()
     client = OllamaClient(
         base_url=args.ollama_url, timeout_s=PICK_TIMEOUT_S, keep_alive=PICK_KEEP_ALIVE
     )
-    try:
-        # Loads the model and starts its keep-alive; a long cold load
-        # is allowed here, not on a pick.
-        OllamaClient(
-            base_url=args.ollama_url, keep_alive=PICK_KEEP_ALIVE, timeout_s=60.0
-        ).warm_up(model=args.brain_model, num_ctx=PICK_NUM_CTX)
-    except OllamaRequestError:
-        logger.warning("template-pick warm-up failed -- continuing without it")
     return TemplatePicker(model=args.brain_model, ollama_client=client)
 
 
@@ -146,12 +140,14 @@ def main() -> None:
     )
 
     decider = _build_decider(args)
+    picker = _build_picker(args)
     server = BrainLayerServer(
         decider,
         host=args.host,
         port=args.port,
         decide_timeout_s=args.decide_timeout_s,
-        picker=_build_picker(args),
+        picker=picker,
+        warm_up=picker.warm_up if isinstance(picker, TemplatePicker) else None,
     )
     server.open()
     logger.info(

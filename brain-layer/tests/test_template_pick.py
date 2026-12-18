@@ -22,6 +22,10 @@ from ollama_client import OllamaRequestError
 from server import BrainLayerServer
 from template_pick import (
     MAX_OFFERED,
+    PICK_KEEP_ALIVE,
+    PICK_NUM_CTX,
+    PICK_TIMEOUT_S,
+    PICK_WARM_TIMEOUT_S,
     StubTemplatePicker,
     TemplatePicker,
     offered_lines,
@@ -255,3 +259,90 @@ class TestKeepAlive:
         from ollama_client import OllamaClient
 
         assert "keep_alive" not in self._body(OllamaClient(), monkeypatch)
+
+
+class TestWarmUp:
+    """Take-off warm-up (user, 2026-12-18: *"Load small model on take
+    off."*): `POST /warm_up` loads the pick model in the background."""
+
+    def test_picker_warm_up_loads_with_keep_alive_and_a_long_timeout(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from ollama_client import OllamaClient
+
+        seen: list[tuple[float, dict[str, Any]]] = []
+
+        def fake_post(self: Any, path: str, body: dict[str, Any]) -> dict[str, Any]:
+            seen.append((self.timeout_s, body))
+            return {"response": ""}
+
+        monkeypatch.setattr(OllamaClient, "_post_json", fake_post)
+        client = OllamaClient(timeout_s=PICK_TIMEOUT_S, keep_alive=PICK_KEEP_ALIVE)
+        TemplatePicker(model="m", ollama_client=client).warm_up()
+        assert len(seen) == 1
+        timeout_s, body = seen[0]
+        assert timeout_s == PICK_WARM_TIMEOUT_S
+        assert body["keep_alive"] == PICK_KEEP_ALIVE
+        assert body["options"]["num_ctx"] == PICK_NUM_CTX
+
+    def test_picker_warm_up_failure_does_not_raise(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from ollama_client import OllamaClient
+
+        def fail(self: Any, path: str, body: dict[str, Any]) -> dict[str, Any]:
+            raise OllamaRequestError("down")
+
+        monkeypatch.setattr(OllamaClient, "_post_json", fail)
+        TemplatePicker(model="m", ollama_client=OllamaClient()).warm_up()
+
+    def _serve(self, warm_up: Any) -> BrainLayerServer:
+        server = BrainLayerServer(
+            StubDecider(), host="127.0.0.1", port=0, warm_up=warm_up
+        )
+        server.open()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server
+
+    def _post_warm(self, server: BrainLayerServer) -> int:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.port}/warm_up", data=b"{}", method="POST"
+        )
+        with urllib.request.urlopen(request) as resp:
+            return int(resp.status)
+
+    def test_endpoint_runs_warm_up_in_the_background(self) -> None:
+        release = threading.Event()
+        calls: list[int] = []
+
+        def slow_warm() -> None:
+            calls.append(1)
+            release.wait(5)
+
+        server = self._serve(slow_warm)
+        try:
+            assert self._post_warm(server) == 202  # answered while loading
+            deadline = time.monotonic() + 3
+            while not calls and time.monotonic() < deadline:
+                time.sleep(0.01)
+            # A second request while one is loading starts nothing.
+            assert self._post_warm(server) == 202
+            time.sleep(0.1)
+            assert calls == [1]
+            release.set()
+            time.sleep(0.1)
+            assert self._post_warm(server) == 202
+            deadline = time.monotonic() + 3
+            while len(calls) < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert calls == [1, 1]
+        finally:
+            release.set()
+            server.close()
+
+    def test_endpoint_without_a_warm_up_is_a_no_op(self) -> None:
+        server = self._serve(None)
+        try:
+            assert self._post_warm(server) == 202
+        finally:
+            server.close()

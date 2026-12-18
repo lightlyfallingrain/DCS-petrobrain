@@ -386,7 +386,7 @@ class TestBrainClient:
     def test_a_pick_does_not_replace_a_queued_turn(self) -> None:
         client = BrainLayerClient(base_url="http://127.0.0.1:9")
         posted: list[dict[str, Any]] = []
-        client._post_escalate = posted.append  # type: ignore[method-assign]
+        client._post = lambda _path, data: posted.append(data)  # type: ignore[method-assign]
         turn = EscalationPayload(
             utterance_id="T1",
             transcript="Petrovich, what is that",
@@ -404,3 +404,14 @@ class TestBrainClient:
         client.handle(self._pick_payload())
         client._drain_pending_loop()
         assert sorted(p["utterance_id"] for p in posted) == ["P1", "T1"]
+
+    def test_warm_up_posts_to_its_own_path_and_keeps_a_queued_pick(self) -> None:
+        client = BrainLayerClient(base_url="http://127.0.0.1:9")
+        posted: list[tuple[str, dict[str, Any]]] = []
+        client._post = lambda path, data: posted.append((path, data))  # type: ignore[method-assign]
+        client._worker = threading.current_thread()
+        client.handle(self._pick_payload())
+        client.warm_up()
+        client._drain_pending_loop()
+        assert [path for path, _ in posted] == ["/warm_up", "/escalate"]
+        assert posted[1][1]["utterance_id"] == "P1"
