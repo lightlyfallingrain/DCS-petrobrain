@@ -207,7 +207,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B172]] — "scan / target / engage boresight": nose line first, then within the pilot's HUD limits (queued after BL-B174)
 - [[BL-B173]] — One ordered voice pipeline for every command: typed values → exact pattern → fuzzy structure → brain small-model template pick (umbrella; work in BL-B171, BL-B174)
 - [[BL-B174]] — Step 4: brain small model picks the command a garbled transcript meant from filtered templates; acts; model loads at take-off (done 2026-12-18, `#needs-flight`)
-- [[BL-B175]] — Whisper vocabulary that keeps fitting the 224-token cap: channel profiles, mode-ordered tiers, digits in pass 1, IRSA in a templated second pass, flight clips + speech-log measurement (queue position not set)
+- [[BL-B175]] — Whisper vocabulary that keeps fitting the 224-token cap: channel profiles, mode-ordered tiers, digits in pass 1, IRSA in a templated second pass, flight clips + speech-log measurement — [~] in progress (feature/bl-b175-whisper-vocabulary); X-T32 item 4
 - [[BL-B176]] — Brain template pick gets the last few commands as context, only if BL-B174's picks still miss (deferred, conditional)
 - [[BL-B156]] — mark_geometry's UTM round-trip has no isfinite/range guard of its own; correct today only because an unrelated bound comparison happens to reject NaN/Inf (BL-19 security deep analysis) (done, `feature/bl19-set-mark` review-fix round 3)
 - [[BL-B157]] — "say again" repeats the last message the pilot heard in full at ICS press (first build done 2026-12-12, `#needs-flight`; "heard in full" determination split to BL-B158)
