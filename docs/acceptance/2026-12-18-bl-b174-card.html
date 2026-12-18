@@ -1,0 +1,339 @@
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Brain Picks the Command Card</title>
+<style>
+/*
+  Design plan
+  Color: --bg (near-black cockpit ground), --panel (raised card), --fg (main text),
+         --dim (secondary text), --accent (amber instrument glow), --rail (record-this stripe, cyan)
+  Type: --display (Barlow Condensed, headings/eyebrows), --body (Source Sans 3, running text),
+        --mono (JetBrains Mono, commands/numbers)
+  Layout: single scrolling column of numbered test blocks, each do/expect/record, cockpit-dark
+          throughout (committing to one look rather than a light/dark toggle)
+*/
+:root {
+  --bg: #0b0e0a;
+  --panel: #151a14;
+  --panel-2: #1c231a;
+  --fg: #e8ecd8;
+  --dim: #8a9480;
+  --accent: #e8a33d;
+  --rail: #5fd4c8;
+  --bad: #e06a5a;
+  --display: "Barlow Condensed", sans-serif;
+  --body: "Source Sans 3", sans-serif;
+  --mono: "JetBrains Mono", monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--body);
+  font-size: 16px;
+  line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0;
+}
+.wrap { max-width: 720px; margin: 0 auto; padding-bottom: 3rem; }
+
+.hero {
+  margin-top: calc(-1 * env(safe-area-inset-top, 0px));
+  padding-top: calc(env(safe-area-inset-top, 0px) + 2rem);
+  padding-bottom: 1.5rem;
+  background: linear-gradient(180deg, #121710 0%, var(--bg) 100%);
+  border-bottom: 1px solid #263021;
+}
+.hero-inner {
+  max-width: 720px;
+  margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.eyebrow {
+  font-family: var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 0.8rem;
+  color: var(--accent);
+  font-weight: 600;
+}
+h1 {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: clamp(1.8rem, 6vw, 2.6rem);
+  margin: 0.3rem 0 0.6rem;
+  text-wrap: balance;
+  letter-spacing: 0.01em;
+}
+.sub { color: var(--dim); font-size: 0.98rem; max-width: 60ch; }
+.video-game-note {
+  margin-top: 0.9rem;
+  font-size: 0.82rem;
+  color: var(--dim);
+  border-left: 2px solid #334029;
+  padding-left: 0.7rem;
+}
+
+section { margin-top: 1.8rem; }
+h2 {
+  font-family: var(--display);
+  font-size: 1.3rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  margin: 0 0 0.5rem;
+  color: var(--fg);
+}
+.panel {
+  background: var(--panel);
+  border: 1px solid #263021;
+  border-radius: 10px;
+  padding: 1rem 1.1rem;
+}
+.unverified {
+  background: #211614;
+  border: 1px solid #4a2b24;
+  border-radius: 10px;
+  padding: 1rem 1.1rem;
+}
+.unverified .tag {
+  font-family: var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.75rem;
+  color: var(--bad);
+  font-weight: 700;
+}
+pre {
+  background: #0d100b;
+  border: 1px solid #263021;
+  border-radius: 8px;
+  padding: 0.7rem 0.9rem;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 0.86rem;
+  color: #cfe8c9;
+  margin: 0.5rem 0;
+}
+code { font-family: var(--mono); font-size: 0.9em; }
+
+.setup-step { margin-top: 0.9rem; }
+.setup-step .label {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.case {
+  display: flex;
+  gap: 0.9rem;
+  margin-top: 1rem;
+  background: var(--panel);
+  border: 1px solid #263021;
+  border-radius: 10px;
+  padding: 1rem 1.1rem;
+  align-items: flex-start;
+}
+.case-num {
+  font-family: var(--display);
+  font-size: 1.6rem;
+  font-weight: 700;
+  color: var(--accent);
+  min-width: 2ch;
+  line-height: 1.1;
+}
+.case-body { flex: 1; min-width: 0; }
+.case-title { font-weight: 600; margin-bottom: 0.4rem; }
+.row { margin-top: 0.4rem; font-size: 0.95rem; }
+.row .k {
+  font-family: var(--display);
+  text-transform: uppercase;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  color: var(--dim);
+  margin-right: 0.4rem;
+}
+.row.record { border-left: 3px solid var(--rail); padding-left: 0.6rem; margin-top: 0.6rem; }
+.row.record .k { color: var(--rail); }
+
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin-top: 0.6rem;
+}
+.check-row input[type=checkbox] {
+  margin-top: 0.2rem;
+  width: 1.1rem;
+  height: 1.1rem;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+.check-row label { font-size: 0.92rem; color: var(--dim); }
+
+.prize {
+  margin-top: 1.8rem;
+  background: linear-gradient(135deg, #2a2110 0%, var(--panel) 60%);
+  border: 1px solid #4a3a1a;
+  border-radius: 10px;
+  padding: 1.1rem 1.2rem;
+}
+.prize .tag {
+  font-family: var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-size: 0.78rem;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.bring-back { margin-top: 1.8rem; }
+.bring-back ul { margin: 0.5rem 0 0; padding-left: 0; list-style: none; }
+.bring-back li {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid #263021;
+  font-size: 0.97rem;
+}
+.bring-back li:last-child { border-bottom: none; color: var(--accent); font-weight: 600; }
+
+footer {
+  margin-top: 2.5rem;
+  font-size: 0.82rem;
+  color: var(--dim);
+  border-top: 1px solid #263021;
+  padding-top: 1rem;
+}
+</style>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+<div class="hero">
+  <div class="hero-inner">
+    <div class="eyebrow">BL-B174 — Flight Card · branch <code>main</code></div>
+    <h1>Brain Picks the Command</h1>
+    <p class="sub">When a command is too garbled for the matcher, the brain's small model picks the
+      command it most likely was and Petrovich acts — values only as you said them. Nothing that
+      sounds like a command still gets "Say again?".</p>
+    <p class="video-game-note">Petrobrain is a hobby add-on for the DCS World flight-simulation
+      video game. Everything here concerns the simulated Mi-24P — nothing controls real hardware.</p>
+  </div>
+</div>
+
+<div class="wrap">
+
+<section>
+  <h2>Setup</h2>
+  <div class="panel">
+    <p style="margin:0">Repo root on <code>main</code>:</p>
+    <pre>git -C &lt;repo root&gt; checkout main</pre>
+    <p style="margin:0.4rem 0 0">Ollama running. Restart <strong>audio-adapter</strong>,
+      <strong>brain</strong> (<code>run-scripts/run-brain.sh</code>, already <code>--decider ollama</code>)
+      and <strong>body-layer</strong> the way you normally do. Nothing to deploy on Windows.</p>
+    <p style="margin:0.4rem 0 0">Cold-start mission, briefing analysis on the ground as usual.
+      The small model loads at <strong>take-off</strong> — fly the blocks after take-off.</p>
+  </div>
+  <div class="panel" style="margin-top:0.9rem">
+    <strong>Timing:</strong> a pick acts about <strong>1 s</strong> after you release ICS; a failed
+    one says “Say again?” at about <strong>2 s</strong>. Wait for one before repeating.
+  </div>
+  <div class="unverified" style="margin-top:0.9rem">
+    <span class="tag">Unverified live</span>
+    <p style="margin:0.5rem 0 0">Checked here: the brain's take-off warm-up loads the model for
+      60 min, and the phrases below picked as expected against the real rules and model
+      (0.2–0.4 s). The whole chain in DCS needs your env file and Windows.</p>
+  </div>
+</section>
+
+<section class="prize">
+  <div class="tag">★ The prize</div>
+  <div class="case" style="margin-top:0.6rem">
+    <div class="case-num">1</div>
+    <div class="case-body">
+      <div class="case-title">The logged miss (4× in December)</div>
+      <div class="row"><span class="k">Say</span>“heading one two zero” — no “fly”, no “turn”</div>
+      <div class="row"><span class="k">Expect</span>The <em>fly heading 120</em> readback and the turn — not “Say again?”</div>
+      <div class="row record"><span class="k">Record</span>Did it act? Roughly how long after release?</div>
+      <div class="check-row"><input type="checkbox" id="b174-c1" data-k="c1"><label for="b174-c1">Done</label></div>
+    </div>
+  </div>
+
+</section>
+
+<section>
+  <h2>Blocks</h2>
+  <div class="case">
+    <div class="case-num">2</div>
+    <div class="case-body">
+      <div class="case-title">Mangled command word</div>
+      <div class="row"><span class="k">Say</span>“flight heading three zero zero”</div>
+      <div class="row"><span class="k">Expect</span>Heading 300.</div>
+      
+      <div class="check-row"><input type="checkbox" id="b174-c2" data-k="c2"><label for="b174-c2">Done</label></div>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="case-num">3</div>
+    <div class="case-body">
+      <div class="case-title">Noise</div>
+      <div class="row"><span class="k">Say</span>“uh” · a cough</div>
+      <div class="row"><span class="k">Expect</span>“Say again?” or nothing. <strong>Never</strong> an action.</div>
+      <div class="row record"><span class="k">Record</span>Did anything move?</div>
+      <div class="check-row"><input type="checkbox" id="b174-c3" data-k="c3"><label for="b174-c3">Done</label></div>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="case-num">4</div>
+    <div class="case-body">
+      <div class="case-title">Exact commands unchanged</div>
+      <div class="row"><span class="k">Say</span>a few normal commands</div>
+      <div class="row"><span class="k">Expect</span>Act as before, no extra delay.</div>
+      
+      <div class="check-row"><input type="checkbox" id="b174-c4" data-k="c4"><label for="b174-c4">Done</label></div>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="case-num">5</div>
+    <div class="case-body">
+      <div class="case-title">Air start (optional, separate mission)</div>
+      <div class="row"><span class="k">Say</span>a garbled command, then another</div>
+      <div class="row"><span class="k">Expect</span>The first may get “Say again?” (model not loaded yet); the next one acts.</div>
+      
+      <div class="check-row"><input type="checkbox" id="b174-c5" data-k="c5"><label for="b174-c5">Done</label></div>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:1rem">
+    <strong>Not testable here:</strong> a pick that asks for a missing value (“Say again altitude”) —
+    the logged example now goes through the earlier repair step before it reaches the brain.
+  </div>
+</section>
+
+<section class="bring-back">
+  <h2>Bring back</h2>
+  <ul>
+    <li>Block 1 — did it act, and how long after release?</li>
+    <li>Any garbled command that acted <strong>wrongly</strong> — what you said, what he did.</li>
+    <li>Speech-log rows <code>pick_act</code> / <code>pick_none</code> / <code>pick_timeout</code> (they carry <code>offered</code>, <code>chosen</code>, <code>wait_s</code>) — timeouts especially.</li>
+    <li>Anything that surprised you — worth more than anything on this list.</li>
+  </ul>
+</section>
+
+<footer>Source: <code>docs/acceptance/2026-12-18-bl-b174-card.md</code> · plan
+  <code>plans/bl-b174-brain-template-pick/</code> · entry <code>body-layer/ROADMAP/BL-B174.md</code></footer>
+</div>
+<script>
+const KEY='bl-b174-card';
+let saved={};
+try{saved=JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){}
+document.querySelectorAll('input[type=checkbox][data-k]').forEach(b=>{
+  if(saved[b.dataset.k]) b.checked=true;
+  b.addEventListener('change',()=>{
+    try{const s=JSON.parse(localStorage.getItem(KEY)||'{}');s[b.dataset.k]=b.checked;localStorage.setItem(KEY,JSON.stringify(s));}catch(e){}
+  });
+});
+</script>

@@ -271,3 +271,11 @@
   command ("report right") is not a template: matched by sound it acts on the bare token.
 - **`str.isdigit()` accepts "²"/"①", `int()` does not** — STT text is external input; NFKC in
   `normalize_for_match` folds them before any numeric reader (`[[BL-B171]]` security pass).
+- **A small model choosing a command should copy a line, never write one** (`[[BL-B174]]`): the
+  brain gets candidate lines (values rendered as heard, unheard ones as `<altitude>`), its reply
+  counts only as an exact copy of an offered line, and body acts on that candidate's own token and
+  slots — so a value the clip lacked can never appear. Bench: no paraphrase in 36 warm replies;
+  it seldom says NONE, so odd clips get odd picks.
+- **Garbles most often lose the opening command word**: "heading one two zero" (×4 in December)
+  had no candidate while the rule opened with `<verb:turn|fly>`; an unheard *opening* word set now
+  gives one line per alternative (`audio-adapter/src/template_pick.py`).

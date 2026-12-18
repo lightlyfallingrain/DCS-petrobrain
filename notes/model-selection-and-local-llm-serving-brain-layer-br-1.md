@@ -590,3 +590,13 @@
   test — and budget at least one full round of prompt-defect fixing before the comparison the probe
   was built to make is actually measuring what it claims to (`brain-layer/research/
   2026-11-12-tool-call-form.md`, Run 1 → Run 2).
+- **Ollama residency, measured 2026-12-18 (`[[BL-B174]]` `performance.md`)**: qwen3:4b q4_K_M cold
+  load 9.7 s vs warm pick 0.11 s median, so a sub-2 s budget needs the model resident.
+  `keep_alive` is an upper bound, not a pin: loading mission-interpreter's 20.7 GB model evicted
+  the idle 2.7 GB one on this 32 GB Mac (they do not fit together), and reloading the small one
+  evicted the big one. A request with **no** `keep_alive` left an earlier `"60m"` expiry in place
+  on the installed version; an explicit shorter value shortens it. All brain callers use
+  `num_ctx` 2048 — a different `num_ctx` would restart the runner.
+- **Load the in-flight model at take-off, not at process start** (user, 2026-12-18): MI runs on
+  the ground before engine start and needs the memory; body-layer's take-off edge calls brain
+  `POST /warm_up`.

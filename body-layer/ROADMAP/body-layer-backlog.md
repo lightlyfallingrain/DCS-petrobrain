@@ -206,7 +206,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B171]] — Garbled short commands act on the likely match (rules one word off, phrases by sound, hour by ear), "which one?" on ties, "mark them" (done 2026-12-17, `#needs-flight`)
 - [[BL-B172]] — "scan / target / engage boresight": nose line first, then within the pilot's HUD limits (queued after BL-B174)
 - [[BL-B173]] — One ordered voice pipeline for every command: typed values → exact pattern → fuzzy structure → brain small-model template pick (umbrella; work in BL-B171, BL-B174)
-- [[BL-B174]] — Step 4: brain small model picks the command a garbled transcript meant from filtered templates; acts (queued after BL-B171, before BL-B172) — in progress (`feature/bl-b174-brain-template-pick`)
+- [[BL-B174]] — Step 4: brain small model picks the command a garbled transcript meant from filtered templates; acts; model loads at take-off (done 2026-12-18, `#needs-flight`)
 - [[BL-B175]] — Whisper vocabulary that keeps fitting the 224-token cap: channel profiles, mode-ordered tiers, digits in pass 1, IRSA in a templated second pass, flight clips + speech-log measurement (queue position not set)
 - [[BL-B176]] — Brain template pick gets the last few commands as context, only if BL-B174's picks still miss (deferred, conditional)
 - [[BL-B156]] — mark_geometry's UTM round-trip has no isfinite/range guard of its own; correct today only because an unrelated bound comparison happens to reject NaN/Inf (BL-19 security deep analysis) (done, `feature/bl19-set-mark` review-fix round 3)
