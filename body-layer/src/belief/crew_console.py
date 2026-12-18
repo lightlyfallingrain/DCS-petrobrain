@@ -4204,6 +4204,28 @@ class CrewConsole:
         # issued *something* command-shaped, which is the distinction
         # that matters here, not whether this class happens to act on it.
         self.silenced = False
+        # `[[BL-B172]]` D3 lifecycle: a newer scan/target/engage (or a
+        # cancel) supersedes a scan-first "target boresight" still
+        # waiting for something to appear in the box. A boresight
+        # select re-arms it in its own handler, after this. Ahead of
+        # the on-ground gate below so even a refused look command
+        # supersedes (review fix: the clear used to sit after it).
+        if (
+            token in _RELATIVE_SCAN_TOKENS
+            or token in _BEARING_SCAN_TOKENS
+            or token in _CLOCK_SCAN_TOKENS
+            or token
+            in {
+                "scan_bearing_deg",
+                "scan_boresight",
+                "select_target",
+                "engage",
+                "cancel_scan",
+                "cancel_task",
+                "point",
+            }
+        ):
+            self._pending_boresight_target = None
         # `[[BL-B82]]`: a look command on the ground is heard and
         # understood -- it already ended silence, above, like any other
         # command -- but not dispatched; perception is not running
@@ -4229,26 +4251,6 @@ class CrewConsole:
             # `[[BL-B169]]` D5: a look still waiting for the sight is
             # superseded too -- otherwise it would start after "cancel scan".
             self.pending_point_request = None
-        # `[[BL-B172]]` D3 lifecycle: a newer scan/target/engage (or a
-        # cancel) supersedes a scan-first "target boresight" still
-        # waiting for something to appear in the box. A boresight
-        # select re-arms it in its own handler, after this.
-        if (
-            token in _RELATIVE_SCAN_TOKENS
-            or token in _BEARING_SCAN_TOKENS
-            or token in _CLOCK_SCAN_TOKENS
-            or token
-            in {
-                "scan_bearing_deg",
-                "scan_boresight",
-                "select_target",
-                "engage",
-                "cancel_scan",
-                "cancel_task",
-                "point",
-            }
-        ):
-            self._pending_boresight_target = None
         bearing_degrees = slots.get("bearing_degrees") if slots is not None else None
         if not isinstance(bearing_degrees, int):
             bearing_degrees = None
@@ -5408,6 +5410,14 @@ class CrewConsole:
             # Nothing known in the box yet (D3): scan first, then let
             # `drain_boresight_target` target whatever the scan finds
             # there -- the pilot holding his nose on it is the mechanism.
+            # On the ground the scan half cannot run (perception is
+            # not running -- the same refusal every scan command gets
+            # via `_LOOK_COMMAND_TOKENS`), so refuse it here rather
+            # than registering a task that can never be fulfilled.
+            # (Selecting an already-known contact on the ground stays
+            # allowed, matching every other select_target form.)
+            if self.on_ground:
+                return [render_unable("ON_GROUND").text]
             self._pending_boresight_target = PendingBoresightTarget(
                 asked_sim=now_sim,
                 expires_sim=now_sim + BORESIGHT_TARGET_SCAN_TIMEOUT_S,

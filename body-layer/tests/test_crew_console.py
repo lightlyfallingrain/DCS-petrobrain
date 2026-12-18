@@ -2568,6 +2568,88 @@ def test_engage_boresight_keeps_the_weapon_slot(
     assert console.attack_run_transition == "engage"
 
 
+def test_target_boresight_blank_box_on_the_ground_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review fix (BL-B172): the scan-first half cannot run on the
+    ground (perception is not running), so a blank-box "target
+    boresight" answers the same ON_GROUND refusal a scan command
+    gets -- no scan task registered, no pending intent armed. A
+    contact already known in the box still selects on the ground,
+    matching every other select_target form."""
+    store, tasks, console = _boresight_console(monkeypatch)
+    console.on_ground = True
+
+    lines = console.handle_command(
+        "select_target", now_sim=0.0, slots={"boresight": True}
+    )
+
+    assert lines == ["Unable, on the ground."]
+    assert [t for t in tasks.tasks if t.kind == "scan_area"] == []
+    assert console._pending_boresight_target is None
+
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
+    console.handle_command("select_target", now_sim=0.0, slots={"boresight": True})
+    assert store.contacts[0].attention == "priority"
+
+
+def test_target_boresight_drain_asks_the_bl168_question_on_a_choice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review fix (BL-B172): the drain's Choice branch -- a scan-first
+    intent that finds a most-dangerous-vs-nearest conflict asks the
+    BL-B168 "Which one?" question with a live expiry window, exactly
+    as an immediate "target boresight" would. `_choose_attack_target`
+    is stubbed to force the Choice (the ranking itself is pinned by
+    test_target_choice.py and the engage test above); the drain's
+    ask/print/expiry wiring is what is under test here."""
+    from belief.target_choice import Choice
+
+    store, _tasks, console = _boresight_console(monkeypatch)
+    console.handle_command("select_target", now_sim=0.0, slots={"boresight": True})
+    assert console._pending_boresight_target is not None
+
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=2.0, clock=12, range_m=1500.0)
+    _ingest_clock_contact(store, obs_id="OBS_2", t_sim=2.0, clock=12, range_m=4000.0)
+    ids = tuple(c.id for c in store.contacts)
+    assert len(ids) == 2
+    monkeypatch.setattr(
+        console,
+        "_choose_attack_target",
+        lambda *args, **kwargs: (Choice(ids), []),
+    )
+
+    lines = console.drain_boresight_target(now_sim=5.0)
+
+    assert lines and lines[0].startswith("Which one? Group 1, ")
+    assert console._pending_boresight_target is None
+    pending_choice = console._pending_target_choice
+    assert pending_choice is not None
+    assert pending_choice.expires_sim > 5.0
+
+
+def test_engage_boresight_missiles_keeps_the_seat_gate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review fix (BL-B172): the missiles seat/readiness gates run
+    ahead of the boresight branch, exactly as for ordinary engage --
+    in the pilot seat a ready guidance unit still refuses, and
+    neither the transition nor the weapon slot is set."""
+    store, tasks, console = _boresight_console(monkeypatch)
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
+    console.sight_ready = True
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command(
+        "engage", now_sim=0.0, slots={"boresight": True, "weapon": "missiles"}
+    )
+
+    assert lines == ["Unable."]
+    assert console.attack_run_transition is None
+    assert console.attack_run_weapon is None
+    assert [t for t in tasks.tasks if t.kind == "attack_target"] == []
+
+
 def test_scan_never_calls_the_aircraft_layer_even_if_it_would_fail() -> None:
     """Replaces a D5-era test that asserted a *failed* trigger still left
     the task registered. There is no trigger on this path any more, so that
