@@ -2479,6 +2479,95 @@ def test_target_boresight_pending_drops_silently_when_an_attack_run_engages(
     assert console._pending_boresight_target is None
 
 
+def test_engage_boresight_with_a_known_contact_in_the_box_engages_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`[[BL-B172]]` D4/D5 -- known in the box: engage exactly as
+    `engage <what> <where>` would (task, priority, transition)."""
+    store, _tasks, console = _boresight_console(monkeypatch)
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
+
+    lines = console.handle_command("engage", now_sim=0.0, slots={"boresight": True})
+
+    assert lines
+    assert console.attack_run_transition == "engage"
+    assert store.contacts[0].attention == "priority"
+
+
+def test_engage_boresight_with_nothing_known_there_is_unable_and_never_scans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D4's asymmetry with target: engage does **not** scan first --
+    nothing known in the box is the unable line, no transition, no
+    scan task, no pending intent. An out-of-box contact (1 o'clock)
+    does not count."""
+    store, tasks, console = _boresight_console(monkeypatch)
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=1, range_m=2000.0)
+
+    lines = console.handle_command("engage", now_sim=0.0, slots={"boresight": True})
+
+    assert lines == ["Unable, nothing on the nose."]
+    assert console.attack_run_transition is None
+    assert [t for t in tasks.tasks if t.kind in ("scan_area", "attack_target")] == []
+    assert console._pending_boresight_target is None
+    assert console.drain_boresight_target(now_sim=1.0) == []
+
+
+def test_engage_boresight_takes_the_bl168_top_unit_over_the_nearest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D5: inside the box the BL-B168 ranking is unchanged -- a far
+    dangerous unit beats a near truck, and engage never asks."""
+    store = ContactStore()
+    store.ingest(
+        [
+            _observation_for_follow(
+                obs_id="OBS_TRUCK",
+                t_sim=0.0,
+                classification_raw="Ural-4320",
+                classification_level=3,
+                clock=12,
+                range_m=1500.0,
+            ),
+            _observation_for_follow(
+                obs_id="OBS_SAM",
+                t_sim=0.0,
+                classification_raw="ZSU-23-4 Shilka",
+                classification_level=3,
+                clock=12,
+                range_m=4000.0,
+            ),
+        ],
+        now_sim=0.0,
+    )
+    store.tick(now_sim=0.0)
+    console = CrewConsole(
+        store=store, tasks=TaskStore(), enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+
+    console.handle_command("engage", now_sim=0.0, slots={"boresight": True})
+    sam = next(c for c in store.contacts if c.last_class_raw == "ZSU-23-4 Shilka")
+    assert sam.attention == "priority"
+    assert console.attack_run_transition == "engage"
+
+
+def test_engage_boresight_keeps_the_weapon_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The existing weapon tail is shared: `engage boresight rockets`
+    carries the weapon slot through exactly like ordinary engage."""
+    store, _tasks, console = _boresight_console(monkeypatch)
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
+
+    console.handle_command(
+        "engage", now_sim=0.0, slots={"boresight": True, "weapon": "rockets"}
+    )
+
+    assert console.attack_run_weapon == "rockets"
+    assert console.attack_run_transition == "engage"
+
+
 def test_scan_never_calls_the_aircraft_layer_even_if_it_would_fail() -> None:
     """Replaces a D5-era test that asserted a *failed* trigger still left
     the task registered. There is no trigger on this path any more, so that
