@@ -8,6 +8,10 @@ import sys
 from pathlib import Path
 
 BASE = "experiment/lean-agents"
+MEMORY = ".claude/agent-memory/"
+MEMORY_MAX_FILES = 8
+MEMORY_MAX_WORDS = 500
+MEMORY_NOTE_MAX_WORDS = 80
 BUDGETS = {"CLAUDE.md": 500, "AGENTS.md": 350}
 
 
@@ -45,6 +49,7 @@ def check_commit(cwd, args):
         if arg in ("--amend", "--no-edit", "--allow-empty", "--signoff", "-s"):
             continue
         return "Use staged git commit -m <message> (or --amend --no-edit); no pathspec or -a commits."
+    cwd = git(cwd, "rev-parse", "--show-toplevel")
     paths = git(cwd, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
     for path in paths.split("\0"):
         limit = budget(path)
@@ -53,6 +58,20 @@ def check_commit(cwd, args):
         count = len(git(cwd, "show", ":" + path).split())
         if count > limit:
             return f"{path}: {count} words exceeds {limit}. Consolidate before committing."
+    # Examine the complete resulting staged memory store, not merely new notes.
+    paths = [p for p in git(cwd, "ls-files", "-z", "--", MEMORY).split("\0") if p]
+    if len(paths) > MEMORY_MAX_FILES:
+        return f"Agent memory has {len(paths)} files; maximum {MEMORY_MAX_FILES}. Consolidate."
+    total = 0
+    for path in paths:
+        if not path.endswith(".md"):
+            return f"Unexpected memory artifact: {path}. Retain only curated Markdown notes."
+        count = len(git(cwd, "show", ":" + path).split())
+        if count > MEMORY_NOTE_MAX_WORDS:
+            return f"{path}: {count} words exceeds {MEMORY_NOTE_MAX_WORDS}. Consolidate."
+        total += count
+    if total > MEMORY_MAX_WORDS:
+        return f"Agent memory has {total} words; maximum {MEMORY_MAX_WORDS}. Consolidate."
     return None
 
 

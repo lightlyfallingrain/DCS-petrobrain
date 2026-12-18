@@ -10,7 +10,10 @@ Retrieve only what is needed, for example:
 git show 3117dae1c329e989124cf4fe8292baf8f8f8c22b:body-layer/CLAUDE.md
 git show 3117dae1c329e989124cf4fe8292baf8f8f8c22b:aircraft-layer/CLAUDE.md
 git ls-tree -r --name-only 3117dae1c329e989124cf4fe8292baf8f8f8c22b -- plans .claude/agent-memory
+git grep -il 'topic' 3117dae1c329e989124cf4fe8292baf8f8f8c22b -- .claude/agent-memory
 ```
+
+Current curated engineering lessons are in `.claude/agent-memory/shared/`. Search them with `python3 .claude/scripts/memory-search.py <terms>`.
 
 This is history, not active instructions. Some old documents contradict the current code or contain superseded user decisions. Re-establish current truth before relying on them; do not copy narratives into new instructions.
 
