@@ -37,6 +37,7 @@ from belief.audio_client import AudioAdapterError
 from belief.brain_client import BrainLayerClient
 from belief.contacts import ContactStore
 from belief.crew_console import CONFIG_ERROR_LINE, CrewConsole
+from belief.crew_state import CrewState
 from belief.effector_engine import (
     AIRCRAFT,
     EFFECTOR_SEQUENCE_STEP_DELAY_S,
@@ -2846,9 +2847,13 @@ class FakeSpeechInputClient:
         self._transcripts = transcripts if transcripts is not None else []
         self.should_fail = should_fail
         self.poll_count = 0
+        self.polled_modes: list[frozenset[str] | None] = []
 
-    def get_transcripts(self) -> tuple[list[dict[str, object]], str | None]:
+    def get_transcripts(
+        self, modes: frozenset[str] | None = None
+    ) -> tuple[list[dict[str, object]], str | None]:
         self.poll_count += 1
+        self.polled_modes.append(modes)
         if self.should_fail:
             raise AudioAdapterError("poll failed (test double)")
         drained = self._transcripts
@@ -2875,6 +2880,22 @@ def test_poll_transcripts_dispatches_a_matched_command_through_handle_transcript
     )
     _poll_transcripts(client, console, now_sim=0.0)  # type: ignore[arg-type]
     assert client.poll_count == 1
+
+
+def test_poll_transcripts_reports_flying_exactly_while_he_has_controls() -> None:
+    """[[BL-B175]] Stage 2: every poll carries `active_modes`, so audio-adapter
+    fits its whisper prompt to a handover within one poll."""
+    console = CrewConsole(store=ContactStore())
+    client = FakeSpeechInputClient()
+    _poll_transcripts(client, console, now_sim=0.0)  # type: ignore[arg-type]
+    console.flight_authority_state = replace(
+        console.flight_authority_state, fd_mode="m1"
+    )
+    _poll_transcripts(client, console, now_sim=1.0)  # type: ignore[arg-type]
+    assert [m is not None and "flying" in m for m in client.polled_modes] == [
+        False,
+        True,
+    ]
 
 
 def test_poll_transcripts_logs_each_utterance_to_the_normal_log(
@@ -3068,6 +3089,10 @@ class _RecordingCrewConsole:
         #: success and failure paths -- `None` is the true-no-op fallback
         #: every test not exercising the reporter itself expects.
         self.audio_adapter_reporter: body_module.ConnectionReporter | None = None
+
+    def current_crew_state(self) -> CrewState:
+        """`[[BL-B175]]`: `_poll_transcripts` reads the modes off this."""
+        return CrewConsole(store=ContactStore()).current_crew_state()
 
     def handle_transcript(
         self,

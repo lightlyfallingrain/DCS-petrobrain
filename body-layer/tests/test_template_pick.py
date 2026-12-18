@@ -332,7 +332,9 @@ class TestWire:
         console, brain = _console()
 
         class _Speech:
-            def get_transcripts(self) -> tuple[list[dict[str, object]], str | None]:
+            def get_transcripts(
+                self, modes: frozenset[str] | None = None
+            ) -> tuple[list[dict[str, object]], str | None]:
                 return (
                     [
                         {

@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from belief.crew_state import CrewState
-from rules.gates import GATE_REGISTRY, check_gate
+from rules.gates import CATEGORY_MODE, GATE_REGISTRY, active_modes, check_gate
 
 _BASE_STATE = CrewState(
     has_controls=False,
@@ -188,3 +188,38 @@ def test_registry_has_exactly_the_categories_this_batch_declares() -> None:
         "flight_control_any",
         "flight_handover",
     }
+
+
+# --- [[BL-B175]]: category -> crew mode, for audio-adapter's whisper prompt ---
+
+#: audio-adapter's `rule_patterns.KNOWN_MODES`, copied (no cross-subproject
+#: import): it answers 400 to a rule mode outside this set.
+_ADAPTER_KNOWN_MODES = frozenset({"flying", "operator"})
+
+
+def test_category_mode_covers_exactly_the_gate_registry() -> None:
+    """A new category must decide its mode; one without a gate cannot have one."""
+    assert set(CATEGORY_MODE) == set(GATE_REGISTRY)
+
+
+def test_category_modes_are_ones_the_adapter_accepts() -> None:
+    assert {m for m in CATEGORY_MODE.values() if m is not None} <= _ADAPTER_KNOWN_MODES
+
+
+def test_flight_control_categories_are_flying_and_handover_is_modeless() -> None:
+    for category, mode in CATEGORY_MODE.items():
+        expected = "flying" if category.startswith("flight_control") else None
+        assert mode == expected, category
+    assert CATEGORY_MODE["flight_handover"] is None
+
+
+def test_active_modes_follow_controls_and_seat() -> None:
+    pilot_seat = replace(_BASE_STATE, seat="pilot")
+    assert active_modes(pilot_seat) == frozenset()
+    assert active_modes(replace(pilot_seat, has_controls=True)) == {"flying"}
+    assert active_modes(_BASE_STATE) == {"operator"}
+    assert active_modes(replace(_BASE_STATE, has_controls=True)) == {
+        "flying",
+        "operator",
+    }
+    assert active_modes(replace(_BASE_STATE, has_controls=True)) <= _ADAPTER_KNOWN_MODES

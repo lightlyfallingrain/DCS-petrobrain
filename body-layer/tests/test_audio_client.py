@@ -52,7 +52,8 @@ def _make_handler(
             self._respond(404, {"error": "not found"})
 
         def do_GET(self) -> None:
-            if self.path == "/transcripts/poll":
+            received.append({"path": self.path})
+            if self.path.split("?", 1)[0] == "/transcripts/poll":
                 self._respond(
                     status,
                     transcripts if transcripts is not None else [],
@@ -204,6 +205,27 @@ def test_get_transcripts_returns_pending_transcripts_in_order() -> None:
         assert client.get_transcripts() == (events, None)
 
 
+@pytest.mark.parametrize(
+    ("modes", "path"),
+    [
+        (None, "/transcripts/poll"),
+        (frozenset(), "/transcripts/poll?modes="),
+        (frozenset({"flying"}), "/transcripts/poll?modes=flying"),
+        (frozenset({"operator", "flying"}), "/transcripts/poll?modes=flying,operator"),
+    ],
+)
+def test_get_transcripts_reports_modes_in_the_query(
+    modes: frozenset[str] | None, path: str
+) -> None:
+    """[[BL-B175]]: the poll carries Petrovich's modes; `None` sends no query
+    (the adapter keeps its current modes), empty sends `modes=` (in no mode)."""
+    received: list[dict[str, object]] = []
+    with _start_server(transcripts=[], received=received) as httpd:
+        client = AudioAdapterClient(f"http://127.0.0.1:{httpd.server_port}")
+        assert client.get_transcripts(modes=modes) == ([], None)
+    assert received == [{"path": path}]
+
+
 def test_get_transcripts_unreachable_host_raises() -> None:
     client = AudioAdapterClient("http://127.0.0.1:1", timeout_s=1.0)
     with pytest.raises(AudioAdapterError):
@@ -241,6 +263,7 @@ def test_put_rules_posts_version_and_rules() -> None:
                     "id": "turn_heading_relative",
                     "patterns": ["turn <d:left|right>"],
                     "category": "flight_control",
+                    "mode": "flying",
                 }
             ],
         }
@@ -265,6 +288,7 @@ def test_put_rules_posts_every_pattern_in_a_multi_pattern_rule() -> None:
                     "id": "mark_here",
                     "patterns": ["mark here", "mark this position"],
                     "category": "always",
+                    "mode": None,
                 }
             ],
         }
