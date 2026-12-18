@@ -1,6 +1,6 @@
 ---
 name: reference_dcs_controller_task_api
-description: DCS scripting Controller/Task API facts for commanding AI units (group vs unit control, setSpeed/setAltitude, Orbit/Follow/Escort/Mission tasks, no runtime group split) — gathered for WB-1, reusable for any future AI-wingman or AI-tasking investigation
+description: DCS scripting Controller/Task API facts for commanding AI units (group vs unit control, setSpeed/setAltitude, Orbit/Follow/Escort/Mission tasks, no runtime group split, AttackUnit/AttackGroup/EngageUnit/EngageTargets/FireAtPoint/Bombing, Weapon.flag values, ROE, popTask/hasTask/resetTask) — gathered for WB-1/WB-6, reusable for any future AI-wingman or AI-tasking investigation
 metadata:
   type: reference
 ---
@@ -63,6 +63,65 @@ the function-specific pages or the live `Controller_methods` dump technique belo
 raw source on GitHub is directly readable via `WebFetch` on the `raw.githubusercontent.com` URL
 (not `gh`, no auth needed) and is large enough (`Wrapper/Controllable.lua` ~221k chars) to need
 `offset` to read past the first ~100k characters.
+
+**Attack tasks, added while investigating `[[WB-6]]` (2026-12-19) — see
+`wingbrain/research/2026-12-19-wingman-attack-control.md` for the full account**:
+
+- **`AttackUnit`/`AttackGroup` are Main tasks** (pushed/set directly on a controller, same
+  mechanism as any other Main task) that target one specific `Unit.ID`/`Group.ID` and
+  **auto-detect their target** — Hoggit's own wording: "the targeted unit becomes automatically
+  detected for the controlled group." No separate `knowTarget` call is documented as required.
+  `EngageUnit`/`EngageTargets` are **En-route tasks** and explicitly **require prior detection**
+  ("the target must be detected in order for AI to engage it") — `EngageTargets` additionally
+  targets by attribute array, not a specific unit id at all.
+- **`FireAtPoint` is documented for ground vehicles/ships only — not aircraft at all.** `Bombing`
+  is the aircraft-applicable point-attack task (explicitly "For: Airplanes and Helicopters").
+  Don't reach for `FireAtPoint` for any airborne-wingman "attack this location" need.
+- **`Weapon.flag` composite values worth reusing** (Hoggit `DCS_enum_weapon_flag`):
+  `AntiTankMissile = 131072` (ATGM), `AnyRocket = 30720`, `Cannons = 805306368`,
+  `GUN_POD = 268435456`, `BuiltInCannon = 536870912`, `AnyBomb = 2147485694`. MOOSE's own
+  `TaskStrafing` wrapper (read from its GitHub source) composes `805337088 = Cannons +
+  AnyRocket` for "guns and rockets, no missiles" — a primary-source-confirmed value worth reusing
+  verbatim rather than re-deriving. MOOSE's generic task builders default an omitted `weaponType`
+  to `1073741822` ("let the AI pick any weapon") — not a documented DCS constant, just MOOSE's own
+  convention, but confirms that value is safe/meaningful.
+- **No source anywhere (Hoggit, MOOSE, forum) confirms or denies a helicopter-specific carve-out**
+  for any of these tasks or for `weaponType` honouring — every page lists "Airplanes, Helicopters"
+  uniformly. Treat as inferred-applicable, not confirmed, for any helicopter (Mi-24P included).
+- **`weaponType` mismatch/honouring is flaky by convergent forum report across several different
+  airframes/eras** — not one consistent behavior. Reported outcomes: AI refuses to attack at all
+  with some values (trial-and-error is the common workaround); AI ignores the stated type and
+  fires something else from its loadout anyway; a bad loadout/task combo sometimes needs the
+  *loadout* changed, not the script, and was ED-acknowledged as a bug in at least one case.
+  **Do not assume a weapon flag is obeyed cleanly** — verify per airframe/weapon pair if it
+  matters.
+- **ROE (`AI.Option.Air.id.ROE`, `Controller:setOption`) is a precondition separate from the
+  attack task itself.** Values (name only; Hoggit's own ROE page did not resolve this session —
+  confirmed instead via MOOSE's `OptionROE*` wrapper source): `WEAPON_FREE` (engage any detected
+  enemy, prioritising tasking), `OPEN_FIRE_WEAPON_FREE`, `OPEN_FIRE` (engage **only** targets
+  assigned in its own tasking — the narrowest ROE documented to let a pushed `AttackUnit` fire),
+  `RETURN_FIRE` (only engages a target that fired first), `WEAPON_HOLD` (holds fire always). A
+  player-group AI wingman's *default* ROE is not stated anywhere found — don't assume `AttackUnit`
+  will fire without setting ROE to at least `OPEN_FIRE` first.
+- **A real, specific forum-reported correlation (A-10C II, not confirmed for other airframes)**:
+  an "Engage With [a chosen weapon]" command causes a post-attack rejoin failure, while a plain
+  unqualified "Engage" (no weapon choice) reportedly does not — i.e. **choosing a weapon and the
+  known post-attack rejoin bug may be the same risk, not two independent ones**, at least on this
+  engine version for that airframe.
+- **`Controller.popTask()`** removes the top queued task (documented one-liner only — what the AI
+  does immediately after is not documented). **`Controller.hasTask()`** returns whether the
+  controller currently has a task (documented); whether a `true→false` transition reliably means
+  "the attack finished" (vs. "the AI gave up") is not stated anywhere — inferred only.
+  **`Controller.resetTask()` remains completely undocumented on Hoggit** (linked from related
+  pages, content not found) — `setTask`'s known full-queue-wipe behavior (already in this memory)
+  is the nearest documented analogue, not a confirmed description of `resetTask` itself.
+- **No DCS event named "task complete" exists.** The standard event set
+  (`S_EVENT_SHOT`/`SHOOTING_START`/`_END`/`HIT`/`DEAD`/`CRASH`) is the only engine-level signal —
+  `S_EVENT_SHOT` (initiator = the attacking unit) for "attack started," `S_EVENT_DEAD`/`CRASH`
+  (initiator = the target) for "attack succeeded" is the natural pairing, not independently
+  confirmed live for an AI-wingman-fired ATGM specifically (only confirmed live so far for ground
+  AAA/gun units and the player's own rockets — see `reference_firing_events_channel.md` and
+  `project_damage_and_firing_events.md`).
 
 **A dormant, unrun probe already exists for the authoritative method list**:
 `aircraft-layer/dcs-export/petrobrain-api-surface-probe-hook.lua`'s `Controller_methods` step dumps
