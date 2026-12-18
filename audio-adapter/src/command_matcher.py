@@ -89,6 +89,7 @@ from __future__ import annotations
 import difflib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
 from typing import Final
 
 from rule_patterns import (
@@ -384,7 +385,7 @@ _REPORT_VERBS: tuple[str, ...] = report_verbs()
 #: The three slots that all answer *where* (`plans/crew-query-path/plan.md`
 #: Decision A). A transcript carrying two of them is a recognition
 #: failure, not a conjunction -- see `_where_slot_count`.
-_WHERE_SLOT_NAMES: tuple[str, ...] = ("clock", "sector", "relative")
+_WHERE_SLOT_NAMES: tuple[str, ...] = ("clock", "sector", "relative", "boresight")
 
 #: `select_target`'s legal verbs (`plans/attack-run/plan.md` Decision
 #: 14, "`set|select target <what> <where>`"), fuzzy-matched for the same
@@ -423,6 +424,31 @@ _STEP_VERB = "step"
 #: (a measured verb-anchor collision with an existing pinned adversarial
 #: test, not an oversight).
 _ENGAGE_VERBS: tuple[str, ...] = ("engage",)
+
+#: `[[BL-B172]]` -- the boresight slot word and `scan`'s verb. The slot
+#: is recognised only on the exact normalised word (F1, user-approved
+#: plan); `_boresight_word_heard` below exists only to *detect* a
+#: boresight attempt fuzzy enough to be refused rather than fall
+#: through to a bare `engage`.
+_BORESIGHT_WORD = "boresight"
+_SCAN_VERB = "scan"
+
+
+def _boresight_word_heard(words: list[str]) -> bool:
+    """True when the transcript audibly attempts "boresight": the exact
+    word, split as "bore sight"/"bore site", or a word within 0.75
+    sequence ratio of it. Detection only -- recognition (the slot, the
+    engage) still requires the exact word."""
+    if _BORESIGHT_WORD in words:
+        return True
+    for first, second in pairwise(words):
+        if first == "bore" and second in ("sight", "site"):
+            return True
+    return any(
+        difflib.SequenceMatcher(None, word, _BORESIGHT_WORD).ratio() >= 0.75
+        for word in words
+    )
+
 
 #: `greeting`'s own verb (`[[BL-B81]]`), fuzzy-matched for the same reason
 #: every other slotted token's verb is -- `verb` here is already a
@@ -928,6 +954,11 @@ def _parse_select_slots(text: str) -> dict[str, int | str] | None:
         slots["band"] = band
     if parse_referent(text):
         slots["referent"] = True
+    # `[[BL-B172]]`: the pilot's HUD box as the where -- exact word only
+    # (F1); counts in `_WHERE_SLOT_NAMES`, so pairing it with a clock
+    # takes the detected-error shape like any second where.
+    if _BORESIGHT_WORD in words:
+        slots["boresight"] = True
     # `[[BL-B168]]`: "<compass> of|from mark N" is the mark's frame, not
     # ownship's -- the compass word is not also a plain `sector`.
     mark_origin = parse_mark_origin(text)
@@ -948,7 +979,19 @@ def _parse_select_slots(text: str) -> dict[str, int | str] | None:
 #: Words a target command may contain that are not themselves a slot
 #: value: the verbs, glue around a mark, filler. `[[BL-B168]]`.
 _SELECT_GLUE_WORDS: frozenset[str] = frozenset(
-    {"select", "set", "target", "of", "from", "mark", "o'clock", "at", "on", "in"}
+    {
+        "select",
+        "set",
+        "target",
+        "of",
+        "from",
+        "mark",
+        "o'clock",
+        "at",
+        "on",
+        "in",
+        "boresight",
+    }
 )
 
 
@@ -981,7 +1024,15 @@ def _select_unheard(text: str, slots: Mapping[str, object]) -> str | None:
         return None
     where = any(
         name in slots
-        for name in ("clock", "sector", "relative", "band", "mark", "range_km")
+        for name in (
+            "clock",
+            "sector",
+            "relative",
+            "band",
+            "mark",
+            "range_km",
+            "boresight",
+        )
     )
     if not where:
         return "where"
@@ -1765,6 +1816,20 @@ def _match_legacy(
             # docstring.
             return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
 
+    # `[[BL-B172]]` "scan boresight" -- the verb may fuzz like every
+    # scan verb, the slot word must be exact (F1). Placed ahead of
+    # `follow`/`report`: no verb overlap with either.
+    if (
+        difflib.SequenceMatcher(None, verb, _SCAN_VERB).ratio() >= VERB_FLOOR
+        and _BORESIGHT_WORD in words
+    ):
+        return MatchResult(
+            token="scan_boresight",
+            match_ratio=1.0,
+            verb_anchored=True,
+            slots={"boresight": True},
+        )
+
     # `follow`'s slot resolution (`plans/watch-reporting/plan.md` Decision
     # 2b-i), tried **before** the generic phrase table below, not as a
     # fallback after it -- a clock-only "follow two o'clock" otherwise
@@ -1872,6 +1937,32 @@ def _match_legacy(
             return MatchResult(
                 token="step", match_ratio=1.0, verb_anchored=True, slots=step_slots
             )
+
+    # `[[BL-B172]]` "engage boresight" -- ahead of the generic engage
+    # branch below, whose verb may fuzz. Here the verb must be exactly
+    # "engage" and the slot word exactly "boresight" (D4/F1, user
+    # 2026-12-18): a boresight attempt with either word garbled is a
+    # detected recognition error (`token=None`, anchored) so it can
+    # never fall through to the phrase table and engage the
+    # already-selected target instead. Placed after select-target's
+    # branch on purpose: verb "target" fuzzy-matches "engage" at
+    # exactly `VERB_FLOOR`, and "target boresight" must stay selecting.
+    if _boresight_word_heard(words) and any(
+        difflib.SequenceMatcher(None, verb, engage_verb).ratio() >= VERB_FLOOR
+        for engage_verb in _ENGAGE_VERBS
+    ):
+        if verb != "engage" or _BORESIGHT_WORD not in words:
+            return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
+        engage_boresight_slots: dict[str, int | str] = {"boresight": True}
+        weapon = parse_weapon(text)
+        if weapon is not None:
+            engage_boresight_slots["weapon"] = weapon
+        return MatchResult(
+            token="engage",
+            match_ratio=1.0,
+            verb_anchored=True,
+            slots=engage_boresight_slots,
+        )
 
     # `engage` (Decision 15), tried before the generic phrase table for
     # the identical reason. A bare `"engage"`/`"engage target"` parses to

@@ -292,6 +292,12 @@ def _phrase_candidates(words: list[str]) -> list[PickCandidate]:
             hour_text = _HOUR_WORDS.get(hour, "") if hour is not None else ""
         if token in EXCLUDED_TOKENS or token in seen:
             continue
+        # `[[BL-B172]]` D4: "engage boresight" is exact-verb-only and
+        # never a guess -- the brain pick must not offer it even when
+        # the clip sounds like it (the token itself stays offerable
+        # for ordinary engage phrasings).
+        if ranked.template == ("engage", "boresight"):
+            continue
         seen.add(token)
         line = " ".join(hour_text if w == _HOUR else w for w in ranked.template)
         out.append(

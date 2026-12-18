@@ -109,6 +109,15 @@ class TestNeverOffered:
     def test_noise_offers_nothing(self, text: str) -> None:
         assert build_candidates(text, RULES) == ()
 
+    def test_engage_boresight_is_never_a_candidate(
+        self,
+    ) -> None:
+        """BL-B172 D4: exact-verb-only commands are never a guess --
+        the brain pick must not offer "engage boresight" even for a
+        clip that sounds like it."""
+        found = build_candidates("engaje boresight", ())
+        assert all(c.line != "engage boresight" for c in found)
+
     def test_over_long_clip_offers_nothing(self) -> None:
         text = "altitude " + " ".join(f"w{k}" for k in range(MAX_WORDS))
         assert build_candidates(text, RULES) == ()
