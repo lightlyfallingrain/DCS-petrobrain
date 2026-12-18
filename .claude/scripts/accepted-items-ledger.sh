@@ -48,18 +48,26 @@ REPO=$(git -C "$_cwd" rev-parse --show-toplevel 2>/dev/null)
 check_feature() {
     local dir="$1"
     local plan="$dir/plan.md" impl="$dir/implementation.md"
-    [ -f "$plan" ] || return 0
+    local plan_text impl_text
+    if [ $# -gt 1 ] && [ "$2" = "--staged" ]; then
+        plan_text=$(git show ":$plan" 2>/dev/null) || return 0
+        impl_text=$(git show ":$impl" 2>/dev/null) || impl_text=""
+    else
+        [ -f "$plan" ] || return 0
+        plan_text=$(cat "$plan")
+        impl_text=$(cat "$impl" 2>/dev/null) || impl_text=""
+    fi
 
     # The decisions section: from its heading to the next heading of the same or higher level.
     # Case-insensitive (2026-12-02 integrity audit, Tier 1 #4): six plans write "Decisions requiring
     # user input", and an exact-case match skipped them silently with exit 0 -- BL-B124's U1/U2
     # passed unchecked. A gate that misses its section must not look like a gate that passed.
     local section
-    section=$(awk '
+    section=$(printf '%s\n' "$plan_text" | awk '
         tolower($0) ~ /^#+ *decisions requiring user input/ { on=1; lvl=length($1); print; next }
         on && /^#+ / { if (length($1) <= lvl) exit }
         on { print }
-    ' "$plan")
+    ')
     [ -n "$section" ] || return 0
 
     local ids
@@ -72,7 +80,7 @@ check_feature() {
         echo "ledger $dir: decisions $(echo "$ids" | tr '\n' ' ')not yet answered (no **Answered line) -- nothing accepted to check." >&2
         return 0
     fi
-    if [ ! -f "$impl" ]; then
+    if [ -z "$impl_text" ]; then
         echo "ledger $dir: accepted $(echo "$ids" | tr '\n' ' ')but no implementation.md -- every accepted item is unaccounted for." >&2
         return 1
     fi
@@ -80,15 +88,13 @@ check_feature() {
     local rc=0 id
     for id in $ids; do
         local hits
-        hits=$(grep -nE "(^|[^A-Za-z0-9])${id}([^0-9]|$)" "$impl" | head -5)
+        hits=$(printf '%s\n' "$impl_text" | grep -nE "(^|[^A-Za-z0-9])${id}([^0-9]|$)" | head -1)
         if [ -z "$hits" ]; then
             echo "ledger $dir: accepted $id is never named in implementation.md -- built, or deferred to a named stage? Say which there." >&2
             rc=1
-        else
-            echo "ledger $dir: $id ->" >&2
-            printf '%s\n' "$hits" | sed 's/^/    /' >&2
         fi
     done
+    [ "$rc" -ne 0 ] || echo "ledger $dir: accepted IDs accounted for; independently verify delivery." >&2
     return $rc
 }
 
@@ -100,7 +106,7 @@ fi
 # Hook mode: `input` holds the PreToolUse JSON (read at the top). Only a `git commit` with a staged review.md or
 # dod-check.md under plans/ is a report-commit; everything else passes silently.
 cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)
-printf '%s' "$cmd" | grep -qE '(^|[;&|]\s*)git\s+([^;&|]*\s)?commit(\s|$)' || exit 0
+printf '%s' "$cmd" | grep -qE '(^|[;&|][[:space:]]*)[[:space:]]*git[[:space:]]+([^;&|]*[[:space:]])?commit([[:space:]]|$)' || exit 0
 
 features=$(git diff --cached --name-only 2>/dev/null \
     | grep -E '^plans/[^/]+/(review|risk-review|dod-check)\.md$' | cut -d/ -f1-2 | sort -u)
@@ -108,12 +114,12 @@ features=$(git diff --cached --name-only 2>/dev/null \
 
 out=""; fail=0
 for f in $features; do
-    o=$(check_feature "$f" 2>&1) || fail=1
+    o=$(check_feature "$f" --staged 2>&1) || fail=1
     out="$out$o"$'\n'
 done
 
 if [ "$fail" -eq 1 ]; then
-    printf '{"continue":false,"stopReason":%s}' "$(printf 'Accepted-items ledger: an accepted plan decision is unaccounted for in implementation.md. A review or DoD report cannot be committed over it (check accepted scope). Either the item was built -- then log it there with the commit and test -- or it was deferred -- then say to which stage or ID. Then commit again.\n\n%s' "$out" | jq -Rs .)"
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":%s}}' "$(printf 'Accepted-items ledger: an accepted plan decision is unaccounted for in implementation.md. A review or DoD report cannot be committed over it (check accepted scope). Either the item was built -- then log it there with the commit and test -- or it was deferred -- then say to which stage or ID. Then commit again.\n\n%s' "$out" | jq -Rs .)"
     exit 0
 fi
 # Pass: surface what was found so the reader sees the lines, not just a green light.

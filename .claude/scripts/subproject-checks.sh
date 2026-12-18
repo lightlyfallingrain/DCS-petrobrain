@@ -38,7 +38,7 @@ if [ "$JS" = 1 ]; then
     command -v node >/dev/null || { echo "node not on PATH" >&2; exit 2; }
     fail=0
     for f in "$@"; do
-        case "$f" in *.js) echo "== node --check $f"; node --check "$f" || fail=1 ;; esac
+        case "$f" in *.js|*.mjs) if [ -f "$f" ]; then echo "== node --check $f"; node --check "$f" || fail=1; fi ;; esac
     done
     set -- "$SUB"/tests/js/*.test.mjs
     if [ -e "$1" ]; then

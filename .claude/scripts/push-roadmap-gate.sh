@@ -1,6 +1,6 @@
 #!/bin/bash
 # Hook script: PreToolUse gate on `git push`. Mechanical backstop for the rule in
-# .claude/skills/merge/SKILL.md and .claude/agents/dod.md: a feature merge into main must update the
+# .claude/skills/merge/SKILL.md and .claude/agents/dod.md: a feature merge into experiment/lean-agents must update the
 # relevant roadmap ENTRY FILE (<subproject>/ROADMAP/<ID>.md, or root ROADMAP.md) in the same push
 # -- not the subproject ROADMAP.md pointer, see "A roadmap update counts only if" below. Added
 # 2026-09-10 after an integrity check found todo.md
@@ -33,9 +33,7 @@ branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) || exit 0
 [ "$branch" != "experiment/lean-agents" ] && exit 0
 
 range=""
-if upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null); then
-    range="${upstream}..HEAD"
-elif git rev-parse origin/experiment/lean-agents >/dev/null 2>&1; then
+if git rev-parse origin/experiment/lean-agents >/dev/null 2>&1; then
     range="origin/experiment/lean-agents..HEAD"
 else
     exit 0
@@ -58,8 +56,8 @@ done < <(git diff --name-only "$range" 2>/dev/null)
 if [ -n "$done_flips" ] \
    && ! git diff --name-only "$range" 2>/dev/null | grep -qx 'ROADMAP.md' \
    && ! git log --format=%B "$range" 2>/dev/null | grep -qi '\[root-roadmap: n/a\]'; then
-    reason="This push marks milestone(s)${done_flips} #status/done but does not touch root ROADMAP.md. Every milestone completion updates that subproject's row in root ROADMAP.md's status table, in the fixed shape: phase · last milestone done (date) · next · index link (root ROADMAP.md 'Keeping this current'; .claude/skills/merge/SKILL.md step 6). Fix: update the row, commit, push again. Deliberate exception (the row is already current): add '[root-roadmap: n/a]' to a commit message in this push."
-    printf '{"continue":false,"stopReason":%s}' "$(printf '%s' "$reason" | jq -Rs .)"
+    reason="This push marks milestone(s)${done_flips} #status/done but does not touch root ROADMAP.md. Every milestone completion updates that subproject's row in root ROADMAP.md's status table, in the fixed shape: phase · last milestone done (date) · next · index link (root ROADMAP.md; .claude/skills/merge/SKILL.md). Fix: update the row, commit, push again. Deliberate exception (the row is already current): add '[root-roadmap: n/a]' to a commit message in this push."
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":%s}}' "$(printf '%s' "$reason" | jq -Rs .)"
     exit 0
 fi
 
@@ -150,4 +148,4 @@ if printf '%s\n' "$range_log" | grep -qi '\[roadmap: n/a\]'; then
 fi
 
 reason="This push includes a merge commit that looks like a feature merge (touches a subproject's src/ or a plans/*/dod-check.md) but no roadmap ENTRY FILE is touched anywhere in the commits being pushed. merge.md/dod.md require the relevant roadmap entry to be updated in the same push as the merge. Fix: commit the milestone's own entry file -- <subproject>/ROADMAP/<ID>.md, found with '.claude/scripts/roadmap-source.sh --dir <subproject>/ROADMAP.md' -- before pushing. Root ROADMAP.md also counts, and is the only roadmap in the repo you edit directly. Writing into a <subproject>/ROADMAP.md POINTER does NOT count and no longer satisfies this gate: it changes nothing a reader or a grep will find. Deliberate exception (no milestone to record): add '[roadmap: n/a]' to a commit message in this push and push again."
-printf '{"continue":false,"stopReason":%s}' "$(printf '%s' "$reason" | jq -Rs .)"
+printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":%s}}' "$(printf '%s' "$reason" | jq -Rs .)"

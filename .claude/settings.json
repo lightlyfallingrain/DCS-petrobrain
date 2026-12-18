@@ -30,27 +30,18 @@
           },
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/build-filter.sh",
-            "timeout": 180,
-            "statusMessage": "Running filtered build command..."
-          },
-          {
-            "type": "command",
-            "if": "jq -e '.command | test(\"(^|[;&|]\\\\s*)git\\\\s+([^;&|]*\\\\s)?commit(\\\\s|$)\")'",
             "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/commit-quality-gate.sh",
             "timeout": 180,
             "statusMessage": "Quality gate: per-subproject ruff format / ruff check / mypy / pytest..."
           },
           {
             "type": "command",
-            "if": "jq -e '.command | startswith(\"git push\")'",
             "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/push-roadmap-gate.sh",
             "timeout": 30,
             "statusMessage": "Checking roadmap was updated alongside any feature merge..."
           },
           {
             "type": "command",
-            "if": "jq -e '.command | test(\"(^|[;&|]\\\\s*)git\\\\s+([^;&|]*\\\\s)?commit(\\\\s|$)\")'",
             "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/accepted-items-ledger.sh",
             "timeout": 20,
             "statusMessage": "Accepted-items ledger: every accepted plan decision accounted for in implementation.md..."
@@ -131,13 +122,6 @@
         "hooks": [
           {
             "type": "command",
-            "if": "jq -e '.file_path | strings | endswith(\".py\")'",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/posttooluse-mypy.sh || true",
-            "timeout": 60,
-            "statusMessage": "mypy check..."
-          },
-          {
-            "type": "command",
             "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/flight-feedback-clear.sh || true"
           }
         ]
@@ -152,5 +136,8 @@
         ]
       }
     ]
+  },
+  "worktree": {
+    "baseRef": "head"
   }
 }

@@ -1,6 +1,6 @@
 # BL-17 — Spoken commands as Lua rules: current state
 
-**Replan remaining scope before implementation.** This is not a replay of the completed port stages.
+**Replan remaining scope.** Reconcile all accepted U-IDs against current implementation before review.
 
 - Priority: X-T33 after X-T32; BL-17 includes BL-B160 and precedes BR-2.
 - Goal: move remaining existing deterministic commands to Lua rules; code retains parsing, matching and exposed actions. Preserve existing behaviour and wording unless explicitly changed.
@@ -94,7 +94,7 @@ open.
   **Answered 2026-11-17: (a), in place in the repo**, as recommended. Uncommitted rule edits in the
   root make `/merge` stop and ask (R5); that is accepted.
 
-### Revision 2's own open decisions (U19–U24)
+#### Revision 2's own open decisions (U19–U24)
 
 > **Answered 2026-11-17.** User, to all six recommendations as put to them: *"as recommeded"*. So:
 > U19 category required (no default); U20 `RULE_GATE_HOLD_TIMEOUT_S` = 5.0 s (lo 1.0 / hi 15.0),

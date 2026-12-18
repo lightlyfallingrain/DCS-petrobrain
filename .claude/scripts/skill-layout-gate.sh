@@ -42,5 +42,5 @@ case "$base" in
 esac
 
 name=${base%.md}
-printf '{"continue":false,"stopReason":"Skill layout: .claude/skills/%s.md would not be discoverable. Claude Code finds skills as .claude/skills/<name>/SKILL.md directories -- a flat file is invisible to /skills, cannot be invoked by the user, and cannot be loaded via the Skill tool. Write it to .claude/skills/%s/SKILL.md instead. (24 of this project%s skills were flat and undiscoverable until 2026-09-21; they seemed to work only because the main loop read them as documents.)"}' "$name" "$name" "'"
+jq -n --arg reason "Skill layout: use .claude/skills/$name/SKILL.md, not a flat Markdown file." '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$reason}}'
 exit 0

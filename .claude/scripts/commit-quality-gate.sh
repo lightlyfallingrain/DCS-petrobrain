@@ -14,6 +14,8 @@ set -uo pipefail
 # non-blocking error), but by accident rather than by the stated mechanism. This is the pattern
 # the sibling gates in this directory already use, and it also makes the script runnable by hand.
 input=$(cat)
+cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)
+printf '%s' "$cmd" | grep -qE '(^|[;&|][[:space:]]*)[[:space:]]*git[[:space:]]+([^;&|]*[[:space:]])?commit([[:space:]]|$)' || exit 0
 # Resolve the repository from the hook payload's `cwd`, which follows the session, NOT from
 # $CLAUDE_PROJECT_DIR, which is root-fixed (AGENTS.md rule 4). Every commit has happened in a
 # worktree since 2026-10-09, so the old form ran `git diff --cached` against the root's index,
@@ -156,6 +158,13 @@ activate it before committing."
         $(printf '%s\n' "$STAGED" | grep "^$sub/")
 done
 
+# Browser JavaScript checks when JS changes.
+STAGED_JS=$(printf '%s\n' "$STAGED" | grep -E '^raster-chart-viewer/.*\.(js|mjs)$' || true)
+if [ -n "$STAGED_JS" ]; then
+    # shellcheck disable=SC2086
+    run "raster-chart-viewer JS" "$(dirname "$0")/subproject-checks.sh" raster-chart-viewer --verify --js $STAGED_JS
+fi
+
 # Lua syntax (parse-only, Lua 5.1 = the version DCS embeds) for staged aircraft-layer Lua files.
 STAGED_LUA=$(printf '%s\n' "$STAGED" | grep -E '^aircraft-layer/.*\.lua$' || true)
 if [ -n "$STAGED_LUA" ]; then
@@ -226,34 +235,10 @@ if [ -n "$STRAY_MEMORY" ]; then
     OUT="$OUT
 
 ## Stray agent-memory path — FAIL
-Agent memory must live at repo-root .claude/agent-memory/<role>/, not a subproject-relative
+Curated memory must live at repo-root .claude/agent-memory/shared/, not a subproject-relative
 path. Move these before committing:
 $STRAY_MEMORY"
 fi
-
-# Warn (never block) when a role wrote an artifact but not its memory index. Four of eight roles
-# independently reported this in the 2026-09-18 retro: the artifact gets written, the index that
-# makes it findable next session does not. Debugger wrote no entry for a diagnosis that overturned
-# the roadmap; investigator's entry still said "blocked on a 403" hours after the user resolved it;
-# architect's ellipse-to-angular lesson lived only in plan prose; dod noted a recurring pattern in
-# a dod-check and never indexed it.
-MEM_WARN=""
-check_memory() {
-    local pattern="$1" role="$2" label="$3"
-    if printf '%s\n' "$STAGED" | grep -qE "$pattern"; then
-        if ! printf '%s\n' "$STAGED" | grep -q "^\.claude/agent-memory/$role/"; then
-            MEM_WARN="$MEM_WARN
-  - $label staged, but nothing under .claude/agent-memory/$role/"
-        fi
-    fi
-}
-check_memory '^plans/[^/]+/plan\.md$'           architect    "a plan"
-check_memory '^plans/[^/]+/implementation\.md$' implementer  "an implementation log"
-check_memory '^plans/[^/]+/review\.md$'         reviewer     "a review"
-check_memory '^plans/[^/]+/debug\.md$'          debugger     "a debug report"
-check_memory '^plans/[^/]+/dod-check\.md$'      dod          "a DoD check"
-check_memory '^plans/[^/]+/alignment\.md$'      '[a-z]*-aligner' "an alignment check"
-check_memory '/research/[0-9]{4}-[0-9]{2}-[0-9]{2}-.*\.md$' investigator "a research finding"
 
 # Warn (never block) when a commit adds/modifies a plans/*/dod-check.md without also touching a
 # roadmap ENTRY FILE (<subproject>/ROADMAP/<ID>.md, or root ROADMAP.md -- the repo's only unsplit
@@ -301,39 +286,6 @@ $(printf '%s\n' "$DOD_CHECK_FILES" | sed 's/^/      /')"
     fi
 fi
 
-# Agent-memory index: APPEND, never rewrite. On 2026-09-20 one commit replaced
-# the reviewer index's 27 entries with 1, leaving 73 memory files on disk and
-# unreachable by the role that wrote them -- undetected for a day, and found
-# only by an integrity audit. The files were never lost; only the index was.
-# A memory nothing can reach is the most expensive loss in this system, since
-# its whole purpose is to stop a later agent repeating a mistake.
-SHRUNK_INDEX=""
-for idx in $(printf '%s\n' "$STAGED" | grep -E '^\.claude/agent-memory/[^/]+/MEMORY\.md$' || true); do
-    added=$(git diff --cached --numstat -- "$idx" | cut -f1)
-    removed=$(git diff --cached --numstat -- "$idx" | cut -f2)
-    [ -z "$added" ] && continue
-    # A rewrite removes far more than it adds. Editing a hook removes ~1 line.
-    if [ "$removed" -gt 3 ] && [ "$removed" -gt "$added" ]; then
-        SHRUNK_INDEX="$SHRUNK_INDEX
-  $idx (removed $removed lines, added $added)"
-    fi
-done
-if [ -n "$SHRUNK_INDEX" ]; then
-    FAIL=1
-    OUT="$OUT
-
-## agent-memory index shrank -- FAIL
-$SHRUNK_INDEX
-
-An agent-memory MEMORY.md is append-only. Removing more lines than it adds
-means entries were dropped, and the memory files they point to become
-unreachable while still sitting on disk.
-
-If you meant to edit one hook, that removes one line and this will not fire.
-If an entry is genuinely obsolete, delete its file in the same commit so the
-index and the directory stay in step."
-fi
-
 # Skill layout: a skill must be .claude/skills/<name>/SKILL.md, never a flat
 # .claude/skills/<name>.md, or Claude Code cannot discover it (invisible to
 # /skills, not invokable, not loadable via the Skill tool). The PreToolUse
@@ -358,25 +310,8 @@ done)"
 fi
 
 if [ $FAIL -ne 0 ]; then
-    printf '{"continue":false,"stopReason":%s}' "$(printf '%s' "$OUT" | jq -Rs .)"
-elif [ -n "$MEM_WARN" ] || [ -n "$ROADMAP_WARN" ]; then
-    WARN_MSG=""
-    if [ -n "$MEM_WARN" ]; then
-        WARN_MSG="${WARN_MSG}Agent-memory index not updated:${MEM_WARN}
-
-The artifact is committed either way -- this is a reminder, not a gate. Write the note only if the work taught something a future session would want retrieved; skip it for a typo fix."
-    fi
-    if [ -n "$ROADMAP_WARN" ]; then
-        [ -n "$WARN_MSG" ] && WARN_MSG="${WARN_MSG}
-
-"
-        WARN_MSG="${WARN_MSG}Roadmap not updated alongside dod-check:${ROADMAP_WARN}
-
-The commit proceeds either way -- this is a reminder, not a gate. If this dod-check is not yet
-merged/complete, updating the roadmap in a later commit (e.g. at merge time) is expected and
-fine; if the milestone this dod-check covers is actually done, update its own entry file under
-<subproject>/ROADMAP/ now so it doesn't silently drift stale."
-    fi
-    printf '{"continue":true,"systemMessage":%s}' "$(printf '%s' "$WARN_MSG" | jq -Rs .)"
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":%s}}' "$(printf '%s' "$OUT" | jq -Rs .)"
+elif [ -n "$ROADMAP_WARN" ]; then
+    jq -n --arg ctx "Roadmap not updated alongside DoD: $ROADMAP_WARN. Update the actual entry at merge." '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:$ctx}}'
 fi
 # All touched subprojects clean (or nothing relevant staged): exit 0 silently, commit proceeds.

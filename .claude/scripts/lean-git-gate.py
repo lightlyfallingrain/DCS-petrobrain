@@ -127,23 +127,36 @@ def check(payload):
             continue
         args = words[1:]
         here = cwd
-        while len(args) >= 2 and args[0] == "-C":
-            here = (here / args[1]).resolve()
-            args = args[2:]
+        while args:
+            if len(args) >= 2 and args[0] in ("-C", "-c"):
+                if args[0] == "-C":
+                    here = (here / args[1]).resolve()
+                args = args[2:]
+            elif args[0] in ("--no-pager", "--paginate", "-p", "-P", "--no-optional-locks"):
+                args = args[1:]
+            elif args[0].startswith(("--git-dir", "--work-tree", "--namespace", "--config-env")):
+                return "Use git -C <worktree>; repository-overriding flags are not supported by the lean gate."
+            else:
+                break
         if not args:
             continue
         op, rest = args[0], args[1:]
         if op == "push":
             if rest != ["origin", BASE] or git(here, "branch", "--show-current") != BASE:
                 return f"Experimental profile: only git push origin {BASE} from that branch is allowed."
-        if op in ("commit", "merge", "rebase", "cherry-pick"):
+        if op in ("commit", "merge", "rebase", "cherry-pick", "reset", "revert"):
             branch = git(here, "branch", "--show-current")
-            if branch in ("main", "master") or not branch and op == "merge":
+            if branch in ("main", "master") or not branch and op in ("merge", "commit", "reset", "rebase", "cherry-pick", "revert"):
                 return f"Cannot {op} on {branch or 'detached HEAD'} in the experimental profile."
             if op == "commit":
                 reason = check_commit(here, rest)
                 if reason:
                     return reason
+        if op == "worktree" and rest and rest[0] == "add":
+            if "-B" in rest or "--force" in rest or "-f" in rest:
+                return "Create worktrees without force or resetting a branch."
+            if "-b" in rest and rest[-1] != BASE:
+                return f"New manual feature worktrees must start from {BASE}."
         if op in ("switch", "checkout") and any(a in ("-b", "-B", "-c", "-C", "--create", "--force-create") for a in rest):
             return "Create feature branches using git worktree add -b from the experimental baseline."
         if op in ("update-ref", "branch") and any(a in ("main", "master", "refs/heads/main", "refs/heads/master") for a in rest):
@@ -158,4 +171,4 @@ if __name__ == "__main__":
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         reason = f"Cannot verify experimental git operation: {exc}"
     if reason:
-        print(json.dumps({"continue": False, "stopReason": reason}))
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))

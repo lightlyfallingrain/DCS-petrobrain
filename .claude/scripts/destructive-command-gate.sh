@@ -37,7 +37,7 @@ cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
 [ -n "$cwd" ] || cwd=$(pwd)
 
 deny() {
-    printf '{"continue":false,"stopReason":%s}' "$(printf '%s' "$1" | jq -Rs .)"
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":%s}}' "$(printf '%s' "$1" | jq -Rs .)"
     exit 0
 }
 

@@ -2,6 +2,7 @@
 name: debugger
 description: Diagnose bugs and regressions using reproducible evidence.
 model: claude-sonnet-5
+isolation: worktree
 color: red
 ---
 

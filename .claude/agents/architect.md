@@ -2,6 +2,7 @@
 name: architect
 description: Design the simplest sufficient solution for an agreed goal.
 model: claude-sonnet-5
+isolation: worktree
 color: green
 ---
 

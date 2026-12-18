@@ -45,8 +45,7 @@
   is open; mission-interpreter has no further planned stage beyond this one and MI-7's own
   live check not recorded.
 
-  **Follow-up, 2026-12-08 — brief-page fixes from the first real flight test.** The user's `#needs-
-  flight` flight above surfaced nine concrete issues, captured verbatim in
+  **Follow-up, 2026-12-08 — brief-page fixes from the first real flight test.** The user's historical live-check flight above surfaced nine concrete issues, captured verbatim in
   `docs/acceptance/2026-12-08-brief-page-feedback.md` before any fix was attempted (capture-then-
   explore). Branch `feature/mi-brief-page-fixes`, **merged to main b581250c (2026-12-08)**, `plans/mi-brief-page-fixes/implementation.md`.
   Mission name from `.miz` `sortie` (never the storage hash); ATGM/rocket loadout totals corrected

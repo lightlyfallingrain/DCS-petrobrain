@@ -2,6 +2,7 @@
 name: goal-aligner
 description: Validate behavioural goals before design and alignment after design.
 model: claude-opus-5-5
+isolation: worktree
 color: yellow
 ---
 

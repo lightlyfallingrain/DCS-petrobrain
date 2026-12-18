@@ -1,5 +1,7 @@
 # Tag vocabulary
 
+Lean experiment: status tags track current implementation scope. Flight feedback is batched, not individual acceptance debt.
+
 A closed vocabulary for the inline `#tag`s used in split roadmap/backlog entries (see
 `docs/DOC_CONVENTIONS.md`). Closed on purpose: the find-the-set recipe
 
@@ -45,10 +47,7 @@ needs rather than guessing the set in advance.
 
 | Tag | Meaning |
 |---|---|
-| `#needs-flight` | A shipped, merged change with no in-cockpit observable and no dedicated
-sortie yet — the mechanical replacement for a hand-kept "live acceptance debt" list
-(`plans/obsidian-links-and-tags/plan.md`, "Trustworthy grep negatives over tags"). Means the code
-is correct and merged; it does not mean anything is wrong. |
+| `#needs-flight` | Legacy tag retained for reading historical records only. Do not create a routine flight-test queue; merged scope closes and later observations are triaged separately. |
 
 ## Topic tags
 

@@ -2,6 +2,7 @@
 name: investigator
 description: Establish evidence for uncertain DCS or technical facts before design depends on them.
 model: claude-sonnet-5
+isolation: worktree
 color: cyan
 ---
 

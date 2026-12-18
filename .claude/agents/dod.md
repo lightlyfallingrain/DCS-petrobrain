@@ -2,6 +2,7 @@
 name: dod
 description: Independently verify completion and readiness after all required reviews.
 model: claude-sonnet-5
+isolation: worktree
 color: purple
 ---
 

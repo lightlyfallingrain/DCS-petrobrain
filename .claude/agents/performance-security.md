@@ -2,6 +2,7 @@
 name: performance-security
 description: Review performance and computer security risks introduced by a completed implementation batch.
 model: claude-sonnet-5
+isolation: worktree
 color: purple
 ---
 

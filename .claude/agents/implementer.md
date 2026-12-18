@@ -2,6 +2,7 @@
 name: implementer
 description: Implement and verify the agreed design without expanding scope.
 model: claude-sonnet-5
+isolation: worktree
 color: blue
 ---
 

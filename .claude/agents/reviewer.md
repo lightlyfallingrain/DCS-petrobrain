@@ -2,6 +2,7 @@
 name: reviewer
 description: Independently assess implementation correctness, scope and evidence.
 model: claude-sonnet-5
+isolation: worktree
 color: yellow
 ---
 
