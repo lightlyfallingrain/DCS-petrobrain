@@ -46,6 +46,16 @@ December clips, ~6 %). Nothing runs per tick or per resolved clip.
   of a session is the intended trade. It would matter only if another Ollama model (e.g. the
   user's other local model) were loaded alongside and memory ran short, which evicts one of them.
 - **Action:** MONITOR.
+- **Does not block a larger model** (user question, 2026-12-18; measured on this 32 GB Mac): with
+  qwen3:4b held at `"60m"` (2.7 GB), a call to mission-interpreter's `inkling-2-mini` (20.7 GB)
+  loaded and answered in 22.7 s — Ollama **evicted the idle small model** to make room; keep-alive
+  is an upper bound, not a pin. The two do not fit together here. The next pick call then reloaded
+  the small model in 2.4 s (from the page cache; 9.7 s fully cold) and evicted the idle big one.
+  Consequences: (1) briefing analysis is never blocked; (2) the first pick after an MI run is cold
+  and misses the 1.5 s window → one "say again", and that call reloads the model for the next pick;
+  (3) a brain started *while* MI is running would evict MI's model between its requests (an
+  in-use model is not evicted), costing MI a ~20 s reload — start the brain after the briefing
+  analysis, which the compute-topology rule (model swap on the ground only) already implies.
 
 #### Keep-alive set by one caller, not by all
 - **Location:** `_build_decider` builds its `OllamaClient` without `keep_alive`; the picker's
