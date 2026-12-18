@@ -7,21 +7,25 @@ Branch: `feature/bl-b175-whisper-vocabulary` · worktree `../DCS-petrobrain-bl-b
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | done, waiting on U1/U2 | alignment.md (goal check + plan check), plan.md |
-| 2 Implement/Debug + review | not started | implementation.md, review.md |
+| 2 Implement/Debug + review | Stage 1 built (`66561cec`); **stopped at the Stage 1 bench gate** | audio-adapter/research/2026-12-18-tiered-prompt-bench.md |
 | 3 Perf + security | not started | performance.md, security.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Get the user's answers to plan.md U1 (letter corpus) and U2 (bench threshold), record them under
-"Decisions Requiring User Input" as `**Answered <date> (user, verbatim):**`, then Segment 2:
-Implementer, Stage 1 (audio-adapter), ending in the Stage 1 bench gate.
+Stage 1 bench gate failed U2 by one WRONG on bl17-stage3c (6 vs 5; +4 ok, -5 miss overall; see the
+research note). Waiting on the user's choice (U3 below). Then: Stage 2 (body-layer sends modes),
+Stage 3 (second pass), Reviewer.
 
 ## User decisions this session
 - Q1/Q2/Q3 of the goal check: recommendations accepted ("continue"), 2026-12-18 — alignment.md "Answers".
-- 2026-12-18, user: *"no letters in the existing recorded clips"* — E5 cannot be benched offline; U1 asks how to measure it.
+- 2026-12-18, user: *"no letters in the existing recorded clips"*.
+- U1, U2: *"U1 - ok / U2 - ok"* (2026-12-18). U1: user records `tests/fixtures/corpus/
+  bl-b175-letters-phrases.txt` on Windows (instructions given), copies to the root's
+  `audio-adapter/data/corpus/bl-b175-letters/`, and the Stage 4 bench runs on it.
 
 ## Open questions for the user
-- U1, U2 (plan.md).
+- U3 (from the Stage 1 gate): accept D_tiered despite one more WRONG, or fall back to keeping IRSA
+  in pass 1 while it fits.
 
 ## Things a resuming session would otherwise get wrong
 - **Tiers must not reorder the prompt.** The 2026-11-18 bench measured reordering as worse (an
