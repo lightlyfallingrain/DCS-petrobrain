@@ -419,8 +419,13 @@ def _boresight_word_heard(words: list[str]) -> bool:
     for first, second in pairwise(words):
         if first == "bore" and second in ("sight", "site"):
             return True
+    # Length-guarded: a word shorter
+    # than 6 or longer than 15 chars cannot reach 0.75 against the
+    # 9-char target, so skipping it is exact-preserving -- and it
+    # bounds difflib work on hostile/absurd transcript words.
     return any(
-        difflib.SequenceMatcher(None, word, _BORESIGHT_WORD).ratio() >= 0.75
+        6 <= len(word) <= 15
+        and difflib.SequenceMatcher(None, word, _BORESIGHT_WORD).ratio() >= 0.75
         for word in words
     )
 
