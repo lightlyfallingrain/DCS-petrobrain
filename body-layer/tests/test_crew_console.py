@@ -2425,6 +2425,11 @@ def test_target_boresight_scans_first_then_targets_what_appears(
     )
     assert lines == ["Scanning boresight."]
 
+    # While the box is still blank the drain is a cheap no-op and
+    # the intent stays armed (performance-review pre-check).
+    assert console.drain_boresight_target(now_sim=1.0) == []
+    assert console._pending_boresight_target is not None
+
     _ingest_clock_contact(store, obs_id="OBS_1", t_sim=2.0, clock=12, range_m=2000.0)
     # Drain at t=5, not t=2: the "Scanning boresight." readback at t=0
     # keeps the modeled speech channel busy past t=2, which would

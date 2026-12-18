@@ -7703,6 +7703,16 @@ class CrewConsole:
             return lines
         if self.enrichment is None or self.tasks is None:
             return []
+        # Cheap pre-check (performance review): the choice's
+        # candidates are a subset of the store's contacts, so with
+        # nothing believed inside the box at all the outcome is
+        # certainly None -- skip the full scope/enrichment rebuild
+        # this poll. Identical outcomes, by subset.
+        if not any(
+            contact_in_boresight_box(self.enrichment.ownship, c.last_position)
+            for c in self.store.contacts
+        ):
+            return []
         outcome, _no_match_lines = self._choose_attack_target(
             now_sim, pending.descriptor, None, None, None, None, boresight=True
         )
