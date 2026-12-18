@@ -20,19 +20,13 @@
         "hooks": [
           {
             "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/scripts/lean-git-gate.py\""
+          },
+          {
+            "type": "command",
             "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/destructive-command-gate.sh",
             "timeout": 10,
             "statusMessage": "Checking for destructive commands..."
-          },
-          {
-            "type": "command",
-            "command": "input=$(cat); cmd=$(echo \"$input\" | jq -r '.tool_input.command // empty'); if echo \"$cmd\" | grep -qE '(^|[^a-zA-Z0-9_./-])graphify +query'; then printf '{\"continue\":false,\"stopReason\":\"Use .claude/scripts/gq.sh instead of graphify query -- same arguments, and it lists the source files afterwards. The graph says WHERE to look, not what the text says: edge annotations quote fragments and a fragment can lose its tense. graphify path and graphify explain are unaffected.\"}'; exit 0; fi",
-            "statusMessage": "Routing graph query through gq.sh..."
-          },
-          {
-            "type": "command",
-            "command": "input=$(cat); cmd=$(echo \"$input\" | jq -r '.tool_input.command // empty'); if echo \"$cmd\" | grep -qE '^git (checkout -b|switch -c)'; then cwd=$(echo \"$input\" | jq -r '.cwd // empty'); top=$(git -C \"${cwd:-$CLAUDE_PROJECT_DIR}\" rev-parse --show-toplevel 2>/dev/null); root=$(git -C $CLAUDE_PROJECT_DIR rev-parse --show-toplevel 2>/dev/null); current=$(git -C $CLAUDE_PROJECT_DIR rev-parse --abbrev-ref HEAD 2>/dev/null); if [ \"$top\" = \"$root\" ] && [ \"$current\" != \"main\" ]; then printf '{\"continue\":false,\"stopReason\":\"Branch rule: a new branch is created from main, and the repo root is parked on %s -- so the ROOT is what is blocking this, not anything you did. Do NOT check main out in the root: AGENTS.md rule 3 (Where work happens) makes the root the space that belongs to the user, and moving its branch under them is what that rule forbids. Two ways forward, in order: (1) you almost certainly want a worktree, not a checkout -- git worktree add -b <branch> ../%s-<short-name> main creates the branch from main without touching the root at all, and is the rule-3 way to start any work; (2) if a checkout in the root is genuinely needed, STOP and tell the user that their checkout is parked on %s and only they move it.\"}' \"$current\" \"$(basename $CLAUDE_PROJECT_DIR)\" \"$current\"; exit 0; fi; fi",
-            "statusMessage": "Checking branch rule..."
           },
           {
             "type": "command",
@@ -72,25 +66,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/agent-memory-path-gate.sh",
-            "timeout": 10,
-            "statusMessage": "Checking agent-memory path..."
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/agent-memory-path-gate.sh\""
           },
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/always-loaded-budget-gate.sh",
-            "timeout": 10,
-            "statusMessage": "Checking always-loaded budget..."
-          }
-        ]
-      },
-      {
-        "matcher": "Write|Edit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/skill-layout-gate.sh",
-            "statusMessage": "Checking skill file layout..."
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/skill-layout-gate.sh\""
           }
         ]
       },
@@ -99,29 +79,23 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/video-game-context-gate.sh"
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/video-game-context-gate.sh\""
           },
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/graph-query-reminder.sh"
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/agent-sha-gate.sh\""
           },
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/agent-worktree-reminder.sh",
-            "timeout": 10,
-            "statusMessage": "Checking the dispatch names a commit..."
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/agent-worktree-reminder.sh\""
           },
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/flight-feedback-dispatch-gate.sh"
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/flight-feedback-dispatch-gate.sh\""
           },
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/agent-sha-gate.sh"
-          },
-          {
-            "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/alignment-check-reminder.sh"
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/alignment-check-reminder.sh\""
           }
         ]
       },
@@ -130,7 +104,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/video-game-context-gate.sh"
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/video-game-context-gate.sh\""
           }
         ]
       }
@@ -173,28 +147,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/merge-skill-review.sh",
-            "timeout": 10,
-            "statusMessage": "Checking for skill candidates after merge..."
-          },
-          {
-            "type": "command",
             "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/flight-feedback-clear.sh || true"
-          }
-        ]
-      }
-    ],
-    "SubagentStop": [
-      {
-        "matcher": "dod",
-        "hooks": [
-          {
-            "type": "agent",
-            "model": "claude-haiku-4-5-20251001",
-            "async": true,
-            "prompt": "You are a skill-gap detector for Petrobrain (DCS World Model Builder), running right after the dod (Definition of Done) agent finished. Review the tool calls made in this session. Count how many times each distinct action pattern was repeated (e.g., same Bash command structure, same type of file edit, same Read pattern on similar paths). Before flagging anything, establish what this project ALREADY has, by running:\n  ls $CLAUDE_PROJECT_DIR/.claude/skills/\n  grep -h '^description:' $CLAUDE_PROJECT_DIR/.claude/skills/*/SKILL.md\nEvery subdirectory there is a skill, invocable as `/<name>` (a flat `.claude/skills/<name>.md` is not discoverable at all and skill-layout-gate.sh refuses one, so do not expect any). CRUCIAL: a skill the user invokes by typing `/<name>` NEVER appears as a `Skill`-tool call in the transcript. The absence of a `Skill` invocation is therefore NOT evidence that the capability is missing. If an existing command or skill already covers a repeated pattern, do not flag it.\n\nIf any action type was done 3 or more times AND no existing skill or slash command covers it, append a candidate entry to $CLAUDE_PROJECT_DIR/.claude/agent-memory/skill-candidates.md using this format:\n\n## <YYYY-MM-DD> <short-pattern-name>\n- **Pattern**: <concise description of what was done repeatedly>\n- **Count**: N times this session\n- **Benefit**: <why a reusable skill would help future agents>\n\nOnly add entries for patterns not already present in the file \u2014 including its \"Resolved\" section, which records patterns already created or already rejected with reasons; never re-flag one of those. Only flag clear, repeated, automatable patterns \u2014 not one-off actions, not things already covered by an existing skill or slash command, and not generic file I/O that a built-in tool already does (reading line ranges is the Read tool's offset/limit; read-transform-write of a file is the Edit tool). Such patterns look repetitive only because of how this session's tools happened to be configured. If nothing qualifies, add no candidate entry.\n\nLAST STEP, ALWAYS -- whether or not anything was flagged: append exactly one line to $CLAUDE_PROJECT_DIR/.claude/agent-memory/skill-detector-last-run.log (create it if missing), in this form:\n<UTC ISO-8601 timestamp> patterns_checked=<N> flagged=<M>\nThis stamp is the only evidence the detector ran at all (a silent run is indistinguishable from a hook that never fires); never skip it.",
-            "timeout": 60,
-            "statusMessage": "Analyzing session for skill candidates..."
           }
         ]
       }

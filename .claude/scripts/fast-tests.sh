@@ -10,7 +10,7 @@
 # Usage:
 #   .claude/scripts/fast-tests.sh <subproject> [changed-path ...]
 #       changed paths are repo-relative; with none given, the subproject's changes against the
-#       merge-base with origin/main (committed, staged and unstaged) are used.
+#       merge-base with experiment/lean-agents (committed, staged and unstaged) are used.
 #   .claude/scripts/fast-tests.sh --full <subproject>
 #       the whole suite (what DoD runs), in parallel when pytest-xdist is installed.
 #   PETROBRAIN_FULL_TESTS=1 makes every invocation a --full one.
@@ -75,7 +75,7 @@ fi
 if [ "$#" -gt 0 ]; then
     CHANGED=$(printf '%s\n' "$@")
 else
-    BASE=$(git merge-base HEAD origin/main 2>/dev/null || echo HEAD)
+    BASE=$(git merge-base HEAD experiment/lean-agents 2>/dev/null || echo HEAD)
     CHANGED=$( { git diff --name-only "$BASE" -- ; git diff --name-only --cached ; git ls-files --others --exclude-standard ; } | sort -u)
 fi
 CHANGED=$(printf '%s\n' "$CHANGED" | grep "^$SUB/" || true)

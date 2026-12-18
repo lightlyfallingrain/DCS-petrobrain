@@ -14,6 +14,8 @@ set -uo pipefail
 # not by the mechanism the comment above promises -- so it is written the way the sibling gates in
 # this directory write it. (Review round 4, observations.)
 input=$(cat)
+cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)
+printf '%s' "$cmd" | grep -qE '\bgit\b[^;&|]*\bpush\b' || exit 0
 # Resolve the repository from the hook payload's `cwd`, which follows the session, NOT from
 # $CLAUDE_PROJECT_DIR, which is root-fixed (AGENTS.md rule 4). Every commit has happened in a
 # worktree since 2026-10-09, so the old form ran `git diff --cached` against the root's index,
@@ -28,13 +30,13 @@ REPO=$(git -C "$_cwd" rev-parse --show-toplevel 2>/dev/null)
 [ -n "$REPO" ] && cd "$REPO" 2>/dev/null || exit 0
 
 branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) || exit 0
-[ "$branch" != "main" ] && exit 0
+[ "$branch" != "experiment/lean-agents" ] && exit 0
 
 range=""
 if upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null); then
     range="${upstream}..HEAD"
-elif git rev-parse origin/main >/dev/null 2>&1; then
-    range="origin/main..HEAD"
+elif git rev-parse origin/experiment/lean-agents >/dev/null 2>&1; then
+    range="origin/experiment/lean-agents..HEAD"
 else
     exit 0
 fi

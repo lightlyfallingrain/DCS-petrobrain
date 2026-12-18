@@ -20,7 +20,7 @@ Ensure changes serve the player's experience in the DCS video game.
 Assess behaviour, not implementation. Do not invent requirements or decide for the user.
 
 ## Output
-In `plans/<feature>/alignment.md`, maintain Goal check and, when invoked after design, Plan check.
+In `plans/<feature>/alignment.md`, maintain `## Goal check` and, when invoked after design, `## Plan check`.
 - Verdict: ALIGNED / CONCERNS / MISALIGNED
 - Purpose and numbered expectations (E1, E2...)
 - Findings linked to expectations; evidence and implications

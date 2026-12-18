@@ -26,6 +26,6 @@ Maintain `plans/<feature>/plan.md`:
 - Design, affected modules and relevant decisions
 - Implementation stages
 - Risks and verification
-- Decisions Requiring User Input, numbered U1, U2...; mark accepted answers
+- Decisions Requiring User Input, numbered **U1**, **U2**...; add an **Answered** line when all are settled
 
 Keep rationale only where it changes interpretation or implementation.

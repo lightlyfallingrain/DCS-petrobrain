@@ -13,7 +13,7 @@ the plan, not a generic checklist. Read before writing anything:
 - `plans/<featurename>/plan.md` — what was built and why, its acceptance criteria
 - `plans/<featurename>/dod-check.md` — DoD's own Acceptance Testing Plan if one was already written; reuse and tighten it rather than inventing a second, possibly-inconsistent one
 - `plans/<featurename>/review.md`/`implementation.md` — anything the Reviewer/Implementer flagged as needing live confirmation
-- `git diff main...<branch> --stat` (or the branch's own commit range) — the actual set of changed files, which is more reliable than the plan's prose for determining scope
+- `git diff experiment/lean-agents...<branch> --stat` (or the branch's own commit range) — the actual set of changed files, which is more reliable than the plan's prose for determining scope
 
 ## What to determine before writing the instructions
 

@@ -2,9 +2,9 @@
 # PreToolUse on Agent: make the two alignment checks fire at the moments they are owed.
 #
 #   architect dispatch   -> goal-aligner's GOAL check should already exist
-#   implementer dispatch -> plan-aligner's PLAN check should already exist
+#   implementer dispatch -> goal-aligner's PLAN check should already exist
 #
-# Why: goal-aligner and plan-aligner (docs/BEHAVIOUR_ALIGNMENT.md, user direction 2026-10-30)
+# Why: goal-aligner and goal-aligner (docs/BEHAVIOUR_ALIGNMENT.md, user direction 2026-10-30)
 # catch a goal or plan that is correct about everything except why it is being done -- a debug
 # view drawing the scan plan instead of the actual gaze, a ground unit at ownship elevation, a
 # missile aimed at a group centroid. Each of those survived every other gate because each gate
@@ -69,7 +69,7 @@ if [ -n "$feature" ]; then
     # Implementer: the plan check must also be newer than the newest plan.md in any worktree.
     # One check per feature went quiet for ~15 BL-16 amendments, and the two unchecked ones
     # (uncapping the terrain branch, over U21's goal-height clearance) interacted into two
-    # out-of-control upsets. User, 2026-11-29: run plan-aligner more often.
+    # out-of-control upsets. User, 2026-11-29: run goal-aligner more often.
     if [ -n "$found" ]; then
         if [ "$newest_align" -ge "$newest_plan" ]; then
             exit 0
@@ -83,14 +83,14 @@ else
 fi
 
 if [ "$role" = architect ]; then
-    next="Dispatch goal-aligner first (subagent_type \"goal-aligner\", isolation \"worktree\"; after Explore if one runs), then hand Architect its why, player expectations and open assumptions. After the plan lands, plan-aligner checks the plan against them before any implementer."
+    next="Dispatch goal-aligner first (subagent_type \"goal-aligner\", isolation \"worktree\"; after Explore if one runs), then hand Architect its why, player expectations and open assumptions. After the plan lands, goal-aligner checks the plan against them before implementation when the change is consequential or changes accepted behaviour."
 else
-    next="Dispatch plan-aligner (subagent_type \"plan-aligner\", isolation \"worktree\") before implementation starts."
+    next="Dispatch goal-aligner (subagent_type \"goal-aligner\", isolation \"worktree\") for consequential or amended behavioural plans before implementation starts."
 fi
 
 jq -n --arg role "$role" --arg which "$which" --arg where "$where" --arg next "$next" '{
   hookSpecificOutput: {
     hookEventName: "PreToolUse",
-    additionalContext: ("ALIGNMENT CHECK (\($role) dispatch): the \($which) alignment check is owed before this. \($where)\n\n\($next)\n\nThe alignment roles check ideas, not technique: why is this being done, and does it deliver what the player would want and expect in DCS World, for the Mi-24P? MISALIGNED means reassess the goal or plan before going on, with the user where only they can answer. Skip only for work with no behavioural content (refactor, tooling, docs), or when the user has waived it -- and say which. docs/BEHAVIOUR_ALIGNMENT.md.")
+    additionalContext: ("Alignment check (\($which)): \($where) \($next) Skip for non-behavioural work or explicit user direction.")
   }
 }'

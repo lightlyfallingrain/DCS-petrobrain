@@ -58,8 +58,8 @@ cd "$REPO" 2>/dev/null || { say "SKIP: repo not found at $REPO"; exit 0; }
 [ -x "$CLAUDE_BIN" ] || { say "SKIP: claude CLI not found at $CLAUDE_BIN"; exit 0; }
 
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
-if [ "$BRANCH" != "main" ]; then
-    say "SKIP: on branch '$BRANCH', not main -- feature work in progress"
+if [ "$BRANCH" != "experiment/lean-agents" ]; then
+    say "SKIP: on branch '$BRANCH', not experiment/lean-agents -- feature work in progress"
     exit 0
 fi
 
@@ -200,7 +200,7 @@ ALWAYS pass that url explicitly. Artifact identity follows the file path, and
 publishing without it creates a second artifact and leaves the existing link
 stale.
 
-Then commit docs/status/petrobrain-status.html on main with a message saying
+Then commit docs/status/petrobrain-status.html on experiment/lean-agents with a message saying
 what changed in the PROJECT, not that the page was regenerated, and push.
 
 Do not change any other file.'

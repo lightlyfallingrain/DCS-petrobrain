@@ -52,7 +52,7 @@ three graphs" is state and does not.
 ## Before touching anything
 
 1. **Is a feature branch mid-flight, or is an agent running in the working directory?** If so, do
-   this in a disposable worktree on `main` (see `merge.md`'s worktree pattern) — the status page is
+   this in a disposable worktree on `experiment/lean-agents` (see `merge.md`'s worktree pattern) — the status page is
    bookkeeping and must not land in a feature branch's history, and editing in a shared checkout
    races any background agent.
 2. **Read the roadmaps before the HTML.** The page's job is to reflect them; reading the page first
@@ -268,7 +268,7 @@ The rest of this section describes what the script does when it is run by hand.
 
 The script does nothing unless there is something to do, and logs which guard stopped it so a quiet
 morning is distinguishable from a broken one: no commits in 24 hours, a dirty working tree or a
-non-main branch (someone is mid-task — never run an agent in a checkout in use), or a missing
+non-experimental branch (someone is mid-task — never run an agent in a checkout in use), or a missing
 `claude` binary. Output lands in `~/Library/Logs/petrobrain-status-page.log`.
 
 **If scheduling is ever revisited, launchd was the right host and the reasoning still holds** —
@@ -279,7 +279,7 @@ allows republishing the artifact to its existing URL at all. Recorded so the ana
 
 ## Finishing
 
-1. Commit the regenerated `docs/status/petrobrain-status.html` on `main`, with a commit message
+1. Commit the regenerated `docs/status/petrobrain-status.html` on `experiment/lean-agents`, with a commit message
    saying what changed in the *project*, not that the page was regenerated.
 2. If a worktree was used, remove it and prune.
 3. Give the user the URL.

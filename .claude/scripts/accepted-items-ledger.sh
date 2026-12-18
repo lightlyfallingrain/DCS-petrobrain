@@ -103,7 +103,7 @@ cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)
 printf '%s' "$cmd" | grep -qE '(^|[;&|]\s*)git\s+([^;&|]*\s)?commit(\s|$)' || exit 0
 
 features=$(git diff --cached --name-only 2>/dev/null \
-    | grep -E '^plans/[^/]+/(review|dod-check)\.md$' | cut -d/ -f1-2 | sort -u)
+    | grep -E '^plans/[^/]+/(review|risk-review|dod-check)\.md$' | cut -d/ -f1-2 | sort -u)
 [ -n "$features" ] || exit 0
 
 out=""; fail=0
@@ -113,7 +113,7 @@ for f in $features; do
 done
 
 if [ "$fail" -eq 1 ]; then
-    printf '{"continue":false,"stopReason":%s}' "$(printf 'Accepted-items ledger: an accepted plan decision is unaccounted for in implementation.md. A review or DoD report cannot be committed over it (retro 2026-11-13, BR-2 U4). Either the item was built -- then log it there with the commit and test -- or it was deferred -- then say to which stage or ID. Then commit again.\n\n%s' "$out" | jq -Rs .)"
+    printf '{"continue":false,"stopReason":%s}' "$(printf 'Accepted-items ledger: an accepted plan decision is unaccounted for in implementation.md. A review or DoD report cannot be committed over it (check accepted scope). Either the item was built -- then log it there with the commit and test -- or it was deferred -- then say to which stage or ID. Then commit again.\n\n%s' "$out" | jq -Rs .)"
     exit 0
 fi
 # Pass: surface what was found so the reader sees the lines, not just a green light.
