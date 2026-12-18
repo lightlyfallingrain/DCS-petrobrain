@@ -89,9 +89,11 @@ class Transcript:
 
 
 class STTEngine(Protocol):
-    def transcribe(self, wav: bytes) -> Transcript:
+    def transcribe(self, wav: bytes, prompt: str | None = None) -> Transcript:
         """Return a `Transcript` for `wav` (raw WAV file bytes). Raises
-        `STTRecognitionError` on any failure."""
+        `STTRecognitionError` on any failure. `prompt`, when given,
+        replaces the engine's own prompt for this one call (`[[BL-B175]]`
+        C's targeted second pass)."""
         ...
 
 
@@ -174,7 +176,7 @@ class WhisperCliEngine:
             return os.access(binary_path, os.X_OK)
         return shutil.which(binary_path) is not None
 
-    def transcribe(self, wav: bytes) -> Transcript:
+    def transcribe(self, wav: bytes, prompt: str | None = None) -> Transcript:
         if not self._model_path:
             raise STTRecognitionError(
                 "WhisperCliEngine requires a model_path (a GGUF/GGML "
@@ -204,7 +206,11 @@ class WhisperCliEngine:
                 out_base,
                 "--no-timestamps",
             ]
-            if self._prompt is not None:
+            if prompt is not None:
+                # `[[BL-B175]]` C: a one-call override; the provider is not
+                # consulted, so its cached fit still describes pass 1.
+                command += ["--prompt", prompt]
+            elif self._prompt is not None:
                 # Soft bias, unlike --grammar: makes these words more
                 # likely without making anything else impossible, so a
                 # mishearing still comes back looking wrong instead of

@@ -54,7 +54,7 @@ class _FakeSTTEngine:
         self.should_fail = should_fail
         self.requested_wav: list[bytes] = []
 
-    def transcribe(self, wav: bytes) -> Transcript:
+    def transcribe(self, wav: bytes, prompt: str | None = None) -> Transcript:
         self.requested_wav.append(wav)
         if self.should_fail:
             raise STTRecognitionError("recognition failed (test double)")

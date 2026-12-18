@@ -185,3 +185,37 @@ def test_grammar_run_passes_grammar_rule(
         "--grammar without --grammar-rule leaves decoding unconstrained"
     )
     assert command[command.index("--grammar-rule") + 1] == GRAMMAR_ROOT_RULE
+
+
+def test_prompt_override_replaces_the_provider_for_one_call(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`[[BL-B175]]` C: the second pass's targeted prompt goes to whisper
+    instead of the provider's, and the provider is not even asked -- so its
+    cached fit (`fitter.last`) still describes pass 1."""
+    captured: list[list[str]] = []
+
+    def fake_run(
+        command: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        captured.append(command)
+        raise AssertionError("stop after capturing the command line")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    provider_calls: list[int] = []
+
+    def provider() -> str:
+        provider_calls.append(1)
+        return "first pass prompt"
+
+    engine = WhisperCliEngine(model_path=str(tmp_path / "model.bin"), prompt=provider)
+    with pytest.raises((AssertionError, STTRecognitionError)):
+        engine.transcribe(b"\x00" * 64, prompt="targeted prompt")
+    with pytest.raises((AssertionError, STTRecognitionError)):
+        engine.transcribe(b"\x00" * 64)
+
+    assert [c[c.index("--prompt") + 1] for c in captured] == [
+        "targeted prompt",
+        "first pass prompt",
+    ]
+    assert provider_calls == [1]

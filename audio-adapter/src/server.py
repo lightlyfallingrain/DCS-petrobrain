@@ -64,16 +64,18 @@ from urllib.parse import parse_qs, urlparse
 
 import vocabulary
 from clip_log import ClipLogWriter
-from command_matcher import match_transcript
+from command_matcher import MatchResult, match_transcript
 from latency_log import LatencyLogWriter
 from rule_patterns import (
     KNOWN_MODES,
+    CompiledRule,
     LegacyProbeResult,
     RuleRegistry,
     compile_rules,
     digit_hazards,
 )
-from stt_engine import STTEngine, STTRecognitionError
+from second_pass import SecondPass, choose, plan_second_pass, targeted_prompt
+from stt_engine import STTEngine, STTRecognitionError, Transcript
 from transcript_queue import TranscriptEvent, TranscriptQueue
 from tts_engine import TTSEngine, TTSSynthesisError
 
@@ -494,28 +496,36 @@ def _make_handler(
                 return
             transcribe_duration_s = time.monotonic() - transcribe_start
 
+            rules = rule_state.rules
+            anchor_words = rule_state.anchor_words
             match_start = time.monotonic()
             match = match_transcript(
-                transcript.text,
-                rules=rule_state.rules,
-                anchor_words=rule_state.anchor_words,
+                transcript.text, rules=rules, anchor_words=anchor_words
             )
             match_duration_s = time.monotonic() - match_start
+            first_transcript, first_match = transcript, match
+            second = plan_second_pass(match, rules)
+            second_row: dict[str, Any] | None = None
+            if second is not None:
+                transcript, match, second_row = self._second_pass(
+                    wav, second, transcript, match, rules, anchor_words
+                )
             if clip_log is not None:
                 clip_log.write(
                     wav,
                     correlation_id,
                     {
                         "outcome": "ok",
-                        "transcript": transcript.text,
-                        "confidence": transcript.confidence,
-                        "token": match.token,
-                        "match_ratio": match.match_ratio,
-                        "ambiguous": match.ambiguous,
-                        "partial": match.partial,
-                        "slots": match.slots,
+                        "transcript": first_transcript.text,
+                        "confidence": first_transcript.confidence,
+                        "token": first_match.token,
+                        "match_ratio": first_match.match_ratio,
+                        "ambiguous": first_match.ambiguous,
+                        "partial": first_match.partial,
+                        "slots": first_match.slots,
                         "transcribe_duration_s": transcribe_duration_s,
                         **clip_prompt,
+                        "second_pass": second_row,
                     },
                 )
 
@@ -554,6 +564,9 @@ def _make_handler(
                 outcome="ok",
                 transcribe_duration_s=transcribe_duration_s,
                 match_duration_s=match_duration_s,
+                second_pass_duration_s=(
+                    second_row["duration_s"] if second_row is not None else None
+                ),
                 t_ptt_release_wall=(
                     float(t_ptt_release_wall)
                     if t_ptt_release_wall is not None
@@ -561,6 +574,48 @@ def _make_handler(
                 ),
             )
             self._respond_json(200, {"ok": True})
+
+        def _second_pass(
+            self,
+            wav: bytes,
+            second: SecondPass,
+            transcript: Transcript,
+            match: MatchResult,
+            rules: tuple[CompiledRule, ...],
+            anchor_words: frozenset[str],
+        ) -> tuple[Transcript, MatchResult, dict[str, Any]]:
+            """`[[BL-B175]]` C: decode `wav` again with `second.rule`'s
+            targeted prompt and keep whichever result `second_pass.choose`
+            picks. A failed pass 2 keeps pass 1. Returns the result to send
+            and the clip log's `second_pass` row."""
+            assert stt_engine is not None
+            prompt = targeted_prompt(second.rule)
+            row: dict[str, Any] = {
+                "trigger": second.trigger,
+                "rule": second.rule.id,
+                "kind": second.kind,
+                "prompt": prompt,
+                "transcript": None,
+                "token": None,
+                "used": False,
+            }
+            start = time.monotonic()
+            try:
+                transcript_2 = stt_engine.transcribe(wav, prompt=prompt)
+            except STTRecognitionError as exc:
+                logger.warning("second whisper pass failed: %s", exc)
+                row["error"] = str(exc)
+                row["duration_s"] = time.monotonic() - start
+                return transcript, match, row
+            match_2 = match_transcript(
+                transcript_2.text, rules=rules, anchor_words=anchor_words
+            )
+            row["duration_s"] = time.monotonic() - start
+            row["transcript"] = transcript_2.text
+            row["token"] = match_2.token
+            chosen, used = choose(match, match_2, second)
+            row["used"] = used
+            return (transcript_2 if used else transcript), chosen, row
 
         def _handle_debug_say(self) -> None:
             """`POST /debug/say` (`{"text": str}`, testing aid) -- the text
