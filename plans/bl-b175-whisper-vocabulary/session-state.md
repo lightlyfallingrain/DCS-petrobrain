@@ -7,13 +7,13 @@ Branch: `feature/bl-b175-whisper-vocabulary` · worktree `../DCS-petrobrain-bl-b
 | Segment | State | Outputs |
 |---|---|---|
 | 1 Goal/Arch/Plan align | done, waiting on U1/U2 | alignment.md (goal check + plan check), plan.md |
-| 2 Implement/Debug + review | Stage 1 built (`66561cec`); **stopped at the Stage 1 bench gate** | audio-adapter/research/2026-12-18-tiered-prompt-bench.md |
+| 2 Implement/Debug + review | Stage 1 built (`66561cec`), bench gate settled by U3 = A; Stage 2 next | audio-adapter/research/2026-12-18-tiered-prompt-bench.md |
 | 3 Perf + security | not started | performance.md, security.md |
 | 4 DoD + merge | not started | dod-check.md |
 
 ## Next action
-Stage 1 bench gate failed U2 by one WRONG on bl17-stage3c (6 vs 5; +4 ok, -5 miss overall; see the
-research note). Waiting on the user's choice (U3 below). Then: Stage 2 (body-layer sends modes),
+Implementer, Stage 2 (plan.md): body-layer `CATEGORY_MODE` + `active_modes` in `rules/gates.py`,
+`put_rules` sends `mode`, `get_transcripts(modes=...)`, body.py passes the modes; tests. Then
 Stage 3 (second pass), Reviewer.
 
 ## User decisions this session
@@ -23,9 +23,10 @@ Stage 3 (second pass), Reviewer.
   bl-b175-letters-phrases.txt` on Windows (instructions given), copies to the root's
   `audio-adapter/data/corpus/bl-b175-letters/`, and the Stage 4 bench runs on it.
 
+- U3: *"A"* (2026-12-18) — keep the tiered prompt despite +1 WRONG; false-accepts filed as AA-B9.
+
 ## Open questions for the user
-- U3 (from the Stage 1 gate): accept D_tiered despite one more WRONG, or fall back to keeping IRSA
-  in pass 1 while it fits.
+None.
 
 ## Things a resuming session would otherwise get wrong
 - **Tiers must not reorder the prompt.** The 2026-11-18 bench measured reordering as worse (an

@@ -235,6 +235,11 @@ further structure. BL-B172 (next in X-T32) is unaffected.
 **Answered 2026-12-18 (user, verbatim):** *"U1 - ok / U2 - ok"* — both recommendations accepted:
 the user records the letter set before DoD; Stage 1's line is no new WRONG and ok ≥ `A_full`.
 
+**U3 answered 2026-12-18 (user, verbatim):** *"A"* — the Stage 1 bench missed U2's line by one
+WRONG on bl17-stage3c (+4 ok, -5 miss, two new matcher false-accepts, one WRONG removed;
+`audio-adapter/research/2026-12-18-tiered-prompt-bench.md`). The tiered prompt (no IRSA in pass 1)
+is kept; the two false-accepts are filed as [[AA-B9]].
+
 - **U1: How is "letters heard better" (E5) measured?** No recorded clip has letters. Recommend:
   you record a small set with `tools/record_corpus.py --phrases-file` (~8 snail phrases × 4 takes,
   about 10 minutes, on the Mac), before DoD. Alternative: ship on unit tests and let `--clip-log`

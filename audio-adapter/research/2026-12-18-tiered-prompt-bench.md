@@ -55,4 +55,6 @@ raw "look left/right" clips are labelled for an older vocabulary).
 
 ## Decision
 
-Pending — brought to the user, 2026-12-18.
+**Keep D_tiered** (user, 2026-12-18: *"A"*). Net +4 ok and -5 miss outweigh one extra WRONG,
+because both new WRONGs are matcher false-accepts with small effect (`hvrt_hold` acts only in HVRT
+mode; `point` only turns his look). The false-accepts are filed as [[AA-B9]].
