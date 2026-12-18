@@ -25,6 +25,7 @@ guidance wording ("come left" = turn), not for an instrument field."""
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import tuning
 from perception.geometry import (
@@ -74,6 +75,20 @@ BORESIGHT_TARGET_SCAN_TIMEOUT_S: float = tuning.real(
     hi=60.0,
     status="agreed-guess",
 )
+
+
+@dataclass(frozen=True)
+class PendingBoresightTarget:
+    """`[[BL-B172]]` D3 -- a "target boresight" with nothing yet known
+    in the box: the boresight scan is running and this intent waits
+    for a contact to appear in it, until `expires_sim`. Replaced
+    wholesale, never mutated (the `PendingRepair` posture)."""
+
+    asked_sim: float
+    expires_sim: float
+    #: The `<what>` descriptor heard, if any -- carried so the eventual
+    #: selection filters by class exactly as an immediate one would.
+    descriptor: str | None = None
 
 
 def within_boresight_box(azimuth_deg: float, elevation_deg: float) -> bool:

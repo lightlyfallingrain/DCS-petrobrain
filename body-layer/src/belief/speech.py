@@ -480,6 +480,10 @@ _UNABLE_TEMPLATES: dict[str, str] = {
     # the "unable" half of the project's "say again" vs "unable"
     # distinction, not "say again".
     "ON_GROUND": "Unable, on the ground.",
+    # `[[BL-B172]]` -- "target boresight" scanned the HUD box and found
+    # nothing (or "engage boresight" with nothing known there): heard
+    # and understood, nothing there to do it to.
+    "BORESIGHT_CLEAR": "Unable, nothing on the nose.",
     # `BL-B66` Stage 3 (`plans/9k113-effectors/plan.md` §3, Decision 2) --
     # "Observ on" requested before the guidance-unit power-up sequence has
     # finished. Heard and understood, not doable yet -- the "unable" half
