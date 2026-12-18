@@ -41,4 +41,4 @@ Petrobrain is a single-player DCS World flight-simulation video game add-on. Its
 - Use concise bullets, tables and diagrams. Keep only actionable facts, decisions, rationale and evidence.
 - Replace superseded information. No routine reports or mandatory memory creation.
 - Generalise recurring lessons; consolidate before adding instructions.
-- Load only relevant knowledge. Treat historic incident narratives as history.
+- Load only relevant knowledge. Retrieve historical material via docs/LEAN_REFERENCE.md when needed; recheck it against current sources.
