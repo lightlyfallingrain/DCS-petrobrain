@@ -155,6 +155,27 @@ ATTACK_RUN_RELATIVE_MAX_AGE_S = 2.0
 # source: belief/attack_run.py:SEEN_AIM_HEIGHT_OFFSET_M
 SEEN_AIM_HEIGHT_OFFSET_M = 1.2
 
+[belief.boresight]
+# Half-width of the boresight box in azimuth, degrees.
+# status: agreed-guess | range: 0.5 .. 15.0
+# source: belief/boresight.py:BORESIGHT_AZ_HALF_DEG
+BORESIGHT_AZ_HALF_DEG = 4.3
+
+# Elevation bound below the nose line, degrees (negative).
+# status: agreed-guess | range: -40.0 .. -0.5
+# source: belief/boresight.py:BORESIGHT_EL_DOWN_DEG
+BORESIGHT_EL_DOWN_DEG = -14.9
+
+# Elevation bound above the nose line, degrees.
+# status: agreed-guess | range: 0.5 .. 15.0
+# source: belief/boresight.py:BORESIGHT_EL_UP_DEG
+BORESIGHT_EL_UP_DEG = 4.6
+
+# How long "target boresight" keeps scanning for a contact to appear in the box before answering "Unable, nothing on the nose."
+# status: agreed-guess | range: 2.0 .. 60.0
+# source: belief/boresight.py:BORESIGHT_TARGET_SCAN_TIMEOUT_S
+BORESIGHT_TARGET_SCAN_TIMEOUT_S = 15.0
+
 [belief.briefing]
 # How long body-layer waits, from the moment a mission key enters `"lookup"` or `"running"`, for the MI service to answer at all, before giving up and speaking "Unable briefing." (cold starts only).
 # status: judgement | range: 5.0 .. 300.0
