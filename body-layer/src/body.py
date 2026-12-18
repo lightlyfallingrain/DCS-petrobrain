@@ -174,6 +174,7 @@ from belief.attention import (
     effective_attention,
 )
 from belief.audio_client import AudioAdapterClient, AudioAdapterError
+from belief.boresight import BORESIGHT_AZ_HALF_DEG
 from belief.brain_client import BrainLayerClient
 from belief.briefing import (
     BriefingState,
@@ -181,8 +182,12 @@ from belief.briefing import (
     advance_briefing_state,
 )
 from belief.contacts import Contact, ContactStore
+from belief.crew_console import (
+    BORESIGHT_SCAN_REASON,
+    ON_GROUND_AGL_THRESHOLD_M,
+    CrewConsole,
+)
 from belief.crew_console import HELP_TEXT as CREW_TEXT_HELP_TEXT
-from belief.crew_console import ON_GROUND_AGL_THRESHOLD_M, CrewConsole
 from belief.effector_engine import AIRCRAFT as EFFECTOR_AIRCRAFT
 from belief.effector_engine import EffectorRunState, EffectorTrigger
 from belief.effector_engine import advance as advance_effectors
@@ -331,6 +336,7 @@ from perception.gaze import (
     SIGHT_SECTOR_WEDGE_DEG,
     Gaze,
     ScanPlan,
+    SearchBox,
     _gaze_for_clock_hour,
     gaze_at,
     legs_within_wedge,
@@ -1985,6 +1991,26 @@ def _active_gaze(
             return replace(look, search_box=box)
         if task.kind != "scan_area" or task.area is None:
             continue
+        if task.reason == BORESIGHT_SCAN_REASON and ownship is not None:
+            # `[[BL-B172]]` "scan boresight": the eye stares down the
+            # nose line and the binocular/sight sweeps take the HUD
+            # box (`SearchBox` centred on azimuth 0 -- both sweeps
+            # already consume a `search_box` this way for
+            # `scan_point`, and the sight's half joins only where
+            # OBSERV is already on, never turning it on). Rebuilt
+            # every poll from the live pose; the near/far band is the
+            # player bubble, `height_m` ownship's AGL, the same
+            # construction a commanded sector's sweep uses.
+            return replace(
+                ScanPlan.fixed_look_at(azimuth_deg=0.0, elevation_deg=0.0),
+                search_box=SearchBox(
+                    center_azimuth_deg=0.0,
+                    half_width_deg=BORESIGHT_AZ_HALF_DEG,
+                    near_m=0.0,
+                    far_m=PLAYER_BUBBLE_RADIUS_M,
+                    height_m=max(ownship.alt_agl_m, 0.0),
+                ),
+            )
         area = task.area
         if area.relative_sector is not None:
             return ScanPlan(

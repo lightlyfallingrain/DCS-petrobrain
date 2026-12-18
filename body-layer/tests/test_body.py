@@ -1998,6 +1998,33 @@ def test_active_gaze_resolves_a_pending_relative_sector_task() -> None:
     assert plan == ScanPlan(commanded_sector="left", command_t_sim=3.0)
 
 
+def test_active_gaze_boresight_scan_gets_the_hud_search_box() -> None:
+    """`[[BL-B172]]` -- a `scan_boresight` task resolves to the eye
+    staring down the nose (fixed look azimuth/elevation 0) plus the
+    HUD search box the binocular and sight sweeps consume."""
+    from belief.boresight import BORESIGHT_AZ_HALF_DEG
+    from belief.crew_console import BORESIGHT_SCAN_REASON
+
+    tasks = TaskStore()
+    tasks.create(
+        "scan_area",
+        _relative_area("AREA_1", "ahead"),
+        created_sim=3.0,
+        deadline_sim=60.0,
+        reason=BORESIGHT_SCAN_REASON,
+    )
+    ownship = OwnshipState(t_sim=3.0, x=0.0, z=0.0, alt_m=500.0, heading_true_deg=0.0)
+
+    plan = _active_gaze(tasks, 0.0, ownship=ownship)
+
+    assert plan.fixed_look is not None
+    assert plan.fixed_look.center_azimuth_deg == 0.0
+    assert plan.search_box is not None
+    assert plan.search_box.center_azimuth_deg == 0.0
+    assert plan.search_box.half_width_deg == BORESIGHT_AZ_HALF_DEG
+    assert plan.search_box.far_m > plan.search_box.near_m
+
+
 def test_active_gaze_ignores_a_cancelled_task() -> None:
     tasks = TaskStore()
     task = tasks.create(
