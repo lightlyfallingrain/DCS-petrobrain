@@ -204,7 +204,7 @@ status vocabulary in `docs/TAGS.md`.
 - [[BL-B169]] — 9K113 on a scanned mark when OBSERV is on; "Recommend observ on" otherwise (split from BL-20) (done 2026-12-17, `#needs-flight`; one scan drives all optics)
 - [[BL-B170]] — "look <where>" within ~10–13 s of "observ on" sweeps before the gyros align (from BL-B169); also a racy poll-loop test
 - [[BL-B171]] — Garbled short commands act on the likely match (rules one word off, phrases by sound, hour by ear), "which one?" on ties, "mark them" (done 2026-12-17, `#needs-flight`)
-- [[BL-B172]] — "scan / target / engage boresight": nose line first, then within the pilot's HUD limits (queued after BL-B174)
+- [[BL-B172]] — "scan / target / engage boresight": within the pilot's HUD limits, BL-B168 ranking inside the box (implemented 2026-12-18 on `feature/bl-b172-boresight`, `#needs-flight`)
 - [[BL-B173]] — One ordered voice pipeline for every command: typed values → exact pattern → fuzzy structure → brain small-model template pick (umbrella; work in BL-B171, BL-B174)
 - [[BL-B174]] — Step 4: brain small model picks the command a garbled transcript meant from filtered templates; acts; model loads at take-off (done 2026-12-18, `#needs-flight`)
 - [[BL-B175]] — Whisper vocabulary that keeps fitting the 224-token cap: channel profiles, mode-ordered tiers, digits in pass 1, IRSA in a templated second pass, flight clips + speech-log measurement (queue position not set)
