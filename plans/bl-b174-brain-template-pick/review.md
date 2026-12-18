@@ -60,3 +60,24 @@ APPROVED (after the one required fix, applied and re-checked in this round).
 ### Review Confidence
 
 Full read of the source diff (three subprojects) and tests; self-review, as stated above.
+
+### Review of the segment 3 change — take-off warm-up (D11), commit `015dfa7d`
+
+Self-review, from the commit's diff. Checklist:
+- Fits D11 as the user stated it: loads on the existing take-off edge, which is already
+  suppressed for an air start (no special rule added); the picker's startup warm-up is gone. ✔
+- Module boundaries: body asks over HTTP (`POST /warm_up`), brain owns the model call. ✔
+- Body never blocks: the request rides the client's background worker, posted before any queued
+  pick/turn, never replacing one (test). ✔
+- Brain: 202 at once; a lock keeps concurrent warm-ups to one (test); stub run → no-op (test);
+  a failed warm-up logs and never raises. `threading.Lock` released from the worker thread —
+  legal for `Lock`. ✔
+- Repeat take-offs in one mission each send one request — cheap (one 1-token generation), no latch
+  needed.
+- Tests: loop test covers air start (none) and real take-off (once); counterfactual red. ✔
+- Not changed, flagged to the user: the BR-1 **decider's** own startup warm-up (pre-existing,
+  `__main__._build_decider`, Ollama default 5 min) still loads the same small model when the brain
+  starts. If the brain is started while MI is running, that one load can still evict MI's model
+  once between its requests.
+
+Verdict: APPROVED.

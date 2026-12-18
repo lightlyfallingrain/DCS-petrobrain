@@ -27,6 +27,12 @@ a generated tuning line).
 | `body-layer/src/belief/brain_client.py` `template` reply | `choice` from the brain | Accepted only as `str`; anything not equal to an offered id resolves to "none" (say again). | None |
 | Whole diff | secrets / personal data / LAN addresses / bind changes | Grep of added lines: no home paths, IPs, e-mail, keys, or listener bind changes. | None |
 
+### Re-check after the segment 3 change (`015dfa7d`, `POST /warm_up`)
+New LAN endpoint on brain-layer: body read through the existing capped `_read_body` and ignored;
+at most one warm-up thread at a time (non-blocking lock), so a request flood starts no extra work;
+the call it makes is a fixed 1-token generation of the configured model — no input reaches Ollama.
+Body side posts a constant `{}`. No finding.
+
 ### Passed to Reviewer
 (none)
 

@@ -36,8 +36,8 @@ December clips, ~6 %). Nothing runs per tick or per resolved clip.
   `align_pattern` runs.
 
 #### Model kept loaded for 60 min (memory)
-- **Location:** `brain-layer/src/template_pick.py:PICK_KEEP_ALIVE`, `__main__._build_picker`
-  warm-up.
+- **Location:** `brain-layer/src/template_pick.py:PICK_KEEP_ALIVE`; loaded at take-off since D11
+  (`POST /warm_up`), no longer at brain startup.
 - **Measured:** Ollama's `llama-server` for qwen3:4b q4_K_M at `-c 2048` holds **2.85 GB** resident.
   It is the **same model and the same 2048-token context** the BR-1 decider and the tool loop use
   (`DEFAULT_NUM_CTX` and `TOOL_LOOP_NUM_CTX` are both 2048), so there is one runner, not a second
