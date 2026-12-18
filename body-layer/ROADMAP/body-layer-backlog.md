@@ -72,6 +72,19 @@
 - [[BL-B164]] — Score IFF verdicts against DCS truth in the belief/truth log
 - [[BL-B165]] — "Hostile" spoken for a unit firing at friendlies; "tracking us"
 - [[BL-B167]] — "Set mark, bearing …, distance …" from own position
+- [[BL-B168]] — Target selection forms the pilot actually says; default to the most dangerous unit in the group (done 2026-12-17, `#needs-flight`)
+- [[BL-B169]] — 9K113 on a scanned mark when OBSERV is on; "Recommend observ on" otherwise (split from BL-20) (done 2026-12-17, `#needs-flight`; one scan drives all optics)
+- [[BL-B170]] — "look <where>" within ~10–13 s of "observ on" sweeps before the gyros align (from BL-B169); also a racy poll-loop test
+- [[BL-B171]] — Garbled short commands act on the likely match (rules one word off, phrases by sound, hour by ear), "which one?" on ties, "mark them" (done 2026-12-17, `#needs-flight`)
+- [[BL-B172]] — "scan / target / engage boresight": within the pilot's HUD limits, BL-B168 ranking inside the box (implemented 2026-12-18 on `feature/bl-b172-boresight`, `#needs-flight`)
+- [[BL-B173]] — One ordered voice pipeline for every command: typed values → exact pattern → fuzzy structure → brain small-model template pick (umbrella; work in BL-B171, BL-B174)
+- [[BL-B174]] — Step 4: brain small model picks the command a garbled transcript meant from filtered templates; acts; model loads at take-off (done 2026-12-18, `#needs-flight`)
+- [[BL-B175]] — Whisper vocabulary that keeps fitting the 224-token cap: channel profiles, mode-ordered tiers, digits in pass 1, IRSA in a templated second pass, flight clips + speech-log measurement (queue position not set)
+- [[BL-B176]] — Brain template pick gets the last few commands as context, only if BL-B174's picks still miss (deferred, conditional)
+- [[BL-B156]] — mark_geometry's UTM round-trip has no isfinite/range guard of its own; correct today only because an unrelated bound comparison happens to reject NaN/Inf (BL-19 security deep analysis) (done, `feature/bl19-set-mark` review-fix round 3)
+- [[BL-B157]] — "say again" repeats the last message the pilot heard in full at ICS press (first build done 2026-12-12, `#needs-flight`; "heard in full" determination split to BL-B158)
+- [[BL-B158]] — "say again": know which message the pilot heard in full at ICS press (split out of BL-B157, later)
+- [[BL-B159]] — Set Mark stores DCS terrain elevation at the mark (in progress, `feature/mark-ground-elevation`)
 - [[BL-B170]] — "look <where>" said while the gyros are still aligning sweeps blind
 - [[BL-B172]] — "Scan / target / engage boresight": the pilot points Petrovich with the nose
 - [[BL-B173]] — One ordered voice-command pipeline for every command, ending in a brain template pick
@@ -105,3 +118,11 @@
 [[BL-B117]], [[BL-B118]], [[BL-B119]], [[BL-B123]], [[BL-B124]], [[BL-B129]], [[BL-B130]], [[BL-B133]], [[BL-B137]], [[BL-B141]], [[BL-B142]], [[BL-B143]]
 [[BL-B145]], [[BL-B146]], [[BL-B147]], [[BL-B148]], [[BL-B153]], [[BL-B154]], [[BL-B166]], [[BL-B168]], [[BL-B171]], [[BL-B174]], [[BL-B156]], [[BL-B157]]
 [[BL-B161]]
+## Current scope
+
+The pilot points with the nose. The HUD field filters believed contacts.
+BL-B168 ranks the candidates within it. Angular distance from the nose
+does not determine priority.
+
+See the [accepted decisions](../../plans/bl-b172-boresight/plan.md)
+and [optional flight card](../../docs/acceptance/2026-12-18-bl-b172-boresight-card.md).
