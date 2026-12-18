@@ -2262,6 +2262,52 @@ def test_scan_clock_1_registers_a_task_with_the_relative_clock_hour(
     assert task.area.sector is None
 
 
+def test_scan_boresight_registers_a_task_with_the_boresight_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Scan boresight registers the 12 o'clock leg
+    under `BORESIGHT_SCAN_REASON` (the marker `body._active_gaze` keys
+    the HUD search box off), with the plain scan readback."""
+    from belief.crew_console import BORESIGHT_SCAN_REASON
+
+    store = ContactStore()
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+
+    lines = console.handle_command("scan_boresight", now_sim=0.0)
+
+    assert lines == ["Scanning boresight."]
+    task = tasks.tasks[0]
+    assert task.kind == "scan_area"
+    assert task.reason == BORESIGHT_SCAN_REASON
+    assert task.area is not None
+    assert task.area.relative_clock_hour == 12
+
+    # Standing until cancelled, like every commanded scan: "cancel
+    # scan" ends it through the existing scan_area cancel path.
+    console.handle_command("cancel_scan", now_sim=1.0)
+    assert task.status == "cancelled"
+
+
+def test_scan_boresight_on_the_ground_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = ContactStore()
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = True
+
+    assert console.handle_command("scan_boresight", now_sim=0.0) == [
+        "Unable, on the ground."
+    ]
+    assert tasks.tasks == []
+
+
 def test_scan_never_calls_the_aircraft_layer_even_if_it_would_fail() -> None:
     """There is no trigger on this path; the property worth pinning is that
     the aircraft layer is not called at all. The double is armed to raise,

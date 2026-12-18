@@ -580,6 +580,12 @@ _CLOCK_SCAN_TOKENS: dict[str, int] = {
     f"scan_clock_{p}": p for p in (8, 9, 10, 11, 12, 1, 2, 3, 4)
 }
 
+#: the `reason` a `scan_boresight` task carries
+#: (`tools.scan_area`'s reason parameter), which is how `body.
+#: _active_gaze` tells a boresight scan (12 o'clock leg *plus* the HUD
+#: search box) from a plain "scan twelve o'clock" (leg only).
+BORESIGHT_SCAN_REASON = "scan boresight command"
+
 #: The "look commands" -- tokens whose job is to direct a new visual
 #: search, refused with "Unable, on the ground." while
 #: `CrewConsole.on_ground` (`handle_command`, below). Every scan token
@@ -600,6 +606,9 @@ _LOOK_COMMAND_TOKENS: frozenset[str] = frozenset(
     | set(_CLOCK_SCAN_TOKENS)
     | {
         "scan_bearing_deg",
+        # "scan boresight" directs a new visual search
+        # exactly like the scan families above.
+        "scan_boresight",
         "watch_nearest",
         "watch_nearest_air_defence",
         "follow",
@@ -643,6 +652,7 @@ _POINT_LOOK_SUPERSEDING_TOKENS: frozenset[str] = frozenset(
     | set(_CLOCK_SCAN_TOKENS)
     | {
         "scan_bearing_deg",
+        "scan_boresight",
         "point",
         "cancel_task",
         "cancel_scan",
@@ -1178,6 +1188,9 @@ DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
     | set(_BEARING_REPORT_TOKENS)
     | {
         "scan_bearing_deg",
+        # always a scan readback (or the no-world-model
+        # line), so no no-return-value exemption is needed.
+        "scan_boresight",
         "report_bearing_deg",
         "report_all",
         # An early branch in `handle_command`, ahead of the generic `elif`
@@ -3963,6 +3976,8 @@ class CrewConsole:
                 relative_clock_hour=clock,
                 sector_label=f"{_CLOCK_REPORT_LABELS[clock]} o'clock",
             )
+        elif token == "scan_boresight":
+            lines = self._handle_scan_boresight(now_sim)
         elif token == "watch_nearest":
             lines = self._handle_watch_nearest(now_sim, correlation_id=correlation_id)
         elif token == "watch_nearest_air_defence":
@@ -7105,6 +7120,7 @@ class CrewConsole:
         relative_sector: RelativeSector | None = None,
         relative_clock_hour: int | None = None,
         readback_text: str | None = None,
+        reason: str = _SCAN_COMMAND_REASON,
     ) -> list[str]:
         """Registers a real `belief.tasks.PendingIntent` via `belief.tools.
         scan_area`, with `center`/`radius_m`/`reason` all fixed (ownship's
@@ -7154,7 +7170,7 @@ class CrewConsole:
             self.tasks,
             center,
             None,
-            _SCAN_COMMAND_REASON,
+            reason,
             now_sim,
             sector=sector,
             relative_sector=relative_sector,
@@ -7163,6 +7179,23 @@ class CrewConsole:
         if readback_text is not None:
             return [readback_text]
         return [render_scan_readback(sector_label).text]
+
+    def _handle_scan_boresight(self, now_sim: float) -> list[str]:
+        """Scan boresight -- a standing scan of the
+        pilot's HUD box: the 12 o'clock leg for the naked eye,
+        plus `body._active_gaze`'s boresight search box for the
+        binoculars (and the 9K113, only where it is already sighting --
+        the sight's own sweep machinery reads that same box and never
+        turns OBSERV on for a scan). Registered as a `scan_area` task
+        with clock hour 12 and `BORESIGHT_SCAN_REASON`, so "cancel
+        scan" and newer-scan supersession work through the existing
+        machinery unchanged; `body.py` keys the box off the reason."""
+        return self._handle_scan(
+            now_sim,
+            relative_clock_hour=12,
+            sector_label="boresight",
+            reason=BORESIGHT_SCAN_REASON,
+        )
 
     def _handle_slotted_report(
         self,
