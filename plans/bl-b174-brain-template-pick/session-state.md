@@ -11,7 +11,7 @@ Branch: `feature/bl-b174-brain-template-pick` · worktree `../DCS-petrobrain-bl-
 |---|---|---|
 | 1 Goal/Arch/Plan align | done — U1 answered, diagrams approved | alignment.md, plan.md |
 | 2 Implement/Debug + review | done — stages 1-3 built, stage 2 bench gate met, review APPROVED after one fix (self-review) | implementation.md, review.md |
-| 3 Perf + security | done — perf APPROVED-MONITOR, security APPROVED, no change requests (self-review) | performance.md, security-review.md |
+| 3 Perf + security | done — perf APPROVED-MONITOR, security APPROVED; user-directed D11 (take-off warm-up) built, reviewed, re-checked (self-review) | performance.md, security-review.md |
 | 4 DoD + merge | not started | |
 
 ## Next action
@@ -31,8 +31,14 @@ Optional: `pick_*` dispositions in sortie-log-triage.
 - 2026-12-18 idea filed as [[BL-B176]] (deferred, conditional): *"give brain context of the few most
   recent commands ... Not to be done if current improvements already solve the problem."*
 
+- 2026-12-18 D11: *"Typical Petrobrain use is cold start missions. MI runs on ground, when aircraft
+  has not been started. Load small model on take off. MI is not needed after that. For air-start
+  missions, no special rules."* Built in `015dfa7d`.
+
 ## Open questions for the user
-(none)
+- BR-1 decider's own startup warm-up (pre-existing, `brain-layer/src/brain_layer/__main__.py`
+  `_build_decider`) still loads the small model at brain startup. Remove it too (recommended:
+  only matters if the brain starts while MI runs), or keep? Asked 2026-12-18.
 
 ## Things a resuming session would otherwise get wrong
 - **Goal check Finding 1 was partly wrong and is corrected in alignment.md**: a non-wake-word miss
