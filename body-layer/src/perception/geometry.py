@@ -1,11 +1,9 @@
 """Bearing/range/LOS-terrain-masking helpers -- shared by every
-`PerceptionSource` tier, per both investigator sessions behind
-`plans/pb1-perception-logger/plan.md`: neither Petrovich's own UI nor
+`PerceptionSource` tier: neither Petrovich's own UI nor
 `LoGetWorldObjects` carries a native range field, so range must always be
 derived externally, and both tiers need the same derivation.
 
-Bearing reference is **true heading**, per `plans/pb1-perception-logger/
-plan.md` decision 2 (recorded once in `plans/body-layer/plan.md` §5).
+Bearing reference is **true heading**.
 
 Coordinate convention: DCS `x` is the north/lat-like axis, `z` is the
 east/lon-like axis (`world-model`'s coordinate subsystem convention, see
@@ -14,12 +12,11 @@ clockwise from north is therefore `atan2(delta_z, delta_x)`, not the
 mathematical-convention `atan2(dy, dx)`.
 
 World-model seam: `elevation_at` calls `query.describe_position` (the
-`plans/body-layer/plan.md` §1 in-process seam) for a single-point lookup.
+in-process seam) for a single-point lookup.
 `line_of_sight_clear` below is a thin wrapper around world-model's own
-`query.line_of_sight.line_of_sight_clear`
-(`plans/world-model-los-generalization/plan.md`) -- the algorithm itself,
+`query.line_of_sight.line_of_sight_clear` -- the algorithm itself,
 including the reasoning for why it samples `store.reader.sample_grid`
-directly instead of going through `describe_position`, now lives in that
+directly instead of going through `describe_position`, lives in that
 module's docstring, not here.
 """
 
@@ -57,7 +54,7 @@ class GeoPosition:
 
 def open_world_model(db_path: Path) -> sqlite3.Connection:
     """Open a world-model region `.sqlite` read-only, refusing a store built
-    at another `SCHEMA_VERSION` (world-model's WM-M11 Stage 5).
+    at another `SCHEMA_VERSION`.
 
     Calls `store.schema.open_store_read_only`, not `build.pipeline.
     open_region_db` -- the latter transitively imports the whole ingest
@@ -81,9 +78,7 @@ def bearing_deg(observer: GeoPosition, target: GeoPosition) -> float:
 
 def angular_delta_deg(a: float, b: float) -> float:
     """Smallest absolute angle between two bearings, in degrees (0-180) --
-    moved here from `belief.attention`'s own private `_angular_delta_deg`
-    by `plans/detection-cones-slice2/plan.md`'s 2B (hard part 5): it is the
-    one piece genuinely shared between `belief.attention.area_contains`'s
+    the one piece genuinely shared between `belief.attention.area_contains`'s
     absolute-bearing wedge test and `perception.gaze.within_gaze`'s
     body-relative one -- small, frame-independent shortest-angle
     arithmetic, not a parallel implementation of either predicate. Both
@@ -93,8 +88,8 @@ def angular_delta_deg(a: float, b: float) -> float:
 
 def signed_angular_delta_deg(from_deg: float, to_deg: float) -> float:
     """Signed angular delta from `from_deg` to `to_deg`, in `(-180, 180]`,
-    positive clockwise -- `angular_delta_deg`'s signed sibling
-    (`plans/attack-run/plan.md` Decision 6). `angular_delta_deg` above
+    positive clockwise -- `angular_delta_deg`'s signed sibling.
+    `angular_delta_deg` above
     answers "how far apart" (always non-negative, direction discarded);
     this answers "which way and how far" -- `step`'s own ordering primitive
     needs the sign to tell `step left` from `step right`, and the
@@ -118,12 +113,10 @@ def range_m(observer: GeoPosition, target: GeoPosition) -> float:
 
 def horizontal_range_m(observer: GeoPosition, target: GeoPosition) -> float:
     """Ground (horizontal) range from `observer` to `target`, metres --
-    `range_m`'s altitude-excluding sibling. `plans/
-    bl-b104-ground-contacts-on-ground/plan.md` Decision 3: reported range
-    stays slant (`range_m`), but a surface percept's range model and the
-    belief-truth log's position-error comparison both need the horizontal
-    quantity, not conflated with altitude the way a flat-model slant range
-    always was."""
+    `range_m`'s altitude-excluding sibling. Reported range stays slant
+    (`range_m`), but a surface percept's range model and the belief-truth
+    log's position-error comparison both need the horizontal quantity, not
+    conflated with altitude."""
     delta_x = target.x - observer.x
     delta_z = target.z - observer.z
     return math.hypot(delta_x, delta_z)
@@ -133,8 +126,7 @@ def elevation_deg(observer: GeoPosition, target: GeoPosition) -> float:
     """World-horizon-relative elevation from `observer` to `target`,
     degrees, positive up -- pitch/bank independent by construction (a pure
     function of the two positions' altitudes and horizontal separation).
-    `plans/pov-view/plan.md` (`BL-B99`): the forward POV debug view's
-    elevation axis, and `DetectionTrace.true_elevation_deg`, both read
+    The forward POV debug view's elevation axis, and `DetectionTrace.true_elevation_deg`, both read
     this value unconverted, since it is already the frame they want."""
     delta_alt = target.alt_m - observer.alt_m
     horizontal_m = math.hypot(target.x - observer.x, target.z - observer.z)
@@ -153,12 +145,10 @@ def project_from_bearing_range(
     of that range is horizontal vs. vertical -- doing so needs a terrain
     model, which this function deliberately does not have (see next
     paragraph). This function therefore assumes the target is at the
-    observer's own altitude (ground range == slant range), which is exactly
-    the "flat, no terrain" simplification `plans/pb2-contact-memory/plan.md`
-    Stage 1 calls for.
+    observer's own altitude (ground range == slant range) -- a
+    deliberate "flat, no terrain" simplification.
 
-    **This flat convention now applies to air contacts alone**
-    (`plans/bl-b104-ground-contacts-on-ground/plan.md` Decision 4): a
+    **This flat convention applies to air contacts alone**: a
     surface contact's altitude is replaced immediately after this call
     (`belief.association_over_time.implied_position`, from `Percept.
     surface_alt_m`), so for a ground unit this function's own "observer's
@@ -171,9 +161,8 @@ def project_from_bearing_range(
     derived_world_position` (which stays real ground truth from a
     concrete source's own candidate lookup, never this projection).
 
-    **Does not change for BL-3** (`plans/bl3-world-enrichment/plan.md`) --
     `belief.association_over_time`'s gating depends on this function's exact
-    flat behavior and tuned radius constants, so BL-3's terrain-aware
+    flat behavior and tuned radius constants, so the terrain-aware
     estimate lives alongside it instead, as `project_terrain_aware` below,
     used only for the `position`/`relative_now`/`semantic` fields shown to
     the brain, never for percept<->contact gating.
@@ -196,8 +185,7 @@ def project_terrain_aware(
     max_iterations: int,
 ) -> GeoPosition:
     """Terrain-aware counterpart to `project_from_bearing_range` above --
-    BL-3 (`plans/bl3-world-enrichment/plan.md` step 1), used only to
-    populate the `position`/`relative_now`/`semantic` fields
+    used only to populate the `position`/`relative_now`/`semantic` fields
     `belief.enrichment` shows the brain, never for `belief.
     association_over_time`'s percept<->contact gating (see that function's
     own docstring for why the two must stay separate).
@@ -252,8 +240,8 @@ def project_terrain_aware(
 @dataclass(frozen=True, slots=True)
 class BodyRelativeDirection:
     """A target direction expressed in the airframe's own frame rather than
-    world-horizontal -- `plans/cockpit-visibility/plan.md`'s enabling fact
-    for a real cockpit occlusion mask (see `body_relative_direction` below).
+    world-horizontal -- the enabling fact for a real cockpit occlusion
+    mask (see `body_relative_direction` below).
 
     `azimuth_deg` is signed, `(-180, 180]`, clockwise-positive: `0` is
     straight down the nose, `+90` is directly off the right side, `-90`
@@ -279,18 +267,15 @@ def body_relative_direction(
     bank_deg: float,
 ) -> BodyRelativeDirection:
     """Direction from `observer` to `target`, rotated out of world-horizontal
-    and into the observer airframe's own frame (`plans/cockpit-visibility/
-    plan.md` D1) -- the piece `perception.visibility`'s old `_within_fov`
-    never had: a heading-only azimuth cone treats a target as equally
+    and into the observer airframe's own frame -- a heading-only azimuth
+    cone would treat a target as equally
     visible whether it is level with the aircraft or far below it, and
-    ignores bank entirely even though rolling toward a target is exactly
+    ignore bank entirely even though rolling toward a target is exactly
     what opens up a real downward view to that side.
 
     Pure vector rotation, no state, no I/O -- deliberately kept separate
-    from `perception.cockpit_mask`'s table lookup (`plans/cockpit-
-    visibility/plan.md` D3/point 2: "keep the geometry pure and separately
-    testable from the gate") so the rotation math and the mask shape can
-    each be tested, and later re-derived, independently.
+    from `perception.cockpit_mask`'s table lookup so the rotation math and
+    the mask shape can each be tested, and later re-derived, independently.
 
     Derivation: build the observer->target vector in world coordinates
     (`north`/`east`/`up`, matching this module's DCS `x`=north/`z`=east/
@@ -356,7 +341,7 @@ def alignment_direction(
     pitch_deg: float,
 ) -> BodyRelativeDirection:
     """`body_relative_direction` called with `bank_deg=0.0` -- attack-run
-    guidance's own named wrapper (`plans/attack-run/plan.md` Decision 3).
+    guidance's own named wrapper.
 
     **The zero is the whole implementation, and naming it here is the
     point.** Rolling in at 45 degrees of bank, the full airframe frame
@@ -393,12 +378,10 @@ def heading_relative_to_body_relative(
     world-horizontal plane -- into the true body-relative frame
     `within_field_of_regard` and `within_optic_fov` both expect.
 
-    **F5** (`docs/acceptance/2026-10-20-sortie-feedback.md`): the 9K113's
-    mechanical limits are relative to the airframe's own boresight, not to
-    the ground -- *"nose low position at high altitude would allow a near
-    scan... it is not about distance, but angles relative to boresight"*;
-    *"the limits are the mechanical rotation limits around aircraft axis.
-    When aircraft rotates, so do the coordinate axis."* `belief.optic_
+    The 9K113's mechanical limits are rotation limits around the
+    airframe's own axes, not relative to the ground: nose low at high
+    altitude allows a near scan, and when the aircraft rotates, so do the
+    limits (`docs/acceptance/2026-10-20-sortie-feedback.md`). `belief.optic_
     policy.search_pattern` has no notion of pitch or bank at all (its
     elevation is pure `atan2(altitude_agl_m, range_m)`), so its steps are
     ground-anchored and level-flight-only; this is the conversion that
@@ -444,8 +427,7 @@ def world_direction_from_body(
     pitch_deg: float,
     bank_deg: float,
 ) -> tuple[float, float]:
-    """Inverse of `body_relative_direction`'s rotation (`[[BL-B80]]`,
-    `plans/9k113-sight-pointing/plan.md`, "Simulated head" -- the
+    """Inverse of `body_relative_direction`'s rotation (`[[BL-B80]]`, the
     `SightHead`'s own frame conversion): given a direction already
     expressed in the airframe's body frame (`BodyRelativeDirection`'s own
     sign convention), returns the equivalent world-true direction --
@@ -530,8 +512,7 @@ def line_of_sight_clear(
 
 
 #: Which "third" of the naked-eye free-scan's forward hemisphere each
-#: o'clock hour belongs to -- `plans/expected-area-check/plan.md`
-#: (`BL-B110`) Stage 1's own partition rule, the same boundary `perception.
+#: o'clock hour belongs to -- the same boundary `perception.
 #: gaze.SECTOR_WEDGE_DEG`'s `ahead`/`left`/`right` wedges define (ahead
 #: 11-1, left 9-11, right 1-3; a boundary leg, 11 or 1, belongs to
 #: `"ahead"`, per that table's own convention). **Duplicated here, not
@@ -556,8 +537,7 @@ _THIRD_FOR_CLOCK_HOUR: Final[dict[int, str]] = {
 def sector_runs_for_legs(legs: tuple[int, ...]) -> tuple[tuple[int, ...], ...]:
     """Partition an ordered o'clock-hour table (e.g. `perception.gaze.
     SCAN_PLAN`, or a TOML override's raw list) into consecutive runs that
-    fall in the same "third" (`_THIRD_FOR_CLOCK_HOUR`) -- `plans/
-    expected-area-check/plan.md` Stage 1's own partition rule.
+    fall in the same "third" (`_THIRD_FOR_CLOCK_HOUR`).
 
     **Cyclic**: if the table's first and last runs fall in the same
     third, they are merged into one -- the table's own wrap-around, not
