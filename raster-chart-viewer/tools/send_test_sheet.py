@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Stand-in for the Mission Interpreter (plan Stage 3/5, [[RC-4]]): sends
-one HQ sheet to a running raster chart viewer through its REST API.
+"""Test tool: sends one HQ sheet to a running raster chart viewer through
+its REST API, the way the Mission Interpreter does.
 
 DCS World video game add-on -- this posts drawing instructions (circles,
 a polyline, text labels) to a browser-based chart viewer over the LAN;
@@ -11,17 +11,15 @@ Two modes:
   --route POINTS.json
       Numbered waypoint circles (WP 0, WP 1, ...) joined by one
       polyline, from a JSON list of `[x, y]` pairs -- the API's DCS
-      map/`.miz` convention (x north, y east, metres; plan "Axis
-      naming", U0: "the start point is WP 0").
+      map/`.miz` convention (x north, y east, metres; the start point is
+      WP 0).
 
   --fit-check --points POINTS.json
       One circle and text label per `"acceptance"`-role control point
       in POINTS.json (`tools/fit_chart.py fit-points`'s own output --
-      there is no committed default any more, U12: a fit, and anything
-      measured off ED's chart pictures, stays on the user's own
-      machine), so the user can judge the fit's quality by eye against
-      the chart underneath it (Stage 5's desk check: "lays every
-      acceptance feature on the chart"). **Refuses cleanly, no
+      no points file is committed), so the user can judge the fit's
+      quality by eye against the chart underneath it (the desk check).
+      **Refuses cleanly, no
       traceback**, if POINTS.json does not exist or has no qualifying
       record.
 
@@ -31,8 +29,7 @@ refusing cleanly before the first request if that batch would exceed
 than imported, since this script deliberately pulls in no in-repo
 package).
 
-**`--mission <key>` (plan Stage 4, [[RC-5]])**: HQ sheets are now kept
-per mission short key, not per terrain (`sheets.SheetStore`'s own
+**`--mission <key>`**: HQ sheets are kept per mission short key, not per terrain (`sheets.SheetStore`'s own
 module docstring) -- `--terrain` is still required (it picks which
 `ChartFit` a sheet is drawn against, and is only ever consulted by the
 server the *first* time a given mission key gets a sheet), but the
@@ -144,7 +141,7 @@ def _send_sheet(
 
 
 def _route_marks(points: list[list[float]], color: str) -> list[dict[str, Any]]:
-    """Numbered waypoint circles (WP 0 at `points[0]`, per U0) joined by
+    """Numbered waypoint circles (WP 0 at `points[0]`) joined by
     one polyline through every point in order."""
     marks: list[dict[str, Any]] = []
     for i, point in enumerate(points):
@@ -186,13 +183,13 @@ def _load_route(path: Path) -> list[list[float]]:
 
 def _fit_check_marks(points_path: Path, color: str) -> list[dict[str, Any]]:
     """One circle and text label per `role == "acceptance"` record in
-    `points_path` -- `tools/fit_chart.py fit-points`'s own output
-    (Stage 2.6; there is no committed points file any more, U12). Each
+    `points_path` -- `tools/fit_chart.py fit-points`'s own output (no
+    points file is committed). Each
     record's `dcs_x`/`dcs_z` goes through the API's own `[x, y]`
     convention (`y` is the DCS `z`) -- the same mapping `sheets.py`'s
     `api_point_to_xz` applies on the server, so a feature placed
     through this tool and a feature placed by the Mission Interpreter
-    later take the exact same path."""
+    take the exact same path."""
     if not points_path.is_file():
         raise SystemExit(
             f"--fit-check: no points file at {points_path} -- run "
@@ -232,9 +229,9 @@ def _fit_check_marks(points_path: Path, color: str) -> list[dict[str, Any]]:
         )
         if record.get("no_label") is True:
             continue
-        # `fit_chart.py fit-points` names an on-fit label spot (RC-B5: the
-        # default east one can fall off a fit's own border); an older
-        # points file without one keeps the default.
+        # `fit_chart.py fit-points` names an on-fit label spot (the
+        # default east one can fall off a fit's own border); a points
+        # file without one keeps the default.
         try:
             label_at = [
                 float(record.get("label_dcs_x", x)),
@@ -284,8 +281,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         required=True,
         help=(
             "Mission short key (12 lowercase hex characters) the sheet "
-            "belongs to -- RC-5: HQ sheets are kept per mission, not per "
-            "terrain any more."
+            "belongs to -- HQ sheets are kept per mission, not per "
+            "terrain."
         ),
     )
     parser.add_argument(
@@ -307,15 +304,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "Control points file for --fit-check -- required: "
             "`fit_chart.py fit-points`'s own output. There is no "
-            "committed default any more (U12)."
+            "committed default."
         ),
     )
     args = parser.parse_args(argv)
     if args.fit_check and args.points is None:
         parser.error(
             "--fit-check requires --points (the output of "
-            "`fit_chart.py fit-points` -- there is no committed default "
-            "any more, U12)"
+            "`fit_chart.py fit-points` -- there is no committed default)"
         )
     if not _MISSION_KEY_RE.match(args.mission):
         parser.error(f"--mission {args.mission!r} must be 12 lowercase hex characters")

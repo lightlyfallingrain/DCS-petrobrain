@@ -1,7 +1,6 @@
 """Reads the printed graticule of a RasterCharts mosaic straight off the
 picture: every 1-degree cell's corners, the points along its sides, and the
-places where the picture itself is cut (U20 correction 6,
-`plans/hq-chart-layers/plan.md`).
+places where the picture itself is cut.
 
 Video game add-on context: the chart is DCS World's in-game RasterCharts
 picture; nothing here touches real hardware.
@@ -1057,10 +1056,9 @@ def read_cells(
 # --------------------------------------------------------------------------
 
 #: The bar for `good`, over every station against a curve it took no part in:
-#: U20's 50 m median, and its 150 m for 95% of the stations rather than for
-#: every single one. U20 set "max" when a cell had 15-50 traced samples; now
-#: it has ~88, and the paper itself has waves a smooth side cannot follow. The
-#: maximum is still reported.
+#: a 50 m median, and 150 m for 95% of the stations rather than for every
+#: single one -- with ~88 stations per cell the paper itself has waves a
+#: smooth side cannot follow. The maximum is still reported.
 GOOD_MEDIAN_M = 50.0
 GOOD_P95_M = 150.0
 #: This many times either bar is `bad`.
