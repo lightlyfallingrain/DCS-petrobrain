@@ -1,98 +1,82 @@
-"""The brain API's body, minus a transport -- `plans/pb2-contact-memory/
-plan.md` Stage 4. Four plain functions mirror `plans/body-layer/plan.md`
-§3.3's `get_contacts`/`describe_contact`/`get_contact_history`/
-`find_contact` signatures and each contact-facing one returns that plan's
-`{facts, summary, phrasing_hints}` triple (§3.4). BL-5 adds a transport over
-this module; it does not rewrite it.
+"""The brain API's body, minus a transport. Plain functions
+(`get_contacts`/`describe_contact`/`get_contact_history`/`find_contact`
+and their siblings); each contact-facing one returns a
+`{facts, summary, phrasing_hints}` triple. `tool_api.py` is the transport
+over this module.
 
-**What `facts` may and may not contain.** `facts` carries only what BL-2
-actually knows about a `belief.contacts.Contact`: its id, its last perceived
-classification, its `belief.decay.Certainty`, how long ago it was last
-observed, its last *implied* (belief-derived, not ground-truth) position,
-which source(s) contributed to it, and its attention state (BL-2 Stage 4
-added the bare mark; BL-4 makes `facts.attention` the *effective* value --
-direct mark folded with area membership via `belief.attention.
-effective_attention` -- and `facts.attention_source` distinguishes a direct
-mark from an area-derived one). §3.4's full response shape also has
-`position.confidence`,
-`semantic` (world-model place references), a clock-bearing `relative_now`,
-and `motion_when_seen` -- BL-3 (`plans/bl3-world-enrichment/plan.md`) adds
-all four, but only when the optional `enrichment: belief.enrichment.
-EnrichmentContext | None` parameter every contact-facing function below
-takes is actually supplied; `None` (the default) leaves `facts` in exactly
-BL-2's original shape, so existing callers are unaffected. Those keys are
-**absent from the dict entirely, not present with a null value** when
-enrichment is unavailable or a given fact has none to report -- a consumer
-must be able to tell "BL-2/BL-3 doesn't know this yet" from "checked and
-found nothing," and a present-but-null key collapses that distinction. The
-same absent-not-empty rule is why `phrasing_hints` never carries an
-`urgency` key here: urgency is a threat-assessment judgment this module has
-no basis to compute (BL-6, per `plans/bl4-attention-events/plan.md`'s
-"Narrows BL-6" second-order-effect note -- attention is not threat).
+**What `facts` may and may not contain.** `facts` carries only what belief
+actually knows about a `belief.contacts.Contact`: its id, its last
+perceived classification, its `belief.decay.Certainty`, how long ago it was
+last observed, its last *implied* (belief-derived, not ground-truth)
+position, which source(s) contributed to it, and its attention state
+(`facts.attention` is the *effective* value -- direct mark folded with
+area membership via `belief.attention.effective_attention` -- and
+`facts.attention_source` distinguishes a direct mark from an area-derived
+one). `position.confidence`, `semantic` (world-model place references), a
+clock-bearing `relative_now`, and `motion_when_seen` are added only when
+the optional `enrichment: belief.enrichment.EnrichmentContext | None`
+parameter every contact-facing function below takes is supplied. Those
+keys are **absent from the dict entirely, not present with a null value**
+when enrichment is unavailable or a given fact has none to report -- a
+consumer must be able to tell "not known" from "checked and found
+nothing," and a present-but-null key collapses that distinction. The same
+absent-not-empty rule is why `phrasing_hints` never carries an `urgency`
+key here: urgency is a threat-assessment judgment this module has no basis
+to compute (attention is not threat).
 
 **Identity invariant.** Every function here reads only `Contact` fields,
 which are themselves derived exclusively from `belief.percept.Percept`
 (see `percept.py`/`contacts.py`'s own module docstrings) -- never
 `Observation`'s DCS ground-truth position field or a DCS object id.
-`position` below is `Contact.last_position`, the percept-implied position
-from `perception.association_over_time.implied_position` at record time,
+`position` below is `Contact.last_position`, the belief-derived position,
 not a ground-truth coordinate.
 
-**`summary`.** Per the plan's Decision 3 (user-confirmed), a minimal
-one-line human-readable string per contact, built from `classification_raw`
-and the `certainty` ladder. Real templating (structured wording rules,
-per-attribute phrasing) is `plans/body-layer/plan.md` §6 BL-5a's job; this
-is deliberately plain enough that it cannot be mistaken for that.
+**`summary`.** A minimal one-line human-readable string per contact (the
+user's choice), built from `classification_raw` and the `certainty`
+ladder. Deliberately plain enough that it cannot be mistaken for real
+templating (structured wording rules, per-attribute phrasing).
 
-**`set_attention`/`get_stats`.** Not part of §3.3's four read tools, but
-`belief.console`'s Stage 4 task constraint is that it "owns no belief logic
-itself, just parses commands and formats `tools.py`'s output" -- so the
-`stats` console command's actual counting lives here, in the same
-plain-function shape as the four §3.3 tools, rather than in the console's
-command dispatch. `set_attention` *is* named directly in §3.3 (BL-4, `plans/
-bl4-attention-events/plan.md`) -- it replaces BL-2 Stage 4's `watch_contact`/
-`unwatch_contact` with the general four-level form; `console.py`'s `watch`/
-`unwatch` commands now call it with `level="watch"`/`"normal"` rather than
-having their own tool functions, so existing console output is unchanged.
+**`set_attention`/`get_stats`/`list_areas`.** `belief.console` owns no
+belief logic itself, just parses commands and formats this module's
+output -- so the console's counting and listing live here, in the same
+plain-function shape as the read tools, rather than in the console's
+command dispatch. `set_attention` takes the general four-level form;
+`console.py`'s `watch`/`unwatch` commands call it with
+`level="watch"`/`"normal"`.
 
 **`watch_area`/`unwatch_area`/`list_areas`, `get_attention_state`,
-`list_events`/`acknowledge_event`.** BL-4's remaining additions. `watch_area`/
-`unwatch_area` mirror `set_attention`'s console-facing shape but for
-`belief.attention.AttentionArea` registration rather than a single contact's
-direct mark; `list_areas` is not one of §3.3's named tools (same "console
-needs it, so it lives here, not in console.py" reasoning as `stats`).
-`list_events`/`acknowledge_event` are BL-4's event-queue mechanism this
-stage builds in full -- BL-5 only adds the transport and the `{facts,
-summary, phrasing_hints}` wrapping around them (plan's Q2 decision).
+`list_events`/`acknowledge_event`.** `watch_area`/`unwatch_area` mirror
+`set_attention`'s console-facing shape but for
+`belief.attention.AttentionArea` registration rather than a single
+contact's direct mark. `list_events`/`acknowledge_event` are the
+event-queue mechanism in full -- `tool_api.py` only adds the transport and
+the `{facts, summary, phrasing_hints}` wrapping around them.
 
-**`scan_area`/`get_task_status`/`cancel_task`.** BL-6 (`plans/
-bl6-commands-inspect-adapt/plan.md`), §3.3's tool-set freeze point.
-`watch_contact_task` (`plans/watch-as-standing-mode/plan.md`) joins
-`scan_area` as this freeze point's second composing function -- not a new
-named tool itself (`belief.crew_console`'s F10 "Watch" items are the only
-caller), it exists so a watch, like a scan, is something `cancel_task` can
-find and end rather than a bare `set_attention` call with nothing behind
-it to cancel.
+**`scan_area`/`get_task_status`/`cancel_task`.** `watch_contact_task`
+joins `scan_area` as a second composing function -- not a named brain tool
+itself (`belief.crew_console`'s F10 "Watch" items are the only caller), it
+exists so a watch, like a scan, is something `cancel_task` can find and
+end rather than a bare `set_attention` call with nothing behind it to
+cancel.
 `scan_area` composes two existing pieces of machinery rather than adding
 new belief logic: it registers a `"watch"`-level `belief.attention.
 AttentionArea` (exactly `watch_area`'s own call into `store.add_area`) and,
 over the same area, a `belief.tasks.PendingIntent` (`belief.tasks.
 TaskStore.create`) -- the same "one command, two existing registries"
-pattern `watch_area` itself already established for areas alone. **This
-function stays pure/DCS-I/O free**, per the project's hard testability
-requirement -- it never triggers a real Petrovich search; that live
-trigger is `crew_console.py`'s `scan-area` handler's job (wire the
-live effect one layer up, not inside `tools.py`). Every description below must therefore be read
-together with the tool registry's (`tool_api.py`) explicit caveat: this
-tool asks Petrovich to search and reports whether something relevant was
-subsequently observed in the named area -- it never aims him at a bearing,
-and a `"failed"` outcome from `get_task_status` never means "confirmed
-empty" (see `belief.tasks`'s own module docstring for the full epistemic
-caveat, and the plan's "Risks & Unknowns" for why this is a *harder* gap
-than an earlier design's). `cancel_task` also removes the `AttentionArea`
-`scan_area` registered (the plan's Decision 3, user-resolved 2026-09-11):
-cancelling a scan stops watching that area entirely, not just its own
-success/timeout bookkeeping."""
+pattern `watch_area` itself established for areas alone. **This function
+stays pure/DCS-I/O free**, per the project's hard testability requirement
+-- it never triggers a real Petrovich search; that live trigger is
+`crew_console.py`'s `scan-area` handler's job (wire the live effect one
+layer up, not inside `tools.py`). Every description below must therefore
+be read together with the tool registry's (`tool_api.py`) explicit
+caveat: this tool asks Petrovich to search and reports whether something
+relevant was subsequently observed in the named area -- it never aims him
+at a bearing, and a `"failed"` outcome from `get_task_status` never means
+"confirmed empty" (see `belief.tasks`'s own module docstring for the full
+epistemic caveat). `cancel_task` also removes the `AttentionArea`
+`scan_area` registered (the user's choice): cancelling a scan stops
+watching that area entirely, not just its own success/timeout
+bookkeeping."""
 
 from __future__ import annotations
 
@@ -134,10 +118,8 @@ from perception.geometry import GeoPosition
 from perception.source import OwnshipState
 from query.search import PlaceMatch, find_place_by_name
 
-#: `scan_area`'s default deadline, in sim-seconds -- BL-6 (`plans/
-#: bl6-commands-inspect-adapt/plan.md`'s Risks & Unknowns: "still a
-#: placeholder needing live-sortie calibration," same status the plan's
-#: original design carried). Long enough to cover one un-aimed `SRCH FWD`
+#: `scan_area`'s default deadline, in sim-seconds -- a placeholder needing
+#: live-sortie calibration. Long enough to cover one un-aimed `SRCH FWD`
 #: sweep plus a real detection's association latency, short enough that a
 #: console operator gets a `"failed"` answer within one sitting rather than
 #: waiting indefinitely.
@@ -170,8 +152,7 @@ class ContactResult(TypedDict):
 
 class ToolResult(TypedDict):
     """The same `{facts, summary, phrasing_hints}` triple as `ContactResult`
-    (§3.4), for BL-5's three new tools whose subject isn't a single
-    contact: `find_place`'s per-match results, `describe_our_position`,
+    for the three tools whose subject isn't a single contact: `find_place`'s per-match results, `describe_our_position`,
     `get_situation`. Kept as a separate TypedDict rather than reusing
     `ContactResult` so a reader isn't misled into thinking these results
     carry contact-shaped `facts`."""
@@ -192,16 +173,14 @@ def _find_contact(store: ContactStore, contact_id: str) -> Contact | None:
 
 
 def _classification_facts(contact: Contact, now_sim: float) -> dict[str, object]:
-    """`facts.classification`'s shape, moved *toward* `plans/body-layer/
-    plan.md` §3.4's specified `{value, confidence}` (this stage adds
-    `level` too, since the lattice level is exactly what makes the
+    """`facts.classification`'s shape, `{value, confidence, level}`
+    (`level` because the lattice level is exactly what makes the
     `CONTACT_CLASSIFICATION_CHANGED` transition legible) -- reads
     `Contact.classification` (the folded best claim), not
-    `last_class_raw` (`plans/classification-refinement/plan.md`'s design
-    section: "everything user-facing ... reads `Contact.classification`
-    instead"). `confidence` is read through `belief.decay.
+    `last_class_raw`: everything user-facing reads
+    `Contact.classification`. `confidence` is read through `belief.decay.
     classification_confidence_at`, not `classification.confidence` raw --
-    the design section's "confidence is free to fall" invariant, decaying
+    confidence is free to fall, decaying
     over `IDENTITY_HALF_LIFE_S` since the claim's `established_sim`. `level`
     is read straight off the held claim -- it never decays, by design."""
     classification = contact.classification
@@ -213,8 +192,7 @@ def _classification_facts(contact: Contact, now_sim: float) -> dict[str, object]
 
 
 def _cardinality_facts(contact: Contact, now_sim: float) -> dict[str, object] | None:
-    """`facts.cardinality`'s shape (`plans/group-contact-model/plan.md`
-    Stage 4a) -- `_classification_facts`'s sibling, `{lo, hi, confidence}`
+    """`facts.cardinality`'s shape -- `_classification_facts`'s sibling, `{lo, hi, confidence}`
     read off `Contact.cardinality` the same way that function reads
     `Contact.classification`: `confidence` through `belief.decay.
     cardinality_confidence_at` (decaying), `lo`/`hi` straight off the held
@@ -244,8 +222,7 @@ def _cardinality_facts(contact: Contact, now_sim: float) -> dict[str, object] | 
 
 
 def _motion_facts(contact: Contact, now_sim: float) -> dict[str, object] | None:
-    """`facts.motion`'s shape (`plans/movement-detection/plan.md` Stage 4)
-    -- `_cardinality_facts`'s sibling: `{state, confidence}` read off
+    """`facts.motion`'s shape -- `_cardinality_facts`'s sibling: `{state, confidence}` read off
     `Contact.motion` the same way that function reads `Contact.cardinality`,
     `confidence` through `belief.decay.motion_confidence_at` (decaying),
     `state` straight off the held claim (sticky, never decays). Returns
@@ -291,22 +268,20 @@ def _collapse_node_to_dict(node: CollapseNode) -> dict[str, object]:
 def _group_facts(
     contact: Contact, store: ContactStore, now_sim: float
 ) -> dict[str, object] | None:
-    """`facts.group`'s shape (`plans/group-reporting/plan.md` Stage 2,
-    `plans/group-collapse/plan.md` Stage 2) -- `_cardinality_facts`/
+    """`facts.group`'s shape -- `_cardinality_facts`/
     `_motion_facts`'s sibling: `None` (omitted from `facts` entirely, this
     module's documented absent-not-null convention) whenever `contact`
     belongs to no `belief.groups.Group`.
 
-    `tree` is `plans/group-collapse/plan.md` Stage 2's addition: a shallow
-    (`CollapseDepth.SUBCLASS`) `belief.group_view.collapse`, inspectable
-    through `console.py`'s `show <id>` (the `BL-W36` Stage 2 inspection
-    seam) -- `collapse` is cheap (that plan's own measurement), but the
+    `tree` is a shallow (`CollapseDepth.SUBCLASS`) `belief.group_view.
+    collapse`, inspectable through `console.py`'s `show <id>` --
+    `collapse` is cheap (measured), but the
     gate below is still the *same* cost-pruning discipline every other
     caller of this module applies, not a special case for this one key.
     Absent-not-null like every other key here: omitted whenever no member
-    is currently observable, per Decision 6/6a of that plan -- the gate
-    decides *whether* `collapse` runs at all (cost pruning), never *what*
-    it returns (content filtering, explicitly rejected by the user); a
+    is currently observable -- the gate decides *whether* `collapse` runs
+    at all (cost pruning), never *what* it returns (content filtering,
+    rejected by the user); a
     remembered member stays in the tree once the gate passes. Reuses
     `ContactStore.callout_observable` (**any** member, not all, same as
     `belief.callouts.CalloutScheduler.tick`'s own group loop) -- nothing
@@ -376,15 +351,13 @@ def _add_enrichment_facts(
     store: ContactStore,
     enrichment: EnrichmentContext,
 ) -> None:
-    """BL-3's addition to `facts` -- `plans/bl3-world-enrichment/plan.md`.
-    Mutates `facts` in place (the `position` dict already built by
+    """World enrichment of `facts`. Mutates `facts` in place (the `position` dict already built by
     `_contact_facts` above gains a `confidence` key; `semantic`/
     `relative_now`/`motion_when_seen` are new top-level keys, the last one
     omitted entirely rather than `None` when `belief.enrichment.
     motion_when_seen` has too little history to derive a direction).
 
-    **`terrain_qualifier` (`plans/terrain-feature-probing/plan.md` Revision
-    3, Decision 1/2/5) is computed here too, uncached, right beside
+    **`terrain_qualifier` is computed here too, uncached, right beside
     `relative_now`** -- both are ownship-relative and must be recomputed
     every call, never read from `WorldEnrichmentCache` (which keys only on
     `Contact.last_position`, not on where ownship itself currently is).
@@ -402,8 +375,8 @@ def _add_enrichment_facts(
     facts["semantic"] = [asdict(fact) for fact in semantic_facts]
     facts["relative_now"] = relative_geometry(enrichment.ownship, world_position)
 
-    # BL-B12 (`plans/bl-b12-iff/plan.md` Stage 6): the verdict and the area
-    # word ride the same facts every report reads; absent when there is
+    # The IFF verdict and the area word ride the same facts every report
+    # reads; absent when there is
     # nothing to say -- never "unknown".
     iff = enrichment.iff_facts.get(contact.id)
     if iff is not None:
@@ -500,24 +473,22 @@ def get_contacts(
 ) -> list[ContactResult]:
     """List current contacts, most-recently-seen first. `filter` is
     deliberately minimal -- `"visible"` (currently `certainty == "observed"`)
-    and `"watched"` are the only two with real machinery; §3.3's
-    `"threats"`/`"near_aircraft"` still need threat assessment (BL-6), so
-    they are not offered rather than faked. `"watched"` (BL-4) is now
+    and `"watched"` are the only two with real machinery;
+    `"threats"`/`"near_aircraft"` would need threat assessment, so
+    they are not offered rather than faked. `"watched"` is
     `effective_attention in ("watch", "priority")` -- a contact inside a
     watched/priority `AttentionArea` shows up here even with an unmarked
     direct attention, matching what `facts.attention` reports for it via
-    `describe_contact`. `enrichment` (BL-3, optional) is threaded into every
+    `describe_contact`. `enrichment` (optional) is threaded into every
     returned result the same way.
 
-    `limit` (`plans/brain-tool-calls/performance-review.md`'s required
-    fix) truncates the already-sorted contact list *before* enrichment,
-    not after -- so a caller that only displays a handful (BR-2's brain-tool
+    `limit` truncates the already-sorted contact list *before* enrichment,
+    not after -- so a caller that only displays a handful (the brain-tool
     adapters, `BRAIN_TOOL_LIST_CAP`) does not pay `_add_enrichment_facts`'s
     per-contact world-model cost for every contact this call would have
     enriched and then discarded. `None` (the default) enriches every
-    admitted contact exactly as before -- every existing caller
-    (`report_all`, the phrasebook `report`/`watch` loops, this module's own
-    tests) is unaffected byte-for-byte."""
+    admitted contact (`report_all`, the phrasebook `report`/`watch`
+    loops)."""
     contacts = store.contacts
     if filter == "visible":
         contacts = [c for c in contacts if certainty_of(c, now_sim) == "observed"]
@@ -542,11 +513,11 @@ def describe_contact(
     now_sim: float,
     enrichment: EnrichmentContext | None = None,
 ) -> ContactResult | None:
-    """Everything BL-2/BL-3 knows about one contact, or `None` if
+    """Everything belief knows about one contact, or `None` if
     `contact_id` does not exist -- callers must not invent a contact for an
-    unknown id. `enrichment` (BL-3, optional) adds `position.confidence`,
+    unknown id. `enrichment` (optional) adds `position.confidence`,
     `semantic`, `relative_now`, and (where derivable) `motion_when_seen` to
-    `facts`; omitted, this is byte-for-byte BL-2's original behavior."""
+    `facts`."""
     contact = _find_contact(store, contact_id)
     if contact is None:
         return None
@@ -606,19 +577,16 @@ def find_contact(
 ) -> list[ContactResult]:
     """Text search over contacts' *perceived* classification -- never a
     truth field. Searches the held best claim (`Contact.classification.
-    value`), not `last_class_raw` (`plans/classification-refinement/
-    plan.md`'s design section: everything user-facing reads `classification`
-    instead), so a contact refined to `"T-72"` is still found by `"T-72"`
+    value`), not `last_class_raw` (everything user-facing reads
+    `classification`), so a contact refined to `"T-72"` is still found by `"T-72"`
     even if the most recent contributing percept was a coarser re-sighting.
     Case-insensitive substring match; empty/whitespace-only `text` matches
     nothing rather than returning every contact; a contact whose
     classification is still unresolved (`value is None`) never matches.
-    Most-recently-seen first, mirroring `get_contacts`. `enrichment` (BL-3,
-    optional, not named in the plan's explicit function list but threaded
-    here too for consistency with `get_contacts`/`describe_contact` -- both
-    build the same `ContactResult` via `_contact_result`, so leaving this
-    one unenriched would be a surprising, undocumented gap) is threaded
-    into every returned result the same way. `limit` is `get_contacts`'s
+    Most-recently-seen first, mirroring `get_contacts`. `enrichment`
+    (optional) is threaded into every returned result the same way, for
+    consistency with `get_contacts`/`describe_contact` -- all three build
+    the same `ContactResult` via `_contact_result`. `limit` is `get_contacts`'s
     own pre-enrichment truncation (see its docstring) -- applied after this
     sort, before any contact is enriched."""
     needle = text.strip().lower()
@@ -639,12 +607,9 @@ def find_contact(
 def set_attention(
     store: ContactStore, contact_id: str, level: Attention, source: str = "console"
 ) -> bool:
-    """Mark a contact's *direct* attention (BL-4, `plans/
-    bl4-attention-events/plan.md`'s §3.3 `set_attention` signature) --
-    replaces BL-2 Stage 4's `watch_contact`/`unwatch_contact` with the
-    general four-level form. `level == "normal"` clears `attention_source`
-    to `None` (the neutral default carries no source, matching
-    `unwatch_contact`'s old behavior exactly); every other level records
+    """Mark a contact's *direct* attention, in the general four-level
+    form. `level == "normal"` clears `attention_source` to `None` (the
+    neutral default carries no source); every other level records
     `source`. Returns whether `contact_id` was found. Note this sets the
     contact's own *direct* mark only -- `facts.attention`/`get_contacts`'s
     `"watched"` filter both report the *effective* value (`belief.attention.
@@ -667,14 +632,12 @@ def watch_area(
     source: str = "console",
     relative_sector: RelativeSector | None = None,
 ) -> AttentionArea:
-    """Register a new `belief.attention.AttentionArea` (BL-4). `center` is
-    an already-resolved `GeoPosition` -- turning a bearing/range pair (or,
-    later, a place name via `find_place`) into that position is the
+    """Register a new `belief.attention.AttentionArea`. `center` is
+    an already-resolved `GeoPosition` -- turning a bearing/range pair (or
+    a place name via `find_place`) into that position is the
     caller's job, not this function's (`console.py`'s `watch-area` command
     does the bearing/range resolution via `perception.geometry.
-    project_from_bearing_range`; see the plan's "watch_area's place-name
-    gap" risk for why `find_place` resolution is explicitly out of scope
-    here). Returns the stored `AttentionArea`, including its store-minted
+    project_from_bearing_range`). Returns the stored `AttentionArea`, including its store-minted
     `id`, so the caller can report it back to the user."""
     return store.add_area(
         center=center,
@@ -701,8 +664,8 @@ def list_areas(store: ContactStore) -> list[AttentionArea]:
 def get_attention_state(
     store: ContactStore, contact_id: str
 ) -> dict[str, object] | None:
-    """A contact's direct mark alongside its effective attention (BL-4,
-    §3.3) -- `None` if `contact_id` does not exist. `direct_source`/`area_id`
+    """A contact's direct mark alongside its effective attention --
+    `None` if `contact_id` does not exist. `direct_source`/`area_id`
     are omitted (not `None`) when there is no direct source or no area
     contributed the effective value, the same absent-not-empty convention
     as `facts` elsewhere in this module."""
@@ -754,9 +717,8 @@ def _event_to_dict(event: Event) -> dict[str, object]:
 def list_events(
     store: ContactStore, unacknowledged_only: bool = True
 ) -> list[dict[str, object]]:
-    """BL-4's event-queue read (`plans/bl4-attention-events/plan.md`'s Q2
-    decision -- this milestone builds the full mechanism, BL-5 only wraps
-    it). `unacknowledged_only=True` (the default) is `store.
+    """The event-queue read (`tool_api.py` only wraps it).
+    `unacknowledged_only=True` (the default) is `store.
     unacknowledged_events`; `False` returns the complete log, oldest
     first (matching `store.events`'s own emission order)."""
     events = store.unacknowledged_events if unacknowledged_only else store.events
@@ -769,23 +731,20 @@ def acknowledge_event(store: ContactStore, event_id: str) -> bool:
 
 
 def _estimated_units_lower_bound(store: ContactStore) -> int:
-    """The honest floor on total unit count (`plans/group-contact-model/
-    plan.md` Stage 4b, Sec 6) -- sum of every contact's own cardinality
+    """The honest floor on total unit count -- sum of every contact's own cardinality
     floor (`Contact.cardinality.lo`). Deliberately a lower bound, not a
     point estimate: summing `.hi` is not meaningful when any contact holds
     `OP_MORETHAN15UNITS` (`hi == math.inf`), and reporting a floor rather
-    than a guessed midpoint matches this stage's hedged-register posture
-    (`belief.speech`'s Stage 4b vocabulary) -- "at least this many units,"
+    than a guessed midpoint matches the hedged register of `belief.speech`
+    -- "at least this many units,"
     never a fabricated precise total."""
     return sum(contact.cardinality.lo for contact in store.contacts)
 
 
 def get_stats(store: ContactStore) -> dict[str, int]:
     """Observation/contact/event counts -- for measuring stream volume
-    live, per the plan's Stage 4 acceptance and the PB-1.5 backlog note on
-    needing this for calibration (`plans/pb2-contact-memory/plan.md`'s Risks
-    & Unknowns, "Observation volume under `every_poll`"). `estimated_units`
-    (Stage 4b) is a separate figure from `contacts`: `contacts` counts
+    live (calibration of observation volume under `every_poll`).
+    `estimated_units` is a separate figure from `contacts`: `contacts` counts
     distinct tracked *records*, `estimated_units` is the honest floor on how
     many units those records represent (`_estimated_units_lower_bound`) --
     not the same number, both useful side by side."""
@@ -798,8 +757,7 @@ def get_stats(store: ContactStore) -> dict[str, int]:
 
 
 def find_place(enrichment: EnrichmentContext, text: str) -> list[ToolResult]:
-    """`plans/bl5-tool-api/plan.md`'s net-new name->position tool --
-    wraps world-model's `query.search.find_place_by_name` (the world-model
+    """The name->position tool -- wraps world-model's `query.search.find_place_by_name` (the world-model
     in-process seam, same seam `belief.enrichment` already uses via
     `query.describe.describe_position`) in the `{facts, summary,
     phrasing_hints}` triple every other tool in this module returns.
@@ -843,10 +801,9 @@ def _our_position_summary(
 
 
 def describe_our_position(enrichment: EnrichmentContext) -> ToolResult:
-    """Ownship position + world-model semantic facts (`plans/
-    bl5-tool-api/plan.md`'s Decision 3: `enrichment` is required, not
-    optional -- there is no smaller "BL-2-shape" fallback this tool can
-    degrade to, unlike the contact-facing tools' optional `enrichment`).
+    """Ownship position + world-model semantic facts (`enrichment` is
+    required, not optional -- there is no smaller unenriched shape this
+    tool can degrade to, unlike the contact-facing tools).
     Reuses `belief.enrichment.semantic_facts_for` (the same mapping
     `_add_enrichment_facts` uses for a contact's position) with
     `position_conf=1.0`, since ownship's own telemetry position is ground
@@ -870,14 +827,12 @@ def describe_our_position(enrichment: EnrichmentContext) -> ToolResult:
 def _select_from_tier(
     contacts: list[Contact], mission_phase_tracker: MissionPhaseTracker | None
 ) -> Contact:
-    """Picks one contact from an already-filtered attention tier (BL-7,
-    `plans/bl7-mission-phase-relevance/plan.md`). When mission-phase data is
+    """Picks one contact from an already-filtered attention tier. When mission-phase data is
     loaded and there is an active phase, `mission_phase_relevance` (distance
     to that phase's route waypoint, ascending -- closer wins) is the
     tie-break *before* `last_seen_sim`, but only when a relevance value is
-    available for every candidate; otherwise this falls back to the
-    original `last_seen_sim`-only rule, unchanged from before this
-    milestone. Attention rank itself (which tier a contact is even in)
+    available for every candidate; otherwise this falls back to
+    `last_seen_sim` alone. Attention rank itself (which tier a contact is even in)
     stays the dominant signal -- this function only orders within one
     already-chosen tier."""
     if mission_phase_tracker is not None:
@@ -906,11 +861,10 @@ def _highest_attention_contact(
     now_sim: float,
     mission_phase_tracker: MissionPhaseTracker | None = None,
 ) -> Contact | None:
-    """Deterministic stand-in for a real relevance score (BL-6 hasn't built
-    one yet, per `plans/bl5-tool-api/plan.md`'s Risks & Unknowns):
+    """Deterministic stand-in for a real relevance score (none exists):
     `priority` > `watch` > most-recently-observed `visible`, in that order.
     Ties within a tier break per `_select_from_tier` above -- mission-phase
-    proximity first (BL-7, when available), `last_seen_sim` otherwise."""
+    proximity first (when available), `last_seen_sim` otherwise."""
     priority: list[Contact] = []
     watch: list[Contact] = []
     for contact in store.contacts:
@@ -937,7 +891,7 @@ def get_situation(
     enrichment: EnrichmentContext,
     mission_phase_tracker: MissionPhaseTracker | None = None,
 ) -> ToolResult:
-    """Aggregate sitrep (`plans/bl5-tool-api/plan.md`): contact counts
+    """Aggregate sitrep: contact counts
     (total/visible/watched), the highest-attention contact (see
     `_highest_attention_contact`), the unacknowledged event count, and
     `describe_our_position`'s own summary line, folded into one `{facts,
@@ -945,15 +899,12 @@ def get_situation(
     reason as `describe_our_position`'s -- this tool has no meaning without
     ownship/world-model access.
 
-    `facts["estimated_units"]` (`plans/group-contact-model/plan.md` Stage
-    4b, Sec 6) is a new top-level key, a sibling of `contact_counts` rather
-    than nested inside it -- `contact_counts` keeps its existing
-    `{total, visible, watched}` shape and meaning unchanged (record counts,
-    not unit counts), verified against the existing exact-dict-equality
-    tests before choosing this shape. `summary` is unchanged -- wording
-    fixes are out of this stage's scope (settled decision 5).
+    `facts["estimated_units"]` is a top-level key, a sibling of
+    `contact_counts` rather than nested inside it -- `contact_counts`
+    keeps its `{total, visible, watched}` shape and meaning (record
+    counts, not unit counts). `summary` does not mention it.
 
-    `mission_phase_tracker` (BL-7, optional) adds `facts["mission_phase"]`:
+    `mission_phase_tracker` (optional) adds `facts["mission_phase"]`:
     **absent entirely** when no tracker is supplied (no mission data
     loaded -- the same absent-not-empty convention this module already
     uses for `enrichment`-gated facts), present but `None` when a tracker
@@ -1003,11 +954,10 @@ def get_situation(
 
 
 def poll_events(store: ContactStore) -> list[dict[str, object]]:
-    """`plans/bl5-tool-api/plan.md`'s Decision 4: the exact name §3.3's
-    tool list uses for BL-4's already-built unacknowledged-events read
+    """The brain-tool name for the unacknowledged-events read
     (`list_events(store, unacknowledged_only=True)`) -- a one-line wrapper,
-    not a rewrite. `console.py`'s `events` command keeps calling
-    `list_events` directly (unchanged); this is the name the tool registry
+    not a rewrite. `console.py`'s `events` command calls
+    `list_events` directly; this is the name the tool registry
     (`tool_api.py`) exposes."""
     return list_events(store, unacknowledged_only=True)
 
@@ -1025,8 +975,7 @@ def scan_area(
     relative_clock_hour: int | None = None,
 ) -> PendingIntent:
     """Ask Petrovich to search, and register what "found something relevant"
-    would mean for that ask -- BL-6 (`plans/bl6-commands-inspect-adapt/
-    plan.md`). Registers a `"normal"`-level `AttentionArea` (`store.
+    would mean for that ask. Registers a `"normal"`-level `AttentionArea` (`store.
     add_area`) and a `belief.tasks.PendingIntent` over that same area
     (`tasks.create`), whose `deadline_sim` is `now_sim + deadline_s`.
     `now_sim` -- unlike `watch_area`'s signature -- is required here because
@@ -1037,22 +986,21 @@ def scan_area(
     docstring (bearing/range resolution is the caller's job, `console.py`'s
     `scan-area` handler).
 
-    **`level="normal"`, not `"watch"`** (`plans/scan-is-not-watch/debug.md`,
-    fixing a live defect reported 2026-09-25: a commanded scan was silently
-    enrolling every contact it found into the watched-only callout family --
-    unprompted `CONTACT_MOTION_CHANGED`/`CONTACT_RANGE_CROSSED`/
-    `CONTACT_ENGAGEMENT_CHANGED` reports, per `belief.callouts._WATCHED_
-    ONLY_KINDS`'s gate on `belief.attention.effective_attention`). A scan is
+    **`level="normal"`, not `"watch"`**: a `"watch"` level would silently
+    enrol every contact a commanded scan finds into the watched-only
+    callout family -- unprompted `CONTACT_MOTION_CHANGED`/
+    `CONTACT_RANGE_CROSSED`/`CONTACT_ENGAGEMENT_CHANGED` reports, per
+    `belief.callouts._WATCHED_ONLY_KINDS`'s gate on
+    `belief.attention.effective_attention`. A scan is
     an instruction to *look*, not a deliberate "keep telling me about this"
     mark -- that distinction is `watch_area`'s (default `level="watch"`) to
     make, not this function's. Neither `belief.tasks.TaskStore` (task
     completion checks `area_contains` only, never `.level`) nor `logger.
     _active_gaze` (reads `relative_sector`/`relative_clock_hour`/`sector`
     only, never `.level`) care what level a `scan_area`-registered
-    `AttentionArea` carries, so this is a pure narrowing with no effect on
-    scan task success or gaze steering -- `watch_contact`/`watch_area`/
-    `watch nearest`/`follow` are untouched, since none of them go through
-    this function.
+    `AttentionArea` carries, so the level has no effect on scan task
+    success or gaze steering -- `watch_contact`/`watch_area`/
+    `watch nearest`/`follow` do not go through this function.
 
     **Does not trigger a live search.** This function is pure/DCS-I/O free
     (see this module's own docstring) -- the console command handler that
@@ -1099,10 +1047,10 @@ def watch_contact_task(
     source: str = "console",
 ) -> PendingIntent | None:
     """Mark a contact watched and register a cancellable standing task for
-    it (`plans/watch-as-standing-mode/plan.md`) -- composes `set_attention`
+    it -- composes `set_attention`
     (the existing direct-mark tool) with a `belief.tasks.PendingIntent` of
     kind `"watch_contact"`, the same "one command, two existing registries"
-    pattern `scan_area` already established for areas. Unlike `scan_area`'s
+    pattern `scan_area` uses for areas. Unlike `scan_area`'s
     task, a `watch_contact` task has no success/timeout lifecycle
     (`TaskStore.tick` never resolves a task whose `area` is `None`) --
     watching a contact does not "succeed" or "time out," it just continues
@@ -1172,20 +1120,20 @@ def attack_target_task(
     source: str = "console",
     descriptor: str | None = None,
 ) -> PendingIntent | None:
-    """Select `contact_id` as the standing attack-run target
-    (`plans/attack-run/plan.md` Decision 2, 5) -- `watch_contact_task`'s
+    """Select `contact_id` as the standing attack-run target --
+    `watch_contact_task`'s
     direct sibling, with one difference: the attention level is
     `"priority"`, not `"watch"`, so the target's own routine callouts are
     suppressed for the run's duration (`belief.callouts`'s
-    `_WATCHED_ONLY_KINDS` gate, Decision 5) rather than merely raised into
+    `_WATCHED_ONLY_KINDS` gate) rather than merely raised into
     the watched-callout family. Like `watch_contact_task`, this has no
     success/timeout lifecycle (`TaskStore.tick` never resolves a task
     whose `area` is `None`) -- it continues until `cancel_task`, which for
     this kind also returns the contact's attention to `"normal"`, the same
     "task owns the belief-state effect it registered" rule `watch_contact_
-    task`/`scan_area` already follow.
+    task`/`scan_area` follow.
 
-    `descriptor` (Decision 6) is the `<what>` descriptor heard on the
+    `descriptor` is the `<what>` descriptor heard on the
     selecting command, stored on the task so `step` can later filter its
     candidate set by the same word without re-parsing the original
     command. `None` (the default) when none was heard, or for a `step`
@@ -1197,15 +1145,14 @@ def attack_target_task(
     contract.
 
     **Cancels any still-active `attack_target` task before minting a new
-    one** (BL-14 deep security review's required fix, `plans/attack-run/
-    security-review.md` "Required fix in detail"). `TaskStore.tasks` is
-    insertion-ordered and every reader of "the current attack-run target"
-    (`CrewConsole._active_attack_target_task`) resolves it via `next(...
-    not cancelled)`, i.e. the *oldest* still-active match -- so minting a
-    second `attack_target` task without cancelling the first left guidance,
-    `step`, bare `engage`, and the routine-callout suppression gate all
-    silently still pointed at the stale target, while the readback for the
-    new selection already spoke as if it had taken effect. Checking
+    one.** `TaskStore.tasks` is insertion-ordered and every reader of "the
+    current attack-run target" (`CrewConsole._active_attack_target_task`)
+    resolves it via `next(... not cancelled)`, i.e. the *oldest*
+    still-active match -- so minting a second `attack_target` task without
+    cancelling the first would leave guidance, `step`, bare `engage`, and
+    the routine-callout suppression gate all silently pointed at the stale
+    target, while the readback for the new selection spoke as if it had
+    taken effect. Checking
     existence *before* cancelling means a bad `contact_id` (unknown
     contact) returns `None` with the existing selection left untouched,
     rather than destroying a good selection to make room for a failed one.
@@ -1214,21 +1161,20 @@ def attack_target_task(
     the final attention state correct regardless of overlap: `cancel_task`
     always demotes to `"normal"` first, and the `set_attention` call below
     always promotes `contact_id` to `"priority"` last, so the order can
-    never leave the freshly-selected contact demoted. This also closes the
-    review's noted (non-blocking) side effect of unbounded `TaskStore`
-    growth under repeated `select target`/`engage` calls.
+    never leave the freshly-selected contact demoted. This also bounds
+    `TaskStore` growth under repeated `select target`/`engage` calls.
 
-    **The attack target is always exactly one contact** (user direction,
-    2026-10-14) -- `contact_id` is a single `str`, never a collection, and
+    **The attack target is always exactly one contact** (user's rule) --
+    `contact_id` is a single `str`, never a collection, and
     this function's own cancel-every-active-then-promote-one sequence
     above is what keeps at most one `attack_target` task ever active at
     once, so two individual units can never be simultaneous targets. A
     tight group is not a second case the mechanism has to accommodate:
-    `step` (Decision 6) walks the selection *within* a group one contact
+    `step` walks the selection *within* a group one contact
     at a time by mutating this same task's `contact_id` in place
     (`CrewConsole._handle_step`), and the pilot approximates attacking a
     group by selecting one member of it -- group-as-target is out of
-    scope by the same direction, not a precondition this code is missing."""
+    scope by the same rule, not a precondition this code is missing."""
     if _find_contact(store, contact_id) is None:
         return None
     for existing in tasks.tasks:
@@ -1250,12 +1196,11 @@ def attack_target_task(
 
 def cancel_task(store: ContactStore, tasks: TaskStore, task_id: str) -> bool:
     """Cancel a still-pending task and undo the belief-state effect it
-    registered -- an `AttentionArea` for a `scan_area` task (the plan's
-    Decision 3, user-resolved 2026-09-11: cancelling a scan stops watching
-    that area entirely, not just its own success/timeout bookkeeping), or
-    the watched contact's attention mark for a `watch_contact` task
-    (`plans/watch-as-standing-mode/plan.md`: cancelling a watch returns the
-    contact to `"normal"` attention, the same way cancelling a scan removes
+    registered -- an `AttentionArea` for a `scan_area` task (user's choice:
+    cancelling a scan stops watching that area entirely, not just its own
+    success/timeout bookkeeping), or the watched contact's attention mark
+    for a `watch_contact` task (cancelling a watch returns the contact to
+    `"normal"` attention, the same way cancelling a scan removes
     its area rather than leaving a dangling registration behind). Returns
     whether `task_id` was found -- mirrors `unwatch_area`'s/`TaskStore.
     cancel`'s own "unknown id returns `False`" convention. Reads `task.area`/

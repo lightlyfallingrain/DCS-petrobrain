@@ -1,4 +1,4 @@
-"""Expected-area look -- `BL-B111`, `plans/expected-area-look/plan.md`.
+"""Expected-area look.
 
 When a gate-path sighting B lands on, or beside, a group A that Petrovich
 remembers but cannot see right now, he holds B and puts the binoculars on
@@ -12,7 +12,7 @@ itself, seen again. This module is the mechanism end to end:
   founded-fresh path's own scan) -- pure predicates, called from
   `ContactStore.ingest`'s existing gate/founding branches, never a
   separate pass over the whole store.
-- **The look's own verdict**: `area_visibility` (Stage 2) -- pure,
+- **The look's own verdict**: `area_visibility` -- pure,
   fail-closed, table-driven.
 - **The one "when" function**: `resolve_checks` -- advances every open
   check by exactly one step per poll, given the facts `body.py` has
@@ -40,13 +40,13 @@ module enforces structurally (there is no branch that treats a missing
 probe as clear).
 
 **`EXPECTED_AREA_MAX_HALF_WIDTH_DEG` is a feasibility gate, not a
-separability predictor** (Decision 1): it answers "does A have an
+separability predictor**: it answers "does A have an
 expected *place* narrow enough that one glance could cover it", not
 "are A and B probably different groups". A group whose believed area has
 already grown past one binocular sweep gets no check at all -- the
 question "is this the group I left there?" does not honestly arise when
-there is no single place left to look at, and today's silent fold stands
-for that case (the plan's own accepted cost, tied to `[[BL-B112]]`)."""
+there is no single place left to look at, and the silent fold stands
+for that case (an accepted cost)."""
 
 from __future__ import annotations
 
@@ -85,12 +85,12 @@ if TYPE_CHECKING:
     # string, so the only thing this guard protects is the type checker.
     from belief.contacts import Contact
 
-#: `plans/expected-area-look/plan.md` Stage 2 -- how wide A's believed
+#: How wide A's believed
 #: area (its growth-inflated covariance, the same formula the gate's own
 #: `_contact_covariance` already uses) may be, in half-degrees from the
 #: observer, and still fit inside one binocular sweep. Above this, no
 #: look could cover the place at all, so no check opens for that A at all
-#: (Decision 1) -- this is a feasibility gate, never a separability
+#: -- this is a feasibility gate, never a separability
 #: predictor; see the module docstring's own paragraph on the
 #: distinction. 15 degrees matches the architect probe's own modelled
 #: value (`tools/measure_expected_area_look.py`); `lo` is a single
@@ -108,14 +108,14 @@ EXPECTED_AREA_MAX_HALF_WIDTH_DEG: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: `plans/expected-area-look/plan.md` Stage 3b -- "same" requires the
+#: "Same" requires the
 #: count-interval midpoints of A (before the hold) and B not to differ by
 #: more than this ratio, the larger over the smaller. 2.0 is the
 #: architect's own stated default; `lo` 1.2 (tighter and almost any real
 #: count-bucket uncertainty would fail a genuine same-group re-sighting --
 #: `belief.cardinality`'s own buckets are coarser than that) and `hi` 5.0
-#: (wider and "3 and 8" -- the plan's own named example of what should
-#: raise suspicion -- would pass).
+#: (wider and "3 and 8" -- a pair that should raise suspicion -- would
+#: pass).
 COMPOSITION_MATCH_RATIO: Final[float] = tuning.real(
     "belief.expected_area.COMPOSITION_MATCH_RATIO",
     2.0,
@@ -124,8 +124,7 @@ COMPOSITION_MATCH_RATIO: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: `plans/expected-area-look/plan.md` Stage 1 -- "two open checks x three
-#: points", matching `aircraft-layer`'s `MAX_PROBE_POINTS` (6) exactly.
+#: Two open checks x three points, matching `aircraft-layer`'s `MAX_PROBE_POINTS` (6) exactly.
 #: Not a `tuning.real`/`tuning.whole` constant: it is a protocol bound
 #: shared with the Hook's own fixed-shape `SET_PROBES_TEMPLATE`, not a
 #: dial that changes what Petrovich does -- root `CLAUDE.md`'s tuning
@@ -133,11 +132,11 @@ COMPOSITION_MATCH_RATIO: Final[float] = tuning.real(
 MAX_OPEN_CHECKS: Final[int] = 2
 
 #: Probe points per open check -- A's believed point, plus the two
-#: along-line (down-range) +-2 sigma points (Decision 4). A plain
-#: literal, not a tunable: the plan states "all three," not a dial.
+#: along-line (down-range) +-2 sigma points. A plain
+#: literal, not a tunable: the design is "all three," not a dial.
 PROBE_POINTS_PER_CHECK: Final[int] = 3
 
-#: Decision 4's own fixed offset -- along-line +-2 sigma, not
+#: The fixed probe offset -- along-line +-2 sigma, not
 #: `LOOK_SWEEP_SIGMA` (3, `belief.optic_policy`'s own sweep-coverage
 #: constant, a different question: how wide a *look* must sweep, not how
 #: far apart the *probe* points sit).
@@ -152,7 +151,7 @@ class ExpectedAreaCheck:
 
     `a_snapshot` is a deep-copied `Contact` -- A's believed position,
     covariance and classification *at the moment the check opened*.
-    **A is not mutated during the hold** (the plan's own invariant): the
+    **A is not mutated during the hold**: the
     live `Contact` for `a_id` keeps recording any percept that genuinely
     resolves onto it (that is how "A observed" is detected -- see
     `a_observed` below), but this module never writes through `a_id`
@@ -169,9 +168,9 @@ class ExpectedAreaCheck:
 
 def area_half_width_deg(a: Contact, now_sim: float, observer: GeoPosition) -> float:
     """Half-width, degrees, of the sweep that would cover `a`'s own
-    growth-inflated believed area from `observer` -- Decision 1's
+    growth-inflated believed area from `observer` -- the
     feasibility gate, and the same formula `tools/
-    measure_expected_area_look.py`'s own `hw` used at architect time.
+    measure_expected_area_look.py`'s own `hw` uses.
     `_contact_covariance` is the gate's own growth-inflation (`belief.
     association_over_time`), reused rather than re-derived -- "one table"
     (that module's own `contact_growth_rate_mps` docstring)."""
@@ -187,7 +186,7 @@ def area_half_width_deg(a: Contact, now_sim: float, observer: GeoPosition) -> fl
 
 
 def area_fits_one_look(a: Contact, now_sim: float, observer: GeoPosition) -> bool:
-    """Decision 1's feasibility gate, as a bool -- the trigger's own
+    """The feasibility gate, as a bool -- the trigger's own
     precondition, and also `area_visibility`'s own re-check during the
     hold (A's area may have grown wider while the check was open)."""
     return area_half_width_deg(a, now_sim, observer) <= EXPECTED_AREA_MAX_HALF_WIDTH_DEG
@@ -199,9 +198,9 @@ def _op_class_is_threat(class_raw: str) -> bool:
 
 
 def b_is_threat(b: Contact) -> bool:
-    """Q2's release-at-once condition -- B's own believed classification
+    """The release-at-once condition -- B's own believed classification
     is an air-defence `op_class`, or B is currently firing. Evaluated once,
-    at check-open time (the plan's own "Action" bullet), not re-evaluated
+    at check-open time, not re-evaluated
     every poll -- a threat does not stop being worth calling immediately
     just because it was not one a moment ago."""
     return _op_class_is_threat(b.last_class_raw) or b.is_firing
@@ -211,7 +210,7 @@ def probe_points_for(
     a: Contact, now_sim: float, observer: GeoPosition
 ) -> list[tuple[int, int]]:
     """A's believed point, plus the two along-line (down-range) +-2 sigma
-    points (Decision 4) -- the `PROBE_POINTS_PER_CHECK` terrain points
+    points -- the `PROBE_POINTS_PER_CHECK` terrain points
     probed for one open check, in metres, rounded to the nearest integer
     for the wire (`aircraft-layer`'s `SET_PROBES_TEMPLATE` is `%d`-only).
 
@@ -240,19 +239,16 @@ def probe_points_for(
     ]
 
 
-# --- The trigger (Stage 3a) -------------------------------------------
+# --- The trigger -------------------------------------------------------
 
 
 def a_out_of_view(a: Contact, now_sim: float) -> bool:
     """A is held only in memory: not seen within the current look (one
-    gaze dwell). **Amended 2026-11-11** (plan, "Trigger precondition,
-    amended 2026-11-11"): the literal reading, `a.last_seen_sim < now_sim`,
-    is true of nearly every ordinary gate match by construction -- a
-    passing candidate's own `last_seen_sim` is always from a strictly
-    earlier poll than the percept now being matched against it -- which
-    fired on all 18 gate matches of a contact tracked continuously
-    through the gate at 1 s polls and broke two existing `test_contacts.py`
-    tests (`feedback_tautological_trigger_precondition.md`). `FOCUS_DWELL_S`
+    gaze dwell). Not `a.last_seen_sim < now_sim`: that is true of nearly
+    every ordinary gate match by construction -- a passing candidate's own
+    `last_seen_sim` is always from a strictly earlier poll than the percept
+    now being matched against it -- so it would fire on every gate match
+    of a contact tracked continuously at 1 s polls. `FOCUS_DWELL_S`
     is how long one look stays on one o'clock; a contact seen within it is
     in the current look, one older than it is held from memory. Uses
     perceived state only (`last_seen_sim`), never DCS truth."""
@@ -265,8 +261,8 @@ def eligible_trigger_target(
     """Whether `a` qualifies to have a check opened against it for a
     sighting at `b_percept_t_sim` -- the two conditions common to every
     trigger path (gate fold, ambiguous fold, merge-echo, beside-lost-A):
-    A is out of view (`a_out_of_view`), and A's area fits one look
-    (Decision 1). Callers combine this with their own path-specific
+    A is out of view (`a_out_of_view`), and A's area fits one look.
+    Callers combine this with their own path-specific
     condition (the gate actually matching A, or `contacts_plausibly_same`);
     this function does not decide *which* A, only whether a given
     candidate A is a legal target at all."""
@@ -286,17 +282,17 @@ def merge_echo_or_beside_lost_target(
     """After `b` has been founded fresh (no gate match at all), is there
     an earlier, eligible A it could plausibly be an echo of, or sit beside
     (the trigger's third case)? Covers both the merge-echo case (A is not
-    lost -- today's `_is_merge_echo_of_earlier_contact` would silence B)
-    and the beside-a-lost-A case (A is `lost` -- nothing would silence B
-    today, but the same "is this really A?" question honestly arises).
+    lost -- `_is_merge_echo_of_earlier_contact` would silence B) and the
+    beside-a-lost-A case (A is `lost` -- nothing would silence B, but the
+    same "is this really A?" question honestly arises).
 
     `certainty_of_a_is_lost` is a precomputed `{contact_id: bool}` map
     (the caller's own `belief.decay.certainty_of(candidate, now_sim) ==
     "lost"`) -- a state param, not recomputed here, so this function stays
     a pure geometric/compatibility test over its inputs.
 
-    If several A qualify, the nearest by Mahalanobis is taken (the plan's
-    own tie-break) -- approximated here by nearest Euclidean range, since
+    If several A qualify, the nearest by Mahalanobis is wanted --
+    approximated here by nearest Euclidean range, since
     every qualifying candidate has already passed the symmetric covariance
     gate (`contacts_plausibly_same`) and a second, redundant Mahalanobis
     ranking over the same two covariances would not change the order for
@@ -327,7 +323,7 @@ def merge_echo_or_beside_lost_target(
     return nearest, kind
 
 
-# --- The look's own verdict (Stage 2) ----------------------------------
+# --- The look's own verdict --------------------------------------------
 
 #: `land.isVisible`'s own answer for one probed point: `True` (clear),
 #: `False` (blocked), or `None` ("cannot look" -- no answer, a stale
@@ -347,11 +343,11 @@ def area_visibility(
     probe_time_in_window: bool,
     probe_clear: tuple[ProbeClear, ProbeClear, ProbeClear],
 ) -> Literal["visible", "cannot_look"]:
-    """ "Was A's expected place visible?" -- Stage 2, every clause
-    required, fail-closed throughout (a missing/stale/mismatched fact at
+    """ "Was A's expected place visible?" -- every clause required,
+    fail-closed throughout (a missing/stale/mismatched fact at
     any clause is `"cannot_look"`, never a guess toward `"visible"`).
 
-    - `area_fits_one_look_now`: Decision 1's own gate, re-checked (A's
+    - `area_fits_one_look_now`: the feasibility gate, re-checked (A's
       area may have grown while the check was open).
     - `look_completed_naturally`: a look at A's expected place ran in the
       binocular optic to its own natural end, steady, with that place
@@ -371,9 +367,8 @@ def area_visibility(
       (`seq`), and its `dcs_model_time_s` falls inside [look start - 2s,
       look end + 2s] -- stale or mismatched answers never count.
     - `probe_clear`: the three probe answers (centre, +2 sigma, -2 sigma
-      along-line, Decision 4) -- every one must be `True`. Any `False`
-      *or* `None` gives `"cannot_look"` -- `None` is never read as
-      "empty," per E5/E11."""
+      along-line) -- every one must be `True`. Any `False` *or* `None`
+      gives `"cannot_look"` -- `None` is never read as "empty"."""
     if not (
         area_fits_one_look_now
         and look_completed_naturally
@@ -389,7 +384,7 @@ def area_visibility(
     return "visible"
 
 
-# --- Composition/displacement, for the "same"/"absent" split (Stage 3b) -
+# --- Composition/displacement, for the "same"/"absent" split ----------
 
 
 def _cardinality_midpoint(contact: Contact) -> float:
@@ -397,11 +392,10 @@ def _cardinality_midpoint(contact: Contact) -> float:
 
 
 def composition_compatible(a_snapshot: Contact, b: Contact) -> bool:
-    """Stage 3b's "same" clause: count-interval midpoints ratio within
+    """The "same" clause: count-interval midpoints ratio within
     `COMPOSITION_MATCH_RATIO`, plus class compatibility -- `belief.
     association_over_time.class_compatibility`, the same classifier the
-    gate itself uses, reused rather than re-derived (root `CLAUDE.md`,
-    "do not reinvent the wheel")."""
+    gate itself uses, reused rather than re-derived."""
     if (
         class_compatibility(a_snapshot.last_class_raw, b.last_class_raw)
         == "incompatible"
@@ -416,7 +410,7 @@ def composition_compatible(a_snapshot: Contact, b: Contact) -> bool:
 
 
 def displacement_plausible(a_snapshot: Contact, b: Contact, now_sim: float) -> bool:
-    """Stage 3b's other "same" clause: B's position is where A could
+    """The other "same" clause: B's position is where A could
     plausibly have moved to since the snapshot -- `contacts_plausibly_
     same`, the same symmetric gate the trigger's own merge-echo path
     already trusts, reused rather than a second displacement formula."""
@@ -424,7 +418,7 @@ def displacement_plausible(a_snapshot: Contact, b: Contact, now_sim: float) -> b
 
 
 def is_same(a_snapshot: Contact, b: Contact, now_sim: float) -> bool:
-    """Stage 3b's full "same" predicate -- visibility is the caller's own
+    """The full "same" predicate -- visibility is the caller's own
     precondition (only reached once `area_visibility` says "visible" and
     A was not observed); this is composition + displacement only."""
     return composition_compatible(a_snapshot, b) and displacement_plausible(
@@ -432,14 +426,14 @@ def is_same(a_snapshot: Contact, b: Contact, now_sim: float) -> bool:
     )
 
 
-#: Decision 3's own two spoken-bucket thresholds -- not a `tuning.real`:
-#: the plan states them as "one spoken bucket each, derived from
-#: `_format_range_km` and the clock hour, not a new tunable."
+#: The relocation predicate's two thresholds -- not a `tuning.real`:
+#: each is one spoken bucket, derived from `_format_range_km` and the
+#: clock hour, not a new tunable.
 _RELOCATION_RANGE_BUCKET_M: Final[float] = 500.0
 _RELOCATION_BEARING_BUCKET_DEG: Final[float] = 30.0
 
 
-#: --- The actions + the one "when" function (Stage 3a/3b) -------------
+#: --- The actions + the one "when" function ---------------------------
 
 
 class _StoreLike(Protocol):
@@ -510,12 +504,12 @@ def resolve_checks(
     decides *how* to look or *what* a verdict means -- `look_evidence`/
     `a_observed`/`relocation_warranted_by_b`/`a_was_announced` are all
     state params the caller has already resolved; this function only
-    sequences the verdict table (Stage 3a/3b) and invokes the matching
+    sequences the verdict table and invokes the matching
     action.
 
     `paused` (an ATGM run engaged, or an attack-run grant standing) makes
-    every open check resolve `"cannot_look"` at once, the plan's own Q5
-    row -- checked first, before any per-check evidence."""
+    every open check resolve `"cannot_look"` at once -- checked first,
+    before any per-check evidence."""
     outcomes: list[CheckOutcome] = []
     for check in checks:
         # A check already `released` (a threat, Q2) still runs this same
@@ -575,9 +569,8 @@ def resolve_checks(
             store.close_check(b_id)
         elif verdict == "cannot_look":
             if check.kind == "echo":
-                # Decision 2 -- stay silent, as today's echo suppression
-                # already would. Nothing to release; B simply keeps
-                # whatever today's mechanism already does with it.
+                # Stay silent, as echo suppression would. Nothing to
+                # release; B keeps whatever that mechanism does with it.
                 pass
             else:
                 store.release_check(b_id, now_sim)
@@ -589,7 +582,6 @@ def resolve_checks(
             store.merge_contact(into=a_id, source=b_id)
             store.close_check(b_id)
             if relocation_line:
-                # `plans/expected-area-look/plan.md` Stage 3b,
                 # `CONTACT_RELOCATED` -- computed *before* `merge_contact`
                 # (whose docstring already says A's own identity/fields
                 # survive the fold unchanged, so `a_id` still names a
@@ -602,12 +594,10 @@ def resolve_checks(
             store.mark_lost_now(a_id, now_sim)
             store.close_check(b_id)
             if a_was_announced_before:
-                # `plans/expected-area-look/plan.md` Stage 3b --
-                # "'no longer at its last place' is spoken only if A was
-                # announced before." Read before `mark_lost_now` runs
+                # "No longer at its last place" is spoken only if A was
+                # announced before. Read before `mark_lost_now` runs
                 # (both read the same pre-rewind fact; order does not
-                # change the value here, but reading it first keeps this
-                # branch's two statements in the plan's own stated order).
+                # change the value here).
                 store.record_absence(a_id, now_sim)
 
         outcomes.append(
@@ -625,7 +615,7 @@ def relocation_warranted(
     after_range_m: float,
     after_bearing_deg: float,
 ) -> bool:
-    """Decision 3's full relocation predicate -- *both* conditions:
+    """The full relocation predicate -- *both* conditions:
 
     1. the spoken clock hour **or** the 0.5 km range bucket (`belief.
        speech._format_range_km`'s own rounding) A would be called at

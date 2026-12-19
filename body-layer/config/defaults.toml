@@ -237,12 +237,12 @@ EFFECTOR_SEQUENCE_STEP_DELAY_S = 1.0
 BUILT_UP_VILLAGE_MAX_AREA_M2 = 1000000.0
 
 [belief.expected_area]
-# `plans/expected-area-look/plan.md` Stage 3b -- "same" requires the count-interval midpoints of A (before the hold) and B not to differ by more than this ratio, the larger over the smaller.
+# "Same" requires the count-interval midpoints of A (before the hold) and B not to differ by more than this ratio, the larger over the smaller.
 # status: judgement | range: 1.2 .. 5.0
 # source: belief/expected_area.py:COMPOSITION_MATCH_RATIO
 COMPOSITION_MATCH_RATIO = 2.0
 
-# `plans/expected-area-look/plan.md` Stage 2 -- how wide A's believed area (its growth-inflated covariance, the same formula the gate's own `_contact_covariance` already uses) may be, in half-degrees from the observer, and still fit inside one binocular sweep.
+# How wide A's believed area (its growth-inflated covariance, the same formula the gate's own `_contact_covariance` already uses) may be, in half-degrees from the observer, and still fit inside one binocular sweep.
 # status: judgement | range: 4.25 .. 30.0
 # source: belief/expected_area.py:EXPECTED_AREA_MAX_HALF_WIDTH_DEG
 EXPECTED_AREA_MAX_HALF_WIDTH_DEG = 15.0
@@ -647,7 +647,7 @@ FIRE_LIFE_FRACTION_MAX = 0.765
 # source: perception/estimation.py:BEARING_SIGMA_DEG
 BEARING_SIGMA_DEG = 3.0
 
-# Down-range scale for a binocular look, relative to naked eye -- `BL-B108` Q3 (user, 2026-10-31: *"With binoculars you see better and so can judge unit apparent size better. That'd give a better range estimate."*).
+# Down-range scale for a binocular look, relative to naked eye (user's rule: with binoculars you judge apparent size better, so range better).
 # status: judgement | range: 0.1 .. 1.0
 # source: perception/estimation.py:BINOCULAR_RANGE_SIGMA_SCALE
 BINOCULAR_RANGE_SIGMA_SCALE = 0.7
@@ -657,7 +657,7 @@ BINOCULAR_RANGE_SIGMA_SCALE = 0.7
 # source: perception/estimation.py:DEPRESSION_SIGMA_DEG
 DEPRESSION_SIGMA_DEG = 3.0
 
-# `BL-B108` Stage 1 -- how many degrees of line-of-sight rotation it takes for the `Z_view` field's down-range correlation to fall to about `1/e` (holding range fixed): a smaller value means ownship turning past a group updates its range estimate (via `belief.position_belief`'s correlated fusion/gate) sooner; a larger value means the estimate stays "the same look" longer, through a shallow orbit for instance.
+# How many degrees of line-of-sight rotation it takes for the `Z_view` field's down-range correlation to fall to about `1/e` (holding range fixed): a smaller value means ownship turning past a group updates its range estimate (via `belief.position_belief`'s correlated fusion/gate) sooner; a larger value means the estimate stays "the same look" longer, through a shallow orbit for instance.
 # status: judgement | range: 5.0 .. 120.0
 # source: perception/estimation.py:RANGE_DECORRELATION_BEARING_DEG
 RANGE_DECORRELATION_BEARING_DEG = 30.0
@@ -667,12 +667,12 @@ RANGE_DECORRELATION_BEARING_DEG = 30.0
 # source: perception/estimation.py:RANGE_DECORRELATION_RANGE_RATIO
 RANGE_DECORRELATION_RANGE_RATIO = 4.0
 
-# The look-to-look share `a` of the three-part down-range draw, coupled to `RANGE_RELATIVE_SHARE` below (both bounded `lo=0.0, hi=0.6` keeps `f*f + a*a <= 0.72 < 1`, so `s = sqrt(1 - f*f - a*a)` can never go imaginary from any combination of independently-valid overrides of the two -- the X-T26 cross-key trap, closed by the shared bound rather than a runtime assertion): how much a *repeat* look from the same geometry still varies, even though the scene and terrain cues are the same.
+# The look-to-look share `a` of the three-part down-range draw, coupled to `RANGE_RELATIVE_SHARE` below (both bounded `lo=0.0, hi=0.6` keeps `f*f + a*a <= 0.72 < 1`, so `s = sqrt(1 - f*f - a*a)` can never go imaginary from any combination of independently-valid overrides of the two -- a cross-key trap closed by the shared bound rather than a runtime assertion): how much a *repeat* look from the same geometry still varies, even though the scene and terrain cues are the same.
 # status: judgement | range: 0.0 .. 0.6
 # source: perception/estimation.py:RANGE_LOOK_SHARE
 RANGE_LOOK_SHARE = 0.2
 
-# The range ratio at which the `Z_near` field's correlation between two *different* things falls to about `1/e` -- deliberately much smaller than the `Z_view` field's own decorrelation range ratio (declared above this one), so two things ~200 m apart along a line at a few km (ratio close to 1.0) share nearly all of their `Z_near` term (one real group, E3) while two groups at a 1.2-1.5 ratio or more do not (E1/E2).
+# The range ratio at which the `Z_near` field's correlation between two *different* things falls to about `1/e` -- deliberately much smaller than the `Z_view` field's own decorrelation range ratio (declared above this one), so two things ~200 m apart along a line at a few km (ratio close to 1.0) share nearly all of their `Z_near` term (one real group) while two groups at a 1.2-1.5 ratio or more do not.
 # status: judgement | range: 1.02 .. 1.5
 # source: perception/estimation.py:RANGE_NEAR_DECORRELATION_RANGE_RATIO
 RANGE_NEAR_DECORRELATION_RANGE_RATIO = 1.15
@@ -687,23 +687,23 @@ RANGE_RELATIVE_SHARE = 0.2
 # source: perception/estimation.py:SIGHT_NARROW_RANGE_SIGMA_SCALE
 SIGHT_NARROW_RANGE_SIGMA_SCALE = 0.3
 
-# Down-range fractional-sigma coefficient for a 9K113 wide look -- `BL-B64` Stage 1b (`plans/9k113-sight/plan.md` §14).
+# Down-range fractional-sigma coefficient for a 9K113 wide look.
 # status: judgement | range: 0.05 .. 1.0
 # source: perception/estimation.py:SIGHT_WIDE_RANGE_SIGMA_SCALE
 SIGHT_WIDE_RANGE_SIGMA_SCALE = 0.5
 
 [perception.gaze]
-# How long the focus cone dwells on one o'clock position before stepping to the next (user decision, 2026-09-21).
+# How long the focus cone dwells on one o'clock position before stepping to the next (user's choice).
 # status: judgement | range: 0.5 .. 5.0
 # source: perception/gaze.py:FOCUS_DWELL_S
 FOCUS_DWELL_S = 2.0
 
-# The most binocular time Petrovich spends across one full scan cycle, counted over the last cycle's glass steps, so no part of the windscreen waits longer than one sweep plus this -- `plans/expected-area-check/plan.md` (`BL-B110`) Stage 1, Decision 5 (user: *"four is too short... The 12 s sounds ok"*).
+# The most binocular time Petrovich spends across one full scan cycle, counted over the last cycle's glass steps, so no part of the windscreen waits longer than one sweep plus this (user's choice: 4 s is too short, 12 s is fine).
 # status: judgement | range: 6.0 .. 30.0
 # source: perception/gaze.py:GLASS_BUDGET_PER_CYCLE_S
 GLASS_BUDGET_PER_CYCLE_S = 12.0
 
-# Free scan's ordered o'clock-cone table (hard part 8, "Adopt A") -- 12 is deliberately visited twice per cycle (the forward arc gets double the dwell of a flank o'clock), never inlined elsewhere: `gaze_at` and every derived constant below read this tuple directly, so revisiting hard part 8's plan-C alternative (`11, 12, 1` / `10, 9` / `2, 3`, 20 s) is a one-table edit plus `belief.decay.OBSERVED_WINDOW_S`, nothing else.
+# Free scan's ordered o'clock-cone table -- 12 is deliberately visited twice per cycle (the forward arc gets double the dwell of a flank o'clock), never inlined elsewhere: `gaze_at` and every derived constant below read this tuple directly, so an alternative table (such as `11, 12, 1` / `10, 9` / `2, 3`, 20 s) is a one-table edit plus `belief.decay.OBSERVED_WINDOW_S`, nothing else.
 # status: judgement
 # source: perception/gaze.py:SCAN_PLAN
 SCAN_PLAN = [12, 11, 10, 9, 12, 1, 2, 3]
