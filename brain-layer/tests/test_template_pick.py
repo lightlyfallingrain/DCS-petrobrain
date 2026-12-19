@@ -1,4 +1,4 @@
-"""`[[BL-B174]]` stage 2 (`plans/bl-b174-brain-template-pick/plan.md`): the
+"""Template pick (`plans/bl-b174-brain-template-pick/plan.md`): the
 small model picks one offered command line or none; picks run in their own
 job slot.
 
@@ -262,8 +262,8 @@ class TestKeepAlive:
 
 
 class TestWarmUp:
-    """Take-off warm-up (user, 2026-12-18: *"Load small model on take
-    off."*): `POST /warm_up` loads the pick model in the background."""
+    """Take-off warm-up (*"Load small model on take off."*): `POST /warm_up`
+    loads the pick model in the background."""
 
     def test_picker_warm_up_loads_with_keep_alive_and_a_long_timeout(
         self, monkeypatch: pytest.MonkeyPatch

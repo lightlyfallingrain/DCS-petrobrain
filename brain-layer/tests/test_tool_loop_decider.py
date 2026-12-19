@@ -1,5 +1,5 @@
 """Tests for `decider.ToolLoopDecider` -- `plans/brain-tool-calls/plan.md`
-BR-2 Stage 2's `Decider` for `mode == "addressed"`. Reuses `test_ollama_
+D1's `Decider` for `mode == "addressed"`. Reuses `test_ollama_
 client.py`'s own fake Ollama HTTP server (`_FakeOllamaServer`) rather
 than a live Ollama daemon -- same "a small fake HTTP server standing in
 for Ollama" posture that module's docstring states, applied here to the
@@ -49,7 +49,8 @@ def test_native_tool_call_reply_becomes_tool_call_dict(
     fake_ollama: _FakeOllamaServer,  # noqa: F811
 ) -> None:
     """Ollama's native `tool_calls` field -> `{"kind": "tool_call", ...}`
-    -- D1's measured form (Stage 0 conclusion 1)."""
+    -- D1's measured form (`research/2026-11-12-tool-call-form.md`
+    conclusion 1)."""
     fake_ollama.chat_message = {
         "content": "",
         "tool_calls": [
@@ -99,8 +100,7 @@ def test_final_answer_line_becomes_answer_dict(
         model="m", ollama_client=OllamaClient(base_url=fake_ollama.base_url)
     )
     result = decider.decide(_payload(round_=1))
-    # BR-2 Stage 3 (`final_reply.final_to_dict`) adds an optional
-    # `because` alongside `form`/`refs` for D3's ambiguity-evidence rule
+    # `final_reply.final_to_dict` adds an optional `because` alongside `form`/`refs` for D3's ambiguity-evidence rule
     # -- `None` here since this line carries no trailing `BECAUSE "..."`.
     assert result == {
         "kind": "answer",

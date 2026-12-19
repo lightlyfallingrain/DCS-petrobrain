@@ -1,4 +1,4 @@
-"""`[[BL-B174]]` stage 2 gate (testing aid): run step-4 pick requests through
+"""Template-pick bench (testing aid): run pick requests through
 the real model and report the pick and wall latency per clip.
 
 Video game add-on context: Petrobrain is a hobby add-on for the DCS World

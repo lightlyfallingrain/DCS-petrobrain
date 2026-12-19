@@ -39,9 +39,7 @@ def test_render_discriminate_prompt_includes_transcript_and_candidates() -> None
 
 
 def test_render_discriminate_prompt_forbids_quoting_the_whole_sentence() -> None:
-    """The second half of the quote-handling fix (`plans/brain-layer/
-    review.md`'s Stage 2 required fix, `bee408b` precedent): the prompt
-    itself must steer the model toward a short discriminating phrase, not
+    """The second half of the quote handling: the prompt itself must steer the model toward a short discriminating phrase, not
     just rely on `decider._unquote` to clean up after the fact -- an
     unquoted full-sentence echo would still fail D10's "must not be
     equally true of another candidate" check, since a whole sentence is
@@ -121,11 +119,7 @@ def test_offered_confirm_vocabulary_matches_body_layers_mirror() -> None:
     per-escalation candidate list is. The cost of that choice is drift,
     and drift is **unsafe in one direction**: a token removed here but
     left in body's mirror stays dispatchable and so still validates,
-    reopening the offered-vocabulary asymmetry the security pass closed
-    (`plans/brain-layer/review.md`, review of `d51a25b`).
-
-    A docstring reminder on each constant was the prior protection. This
-    is the protection.
+    admitting a token the model is not offered.
     """
     if not _BODY_LAYER_BRAIN_REPLY.exists():
         pytest.skip(

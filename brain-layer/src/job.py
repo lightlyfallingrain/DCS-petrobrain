@@ -14,12 +14,10 @@ where that check happens.
 
 **D3's `awaiting_reply_to` exception is deliberately not implemented
 here.** D3: "an utterance whose `awaiting_reply_to` matches the
-currently-open question is the answer to it, not a replacement." Nothing
-in Stage 1 ever sets `awaiting_reply_to` on an outgoing payload -- that is
-Stage 3's job (`plans/brain-layer/plan.md` Stage 3, wiring
-`awaiting_reply_id`/`awaiting_reply_to`). Building the exception now would
-be untestable dead code; `submit` always bumps the generation, which is
-the correct (and only reachable) behaviour until Stage 3 lands."""
+currently-open question is the answer to it, not a replacement."
+Body-layer always sends `awaiting_reply_to` as `None`, so the exception
+would be untestable dead code; `submit` always bumps the generation,
+which is the only reachable behaviour."""
 
 from __future__ import annotations
 

@@ -40,9 +40,9 @@ from template_pick import (
 
 logger = logging.getLogger(__name__)
 
-#: D6's default -- confirmed present in local ollama as of 2026-09-25.
-#: Never compiled into any decision logic, only this flag's own default
-#: (D6: "no model name is compiled into any logic").
+#: D6's default (confirmed present in local Ollama). Never compiled into
+#: any decision logic, only this flag's own default (D6: "no model name is
+#: compiled into any logic").
 DEFAULT_BRAIN_MODEL = "qwen3:4b-instruct-2507-q4_K_M"
 
 
@@ -72,11 +72,11 @@ def _build_decider(args: argparse.Namespace) -> Decider:
 
 
 def _build_picker(args: argparse.Namespace) -> StubTemplatePicker | TemplatePicker:
-    """`[[BL-B174]]` step 4: the real picker whenever a real decider runs
-    (it shares the model and the daemon), the stub otherwise. No warm-up
-    here: body-layer asks for one at take-off (`POST /warm_up`), because
-    on the ground the larger mission-interpreter model may need the memory
-    and Ollama would swap the two (user, 2026-12-18)."""
+    """The real template picker whenever a real decider runs (it shares
+    the model and the daemon), the stub otherwise. No warm-up here:
+    body-layer asks for one at take-off (`POST /warm_up`), because on the
+    ground the larger mission-interpreter model may need the memory and
+    Ollama would swap the two."""
     if args.decider == "stub":
         return StubTemplatePicker()
     client = OllamaClient(
