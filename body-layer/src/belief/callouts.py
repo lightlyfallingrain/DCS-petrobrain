@@ -1,18 +1,12 @@
-"""`CalloutScheduler` -- `plans/callout-scheduling/plan.md`, fixing the two
-linked 2026-09-21 cones 2C sortie findings ("Callouts must not be
-backlogged" / "Aggregate repetitive callouts").
+"""`CalloutScheduler` -- callouts must not be backlogged, and repetitive
+callouts are aggregated.
 
-**The decision moves to speech time.** `CrewConsole.drain_events` used to
-render and acknowledge *every* currently-unacknowledged event on every poll,
-handing the whole batch to `_print` at once -- so a callout's text was
-frozen the instant `tick()` produced its event, and how long it sat before
-being heard was whatever the downstream `AudioPlaybackSender` FIFO queue
-happened to be doing. That is exactly the pilot's "12 o'clock when I had
-already flown past it several seconds ago." `CalloutScheduler.tick` fixes
-this by choosing **at most one** thing to say per call, re-rendering it from
-*current* belief the instant it is chosen -- nothing is rendered until the
-instant it is spoken, which is the whole fix: there is nothing to go stale,
-because nothing exists ahead of being spoken.
+**The decision is made at speech time.** `CalloutScheduler.tick` chooses
+**at most one** thing to say per call, re-rendering it from *current*
+belief the instant it is chosen -- nothing is rendered until the instant
+it is spoken, so there is nothing to go stale. Rendering every event when
+`tick()` produced it and handing the batch to a FIFO playback queue would
+say "12 o'clock" about something the aircraft flew past seconds ago.
 
 **The candidate set is not a queue this module builds or owns.** It is
 `store.unacknowledged_events`, filtered and re-read every call -- the belief
@@ -21,11 +15,10 @@ store itself is the backlog. `CalloutScheduler` holds only `busy_until_sim`
 dropped as stale or vanished). No pre-rendered text is ever stored.
 
 **Occupancy is modelled in sim time, never wall clock.** A real
-playback-completion signal was rejected outright (see the plan's "Replay
-determinism" section): it would have to come back from the Windows box
-through `audio-adapter`, does not exist when no audio adapter is reachable,
-and is unreproducible under replay -- `body-layer` replays recorded streams and sim
-time is authoritative there, never wall clock.
+playback-completion signal (`AC-B6`) would have to come back from the
+Windows box through `audio-adapter`, does not exist when no audio adapter
+is reachable, and is unreproducible under replay -- `body-layer` replays
+recorded streams and sim time is authoritative there, never wall clock.
 `estimate_speech_duration_s` is a pure function of the rendered string, so
 every piece of this module's state is a sim-time float or an id set derived
 from events -- no `time.time()`, no thread, no I/O. Replaying the same
@@ -33,50 +26,31 @@ recorded stream therefore produces a byte-identical sequence of spoken
 lines (`tests/test_callouts.py`'s replay-determinism test).
 
 **Every spontaneous candidate passes an observability gate, and this is
-the one place that is true (`plans/callout-observability-gate/debug.md`).**
-`tick` asks `ContactStore.callout_observable` of each event candidate's
-contact, and of each `Group`'s members, before it will consider speaking:
-the no-omniscience invariant says Petrovich may not volunteer a position
-and a classification for something his own cockpit mask puts out of sight.
-`plans/sortie-2026-09-26-fixes/plan.md` Stage 1 placed that gate at
-*emission* instead, inside `ContactStore.tick`'s fifth and sixth blocks,
-which reached `CONTACT_MOTION_CHANGED` and `CONTACT_RANGE_CROSSED` and
-nothing else -- so the 2026-10-05 sortie spoke 17 unprompted lines about
-5, 6 and 7 o'clock, all of them `CONTACT_CLASSIFICATION_CHANGED` or
-group-disclosure lines. (20 masked-hour lines in all; the other 3 were
-answers to a `report` and belong to the pull path below, which is correct
-as it stands -- the split is `plans/post-review-fixes/explore-notes.md`
-§9.) Gating here instead of there is what makes it total: group
-disclosure mints no `Event` at all, so no emission-site gate could ever
-have covered it, and a per-kind list at emission is a list the next new
-kind silently fails to join.
+the one place that is true.** `tick` asks `ContactStore.callout_observable`
+of each event candidate's contact, and of each `Group`'s members, before it
+will consider speaking: the no-omniscience invariant says Petrovich may not
+volunteer a position and a classification for something his own cockpit
+mask puts out of sight. Gating here rather than at emission is what makes
+it total: group disclosure mints no `Event` at all, so no emission-site
+gate could cover it, and a per-kind list at emission is a list the next
+new kind silently fails to join.
 
-**The breadth is seven of `_TEMPLATED_KINDS`' eight kinds, plus group
+**The breadth is every member of `_TEMPLATED_KINDS`, plus group
 disclosure, with one deliberate exemption.** Because the gate
 discriminates on the *contact* and not on the kind, it covers every
-member of `_TEMPLATED_KINDS` that reaches it. Three of those seven are
-newly gated here -- `CONTACT_CLASSIFICATION_CHANGED` (the measured
-defect) and `CONTACT_DETECTED`/`CONTACT_REACQUIRED` (close to a no-op,
-since both perception channels already constrain founding) -- two,
-`CONTACT_MOTION_CHANGED` and `CONTACT_RANGE_CROSSED`, were already gated
-at emission and are now gated here as well, and two more,
-`CONTACT_RELOCATED`/`CONTACT_ABSENT` (`plans/expected-area-look/plan.md`,
-`BL-B111`), join ungated at emission (neither is gated anywhere else --
-both are minted directly by `belief.expected_area.resolve_checks`'s own
-caller, not derived at `ContactStore.tick`). The eighth,
-`CONTACT_ENGAGEMENT_CHANGED`, is **exempt in its entering transition
-only** -- `engaged is True`, the *"Danger, ..."* line (decided in the
-review loop, 2026-10-06, on the Reviewer's recommendation, narrowed to
-the one transition by that day's security deep analysis, and recorded for
-the user to overrule): it is a threat cue about an already-perceived,
-already-watched contact, derived from believed classification plus
-ownship's own position rather than from a fresh look, and gating it would
-silence an astern SAM or ZSU entering its firing envelope *permanently*
-rather than late. Its *leaving* transition (`engaged is False`, the *"Safe
-from ..."* line) is gated like everything else -- nothing is evaded by
-hearing it, so it fails the exemption bar's first property. The exemption
-lives in `_OBSERVABILITY_EXEMPT_KINDS`, whose docstring carries the whole
-argument and the bar anything else must clear to join it.
+templated kind that reaches it. For `CONTACT_DETECTED`/`CONTACT_REACQUIRED`
+it is close to a no-op, since both perception channels already constrain
+founding. `CONTACT_ENGAGEMENT_CHANGED` is **exempt in its entering
+transition only** -- `engaged is True`, the *"Danger, ..."* line: it is a
+threat cue about an already-perceived, already-watched contact, derived
+from believed classification plus ownship's own position rather than from
+a fresh look, and gating it would silence an astern SAM or ZSU entering
+its firing envelope *permanently* rather than late. Its *leaving*
+transition (`engaged is False`, the *"Safe from ..."* line) is gated like
+everything else -- nothing is evaded by hearing it, so it fails the
+exemption bar's first property. The exemption lives in
+`_OBSERVABILITY_EXEMPT_KINDS`, whose docstring carries the whole argument
+and the bar anything else must clear to join it.
 
 **This gate is for the *push* path only.** A pilot-initiated `report`
 (`CrewConsole._handle_report`) must never be filtered by it -- belief
@@ -84,145 +58,115 @@ survives the aircraft turning away, and the pilot *asked*. That path
 renders straight through `belief.speech` and never reaches `tick`, which
 is what keeps the two answers separate; where no-omniscience bites on the
 pull path it does so as an absence claim (`render_no_view`) or as
-freshness phrasing, not as silence. See `plans/crew-query-path/plan.md`.
-**`_handle_report` does legitimately answer about a masked hour** (3 of
-the 2026-10-05 sortie's 20 such lines were exactly that, within 4.4 s of
-a `report` command) and that is not a defect to fix here -- do not
-"complete" this gate by wiring it to the pull path.
+freshness phrasing, not as silence. **`_handle_report` legitimately
+answers about a masked hour** -- do not "complete" this gate by wiring it
+to the pull path.
 
 **Priority is an explicitly disposable placeholder.** `callout_priority`'s
 first tuple element, `threat_band`, is a constant (`_DEFAULT_THREAT_BAND`)
--- no threat model is built here. The shape is chosen so a real threat band
-slots in as that first element later without touching anything else (see
-the plan's "Priority" section for the full rationale on each surviving
-key: attention, then proximity, then recency).
+for every kind but `CONTACT_FIRING_SEEN` -- no threat model is built here.
+The shape is chosen so a real threat band slots in as that first element
+later without touching anything else; the surviving keys are attention,
+then proximity, then recency.
 
-**Group disclosure now speaks for its members (`plans/group-reporting/
-plan.md` Stage 4).** `tick` reads `store.groups` directly, once per call,
-alongside `store.unacknowledged_events` -- two candidate sources feeding
-one shared priority sort (`callout_priority`/`group_priority`), no `Event`
-kind minted for a group's own trigger. A `CONTACT_DETECTED`/`CONTACT_
-REACQUIRED` event whose contact currently belongs to a group is filtered
-out of the event candidate pool before scoring (never consumed -- it
-surfaces instead as the group's own line changing, see `belief.groups`'
-module docstring on why a membership change is always a live disclosure
-trigger). `_WATCHED_ONLY_KINDS` is filtered by group membership too, but
-differently -- suppressed down to *at most one member's* line rather than
-folded into the group's, see that constant's own docstring -- and every remaining
-kind still competes and speaks exactly as it does today, grouped contact or
-not. `group_candidates` (the event-level,
-report-space bucketer this replaces) is retired -- see below.
+**Group disclosure speaks for its members.** `tick` reads `store.groups`
+directly, once per call, alongside `store.unacknowledged_events` -- two
+candidate sources feeding one shared priority sort (`callout_priority`/
+`group_priority`), no `Event` kind minted for a group's own trigger. A
+`CONTACT_DETECTED`/`CONTACT_REACQUIRED` event whose contact currently
+belongs to a group is filtered out of the event candidate pool before
+scoring (never consumed -- it surfaces instead as the group's own line
+changing, see `belief.groups`' module docstring on why a membership change
+is always a live disclosure trigger). `_WATCHED_ONLY_KINDS` is filtered by
+group membership too, but differently -- suppressed down to *at most one
+member's* line rather than folded into the group's, see that constant's
+own docstring -- and every remaining kind still competes and speaks
+individually, grouped contact or not.
 
 **`group_facts`/`render_group_report` are report-space bucketing, kept as
 the residual path for contacts a real `belief.groups.Group` does not
 cover** -- `CrewConsole._handle_report`'s own on-demand "report" command
 (the `belief.crew_console` module), and any live candidate whose
-`describe_contact` facts have no `relative_now` at all. This module no
-longer calls either from `tick` itself: `group_candidates`, the function
-that used to bucket *events* the same way, is deleted -- with grouped
-detections filtered out before scoring and nothing else ever needing a
-multi-`Event` report-space bucket, nothing calls it. `CONTACT_
-CLASSIFICATION_CHANGED` events are never grouped by anything, upstream or
-here -- aggregating a specific identification into a generic count is
-exactly what would make a BTR-70 disappear into "three infantry", which is
-the failure this design explicitly guards against (plan, "What is lost,
-and what is not").
+`describe_contact` facts have no `relative_now` at all. `tick` itself
+never calls either. `CONTACT_CLASSIFICATION_CHANGED` events are never
+grouped by anything, upstream or here -- aggregating a specific
+identification into a generic count is exactly what would make a BTR-70
+disappear into "three infantry".
 
-**Per-contact disclosure gating (`plans/group-reporting/plan.md` Stage 1)
-still stands for ungrouped contacts.** `CalloutScheduler` suppresses a
-scheduled `CONTACT_DETECTED`/`CONTACT_REACQUIRED` candidate whose rendered
-text is byte-identical to the last one actually spoken for that same
-contact (`_last_spoken_signature`, checked in `_render_event`'s singleton
-branch before `route_event` is ever called, so a suppressed duplicate is
-never acknowledged) -- a repeated detection/reacquisition cycle at the same
-rounded range/clock no longer re-speaks the identical line. A grouped
+**Per-contact disclosure gating for ungrouped contacts.**
+`CalloutScheduler` suppresses a scheduled `CONTACT_DETECTED`/
+`CONTACT_REACQUIRED` candidate whose rendered text is byte-identical to
+the last one actually spoken for that same contact
+(`_last_spoken_signature`, checked in `_render_event`'s singleton branch
+before `route_event` is ever called, so a suppressed duplicate is never
+acknowledged) -- a repeated detection/reacquisition cycle at the same
+rounded range/clock does not re-speak the identical line. A grouped
 contact's own detection never reaches this check at all (filtered out
-before scoring, above); this gate now only ever sees a contact with no
-group.
+before scoring, above).
 
-**Merge-echo `CONTACT_DETECTED` suppression (`plans/contact-report-flood/
-plan.md` Stage 1).** When the naked-eye gaze sweep folds several already-
-separate, already-identified contacts into one supercluster, continuity's
-majority-overlap vote inherits one historical identity and abandons the
-rest (`perception.naked_eye_source._build_observations`'s own module
-docstring, point 6); those abandoned contacts decay to `lost` and the same
-real objects later re-found under fresh ids, each earning an ordinary
+**Merge-echo `CONTACT_DETECTED` suppression.** When the naked-eye gaze
+sweep folds several already-separate, already-identified contacts into one
+supercluster, continuity's majority-overlap vote inherits one historical
+identity and abandons the rest
+(`perception.naked_eye_source._build_observations`'s own module docstring,
+point 6); those abandoned contacts decay to `lost` and the same real
+objects later re-found under fresh ids, each earning an ordinary
 first-sighting `CONTACT_DETECTED`. `_render_event`'s `CONTACT_DETECTED`
 branch (never `CONTACT_REACQUIRED` -- see that branch's own comment for
 why) checks whether any other, **strictly earlier-founded**, not-yet-
 `lost` contact is spatially and class-plausibly the same real thing
-(`belief.association_over_time.contacts_plausibly_same`, the already-
-calibrated percept-vs-contact gate generalised to contact-vs-contact) and,
-if so, suppresses the candidate the same one-shot way an expired or
-stale-signature candidate already is (`tick`'s `for _, candidate in
-scored` loop adds any `_render_event`-`None` result straight to
-`_consumed` -- permanent for this scheduler instance, never retried on a
-later call, though the event stays unacknowledged for a future brain's
+(`belief.association_over_time.contacts_plausibly_same`, the
+percept-vs-contact gate generalised to contact-vs-contact) and, if so,
+suppresses the candidate the same one-shot way an expired or
+stale-signature candidate is (`tick`'s `for _, candidate in scored` loop
+adds any `_render_event`-`None` result straight to `_consumed` --
+permanent for this scheduler instance, never retried on a later call,
+though the event stays unacknowledged for a future brain's
 `poll_events`).
 
 **The strictly-earlier-founded condition (`other.first_seen_sim <
-this_contact.first_seen_sim`) is load-bearing, not cosmetic -- found
-missing against the real sortie-1004 snapshot, not in review.** Without
-it, several genuinely distinct, genuinely simultaneous foundings that
-happen to be mutually close (an ordinary real scene: several vehicles
-entering view in the same scan poll) see *each other* as live,
-plausibly-same peers the instant they are all founded, and every one of
-them suppresses every other the first time any of them is attempted --
-`tick()` tries every scored candidate in priority order until one
+this_contact.first_seen_sim`) is load-bearing.** Without it, several
+genuinely distinct, genuinely simultaneous foundings that happen to be
+mutually close (an ordinary real scene: several vehicles entering view in
+the same scan poll) see *each other* as live, plausibly-same peers the
+instant they are all founded, and every one of them suppresses every other
+-- `tick()` tries every scored candidate in priority order until one
 succeeds, but if all N already exist as of the first attempt, all N fail
-identically. Confirmed directly against this module's own `CalloutScheduler.
-tick` using the real believed positions of `plans/contact-report-flood/
-debug.md`'s own named six-vehicle cluster (`CONTACT_3/4/5/7` all founded at
-`t_sim=699.073`, pairwise `contacts_plausibly_same`): zero lines spoken for
-the whole cluster, not "at most 2" -- worse than the flood this fix exists
-to reduce, on the plan's own acceptance example. The merge-echo mechanism
-this check targets always has the abandoned identity surviving from an
-*earlier* poll than the re-founding it echoes; a same-poll peer is never
-that, so excluding it costs nothing against the mechanism this check
-targets while fixing the real regression.
+identically, and the whole cluster speaks zero lines. The merge-echo
+mechanism always has the abandoned identity surviving from an *earlier*
+poll than the re-founding it echoes; a same-poll peer is never that, so
+excluding it costs nothing against that mechanism.
 
-**This necessarily also silences some genuine splits, and that is accepted,
-not a defect to fix here.** A merge-echo re-founding and an honest "actually
-that's two things" split look structurally identical at this layer: once a
-merge overwrites every absorbed member's own `_object_id_to_last_
+**This necessarily also silences some genuine splits, and that is
+accepted.** A merge-echo re-founding and an honest "actually that's two
+things" split look structurally identical at this layer: once a merge
+overwrites every absorbed member's own `_object_id_to_last_
 observation_id` entry to point at the survivor, a later re-split off that
 survivor produces the exact same shape whether or not a merge ever touched
 it. Nothing in this module -- or in `contacts_plausibly_same` -- can tell
-the two apart, and no amount of local cleverness fixes that; it is a
-consequence of the project's twice-reaffirmed decision not to track
-per-member identity in clustering (see `plans/contact-report-flood/
-plan.md`, "The honest cost of the chosen fix, stated plainly"). What is
-lost is only the incremental "actually that's two things" spoken line --
-the new contact's own record, classification and the survivor's
-cardinality belief are untouched and still reachable via `report`/console.
-**This does not close `BL-B24` or `plans/contact-duplication-ambiguity-
-runaway/plan.md`** -- `ContactStore.ingest`'s own "2+ candidates -> always
-a new contact" rule, the root policy question both leave open, is
-unchanged by this suppression; only the audible symptom of its merge-
-driven instance goes quiet.
+the two apart; it is a consequence of the project's decision not to track
+per-member identity in clustering. What is lost is only the incremental
+"actually that's two things" spoken line -- the new contact's own record,
+classification and the survivor's cardinality belief are untouched and
+still reachable via `report`/console. **This does not close `BL-B24`** --
+`ContactStore.ingest`'s own "2+ candidates -> always a new contact" rule,
+the root policy question, is unchanged by this suppression; only the
+audible symptom of its merge-driven instance goes quiet.
 
-**A group's own first disclosure can be redundant too (`plans/
-redundant-group-disclosure/plan.md`), a second instance of the same
-"the content already reached the pilot" idea above, one layer up.** A
-group's `last_spoken_signature is None` branch used to always speak the
-full roster the instant two-plus members first clustered, even when every
-one of those members had already been announced individually -- real
-sortie-1004 evidence, 2026-10-05: three ground contacts founded and
-spoken individually at `t_sim=699.1`, one of them re-founded under a
-fresh id at 714.5 and correctly silenced by the merge-echo suppression
-above, and then at 730.9 a brand-new `Group` of those same contacts still
-spoke "A couple of contacts, 1 o'clock, 2.5 kilometres" -- telling the
-pilot, a second time, about things he had already been told about
-individually. `_already_reported_member_ids` (below) answers "has this
-member's own content already reached the pilot" for each current member
-of a never-spoken group, counting a member reported either because its
-own `CONTACT_DETECTED`/`CONTACT_REACQUIRED` was actually spoken, or
-because it was itself merge-echo-suppressed by the mechanism directly
-above -- and `belief.speech.render_group_disclosure`'s own first-
-disclosure branch uses that set to decide full disclosure / a delta
-naming only what is new / silence. See that function's own docstring for
-the three-way split; see `_already_reported_member_ids`'s own docstring
-for why this is computed here rather than stored on `Contact`/`Group`."""
+**A group's own first disclosure can be redundant too** -- the same "the
+content already reached the pilot" idea, one layer up. A never-spoken
+group of contacts that were each already announced individually must not
+re-announce them as "A couple of contacts, 1 o'clock, 2.5 kilometres".
+`_already_reported_member_ids` (below) answers "has this member's own
+content already reached the pilot" for each current member of a
+never-spoken group, counting a member reported either because its own
+`CONTACT_DETECTED`/`CONTACT_REACQUIRED` was actually spoken, or because it
+was itself merge-echo-suppressed by the mechanism directly above -- and
+`belief.speech.render_group_disclosure`'s own first-disclosure branch uses
+that set to decide full disclosure / a delta naming only what is new /
+silence. See that function's own docstring for the three-way split; see
+`_already_reported_member_ids`'s own docstring for why this is computed
+here rather than stored on `Contact`/`Group`."""
 
 from __future__ import annotations
 
@@ -280,15 +224,13 @@ _TEMPLATED_KINDS: Final[frozenset[EventKind]] = frozenset(
         CONTACT_MOTION_CHANGED,
         CONTACT_RANGE_CROSSED,
         CONTACT_ENGAGEMENT_CHANGED,
-        #: `plans/emitter-visibility/plan.md`, `BL-B72` Stage A. Not in
-        #: `_OBSERVABILITY_EXEMPT_KINDS` (it respects the gate like every
+        #: Not in `_OBSERVABILITY_EXEMPT_KINDS` (it respects the gate like every
         #: kind but `CONTACT_ENGAGEMENT_CHANGED`'s entering transition) and
         #: not in `_WATCHED_ONLY_KINDS` (it fires for any burning contact,
         #: watched or not -- it is informational, not a threat cue tied to
         #: an engagement envelope).
         CONTACT_BURNING_SEEN,
-        #: `plans/emitter-visibility/plan.md` Stage B, `BL-B73`. Also not
-        #: in `_OBSERVABILITY_EXEMPT_KINDS` and not in `_WATCHED_ONLY_
+        #: Also not in `_OBSERVABILITY_EXEMPT_KINDS` and not in `_WATCHED_ONLY_
         #: KINDS` -- it fires for any firing contact the gaze/LOS/cockpit-
         #: mask gates already admitted this look, watched or not, the same
         #: "informational, not tied to a watch" posture `CONTACT_BURNING_
@@ -296,8 +238,7 @@ _TEMPLATED_KINDS: Final[frozenset[EventKind]] = frozenset(
         #: priority` gives it an elevated band for that reason, not this
         #: set.
         CONTACT_FIRING_SEEN,
-        #: `plans/expected-area-look/plan.md` (`BL-B111`) Stage 3b. Not in
-        #: `_OBSERVABILITY_EXEMPT_KINDS` (an ordinary no-omniscience
+        #: Not in `_OBSERVABILITY_EXEMPT_KINDS` (an ordinary no-omniscience
         #: candidate, same as `CONTACT_DETECTED`/`CONTACT_REACQUIRED`) and
         #: not in `_WATCHED_ONLY_KINDS` -- an expected-area check's
         #: verdict is spoken regardless of whether A happens to be
@@ -313,15 +254,8 @@ _TEMPLATED_KINDS: Final[frozenset[EventKind]] = frozenset(
 #: `event.kind in` this set **and** `event.engaged is True`, so membership
 #: here is necessary but not sufficient: see "The exemption is
 #: per-transition" below for why the leaving transition is gated, and the
-#: gate itself for the reachable scenario that narrowed it.
-#: Decided in the review loop on 2026-10-06, on the
-#: Reviewer's recommendation -- **not** by the user, who was not consulted
-#: on it; it is recorded for them to overrule in `plans/callout-
-#: observability-gate/debug.md` and in `todo/questions.md`'s "Decided
-#: without you" section, the latter added by commit `156f965` (cite the
-#: commit rather than the filename alone: the entry postdates this
-#: branch's own copy of that file, so grepping the wrong tree for it comes
-#: up empty).
+#: gate itself for the reachable scenario that narrowed it. Not a user
+#: decision: recorded for the user to overrule in `todo/questions.md`.
 #:
 #: **Why an exemption exists at all.** The gate stops Petrovich
 #: *identifying* something he cannot see. A `CONTACT_ENGAGEMENT_CHANGED` is
@@ -347,10 +281,7 @@ _TEMPLATED_KINDS: Final[frozenset[EventKind]] = frozenset(
 #: future reader deciding a new kind's membership on "it only speaks the
 #: cue" would be working from a narrower picture than the code's.
 #: `test_exempt_line_discloses_only_belief_derived_facts` pins the rendered
-#: string, so this paragraph can no longer drift away from it -- which it
-#: already had: the example here read `"six o'clock, 1.0 km."` until
-#: 2026-10-06, a wording `belief.speech`'s own `_format_range_km` had
-#: since replaced.
+#: string, so this paragraph cannot drift away from it.
 #:
 #: **Why gating it would be worse than asymmetric.** Because `CALLOUT_
 #: OBSERVABILITY_GRACE_S == CALLOUT_MAX_AGE_S == 10.0`, a watched threat
@@ -358,12 +289,11 @@ _TEMPLATED_KINDS: Final[frozenset[EventKind]] = frozenset(
 #: late** -- a SAM or ZSU astern that starts being able to shoot simply goes
 #: silent. That reads directly against *"Petrovich helps the pilot evade
 #: dangerous units and align for attack runs"* (root `CLAUDE.md`) and
-#: against `plans/post-review-fixes/explore-notes.md` decision 6, which
-#: singles air defence out for special handling for precisely this reason.
+#: against the user's rule singling air defence out for special handling
+#: for precisely this reason.
 #:
-#: **Why it is a named set rather than an inline `!=`.** This whole fix
-#: exists because a per-kind list at emission was a list the next new kind
-#: silently failed to join. An exemption list has the same failure shape in
+#: **Why it is a named set rather than an inline `!=`.** A per-kind list
+#: at emission is a list the next new kind silently fails to join. An exemption list has the same failure shape in
 #: reverse, and in one direction only: adding a kind to `_TEMPLATED_KINDS`
 #: *gates* it, which is the safe direction, but adding one **here** exempts
 #: it quietly and nothing at the gate will say so.
@@ -376,7 +306,7 @@ _TEMPLATED_KINDS: Final[frozenset[EventKind]] = frozenset(
 #: precisely what must stay gated. Nor is it "never a claim about what
 #: Petrovich can see right now", which the rendered text described above
 #: would itself fail. Membership turns instead on the two properties that
-#: actually separate this kind from the other five, both argued above, and
+#: actually separate this kind from the others, both argued above, and
 #: **both must hold**:
 #:
 #: 1. **The cost of silence is a missed *threat cue the pilot needs in
@@ -392,7 +322,7 @@ _TEMPLATED_KINDS: Final[frozenset[EventKind]] = frozenset(
 #: `CONTACT_RANGE_CROSSED` satisfies (2) and fails (1).
 #:
 #: **The exemption is per-transition, not per-kind, and property (1) is
-#: what makes it so** (security deep analysis, 2026-10-06, Finding 1). A
+#: what makes it so.** A
 #: kind is not one line; `CONTACT_ENGAGEMENT_CHANGED` renders two opposite
 #: ones (`belief.speech`), and only one of them is a threat cue the pilot
 #: needs in order to evade:
@@ -406,34 +336,32 @@ _TEMPLATED_KINDS: Final[frozenset[EventKind]] = frozenset(
 #: So a candidate new member must name *which transition* it is claiming
 #: the exemption for, and clear both properties for that transition --
 #: adding a kind here without a matching condition at the gate exempts
-#: every line it can render, which is how the "safe from" direction slipped
-#: through the first time. The user's standing complaint about Petrovich is
-#: report *volume*, so the conservative branch is the default: the leaving
-#: call defers like everything else and is retired by `CALLOUT_MAX_AGE_S`
-#: if the bearing never returns. The counter-argument -- that a pilot who
-#: heard "Danger" is owed the "Safe from" that closes it, seen or not -- is
-#: real, and is queued in `todo/questions.md` for the user to reverse.
+#: every line it can render. The leaving call defers like everything else
+#: and is retired by `CALLOUT_MAX_AGE_S` if the bearing never returns. A
+#: pilot who heard "Danger" is owed the "Safe from" that closes it, but
+#: only once mission memory can source it from a remembered threat
+#: position rather than a live percept (`[[BL-B45]]`, gated on `[[BL-8]]`).
 _OBSERVABILITY_EXEMPT_KINDS: Final[frozenset[EventKind]] = frozenset(
     {CONTACT_ENGAGEMENT_CHANGED}
 )
 
-#: `plans/watch-reporting/plan.md` Decision 1 -- report kinds that only ever
+#: Report kinds that only ever
 #: speak for a *watched* contact (`belief.attention.effective_attention` in
 #: `("watch", "priority")`), gated here at the speech layer rather than at
 #: emission: the underlying event fires and is logged for every contact
 #: regardless (see `belief.events`'s own docstring for `CONTACT_MOTION_
 #: CHANGED`), and whether it is ever *spoken* depends on attention at the
 #: moment `tick` considers it -- so a contact watched after its event fired
-#: still gets the callout. Filtered by group membership since the
-#: performance review below, but **never folded into the group's own line**
-#: (see module docstring's "Group disclosure now speaks for its members") --
+#: still gets the callout. Filtered by group membership (below), but
+#: **never folded into the group's own line** (see module docstring's
+#: "Group disclosure speaks for its members") --
 #: these kinds render through `_contact_report_text`'s `event_clause`/`lead`
 #: affixes (`belief.speech`), which `render_group_report`/`render_group_
 #: disclosure` have no concept of, so folding one into a group's own line
 #: would silently drop the very fact the event exists to report.
 #:
-#: **One line per group, still one member's wording** (performance review
-#: 2026-10-05, finding 1). `tick` now suppresses these kinds for every
+#: **One line per group, still one member's wording.** `tick` suppresses
+#: these kinds for every
 #: member of a group but one, exactly as it already does for `CONTACT_
 #: DETECTED`/`CONTACT_REACQUIRED` -- but the surviving line is the *leading
 #: member's*, affix and all, not a group-level "the group is moving". That
@@ -447,17 +375,16 @@ _OBSERVABILITY_EXEMPT_KINDS: Final[frozenset[EventKind]] = frozenset(
 #: group's whole set of these kinds would be silenced by a keeper this
 #: filter then refuses to speak for.
 #:
-#: **"At most one", not "one", and the gap is a known limitation** (review
-#: round 3, 2026-10-06, `BL-B41`). The keeper is elected **per contact**,
+#: **"At most one", not "one", and the gap is a known limitation**
+#: (`[[BL-B41]]`). The keeper is elected **per contact**,
 #: while the thing being suppressed is **per event** -- so when every member
 #: is watched and eligible but the keeper happens to have no event of this
 #: kind *this tick*, the peers are already `_consumed` and that kind's
 #: information is lost for the group. Reproduced: three cohering watched
 #: members, motion events on the two non-keepers, nothing about movement
 #: spoken across three ticks. **Eligibility cannot close this** -- a
-#: `(store, contact)` predicate cannot express a per-event question, which
-#: is why fix round 3 is correct within its remit and the real answer is a
-#: per-event election.
+#: `(store, contact)` predicate cannot express a per-event question; the
+#: real answer is a per-event election.
 #:
 #: Bounded, and narrower than either failure it replaced: `CONTACT_RANGE_
 #: CROSSED` self-corrects when the keeper crosses the same kilometre mark a
@@ -470,11 +397,9 @@ _WATCHED_ONLY_KINDS: Final[frozenset[EventKind]] = frozenset(
 )
 
 #: Suppresses **all** watched-only speech about one contact, across kinds --
-#: `belief.events.EVENT_COOLDOWN_S`'s sibling but a different mechanism (see
-#: `plans/watch-reporting/plan.md` Decision 3's three-way comparison against
-#: `EVENT_COOLDOWN_S`/`CLASSIFICATION_CONTRADICTION_LOCKOUT_S`, which this
-#: docstring restates so the distinction lives next to the code, not only in
-#: the plan). A watched-only event that loses to this gate is added to
+#: `belief.events.EVENT_COOLDOWN_S`'s sibling but a different mechanism
+#: (`EVENT_COOLDOWN_S` and `CLASSIFICATION_CONTRADICTION_LOCKOUT_S` gate
+#: emission; this gates speech). A watched-only event that loses to this gate is added to
 #: `_consumed` and left unacknowledged -- **lost, not deferred**, the same
 #: cost `CALLOUT_MAX_AGE_S` expiry already accepts for every other kind.
 #: Uncalibrated placeholder, same debt class as `SPEECH_RATE_WPS` below.
@@ -495,22 +420,19 @@ INTER_UTTERANCE_GAP_S: Final[float] = tuning.real(
     "belief.callouts.INTER_UTTERANCE_GAP_S", 0.75, lo=0.1, hi=5.0, status="judgement"
 )
 
-#: **Uncalibrated -- needs a live sortie.** ~150 words per minute, the plan's
-#: one real guess (`plans/callout-scheduling/plan.md`, "Risks & Unknowns":
-#: "Duration estimation drift is the only load-bearing guess"). Isolated
+#: **Uncalibrated -- needs a live sortie.** ~150 words per minute, the
+#: scheduler's one load-bearing guess (duration estimation drift). Isolated
 #: here, same "mechanism and calibration never share a commit" posture as
 #: `perception/optics.py`'s own provenance comments, so retuning it later
 #: never touches `estimate_speech_duration_s`'s mechanism. **Retires** once
-#: `AC-B6`'s real playback-stopped signal lands (`plans/configurable-
-#: constants/plan.md`'s "AA-B5 ordering") -- a declared end, not an
+#: `AC-B6`'s real playback-stopped signal lands -- a declared end, not an
 #: indefinite placeholder.
 SPEECH_RATE_WPS: Final[float] = tuning.real(
     "belief.callouts.SPEECH_RATE_WPS", 2.5, lo=0.5, hi=8.0, status="uncalibrated"
 )
 
 #: **Uncalibrated -- needs a live sortie.** Per-line synthesis/transport
-#: overhead, roughly the measured `say` latency from `plans/
-#: tts-voice-output/plan.md` Decision 2 -- see `SPEECH_RATE_WPS`'s own note
+#: overhead, roughly the measured `say` latency -- see `SPEECH_RATE_WPS`'s own note
 #: on why this is isolated as its own constant rather than folded into the
 #: words-per-second term.
 MIN_UTTERANCE_S: Final[float] = 0.6
@@ -525,15 +447,13 @@ CALLOUT_GROUP_CLOCK_SPAN_HOURS: Final[int] = 1
 #: to have here because a `(unit type word, range word)` bucket is tiny.
 CALLOUT_GROUP_MAX_SPAN_HOURS: Final[int] = 2
 
-#: The one line `docs/concept/threat-levels.md` will eventually replace,
-#: once coalition inference lands (plan, "Second-order effect"). Every
-#: candidate gets the same band today, so this key never actually
-#: discriminates between candidates yet -- it exists so `callout_priority`'s
+#: The one line `docs/concept/threat-levels.md` will eventually replace.
+#: Every candidate but `CONTACT_FIRING_SEEN` gets this band, so this key
+#: does not discriminate between them -- it exists so `callout_priority`'s
 #: tuple shape does not have to change when it does.
 _DEFAULT_THREAT_BAND: Final[int] = 0
 
-#: `plans/emitter-visibility/plan.md` Stage B (`BL-B73`) -- the plan's
-#: finding 2: `callout_priority` cannot derive a `CONTACT_FIRING_SEEN`
+#: `callout_priority` cannot derive a `CONTACT_FIRING_SEEN`
 #: candidate's urgency from `_DEFAULT_THREAT_BAND` the way it (eventually)
 #: will for a classification-derived band, because a `PRESENCE`-only
 #: contact (which a firing-bypass admission always is, detection-only,
@@ -546,7 +466,7 @@ _DEFAULT_THREAT_BAND: Final[int] = 0
 #: presence-only contact. Lower sorts first (`callout_priority`'s own
 #: "ascending... lowest tuple is the best candidate"), so both are
 #: negative -- strictly more urgent than `_DEFAULT_THREAT_BAND`'s `0`,
-#: which every other kind still uses unchanged. `_FIRING_TARGETS_OWNSHIP_
+#: which every other kind uses. `_FIRING_TARGETS_OWNSHIP_
 #: THREAT_BAND` is the more urgent of the two: *"taking fire"* is a
 #: direct, personal threat; *"something firing... far"* is situational
 #: awareness about a threat to someone or something else.
@@ -593,11 +513,11 @@ def callout_priority(
     candidate starving is the intended outcome, not a bug).
 
     **`CONTACT_FIRING_SEEN` gets its own `threat_band`, independently of
-    classification** (`plans/emitter-visibility/plan.md` Stage B, finding
-    2 -- `_FIRING_THREAT_BAND`/`_FIRING_TARGETS_OWNSHIP_THREAT_BAND`'s own
-    docstring has the full reasoning for why this cannot be derived from
+    classification** (`_FIRING_THREAT_BAND`/
+    `_FIRING_TARGETS_OWNSHIP_THREAT_BAND`'s own docstring has the full
+    reasoning for why this cannot be derived from
     `belief.threat.envelope_for`). This is the one kind-specific branch in
-    this function; every other kind still gets the flat
+    this function; every other kind gets the flat
     `_DEFAULT_THREAT_BAND` placeholder.
 
     `range_m` falls back to `math.inf` (sorts last, never first) when no
@@ -630,13 +550,12 @@ def callout_priority(
 def group_priority(
     member_facts: Sequence[dict[str, object]], now_sim: float
 ) -> tuple[int, int, float, float]:
-    """`callout_priority`'s group-level analogue (`plans/group-reporting/
-    plan.md`'s Stage 4 design, section 3) -- same tuple shape, so a `Group`
+    """`callout_priority`'s group-level analogue -- same tuple shape, so a `Group`
     candidate and an `Event` candidate sort in one shared list. `-attention_
     rank` uses the *highest* rank among `member_facts` -- any one watched/
     prioritised member elevates the whole group's line, matching `belief.
     speech.render_group_disclosure`'s own trailing `", watched"` clause,
-    which fires on the same "any member" test (user direction). `range_m`
+    which fires on the same "any member" test (user's rule). `range_m`
     is the nearest member's, the same convention `render_group_disclosure`/
     `render_group_report` both already use. `-now_sim` stands in for
     `-event.t_sim`: a group candidate has no event and no age -- it is read
@@ -666,8 +585,7 @@ def group_priority(
 
 def report_priority(facts: dict[str, object]) -> tuple[int, int, float]:
     """`callout_priority`'s facts-only sibling, for ordering a report's
-    groups (`plans/voice-command-completeness/plan.md` Decision 1b's
-    "Group ordering and the cap"): `(threat_band, -attention_rank,
+    groups: `(threat_band, -attention_rank,
     range_m)` -- the same first three keys, `-event.t_sim` dropped since a
     report has no event and "what is newest" has no meaning for a query of
     current belief. Ascending sort order, so the lowest tuple sorts first,
@@ -700,7 +618,7 @@ _ChainItem = TypeVar("_ChainItem")
 #: `CalloutScheduler.tick`'s one shared candidate type -- an `Event` (an
 #: ungrouped contact's own lifecycle/classification candidate) or a
 #: `belief.groups.Group` (a persisted associative belief's own disclosure
-#: candidate, Stage 4). Scored into one list via `callout_priority`/
+#: candidate). Scored into one list via `callout_priority`/
 #: `group_priority`'s identically-shaped tuples; `isinstance(candidate,
 #: Group)` at speak-time picks which render path applies.
 _Candidate = Event | Group
@@ -711,17 +629,10 @@ def _chain_by_clock(
 ) -> list[list[_ChainItem]]:
     """Single-link chaining of same-`(unit type word, range word)` members
     by clock position, capped at `CALLOUT_GROUP_MAX_SPAN_HOURS` total span
-    (see module docstring's "Aggregation" note and the plan's "Aggregation"
-    section). `members` is `(item, clock_position)` pairs already known to
-    share a bucket -- generic over `_ChainItem` (`plans/
-    voice-command-completeness/plan.md` Stage 2 extracted `group_facts`,
-    below, which chains raw `facts` dicts rather than `Event`s; this
-    function never reads anything `Event`-specific, so widening it to any
-    item type is a pure generalisation, not a behaviour change). `group_
-    facts` is this function's only caller now -- `group_candidates`, the
-    event-level wrapper that used to call it with `Event` members, was
-    retired in `plans/group-reporting/plan.md`'s Stage 4 (module
-    docstring's "Group disclosure now speaks for its members").
+    (see module docstring's `group_facts` note). `members` is
+    `(item, clock_position)` pairs already known to share a bucket --
+    generic over `_ChainItem`, since this function never reads anything
+    item-specific. `group_facts` is its only caller.
 
     Clock positions are circular (12 and 1 are adjacent), so this first
     finds the widest gap in the *sorted-by-value* set of distinct clock
@@ -783,19 +694,10 @@ def _chain_by_clock(
 def group_facts(
     facts_list: list[dict[str, object]],
 ) -> list[list[dict[str, object]]]:
-    """The bucket+chain merge rule (see module docstring's "Aggregation"
-    note), originally lifted out of `group_candidates` (`plans/
-    voice-command-completeness/plan.md` Stage 2) to a purely facts-level
-    function -- the grouping decision has never needed anything but
-    `belief.tools.describe_contact` facts; only the event->facts lookup
-    that used to precede it was event-specific. `group_candidates` itself
-    was retired in `plans/group-reporting/plan.md`'s Stage 4 (module
-    docstring's "Group disclosure now speaks for its members") once a real
-    `belief.groups.Group` took over the event-level case this function used
-    to be called for; `crew_console.CrewConsole._handle_report`'s own
-    residual bucketing of contacts with no `Group` (report has no events to
-    look facts up from -- it already holds a facts list) is this function's
-    sole caller now.
+    """The bucket+chain merge rule, over `belief.tools.describe_contact`
+    facts only. `crew_console.CrewConsole._handle_report`'s own residual
+    bucketing of contacts with no `Group` (a report already holds a facts
+    list) is this function's sole caller.
 
     A facts dict with no `relative_now` (no `EnrichmentContext` supplied,
     or -- for a report's own pre-filtered list -- unreachable in practice
@@ -838,17 +740,15 @@ def _is_merge_echo_of_earlier_contact(
     not-`lost`, plausibly-same contact already in `store` -- the one
     condition shared, character for character, by `_render_event`'s own
     `CONTACT_DETECTED` suppression branch and
-    `CalloutScheduler._already_reported_member_ids`'s branch 2 (`plans/
-    redundant-group-disclosure/plan.md`, review item 1). Factored out here
-    so the two call sites can never drift apart silently: `_render_event`
+    `CalloutScheduler._already_reported_member_ids`'s branch 2. Factored
+    out here so the two call sites can never drift apart silently: `_render_event`
     asks this of its own candidate event's contact; `_already_reported_
     member_ids` asks it of a member reached by iterating a group's
     membership with no event in hand -- both questions are "does an
     earlier, live, plausibly-same contact already account for this one,"
     answered the same way regardless of which caller is asking.
 
-    **`plans/expected-area-look/plan.md` Stage 3a**: a pair the store has
-    already told apart (`ContactStore.record_believed_distinct`, an
+    A pair the store has already told apart (`ContactStore.record_believed_distinct`, an
     expected-area check's own "different" verdict) is excluded here --
     `is_believed_distinct` is checked first, so that verdict is never
     silently reversed by this suppression on some later poll."""
@@ -871,27 +771,25 @@ class CalloutScheduler:
 
     busy_until_sim: float = 0.0
     _consumed: set[str] = field(default_factory=set, repr=False)
-    #: `plans/watch-reporting/plan.md` Decision 3's fifth suppression
-    #: mechanism -- per-contact sim time a watched-only kind (`_WATCHED_
+    #: Per-contact sim time a watched-only kind (`_WATCHED_
     #: ONLY_KINDS`) was last actually spoken, keyed by `contact_id`, read
     #: against `WATCH_REPORT_MIN_GAP_S` in `tick` below. Absent-not-null:
     #: no entry means "never spoken yet."
     _last_spoken_sim: dict[str, float] = field(default_factory=dict, repr=False)
-    #: BL-B12: the verdict last told for each reported group (by group id)
-    #: or lone contact (by contact id) -- `None` when it was reported with
-    #: no verdict. A later different verdict is told once as an update
-    #: (U6); one that is lost is not announced.
+    #: The IFF verdict last told for each reported group (by group id) or
+    #: lone contact (by contact id) -- `None` when it was reported with no
+    #: verdict. A later different verdict is told once as an update; one
+    #: that is lost is not announced.
     _told_iff: dict[str, tuple[str, str] | None] = field(
         default_factory=dict, repr=False
     )
-    #: BL-B12 Stage 8: for each group (by group id) or lone contact the
-    #: pilot set a side for, the `(pilot side, contrary cue)` last told as
-    #: a "check identification" line -- told once per pair (Q3).
+    #: For each group (by group id) or lone contact the pilot set a side
+    #: for, the `(pilot side, contrary cue)` last told as a "check
+    #: identification" line -- told once per pair.
     _told_contradiction: dict[str, tuple[str, str]] = field(
         default_factory=dict, repr=False
     )
-    #: `plans/group-reporting/plan.md` Stage 1 -- per-contact rendered-
-    #: signature gating for `CONTACT_DETECTED`/`CONTACT_REACQUIRED`
+    #: Per-contact rendered-signature gating for `CONTACT_DETECTED`/`CONTACT_REACQUIRED`
     #: (see `_render_event`'s singleton branch): the exact text `render_
     #: contact_report` last actually produced for this contact, keyed by
     #: `contact_id`. A candidate whose freshly rendered text is
@@ -899,11 +797,11 @@ class CalloutScheduler:
     #: classification, or a re-detection at the same rounded range/clock,
     #: both read as "unchanged" under this check, since both produce the
     #: same rendered text. Absent-not-null: no entry means "never spoken
-    #: yet," never `None`. Since Stage 4 (module docstring), a grouped
-    #: contact's own `CONTACT_DETECTED`/`CONTACT_REACQUIRED` never reaches
-    #: this check at all -- it only ever sees an ungrouped contact now.
+    #: yet," never `None`. A grouped contact's own `CONTACT_DETECTED`/
+    #: `CONTACT_REACQUIRED` never reaches this check at all -- it only ever
+    #: sees an ungrouped contact.
     _last_spoken_signature: dict[str, str] = field(default_factory=dict, repr=False)
-    #: `[[BL-B102]]` -- the subject of the last line `tick` actually
+    #: The subject of the last line `tick` actually
     #: returned non-empty, for `CrewConsole.drain_events` to pass to
     #: `_print` as `mentions`. Set at every `tick` return (`None` when
     #: nothing was spoken), not left stale from a previous call -- a
@@ -920,18 +818,16 @@ class CalloutScheduler:
         playback on the real audio path, so this scheduler must reset its
         own occupancy to the urgent line's own duration rather than
         continuing to believe a routine line the audio layer has already
-        destroyed is still playing (plan, "The urgent path")."""
+        destroyed is still playing."""
         self.busy_until_sim = now_sim + estimate_speech_duration_s(text)
 
     def note_reply(self, now_sim: float, text: str) -> None:
         """A reply (a command readback or a report, anything spoken from
-        `CrewConsole._print`'s non-urgent path) just claimed the channel --
-        `plans/voice-command-completeness/plan.md` Decision 2's fix for a
-        real latent defect: every command readback has been unbudgeted
-        since readbacks existed, so a routine callout could queue
+        `CrewConsole._print`'s non-urgent path) just claimed the channel.
+        Every reply is budgeted, so a routine callout never queues
         immediately behind one instead of waiting for it to finish. Reports
         are what makes this audible (a report can be several groups long),
-        but the fix belongs to every reply, not only reports.
+        but it holds for every reply, not only reports.
 
         **Extends, never preempts** (`max`, not assignment) -- a reply is
         an answer, not an alarm; clobbering an in-flight callout's own
@@ -952,8 +848,7 @@ class CalloutScheduler:
     ) -> frozenset[str]:
         """Which of a group's current `member_contact_ids` already had
         their own content reach the pilot, for `render_group_disclosure`'s
-        `already_reported_contact_ids` gate (`plans/
-        redundant-group-disclosure/plan.md`) -- computed here, not stored
+        `already_reported_contact_ids` gate -- computed here, not stored
         on `Contact` or `Group`, because the fact being asked is "what has
         this scheduler actually said," which only this scheduler's own
         `_last_spoken_signature` plus the store's contact graph can answer.
@@ -997,28 +892,20 @@ class CalloutScheduler:
         """Renders one event candidate and acknowledges it. Returns `None`
         without acknowledging anything if its contact has vanished since
         scoring -- the caller then consumes this candidate's id and tries
-        the next one (plan, step 5: "If the render returns `None` ...
-        consume and try the next candidate").
+        the next one.
 
-        Takes a single `Event`, never a list -- `plans/group-reporting/
-        plan.md`'s Stage 4 design retired `group_candidates`, the only
-        source of a multi-`Event` candidate, so the multi-member branch
-        this function used to have (`render_group_report` over several
-        events) is dead code once nothing constructs that shape anymore;
-        deleted here rather than left unreachable. Renamed from `_render_
-        group` in the same change -- that name, for a `list[Event]`, would
-        collide with `belief.groups.Group` now that this module scores
-        real `Group` candidates too (see `tick` below)."""
+        Takes a single `Event`, never a list -- a group is a real
+        `belief.groups.Group` candidate with its own render path (see
+        `tick` below)."""
         if event.kind in (CONTACT_DETECTED, CONTACT_REACQUIRED):
-            # `plans/group-reporting/plan.md` Stage 1: suppress a
-            # scheduled contact-report callout whose rendered text is
+            # Suppress a scheduled contact-report callout whose rendered text is
             # unchanged from the last one actually spoken for this
             # contact -- computed *before* calling `route_event` (which
             # auto-acknowledges on success), so a suppressed duplicate is
             # left unacknowledged, same "lost, not deferred" treatment
             # `tick` already gives an expired or vanished candidate. Only
-            # ever reached for an ungrouped contact since Stage 4 -- a
-            # grouped one is filtered out of `live` before this is called.
+            # ever reached for an ungrouped contact -- a grouped one is
+            # filtered out of `live` before this is called.
             candidate = render_contact_report(
                 store, event.contact_id, now_sim, enrichment
             )
@@ -1027,8 +914,7 @@ class CalloutScheduler:
             if self._last_spoken_signature.get(event.contact_id) == candidate.text:
                 return None
         if event.kind == CONTACT_DETECTED:
-            # `plans/contact-report-flood/plan.md` Stage 1 -- merge-echo
-            # suppression. Scoped to `CONTACT_DETECTED` only, never
+            # Merge-echo suppression. Scoped to `CONTACT_DETECTED` only, never
             # `CONTACT_REACQUIRED`: that kind only ever fires for a contact
             # id that already existed and had gone `lost`
             # (`belief.events.lifecycle_event_kind`), which is exactly "the
@@ -1042,17 +928,12 @@ class CalloutScheduler:
             # founded in the very same poll is a simultaneous, independent
             # sighting, never a merge echo of an abandoned identity (the
             # mechanism this check exists for always has the abandoned
-            # identity surviving from an *earlier* poll). Discovered
-            # against the real sortie-1004 snapshot (`plans/
-            # contact-report-flood/implementation.md`): without this,
+            # identity surviving from an *earlier* poll). Without this,
             # several genuinely distinct, genuinely simultaneous foundings
             # that are mutually close (a common real scene -- several
             # vehicles entering view in the same scan poll) see each other
             # as live peers and mutually suppress, producing *zero* spoken
-            # lines for the whole cluster -- worse than the flood this fix
-            # exists to reduce, and a direct violation of this plan's own
-            # "at most 2, not 6" acceptance bound on its own named
-            # six-vehicle example.
+            # lines for the whole cluster.
             if this_contact is not None and _is_merge_echo_of_earlier_contact(
                 this_contact, store, now_sim
             ):
@@ -1067,13 +948,13 @@ class CalloutScheduler:
     def _iff_update(
         self, store: ContactStore, now_sim: float, enrichment: EnrichmentContext | None
     ) -> str | None:
-        """BL-B12 Stage 6: the first reported group or lone contact whose
-        verdict now differs from the one told, as *"Update, <what> <where>
-        is <IFF>."*. Enemy and hostile are one verdict here (Q4: nothing is
-        said on enemy/hostile transitions), and a change to a hostile
-        verdict is not said either: it came from firing, and the firing
-        report was the announcement (Amendment 3; round 11, 3: *"firing
-        report only"*)."""
+        """The first reported group or lone contact whose IFF verdict now
+        differs from the one told, as *"Update, <what> <where> is
+        <IFF>."*. Enemy and hostile are one verdict here (user's rule:
+        nothing is said on enemy/hostile transitions), and a change to a
+        hostile verdict is not said either: it came from firing, and the
+        firing report was the announcement (user's rule: *"firing report
+        only"*)."""
         if enrichment is None or not self._told_iff:
             return None
         groups = {group.id: group for group in store.groups}
@@ -1090,9 +971,8 @@ class CalloutScheduler:
                 continue
             member_iff = enrichment.iff_facts.get(member_ids[0], {})
             if member_iff.get("pilot_set") is True or member_iff.get("hostile") is True:
-                # The pilot's own side: the readback was the announcement
-                # (plan's Co-moving Fields, `pilot_set` row); hostile: the
-                # firing report was.
+                # The pilot's own side: the readback was the announcement;
+                # hostile: the firing report was.
                 self._told_iff[key] = current
                 continue
             nearest = _nearest_member_facts(store, member_ids, now_sim, enrichment)
@@ -1106,8 +986,8 @@ class CalloutScheduler:
     def _iff_contradiction(
         self, store: ContactStore, now_sim: float, enrichment: EnrichmentContext | None
     ) -> str | None:
-        """BL-B12 Stage 8 (Q3: *"yes"* to "a pilot-set verdict sticks;
-        Petrovich only says when he sees something against it"): the first
+        """A pilot-set verdict sticks; Petrovich only says when he sees
+        something against it (user's rule): the first
         pilot-set group or contact whose own cues now say otherwise, told
         once as *"Check identification, <what> <where> looks <IFF>."*; the
         pilot's side is unchanged."""
@@ -1158,29 +1038,25 @@ class CalloutScheduler:
         hold_routine: bool = False,
     ) -> list[str]:
         """Speak at most one thing, chosen fresh from current belief. See
-        module docstring for the full algorithm; this is `plans/
-        group-reporting/plan.md`'s Stage 4 design, section 4, "`tick`'s
-        shape, end to end" -- two candidate sources (`store.
+        module docstring for the full algorithm -- two candidate sources (`store.
         unacknowledged_events`, `store.groups`) feeding one shared priority
         sort, no `Event` ever minted for a group's own trigger.
 
-        `attack_run_target_contact_id` (`plans/attack-run/plan.md`
-        Decision 5) narrowly suppresses `_WATCHED_ONLY_KINDS` for that one
+        `attack_run_target_contact_id` narrowly suppresses `_WATCHED_ONLY_KINDS` for that one
         contact id -- see the check inside the main loop below for why.
         `None` (the default, every caller but `CrewConsole.drain_events`)
         is a true no-op: this push-path push method has no other reason
         to know an attack run exists.
 
-        `hold_routine` (`[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md`
-        Stage 3, "Silence while the missile flies") defers every candidate
-        -- both event-sourced and group disclosure -- except the one
-        pass-through kind the run allows through: `CONTACT_FIRING_SEEN`
-        with `targets_ownship` ("Taking fire"), the only threat the user's
-        round-seven/-eight answers let reach him while he is looking
-        through the sight. `CONTACT_ENGAGEMENT_CHANGED` ("Danger
-        <unit>") is deliberately **not** in that set -- round 8, N2:
-        *"focus is on guidance during missile flight. Drop the danger
-        callout."* -- so it is held like every other routine kind, not
+        `hold_routine` (`[[BL-B67]]`, silence while the missile flies)
+        defers every candidate -- both event-sourced and group disclosure
+        -- except the one pass-through kind the run allows through:
+        `CONTACT_FIRING_SEEN` with `targets_ownship` ("Taking fire"), the
+        only threat that reaches the player while looking through the
+        sight (user's rule). `CONTACT_ENGAGEMENT_CHANGED` ("Danger <unit>")
+        is deliberately **not** in that set -- user's rule: *"focus is on
+        guidance during missile flight. Drop the danger callout."* -- so it
+        is held like every other routine kind, not
         exempted a second time the way `_OBSERVABILITY_EXEMPT_KINDS`
         exempts it from the no-omniscience gate above. Held candidates are
         **deferred, not consumed** (skipped without touching `self.
@@ -1189,9 +1065,8 @@ class CalloutScheduler:
         speak *yet*), so they are re-evaluated and re-rendered against
         *current* belief the first tick `hold_routine` is `False` again --
         never a stale, pre-rendered line from before the missile launched.
-        `False` (the default, every caller but `[[BL-B67]]`'s eventual
-        `body.py` wiring, Stage 7) is a true no-op -- this module has no
-        other reason to know an ATGM run exists."""
+        `False` (the default) is a true no-op -- this module has no other
+        reason to know an ATGM run exists."""
         self.last_spoken_mention = None
         if now_sim < self.busy_until_sim:
             return []
@@ -1211,17 +1086,16 @@ class CalloutScheduler:
             if event.kind not in _TEMPLATED_KINDS or event.id in self._consumed:
                 continue
             if store.callout_held(event.contact_id):
-                # `plans/expected-area-look/plan.md` Stage 3a -- "the hold
-                # check sits before `CALLOUT_MAX_AGE_S` and defers without
-                # consuming" (`ContactStore.callout_held`'s own docstring).
-                # Placed first, ahead of every other gate below: while B
+                # The hold check sits before `CALLOUT_MAX_AGE_S` and defers
+                # without consuming (`ContactStore.callout_held`'s own
+                # docstring). Placed first, ahead of every other gate below: while B
                 # is held, nothing about it should speak yet, including
                 # the merge-echo suppression further down in `_render_
                 # event` -- this is what keeps an echo-kind-held B from
                 # being silently, permanently consumed as an echo before
-                # the check has had a chance to say "different" (plan's
-                # "while held" bullet, "a held echo-kind B is not
-                # consumed as an echo"). Deferred, not lost: re-evaluated
+                # the check has had a chance to say "different" (a held
+                # echo-kind B is not consumed as an echo). Deferred, not
+                # lost: re-evaluated
                 # every tick until the check releases it.
                 continue
             if (
@@ -1234,22 +1108,20 @@ class CalloutScheduler:
             ):
                 # Spoken for by the group's own disclosure line instead --
                 # skip without consuming, same "not yet" treatment
-                # `_WATCHED_ONLY_KINDS`'s not-watched-yet case gets below
-                # (Stage 4 design, section 1).
+                # `_WATCHED_ONLY_KINDS`'s not-watched-yet case gets below.
                 continue
             if event.kind in _WATCHED_ONLY_KINDS:
                 if event.contact_id == attack_run_target_contact_id:
-                    # `plans/attack-run/plan.md` Decision 5 -- the gate
-                    # that stops the struck range countdown (and every
+                    # The gate that stops the struck range countdown (and every
                     # other watched-only kind) from returning about the
                     # contact the alignment channel is already narrating.
                     # Raising the attack-run target to `"priority"`
                     # attention enrols it in `_WATCHED_ONLY_KINDS` by the
                     # same mechanism every other watched contact uses --
                     # without this check it would speak *"getting
-                    # closer"* mid-run, which is exactly the range
-                    # countdown §1 struck, reintroduced through the back
-                    # door. Narrow to this one contact id: routine
+                    # closer"* mid-run, the range countdown the attack run
+                    # deliberately does not speak (user's rule), back
+                    # through the back door. Narrow to this one contact id: routine
                     # reporting about every other contact (including this
                     # one's own group-mates) continues unchanged -- an
                     # attack run must not blind the intercom to a SAM.
@@ -1270,20 +1142,19 @@ class CalloutScheduler:
                         # the same rule the `CONTACT_DETECTED`/`CONTACT_
                         # REACQUIRED` branch above already applies to a
                         # grouped contact, extended to the watched-only
-                        # kinds (performance review 2026-10-05, finding 1).
-                        # Group members are co-located *by definition*, so
-                        # they cross the same whole-kilometre mark and
-                        # change motion state in the same poll; before
-                        # this, watching a group turned one event stream
-                        # into N, each costing two `describe_contact`
-                        # calls per tick (~51 ms of `describe_position`
-                        # apiece, cache-missing by construction for a
-                        # re-observed contact) and each re-described every
-                        # non-busy tick for up to `CALLOUT_MAX_AGE_S`,
-                        # because `tick` speaks one candidate without
-                        # consuming the losers. Measured at 8 members:
-                        # ~820 ms added to one tick against a 330 ms
-                        # median poll.
+                        # kinds. Group members are co-located *by
+                        # definition*, so they cross the same
+                        # whole-kilometre mark and change motion state in
+                        # the same poll; otherwise watching a group turns
+                        # one event stream into N, each costing two
+                        # `describe_contact` calls per tick (~51 ms of
+                        # `describe_position` apiece, cache-missing by
+                        # construction for a re-observed contact) and each
+                        # re-described every non-busy tick for up to
+                        # `CALLOUT_MAX_AGE_S`, because `tick` speaks one
+                        # candidate without consuming the losers. Measured
+                        # at 8 members: ~820 ms added to one tick against
+                        # a 330 ms median poll.
                         #
                         # `_consumed`, not a bare `continue`: **lost, not
                         # deferred**, the same treatment `WATCH_REPORT_
@@ -1310,8 +1181,8 @@ class CalloutScheduler:
                 ):
                     self._consumed.add(event.id)
                     continue
-            # `plans/expected-area-look/plan.md` Stage 3a -- "a released
-            # contact's events age from `max(t_sim, released_sim)`": a
+            # A released contact's events age from
+            # `max(t_sim, released_sim)`: a
             # contact held, then released, must not have its own
             # original `event.t_sim` (from before the hold started)
             # counted as elapsed age against it the instant it is let go
@@ -1331,13 +1202,9 @@ class CalloutScheduler:
             if now_sim - age_anchor_sim > CALLOUT_MAX_AGE_S:
                 self._consumed.add(event.id)
                 continue
-            # `plans/callout-observability-gate/debug.md` -- the
-            # no-omniscience invariant applied to every spoken kind, not
-            # only the two `plans/sortie-2026-09-26-fixes/plan.md` Stage 1
-            # wired at emission. `CONTACT_CLASSIFICATION_CHANGED` passes
-            # through neither gated block, and the 2026-10-05 sortie spoke
-            # it at 6 and 7 o'clock -- body azimuths of 180 and 150
-            # degrees, both past `_CO_PILOT_MASK.rear_cutoff_deg`'s 130.
+            # The no-omniscience invariant applied to every spoken kind:
+            # no classification at 6 or 7 o'clock (body azimuths past
+            # `_CO_PILOT_MASK.rear_cutoff_deg`'s 130 degrees).
             #
             # **Skipped without consuming -- deferred, not lost.** Unlike
             # `WATCH_REPORT_MIN_GAP_S` above, there is nothing stale about
@@ -1349,19 +1216,11 @@ class CalloutScheduler:
             # check for exactly that reason -- ahead of it, a permanently
             # astern contact's event would never be consumed at all.
             #
-            # **Breadth: this gates seven of `_TEMPLATED_KINDS`' eight
-            # kinds.** Three are newly gated here -- `CONTACT_
-            # CLASSIFICATION_CHANGED` (the measured defect) and `CONTACT_
-            # DETECTED`/`CONTACT_REACQUIRED` -- two, `CONTACT_MOTION_
-            # CHANGED` and `CONTACT_RANGE_CROSSED`, were already gated at
-            # emission and are gated here too, and two more, `CONTACT_
-            # RELOCATED`/`CONTACT_ABSENT` (`plans/expected-area-look/
-            # plan.md`, `BL-B111`), join ungated at emission. The eighth,
-            # `CONTACT_ENGAGEMENT_CHANGED`, is exempt in its *entering*
-            # transition only (`engaged is True`; decided in the review
-            # loop, 2026-10-06, narrowed by the security deep analysis the
-            # same day) -- see `_OBSERVABILITY_EXEMPT_KINDS` for the full
-            # reasoning and the bar a further member would have to clear.
+            # **Breadth: this gates every member of `_TEMPLATED_KINDS`**
+            # except `CONTACT_ENGAGEMENT_CHANGED`'s *entering* transition
+            # (`engaged is True`) -- see `_OBSERVABILITY_EXEMPT_KINDS` for
+            # the full reasoning and the bar a further member would have to
+            # clear.
             # The gate discriminates on the *contact*, not on the kind, so
             # every templated kind is in scope unless that set says
             # otherwise.
@@ -1383,11 +1242,11 @@ class CalloutScheduler:
             # those two kinds. The behaviour is right either way -- he
             # genuinely cannot see it. One total gate at the one choke
             # point beats a per-kind list that the next new kind silently
-            # fails to join, which is the whole shape of this defect.
+            # fails to join.
             #
-            # **The exemption is per-*transition*, not per-kind** (security
-            # deep analysis, 2026-10-06, Finding 1 -- see `_OBSERVABILITY_
-            # EXEMPT_KINDS`' bar, whose property (1) is what narrows it).
+            # **The exemption is per-*transition*, not per-kind** (see
+            # `_OBSERVABILITY_EXEMPT_KINDS`' bar, whose property (1) is
+            # what narrows it).
             # `CONTACT_ENGAGEMENT_CHANGED` renders two opposite lines
             # (`belief.speech`): `engaged=True` is *"Danger, ..."*, the
             # threat cue the pilot needs in order to evade, and
@@ -1396,13 +1255,12 @@ class CalloutScheduler:
             # which is a comfort, not a threat cue. So the leaving
             # transition fails property (1) and is gated like everything
             # else, deferred and retired by `CALLOUT_MAX_AGE_S` if the
-            # bearing never comes back. Reachable, and the reason this is
-            # not hypothetical: a watched ZU-23-3 identified while visible
-            # speaks its danger call, the pilot egresses, the grace window
-            # lapses astern, and range then opens past `ENGAGEMENT_LEAVING_
-            # HYSTERESIS` -- an unprompted classification-and-position line
-            # about something the cockpit mask says he cannot see, i.e. the
-            # very defect this gate exists to fix, surviving in one case.
+            # bearing never comes back. Reachable: a watched ZU-23-3
+            # identified while visible speaks its danger call, the pilot
+            # egresses, the grace window lapses astern, and range then
+            # opens past `ENGAGEMENT_LEAVING_HYSTERESIS` -- without the
+            # gate, an unprompted classification-and-position line about
+            # something the cockpit mask says he cannot see.
             contact = store.contact(event.contact_id)
             exempt = event.kind in _OBSERVABILITY_EXEMPT_KINDS and event.engaged is True
             if (
@@ -1414,7 +1272,7 @@ class CalloutScheduler:
             if hold_routine and not (
                 event.kind == CONTACT_FIRING_SEEN and event.targets_ownship
             ):
-                # `[[BL-B67]]` Stage 3's in-flight hold -- see `tick`'s own
+                # `[[BL-B67]]`'s in-flight hold -- see `tick`'s own
                 # docstring for the pass-through set and why it is exactly
                 # this one kind/flag combination. Skipped, not consumed:
                 # the candidate is still live next tick, whether that
@@ -1434,20 +1292,18 @@ class CalloutScheduler:
 
         for belief_group in store.groups:
             if hold_routine:
-                # `[[BL-B67]]` Stage 3 -- group disclosure has no
+                # `[[BL-B67]]` -- group disclosure has no
                 # pass-through member (the one exempt kind, `CONTACT_
                 # FIRING_SEEN`/`targets_ownship`, is never a group-level
                 # candidate), so every group is held, unconditionally,
                 # the same "skip, don't consume" deferral the event loop
                 # above gives its own held candidates.
                 continue
-            # `plans/callout-observability-gate/debug.md` -- the same
-            # no-omniscience gate the event loop above applies, for the one
-            # candidate source that mints no `Event` at all and so could
-            # never have been reached by a gate placed at emission. The
-            # 2026-10-05 sortie's *"A couple of contacts, 5 o'clock, 2.5
-            # kilometres."* and *"Group, 5 o'clock, 4 kilometres."* are
-            # both this path, at a 150-degree body azimuth.
+            # The same no-omniscience gate the event loop above applies,
+            # for the one candidate source that mints no `Event` at all and
+            # so could never be reached by a gate placed at emission (no
+            # *"Group, 5 o'clock, 4 kilometres."* at a 150-degree body
+            # azimuth).
             #
             # **Any one member observable is enough**, not all of them: a
             # group straddling the cutoff is a group Petrovich can
@@ -1481,19 +1337,17 @@ class CalloutScheduler:
             if speech is None:
                 continue
             # Compared by *content*, not the full rendered line -- a pure
-            # range/clock drift must not count as "something changed"
-            # (`plans/group-undermerging/debug.md`'s second finding: the
-            # user flying away from an already-fully-reported group heard
-            # its entire composition re-spoken every ~500 m of opening
-            # range). `OutgoingSpeech.content_signature` is `None` only
+            # range/clock drift must not count as "something changed" (or
+            # flying away from an already-fully-reported group re-speaks
+            # its entire composition every ~500 m of opening range).
+            # `OutgoingSpeech.content_signature` is `None` only
             # for templates that never needed this distinction;
             # `render_group_disclosure` always sets it.
             content_signature = speech.content_signature
             assert content_signature is not None
             if content_signature == belief_group.last_spoken_signature:
                 # Nothing changed since this group last spoke -- silent,
-                # not a candidate this tick at all (Stage 4 design,
-                # section 4, step 2).
+                # not a candidate this tick at all.
                 continue
             scored.append((group_priority(member_facts, now_sim), belief_group))
 
@@ -1507,8 +1361,7 @@ class CalloutScheduler:
             if isinstance(candidate, Group):
                 # Re-render fresh at the instant of speaking, not the
                 # scoring-time text -- the same "nothing exists ahead of
-                # being spoken" invariant every other candidate gets
-                # (Stage 4 design, section 4, step 4).
+                # being spoken" invariant every other candidate gets.
                 already_reported = self._already_reported_member_ids(
                     store, candidate.member_contact_ids, now_sim
                 )
@@ -1562,7 +1415,7 @@ class CalloutScheduler:
                 self._told_iff[candidate.id] = _iff_key(
                     enrichment, next(iter(candidate.member_contact_ids), None)
                 )
-                # `[[BL-B102]]` -- the group itself is the subject, not
+                # The group itself is the subject, not
                 # any one member; `resolve_referent`'s own group-reduction
                 # step is what turns this into a single contact id later.
                 self.last_spoken_mention = Mention(
@@ -1580,9 +1433,8 @@ class CalloutScheduler:
                         enrichment, candidate.contact_id
                     )
                 if candidate.kind == CONTACT_REACQUIRED:
-                    # `plans/expected-area-look/plan.md` Stage 3b --
-                    # "Suppress RELOCATED when REACQUIRED is spoken in
-                    # the same tick": a merge that reacquires a lost A
+                    # Suppress RELOCATED when REACQUIRED is spoken in the
+                    # same tick: a merge that reacquires a lost A
                     # already states its place (`CONTACT_REACQUIRED`'s
                     # own positional-callout text), so a pending
                     # `CONTACT_RELOCATED` for that same contact would be

@@ -730,12 +730,12 @@ MISSION_CLOCK_MAX_AGE_S = 5.0
 SIGHT_FULL_DARK_SUN_ELEV_DEG = -12.0
 
 [perception.naked_eye_source]
-# `plans/attack-run-sortie-fixes/plan.md` (BL-B70 §9) -- how stale the attack-run target's own live LOS verdict may be before `belief.attack_run._no_look_cause` treats it as no verdict at all (`"unknown"`, fail-open) rather than a real `"obstructed"` call; a *smaller* value here is the dangerous direction, since it starts discarding genuinely fresh verdicts and reporting `"unknown"` instead.
+# How stale the attack-run target's own live LOS verdict may be before `belief.attack_run._no_look_cause` treats it as no verdict at all (`"unknown"`, fail-open) rather than a real `"obstructed"` call; a *smaller* value here is the dangerous direction, since it starts discarding genuinely fresh verdicts and reporting `"unknown"` instead.
 # status: agreed-guess | range: 0.5 .. 3.0
 # source: perception/naked_eye_source.py:ATTACK_TARGET_LOS_MAX_AGE_S
 ATTACK_TARGET_LOS_MAX_AGE_S = 1.5
 
-# `plans/emitter-visibility/plan.md` Stage B (`BL-B73`) -- the maximum age, in sim seconds, a `GET /firing/latest` snapshot's own `dcs_model_time_s` may be before its join onto this poll's world-objects snapshot is discarded (same shape/reasoning as `LOS_MAX_AGE_S` above).
+# The maximum age, in sim seconds, a `GET /firing/latest` snapshot's own `dcs_model_time_s` may be before its join onto this poll's world-objects snapshot is discarded (same shape/reasoning as `LOS_MAX_AGE_S` above).
 # status: judgement | range: 1.0 .. 15.0
 # source: perception/naked_eye_source.py:FIRING_MAX_AGE_S
 FIRING_MAX_AGE_S = 3.0

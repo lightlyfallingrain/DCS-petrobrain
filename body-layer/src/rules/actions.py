@@ -1,29 +1,26 @@
-"""The allowlisted action registry (`plans/speech-rules/plan.md` D5) --
-what a rule handler may actually *do*, as opposed to what it may *say*
-(`engine.py`'s `say`/`unable`/`digits`). One namespace table per action
-family (`flight`, `effector`, later `weapons`/`marks`/...), each action an
-explicit name with a bounded, typed parameter list -- the same shape
-`belief.tool_api.BrainTool`/`ParamSpec` already use for the brain's own
-tool surface (D5: "reuses `BrainTool`'s shape: name, typed `ParamSpec`, an
-invoke over a body-bound context, and validation in Python of every value
-Lua passes in"), not reused directly (`TOOL_SET`/`BRAIN_TOOLS` are
+"""The allowlisted action registry -- what a rule handler may actually
+*do*, as opposed to what it may *say* (`engine.py`'s `say`/`unable`/
+`digits`). One namespace table per action family (`flight`, `effector`,
+`mark`, `waypoint`, ...), each action an explicit name with a bounded,
+typed parameter list -- the same shape `belief.tool_api.BrainTool`/
+`ParamSpec` use for the brain's own tool surface (name, typed `ParamSpec`,
+an invoke over a body-bound context, and validation in Python of every
+value Lua passes in), not reused directly (`TOOL_SET`/`BRAIN_TOOLS` are
 read-only brain-facing queries returning `{facts, summary,
 phrasing_hints}`; actions have small, effecting results and no brain
 caller at all).
 
 **Every value Lua passes in is validated here, in Python, before the
 underlying method ever sees it** -- type and bounds, mirroring
-`brain_reply.validate_tool_call`'s posture for the same reason (security
-memory `project_ai_pilot_goal_lua_dispatch_missing_validation`): a rule
+`brain_reply.validate_tool_call`'s posture for the same reason: a rule
 file is trusted enough to run (`[[BL-17]]`'s own sandbox is what bounds
 what it can reach), but never trusted enough to hand a value straight to
 a method that assumes its caller already checked it.
 
-An action's own body is extracted from the pre-rules Python handler it
-replaces (`CrewConsole.increment_ai_heading`, from `_handle_turn_heading_
-relative`) rather than duplicated -- so a future brain- or confirm-band-
-driven path, if one is ever added here, calls the exact same code a rule
-does."""
+An action's own body is the `CrewConsole` method a handler would call
+(`CrewConsole.increment_ai_heading`, say) rather than a duplicate -- so a
+future brain- or confirm-band-driven path, if one is ever added here,
+calls the exact same code a rule does."""
 
 from __future__ import annotations
 
@@ -46,15 +43,11 @@ if TYPE_CHECKING:
 #: `engine.py`'s `say()` enforces on every line spoken through *that*
 #: path (`_SinkHolder.say`); declared here, and imported by `engine.py`,
 #: rather than duplicated there, because `engine.py` already imports from
-#: this module (D5) and the reverse import would cycle. Stage 3d review
-#: Required Fix 3 (`plans/speech-rules/review-stage3d.md`): the plan's
-#: own D20 text promised `says` is "a free-text, length-capped string
-#: (the same cap `say()` already enforces)," but nothing enforced it
-#: until this fix.
+#: this module and the reverse import would cycle.
 MAX_SAY_LEN: Final[int] = 500
 
-#: One row of a Lua-built effector table as it crosses into `body.py`
-#: (`plans/lua-trigger-rules/plan.md`): `(effector, value, says)` for a
+#: One row of a Lua-built effector table as it crosses into `body.py`:
+#: `(effector, value, says)` for a
 #: switch row, a bare number of seconds for a wait row. Plain values, so
 #: `rules/` never imports `belief.effector_sequences`' row types.
 TableRowSpec = tuple[str, str, str] | float
@@ -62,7 +55,7 @@ TableRowSpec = tuple[str, str, str] | float
 #: Input limits for a Lua-built table -- a rule-file error past them, not
 #: behaviour tuning. The `.md` format bounds both only below (>= 0); the
 #: upper bounds are a first cut so one table cannot hold the serial queue
-#: (U4) for minutes: the longest shipped wait is 0.5 s and the largest
+#: for minutes: the longest shipped wait is 0.5 s and the largest
 #: shipped step delay is the 1.0 s default.
 TABLE_WAIT_MAX_S: Final[float] = 60.0
 TABLE_STEP_DELAY_MAX_S: Final[float] = 10.0
@@ -75,8 +68,7 @@ _COORD_LIMIT_M: Final[int] = 2_000_000
 
 @dataclass(frozen=True)
 class MarkActionOps:
-    """`plans/set-mark/plan.md` Stage 2 -- the closures `MARK_ACTIONS`
-    call, built once in `body.py` over the live `MissionMemory`/
+    """The closures `MARK_ACTIONS` call, built once in `body.py` over the live `MissionMemory`/
     `ConsolePerceptionRunner` (same "closure built in `body.py`, held on
     `ActionContext`" shape `request_effector_write` already uses, for the
     same import-direction reason -- see `ActionContext.mark_ops`'s own
@@ -88,8 +80,7 @@ class MarkActionOps:
 
     here: Callable[[], dict[str, object]]
     target: Callable[[], dict[str, object]]
-    #: `plans/set-mark/plan.md` Stage 5 -- "mark it"/"mark that"
-    #: (`[[BL-B102]]`'s referent form, injected onto this same token by
+    #: "Mark it"/"mark that" (the referent form, injected onto this same token by
     #: `audio-adapter`'s `command_matcher._parse_mark_slots` independently
     #: of whether the Lua pattern's own literal words matched -- see
     #: `config/rules/marks.lua`'s own `mark_target` handler, which
@@ -100,11 +91,11 @@ class MarkActionOps:
     from_mark: Callable[[int, int, int], dict[str, object]]
     from_waypoint: Callable[[int, int, int], dict[str, object]]
     snail: Callable[[str, str, str], dict[str, object]]
-    #: `[[BL-20]]` Stage 6 -- "fly to mark N".
+    #: "Fly to mark N".
     fly_to: Callable[[int], dict[str, object]]
-    #: Lua mark access (user direction, 2026-12-13): `mark.add(coord,
-    #: label)` / `mark.get(index)` / `mark.count()`. Optional so an older
-    #: construction site keeps working; a missing closure answers
+    #: Lua mark access: `mark.add(coord, label)` / `mark.get(index)` /
+    #: `mark.count()`. Optional so a bare construction site works; a
+    #: missing closure answers
     #: `"NOT_READY"`. `add` takes whole-metre DCS `(x, z)` and an optional
     #: label; `get` answers `{"ok": True, "found": False}` for no such mark.
     add: Callable[[int, int, str | None], dict[str, object]] | None = None
@@ -114,8 +105,7 @@ class MarkActionOps:
 
 @dataclass(frozen=True)
 class WaypointActionOps:
-    """`plans/waypoints/plan.md` Stage 3 -- the closures `WAYPOINT_ACTIONS`
-    call, built in `body.py` over the live mission waypoints (same
+    """The closures `WAYPOINT_ACTIONS` call, built in `body.py` over the live mission waypoints (same
     "closure built in `body.py`, held on `ActionContext`" shape as
     `MarkActionOps`).
 
@@ -133,17 +123,15 @@ class WaypointActionOps:
 
 @dataclass
 class ActionContext:
-    """Binds the action registry to one live `CrewConsole` -- the single
-    collaborator Stage 2's one action needs. Built once in `body.py` and
+    """Binds the action registry to one live `CrewConsole` -- the main
+    collaborator every action needs. Built once in `body.py` and
     held for the process lifetime: a mission restart resets `CrewConsole`'s
     own fields in place (`reset_for_new_mission`) without replacing the
     object, so an action wrapper closed over this context at rule-load
     time stays valid across a restart without the rules needing to
     reload.
 
-    `request_effector_write` (`[[BL-17]]` D20, `plans/speech-rules/
-    plan.md` Stage 3d) is the one other collaborator this context carries
-    -- a closure built in `body.py` the same way `speech_log_sink`/
+    `request_effector_write` is a closure built in `body.py` the same way `speech_log_sink`/
     `rule_runner` already are, validating `effector.write`'s own `name`/
     `value` against the live aircraft registry and, on success, enqueuing
     a rule-originated write against `body.py`'s own runner-owned
@@ -158,18 +146,17 @@ class ActionContext:
     request_effector_write: (
         Callable[[str, str, str | None], dict[str, object]] | None
     ) = None
-    #: `plans/set-mark/plan.md` Stage 2 -- the real mission-memory write
-    #: (and the belief-package reads `mark.target`/`mark.from_mark` need)
-    #: must stay on the `belief`/`mission_memory` side of Decision 1's
-    #: import-direction wall, not inside `rules/` -- same reasoning as
+    #: The real mission-memory write (and the belief-package reads
+    #: `mark.target`/`mark.from_mark` need) must stay on the
+    #: `belief`/`mission_memory` side of the import-direction wall, not
+    #: inside `rules/` -- same reasoning as
     #: `request_effector_write` above. Built once in `body.py`, the same
     #: place that closure is built. `None` for a bare `ActionContext`
     #: built with no live `MissionMemory`/runner to close over (e.g.
     #: `--print-rules`'s own standalone load) -- every `mark.*` action
     #: degrades to `"NOT_READY"` rather than crashing in that case.
     mark_ops: MarkActionOps | None = None
-    #: `plans/waypoints/plan.md` Stage 3 -- the mission-waypoint
-    #: closures behind `waypoint.*`, built in `body.py` the same way
+    #: The mission-waypoint closures behind `waypoint.*`, built in `body.py` the same way
     #: `mark_ops` is. `None` for a bare `ActionContext` -- every
     #: `waypoint.*` action then answers `"NOT_READY"`.
     waypoint_ops: WaypointActionOps | None = None
@@ -184,8 +171,7 @@ class ActionContext:
     #: theatre) -- what `coord` conversions (lat/lon, MGRS, snail) project
     #: on. `None` (or a `None` answer) makes them answer `"NOT_READY"`.
     theatre: Callable[[], str | None] | None = None
-    #: `plans/lua-trigger-rules/plan.md` Stage 2 -- `t.row(effector,
-    #: value)`'s check against the live aircraft registry, built in
+    #: `t.row(effector, value)`'s check against the live aircraft registry, built in
     #: `body.py` like `request_effector_write`. Returns `None` when the
     #: row is good, else the reason (a rule-file error at that line).
     #: `None` here (a bare context) rejects every row.
@@ -201,24 +187,23 @@ class ActionContext:
 
 @dataclass(frozen=True)
 class ActionParam:
-    """One action parameter. `kind="int"` (default, every Stage 2
-    action's own shape) is a bounded integer, checked against `lo`/`hi`.
-    `kind="str"` (`[[BL-17]]` D20) is a plain string -- type-checked
+    """One action parameter. `kind="int"` (default) is a bounded integer,
+    checked against `lo`/`hi`. `kind="str"` is a plain string -- type-checked
     here, generically; whether a given string value is itself *legal*
     (e.g. a known effector name) is the owning action's own job inside
     `invoke`, which already returns a `reason` string of its own
-    choosing (D6) -- this keeps the generic wrapper below from needing to
+    choosing -- this keeps the generic wrapper below from needing to
     know what any one action's strings mean, rather than growing a
     second, dynamic vocabulary-lookup mechanism here.
 
-    `optional=True` (D20) marks a trailing parameter Lua may omit from
+    `optional=True` marks a trailing parameter Lua may omit from
     the call entirely, or pass as an explicit `nil` -- `invoke` then
     receives `None` for it rather than the call being rejected for wrong
     arity. Only ever the *last* parameter(s) in an `Action.params` tuple;
     `Action.__post_init__` enforces that ordering."""
 
     name: str
-    #: `"real"` (2026-12-13, `coord.latlon`) -- a finite number checked
+    #: `"real"` (`coord.latlon`) -- a finite number checked
     #: against `lo`/`hi` and passed on as a `float`, not rounded.
     kind: Literal["int", "str", "real"] = "int"
     lo: float = 0
@@ -233,9 +218,9 @@ class Action:
     already-validated arguments (every `params` entry checked against its
     own type/bounds first; an omitted optional trailing parameter arrives
     as `None`) and returns a flat `{"ok": bool, "reason": str | None,
-    ...}`-shaped dict (D5/D6). On `ok = false`, `engine.py` raises
-    `RuleUnable(reason)` and the handler never sees the dict (user,
-    2026-11-18); on success it is converted to a genuine Lua table before
+    ...}`-shaped dict. On `ok = false`, `engine.py` raises
+    `RuleUnable(reason)` and the handler never sees the dict (user's
+    rule); on success it is converted to a genuine Lua table before
     it reaches the handler, never handed over as a raw Python object
     (`sandbox.py`'s module docstring)."""
 
@@ -261,24 +246,20 @@ def _by_mode(
     overlay: Callable[[ActionContext, dict[str, object]], dict[str, object]],
     axes: Callable[[ActionContext, dict[str, object]], dict[str, object]],
 ) -> Callable[[ActionContext, dict[str, object]], dict[str, object]]:
-    """BL-16 mode 1 Decision 21 -- one combinator replacing an if-branch
-    that would otherwise be repeated in every one of the 16 shipped
-    flight actions it wraps below. `CrewConsole.flight_mode()` is the
-    one place that decides which mode is live (that method's own
-    docstring); `overlay` keeps today's mode-2 body unchanged, `axes` is
-    the new mode-1 counterpart. `flight_mode() is None` (nobody flying)
-    routes to `overlay` too -- defensive, not reachable in practice: the
-    category gate (`rules.gates`) already refused before any `_by_mode`-
-    wrapped action's `invoke` is ever called, so `flight_mode()` is
-    never `None` here; this is the same safe default mode 2 already had
-    before mode 1 existed, not a new behaviour.
+    """One combinator replacing an if-branch that would otherwise be
+    repeated in every flight action it wraps below.
+    `CrewConsole.flight_mode()` is the one place that decides which mode
+    is live (that method's own docstring); `overlay` is the mode-2 body,
+    `axes` the mode-1 one. `flight_mode() is None` (nobody flying) routes
+    to `overlay` too -- defensive, not reachable in practice: the category
+    gate (`rules.gates`) already refused before any `_by_mode`-wrapped
+    action's `invoke` is ever called.
 
     **Why not separate mode-1 rules, or a branch inside each `CrewConsole`
-    method** -- the two alternatives considered and why they lose: a
-    second rule per command would duplicate the wording (D9's collision
-    check would then disable both copies), and a branch inside each
-    method would scatter the mode decision across 17 places instead of
-    this one."""
+    method**: a second rule per command would duplicate the wording (the
+    rule engine's collision check would then disable both copies), and a
+    branch inside each method would scatter the mode decision across many
+    places instead of this one."""
 
     def invoke(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
         if ctx.console.flight_mode() == "axes":
@@ -437,9 +418,9 @@ def _hvrt_step_down(ctx: ActionContext, args: dict[str, object]) -> dict[str, ob
 def _axes_hvrt_unready(
     ctx: ActionContext, args: dict[str, object]
 ) -> dict[str, object]:
-    """BL-16 mode 1 Decision 21's shared axes body for every `hvrt_*`
-    action -- "Mode 1 is forward flight only (Decision 3), so the hover
-    words have no meaning here," always `NOT_READY`. Shared by all five
+    """The shared axes body for every `hvrt_*` action -- mode 1 is
+    forward flight only, so the hover words have no meaning here, always
+    `NOT_READY`. Shared by all five
     (`hvrt_translate_*` x4, `hvrt_hold`, `hvrt_step_*` x2 -- the same
     "one zero-argument action per bare word, sharing one body" shape the
     overlay versions already use) since the response never varies."""
@@ -467,11 +448,10 @@ def _cbtm_break_away(ctx: ActionContext, args: dict[str, object]) -> dict[str, o
 def _axes_cbtm_align_unready(
     ctx: ActionContext, args: dict[str, object]
 ) -> dict[str, object]:
-    """BL-16 mode 2 Stage P3+P4, main-loop amendment (2026-11-18): "align"/
-    "align for launch" are mode-2-only, **permanently** (E-P20, the
-    user's own answer -- the 9K113 is gated behind the CPG view, which
-    is gated behind mode 2; mode 1 could only ever reach this if ED
-    itself allowed the CPG view without AI flight control). `AI_OVERLAY`
+    """The "align"/"align for launch" commands are mode-2-only,
+    **permanently** (the 9K113 is gated behind the CPG view, which is gated behind mode 2;
+    mode 1 could only ever reach this if ED itself allowed the CPG view
+    without AI flight control). `AI_OVERLAY`
     is the existing closed reason `turn_continuous` already uses for
     "this concept does not exist outside the AI overlay" -- same
     wording, same meaning, here extended to the two align commands."""
@@ -479,35 +459,30 @@ def _axes_cbtm_align_unready(
 
 
 def _axes_break_turn(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    """Mode-1 batch (`plans/flight-control/plan.md`, "Revised
-    2026-11-19", Decision 27) -- the real mode-1 axes body for `flight.
-    cbtm_break`, replacing the withdrawn `_axes_cbtm_break_unready`
-    stub. `rate_deg_s` is the rule's own `BREAK_TURN_RATE_DEG_S`
-    (`config/rules/flight.lua`), passed through as a plain float -- the
-    rate belongs to the command that set it (F-M2), never a Python
-    constant."""
+    """The mode-1 axes body for `flight.cbtm_break`. `rate_deg_s` is the
+    rule's own `BREAK_TURN_RATE_DEG_S` (`config/rules/flight.lua`), passed
+    through as a plain float -- the rate belongs to the command that set
+    it, never a Python constant."""
     sign = cast(Literal[-1, 1], _int_arg(args, "sign"))
     rate = _int_arg(args, "rate_deg_s")
     return ctx.console.axes_break_turn(sign, float(rate))
 
 
 def _axes_break_away(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    """Mode-1 batch Decision 27's real axes body for `flight.cbtm_
-    break_away`, same reasoning as `_axes_break_turn` above."""
+    """The mode-1 axes body for `flight.cbtm_break_away`, same reasoning
+    as `_axes_break_turn` above."""
     rate = _int_arg(args, "rate_deg_s")
     return ctx.console.axes_break_away(float(rate))
 
 
 def _turn_continuous(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    """BL-16 mode 1 Decision 21's `flight.turn_continuous` -- "turn
-    left/right" with no degrees heard. **Not** `_by_mode`-wrapped: mode
+    """`flight.turn_continuous` -- "turn left/right" with no degrees
+    heard. **Not** `_by_mode`-wrapped: mode
     2 has no overlay body to dispatch to at all (there is no "continuous
     turn" concept on the AI-pilot wheel), so this checks `flight_mode()`
     itself rather than taking an `overlay=` callable that would have
-    nothing to call. In overlay mode this is the one closed-reason
-    change to mode 2 the plan names: "'turn left' with no degrees used
-    to fall through as an unmatched command" -- now answers "Unable, AI
-    overlay." instead."""
+    nothing to call. In overlay mode it answers "Unable, AI overlay."
+    rather than falling through as an unmatched command."""
     sign = _int_arg(args, "sign")
     if ctx.console.flight_mode() == "axes":
         return ctx.console.axes_turn_continuous(cast(Literal[-1, 0, 1], sign))
@@ -515,25 +490,22 @@ def _turn_continuous(ctx: ActionContext, args: dict[str, object]) -> dict[str, o
 
 
 def _take_controls(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    """BL-16 mode 1 Decision 22's `flight.take_controls(says)`."""
+    """`flight.take_controls(says)`."""
     says = args["says"]
     assert isinstance(says, str)
     return ctx.console.take_controls(says)
 
 
 def _release_controls(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    """BL-16 mode 1 Decision 22's `flight.release_controls()`."""
+    """`flight.release_controls()`."""
     return ctx.console.release_controls()
 
 
-#: `[[BL-17]]` Stage 4 (`plans/speech-rules/plan.md` D18) -- one action per
-#: extracted flight handler. Every numeric bound is generous for the
+#: One action per flight command. Every numeric bound is generous for the
 #: grammar that feeds it (never domain-tight): the action's own job is to
 #: validate type and bounds, not to re-enforce a range the pattern grammar
-#: already restricts (D5's "never trusted enough to hand a value straight
-#: to a method that assumes its caller already checked it" cuts both
-#: ways -- generous here is what keeps this action usable if a later rule
-#: ever composes a wider pattern onto the same action).
+#: already restricts -- generous here is what keeps this action usable if
+#: a later rule ever composes a wider pattern onto the same action.
 #:
 #: `reference_code`/`sign`/`delta_m` are how a closed, three-or-fewer-way
 #: Lua-side directive (`[<reference:radar|barometric>]`, `<direction:
@@ -550,23 +522,17 @@ def _release_controls(ctx: ActionContext, args: dict[str, object]) -> dict[str, 
 #: shape `crew_console.py`'s own `hvrt_translate`/`hvrt_step` methods'
 #: docstrings describe) -- sharing one Python method, not duplicating it.
 #:
-#: **BL-16 mode 1 Decision 21** (`plans/flight-control/plan.md`, "Revised
-#: 2026-11-18"): every one of the sixteen pre-existing actions below is
-#: now `_by_mode`-wrapped -- `overlay=` is the unchanged mode-2 body,
-#: `axes=` is the new mode-1 one (`_by_mode`'s own docstring on why one
-#: combinator replaces a 17-way-repeated branch). `turn_continuous`/
-#: `take_controls`/`release_controls` are new actions with no mode-2
+#: **Mode dispatch**: the flight actions below are `_by_mode`-wrapped --
+#: `overlay=` is the mode-2 body, `axes=` the mode-1 one (`_by_mode`'s own
+#: docstring on why one combinator replaces a repeated branch).
+#: `turn_continuous`/`take_controls`/`release_controls` have no mode-2
 #: counterpart to wrap -- see each one's own docstring for why.
 #:
-#: **BL-16 mode 2 Stage P3+P4** (`plans/flight-control/plan.md`, "Revised
-#: 2026-11-18 -- Stages P3+P4 ready to build", main-loop amendment): the
-#: four `cbtm_*` actions are also `_by_mode`-wrapped. `cbtm_align`/`cbtm_
-#: align_for_launch`'s `axes=` bodies are a permanent refusal (`AI_
-#: OVERLAY`, E-P20) -- see `_axes_cbtm_align_unready`'s own docstring.
-#: `cbtm_break`/`cbtm_break_away`'s `axes=` bodies were the same kind of
-#: refusal (`NOT_READY`) until the mode-1 batch (`plans/flight-control/
-#: plan.md`, "Revised 2026-11-19") replaced them with `_axes_break_turn`/
-#: `_axes_break_away` -- the real mode-1 break mechanism.
+#: The four `cbtm_*` actions are also `_by_mode`-wrapped. `cbtm_align`/
+#: `cbtm_align_for_launch`'s `axes=` bodies are a permanent refusal
+#: (`AI_OVERLAY`) -- see `_axes_cbtm_align_unready`'s own docstring.
+#: `cbtm_break`/`cbtm_break_away`'s `axes=` bodies are `_axes_break_turn`/
+#: `_axes_break_away`, the mode-1 break mechanism.
 FLIGHT_ACTIONS: tuple[Action, ...] = (
     Action(
         name="increment_heading",
@@ -640,8 +606,7 @@ FLIGHT_ACTIONS: tuple[Action, ...] = (
         name="cbtm_break",
         params=(
             ActionParam(name="sign", lo=-1, hi=1),
-            # Mode-1 batch, Decision 27 -- the rule's own
-            # `BREAK_TURN_RATE_DEG_S` (`config/rules/flight.lua`),
+            # The rule's own `BREAK_TURN_RATE_DEG_S` (`config/rules/flight.lua`),
             # always supplied (never `optional=True`: the rule always
             # passes the constant, there is no "omitted" case). Mode
             # 2's own `_cbtm_break` simply does not read it.
@@ -699,10 +664,10 @@ FLIGHT_ACTIONS: tuple[Action, ...] = (
 
 
 def _write_effector(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    """`effector.write(name, value, says)` (`[[BL-17]]` D20) -- never
-    touches `belief.effector_engine`/`belief.effector_registry` directly
-    (D5's own "avoids a `belief` <-> `rules` import cycle" reasoning,
-    applied here the same way `increment_ai_heading` avoids it): the
+    """`effector.write(name, value, says)` -- never touches
+    `belief.effector_engine`/`belief.effector_registry` directly (that
+    would be a `belief` <-> `rules` import cycle, avoided the same way
+    `increment_ai_heading` avoids it): the
     real validation against the loaded aircraft's curated registry, and
     the actual `effector_engine.request_write` call, both live inside
     `ctx.request_effector_write`'s own closure, built in `body.py` where
@@ -713,7 +678,7 @@ def _write_effector(ctx: ActionContext, args: dict[str, object]) -> dict[str, ob
     -- the request never reaches the engine in any of those cases.
 
     `says` is capped at `MAX_SAY_LEN` here, the same silent-truncation
-    behaviour `say()` applies (Stage 3d review Required Fix 3) --
+    behaviour `say()` applies --
     checked before the closure is ever called, so neither the closure
     nor anything downstream of it (the engine, the eventual spoken line)
     ever sees an uncapped value."""
@@ -730,10 +695,8 @@ def _write_effector(ctx: ActionContext, args: dict[str, object]) -> dict[str, ob
     return ctx.request_effector_write(name, value, says)
 
 
-#: `effector.write(name, value, says)` (`[[BL-17]]` D20, Stage 3d) --
-#: built now, as foundation, before any command group is ported onto it:
-#: no sequence file is migrated and no shipped rule calls this yet (that
-#: is Stage 5's own job). `says` is optional/free-text, not a vocabulary
+#: `effector.write(name, value, says)` -- a single rule-originated
+#: effector write. `says` is optional/free-text, not a vocabulary
 #: check -- it is the eventual spoken confirmation text, the same role a
 #: sequence row's `petrovich-says` cell already plays.
 EFFECTOR_ACTIONS: tuple[Action, ...] = (
@@ -765,9 +728,8 @@ def _mark_target_referent(
     ctx: ActionContext, args: dict[str, object]
 ) -> dict[str, object]:
     """`mark.target_referent(descriptor, clock)` -- "mark it"/"mark
-    that" (`[[BL-B102]]`), kept a distinct resolution from `mark.
-    target()`'s attack-run-target rule (U26) rather than collapsed into
-    it; see `MarkActionOps.target_referent`'s own docstring for how the
+    that", kept a distinct resolution from `mark.target()`'s
+    attack-run-target rule rather than collapsed into it; see `MarkActionOps.target_referent`'s own docstring for how the
     Lua handler reaches this at all despite its pattern's literal words
     never matching "mark it"."""
     descriptor = args["descriptor"]
@@ -780,7 +742,7 @@ def _mark_target_referent(
 
 
 def _mark_exists(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    """`mark.exists(index) -> {"ok": true, "found": bool}` -- D9's plain
+    """`mark.exists(index) -> {"ok": true, "found": bool}` -- a plain
     query, always `ok=true` regardless of whether `index` names a real
     mark, so the Lua handler can speak the dynamic "unable, no mark N"
     itself (`unable(reason)` only ever renders fixed, reason-keyed
@@ -804,7 +766,7 @@ def _mark_from_waypoint(
     ctx: ActionContext, args: dict[str, object]
 ) -> dict[str, object]:
     """`mark.from_waypoint(origin_index, bearing_deg, distance_m)` --
-    an offset from a waypoint (`[[BL-B143]]`), like `_mark_from_mark`
+    an offset from a waypoint, like `_mark_from_mark`
     but originating at a mission waypoint."""
     if ctx.mark_ops is None:
         return {"ok": False, "reason": "NOT_READY"}
@@ -828,7 +790,7 @@ def _mark_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
 
 
 def _mark_fly_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    """`mark.fly_to(index) -> {"ok": ...}` (`[[BL-20]]` Stage 6)."""
+    """`mark.fly_to(index) -> {"ok": ...}`."""
     if ctx.mark_ops is None:
         return {"ok": False, "reason": "NOT_READY"}
     return ctx.mark_ops.fly_to(_int_arg(args, "index"))
@@ -863,22 +825,22 @@ def _mark_count(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
     return ctx.mark_ops.count()
 
 
-#: `mark.*` (`plans/set-mark/plan.md` Stage 2) -- the pilot-pinned,
+#: `mark.*` -- the pilot-pinned,
 #: numbered crew reference point ("mark N" / "unable, <why>"). Every
 #: action delegates to `ActionContext.mark_ops`'s closures (built in
 #: `body.py` over the live `MissionMemory`); `origin_index`/`bearing_deg`'s
-#: own bounds here are generous for the grammar that feeds them (D5's
+#: own bounds here are generous for the grammar that feeds them (the
 #: "never domain-tight" posture, this module's own `FLIGHT_ACTIONS`
 #: comment). `distance_m`'s bound of 1,000,000 m below is a second
 #: literal, not an import of the audio-adapter grammar's own
-#: `MARK_MAX_DISTANCE_M` (U27, `rule_patterns.py`) -- audio-adapter and
+#: `MARK_MAX_DISTANCE_M` (`rule_patterns.py`) -- audio-adapter and
 #: body-layer are separate subprojects with no sanctioned in-process
 #: import between them (root `CLAUDE.md` "Subprojects" names only the
 #: body-layer<->world-model and `dcs_coords` exceptions), so this is a
-#: deliberately kept-in-sync duplicate of U27's own number, filed
-#: `[[BL-B156]]`. The off-map bounds check inside `mark.from_mark`'s own
-#: closure, and `mark_geometry.offset_from_mark`'s own `math.isfinite`
-#: guards, are the actual backstop (R5) regardless of this ceiling.
+#: deliberately kept-in-sync duplicate of that number. The off-map bounds
+#: check inside `mark.from_mark`'s own closure, and
+#: `mark_geometry.offset_from_mark`'s own `math.isfinite` guards, are the
+#: actual backstop regardless of this ceiling.
 MARK_ACTIONS: tuple[Action, ...] = (
     Action(name="here", params=(), invoke=_mark_here),
     Action(
@@ -967,7 +929,7 @@ def _waypoint_fly_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, o
     return ctx.waypoint_ops.fly_to(_int_arg(args, "index"))
 
 
-#: `waypoint.*` (`plans/waypoints/plan.md` Stage 3) -- read-only access
+#: `waypoint.*` -- read-only access
 #: to the mission's waypoints (waypoint 0 is the mission start, hence
 #: `lo=0` where mark bounds are `lo=1`). No write action exists: only
 #: the mission interpreter sets waypoints.
@@ -1020,7 +982,7 @@ def _point_sight(ctx: ActionContext, args: dict[str, object]) -> dict[str, objec
 
 
 _POINT_PARAMS: tuple[ActionParam, ...] = (
-    # DCS x/z in metres -- generous for every theatre map (D5's "never
+    # DCS x/z in metres -- generous for every theatre map (the "never
     # domain-tight" posture); alt_m is the point's altitude above sea
     # level, used as-is for every look angle.
     ActionParam(name="x", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
@@ -1187,7 +1149,7 @@ COORD_CONVERSIONS: tuple[Action, ...] = (
 
 
 def _param_flying(ctx: ActionContext) -> str:
-    """`param.flying()` (U8): `"petrovich"` while he flies, mode 1 or
+    """`param.flying()`: `"petrovich"` while he flies, mode 1 or
     mode 2, else `"player"`. A take still in progress (`"taking"`) reads
     `"player"`: the take's own `controls-to-petrovich` fires when it lands
     in mode 1."""
@@ -1196,7 +1158,7 @@ def _param_flying(ctx: ActionContext) -> str:
 
 
 def _param_flight_mode(ctx: ActionContext) -> int | None:
-    """`param.flight_mode()` (U8): `1`, `2`, or `nil` when Petrovich is
+    """`param.flight_mode()`: `1`, `2`, or `nil` when Petrovich is
     not flying."""
     fd_mode = ctx.console.flight_authority_state.fd_mode
     if fd_mode == "m1":
@@ -1209,14 +1171,14 @@ def _param_flight_mode(ctx: ActionContext) -> int | None:
 def _param_player_seat(ctx: ActionContext) -> str:
     """`param.player_seat()`: `"pilot"` or `"operator"`. Before the first
     seat reading it is `"pilot"` -- every mission starts with the player
-    in the pilot seat (U9)."""
+    in the pilot seat."""
     if ctx.console.parked_flight_state.player_seat == "operator":
         return "operator"
     return "pilot"
 
 
 def _param_observ(ctx: ActionContext) -> str:
-    """`param.observ()` (`[[BL-B169]]` D6): `"off"`, `"aligning"` (OBSERV
+    """`param.observ()`: `"off"`, `"aligning"` (OBSERV
     commanded or on, gyros not yet aligned) or `"ready"` (on and aligned
     -- the 9K113 can serve a scan). From the switch under Petrovich's own
     hand and its lamps, never DCS truth he could not perceive."""
@@ -1228,9 +1190,8 @@ def _param_observ(ctx: ActionContext) -> str:
     return "off"
 
 
-#: `param.<name>()` -- read-only state a rule branches on
-#: (`plans/lua-trigger-rules/plan.md`; the start of `[[BL-B94]]`'s
-#: catalogue). Petrovich's belief only, never DCS truth he could not
+#: `param.<name>()` -- read-only state a rule branches on (the start of
+#: `[[BL-B94]]`'s catalogue). Petrovich's belief only, never DCS truth he could not
 #: have perceived.
 PARAMS: dict[str, Callable[[ActionContext], str | int | None]] = {
     "flying": _param_flying,

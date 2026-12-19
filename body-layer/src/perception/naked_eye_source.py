@@ -1,5 +1,5 @@
 """`NakedEyePerceptionSource` -- the second, independent concrete
-`PerceptionSource` PB-1.5 adds (`plans/pb1.5-naked-eye-detection/plan.md`).
+`PerceptionSource`.
 
 Deliberately not a `HybridPerceptionSource` subclass/extension: the two
 sources have fundamentally different gating mechanisms (a real HelperAI
@@ -7,104 +7,94 @@ detection-existence signal vs. `visibility.py`'s ED-model-grounded but
 still synthetic plausibility filter) and shouldn't share a class hierarchy
 that implies a common detection-existence story. See `visibility.py`'s
 module docstring for the binocular-observation premise this channel models
--- the "naked_eye" name is a known misnomer, kept because the milestone,
-branch, and research file all carry it (plan Decision #6).
+-- the "naked_eye" name is a known misnomer, kept for continuity with the
+research files that carry it.
 
 Each `poll()`:
 1. Fetches `GET /world_objects/latest` only -- no dependency on
    `/petrovich_indication/latest` (unlike `HybridPerceptionSource`, this
    channel has no real detection-existence signal to gate on at all; see
-   `visibility.py`'s module docstring and the plan's Invariant Check). Runs
-   the raw candidate list through `association.filter_ownship()` before
-   anything else -- `LoGetWorldObjects` is unfiltered ground truth and
-   includes the player's own aircraft, identified by the aircraft-layer's
-   `is_ownship` flag (see that function's docstring; the flag replaced an
-   earlier proximity heuristic found necessary via a live sortie,
-   `plans/pb1.5-naked-eye-detection/debug.md`). Then runs the survivors
-   through `association.filter_player_bubble()` (`todo/todo.md`'s "Player
-   bubble" item, `association.PLAYER_BUBBLE_RADIUS_M` -- 10 km) before
-   anything else sees them: group salience (1a), the gaze/visibility loop
-   (2), and clustering (3) all only ever operate on what's left inside the
-   bubble. A candidate the bubble drops gets one trace row (`GateOutcome.
-   PLAYER_BUBBLE`) when `trace_sink` is set, rather than the per-gate row
-   `check_visibility` would otherwise have produced -- it is never handed
-   to `check_visibility` at all. This filters the ground/air unit pool
-   only; world-model geography (landmarks, roads, settlements) is reached
-   by proximity to a contact (`belief.enrichment`), not through this pool,
-   and is unaffected.
+   `visibility.py`'s module docstring). Runs the raw candidate list through
+   `association.filter_ownship()` before anything else --
+   `LoGetWorldObjects` is unfiltered ground truth and includes the player's
+   own aircraft, identified by the aircraft-layer's `is_ownship` flag (see
+   that function's docstring). Then runs the survivors through
+   `association.filter_player_bubble()` (`association.PLAYER_BUBBLE_RADIUS_M`
+   -- 10 km) before anything else sees them: group salience (1a), the
+   gaze/visibility loop (2), and clustering (3) all only ever operate on
+   what's left inside the bubble. A candidate the bubble drops gets one
+   trace row (`GateOutcome.PLAYER_BUBBLE`) when `trace_sink` is set, rather
+   than the per-gate row `check_visibility` would otherwise have produced
+   -- it is never handed to `check_visibility` at all. This filters the
+   ground/air unit pool only; world-model geography (landmarks, roads,
+   settlements) is reached by proximity to a contact (`belief.enrichment`),
+   not through this pool, and is unaffected.
 1a. **Group salience is resolved once per poll, over the whole candidate
-    pool, before the per-candidate gate loop** (`plans/
-    group-detectability/plan.md` Stage 2) -- `perception.group_salience.
-    group_salient_ids` runs on the un-gazed, un-LOS-filtered candidates
-    from point 1 (a group is a property of the scene, not of what's
-    currently gazed; see that module's docstring), against `UNAIDED_
-    OPTIC` (this channel's only optic today). The resulting `object_id`
-    set is threaded into `check_visibility`'s `group_salient` keyword,
-    exactly the way `gaze_for`'s per-candidate `Gaze` resolution already
-    happens one step ahead of that same call -- the caller resolves a
-    per-candidate input once, `check_visibility` only ever applies
-    whatever it's handed.
-1b. **Movement (`plans/movement-detection/plan.md`) is resolved per candidate,
-    right where `check_visibility` already runs, once per gate-admitted
-    candidate.** `_resolve_velocity_by_object_id` joins this poll's
+    pool, before the per-candidate gate loop** --
+    `perception.group_salience.group_salient_ids` runs on the un-gazed,
+    un-LOS-filtered candidates from point 1 (a group is a property of the
+    scene, not of what's currently gazed; see that module's docstring),
+    against `UNAIDED_OPTIC`. The resulting `object_id` set is threaded into
+    `check_visibility`'s `group_salient` keyword, exactly the way
+    `gaze_for`'s per-candidate `Gaze` resolution happens one step ahead of
+    that same call -- the caller resolves a per-candidate input once,
+    `check_visibility` only ever applies whatever it's handed.
+1b. **Movement is resolved per candidate, right where `check_visibility`
+    runs, once per gate-admitted candidate.**
+    `_resolve_velocity_by_object_id` joins this poll's
     `GET /unit_velocity/latest` snapshot onto the raw world-objects dicts by
     `unit_name` (the join key -- `LoGetWorldObjects` and mission scripting
-    share no other identifier, plan Decision 1), subject to
+    share no other identifier), subject to
     `perception.motion.MOTION_VELOCITY_MAX_SKEW_S` and a same-poll
     uniqueness check (a `unit_name` shared by two or more of this poll's
     candidates drops to unresolved for all of them, rather than guessing
-    which one it belongs to -- the plan's own Risks note). The resolved
-    `Vec3 | None` lands on `WorldObjectCandidate.velocity` via `from_dict`'s
-    `velocity=` keyword, then `perception.motion.evaluate_motion_gate` runs
-    for every candidate `check_visibility` admits, recording each verdict in
-    `motion_by_object_id` and annotating the detection trace (module
-    docstring's own trace point, mirroring `confidence_by_object_id`'s
-    shape). A cluster's own `apparent_motion` (`_build_observation`) is its
-    members' shared verdict when all agree (including all-`None`), else
-    `None` -- the same "identical keeps, disagreement degrades" rule
-    `Cluster`'s aggregate classification already follows
-    (`clustering.py`'s docstring), generalised to a tri-state boolean since
-    there is no presence-root equivalent to degrade *to* here.
+    which one it belongs to). The resolved `Vec3 | None` lands on
+    `WorldObjectCandidate.velocity` via `from_dict`'s `velocity=` keyword,
+    then `perception.motion.evaluate_motion_gate` runs for every candidate
+    `check_visibility` admits, recording each verdict in
+    `motion_by_object_id` and annotating the detection trace (mirroring
+    `confidence_by_object_id`'s shape). A cluster's own `apparent_motion`
+    (`_build_observation`) is its members' shared verdict when all agree
+    (including all-`None`), else `None` -- the same "identical keeps,
+    disagreement degrades" rule `Cluster`'s aggregate classification
+    follows (`clustering.py`'s docstring), generalised to a tri-state
+    boolean since there is no presence-root equivalent to degrade *to*
+    here.
 2. Runs every candidate through `visibility.check_visibility()`.
-3. **Clusters *every* gate-surviving candidate -- not yet the emission
-   cap's survivors -- then estimates per cluster** (`plans/
-   group-contact-model/plan.md` Stage 2, reordered ahead of the cap by
-   `plans/detection-cones-slice2/plan.md`'s 2A.5: see point 5 below for why
-   the cap now has to run *after* clustering rather than before it).
-   `_cluster_candidate` projects each gate-admitted `(candidate, result)`
-   pair into `perception.clustering.ClusterCandidate` (ground-truth x/z/alt,
-   slant range, characteristic size, and this candidate's own
-   individually-resolved classification claim); `perception.clustering.
-   cluster_candidates` groups them by true 3D angular separability at
-   ownship's own position (Stage 3b-i rev.2 -- the merge test is the angle
-   subtended at the observer against each candidate's own apparent angular
-   size, not a world-space ellipse; see `clustering.py`'s docstring);
-   single-link, no chaining cap yet -- Stage 3b-ii's job. `_build_observation`
-   emits exactly one `Observation` per resulting cluster: bearing/range are
-   an honest estimate of the cluster's *centroid* (`perception.estimation`,
-   `plans/precise-position-belief/plan.md`), not any one member's own exact
-   geometry and not a snap onto a reporting bucket -- the true centroid
-   geometry perturbed by a per-look draw plus a never-redrawn per-cluster
-   systematic bias, both deterministic (see that module's docstring), with
-   the declared error ellipse riding along as `Observation.position_
-   uncertainty`. `classification_raw`/`classification_level` and `count_
-   bucket` come straight from the `Cluster` (identical class across every
-   member keeps that class, otherwise degrades to the presence root -- see
-   `clustering.py`'s docstring). ED's `OP_1UNIT`...`OP_MORETHAN15UNITS`
-   count vocabulary (Session 5 Finding 2, `aircraft-layer/research/
-   2026-09-08-pb1-5-worldobjects-filter-and-ambient-detection.md`),
-   previously out of scope (plan Decision #5) for lack of a clustering
-   mechanism, is exactly what `Cluster.count_bucket` now supplies.
+3. **Clusters *every* gate-surviving candidate -- not only the emission
+   cap's survivors -- then estimates per cluster** (see point 5 for why the
+   cap runs *after* clustering). `_cluster_candidate` projects each
+   gate-admitted `(candidate, result)` pair into
+   `perception.clustering.ClusterCandidate` (ground-truth x/z/alt, slant
+   range, characteristic size, and this candidate's own
+   individually-resolved classification claim);
+   `perception.clustering.cluster_candidates` groups them by true 3D
+   angular separability at ownship's own position (the merge test is the
+   angle subtended at the observer against each candidate's own apparent
+   angular size, not a world-space ellipse; see `clustering.py`'s
+   docstring). `_build_observation` emits exactly one `Observation` per
+   resulting cluster: bearing/range are an honest estimate of the
+   cluster's *centroid* (`perception.estimation`), not any one member's own
+   exact geometry and not a snap onto a reporting bucket -- the true
+   centroid geometry perturbed by a per-look draw plus a never-redrawn
+   per-cluster systematic bias, both deterministic (see that module's
+   docstring), with the declared error ellipse riding along as
+   `Observation.position_uncertainty`. `classification_raw`/
+   `classification_level` and `count_bucket` come straight from the
+   `Cluster` (identical class across every member keeps that class,
+   otherwise degrades to the presence root -- see `clustering.py`'s
+   docstring). `Cluster.count_bucket` supplies ED's
+   `OP_1UNIT`...`OP_MORETHAN15UNITS` count vocabulary
+   (`aircraft-layer/research/
+   2026-09-08-pb1-5-worldobjects-filter-and-ambient-detection.md`).
 
    **`derived_world_position` is deliberately never perturbed** -- it
    carries the cluster's centroid, the mean of its members' exact
-   ground-truth x/z (a documented meaning change from "one candidate's own
-   position" to "a cluster's centroid," per the group-contact-model plan's
-   Risks section), because that field is DCS ground truth (`code owns
-   facts`, never fabricated or fuzzed) reserved for future geometry/fusion
-   work, not the crew-facing report. The anti-omniscience perturbation
-   applies to the fields that represent what a crew member could actually
-   have perceived and said out loud (`bearing_deg`, `range_m`,
+   ground-truth x/z, because that field is DCS ground truth (`code owns
+   facts`, never fabricated or fuzzed) reserved for geometry/fusion work,
+   not the crew-facing report. The anti-omniscience perturbation applies to
+   the fields that represent what a crew member could actually have
+   perceived and said out loud (`bearing_deg`, `range_m`,
    `classification_raw`, `count_bucket`), not to this channel's internal
    bookkeeping of where the real objects actually are.
 4. **Per-object acquisition state, resolved at cluster granularity**
@@ -117,36 +107,31 @@ Each `poll()`:
    mirroring `HybridPerceptionSource.poll()`'s debounce-reset-on-gap for
    `middle_list_text` -- so the next real snapshot's candidates are treated
    as newly-appearing rather than silently already-seen.
-4a. **Time-based, not poll-indexed** (`plans/detection-cones-slice2/
-    plan.md`'s 2C -- hard part 6). Both acquisition sets are
+4a. **Time-based, not poll-indexed.** Both acquisition sets are
     `dict[int, float]` of `object_id -> last-seen t_sim`, not a per-poll
-    `frozenset`: with the gaze filter now an *active, moving* o'clock cone
-    (point 7 below) rather than always-on, a per-poll frozenset would treat
-    every object the cone has swept off of as "gone" the instant it leaves
-    this poll's `currently_visible_ids`, and "newly visible" again the
-    moment the cone sweeps back -- defeating `_acquire_on_change`'s
-    debounce every single scan cycle. "Still known" instead means "seen
-    within `_ACQUISITION_RETENTION_WINDOW_S`" (== `perception.gaze.
-    WORST_REVISIT_S`, not an invented constant -- the eviction window has
-    to span the true worst-case revisit under the per-sector scan and its
-    rolling glass budget, `plans/expected-area-check/plan.md` Stage 1, or
-    a flank object ages out before the eye returns to it in a busy
-    window), evaluated fresh each poll via `_live_ids`/`_prune_stale`,
+    `frozenset`: with the gaze filter an *active, moving* o'clock cone
+    (point 7 below), a per-poll frozenset would treat every object the cone
+    has swept off of as "gone" the instant it leaves this poll's
+    `currently_visible_ids`, and "newly visible" again the moment the cone
+    sweeps back -- defeating `_acquire_on_change`'s debounce every single
+    scan cycle. "Still known" instead means "seen within
+    `_ACQUISITION_RETENTION_WINDOW_S`" (== `perception.gaze.WORST_REVISIT_S`,
+    not an invented constant -- the eviction window has to span the true
+    worst-case revisit under the per-sector scan and its rolling glass
+    budget, or a flank object ages out before the eye returns to it in a
+    busy window), evaluated fresh each poll via `_live_ids`/`_prune_stale`,
     never by dict membership alone.
 5. **Simultaneous-detection cap counts groups, not objects**
-   (`NAKED_EYE_MAX_NEW_GROUPS_PER_POLL`, `plans/detection-cones-slice2/
-   plan.md`'s 2A.5 -- renamed from `NAKED_EYE_MAX_NEW_PER_POLL`; **value
-   raised 3 -> 5 on 2026-09-25, user-affirmed, see that constant's own
-   comment for the subitizing grounding**). The model this replaces treated
-   a dense group as harder
-   to take in than a sparse one, purely because it had more members to
-   throttle one at a time -- backwards: a human looking straight at ten
-   co-located trucks sees ten trucks at once, and it is a *spread-out* ten
-   that trickles in gradually. Point 3's clustering now runs over every
-   gate-surviving candidate *before* this cap is applied, so the cap can
-   operate on clusters -- how many distinct things get registered in one
-   fixation -- rather than on individual candidates ahead of the grouping
-   that would have told it they were one thing.
+   (`NAKED_EYE_MAX_NEW_GROUPS_PER_POLL`; see that constant's own comment
+   for the subitizing grounding). A cap on objects would treat a dense group
+   as harder to take in than a sparse one, purely because it has more
+   members to throttle one at a time -- backwards: a human looking straight
+   at ten co-located trucks sees ten trucks at once, and it is a
+   *spread-out* ten that trickles in gradually. Point 3's clustering runs
+   over every gate-surviving candidate *before* this cap is applied, so the
+   cap operates on clusters -- how many distinct things get registered in
+   one fixation -- rather than on individual candidates ahead of the
+   grouping that would have told it they were one thing.
 
    `_select_capped_clusters` (shared by both acquisition modes below) finds
    every cluster holding at least one `object_id` not yet in the acquisition
@@ -162,17 +147,12 @@ Each `poll()`:
    `_previously_seen_at` only when that cluster is one of the polled
    admitted clusters. A currently-visible cluster that was *not* admitted
    this poll (steady-state, or capped-out) leaves its not-yet-seen members
-   out of `_previously_seen_at` -- unlike the pre-2A.5
-   behaviour, where every currently-visible object became "previously
-   visible" regardless of whether the cap let it emit. **This is the
-   `on_change` fix**: a capped-out group is retried on a later poll instead
-   of being dropped forever, because its members never got marked seen in
-   the first place (`test_a_capped_out_group_is_retried_and_the_backlog_
-   drains_over_polls`, which replaces the old permanently-dropped pin --
-   see that test's own docstring).
+   out of `_previously_seen_at`, so a capped-out group is retried on a
+   later poll instead of being dropped forever
+   (`test_a_capped_out_group_is_retried_and_the_backlog_
+   drains_over_polls`).
 
-   `emit_mode="every_poll"` (`plans/pb2-contact-memory/plan.md` Stage 3, its
-   Interface confirmation gap 2) re-reads the same cap as a group
+   `emit_mode="every_poll"` re-reads the same cap as a group
    *acquisition-rate* limit instead: `_acquired_at` grows by the members of
    at most `NAKED_EYE_MAX_NEW_GROUPS_PER_POLL` newly-eligible clusters per
    poll (same `_select_capped_clusters` helper, same nearest-first order),
@@ -182,53 +162,48 @@ Each `poll()`:
    "new" this poll. This stays a second, independent piece of state from the
    `on_change` set above, not a re-read of the same field.
 
-   **Not yet re-read for 2B/2C/2D**: this remains purely an intake-bandwidth
-   limiter on cluster admission, with no gaze/scan/dwell awareness -- those
-   are separate, later mechanisms (`plans/detection-cones-slice2/plan.md`)
-   that this cap composes with rather than duplicates.
-6. **Object-permanence correlation, generalised to clusters** (`plans/
-   contact-duplication-ambiguity-runaway/plan.md`, extended by `plans/
-   group-contact-model/plan.md` Stage 2): a third, independent,
-   **persistent** `_object_id_to_last_observation_id: dict[int, str]` map,
-   keyed by DCS `object_id`, holding the most recently emitted
-   `Observation.id` that object contributed to -- never cleared, including
-   across a `world_objects is None` gap. `_build_observation` resolves each
-   cluster's `continues_observation_id` by **majority object overlap**: every
-   member with a prior map entry casts that entry as a vote, the most common
-   vote wins (ties broken deterministically, lowest observation id string),
-   and every member's entry is then overwritten with this poll's new cluster
-   `Observation.id` regardless of whether it was the winning vote -- a
-   cluster that just absorbed a neighbour, or just split off from one, still
-   correlates its majority onto the contact that cluster's history actually
-   belongs to. `belief.contacts.ContactStore` is the consumer that decides
-   whether to trust this reference (subject to its own expiry check, `belief.
-   decay.object_id_continuity_valid`) -- this module only ever reports "most
-   of this report's members were previously part of this other report."
-7. **Gaze filters every candidate before it reaches `check_visibility`**
-   (`plans/detection-cones-slice2/plan.md`'s 2B; generalised from a plain
-   `Gaze` to a `ScanPlan` by 2C's scan loop). Each poll resolves
-   `perception.gaze.gaze_at(now_sim, self.scan_plan)` once, then threads
-   that `Gaze` through `perception.gaze.gaze_for` per candidate alongside
-   `self.peripheral_stimulus_ids` -- see those fields' own docstrings.
-   `self.scan_plan` defaults to `perception.gaze.FREE_SCAN_PLAN` (the
-   o'clock scan loop, not "no restriction" -- 2C has no unrestricted
-   `ScanPlan` any more), `peripheral_stimulus_ids` to a true no-op (empty).
+   This cap is purely an intake-bandwidth limiter on cluster admission,
+   with no gaze/scan/dwell awareness -- those are separate mechanisms that
+   this cap composes with rather than duplicates.
+6. **Object-permanence correlation, generalised to clusters**: a third,
+   independent, **persistent** `_object_id_to_last_observation_id:
+   dict[int, str]` map, keyed by DCS `object_id`, holding the most recently
+   emitted `Observation.id` that object contributed to -- never cleared,
+   including across a `world_objects is None` gap. `_build_observation`
+   resolves each cluster's `continues_observation_id` by **majority object
+   overlap**: every member with a prior map entry casts that entry as a
+   vote, the most common vote wins (ties broken deterministically, lowest
+   observation id string), and every member's entry is then overwritten
+   with this poll's new cluster `Observation.id` regardless of whether it
+   was the winning vote -- a cluster that just absorbed a neighbour, or just
+   split off from one, still correlates its majority onto the contact that
+   cluster's history actually belongs to. `belief.contacts.ContactStore` is
+   the consumer that decides whether to trust this reference (subject to
+   its own expiry check, `belief.decay.object_id_continuity_valid`) -- this
+   module only ever reports "most of this report's members were previously
+   part of this other report."
+7. **Gaze filters every candidate before it reaches `check_visibility`.**
+   Each poll resolves `perception.gaze.gaze_at(now_sim, self.scan_plan)`
+   once, then threads that `Gaze` through `perception.gaze.gaze_for` per
+   candidate alongside `self.peripheral_stimulus_ids` -- see those fields'
+   own docstrings. `self.scan_plan` defaults to
+   `perception.gaze.FREE_SCAN_PLAN` (the o'clock scan loop, not "no
+   restriction" -- there is no unrestricted `ScanPlan`),
+   `peripheral_stimulus_ids` to a true no-op (empty).
 8. **DCS-driven line of sight is resolved per candidate, before the gate
-   loop, the same shape as movement** (`plans/dcs-driven-los/plan.md`,
-   X-B29). `_resolve_los_by_unit_name` joins this poll's `GET
-   /line_of_sight/latest` snapshot onto the raw world-objects dicts by
-   `unit_name`, subject to `LOS_MAX_AGE_S` and the same same-poll
-   uniqueness check `_resolve_velocity_by_object_id` already established.
+   loop, the same shape as movement.** `_resolve_los_by_unit_name` joins
+   this poll's `GET /line_of_sight/latest` snapshot onto the raw
+   world-objects dicts by `unit_name`, subject to `LOS_MAX_AGE_S` and the
+   same same-poll uniqueness check `_resolve_velocity_by_object_id` uses.
    The joined `building_clear and terrain_clear` verdict lands on
    `WorldObjectCandidate.live_los_clear` via `from_dict`'s
    `live_los_clear=` keyword, then `visibility.check_visibility`'s gate 4
-   reads it first, falling back to world-model's offline primitive only
-   when it is `None`. Every candidate's trace row (whichever gate decided
-   its fate) is annotated via `annotate_los`, inside the same per-
-   candidate loop that calls `check_visibility` -- unlike `annotate_motion`
-   (which only ever runs on already-admitted candidates), this one covers
-   a `TERRAIN_LOS`-outcome row too, which is the row a "why wasn't that
-   seen" debrief actually wants to read.
+   reads it. Every candidate's trace row (whichever gate decided its fate)
+   is annotated via `annotate_los`, inside the same per-candidate loop that
+   calls `check_visibility` -- unlike `annotate_motion` (which only ever
+   runs on already-admitted candidates), this one covers a
+   `TERRAIN_LOS`-outcome row too, which is the row a "why wasn't that seen"
+   debrief actually wants to read.
 """
 
 from __future__ import annotations
@@ -302,27 +277,21 @@ from perception.visibility import LiveLosCoverage, VisibilityResult, check_visib
 
 #: Caps newly-admitted *clusters* (groups) per poll tick, nearest-first --
 #: how many distinct things register in one fixation, not how many
-#: individual objects (`plans/detection-cones-slice2/plan.md`'s 2A.5;
-#: renamed from `NAKED_EYE_MAX_NEW_PER_POLL`, which counted objects).
+#: individual objects.
 #:
-#: **5, raised from 3 on 2026-09-25 -- and this is the first value the user
-#: has actually affirmed.** The 3 came from plan Decision #2's stated
-#: recommendation, which this constant's own comment recorded as "not
-#: explicitly affirmed by the user" and "cheap to change". His grounding,
-#: given while diagnosing an outpost that fragmented into 18 contacts:
+#: **5 is the user's value**, grounded as:
 #:
 #:   *"Human eye could detect that there's many somethings or groups of
 #:   somethings easily. distinction up to 5 is trivial. 6 - 10 take a
 #:   couple of seconds, 10+ is more difficult and needs more sweeps."*
 #:
-#: That is the subitizing boundary, and 3 sat below it -- the cap was
-#: modelling a narrower glance than a human actually takes in.
+#: That is the subitizing boundary.
 #:
-#: **The rest of his tiering then falls out of this one number, with no
+#: **The rest of the tiering then falls out of this one number, with no
 #: extra mechanism**, because the cap is per *poll* and the live poll
 #: interval is 1 s (`body._DEFAULT_POLL_INTERVAL_S`):
 #:
-#: | groups present | polls to admit | elapsed | his description |
+#: | groups present | polls to admit | elapsed | user's description |
 #: |---|---|---|---|
 #: | up to 5 | 1 | ~1 s | "trivial" |
 #: | 6-10 | 2 | ~2 s | "a couple of seconds" |
@@ -330,53 +299,46 @@ from perception.visibility import LiveLosCoverage, VisibilityResult, check_visib
 #:
 #: So no tiered or time-aware cap is needed: serial admission at 5 per
 #: second *is* the tiering. Worth stating because the obvious reading of
-#: his three tiers is three thresholds.
+#: the three tiers is three thresholds.
 #:
-#: **Second effect, and the reason it was raised now.** A group founded
-#: across many polls is what breaks object-permanence continuity
-#: (`plans/contact-fragmentation-at-range/debug.md`): continuity resolves
-#: by majority object overlap between successive polls, and a dense scene
-#: admitted three-at-a-time spreads one outpost's founding across ~10
-#: polls, during which cluster membership churns and the vote fails --
-#: dropping through to the association gate, where the ambiguity runaway
-#: waits. Fewer polls to admit the same scene means fewer chances to lose
-#: continuity. This attacks that trigger; it does not by itself change the
-#: ambiguity rule, which remains an open question in that note.
+#: **Second effect.** A group founded across many polls is what breaks
+#: object-permanence continuity: continuity resolves by majority object
+#: overlap between successive polls, and a dense scene admitted a few at a
+#: time spreads one outpost's founding across many polls, during which
+#: cluster membership churns and the vote fails -- dropping through to the
+#: association gate, where the ambiguity runaway waits. Fewer polls to
+#: admit the same scene means fewer chances to lose continuity. This does
+#: not by itself change the ambiguity rule (`[[BL-B24]]`).
 NAKED_EYE_MAX_NEW_GROUPS_PER_POLL: Final[int] = 5
 
 #: How long an object_id stays "known" (previously visible/acquired) after
-#: it was last actually seen, before the acquisition dicts evict it (2C,
-#: module docstring point 4a; `plans/detection-cones-slice2/plan.md` hard
-#: part 6) -- reused directly from `perception.gaze.WORST_REVISIT_S`, not
-#: an invented constant. **Moved from `SCAN_CYCLE_PERIOD_S` to `WORST_
-#: REVISIT_S`** (`plans/expected-area-check/plan.md` Stage 1, "Derived
-#: windows"): "still known" has to span the *true* worst-case revisit
+#: it was last actually seen, before the acquisition dicts evict it (module
+#: docstring point 4a) -- reused directly from
+#: `perception.gaze.WORST_REVISIT_S`, not an invented constant: "still
+#: known" has to span the *true* worst-case revisit
 #: under the per-sector scan and its rolling glass budget, not only the
 #: bare quiet sweep -- otherwise a flank object ages out of this debounce
 #: before the eye genuinely returns to it in a busy window, and is
 #: re-acquired as "newly visible" every busy cycle, defeating `_acquire_
-#: on_change`'s own debounce (point 4a above) exactly the way it was
-#: built to prevent.
+#: on_change`'s own debounce (point 4a above).
 _ACQUISITION_RETENTION_WINDOW_S: Final[float] = WORST_REVISIT_S
 
-#: `plans/dcs-driven-los/plan.md` (X-B29) -- the maximum age, in sim
-#: seconds, a `GET /line_of_sight/latest` snapshot may be before its join
+#: The maximum age, in sim seconds, a `GET /line_of_sight/latest` snapshot may be before its join
 #: onto this poll's world-objects snapshot is discarded (same shape as
 #: `MOTION_VELOCITY_MAX_SKEW_S` for the velocity feed). Proposed, unmeasured
-#: (same debt class as `BRAIN_REPLY_MAX_AGE_S`/`STAND_BY_AFTER_S`), settled
-#: by the user at 3.0 s -- three poll cycles at the LOS feed's own 1 Hz
+#: (same debt class as `BRAIN_REPLY_MAX_AGE_S`/`STAND_BY_AFTER_S`); the
+#: user's value, 3.0 s -- three poll cycles at the LOS feed's own 1 Hz
 #: rate: at 83 m/s the aircraft covers ~250 m in 3 s, the shape of error to
 #: listen for if a stale verdict ever produces a visibly wrong call.
 LOS_MAX_AGE_S: Final[float] = 3.0
 
-#: `plans/attack-run-sortie-fixes/plan.md` (BL-B70 §9) -- how stale the
-#: attack-run target's own live LOS verdict may be before `belief.
+#: How stale the attack-run target's own live LOS verdict may be before `belief.
 #: attack_run._no_look_cause` treats it as no verdict at all (`"unknown"`,
 #: fail-open) rather than a real `"obstructed"` call; a *smaller* value
 #: here is the dangerous direction, since it starts discarding genuinely
 #: fresh verdicts and reporting `"unknown"` instead. Tighter than the
-#: general `LOS_MAX_AGE_S` above, deliberately: at the 2026-10-15 sortie's
-#: measured ~60 m/s closing rate a verdict this old already describes a
+#: general `LOS_MAX_AGE_S` above, deliberately: at a measured ~60 m/s
+#: closing rate a verdict this old already describes a
 #: position 90 m behind the target, which is already most of a vehicle's
 #: own length of error. Does not change the join itself (`LOS_MAX_AGE_S`
 #: still gates whether a verdict is attached to `Contact.live_los_clear`
@@ -390,8 +352,7 @@ ATTACK_TARGET_LOS_MAX_AGE_S: Final[float] = tuning.real(
     status="agreed-guess",
 )
 
-#: `plans/emitter-visibility/plan.md` Stage B (`BL-B73`) -- the maximum
-#: age, in sim seconds, a `GET /firing/latest` snapshot's own
+#: The maximum age, in sim seconds, a `GET /firing/latest` snapshot's own
 #: `dcs_model_time_s` may be before its join onto this poll's world-objects
 #: snapshot is discarded (same shape/reasoning as `LOS_MAX_AGE_S` above).
 #: **Behaviour-affecting**: too small and a momentary gap in the collector's
@@ -412,33 +373,25 @@ FIRING_MAX_AGE_S: Final[float] = tuning.real(
 
 #: Reads differently from Hybrid's `"petrovich_indication+world_objects"` --
 #: a filter pass here is structurally weaker evidence than a real HelperAI
-#: detection (plan Invariant Check: "every naked-eye `Observation`'s
-#: `provenance` string must read differently from Hybrid's").
+#: detection, so every naked-eye `Observation`'s `provenance` string must
+#: read differently from Hybrid's.
 PROVENANCE_VISIBILITY_FILTER_ONLY: Final[str] = "world_objects/visibility_filter_only"
 
-#: `plans/emitter-visibility/plan.md`, `BL-B72` Stage A -- set instead of
-#: `PROVENANCE_VISIBILITY_FILTER_ONLY` when every member of an emitted
-#: cluster was admitted via the burning-unit bypass (`visibility.
-#: check_visibility`'s `emitter` parameter). The plan's Affected Modules
-#: section names `perception/source.py` as this constant's home, beside
-#: `PROVENANCE_VISIBILITY_FILTER_ONLY` -- but that constant's own actual
-#: home is this module, not `source.py` (confirmed by `grep`; `source.py`'s
-#: docstring only explains why `SOURCE_NAKED_EYE_VISUAL_FILTERED` lives
-#: there, a different constant), so this is declared beside its real
-#: sibling instead. `PROVENANCE_EMITTER_FIRING`/`_LAUNCH_SMOKE` (`BL-B73`/
-#: `BL-B74`) are not declared here yet -- their transport does not exist
-#: this stage.
+#: Set instead of `PROVENANCE_VISIBILITY_FILTER_ONLY` when every member of
+#: an emitted cluster was admitted via the burning-unit bypass
+#: (`visibility.check_visibility`'s `emitter` parameter). Declared beside
+#: its sibling `PROVENANCE_VISIBILITY_FILTER_ONLY`, whose home is this
+#: module, not `source.py`.
 PROVENANCE_EMITTER_BURNING: Final[str] = "world_objects/emitter_burning"
 
-#: `plans/emitter-visibility/plan.md` Stage B (`BL-B73`) -- two values, not
-#: one, because the accepted wording (user decision 3) distinguishes a
+#: Two values, not one, because the accepted wording (user's rule)
+#: distinguishes a
 #: unit firing at ownship from one firing at something else, and that
 #: distinction has to survive the `belief/` boundary the same closed-
 #: mapping way `PROVENANCE_EMITTER_BURNING` does (`belief.percept.Percept.
 #: targets_ownship`'s own docstring). This value is reserved for the
 #: bypass-needed case (`PROVENANCE_EMITTER_FIRING_VISIBLE` below is its
-#: sibling for the ordinary-admission case, `plans/
-#: taking-fire-visible-shooter/debug.md`). A mixed-`targets_ownship` cluster
+#: sibling for the ordinary-admission case). A mixed-`targets_ownship` cluster
 #: where every member still needed the bypass (vanishingly unlikely --
 #: `targets_ownship` is resolved per unit, not per cluster, so this only
 #: happens if two different firing units with different targets land in
@@ -450,9 +403,7 @@ PROVENANCE_EMITTER_FIRING_TARGETS_OWNSHIP: Final[str] = (
     "world_objects/emitter_firing_targets_ownship"
 )
 
-#: `plans/taking-fire-visible-shooter/debug.md` (second half, F6 follow-up
-#: "visible unit firing at others" -- `docs/acceptance/
-#: 2026-10-20-sortie-feedback.md`) -- a third `FIRING` provenance, for a
+#: A third `FIRING` provenance ("visible unit firing at others"), for a
 #: unit that is firing at something other than ownship *and* was admitted
 #: without the emitter bypass (it would have been visible anyway). Unlike
 #: `PROVENANCE_EMITTER_FIRING` (reserved for the bypass-needed case, where
@@ -465,8 +416,7 @@ PROVENANCE_EMITTER_FIRING_TARGETS_OWNSHIP: Final[str] = (
 #: kind for that candidate (bypass fired) or not.
 PROVENANCE_EMITTER_FIRING_VISIBLE: Final[str] = "world_objects/emitter_firing_visible"
 
-#: `plans/bl-b124-light-level/plan.md` Stage 5 -- a missile/rocket
-#: launch's own light source. Presence only, no class/type, no
+#: A missile/rocket launch's own light source. Presence only, no class/type, no
 #: `targets_ownship` distinction (same as `PROVENANCE_EMITTER_BURNING`) --
 #: a launch is not "aimed at" anyone the way a gun burst's target field
 #: is, so one value, not two, suffices.
@@ -475,7 +425,7 @@ PROVENANCE_EMITTER_LAUNCH_FLASH: Final[str] = "world_objects/emitter_launch_flas
 #: `visibility.VisibilityResult.emitter_kind` (an `EmitterKind.value`
 #: string) -> the `PROVENANCE_EMITTER_*` constant it should produce, for
 #: `_build_observation`'s cluster-level fold below. A `dict`, not a
-#: branch chain, so `BL-B74` adds one entry rather than a new `if`.
+#: branch chain, so a new emitter kind adds one entry rather than a new `if`.
 #: `FIRING` is **not** listed here -- its provenance depends on
 #: `targets_ownship` too, so `_build_observation` resolves it with its own
 #: small branch rather than a single kind->provenance lookup (see that
@@ -502,34 +452,29 @@ class NakedEyePerceptionSource:
     aircraft_client: AircraftLayerClient
     theatre: str
     world_model_conn: sqlite3.Connection
-    #: `plans/forest-occlusion/plan.md` Stage 2 -- `None` (default) is a
-    #: true no-op, same posture as `trace_sink`: `check_visibility`'s
-    #: gate 5 never fires when this is `None`, so constructing this source
-    #: without a `ForestOcclusion` is behaviour-identical to before this
-    #: field existed. `body.py`'s `--forest-occlusion` flag (default
+    #: `None` (default) is a true no-op, same posture as `trace_sink`:
+    #: `check_visibility`'s gate 5 never fires when this is `None`.
+    #: `body.py`'s `--forest-occlusion` flag (default
     #: off) is the only thing that ever supplies one.
     forest: ForestOcclusion | None = None
     #: `"on_change"` (default) is the per-object debounce, resolved at
-    #: cluster granularity as of 2A.5 (module docstring point 5) --
-    #: `plans/pb2-contact-memory/plan.md` Stage 3 established this as the
-    #: default every existing test constructs without passing `emit_mode`.
+    #: cluster granularity (module docstring point 5) -- the default every
+    #: test constructs without passing `emit_mode`.
     #: `"every_poll"` emits one `Observation` per currently-acquired,
     #: currently-visible cluster on every poll -- see module docstring
     #: point 5 for how `NAKED_EYE_MAX_NEW_GROUPS_PER_POLL` governs both
     #: modes.
     emit_mode: Literal["on_change", "every_poll"] = "on_change"
-    #: BL-9's detection trace (`plans/bl9-debug-visualization/plan.md`) --
-    #: additive, defaults to `None` (a true no-op, same pattern as every
+    #: The detection trace -- defaults to `None` (a true no-op, same pattern as every
     #: other optional-sink field in this codebase). When set, every
     #: `check_visibility` call this poll records into it, and this class
     #: annotates each admitted candidate's entry with its cluster's member
     #: object_ids and the emitted `Observation.id` once clustering and
     #: emission are done (see `poll()`).
     trace_sink: DetectionTraceCollector | None = None
-    #: Fail-closed regression guard (`plans/bl11-stage4-fail-closed/plan.md`,
-    #: `BL-11` Stage 4 step 4) -- deliberately always-constructed, not
+    #: Fail-closed regression guard -- deliberately always-constructed, not
     #: optional and not gated by any flag (unlike `trace_sink` above):
-    #: gate 4 of `check_visibility` now rejects a candidate with no live
+    #: gate 4 of `check_visibility` rejects a candidate with no live
     #: LOS verdict rather than falling back to world-model's offline
     #: primitive, so a dead live-LOS feed would otherwise be silently
     #: indistinguishable from an empty sky. `body.py`'s poll loop reads
@@ -540,12 +485,10 @@ class NakedEyePerceptionSource:
     live_los_coverage: LiveLosCoverage = field(
         default_factory=LiveLosCoverage, init=False, repr=False
     )
-    #: The gaze/scan filter (`plans/detection-cones-slice2/plan.md`,
-    #: `perception.gaze`) -- a frozen `ScanPlan`, not a `Gaze` (2C: gaze
-    #: needs no state at all, module docstring point 1 of the plan's "hard
-    #: parts"). `FREE_SCAN_PLAN` (the default) is the o'clock scan loop,
-    #: not "no restriction" -- there is no unrestricted `ScanPlan` any more
-    #: (2C's whole point). `body.py`'s poll loop is the only writer,
+    #: The gaze/scan filter (`perception.gaze`) -- a frozen `ScanPlan`, not
+    #: a `Gaze` (gaze needs no state at all). `FREE_SCAN_PLAN` (the default)
+    #: is the o'clock scan loop, not "no restriction" -- there is no
+    #: unrestricted `ScanPlan`. `body.py`'s poll loop is the only writer,
     #: assigning a new `ScanPlan` each tick from whatever ownship-relative
     #: scan sector is currently commanded (`FREE_SCAN_PLAN` again when
     #: nothing is commanded) -- the same single-assignment,
@@ -554,47 +497,39 @@ class NakedEyePerceptionSource:
     #: `perception.gaze.gaze_at(now_sim, self.scan_plan)`.
     scan_plan: ScanPlan = field(default_factory=lambda: FREE_SCAN_PLAN)
 
-    #: The instrument this poll looks through (`plans/binocular-optic/
-    #: plan.md` Stage 1). Assigned per poll by `body._apply_active_gaze`
-    #: alongside `scan_plan`, from the same resolution, for the same
-    #: reason: the *decision* to raise binoculars reads beliefs, which
-    #: `perception` may not import, so belief resolves and perception
-    #: receives a frozen value -- exactly the seam `gaze.py` established.
-    #:
-    #: **Stage 1 always resolves to `UNAIDED_OPTIC`**, so nothing
-    #: observable changes until Stage 2 supplies a policy. That is the
-    #: regression gate 2B used and it is worth repeating here: the
-    #: plumbing is proven before any behaviour rides on it.
+    #: The instrument this poll looks through. Assigned per poll by
+    #: `body._apply_active_gaze` alongside `scan_plan`, from the same
+    #: resolution, for the same reason: the *decision* to raise binoculars
+    #: reads beliefs, which `perception` may not import, so belief resolves
+    #: and perception receives a frozen value -- exactly the seam `gaze.py`
+    #: established.
     optic: Optic = UNAIDED_OPTIC
-    #: Which crew station's cockpit mask `check_visibility` applies
-    #: (`[[BL-B123]]`). Assigned per poll by `body._apply_active_gaze`
+    #: Which crew station's cockpit mask `check_visibility` applies.
+    #: Assigned per poll by `body._apply_active_gaze`
     #: alongside `optic`/`scan_plan`, from `current_crew_state().seat`
     #: ("copilot" -> `STATION_CO_PILOT`, "pilot" -> `STATION_PILOT`).
-    #: Defaults to `STATION_CO_PILOT` -- today's only station, and the one
-    #: every existing test constructs without an opinion on station.
+    #: Defaults to `STATION_CO_PILOT` -- the one every test constructs
+    #: without an opinion on station.
     station: str = STATION_CO_PILOT
     #: `(presence, class, type)` multiplier for ambient light level
-    #: (`BL-B124` Stage 4, `plans/bl-b124-light-level/plan.md`,
-    #: `perception.light_level.light_factor`). Assigned per poll by
+    #: (`perception.light_level.light_factor`). Assigned per poll by
     #: `body._apply_active_gaze` alongside `optic`, from `light_factor(
     #: optic, sun_elevation_deg)` -- computed against *this poll's own
     #: decided optic*, since the curve is per-optic (binoculars/the
     #: 9K113 dim differently from the naked eye at the same sun
-    #: elevation). Default `(1.0, 1.0, 1.0)` is a true no-op, still the
-    #: value every test that does not care about light level gets.
+    #: elevation). Default `(1.0, 1.0, 1.0)` is a true no-op, the value
+    #: every test that does not care about light level gets.
     light_factor: tuple[float, float, float] = (1.0, 1.0, 1.0)
-    #: The player-bubble directional exemption (`BL-B64` Stage 2, direction
-    #: §7) -- assigned per poll by `body._apply_active_gaze` alongside
+    #: The player-bubble directional exemption -- assigned per poll by `body._apply_active_gaze` alongside
     #: `optic`, from the same resolution: the sight's own *actual* pointing
     #: direction, built from `OpticState.actual_aim_azimuth_deg` (never
     #: belief's desired aim -- an instantly-teleporting cone would be an
-    #: omniscience leak, `plans/9k113-sight/plan.md` §15a/§15b). `None`
+    #: omniscience leak). `None`
     #: whenever no sight optic is active this poll (every OBSERV-off poll,
     #: by construction) -- `association.filter_player_bubble`'s own
     #: docstring on why that guards the whole added branch at zero cost.
     sight_cone: SightCone | None = None
-    #: `[[BL-B67]]` Stage 2 (`plans/bl-b67-atgm-run/plan.md`, "Single
-    #: unit, never a cluster") -- the sight's own actual pointing
+    #: `[[BL-B67]]` ("single unit, never a cluster") -- the sight's own actual pointing
     #: elevation, `sight_cone.azimuth_deg`'s missing sibling (that class
     #: carries no elevation field, `perception.association.SightCone`'s
     #: own docstring). Assigned per poll by `body._apply_active_gaze`
@@ -606,7 +541,7 @@ class NakedEyePerceptionSource:
     gaze_centre_elevation_deg: float | None = None
     #: Set to `now_sim + HANDS_BUSY_DURATION_S` by `body._apply_active_
     #: gaze` whenever `OpticState.hands_busy_until_sim` is active this poll
-    #: (`BL-B64` Stage 2, direction §6's "1 s hand movement") -- `poll()`
+    #: (the 1 s hand movement) -- `poll()`
     #: below returns `[]` immediately while `now_sim` is still under this,
     #: without touching `_previously_seen_at`/`_acquired_at` (this is a
     #: deliberate pause, not a data gap -- the world has not become
@@ -614,19 +549,16 @@ class NakedEyePerceptionSource:
     #: default, and the value on every poll before this entry) is a true
     #: no-op.
     suppressed_until_sim: float | None = None
-    #: The peripheral channel's output (hard parts 2a/4 of the plan) --
-    #: always empty until the attention-capture channel exists (out of
-    #: scope this slice); resolved per candidate through `perception.gaze.
-    #: gaze_for` before each `check_visibility` call below, so a member of
-    #: this set clears the gaze gate at any azimuth *only* when the active
-    #: optic still has peripheral vision (`UNAIDED_OPTIC` -- this channel
-    #: has no optic-selection mechanism yet, so `gaze_for` is always called
-    #: with `UNAIDED_OPTIC`).
+    #: The peripheral channel's output -- always empty until an
+    #: attention-capture channel exists; resolved per candidate through
+    #: `perception.gaze.gaze_for` before each `check_visibility` call below,
+    #: so a member of this set clears the gaze gate at any azimuth *only*
+    #: when the optic still has peripheral vision (`gaze_for` is called with
+    #: `UNAIDED_OPTIC`).
     peripheral_stimulus_ids: frozenset[int] = field(
         default_factory=frozenset, repr=False
     )
-    #: `[[BL-B67]]` Stage 5 (`plans/bl-b67-atgm-run/plan.md`, "Own missiles
-    #: must not become contacts") -- world-object `Name`s (`WorldObjectCandidate.
+    #: `[[BL-B67]]` (own missiles must not become contacts) -- world-object `Name`s (`WorldObjectCandidate.
     #: object_type`) dropped before clustering ever sees them, exclusion
     #: only: nothing finds our own missile by name, this only keeps it
     #: from becoming a phantom contact. Default empty (a true no-op) --
@@ -636,7 +568,7 @@ class NakedEyePerceptionSource:
     #: `optic`/`scan_plan`.
     own_weapon_object_names: frozenset[str] = field(default_factory=frozenset)
 
-    #: `object_id -> last-seen t_sim`, not a per-poll frozenset (2C, module
+    #: `object_id -> last-seen t_sim`, not a per-poll frozenset (module
     #: docstring point 4a) -- a moving cone makes poll-indexing wrong (a
     #: sector the cone has swept off of would otherwise look "not visible"
     #: every poll it isn't gazed, defeating the debounce this state exists
@@ -663,8 +595,7 @@ class NakedEyePerceptionSource:
 
     def reset_for_new_mission(self) -> None:
         """Clear this source's own dedup/acquisition/counter state on a
-        genuine DCS mission (re)start (`BL-15` Stage 1, `BL-B68`'s
-        diagnosed gap). Cannot re-invoke `__init__` wholesale like
+        genuine DCS mission (re)start. Cannot re-invoke `__init__` wholesale like
         `belief.contacts.ContactStore.reset_for_new_mission` does -- too
         many required constructor args (`world_model_conn`, `theatre`,
         `aircraft_client`, ...) that must stay exactly as they are -- so
@@ -672,18 +603,16 @@ class NakedEyePerceptionSource:
         **not** touch `scan_plan`/`optic`/`station`/`sight_cone`/
         `suppressed_until_sim` -- those are per-poll fields the poll loop
         overwrites every tick (`body._apply_active_gaze`), not
-        mission-scoped state that would otherwise leak across a restart. `light_factor` (`BL-B124`) is the
-        same shape -- a per-poll field the poll loop overwrites every
-        tick, not mission-scoped state. `peripheral_stimulus_ids` is the
-        same shape (the attention-capture channel that would ever write it
-        does not exist yet -- it stays its construction-time default
-        forever today), so it is likewise left untouched.
+        mission-scoped state that would otherwise leak across a restart.
+        `light_factor` is the same shape -- a per-poll field the poll loop
+        overwrites every tick, not mission-scoped state.
+        `peripheral_stimulus_ids` is the same shape (nothing writes it -- it
+        stays its construction-time default), so it is likewise left
+        untouched.
 
-        **`live_los_coverage` now resets too** (`BL-15` Stage 1 Decision 5,
-        revising the reviewer's own "process-lifetime regression guard"
-        reading on `feature/bl15-mission-start`'s first batch): per-run log
-        files now roll per *mission*, not just per process (`logger.
-        _reroll_run_logs`), so a coverage counter that kept counting across
+        **`live_los_coverage` resets too**: per-run log files roll per
+        *mission*, not just per process (`logger._reroll_run_logs`), so a
+        coverage counter that kept counting across
         a mission restart would silently mix two missions' worth of gate-4
         evaluations into one end-of-run summary line that no longer
         corresponds to any single log file. A fresh `LiveLosCoverage()` per
@@ -699,7 +628,7 @@ class NakedEyePerceptionSource:
             self.suppressed_until_sim is not None
             and now_sim < self.suppressed_until_sim
         ):
-            # The 1 s hand movement (`BL-B64` Stage 2, direction §6) --
+            # The 1 s hand movement --
             # Petrovich's eyes are on the switch, not through any optic.
             # Deliberately does not touch `_previously_seen_at`/
             # `_acquired_at`: a brief, deliberate pause is not a data gap,
@@ -716,8 +645,7 @@ class NakedEyePerceptionSource:
             return []
 
         raw_objects = world_objects.get("objects", [])
-        # `plans/movement-detection/plan.md` Decision 2: the velocity feed
-        # must be independently degradable -- an aircraft-layer instance
+        # The velocity feed must be independently degradable -- an aircraft-layer instance
         # with no `autoexec.cfg` opt-in (or a deployed collector predating
         # this endpoint) has no `/unit_velocity/latest` route at all, which
         # is a transport-level `AircraftLayerError` (e.g. 404), not the
@@ -733,27 +661,26 @@ class NakedEyePerceptionSource:
         velocity_by_object_id, motion_skew_s = _resolve_velocity_by_object_id(
             raw_objects, world_objects.get("dcs_model_time_s"), unit_velocity
         )
-        # `plans/emitter-visibility/plan.md`, `BL-B72` Stage A -- resolved
-        # off the same already-fetched `unit_velocity` snapshot and the
-        # same `unit_name` join as the velocity resolution immediately
-        # above (`AC-B7`'s `life`/`life0` fields ride the same
-        # `/unit_velocity/latest` feed, user decision 1). A burning unit is
+        # Burning: resolved off the same already-fetched `unit_velocity`
+        # snapshot and the same `unit_name` join as the velocity resolution
+        # immediately above (the `life`/`life0` fields ride the same
+        # `/unit_velocity/latest` feed). A burning unit is
         # a polled state, not an event, so this needs no new transport and
         # no per-poll state of its own -- see `emitters.py`'s own module
         # docstring. `unit_velocity is None` (the feed degraded) resolves
         # to "nobody is burning this poll", the same shape every other
         # independently-degradable join in this method already takes.
         #
-        # `plans/emitter-visibility/plan.md` Stage B (`BL-B73`) -- same
-        # independently-degradable-feed posture for `/firing/latest`: an
-        # aircraft-layer instance predating `AC-B8` (or whose firing-events
-        # Hook hasn't registered) has no route at all, a transport-level
+        # Firing: same independently-degradable-feed posture for
+        # `/firing/latest`: an aircraft-layer instance without that route
+        # (or whose firing-events Hook hasn't registered) answers with a
+        # transport-level
         # `AircraftLayerError`. `_resolve_firing_active` additionally
         # discards a stale snapshot (`FIRING_MAX_AGE_S`) the same way
         # `_resolve_los_by_unit_name` discards a stale LOS one. Both
         # degrade to "nobody is firing this poll", resolved once together
-        # with the burning map by `resolve_emitters` -- the plan's single
-        # merge point (`emitters.py`'s own module docstring).
+        # with the burning map by `resolve_emitters` -- the single merge
+        # point (`emitters.py`'s own module docstring).
         try:
             firing = self.aircraft_client.get_firing_latest()
         except AircraftLayerError:
@@ -766,10 +693,10 @@ class NakedEyePerceptionSource:
             unit_velocity.get("samples") if unit_velocity is not None else None,
             firing_active,
         )
-        # `plans/dcs-driven-los/plan.md` (X-B29) -- same independently-
-        # degradable-feed posture as the velocity join immediately above:
-        # an aircraft-layer instance predating this endpoint (or whose LOS
-        # Hook script hasn't started) has no `/line_of_sight/latest` route
+        # Same independently-degradable-feed posture as the velocity join
+        # immediately above: an aircraft-layer instance without this
+        # endpoint (or whose LOS Hook script hasn't started) has no
+        # `/line_of_sight/latest` route
         # at all, a transport-level `AircraftLayerError`, not the `None`-
         # on-empty-cache case `get_world_objects_latest` handles on its
         # own. Falling back to `None` reproduces "no live LOS verdict
@@ -783,9 +710,9 @@ class NakedEyePerceptionSource:
                 raw_objects, world_objects.get("dcs_model_time_s"), line_of_sight
             )
         )
-        # `[[BL-B67]]` Stage 5 -- our own in-flight ATGM/rocket, dropped
-        # before `filter_ownship`/clustering ever see it (module docstring,
-        # "Own missiles must not become contacts"). Cheap and unconditional:
+        # `[[BL-B67]]` -- our own in-flight ATGM/rocket, dropped before
+        # `filter_ownship`/clustering ever see it (own missiles must not
+        # become contacts). Cheap and unconditional:
         # `own_weapon_object_names` is empty by default, so this is a
         # true no-op everywhere it is not explicitly wired.
         if self.own_weapon_object_names:
@@ -806,8 +733,7 @@ class NakedEyePerceptionSource:
                         is not None
                         else None
                     ),
-                    # `plans/bl-b104-ground-contacts-on-ground/plan.md`
-                    # Stage 5 -- the LOS hook's own `agl_m`, joined by the
+                    # The LOS hook's own `agl_m`, joined by the
                     # same `unit_name` lookup `live_los_clear` above
                     # already does; consumed only by `is_surface`'s
                     # helicopter branch. `None` for any candidate outside
@@ -860,26 +786,23 @@ class NakedEyePerceptionSource:
                     )
                 )
 
-        # 2C: the effective Gaze is a pure function of this poll's own
+        # The effective Gaze is a pure function of this poll's own
         # sim time and self.scan_plan (`perception.gaze.gaze_at`) -- never
         # stored, recomputed every poll.
         gaze = gaze_at(now_sim, self.scan_plan)
 
-        # `plans/group-detectability/plan.md` Stage 2: group membership is
-        # computed once per poll, over the whole un-gazed, un-LOS-filtered
-        # candidate pool -- before check_visibility runs, not after (module
-        # docstring's own "Where the set-ness lives" reasoning: a group is
-        # a property of the scene, not of what's currently gazed).
-        # UNAIDED_OPTIC -- this channel has no optic-selection mechanism yet
-        # (2D's job), same reason gaze_for below is always called against it.
+        # Group membership is computed once per poll, over the whole
+        # un-gazed, un-LOS-filtered candidate pool -- before
+        # check_visibility runs, not after (a group is a property of the
+        # scene, not of what's currently gazed). Evaluated against
+        # UNAIDED_OPTIC, as gaze_for below is.
         salient_ids = group_salient_ids(candidates, observer, UNAIDED_OPTIC)
 
         visible: list[tuple[WorldObjectCandidate, VisibilityResult]] = []
         for candidate in candidates:
-            # UNAIDED_OPTIC -- this channel has no optic-selection mechanism
-            # yet (2D's job), so `gaze_for`'s peripheral-bypass rule is
-            # always evaluated against the naked eye's own peripheral
-            # vision (module docstring on `peripheral_stimulus_ids`).
+            # `gaze_for`'s peripheral-bypass rule is evaluated against the
+            # naked eye's own peripheral vision (UNAIDED_OPTIC; see
+            # `peripheral_stimulus_ids`).
             candidate_gaze = gaze_for(
                 candidate.object_id,
                 gaze,
@@ -928,8 +851,7 @@ class NakedEyePerceptionSource:
             candidate.object_id: result.confidence for candidate, result in visible
         }
 
-        # `plans/movement-detection/plan.md`: the movement gate runs once
-        # per gate-admitted candidate, mirroring confidence_by_object_id's
+        # The movement gate runs once per gate-admitted candidate, mirroring confidence_by_object_id's
         # shape immediately above (module docstring point 1b).
         motion_by_object_id: dict[int, bool | None] = {}
         for candidate, _result in visible:
@@ -950,10 +872,9 @@ class NakedEyePerceptionSource:
         # Cluster *every* gate-surviving candidate first -- the cap below
         # operates on the resulting groups, not on individual candidates
         # ahead of the grouping that would have told it they were one thing
-        # (module docstring point 5, 2A.5).
+        # (module docstring point 5).
         #
-        # Clustered once per domain and concatenated (`plans/bl-b104-
-        # ground-contacts-on-ground/plan.md` Stage 1): a cluster is never
+        # Clustered once per domain and concatenated: a cluster is never
         # mixed by construction -- a helicopter crossing a convoy cannot
         # drag the convoy into the air model, or vice versa. `is_surface
         # is not True` (rather than `is False`) puts unknown-domain
@@ -972,13 +893,9 @@ class NakedEyePerceptionSource:
         clusters = cluster_candidates(
             surface_cluster_candidates,
             observer,
-            # UNAIDED_OPTIC.presence_range_mult -- the only optic
-            # `check_visibility` is called with today (no optic-selection
-            # mechanism exists until slice 2B, `plans/detection-cones-
-            # slice2/plan.md`). Threading the active optic's own presence
-            # multiplier is what keeps `clustering._separable`'s floor (A)
-            # slack for whichever optic actually admitted these
-            # candidates -- see that module's docstring.
+            # The optic's presence multiplier keeps `clustering._separable`'s
+            # floor (A) slack for the optic that admitted these candidates
+            # -- see that module's docstring. UNAIDED_OPTIC's is passed.
             UNAIDED_OPTIC.presence_range_mult,
         ) + cluster_candidates(
             air_cluster_candidates,
@@ -991,16 +908,14 @@ class NakedEyePerceptionSource:
         else:
             to_emit = self._acquire_on_change(now_sim, clusters, currently_visible_ids)
 
-        # `plans/dcs-driven-los/plan.md` (X-B29) -- one more per-candidate
-        # verdict carried alongside motion into the cluster-level fold,
+        # One more per-candidate verdict carried alongside motion into the cluster-level fold,
         # same shape/timing as `motion_by_object_id` above.
         live_los_clear_by_object_id: dict[int, bool | None] = {
             candidate.object_id: candidate.live_los_clear
             for candidate, _result in visible
         }
 
-        # `plans/emitter-visibility/plan.md`, `BL-B72` Stage A -- the
-        # `EmitterKind` value (or `None`) whose bypass actually admitted
+        # The `EmitterKind` value (or `None`) whose bypass actually admitted
         # each candidate (`VisibilityResult.emitter_kind`, `None` for an
         # ordinary admission), same shape/timing as `live_los_clear_by_
         # object_id` immediately above, for `_build_observation`'s
@@ -1009,12 +924,10 @@ class NakedEyePerceptionSource:
             candidate.object_id: result.emitter_kind for candidate, result in visible
         }
 
-        # `plans/emitter-visibility/plan.md` Stage B (`BL-B73`), revised
-        # per `docs/acceptance/2026-10-20-sortie-feedback.md` F6: the
-        # resolved `Emitter.targets_ownship` bit, same shape/timing as
+        # The resolved `Emitter.targets_ownship` bit, same shape/timing as
         # `emitter_kind_by_object_id` immediately above, but **not** gated
-        # on `result.emitter_kind is not None`. That gate meant "only when
-        # the bypass was needed" -- correct for the bypass's own tier
+        # on `result.emitter_kind is not None`. That gate would mean "only
+        # when the bypass was needed" -- correct for the bypass's own tier
         # clamp and for `emitter_kind_by_object_id` (which answers "which
         # kind made the bypass fire"), wrong here: a shooter who is
         # simply visible at ordinary range still reaches this point only
@@ -1025,10 +938,9 @@ class NakedEyePerceptionSource:
         # cluster fold (below) consults this independently of `emitter_
         # kind_by_object_id`. The bypass-needed "firing at others" wording
         # ("something firing... far", `PROVENANCE_EMITTER_FIRING`) is
-        # unaffected by this change -- it is `firing_by_object_id` below,
-        # not this dict, that extends the *visible* ("not bypass-needed")
-        # firing-at-others case (`plans/taking-fire-visible-shooter/
-        # plan.md`, F6 follow-up).
+        # unaffected -- it is `firing_by_object_id` below, not this dict,
+        # that covers the *visible* ("not bypass-needed") firing-at-others
+        # case.
         targets_ownship_by_object_id: dict[int, bool] = {}
         for candidate, _result in visible:
             emitter = emitter_by_object_id.get(candidate.object_id)
@@ -1036,8 +948,7 @@ class NakedEyePerceptionSource:
                 emitter is not None and emitter.targets_ownship
             )
 
-        # `plans/taking-fire-visible-shooter/debug.md` (second half, F6
-        # follow-up "visible unit firing at others") -- the collector's own
+        # "Visible unit firing at others" -- the collector's own
         # `Emitter.kind is FIRING` fact, read the same bypass-independent
         # way `targets_ownship_by_object_id` immediately above reads
         # `targets_ownship`. `_build_observation`'s fold combines this with
@@ -1093,9 +1004,8 @@ class NakedEyePerceptionSource:
         continuity (module docstring point 6) across the *whole* batch before
         minting any of them -- a two-pass split, not per-cluster, so a
         cluster that splits into several children never lets more than one
-        of them claim the parent's continuity (the plan's "the id follows
-        the majority" rule, `plans/group-contact-model/plan.md`'s Splitting
-        section)."""
+        of them claim the parent's continuity (the id follows the
+        majority)."""
         cluster_votes = [
             Counter(
                 self._object_id_to_last_observation_id[member.object_id]
@@ -1108,9 +1018,8 @@ class NakedEyePerceptionSource:
         # For every historical observation id any cluster's members trace
         # back to, find the single cluster index holding the most votes for
         # it -- ties broken by lowest cluster index, deterministic and
-        # arbitrary (the plan's own documented caveat: the surviving
-        # identity among equally-sized children is physically meaningless,
-        # only deterministic).
+        # arbitrary (the surviving identity among equally-sized children is
+        # physically meaningless, only deterministic).
         best_count_for_id: dict[str, int] = {}
         winner_index_for_id: dict[str, int] = {}
         for index, votes in enumerate(cluster_votes):
@@ -1180,7 +1089,7 @@ class NakedEyePerceptionSource:
     def _select_capped_clusters(
         clusters: list[Cluster], known_ids: frozenset[int]
     ) -> list[Cluster]:
-        """Shared by both acquisition modes (module docstring point 5, 2A.5):
+        """Shared by both acquisition modes (module docstring point 5):
         a cluster is *eligible* when at least one of its members is not yet
         in `known_ids`; eligible clusters are sorted nearest-first (by their
         nearest member's own exact, un-quantised range -- computed before
@@ -1201,12 +1110,12 @@ class NakedEyePerceptionSource:
     @staticmethod
     def _live_ids(seen_at: dict[int, float], now_sim: float) -> frozenset[int]:
         """The `object_id`s in `seen_at` still within
-        `_ACQUISITION_RETENTION_WINDOW_S` of `now_sim` -- 2C's time-based
-        replacement for a per-poll frozenset (module docstring point 4a):
-        "still known" means "seen within the current scan cycle," not
+        `_ACQUISITION_RETENTION_WINDOW_S` of `now_sim` -- time-based,
+        not a per-poll frozenset (module docstring point 4a):
+        "still known" means "seen within the retention window," not
         "present in this exact poll's visible set", so an object the cone
-        has swept off of stays known for the rest of the cycle rather than
-        immediately reading as gone."""
+        has swept off of stays known until the eye can return to it rather
+        than immediately reading as gone."""
         return frozenset(
             object_id
             for object_id, last_seen_sim in seen_at.items()
@@ -1238,7 +1147,7 @@ class NakedEyePerceptionSource:
         (`steady_ids`) -- a currently-visible-but-not-emitted member
         (capped-out) is deliberately left un-refreshed, so a capped-out
         group is retried on a later poll instead of being marked
-        "already seen" forever (the `on_change` fix 2A.5 makes). Eviction
+        "already seen" forever. Eviction
         is time-based, not poll-based (module docstring point 4a): an
         object the cone has swept off of stays "known" for
         `_ACQUISITION_RETENTION_WINDOW_S`, not just the one poll it was
@@ -1303,11 +1212,9 @@ class NakedEyePerceptionSource:
         firing_by_object_id: dict[int, bool],
         continues_observation_id: str | None,
     ) -> Observation:
-        """One `Observation` for `cluster` -- `plans/group-contact-model/
-        plan.md` Stage 2: this is the emission unit now, not one per
+        """One `Observation` for `cluster` -- the emission unit, not one per
         candidate. Bearing/range are an honest *estimate* of the cluster's
-        centroid (`perception.estimation`, `plans/precise-position-belief/
-        plan.md`), not any one member's own geometry -- the honest report a
+        centroid (`perception.estimation`), not any one member's own geometry -- the honest report a
         crew member could give for a cluster is "that group, over there,"
         not any individual member's exact bearing. `continues_observation_
         id` is resolved by `_build_observations` across the whole batch,
@@ -1318,27 +1225,21 @@ class NakedEyePerceptionSource:
         (`perception.clustering`'s own docstring) and its membership can
         drift poll to poll (grow, shrink, split, merge) -- there is no
         stable per-cluster identity to hash a bias off. The lowest member
-        id is deterministic and stable for the common case this milestone
-        targets (a stationary or slowly-moving group whose membership does
+        id is deterministic and stable for the common case (a stationary or slowly-moving group whose membership does
         not change); a cluster that gains or loses members between polls
         will see its bias shift with it, a documented limitation rather
         than an attempt to solve cluster-identity tracking here.
 
-        `apparent_motion` (`plans/movement-detection/plan.md`, module
-        docstring point 1b) is the cluster's members' shared movement
+        `apparent_motion` (module docstring point 1b) is the cluster's members' shared movement
         verdict when they all agree (including all-`None`), else `None` --
         `Cluster.classification_raw`'s own "identical keeps, disagreement
         degrades" rule, generalised to a tri-state boolean.
 
-        `live_los_clear` (`plans/dcs-driven-los/plan.md`, module docstring
-        point 8) follows the exact same rule, for the exact same reason:
+        `live_los_clear` (module docstring point 8) follows the exact same rule, for the exact same reason:
         a cluster is one crew-facing report, so its LOS verdict is "clear"
         only when every member's own DCS-driven verdict agrees it is.
 
-        `provenance` (`plans/emitter-visibility/plan.md`, `BL-B72` Stage A,
-        extended Stage B, revised twice per `docs/acceptance/
-        2026-10-20-sortie-feedback.md` F6 and its follow-up) is resolved by
-        three checks in priority order, each the same "identical keeps,
+        `provenance` is resolved by three checks in priority order, each the same "identical keeps,
         disagreement degrades" rule `Cluster.classification_raw` already
         applies, generalised the way `apparent_motion`/`live_los_clear`
         above already are:
@@ -1352,10 +1253,10 @@ class NakedEyePerceptionSource:
         2. `PROVENANCE_EMITTER_FIRING_VISIBLE` whenever every member is (a)
            currently firing, (b) was **not** emitter-bypass-admitted (it
            would have been visible anyway), and (c) is not targeting
-           ownship (case 1's own territory) -- the F6 follow-up ("visible
-           unit firing at others" must still be reported as firing, at
+           ownship (case 1's own territory) -- a visible unit firing at
+           others must still be reported as firing, at
            whatever classification tier the ordinary admission already
-           earned, never raised by the emitter fact).
+           earned, never raised by the emitter fact.
         3. Otherwise, the plain kind-agreement rule: a `PROVENANCE_
            EMITTER_*` value when every member's `VisibilityResult.
            emitter_kind` agrees on the same non-`None` kind, else the
@@ -1365,8 +1266,7 @@ class NakedEyePerceptionSource:
            a cluster check 2 already claimed, since check 2's condition (b)
            is exactly this branch's precondition negated.
 
-        `aim_unit_direction` (`[[BL-B67]]` Stage 2, "Single unit, never a
-        cluster") is `relative_direction`'s own sibling, but to the one
+        `aim_unit_direction` (`[[BL-B67]]`, single unit, never a cluster) is `relative_direction`'s own sibling, but to the one
         cluster member nearest this poll's gaze centre rather than the
         centroid -- see that field's own docstring (`perception/
         source.py`) for when it is set and why."""
@@ -1382,8 +1282,7 @@ class NakedEyePerceptionSource:
         self._observation_count += 1
         observation_id = f"{OBSERVATION_ID_PREFIX_NAKED_EYE}_{self._observation_count}"
         bias_object_id = min(member.object_id for member in cluster.members)
-        # `BL-B64` Stage 1b (`BL-B55`, folded in): `self.optic` is the
-        # active optic for this whole poll (module docstring on that
+        # `self.optic` is the active optic for this whole poll (module docstring on that
         # attribute), so this one call is both "per-optic position sigma"
         # and "a group ranged once with a shared draw" -- `_build_
         # observation` already runs once per cluster, so there is no
@@ -1399,8 +1298,7 @@ class NakedEyePerceptionSource:
             optic_class=self.optic.name,
             poll_key=now_sim,
         )
-        # `plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 3: a
-        # surface cluster's *range* comes from the two-cue fused estimator
+        # A surface cluster's *range* comes from the two-cue fused estimator
         # instead of cue A alone -- bearing is untouched (same
         # `perturbed_bearing_range` call above, whose own range output is
         # simply discarded here). `true_range_m` is already the horizontal
@@ -1434,10 +1332,8 @@ class NakedEyePerceptionSource:
         }
         live_los_clear = next(iter(member_los)) if len(member_los) == 1 else None
 
-        # `plans/emitter-visibility/plan.md`, `BL-B72` Stage A: a cluster
-        # takes an emitter provenance only when **every** member was
-        # emitter-admitted of the *same* kind -- the plan's own rule,
-        # following `Cluster.classification_raw`'s "identical keeps,
+        # A cluster takes an emitter provenance only when **every** member
+        # was emitter-admitted of the *same* kind, following `Cluster.classification_raw`'s "identical keeps,
         # disagreement degrades" convention rather than a second one. A
         # mixed cluster (some members emitter-admitted, some not, or two
         # different kinds) keeps the ordinary `PROVENANCE_VISIBILITY_
@@ -1446,14 +1342,12 @@ class NakedEyePerceptionSource:
             emitter_kind_by_object_id.get(member.object_id)
             for member in cluster.members
         }
-        # `docs/acceptance/2026-10-20-sortie-feedback.md` F6: `targets_
-        # ownship` is checked **first, independently of `member_emitter_
+        # `targets_ownship` is checked **first, independently of `member_emitter_
         # kinds`** -- that set only ever carries a kind when the bypass
         # fired (`emitter_kind_by_object_id`'s own docstring above), so a
         # shooter who was simply visible at ordinary range would never
         # reach the `FIRING` branch below at all. `targets_ownship_by_
-        # object_id` (also fixed by this change, see its own docstring)
-        # is the one place the "taking fire" fact actually lives, so it
+        # object_id` (see its own comment) is the one place the "taking fire" fact actually lives, so it
         # must be read on its own footing. The ordinary kind-agreement
         # rule (method docstring, "identical keeps, disagreement
         # degrades") still applies to it: unanimous `True` across every
@@ -1462,8 +1356,7 @@ class NakedEyePerceptionSource:
             targets_ownship_by_object_id.get(member.object_id, False)
             for member in cluster.members
         }
-        # `plans/taking-fire-visible-shooter/debug.md` (second half, F6
-        # follow-up "visible unit firing at others") -- per-member "does
+        # "Visible unit firing at others" -- per-member "does
         # this one qualify for the *visible* firing-at-others provenance"
         # flag: currently firing (`firing_by_object_id`, bypass-
         # independent) AND not emitter-bypass-admitted (`emitter_kind_by_
@@ -1494,8 +1387,7 @@ class NakedEyePerceptionSource:
                     only_emitter_kind, PROVENANCE_VISIBILITY_FILTER_ONLY
                 )
 
-        # `plans/attack-run/plan.md` Decision 16, Stage 2: the ownship-
-        # relative observation, set only when the cluster was genuinely
+        # The ownship-relative observation, set only when the cluster was genuinely
         # looked at this poll (it was admitted) *and* the sightline is
         # clear for every member -- the same bound `live_los_clear`
         # itself already enforces, restated here because this field's own
@@ -1527,8 +1419,7 @@ class NakedEyePerceptionSource:
                 forward_m=forward_m, right_m=right_m, up_m=up_m
             )
 
-        # `[[BL-B67]]` Stage 2 (`plans/bl-b67-atgm-run/plan.md`, "Single
-        # unit, never a cluster") -- the direction to the one member
+        # `[[BL-B67]]` (single unit, never a cluster) -- the direction to the one member
         # nearest this poll's gaze centre, under the same `live_los_
         # clear is True` condition `relative_direction` itself needs
         # **and** only for a sight-tier optic (the gaze-centre reading
@@ -1625,10 +1516,8 @@ class NakedEyePerceptionSource:
 #: Bare `int` mirrors of `belief.classification.SpecificityLevel`'s `CLASS`
 #: (2) and `TYPE` (3) values -- `perception/` must not import `belief/`
 #: (`source.py`'s module docstring), so this module states the same two
-#: integers directly rather than importing the enum. `PRESENCE` (1) is not
-#: named here: it is unreachable until Stage 7 moves the gating tier to
-#: `lowres`, at which point `visibility.VisibilityResult.tier` can actually
-#: be `"lowres"`.
+#: integers directly rather than importing the enum. `PRESENCE` (1) is the
+#: bare fallback in `_classification_for_tier`.
 _CLASSIFICATION_LEVEL_CLASS: Final[int] = 2
 _CLASSIFICATION_LEVEL_TYPE: Final[int] = 3
 
@@ -1639,8 +1528,8 @@ def _resolve_velocity_by_object_id(
     unit_velocity: dict[str, Any] | None,
 ) -> tuple[dict[int, dict[str, float]], float | None]:
     """Join this poll's unit-velocity snapshot onto `objects` (raw
-    `GET /world_objects/latest` object dicts, `unit_name` field included --
-    `plans/movement-detection/plan.md` Decision 1) by `unit_name`. Returns
+    `GET /world_objects/latest` object dicts, `unit_name` field included)
+    by `unit_name`. Returns
     `(velocity_by_object_id, skew_s)`: the first only ever contains entries
     that actually resolved, so `.get(object_id)` returning `None` covers
     every "unknown" case uniformly (no snapshot, stale skew, missing/
@@ -1649,8 +1538,7 @@ def _resolve_velocity_by_object_id(
     `|world_objects_t - unit_velocity_t|` otherwise, for the detection trace
     (module docstring point 1b).
 
-    **Non-unique `unit_name` collision handling** (the plan's own Risks
-    note): a `unit_name` shared by two or more of *this poll's* `objects`
+    **Non-unique `unit_name` collision handling**: a `unit_name` shared by two or more of *this poll's* `objects`
     drops to unresolved for every one of them, rather than guessing which
     one a matched velocity sample belongs to."""
     if unit_velocity is None:
@@ -1722,14 +1610,13 @@ def _resolve_firing_active(
 class _ResolvedLos:
     """One object's joined LOS verdict for one poll -- both published
     fields plus the combined verdict `visibility.check_visibility`'s gate
-    4 actually consumes (`plans/dcs-driven-los/plan.md`, X-B29)."""
+    4 actually consumes."""
 
     building_clear: bool
     terrain_clear: bool
-    #: `plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 5 -- the
-    #: carrier this plan reuses rather than opening a new channel (recon's
-    #: own finding 7). `None` when the verdict carries no `agl_m` at all
-    #: (a pre-Stage-5 Hook script) or an explicit `None` (the Hook's own
+    #: The unit's height above ground, carried on the LOS verdict rather
+    #: than a new channel. `None` when the verdict carries no `agl_m` at all
+    #: (an older Hook script) or an explicit `None` (the Hook's own
     #: `land.getHeight` pcall failed that poll) -- never a guessed height.
     agl_m: float | None = None
 
@@ -1747,9 +1634,7 @@ def _resolve_los_by_unit_name(
     (raw `GET /world_objects/latest` object dicts, `unit_name` field
     included) by `unit_name` -- the same join key, same skew check, and
     the same non-unique-`unit_name`-drops-to-unresolved handling as
-    `_resolve_velocity_by_object_id` above (`plans/dcs-driven-los/plan.md`,
-    reusing `plans/movement-detection/plan.md` Decision 1's precedent
-    rather than inventing a second one).
+    `_resolve_velocity_by_object_id` above, rather than a second scheme.
 
     Returns `(los_by_object_id, skew_s, hour_used, fov_half_deg_used)`:
     the first only ever contains entries that actually resolved (a unit
@@ -1813,8 +1698,7 @@ def _classification_for_tier(
     tier: str, object_type: str, op_class: str
 ) -> tuple[str, int]:
     """Map `visibility.check_visibility`'s achieved `tier` to
-    `(classification_raw, classification_level)`, per
-    `plans/classification-refinement/plan.md` Stage 6's worked table:
+    `(classification_raw, classification_level)`:
 
     - `hires` -> `reporting_names.reporting_name_for(object_type)` at level
       3 (type) -- ground truth, exactly as the scope channel already emits
@@ -1823,12 +1707,11 @@ def _classification_for_tier(
       table doesn't cover, `reporting_name_for`'s own docstring): Petrovich
       cannot speak a name he does not have, even from a close, clear look,
       so the claim degrades to class rather than emitting `None`.
-    - `medres` -> `op_class` at level 2 (class) -- today's behaviour,
-      unchanged.
+    - `medres` -> `op_class` at level 2 (class).
     - `lowres` -> `object_model.DEFAULT_OP_CLASS` at level 1 (presence) --
       "something is there," ED's only catch-all
       (`belief.classification.PRESENCE_CLASS`, same value, not imported per
-      the `perception`/`belief` boundary above). Unreachable until Stage 7.
+      the `perception`/`belief` boundary above).
     """
     if tier == "hires":
         reporting_name = reporting_name_for(object_type)
