@@ -2,8 +2,7 @@
 """M5 Stage 0: derive the `latakia-20km` envelope and run one widened Overpass
 census fetch to gate the region choice before any store code is built.
 
-Not part of the pipeline -- a throwaway census script per
-`plans/m5-first-persistent-model/checklist.md` Stage 0. Reuses
+Not part of the pipeline -- a throwaway census script. Reuses
 `osm.overpass.fetch_bbox`'s cache-first/single-network-call/User-Agent
 discipline (see `world-model/research/2026-09-03-m3-osm-overlay.md`) with a
 widened query (`landuse`, `natural=water`, `place` way/relation added to

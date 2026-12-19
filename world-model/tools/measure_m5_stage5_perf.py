@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """M5 Stage 5: perf measurements for the dated research note.
 
-Not part of the pipeline -- a throwaway measurement script per
-`plans/m5-first-persistent-model/checklist.md` Stage 5, following
+Not part of the pipeline -- a throwaway measurement script, following
 `fetch_m5_stage0_census.py`'s pattern (read-only where possible, no
 production code changes). Four independent subcommands so the 2.25 GB
-`.routes` walk can be measured **standalone**, isolated from the full
-rebuild, per the checklist's explicit "full `.routes` walk wall time + peak
-memory ... standalone (not via the full build pipeline)" requirement:
+`.routes` walk's wall time and peak memory can be measured
+**standalone**, isolated from the full rebuild:
 
     .venv/bin/python tools/measure_m5_stage5_perf.py latency
     .venv/bin/python tools/measure_m5_stage5_perf.py routes-walk

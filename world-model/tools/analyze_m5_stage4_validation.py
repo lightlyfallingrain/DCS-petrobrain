@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """M5 Stage 4: compute the validation numbers for the dated research note.
 
-Not part of the pipeline -- a throwaway analysis script per
-`plans/m5-first-persistent-model/checklist.md` Stage 4, following
+Not part of the pipeline -- a throwaway analysis script, following
 `fetch_m5_stage0_census.py`'s pattern (read-only, no store mutation). Runs
 five checks against the real, already-built `latakia-20km.sqlite`:
 

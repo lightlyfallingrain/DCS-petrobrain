@@ -1,7 +1,7 @@
 """Measure landcover coverage and point-in-polygon cost against a built store.
 
-Written for `plans/forest-occlusion/plan.md`, where three numbers decided the
-design and none of them could be reasoned to:
+Measures three numbers the forest-occlusion design rests on, none of which
+could be reasoned to:
 
 - the **cost** of `store.reader.containing_polygons` per point, which is what a
   per-candidate-per-poll forest gate pays against body-layer's 12.6 ms poll

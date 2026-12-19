@@ -2,10 +2,9 @@
 """M7 Stage 2: validate SRTM alignment against a real DCS live-probe
 spot-check run.
 
-Not part of the pipeline -- a throwaway analysis script per
-`plans/m7-full-theatre-pipeline/plan.md` Stage 2 ("Run a scattered
-live-DCS-probe control-point set ... via the existing `elevation_probe.lua`
-mechanism unchanged, and compare against SRTM at the same points"). Reuses
+Not part of the pipeline -- a throwaway analysis script: compare a
+scattered live-DCS-probe control-point set (`elevation_probe.lua`) against
+SRTM at the same points. Reuses
 `build.validate.compare_probe_to_srtm`, already unit-tested against small
 fixtures in `tests/test_build_validate.py` -- this script is the one thing
 those tests cannot cover: running the same comparison against a real
@@ -14,8 +13,8 @@ those tests cannot cover: running the same comparison against a real
 Unlike `validate_m7_stage1.py`, this does **not** need a built
 `syria-full.sqlite` at all -- the spot-check comparison only needs the
 probe's own output file plus SRTM tiles, independent of what's been
-ingested into the store (see `build.validate`'s module docstring). Per the
-plan's "Execution boundary", nobody but the user runs the live-mission
+ingested into the store (see `build.validate`'s module docstring). Nobody
+but the user runs the live-mission
 probe or stages the `.hgt` tiles -- see `world-model/docs/
 M7_RUN_INSTRUCTIONS.md`'s Stage 2 section for how to produce both inputs
 this script reads.

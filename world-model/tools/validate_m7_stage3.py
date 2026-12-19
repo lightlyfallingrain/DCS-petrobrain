@@ -2,13 +2,12 @@
 """M7 Stage 3: full `describe_position` + provenance validation pass over a
 real `syria-full.sqlite` full-theatre build.
 
-Not part of the pipeline -- a throwaway analysis script per
-`plans/m7-full-theatre-pipeline/plan.md` Stage 3 ("Full `describe_position`
-correctness pass over a wider, deliberately geographically-spread
-control-point set (coastal, mountainous, urban, desert). Confirm
+Not part of the pipeline -- a throwaway analysis script: a full
+`describe_position` correctness pass over a geographically-spread
+control-point set (coastal, mountainous, urban, desert), confirming
 provenance/confidence fields are correctly populated at scale --
 specifically that `elevation` features are never ambiguous about `"srtm"`
-vs `"dcs_probe"` provenance"). Reuses `build.validate`
+vs `"dcs_probe"` provenance. Reuses `build.validate`
 (`check_road_count`, `spot_check_positions`, `check_elevation_provenance`),
 already unit-tested against small fixtures in `tests/test_build_validate.py`
 -- this script is the one thing those tests cannot cover, running the same
@@ -18,11 +17,10 @@ Unlike `validate_m7_stage1.py`, this reads the full `tests/control_points.py`
 set -- Stage 1's original four points (Damascus/Latakia/Beirut/Aleppo) plus
 Stage 3's four additions spread across the theatre's other terrain types
 (coastal: Rene Mouawad/Klieat; urban: Mezzeh; desert: Deir ez-Zor;
-mountainous: Kahramanmaras). This does **not** include the M5 roadnet
-resync audit -- that is a separate follow-up task, out of scope for M7
-(see the plan's "Deferred / Out of Scope").
+mountainous: Kahramanmaras). This does **not** include a roadnet resync
+audit.
 
-Per the plan's "Execution boundary", nobody but the user builds
+Nobody but the user builds
 `syria-full.sqlite` -- this script does not build anything, it only reads
 an already-built store. See `world-model/docs/M7_RUN_INSTRUCTIONS.md`'s
 Stage 3 section for when to run this.

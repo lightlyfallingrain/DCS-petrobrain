@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """M7 Stage 4: perf measurements for a real full-theatre `syria-full.sqlite`.
 
-Not part of the pipeline -- a throwaway measurement script per
-`plans/m7-full-theatre-pipeline/plan.md` Stage 4 ("`.sqlite` file size, full
-rebuild wall time, `describe_position` latency over a full-theatre-scale
-sample of points ... mirrors M5 Stage 5's format"). Mirrors
+Not part of the pipeline -- a throwaway measurement script: `.sqlite` file
+size, full rebuild wall time, `describe_position` latency over a
+full-theatre-scale sample of points, in M5 Stage 5's format. Mirrors
 `measure_m5_stage5_perf.py`'s three-subcommand shape (`latency`,
 `rebuild`, `sqlite-size` -- M5's fourth subcommand, `routes-walk`, measured
 the `.routes` streaming claim directly and doesn't need re-measuring here,
@@ -12,7 +11,7 @@ that claim doesn't change with region size) and its module docstring's
 convention of documenting platform-specific `resource.getrusage` behaviour
 inline rather than assuming it.
 
-Per the plan's "Execution boundary": nobody but the user builds or measures
+Nobody but the user builds or measures
 the real `syria-full.sqlite` -- this script is code the user runs
 themselves, on their own machine, against their own real build. It is not
 run here against real full-theatre data; `tests/test_measure_m7_stage4_
