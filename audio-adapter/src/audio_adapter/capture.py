@@ -1,26 +1,25 @@
 """`python -m audio_adapter.capture` -- the push-to-talk capture process.
 
-`plans/inbound-speech/plan.md` Stage 4. Runs where the microphone is:
-the Windows box in flight, or the Mac while developing. It records while
-the talk control is held, gates the clip, and POSTs it to a running
-adapter's `POST /transcribe`; body-layer picks the result up from
-`GET /transcripts/poll` as it already does.
+`plans/inbound-speech/plan.md`. Runs where the microphone is: the Windows
+box in flight, or the Mac while developing. It records while the talk
+control is held, gates the clip, and POSTs it to a running adapter's
+`POST /transcribe`; body-layer picks the result up from
+`GET /transcripts/poll`.
 
-**Two PTT sources, same protocol.**
+**Three PTT sources, same protocol.**
 
-- `--ptt key` (default off Windows): space starts, space stops. Press to
-  start / press to stop rather than a true hold, because a terminal gets
-  no key-release event -- `tools/record_corpus.py` hit the same wall and
-  made the same choice. This is what makes the whole chain runnable on
-  the Mac with no joystick and no sim.
+- `--ptt key` (the default): space starts, space stops. Press to start /
+  press to stop rather than a true hold, because a terminal gets no
+  key-release event -- `tools/record_corpus.py` hit the same wall and made
+  the same choice. This is what makes the whole chain runnable on the Mac
+  with no joystick and no sim.
 - `--ptt joystick --joystick-button N`: a real held button, read through
   `winmm` on Windows. Run `tools/probe_joystick.py` first to get the
   device id and the button number -- and note it numbers from 0 while
   DCS's binding UI numbers from 1, so the probe's button 7 is DCS's
   "JOY_BTN8".
-
-Stage 5 adds a third (the real Mi-24P intercom trigger, arg 738 via the
-collector) and nothing else in this file changes.
+- `--ptt dcs`: the real Mi-24P intercom trigger, arg 738, read from the
+  collector's `GET /ptt/state` (`--collector-url`).
 
     # Mac, everything local: adapter in one terminal, capture in another
     PYTHONPATH=src .venv/bin/python -m audio_adapter --whisper-model <model.bin>
