@@ -318,3 +318,78 @@ def test_put_rules_reports_what_whisper_will_drop() -> None:
     assert status == 200
     assert body["prompt_truncated"] == ["Helicopter", "crew"]
     assert seen_versions == ["v9"]
+
+
+# `[[BL-B175]]` B -- a rule's mode on the push, Petrovich's modes on the poll.
+
+
+def test_a_rule_mode_rides_onto_the_compiled_rule(
+    running_server: TTSAdapterServer,
+) -> None:
+    status, _ = _put_rules(
+        running_server,
+        {
+            "version": "v1",
+            "rules": [
+                {
+                    "id": "climb_rule",
+                    "patterns": ["xyzzy climb"],
+                    "category": "flight_control",
+                    "mode": "flying",
+                },
+                {"id": "ask_rule", "patterns": ["xyzzy ask"], "category": "always"},
+            ],
+        },
+    )
+    assert status == 200
+    modes = {r.id: r.mode for r in running_server._rule_registry.rules}
+    assert modes == {"climb_rule": "flying", "ask_rule": None}
+
+
+def test_an_unknown_rule_mode_is_a_400(running_server: TTSAdapterServer) -> None:
+    status, body = _put_rules(
+        running_server,
+        {
+            "version": "v1",
+            "rules": [
+                {
+                    "id": "x",
+                    "patterns": ["xyzzy"],
+                    "category": "always",
+                    "mode": "dancing",
+                }
+            ],
+        },
+    )
+    assert status == 400
+    assert "mode" in str(body["error"])
+
+
+def _poll(server: TTSAdapterServer, query: str) -> None:
+    url = f"http://127.0.0.1:{server.port}/transcripts/poll{query}"
+    with urllib.request.urlopen(url) as response:
+        response.read()
+
+
+def test_the_poll_sets_petrovichs_modes(running_server: TTSAdapterServer) -> None:
+    registry = running_server._rule_registry
+    _poll(running_server, "?modes=flying,operator")
+    assert registry.modes == frozenset({"flying", "operator"})
+    _poll(running_server, "?modes=")
+    assert registry.modes == frozenset()
+
+
+def test_a_poll_without_modes_leaves_them_alone(
+    running_server: TTSAdapterServer,
+) -> None:
+    """An older body-layer sends no `modes`."""
+    _poll(running_server, "?modes=flying")
+    _poll(running_server, "")
+    assert running_server._rule_registry.modes == frozenset({"flying"})
+
+
+def test_unknown_modes_on_the_poll_are_dropped(
+    running_server: TTSAdapterServer,
+) -> None:
+    _poll(running_server, "?modes=flying,dancing")
+    assert running_server._rule_registry.modes == frozenset({"flying"})

@@ -60,19 +60,22 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import TracebackType
 from typing import Any, Protocol, Self
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import vocabulary
 from clip_log import ClipLogWriter
-from command_matcher import match_transcript
+from command_matcher import MatchResult, match_transcript
 from latency_log import LatencyLogWriter
 from rule_patterns import (
+    KNOWN_MODES,
+    CompiledRule,
     LegacyProbeResult,
     RuleRegistry,
     compile_rules,
     digit_hazards,
 )
-from stt_engine import STTEngine, STTRecognitionError
+from second_pass import SecondPass, choose, plan_second_pass, targeted_prompt
+from stt_engine import STTEngine, STTRecognitionError, Transcript
 from transcript_queue import TranscriptEvent, TranscriptQueue
 from tts_engine import TTSEngine, TTSSynthesisError
 
@@ -109,6 +112,28 @@ RULES_VERSION_HEADER = "X-Rules-Version"
 #: plan.md`: low-probability/low-impact on this project's single-user LAN
 #: scope, but cheap to close outright).
 _MAX_CORRELATION_ID_LEN = 128
+
+#: The talk channels a clip may arrive on (`[[BL-B175]]` A). Only the
+#: intercom has a vocabulary; the radio's comes with `docs/concept/
+#: wingbrain.md`, and until then a clip naming any other channel is refused
+#: (capture already keeps radio clips away from Petrovich).
+KNOWN_CHANNELS: tuple[str, ...] = ("ics",)
+DEFAULT_CHANNEL = "ics"
+
+
+def _parse_modes(query: str, unknown_seen: set[str]) -> frozenset[str] | None:
+    """`modes=flying,operator` from the poll's query string -> the known
+    modes in it; `None` when the caller sent no `modes` (an older
+    body-layer), so the current modes stay as they are. An unknown mode is
+    dropped and logged once per name."""
+    values = parse_qs(query, keep_blank_values=True).get("modes")
+    if values is None:
+        return None
+    names = {n for v in values for n in v.split(",") if n}
+    for name in sorted(names - KNOWN_MODES - unknown_seen):
+        unknown_seen.add(name)
+        logger.warning("ignoring unknown Petrovich mode %r on the poll", name)
+    return frozenset(names & KNOWN_MODES)
 
 
 def _validate_correlation_id(value: object) -> tuple[str | None, str | None]:
@@ -219,11 +244,18 @@ def _make_handler(
     prompt_info: Callable[[], dict[str, Any]] | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     rule_state = rule_registry if rule_registry is not None else RuleRegistry()
+    unknown_modes_seen: set[str] = set()
 
     class SpeakRequestHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            path = urlparse(self.path).path
+            parsed = urlparse(self.path)
+            path = parsed.path
             if path == _TRANSCRIPTS_POLL_PATH:
+                # `[[BL-B175]]` B -- body-layer reports Petrovich's modes on
+                # every poll; the prompt provider re-fits on a change.
+                modes = _parse_modes(parsed.query, unknown_modes_seen)
+                if modes is not None and modes != rule_state.modes:
+                    rule_state.modes = modes
                 self._respond_json(
                     200,
                     [event.to_dict() for event in transcript_queue.drain_all()],
@@ -367,7 +399,7 @@ def _make_handler(
             self._respond_json(200, {"ok": True})
 
         def _handle_transcribe(self) -> None:
-            """`POST /transcribe` (`{"wav_b64": str}`) -- decode -> `STTEngine.
+            """`POST /transcribe` (`{"wav_b64": str, "channel"?: "ics"}`) -- decode -> `STTEngine.
             transcribe` -> `command_matcher.match_transcript` -> enqueue one
             `TranscriptEvent`. Mirrors `_handle_audio_play`'s own base64
             decode shape (`aircraft-layer/src/api/server.py`), the existing
@@ -414,6 +446,12 @@ def _make_handler(
             if error is not None:
                 self._respond_json(400, {"error": error})
                 return
+            channel = data.get("channel", DEFAULT_CHANNEL)
+            if channel not in KNOWN_CHANNELS:
+                self._respond_json(
+                    400, {"error": f"no vocabulary for channel {channel!r}"}
+                )
+                return
             t_ptt_release_wall = data.get("t_ptt_release_wall")
             if t_ptt_release_wall is not None and (
                 not isinstance(t_ptt_release_wall, (int, float))
@@ -426,11 +464,12 @@ def _make_handler(
 
             # `[[BL-B175]]` D: the prompt this clip is decoded with, read
             # before the decode so a mid-decode `PUT /rules` cannot mislabel it.
-            clip_prompt = (
+            clip_prompt: dict[str, Any] = (
                 prompt_info()
                 if clip_log is not None and prompt_info is not None
                 else {}
             )
+            clip_prompt["channel"] = channel
             transcribe_start = time.monotonic()
             try:
                 transcript = stt_engine.transcribe(wav)
@@ -457,28 +496,36 @@ def _make_handler(
                 return
             transcribe_duration_s = time.monotonic() - transcribe_start
 
+            rules = rule_state.rules
+            anchor_words = rule_state.anchor_words
             match_start = time.monotonic()
             match = match_transcript(
-                transcript.text,
-                rules=rule_state.rules,
-                anchor_words=rule_state.anchor_words,
+                transcript.text, rules=rules, anchor_words=anchor_words
             )
             match_duration_s = time.monotonic() - match_start
+            first_transcript, first_match = transcript, match
+            second = plan_second_pass(match, rules)
+            second_row: dict[str, Any] | None = None
+            if second is not None:
+                transcript, match, second_row = self._second_pass(
+                    wav, second, transcript, match, rules, anchor_words
+                )
             if clip_log is not None:
                 clip_log.write(
                     wav,
                     correlation_id,
                     {
                         "outcome": "ok",
-                        "transcript": transcript.text,
-                        "confidence": transcript.confidence,
-                        "token": match.token,
-                        "match_ratio": match.match_ratio,
-                        "ambiguous": match.ambiguous,
-                        "partial": match.partial,
-                        "slots": match.slots,
+                        "transcript": first_transcript.text,
+                        "confidence": first_transcript.confidence,
+                        "token": first_match.token,
+                        "match_ratio": first_match.match_ratio,
+                        "ambiguous": first_match.ambiguous,
+                        "partial": first_match.partial,
+                        "slots": first_match.slots,
                         "transcribe_duration_s": transcribe_duration_s,
                         **clip_prompt,
+                        "second_pass": second_row,
                     },
                 )
 
@@ -517,6 +564,9 @@ def _make_handler(
                 outcome="ok",
                 transcribe_duration_s=transcribe_duration_s,
                 match_duration_s=match_duration_s,
+                second_pass_duration_s=(
+                    second_row["duration_s"] if second_row is not None else None
+                ),
                 t_ptt_release_wall=(
                     float(t_ptt_release_wall)
                     if t_ptt_release_wall is not None
@@ -524,6 +574,48 @@ def _make_handler(
                 ),
             )
             self._respond_json(200, {"ok": True})
+
+        def _second_pass(
+            self,
+            wav: bytes,
+            second: SecondPass,
+            transcript: Transcript,
+            match: MatchResult,
+            rules: tuple[CompiledRule, ...],
+            anchor_words: frozenset[str],
+        ) -> tuple[Transcript, MatchResult, dict[str, Any]]:
+            """`[[BL-B175]]` C: decode `wav` again with `second.rule`'s
+            targeted prompt and keep whichever result `second_pass.choose`
+            picks. A failed pass 2 keeps pass 1. Returns the result to send
+            and the clip log's `second_pass` row."""
+            assert stt_engine is not None
+            prompt = targeted_prompt(second.rule)
+            row: dict[str, Any] = {
+                "trigger": second.trigger,
+                "rule": second.rule.id,
+                "kind": second.kind,
+                "prompt": prompt,
+                "transcript": None,
+                "token": None,
+                "used": False,
+            }
+            start = time.monotonic()
+            try:
+                transcript_2 = stt_engine.transcribe(wav, prompt=prompt)
+            except STTRecognitionError as exc:
+                logger.warning("second whisper pass failed: %s", exc)
+                row["error"] = str(exc)
+                row["duration_s"] = time.monotonic() - start
+                return transcript, match, row
+            match_2 = match_transcript(
+                transcript_2.text, rules=rules, anchor_words=anchor_words
+            )
+            row["duration_s"] = time.monotonic() - start
+            row["transcript"] = transcript_2.text
+            row["token"] = match_2.token
+            chosen, used = choose(match, match_2, second)
+            row["used"] = used
+            return (transcript_2 if used else transcript), chosen, row
 
         def _handle_debug_say(self) -> None:
             """`POST /debug/say` (`{"text": str}`, testing aid) -- the text
@@ -601,7 +693,8 @@ def _make_handler(
 
         def _handle_put_rules(self) -> None:
             """`PUT /rules` (`{"version": str, "rules": [{"id", "patterns",
-            "category"}, ...]}`, `[[BL-17]]` D1/D2; `category` added
+            "category", "mode"?}, ...]}`, `[[BL-17]]` D1/D2; optional `mode`
+            `[[BL-B175]]`; `category` added
             D16/Stage 3b; `pattern` -> `patterns` D21/D25, multi-pattern
             stage, deliberately not kept backward-compatible -- both ends
             of this wire are reloaded together on every push) -- parses
@@ -651,6 +744,7 @@ def _make_handler(
 
             raw_pairs: list[tuple[str, tuple[str, ...]]] = []
             categories: dict[str, str] = {}
+            rule_modes: dict[str, str | None] = {}
             for entry in rules_raw:
                 if not isinstance(entry, dict):
                     self._respond_json(
@@ -684,8 +778,22 @@ def _make_handler(
                     )
                     return
                 assert isinstance(patterns_raw, list)  # patterns_valid narrowed it
+                # `[[BL-B175]]` B -- optional; absent or null is "always in mode".
+                mode = entry.get("mode")
+                if mode is not None and mode not in KNOWN_MODES:
+                    self._respond_json(
+                        400,
+                        {
+                            "error": (
+                                f"rule {rule_id!r}: 'mode' must be null or one "
+                                f"of {sorted(KNOWN_MODES)}"
+                            )
+                        },
+                    )
+                    return
                 raw_pairs.append((rule_id, tuple(patterns_raw)))
                 categories[rule_id] = category
+                rule_modes[rule_id] = mode
 
             accepted, rejected = compile_rules(
                 raw_pairs,
@@ -693,12 +801,15 @@ def _make_handler(
                 free_speech_guard=vocabulary.FREE_SPEECH_GUARD,
             )
             accepted = [
-                replace(rule, category=categories[rule.id]) for rule in accepted
+                replace(rule, category=categories[rule.id], mode=rule_modes[rule.id])
+                for rule in accepted
             ]
             rule_state.swap(tuple(accepted), version)
-            # `[[BL-B130]]` -- the words whisper will still cut off the
-            # front of the prompt even after fitting it; non-empty is a
-            # failure body-layer reports loudly, never silently.
+            # `[[BL-B130]]` -- the words whisper would still cut off the
+            # front of the prompt in some mode, even after fitting it;
+            # non-empty is a failure body-layer reports loudly, never
+            # silently (`[[BL-B175]]`: judged here, over every mode, so a
+            # handover in flight never raises it).
             truncated = prompt_truncation() if prompt_truncation is not None else ()
             hazards = digit_hazards(accepted)
             for hazard in hazards:

@@ -378,6 +378,7 @@ from rules.actions import (
     WaypointActionOps,
 )
 from rules.engine import RuleSet, run_rule, run_trigger_handlers
+from rules.gates import active_modes
 from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
 from run_log_paths import per_run_log_path
@@ -6610,9 +6611,15 @@ def _poll_transcripts(
     or `None` on a failed poll (the caller may retry a push either way --
     see `audio_client.get_transcripts`'s own docstring on the header's
     meaning) -- the caller compares it against `RuleRuntime.adapter_
-    accepted_version` to decide whether to re-push the current rule set."""
+    accepted_version` to decide whether to re-push the current rule set.
+
+    Every poll reports Petrovich's current modes (`rules.gates.
+    active_modes`, `[[BL-B175]]`), so the adapter's whisper prompt follows
+    a handover within one poll."""
     try:
-        transcripts, rules_version = audio_client.get_transcripts()
+        transcripts, rules_version = audio_client.get_transcripts(
+            modes=active_modes(crew_console.current_crew_state())
+        )
     except AudioAdapterError as exc:
         if crew_console.audio_adapter_reporter is not None:
             crew_console.audio_adapter_reporter.report_failure(exc)

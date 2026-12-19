@@ -40,7 +40,8 @@
 # Exit 0 and silent on success; exit 1 with every offending file/tag named on failure.
 set -uo pipefail
 
-REPO="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}"
+# The current checkout, not the session root: commits happen in worktrees.
+REPO="$(git rev-parse --show-toplevel 2>/dev/null)"
 [ -n "$REPO" ] && cd "$REPO" 2>/dev/null || exit 1
 
 TAGS_FILE="docs/TAGS.md"

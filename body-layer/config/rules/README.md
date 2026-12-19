@@ -105,6 +105,14 @@ precondition, so an action extracted from a ported handler should not re-check i
 *finer*, rule-specific precondition that is not a property of the whole category (HVRT's own
 "is the AI actually in hover" check) stays inside that rule's own action instead.
 
+**A category also gives its rules a crew mode, which shapes what whisper is primed to hear**
+(`[[BL-B175]]`, `rules/gates.py` `CATEGORY_MODE`). Every `flight_control*` category is mode
+`flying`; `always` and `flight_handover` have no mode. Whisper's prompt holds at most ~220 tokens;
+when a rule set's words do not fit, words used only by rules of a mode Petrovich is not in now are
+left out first. Words of modeless rules are never left out, so the handover commands are always
+primed. Today every word fits, so the mode changes nothing yet. A new category needs an entry in
+`CATEGORY_MODE` too; a test fails until it has one.
+
 ## Pattern grammar
 
 | element | meaning |

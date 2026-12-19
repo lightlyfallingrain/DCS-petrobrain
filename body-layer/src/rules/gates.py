@@ -164,6 +164,38 @@ GATE_REGISTRY: dict[str, GateFn] = {
 }
 
 
+#: Closed like `GATE_REGISTRY`, and covering exactly its keys (a test holds
+#: that): which crew mode a category's rules belong to, for audio-adapter's
+#: whisper prompt (`[[BL-B175]]`). When the prompt is over its token budget,
+#: words used only by rules of a mode Petrovich is not in are cut first;
+#: `None` means the rules are wanted in every mode and are never cut (the
+#: handover rules among them, so "I have controls" is always heard). The
+#: mode never gates anything -- that stays `check_gate`'s job.
+CATEGORY_MODE: dict[str, str | None] = {
+    "always": None,
+    "flight_control": "flying",
+    "flight_control_heading": "flying",
+    "flight_control_speed": "flying",
+    "flight_control_altitude": "flying",
+    "flight_control_any": "flying",
+    "flight_handover": None,
+}
+
+
+def active_modes(state: CrewState) -> frozenset[str]:
+    """The modes Petrovich is in now, sent on every transcript poll.
+    `flying` while he has the controls; `operator` while he sits in the
+    front (copilot-operator) seat. No category maps to `operator` yet:
+    the 9K113 commands are legacy phrases with no category (`[[BL-B173]]`),
+    so the seat ranks nothing until they are ported."""
+    modes: set[str] = set()
+    if state.has_controls:
+        modes.add("flying")
+    if state.seat == "copilot":
+        modes.add("operator")
+    return frozenset(modes)
+
+
 def check_gate(category: str, state: CrewState) -> GateOutcome:
     """An unregistered category is a defensive `UNABLE("NO_SUCH_COMMAND")`
     -- should be unreachable once the loader validates every rule's

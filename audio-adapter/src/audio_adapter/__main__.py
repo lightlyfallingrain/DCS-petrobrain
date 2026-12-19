@@ -65,8 +65,7 @@ from rule_patterns import CachedRulePromptProvider, RuleRegistry
 from server import DEFAULT_HOST, DEFAULT_PORT, AudioSink, TTSAdapterServer
 from stt_engine import DEFAULT_WHISPER_BINARY, WhisperCliEngine
 from tts_engine import DEFAULT_PIPER_URL, DEFAULT_PIPER_VOICE, PiperEngine
-from vocabulary import to_prompt
-from whisper_prompt import RulePromptFitter, WhisperTokenCounter
+from whisper_prompt import RulePromptFitter, WhisperTokenCounter, first_pass_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -206,26 +205,25 @@ def main() -> None:
 
     # `[[BL-B130]]` -- the prompt is fitted inside whisper.cpp's 224-token
     # prompt budget, counted with the model's own vocabulary (read from
-    # the same file whisper runs), so a rule push that would overflow it
-    # drops the IRSA alphabet first and a remaining overflow is reported
-    # back on `PUT /rules` rather than whisper silently cutting the front.
+    # the same file whisper runs). `[[BL-B175]]`: out-of-mode rule words are
+    # cut first, and an overflow in any mode is reported back on
+    # `PUT /rules` rather than whisper silently cutting the front.
     fitter = (
         RulePromptFitter(WhisperTokenCounter.from_ggml(args.whisper_model))
         if args.whisper_model
         else None
     )
 
-    # D15: only rebuilds the prompt when `rule_registry.version` actually
-    # changes (a `PUT /rules`), not on every `/transcribe` call -- see
+    # D15: only rebuilds the prompt when the rules or Petrovich's modes
+    # change, not on every `/transcribe` call -- see
     # `CachedRulePromptProvider`'s own docstring.
     rule_prompt_provider = CachedRulePromptProvider(
-        rule_registry, fitter if fitter is not None else to_prompt
+        rule_registry, fitter if fitter is not None else first_pass_prompt
     )
 
     def _prompt_truncation() -> tuple[str, ...]:
-        rule_prompt_provider()  # rebuilds for the version just swapped in
-        assert fitter is not None and fitter.last is not None
-        return fitter.last.truncated
+        assert fitter is not None
+        return fitter.overflow(rule_registry.rules)
 
     stt_engine = (
         WhisperCliEngine(
@@ -253,6 +251,7 @@ def main() -> None:
         info: dict[str, Any] = {
             "prompt": rule_prompt_provider(),
             "rules_version": rule_registry.version,
+            "modes": sorted(rule_registry.modes),
         }
         if fitter is not None and fitter.last is not None:
             info["prompt_tokens"] = fitter.last.tokens

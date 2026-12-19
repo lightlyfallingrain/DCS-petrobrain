@@ -171,6 +171,19 @@ approved (illustrative shape below, not an approved tag — see rule 4):
 - **Measured:** 18 units, 4 roadmap entries, 2026-10-08.
 - The crew intercom system (ICS) as a concept: who can hear whom, and over what.
 
+### Legacy topic tags
+
+Approved by the user 2026-12-19 because existing provenance-block documents already carry them;
+not band-measured. Do not add new uses without measuring per "Adding a tag".
+
+| Tag | Meaning |
+|---|---|
+| `#flight-control` | Petrovich or code moving the aircraft's flight controls |
+| `#sight-slew` | Slewing the 9K113 sight |
+| `#atgm-run` | The ATGM attack run |
+| `#firing-events` | DCS shot/launch events |
+| `#windows-compatibility` | Running on the Windows DCS machine |
+
 ## Adding a tag
 
 1. Check it is not already covered by an ID or a path (the first rule at the top of this file).

@@ -48,9 +48,12 @@ from __future__ import annotations
 import json
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any
+
+from rules.gates import CATEGORY_MODE
 
 _DEFAULT_TIMEOUT_S = 5.0
 
@@ -142,7 +145,9 @@ class AudioAdapterClient:
         except (urllib.error.URLError, OSError) as exc:
             raise AudioAdapterError(f"request to {url} failed: {exc}") from exc
 
-    def get_transcripts(self) -> tuple[list[dict[str, Any]], str | None]:
+    def get_transcripts(
+        self, modes: frozenset[str] | None = None
+    ) -> tuple[list[dict[str, Any]], str | None]:
         """`GET /transcripts/poll` -> drains `audio-adapter`'s recognised-
         speech queue (`audio-adapter/src/transcript_queue.py`,
         `plans/inbound-speech/plan.md` Stage 3), returning every pending
@@ -155,8 +160,18 @@ class AudioAdapterClient:
         e.g. right after its own restart). Returns `([], ...)` when nothing
         is pending -- see the module docstring for why `[]`, not `None`.
         Raises `AudioAdapterError` on any transport/parse failure, same as
-        `push_speech`."""
+        `push_speech`.
+
+        `modes` (`[[BL-B175]]`, `rules.gates.active_modes`) goes out as
+        `?modes=a,b` (sorted; `?modes=` when empty, which tells the adapter
+        "in no mode" rather than "not reporting") so audio-adapter fits its
+        whisper prompt to what Petrovich is doing now. `None` leaves the
+        query off, as before; an older adapter ignores it either way."""
         url = f"{self.base_url}/transcripts/poll"
+        if modes is not None:
+            url += "?" + urllib.parse.urlencode(
+                {"modes": ",".join(sorted(modes))}, safe=","
+            )
         try:
             with urllib.request.urlopen(url, timeout=self.timeout_s) as response:
                 body = response.read()
@@ -195,6 +210,7 @@ class AudioAdapterClient:
                     "id": rule_id,
                     "patterns": list(patterns),
                     "category": category,
+                    "mode": CATEGORY_MODE.get(category),
                 }
                 for rule_id, patterns, category in rules
             ],

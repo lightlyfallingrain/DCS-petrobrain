@@ -8,6 +8,7 @@
 - [[AA-B4]] — Anchor a verb on its position in the sentence, not on the word alone
 - [[AA-B5]] — The inter-utterance gap belongs in the audio path, and playback should report when it stops
 - [[AA-B8]] — `PUT /rules` has no bound on patterns-per-rule or rules-per-push
+- [[AA-B9]] — matcher accepts "right flight" as `point` right and "silence golden" as `hvrt_hold`
 
 ## Deferred
 
