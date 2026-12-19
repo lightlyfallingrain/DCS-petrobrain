@@ -1,5 +1,4 @@
-"""Per-`object_type` size/class lookup -- `plans/pb1.5-naked-eye-detection/
-plan.md`'s Affected Modules section.
+"""Per-`object_type` size/class lookup.
 
 Shared by `perception.visibility` (angular-radius range-threshold numerator)
 and `perception.naked_eye_source` (ED coarse-class output quantisation),
@@ -9,30 +8,27 @@ table for class-bucketing alone, which would just be `association.py`'s
 keyword-vocabulary problem (see that module's `_type_match_score`) built
 twice. Same "unvalidated starting vocabulary" caveat applies here: this is a
 hand-authored starting guess, not a validated catalogue of real DCS
-unit-type dimensions (see the plan's Risks section).
+unit-type dimensions.
 
-**Aspect-aware apparent extent** (`plans/aspect-aware-profiles/plan.md`) --
+**Aspect-aware apparent extent** --
 `ObjectTypeProfile` optionally carries real `length_m`/`width_m`/`height_m`
 alongside the original scalar `size_m`, and `apparent_extent_m(profile,
 aspect_deg)` projects them onto the observer's line of sight
 (`length * |sin(aspect)| + width * |cos(aspect)|`, maxed against `height`)
-so a target's detectable extent depends on how it is presented -- fixing
-the S-300 tall-mast bug (a 24 m radar mast was falling back to the 5 m
-generic profile) without touching the angular-radius tier thresholds
-themselves. `size_m` is unchanged and still required on every row; the new
-fields default to `None` and are only set on the two S-300 rows this pass
-migrated -- see that dataclass's own docstring and the plan's "Backward
-compatibility" section for why a `None` default was chosen over deriving
-the new fields from `size_m`.
+so a target's detectable extent depends on how it is presented -- a 24 m
+radar mast is not read at the 5 m generic profile -- without touching the
+angular-radius tier thresholds themselves. `size_m` is still required on
+every row; the dimension fields default to `None` and are only set on the
+two S-300 radar rows -- see that dataclass's own docstring for why a
+`None` default was chosen over deriving them from `size_m`.
 
 **Keyword vocabulary is checked against real DCS `object_type` strings, not
-guessed English/NATO-designation words.** A review pass found the original
-OP_SHIP keywords (`cruiser`/`frigate`/`corvette`/...) and the original SA-3/
-6/8/9/13/15 keywords (`sa-3`/`sa-6`/...) were both domain-mismatched -- they
-read like plausible English/NATO descriptors but do not appear as substrings
-of any real DCS ship or SAM `object_type` (ED's real identifiers are hull/
-component proper nouns: `"Slava"`, `"5p73 s-125 ln"`, `"Kub 2P25 ln"`,
-`"Tor 9A331"`). Both categories were re-derived against ED's own 595-entry
+guessed English/NATO-designation words.** Descriptors such as
+`cruiser`/`frigate`/`corvette` or `sa-3`/`sa-6` read plausibly but do not
+appear as substrings of any real DCS ship or SAM `object_type` (ED's real
+identifiers are hull/component proper nouns: `"Slava"`, `"5p73 s-125 ln"`,
+`"Kub 2P25 ln"`, `"Tor 9A331"`). Both categories are derived from ED's own
+595-entry
 DCS-type -> Petrovich-reporting-name mapping (`HelperAI_reporting_names.lua`)
 and coverage numbers recorded in `aircraft-layer/research/
 2026-09-09-object-model-keyword-coverage.md`. This does not make the table
@@ -41,13 +37,13 @@ thin, unvalidated hand-authored guess, tracked as backlog in that research
 doc) -- only OP_SHIP and the SA-3/6/8/9/13/15 OP_SRSAM/OP_MRSAM entries have
 been checked against real type strings this way.
 
-**Where the size comes from, stated plainly** (plan's Proposed Defaults):
+**Where the size comes from, stated plainly**:
 `LoGetWorldObjects`/`WorldObjectSample` carries no physical-dimensions field
 (only `object_type`, position, heading, coalition -- confirmed by reading
 `aircraft-layer/src/schema/world_objects.py`), and no DCS-exposed
-per-unit-type dimension database is known to exist in Lua (untested, not
-investigated this round). A hand-authored table is therefore the only
-available v1 option without an aircraft-layer schema change.
+per-unit-type dimension database is known to exist in Lua (not
+investigated). A hand-authored table is therefore the only available
+option without an aircraft-layer schema change.
 
 Lookup is by case-insensitive substring containment against `object_type`,
 not word-tokenized keyword overlap (`association.py`'s `_type_match_score`
@@ -86,31 +82,26 @@ class ObjectTypeProfile:
     in place of a free-text classification guess.
 
     `length_m`/`width_m`/`height_m`: optional real measured dimensions,
-    `None` by default -- see `apparent_extent_m` below and `plans/aspect-
-    aware-profiles/plan.md`'s "Backward compatibility" section for why these
-    are separate optional fields rather than a derivation of `size_m`, and
-    why the ~150 existing rows below are deliberately left with all three
-    `None` (an earlier draft that defaulted them to `size_m`'s value, giving
-    every row a cube, was caught in review before implementation -- it
-    silently changed every unmigrated row's detection range by up to 41% at
-    oblique aspect; see the plan's "Correction, coordinator review" section
-    for the full arithmetic). `None` on any one of the three means this
+    `None` by default -- see `apparent_extent_m` below. These are separate
+    optional fields rather than a derivation of `size_m`, and the ~150
+    rows without measurements are deliberately left with all three `None`:
+    defaulting them to `size_m`'s value would give every row a cube and
+    silently change its detection range by up to 41% at oblique aspect.
+    `None` on any one of the three means this
     row's real shape is not known, not that it is a cube or a point --
     `apparent_extent_m` falls back to plain `size_m` in that case.
 
     `distinctiveness`: optional per-type exception to `_OP_CLASS_
-    DISTINCTIVENESS`'s per-class default (slice 2A, `plans/
-    detection-cones-slice2/plan.md`, decision 3) -- `None` on every row
-    except the two S-300 radar rows below, meaning "use this profile's
-    `op_class` default." See `distinctiveness_of` for the resolution order
-    and the decisions doc for why this is a default-plus-exception design
-    rather than a per-type value on all ~150 rows: fabricating a
-    distinctiveness for every row is exactly the failure mode that
-    produced the S-300's 5.0 m generic size in the first place.
+    DISTINCTIVENESS`'s per-class default -- `None` on every row except the
+    two S-300 radar rows below, meaning "use this profile's `op_class`
+    default." See `distinctiveness_of` for the resolution order. A
+    default-plus-exception design rather than a per-type value on all ~150
+    rows: fabricating a distinctiveness for every row is the same failure
+    mode as a fabricated generic size.
 
     `installation_component`: `True` when this profile's real system is one
     component (radar, launcher) of a fixed, multi-component air-defence
-    site -- `plans/group-cohesion-redesign/plan.md` §1. **Deliberately not
+    site. **Deliberately not
     keyed off `op_class`**: `op_class="OP_SRSAM"` conflates the genuine
     fixed S-125 (SA-3) site with four single-vehicle systems (Osa/SA-8,
     Strela-10/SA-13, Strela-1/SA-9, Tor/SA-15) that are each their own
@@ -118,23 +109,22 @@ class ObjectTypeProfile:
     rule entirely (`belief.groups`'s own per-pair backstop selection) --
     an `op_class`-keyed set would merge an Osa and an S-125 launcher sitting
     a few hundred metres apart as "one installation," which is exactly what
-    the settled single-vehicle exclusion forbids. `False` (the default) for
-    every row not named otherwise, so no existing entry needs an edit.
+    the single-vehicle exclusion forbids. `False` (the default) for every
+    row not named otherwise.
 
     `immobile`: `True` when this profile's real system cannot move under
-    its own power -- `[[BL-B112]]` (explore-notes.md Q3, user,
-    2026-11-12): *"a SAM site that is not a mobile SAM unit itself, will
-    not move"*. **A second, independent bit from `installation_component`
+    its own power (user's rule: a SAM site that is not a mobile SAM unit
+    itself will not move). **A second, independent bit from `installation_component`
     above, not a reuse of it** -- the two answer different questions and
     collide on exactly one real case: SA-6/Kub is a genuine fixed-cohesion
     installation (`installation_component=True`, its radar and launcher
-    must still report/match as one site) but the user named it mobile
-    (*"SA-6 is a mobile platform... can just up and go"*), so it needs
+    must still report/match as one site) but is a mobile platform that can
+    just up and go (user's rule), so it needs
     `installation_component=True` and `immobile=False` on the same row --
     one field cannot hold both answers. Read only by `belief.
     association_over_time.contact_growth_rate_mps` (never by `belief.
-    groups`' cohesion/reconciliation, which keeps reading
-    `installation_component` unchanged). `False` (the default) for every
+    groups`' cohesion/reconciliation, which reads
+    `installation_component`). `False` (the default) for every
     row not named otherwise."""
 
     size_m: float
@@ -154,15 +144,13 @@ def apparent_extent_m(profile: ObjectTypeProfile, aspect_deg: float | None) -> f
     astern, 90 deg = broadside; see `visibility.check_visibility` for how
     it is computed).
 
-    Returns `profile.size_m` unchanged -- the old, aspect-blind behaviour --
-    whenever `profile` has no measured `length_m`/`width_m`/`height_m` (any
+    Returns `profile.size_m` unchanged -- aspect-blind -- whenever `profile` has no measured `length_m`/`width_m`/`height_m` (any
     of the three `None`) or `aspect_deg` is `None` (aspect unknown this
     tick). Both are deliberate "don't fabricate a fact you don't have"
     cases, not degraded approximations: a profile with no measured
     dimensions has no shape to project, and an unknown aspect has no angle
-    to project it through. Only the two S-300 rows this pass migrated
-    exercise the real formula below today (`plans/aspect-aware-profiles/
-    plan.md`'s "S-300 dimensions" section).
+    to project it through. Only the two S-300 radar rows exercise the real
+    formula below.
 
     Otherwise computes the aspect-projected footprint width
     (`length_m * |sin(aspect)| + width_m * |cos(aspect)|`, the linear
@@ -184,9 +172,8 @@ def apparent_extent_m(profile: ObjectTypeProfile, aspect_deg: float | None) -> f
 
 
 #: Fallback for any `object_type` matching no keyword below. ED's own
-#: "unclassified" ground-class bucket (Finding 2), per the plan's Affected
-#: Modules section: "using ED's own 'unclassified' bucket for the fallback
-#: case rather than inventing one."
+#: "unclassified" ground-class bucket (Finding 2), rather than an invented
+#: one.
 DEFAULT_SIZE_M: Final[float] = 5.0
 DEFAULT_OP_CLASS: Final[str] = "OP_GROUPSOMETHING"
 
@@ -194,13 +181,12 @@ _DEFAULT_PROFILE: Final[ObjectTypeProfile] = ObjectTypeProfile(
     size_m=DEFAULT_SIZE_M, op_class=DEFAULT_OP_CLASS
 )
 
-#: Distinctiveness (slice 2A, `plans/detection-cones-slice2/plan.md`
-#: decision 3) -- how much of an object's detection range its class can
+#: Distinctiveness -- how much of an object's detection range its class can
 #: also be claimed at, before the `visibility.py` clamp caps it at
 #: presence range regardless. `1.0` ("ordinary") is the default for every
-#: `op_class` not named below -- the user's own three groupings ("a
-#: vehicle shape is vehicle shape. Human shape is very distinct. Radar
-#: dishes as well.") only name two exceptions; everything else, including
+#: `op_class` not named below -- the user's own groupings (vehicle shapes
+#: are ordinary; human shapes and radar dishes are very distinct) only
+#: name two exceptions; everything else, including
 #: every armor/truck/SAM-launcher bucket, stays ordinary.
 #:
 #: `OP_INFANTRY -> 5.0`: derived, not measured directly, from the naked-eye
@@ -234,11 +220,8 @@ def distinctiveness_of(profile: ObjectTypeProfile) -> float:
 #: could also satisfy. None of the keywords below currently overlap, but
 #: keep specific-before-general if extending this table.
 #:
-#: Sizes/classes for infantry, trucks, tanks/IFVs, and the SA-3 launcher
-#: match the worked example table in `plans/pb1.5-naked-eye-detection/
-#: plan.md`'s Proposed Defaults section verbatim (1.8 m / 6 m / 7 m / 9 m),
-#: so those four rows are also this module's regression anchor against that
-#: table.
+#: Sizes for infantry, trucks, tanks/IFVs, and the SA-3 launcher (1.8 m /
+#: 6 m / 7 m / 9 m) are this module's regression anchor.
 _KEYWORD_PROFILES: Final[tuple[tuple[str, ObjectTypeProfile], ...]] = (
     ("shilka", ObjectTypeProfile(size_m=6.0, op_class="OP_SPAAG")),
     ("zu-23", ObjectTypeProfile(size_m=5.0, op_class="OP_ZU23")),
@@ -246,9 +229,8 @@ _KEYWORD_PROFILES: Final[tuple[tuple[str, ObjectTypeProfile], ...]] = (
     ("infantry", ObjectTypeProfile(size_m=1.8, op_class="OP_INFANTRY")),
     ("soldier", ObjectTypeProfile(size_m=1.8, op_class="OP_INFANTRY")),
     # SA-3/6/8/9/13/15 keyed on real DCS `object_type` substrings, not the
-    # NATO reporting-name shorthand ("sa-3" etc.) the table previously used
-    # -- that shorthand is unreachable against real data for the same reason
-    # the old OP_SHIP keywords were (see this module's research citation):
+    # NATO reporting-name shorthand ("sa-3" etc.) -- that shorthand is
+    # unreachable against real data (see this module's research citation):
     # `LoGetWorldObjects` returns DCS's own component/hull identifiers
     # ("5p73 s-125 ln", "Kub 2P25 ln", "Tor 9A331", ...), which very rarely
     # contain the NATO "SA-N" designation as a literal substring. Verified
@@ -261,10 +243,8 @@ _KEYWORD_PROFILES: Final[tuple[tuple[str, ObjectTypeProfile], ...]] = (
     # deliberately keep the field's `False` default -- each is its own
     # radar+launcher, never a multi-component installation.
     #
-    # `immobile`: `[[BL-B112]]` (explore-notes.md Q3) -- S-125/SA-3 is
-    # named fixed by the user ("a SAM site that is not a mobile SAM unit
-    # itself, will not move"); Kub/SA-6 is named mobile explicitly
-    # ("SA-6 is a mobile platform... can just up and go"), so it keeps
+    # `immobile` (user's rule): S-125/SA-3 is a fixed site; Kub/SA-6 is a
+    # mobile platform, so it keeps
     # `installation_component=True` (cohesion) but gets `immobile=False`
     # -- see `ObjectTypeProfile.immobile`'s own docstring for why one
     # field cannot answer both questions for this row.
@@ -285,7 +265,7 @@ _KEYWORD_PROFILES: Final[tuple[tuple[str, ObjectTypeProfile], ...]] = (
             installation_component=True,
             immobile=False,
         ),
-    ),  # SA-6 -- mobile platform, user's explicit override (see above)
+    ),  # SA-6 -- mobile platform (see above)
     ("osa", ObjectTypeProfile(size_m=9.0, op_class="OP_SRSAM")),  # SA-8
     # "strela-10" before "strela-1": "Strela-10M3" also contains "strela-1"
     # as a prefix, so the more specific SA-13 keyword must win first-match.
@@ -293,10 +273,9 @@ _KEYWORD_PROFILES: Final[tuple[tuple[str, ObjectTypeProfile], ...]] = (
     ("strela-1", ObjectTypeProfile(size_m=9.0, op_class="OP_SRSAM")),  # SA-9
     ("tor 9a331", ObjectTypeProfile(size_m=9.0, op_class="OP_SRSAM")),  # SA-15
     ("chap_torm2", ObjectTypeProfile(size_m=9.0, op_class="OP_SRSAM")),  # SA-15
-    # S-300PS SA-10 components -- the two rows `plans/aspect-aware-profiles/
-    # plan.md` gives real measured dimensions, fixing the "tall mast read as
-    # a van" bug the 2026-09-21 sortie found (`body-layer/research/2026-09-
-    # 21-first-cones-sortie-results.md`). Real DCS `object_type` strings,
+    # S-300PS SA-10 components -- the two rows with real measured
+    # dimensions, so a tall mast is not read as a van (`body-layer/research/
+    # 2026-09-21-first-cones-sortie-results.md`). Real DCS `object_type` strings,
     # confirmed against `data/dcs_type_to_reporting_name.tsv` lines 377/384
     # (both resolve to "SA-10 Flap Lid radar" / "SA-10 Big Bird radar"
     # respectively). `op_class=OP_LRSAM` -- S-300/SA-10 is ED's own
@@ -310,14 +289,11 @@ _KEYWORD_PROFILES: Final[tuple[tuple[str, ObjectTypeProfile], ...]] = (
     # known and a reader of this file alone would otherwise not be able to
     # tell which is which. Two are cited; two are estimates.
     #
-    # `installation_component=True`/`immobile=True` (`[[BL-B112]]`, plan's
-    # Decision 2) -- an opportunistic fix: this was `installation_component
-    # =False` (the dataclass default) until now, a pre-existing gap (the
-    # plan's "Finding 4"). S-300/SA-10 is the same kind of fixed,
-    # multi-component site as S-125/SA-3 above, and the user's own framing
-    # names it immobile ("a SAM site that is not a mobile SAM unit itself,
-    # will not move") -- fixing it gives SA-10's radar/launcher/CP the same
-    # cohesion grouping S-125 already gets.
+    # `installation_component=True`/`immobile=True`: S-300/SA-10 is the
+    # same kind of fixed, multi-component site as S-125/SA-3 above, and
+    # immobile (user's rule: a SAM site that is not a mobile SAM unit itself
+    # will not move) -- so SA-10's radar/launcher/CP get the same cohesion
+    # grouping S-125 gets.
     (
         "s-300ps 40b6m tr",
         ObjectTypeProfile(
@@ -332,7 +308,7 @@ _KEYWORD_PROFILES: Final[tuple[tuple[str, ObjectTypeProfile], ...]] = (
             # SOURCED -- 24 m erected mast (ausairpower.net, corroborated
             # independently). This is the load-bearing figure for this row.
             height_m=24.0,
-            # Per-type distinctiveness exception (slice 2A, decision 3):
+            # Per-type distinctiveness exception:
             # 4500 / 1714 = 2.6, from the S-300's observed 4.5 km class
             # range against the post-aspect-fix modelled 1714 m at naked
             # eye. A radar dish's shape reads distinctly at range the same
@@ -366,11 +342,10 @@ _KEYWORD_PROFILES: Final[tuple[tuple[str, ObjectTypeProfile], ...]] = (
             immobile=True,
         ),
     ),  # SA-10 Big Bird radar, low trailer
-    # SA-2 (S-75) components -- `[[BL-B112]]`, zero coverage existed before
-    # this; without these rows SA-2 falls to `OP_GROUPSOMETHING` (the
-    # default) and reads as an ordinary mobile contact, directly
-    # contradicting the user's own example ("SA-2 is and remains
-    # stationary"). Real DCS `object_type` strings, confirmed against
+    # SA-2 (S-75) components -- without these rows SA-2 falls to
+    # `OP_GROUPSOMETHING` (the default) and reads as an ordinary mobile
+    # contact, although SA-2 is and remains stationary (user's rule). Real
+    # DCS `object_type` strings, confirmed against
     # `data/dcs_type_to_reporting_name.tsv` lines 369/407/409/411.
     # `op_class="OP_LRSAM"` is a genuinely open judgment call, not a
     # verified classification (`body-layer/research/2026-11-12-sa2-op-
@@ -380,8 +355,8 @@ _KEYWORD_PROFILES: Final[tuple[tuple[str, ObjectTypeProfile], ...]] = (
     # (`data/threat_envelopes.json`: SA-2 51.9 km sits closer to SA-10's
     # 74.1 km, 70%, than to SA-6's 35.6 km, 146%). `installation_component
     # =True`/`immobile=True` on all four, including the rangefinder/
-    # trailer -- the investigator's own extension of the S-300 precedent
-    # above: a fixed site's non-launcher components get the same `op_
+    # trailer -- the S-300 precedent above: a fixed site's non-launcher
+    # components get the same `op_
     # class` + `installation_component=True` as the launcher ("part of
     # this kind of site," not "this object can shoot you").
     (
@@ -503,8 +478,7 @@ _KEYWORD_PROFILES: Final[tuple[tuple[str, ObjectTypeProfile], ...]] = (
 #: Second keyword pass, run only when `_KEYWORD_PROFILES` (raw `object_type`)
 #: finds nothing -- keyed on Petrovich's *reporting* name (via
 #: `reporting_names.reporting_name_for`), not the raw DCS type string. This
-#: is the mechanism that closes most of the "modern ground units" coverage
-#: gap recorded in `aircraft-layer/research/2026-09-09-object-model-keyword-
+#: closes most of the "modern ground units" coverage gap recorded in `aircraft-layer/research/2026-09-09-object-model-keyword-
 #: coverage.md`'s Addendum: raw type names for these families are irregular
 #: (`CHAP_T90M`, `ATZ-5`, `CHAP_M1130`), but ED's own reporting names for the
 #: same types are regular (`T-90M`, `Ural fuel truck`, `Stryker CV`) --
@@ -526,18 +500,18 @@ _KEYWORD_PROFILES: Final[tuple[tuple[str, ObjectTypeProfile], ...]] = (
 #:   `"Old car"`) and skips the whole pass if it does. This exists because a
 #:   deliberately-broad, useful keyword here (`"truck"`, `"soldier"`) would
 #:   otherwise also catch WWII types that happen to share the word (a WWII
-#:   truck is still, physically, a truck) -- the plan explicitly calls for
-#:   WWII units to keep falling back rather than incidentally getting
-#:   classified as a side effect of a broad keyword aimed at modern units.
+#:   truck is still, physically, a truck) -- WWII units fall back rather
+#:   than incidentally getting classified as a side effect of a broad
+#:   keyword aimed at modern units.
 #: - **Aircraft/helicopters/UAVs are deliberately deferred, not covered**:
 #:   ED's own vocabulary does have air-class buckets (`OP_HELI(S)`,
 #:   `OP_COMBATHELI(S)`, `OP_TRANSPORTHELI(S)`, `OP_UNMANNED`,
 #:   `OP_PROPPLANE(S)`, `OP_JET(S)` -- `aircraft-layer/research/2026-09-08-
 #:   pb1-5-worldobjects-filter-and-ambient-detection.md` Session 5 Finding
 #:   2), but this channel (`perception.naked_eye_source`) reports ground
-#:   contacts, and adding an air branch is a separate, later scope decision
-#:   -- no air-class keyword was added here, and none of the ground keywords
-#:   below match a real aircraft reporting name (checked).
+#:   contacts, and adding an air branch is a separate scope decision -- no
+#:   air-class keyword is here, and none of the ground keywords below match
+#:   a real aircraft reporting name (checked).
 #: - **Some real ground/support types still have no correct ED bucket and
 #:   were deliberately left unclassified rather than force-fit**: towed
 #:   (not self-propelled) AA/mortar pieces (`ZPU-4`, `KS-19`, `S-60`,
@@ -545,8 +519,7 @@ _KEYWORD_PROFILES: Final[tuple[tuple[str, ObjectTypeProfile], ...]] = (
 #:   there's no towed-weapon class; standalone SAM-system radars/command
 #:   posts beyond the one system named in scope (IRIS-T, below) risk the
 #:   same false-positive trap `OP_SHIP`/`"tank"` already hit (see the
-#:   research doc) without per-system range-class verification this pass
-#:   didn't do; static structures (bunkers, outposts, beacons) and airfield
+#:   research doc) without per-system range-class verification; static structures (bunkers, outposts, beacons) and airfield
 #:   ground-support equipment (tugs, generators) aren't vehicles at all.
 #:   `"ss-26"` and `"scud"` are a deliberate instance of this same care: both
 #:   are wheeled TEL trucks for surface-to-*surface* missiles, not SAMs --
@@ -613,7 +586,7 @@ _REPORTING_NAME_KEYWORD_PROFILES: Final[tuple[tuple[str, ObjectTypeProfile], ...
     ("sa-22", ObjectTypeProfile(size_m=6.0, op_class="OP_SPAAG")),
     ("gepard", ObjectTypeProfile(size_m=6.0, op_class="OP_SPAAG")),
     # IRIS-T's launcher, radar, and command post are covered as one group
-    # (the plan names all three together) -- "medium" is in the real
+    # -- "medium" is in the real
     # system's own name (IRIS-T SLM = Surface Launched Medium-range), so
     # OP_MRSAM is a documented reading of the reporting name, not a guess.
     ("iris-t", ObjectTypeProfile(size_m=9.0, op_class="OP_MRSAM")),
@@ -672,17 +645,15 @@ def profile_for(object_type: str) -> ObjectTypeProfile:
     contains, so the cache is bounded in practice without a `maxsize`.
     Measured 0.93 -> 0.04 us/call (`body-layer/research/
     2026-10-05-performance-review.md` finding 1), against 11.45 M calls in
-    a 300-poll profile -- the largest single `tottime` entry in the whole
-    subsystem, because the uncached body is a linear substring scan over
+    a 300-poll profile -- the uncached body is a linear substring scan over
     two keyword tables with a `.lower()` allocation per call.
 
     Two passes, in order:
 
     1. Case-insensitive substring match against `_KEYWORD_PROFILES` (raw
-       `object_type`, first match wins) -- unchanged from before the
-       reporting-name mapping existed, so every type this already covered
-       (ships, SA-3/6/8/9/13/15, existing armor/truck/infantry) keeps
-       working identically regardless of the mapping below.
+       `object_type`, first match wins) -- independent of the
+       reporting-name mapping, so these types (ships, SA-3/6/8/9/13/15,
+       armor/truck/infantry) resolve identically whatever the mapping says.
     2. If that finds nothing, resolve `object_type` to Petrovich's reporting
        name (`reporting_names.reporting_name_for`) and match *that* against
        `_REPORTING_NAME_KEYWORD_PROFILES`, skipping this pass entirely for
@@ -691,9 +662,8 @@ def profile_for(object_type: str) -> ObjectTypeProfile:
 
     Returns `_DEFAULT_PROFILE` if neither pass matches (including when
     `object_type` isn't in the reporting-name mapping at all -- an
-    unmapped/new-to-this-DCS-version type still gets pass 1 above, so this
-    degrades exactly like it did before this mapping existed, never a
-    crash)."""
+    unmapped/new-to-this-DCS-version type still gets pass 1 above and
+    degrades to the default, never a crash)."""
     text = object_type.lower()
     for keyword, profile in _KEYWORD_PROFILES:
         if keyword in text:

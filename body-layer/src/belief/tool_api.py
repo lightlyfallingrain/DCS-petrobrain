@@ -1,57 +1,28 @@
-"""The documented, enumerable BL-5 tool surface -- `plans/bl5-tool-api/
-plan.md`. `belief.tools` has always had these twelve functions (nine since
-BL-2/BL-4, three new as of this milestone); what was missing was the actual
-artifact a brain-layer prototype or a future transport can read to answer
-"what tools exist and what do they do" without grepping `tools.py`'s
-docstrings. `TOOL_SET` is that artifact: a `name -> description -> callable`
-registry, deliberately **transport-agnostic** (Decision 1 -- no HTTP this
-milestone; the registry is what a thin HTTP/RPC adapter would wrap later,
-not a replacement for one).
+"""The documented, enumerable tool surface. `TOOL_SET` is the artifact a
+brain-layer or a transport can read to answer "what tools exist and what
+do they do" without grepping `tools.py`'s docstrings: a `name ->
+description -> callable` registry, deliberately **transport-agnostic**
+(the registry is what a thin HTTP/RPC adapter wraps, not a replacement
+for one).
 
-**This is provisional scaffolding, not a frozen contract.** Per the plan's
-Second-Order Effect note, the tool-set freeze point is BL-6, not BL-5 --
-BL-5a's `say`/`ask_player` and BL-6's `scan_area`/`get_task_status`/
-`cancel_task` (`plans/bl6-commands-inspect-adapt/plan.md`) are expected to
-extend `TOOL_SET`, not be blocked by it. With BL-6 landed, `TOOL_SET` is
-now the frozen surface `plans/body-layer/plan.md` §3.3 names in
-full.
+Current mission phase has no tool of its own: it is a single global
+value, a strict id-less subset of what `get_situation` already returns, so
+it lives in `get_situation`'s facts payload (`facts["mission_phase"]`).
 
-Descriptions below are taken verbatim from `plans/body-layer/plan.md` §3.3
-where that section already wrote one; the three net-new tools' descriptions
-are written fresh, matching that section's plain-language style.
+**Mission memory folds where it answers an existing question and extends
+where it is a new store.** `get_contact_history` is folded rather than
+given a sibling: a contact's mission-memory chain is not a subset of its
+sighting/event history; it is the *same question* ("what do we know about
+this contact's history") with the *same key* (`contact_id`), so a second
+tool would be the duplication. `get_contact_history_with_memory` below
+folds the second source under the identical key.
 
-**BL-7** (`plans/bl7-mission-phase-relevance/plan.md`) considered and
-rejected adding a `get_mission_phase` tool here: current mission phase is a
-single global value, a strict id-less subset of what `get_situation`
-already returns, so it was folded into `get_situation`'s facts payload
-instead (`facts["mission_phase"]`) -- `TOOL_SET` itself is unchanged by
-that milestone.
-
-**BL-8 (`plans/bl8-mission-memory/plan.md` Decision 5) takes `TOOL_SET`
-15 -> 17, and does both halves BL-7's precedent might seem to argue
-against in one move.** `get_contact_history` is folded rather than given
-a sibling -- but that is not this milestone repeating BL-7's reasoning,
-it is the same reasoning reaching the opposite conclusion for a different
-shape of question: BL-7's mission phase was *"a strict id-less subset of
-what `get_situation` already returns"* -- redundant information, so
-folding it cost nothing. A contact's mission-memory chain is not a subset
-of its sighting/event history; it is the *same question* ("what do we know
-about this contact's history") with the *same key* (`contact_id`), so
-giving it a second tool would be the duplication, not the fold. Where BL-7
-found a subset it declined a tool; here `get_contact_history_with_memory`
-below folds a second source answering the identical question under the
-identical key.
-
-That reasoning has no purchase on the two genuinely new tools,
-`recall_memory`/`remember_location`: a mark, or a group belief has
-forgotten entirely, has no live contact id to key on at all, so there is
-no existing tool's question for either to be a subset of. Mission memory
-is, in the explore conversation's own words, *"the third queryable store
-beside belief and the world model"* -- a store that answers questions
-belief cannot answer, not a view onto one it already can. Reuse where it
-is a subset (the fold); extend where it is a new store (the two new
-tools). `mission_memory/` is this project's second deliberate, documented
-extension of the BL-6 freeze, after BL-7 chose not to be the first."""
+The two memory tools, `recall_memory`/`remember_location`, are genuinely
+new: a mark, or a group belief has forgotten entirely, has no live
+contact id to key on, so there is no existing tool's question for either
+to be a subset of. Mission memory is the third queryable store beside
+belief and the world model -- it answers questions belief cannot answer,
+not a view onto one it already can."""
 
 from __future__ import annotations
 
@@ -73,7 +44,7 @@ from perception.geometry import GeoPosition
 class ToolSpec:
     """One named tool: its brain-facing name (may differ from the
     `tools.py` function name it maps to, e.g. `poll_events` ->
-    `tools.list_events`, per Decision 4), a plain-language description, and
+    `tools.list_events`), a plain-language description, and
     the callable itself."""
 
     name: str
@@ -95,7 +66,7 @@ def _history_sort_key(entry: dict[str, object]) -> float:
 def get_contact_history_with_memory(
     store: ContactStore, memory: MissionMemory, contact_id: str
 ) -> list[dict[str, object]]:
-    """The `get_contact_history` fold (Decision 5): `tools.
+    """The `get_contact_history` fold: `tools.
     get_contact_history`'s belief-side sighting/event history, merged with
     this contact's mission-memory chain (`mission_memory.query.chain_for`)
     into one oldest-first ordering. Each memory entry is tagged
@@ -236,8 +207,7 @@ TOOL_SET: list[ToolSpec] = [
         ),
         fn=tools.cancel_task,
     ),
-    # BL-8 (`plans/bl8-mission-memory/plan.md`) -- the second deliberate
-    # extension of the BL-6 freeze, after BL-7 chose not to be the first.
+    # Mission memory -- see module docstring.
     ToolSpec(
         name="recall_memory",
         description=(
@@ -264,24 +234,21 @@ TOOL_SET: list[ToolSpec] = [
 
 
 # ---------------------------------------------------------------------------
-# BR-2 Stage 2 (`plans/brain-tool-calls/plan.md` D2/D5) -- the brain-facing
-# query-tool surface. `TOOL_SET` above is body's own tool registry, keyed
-# by name/description/callable with no calling convention of its own (see
-# `.claude/agent-memory/implementer/project_tool_set_has_no_dispatcher_
-# yet.md`: nothing called a `ToolSpec.fn` generically before this). `
-# BrainTool` is BR-2's calling convention: `invoke(ctx, args)` where `ctx`
-# is bound entirely by body (`run_brain_tool`'s closure in `body.py`, D2)
-# and `args` are the model's own (already-`belief.brain_reply`-validated)
-# keyword values -- never a raw `ToolSpec.fn` call with model arguments.
-# D5's seven query tools, one hand-written adapter each -- names are
-# test-enforced to equal a `TOOL_SET` name (`test_tool_api.py`).
-# `remember_location` is Stage 6, deliberately not exposed here yet (D8).
+# The brain-facing query-tool surface. `TOOL_SET` above is body's own tool
+# registry, keyed by name/description/callable with no calling convention
+# of its own. `BrainTool` is the brain's calling convention:
+# `invoke(ctx, args)` where `ctx` is bound entirely by body
+# (`run_brain_tool`'s closure in `body.py`) and `args` are the model's own
+# (already-`belief.brain_reply`-validated) keyword values -- never a raw
+# `ToolSpec.fn` call with model arguments. Seven query tools, one
+# hand-written adapter each -- names are test-enforced to equal a
+# `TOOL_SET` name (`test_tool_api.py`). `remember_location` is
+# deliberately not exposed to the brain.
 # ---------------------------------------------------------------------------
 
-#: `plans/brain-tool-calls/plan.md` D5 -- `recall_memory`'s "near a place"
-#: filter radius. Behaviour-affecting (it decides which memory entries
-#: "near Gemerek" surfaces), so it goes through the tuning mechanism
-#: rather than as a bare literal, per root `CLAUDE.md`'s standing rule --
+#: `recall_memory`'s "near a place" filter radius. Behaviour-affecting (it
+#: decides which memory entries "near Gemerek" surfaces), so it goes
+#: through the tuning mechanism rather than as a bare literal --
 #: unmeasured, a first guess pending flight evidence.
 RECALL_MEMORY_NEAR_RADIUS_M: float = tuning.real(
     "belief.tool_api.RECALL_MEMORY_NEAR_RADIUS_M",
@@ -291,7 +258,7 @@ RECALL_MEMORY_NEAR_RADIUS_M: float = tuning.real(
     status="agreed-guess",
 )
 
-#: D2's compactness rule -- a tool observation's own list is capped here,
+#: The compactness rule -- a tool observation's own list is capped here,
 #: with an "and N more" note for the rest, so a turn's prompt never grows
 #: with the size of the contact store/memory ledger.
 BRAIN_TOOL_LIST_CAP: int = 5
@@ -304,8 +271,8 @@ ParamKind = Literal[
 @dataclass(frozen=True)
 class ParamSpec:
     """One `BrainTool` parameter -- serialisable to the JSON-schema
-    subset `brain-layer`'s `ToolLoopDecider` shows the model (D2), and the
-    exact shape `belief.brain_reply`'s tool-call validator (D3) checks a
+    subset `brain-layer`'s `ToolLoopDecider` shows the model, and the
+    exact shape `belief.brain_reply`'s tool-call validator checks a
     model-supplied value against: type/enum/range/length per the kind
     below, and -- for the three `*_ref` kinds -- offered-this-turn
     membership (`BrainTurn.offered`), never "any id that exists"."""
@@ -317,7 +284,7 @@ class ParamSpec:
     lo: int | None = None
     hi: int | None = None
     max_len: int = 40
-    #: `recall_memory`'s `near` parameter only (D5: `place_ref | "ownship"`)
+    #: `recall_memory`'s `near` parameter only (`place_ref | "ownship"`)
     #: -- the one place a `*_ref` kind's value may legally be something
     #: other than an offered handle. Kept as an explicit per-param flag
     #: rather than a special-cased parameter name, so the validator has
@@ -327,16 +294,16 @@ class ParamSpec:
 
 @dataclass(frozen=True)
 class ToolObservation:
-    """What a `BrainTool.invoke` call hands back to the brain turn -- D2's
-    "compact, model-facing projection": a one-line `summary` (never a raw
+    """What a `BrainTool.invoke` call hands back to the brain turn -- a
+    compact, model-facing projection: a one-line `summary` (never a raw
     `x`/`z`, never more than `BRAIN_TOOL_LIST_CAP` items spelled out), the
     handles this call introduced (added to `BrainTurn.offered`), and,
     for a `find_*` call that returned two or more candidates,
     `candidate_texts` -- handle -> that candidate's own short identifying
     text, which is exactly what `belief.brain_reply`'s ambiguity-evidence
-    rule (D3) needs to reuse `_validate_pick`'s existing substring test
-    against, the same way `belief.utterance.ReferenceCandidate.why` already
-    serves `_validate_pick` on the BR-1 path."""
+    rule needs to reuse `_validate_pick`'s existing substring test
+    against, the same way `belief.utterance.ReferenceCandidate.why`
+    serves `_validate_pick` on the unaddressed path."""
 
     summary: str
     handles: tuple[str, ...] = ()
@@ -345,7 +312,7 @@ class ToolObservation:
 
 @dataclass
 class ToolContext:
-    """Bound entirely by body, never accepted from the wire (D2) -- the
+    """Bound entirely by body, never accepted from the wire -- the
     closure `body.py`'s `_run_brain_tool_fn` builds reads `store`/
     `enrichment` *live* off the running `ConsolePerceptionRunner`, the same
     "never capture, always read live" rule `_mark_here_fn` already follows,
@@ -355,7 +322,7 @@ class ToolContext:
     cache, populated by `_find_place_adapter` and read by
     `_recall_memory_adapter`'s `near` resolution -- it lets one tool call's
     result be used as another's input without ever putting a coordinate on
-    the wire to the model (D2's "no exposed parameter is a coordinate"):
+    the wire to the model (no exposed parameter is a coordinate):
     the model only ever says `near="PLACE_7"`, never a position. Mutable
     (unlike most dataclasses in this codebase) because it accumulates
     within one turn's own rounds; a fresh `ToolContext` is built by
@@ -371,7 +338,7 @@ class ToolContext:
 
 @dataclass(frozen=True)
 class BrainTool:
-    """One tool the brain may call -- D2's calling convention. `name` must
+    """One tool the brain may call -- the calling convention. `name` must
     equal a `TOOL_SET` entry's `name` (test-enforced, `test_tool_api.py`):
     this is a second, narrower surface over the same underlying functions,
     not a parallel naming scheme."""
@@ -385,7 +352,7 @@ _T = TypeVar("_T")
 
 
 def _cap(items: list[_T], limit: int = BRAIN_TOOL_LIST_CAP) -> tuple[list[_T], int]:
-    """D2's cap, shared by every adapter below: the first `limit` items,
+    """The list cap, shared by every adapter below: the first `limit` items,
     plus how many were left off (0 if none)."""
     return items[:limit], max(0, len(items) - limit)
 
@@ -397,8 +364,7 @@ def _and_more(count: int) -> str:
 def _find_contact_adapter(
     ctx: ToolContext, args: Mapping[str, object]
 ) -> ToolObservation:
-    """`plans/brain-tool-calls/performance-review.md`'s required fix:
-    `tools.find_contact`'s own `limit` truncates *before* enrichment, so
+    """`tools.find_contact`'s own `limit` truncates *before* enrichment, so
     this adapter enriches only the `BRAIN_TOOL_LIST_CAP` contacts it will
     actually show. The unenriched call (`enrichment` omitted) is the total
     admitted count for the "and N more" note -- cheap, since it skips
@@ -488,7 +454,7 @@ def _get_contact_history_adapter(
 def _describe_history_entry(entry: dict[str, object]) -> str:
     """One `get_contact_history_with_memory` row, compactly -- no `pos`
     (every row that carries one is a memory-chain fold entry, and position
-    is a coordinate, D2's "no raw x/z")."""
+    is a coordinate -- no raw x/z)."""
     kind = entry.get("type")
     if kind == "sighting":
         return f"seen by {entry.get('source')}"
@@ -699,7 +665,7 @@ def _param_spec_to_dict(param: ParamSpec) -> dict[str, object]:
 
 def serialize_tool(tool: BrainTool) -> dict[str, object]:
     """One `BrainTool` -> the JSON-schema subset `brain-layer` mirrors
-    into Ollama's native `tools` (D1's measured form) -- module
+    into Ollama's native `tools` -- module
     independence: this process never imports `brain-layer/` code, and
     `brain-layer` never imports this one, so the wire carries the whole
     shape rather than either side assuming the other's Python types."""
@@ -716,10 +682,9 @@ BRAIN_TOOL_SPECS: tuple[dict[str, object], ...] = tuple(
 
 
 # ---------------------------------------------------------------------------
-# BR-2 Stage 3 (`plans/brain-tool-calls/plan.md` D5) -- the explicit,
-# opt-in `handle_command` allowlist. A token not listed here is excluded
-# by construction (U2's weapons/sight tokens, every flight token, and
-# anything BL-16 adds later, all without a denylist anyone has to
+# The explicit, opt-in `handle_command` allowlist. A token not listed here
+# is excluded by construction (weapons/sight tokens, every flight token,
+# and anything added later, all without a denylist anyone has to
 # remember) and gets `unable FIXED_COMMAND_ONLY` (`belief.brain_reply.
 # _validate_turn_command`). `name` is test-enforced to equal a
 # `belief.crew_console.DISPATCHED_COMMAND_TOKENS` member -- this module
@@ -732,20 +697,19 @@ BRAIN_TOOL_SPECS: tuple[dict[str, object], ...] = tuple(
 class BrainCommand:
     """One `handle_command` token the brain may dispatch directly, once
     `belief.brain_reply._validate_turn_command` has validated the final
-    that names it. `takes_target` is the whole slot schema this stage
-    needs: every allowlisted command takes at most one optional `target`
-    (a `contact_ref` handle, resolved by the model through a tool call
-    first -- D5: "the model never fills descriptor/clock slots when it
-    has a resolved id") or no slot at all. `report`'s own richer
-    phrasebook slots (`descriptor`/`clock`/`sector`/`relative`/`band`) are
-    deliberately **not** exposed yet -- a place slot is Stage 4's own job
-    ("A place slot... mapped onto the existing sector/radius filter
-    shapes"), and the other four are free-text/enum slots a resolved
-    target already makes redundant for every acceptance-set case this
-    stage covers. A brain-dispatched `report` is a plain whole-scene
-    report today, the same answer `report_all` already gives -- kept as
-    its own token (not folded into `report_all`) so Stage 4 can widen
-    *this* command's schema without re-adding it to the allowlist."""
+    that names it. `takes_target` is the whole slot schema: every
+    allowlisted command takes at most one optional `target` (a
+    `contact_ref` handle, resolved by the model through a tool call first
+    -- the model never fills descriptor/clock slots when it has a resolved
+    id) or no slot at all. `report`'s own richer phrasebook slots
+    (`descriptor`/`clock`/`sector`/`relative`/`band`) are deliberately
+    **not** exposed -- a place slot would map onto the existing
+    sector/radius filter shapes, and the other four are free-text/enum
+    slots a resolved target already makes redundant. A brain-dispatched
+    `report` is a plain whole-scene report, the same answer `report_all`
+    gives -- kept as its own token (not folded into `report_all`) so
+    *this* command's schema can widen without re-adding it to the
+    allowlist."""
 
     name: str
     takes_target: bool
@@ -756,17 +720,15 @@ class BrainCommand:
     meaning: str
 
 
-#: D5's initial set, in the plan's own order. **Every `report_clock_*`/
-#: `report_bearing_*` member is the *real* token set this project's
-#: `handle_command` actually dispatches, not the plan prose's "1..12"/
-#: "north/south/east/west" shorthand**: `belief.crew_console.
+#: The allowlist. **Every `report_clock_*`/`report_bearing_*` member is
+#: the *real* token set this project's `handle_command` actually
+#: dispatches, not a "1..12"/"north/south/east/west" shorthand**: `belief.crew_console.
 #: _CLOCK_REPORT_TOKENS` only ever covers the nine forward hours (no
 #: 5/6/7 -- Petrovich cannot see behind the aircraft, the same
 #: no-omniscience reason `_CLOCK_SCAN_TOKENS` excludes them), and `_
 #: BEARING_REPORT_TOKENS` is the full eight-point compass, not four. Both
 #: verified against `crew_console.py` directly (`test_crew_console.py`
-#: asserts the match) rather than copied from the plan's illustrative
-#: wording.
+#: asserts the match).
 BRAIN_COMMANDS: tuple[BrainCommand, ...] = (
     BrainCommand(
         name="report",

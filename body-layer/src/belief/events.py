@@ -1,14 +1,9 @@
-"""`Event` and lifecycle-transition derivation -- `plans/pb2-contact-memory/
-plan.md` Stage 2, implementing the three lifecycle events BL-2 scopes out of
-`docs/concept/PETROBRAIN_RUNTIME.md`'s "Event model" candidate list
-(`CONTACT_DETECTED`, `CONTACT_LOST`, `CONTACT_REACQUIRED`), plus
-`CONTACT_CLASSIFICATION_CHANGED`, added by `plans/classification-refinement/
-plan.md` Stage 3, and `CONTACT_MOTION_CHANGED`, added by `plans/
-movement-detection/plan.md` Stage 3 -- superseding this docstring's own
-former `CONTACT_MOVED` placeholder (see `motion_event_kind`'s docstring
-below for why the name changed, not just the placeholder status).
-`CONTACT_BECAME_HIGH_THREAT`/the mission/player events remain later
-milestones' work, not this module's.
+"""`Event` and lifecycle-transition derivation -- the three lifecycle
+events from `docs/concept/PETROBRAIN_RUNTIME.md`'s "Event model" candidate
+list (`CONTACT_DETECTED`, `CONTACT_LOST`, `CONTACT_REACQUIRED`), plus
+`CONTACT_CLASSIFICATION_CHANGED`, `CONTACT_MOTION_CHANGED` and the other
+kinds below. `CONTACT_BECAME_HIGH_THREAT`/the mission/player events are
+not this module's.
 
 `lifecycle_event_kind` is the pure comparison this module owns for the three
 lifecycle kinds: given a contact's last-emitted `belief.decay.Certainty` and
@@ -18,9 +13,9 @@ imply? It reads nothing from `Contact` or `ContactStore` directly --
 that knows *which* contact this is, mints the `Event.id`, and updates
 `Contact.last_emitted_certainty` afterwards. Keeping the comparison here and
 the bookkeeping there mirrors `association_over_time.passes_gate` (pure
-decision) vs. `ContactStore.ingest` (bookkeeping) from Stage 1.
+decision) vs. `ContactStore.ingest` (bookkeeping).
 
-`classification_event` is Stage 3's twin comparison for the new kind, over
+`classification_event` is the twin comparison for classification, over
 `belief.classification.ClassificationBelief` instead of `Certainty`: given a
 contact's last-emitted classification and its current (already-folded) one,
 what direction (if any) does that transition represent? Fires only on
@@ -35,8 +30,8 @@ a same-tick classification event would be a synthetic, redundant pair with
 no real prior state to have changed *from*, mirroring `lifecycle_event_kind`'s
 own reasoning for why an already-`"lost"` first tick emits nothing.
 
-`attention_event_kind` is BL-4's twin comparison (`plans/
-bl4-attention-events/plan.md`), over `belief.attention.Attention` instead of
+`attention_event_kind` is the twin comparison over
+`belief.attention.Attention` instead of
 `Certainty`/`ClassificationBelief`: given a contact's last-emitted
 *effective* attention and its current one, does that transition warrant a
 `CONTACT_ATTENTION_CHANGED` event? Any change fires (there is no
@@ -44,22 +39,22 @@ refined/contradicted direction to distinguish, unlike classification --
 attention is a flat rank, not a specificity lattice); `previous is None`
 produces no event, the same first-tick convention as the other two kinds.
 
-`burning_event_kind` is `plans/emitter-visibility/plan.md`'s twin
-(`BL-B72` Stage A), over `belief.contacts.Contact.is_burning` -- see that
+`burning_event_kind` is the twin over `belief.contacts.Contact.is_burning`
+-- see that
 function's own docstring for why it fires only on the entering transition,
 unlike every other comparison in this module.
 
-`firing_event_kind` is Stage B's (`BL-B73`) direct sibling, over `belief.
+`firing_event_kind` is its direct sibling, over `belief.
 contacts.Contact.is_firing` instead of `is_burning` -- same one-directional
 shape, same reasoning (gun fire has no accepted "stopped firing" callout
 either, and a contact simply not being re-observed says nothing confident
 about whether it stopped firing or merely went out of view).
 
-`motion_event_kind` is `plans/movement-detection/plan.md` Stage 3's twin,
-over `belief.motion.MotionBelief.state` (`"moving"`/`"stopped"`) instead of
-`Certainty`/`ClassificationBelief`/`Attention` -- the project's first
-behaviour-change event (`docs/concept/STATE_TRANSITIONS.md`'s `moving` /
-`stopped` reporting trigger, previously unimplemented). Same flat-comparison
+`motion_event_kind` is the twin over `belief.motion.MotionBelief.state`
+(`"moving"`/`"stopped"`) instead of
+`Certainty`/`ClassificationBelief`/`Attention` -- a behaviour-change event
+(`docs/concept/STATE_TRANSITIONS.md`'s `moving` / `stopped` reporting
+trigger). Same flat-comparison
 shape as `attention_event_kind`/`cardinality_event`: any state change fires
 `CONTACT_MOTION_CHANGED`, no refined/contradicted direction to distinguish.
 `previous is None` produces no event, the same first-tick convention --
@@ -69,14 +64,12 @@ can stay `None` indefinitely, see `belief.motion`'s module docstring), in
 which case `current is None` too and the flat-equality check below already
 short-circuits with no event regardless.
 
-**Named `CONTACT_MOTION_CHANGED`, not the `events.py` docstring's own
-long-standing `CONTACT_MOVED` placeholder** (plan Decision 5): `CONTACT_
-MOVED` describes a position change, while this event is a `moving`/
+**Named `CONTACT_MOTION_CHANGED`, not `CONTACT_MOVED`**: `CONTACT_MOVED`
+would describe a position change, while this event is a `moving`/
 `stopped` *state* transition -- the same shape as `CONTACT_ATTENTION_
-CHANGED`/`CONTACT_CARDINALITY_CHANGED`, which consistency favours over the
-old placeholder name.
+CHANGED`/`CONTACT_CARDINALITY_CHANGED`.
 
-`EVENT_COOLDOWN_S` is BL-4's emission-suppression mechanism, applied
+`EVENT_COOLDOWN_S` is the emission-suppression mechanism, applied
 uniformly by `ContactStore.tick` to all three event kinds above (`belief.
 contacts.Contact.last_event_emitted_sim`, a plain per-contact-per-kind
 timestamp dict): a kind whose comparison function reports a real change is
@@ -137,9 +130,8 @@ CONTACT_CLASSIFICATION_CHANGED: Final[EventKind] = "CONTACT_CLASSIFICATION_CHANG
 CONTACT_ATTENTION_CHANGED: Final[EventKind] = "CONTACT_ATTENTION_CHANGED"
 CONTACT_CARDINALITY_CHANGED: Final[EventKind] = "CONTACT_CARDINALITY_CHANGED"
 CONTACT_MOTION_CHANGED: Final[EventKind] = "CONTACT_MOTION_CHANGED"
-#: `plans/watch-reporting/plan.md` Stage 2 -- a watched contact's spoken
-#: range band (`belief.range_bands`: very close / close / medium distance /
-#: far; whole kilometres until 2026-12-06) changed since it was last
+#: A watched contact's spoken range band (`belief.range_bands`: very
+#: close / close / medium distance / far) changed since it was last
 #: announced. Unlike every kind above, this one is **gated (and
 #: its own per-contact bookkeeping kept) at emission**, in `ContactStore.
 #: tick`'s own sixth block, not derived from a pure comparison function in
@@ -148,41 +140,38 @@ CONTACT_MOTION_CHANGED: Final[EventKind] = "CONTACT_MOTION_CHANGED"
 #: contact, and computing/emitting it for every contact in the theatre
 #: would flood the event log with reports nobody watching would ever read.
 CONTACT_RANGE_CROSSED: Final[EventKind] = "CONTACT_RANGE_CROSSED"
-#: `plans/watch-reporting/plan.md` Stage 4 -- a watched contact's believed
+#: A watched contact's believed
 #: engagement state (inside/outside its `belief.threat.envelope_for`
 #: envelope, annulus + AGL floor + LOS all ANDed) changed since it was last
 #: announced. Gated and bookkept at emission exactly like `CONTACT_RANGE_
 #: CROSSED` (`ContactStore.tick`'s seventh block), for the identical
 #: reason: the bookkeeping only means anything for a watched contact.
 CONTACT_ENGAGEMENT_CHANGED: Final[EventKind] = "CONTACT_ENGAGEMENT_CHANGED"
-#: `plans/emitter-visibility/plan.md`, `BL-B72` Stage A -- a contact's
-#: `Observation.provenance` became `PROVENANCE_EMITTER_BURNING` (`belief.
+#: A contact's `Observation.provenance` became
+#: `PROVENANCE_EMITTER_BURNING` (`belief.
 #: contacts.Contact.is_burning` went from not-burning to burning).
 #: **Deliberately not routed through `belief.threat.envelope_for`** -- a
-#: `PRESENCE`-only contact (which this always is, Stage A's detection-only
-#: invariant) matches no envelope and would otherwise be scheduled at
-#: `belief.callouts`' lowest priority, the plan's own finding 2. A burning
+#: `PRESENCE`-only contact (which this always is: emitter detection is
+#: detection-only) matches no envelope and would otherwise be scheduled at
+#: `belief.callouts`' lowest priority. A burning
 #: unit is **not a threat line** at all (*"something there is already
 #: dead or dying"*, not a danger call), so it needs no elevated priority
 #: either -- it rides `callout_priority`'s ordinary attention-based
 #: ordering unchanged.
 CONTACT_BURNING_SEEN: Final[EventKind] = "CONTACT_BURNING_SEEN"
-#: `plans/emitter-visibility/plan.md` Stage B (`BL-B73`), extended by
-#: `plans/taking-fire-visible-shooter/debug.md`'s second half -- a contact's
-#: `Observation.provenance` became one of `naked_eye_source.py`'s three
+#: A contact's `Observation.provenance` became one of `naked_eye_source.py`'s three
 #: `PROVENANCE_EMITTER_FIRING*` values (`belief.contacts.Contact.
 #: is_firing` went from not-firing to firing). **Also deliberately not
 #: routed through `belief.threat.envelope_for`**, for the identical reason
 #: `CONTACT_BURNING_SEEN` is not -- but unlike burning, this *is* a threat
-#: cue (*"something there is dangerous now"*, the plan's own contrast with
-#: burning's *"something there is already dead or dying"*), so it needs an
+#: cue (*"something there is dangerous now"*, in contrast with burning's
+#: *"something there is already dead or dying"*), so it needs an
 #: elevated priority the ordinary attention-based ordering does not give
 #: it. `belief.callouts.callout_priority` special-cases this kind (and its
 #: `targets_ownship` variant more so) rather than reusing a classification-
 #: derived band -- see that function's own docstring.
 CONTACT_FIRING_SEEN: Final[EventKind] = "CONTACT_FIRING_SEEN"
-#: `plans/expected-area-look/plan.md` (`BL-B111`) Stage 3b -- an expected-
-#: area check resolved "same" and Decision 3's relocation rule fired (the
+#: An expected-area check resolved "same" and the relocation rule fired (the
 #: spoken clock hour or 0.5 km range bucket changed between the check's
 #: `a_snapshot` and the merged position, *and* the move was >= 500 m or
 #: >= 30 degrees -- not bucket-edge jitter alone). **Minted directly by
@@ -194,7 +183,7 @@ CONTACT_FIRING_SEEN: Final[EventKind] = "CONTACT_FIRING_SEEN"
 #: predicate) that a `ContactStore.tick`-style comparison has no way to
 #: see.
 CONTACT_RELOCATED: Final[EventKind] = "CONTACT_RELOCATED"
-#: Stage 3b's sibling -- an expected-area check resolved "absent"
+#: `CONTACT_RELOCATED`'s sibling -- an expected-area check resolved "absent"
 #: (visible, A not observed, composition misfits) and A had previously
 #: been announced. **Minted directly by `belief.contacts.ContactStore.
 #: record_absence`, called from `resolve_checks`'s own "absent" branch**,
@@ -209,12 +198,11 @@ CONTACT_ABSENT: Final[EventKind] = "CONTACT_ABSENT"
 
 ClassificationDirection = Literal["refined", "contradicted"]
 
-#: BL-4's emission-suppression cooldown -- see module docstring for the full
+#: The emission-suppression cooldown -- see module docstring for the full
 #: rationale and how it differs from `classification.py`'s
 #: `CLASSIFICATION_CONTRADICTION_LOCKOUT_S`. An unverified guess, same
-#: provisional status as `IDENTITY_HALF_LIFE_S`/`NAKED_EYE_RANGE_CAP_M`
-#: before live tuning (`plans/bl4-attention-events/plan.md`'s Risks &
-#: Unknowns) -- picked conservative rather than tuned.
+#: provisional status as `IDENTITY_HALF_LIFE_S` -- picked conservative
+#: rather than tuned.
 EVENT_COOLDOWN_S: Final[float] = 15.0
 
 
@@ -229,19 +217,16 @@ class Event:
     the contact's later state. Populated even on a `CONTACT_CLASSIFICATION_
     CHANGED` event (context, not the trigger, for that kind).
 
-    `previous_classification`/`classification`/`direction` are Stage 3's
-    addition, all defaulting to `None` so every existing construction site
-    and test (all three lifecycle kinds) is untouched -- only a
-    `CONTACT_CLASSIFICATION_CHANGED` event populates them.
+    `previous_classification`/`classification`/`direction` all default to
+    `None` -- only a `CONTACT_CLASSIFICATION_CHANGED` event populates them.
 
-    `previous_attention`/`attention` are BL-4's twin addition, same
+    `previous_attention`/`attention` are the twin pair, same
     default-`None`-everywhere-else shape -- only a `CONTACT_ATTENTION_
     CHANGED` event populates them, both holding *effective* attention
     values (`belief.attention.effective_attention`'s result), not
     necessarily a contact's raw direct mark.
 
-    `previous_cardinality`/`cardinality` (`plans/group-contact-model/
-    plan.md` Stage 4b) are `previous_classification`/`classification`'s
+    `previous_cardinality`/`cardinality` are `previous_classification`/`classification`'s
     direct sibling, same default-`None`-everywhere-else shape -- only a
     `CONTACT_CARDINALITY_CHANGED` event populates them. Each is a plain
     `(lo, hi)` pair, not `belief.cardinality.CardinalityBelief` itself --
@@ -261,31 +246,27 @@ class Event:
     attention: Attention | None = None
     previous_cardinality: tuple[int, float] | None = None
     cardinality: tuple[int, float] | None = None
-    #: `plans/movement-detection/plan.md` Stage 3's addition, same
-    #: default-`None`-everywhere-else shape as every belief-snapshot pair
-    #: above -- only a `CONTACT_MOTION_CHANGED` event populates them. Plain
+    #: Same default-`None`-everywhere-else shape as every belief-snapshot
+    #: pair above -- only a `CONTACT_MOTION_CHANGED` event populates them. Plain
     #: `MotionState` strings (`"moving"`/`"stopped"`), not `belief.motion.
     #: MotionBelief` itself, mirroring `attention`/`cardinality`'s own
     #: "the other belief snapshots are already plain values" precedent.
     previous_motion: MotionState | None = None
     motion: MotionState | None = None
-    #: `plans/watch-reporting/plan.md` Stage 2's addition, same
-    #: default-`None`-everywhere-else shape as every belief-snapshot pair
-    #: above -- only a `CONTACT_RANGE_CROSSED` event populates them. The
+    #: Same default-`None`-everywhere-else shape as every belief-snapshot
+    #: pair above -- only a `CONTACT_RANGE_CROSSED` event populates them. The
     #: range band index (`belief.range_bands.band_index`: 0 very close ..
     #: 3 far) before/after the crossing, `Contact.last_announced_range_band`'s
     #: own snapshot shape.
     previous_range_band: int | None = None
     range_band: int | None = None
-    #: `plans/watch-reporting/plan.md` Stage 4's addition, same
-    #: default-`None`-everywhere-else shape as every belief-snapshot pair
-    #: above -- only a `CONTACT_ENGAGEMENT_CHANGED` event populates them.
+    #: Same default-`None`-everywhere-else shape as every belief-snapshot
+    #: pair above -- only a `CONTACT_ENGAGEMENT_CHANGED` event populates them.
     #: `True` means "now believed inside the envelope" (a danger call),
     #: `False` means "now believed outside it" (a safe-from call).
     previous_engaged: bool | None = None
     engaged: bool | None = None
-    #: `plans/emitter-visibility/plan.md` Stage B (`BL-B73`)'s addition --
-    #: only a `CONTACT_FIRING_SEEN` event populates this, from the
+    #: Only a `CONTACT_FIRING_SEEN` event populates this, from the
     #: contact's own `Contact.firing_targets_ownship` at the moment the
     #: event fires. `False` is the default, same as every other kind that
     #: does not use it -- not a tri-state, because "unknown whether it
@@ -293,8 +274,7 @@ class Event:
     #: ever produces (`Percept.targets_ownship` is itself a plain `bool`,
     #: never `None`).
     targets_ownship: bool = False
-    #: `plans/taking-fire-visible-shooter/debug.md` (second half, F6
-    #: follow-up)'s addition -- `targets_ownship`'s direct sibling, from
+    #: `targets_ownship`'s direct sibling, from
     #: `Contact.firing_visible` at the moment the event fires. `True` means
     #: this `CONTACT_FIRING_SEEN` was admitted without the emitter bypass
     #: (the unit would have been visible anyway), so `belief.speech`
@@ -364,8 +344,8 @@ def classification_event(
 def cardinality_event(
     previous: tuple[int, float] | None, current: tuple[int, float]
 ) -> EventKind | None:
-    """`plans/group-contact-model/plan.md` Stage 4b's twin comparison,
-    `classification_event`'s direct analogue over `Contact.cardinality`'s
+    """The cardinality twin comparison, `classification_event`'s direct
+    analogue over `Contact.cardinality`'s
     `(lo, hi)` snapshot instead of a `ClassificationBelief`. Unlike
     `classification_event`, there is no refine/contradict direction to
     distinguish -- any change fires `CONTACT_CARDINALITY_CHANGED`, the same
@@ -400,8 +380,7 @@ def attention_event_kind(
 
 
 def burning_event_kind(previous: bool | None, current: bool) -> EventKind | None:
-    """`plans/emitter-visibility/plan.md`, `BL-B72` Stage A's twin, over
-    `belief.contacts.Contact.is_burning` (a plain `bool`, not a tri-state --
+    """The burning twin, over `belief.contacts.Contact.is_burning` (a plain `bool`, not a tri-state --
     unlike `motion_event_kind`'s `current is None`, "burning" always has an
     answer: `is_burning` is derived from the contact's `last_percept`, which
     is never `None` once a contact is founded).
@@ -409,7 +388,7 @@ def burning_event_kind(previous: bool | None, current: bool) -> EventKind | None
     **Fires only on the entering transition (not-burning -> burning), never
     the reverse.** Unlike every flat-comparison kind above, this is
     deliberately one-directional: there is no accepted *"stopped burning"*
-    callout (the plan names only *"something burning, two o'clock"*), and
+    callout (only *"something burning, two o'clock"*), and
     a contact simply ceasing to report burning says nothing confident --
     the unit could be out of view, dead, or genuinely extinguished, and
     guessing which would assert more than was perceived. `previous is None`
@@ -426,8 +405,7 @@ def burning_event_kind(previous: bool | None, current: bool) -> EventKind | None
 
 
 def firing_event_kind(previous: bool | None, current: bool) -> EventKind | None:
-    """`plans/emitter-visibility/plan.md` Stage B's (`BL-B73`) direct
-    sibling of `burning_event_kind` just above, over `belief.contacts.
+    """The direct sibling of `burning_event_kind` just above, over `belief.contacts.
     Contact.is_firing` instead of `is_burning`. Same shape, same reasoning:
     fires only on the entering transition (not-firing -> firing), never
     the reverse -- there is no accepted *"stopped firing"* callout (the
@@ -448,8 +426,8 @@ def motion_event_kind(
     previous: MotionState | None, current: MotionState | None
 ) -> EventKind | None:
     """What motion transition, if any, `previous -> current` implies --
-    `plans/movement-detection/plan.md` Stage 3's twin of
-    `attention_event_kind`/`cardinality_event`'s flat-comparison shape (no
+    the twin of `attention_event_kind`/`cardinality_event`'s flat-comparison
+    shape (no
     refined/contradicted direction, unlike `classification_event`).
 
     **Deliberately does NOT follow the other four kinds' "`previous is None`
@@ -464,7 +442,7 @@ def motion_event_kind(
     naked-eye contact founded on a poll with no velocity match -- `belief.
     motion`'s module docstring), so `previous is None` most often means
     "motion has just been established for the first time," not "this is
-    tick one" -- exactly the transition this milestone exists to report.
+    tick one" -- exactly the transition this event exists to report.
     A `CONTACT_MOTION_CHANGED` firing on the same tick as `CONTACT_DETECTED`
     (a founding percept that already carries real motion evidence) is not
     treated as redundant here either: "contact, and it's moving" is real
