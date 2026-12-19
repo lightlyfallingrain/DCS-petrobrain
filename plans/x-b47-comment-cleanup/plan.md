@@ -21,8 +21,9 @@ Comments and docstrings state current truth only. History stays in Git.
 - D4 Tuning docstrings feed generated defaults: regenerate and diff when touched.
 - D5 Probe scripts (`Export.probe-*`, `*-probe-hook.lua`) are recon evidence: keep their dated findings and rationale; fix only references to files that no longer exist.
 - D6 Test docstrings keep plan test letters, section numbers and recorded digests/measurements (they trace a test to its requirement); fix only stale wording (e.g. "today's law", a removed law).
-- D8 (user, supersedes D1's keep-rule for plan refs) Remove references to archived plans and historical decision IDs (plan D-/U-numbers, milestone/stage labels) unless needed to understand a current constraint; state the constraint itself. Research/evidence documents and current docs stay referenced. Applied from world-model onward; earlier subprojects need a follow-up pass.
+- D8 (user, supersedes D1's and D6's keep-rules for plan refs) Remove references to archived plans and historical decision IDs (plan D-/U-numbers, milestone/stage labels) unless needed to understand a current constraint; state the constraint itself. Research/evidence documents and current docs stay referenced. Applied from world-model onward; earlier subprojects need a follow-up pass.
 - D7 Docstrings and argparse strings shown as `--help` are corrected when stale (user-approved); the equivalence check then reports only those string changes.
+- D9 One-off measurement/validation tools named after a milestone stage (e.g. `measure_m7_stage4_perf.py`) are evidence like D5: keep stage labels that identify the run, its research note or run-instructions section; replace archived plan paths with the requirement they quoted. Runtime strings (skip reasons, stored notes) stay unchanged.
 
 ## Stages
 
