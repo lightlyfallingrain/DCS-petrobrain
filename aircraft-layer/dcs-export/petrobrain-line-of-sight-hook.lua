@@ -162,17 +162,15 @@ settle which path DCS takes.
 in the *mission-scripting* state (`PB_LOOK_HOUR`/`PB_LOOK_FOV_DEG`), not
 the Hook's own Lua state and not `Export.lua`'s (a separate Lua state
 entirely, with no shared globals and no access to `land.*`/`world.*`).
-Persistence of a mission-scripting-state global across repeated
-`dostring_in` calls is the same mechanism
-`petrobrain-f10-commands-hook.lua`'s `PB_F10_QUEUE` relies on.
+A mission-scripting-state global persists across repeated `dostring_in`
+calls (the firing-events Hook's `PB_ACTIVE_FIRING_UNITS` relies on the
+same).
 
 **The inbound look-direction listener is this Hook's own UDP socket**
 (bound `127.0.0.1` only -- same box as the collector, no new network
-exposure), structurally mirroring `petrobrain-overlay-hook.lua`'s own
-inbound listener (the Hook-state precedent for *receiving* UDP, as opposed
-to `Export.lua`'s `try_open_command_socket`, which lives in a different Lua
-state and could not reach the mission-scripting globals this channel needs
-to set).
+exposure), not `Export.lua`'s `try_open_command_socket`, which lives in a
+different Lua state and could not reach the mission-scripting globals this
+channel needs to set.
 
 **Sim time is stamped INSIDE the scripting state via `timer.getTime()`,
 never in the Hook via `DCS.getRealTime()`** -- same replay-determinism
@@ -321,8 +319,7 @@ local FOV_MAX_DEG = 180
 local HOUR_DEFAULT = 0
 local FOV_DEFAULT_DEG = 45
 
---: Bounded drain per frame for the inbound look-direction socket, mirroring
---: `petrobrain-overlay-hook.lua`'s own `MAX_DATAGRAMS_PER_FRAME` -- a
+--: Bounded drain per frame for the inbound look-direction socket -- a
 --: pathological flood cannot stall a frame. Only the **last** datagram
 --: drained this frame is ever applied (at most one `dostring_in` setter
 --: call per frame, never one per queued datagram).

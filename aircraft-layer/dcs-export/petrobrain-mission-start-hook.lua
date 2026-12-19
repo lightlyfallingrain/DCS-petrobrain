@@ -1,6 +1,5 @@
 --[[
-Aircraft Layer -- mission-start signal Hook script (`plans/bl15-mission-start/
-plan.md`, BL-15 Stage 1).
+Aircraft Layer -- mission-start signal Hook script.
 
 Deploy: copy this file to `Saved Games\DCS\Scripts\Hooks\` on the Windows
 box (see aircraft-layer/WORKFLOW.md). This is the canonical, version-
@@ -8,16 +7,13 @@ controlled copy; the deployed copy is not tracked by this repo, same
 discipline as Export.lua and the other Hook scripts.
 
 Registers `onSimulationStart`, increments a local sequence counter, attempts
-to read the live mission's `theatre` string over the already-proven
-`net.dostring_in("scripting", ...)` bridge (the same bridge
-`petrobrain-f10-commands-hook.lua` already uses at this exact callback),
-and sends one UDP datagram to `collector.mission_start_receiver.
-MissionStartReceiver`, port 7799.
+to read the live mission's `theatre` string over the
+`net.dostring_in("scripting", ...)` bridge, and sends one UDP datagram to
+`collector.mission_start_receiver.MissionStartReceiver`, port 7799.
 
-**One-shot per mission start, not a per-frame poll.** Unlike the F10
-commands Hook (which drains a selection queue once a second), there is
-nothing to drain here -- `onSimulationStart` itself is the signal, so this
-script needs no `onSimulationFrame` handler at all.
+**One-shot per mission start, not a per-frame poll.** There is nothing to
+drain -- `onSimulationStart` itself is the signal, so this script needs no
+`onSimulationFrame` handler at all.
 
 **`theatre` resolution is read-only and best-effort.** `net.dostring_in
 ("scripting", "return env.mission.theatre")` is the hard-coded expression
@@ -90,8 +86,7 @@ local function logi(message)
     log.write("PetrobrainMissionStart", log.INFO, message)
 end
 
---: Mirrors `petrobrain-f10-commands-hook.lua`'s own `dostring` wrapper:
---: `ok` is true only if the bridge call itself did not raise AND
+--: The Hooks' shared `dostring` wrapper shape: `ok` is true only if the bridge call itself did not raise AND
 --: `dostring_in`'s own success flag was not explicitly `false`.
 local function dostring(state, code)
     local callOk, result, success = pcall(net.dostring_in, state, code)

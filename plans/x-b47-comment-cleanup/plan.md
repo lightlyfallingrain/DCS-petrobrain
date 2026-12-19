@@ -19,6 +19,7 @@ Comments and docstrings state current truth only. History stays in Git.
 - D2 Dates: drop, unless the date qualifies evidence (e.g. DCS version observed).
 - D3 Rationale that needs history to make sense is rewritten as present-tense rationale, not deleted.
 - D4 Tuning docstrings feed generated defaults: regenerate and diff when touched.
+- D5 Probe scripts (`Export.probe-*`, `*-probe-hook.lua`) are recon evidence: keep their dated findings and rationale; fix only references to files that no longer exist.
 
 ## Stages
 

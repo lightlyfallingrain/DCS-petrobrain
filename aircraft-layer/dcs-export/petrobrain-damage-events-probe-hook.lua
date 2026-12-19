@@ -20,8 +20,7 @@ rather than silently doing nothing -- watch for `PetrobrainDamageProbe`
 lines in `dcs.log`.
 
 Both snippets below are fixed string literals baked in at authoring time,
-never built from runtime input -- the same audited property
-`petrobrain-f10-commands-hook.lua` holds.
+never built from runtime input.
 
 WHAT IT ANSWERS
 
@@ -212,8 +211,7 @@ end
 return "already-registered"
 ]]
 
---: Drain-and-clear, mirroring `petrobrain-f10-commands-hook.lua`'s own
---: `POLL_CODE`. One simple scalar is all `dostring_in` can return across
+--: Drain-and-clear. One simple scalar is all `dostring_in` can return across
 --: the boundary, so entries are packed into one semicolon-separated string.
 local EVENT_POLL_CODE = [[
 local queue = PB_PROBE_EVENT_QUEUE or {}
