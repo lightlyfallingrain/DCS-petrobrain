@@ -1,6 +1,5 @@
 """`FilledArea`/`TerritoryLine`/`Territory`: the drawing-derived territory
-data Petrovich holds -- `plans/mi-briefing-reading/plan.md` Stage 6,
-amended 2026-12-07 (U5, user verbatim: "carry the shapes, they are
+data Petrovich holds -- the shapes themselves are carried (user: "they are
 necessary").
 
 Reads `mission.drawings.layers` directly off `RawMission.raw` (that field
@@ -11,7 +10,7 @@ F10 map legend-wise, so it is not an author-only-knowledge boundary
 `crew_available.py` needs to filter the way it filters units.
 
 **Scope: `Common` plus the player's own coalition's named layer, visible
-objects only** (U2, "as recommended") -- `objects_in_scope`.
+objects only** -- `objects_in_scope`.
 
 **Colour format is `RRGGBBAA` (alpha last byte), confirmed from real
 drawing bytes** (`mission-interpreter/research/
@@ -23,12 +22,13 @@ spurious legend question.
 
 **`oval` is read but never emitted** -- a genuinely different primitive
 (centre + two radii) from a polygon outline; no sample mission needs a
-filled oval yet (the plan's Risks section names this a known gap, not a
-guessed ellipse-to-polygon approximation).
+filled oval (a known gap, not a guessed ellipse-to-polygon
+approximation).
 
-**Geometry only here -- the legend join happens in `player_intent.main.
-interpret()`**, after the console has collected every legend answer
-(`join_legend_answers`), so this module never needs to know about
+**Geometry only here.** The pilot chooses each colour's legend on the
+brief page (`service.areas`, from `candidate_legend_colours`); the
+pipeline never calls `join_legend_answers`, so stored `FilledArea.legend`
+values are `None`. This module never needs to know about
 `schema.understanding.PlayerAnswer`/`Tagged` at all (avoids a circular
 import: `schema.understanding` imports `Territory` from here)."""
 
@@ -65,11 +65,9 @@ LEGEND_QUESTION_ID_PREFIX = "territory_legend:"
 class FilledArea:
     """One filled `Polygon` (`rect`/`free`) in scope, non-zero fill alpha.
     `outline` is absolute DCS map `(x, y)` coordinates, in order.
-    `legend` is `None` until `join_legend_answers` fills it in from the
-    pilot's console answer for this `fill_color` -- or permanently, if
-    that colour was never asked about (see the plan's U5 amendment and
-    `plan-alignment.md`'s open question on what a future consumer should
-    read `legend is None` as)."""
+    `legend` is `None` unless `join_legend_answers` fills it in for this
+    `fill_color` (the pipeline does not call it; see module docstring) --
+    a consumer must not read `None` as any particular side."""
 
     outline: tuple[tuple[float, float], ...]
     fill_color: str
@@ -94,15 +92,14 @@ class Territory:
 
 @dataclass(frozen=True, slots=True)
 class LegendColourCandidate:
-    """One distinct, in-scope, non-zero-alpha fill colour -- what
-    `player_intent.questions._detect_legend_questions` needs to ask one
-    question per colour. `nearest_label` is the nearest in-scope
+    """One distinct, in-scope, non-zero-alpha fill colour -- one brief-page
+    drawn-area row per colour (`service.areas.drawn_rows`). `nearest_label` is the nearest in-scope
     `TextBox`'s own text, by planar distance from the first matching
     area's outline centroid -- `None` if no `TextBox` is in scope at
     all. `anchor` is that centroid (DCS x, z; `None` if the outline could
     not be read); `mgrs` is its MGRS grid reference, filled in from the
-    world-model by the caller (`player_intent.main.interpret`), since a
-    label alone does not say where the area is (user, 2026-12-07)."""
+    world-model by the caller, since a label alone does not say where the
+    area is."""
 
     fill_color: str
     nearest_label: str | None
@@ -155,7 +152,7 @@ def objects_in_scope(
     mission: RawMission, own_side: str | None
 ) -> tuple[Mapping[str, Any], ...]:
     """Every `visible: True` drawing object on the `Common` layer plus
-    the player's own coalition's named layer (U2, "as recommended") --
+    the player's own coalition's named layer --
     `own_side=None` means only `Common` is in scope (no own-coalition
     layer resolved)."""
     drawings = mission.raw.get("drawings")
@@ -207,7 +204,7 @@ def _rect_corners(
     """Four corners of a `rect` polygon, centred on `(map_x, map_y)`,
     rotated by `angle_deg` degrees. **Untested against a non-zero
     `angle_deg` on real data** -- the one `rect` object in the sample
-    mission has `angle: 0` (plan Risks section); a synthetic fixture with
+    mission has `angle: 0`; a synthetic fixture with
     a non-zero angle exercises the rotation formula instead (see
     `tests/test_schema_territory.py`)."""
     half_w = width / 2.0
@@ -259,10 +256,8 @@ def _is_filled_polygon(obj: Mapping[str, Any]) -> bool:
 
 
 def extract_territory(mission: RawMission, own_side: str | None) -> Territory:
-    """Geometry only -- every `FilledArea.legend` is `None`;
-    `join_legend_answers` fills it in once the console has answers. A
-    mission with no drawings in scope yields an empty `Territory` (plan
-    Stage 6 test), never an error."""
+    """Geometry only -- every `FilledArea.legend` is `None`. A mission with
+    no drawings in scope yields an empty `Territory`, never an error."""
     areas: list[FilledArea] = []
     lines: list[TerritoryLine] = []
     for obj in objects_in_scope(mission, own_side):
@@ -327,9 +322,9 @@ def candidate_legend_colours(
     mission: RawMission, own_side: str | None
 ) -> tuple[LegendColourCandidate, ...]:
     """One `LegendColourCandidate` per distinct, in-scope, non-zero-alpha
-    fill colour -- the data `player_intent.questions._detect_legend_
-    questions` needs. Order follows first appearance among in-scope
-    objects, for a deterministic question order."""
+    fill colour -- the brief page's drawn-area rows (`service.areas`).
+    Order follows first appearance among in-scope objects, for a
+    deterministic row order."""
     objects = objects_in_scope(mission, own_side)
     text_objects = [o for o in objects if o.get("primitiveType") == "TextBox"]
 
@@ -365,10 +360,10 @@ def candidate_legend_colours(
 def join_legend_answers(
     territory: Territory, legend_answers: Mapping[str, str]
 ) -> Territory:
-    """`legend_answers` maps `fill_color -> the pilot's console answer`
-    (built by `player_intent.main.interpret` from `understanding.
-    player_intent`, keyed by stripping `LEGEND_QUESTION_ID_PREFIX` off
-    each `PlayerAnswer.question_id`). An area whose colour was never
+    """`legend_answers` maps `fill_color -> the pilot's legend answer`
+    (keyed by stripping `LEGEND_QUESTION_ID_PREFIX` off each
+    `PlayerAnswer.question_id`). Not called by the pipeline (see module
+    docstring). An area whose colour was never
     asked about (or never answered) gets `legend: None` rather than
     blocking the build -- see this module's `FilledArea` docstring."""
     areas = tuple(
@@ -403,10 +398,9 @@ _COLOUR_NAMES: tuple[tuple[str, tuple[int, int, int]], ...] = (
 def colour_name(colour: str) -> str:
     """A DCS drawing colour (`"0xRRGGBBAA"`) as the plain colour word a
     pilot would use -- the nearest `_COLOUR_NAMES` entry by RGB distance;
-    opacity is ignored. The raw string itself when it does not parse.
-    User, 2026-12-07: a hex code in the legend question meant nothing
-    ("I cannot know what "0x00000032" means here"); wording is just
-    "<colour> shaded area" and near what."""
+    opacity is ignored. The raw string itself when it does not parse. A
+    hex code like "0x00000032" means nothing to the pilot; the wording is
+    just "<colour> shaded area" and near what."""
     text = colour[2:] if colour.lower().startswith("0x") else colour
     if len(text) != 8:
         return colour

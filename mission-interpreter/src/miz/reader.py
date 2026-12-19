@@ -5,14 +5,13 @@ intermediate representation (`miz.tree`).
 
 No model/LLM involved -- deterministic parser only, per "code owns truth."
 Kneeboard images are passed through as opaque zip-member paths; their
-content is never read or parsed here (no OCR/VLM, per the plan's Stage 2
-scope).
+content is never read or parsed here (no OCR/VLM).
 
 This parser is written against one real sample mission
 (`mission-interpreter/research/samples/Mission 02-Bagram.miz`, gitignored,
 see `mission-interpreter/research/2026-09-12-miz-validation-against-real-
-sample.md`) -- expect it to need adjustment once tried against a second
-mission file/DCS version, per the plan's own risk note. Fields not present
+sample.md`) -- expect adjustment for a new mission file/DCS version.
+Fields not present
 in the real sample are treated as optional with a sensible default rather
 than a hard parse failure, so a merely-differently-populated mission
 doesn't crash the whole parse.
@@ -47,8 +46,7 @@ _MISSION_MEMBER = "mission"
 _DICTIONARY_MEMBER = "l10n/DEFAULT/dictionary"
 _THEATRE_MEMBER = "theatre"
 _KNEEBOARD_PREFIX = "KNEEBOARD/"
-#: `plans/mi-brief-prose/plan.md` Stage 1 -- a flat `ResKey -> filename`
-#: table, real-bytes-confirmed present (`mission-interpreter/research/
+#: A flat `ResKey -> filename` table, real-bytes-confirmed present (`mission-interpreter/research/
 #: 2026-12-08-pilot-brief-real-bytes.md`). Genuinely optional (not every
 #: mission ships briefing images) -- tolerated the same way `_THEATRE_
 #: MEMBER`'s absence already is, never a parse failure.
@@ -56,7 +54,7 @@ _MAP_RESOURCE_MEMBER = "l10n/DEFAULT/mapResource"
 #: `mission.pictureFileName<R|B|N>` -- side-letter key -> the real,
 #: top-level field name on `mission` (confirmed present as an array,
 #: possibly empty, on every side; `pictureFileNameServer` is never read
-#: here -- server-only content has no side, per the plan).
+#: here -- server-only content has no side).
 _BRIEFING_IMAGE_FIELDS: tuple[tuple[str, str], ...] = (
     ("pictureFileNameR", "R"),
     ("pictureFileNameB", "B"),
@@ -72,17 +70,16 @@ _UNIT_CATEGORIES = ("helicopter", "plane", "vehicle", "ship", "static")
 
 #: Decompressed-size cap for the three Lua-table zip members (`mission`,
 #: `l10n/DEFAULT/dictionary`, `l10n/DEFAULT/mapResource`) and the
-#: zip-root `theatre` file. [[MI-B5]]. Measured 2026-12-08 across five
-#: real sample missions (`mission-interpreter/research/samples/` and
-#: `win-mac-sync/from-windows/mission-files/`, both gitignored --
-#: `plans/miz-read-guards/implementation.md` has the numbers): the
+#: zip-root `theatre` file. Measured across five real sample missions
+#: (`mission-interpreter/research/samples/` and
+#: `win-mac-sync/from-windows/mission-files/`, both gitignored): the
 #: largest `mission` entry measured was 2.52 MB (`M06.miz`); this cap
 #: gives ~12x headroom over that for a much bigger mission.
 MAX_LUA_MEMBER_BYTES = 32 * 1024 * 1024  # 32 MB
 
 #: Decompressed-size cap for one briefing-image zip member
-#: (`l10n/DEFAULT/<picture file>`, [[MI-B6]]'s own site in
-#: `service/server.py`). Measured max ~5.0 MB (`MES-PL-M6-1-1.png`,
+#: (`l10n/DEFAULT/<picture file>`, read in `service/server.py`). Measured
+#: max ~5.0 MB (`MES-PL-M6-1-1.png`,
 #: `M06.miz`) across the same sample set -- briefing images run several
 #: times larger than any Lua entry, so this is its own, wider cap
 #: rather than reusing `MAX_LUA_MEMBER_BYTES`.
@@ -124,9 +121,8 @@ def read_capped_zip_member(archive: zipfile.ZipFile, name: str, cap: int) -> byt
     **Checking `ZipInfo.file_size` before reading is necessary but not
     sufficient.** A crafted header can *understate* a member's real size,
     and `ZipFile.read(name)` -- an unbounded read (`n=-1`) -- ignores
-    that declared size once decompression starts: confirmed live
-    (`plans/miz-read-guards/implementation.md`'s "ZipExtFile" finding,
-    MI-B2/B5/B6 debug pass) by patching a real zip's declared
+    that declared size once decompression starts: confirmed live by
+    patching a real zip's declared
     uncompressed-size field down to a few bytes while its actual payload
     stayed hundreds of megabytes -- `archive.read(name)` still
     decompressed the real, full payload into memory (peak RSS tracked
@@ -217,8 +213,7 @@ def read_miz(path: str | Path) -> RawMission:
         )
     except TypeError as exc:
         # `_as_ordered_list`'s `sorted(value.keys())` raises `TypeError`
-        # on a Lua table with mixed `str`/`int` keys -- [[MI-B2]] Finding
-        # 3. Caught here, around the whole tree-build walk, rather than
+        # on a Lua table with mixed `str`/`int` keys. Caught here, around the whole tree-build walk, rather than
         # at every individual `_as_ordered_list` call site.
         raise MizParseError(f"malformed mission table: {exc}") from exc
 
@@ -340,9 +335,8 @@ def _finite_float(value: Any) -> float | None:
     not `isinstance`, since `float("nan")` and `float("inf")` both parse
     without raising). Mirrors `runtime/route_read.py`'s own
     `math.isfinite` check for the same "a value parsed from the `.miz`
-    file crosses a boundary" reason (root `CLAUDE.md`, "Sane values,
-    always") -- here the caller's posture is "no guessed value" (the
-    plan's own Invariants section), so a non-finite source value degrades
+    file crosses a boundary" reason -- here the caller's posture is "no
+    guessed value", so a non-finite source value degrades
     to absent rather than raising/failing the whole parse."""
     if value is None:
         return None

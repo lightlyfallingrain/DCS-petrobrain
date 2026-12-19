@@ -1,54 +1,40 @@
 """`compile_current_mission`: the single pure, deterministic mapping from a
-full `MissionUnderstanding` (MI-3/MI-4/MI-5's output) to the compact
-`RuntimeMissionUnderstanding` -- `plans/mi6-runtime-compilation/plan.md`.
+full `MissionUnderstanding` to the compact `RuntimeMissionUnderstanding`.
 
 Mirrors `schema/build.py`'s shape/style exactly: one entry point, small
 private helpers per field group. No model/LLM involved, no world-model
 call -- everything here is table lookups, tuple filtering, and dataclass
 reshaping over already-produced `Tagged` values.
 
-**Player-intent reconciliation** is the actual substantive work of this
-stage -- MI-5's `player_intent` tuple is otherwise never folded back into
-the fields it answers (`console.run` only ever appends to it). Three
-independently-testable rules, one per question-id pattern MI-5's
-`questions.detect_questions` actually produces today:
+**Player-intent reconciliation** folds stored `player_intent` answers back
+into the fields they answer. Nothing produces answers any more (all
+interaction is via the brief page), so on a current reading these rules
+see an empty tuple; they still apply to a stored reading that has answers:
 
-- `question_id == "ownship"` -- only ever asked as `free_text` today
-  (`_ownship_candidates` is always empty, see `questions.py`'s docstring),
-  so the player's raw answer string becomes the compact `ownship` display
-  identifier, tagged `FACT`, `basis=("player:console",)`.
-- `question_id == "narrative"` -- mirrors the original two-field
-  `_detect_purpose_or_task_question` mechanism, collapsed to one question
-  since `plans/mi-briefing-reading/plan.md` Stage 5 replaced `purpose`/
-  `task` with one `Tagged[BriefingNarrative]`: (a) the source field was
-  `None` (always asked `free_text`) -> the raw answer string becomes a
-  `BriefingNarrative` whose `mission_summary` is that string and whose
-  other three fields are empty, `FACT`; if there is no answer either (no
-  player_intent stage ran, or this question was never reached), the field
-  stays unpopulated as `Tagged(value=None, epistemic_status="UNKNOWN",
+- `question_id == "ownship"` -- a `free_text` answer: the player's raw
+  answer string becomes the compact `ownship` display identifier, tagged
+  `FACT`, `basis=("player:console",)`.
+- `question_id == "narrative"`: (a) the source field was `None` (asked
+  `free_text`) -> the raw answer string becomes a `BriefingNarrative`
+  whose `mission_summary` is that string and whose other three fields are
+  empty, `FACT`; if there is no answer either, the field stays
+  unpopulated as `Tagged(value=None, epistemic_status="UNKNOWN",
   basis=())` -- "never had a guess". (b) the source field existed at
-  `confidence == "low"` (always asked `bool`) -> `True` keeps the existing
-  value but raises `confidence` to `"high"` and appends `"player:console"`
-  to `basis` (`epistemic_status` is untouched -- player confirmation
-  doesn't turn a model inference into ground truth); `False` clears the
-  *value* to `None` but keeps the wrapping `Tagged` (`epistemic_status`
-  unchanged from `source`, `basis` gains `"player:rejected"`, `confidence`
-  reset to `None`) -- "the model guessed, and the player said it's wrong,"
-  a different fact from "never had a guess," distinguished by non-empty
+  `confidence == "low"` (asked `bool`) -> `True` keeps the existing value
+  but raises `confidence` to `"high"` and appends `"player:console"` to
+  `basis` (`epistemic_status` is untouched -- player confirmation doesn't
+  turn a model inference into ground truth); `False` clears the *value*
+  to `None` but keeps the wrapping `Tagged` (`epistemic_status` unchanged
+  from `source`, `basis` gains `"player:rejected"`, `confidence` reset to
+  `None`) -- "the model guessed, and the player said it's wrong," a
+  different fact from "never had a guess," distinguished by non-empty
   `basis` alone. Both cases return `Tagged[BriefingNarrative | None]`,
   never a bare `None`, which is why `RuntimeMissionUnderstanding.
   narrative` is typed `Tagged[BriefingNarrative | None]` rather than
   `Tagged[BriefingNarrative] | None`.
 
 `type_prior`/`briefing_facts`/`territory` are carried straight through,
-untouched -- nothing in `player_intent` answers them directly (Stage 6's
-territory legend answers are already joined into `understanding.
-territory` by `player_intent.main.interpret`, before this function ever
-runs, so by the time this module sees it, it is the fully-joined value).
-
-`known_threats`/`expected_threats` (the "is that a real threat?" question
-and its reconciliation) were removed by `plans/mi-briefing-reading/
-plan.md` Stage 1 -- the own-side-hidden-units-as-threats defect, E3.
+untouched -- nothing in `player_intent` answers them directly.
 """
 
 from __future__ import annotations
@@ -176,8 +162,8 @@ def _reconcile_narrative(
     # described the model's certainty in a value that no longer stands.
     # `basis` gaining `"player:rejected"` (non-empty) is what distinguishes
     # this from the "never had a guess" `Tagged(None, "UNKNOWN", ())` case
-    # above -- a future BL-7 dialogue layer can use that to e.g. never
-    # resurface this specific debunked value.
+    # above -- a dialogue layer can use that to e.g. never resurface this
+    # specific debunked value.
     return Tagged(
         value=None,
         epistemic_status=source.epistemic_status,

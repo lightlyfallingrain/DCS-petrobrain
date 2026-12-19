@@ -1,11 +1,7 @@
-"""`synthesize_mission_understanding`: MI-4's entry point -- calls the
-Ollama client with the prompt built by `prompts.py`, and parses the
-response into one `narrative` `Tagged` value on a new
-`MissionUnderstanding` (`plans/mi4-capable-model-synthesis/plan.md`,
-narrowed by `plans/mi-briefing-reading/plan.md` Stage 5 to produce
-`BriefingNarrative` instead of free `purpose`/`task` text).
-`known_threats` was removed by that plan's Stage 1 (the
-own-side-hidden-units-as-threats defect, E3).
+"""`synthesize_mission_understanding`: the model synthesis entry point --
+calls the Ollama client with the prompt built by `prompts.py`, and parses
+the response into one `narrative` `Tagged[BriefingNarrative]` value on a
+new `MissionUnderstanding`.
 
 **Defense in depth beyond the JSON schema constraint**: `prompts.py`'s
 `RESPONSE_SCHEMA` already restricts `epistemic_status`/`confidence` to
@@ -18,7 +14,7 @@ silently accepted or upgraded.
 
 **Graceful degradation, not a hard failure**: on `OllamaOutputError` (bad
 or schema-violating model output), this returns `understanding`
-unchanged -- `narrative` stays at MI-3's `None` default for this pass,
+unchanged -- `narrative` stays at its `None` default for this pass,
 rather than failing the whole synthesis run over one bad response.
 
 `OllamaUnavailableError` (the daemon itself unreachable) and
@@ -29,10 +25,8 @@ caller should see and handle explicitly, not something this stage
 silently degrades on.
 
 **`comms`/`ndbs` numbers are verified against the source text the model
-was given, not trusted as-is** (required fix, `plans/mi-brief-prose/
-plan.md`'s review-stages4-6.md, closing the gap that review flagged:
-"a wrong frequency on the page is worse than none" -- alignment E5).
-After parsing, every number (`_NUMBER_RE`) in each `comms`/`ndbs` line
+was given, not trusted as-is** (a wrong frequency on the page is worse
+than none). After parsing, every number (`_NUMBER_RE`) in each `comms`/`ndbs` line
 must appear, by float value, somewhere in the exact user-message text
 `build_messages` sent to Ollama -- a line carrying a number the model
 was not given is dropped, with a `logger.warning` naming the item,
@@ -174,7 +168,7 @@ def _validated_string_list(raw: Any, *, field_name: str) -> tuple[str, ...]:
 
 
 def _validated_optional_string_list(raw: Any, *, field_name: str) -> tuple[str, ...]:
-    """`comms`/`ndbs` (plan Stage 6) are optional -- absent entirely
+    """`comms`/`ndbs` are optional -- absent entirely
     (`raw is None`, an older stored reading or a model that omits them)
     degrades to `()` rather than raising, unlike `support`/
     `friendly_operations`'s own required check (`schema.
