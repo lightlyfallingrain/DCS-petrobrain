@@ -1,9 +1,8 @@
 "use strict";
 
-// Paper-sheet calibration overlay (plan `plans/hq-chart-layers/plan.md`, "Stage 2, revised
-// (U10/U11)", Stage 2.2/2.3). Video game add-on context -- this draws the measured sheet map of
-// DCS World's own RasterCharts in the browser, and lets the user correct it by tapping; nothing
-// here touches real hardware.
+// Paper-sheet calibration overlay. Video game add-on context -- this draws the measured sheet
+// map of DCS World's own RasterCharts in the browser, and lets the user correct it by tapping;
+// nothing here touches real hardware.
 //
 // The "Calibrate" toggle shows the paper-sheet borders the offline tool (`tools/fit_chart.py
 // calibrate`) measured and pushed to the server, plus a small marker at every predicted graticule
@@ -11,8 +10,8 @@
 // drawing.js reports hand mode (`isHandMode`), a tap -- not a drag, which still pans -- on a
 // visible segment toggles its seam override (auto -> seam -> not_seam -> auto).
 //
-// Crossing-dot rework (user feedback 2026-12-11: a tap on a dot carries no position information,
-// measured at 1-12 px of tap noise in no common direction): a tap on a predicted crossing dot
+// Crossing dots: a tap on a dot carries no position information (measured at 1-12 px of tap noise
+// in no common direction), so a tap on a predicted crossing dot
 // never itself records a position. It only flags the dot off (recoloured, nothing sent); the next
 // tap anywhere -- hit or not, including a seam line underneath, which this takes precedence over
 // -- places the real crossing there (`POST .../clicks` `anchor`) and clears the flag. Tapping the
@@ -23,8 +22,8 @@
 // survives a reload and an Undo removing it. "Reset dots" (`DELETE .../clicks/<id>`, once per
 // `anchor` click; no bulk route) clears every placed crossing but leaves seam toggles alone.
 // `POST`/`DELETE .../clicks` is still "Undo"'s own route, and undoes the most recent click this
-// page itself made. Neither this file nor the store fits anything from a click -- that is Stage
-// 2.4's job; this stage only has to make the click land correctly.
+// page itself made. Neither this file nor the store fits anything from a click -- the offline
+// tool does; this page only has to make the click land correctly.
 //
 // Two layers, the same split as hq-sheets.js:
 //   - a pure core (`parseResults`, `segmentStyle`, `sheetStyle`, `projectPath`, `isUpdating`,
@@ -46,7 +45,7 @@
   var VERDICTS = ["good", "needs_click", "bad", "no_data"];
   var REQUEST_KINDS = ["seed", "anchor", "check"];
 
-  // Magenta for a seam (plan, "Drawn on the chart"); grey for the other degree edges.
+  // Magenta for a seam; grey for the other degree edges.
   var SEAM_COLOR = "rgba(230, 0, 200, 0.9)";
   var LINE_COLOR = "rgba(90, 90, 90, 0.8)";
   // Screen px, not chart px: the borders stay readable at every zoom.
@@ -55,14 +54,14 @@
   var UNSURE_DASH = [10, 7];
   // An edge drawn from the predictor rather than a measured line.
   var PREDICTED_DASH = [2, 5];
-  // Sheet tints by verdict; a sheet with no verdict yet (Stage 2.2) is not filled.
+  // Sheet tints by verdict; a sheet with no verdict yet is not filled.
   var VERDICT_FILLS = {
     good: "rgba(40, 170, 60, 0.18)",
     needs_click: "rgba(240, 160, 0, 0.22)",
     bad: "rgba(220, 30, 30, 0.22)"
   };
-  // Amber dot at every predicted crossing (plan "What the user clicks": the crossing's lat/lon
-  // label is prefilled from the nearest predicted crossing) -- distinct from the magenta seams and
+  // Amber dot at every predicted crossing (the crossing's lat/lon label is prefilled from the
+  // nearest predicted crossing) -- distinct from the magenta seams and
   // the verdict fills, so it reads as "a tap target" rather than part of the measured sheet map.
   var CROSSING_MARKER_COLOR = "rgba(255, 200, 0, 0.9)";
   var CROSSING_MARKER_RADIUS_PX = 4;
@@ -77,7 +76,7 @@
   var PLACED_CONNECTOR_COLOR = "rgba(0, 220, 220, 0.55)";
   var PLACED_MARKER_RADIUS_PX = CROSSING_MARKER_RADIUS_PX + 1;
 
-  // Stage 2.4: a requested click's own ring, on top of whatever the crossing dot underneath is
+  // A requested click's own ring, on top of whatever the crossing dot underneath is
   // already drawing -- a distinct colour from the flagged/corrected states above, so "the fit
   // wants this one clicked" reads apart from "you flagged this one yourself".
   var REQUESTED_RING_COLOR = "rgba(0, 120, 255, 0.95)";
@@ -85,15 +84,15 @@
   var REQUESTED_RING_DASH = [4, 3];
   var REQUESTED_LABEL_OFFSET_PX = REQUESTED_RING_RADIUS_PX + 6;
 
-  // Click kinds that label a whole-degree lat/lon crossing rather than an edge
-  // (calibration.py's own `_CROSSING_CLICK_KINDS`) -- what "a dot that has an anchor click on
-  // record" (crossing-dot rework point 4) looks for among the stored clicks. `navaid` (Stage
-  // 2.5, U20 adaptation) is deliberately *not* one of these: a navaid is almost never exactly on
-  // a whole-degree crossing, so it is identified by `navaid_id`, parsed separately below.
+  // Click kinds that label a whole-degree lat/lon crossing rather than an edge (calibration.py's
+  // own `_CROSSING_CLICK_KINDS`) -- what "a dot that has an anchor click on record" looks for among
+  // the stored clicks. `navaid` is deliberately *not* one of these: a navaid is almost never
+  // exactly on a whole-degree crossing, so it is identified by `navaid_id`, parsed separately
+  // below.
   var CROSSING_CLICK_KINDS = ["seed", "anchor", "check"];
   var ALL_CLICK_KINDS = ["seed", "anchor", "check", "seam_toggle", "navaid"];
 
-  // Stage 2.5 (U15): the navaid gate's own search ring -- dashed until answered, filled once a
+  // The navaid gate's own search ring -- dashed until answered, filled once a
   // `navaid` click names this ring's own id. Distinct colours from the crossing-dot/seam palette
   // above so the gate reads as its own thing, not another kind of crossing.
   var NAVAID_RING_COLOR = "rgba(0, 170, 255, 0.9)";
@@ -103,11 +102,11 @@
   var NAVAID_TAP_MARKER_RADIUS_PX = 5;
   var NAVAID_LABEL_OFFSET_PX = 10;
 
-  // Stage 2.3: a press that moves more than this many screen px before release is a drag (still
+  // A press that moves more than this many screen px before release is a drag (still
   // pans), not a tap -- same slop convention as the page's own middle-click detection
   // (index.html's MIDDLE_CLICK_SLOP_PX).
   var TAP_SLOP_SCREEN_PX = 4;
-  // "A tap lands on the nearest thing within 25 screen px" (plan "What the user clicks").
+  // A tap lands on the nearest thing within 25 screen px.
   var HIT_RADIUS_SCREEN_PX = 25;
 
   function isFiniteNumber(value) {
@@ -181,7 +180,7 @@
   }
 
   // One predicted graticule crossing from `results.crossings` -- a tap target for a labelled
-  // crossing click (Stage 2.3), not itself measured: its lat/lon is whole-degree (the label,
+  // crossing click, not itself measured: its lat/lon is whole-degree (the label,
   // prefilled from this) and its px is wherever the model currently predicts that crossing to be.
   function parseCrossing(raw) {
     if (!raw || typeof raw !== "object" || !isFinitePoint(raw.px)) {
@@ -193,10 +192,10 @@
     return { lat: raw.lat, lon: raw.lon, px: [raw.px[0], raw.px[1]] };
   }
 
-  // One Stage 2.4b (U20) requested click from `results.requested_clicks` -- a crossing the
+  // One requested click from `results.requested_clicks` -- a crossing the
   // per-cell fit wants the user to click next, on top of the predicted crossing already drawn at
   // the same px. `cell` is `[lat, lon]`, the cell's own south-west corner (`chartlines.
-  // build_results`'s own key, replacing Stage 2.4's per-sheet `sheet` id). `label` is ready to
+  // build_results`'s own key). `label` is ready to
   // show as-is (`paper_sheets.RequestedClick`, e.g. "click 35N 37E").
   function parseRequestedClick(raw) {
     if (!raw || typeof raw !== "object" || !isFinitePoint(raw.px)) {
@@ -221,7 +220,7 @@
     };
   }
 
-  // One Stage 2.4b (U20) cell fit from `results.cells` -- verdict and held-out error for one 1x1
+  // One cell fit from `results.cells` -- verdict and held-out error for one 1x1
   // degree cell, keyed by its south-west corner `[lat, lon]`. Only what the overlay draws (`cell`,
   // `verdict`) and what the status line reports (`heldOutMedianM`) are kept; the curve
   // coefficients in `model` are the fit's own internals, never read client-side.
@@ -246,7 +245,7 @@
   // The four chart-px corners of `cell` (`[lat, lon]`, its south-west corner), looked up from
   // `results.crossings` (every surveyed cell's own four corners, already keyed the same way by
   // `chartlines.build_results`) -- not recomputed from the projection, which stays out of this
-  // module (plan, "The store holds no... projection maths"). `null` if any corner is missing (a
+  // module (the store holds no projection maths). `null` if any corner is missing (a
   // cell at the edge of what was surveyed).
   function cellQuad(cell, crossingByLatLon) {
     var lat = cell[0];
@@ -270,11 +269,11 @@
     return byLatLon;
   }
 
-  // One Stage 2.5 (U15) navaid-gate search ring from `results.navaid_gate` -- `fit_chart.py
+  // One navaid-gate search ring from `results.navaid_gate` -- `fit_chart.py
   // navaid-gate`'s own push, built from the current best-available fit. `ringPx`/`radiusPx` are
   // the ring the page draws; the page never draws (or lets a caller read) the navaid's own
-  // predicted point itself (plan, "the page shows a 3 km search ring ... never the predicted
-  // point"), so this is the *only* position this record carries.
+  // predicted point itself (the page shows a 3 km search ring, never the predicted point), so
+  // this is the *only* position this record carries.
   function parseNavaidRing(raw) {
     if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || raw.id === "") {
       return null;
@@ -413,8 +412,8 @@
   }
 
   // The navaid-gate ring a tap at `screenPoint` answers, or null. `ringCandidates`:
-  // `{ring, screenPx, screenRadius, answered}`. A tap anywhere inside a ring counts (user,
-  // 2026-12-12: a tap on the printed symbol away from the hidden centre must register). Where
+  // `{ring, screenPx, screenRadius, answered}`. A tap anywhere inside a ring counts (a tap on the
+  // printed symbol away from the hidden centre must register). Where
   // rings overlap, an unanswered ring wins over an answered one, then the ring whose centre is
   // nearest relative to its own radius -- so tapping a second symbol inside an overlap answers
   // the other ring rather than re-answering the first. Navaid-gate mode's own tap handling never
@@ -439,7 +438,7 @@
     return best;
   }
 
-  // Navaid-gate mode's own tap decision (plan, U15): "the user taps the printed symbol" -- `px`
+  // Navaid-gate mode's own tap decision: the user taps the printed symbol -- `px`
   // is the *raw* tap location (`chartPx`), never `hit.ring.ringPx` (the search ring's own
   // centre), so the residual `navaid-gate`'s report computes is against where the user actually
   // tapped, not a value this page already knew. A drag (`moved`) or a tap that hit no ring
@@ -452,7 +451,7 @@
   }
 
   // Results built from fewer clicks than the server holds: the page says "updating..." until the
-  // tool catches up (plan, "Co-moving Fields").
+  // tool catches up.
   function isUpdating(parsed) {
     return (
       parsed !== null &&
@@ -481,7 +480,7 @@
   }
 
   // How to draw one paper sheet: `{fill, label}`. `fill` is null without a verdict; the label is
-  // the id, plus its residual once Stage 2.4 has one ("P07 · 31 m"), plus "?" when unsure.
+  // the id, plus its residual once there is one ("P07 · 31 m"), plus "?" when unsure.
   function sheetStyle(sheet) {
     var label = sheet.id;
     if (sheet.residualM !== null) {
@@ -503,8 +502,8 @@
     });
   }
 
-  // Stage 2.3: tap vs drag, and nearest-target hit-testing -- pure geometry, screen px throughout
-  // (the hit radius is "25 screen px" regardless of zoom, plan "What the user clicks"), so these
+  // Tap vs drag, and nearest-target hit-testing -- pure geometry, screen px throughout (the hit
+  // radius is 25 screen px regardless of zoom), so these
   // are testable without OpenSeadragon. The DOM layer below builds the candidate arrays by
   // projecting `state.data`'s own chart-px geometry through `toScreen` at tap time, not every
   // frame -- geometry duplicated locally rather than pulled from chart-tools.js's
@@ -544,7 +543,7 @@
   }
 
   // Whether a press that moved this far (screen px, in either axis combined) before release counts
-  // as a tap rather than a drag -- a drag still pans (plan "What the user clicks"), so it must
+  // as a tap rather than a drag -- a drag still pans, so it must
   // never reach handleTap.
   function isTap(dxScreenPx, dyScreenPx) {
     return Math.hypot(dxScreenPx, dyScreenPx) <= TAP_SLOP_SCREEN_PX;
@@ -582,8 +581,8 @@
     return best;
   }
 
-  // Seam-toggle cycling order (plan "The sheet map": "one tap on a segment cycles it through auto,
-  // seam and not seam"). `currentOverride` is the segment's own `override` field (null while
+  // Seam-toggle cycling order (one tap on a segment cycles it through auto, seam and not seam).
+  // `currentOverride` is the segment's own `override` field (null while
   // automatic); returns the override to send next, or null to clear it back to automatic.
   function nextOverride(currentOverride) {
     if (currentOverride === null) {
@@ -627,7 +626,7 @@
     return { state: "untouched", anchorPx: null };
   }
 
-  // The one decision a validated release makes (plan "Crossing-dot rework"), pure: whether the
+  // The one decision a validated release makes, pure: whether the
   // press moved past the tap slop (`moved` -- a drag still pans and decides nothing here, so this
   // is checked first and unconditionally), whether a dot is currently flagged off awaiting its
   // real crossing (`flagged`: `{lat, lon}` or null), the nearest hit among the segments and
@@ -638,13 +637,11 @@
   //   {action: "place", lat, lon, px}                 -- any tap while a dot is flagged, the
   //                                                       flagged dot itself included: a crossing
   //                                                       printed right under its dot is placed by
-  //                                                       tapping the dot again (user, 2026-12-11:
-  //                                                       a tap that close "is not registered as
-  //                                                       click away from dot"). Esc cancels a flag
+  //                                                       tapping the dot again. Esc cancels a flag
   //                                                       (keydown listener), not a tap --
   //                                                       this is checked before `hit.kind` is ever
   //                                                       read again, so a seam underneath never
-  //                                                       toggles (point 6)
+  //                                                       toggles
   //   {action: "flag", lat, lon}                       -- tapped an untouched/corrected crossing dot
   //   {action: "toggle_seam", edge, override, px}       -- tapped a seam segment, nothing flagged
   function decideTap(moved, flagged, hit, chartPx) {
@@ -704,7 +701,7 @@
   };
 
   if (typeof document !== "undefined" && typeof window !== "undefined") {
-    // The plan's poll period while Calibrate is on ("a 3 s poll while on"); off, nothing polls.
+    // The poll period while Calibrate is on; off, nothing polls.
     var POLL_INTERVAL_MS = 3000;
     var LABEL_FONT = "bold 15px sans-serif";
 
@@ -727,14 +724,14 @@
         tier: null,
         on: options.initiallyOn === true,
         lines: options.initiallyLines === true,
-        // Stage 2.5 (U15): while on (and Calibrate is also on), a tap answers the nearest
+        // While on (and Calibrate is also on), a tap answers the nearest
         // navaid-gate ring instead of a seam/crossing -- `handleTap` checks this first.
         navaidGate: options.initiallyNavaidGate === true,
         since: null,
         data: null,
         timer: null,
-        // Stage 2.3: the click ids this page itself added this session, most recent last --
-        // "Undo" (plan "What the user clicks") only ever undoes one of these, never a click made
+        // The click ids this page itself added this session, most recent last -- "Undo" only
+        // ever undoes one of these, never a click made
         // elsewhere (the tool's seed/anchor clicks, or another tab's taps).
         undoStack: [],
         // The press currently tracked for tap-vs-drag, or null between presses.
@@ -803,8 +800,8 @@
             ctx.fill("evenodd");
           }
         });
-        // Stage 2.4b (U20): a paper sheet carries no fit of its own any more (`sheetStyle`'s fill
-        // above is always null) -- the verdict tint moves to each 1x1 cell, one quad per cell
+        // A paper sheet carries no fit of its own (`sheetStyle`'s fill above is always null) --
+        // the verdict tint is on each 1x1 cell, one quad per cell
         // looked up from the same `crossings` the predicted-crossing dots below already use.
         var crossingByLatLon = crossingLookup(state.data.crossings);
         state.data.cells.forEach(function (cell) {
@@ -886,9 +883,8 @@
           ctx.fillStyle = "rgb(150, 0, 130)";
           ctx.fillText(label, p[0], p[1]);
         });
-        // Stage 2.4: a dashed ring on every requested click, plus its own label -- on top of
-        // whatever the crossing dot at the same px is already drawing (plan, "The sheet map":
-        // "each requested click is a target ring, labelled").
+        // A dashed ring on every requested click, plus its own label -- on top of whatever the
+        // crossing dot at the same px is already drawing.
         state.data.requestedClicks.forEach(function (request) {
           var p = toScreen(request.px);
           ctx.beginPath();
@@ -904,8 +900,8 @@
           ctx.fillStyle = REQUESTED_RING_COLOR;
           ctx.fillText(request.label, p[0], p[1] - REQUESTED_LABEL_OFFSET_PX);
         });
-        // Stage 2.5 (U15): the navaid gate's own search rings, drawn only in Navaid-gate mode --
-        // never the predicted point itself (plan), only the ring and, once answered, the user's
+        // The navaid gate's own search rings, drawn only in Navaid-gate mode -- never the
+        // predicted point itself, only the ring and, once answered, the user's
         // own tap. An answered ring fills solid and draws a cross at the *tapped* point, the same
         // "corrected dot" shape the crossing dots above use, so a glance tells the two states
         // apart the same way.
@@ -1044,7 +1040,7 @@
         }
       }
 
-      // Stage 2.3: POST one click; on success it joins this page's own undo stack and the next
+      // POST one click; on success it joins this page's own undo stack and the next
       // poll is forced right away (rather than waiting POLL_INTERVAL_MS) so "updating..." shows
       // promptly. A dropped request (LAN hiccup) is simply lost -- never retried, since a retry
       // after the user already tapped again would duplicate the click.
@@ -1131,7 +1127,7 @@
         });
       }
 
-      // Stage 2.3: the one tap target under `screenPoint`, built from `state.data`'s own
+      // The one tap target under `screenPoint`, built from `state.data`'s own
       // chart-px geometry projected fresh (never cached -- the viewport can have moved since the
       // last redraw). Only segments currently drawn (`segmentStyle(...).visible`) are candidates:
       // nothing un-drawn is an "obvious target" for a tap (hitTest's own doc comment).
@@ -1165,7 +1161,7 @@
         if (!isFinitePoint(chartPx)) {
           return;
         }
-        // Stage 2.5 (U15): Navaid-gate mode's own tap handling, checked first and exclusively --
+        // Navaid-gate mode's own tap handling, checked first and exclusively --
         // it never falls through to the seam/crossing logic below, and nothing below ever
         // answers a navaid ring.
         if (state.navaidGate) {
@@ -1214,7 +1210,7 @@
         }
       });
 
-      // Stage 2.3: tap capture rides the same OpenSeadragon canvas-press/-drag/-release events
+      // Tap capture rides the same OpenSeadragon canvas-press/-drag/-release events
       // drawing.js listens to (module comment above) -- never a raw DOM pointer listener, and
       // never touching `e.preventDefaultAction`, so a drag still pans exactly as before and a
       // press chart-tools.js or drawing.js already claimed never reaches here. `isHandMode()` is
@@ -1230,7 +1226,7 @@
           return;
         }
         if (e.originalEvent && typeof e.originalEvent.button === "number" && e.originalEvent.button !== 0) {
-          state.press = null; // U25 convention: a non-primary mouse button never taps
+          state.press = null; // a non-primary mouse button never taps
           return;
         }
         state.press = { screen: [e.position.x, e.position.y], moved: false };

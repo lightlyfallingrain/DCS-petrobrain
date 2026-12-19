@@ -1,12 +1,9 @@
 "use strict";
 
-// RC-3: the toolbox on screen. Video game add-on context -- part of a browser viewer for DCS
+// The toolbox on screen. Video game add-on context -- part of a browser viewer for DCS
 // World's own RasterCharts, nothing here touches real hardware.
 //
-// User, 2026-12-09 (toolbox-spec.md T1-T3): "add tool box on screen - brown rectangle, with
-// rounded corners - height 60% screen height - width toolbox_height/3 - floating position,
-// initially at right edge". The concept (docs/acceptance/2026-12-08-rc3-ui-concept.md): tools are
-// later dragged out of the box onto the chart and back. This stage is the box only.
+// A brown, round-cornered, floating box; tools are dragged out of it onto the chart and back.
 //
 // The box lies on the screen, not the chart: it does not pan or zoom. It is a DOM element outside
 // #chart-area, so a press on it never reaches OpenSeadragon or chart-tools.js's capture listener
@@ -18,11 +15,11 @@
 (function () {
   "use strict";
 
-  var HEIGHT_FRACTION = 0.6; // T2: 60% of the chart area's height
-  var WIDTH_PER_HEIGHT = 0.7 / 3; // T2: width = height / 3; T19 (user, 2026-12-09: "toolbox width *= .7")
-  var EDGE_MARGIN_PX = 8; // T3: "initially at right edge", a small gap from it
-  // T9 (user, 2026-12-09: "tool box can be pushed out of screen area in horizontal direction.
-  // 30% (configurable) of it's width must always remain visible."): tools-config.json
+  var HEIGHT_FRACTION = 0.6; // 60% of the chart area's height
+  var WIDTH_PER_HEIGHT = 0.7 / 3; // 0.7 x a third of the height (user's choice)
+  var EDGE_MARGIN_PX = 8; // "initially at right edge", a small gap from it
+  // The box can be pushed partly off screen horizontally; this share of its width (30%,
+  // configurable) always stays visible: tools-config.json
   // `toolbox.min_visible_fraction`, bounded so the box can never be lost or pinned.
   var DEFAULT_MIN_VISIBLE_FRACTION = 0.3;
   var MIN_VISIBLE_FRACTION_LO = 0.05;
@@ -64,7 +61,7 @@
 
   // `pos` ({left, top}, px within the area) moved as little as needed to keep a box of `size`
   // inside an area `areaWidth` x `areaHeight`: wholly inside vertically; horizontally at least
-  // `minVisibleFraction` of its width on screen (T9; default DEFAULT_MIN_VISIBLE_FRACTION).
+  // `minVisibleFraction` of its width on screen (default DEFAULT_MIN_VISIBLE_FRACTION).
   function clampToolboxPosition(pos, size, areaWidth, areaHeight, minVisibleFraction) {
     if (!pos || !size || !isFiniteNumber(pos.left) || !isFiniteNumber(pos.top)) {
       return null;
@@ -80,14 +77,13 @@
     };
   }
 
-  // T3/T28: the first position -- the bottom-right corner, wholly on screen.
+  // The first position -- the bottom-right corner, wholly on screen.
   function initialToolboxPosition(size, areaWidth, areaHeight) {
     if (!size) {
       return null;
     }
     return clampToolboxPosition(
-      // T28 (user, 2026-12-10: "tool box default initial location bottom right corner, fully
-      // visible"): in the bottom-right corner, a small gap from both edges.
+      // In the bottom-right corner, fully visible, a small gap from both edges.
       { left: areaWidth - size.width - EDGE_MARGIN_PX, top: areaHeight - size.height - EDGE_MARGIN_PX },
       size,
       areaWidth,
@@ -95,9 +91,8 @@
     );
   }
 
-  // T18 (user, 2026-12-09: "clear tools: swap button for a drawing - drawing: the tools in a
-  // trash bin"): a bin with a ruler, the rose's rim and a harppi leg sticking out of it, drawn
-  // into `canvas` at its CSS width, TRASH_HEIGHT_PX tall. Browser only.
+  // The clear-tools picture: a bin with a ruler, the rose's rim and a harppi leg sticking out of
+  // it, drawn into `canvas` at its CSS width, TRASH_HEIGHT_PX tall. Browser only.
   var TRASH_HEIGHT_PX = 52;
   var TRASH_DESIGN_WIDTH_PX = 100;
   function drawTrashBin(canvas) {
@@ -105,7 +100,7 @@
     if (!(w > 0)) {
       return;
     }
-    // T21: drawn for a 100 px wide box and scaled with the box, like the other pictures.
+    // Drawn for a 100 px wide box and scaled with the box, like the other pictures.
     var k = w / TRASH_DESIGN_WIDTH_PX;
     var h = TRASH_HEIGHT_PX * k;
     var dpr = window.devicePixelRatio || 1;
@@ -122,7 +117,7 @@
     var binW = 40;
     c.lineWidth = 1;
     c.strokeStyle = "rgba(30, 30, 30, 0.85)";
-    // T25 (user, 2026-12-10: "pens, eraser, trashcan - them too, same stylishing"): a dented,
+    // Styled like the pens and eraser: a dented,
     // chipped Soviet painted-tin bin in faded green, holding the worn drafting tools (amber
     // celluloid ruler and rose, nickel harppi leg).
     var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
@@ -209,7 +204,7 @@
       var area = options.areaElement;
       var pos = null; // {left, top} within the area, px
       var drag = null; // {pointerId, dx, dy}
-      var minVisibleFraction = DEFAULT_MIN_VISIBLE_FRACTION; // T9; replaced by setConfig
+      var minVisibleFraction = DEFAULT_MIN_VISIBLE_FRACTION; // replaced by setConfig
 
       function layout() {
         var rect = area.getBoundingClientRect();
@@ -217,8 +212,7 @@
         if (!size) {
           return;
         }
-        // T21 (user, 2026-12-10: "I like it's on screen width now. Make height suitable to fit the
-        // tools but not have extra"): the width stays T2/T19's share of the map height; the
+        // The width stays its share of the map height; the
         // height is the contents' own, capped at the map height (the box scrolls past that).
         // The pictures are redrawn first (their heights follow the width), then the box is
         // measured and placed.
@@ -242,7 +236,7 @@
         if (e.pointerType === "mouse" && e.button !== 0) {
           return;
         }
-        // T4: the tool buttons and layer rows inside the box work as before; only the box itself
+        // The tool buttons and layer rows inside the box work as before; only the box itself
         // (its background and gaps) drags it.
         if (e.target !== box && e.target.closest && e.target.closest("button, input, select, label, .layer-row, .tool-preview, .pen-pick, .mode-pick, .trash-pick")) {
           return;
@@ -270,7 +264,7 @@
       box.addEventListener("pointerup", endDrag);
       box.addEventListener("pointercancel", endDrag);
       window.addEventListener("resize", layout);
-      // T21: a picture redrawn later (config load, pen colour) changes the box's height; keep it
+      // A picture redrawn later (config load, pen colour) changes the box's height; keep it
       // on screen.
       if (typeof ResizeObserver === "function") {
         var lastHeight = null;
@@ -285,7 +279,7 @@
       layout();
       return {
         layout: layout,
-        // T9: apply a parsed tools-config.json object's optional `toolbox`.
+        // Apply a parsed tools-config.json object's optional `toolbox`.
         setConfig: function (config) {
           var result = minVisibleFractionFromConfig(config);
           if (result.error) {
