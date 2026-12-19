@@ -1,0 +1,31 @@
+# X-B47 — Source comment cleanup
+
+Workflow: non-agentic (user-requested); verdicts are self-review. Independent DoD or user approval before integration.
+
+## Goal
+
+Comments and docstrings state current truth only. History stays in Git.
+
+## Scope
+
+- Remove: decision chronicles, dated amendments, origin stories ("added after…", "was…", "previously…"), ticket IDs that only record where something came from, comments restating the code.
+- Keep: non-obvious contracts, invariants, units, rationale, evidence sources (file, measurement, DCS behaviour), API/CLI docstrings, tool directives (`noqa`, `type: ignore`, shebangs, `luacheck`), licences.
+- Files: tracked `src/`, `tests/`, `tools/`, Lua, `run-scripts/`, `.claude/` scripts and hooks.
+- Non-scope: `research/` and `docs/` (dated evidence by design), Markdown, behaviour, identifiers, string literals that are not docstrings.
+
+## Decisions (self, reversible)
+
+- D1 Ticket IDs: keep only where the ID points at an open item explaining a current limitation; drop origin-only IDs.
+- D2 Dates: drop, unless the date qualifies evidence (e.g. DCS version observed).
+- D3 Rationale that needs history to make sense is rewritten as present-tense rationale, not deleted.
+- D4 Tuning docstrings feed generated defaults: regenerate and diff when touched.
+
+## Stages
+
+One commit per subproject: dcs-coords, launcher, brain-layer, run-scripts, raster-chart-viewer, world-model, mission-interpreter, audio-adapter, aircraft-layer, body-layer, .claude.
+
+## Verification
+
+- Per file: Python AST equal with docstrings removed; Lua `luac -s` bytecode equal; shell diffs read by hand.
+- Per subproject: `.claude/scripts/subproject-checks.sh <sub>`; full suites at end.
+- Self-review of each diff for lost contracts.

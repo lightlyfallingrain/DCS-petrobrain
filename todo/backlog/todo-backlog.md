@@ -19,10 +19,10 @@
 - [[X-B43]] — One shared non-finite guard at every number parsed from JSON or Lua
 - [[X-B44]] — Test fakes must keep up with the real client's methods
 - [[X-B46]] — Anthropic's safety filter stops ordinary work on this project
+- [[X-B47]] — Remove historical prose from source comments
 
 ## Deferred
 
-- [[X-B47]] — Remove historical prose from source comments
 - [[X-B25]] — Destructive tokens share the ordinary confirm window
 - [[X-B27]] — Topology: body-layer and world-model stay together
 - [[X-B32]] — DCS's per-tree placement is behind the payload-addressing wall
