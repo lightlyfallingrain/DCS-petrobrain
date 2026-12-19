@@ -1,5 +1,4 @@
-"""Test for `player_intent.main`'s `--emit-compact` flag (MI-6,
-`plans/mi6-runtime-compilation/plan.md`, Implementation Plan stage 4).
+"""Test for `player_intent.main`'s `--emit-compact` flag.
 
 `main()` itself constructs real `WorldModelClient`/`OllamaClient` instances
 against live network endpoints with no injection point -- exercising it
@@ -7,9 +6,9 @@ end to end would need a live world-model server and Ollama daemon (see
 `tests/test_synth_live_ollama.py`'s skip-guarded precedent for that class
 of test). `write_compact` is factored out specifically so the
 `--emit-compact` behavior itself -- compiling a `MissionUnderstanding` and
-writing it as JSON -- is testable without either dependency; this is that
-"light integration check" (plan stage 4), just built understanding-first
-rather than by shelling out to `main()`.
+writing it as JSON -- is testable without either dependency; this is a
+light integration check, built understanding-first rather than by
+shelling out to `main()`.
 """
 
 from __future__ import annotations
@@ -56,8 +55,8 @@ def test_emit_compact_writes_parseable_round_tripping_json(tmp_path: Path) -> No
 
 
 def test_no_questions_flag_is_gone() -> None:
-    """BL-B12 (user, 2026-12-16): the console is retired, so `--no-questions`
-    (MI-B7) no longer exists and `interpret()` takes no console."""
+    """There is no console: no `--no-questions` flag, and `interpret()`
+    takes no console."""
     import inspect
 
     from player_intent import main as mi_main
@@ -115,7 +114,7 @@ def test_interpret_runs_end_to_end_without_asking_anything(
 ) -> None:
     """The real `interpret()` over the committed synthetic `.miz`, only the
     two network seams faked: it finishes with no answers recorded and the
-    drawn territory unlabelled (the brief page labels it, BL-B12)."""
+    drawn territory unlabelled (the brief page labels it)."""
     from player_intent import main as mi_main
 
     miz_path = write_synthetic_miz(tmp_path / "synthetic.miz")

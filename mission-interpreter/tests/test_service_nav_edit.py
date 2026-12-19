@@ -1,9 +1,8 @@
-"""Tests for `service.nav_edit.recompute_nav_table` (`plans/
-mi-brief-nav-edit/plan.md`, Implementation Plan step 3) -- a clean edit,
+"""Tests for `service.nav_edit.recompute_nav_table` -- a clean edit,
 a bad row that doesn't cascade to later rows, a blank-Place lookup, and
 an unparseable refusal, and course/distance-defined rows. MGRS <-> DCS
-position is converted in-process by `dcs_coords` on a real theatre
-(user, 2026-12-11), so expected MGRS values are real grid references;
+position is converted in-process by `dcs_coords` on a real theatre, so
+expected MGRS values are real grid references;
 world-model is only asked for place names, via a real loopback
 `http.server` double (mirrors `test_world_model_client.py`'s own
 pattern), not a mocked `WorldModelClient`."""
@@ -24,7 +23,7 @@ from world_enrich.world_model_client import WorldModelClient
 _THEATRE = "Syria"
 
 #: Every `/describe_position` answer -- only place names are asked of
-#: world-model now; any coordinate gets the same nearby settlement.
+#: world-model; any coordinate gets the same nearby settlement.
 _DESCRIBE_POSITION: dict[str, object] = {
     "nearest_settlement": {"name": "Jablah", "distance_m": 50.0},
     "inside_settlement": None,
@@ -101,9 +100,8 @@ def test_clean_edit_computes_leg_and_blank_place_lookup(
 def test_edit_to_done_with_nothing_typed_is_the_callers_job(
     world_client: WorldModelClient,
 ) -> None:
-    # E3 holds structurally in the browser (no waypoints array means no
-    # call at all) -- here, an empty array still recomputes to "just
-    # WP0", which is the expected shape for that structural guarantee.
+    # The browser makes no call without a waypoints array -- here, an
+    # empty array still recomputes to "just WP0".
     rows = recompute_nav_table([], _WP0, world_client, _WP0_MGRS)
     assert len(rows) == 1
     assert rows[0].true_bearing_deg is None
@@ -140,8 +138,8 @@ def test_bad_row_does_not_cascade_to_later_rows(world_client: WorldModelClient) 
     assert row3.place_name == "Named"
 
     # But row 3's *leg* is blank -- it touches the failed row 2, so no
-    # course/distance is computed across that gap (Finding 1 / E6: only
-    # the two legs touching a bad row go blank, not the rest of the row).
+    # course/distance is computed across that gap (only the two legs
+    # touching a bad row go blank, not the rest of the row).
     assert row3.true_bearing_deg is None
     assert row3.distance_m is None
 
@@ -187,8 +185,7 @@ def _leg(course: float | None, distance_km: float | None) -> NavEditWaypoint:
 def test_leg_defined_row_gets_its_mgrs_from_course_and_distance(
     world_client: WorldModelClient,
 ) -> None:
-    """2026-12-11, user: "set course and distance (edit the fields) ->
-    MGRS calculated"."""
+    """Course and distance edited -> MGRS calculated."""
     rows = recompute_nav_table([_leg(0.0, 0.1)], _WP0, world_client, _WP0_MGRS)
 
     assert rows[1].error is None
@@ -200,8 +197,8 @@ def test_leg_defined_row_gets_its_mgrs_from_course_and_distance(
 def test_leg_defined_row_far_away_is_not_refused(
     world_client: WorldModelClient,
 ) -> None:
-    """No region-bounds refusal any more (user decision D1 "c",
-    2026-12-11): a leg ending 900 km east is converted like any other."""
+    """No region-bounds refusal (user decision): a leg ending 900 km east
+    is converted like any other."""
     rows = recompute_nav_table([_leg(90.0, 900.0)], _WP0, world_client, _WP0_MGRS)
     assert rows[1].error is None
     assert rows[1].mgrs == "38S ND 68353 59283"
@@ -240,8 +237,7 @@ def _snail(text: str | None) -> NavEditWaypoint:
 def test_snail_rows_resolve_and_every_row_carries_a_snail_reference(
     world_client: WorldModelClient,
 ) -> None:
-    """User, 2026-12-11: snail as an input and display alternative to
-    MGRS. A short reference takes its zone from the row before; the typed
+    """Snail as an input and display alternative to MGRS. A short reference takes its zone from the row before; the typed
     depth is kept; MGRS is worked out at the cell centre."""
     waypoints = [
         NavEditWaypoint(place_name=None, mgrs="36S YD 70000 80000"),
@@ -311,7 +307,7 @@ def test_error_row_has_no_position(
 def test_typed_snail_deeper_than_shown_places_at_its_own_depth(
     world_client: WorldModelClient,
 ) -> None:
-    """User, 2026-12-11: show depth up to 4, but allow more precise input.
+    """Show depth up to 4, but allow more precise input.
     A depth-6 reference keeps its depth and places at that cell's centre."""
     rows = recompute_nav_table(
         [_snail("YD 9-9-9-9-9-9")], _WP0, world_client, _WP0_MGRS

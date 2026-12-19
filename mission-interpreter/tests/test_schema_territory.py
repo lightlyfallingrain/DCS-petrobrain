@@ -1,5 +1,4 @@
-"""Tests for `schema.territory` -- `plans/mi-briefing-reading/plan.md`
-Stage 6 (U5, "carry the shapes, they are necessary").
+"""Tests for `schema.territory` -- the mission's drawn shapes are carried.
 
 Hand-built `RawMission`s carrying a synthetic `drawings` dict (the real
 shape, field names real-bytes-confirmed against Flaming Aleppo --
@@ -254,7 +253,7 @@ def test_rect_polygon_outline_at_zero_angle_matches_axis_aligned_corners() -> No
 def test_rect_polygon_outline_rotated_90_degrees() -> None:
     """A synthetic fixture exercising the rotation formula against a
     non-zero `angle` -- the real sample's one `rect` object has
-    `angle: 0` (plan Risks section), so this is the only coverage the
+    `angle: 0`, so this is the only coverage the
     rotation math gets."""
     rect = _rect_polygon("Rect-2", 0.0, 0.0, 200.0, 100.0, 90.0, "0xffff0028")
     mission = _mission_with_drawings([_common_layer([rect])])

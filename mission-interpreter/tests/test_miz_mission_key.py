@@ -1,8 +1,7 @@
-"""Tests for `miz.mission_key.mission_key` (BL-15 Stage 1, the reuse key,
-U1). The committed expected hex value below is **the one constant the
-collector's own Stage 4 test must copy verbatim** (module docstring) --
-changing it here without changing it there breaks the drift check the
-plan calls for."""
+"""Tests for `miz.mission_key.mission_key` (the reuse key). The committed
+expected hex value below is **the one constant the collector's own test
+must copy verbatim** (module docstring) -- changing it here without
+changing it there breaks the cross-subproject drift check."""
 
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ from miz.mission_key import mission_key
 
 #: SHA-256 over the synthetic fixture's `mission` + `l10n/DEFAULT/dictionary`
 #: entries (it carries no `l10n/DEFAULT/mapResource` member) -- computed
-#: once and pinned here; the collector's Stage 4 test pins the identical
+#: once and pinned here; the collector's test pins the identical
 #: value against the identical fixture bytes.
 _SYNTHETIC_FIXTURE_KEY = (
     "7a425f5639a7d0126b60765bc115858d82a3f4228897f5d22fa89674216f2d45"
@@ -95,10 +94,9 @@ def test_mission_key_missing_map_resource_does_not_change_the_hash(
 
 def test_mission_key_accepts_an_open_binary_stream(tmp_path: Path) -> None:
     """`zipfile.ZipFile` accepts an already-open binary stream directly,
-    not just a path -- a capability this module exposes for a future
-    in-memory caller even though nothing in this subproject calls it that
-    way today (`mission_key.py`'s own module docstring: no runtime caller
-    at all since the Stage 0 probe findings)."""
+    not just a path -- a capability this module exposes for an in-memory
+    caller (`mission_key.py`'s own module docstring: no runtime caller in
+    this subproject)."""
     path = write_synthetic_miz(tmp_path / "synthetic.miz")
     data = path.read_bytes()
 

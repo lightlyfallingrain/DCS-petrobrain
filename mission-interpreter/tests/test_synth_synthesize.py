@@ -4,14 +4,10 @@ double (same "no wire-format fidelity needed at this layer" posture as
 `test_enrich.py`'s `FakeWorldModelClient` -- `test_synth_ollama_client.py`
 already covers the real HTTP client).
 
-`plans/mi-briefing-reading/plan.md` Stage 5 replaced the free `purpose`/
-`task` fields with one `narrative` (`BriefingNarrative`) object, and
-narrowed the prompt to the own side's situation + task text only (closes
-alignment Finding 1). The threat-signal channel this prompt used to also
-carry (and its own coordinate-leak regression test) was removed by
-Stage 1; the equivalent "no raw position/name leak" regression test is
-re-homed to `filter.type_prior` (Stage 3) -- see
-`tests/test_filter_type_prior.py`.
+The model fills one `narrative` (`BriefingNarrative`) object from the
+own side's situation + task text only. The prompt carries no threat
+signals; the "no raw position/name leak" regression test lives with
+`filter.type_prior` -- see `tests/test_filter_type_prior.py`.
 """
 
 from __future__ import annotations
@@ -47,10 +43,8 @@ _EVERYTHING_IN_DESCRIPTION_BRIEFING = BriefingText(
     sortie=None,
 )
 
-#: Carries the real CSAR mission's own worked numbers (explore notes,
-#: mock 9) so a `comms`/`ndbs` verbatim-number check (required fix,
-#: `plans/mi-brief-prose/plan.md`'s review-stages4-6.md) has something
-#: genuine to verify against, distinct from `_BOTH_SIDES_BRIEFING`
+#: Carries the real CSAR mission's own worked numbers so a `comms`/`ndbs`
+#: verbatim-number check has something genuine to verify against, distinct from `_BOTH_SIDES_BRIEFING`
 #: (whose own text other tests check the exact absence/presence of).
 _COMMS_BRIEFING = BriefingText(
     description_text=(
@@ -120,7 +114,7 @@ def test_build_messages_carries_theatre_and_briefing_text() -> None:
 
 
 def test_build_messages_only_includes_the_resolved_own_sides_task() -> None:
-    """E9 / alignment Finding 1: only the resolved own side's task text
+    """Only the resolved own side's task text
     reaches the prompt, never the other side's -- a two-sided-briefed
     fixture (both `description_blue_task`/`description_red_task`
     non-empty) proves it."""
@@ -144,7 +138,7 @@ def test_build_messages_with_no_own_side_carries_no_task_text() -> None:
 
 
 def test_build_messages_handles_everything_in_description_text() -> None:
-    """E9: a mission whose author put everything in `description_text`
+    """A mission whose author put everything in `description_text`
     (Flaming Aleppo's shape) still produces user text with the briefing
     content -- the prompt doesn't require a populated side-task field."""
     understanding = _base_understanding()
@@ -175,18 +169,18 @@ def test_happy_path_populates_narrative() -> None:
     )
     assert result.narrative.epistemic_status == "INFERENCE"
     assert result.narrative.confidence == "medium"
-    # `comms`/`ndbs` are absent from `_HAPPY_RESPONSE` -- plan Stage 6's
-    # optional fields degrade to `()`, not a parse failure.
+    # `comms`/`ndbs` are absent from `_HAPPY_RESPONSE` -- optional fields
+    # degrade to `()`, not a parse failure.
     assert result.narrative.value.comms == ()
     assert result.narrative.value.ndbs == ()
 
 
 def test_comms_and_ndbs_populate_when_the_model_provides_them() -> None:
-    """Plan Stage 6: `comms`/`ndbs` are two more free-text sections, same
+    """`comms`/`ndbs` are two more free-text sections, same
     shape as `support`/`friendly_operations`, when the model does
     provide them -- and here every number in both lines (`119.700`,
     `414`) genuinely appears in `_COMMS_BRIEFING`'s source text, so the
-    required-fix verbatim check (below) keeps both."""
+    verbatim check (below) keeps both."""
     response = json.loads(json.dumps(_HAPPY_RESPONSE))
     response["narrative"]["value"]["comms"] = ["Volga, 119.700 MHz, zone control"]
     response["narrative"]["value"]["ndbs"] = ["Al Hanadi, 414 kHz"]
@@ -202,11 +196,10 @@ def test_comms_and_ndbs_populate_when_the_model_provides_them() -> None:
 
 
 def test_comms_line_with_invented_number_is_dropped() -> None:
-    """Required fix, `plans/mi-brief-prose/plan.md`'s review-stages4-6.md:
-    a frequency the model invented -- not present anywhere in the exact
-    user-message text it was given -- is dropped, not shown to the pilot
-    as if it were real ("a wrong frequency on the page is worse than
-    none", alignment E5). `121.500` is nowhere in `_COMMS_BRIEFING`."""
+    """A frequency the model invented -- not present anywhere in the
+    exact user-message text it was given -- is dropped, not shown to the
+    pilot as if it were real (a wrong frequency on the page is worse than
+    none). `121.500` is nowhere in `_COMMS_BRIEFING`."""
     response = json.loads(json.dumps(_HAPPY_RESPONSE))
     response["narrative"]["value"]["comms"] = ["Volga, 121.500 MHz, zone control"]
     client = _FakeOllamaClient(response)

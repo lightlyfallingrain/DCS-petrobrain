@@ -1,13 +1,8 @@
-"""Serialization round-trip test for `runtime.compact.RuntimeMissionUnderstanding`
--- `plans/mi6-runtime-compilation/plan.md`, Implementation Plan stage 3.
+"""Serialization round-trip test for `runtime.compact.RuntimeMissionUnderstanding`.
 
-`plans/mi-briefing-reading/plan.md` Stage 5 replaced `purpose`/`task`
-with one `narrative` field; Stages 3/4/6 added `type_prior`/
-`briefing_facts`/`territory` passthrough fields.
-
-Matches every prior stage's convention (`test_schema_understanding.py`,
-etc.): `dataclasses.asdict()` -> `json.dumps` must round-trip cleanly with
-no custom `to_dict` needed.
+`dataclasses.asdict()` -> `json.dumps` must round-trip cleanly with no
+custom `to_dict` needed (same convention as
+`test_schema_understanding.py`).
 """
 
 from __future__ import annotations

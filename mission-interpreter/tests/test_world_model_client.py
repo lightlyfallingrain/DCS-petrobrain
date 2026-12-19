@@ -167,7 +167,7 @@ def test_get_find_place_by_name_raises_on_wrong_element_shape(server_url: str) -
 def test_describe_position_repeat_is_answered_from_the_run_cache(
     server_url: str,
 ) -> None:
-    """2026-12-09: an exact repeat of a position is not sent again (half of
+    """An exact repeat of a position is not sent again (half of
     one real mission's 1369 lookups were repeats). Each answer is a copy,
     so a caller changing its dict cannot change the next caller's."""
     client = WorldModelClient(base_url=server_url, theatre=_THEATRE)
