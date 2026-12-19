@@ -1,50 +1,44 @@
-"""`handle_player_utterance` -- the one body->brain entry point (`plans/
-body-layer/plan.md` §3.5), plus a `BrainClient` protocol and two stand-in
-implementations, since no real brain exists yet.
+"""`handle_player_utterance` -- the one body->brain entry point, plus a
+`BrainClient` protocol and two stand-in implementations for running
+without a brain.
 
-**Critically, the brain is never started from raw transcript text** (§3.5) --
+**Critically, the brain is never started from raw transcript text** --
 `handle_player_utterance` hands the brain the transcript plus everything
 `belief.utterance.parse_utterance` already extracted (`utterance.parse`), so
 the brain disambiguates a partly-understood utterance rather than parsing
 from scratch. This module does not decide *what* to escalate (that is
-`belief.crew_console`'s job, per §2.1's three-way parse outcome); it only
+`belief.crew_console`'s job, per the three-way parse outcome); it only
 builds and delivers the payload once a caller has already decided escalation
 is needed.
 
 **`situational_header` is a documented stand-in, not the final shape**
-(plan Risks: "`situational_header` shape is underspecified" -- §3.5
-references "the D2 header, same as any other turn," but D2 (§4) is a design
-discussion, not a data-model entry, and no code builds that header yet).
-`{contact_counts, our_position}` is the minimal pair the plan's own fallback
-language names; `our_position` is present only when an `EnrichmentContext`
+(its shape is underspecified). `{contact_counts, our_position}` is the
+minimal pair; `our_position` is present only when an `EnrichmentContext`
 is supplied (absent-not-null, `belief.tools`' own convention) since a bare
 `ContactStore` has no ownship state of its own to report. `estimated_units`
-(`plans/group-contact-model/plan.md` Stage 4b, Sec 6) is unconditional,
+is unconditional,
 unlike `our_position` -- unit count needs no ownship data, only
 `belief.tools._estimated_units_lower_bound(store)` -- and `contact_counts`
 keeps its existing bare-int shape (`len(store.contacts)`) rather than being
 reshaped into a dict, matching `get_situation`'s identical reasoning.
 
-**`NullBrainClient`/`DebugPrintBrainClient`.** §3.5: "If the brain does
-nothing within a timeout, body says nothing -- it does not invent a fallback
-utterance. Silence is honest; a guessed response is not." Since there is no
-brain yet, every escalation "times out" immediately under `NullBrainClient`
--- this is the honest behaviour for "no brain built yet," not a gap.
-`DebugPrintBrainClient` additionally prints the payload labelled
-`"[escalated - no brain yet]"` for session visibility while testing this
-milestone; it still produces no spoken output, and is a debug aid, not the
-default a live SRS session would use once a real brain exists.
+**`NullBrainClient`/`DebugPrintBrainClient`.** If the brain does nothing
+within a timeout, body says nothing -- it does not invent a fallback
+utterance. Silence is honest; a guessed response is not. With no brain,
+every escalation "times out" immediately under `NullBrainClient` -- the
+honest behaviour, not a gap. `DebugPrintBrainClient` additionally prints
+the payload labelled `"[escalated - no brain yet]"` for session visibility
+while testing; it still produces no spoken output, and is a debug aid, not
+the default a live session uses with a real brain.
 
-**`poll_replies` (`plans/brain-layer/plan.md` D2) is this protocol's first
-outbound-reply method.** §3.5's `handle` was already fire-and-forget
-(`-> None`); this is the other half the plan's user constraint ("Brain
-cannot be synchronous... it cannot block anything") requires -- a real
-brain (`belief.brain_client.BrainLayerClient`, BR-1) answers
+**`poll_replies` is this protocol's outbound-reply method.** `handle` is
+fire-and-forget (`-> None`); the brain must never be synchronous or block
+anything (user's rule) -- a real brain (`belief.brain_client.
+BrainLayerClient`) answers
 asynchronously into its own queue, and `poll_replies()` is how
 `belief.crew_console.CrewConsole.drain_brain` drains it once per poll,
-alongside `drain_events`/`_poll_transcripts`. Both
-stand-ins below return `[]` -- their documented "does nothing" behaviour is
-unchanged by this addition."""
+alongside `drain_events`/`_poll_transcripts`. Both stand-ins below return
+`[]`."""
 
 from __future__ import annotations
 
@@ -57,19 +51,14 @@ from belief.enrichment import EnrichmentContext
 from belief.tools import _estimated_units_lower_bound
 from belief.utterance import PartialParse, PlayerUtterance
 
-#: `plans/brain-layer/plan.md` D5/D10/D11's closed reply vocabulary,
-#: minus `SAYAGAIN` (retired by D11's 2026-09-25 revision -- see
-#: `belief.brain_reply`'s eventual D10 validator, Stage 2; Stage 1's wire
-#: shape is already the four-form set the validator will enforce).
+#: The closed reply vocabulary (no `SAYAGAIN` form).
 #:
-#: **`plans/brain-tool-calls/plan.md` D1/D7 widens this with three more
-#: kinds**, for the tool-loop (`mode="addressed"`) seam only: `tool_call`
-#: (a round's call, `BrainReply.tool`/`.args`), `answer` (a template final,
-#: `.form`/`.refs`/`.because`), `command` (a Stage-3 hook final, `.token`/
-#: `.target`/`.slots`/`.because` -- parsed and D3-validated now, always
-#: degraded to `unable` until Stage 3 builds `BRAIN_COMMANDS`). `pick`/
-#: `confirm` stay exactly as they were for the BR-1 decider's own replies
-#: -- nothing in BR-2 removes them.
+#: **Three more kinds serve the tool-loop (`mode="addressed"`) seam only**:
+#: `tool_call` (a round's call, `BrainReply.tool`/`.args`), `answer` (a
+#: template final, `.form`/`.refs`/`.because`), `command` (a hook final,
+#: `.token`/`.target`/`.slots`/`.because`, validated against
+#: `BRAIN_COMMANDS`). `pick`/`confirm` serve the unaddressed decider's
+#: replies.
 BrainReplyKind = Literal[
     "pick", "ask", "confirm", "unable", "tool_call", "answer", "command", "template"
 ]
@@ -83,7 +72,7 @@ class BrainReply:
     model text (that text-vs-structure distinction is `brain-layer/src/
     decider.py`'s own docstring's point: the "one line drawn from a closed
     vocabulary" constraint is about what a *model* internally produces,
-    Stage 2's concern, not this wire's shape).
+    not this wire's shape).
 
     `utterance_id` is what `belief.crew_console.CrewConsole.
     _handle_brain_reply` uses to look up the `belief.utterance.
@@ -91,7 +80,7 @@ class BrainReply:
     *what* to act on -- `belief.tools.find_contact`'s original candidate
     list, or the intent to re-run once a single id resolves). `t_sim` is
     the original escalation's own `EscalationPayload.t_sim`, carried back
-    unchanged -- `plans/brain-layer/plan.md` D4's staleness check
+    unchanged -- the staleness check
     (`now_sim - t_sim > BRAIN_REPLY_MAX_AGE_S`) reads it directly, "the
     question's age for free" rather than a separately-tracked clock.
 
@@ -99,11 +88,10 @@ class BrainReply:
     the others default to `None` and are simply ignored by
     `_handle_brain_reply`'s branch for a different `kind`.
 
-    **`plans/brain-tool-calls/plan.md` D1/D2/D7's additional fields**, for
-    the three new kinds: `tool`/`args` (`tool_call`), `form`/`refs`
-    (`answer`), `target`/`slots` (`command`). `because` (already present
-    for `pick`) is reused by `answer`/`command` for D3's ambiguity-evidence
-    rule -- one field, same meaning, across both wire generations."""
+    **Tool-loop fields**: `tool`/`args` (`tool_call`), `form`/`refs`
+    (`answer`), `target`/`slots` (`command`). `because` (also used by
+    `pick`) is reused by `answer`/`command` for the ambiguity-evidence
+    rule -- one field, same meaning, across both seams."""
 
     utterance_id: str
     kind: BrainReplyKind
@@ -118,26 +106,24 @@ class BrainReply:
     refs: tuple[str, ...] | None = None
     target: str | None = None
     slots: dict[str, object] | None = None
-    #: `[[BL-B174]]` -- a `template` reply's chosen candidate id, `None`
+    #: A `template` reply's chosen candidate id, `None`
     #: when the model chose none.
     choice: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class EscalationPayload:
-    """§3.5's `handle_player_utterance` payload shape, trimmed to what this
-    milestone can actually populate (see module docstring on
-    `situational_header`).
+    """`handle_player_utterance`'s payload shape, trimmed to what body can
+    actually populate (see module docstring on `situational_header`).
 
-    **`plans/brain-tool-calls/plan.md` D1 adds `mode`/`round`/`steps`/
-    `tools`/`commands`.** `mode="unaddressed"` (the default) keeps every
-    existing BR-1 caller's payload byte-for-byte unchanged in shape;
-    `mode="addressed"` is what `CrewConsole._start_brain_turn`/
+    **`mode`/`round`/`steps`/`tools`/`commands`.** `mode="unaddressed"`
+    (the default) is the unaddressed decider's payload; `mode="addressed"`
+    is what `CrewConsole._start_brain_turn`/
     `_post_tool_continuation` build for the tool-loop seam -- `round`/
     `steps` carry this turn's own call/observation record forward each
-    continuation POST (brain-layer is stateless across rounds, D1), and
+    continuation POST (brain-layer is stateless across rounds), and
     `tools`/`commands` are the JSON-schema-subset tool/command lists
-    (`belief.tool_api.BRAIN_TOOL_SPECS`, `()` until Stage 3) the model may
+    (`belief.tool_api.BRAIN_TOOL_SPECS`) the model may
     use this turn."""
 
     utterance_id: str
@@ -152,7 +138,7 @@ class EscalationPayload:
     steps: tuple[dict[str, object], ...] = ()
     tools: tuple[dict[str, object], ...] = ()
     commands: tuple[dict[str, object], ...] = ()
-    #: `[[BL-B174]]` -- `mode="template_pick"` only: `{"id", "line"}` per
+    #: `mode="template_pick"` only: `{"id", "line"}` per
     #: offered command line (`belief.template_pick.offered_on_wire`).
     candidates: tuple[dict[str, object], ...] = ()
 
@@ -187,7 +173,7 @@ class NullBrainClient:
         return []
 
     def available(self) -> bool:
-        """`plans/brain-tool-calls/plan.md` D4 -- always unavailable:
+        """Always unavailable:
         there is no brain behind this client at all, so an addressed
         utterance should hear "Unable, no brain." immediately rather than
         wait out a turn budget for a reply that will never come."""
@@ -222,7 +208,7 @@ def _situational_header(
     enrichment: EnrichmentContext | None,
     recent_contacts: tuple[tuple[str, str], ...] = (),
 ) -> dict[str, object]:
-    """`plans/brain-tool-calls/plan.md` D4's "header refs" -- `belief.
+    """The "header refs" -- `belief.
     crew_console.CrewConsole._header_contact_refs`'s already-resolved
     `(handle, text)` pairs, serialised as `{"id", "summary"}` dicts under
     `"recent_contacts"`. Omitted entirely when empty (the overwhelming
@@ -257,18 +243,17 @@ def handle_player_utterance(
     steps: tuple[dict[str, object], ...] = (),
     recent_contacts: tuple[tuple[str, str], ...] = (),
 ) -> None:
-    """The one body->brain entry point (§3.5). Builds the escalation payload
+    """The one body->brain entry point. Builds the escalation payload
     from `utterance` (its `parse: belief.utterance.PartialParse` is what the
     brain actually reasons from, never the bare transcript alone -- see
     module docstring) and hands it to `brain_client`. Callers decide *when*
     to escalate; this function only delivers.
 
-    **`plans/brain-tool-calls/plan.md` D1's new keyword-only parameters**:
-    every BR-1 call site keeps working unchanged (`mode="unaddressed"`,
-    everything else empty); `CrewConsole`'s tool-loop turn is the one
-    caller that passes `mode="addressed"` plus a non-empty `tools`, and
-    passes a growing `round`/`steps` on each continuation POST for the
-    same `utterance.id`. `recent_contacts` (Stage 3, D4) is `CrewConsole.
+    **Keyword-only parameters**: the unaddressed path passes
+    `mode="unaddressed"` with everything else empty; `CrewConsole`'s
+    tool-loop turn is the one caller that passes `mode="addressed"` plus a
+    non-empty `tools`, and passes a growing `round`/`steps` on each
+    continuation POST for the same `utterance.id`. `recent_contacts` is `CrewConsole.
     _header_contact_refs`'s own `(handle, text)` pairs -- `belief.
     crew_console.BrainTurn.header_refs`'s shape -- which `_situational_
     header` serialises into `{"id", "summary"}` dicts on the wire,

@@ -93,7 +93,7 @@ ALTIMETER_QNH_TOLERANCE_MMHG = 0.3
 IFF_AREA_BORDER_SPEAK_M = 2000.0
 
 [belief.association_over_time]
-# How fast an unobserved-moving contact's position uncertainty grows, metres/second, when `Contact.motion` is `"stopped"` or `None` ("never observed moving") -- user direction, 2026-10-30 (explore-notes.md, "E5 fold on a closing run"): "not observed moving -> not expected to move -> tiny growth".
+# How fast an unobserved-moving contact's position uncertainty grows, metres/second, when `Contact.motion` is `"stopped"` or `None` ("never observed moving") -- user's rule: not observed moving -> not expected to move -> tiny growth.
 # status: judgement | range: 0.0 .. 1.0
 # source: belief/association_over_time.py:UNOBSERVED_MOTION_GROWTH_RATE_MPS
 UNOBSERVED_MOTION_GROWTH_RATE_MPS = 0.3
@@ -355,7 +355,7 @@ IFF_BRIEFED_POSITION_MATCH_M = 1000.0
 # source: belief/iff.py:IFF_MOVEMENT_DEEPER_MAX_ANGLE_DEG
 IFF_MOVEMENT_DEEPER_MAX_ANGLE_DEG = 60.0
 
-# How near the front a moving armoured group must be for its direction to hint at its side -- farther than this its movement says nothing.
+# How near the front a moving armoured group must be for its direction to hint at its side -- farther than this its movement says nothing (user's rule: near the front, which way units move); 10 km is a stated first cut.
 # status: judgement | range: 2000.0 .. 30000.0
 # source: belief/iff.py:IFF_MOVEMENT_FRONT_BAND_M
 IFF_MOVEMENT_FRONT_BAND_M = 10000.0
@@ -490,7 +490,7 @@ PTT_RELEASE_DEBOUNCE_S = 0.1
 REFERENT_WINDOW_S = 60.0
 
 [belief.sight_head]
-# How long the sight keeps tracking the last *seen* direction after the target drops out of the glass (left the FOV, LOS blocked, a binocular/ unaided poll, hands busy) before falling back to belief's own desired direction -- the plan's "Aim source" selection rule, `held` row.
+# How long the sight keeps tracking the last *seen* direction after the target drops out of the glass (left the FOV, LOS blocked, a binocular/ unaided poll, hands busy) before falling back to belief's own desired direction -- the aim-source rule's `held` row.
 # status: agreed-guess | range: 0.0 .. 10.0
 # source: belief/sight_head.py:SEEN_AIM_HOLD_S
 SEEN_AIM_HOLD_S = 3.0

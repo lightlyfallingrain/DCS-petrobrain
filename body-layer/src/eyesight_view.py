@@ -1,13 +1,10 @@
 """The real-time ASCII eyesight view -- a debug, testing and calibration
-instrument, `todo/todo.md`'s "Added 2026-09-25 (user)" entry: *"it'd help
-if I could visually see where Petrovich is looking and with what. A
-realtime ascii graphic would do just fine."*
+instrument showing where Petrovich is looking and with what.
 
 **This module may show ground truth, deliberately, and it says so here so
-the next reader does not mistake that for an omniscience violation.** The
-user, 2026-09-25: *"it's a debug and testing tool. Can break no-omniscience
-boundary because the whole purpose is testing, debugging and calibration."*
-A view restricted to belief could not answer the question it exists to
+the next reader does not mistake that for an omniscience violation.** It
+is a debug and testing tool, so it may cross the no-omniscience boundary
+(user's rule). A view restricted to belief could not answer the question it exists to
 answer -- *why did he not see that* -- so it draws both a ground-truth
 marker (`GroundTruthMarker`, from `perception.detection_trace.
 DetectionTrace` -- true bearing/range and whether the gate admitted it)
@@ -35,8 +32,8 @@ dead ahead, positive clockwise) -- `relative_bearing_deg` converts a true
 2:1 tall, so a metre of range needs about twice as many rows as columns to
 look circular rather than elliptical (`_ROW_METER_STRETCH`).
 
-**Radius (user, 2026-09-25, correcting an earlier draft's 10 km): the view
-defaults to 5 km, not the naked-eye channel's own 10 km detection cap.**
+**Radius (user's choice): the view defaults to 5 km, not the naked-eye
+channel's own 10 km detection cap.**
 Those are different quantities -- display scale, not perception limit --
 and the calibration table's own furthest-detectable entries (an S-300
 tracking-radar mast at 8.89 km, `visibility.py`'s tier constants) exceed
@@ -48,8 +45,7 @@ cannot be plotted to scale. `radius_m` is a `render_frame` parameter, not
 a constant, so a caller can step it out to 10 km (or any other value) for
 a long-range question without a code change.
 
-**Draw order is load-bearing** (mock-pass finding, orchestrator brief):
-range rings and the gaze cone are laid down first, ground-truth markers
+**Draw order is load-bearing**: range rings and the gaze cone are laid down first, ground-truth markers
 next, and believed markers last -- a believed contact always wins its
 cell, even when the gaze cone or a range ring would otherwise occupy it.
 Losing a contact behind the cone drawing is exactly the case this
@@ -84,17 +80,8 @@ from perception.gaze import Gaze
 from perception.geometry import GeoPosition, bearing_deg, range_m
 from perception.object_model import profile_for
 
-#: A local `_AIR_DEFENCE_CLASSES` was declared here until 2026-10-11 and is
-#: now `belief.classification.AIR_DEFENSE_OP_CLASSES`, the one copy
-#: (`BL-B51`). It held the same five values, with no guard that could
-#: notice `perception.object_model` growing -- and its comment claimed the
-#: five were "the only eight `OP_*` values that table assigns", which was
-#: wrong twice over: it said eight while listing five, and `object_model`
-#: assigns **9** distinct `op_class` values (`_KEYWORD_PROFILES`' 70
-#: entries carry 9, `_REPORTING_NAME_KEYWORD_PROFILES`' 61 carry 6, union
-#: 9; `DEFAULT_OP_CLASS` = `OP_GROUPSOMETHING` makes 10 reachable values
-#: in all). The five here are the air-defence subset of those 9, which is
-#: what the comment should have said.
+#: Air-defence classes come from `belief.classification.
+#: AIR_DEFENSE_OP_CLASSES`, the one copy -- never a local list.
 
 #: Rows read roughly twice as tall as columns read wide in a typical
 #: terminal font -- without this, a range ring draws as a flattened
@@ -103,7 +90,7 @@ from perception.object_model import profile_for
 #: `meters_per_col`, not by scaling the canvas itself.
 _ROW_METER_STRETCH: Final[float] = 2.0
 
-#: The view's default radius (user, 2026-09-25) -- see module docstring.
+#: The view's default radius (user's choice) -- see module docstring.
 DEFAULT_RADIUS_M: Final[float] = 5000.0
 
 #: Default canvas width in columns. Odd, so there is a single centre
@@ -113,14 +100,11 @@ DEFAULT_WIDTH: Final[int] = 61
 #: Total lines one frame may occupy -- canvas, header, legend and the
 #: beyond-radius list together.
 #:
-#: **Found in use, not in testing** (user, 2026-09-25): with a long
-#: beyond-radius list the frame overflowed the console and the canvas
-#: scrolled off the top, so the picture the tool exists to show was the
-#: part that got lost. His workaround was raising the radius to 10 km,
-#: which is exactly backwards -- it shrinks the list by making the view
-#: coarser.
+#: Without a cap, a long beyond-radius list overflows the console and the
+#: canvas scrolls off the top, losing the picture the tool exists to show
+#: (raising the radius only makes the view coarser).
 #:
-#: Resolved by capping the list rather than the canvas: the canvas is the
+#: So the list is capped, not the canvas: the canvas is the
 #: instrument, the list is an overflow note about things it could not
 #: draw. A truncated list says so on its last line and keeps the *nearest*
 #: entries, which are the ones most likely to matter.
@@ -166,7 +150,7 @@ class BeliefMarker:
     bearing_deg: float
     range_m: float
 
-    #: Drawn in orange rather than yellow (user, 2026-09-25). Read from
+    #: Drawn in orange rather than yellow (user's choice). Read from
     #: `belief.attention.effective_attention`, i.e. the *derived* level --
     #: a contact inside a `watch`-level `AttentionArea` counts as watched
     #: even with an unmarked direct attention, which is the same definition
@@ -310,10 +294,9 @@ def believed_markers_from_trace_rows(
     than the centroid `NakedEyePerceptionSource` actually emitted -- close
     for a tight cluster, visibly off for a loose one. No cardinality
     either (no cluster size survives into the trace row), so every
-    believed marker here comes from `object_type_label`, never `G`. This
-    name dropped its leading underscore (`plans/pov-view/plan.md`,
-    `BL-B99`) since it now has a second caller, `pov_view.py`'s own
-    ground-truth label builder.
+    believed marker here comes from `object_type_label`, never `G`.
+    Public because `pov_view.py`'s ground-truth label builder also calls
+    it.
 
     `heading_true_deg` defaults to `0.0` because the recorded JSONL does
     not carry ownship heading at all (`DetectionTraceWriter` never wrote

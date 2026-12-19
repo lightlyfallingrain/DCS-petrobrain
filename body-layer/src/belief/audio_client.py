@@ -1,5 +1,5 @@
-"""HTTP client for `audio-adapter`'s `POST /speak` endpoint (BL-10 first
-slice, `plans/tts-voice-output/plan.md` stage 4).
+"""HTTP client for `audio-adapter`'s `POST /speak` endpoint and its other
+routes.
 
 Mirrors `aircraft_client.AircraftLayerClient`'s shape (stdlib
 `urllib.request`, one write call) -- this is body-layer's own, independent
@@ -12,11 +12,10 @@ HTTP end to end, same as the aircraft-layer seam.
 `push_speech` **raises** `AudioAdapterError` on any transport failure --
 a raise-and-let-the-caller-catch contract, not a swallow-internally one --
 `CrewConsole._print`'s own `try`/`except` is where that failure is meant
-to be caught, per plan Decision 5's "swallow at every hop, but each hop's
-own client call still raises so its caller decides how to degrade" shape.
+to be caught: swallow at every hop, but each hop's own client call still
+raises so its caller decides how to degrade.
 
-`get_transcripts` (`plans/inbound-speech/plan.md` Stage 3) is this
-seam's first *inbound* read -- `GET /transcripts/poll` drains
+`get_transcripts` is this seam's *inbound* read -- `GET /transcripts/poll` drains
 `audio-adapter`'s `TranscriptQueue`, so its empty state is `[]`, not
 `None` (the response is always a JSON list, never `null`). It still
 raises `AudioAdapterError` on transport/parse failure, the same posture
@@ -24,18 +23,16 @@ as `push_speech` -- **not** a swallow-and-return-`[]` posture, since
 `body.py`'s poll loop is the place that decides to log-and-continue, not
 this client.
 
-`put_rules`/`get_transcripts`'s added `X-Rules-Version` return value
-(`plans/speech-rules/plan.md` D1/D2, `[[BL-17]]`) are this seam's own
-rule-push/version mechanism: `body.py` pushes `(id, patterns)` pairs once
+`put_rules`/`get_transcripts`'s `X-Rules-Version` return value are this
+seam's own rule-push/version mechanism: `body.py` pushes `(id, patterns)` pairs once
 at startup and again at every mission (re)start reload, and reads the
 version header off every poll to detect an adapter restart (absent/
-differing version -> re-push, D2).
+differing version -> re-push).
 
 `stop()` has its own, separately bounded `stop_timeout_s` rather than
-sharing `timeout_s` with `push_speech`/`get_transcripts`
-(`plans/async-speech/performance-review.md`'s NOW finding): `/stop` is
-reached synchronously from `SpeechWorker.interrupt()`
-(`plans/async-speech/plan.md` Decision 3), on the poll thread itself via
+sharing `timeout_s` with `push_speech`/`get_transcripts`: `/stop` is
+reached synchronously from `SpeechWorker.interrupt()`, on the poll thread
+itself via
 `stop_talking` and mission-restart detection, so its timeout bounds a
 poll-thread stall directly. `push_speech`'s own `timeout_s` has to cover
 Piper synthesis (seconds, by design); `/stop`'s round trip has no
@@ -67,8 +64,7 @@ _DEFAULT_TIMEOUT_S = 5.0
 _DEFAULT_STOP_TIMEOUT_S = 1.0
 
 #: A tilde before a figure is spoken as "about" -- Piper reads "~800" as
-#: "tilde 800" (2026-10-20 sortie, user: *"replace "~" with "about" in all
-#: speech"*). Applied here, at the one place speech leaves body-layer, so
+#: "tilde 800" (user's rule: "~" is "about" in all speech). Applied here, at the one place speech leaves body-layer, so
 #: it also covers text no template controls, such as a brain reply.
 _TILDE_RE = re.compile(r"~\s*")
 
@@ -94,8 +90,7 @@ class AudioAdapterClient:
         self, text: str, urgent: bool, correlation_id: str | None = None
     ) -> None:
         """`POST /speak` with `{"text": text, "urgent": urgent}`, plus an
-        optional `correlation_id` (`plans/voice-latency-instrumentation/
-        plan.md` Stage 3) so audio-adapter's own `--latency-log` can be
+        optional `correlation_id` so audio-adapter's own `--latency-log` can be
         joined back to this utterance. Raises `AudioAdapterError` on any
         failure -- see the module docstring for why this call, unlike a
         swallow-internally design, does not catch its own failure."""
@@ -118,8 +113,7 @@ class AudioAdapterClient:
             raise AudioAdapterError(f"request to {url} failed: {exc}") from exc
 
     def stop(self) -> None:
-        """`POST /stop` (`plans/inbound-speech/plan.md` Stage 3 follow-up)
-        -- the interrupt-only counterpart to `push_speech`: no text, no
+        """`POST /stop` -- the interrupt-only counterpart to `push_speech`: no text, no
         `urgent` flag, just a bare request that reaches `audio-adapter`'s
         `AudioSink.interrupt()` directly. Unlike `push_speech`, this never
         synthesizes or delivers any audio -- it exists specifically for
@@ -149,15 +143,14 @@ class AudioAdapterClient:
         self, modes: frozenset[str] | None = None
     ) -> tuple[list[dict[str, Any]], str | None]:
         """`GET /transcripts/poll` -> drains `audio-adapter`'s recognised-
-        speech queue (`audio-adapter/src/transcript_queue.py`,
-        `plans/inbound-speech/plan.md` Stage 3), returning every pending
+        speech queue (`audio-adapter/src/transcript_queue.py`), returning
+        every pending
         transcript as a list of dicts (`transcript_queue.TranscriptEvent.
         to_dict`, i.e. `{"transcript", "confidence", "token", "match_ratio",
         "verb_anchored", "ambiguous", "t_wall", "slots", "correlation_id"}`),
-        oldest first, plus the `X-Rules-Version` header's value (`[[BL-17]]`
-        D2) -- `None` when the header is absent (every adapter before this
-        plan, or one that has not yet had a successful `put_rules` call,
-        e.g. right after its own restart). Returns `([], ...)` when nothing
+        oldest first, plus the `X-Rules-Version` header's value -- `None`
+        when the header is absent (an adapter that has not yet had a
+        successful `put_rules` call, e.g. right after its own restart). Returns `([], ...)` when nothing
         is pending -- see the module docstring for why `[]`, not `None`.
         Raises `AudioAdapterError` on any transport/parse failure, same as
         `push_speech`.
@@ -166,7 +159,7 @@ class AudioAdapterClient:
         `?modes=a,b` (sorted; `?modes=` when empty, which tells the adapter
         "in no mode" rather than "not reporting") so audio-adapter fits its
         whisper prompt to what Petrovich is doing now. `None` leaves the
-        query off, as before; an older adapter ignores it either way."""
+        query off; an older adapter ignores it either way."""
         url = f"{self.base_url}/transcripts/poll"
         if modes is not None:
             url += "?" + urllib.parse.urlencode(
@@ -192,10 +185,8 @@ class AudioAdapterClient:
         self, version: str, rules: list[tuple[str, tuple[str, ...], str]]
     ) -> PutRulesResult:
         """`PUT /rules` (`{"version": version, "rules": [{"id", "patterns",
-        "category"}, ...]}`, D1/D2; `category` added D16/Stage 3b;
-        `pattern` -> `patterns` D21/D25, `[[BL-17]]` multi-pattern stage,
-        deliberately not kept backward-compatible -- see `RuleSet.
-        ids_and_pattern_lists`'s own docstring and plan D25) -- pushes
+        "category"}, ...]}`; `patterns` is always a list -- see `RuleSet.
+        ids_and_pattern_lists`'s own docstring) -- pushes
         the full `(id, patterns, category)` set this process currently
         has loaded. `rules` is unordered; `audio-adapter` sorts as needed
         for its own collision check. Raises `AudioAdapterError` on any
@@ -274,17 +265,17 @@ class AudioAdapterClient:
 class PutRulesResult:
     """`PUT /rules`'s own response, parsed. `rejected` is `(id, reason)`
     pairs -- a rule the adapter would not accept (bad grammar, unknown
-    slot type, a collision check hit, D9)."""
+    slot type, a collision check hit)."""
 
     version: str
     accepted: tuple[str, ...]
     rejected: tuple[tuple[str, str], ...]
-    #: `[[BL-B166]]` -- a word a rule lets follow a numeric slot that
+    #: A word a rule lets follow a numeric slot that
     #: itself sounds like a digit (`rule_patterns.digit_hazards`). The rule
     #: still loads; this only tells the author. Absent from an older
     #: adapter, so empty by default.
     warnings: tuple[str, ...] = ()
-    #: `[[BL-B130]]` -- words whisper will still cut from the front of its
+    #: Words whisper will still cut from the front of its
     #: prompt after the adapter fitted it (the rule set's words do not fit
     #: whisper's 224-token prompt budget). Non-empty is a rule-file
     #: failure, reported loudly. Absent from an older adapter, so empty by

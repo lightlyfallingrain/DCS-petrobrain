@@ -1,6 +1,5 @@
-"""HTTP client for mission-interpreter's MI service (`plans/
-bl15-mission-start/plan-stage2.md` Stages 5-6, port 7802 per `service/
-server.py`'s `DEFAULT_PORT`). `MissionInterpreterClient` mirrors `belief.
+"""HTTP client for mission-interpreter's MI service (port 7802 per
+`service/server.py`'s `DEFAULT_PORT`). `MissionInterpreterClient` mirrors `belief.
 brain_client.BrainLayerClient`'s shape -- stdlib `urllib.request`, a
 background worker thread per concern, never blocking the poll thread --
 with one structural difference: `BrainLayerClient` has exactly one slot
@@ -18,10 +17,7 @@ an HTTP seam against a sibling subproject's service, same posture as
 import of anything under `mission-interpreter/`.
 
 **Every float that crosses this wire is `math.isfinite`-checked at the
-parse** (root `CLAUDE.md`, "Sane values, always" / the tuning section's
-boundary rule, and `.claude/agent-memory/reviewer/feedback_route_read_
-missing_isfinite_check.md`'s own lesson from this same plan's Stage 1-3
-pass): `json.loads` accepts the non-standard `NaN`/`Infinity` tokens, and
+parse** (simulated values stay finite and plausible): `json.loads` accepts the non-standard `NaN`/`Infinity` tokens, and
 MI's own server-side check (`runtime.route_read.read_route`) is a
 *different process* on the LAN, not a guarantee this client may skip --
 `_parse_plain_route` below rejects a non-finite `x`/`y` the moment it is
@@ -100,7 +96,7 @@ class ClientResults:
 
     route: RouteResultInput | None = None
     status: StatusResultInput | None = None
-    #: BL-B12: the newest areas result (highest revision) this interval.
+    #: The newest areas result (highest revision) this interval.
     areas: AreasResultInput | None = None
 
 
@@ -215,13 +211,13 @@ class MissionInterpreterClient:
             worker.start()
 
     def fetch_areas(self, key: str, since: int) -> None:
-        """BL-B12: fetch the pilot's areas for `key` newer than revision
+        """Fetch the pilot's areas for `key` newer than revision
         `since` on a short-lived thread; a no-op while one is in flight.
         Never blocks."""
         self._start_areas(key, since, airborne=False)
 
     def mark_airborne(self, key: str, since: int) -> None:
-        """BL-B12 lift-off: tell MI `key` is airborne (the questions box
+        """Lift-off: tell MI `key` is airborne (the questions box
         locks), then fetch the areas one last time. Never blocks."""
         self._start_areas(key, since, airborne=True)
 
@@ -280,7 +276,7 @@ class MissionInterpreterClient:
             self._results.append(item)
 
     def _fetch_route(self, key: str) -> None:
-        """MI-B14: tell MI the mission started (`POST /missions/{key}/
+        """Tell MI the mission started (`POST /missions/{key}/
         start`) on every start, so its current mission is always set; the
         `.miz` goes over the LAN (`PUT`) only when MI answers that it does
         not have it."""
@@ -456,7 +452,7 @@ class MissionInterpreterClient:
         self._post_empty(f"/readings/{urllib.parse.quote(key)}/full")
 
     def _fetch_areas(self, key: str, since: int, airborne: bool) -> None:
-        """BL-B12: optionally tell MI the key is airborne first (so the
+        """Optionally tell MI the key is airborne first (so the
         last fetch sees the last Send), then `GET .../edits/areas?since=`
         and deposit the parsed picture when it changed. Failures are
         logged; the next poll asks again."""
