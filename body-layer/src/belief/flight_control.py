@@ -1,46 +1,36 @@
-"""BL-16 mode 1 -- Petrovich flies on the raw cyclic/collective/pedal
-axes while the controls are unparked (`plans/flight-control/plan.md`,
-"Revised 2026-11-18 -- mode 1 (unparked, raw axes) re-cut"), Stage M1
-(the seam and handover; the control law itself is Stage M2 -- `Export.
-lua`'s own `flight_control.lua` module docstring has the full account of
-what M1 ships).
+"""Mode 1 -- Petrovich flies on the raw cyclic/collective/pedal axes while
+the controls are unparked. The control law itself lives in `Export.lua`
+(its own flight-control modules); this module is the body-layer side of the
+seam.
 
-`FlightControlState` carries the handover phase (`PILOT`/`TAKING`/
-`ACTIVE`/`OVERLAY` -- Decision 24's "Petrovich has the controls is one
-state across park and unpark", named for what the *player* experiences
-rather than mirroring Lua's own `fc_mode` enum one-for-one: `OVERLAY`
-covers both "mode 2 is flying while mode 1 stays armed" and "mode 1 was
-never engaged at all and mode 2 just took a park", which Lua's own
-`armed`/`off` split does not need to distinguish but body-layer's own
-"who has the controls" question does) and read-only mirrors of `Export.
-lua`'s own per-frame status. Single construction site, `advance_flight_
-control_state` (`replace()` never constructs fresh) -- same shape
-`belief.ai_pilot_wheel.ParkedFlightState`/`advance_parked_flight_state`
-already use.
+`FlightControlState` is a read-only mirror of `Export.lua`'s own per-frame
+`flight_control` status: measured telemetry, handover diagnostics, the
+tolerance bands and the slip-ball readout. Single construction site,
+`advance_flight_control_state` (`replace()` never constructs fresh) -- the
+same shape `belief.ai_pilot_wheel.ParkedFlightState`/
+`advance_parked_flight_state` use. The mode authority ("who has the
+controls", one state across park and unpark) is
+`belief.flight_authority.FlightAuthorityState.fd_mode`, derived in Lua.
 
 `take_controls`/`release_controls` are the two handover actions, as pure
-functions (root `CLAUDE.md`, "Behaviour as actions and params").
-**BL-16 Stage 3** (`plans/flight-desired-state/plan.md`, section 5):
-they are now request *builders* with no `FlightControlState` parameter
-at all -- there is no more `phase` to transition, and the voice-take's
-own confirm/timeout handshake (what `decide_flight_control` used to own)
-moves to `belief.flight_authority`'s ack-matching against `fd_acks`
-(one numbered channel now carries both handover kinds).
-`belief.crew_console.CrewConsole.take_controls`/`release_controls` are
-the rule-callable wrappers that supply the live context (`has_controls`/
+request *builders* with no `FlightControlState` parameter (root
+`CLAUDE.md`, "Behaviour as actions and params"). The voice-take's own
+confirm/timeout handshake is `belief.flight_authority`'s ack-matching
+against `fd_acks` (one numbered channel carries both handover kinds).
+`belief.crew_console.CrewConsole.take_controls`/`release_controls` are the
+rule-callable wrappers that supply the live context (`has_controls`/
 `on_ground`/IAS/attack-run) these functions need and queue the resulting
 wire request (`CrewConsole.flight_control_transition`).
 
-**Mode-1 goal actions (`increment_heading`/`set_heading`/... Decision
-21's table) are NOT pure functions here** -- unlike mode 2's
-`AiPilotWheelGoal`/rotation mechanism, mode 1's wire carries every goal
-field in one message with no shared physical button to arbitrate over
-(no rotation needed), so each `CrewConsole.axes_*` method builds its own
-`FlightControlGoalRequest` directly and the one-shot field it sets is
-applied by `body.py`'s `_apply_flight_control` exactly the way `ai_
-pilot_goal_transition` already is. `clamp_altitude`/`clamp_speed` below
-are the one piece of that shared logic worth a pure function (the floor/
-ceiling clamps every altitude/speed action needs identically)."""
+**Mode-1 goal actions (`increment_heading`/`set_heading`/...) are NOT pure
+functions here** -- unlike mode 2's `AiPilotWheelGoal`/rotation mechanism,
+mode 1's wire carries every goal field in one message with no shared
+physical button to arbitrate over (no rotation needed), so each
+`CrewConsole.axes_*` method builds its own `FlightControlGoalRequest`
+directly and the one-shot field it sets is applied by `body.py`'s
+`_apply_flight_requests`. `clamp_altitude`/`clamp_speed` below are the one
+piece of that shared logic worth a pure function (the clamps every
+altitude/speed action needs identically)."""
 
 from __future__ import annotations
 
@@ -54,8 +44,8 @@ from aircraft_client import AircraftLayerClient
 AltitudeRef = Literal["agl", "baro"]
 
 #: At takeover, |bank| under this holds heading; at or above it, the
-#: turn in progress continues (Decision 1 REVISED/24, user A2: "heading.
-#: Let's say <5 deg bank gets level flight"). Sent to `Export.lua` in
+#: turn in progress continues (user's rule: "<5 deg bank gets level
+#: flight"). Sent to `Export.lua` in
 #: every message's `limits` -- it is the one value the takeover-mode
 #: snapshot needs, computed there rather than here (the live bank angle
 #: at the instant of take is a Lua-side read, not a body-layer one).
@@ -69,13 +59,9 @@ TAKEOVER_LEVEL_BANK_DEG: Final[float] = tuning.real(
 
 #: The one effective floor mode 1 holds above bare ground, lowered only
 #: by an AGL height the pilot explicitly commanded (the AGL goal itself,
-#: when it is lower -- `Export.lua`'s own `flight_control.lua`) --
-#: `plans/flight-lift-vector/plan.md`'s "M3 amendment", section A. **Raised
-#: 40 -> 50 (M3)**: the old 40 m value only ever clamped a *spoken* AGL
-#: height at the unpark seed (M3's own "What reading the code turned
-#: up" finding 1: no ordinary-flight floor existed in the law at all);
-#: this is the user's own "one floor is better, use 50 m", replacing
-#: both the old 40 m clamp and LV-2's separate `break_floor_agl_m`.
+#: when it is lower -- `Export.lua`'s own `flight_control.lua`). User's
+#: rule: "one floor is better, use 50 m" -- a single ordinary-flight floor,
+#: no separate break floor.
 FLOOR_AGL_M: Final[float] = tuning.real(
     "belief.flight_control.FLOOR_AGL_M",
     50.0,
@@ -84,22 +70,18 @@ FLOOR_AGL_M: Final[float] = tuning.real(
     status="agreed-guess",
 )
 
-#: BL-16 lift-vector law, Stage LV-1 (`plans/flight-lift-vector/
-#: plan.md`, U1/U8): `MIN_IAS_KMH` is removed entirely, not lowered --
-#: the 80 km/h takeover refusal/self-release and every commanded-speed
-#: floor are gone (the user's own informed choice, Q1 verbatim: "remove
-#: the limit. Any speed. What does not work, I will bring back and we
-#: fix"). What protects low speed now is `Export.lua`'s own gain
-#: schedule (`flight_profile.lua`'s `schedule_gain_min`), not a wire
-#: value this module ever sent.
+#: No minimum IAS: there is no takeover refusal/self-release on low speed
+#: and no commanded-speed floor (user's rule: "Any speed. What does not
+#: work, I will bring back and we fix"). What protects low speed is
+#: `Export.lua`'s own gain schedule (`flight_profile.lua`'s
+#: `schedule_gain_min`), not a wire value.
 
 #: The ceiling `set_speed`/`step_speed`/`set_speed_max` clamp to -- mode
 #: 2's own Q5 ceiling (280 km/h), reused as a judgement call the same way
 #: `belief.ai_pilot_wheel.AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M`'s docstring
 #: already reuses a mode-2 figure elsewhere. Declared fresh here (not
-#: imported from a mode-2 module) since that module never declared it
-#: either (the plan's own "P4 is unbuilt... mode 1 declares its own
-#: constants with those defaults" instruction).
+#: imported from a mode-2 module) since that module does not declare it
+#: either.
 MAX_IAS_KMH: Final[float] = tuning.real(
     "belief.flight_control.MAX_IAS_KMH",
     280.0,
@@ -108,13 +90,12 @@ MAX_IAS_KMH: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: M2's own bank for a commanded continuous turn ("turn left/right")
+#: The bank for a commanded continuous turn ("turn left/right")
 #: and for the heading channel's own rate-limit while converging to a
 #: spoken heading -- `Export.lua`'s `law_turn_rate_at_bank(this, V_t)`
 #: is the turn rate either channel's shaper rate-limits to. 20 deg is
-#: the M0-A reference manoeuvre's own bank ("20° bank turns both
-#: ways"), reused as a judgement call rather than measured for this
-#: purpose specifically.
+#: the reference manoeuvre's own bank ("20° bank turns both ways"),
+#: reused as a judgement call rather than measured for this purpose.
 MAX_TURN_BANK_DEG: Final[float] = tuning.real(
     "belief.flight_control.MAX_TURN_BANK_DEG",
     20.0,
@@ -123,32 +104,28 @@ MAX_TURN_BANK_DEG: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: BL-16 lift-vector law, M3 (`plans/flight-lift-vector/plan.md`,
-#: section C): `MAX_CLIMB_VS_MPS` is removed entirely, not widened --
-#: "no number limit, limit comes from available power" (the user's own
-#: words). A power governor inside `Export.lua`'s law replaces it
+#: No climb-rate limit (user's rule: "no number limit, limit comes from
+#: available power"). A power governor inside `Export.lua`'s law bounds it
 #: (`w_ref_lead_max_mps`, a `flight_profile.lua` loop constant, never
-#: wire-carried); Decision 31's VRS guard (below 50 km/h) is unaffected
-#: and stays wire-carried below.
+#: wire-carried); the VRS guard (below 50 km/h) is wire-carried below.
 
-#: A9's tolerance band for the speed channel: what "good enough" means
-#: as a fraction of the commanded IAS, used by `Export.lua` only for
-#: the status feed's `in_band_speed` and (M4) the settle test before a
-#: Trimmer press -- never a deadband (Decision 18).
+#: Tolerance band for the speed channel: what "good enough" means as a
+#: fraction of the commanded IAS, used by `Export.lua` only for the status
+#: feed's `in_band_speed` and the settle test before a Trimmer press --
+#: never a deadband.
 SPEED_BAND_FRAC: Final[float] = tuning.fraction(
     "belief.flight_control.SPEED_BAND_FRAC", 0.10, status="judgement"
 )
-#: A9's tolerance band for the altitude channel, as a fraction of the
+#: Tolerance band for the altitude channel, as a fraction of the
 #: commanded altitude -- see `ALT_BAND_MIN_M` for the floor that
 #: applies alongside it at low altitude. Status-feed only, never a
-#: deadband (Decision 18).
+#: deadband.
 ALT_BAND_FRAC: Final[float] = tuning.fraction(
     "belief.flight_control.ALT_BAND_FRAC", 0.10, status="judgement"
 )
 #: The floor `ALT_BAND_FRAC` is clamped above, so a low-altitude hold
-#: is not held to an unrealistically tight absolute band (the plan's
-#: own example: "so 50 m AGL is not held to ±5 m" -- 10 m clears that
-#: bar, 5 m would not).
+#: is not held to an unrealistically tight absolute band (50 m AGL is not
+#: held to ±5 m -- 10 m clears that bar, 5 m would not).
 ALT_BAND_MIN_M: Final[float] = tuning.real(
     "belief.flight_control.ALT_BAND_MIN_M",
     10.0,
@@ -156,14 +133,13 @@ ALT_BAND_MIN_M: Final[float] = tuning.real(
     hi=50.0,
     status="judgement",
 )
-#: A9's tolerance band for the turn-rate channel, as a fraction of the
-#: commanded turn rate. Not yet read by any body-layer action (A9:
-#: the bands feed only the status field and M4's settle test).
+#: Tolerance band for the turn-rate channel, as a fraction of the
+#: commanded turn rate. Not read by any body-layer action (the bands feed
+#: only the status field and the settle test).
 TURN_RATE_BAND_FRAC: Final[float] = tuning.fraction(
     "belief.flight_control.TURN_RATE_BAND_FRAC", 0.10, status="judgement"
 )
-#: No natural "10%" reading for a heading (D-c) -- 5° is the plan's own
-#: recommended default.
+#: No natural "10%" reading for a heading -- 5° is a judgement default.
 HEADING_BAND_DEG: Final[float] = tuning.real(
     "belief.flight_control.HEADING_BAND_DEG",
     5.0,
@@ -172,16 +148,15 @@ HEADING_BAND_DEG: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: U10's lease: Lua takes at an unpark only if body-layer has re-sent
+#: The lease: Lua takes at an unpark only if body-layer has re-sent
 #: `arm` within this many seconds (a safety margin; keep it at or below
 #: 10 s, the ceiling `Export.lua` and the HTTP layer also enforce, or the
 #: whole flight-control message is rejected at the wire). About three
 #: missed ~1 Hz polls, closing the park-then-unpark escape route a
 #: same-frame unpark take would otherwise remove from a dead Petrobrain
-#: (Decision 2 stands for an *active* mode 1; this is what keeps the
-#: *armed* escape open). `hi` is deliberately narrower than this constant's own old range
-#: (security-m1-m2.md Finding B, change-request round): this value is
-#: itself a safety margin, not an ordinary flight-behaviour knob, and
+#: (this is what keeps the *armed* escape open). `hi` is deliberately
+#: narrow: this value is itself a safety margin, not an ordinary
+#: flight-behaviour knob, and
 #: must stay at or below `Export.lua`'s own `FC_LIMIT_BOUNDS.arm_
 #: lease_s` and the HTTP layer's `_FLIGHT_CONTROL_LIMITS_BOUNDS` (both
 #: 10.0) -- a user override above either would be silently rejected
@@ -195,8 +170,7 @@ ARM_LEASE_S: Final[float] = tuning.real(
 )
 
 #: "Slow down"/"speed up"'s own step size -- judgement call; mode 2's
-#: wheel step is ~50 km/h, this is the one the plan's own "Behaviour
-#: constants" table flags to revisit after Flight M-A.
+#: wheel step is ~50 km/h. Revisit after flight.
 SPEED_STEP_KMH: Final[float] = tuning.real(
     "belief.flight_control.SPEED_STEP_KMH",
     20.0,
@@ -212,11 +186,9 @@ SPEED_STEP_KMH: Final[float] = tuning.real(
 #: (`test_handover_ack_timeout_exceeds_accept_window_with_margin` pins
 #: the inequality). Judgement call -- this one bounds a network round
 #: trip (voice command -> HTTP POST -> the next `GET /flight_desired/
-#: latest` poll). Raised 2.0 to 3.0, BL-16 Stage 3 (`plans/
-#: flight-desired-state/plan.md`, section 3a): it now bounds two
-#: body-layer polls (the request is applied within one Lua frame, but
-#: is only read back on body-layer's next ~1 Hz poll after that,
-#: occasionally two) rather than one take.
+#: latest` poll). 3.0 bounds two body-layer polls: the request is applied
+#: within one Lua frame, but is only read back on body-layer's next ~1 Hz
+#: poll after that, occasionally two.
 HANDOVER_ACK_TIMEOUT_S: Final[float] = tuning.real(
     "belief.flight_control.HANDOVER_ACK_TIMEOUT_S",
     3.0,
@@ -225,28 +197,24 @@ HANDOVER_ACK_TIMEOUT_S: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: Decision 30 -- at or above this IAS, the same collective-rate guard
-#: caps a further increase, to stay clear of retreating blade stall.
-#: Originally the user's own agreed-guess number ("near or over
-#: 250 km/h"); **corrected 2026-11-27** after the sixth re-fly ("Above
-#: 230 km/h it forbids any collective increase" -> "no, that's well
-#: within operating range", `docs/acceptance/2026-11-27-sortie-
-#: feedback.md`). Re-based on the DCS Mi-24P V_NE table the user
-#: supplied (`aircraft-layer/research/2026-11-27-mi24p-rotor-engine-
-#: limits.md`): V_NE is altitude- and weight-dependent, but this field
+#: At or above this IAS, the same collective-rate guard caps a further
+#: increase, to stay clear of retreating blade stall. Not lower: 230 km/h
+#: is well within operating range (user's rule,
+#: `docs/acceptance/2026-11-27-sortie-feedback.md`). Based on the DCS
+#: Mi-24P V_NE table (`aircraft-layer/research/2026-11-27-mi24p-rotor-
+#: engine-limits.md`): V_NE is altitude- and weight-dependent, but this field
 #: is a single number sent once as part of `flight_control_limits()`,
 #: with no altitude/weight channel of its own. Set flat to 335 km/h --
 #: the normal-weight (<= 11 200 kg) V_NE up to 1 000 m barometric --
 #: rather than plumbing altitude through this wire field: Petrovich's
-#: operating band is 50-800 m AGL normal, 1-2 km rare
-#: (`project_operating_altitude_envelope` memory), which the 335 figure
+#: operating band is 50-800 m AGL normal, 1-2 km rare, which the 335 figure
 #: covers exactly at the low end and still only overstates by 15 km/h
 #: at the top of the "rare" band (320 km/h at 1 000-2 000 m) -- a
 #: smaller error than the guard's own 20 km/h margin already carries.
 #: Weight is unknown to this module, so the normal-weight column is
 #: used unconditionally (a heavier aircraft's true V_NE is lower; this
 #: guard would not catch that case, same posture as every other
-#: feedback-only guard in this Decision-30 batch).
+#: feedback-only guard).
 RETREATING_BLADE_STALL_IAS_KMH: Final[float] = tuning.real(
     "belief.flight_control.RETREATING_BLADE_STALL_IAS_KMH",
     335.0,
@@ -255,9 +223,8 @@ RETREATING_BLADE_STALL_IAS_KMH: Final[float] = tuning.real(
     status="derived",
 )
 
-#: Decision 31 -- below this IAS, vortex ring state risk caps the
-#: descent rate (every mode-1 state, not only a break). The user's own
-#: number: "helicopters are prone to Vortex Ring State at slow speeds.
+#: Below this IAS, vortex ring state risk caps the descent rate (every
+#: mode-1 state, not only a break). The user's number: "helicopters are prone to Vortex Ring State at slow speeds.
 #: When speed is < 50 km/h, limit descent rate..."
 VRS_IAS_THRESHOLD_KMH: Final[float] = tuning.real(
     "belief.flight_control.VRS_IAS_THRESHOLD_KMH",
@@ -267,9 +234,8 @@ VRS_IAS_THRESHOLD_KMH: Final[float] = tuning.real(
     status="agreed-guess",
 )
 
-#: Decision 31's own descent-rate ceiling below `VRS_IAS_THRESHOLD_KMH`.
-#: The user's own number, explicitly "configurable": "limit descent
-#: rate to 4 m/s."
+#: The descent-rate ceiling below `VRS_IAS_THRESHOLD_KMH`. The user's
+#: number, explicitly "configurable": "limit descent rate to 4 m/s."
 VRS_MAX_DESCENT_MPS: Final[float] = tuning.real(
     "belief.flight_control.VRS_MAX_DESCENT_MPS",
     4.0,
@@ -279,12 +245,9 @@ VRS_MAX_DESCENT_MPS: Final[float] = tuning.real(
 )
 
 #: The vortex-ring descent-rate ceiling at 0 km/h IAS, m/s: higher lets him sink faster in a slow descent or the hover; 2 rises linearly to `VRS_MAX_DESCENT_MPS` at `VRS_IAS_THRESHOLD_KMH`.
-#: Debug 2026-11-29 (sortie-3 batch, `plans/flight-lift-vector/debug-2026-11-29-s3.md`, item 3),
-#: the user's own number, verbatim: "4 m/s should be safe down to 25 km/h, 2 m/s between 0-25
-#: km/h. You can make it a gradual transition." Today's law tapered over 0-25 km/h with its own
-#: `VRS_TIGHT_IAS_KMH`; the one law tapers over 0 to `VRS_IAS_THRESHOLD_KMH` (`flight_law_one.lua`,
-#: the height plan's sink bound), so `VRS_TIGHT_IAS_KMH` went with today's law (BL-B154 Stage 8,
-#: U116).
+#: The user's number: "4 m/s should be safe down to 25 km/h, 2 m/s between 0-25 km/h. You can
+#: make it a gradual transition." The law tapers over 0 to `VRS_IAS_THRESHOLD_KMH`
+#: (`flight_law_one.lua`, the height plan's sink bound).
 VRS_TIGHT_MAX_DESCENT_MPS: Final[float] = tuning.real(
     "belief.flight_control.VRS_TIGHT_MAX_DESCENT_MPS",
     2.0,
@@ -299,12 +262,11 @@ class FlightControlGoalRequest:
     """One `set`-kind wire request's worth of fields, built by a
     `CrewConsole.axes_*` action and carried by the one-shot `flight_
     control_goal_transition` field until `body.py`'s `_apply_flight_
-    requests` sends it on the numbered `flight` channel (BL-16 Stage 3,
-    `plans/flight-desired-state/plan.md`). Every field `None` means
+    requests` sends it on the numbered `flight` channel. Every field `None` means
     "omit it" on the wire (`Export.lua`'s own "a null field means keep
     yours").
 
-    `turn_rate_deg_s` (mode-1 batch, Decision 27) is the signed rate
+    `turn_rate_deg_s` is the signed rate
     override the break actions carry alongside `heading_deg` -- never
     meaningful alone, since a rate with no heading target is nothing to
     rate-limit. `None` means "use the ordinary `max_turn_bank_deg`-
@@ -325,36 +287,28 @@ class FlightControlState:
     """Petrovich's belief about mode 1's own diagnostics -- a read-only
     mirror of `Export.lua`'s per-frame `flight_control` status line.
 
-    **BL-16 Stage 3** (`plans/flight-desired-state/plan.md`) removes
-    `phase`/`take_seq`/`pending_take_says`/`took_at_sim`/`unpark_take`/
-    `wire_seq`/`held_*`/`lua_take_seq`/`lua_last_cmd_seq` from this
-    dataclass entirely: there is no more handover phase to track here
-    (the mode authority is `belief.flight_authority.FlightAuthority
-    State.fd_mode`, derived in Lua since Stage 2) and no more per-field
-    `held_*` wire mirror (the commanded heading/altitude/speed is
-    `FlightAuthorityState`'s own desired-state fields now). The voice-
-    take confirm/timeout handshake these fields used to support moves to
-    `belief.flight_authority`'s own ack-matching against `fd_acks`
-    (`PendingTake`/`resolve_pending_take`), driven by the one numbered
-    channel rather than polling `fc_take_seq`/`fc_last_cmd_seq` here.
+    No handover phase lives here (the mode authority is
+    `belief.flight_authority.FlightAuthorityState.fd_mode`, derived in
+    Lua), and no commanded-value mirror (the commanded heading/altitude/
+    speed is `FlightAuthorityState`'s own desired-state fields). The
+    voice-take confirm/timeout handshake is `belief.flight_authority`'s
+    ack-matching against `fd_acks` (`PendingTake`/`resolve_pending_take`).
 
-    What remains is genuinely mode-1-specific and has no other home:
+    What this holds is genuinely mode-1-specific and has no other home:
     measured telemetry (`measured_heading`/`measured_altitude`/
     `measured_speed`/`measured_ground_speed`, the fallback "current"
     value `_axes_current_*` reads when `FlightAuthorityState` has
     nothing yet), the handover-diagnostics fields (`lua_mode`/`lua_
     take_origin`/`lua_release_reason`/`lua_refuse_cause`/`lua_takeover_
-    mode`), the A9 bands
-    (`in_band_*`, no consumer yet -- M4's own settle test), and the
-    slip-ball calibration readout (sortie 2026-11-20, `aircraft-layer/
-    research/2026-11-20-slip-ball-recon.md`, not yet read by any action
-    or by `K_beta`, unmeasured sign/scale)."""
+    mode`), the tolerance bands (`in_band_*`, no body-layer consumer),
+    and the slip-ball calibration readout (`aircraft-layer/research/
+    2026-11-20-slip-ball-recon.md`, not read by any action or by `K_beta`,
+    unmeasured sign/scale)."""
 
     measured_heading: float | None = None
     measured_altitude: float | None = None
     measured_speed: float | None = None
-    #: Review 2026-11-29 (`plans/flight-lift-vector/review-2026-11-29.md`, required fix 1b) --
-    #: horizontal ground speed (km/h), mirrored from `fc_est_v_g` (m/s, the estimator's own
+    #: Horizontal ground speed (km/h), mirrored from `fc_est_v_g` (m/s, the estimator's own
     #: shadow field, `aircraft-layer/src/schema/flight_control.py`), not indicated airspeed --
     #: `measured_speed` above is IAS (`measured_ias_mps * 3.6`), which diverges from ground
     #: speed under wind. `belief.flight_authority.decide_pedal_binding_speech` gates on this
@@ -375,16 +329,12 @@ class FlightControlState:
     slip_ball_pilot_raw: float | None = None
     slip_ball_operator_raw: float | None = None
     slip_ball_lo_api: float | None = None
-    #: BL-16 sortie 2026-11-20 (`docs/acceptance/
-    #: 2026-11-20-sortie-feedback.md`) -- mirrors `Export.lua`'s own
-    #: `fc_reset_epoch` echo, a diagnostic only since Stage 3 (the
-    #: staleness floor it used to help reconcile is `flight_desired`'s
-    #: own `fd_epoch`/`fd_last_seq` now).
+    #: Mirrors `Export.lua`'s own `fc_reset_epoch` echo -- a diagnostic
+    #: only (the staleness floor is `flight_desired`'s own
+    #: `fd_epoch`/`fd_last_seq`).
     lua_reset_epoch: int | None = None
-    #: Low-speed yaw authority amendment (2026-11-28,
-    #: `plans/flight-lift-vector/plan.md`, section D/E) -- mirrors
-    #: `Export.lua`'s `fc_pedal_binding`: since BL-B154 Stage 8 the one
-    #: law's speed-up for control (plan 1.25 D14-8). `belief.flight_
+    #: Low-speed yaw authority -- mirrors `Export.lua`'s
+    #: `fc_pedal_binding`, the one law's speed-up for control. `belief.flight_
     #: authority.decide_pedal_binding_speech` watches this field's own
     #: rising edge for the "Unable to maintain hover." line.
     pedal_binding: bool | None = None
@@ -429,8 +379,8 @@ def advance_flight_control_state(
     mutate, a `None` sample leaves `state` unchanged" shape `belief.
     ai_pilot_wheel.advance_parked_flight_state` already uses. Every
     field on `state` is a `lua_*`/`measured_*`/`in_band_*`/slip-ball
-    mirror now (Stage 3) -- nothing on this dataclass is body-layer's
-    own authoritative state any more."""
+    mirror -- nothing on this dataclass is body-layer's own authoritative
+    state."""
     sample = client.get_flight_control_latest()
     if sample is None:
         return state
@@ -482,19 +432,14 @@ def take_controls(
     on_ground: bool,
     attack_run_engaged: bool,
 ) -> dict[str, object]:
-    """Decision 22's `flight.take_controls` -- **BL-16 Stage 3**: a pure
-    request builder with no state of its own (the voice-take confirm/
-    timeout handshake moves to `belief.flight_authority.PendingTake`/
-    `resolve_pending_take`, driven by the numbered channel's own
-    `fd_acks` rather than a local `phase`). `overlay_flying` wins first
-    (the 2026-11-17 no-op: "'you have controls' is no-op, say nothing" --
-    not an error, `acted=False` only). The two refusals that follow
-    match in the order the plan lists them; neither is more
-    authoritative than the other, this order is simply deterministic.
-
-    **BL-16 lift-vector law, Stage LV-1 (U1/U8)**: `TOO_SLOW` is gone --
-    a take is accepted at any airspeed now, so this function no longer
-    takes a `too_slow` parameter at all.
+    """`flight.take_controls` -- a pure request builder with no state of
+    its own (the voice-take confirm/timeout handshake is
+    `belief.flight_authority.PendingTake`/`resolve_pending_take`, driven
+    by the numbered channel's own `fd_acks`). `overlay_flying` wins first
+    (user's rule: "'you have controls' is no-op, say nothing" -- not an
+    error, `acted=False` only). The two refusals that follow are in a
+    fixed order; neither is more authoritative than the other, the order
+    is simply deterministic. A take is accepted at any airspeed.
 
     On success: `{"ok": True, "acted": True}` -- the caller
     (`CrewConsole.take_controls`) queues the wire `take` request and
@@ -509,15 +454,12 @@ def take_controls(
 
 
 def release_controls(*, overlay_flying: bool, flying_axes: bool) -> dict[str, object]:
-    """Decision 22's `flight.release_controls` -- **BL-16 Stage 3**: a
-    pure request builder, `flying_axes` replacing the old `state.phase
-    in ("TAKING", "ACTIVE") or state.lua_mode in ("active", "taking")`
-    check (the caller passes `flight_authority_state.fd_mode in
-    ("taking", "m1")`, the one mode authority). `overlay_flying` (U9,
-    answered 2026-11-18: *"respond 'unable' when in AI overlay mode.
-    Don't remember, Player will handle."*) raises unable `AI_OVERLAY` --
-    nothing here is remembered; the next unpark still takes per Decision
-    24 regardless of this call. `acted=False` (silent, the player
+    """`flight.release_controls` -- a pure request builder. `flying_axes`
+    is the caller's `flight_authority_state.fd_mode in ("taking", "m1")`,
+    the one mode authority. `overlay_flying` (user's rule: *"respond
+    'unable' when in AI overlay mode. Don't remember, Player will
+    handle."*) raises unable `AI_OVERLAY` -- nothing here is remembered;
+    the next unpark still takes regardless of this call. `acted=False` (silent, the player
     already has the controls) only when `flying_axes` is already
     `False`."""
     if overlay_flying:
@@ -528,50 +470,39 @@ def release_controls(*, overlay_flying: bool, flying_axes: bool) -> dict[str, ob
 
 
 def clamp_altitude(m: float, ref: AltitudeRef) -> float:
-    """BL-16 lift-vector law, M3 (`plans/flight-lift-vector/plan.md`,
-    section A): the AGL floor clamp is gone -- "allow player to command
-    any altitude and then accept it." An AGL goal is clamped only to
-    `>= 0` (a negative height is not an altitude); the floor itself
+    """No AGL floor clamp here (user's rule: "allow player to command any
+    altitude and then accept it"). An AGL goal is clamped only to `>= 0`
+    (a negative height is not an altitude); the floor itself
     (`FLOOR_AGL_M`) is applied inside `Export.lua`'s law, against the
-    goal, never here. A barometric target passes through unclamped,
-    same as before."""
+    goal, never here. A barometric target passes through unclamped."""
     if ref == "agl" and m < 0.0:
         return 0.0
     return m
 
 
 def clamp_speed(kmh: float) -> float:
-    """Decision 21's `set_speed`/`step_speed` clamp. **BL-16 lift-vector
-    law, Stage LV-1 (U8, no floor)**: the lower bound (`MIN_IAS_KMH`) is
-    gone entirely -- `[0, MAX_IAS_KMH]` now, never a floor above the
-    commanded value."""
+    """The `set_speed`/`step_speed` clamp: `[0, MAX_IAS_KMH]`, never a
+    floor above the commanded value."""
     return max(0.0, min(MAX_IAS_KMH, kmh))
 
 
 def flight_control_limits(on_ground_agl_threshold_m: float) -> dict[str, float]:
-    """The `limits` bundle sent in every `flight_control` wire message
-    (the plan's own "Wire" section) -- `on_ground_agl_threshold_m` is
-    `belief.crew_console.ON_GROUND_AGL_THRESHOLD_M`, reused rather than
-    re-declared (plan: "reused, through `crew_console.on_ground`, for
-    the refusal"); passed in by the caller (`body.py`) rather than
-    imported here, since `belief.crew_console` imports *this* module for
-    `FlightControlState` and the reverse import would cycle. **No
-    `max_bank_deg` field any more** (F-M1, mode-1 batch: "remove the 30
-    degree limit. Set no limit for now") -- removed from the wire
-    entirely, not widened, so a stale consumer never finds a number
-    that no longer means anything. **No `min_ias_kmh` field any more
-    either** (BL-16 lift-vector law, Stage LV-1, U1/U8) -- same
-    reasoning, removed rather than widened. Nor `max_accel_mps2`,
-    `rotor_rpm_floor_pct` or `vrs_tight_ias_kmh` (BL-B154 Stage 8,
-    U116): only today's law read them."""
+    """The `limits` bundle sent in every `flight_control` wire message --
+    `on_ground_agl_threshold_m` is `belief.crew_console.
+    ON_GROUND_AGL_THRESHOLD_M`, reused rather than re-declared; passed in
+    by the caller (`body.py`) rather than imported here, since
+    `belief.crew_console` imports *this* module for `FlightControlState`
+    and the reverse import would cycle. **No bank limit and no minimum
+    IAS on the wire** (user's rule: no bank limit) -- absent, not
+    widened, so a consumer never finds a number that means nothing."""
     return {
         "takeover_level_bank_deg": TAKEOVER_LEVEL_BANK_DEG,
         "floor_agl_m": FLOOR_AGL_M,
         "max_ias_kmh": MAX_IAS_KMH,
         "on_ground_agl_threshold_m": on_ground_agl_threshold_m,
         "arm_lease_s": ARM_LEASE_S,
-        # M2 additions -- the shaper's own rate limits and A9's bands,
-        # read by `Export.lua`'s control law, never acted on here.
+        # The shaper's own rate limits and the tolerance bands, read by
+        # `Export.lua`'s control law, never acted on here.
         "max_turn_bank_deg": MAX_TURN_BANK_DEG,
         "speed_band_frac": SPEED_BAND_FRAC,
         "alt_band_frac": ALT_BAND_FRAC,
@@ -584,9 +515,8 @@ def flight_control_limits(on_ground_agl_threshold_m: float) -> dict[str, float]:
         "retreating_blade_stall_ias_kmh": RETREATING_BLADE_STALL_IAS_KMH,
         "vrs_ias_threshold_kmh": VRS_IAS_THRESHOLD_KMH,
         "vrs_max_descent_mps": VRS_MAX_DESCENT_MPS,
-        # Debug 2026-11-29 (sortie-3 batch, item 3) -- the VRS cap's
-        # ceiling at 0 km/h, read by `Export.lua`'s law, never acted on
-        # here.
+        # The VRS cap's ceiling at 0 km/h, read by `Export.lua`'s law,
+        # never acted on here.
         "vrs_tight_max_descent_mps": VRS_TIGHT_MAX_DESCENT_MPS,
     }
 

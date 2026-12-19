@@ -15,32 +15,32 @@
 # source: belief/ai_pilot_wheel.py:AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M
 AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M = 700.0
 
-# "Good enough" tolerance this module declares to mirror the *takeover-correction* loop's own closed-loop release point ("the read current altitude equals the AI's held altitude") -- a plain Lua local (`AI_PILOT_ALT_TOLERANCE_M`, `Export.lua`, renamed from `AI_PILOT_NUDGE_EPSILON_M` by the "Revised 2026-11-16" takeover revision) -- because the Architecture decision keeps all per-frame press timing in Lua.
+# "Good enough" tolerance this module declares to mirror the *takeover-correction* loop's own closed-loop release point ("the read current altitude equals the AI's held altitude") -- a plain Lua local (`AI_PILOT_ALT_TOLERANCE_M`, `Export.lua`) -- all per-frame press timing lives in Lua.
 # status: agreed-guess | range: 1.0 .. 200.0
 # source: belief/ai_pilot_wheel.py:AI_PILOT_ALTITUDE_TOLERANCE_M
 AI_PILOT_ALTITUDE_TOLERANCE_M = 20.0
 
-# The rotation fairness budget (plan, "AiPilotWheelGoal -- the new co-moving state, and the rotation rule"): when more than one of heading/altitude/speed is outstanding, `decide_ai_pilot_wheel` demotes the active parameter and promotes the next one after this many seconds, so every outstanding goal starts moving early rather than waiting for strict FIFO-to-completion.
+# The rotation fairness budget: when more than one of heading/altitude/speed is outstanding, `decide_ai_pilot_wheel` demotes the active parameter and promotes the next one after this many seconds, so every outstanding goal starts moving early rather than waiting for strict FIFO-to-completion (user's rule: "can rotate between goals... queued or interleaved").
 # status: judgement | range: 0.5 .. 30.0
 # source: belief/ai_pilot_wheel.py:AI_PILOT_GOAL_SLICE_S
 AI_PILOT_GOAL_SLICE_S = 3.0
 
-# Declared to mirror the same judgement call as mode 1's own D-c default (`plans/flight-control/plan.md`, "Series -- unparked mode"), not re-litigated here.
+# Declared to mirror the same judgement call as mode 1's own heading band default.
 # status: judgement | range: 1.0 .. 30.0
 # source: belief/ai_pilot_wheel.py:AI_PILOT_HEADING_TOLERANCE_DEG
 AI_PILOT_HEADING_TOLERANCE_DEG = 5.0
 
-# `plans/flight-control/plan.md`, "Revised 2026-11-18 -- Stages P3+P4 ready to build", "F-P9 / Q-P3-2 -- the AGL floor, answered": the user's own original 40 m figure, now read as a *drop* below the AGL recorded at the moment "align for launch" was spoken, not an absolute floor -- a shot started at 30 m AGL is legal; recovery fires once the aircraft has sunk this far below *that* starting height.
+# The user's 40 m figure, read as a *drop* below the AGL recorded at the moment "align for launch" was spoken, not an absolute floor -- a shot started at 30 m AGL is legal; recovery fires once the aircraft has sunk this far below *that* starting height.
 # status: agreed-guess | range: 5.0 .. 200.0
 # source: belief/ai_pilot_wheel.py:AI_PILOT_RECOVER_AGL_DROP_M
 AI_PILOT_RECOVER_AGL_DROP_M = 40.0
 
-# Same plan section, Q5 -- an absolute IAS ceiling (there is no "starting IAS" to measure a drop against; an overspeed is an overspeed wherever the dive started), unchanged from the original plan's own figure.
+# An absolute IAS ceiling (there is no "starting IAS" to measure a drop against; an overspeed is an overspeed wherever the dive started).
 # status: agreed-guess | range: 100.0 .. 400.0
 # source: belief/ai_pilot_wheel.py:AI_PILOT_RECOVER_IAS_CEILING_KMH
 AI_PILOT_RECOVER_IAS_CEILING_KMH = 280.0
 
-# The wheel's own discrete speed steps, km/h IAS -- corrected from the original table's `(0, 60, 120, 160, 200, 250)`: Stage P0's re-fly measured `120 -> 150 -> 200 -> 250 -> MAX`, not 160. The low end (0/60) stays the user's own unmeasured figures (flagged in the plan's Risks section).
+# The wheel's own discrete speed steps, km/h IAS -- measured `120 -> 150 -> 200 -> 250 -> MAX`.
 # status: agreed-guess
 # source: belief/ai_pilot_wheel.py:AI_PILOT_SPEED_STEPS_KMH
 AI_PILOT_SPEED_STEPS_KMH = [0, 60, 120, 150, 200, 250]
@@ -135,7 +135,7 @@ SHTURM_MAX_RANGE_M = 5000.0
 SHTURM_SPEED_MPS = 345.0
 
 [belief.attack_run]
-# `ATTACK_RUN_ELEVATION_GATE_DEG` (10.0): deliberately wide (§11: "it's there to make me aim at the correct unit, not wrong one"), so a lofted nose stays inside it.
+# `ATTACK_RUN_ELEVATION_GATE_DEG` (10.0): deliberately wide (user's rule: "it's there to make me aim at the correct unit, not wrong one"), so a lofted nose stays inside it.
 # status: agreed-guess | range: 1.0 .. 45.0
 # source: belief/attack_run.py:ATTACK_RUN_ELEVATION_GATE_DEG
 ATTACK_RUN_ELEVATION_GATE_DEG = 10.0
@@ -145,7 +145,7 @@ ATTACK_RUN_ELEVATION_GATE_DEG = 10.0
 # source: belief/attack_run.py:ATTACK_RUN_LINED_UP_AZIMUTH_DEG
 ATTACK_RUN_LINED_UP_AZIMUTH_DEG = 5.0
 
-# How stale a relative observation may be and still be trusted for tier 1 (Decision 16) -- two polls at the crew loop's `_DEFAULT_POLL_INTERVAL_S` (1.0 s), so a single missed poll does not immediately drop to silence.
+# How stale a relative observation may be and still be trusted for tier 1 -- two polls at the crew loop's `_DEFAULT_POLL_INTERVAL_S` (1.0 s), so a single missed poll does not immediately drop to silence.
 # status: judgement | range: 0.5 .. 10.0
 # source: belief/attack_run.py:ATTACK_RUN_RELATIVE_MAX_AGE_S
 ATTACK_RUN_RELATIVE_MAX_AGE_S = 2.0
@@ -220,12 +220,12 @@ LOST_THRESHOLD_S = 120.0
 POSITION_HALF_LIFE_S = 30.0
 
 [belief.effector_engine]
-# How long a run waits, per snapshot (Stage 4: once at run start, once again after each wait row), for `client.read_args` to succeed before giving up on the readback ever arriving and treating every arg as unknown -- long enough to survive a brief collector/Export.lua gap, short enough that a genuinely-down aircraft layer does not stall a sequence indefinitely.
+# How long a run waits, per snapshot (once at run start, once again after each wait row), for `client.read_args` to succeed before giving up on the readback ever arriving and treating every arg as unknown -- long enough to survive a brief collector/Export.lua gap, short enough that a genuinely-down aircraft layer does not stall a sequence indefinitely.
 # status: derived | range: 1.0 .. 30.0
 # source: belief/effector_engine.py:EFFECTOR_CONDITION_READBACK_WAIT_S
 EFFECTOR_CONDITION_READBACK_WAIT_S = 5.0
 
-# Minimum seconds between successive writes *within one trigger's own* sequence -- renamed from `belief.sight_effector.GUIDANCE_UNIT_SWITCH_DELAY_S` (D10); same value, same reasoning (the measured ~3-frame/~0.1s DCS switch-animation ramp plus margin).
+# Minimum seconds between successive writes *within one trigger's own* sequence (the measured ~3-frame/~0.1s DCS switch-animation ramp plus margin).
 # status: derived | range: 0.5 .. 5.0
 # source: belief/effector_engine.py:EFFECTOR_SEQUENCE_STEP_DELAY_S
 EFFECTOR_SEQUENCE_STEP_DELAY_S = 1.0
@@ -264,22 +264,22 @@ PEDAL_BINDING_SPEECH_MAX_KMH = 25.0
 TAKE_OVER_CAP_SAID_KMH = 5.0
 
 [belief.flight_control]
-# A9's tolerance band for the altitude channel, as a fraction of the commanded altitude -- see `ALT_BAND_MIN_M` for the floor that applies alongside it at low altitude.
+# Tolerance band for the altitude channel, as a fraction of the commanded altitude -- see `ALT_BAND_MIN_M` for the floor that applies alongside it at low altitude.
 # status: judgement
 # source: belief/flight_control.py:ALT_BAND_FRAC
 ALT_BAND_FRAC = 0.1
 
-# The floor `ALT_BAND_FRAC` is clamped above, so a low-altitude hold is not held to an unrealistically tight absolute band (the plan's own example: "so 50 m AGL is not held to ±5 m" -- 10 m clears that bar, 5 m would not).
+# The floor `ALT_BAND_FRAC` is clamped above, so a low-altitude hold is not held to an unrealistically tight absolute band (50 m AGL is not held to ±5 m -- 10 m clears that bar, 5 m would not).
 # status: judgement | range: 1.0 .. 50.0
 # source: belief/flight_control.py:ALT_BAND_MIN_M
 ALT_BAND_MIN_M = 10.0
 
-# U10's lease: Lua takes at an unpark only if body-layer has re-sent `arm` within this many seconds (a safety margin; keep it at or below 10 s, the ceiling `Export.lua` and the HTTP layer also enforce, or the whole flight-control message is rejected at the wire).
+# The lease: Lua takes at an unpark only if body-layer has re-sent `arm` within this many seconds (a safety margin; keep it at or below 10 s, the ceiling `Export.lua` and the HTTP layer also enforce, or the whole flight-control message is rejected at the wire).
 # status: judgement | range: 0.5 .. 10.0
 # source: belief/flight_control.py:ARM_LEASE_S
 ARM_LEASE_S = 3.0
 
-# The one effective floor mode 1 holds above bare ground, lowered only by an AGL height the pilot explicitly commanded (the AGL goal itself, when it is lower -- `Export.lua`'s own `flight_control.lua`) -- `plans/flight-lift-vector/plan.md`'s "M3 amendment", section A.
+# The one effective floor mode 1 holds above bare ground, lowered only by an AGL height the pilot explicitly commanded (the AGL goal itself, when it is lower -- `Export.lua`'s own `flight_control.lua`).
 # status: agreed-guess | range: 0.0 .. 500.0
 # source: belief/flight_control.py:FLOOR_AGL_M
 FLOOR_AGL_M = 50.0
@@ -289,7 +289,7 @@ FLOOR_AGL_M = 50.0
 # source: belief/flight_control.py:HANDOVER_ACK_TIMEOUT_S
 HANDOVER_ACK_TIMEOUT_S = 3.0
 
-# No natural "10%" reading for a heading (D-c) -- 5° is the plan's own recommended default.
+# No natural "10%" reading for a heading -- 5° is a judgement default.
 # status: judgement | range: 1.0 .. 30.0
 # source: belief/flight_control.py:HEADING_BAND_DEG
 HEADING_BAND_DEG = 5.0
@@ -299,42 +299,42 @@ HEADING_BAND_DEG = 5.0
 # source: belief/flight_control.py:MAX_IAS_KMH
 MAX_IAS_KMH = 280.0
 
-# M2's own bank for a commanded continuous turn ("turn left/right") and for the heading channel's own rate-limit while converging to a spoken heading -- `Export.lua`'s `law_turn_rate_at_bank(this, V_t)` is the turn rate either channel's shaper rate-limits to.
+# The bank for a commanded continuous turn ("turn left/right") and for the heading channel's own rate-limit while converging to a spoken heading -- `Export.lua`'s `law_turn_rate_at_bank(this, V_t)` is the turn rate either channel's shaper rate-limits to.
 # status: judgement | range: 5.0 .. 45.0
 # source: belief/flight_control.py:MAX_TURN_BANK_DEG
 MAX_TURN_BANK_DEG = 20.0
 
-# Decision 30 -- at or above this IAS, the same collective-rate guard caps a further increase, to stay clear of retreating blade stall.
+# At or above this IAS, the same collective-rate guard caps a further increase, to stay clear of retreating blade stall.
 # status: derived | range: 100.0 .. 400.0
 # source: belief/flight_control.py:RETREATING_BLADE_STALL_IAS_KMH
 RETREATING_BLADE_STALL_IAS_KMH = 335.0
 
-# A9's tolerance band for the speed channel: what "good enough" means as a fraction of the commanded IAS, used by `Export.lua` only for the status feed's `in_band_speed` and (M4) the settle test before a Trimmer press -- never a deadband (Decision 18).
+# Tolerance band for the speed channel: what "good enough" means as a fraction of the commanded IAS, used by `Export.lua` only for the status feed's `in_band_speed` and the settle test before a Trimmer press -- never a deadband.
 # status: judgement
 # source: belief/flight_control.py:SPEED_BAND_FRAC
 SPEED_BAND_FRAC = 0.1
 
-# "Slow down"/"speed up"'s own step size -- judgement call; mode 2's wheel step is ~50 km/h, this is the one the plan's own "Behaviour constants" table flags to revisit after Flight M-A.
+# "Slow down"/"speed up"'s own step size -- judgement call; mode 2's wheel step is ~50 km/h.
 # status: judgement | range: 1.0 .. 100.0
 # source: belief/flight_control.py:SPEED_STEP_KMH
 SPEED_STEP_KMH = 20.0
 
-# At takeover, |bank| under this holds heading; at or above it, the turn in progress continues (Decision 1 REVISED/24, user A2: "heading. Let's say <5 deg bank gets level flight").
+# At takeover, |bank| under this holds heading; at or above it, the turn in progress continues (user's rule: "<5 deg bank gets level flight").
 # status: agreed-guess | range: 0.0 .. 45.0
 # source: belief/flight_control.py:TAKEOVER_LEVEL_BANK_DEG
 TAKEOVER_LEVEL_BANK_DEG = 5.0
 
-# A9's tolerance band for the turn-rate channel, as a fraction of the commanded turn rate.
+# Tolerance band for the turn-rate channel, as a fraction of the commanded turn rate.
 # status: judgement
 # source: belief/flight_control.py:TURN_RATE_BAND_FRAC
 TURN_RATE_BAND_FRAC = 0.1
 
-# Decision 31 -- below this IAS, vortex ring state risk caps the descent rate (every mode-1 state, not only a break).
+# Below this IAS, vortex ring state risk caps the descent rate (every mode-1 state, not only a break).
 # status: agreed-guess | range: 20.0 .. 100.0
 # source: belief/flight_control.py:VRS_IAS_THRESHOLD_KMH
 VRS_IAS_THRESHOLD_KMH = 50.0
 
-# Decision 31's own descent-rate ceiling below `VRS_IAS_THRESHOLD_KMH`.
+# The descent-rate ceiling below `VRS_IAS_THRESHOLD_KMH`.
 # status: agreed-guess | range: 1.0 .. 10.0
 # source: belief/flight_control.py:VRS_MAX_DESCENT_MPS
 VRS_MAX_DESCENT_MPS = 4.0
