@@ -132,8 +132,8 @@ class ServiceProcess:
     def _kill_windows_leftovers(self, marker: str) -> None:
         """Kill a Windows `python.exe` whose command line contains `marker` (WSL only).
 
-        Insurance for X-B40's open question -- whether ending the WSL side ends the Windows process
-        when it runs without a console. Logged when it fires, so a sortie says whether it is needed.
+        Insurance: it is unverified whether ending the WSL side ends the Windows process when it
+        runs without a console. Logged when it fires, so a sortie says whether it is needed.
         """
         safe = marker.replace("'", "''")
         script = (

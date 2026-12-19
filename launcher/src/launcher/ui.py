@@ -1,8 +1,8 @@
 """The curses screen: settings, one line per service, expandable options and log.
 
-Keys (user's spec, 2026-11-17): up/down move; Space toggles an option or expands/collapses;
+Keys: up/down move; Space toggles an option or expands/collapses;
 Enter toggles a service or expands/collapses; a digit toggles service N; Ctrl-C stops everything
-and exits. Options toggle only while their service is OFF (user, 2026-11-19).
+and exits. Options toggle only while their service is OFF.
 """
 
 from __future__ import annotations
