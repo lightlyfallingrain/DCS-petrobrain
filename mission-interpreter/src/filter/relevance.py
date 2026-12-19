@@ -1,12 +1,11 @@
-"""Which other known own-side flights (`plans/mi-brief-prose/plan.md`
-Stage 3) are relevant enough to show the pilot on the brief page.
+"""Which other known own-side flights are relevant enough to show the
+pilot on the brief page.
 
-**Code owns facts; the page filters, the data doesn't** (plan
-Invariants, carried forward from alignment Finding 2): every known
+**Code owns facts; the page filters, the data doesn't**: every known
 own-side `FriendlyFlight` is kept as data regardless
 (`schema.briefing_facts._build_friendly_flights`) -- this module only
-computes the `relevant: bool` stored on it. The page (Stage 6, not built
-yet) is the one place that filters on it.
+computes the `relevant: bool` stored on it. The page
+(`schema.pilot_brief_page`) is the one place that filters on it.
 
 Four tests (`is_relevant_flight`), first match wins:
 
@@ -15,29 +14,25 @@ Four tests (`is_relevant_flight`), first match wins:
    own route carries one naming `flight_group_id` (reads
    `FriendlyWaypoint.tasks`, the same raw-task walk `schema.
    briefing_facts._parse_waypoint_tasks` already does per waypoint --
-   not a second parser; a later Follow-grouping stage can reuse the same
-   field rather than re-walking the route).
+   not a second parser).
 2. **shared destination** -- the flight's own final waypoint's place
-   name matches `own_task_place` (not resolved by this plan's own Stage
-   3 wiring -- always `None` today, see `schema.briefing_facts.
-   build_briefing_facts`; a future stage that parses the author's task
-   text for a named place can supply it without touching this function),
-   or lies within `PLAYER_BUBBLE_RADIUS_M` of ownship's own final
-   waypoint.
+   name matches `own_task_place` (no caller supplies it yet -- always
+   `None`, see `schema.briefing_facts.build_briefing_facts`; a parser for
+   a named place in the author's task text can supply it without
+   touching this function), or lies within `PLAYER_BUBBLE_RADIUS_M` of
+   ownship's own final waypoint.
 3. **operating in the area** -- any waypoint carrying an `Orbit`
    (racetrack/station-keeping) or attack task lies within
    `PLAYER_BUBBLE_RADIUS_M` of any leg of `own_route`, altitude ignored
-   entirely (explore notes, "Goal check answers", Q4: *"if something is
-   operating continuously overhead, that gets in"* -- the high-altitude
-   cut applies only to a transient pass, never to continuous operation).
+   entirely (something operating continuously overhead counts -- the
+   high-altitude cut applies only to a transient pass, never to
+   continuous operation).
 4. **low and in area** -- any waypoint both at or below
    `_LOW_ALTITUDE_CEILING_M` and within `PLAYER_BUBBLE_RADIUS_M` of any
    leg of `own_route`.
 
-**Two deviations from the plan's literal wording, flagged in the
-Implementer's report rather than resolved by the plan itself** -- both
-found by measuring the real CSAR mission's own bytes, 2026-12-08
-(`mission-interpreter/research/2026-12-08-pilot-brief-real-bytes.md`):
+**Two ground guards**, both from measuring the real CSAR mission's own
+bytes (`mission-interpreter/research/2026-12-08-pilot-brief-real-bytes.md`):
 
 - **A waypoint carrying a ground-start/landing action
   (`_GROUND_WAYPOINT_ACTIONS`: `"From Ground Area"`/`"From Parking
@@ -47,42 +42,33 @@ found by measuring the real CSAR mission's own bytes, 2026-12-08
   own-side flight based at the same field as ownship trivially passes
   "low and in area" through its own departure point alone -- ownship's
   own route starts at that field too, so the point is always within
-  `PLAYER_BUBBLE_RADIUS_M` and always at ground altitude. This is not a
-  single case: the real mission's Su-25 pair (`SU-25-30`) only reads
-  `False` overall (matching the plan's own amended table) once this
+  `PLAYER_BUBBLE_RADIUS_M` and always at ground altitude. The real
+  mission's Su-25 pair (`SU-25-30`) only reads `False` overall once this
   filter is applied -- without it, its ground-parked wp0 alone makes it
   relevant regardless of where its `AttackGroup` task actually points,
-  which both reinstates "same departure base" as a relevance signal
-  (explore notes: *"same base may launch very different flights -
-  no"*) and would make the test meaningless for any flight based at the
-  same field.
+  which would make "same departure base" a relevance signal (the same
+  base may launch very different flights) and the test meaningless for
+  any flight based at the same field.
 - **A flight whose own route never leaves the ground (fewer than two
   waypoints at all -- e.g. a group parked at the departure field for
   the whole mission with no second waypoint to even carry a ground
   action) is excluded from tests 2-4 outright**, as a second line of
-  defence for the same reason. Confirmed on the real mission's parked
-  Mi-26 (`Rotary-3`, one waypoint, ground action, 904 m from ownship's
-  own route): either fix alone makes it read `False`, matching the
-  plan's own table. The order test still applies regardless of route
-  length or waypoint action (a parked group could, in principle, still
-  carry a Follow/Escort task on ownship).
+  defence for the same reason (the real mission's parked Mi-26,
+  `Rotary-3`, one waypoint, ground action, 904 m from ownship's own
+  route). The order test still applies regardless of route length or
+  waypoint action (a parked group could, in principle, still carry a
+  Follow/Escort task on ownship).
 
-**A second, separately-flagged discrepancy the research note also
-measured and this module does not attempt to resolve**: the real
-mission's Su-33 CAP pair orbits only ~3.3 km from ownship's own route
-(well inside the bubble) while flying a real `Orbit` task, so test 3
-reads `True` under the four tests exactly as written -- the plan's own
-worked table says `False`. No guard here changes this; see the research
-note and the Implementer's report for both discrepancies, and this
-module's own test file for a test that documents the measured (not the
-plan's claimed) outcome.
+**Measured, not guarded**: the real mission's Su-33 CAP pair orbits only
+~3.3 km from ownship's own route (well inside the bubble) while flying a
+real `Orbit` task, so test 3 reads `True`. This module's own test file
+documents that measured outcome.
 
 Module independence: `PLAYER_BUBBLE_RADIUS_M` is copied from body-layer's
-`perception.association.PLAYER_BUBBLE_RADIUS_M` (10000.0 m, checked
-2026-12-08) rather than imported (root `CLAUDE.md`, "Module
-independence") -- pinned by this module's own test file and mirrored in
+`perception.association.PLAYER_BUBBLE_RADIUS_M` (10000.0 m) rather than
+imported -- pinned by this module's own test file and mirrored in
 body-layer's own test suite, the same posture `filter.type_prior`'s
-`op_class` copy already established (U2)."""
+`op_class` copy uses."""
 
 from __future__ import annotations
 
@@ -93,21 +79,17 @@ if TYPE_CHECKING:
     from schema.briefing_facts import FriendlyWaypoint
 
 #: Copied literally from body-layer's `perception.association.
-#: PLAYER_BUBBLE_RADIUS_M` -- checked 2026-12-08. Not imported (module
-#: independence, root `CLAUDE.md`). Pinned against that value by this
+#: PLAYER_BUBBLE_RADIUS_M`. Not imported (module independence). Pinned against that value by this
 #: module's own test file and mirrored in body-layer's own test suite
 #: (`test_relevance_radius_pin.py`) -- keep both literals identical.
 PLAYER_BUBBLE_RADIUS_M: Final[float] = 10000.0
 
 #: First cut, not copied from any body-layer constant -- none answers
 #: "low" for a relevance *filter* (as opposed to a flight-control concept
-#: like `HELI_SURFACE_AGL_MAX_M`/`FLOOR_AGL_M`). Plan's U3: 800 m, source
-#: `project_operating_altitude_envelope` agent memory's own figure for
-#: normal low-level Mi-24P operations (root `CLAUDE.md`, "Sane values,
-#: always" -- every new numeric boundary names its source). Compared
+#: like `HELI_SURFACE_AGL_MAX_M`/`FLOOR_AGL_M`). 800 m: the top of the
+#: normal low-level Mi-24P operating envelope (50-800 m AGL). Compared
 #: against whatever `FriendlyWaypoint.altitude_m` already is, which is
-#: not guaranteed to be AGL (plan's own Risks section) -- not converted
-#: here.
+#: not guaranteed to be AGL -- not converted here.
 _LOW_ALTITUDE_CEILING_M: Final[float] = 800.0
 
 #: `route.points[*].task.params.tasks[*]` ids that name another group as
@@ -116,7 +98,7 @@ _ORDER_TASK_IDS: Final[frozenset[str]] = frozenset({"Follow", "Escort"})
 
 #: Attack-task ids an own-side flight's waypoint can carry -- real-bytes-
 #: confirmed shape is `AttackGroup` (CSAR's Su-25 pair, research note);
-#: the rest are the plan's own documented list, same closed-vocabulary
+#: the rest are DCS's documented attack tasks, same closed-vocabulary
 #: posture.
 _ATTACK_TASK_IDS: Final[frozenset[str]] = frozenset(
     {
@@ -136,7 +118,7 @@ _OPERATING_TASK_IDS: Final[frozenset[str]] = _ATTACK_TASK_IDS | {"Orbit"}
 #: not "operating" anywhere -- real-bytes-confirmed (`mission-interpreter/
 #: research/2026-12-08-pilot-brief-real-bytes.md`): `"From Ground Area"`
 #: (`TakeOffGround`), `"From Parking Area"` (`TakeOffParking`), and
-#: `"Landing"` (`Land`). See module docstring's "Deviation" note -- tests
+#: `"Landing"` (`Land`). See module docstring's ground guards -- tests
 #: 3/4 only; the order and shared-destination tests have their own
 #: reason to look at exactly this waypoint.
 _GROUND_WAYPOINT_ACTIONS: Final[frozenset[str]] = frozenset(
@@ -145,11 +127,10 @@ _GROUND_WAYPOINT_ACTIONS: Final[frozenset[str]] = frozenset(
 
 
 def _finite_point(x: float, y: float) -> tuple[float, float] | None:
-    """`(x, y)` or `None` if either coordinate is not finite -- "Sane
-    values, always" (root `CLAUDE.md`): a malformed waypoint coordinate
-    is excluded from every geometry test rather than treated as "near"
-    or "far" by a guess, mirroring `schema.territory._finite_float`'s
-    established pattern (plan Invariants)."""
+    """`(x, y)` or `None` if either coordinate is not finite: a malformed
+    waypoint coordinate is excluded from every geometry test rather than
+    treated as "near" or "far" by a guess, mirroring
+    `schema.territory._finite_float`'s pattern."""
     if not (math.isfinite(x) and math.isfinite(y)):
         return None
     return (x, y)
@@ -212,9 +193,8 @@ def named_in_order(
     `Escort` task naming `own_group_id`, or `own_route` carries one
     naming `flight_group_id` -- either direction. Public (not `_`-
     prefixed): `schema.briefing_facts` reuses this exact test to fold a
-    flight that orders *ownship* specifically into the Flight line
-    (2026-12-08 brief-page feedback, item 3) rather than re-walking the
-    route a second time."""
+    flight that orders *ownship* specifically into the Flight line rather
+    than re-walking the route a second time."""
     for waypoint in flight_waypoints:
         for task in waypoint.tasks:
             if task.id in _ORDER_TASK_IDS and task.group_id == own_group_id:
@@ -292,12 +272,11 @@ def _low_and_in_area(
 def is_point_relevant_to_route(
     x: float, y: float, own_route: tuple[FriendlyWaypoint, ...]
 ) -> bool:
-    """Whether the point `(x, y)` (a friendly ground group's position,
-    `plans/mi-brief-prose/plan.md` Stage 4/E10) lies within
-    `PLAYER_BUBBLE_RADIUS_M` of any leg of `own_route` -- the same
-    proximity test `_shares_destination`/`_operates_in_area` already use
+    """Whether the point `(x, y)` (a friendly ground group's position)
+    lies within `PLAYER_BUBBLE_RADIUS_M` of any leg of `own_route` -- the
+    same proximity test `_shares_destination`/`_operates_in_area` use
     internally for a flight's own waypoints, exposed here rather than
-    duplicated (plan: "the same geometry helper Stage 3 uses")."""
+    duplicated."""
     point = _finite_point(x, y)
     if point is None:
         return False

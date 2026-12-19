@@ -1,13 +1,12 @@
-"""Model-free route read (`plans/bl15-mission-start/plan-stage2.md`,
-Implementation Plan Stage 1): parse a `.miz` -> `filter_crew_available` ->
+"""Model-free route read: parse a `.miz` -> `filter_crew_available` ->
 resolve the ownship group (`schema.build.find_ownship`, the exact same
 resolver `schema.build._build_ownship` uses -- not a second one) -> the
 resolved group's route as compact points (`place_name` always `None`,
-since nothing here calls the world model) -> the start kind (U2).
+since nothing here calls the world model) -> the start kind.
 
 No model, no world-model call, no HTTP -- a pure library function over a
-path, seconds not minutes (the plan's Stage 2 wires this into the MI
-service's synchronous `PUT /missions/{key}` handler). "Video game add-on"
+path, seconds not minutes (the MI service's synchronous
+`PUT /missions/{key}` handler calls it). "Video game add-on"
 context: this reads a DCS World mission file for the simulated Mi-24P
 crew; nothing here touches real hardware.
 """
@@ -31,20 +30,18 @@ logger = logging.getLogger(__name__)
 StartKind = Literal["cold", "hot", "air"]
 
 #: Real-bytes-confirmed cold-spawn point types (engines off, on the
-#: ground -- decision 8 / U2). See `mission-interpreter/research/
+#: ground). See `mission-interpreter/research/
 #: 2026-09-12-miz-validation-against-real-sample.md`.
 _COLD_TYPES = frozenset({"TakeOffParking", "TakeOffGround"})
 
 #: pydcs-documented hot-spawn point types (engines running, on the ground
-#: or runway) -- not yet real-bytes-confirmed against a sample at this
-#: plan's writing; Stage 0's hot-start probe mission is expected to
-#: confirm them (plan's "Cold start (U2)" section).
+#: or runway) -- not real-bytes-confirmed against a sample.
 _HOT_TYPES = frozenset({"TakeOffParkingHot", "TakeOffGroundHot", "TakeOff"})
 
 #: The one other real-bytes-confirmed first-point type -- an air start.
 #: Anything else is *also* treated as an air start (never cold), but is
 #: logged, since it is a genuinely unrecognized value rather than this
-#: known one (plan: "An unknown type is not cold (route only, logged)").
+#: known one (an unknown type is not cold: route only, logged).
 _AIR_TYPE = "Turning Point"
 
 
@@ -52,7 +49,7 @@ _AIR_TYPE = "Turning Point"
 class RouteRead:
     """The route read's result: the ownship group's route (empty if no
     ownship could be resolved, or it has no route at all) plus the start
-    kind derived from its first point's `type` (U2)."""
+    kind derived from its first point's `type`."""
 
     route: tuple[CompactRoutePoint, ...]
     start_kind: StartKind
@@ -63,13 +60,12 @@ def read_route(miz_path: str | Path) -> RouteRead:
     raises on an unresolved ownship or a routeless group -- both degrade to
     an empty route and `start_kind="air"` (never cold), logged -- the
     same "no plausible-looking default" posture as every other parse
-    failure in this pipeline (root `CLAUDE.md`'s "Sane values, always").
+    failure in this pipeline.
 
     Raises `MizParseError` if any route point's `x`/`y` is non-finite
     (`.miz` is a third-party, community-authored boundary like any other
-    parsed-from-outside-the-process float -- plan's "Boundary values":
-    "a non-finite x/y makes that mission's route empty and the route read
-    fails `bad_mission_file`, never a plausible-looking point"). The
+    parsed-from-outside-the-process float: a non-finite x/y fails the
+    route read as `bad_mission_file`, never a plausible-looking point). The
     caller (`service/server.py`'s `PUT /missions/{key}` handler) already
     catches `MizParseError` via `BAD_MISSION_FILE_EXCEPTIONS` and responds
     the same way it does for a mission that fails to parse at all, so no
@@ -113,8 +109,7 @@ def read_route(miz_path: str | Path) -> RouteRead:
 
 
 def read_briefing_images(miz_path: str | Path) -> tuple[str, ...]:
-    """The own side's briefing-image filenames (`plans/mi-brief-prose/
-    plan.md` Stage 6) -- re-parses `miz_path` independently of
+    """The own side's briefing-image filenames -- re-parses `miz_path` independently of
     `read_route` (a second, cheap `read_miz` call at `PUT /missions/
     {key}` time only, never per `GET`; the result is stored once,
     `service.store.ReadingStore.save_images`). Reuses the exact same
