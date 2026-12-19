@@ -1,19 +1,16 @@
-"""World-enrichment orchestration -- `plans/bl3-world-enrichment/plan.md`.
-Fills in `describe_contact`'s still-empty `position.confidence`,
-`relative_now`, `semantic`, and `motion_when_seen` fields
-(`plans/body-layer/plan.md` §3.4) without touching `belief.contacts.
-Contact` or its classification logic (`feature/classification-refinement`
-is mid-flight on that exact file; this module has zero shared surface with
-it) and without changing `perception.geometry.project_from_bearing_range`
-(BL-2's gating primitive).
+"""World-enrichment orchestration. Fills in `describe_contact`'s
+`position.confidence`, `relative_now`, `semantic`, and `motion_when_seen`
+fields without touching `belief.contacts.Contact` or its classification
+logic, and without changing `perception.geometry.project_from_bearing_range`
+(the association gating primitive).
 
 **Where a contact's terrain-aware world position comes from.** `Contact`
-stores `last_position` -- as of `plans/precise-position-belief/plan.md`
-Stage 4, the *fused* position `Contact.position` (`belief.position_belief.
-PositionEstimate`) resolves to, refined across every look via covariance
-fusion, never a single raw percept's own flat projection -- plus the ids of
-the observations that contributed to it, never a bearing/range pair. To
-feed `perception.geometry.project_terrain_aware` (which needs a fresh
+stores `last_position` -- the *fused* position `Contact.position`
+(`belief.position_belief.PositionEstimate`) resolves to, refined across
+every look via covariance fusion, never a single raw percept's own flat
+projection -- plus the ids of the observations that contributed to it,
+never a bearing/range pair. To feed
+`perception.geometry.project_terrain_aware` (which needs a fresh
 observer/bearing/range, not an already-flattened position),
 `_terrain_aware_world_position` below walks `contact.
 contributing_observation_ids` back through `ContactStore.observations` (the
@@ -22,68 +19,59 @@ contributing `Percept`'s own *observer* position, then derives a fresh
 bearing/range pair from that observer *to `contact.last_position`* (the
 fused mean) -- never using the percept's own perceived bearing/range
 directly, which would silently discard every improvement fusion made since
-that one look (Stage 4's own fix for exactly that bug, see that function's
-own docstring).
+that one look (see that function's own docstring).
 
-**`SemanticFact.feature_id`.** The plan's prose says to use `StoredFeature.
-id`, falling back to a stable `f"{kind}:{id}"` string only when absent.
-In practice none of `query.describe.PositionDescription`'s per-field info
-dataclasses (`SettlementInfo`, `RoadInfo`, `WaterInfo`, `TerrainLineInfo`)
-expose the underlying `StoredFeature.id` at all -- `describe_position`
-never threads it through. The fallback string is therefore always used
-here, built from each fact's kind plus whatever naming information that
-kind's info dataclass does carry (name, or a distance bucket for the
-nameless ridge/valley lines) -- not a numeric database id. **Three kinds
-(`settlement`, `inside_settlement`, `water`) carry an extra middle segment**
-since `landmark-words-no-names` -- the name-free generic word `speech.py`
-needs, computed unconditionally rather than only when a name is absent --
-so the fallback string's shape is 2 or 3 colon-separated segments
-depending on kind, not always 1.
+**`SemanticFact.feature_id`.** None of `query.describe.PositionDescription`'s
+per-field info dataclasses (`SettlementInfo`, `RoadInfo`, `WaterInfo`,
+`TerrainLineInfo`) expose the underlying `StoredFeature.id` --
+`describe_position` never threads it through -- so the id is a stable
+`f"{kind}:..."` string built from each fact's kind plus whatever naming
+information that kind's info dataclass does carry (name, or a distance
+bucket for the nameless ridge/valley lines), not a numeric database id.
+**Three kinds (`settlement`, `inside_settlement`, `water`) carry an extra
+middle segment** -- the name-free generic word `speech.py` needs, computed
+unconditionally rather than only when a name is absent -- so the string's
+shape is 2 or 3 colon-separated segments depending on kind.
 
-**osm-landcover-optimization (Design D7)**: `semantic_facts_for` gains
-subtype-aware wording for unnamed settlements/water (world-model's
-`SettlementInfo`/`WaterInfo` now carry `subtype`) and two new facts,
-appended after the pre-existing ones so `belief.tools`/`belief.speech`'s
-`max(..., key=confidence)` selection keeps its current tie-break behaviour
-(first maximum wins) unchanged for the current-location phrasing that
-already existed: a landcover fact (only when `inside_landcover` is
-non-`None` and its class isn't `"built_up"` -- that case is already covered
-by `inside_settlement`) and a coast fact (only when `nearest_coastline` is
-within `COAST_FACT_RADIUS_M` or already reports `side == "sea"` -- D5's own
-risk note that `side` is unreliable *near* the coast is why the wording
-hedges to "near the coast" rather than asserting a side in that band, only
-asserting "over the sea" once far enough out that the position uncertainty
-itself can't explain the `side` reading).
+**Subtype-aware wording and the landcover/coast facts.**
+`semantic_facts_for` words unnamed settlements/water by their
+world-model `subtype`, and appends two facts after the others so
+`belief.tools`/`belief.speech`'s `max(..., key=confidence)` selection
+keeps its tie-break behaviour (first maximum wins) for the
+current-location phrasing: a landcover fact (only when `inside_landcover`
+is non-`None` and its class isn't `"built_up"` -- that case is covered by
+`inside_settlement`) and a coast fact (only when `nearest_coastline` is
+within `COAST_FACT_RADIUS_M` or already reports `side == "sea"` -- `side`
+is unreliable *near* the coast, so the wording hedges to "near the coast"
+rather than asserting a side in that band, only asserting "over the sea"
+once far enough out that the position uncertainty itself can't explain
+the `side` reading).
 
-**Contact report fine tuning -- the cheap `enrichment.py` items** (`ROADMAP.
-md`, opened 2026-09-18, this pass 2026-09-19). `semantic_facts_for`'s
-`"near {label} ({distance}m)"` fact constructions (settlement/road/water)
-now go through a shared `_proximity_text(label, distance_m)`
-helper: under `_ON_FEATURE_MAX_M` (10 m), `"on {label}"`, no figure; in the
-`_NEXT_TO_MIN_M`..`_NEXT_TO_MAX_M` band (10-100 m), `"next to {label}"`, also
-no figure. The three bands tile with no gap
--- both replace the bare-distance shape entirely at the range where the fact
-of proximity matters more than the number, per the roadmap item. Generic
-over `label` (a proper name, or a generic noun phrase like `"a road"`)
-rather than road-specific, since the item asks for this wording for any
-feature reference. `speech.py`'s own module docstring has the matching
+**Proximity wording.** `semantic_facts_for`'s `"near {label} ({distance}m)"`
+fact constructions (settlement/road/water) go through a shared
+`_proximity_text(label, distance_m)` helper: under `_ON_FEATURE_MAX_M`
+(10 m), `"on {label}"`, no figure; in the `_NEXT_TO_MIN_M`..`_NEXT_TO_MAX_M`
+band (10-100 m), `"next to {label}"`, also no figure. The three bands tile
+with no gap -- both replace the bare-distance shape at the range where the
+fact of proximity matters more than the number. Generic over `label` (a
+proper name, or a generic noun phrase like `"a road"`) rather than
+road-specific. `speech.py`'s own module docstring has the matching
 `speech.py`-side items (spelled-out units, acronym respelling).
 
-**`plans/terrain-feature-probing/plan.md` Revision 3, Stage 3a (2026-10-05)
--- the position-qualifier dominance rule.** Ridge/valley no longer go
-through `_proximity_text`/`NEAR_FACT_RADIUS_M` at all: against the real
-geomorphons output (234,799 lines theatre-wide, ~0.8 ridge lines/km2 at
-Baalbek density), *something* of one kind or the other is within any
-sensible "near" radius almost everywhere, so a plain nearest-of-each-kind
-gate admits essentially always. `_dominant_terrain_kind` (fed from
+**The position-qualifier dominance rule.** Ridge/valley do not go through
+`_proximity_text`/`NEAR_FACT_RADIUS_M`: against the real geomorphons
+output (234,799 lines theatre-wide, ~0.8 ridge lines/km2 at Baalbek
+density), *something* of one kind or the other is within any sensible
+"near" radius almost everywhere, so a plain nearest-of-each-kind gate
+admits essentially always. `_dominant_terrain_kind` (fed from
 `PositionDescription.nearby_ridges`/`nearby_valleys`) instead emits **at
 most one** of `"on a ridge"`/`"in a valley"`, and only when the nearer kind
 is within `TERRAIN_QUALIFIER_MAX_M` **and** nearer than the other kind by at
-least `TERRAIN_DOMINANCE_FACTOR` -- Decision 3's rule, verbatim. The default
-answer is to name nothing: a contact near both kinds, or far from both,
-gets no terrain-position fact at all. See `terrain_divide_qualifier` below
-for the separate, ownship-relative *"next valley"*/*"beyond the ridge"*
-form (Decision 2/5), which is never computed here.
+least `TERRAIN_DOMINANCE_FACTOR`. The default answer is to name nothing: a
+contact near both kinds, or far from both, gets no terrain-position fact at
+all. See `terrain_divide_qualifier` below for the separate,
+ownship-relative *"next valley"*/*"beyond the ridge"* form, which is never
+computed here.
 """
 
 from __future__ import annotations
@@ -111,14 +99,10 @@ from query.divides import divides_between
 from store.reader import nearest_feature
 
 #: The width of naked-eye's own clock-position reporting vocabulary, 30
-#: degrees per hour -- moved here from `belief.association_over_time` by
-#: `plans/precise-position-belief/plan.md` Stage 1: it is a *speech*
-#: vocabulary constant (how a clock position is spoken/read back), not a
-#: gating one, and belongs on the reporting side next to `_clock_position`
-#: below, which already duplicated it as a literal `30.0`. `belief.
-#: optic_policy.LookTarget.bearing_uncertainty_deg`'s default imports this
-#: too (`plans/binocular-optic/stage3b.md` D1's "one fact, two honest
-#: derivations" reasoning still holds after the move).
+#: degrees per hour -- a *speech* vocabulary constant (how a clock position
+#: is spoken/read back), not a gating one, so it lives on the reporting
+#: side next to `_clock_position` below. `belief.optic_policy.LookTarget.
+#: bearing_uncertainty_deg`'s default imports this too.
 CLOCK_BUCKET_DEG: Final[float] = 30.0
 
 #: Slant range within which a contact's terrain-aware position is worth the
@@ -146,8 +130,7 @@ _SINGLE_SHOT_MAX_ITERATIONS: Final[int] = 1
 #: SCOPE_UNCERTAINTY_M`, not a derivation. Combined with a contact's own
 #: `position_confidence` (simple product, `_combined_confidence` below) to
 #: produce `SemanticFact.confidence` -- both the mapping and the
-#: combination formula are first-guess placeholders (see the plan's Risks
-#: & Unknowns).
+#: combination formula are first-guess placeholders.
 _FEATURE_CONFIDENCE_NUMERIC: dict[str, float] = {
     "high": 1.0,
     "medium": 0.7,
@@ -157,8 +140,8 @@ _FEATURE_CONFIDENCE_NUMERIC: dict[str, float] = {
 
 #: `world-model`'s `WaterInfo.subtype` (river/lake/reservoir/river_area)
 #: mapped to a semantic-fact noun phrase for an *unnamed* water feature
-#: (D7 "near a river|lake|reservoir (Nm)"). `river_area` (the polygon
-#: variant of a mapped river, D2 "Areas" rule 1) reads the same as `river`
+#: ("near a river|lake|reservoir (Nm)"). `river_area` (the polygon
+#: variant of a mapped river) reads the same as `river`
 #: -- there is no separate natural-language distinction worth making here.
 _WATER_SUBTYPE_LABELS: dict[str, str] = {
     "river": "a river",
@@ -167,9 +150,9 @@ _WATER_SUBTYPE_LABELS: dict[str, str] = {
     "river_area": "a river",
 }
 
-#: `world-model`'s `LandcoverInfo.landcover_class` mapped to the D7 fact
-#: text -- `"built_up"` deliberately excluded (already covered by
-#: `inside_settlement`, D7's own note).
+#: `world-model`'s `LandcoverInfo.landcover_class` mapped to the landcover
+#: fact text -- `"built_up"` deliberately excluded (already covered by
+#: `inside_settlement`).
 _LANDCOVER_CLASS_TEXTS: dict[str, str] = {
     "forest": "in forest",
     "orchard": "in orchards",
@@ -179,25 +162,24 @@ _LANDCOVER_CLASS_TEXTS: dict[str, str] = {
 }
 
 #: How close `nearest_coastline` must be for a coast fact to fire at all,
-#: when `side` isn't already `"sea"` (D7). Named the way the plan itself
-#: names it, not a private `_`-prefixed constant, since it is the one new
-#: D7 knob a caller might reasonably want to see/tune.
+#: when `side` isn't already `"sea"`. Public, not `_`-prefixed, since it is
+#: a knob a caller might reasonably want to see/tune.
 COAST_FACT_RADIUS_M: Final[float] = 5000.0
 
 #: Maximum distance at which a "near X" landmark fact is worth stating, per
 #: feature kind. Without this, `describe_position` returns the *nearest*
 #: feature of each kind regardless of how far it is, and the crew hears
 #: "near Wadi Hamer (~28700m)" -- 28.7 km is not near anything (observed
-#: live, 2026-09-18).
+#: live).
 #:
 #: **Keyed by kind because the useful radius genuinely differs by what the
-#: landmark is** (user direction, 2026-09-18): a road is a tighter
+#: landmark is** (user's rule): a road is a tighter
 #: reference than a village, which is tighter than a mountain or a lake --
 #: you can be 5 km from a mountain and still sensibly be "near" it, but 5 km
 #: from a road means the road tells you nothing about where you are. Those
-#: distinctions are not calibrated yet, so **every kind is 1000 m for now**,
+#: distinctions are not calibrated, so **every kind is 1000 m**,
 #: deliberately: one honest placeholder beats five invented numbers. The
-#: table exists so differentiating them later is an edit, not a refactor.
+#: table exists so differentiating them is an edit, not a refactor.
 #:
 #: `COAST_FACT_RADIUS_M` above is deliberately *not* folded in here: the
 #: coast fact makes a different claim ("which side of the coastline are we
@@ -218,8 +200,7 @@ def _within_near_radius(kind: str, distance_m: float) -> bool:
     return distance_m <= NEAR_FACT_RADIUS_M.get(kind, float("inf"))
 
 
-#: Decision 3 (`plans/terrain-feature-probing/plan.md` Revision 3) -- the
-#: nearer of {nearest ridge, nearest valley} must be within this distance
+#: The nearer of {nearest ridge, nearest valley} must be within this distance
 #: for a position qualifier to be worth saying at all. First guess, "under a
 #: third of the median line length" (~1 km at theatre average): beyond this,
 #: at the real geomorphons line density, the nearest line is noise rather
@@ -227,14 +208,14 @@ def _within_near_radius(kind: str, distance_m: float) -> bool:
 #: status as `DIVIDE_MERGE_M` in `query.divides`.
 TERRAIN_QUALIFIER_MAX_M: Final[float] = 300.0
 
-#: Decision 3 -- the nearer kind must beat the other kind by at least this
+#: The nearer kind must beat the other kind by at least this
 #: factor (nearer-kind distance * this <= other-kind distance) or neither is
 #: named. Without this, a contact sitting between a ridge and a valley at
 #: similar distances would arbitrarily pick whichever is a metre closer.
 #: First guess, tune by flying.
 TERRAIN_DOMINANCE_FACTOR: Final[float] = 2.0
 
-#: Decision 5's fixed phrasing for the position-qualifier fact -- no
+#: The fixed phrasing for the position-qualifier fact -- no
 #: trailing distance figure (unlike `_proximity_text`'s "near X (Nm)"
 #: shape): once `_dominant_terrain_kind` has fired, the exact distance adds
 #: nothing a pilot would want read back.
@@ -247,7 +228,7 @@ _TERRAIN_POSITION_TEXT: Final[dict[str, str]] = {
 def _dominant_terrain_kind_from_distances(
     ridge_distance_m: float | None, valley_distance_m: float | None
 ) -> str | None:
-    """Decision 3's dominance rule, operating on bare distances so both
+    """The dominance rule, operating on bare distances so both
     `_dominant_terrain_kind` below (fed `TerrainLineInfo.distance_m` from a
     `describe_position` call already made) and `terrain_divide_qualifier`
     (fed a direct `nearest_feature` distance, to avoid a second full
@@ -283,18 +264,11 @@ def _dominant_terrain_kind(
 
 
 #: At or below this distance, a feature reference reads as "on {label}"
-#: rather than "near {label} (Nm)" -- 2026-09-19 roadmap item: at zero
-#: distance the exact figure is meaningless (there is nothing left to
-#: measure), so the wording drops it entirely rather than saying "near a
-#: road (0m)".
-#:
-#: **Raised 0.5 -> 10 m (user, 2026-09-19: "<10m from road -> on road").**
-#: The first pass read the item's "0 m" literally and used a float-noise
-#: epsilon, which left an unworded 0.5-10 m gap falling through to
-#: "near a road (~4 metres)" -- absurd phrasing for something a crew member
-#: would simply call *on* the road. The user's threshold is the honest one:
-#: within ten metres of a linear feature you are on it, not near it, and no
-#: eye resolves the difference anyway.
+#: rather than "near {label} (Nm)" -- user's rule: under 10 m from a road
+#: is on the road. "Near a road (~4 metres)" is absurd phrasing for
+#: something a crew member would simply call *on* the road: within ten
+#: metres of a linear feature you are on it, not near it, and no eye
+#: resolves the difference anyway.
 _ON_FEATURE_MAX_M: Final[float] = 10.0
 
 #: The "next to {label}" band -- 10 to 100 m, per the same roadmap item:
@@ -309,17 +283,14 @@ _NEXT_TO_MAX_M: Final[float] = 100.0
 def _proximity_text(label: str, distance_m: float) -> str:
     """Distance-based feature-reference wording, shared by every "near X"
     fact `semantic_facts_for` builds (settlement/road/water -- ridge/valley
-    moved off this helper entirely in `plans/terrain-feature-probing/
-    plan.md` Revision 3, Stage 3a, onto the fixed `_TERRAIN_POSITION_TEXT`
-    phrasing below instead) -- generic over `label` rather than
-    road-specific, since the roadmap item asks for "on"/"next to" wording
-    for any feature reference, not just roads. `label` is the same string
-    each call site already built for the pre-existing "near {label} (Nm)"
-    shape (a proper name, or a generic noun phrase like `"a road"`), so
+    use the fixed `_TERRAIN_POSITION_TEXT` phrasing instead) -- generic
+    over `label` rather than road-specific, since "on"/"next to" wording
+    applies to any feature reference, not just roads. `label` is the same
+    string each call site builds for the "near {label} (Nm)" shape (a
+    proper name, or a generic noun phrase like `"a road"`), so
     `"on a road"`/`"next to a road"` is what an unnamed feature gets --
-    grammar polish beyond that (swapping the article for "the") is exactly
-    the class of fine tuning `speech.py`'s 2026-09-19 standing rule keeps
-    out of scope.
+    grammar polish beyond that (swapping the article for "the") is out of
+    scope (`speech.py`'s standing rule).
 
     Below `_ON_FEATURE_MAX_M`: `"on {label}"`, no distance figure (there is
     nothing left to measure). Within the `_NEXT_TO_MIN_M`.._NEXT_TO_MAX_M
@@ -327,9 +298,9 @@ def _proximity_text(label: str, distance_m: float) -> str:
     shape at the distance where the *fact* of proximity matters more than
     the number (this is a wording decision made once, here, rather than
     `speech.py`'s `_round_enrichment_fragment` continuing to round a figure
-    these two cases no longer carry at all). Otherwise, the pre-existing
-    `"near {label} ({distance}m)"` shape, unchanged -- `speech.py` still
-    rounds/spells that figure for TTS at render time."""
+    these two cases do not carry at all). Otherwise, the
+    `"near {label} ({distance}m)"` shape -- `speech.py` rounds/spells that
+    figure for TTS at render time."""
     if distance_m < _ON_FEATURE_MAX_M:
         return f"on {label}"
     if _NEXT_TO_MIN_M <= distance_m < _NEXT_TO_MAX_M:
@@ -343,7 +314,7 @@ def displayable_name(name: str | None) -> str | None:
 
     **DCS cannot render non-Latin-1 text in its overlay**, so a Syrian
     place name in Arabic script arrives in the cockpit as blanks or boxes
-    (observed live, 2026-09-18) -- and a TTS voice reading English would
+    (observed live) -- and a TTS voice reading English would
     make nothing useful of it either. Dropping to the generic label is the
     honest degradation: "near a wadi" is true, readable and speakable,
     where the original name is none of those things on this display.
@@ -353,15 +324,14 @@ def displayable_name(name: str | None) -> str | None:
     character-map transliteration produces names no map agrees with, which
     is worse than no name at all.
 
-    **The upstream half shipped as `WM-B1` (2026-10-02):**
-    `world-model`'s `build.ingest_osm._select_name` now prefers OSM's
+    **Upstream half:** `world-model`'s `build.ingest_osm._select_name` prefers OSM's
     `name:en`, then `int_name`, then `name`, accepting a candidate only if
     it actually encodes to Latin-1 -- the same test this function applies,
     deliberately duplicated rather than imported, because `body-layer` may
     import `world-model` but not the reverse (root `CLAUDE.md`, "Module
     independence"). **Keep the two in sync by hand**; if they diverge, a
     name accepted at ingest is still dropped here, which looks like the
-    fix not working.
+    ingest preference not working.
 
     This guard stays, and still earns its place: measured on the real
     store, 40% of named places held an unrenderable name and only 67% of
@@ -397,20 +367,20 @@ def _combined_confidence(feature_confidence: str, position_conf: float) -> float
 
 
 def _unnamed_settlement_label(subtype: str | None) -> str:
-    """D7: an unnamed built-up settlement reads as "a built-up area";
-    anything else unnamed keeps the pre-D7 generic wording."""
+    """An unnamed built-up settlement reads as "a built-up area";
+    anything else unnamed keeps the generic wording."""
     if subtype == "built_up":
         return "a built-up area"
     return "an unnamed settlement"
 
 
-#: `landmark-words-no-names` (F7 settled, `docs/acceptance/
-#: 2026-10-20-sortie-feedback.md`): the area, in m^2, below which a
+#: The area, in m^2, below which a
 #: subtype-less/`"built_up"` settlement polygon reads as "a village" rather
 #: than "a town" in speech -- the only size evidence available when
 #: `world-model`'s `SettlementInfo.subtype` isn't one of the named
 #: `city`/`town`/`village` place values. 1 km^2, first guess: no real
-#: village/town area distribution has been measured against the store yet.
+#: village/town area distribution has been measured against the store.
+#: Sortie feedback F7 (`docs/acceptance/2026-10-20-sortie-feedback.md`).
 #: Tune by flying, same status as `NEAR_FACT_RADIUS_M`/
 #: `TERRAIN_QUALIFIER_MAX_M` above.
 BUILT_UP_VILLAGE_MAX_AREA_M2: Final[float] = tuning.real(
@@ -423,13 +393,12 @@ BUILT_UP_VILLAGE_MAX_AREA_M2: Final[float] = tuning.real(
 
 
 def _settlement_size_word(subtype: str | None, area_m2: float | None) -> str:
-    """F7's "village and town are enough" (city folds into town): the one
-    size word speech ever says for a settlement, independent of whether it
-    is named. `subtype` answers directly for the three place values OSM
-    gives a name a `place=*` tag; everything else (`"built_up"`, or an
-    unrecognised/missing subtype -- the DCS `towns.lua` case the plan's
-    "What already exists" section found does not actually reach this
-    function in practice) falls back to `area_m2` against
+    """User's rule: "village" and "town" are enough (city folds into
+    town): the one size word speech ever says for a settlement,
+    independent of whether it is named. `subtype` answers directly for the
+    three place values OSM gives a name a `place=*` tag; everything else
+    (`"built_up"`, or an unrecognised/missing subtype -- the DCS
+    `towns.lua` case does not reach this function in practice) falls back to `area_m2` against
     `BUILT_UP_VILLAGE_MAX_AREA_M2`, and with no area evidence at all
     defaults to "village" -- the smaller claim is the safer one to make,
     same posture as this module's other absent-data degradations
@@ -446,8 +415,8 @@ def _settlement_size_word(subtype: str | None, area_m2: float | None) -> str:
 
 
 def _unnamed_water_label(subtype: str | None) -> str:
-    """D7: "near a river|lake|reservoir (Nm)" from `subtype` for unnamed
-    water; the pre-D7 generic "water" wording is the fallback for a
+    """Unnamed water reads "near a river|lake|reservoir (Nm)" from
+    `subtype`; the generic "water" wording is the fallback for a
     `subtype` this table doesn't recognize (e.g. an older/foreign store
     row)."""
     if subtype is not None and subtype in _WATER_SUBTYPE_LABELS:
@@ -467,9 +436,9 @@ def semantic_facts_for(
     fields into a list of `SemanticFact`s, one call to `describe_position`.
     Absent facts stay absent -- a `None` field on `PositionDescription`
     simply does not produce a `SemanticFact`, same "absent, not null" rule
-    `belief.tools` already documents. The two osm-landcover-optimization
-    facts (landcover, coast) are appended after every pre-existing one --
-    see the module docstring's D7 status note on why order matters here."""
+    `belief.tools` already documents. The landcover and coast facts are
+    appended after every other one -- see the module docstring on why
+    order matters here."""
     description = describe_position(conn, theatre, position.x, position.z)
     facts: list[SemanticFact] = []
 
@@ -612,23 +581,20 @@ def _terrain_aware_world_position(
     """`contact.last_position`'s terrain-aware counterpart.
 
     **Reprojects the contact's *fused* believed position, not the last
-    contributing percept's own raw bearing/range** (`plans/
-    precise-position-belief/plan.md` Stage 4 -- a real bug this plan's own
-    Risks section named: `Contact.last_position` is now `Contact.position`'s
-    covariance-fused mean, refined across every look, but this function used
-    to walk back to the single most recent `Percept` and reproject *its*
-    bearing/range instead, so every semantic fact and terrain-aware position
-    silently kept using one raw look while the fused estimate improved
-    invisibly beside it -- unit tests on the fusion itself would all still
-    pass, since none of them render a report). The fix: derive a fresh
-    bearing/range pair from the most recent percept's own observer position
-    *to `contact.last_position`* (the fused mean), instead of using that
-    percept's own perceived bearing/range directly -- `project_terrain_
+    contributing percept's own raw bearing/range.** `Contact.last_position`
+    is `Contact.position`'s covariance-fused mean, refined across every
+    look; reprojecting the single most recent `Percept`'s own bearing/range
+    would make every semantic fact and terrain-aware position silently
+    keep using one raw look while the fused estimate improved invisibly
+    beside it (and unit tests on the fusion itself would still pass, since
+    none of them render a report). So this derives a fresh bearing/range
+    pair from the most recent percept's own observer position *to
+    `contact.last_position`* (the fused mean) -- `project_terrain_
     aware`'s fixed-point terrain solve still needs *some* observer/bearing/
     range triple to iterate from (see that function's own docstring), and
     the most recent look's observer is the most reasonable vantage point to
-    iterate from, but the *target* fed into it is always the fused position
-    now, never the raw look.
+    iterate from, but the *target* fed into it is always the fused
+    position, never the raw look.
 
     Only the observer (for the fixed-point solve's starting point) and the
     iteration-count policy (`PROJECTION_ITERATIVE_RANGE_M`, watched-contact
@@ -637,9 +603,8 @@ def _terrain_aware_world_position(
     projection) if no contributing observation is still in the log.
 
     **A surface contact short-circuits to `contact.last_position`
-    unchanged** (`plans/bl-b104-ground-contacts-on-ground/plan.md`
-    Decision 0/"no world model elevation grid" -- `contact.on_surface`):
-    it is already on the ground, at its own real height (Stage 2), so
+    unchanged** (`contact.on_surface`): it is already on the ground, at
+    its own real height, so
     there is nothing for a terrain solve to improve, and running one would
     be a second, independent elevation query the live path does not need."""
     if contact.on_surface:
@@ -676,12 +641,11 @@ def _terrain_aware_world_position(
 
 
 #: The grid, in metres, that `WorldEnrichmentCache` quantises a contact's
-#: believed position onto before using it as a cache key -- `BL-11` Stage 3b
+#: believed position onto before using it as a cache key
 #: (`body-layer/research/2026-10-05-performance-review.md` finding 2).
 #:
-#: **Exactness was not intended here, and a later reader should not restore
-#: it.** The key used to be exact structural equality of
-#: `Contact.last_position`, which made the cache miss *by construction* for
+#: **Do not make this key exact.** Exact structural equality of
+#: `Contact.last_position` makes the cache miss *by construction* for
 #: precisely the contacts worth caching: a contact re-observed this poll has
 #: a freshly-fused believed position, so the hit rate inside a
 #: callout-bearing tick was measured at 0 % (`distinct_positions ==
@@ -729,11 +693,9 @@ def _cache_position_key(position: GeoPosition) -> tuple[int, int, int]:
 @dataclass
 class WorldEnrichmentCache:
     """Per-contact cache of `(believed-position cell, terrain-aware world
-    position, semantic facts)`, keyed by `contact_id` -- the
-    "semantic caching" the milestone brief names. Deliberately lives outside
-    `belief.contacts.Contact` (not a new field on it) to keep zero shared
-    surface with `feature/classification-refinement`'s in-flight changes to
-    that file.
+    position, semantic facts)`, keyed by `contact_id`. Deliberately lives
+    outside `belief.contacts.Contact` (not a field on it), keeping
+    enrichment state out of the contact model.
 
     A cache hit requires `Contact.last_position` to still fall in the same
     `ENRICHMENT_CACHE_POSITION_GRID_M` cell as when the entry was stored
@@ -741,8 +703,8 @@ class WorldEnrichmentCache:
     move into another cell recomputes both the world position and the
     semantic facts. Note that the *confidence* numbers inside a cached
     `SemanticFact` list are only as fresh as the last recompute -- they do
-    not re-decay between cache hits, a deliberate perf/staleness tradeoff
-    (see the plan's Risks & Unknowns on cache hit rate)."""
+    not re-decay between cache hits, a deliberate perf/staleness
+    tradeoff."""
 
     _cache: dict[str, tuple[tuple[int, int, int], GeoPosition, list[SemanticFact]]] = (
         field(default_factory=dict)
@@ -799,30 +761,29 @@ def terrain_divide_qualifier(
     ownship: OwnshipState,
     target: GeoPosition,
 ) -> str | None:
-    """Decision 2/5's divide-relative qualifier (`plans/
-    terrain-feature-probing/plan.md` Revision 3) -- *"next valley"*/
+    """The divide-relative qualifier -- *"next valley"*/
     *"beyond the ridge"*, or `None` when the pilot's phrase would not mean
     anything (0 or >=2 ridge crossings between `ownship` and `target`).
 
-    **Ownship-relative, so never cached in `WorldEnrichmentCache`**
-    (Decision 1) -- call this directly from the uncached contact-report
+    **Ownship-relative, so never cached in `WorldEnrichmentCache`** --
+    call this directly from the uncached contact-report
     build path (`belief.tools._add_enrichment_facts`), the exact place
     `relative_geometry` above already lives and for the identical reason:
     `ownship` moves every poll even when the target's believed position
     does not, so a cached divide count would go stale mid-flight and
     produce a confidently wrong "next valley".
 
-    That conclusion still stands but is weaker than it reads since `BL-11`
-    Stage 3b, which put up to ~70 m of staleness into this computation's
-    *target* input: `target` arrives from the cached `world_position`, whose
-    key is quantised onto `ENRICHMENT_CACHE_POSITION_GRID_M`. The argument
-    holds because ownship motion dominates by orders of magnitude -- but the
-    staleness it rules out is no longer zero, and a contact within ~70 m of
-    a ridge line can flip this qualifier. See that constant's own comment.
+    That conclusion is weaker than it reads: up to ~70 m of staleness
+    enters this computation's *target* input, since `target` arrives from
+    the cached `world_position`, whose key is quantised onto
+    `ENRICHMENT_CACHE_POSITION_GRID_M`. The argument holds because ownship
+    motion dominates by orders of magnitude -- but the staleness it rules
+    out is not zero, and a contact within ~70 m of a ridge line can flip
+    this qualifier. See that constant's own comment.
 
     When exactly one divide fires, the wording is picked by whether the
     *target* itself sits in a dominant valley (`_dominant_terrain_kind_
-    from_distances`, Decision 3's rule, evaluated at the target): valley
+    from_distances`, the dominance rule, evaluated at the target): valley
     dominant -> `"next valley"`; anything else (ridge dominant, or no
     dominant form at all) -> the generic `"beyond the ridge"`, since
     "next valley" would overclaim exactly where the contact is relative to
@@ -862,8 +823,7 @@ def motion_when_seen(store: ContactStore, contact: Contact) -> dict[str, object]
     e.g. a brand-new contact.
 
     No smoothing/averaging -- a single noisy percept can flip the reported
-    direction. Documented as a known weakness (the plan's Risks &
-    Unknowns), not fixed here; smoothing is a natural BL-4 refinement."""
+    direction. A known weakness, not fixed here."""
     distinct: list[tuple[GeoPosition, float]] = []
     for percept in _recent_percepts(store, contact):
         position = implied_position(percept)
@@ -900,10 +860,10 @@ class EnrichmentContext:
     theatre: str
     ownship: OwnshipState
     cache: WorldEnrichmentCache = field(default_factory=WorldEnrichmentCache)
-    #: BL-B12: each contact's IFF belief as plain facts (`belief.iff.
+    #: Each contact's IFF belief as plain facts (`belief.iff.
     #: IffBelief` fields), refreshed every poll by the runner; a contact
     #: with no verdict is absent. Plain dicts so this module needs no
     #: import of `belief.iff`.
     iff_facts: dict[str, dict[str, object]] = field(default_factory=dict)
-    #: BL-B12: the pilot's front and areas, for the area word.
+    #: The pilot's front and areas, for the area word.
     area_picture: AreaPicture = field(default_factory=AreaPicture)

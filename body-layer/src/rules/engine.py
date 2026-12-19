@@ -2,17 +2,16 @@
 API every rule file sees on top of `RuleSandbox.base_env()`: `when.speech`
 (registration), `say`/`unable`/`digits` (what a handler may *say*), and
 one Lua table per `rules.actions.ACTION_NAMESPACES` entry (what a handler
-may *do`). `plans/speech-rules/plan.md` Stage 1b item 2.
+may *do`).
 
 **Every value this module hands to Lua is a primitive or a genuine Lua
 table** (`sandbox.RuleSandbox.table_from`), never a raw Python object --
 `sandbox.py`'s module docstring on why that discipline, not
 `attribute_filter`, is the real guarantee. `unable`/`digits` reuse
 `belief.speech.render_unable`/`belief.crew_console.CrewConsole.
-_digit_readback` verbatim (D7's own Stage 1b item 2 wording) rather than a
-second copy -- this module may import `belief.*`; `belief.crew_console`
-must never import this package back (D4: "this avoids a `belief` <->
-`rules` import cycle"), so the one `CrewConsole` method a rule calls
+_digit_readback` verbatim rather than a second copy -- this module may
+import `belief.*`; `belief.crew_console` must never import this package
+back (no `belief` <-> `rules` import cycle), so the one `CrewConsole` method a rule calls
 (`increment_ai_heading`, via `rules.actions`) is reached through the
 action registry, never a direct reference stored on this module's own
 state."""
@@ -46,9 +45,9 @@ from rules.sandbox import RuleBudgetExceeded, RuleRuntimeError, RuleSandbox
 logger = logging.getLogger(__name__)
 
 #: Safety limits, not behaviour-affecting -- ordinary literals, not
-#: `tuning.*` declarations (plan's "Existing constants checked" section:
-#: these bound how long a load/dispatch may run before it is aborted,
-#: never what Petrovich does within that bound). Generous for any
+#: `tuning.*` declarations (these bound how long a load/dispatch may run
+#: before it is aborted, never what Petrovich does within that bound).
+#: Generous for any
 #: plausible rule file -- the budget exists to catch a genuine infinite
 #: loop, not to ration ordinary rule logic.
 RULE_LOAD_INSTRUCTION_BUDGET: Final[int] = 2_000_000
@@ -58,7 +57,7 @@ RULE_DISPATCH_INSTRUCTION_BUDGET: Final[int] = 200_000
 class RuleUnable(Exception):
     """An action answered `ok = false`: the action's own wrapper raises
     this instead of handing the rule a failure table, and `run_rule`
-    catches it and speaks `unable(reason)` (user, 2026-11-18). Rules do not
+    catches it and speaks `unable(reason)` (user's rule). Rules do not
     check `r.ok` and cannot catch this (no `pcall` in the sandbox), so
     every failure is handled in one place. Not an error: lines the handler
     already said stay spoken, and nothing is rolled back.
@@ -76,8 +75,8 @@ class RuleUnable(Exception):
 class RuleOutcome:
     """What `run_rule` hands back to `CrewConsole` (via `body.py`'s
     injected closure, never this module's types directly -- see module
-    docstring). `error=True` means a Lua error happened during dispatch
-    (D6): `lines` is then always `[]`, and the caller speaks `ACTION_FILE_
+    docstring). `error=True` means a Lua error happened during dispatch:
+    `lines` is then always `[]`, and the caller speaks `ACTION_FILE_
     ERROR_LINE` in its place and rolls back whatever one-shot state this
     dispatch set."""
 
@@ -89,11 +88,11 @@ class RuleOutcome:
 class CompiledLuaRule:
     """One rule that loaded cleanly. `handler` is the Lua function value
     `when.speech`'s fourth argument captured -- opaque beyond "callable
-    with one table argument", called only from `run_rule`. `category`
-    (D16/U19) is validated against `rules.gates.GATE_REGISTRY` before
-    this is ever constructed (`_build_when_table`'s `speech` closure
-    below) -- `_handle_rule`'s own gate lookup can trust it. `patterns`
-    (D21, `[[BL-17]]` multi-pattern stage) is at least one spoken
+    with one table argument", called only from `run_rule`. `category` is
+    validated against `rules.gates.GATE_REGISTRY` before this is ever
+    constructed (`_build_when_table`'s `speech` closure below) --
+    `_handle_rule`'s own gate lookup can trust it. `patterns` is at least
+    one spoken
     wording -- a plain `when.speech(id, "a pattern", ...)` call still
     produces a one-element tuple, never a bare string on this type."""
 
@@ -107,8 +106,8 @@ class CompiledLuaRule:
 @dataclass(frozen=True)
 class CompiledTriggerHandler:
     """One `when.trigger(trigger, role, handler)` binding that loaded
-    cleanly (`plans/lua-trigger-rules/plan.md`). No id: nothing refers
-    to a trigger binding by id. `handler` takes no arguments (U7)."""
+    cleanly. No id: nothing refers to a trigger binding by id. `handler`
+    takes no arguments."""
 
     trigger: str
     role: str
@@ -122,17 +121,17 @@ class TriggerOutcome:
     handler said, and `error=True` when any of them raised (the caller
     announces "Action file error." once). A failing handler's own lines
     are dropped, as `run_rule` drops them; tables it already executed
-    stay queued (BL-17: no rollback of side effects)."""
+    stay queued (no rollback of side effects)."""
 
     lines: list[str]
     error: bool = False
 
 
 #: `when.trigger`'s role argument -- Petrovich's seat when the trigger
-#: fires, as a `.md` file's `petrovich-role` (U6), plus `any`.
+#: fires, as a `.md` file's `petrovich-role`, plus `any`.
 TRIGGER_ROLES: Final[frozenset[str]] = frozenset({"pilot", "copilot", "any"})
-#: Every trigger name a rule may bind -- the code's own trigger set
-#: today; custom triggers (U11) would add names here.
+#: Every trigger name a rule may bind -- the code's own trigger set;
+#: custom triggers would add names here.
 TRIGGER_NAMES: Final[frozenset[str]] = frozenset(t.value for t in EffectorTrigger)
 
 
@@ -159,11 +158,11 @@ class _SinkHolder:
 
 @dataclass(frozen=True)
 class RuleSet:
-    """`version` is a hash of the sorted `(id, pattern)` set (D2) --
+    """`version` is a hash of the sorted `(id, pattern)` set --
     pushing the same set twice to the adapter is then harmless. `rules`
     holds only what loaded cleanly; `failures` is every `RuleLoadError`
     from this load, file-level and duplicate-id alike, for the startup/
-    reload banner (D6)."""
+    reload banner."""
 
     version: str
     rules: dict[str, CompiledLuaRule]
@@ -174,18 +173,16 @@ class RuleSet:
     #: of which `_SinkHolder` instance backs them.
     _sink_holder: _SinkHolder = field(repr=False, compare=False)
     #: `when.trigger` bindings in load order -- file name, then the
-    #: order the file declares them (`plans/lua-trigger-rules/plan.md`).
+    #: order the file declares them.
     trigger_handlers: tuple[CompiledTriggerHandler, ...] = ()
 
     def ids_and_pattern_lists(self) -> list[tuple[str, tuple[str, ...], str]]:
         """What `PUT /rules` sends -- `(id, patterns, category)` per
         accepted rule, in no particular order (the adapter/`body.py`
-        sort as needed). `category` rides along for D17's benefit
-        (Stage 3c) -- the gate check itself is entirely local to
-        body-layer and never reads this wire value back. Renamed from
-        `ids_and_patterns` (D21/D25, `[[BL-17]]` multi-pattern stage) --
-        the wire now carries every rule's full pattern list, not one
-        string each."""
+        sort as needed). `category` rides along for the adapter -- the
+        gate check itself is entirely local to body-layer and never reads
+        this wire value back. The wire carries every rule's full pattern
+        list, not one string each."""
         return [(rule.id, rule.patterns, rule.category) for rule in self.rules.values()]
 
     @classmethod
@@ -225,7 +222,7 @@ def _dedupe(
     registrations: list[RawRegistration],
 ) -> tuple[dict[str, CompiledLuaRule], list[RuleLoadError]]:
     """A duplicate rule id -- within one file or across two -- disables
-    every registration carrying it (D6), not just the second one: there
+    every registration carrying it, not just the second one: there
     is no principled way to prefer either, and silently picking one would
     hide the clash from the very author who needs to see it."""
     by_id: dict[str, list[RawRegistration]] = {}
@@ -251,7 +248,7 @@ def _dedupe(
 
 def _version_of(rules: dict[str, CompiledLuaRule]) -> str:
     """A rule's own patterns join with a fixed separator inside its own
-    line (D21) -- declaration order is preserved, not re-sorted (already
+    line -- declaration order is preserved, not re-sorted (already
     deterministic), so the version hash stays stable run to run with no
     edit."""
     material = "\n".join(
@@ -275,9 +272,9 @@ def _make_action_wrapper(
     arity, wrong type, out of bounds) is a bug in the rule file, so it
     raises `RuleRuntimeError` -- "Action file error." and a log line, the
     same as `nil` arithmetic -- rather than passing for a closed reason
-    (user, 2026-11-18: rules are fixed, not recovered from).
+    (user's rule: rules are fixed, not recovered from).
 
-    **Arity (D20)**: a trailing `optional` parameter (`ActionParam.
+    **Arity**: a trailing `optional` parameter (`ActionParam.
     optional`) may be omitted from the Lua call entirely -- `required`
     below is the count of non-optional parameters, and any call with
     `required <= len(lua_args) <= len(action.params)` is in range. Every
@@ -319,9 +316,8 @@ def _make_action_wrapper(
                 # division by a slot-derived zero) with no stdlib needed --
                 # `int()` on either raises a bare `ValueError`/
                 # `OverflowError`, never a `LuaError`, which would escape
-                # this wrapper uncaught (security Required Fix 1,
-                # `plans/speech-rules/security-stage0-2.md`). Reject the
-                # same way as any other out-of-contract value.
+                # this wrapper uncaught. Reject the same way as any other
+                # out-of-contract value.
                 reject(f"{param.name} must be finite, got {value!r}")
             int_value = int(value)
             if int_value != value or not (param.lo <= int_value <= param.hi):
@@ -351,21 +347,18 @@ def _build_action_table(
 
 
 def _coerce_patterns(value: object) -> tuple[str, ...] | None:
-    """`when.speech`'s second positional argument (D21): either a Lua
-    string (today's shape, unchanged -- becomes a one-element tuple) or
+    """`when.speech`'s second positional argument: either a Lua
+    string (becomes a one-element tuple) or
     a non-empty Lua array table of non-empty strings. `None` on any
     other shape -- an empty table, a table containing a non-string
     (including `nil`/a hole), or anything that is not a string and not a
     table at all -- which the caller turns into an ordinary
     `RuleLoadError`, never a crash.
 
-    **R1 (`plans/speech-rules/plan-multi-pattern.md`)**: a lupa table
-    supports Python `len()` and 1-based `tbl[i]` indexing exactly like a
-    Lua array -- confirmed directly against the pinned `lupa==2.8`
-    before this was written (`len(nil-free table) == entry count`,
-    `tbl[1]` is the first entry); no addendum to `research/
-    2026-11-17-lupa-sandbox.md` was needed since the shape matched what
-    this function assumes. A string is never also "array-like" by this
+    A lupa table supports Python `len()` and 1-based `tbl[i]` indexing
+    exactly like a Lua array -- confirmed against the pinned `lupa==2.8`
+    (`len(nil-free table) == entry count`, `tbl[1]` is the first entry).
+    A string is never also "array-like" by this
     check -- `isinstance(value, str)` is tested first and returns early,
     so a Lua string never falls through to the `len()`/indexing branch
     below."""
@@ -396,13 +389,11 @@ def _build_when_table(
 ) -> Any:
     def speech(*args: object) -> None:
         """`when.speech(id, pattern | patterns, category, handler)`
-        (D16/U19, category required, no default -- a missing category is
-        exactly the kind of mistake a closed, visible load error should
-        catch, D6's own finest-grain-honest posture; `pattern | patterns`
-        widened D21, `[[BL-17]]` multi-pattern stage -- the arity itself
-        stays 4, no fifth argument). Takes `*args` rather than four named
-        parameters so an old-arity call (three positionals, the pre-D16
-        shape) degrades to an ordinary `RuleLoadError` disabling this one
+        (category required, no default -- a missing category is exactly
+        the kind of mistake a closed, visible load error should catch).
+        Takes `*args` rather than four named parameters so a wrong-arity
+        call (e.g. three positionals, no category) degrades to an
+        ordinary `RuleLoadError` disabling this one
         rule -- never a bare Python `TypeError`, which lupa propagates
         through the Lua call boundary unwrapped (`research/
         2026-11-17-lupa-sandbox.md`'s own finding on exceptions raised
@@ -465,8 +456,7 @@ def _build_when_table(
         )
 
     def trigger(*args: object) -> None:
-        """`when.trigger(trigger, role, handler)` (`plans/lua-trigger-
-        rules/plan.md`). A bad call is a load error for this one binding
+        """`when.trigger(trigger, role, handler)`. A bad call is a load error for this one binding
         only, never the whole file -- `*args` for the same reason as
         `speech` above."""
         if len(args) != 3:
@@ -524,17 +514,16 @@ def _digits_readback(n: object) -> str:
     """`digits`'s own validation boundary -- every `WordSetElement` slot
     (e.g. `s.direction`) is a Lua string, not a number, and a rule's own
     arithmetic can hand this a `nan`/`inf` float, so this cannot assume
-    `n` is already a finite int/float the way the pre-rules Python code
-    that called `_digit_readback` directly could. Unlike
-    `_make_action_wrapper`'s reject branch, there is no pre-existing
-    "the rule author checks and handles this" contract for `digits` --
+    `n` is already a finite int/float the way a direct Python caller of
+    `_digit_readback` could. Unlike `_make_action_wrapper`'s reject
+    branch, there is no "the rule author checks and handles this"
+    contract for `digits` --
     a rule just does `say(digits(n))` -- so a bad call here is a rule-file
     bug, not a legitimate precondition failure, and must raise
     `RuleRuntimeError` rather than degrade to a silent "Unable.": that
-    routes through `run_rule`'s own `except` clause (D6 -- stderr log,
+    routes through `run_rule`'s own `except` clause (stderr log,
     "Action file error." readback, one-shot state rollback) instead of
-    masquerading as one of `_UNABLE_TEMPLATES`' closed reasons
-    (review-security-fix.md Required Fix 1)."""
+    masquerading as one of `_UNABLE_TEMPLATES`' closed reasons."""
     if isinstance(n, bool) or not isinstance(n, (int, float)):
         raise RuleRuntimeError(f"digits() called with non-numeric value: {n!r}")
     if isinstance(n, float) and not math.isfinite(n):
@@ -542,7 +531,7 @@ def _digits_readback(n: object) -> str:
     return CrewConsole._digit_readback(int(n))
 
 
-#: The Lua coordinate type (user direction, 2026-12-13): built from any
+#: The Lua coordinate type (user's design): built from any
 #: of `coord.dcs(x, z)`, `coord.latlon(lat, lon)`, `coord.mgrs("37S CU
 #: 12345 67890")` or `coord.snail("37S CU 5-8-2")` (full reference, zone
 #: and band included) -- always held as DCS `x`/`z`; getters `c:dcs()` -> x, z; `c:latlon()` -> lat, lon;
@@ -632,8 +621,7 @@ end
 """
 
 
-#: `effector.sequence()` / `effector.execute(t)` (`plans/lua-trigger-
-#: rules/plan.md`). Trusted, like `_COORD_PRELUDE`, for `setmetatable`
+#: `effector.sequence()` / `effector.execute(t)`. Trusted, like `_COORD_PRELUDE`, for `setmetatable`
 #: (the weak-keyed table that ties a `t` to its rows, so `execute` only
 #: accepts a table `sequence()` built). `t.row`/`t.wait` check each row
 #: as it is added, so a bad row is an error at the rule file's own line
@@ -799,7 +787,7 @@ def run_rule(
     if `None`), inside the dispatch instruction budget. `rule_id` not in
     `rule_set.rules` returns an empty, non-error outcome -- callers are
     expected to check `rule_id in rule_set.rules`/`enabled_rule_ids`
-    before calling this at all (D4); this is a defensive fallback, not the
+    before calling this at all; this is a defensive fallback, not the
     primary gate.
 
     **An action failing ends the handler** (`RuleUnable`): the lines it
@@ -807,16 +795,13 @@ def run_rule(
     non-error outcome.
 
     **Catches any bare Python exception, not only `RuleRuntimeError`/
-    `RuleBudgetExceeded`** (`[[BL-17]]` Stage 4, `review-stage3b.md`'s
-    optional refinement) -- Stage 0's own research
-    (`research/2026-11-17-lupa-sandbox.md`) found lupa propagates a
-    Python exception raised inside a callback Lua calls *unwrapped*
-    through the call boundary, and Stage 4 extracted several actions
-    whose own precondition is an `assert` (`increment_ai_heading`'s
-    `current is not None` and its siblings), correctly unreachable today
-    because the category gate already guarantees it -- but "correctly
-    unreachable today" is exactly the kind of guarantee a later refactor
-    can quietly break. Degrading to D6's "Action file error." here, the
+    `RuleBudgetExceeded`** -- lupa propagates a Python exception raised
+    inside a callback Lua calls *unwrapped* through the call boundary
+    (`research/2026-11-17-lupa-sandbox.md`), and several actions have an
+    `assert` precondition (`increment_ai_heading`'s `current is not None`
+    and its siblings), unreachable only because the category gate
+    guarantees it -- the kind of guarantee a later refactor can quietly
+    break. Degrading to "Action file error." here, the
     same as any other dispatch-time failure, is strictly safer than
     letting a bare `AssertionError` (or any other Python exception)
     escape `run_rule` and crash the poll loop."""
@@ -836,7 +821,7 @@ def run_rule(
     except (RuleRuntimeError, RuleBudgetExceeded) as exc:
         logger.error("rule %r (%s) dispatch error: %s", rule_id, rule.file, exc)
         error = True
-    except Exception as exc:  # noqa: BLE001 -- D6's own "any failure degrades
+    except Exception as exc:  # noqa: BLE001 -- the rule "any failure degrades
         # to Action file error, never a crash" posture; see this function's
         # own docstring.
         logger.error(
@@ -858,10 +843,9 @@ def run_trigger_handlers(
     rule_set: RuleSet, trigger: str, role: str, sandbox: RuleSandbox
 ) -> TriggerOutcome:
     """Runs every handler bound to `trigger` whose role is `role`
-    (Petrovich's seat now, `pilot`/`copilot`) or `any`, in load order
-    (`plans/lua-trigger-rules/plan.md`). Each handler gets its own
-    instruction budget. One handler failing does not stop the next
-    (alignment E6, the BL-17 failure model); an action answering
+    (Petrovich's seat now, `pilot`/`copilot`) or `any`, in load order.
+    Each handler gets its own instruction budget. One handler failing does
+    not stop the next (the `[[BL-17]]` failure model); an action answering
     `unable` ends that handler and speaks `unable(reason)`, as in
     `run_rule`."""
     sink = rule_set._sink_holder
