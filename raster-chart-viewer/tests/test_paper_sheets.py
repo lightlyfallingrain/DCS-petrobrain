@@ -1,5 +1,4 @@
-"""Paper-sheet assembly from per-edge seam signs (plan "Stage 2, revised
-(U10/U11)", "The sheet map"). Pure logic on synthetic edges -- a DCS World
+"""Paper-sheet assembly from per-edge seam signs. Pure logic on synthetic edges -- a DCS World
 video game add-on's chart calibration, nothing real-world."""
 
 from __future__ import annotations
@@ -233,7 +232,7 @@ def test_edge_between_reports_drawing_direction() -> None:
         edge_between((36, 37), (35, 38))
 
 
-# --- overrides_from_clicks (plan "Stage 2.3: clicks") --------------------------
+# --- overrides_from_clicks -----------------------------------------------------
 
 
 def _toggle(edge: str, override: str | None) -> dict[str, object]:
@@ -277,8 +276,8 @@ def test_overrides_from_clicks_beats_automation_on_every_repeated_call() -> None
 
 
 # --------------------------------------------------------------------------
-# Stage 2.4b (U20): the per-cell Coons-patch fit, seam ownership, missing
-# sides and verdicts, replacing Stage 2.4's per-sheet affine. Synthetic
+# The per-cell Coons-patch fit, seam ownership, missing sides and
+# verdicts. Synthetic
 # `ChartControl`s built directly from known offset fields, not through
 # the Pillow localiser -- the same style `test_chartfit_solve.py` already
 # uses for pure fit-math coverage. A DCS World video game add-on's chart
@@ -291,11 +290,10 @@ def _model(dtx: float = 0.0, dty: float = 0.0, shape: float = 36.0) -> Projectio
     # an arbitrary finer scale: `ProjectionModel.latlon_to_px` is a real
     # (curved) tmerc projection, so a model built at an unrealistically
     # fine px/metre scale makes that real curvature read as tens of px
-    # instead of the few px it would be on the actual chart -- found
-    # when the Stage 2.4b (U20) pixel-space correction (`EdgeCurve`'s
-    # own module comment) made these fixtures' own curvature visible
-    # for the first time (previously cancelled exactly by subtracting
-    # the same `base_model`, so it never showed up in a held-out check).
+    # instead of the few px it would be on the actual chart (the
+    # pixel-space fit, `EdgeCurve`'s own module comment, does not
+    # subtract `base_model`, so its curvature shows in a held-out
+    # check).
     return ProjectionModel(
         "tmerc", shape, m11=32000.0, m12=0.0, m21=0.0, m22=-32000.0, tx=dtx, ty=dty
     )
@@ -341,7 +339,7 @@ _METRES_PER_PX = 32.0
 
 def test_coons_patch_matches_each_boundary_curve_exactly() -> None:
     """A Coons/transfinite patch is exact on all four of its own
-    boundary curves by construction (plan, "Cell model"), for *any*
+    boundary curves by construction, for *any*
     curve shape -- not only a flat chord. Corners are picked so SW/SE/
     NW/NE agree between adjacent edges (the only requirement); each
     edge gets its own, different, non-zero bow, so a wrong Coons-blend
@@ -402,8 +400,7 @@ def test_coons_patch_with_straight_edges_is_plain_bilinear_interior() -> None:
 
 def test_predict_side_borrows_its_own_opposite_sides_bow_when_available() -> None:
     """`_predict_side`'s stand-in for a side borrows the bow from its
-    own *opposite* side (plan, "Check"/"Missing sides": "a single bow
-    term per edge from the opposite side") when that side has real
+    own *opposite* side when that side has real
     data (`n_samples > 0`), never the survey-wide fallback -- and keeps
     the side's own corners, not the opposite side's."""
     south = EdgeCurve((0.0, 100.0), (100.0, 100.0), 0.0, 0)  # under test: no data
@@ -446,20 +443,17 @@ def test_predict_side_falls_back_to_the_survey_wide_bow_when_the_opposite_side_a
 
 
 def test_fit_cells_seam_cell_uses_own_side() -> None:
-    """Two adjacent cells share a jogged seam (plan, "Seams": "each cell
-    uses its own sheet's side of the line") -- the measured ("primary")
+    """Two adjacent cells share a jogged seam (each cell uses its own
+    sheet's side of the line) -- the measured ("primary")
     line is cell_w's own, the doubled ("secondary") line is cell_e's;
     ownership must resolve from each cell's own *other three edges*
-    (the fix for Stage 2.4's real-run failure, `implementation.md`:
-    comparing whole merged sheets could not discriminate; a single
-    cell's own data can). Each cell's recovered model must reproduce
-    its *own* truth, never the neighbour's. Ownership resolution
-    (`resolve_cell_seam_ownership`) still reads its offsets from
-    `base_model` (unaffected by U20's pixel-space correction, module
-    comment above `_OPPOSITE`); the per-cell fit itself no longer
-    round-trips through it at all, so this test's own sub-pixel bound
-    on `cell_w` no longer needs staying close to `base_model.shape`
-    the way it did before the correction."""
+    (comparing whole merged sheets cannot discriminate; a single cell's
+    own data can). Each cell's recovered model must reproduce its *own*
+    truth, never the neighbour's. Ownership resolution
+    (`resolve_cell_seam_ownership`) reads its offsets from `base_model`
+    (module comment above `_OPPOSITE`); the per-cell fit itself does not
+    round-trip through it at all, so this test's own sub-pixel bound on
+    `cell_w` does not depend on staying close to `base_model.shape`."""
     cell_w, cell_e = (35, 35), (35, 36)
     model_w = _model()
     model_e = _model(dtx=500.0, dty=-400.0)  # a real jog, not chance alignment
@@ -520,8 +514,8 @@ def test_fit_cells_seam_cell_uses_own_side() -> None:
 def test_fit_cells_exactly_three_sides_synthesises_the_fourth_by_ruled_surface() -> (
     None
 ):
-    """A cell with exactly three of its four sides measured (plan,
-    "Missing sides": `MIN_USABLE_SIDES`) builds its model anyway, the
+    """A cell with exactly three of its four sides measured
+    (`MIN_USABLE_SIDES`) builds its model anyway, the
     fourth synthesised by `_predict_side`'s bow-borrowing from its own
     opposite side (`north`, here) -- the only path through `fit_cells`
     that exercises synthesis itself (`test_fit_cells_missing_side_...`
@@ -550,10 +544,9 @@ def test_fit_cells_exactly_three_sides_synthesises_the_fourth_by_ruled_surface()
 
 def test_fit_cells_missing_side_needs_click_then_good_after_anchor() -> None:
     """A cell with only two of its four sides measured reads
-    `needs_click` (plan, "Missing sides": "fewer than 3 usable sides");
-    one synthetic anchor click at the corner shared by both missing
-    sides is enough to turn it `good` (plan: "or uses an anchor click
-    on its corners"), since that one click fixes both at once."""
+    `needs_click` (fewer than 3 usable sides); one synthetic anchor
+    click at the corner shared by both missing sides is enough to turn
+    it `good`, since that one click fixes both at once."""
     cell = (35, 36)
     model_c = _model(dtx=900.0, dty=-250.0)
     states: dict[str, EdgeState] = {
@@ -581,10 +574,8 @@ def test_fit_cells_missing_side_needs_click_then_good_after_anchor() -> None:
 
 
 # --------------------------------------------------------------------------
-# Anchors at seam crossings apply per side (plan "anchors at seam crossings
-# must apply per side", `implementation.md` "User session #3" / main loop's
-# own correction). A DCS World video game add-on's chart calibration,
-# nothing real-world.
+# Anchors at seam crossings apply per side. A DCS World video game
+# add-on's chart calibration, nothing real-world.
 # --------------------------------------------------------------------------
 
 
@@ -607,7 +598,7 @@ def test_attribute_anchor_clicks_splits_a_seam_crossing_per_side() -> None:
     model_w = _model()
     model_e = _model(
         dtx=320.0
-    )  # a 10 px jog (_METRES_PER_PX=32.0), the plan's own example size
+    )  # a 10 px jog (_METRES_PER_PX=32.0), a typical real seam jog
     seam_edge = "m36:35"  # cell_w's east edge / cell_e's west edge
     states: dict[str, EdgeState] = {
         "p35:35": "not_seam",
@@ -716,9 +707,7 @@ def test_attribute_anchor_clicks_reaches_all_four_cells_on_a_non_seam_crossing()
 ):
     """Away from any seam, an anchor at an interior crossing is shared
     data for all four surrounding cells, same as a non-seam graticule
-    edge already is (plan, "anchors at seam crossings must apply per
-    side": "On a non-seam crossing all four cells normally accept
-    it")."""
+    edge already is (on a non-seam crossing all four cells accept it)."""
     model = _model()
     cells = [(35, 35), (35, 36), (36, 35), (36, 36)]
     states: dict[str, EdgeState] = {
@@ -750,8 +739,7 @@ def test_attribute_anchor_clicks_accepts_a_missing_side_cells_own_request() -> N
     """A cell with no measured line on either side of a corner -- the
     very reason it would have requested a click there -- accepts an
     anchor at that corner unconditionally: there is nothing to check it
-    against (plan, "If no adjacent cell has measured lines there ...
-    accept it for the cells that requested it")."""
+    against."""
     cell = (35, 35)
     model = _model()
     rough_by_key = {
@@ -766,7 +754,7 @@ def test_attribute_anchor_clicks_accepts_a_missing_side_cells_own_request() -> N
 
 def test_requested_click_labels_the_sheet_side_at_a_seam_crossing() -> None:
     """A requested click at a seam crossing names which sheet this cell
-    is on (plan, "Requests per side"), since the crossing has two
+    is on, since the crossing has two
     positions and an unlabelled click cannot say which one to tap."""
     cell = (35, 35)
     states: dict[str, EdgeState] = {"m36:35": "seam"}  # the cell's own east side
@@ -788,9 +776,8 @@ def test_requested_click_has_no_side_label_away_from_a_seam() -> None:
 
 # --------------------------------------------------------------------------
 # A cell's corners are the intersection of its own two adjoining sides, not
-# either side's own extrapolated endpoint (U20 correction 2, main loop,
-# 2026-12-11). A DCS World video game add-on's chart calibration, nothing
-# real-world.
+# either side's own extrapolated endpoint. A DCS World video game add-on's
+# chart calibration, nothing real-world.
 # --------------------------------------------------------------------------
 
 
@@ -813,8 +800,7 @@ def test_line_intersection_is_none_for_parallel_lines() -> None:
 def test_cell_corners_recovers_the_shared_corner_even_when_each_sides_own_extrapolation_disagrees() -> (
     None
 ):
-    """The real bug this fixes (`implementation.md`, "User session #3"
-    / main loop's own correction): a side's own chord, extrapolated
+    """A side's own chord, extrapolated
     along its own length out to where its samples stopped short of the
     true crossing, disagrees with where the true crossing actually is.
     Built here as a clean, deterministic case -- `south`'s own reported
@@ -850,8 +836,8 @@ def test_cell_corners_recovers_the_shared_corner_even_when_each_sides_own_extrap
         "west": west,
     }
 
-    # Each side's own naive corner (what the pre-fix design used
-    # directly) is nowhere near the truth -- the whole point.
+    # Each side's own naive corner is nowhere near the truth -- the
+    # whole point.
     assert math.hypot(south.a_px[0] - true_sw[0], south.a_px[1] - true_sw[1]) > 35.0
     assert math.hypot(west.b_px[0] - true_sw[0], west.b_px[1] - true_sw[1]) > 20.0
 
@@ -863,7 +849,7 @@ def test_cell_corners_recovers_the_shared_corner_even_when_each_sides_own_extrap
 def test_cell_corners_falls_back_to_the_one_available_sides_own_endpoint() -> None:
     """When only one of a corner's two sides has real data, there is
     nothing to intersect with -- the corner is that one side's own
-    endpoint, unchanged from before this fix. `south.a_px` and
+    endpoint. `south.a_px` and
     `west.b_px` (the SW corner, per `_SIDE_ENDS`, as each side reports
     it) are deliberately different points, so a fallback to the wrong
     one is distinguishable from the right one."""
@@ -882,7 +868,7 @@ def test_cell_corners_falls_back_to_the_one_available_sides_own_endpoint() -> No
     assert corners[(0, 0)] != west.b_px
 
 
-# --- build_runtime_pieces (Stage 2.5, U20) --------------------------------
+# --- build_runtime_pieces --------------------------------------------------
 
 
 def _flat_cell_model(
@@ -907,8 +893,8 @@ def _flat_cell_model(
 
 def _xz(lat: float, lon: float) -> tuple[float, float]:
     """A synthetic, injected `latlon_to_xz` stand-in -- `build_runtime_
-    pieces` never imports `dcs_coords` itself (plan, "Affected
-    Modules"), so a test never needs a real projection either."""
+    pieces` never imports `dcs_coords` itself, so a test never needs a
+    real projection either."""
     return lon * 100_000.0, lat * 100_000.0
 
 

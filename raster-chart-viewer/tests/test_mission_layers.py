@@ -593,7 +593,7 @@ def test_load_drops_malformed_layers_and_strokes(tmp_path: Path) -> None:
     assert [s["id"] for s in layers[0]["strokes"]] == ["S1"]
 
 
-# --- RC-B14: copy-on-write + per-layer wire-JSON cache ----------------------
+# --- copy-on-write + per-layer wire-JSON cache ------------------------------
 
 
 def test_document_json_matches_json_dumps(tmp_path: Path) -> None:
@@ -674,7 +674,7 @@ def test_apply_ops_leaves_unrelated_layer_object_and_cache_untouched(
     layer(s) a batch's own ops name. An untouched layer must stay the
     exact same `Layer` object -- not merely equal content -- so its
     cached `wire_json()` is reused rather than recomputed on the next
-    write (`[[RC-B14]]`'s O(batch), not O(document), cost claim)."""
+    write (the O(batch), not O(document), cost claim)."""
     store = _store(tmp_path)
     store.apply_ops(
         [

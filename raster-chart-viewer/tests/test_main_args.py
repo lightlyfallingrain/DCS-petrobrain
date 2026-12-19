@@ -8,8 +8,8 @@ from raster_chart_viewer.__main__ import _DEFAULT_FITS_DIR, _parse_args
 
 
 def test_fits_default_to_the_committed_fits_dir() -> None:
-    # U12 reversed (user, 2026-12-15): the accepted fits are committed, so a
-    # fresh --state-dir never leaves the viewer without them.
+    # The accepted fits are committed, so a fresh --state-dir never leaves
+    # the viewer without them.
     args = _parse_args(["--dcs-install", "x", "--state-dir", "/some/state"])
     assert args.fits_dir == _DEFAULT_FITS_DIR
     assert _DEFAULT_FITS_DIR.name == "fits"

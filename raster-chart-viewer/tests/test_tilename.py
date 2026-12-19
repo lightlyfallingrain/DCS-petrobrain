@@ -18,7 +18,7 @@ def test_scale_no_underscore_variant() -> None:
 
 
 def test_no_scale_prefix_variant() -> None:
-    # 62 of Mariana's entries (U2) -- scale absent entirely.
+    # 62 of Mariana's entries -- scale absent entirely.
     assert parse_tile_name("aa00_x5_z0.tif.dds") == TileKey(
         scale_m=None, sheet="aa", level=0, x=5, z=0
     )

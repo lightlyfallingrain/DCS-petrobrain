@@ -1,7 +1,6 @@
 """Pins the sheet-mosaic convention against the research note's exact
 Syria 32m sheet set. Any future change to `mosaic.py`'s formula must fail
-`test_syria_32m_sheet_mosaic_convention` first (plan, "The universal
-filename grammar and tile-grid math")."""
+`test_syria_32m_sheet_mosaic_convention` first."""
 
 from __future__ import annotations
 
