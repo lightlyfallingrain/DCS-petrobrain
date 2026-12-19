@@ -1,27 +1,22 @@
-"""Collector-side mission file read/validate/key logic -- `plans/
-bl15-mission-start/plan-stage2.md` (BL-15 Stage 2, Stage 4; U1 REVISED).
+"""Collector-side mission file read/validate/key logic.
 
 On each `MissionStartEvent`, `compute_mission_file_result` is called with
 the two best-effort paths the Hook script reported (`mission_path`, the
 original the player edits; `temp_mission_path`, the file DCS actually
-flies from, per the Stage 0 probe). It reads and validates the **temp
-copy** immediately -- this is the "content" every later consumer wants
-(route, start kind, briefing) and the bytes `GET /mission_start/miz`
-serves -- then computes the **reuse key** from the **original**'s
-`mission`/`l10n/DEFAULT/dictionary`/`l10n/DEFAULT/mapResource` zip
-entries, falling back to the already-read temp copy's own entries only
-when the original's path is missing, unreadable, not a valid zip, or not
-actually decompressable -- a zip whose `mission` entry has an unsupported
-compression method or is password-protected opens and lists cleanly, and
-only fails once something reads its content; see `_DECOMPRESSION_ERRORS`
-(the plan's own wording for the fallback trigger covered only "missing,
-unreadable, or not a valid zip" -- Stage 4 review broadened it to this
-same decompression-time case the review reproduced live). **Never
-raises** -- every failure becomes a `MissionFileResult.error` string
-instead, same defensive posture as
-`MissionStartReceiver._handle_datagram`; this now also covers the case
-where even the temp copy's own entries can't be hashed, with no further
-fallback available.
+flies from). It reads and validates the **temp copy** immediately -- this
+is the "content" every later consumer wants (route, start kind, briefing)
+and the bytes `GET /mission_start/miz` serves -- then computes the
+**reuse key** from the **original**'s `mission`/`l10n/DEFAULT/dictionary`/
+`l10n/DEFAULT/mapResource` zip entries, falling back to the already-read
+temp copy's own entries only when the original's path is missing,
+unreadable, not a valid zip, or not actually decompressable -- a zip whose
+`mission` entry has an unsupported compression method or is
+password-protected opens and lists cleanly, and only fails once something
+reads its content; see `_DECOMPRESSION_ERRORS`. **Never raises** -- every
+failure becomes a `MissionFileResult.error` string instead, same
+defensive posture as `MissionStartReceiver._handle_datagram`; this also
+covers the case where even the temp copy's own entries can't be hashed,
+with no further fallback available.
 
 **Module independence (root `CLAUDE.md`)**: this is an independent
 implementation of the same SHA-256-over-three-entries algorithm
@@ -33,15 +28,13 @@ a drift in either implementation fails both.
 
 **Content validation (temp copy) is stricter than key validation
 (original)**: the temp copy must be a `.miz`-suffixed, regular file,
-under the size cap, a valid zip, carrying a `mission` entry -- this is
-what the plan's Stage 4 bullet calls "a zip with a mission entry," since
-this layer is about to hand these exact bytes to MI as *the* mission file.
-The original only needs to be readable and open as a zip at all for its
-hash to mean anything; `mission_key_from_bytes` itself already tolerates
-any of the three hashed entries being absent (unchanged mission ->
-unchanged hash is the whole point), so a missing entry in the original is
-not a reason to fall back to the temp copy -- only missing/unreadable/
-not-a-valid-zip are (plan wording, Stage 4)."""
+under the size cap, a valid zip, carrying a `mission` entry, since this
+layer hands these exact bytes to MI as *the* mission file. The original
+only needs to be readable and open as a zip at all for its hash to mean
+anything; `mission_key_from_bytes` itself tolerates any of the three
+hashed entries being absent (unchanged mission -> unchanged hash is the
+whole point), so a missing entry in the original is not a reason to fall
+back to the temp copy -- only missing/unreadable/not-a-valid-zip are."""
 
 from __future__ import annotations
 
@@ -63,11 +56,10 @@ logger = logging.getLogger(__name__)
 MAX_MISSION_FILE_SIZE_BYTES = 100 * 1024 * 1024
 
 #: Decompressed-size cap for one of the three hashed zip members
-#: (`_HASH_MEMBERS`, below) -- [[MI-B5]]. Mirrors `mission-interpreter/
-#: src/miz/reader.py`'s own `MAX_LUA_MEMBER_BYTES` (module independence,
-#: no shared import): measured 2026-12-08 across five real sample
-#: missions, largest `mission` entry 2.52 MB (`plans/miz-read-guards/
-#: implementation.md` has the numbers) -- this cap gives ~12x headroom.
+#: (`_HASH_MEMBERS`, below). Mirrors `mission-interpreter/src/miz/
+#: reader.py`'s own `MAX_LUA_MEMBER_BYTES` (module independence, no shared
+#: import): across five real sample missions the largest `mission` entry
+#: measured 2.52 MB -- this cap gives ~12x headroom.
 MAX_MIZ_MEMBER_BYTES = 32 * 1024 * 1024  # 32 MB
 
 #: Fixed order, mirrors `miz.mission_key._HASH_MEMBERS` exactly -- see
@@ -88,7 +80,7 @@ class MissionFileError(ValueError):
 class MizMemberTooLargeError(zipfile.BadZipFile):
     """Raised by `_read_capped_zip_member` when a hashed member's
     declared or actual decompressed size exceeds `MAX_MIZ_MEMBER_BYTES`.
-    Subclasses `zipfile.BadZipFile` deliberately -- [[MI-B5]] -- so an
+    Subclasses `zipfile.BadZipFile` deliberately, so an
     oversized member is one more shape of "this zip's content can't be
     trusted" and needs no new entry in `_DECOMPRESSION_ERRORS` for
     `_mission_key_from_bytes_safe`'s existing never-raises fallback to
@@ -102,8 +94,7 @@ class MizMemberTooLargeError(zipfile.BadZipFile):
 #: actually decompresses an entry: `NotImplementedError` (unsupported
 #: compression method), `RuntimeError` (password-protected, no password
 #: given), `EOFError` (truncated member), `zlib.error` (corrupt deflate
-#: stream). Reviewer-reproduced (`plans/bl15-mission-start/
-#: review-stage2-stage4.md`): a zip whose `mission` entry's compression-
+#: stream). Reproduced: a zip whose `mission` entry's compression-
 #: method byte is patched to an unsupported value opens and lists
 #: cleanly -- `namelist()` never decompresses anything -- and only raises
 #: once something reads that member's content.
@@ -126,8 +117,7 @@ def _read_capped_zip_member(archive: zipfile.ZipFile, name: str, cap: int) -> by
     through to the real end of the stream regardless of what the header
     claims -- confirmed live, mirrors `mission-interpreter/src/miz/
     reader.py`'s `read_capped_zip_member` (module independence, no
-    shared import) and its docstring's "ZipExtFile" finding
-    (`plans/miz-read-guards/implementation.md`). Reading through
+    shared import) and its docstring's "ZipExtFile" finding. Reading through
     `ZipFile.open(name)` capped to `cap + 1` bytes bounds memory to
     roughly `cap` regardless of a lying header, since the underlying
     zlib decompressor is given `max_length=cap + 1` on every call; the
@@ -210,8 +200,7 @@ def _read_file_bytes_capped(path: str, max_size: int) -> bytes:
 
 
 def _validate_as_mission_zip(data: bytes, *, path_for_error: str) -> None:
-    """The content-use validation the plan's Stage 4 bullet calls "a zip
-    with a mission entry" -- raises `MissionFileError` unless `data` opens
+    """The content-use validation, "a zip with a mission entry" -- raises `MissionFileError` unless `data` opens
     as a zip archive carrying a `mission` entry. Used for the temp copy
     only (see module docstring); the original's key computation is more
     lenient."""
@@ -285,11 +274,10 @@ def compute_mission_file_result(
 def _key_from_original_or_fallback(
     mission_path: str | None, temp_bytes: bytes, max_size: int
 ) -> str | None:
-    """U1 REVISED: key from the original's three entries; fall back to
-    the already-validated temp copy's own entries when the original's
-    path is missing, unreadable, not a valid zip, or not actually
-    decompressable (plan wording, broadened by the Stage 4 review fix --
-    see `_DECOMPRESSION_ERRORS`). The original is not required to carry a
+    """Key from the original's three entries; fall back to the
+    already-validated temp copy's own entries when the original's path
+    is missing, unreadable, not a valid zip, or not actually
+    decompressable (see `_DECOMPRESSION_ERRORS`). The original is not required to carry a
     `mission` entry of its own -- `mission_key_from_bytes` tolerates
     absence, see module docstring. Returns `None`, not a raised
     exception, when even the temp copy's own entries can't be hashed --

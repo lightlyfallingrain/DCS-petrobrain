@@ -1,9 +1,6 @@
-"""Collector-side receiver for the DCS-driven line-of-sight channel
-(`plans/dcs-driven-los/plan.md`, X-B29).
+"""Collector-side receiver for the DCS-driven line-of-sight channel.
 
-Structurally mirrors `unit_velocity_receiver.UnitVelocityReceiver` -- the
-second Hook-to-collector inbound-direction channel (after unit
-velocity; `BL-B96` removed the original first, the F10 command channel):
+Structurally mirrors `unit_velocity_receiver.UnitVelocityReceiver`:
 `petrobrain-line-of-sight-hook.lua` sends one UDP datagram per
 poll (1 Hz) to this receiver over loopback, carrying the whole poll's
 line-of-sight snapshot. Same open()/serve_forever()/close() lifecycle, run
@@ -36,8 +33,7 @@ logger = logging.getLogger(__name__)
 
 #: Loopback only, same reasoning as every other channel in this module. A
 #: distinct loopback port: `collector.server.DEFAULT_PORT` (7790),
-#: 7792 (formerly `text_sender.TextOverlaySender`, retired by `BL-B96`), `command_sender.DEFAULT_PORT` (7793),
-#: 7794 (formerly the F10 command channel, retired by `BL-B96`),
+#: `command_sender.DEFAULT_PORT` (7793),
 #: `unit_velocity_receiver.DEFAULT_PORT` (7795), and this one (7796).
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7796
@@ -126,17 +122,16 @@ class LineOfSightReceiver:
             logger.debug("dropping malformed line of sight envelope: %r", envelope)
             return
 
-        # `plans/expected-area-look/plan.md` Stage 1 -- the probe answer
-        # rides as its own optional envelope key, never inside `payload`.
-        # Absent (older Hook) or not-a-string both mean "no probe answers
-        # this poll"; a malformed-but-present string is dropped on its own
-        # (below), not folded into the payload-parse failure above.
+        # The probe answer rides as its own optional envelope key, never
+        # inside `payload`. Absent (older Hook) or not-a-string both mean
+        # "no probe answers this poll"; a malformed-but-present string is
+        # dropped on its own (below), not folded into the payload-parse
+        # failure above.
         probes_raw = envelope.get("probes")
         if not isinstance(probes_raw, str):
             probes_raw = None
 
-        # BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) --
-        # same optional-envelope-key posture as `probes_raw` above.
+        # Same optional-envelope-key posture as `probes_raw` above.
         terrain_raw = envelope.get("terrain")
         if not isinstance(terrain_raw, str):
             terrain_raw = None

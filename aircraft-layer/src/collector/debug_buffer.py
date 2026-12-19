@@ -1,6 +1,5 @@
-"""`DebugBuffer` -- the collector half of the debug API (testing aid,
-user direction 2026-12-04; DCS World video game add-on, nothing here
-controls real hardware).
+"""`DebugBuffer` -- the collector half of the debug API (testing aid;
+DCS World video game add-on, nothing here controls real hardware).
 
 Holds what `Export.lua`'s `Petrobrain/debug_api.lua` sends while its flag
 file is present: the flight trace (`{"ft": "<key=value line>"}`, one per

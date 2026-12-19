@@ -1,67 +1,49 @@
-"""BL-16 mode 1 (unparked, raw axes) -- `plans/flight-control/plan.md`,
-"Revised 2026-11-18 -- mode 1 (unparked, raw axes) re-cut", Stage M1.
-`Export.lua`'s `flight_control.push_flight_control_state` status, pushed
-at 5 Hz (same cadence as the telemetry/sight-servo/AI-pilot-wheel lines).
-Wire key `"fc_mode"` doubles as the collector's route key, same pattern as
-`"servo_mode"`/`"apw_parked_active"`/`"net1"`.
+"""Mode 1 (unparked, raw axes) status -- `Export.lua`'s
+`flight_control.push_flight_control_state`, pushed at 5 Hz (same cadence
+as the telemetry/sight-servo/AI-pilot-wheel lines). Wire key `"fc_mode"`
+doubles as the collector's route key, same pattern as `"servo_mode"`/
+`"apw_parked_active"`/`"net1"`.
 
-**Stage M1 ships the seam and handover only** -- the control law (M2) is
-not built here. The per-channel band fields (`fc_in_band_*`) and `fc_
-limit_hit` exist on the wire now (M2 will start writing real values into
-them once the shaper exists) but `Export.lua` only ever sends `false`/
-`null` for them in this stage -- that is not a defect to chase, it is
-M1's own honest "nothing to report yet".
-
-**BL-16 Stage 3** (`plans/flight-desired-state/plan.md`) drops `fc_
-goal_*`/`fc_take_seq`/`fc_goal_seq`/`fc_last_cmd_seq` from this line
-entirely -- the commanded heading/altitude/speed now lives in `flight_
-desired`'s own `fd_*` fields (`schema/flight_desired.py`, section 1 of
-the plan), and the handover/goal/set ack rides `fd_acks` on that same
-line, not a seq echoed here. This schema carries only what is genuinely
+The commanded heading/altitude/speed lives in `flight_desired`'s own
+`fd_*` fields (`schema/flight_desired.py`), and the handover/goal/set ack
+rides `fd_acks` on that line. This schema carries only what is
 mode-1-specific: measured telemetry, the handover-diagnostics fields
 (`fc_take_origin`/`fc_takeover_mode`/`fc_release_reason`/`fc_refuse_
-cause`), the A9 bands, and the slip-ball calibration readout.
+cause`), the per-channel bands (`fc_in_band_*`, `fc_limit_hit`), and the
+slip-ball calibration readout.
 
 This layer carries the raw status and decides nothing, same rule every
 other schema here follows.
 
-**`fc_slip_ball_*`** (sortie 2026-11-20, `aircraft-layer/research/
-2026-11-20-slip-ball-recon.md`) are a read-only calibration readout, sent
-in every `fc_mode` -- `fc_slip_ball_pilot_raw`/`fc_slip_ball_operator_raw`
-are the ADI ball draw args (943/784), `fc_slip_ball_lo_api` is
-`LoGetSlipBallPosition()` as a cross-check. Not consulted by `Export.
-lua`'s own control law; sign/scale is unmeasured.
+**`fc_slip_ball_*`** (`aircraft-layer/research/2026-11-20-slip-ball-
+recon.md`) are a read-only calibration readout, sent in every `fc_mode`
+-- `fc_slip_ball_pilot_raw`/`fc_slip_ball_operator_raw` are the ADI ball
+draw args (943/784), `fc_slip_ball_lo_api` is `LoGetSlipBallPosition()`
+as a cross-check. Not consulted by `Export.lua`'s own control law;
+sign/scale is unmeasured.
 
-**`fc_est_*`** (BL-16 lift-vector law, Stage LV-0,
-`plans/flight-lift-vector/plan.md`) are the estimator's own shadow
-fields, sent in every `fc_mode` since the estimator itself runs in
-every mode (warm at a take). `fc_est_a_f`/`fc_est_a_r`/`fc_est_a_u` are
-kinematic acceleration in the heading frame (forward/right/up, m/s^2,
-no gravity, no body frame -- `a_u` reads near zero in a level turn);
-`fc_est_v_g`/`fc_est_v_g_f` are ground speed (horizontal magnitude, and
-along the nose), m/s; `fc_est_phi_dot`/`fc_est_theta_dot`/
-`fc_est_psi_dot` are Euler rates (deg/s), not the body rates
-`LoGetAngularVelocity` returns; `fc_est_ball` is the running-averaged
-slip-ball reading; `fc_est_lambda` is a first-cut 0..1 blend curve on
-ground speed (LV-0 reports it for the card, nothing reads it yet --
-LV-3's own job). Not consulted by `Export.lua`'s own control law at
-this stage -- "instruments and shadow, no behaviour change."
+**`fc_est_*`** are the estimator's own fields, sent in every `fc_mode`
+since the estimator runs in every mode (warm at a take).
+`fc_est_a_f`/`fc_est_a_r`/`fc_est_a_u` are kinematic acceleration in the
+heading frame (forward/right/up, m/s^2, no gravity, no body frame --
+`a_u` reads near zero in a level turn); `fc_est_v_g`/`fc_est_v_g_f` are
+ground speed (horizontal magnitude, and along the nose), m/s;
+`fc_est_phi_dot`/`fc_est_theta_dot`/`fc_est_psi_dot` are Euler rates
+(deg/s), not the body rates `LoGetAngularVelocity` returns; `fc_est_ball`
+is the running-averaged slip-ball reading; `fc_est_lambda` is a 0..1
+blend curve on ground speed, reported for diagnostics.
 
-**`fc_reset_epoch`** (BL-16 sortie 2026-11-20, `docs/acceptance/
-2026-11-20-sortie-feedback.md`) is `Export.lua`'s own echo of the last
-body-layer process-start reset it actually applied (`flight_control.
-reset`'s own `epoch` argument), `None` until the first such reset this
-DCS session. Body-layer compares this against the epoch it generated
-at its own process start to know when it is safe to send anything that
-carries a `seq` on the (now separate) `flight` channel -- `flight_
-desired`'s own `fd_epoch`/`fd_last_seq` own that staleness floor since
-Stage 3, this field is now a diagnostic echo only.
+**`fc_reset_epoch`** is `Export.lua`'s own echo of the last body-layer
+process-start reset it actually applied (`flight_control.reset`'s own
+`epoch` argument), `None` until the first such reset this DCS session.
+A diagnostic echo: `flight_desired`'s own `fd_epoch`/`fd_last_seq` own
+the staleness floor for the `flight` channel.
 
-**`fc_pedal_binding`** (BL-B154 amendment 14, plan 1.25 D14-8) is `true` on the one law's
-speed-up for control -- the trigger for body-layer's "Unable to maintain hover. Speed six zero."
-line (`belief/flight_authority.py`'s `decide_pedal_binding_speech`). `None` whenever there is no
-active law (`fc_law == nil`), same posture as `fc_in_band_altitude`. (`fc_law_kind`, which told
-the one law from today's, went with today's law at Stage 8, plan 1.28 (2).)"""
+**`fc_pedal_binding`** is `true` on the one law's speed-up for control --
+the trigger for body-layer's "Unable to maintain hover. Speed six zero."
+line (`belief/flight_authority.py`'s `decide_pedal_binding_speech`).
+`None` whenever there is no active law (`fc_law == nil`), same posture as
+`fc_in_band_altitude`."""
 
 from __future__ import annotations
 
