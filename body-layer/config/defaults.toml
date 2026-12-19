@@ -377,32 +377,32 @@ MARK_FLIGHT_CPA_THRESHOLD_M = 100.0
 MARK_FLIGHT_HEADING_DEADBAND_DEG = 5.0
 
 [belief.optic_policy]
-# `plans/expected-area-check/plan.md` Stage 1, "Priority 4" -- how much a binocular look must be expected to tighten the range of a contact the pilot asked to watch, in metres, before Petrovich raises binoculars just for its position.
+# How much a binocular look must be expected to tighten the range of a contact the pilot asked to watch, in metres, before Petrovich raises binoculars just for its position.
 # status: judgement | range: 5.0 .. 500.0
 # source: belief/optic_policy.py:EXACT_LOCATION_MIN_GAIN_M
 EXACT_LOCATION_MIN_GAIN_M = 25.0
 
-# `plans/expected-area-check/plan.md` (`BL-B110`) Stage 1, "Selectivity" -- `GLASSING`'s own analogue of `SIGHT_STALL_COOLDOWN_S` above, same mechanism (`is_worth_a_look`'s `stall_cooldown_s` branch), not the same number: how long binoculars leave a contact alone after a look at it taught nothing (its classification level unchanged since the last committed attempt), unless the aircraft has closed on it since (`RETRY_RANGE_FRACTION`, untouched either way).
+# `GLASSING`'s own analogue of `SIGHT_STALL_COOLDOWN_S` above, same mechanism (`is_worth_a_look`'s `stall_cooldown_s` branch), not the same number: how long binoculars leave a contact alone after a look at it taught nothing (its classification level unchanged since the last committed attempt), unless the aircraft has closed on it since (`RETRY_RANGE_FRACTION`, untouched either way).
 # status: judgement | range: 60.0 .. 600.0
 # source: belief/optic_policy.py:GLASS_STALL_COOLDOWN_S
 GLASS_STALL_COOLDOWN_S = 180.0
 
-# BL-B71's de-escalation-only hysteresis band (plan §7's "a ladder that thrashes at the boundary would be worse than one that never de-escalates at all") -- a *fraction* of the lower rung's own presence threshold, not a fixed metre band, because the ladder's rungs are 2.42x apart (`presence_range_mult`), so a fixed band would be enormous at the naked-eye rung and negligible at the sight's, and `GUIDANCE_OPTIC_MIN_INTERVAL_S` must exceed the time this band buys (~10 s of closing at 0.25) or a fly-past re-crosses it early, so the two are retuned together.
+# The guidance ladder's de-escalation-only hysteresis band (a ladder that thrashes at the boundary would be worse than one that never de-escalates at all) -- a *fraction* of the lower rung's own presence threshold, not a fixed metre band, because the ladder's rungs are 2.42x apart (`presence_range_mult`), so a fixed band would be enormous at the naked-eye rung and negligible at the sight's, and `GUIDANCE_OPTIC_MIN_INTERVAL_S` must exceed the time this band buys (~10 s of closing at 0.25) or a fly-past re-crosses it early, so the two are retuned together.
 # status: agreed-guess | range: 0.05 .. 0.9
 # source: belief/optic_policy.py:GUIDANCE_OPTIC_HYSTERESIS_FRACTION
 GUIDANCE_OPTIC_HYSTERESIS_FRACTION = 0.25
 
-# BL-B71 guard 3: the shortest time between two guidance-optic grants, clocked by `OpticState.guidance_optic_since_sim` -- must stay above `HANDS_BUSY_DURATION_S` (tuning it below that makes a grant re-chargeable before the previous charge even finishes) and must also exceed the ~4.5 s a fly-past needs to re-cross `GUIDANCE_OPTIC_HYSTERESIS_FRACTION`'s own band at the worst observed reversal rate (+130 m/s) -- 10.0 s bounds the worst case to one 1 s blind interval per 10 s (10% duty).
+# The shortest time between two guidance-optic grants, clocked by `OpticState.guidance_optic_since_sim` -- must stay above `HANDS_BUSY_DURATION_S` (tuning it below that makes a grant re-chargeable before the previous charge even finishes) and must also exceed the ~4.5 s a fly-past needs to re-cross `GUIDANCE_OPTIC_HYSTERESIS_FRACTION`'s own band at the worst observed reversal rate (+130 m/s) -- 10.0 s bounds the worst case to one 1 s blind interval per 10 s (10% duty).
 # status: agreed-guess | range: 1.0 .. 60.0
 # source: belief/optic_policy.py:GUIDANCE_OPTIC_MIN_INTERVAL_S
 GUIDANCE_OPTIC_MIN_INTERVAL_S = 10.0
 
-# How long the 1 s hand movement of switching the sight on/off, or between its settings, suppresses observation entirely -- direction §6 (`docs/acceptance/2026-10-15-9k113-sight-direction.md`), `plans/9k113-sight/plan.md` Stage 2. Any cockpit action that touches the sight sets `OpticState.hands_busy_until_sim` to `now_sim + this`; while it is set, no optic yields observations at all -- Petrovich's eyes are on the switch, not through any instrument.
+# How long the 1 s hand movement of switching the sight on/off, or between its settings, suppresses observation entirely (`docs/acceptance/2026-10-15-9k113-sight-direction.md`).
 # status: judgement | range: 0.1 .. 5.0
 # source: belief/optic_policy.py:HANDS_BUSY_DURATION_S
 HANDS_BUSY_DURATION_S = 1.0
 
-# A spoken distance narrows the bounded point search to a band this many kilometres either side of the stated range, instead of the wedge's own full near-to-far reach (`plans/9k113-scan-procedure/plan-stage2.md`, "The sweep itself", second bullet).
+# A spoken distance narrows the bounded point search to a band this many kilometres either side of the stated range, instead of the wedge's own full near-to-far reach.
 # status: judgement | range: 0.25 .. 3.0
 # source: belief/optic_policy.py:POINT_DISTANCE_BAND_HALF_KM
 POINT_DISTANCE_BAND_HALF_KM = 1.0
@@ -412,12 +412,12 @@ POINT_DISTANCE_BAND_HALF_KM = 1.0
 # source: belief/optic_policy.py:POINT_READY_TIMEOUT_S
 POINT_READY_TIMEOUT_S = 25.0
 
-# `look <o'clock>`/`look <compass>`'s own bounded search (`plans/9k113-scan-procedure/plan-stage2.md`, "The sweep itself") -- how many complete traversals of the commanded wedge's own step list before reporting "<where> clear" and resuming.
+# `look <o'clock>`/`look <compass>`'s own bounded search -- how many complete traversals of the commanded wedge's own step list before reporting "<where> clear" and resuming.
 # status: judgement | range: 1.0 .. 5.0
 # source: belief/optic_policy.py:POINT_SWEEP_COUNT
 POINT_SWEEP_COUNT = 2
 
-# How long the brief naked-eye glance away from the sight lasts, mirroring `SCAN_CYCLE_PERIOD_S`'s role as the home phase's own dwell boundary -- but here the *interruption's* duration, not the home phase's: direction §9's "inverted dwell shape" (plan §13) swaps which phase is home and which is the bounded break, so the breaks' own timescale inverts with it -- brief here, where `MAX_LOOK_S` (the old break, now unused while OBSERV is on) was the long one.
+# How long the brief naked-eye glance away from the sight lasts, mirroring `SCAN_CYCLE_PERIOD_S`'s role as the home phase's own dwell boundary -- but here the *interruption's* duration, not the home phase's: while OBSERV is on, the sight is home and the naked-eye scan is the bounded break (`OpticState.home_phase`), so the breaks' own timescale inverts with it -- brief here, where `MAX_LOOK_S` (the binocular break, unused while OBSERV is on) is the long one.
 # status: judgement | range: 1.0 .. 15.0
 # source: belief/optic_policy.py:SIGHT_GLANCE_AWAY_S
 SIGHT_GLANCE_AWAY_S = 3.0
@@ -437,12 +437,12 @@ SIGHT_LOCK_SEARCH_STEP_OVERLAP_FRACTION = 0.3
 # source: belief/optic_policy.py:SIGHT_LOCK_SEARCH_STEP_S
 SIGHT_LOCK_SEARCH_STEP_S = 1.5
 
-# The sight's own dwell ceiling, mirroring `MAX_LOOK_S`'s role but much longer -- direction §9 (*"When using 9K113 we typically use it for a longer period of time"*), plan §13. Unlike `MAX_LOOK_S` (which only fires when recognition genuinely is not happening), this is also the *scheduled* break trigger: dwelling at the sight this long, regardless of whether something is still worth looking at, forces a brief naked-eye glance away (`SIGHT_GLANCE_AWAY_S`) before resuming -- direction §9's *"Maybe take eyes off it for a quick glance around and then continue with the sight."* A project modelling choice, tuned from flying like every dwell/scan constant before it.
+# The sight's own dwell ceiling, mirroring `MAX_LOOK_S`'s role but much longer, and also the *scheduled* break trigger: dwelling at the sight this long, regardless of whether something is still worth looking at, forces a brief naked-eye glance away (`SIGHT_GLANCE_AWAY_S`) before resuming.
 # status: judgement | range: 5.0 .. 120.0
 # source: belief/optic_policy.py:SIGHT_MAX_DWELL_S
 SIGHT_MAX_DWELL_S = 30.0
 
-# The sight narrow setting's own presence reach (`2333 * 5.81`, `plans/9k113-sight/plan.md` §17) -- `narrow_far_sweep`'s own far edge, and the whole search cycle's outer limit.
+# The sight narrow setting's own presence reach (`2333 * 5.81`) -- `narrow_far_sweep`'s own far edge, and the whole search cycle's outer limit.
 # status: judgement | range: 8000.0 .. 20000.0
 # source: belief/optic_policy.py:SIGHT_SEARCH_FAR_M
 SIGHT_SEARCH_FAR_M = 13556.0
@@ -452,22 +452,22 @@ SIGHT_SEARCH_FAR_M = 13556.0
 # source: belief/optic_policy.py:SIGHT_SEARCH_NEAR_M
 SIGHT_SEARCH_NEAR_M = 1500.0
 
-# `wide_far`'s own far edge (tune alongside `SIGHT_SEARCH_NEAR_M`, the same residual coupling above), and the boundary at which `narrow_far_sweep` takes over -- "wide's far edge is wide's own useful reach; beyond that only narrow brings information" (the 2026-10-20 F4 follow-up's own principle).
+# `wide_far`'s own far edge (tune alongside `SIGHT_SEARCH_NEAR_M`, the same residual coupling above), and the boundary at which `narrow_far_sweep` takes over -- wide's far edge is wide's own useful reach; beyond that only narrow brings information.
 # status: judgement | range: 4000.0 .. 15000.0
 # source: belief/optic_policy.py:SIGHT_SEARCH_WIDE_FAR_M
 SIGHT_SEARCH_WIDE_FAR_M = 8000.0
 
-# `wide_near`/`wide_far`'s own boundary -- the mock's own placeholder (explore-notes: *"rows and time per pass were not corrected... should be tunable"*), confirmed only as a starting value, not a measurement.
+# `wide_near`/`wide_far`'s own boundary -- a starting value, not a measurement (user's rule: tunable).
 # status: judgement | range: 2000.0 .. 6000.0
 # source: belief/optic_policy.py:SIGHT_SEARCH_WIDE_MID_M
 SIGHT_SEARCH_WIDE_MID_M = 4000.0
 
-# How long a contact must wait, once a sight look at it has ended without advancing its classification tier, before the sight is willing to look at it again -- too low and a stalled contact can still nearly monopolise the sight as before, too high and one stalled for a merely transient reason is abandoned for unreasonably long; the default is about two laps of the search cycle (`BL-B85`).
+# How long a contact must wait, once a sight look at it has ended without advancing its classification tier, before the sight is willing to look at it again -- too low and a stalled contact can still nearly monopolise the sight, too high and one stalled for a merely transient reason is abandoned for unreasonably long; the default is about two laps of the search cycle.
 # status: judgement | range: 30.0 .. 400.0
 # source: belief/optic_policy.py:SIGHT_STALL_COOLDOWN_S
 SIGHT_STALL_COOLDOWN_S = 132.0
 
-# The 9K113's own manoeuvre-tolerance threshold, mirroring `STEADY_RATE_LIMIT_DEG_S`'s role but for a gyro-stabilised sight rather than a pair of hands holding binoculars steady -- direction §8 (*"Gyros are sensitive to violent manouvres and OBSERV must be swithced OFF is pilot manouvres violently"*), plan §13. **Deliberately a separate constant, not a reuse** -- a stabilised sight tolerates far more attitude-rate than an arm does, so the same number here would force OBSERV off during perfectly flyable manoeuvring.
+# The 9K113's own manoeuvre-tolerance threshold, mirroring `STEADY_RATE_LIMIT_DEG_S`'s role but for a gyro-stabilised sight rather than a pair of hands holding binoculars steady (user's rule: the gyros are sensitive to violent manoeuvres, so OBSERV must be switched off when the pilot manoeuvres violently).
 # status: judgement | range: 12.0 .. 90.0
 # source: belief/optic_policy.py:SIGHT_STEADY_RATE_LIMIT_DEG_S
 SIGHT_STEADY_RATE_LIMIT_DEG_S = 30.0
