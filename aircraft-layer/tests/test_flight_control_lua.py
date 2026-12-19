@@ -399,10 +399,9 @@ end
 """
 
 
-#: BL-B154 Stage 8 (`plans/flight-law-one-law/plan.md`, 1.28 (5)): the one law and the
-#: estimator's added signals, loaded the way `Export.lua` loads them, and the shipped profile.
-#: Until Stage 8 the harness carried a hand-written mirror of today's law's values; the one law
-#: does not fly on those (it held two axes on the first step). Two frame values stay the
+#: The one law and the estimator's added signals, loaded the way `Export.lua` loads them, and
+#: the shipped profile (the one law does not fly on hand-written values: it held two axes on
+#: the first step). Two frame values stay the
 #: harness's own: the pedal-stop seeds at full travel, so no scenario here meets a stop it is not
 #: testing (`TestPedalCeiling*` set their own).
 _PREAMBLE += f"""
@@ -2337,8 +2336,7 @@ print(sent_lines[#sent_lines])
 #: 1): what the 2026-11-24 data flight measured -- in flight the pedal
 #: arg settles at `PLANT_OFFSET - command`, first order with the pedal's
 #: own ~0.25 s lag (M0-B). Holds still while nothing is written. The
-#: test reads only the write stage. (Until Stage 8 three of today's law's
-#: pedal gains were zeroed here; the one law has none of them.)
+#: test reads only the write stage.
 _PEDAL_PLANT = """
 local PLANT_OFFSET = 0.32
 local PLANT_TAU = 0.25
@@ -2602,9 +2600,9 @@ def _direction(goal: str) -> tuple[float, float, float, float]:
 
 class TestCollectiveLawDirection:
     """Debug-2026-11-24c, finding 2: the law's collective is positive = up (`LAW_DIR`), command
-    2087 positive = down (`SIGN.collective` -1, arg 1102 positive = up). Rewritten on the one law
-    at Stage 8 (it was today's law arresting a climb): a height goal above him raises the lever,
-    so the written command falls; one below lowers it, so the command rises."""
+    2087 positive = down (`SIGN.collective` -1, arg 1102 positive = up). On the one law: a height
+    goal above him raises the collective, so the written command falls; one below lowers it, so
+    the command rises."""
 
     def test_a_climb_raises_the_collective(self) -> None:
         c0, c1, _, _ = _direction('{ alt_m = 300.0, alt_ref = "agl" }')
@@ -2619,9 +2617,8 @@ class TestPitchLawDirection:
     """Third re-fly, 2026-11-24 (`plans/flight-lift-vector/debug-2026-11-24c.md`, superseded
     section): command 2001 positive is nose up (`SIGN.pitch = 1.0`, arg 1100 positive = stick aft
     -- the `LAW_DIR.pitch = -1.0` finding was flown, made the loop positive feedback and was
-    reverted, `aircraft-layer/research/2026-11-18-bl16-m0-flight-axes-findings.md`). Rewritten on
-    the one law at Stage 8 (it was today's law under its own `theta_d`): slowing down raises the
-    nose, so the written command rises; speeding up lowers it."""
+    reverted, `aircraft-layer/research/2026-11-18-bl16-m0-flight-axes-findings.md`). On the one
+    law: slowing down raises the nose, so the written command rises; speeding up lowers it."""
 
     def test_slowing_down_raises_the_written_pitch(self) -> None:
         _, _, p0, p1 = _direction("{ ias_kmh = 100.0 }")
@@ -2753,7 +2750,6 @@ print(tostring(desired.hdg_mode))
 
 #: The flight-trace line's own labels, in order, up to the BL-B154 Stage 0 part (`law=`): the
 #: estimator, the raw reads, the written command, the learnt pedal stops and the goal fields.
-#: Since Stage 8 (plan 1.28 (2)) the 55 fields only today's law filled are gone from it.
 _TRACE_LABELS: tuple[str, ...] = (
     "t",
     "v_n",
@@ -2808,7 +2804,7 @@ _TRACE_LABELS: tuple[str, ...] = (
     "tf_offset",
 )
 
-#: The fields that left the line with today's law (plan 1.28 (2)).
+#: Fields no law fills, which the line must not carry.
 _TRACE_GONE_LABELS: tuple[str, ...] = (
     "phi_d",
     "theta_d",
@@ -2869,8 +2865,7 @@ _TRACE_GONE_LABELS: tuple[str, ...] = (
 
 
 class TestFlightTraceLineS12Fields:
-    """The flight trace line's frame part (sortie 12 design batch, item 7; since BL-B154 Stage 8
-    without today's law's fields). `string.format` is wrapped in the harness to assert that the
+    """The flight trace line's frame part (sortie 12 design batch, item 7). `string.format` is wrapped in the harness to assert that the
     number of arguments equals the number of `%` specifiers -- Lua silently ignores surplus
     arguments, so a missing label would otherwise shift nothing visible."""
 

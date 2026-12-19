@@ -597,7 +597,7 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     # top-level values, `ONE_LAW_SHARED_KEYS`), and 3 of amendment 15 (1.26 D15-7:
     # `yaw_out_fast_s`, `ped_margin_floor`, `slip_rest_blend`), and 5 of amendment 16 (1.27
     # D16-6/D16-7: `break_clear_agl_m`, `break_loss_max_m`, `break_arrest_mps2`, `break_spare`,
-    # `lift_short_test`). Amendment 14's `min_take_ias_kmh` went with today's law (plan 1.28).
+    # `lift_short_test`).
     assert len(keys) == 49
     script = f"""
 local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-24P"].one_law

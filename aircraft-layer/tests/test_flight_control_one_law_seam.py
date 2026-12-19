@@ -1,5 +1,4 @@
-"""The one law through the whole `flight_control.lua` frame loop (BL-B154; since Stage 8,
-`plans/flight-law-one-law/plan.md` 1.28, the only law): every take is the one law's, a take
+"""The one law through the whole `flight_control.lua` frame loop (the only law): every take is the one law's, a take
 with no law to fly is refused, the hand-back, the speed-up for control, the pedal stop handed to
 the law, and the one law's trace fields.
 
@@ -7,9 +6,7 @@ Petrobrain is a hobby add-on for the DCS World flight-simulation video game; the
 the Lua code that flies the simulated Mi-24P for the player's AI copilot. Nothing here controls
 real hardware.
 
-Until Stage 8 this file held the selection seam between today's law and the one law (the flag
-file, `min_take_ias_kmh`, today's law's bit-for-bit digest). Those went with today's law; the
-one law's own digest through the frame loop is `test_flight_control_one_law_gate.py`."""
+The one law's own digest through the frame loop is `test_flight_control_one_law_gate.py`."""
 
 from __future__ import annotations
 
@@ -91,7 +88,7 @@ report("R4", 4.5)
 def test_every_take_is_the_one_laws_for_the_whole_take() -> None:
     """Section 5's "the law for this whole take", and 1.28 (2): a take at 200 km/h is the one
     law's; slowing to 50 km/h does not swap the law in the air; the next take, at 50 km/h, is
-    the one law's again (until Stage 8 it was today's law under `min_take_ias_kmh`)."""
+    the one law's again."""
     reports = _reports(_TAKE_AT_200_THEN_SLOW)
     init, update, outputs, status = reports["R1"]
     assert (init, module._field(status, "fc_mode")) == ("1", "active")

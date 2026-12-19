@@ -8,52 +8,51 @@ module's own text trace (`Logs\\aircraft_layer_flight_trace.log`, written while
 `Scripts\\aircraft_layer_flight_debug.flag` is present; `label=value` lines) or a debug flight's
 JSON lines (`trace.jsonl`; rows with `"kind": "trace"` or no `kind` at all):
 
-- **timing**: the estimator step, the DCS frame time and the frame rate (`fdt=`, `nfr=`), the
-  Stage 0 card's "frame rate known";
+- **timing**: the estimator step, the DCS frame time and the frame rate (`fdt=`, `nfr=`);
 - **written steps**, from the written-step aid (`sa_axis`/`sa_off`) or the debug API
   (`dbg_axis`/`dbg_off`): for each step, the delay from the written step to the cockpit (`ck_*`)
   and to the acceleration that follows (`qd`/`pd`/`rd`/`au_lift`), and the step's measured
-  effect beside the effect matrix's cell at that speed, load, bank and nose -- the card's go
-  criteria, "effect within 0.7 to 1.5 of the matrix" and "total delay under 0.2 s". A debug API
-  step is dated from the row where the written command (`out_*`) changes: `dbg_off` shows one row
-  earlier (plan section 6, amendment 3);
-- **the references** (plan 1.14, D4-4), when the one law's own `ol_*` reference fields are in the
-  trace: how often each reference's clock was slowed or stopped, how far the steered heading
-  stood off the nose, and the sideslip at rest;
-- **height and speed changes** (plan 1.15 (6), (7)): for each change of `alt_goal_m` or
-  `speed_goal`, how far past the goal and back through it; for a height change the lift row's
-  delivery, achieved over asked upward acceleration and how late (`ol_a_u`, D5-5); for a speed
-  change the lowest nose, its early nod (1.17 (2)) and its reversals by more than 2 deg;
-- **the nose against the heading reference** (plan 1.18 (3), D8-4): per speed change and per
-  roll-out, its largest distance while the reference is at rest and the bank under 5 deg, and how
-  long it is more than 1 deg off; per hold, the sideslip at rest's trim (`ol_beta_trim`);
-- **the performance end** (plan 1.20 (3), card 9 row 5): how long and how far the climb bound
-  and the slowing pace for ground stood above their routine ends, and the sideslip pedal's range;
-- **the best-climb speed** (plan 1.22 D12-12, card 10): the ground's ask at the commanded speed,
-  the lift and the climb's open end (`ol_lift_w`, `ol_lift`, `ol_open`), and per climb (vertical
-  speed over 3 m/s) the seconds with the collective within 0.05 of its top under 125 km/h and the
-  pedal's largest deflection;
-- **the speed goal flown** (plan 1.23 D13-2, card 11): `ol_goal_spd`'s range in km/h beside the
-  highest speed flown;
-- **slow flight** (plan 1.25 D14-12, card 12): λ's range (`ol_lam`), right pedal left's lowest
-  (`ol_ped_left`), the pedal line's lowest and the seconds it was under the full pace
-  (`ol_line_ped`), the largest wanted yaw rate (`ol_yaw_star`), the speed-up clock's largest
-  (`ol_yaw_out`) and the drift hold's largest ask (`ol_drift`);
-- **the sideslip at rest in use** (plan 1.26 D15-7, card 12 B1): `ol_beta_use`'s range beside the
-  learnt `ol_beta_rest`'s;
+  effect beside the effect matrix's cell at that speed, load, bank and nose -- the go criteria,
+  "effect within 0.7 to 1.5 of the matrix" and "total delay under 0.2 s". A debug API step is
+  dated from the row where the written command (`out_*`) changes: `dbg_off` shows one row
+  earlier;
+- **the references**, when the one law's own `ol_*` reference fields are in the trace: how often
+  each reference's clock was slowed or stopped, how far the steered heading stood off the nose,
+  and the sideslip at rest;
+- **height and speed changes**: for each change of `alt_goal_m` or `speed_goal`, how far past
+  the goal and back through it; for a height change the lift row's delivery, achieved over asked
+  upward acceleration and how late (`ol_a_u`); for a speed change the lowest nose, its early nod
+  and its reversals by more than 2 deg;
+- **the nose against the heading reference**: per speed change and per roll-out, its largest
+  distance while the reference is at rest and the bank under 5 deg, and how long it is more than
+  1 deg off; per hold, the sideslip at rest's trim (`ol_beta_trim`);
+- **the performance end**: how long and how far the climb bound and the slowing pace for ground
+  stood above their routine ends, and the sideslip pedal's range;
+- **the best-climb speed**: the ground's ask at the commanded speed, the lift and the climb's
+  open end (`ol_lift_w`, `ol_lift`, `ol_open`), and per climb (vertical speed over 3 m/s) the
+  seconds with the collective within 0.05 of its top under 125 km/h and the pedal's largest
+  deflection;
+- **the speed goal flown**: `ol_goal_spd`'s range in km/h beside the highest speed flown;
+- **slow flight**: λ's range (`ol_lam`), right pedal left's lowest (`ol_ped_left`), the pedal
+  line's lowest and the seconds it was under the full pace (`ol_line_ped`), the largest wanted
+  yaw rate (`ol_yaw_star`), the speed-up clock's largest (`ol_yaw_out`) and the drift hold's
+  largest ask (`ol_drift`);
+- **the sideslip at rest in use**: `ol_beta_use`'s range beside the learnt `ol_beta_rest`'s;
 - **movements by size** (`--movements`): each control's movements in the run definition of the
-  architect's `stickpace.py`, to read beside the pilot's table in plan section 1.12;
-- **the ground** (`--ground`, plan 1.19 (5), test (be)): the recorded leg (the ground under the
-  aircraft, the law's own `ol_ground` or the sea-level height less the radar height, by distance
-  flown) read 200 m to 1000 m ahead of each row and replayed through the one law's ground line,
-  its mode (the plan taken as arrived), the floor's need ahead and the speed the ground allows,
-  beside what the law's own trace carries (`ol_gline`, `ol_tf`, `ol_need_ahead`, `ol_v_allow`);
+  architect's `stickpace.py`, to read beside the pilot's movement table in the plan;
+- **the ground** (`--ground`): the recorded leg (the ground under the aircraft, the law's own
+  `ol_ground` or the sea-level height less the radar height, by distance flown) read 200 m to
+  1000 m ahead of each row and replayed through the one law's ground line, its mode (the plan
+  taken as arrived), the floor's need ahead and the speed the ground allows, beside what the
+  law's own trace carries (`ol_gline`, `ol_tf`, `ol_need_ahead`, `ol_v_allow`);
 - **the one law, one step ahead** (`--law`): `flight_law_one.update` stepped over every logged
   step with a readable speed, in a Lua interpreter, with the estimator's added signals
-  computed from the trace by `flight_signals.lua` (plan section 6, "Whole-sortie replay"). Per
-  control, the movement it would ask beside what was flown; control left, the pace, the line that
-  bounds the collective, and any hand-back. One step ahead only: the logged aircraft did not fly
-  what the law asks, so this is not a simulation.
+  computed from the trace by `flight_signals.lua`. Per control, the movement it would ask beside
+  what was flown; control left, the pace, the line that bounds the collective, and any
+  hand-back. One step ahead only: the logged aircraft did not fly what the law asks, so this is
+  not a simulation.
+
+A report whose trace fields are absent (a trace from an older build) gives no line.
 
 Not part of the test suite's inputs: the logs are not in the repository. Standard library only,
 like the rest of `aircraft-layer`; `--law` needs `luajit` (or `lua5.1`/`lua`) on `PATH`.
@@ -84,7 +83,7 @@ _TOKEN = re.compile(r"(\S+?)=(\S*)")
 
 _PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petrobrain"
 
-#: Effect matrix, plan section 1.7 (amendment 1) with the lift cell of 1.13, per 1.0 of control.
+#: Effect matrix, plan section 1.7 with the lift cell, per 1.0 of control.
 #: The law's own values are in `flight_profile.lua`'s `one_law` block; this tool reads no Lua for
 #: its step report, so `tests/test_replay_one_law_tool.py` holds the two equal.
 _A_P, _B_P = 29.0, 30.0  # pitch: hub part, lift part per g, deg/s^2
@@ -251,8 +250,8 @@ def matrix_cell(
     bank_deg: float = 0.0,
     nose_deg: float = 0.0,
 ) -> float | None:
-    """The matrix's main cell for `axis` at this speed and load (plan 1.7, amendment 1), the lift
-    cell at this bank and nose (1.13); None for a cyclic cell without a load."""
+    """The matrix's main cell for `axis` at this speed and load (plan 1.7), the lift cell at
+    this bank and nose; None for a cyclic cell without a load."""
     if axis in ("pitch", "roll"):
         if load_g is None:
             return None
@@ -827,9 +826,9 @@ def _share(values: Sequence[float], below: float) -> float:
 
 
 def reference_report(session: Sequence[Record]) -> list[str]:
-    """The one law's references as its own trace carries them (plan 1.14, D4-4): how often
-    each reference's clock was slowed, how far the steered heading stood off the nose, and the
-    sideslip at rest. Empty for a trace without them (flown before amendment 4)."""
+    """The one law's references as its own trace carries them: how often each reference's
+    clock was slowed, how far the steered heading stood off the nose, and the sideslip at rest.
+    Empty for a trace without them."""
     rows = [r for r in session if num(r, "ol_wait") is not None]
     if not rows:
         return []
@@ -868,39 +867,37 @@ _HEIGHT_CHANGE_MIN_M = 1.0
 _SPEED_CHANGE_MIN_MPS = 0.5 / 3.6
 _CHANGE_WINDOW_S = 60.0
 #: The achieved upward acceleration is the vertical speed's slope over this many rows each
-#: side, and is searched up to `_DELIVERY_MAX_LAG` rows behind what was asked (plan 1.15 (3),
-#: `bench/height_lag.py`, which read 0.74 and 0.23 s on card 1's 27 m climb).
+#: side, and is searched up to `_DELIVERY_MAX_LAG` rows behind what was asked
+#: (`bench/height_lag.py`, which read 0.74 and 0.23 s on card 1's 27 m climb).
 _SLOPE_HALF_ROWS = 10
 _DELIVERY_MAX_LAG = 40
 #: A reversal of the nose counts when it comes back by more than this, deg (1.15 (6)).
 _NOSE_REVERSAL_DEG = 2.0
-#: Amendment 7 (plan 1.17 (2), D7-4): the early nod of a speed change is read in the first
-#: `_NOD_WINDOW_S` after the goal changes, once the nose has gone more than `_NOD_START_DEG` the
-#: change's way (`bench/speed_nod.lua`'s 12 s and 0.5 deg); its first turning point is the first
-#: extreme it comes back from by more than `_NOD_TURN_DEG` (the trace's own jitter; a smaller
-#: nod reads as none).
+#: The early nod of a speed change is read in the first `_NOD_WINDOW_S` after the goal changes,
+#: once the nose has gone more than `_NOD_START_DEG` the change's way (`bench/speed_nod.lua`'s
+#: 12 s and 0.5 deg); its first turning point is the first extreme it comes back from by more
+#: than `_NOD_TURN_DEG` (the trace's own jitter; a smaller nod reads as none).
 _NOD_WINDOW_S = 12.0
 _NOD_START_DEG = 0.5
 _NOD_TURN_DEG = 0.1
-#: Amendment 6 (plan 1.16 (2), (6), (8)): the lift fit's vertical speed slope is over this many
-#: rows each side and needs at least `_LIFT_FIT_MIN_ROWS` rows (`bench/lift_per_vs_fit.py`),
-#: and ends `_LIFT_FIT_AFTER_S` after the height is inside 2 m for good (card 2: 0.50 and 0.49
-#: m/s^2 per m/s, the bench's 0.50 and 0.50; read to the next goal, the descent gave 0.47);
-#: "inside the goal" is within `_INSIDE_M`; the collective's movement is its change over at
-#: least `_RATE_SPAN_S`; a height clock under `_CLOCK_SLOWED` has slowed.
+#: The lift fit's vertical speed slope is over this many rows each side and needs at least
+#: `_LIFT_FIT_MIN_ROWS` rows (`bench/lift_per_vs_fit.py`), and ends `_LIFT_FIT_AFTER_S` after
+#: the height is inside 2 m for good (card 2: 0.50 and 0.49 m/s^2 per m/s, the bench's 0.50 and
+#: 0.50; read to the next goal, the descent gave 0.47); "inside the goal" is within `_INSIDE_M`;
+#: the collective's movement is its change over at least `_RATE_SPAN_S`; a height clock under
+#: `_CLOCK_SLOWED` has slowed.
 _LIFT_FIT_HALF_ROWS = 8
 _LIFT_FIT_MIN_ROWS = 100
 _LIFT_FIT_AFTER_S = 10.0
 _INSIDE_M = 2.0
 _RATE_SPAN_S = 0.25
 _CLOCK_SLOWED = 0.999
-#: Amendment 8 (plan 1.18 (3), D8-4): the nose is read against the heading reference while the
-#: reference is at rest (under D5-3's settle rate, `turn_settle_deg_s` 0.3 deg/s) and the bank
-#: under `takeover_level_bank_deg` (5 deg); off by more than `_NOSE_OFF_DEG` counts as off. A
-#: roll-out ends a stretch of the reference moving that turned it by at least `_ROLL_OUT_MIN_DEG`.
-#: A hold is the fit's of 1.18 (2): reference at rest, bank under 5 deg, forward acceleration
-#: under 0.15 m/s^2 and vertical speed under 1 m/s for `_HOLD_MIN_S` or more, its first
-#: `_HOLD_DROP_S` dropped.
+#: The nose is read against the heading reference while the reference is at rest (under the
+#: settle rate, `turn_settle_deg_s` 0.3 deg/s) and the bank under `takeover_level_bank_deg`
+#: (5 deg); off by more than `_NOSE_OFF_DEG` counts as off. A roll-out ends a stretch of the
+#: reference moving that turned it by at least `_ROLL_OUT_MIN_DEG`. A hold: reference at rest,
+#: bank under 5 deg, forward acceleration under 0.15 m/s^2 and vertical speed under 1 m/s for
+#: `_HOLD_MIN_S` or more, its first `_HOLD_DROP_S` dropped.
 _REF_AT_REST_DEG_S = 0.3
 _LEVEL_BANK_DEG = 5.0
 _NOSE_OFF_DEG = 1.0
@@ -928,10 +925,10 @@ def _settled(record: Record) -> tuple[float, float] | None:
 
 
 def nose_off_reference(rows: Sequence[Record]) -> tuple[float, float] | None:
-    """The nose against the heading reference over `rows` (plan 1.18 (3), D8-4): its largest
-    distance (deg) while the reference is at rest and the bank level, and how long (s) it is
-    off by more than `_NOSE_OFF_DEG` then, each row counted to the next. None when no row
-    qualifies (no reference in the trace, or never at rest)."""
+    """The nose against the heading reference over `rows`: its largest distance (deg) while
+    the reference is at rest and the bank level, and how long (s) it is off by more than
+    `_NOSE_OFF_DEG` then, each row counted to the next. None when no row qualifies (no
+    reference in the trace, or never at rest)."""
     worst: float | None = None
     off_s = 0.0
     for k, row in enumerate(rows):
@@ -993,8 +990,8 @@ def roll_outs(session: Sequence[Record]) -> list[tuple[int, int]]:
 
 
 def holds(session: Sequence[Record]) -> list[tuple[int, int]]:
-    """`(start, end)` of each hold (plan 1.18 (2)'s rule, `_HOLD_*`), the first `_HOLD_DROP_S`
-    already dropped from `start`."""
+    """`(start, end)` of each hold (the `_HOLD_*` rule), the first `_HOLD_DROP_S` already
+    dropped from `start`."""
     out: list[tuple[int, int]] = []
 
     def steady(record: Record) -> bool:
@@ -1030,9 +1027,8 @@ def holds(session: Sequence[Record]) -> list[tuple[int, int]]:
 
 
 def rest_report(session: Sequence[Record]) -> list[str]:
-    """Amendment 8 (plan 1.18 (3), D8-4): per roll-out, the nose against the heading reference
-    (`nose_off_reference`); per hold, the sideslip at rest's trim `ol_beta_trim` (a trace flown
-    before amendment 8 has none, and its holds give no line)."""
+    """Per roll-out, the nose against the heading reference (`nose_off_reference`); per hold,
+    the sideslip at rest's trim `ol_beta_trim` (a trace without it gives no hold line)."""
     lines: list[str] = []
     for start, end in roll_outs(session):
         text = _nose_text(session[start:end])
@@ -1056,13 +1052,13 @@ def rest_report(session: Sequence[Record]) -> list[str]:
 
 
 def performance_report(session: Sequence[Record]) -> list[str]:
-    """Amendment 10 (plan 1.20 (3), card 9 row 5): how far the ground took the two values toward
-    their performance ends, read from the law's own trace. The climb: the seconds the height
-    plan's climb bound (`ol_climb_top`) stood above the routine climb and its largest value, beside
-    the largest climb the ground needed (`ol_perf_h`). The slowing: the seconds the speed plan's
-    slowing bound (`ol_slow_pace`) stood above the routine pace, its largest value, and the largest
-    speed flown above the speed goal flown (`ol_perf_v`). And the sideslip pedal's range
-    (`ol_slip_p`, D10-5). A trace flown before amendment 10 has none of them and gives no line."""
+    """How far the ground took the two values toward their performance ends, read from the
+    law's own trace. The climb: the seconds the height plan's climb bound (`ol_climb_top`) stood
+    above the routine climb and its largest value, beside the largest climb the ground needed
+    (`ol_perf_h`). The slowing: the seconds the speed plan's slowing bound (`ol_slow_pace`) stood
+    above the routine pace, its largest value, and the largest speed flown above the speed goal
+    flown (`ol_perf_v`). And the sideslip pedal's range (`ol_slip_p`). A trace without these
+    fields gives no line."""
     lines: list[str] = []
     tops = [(num(r, "t"), num(r, "ol_climb_top"), num(r, "ol_perf_h")) for r in session]
     tops_seen = [(t, c, w) for t, c, w in tops if t is not None and c is not None]
@@ -1098,8 +1094,8 @@ def performance_report(session: Sequence[Record]) -> list[str]:
 
 
 #: A climb, for `best_climb_report`: the vertical speed over this, m/s (the user's climb-end
-#: reading, 2026-12-08: "VSI <= +3 m/s"). The collective near its top: within this of +1 (up).
-#: The speed under which that counts, km/h (card 10 row 2's go).
+#: reading: "VSI <= +3 m/s"). The collective near its top: within this of +1 (up). The speed
+#: under which that counts, km/h.
 _CLIMB_VS_MPS = 3.0
 _C_TOP_WITHIN = 0.05
 _C_TOP_UNDER_KMH = 125.0
@@ -1108,11 +1104,11 @@ _FULL_PACE = 0.4
 
 
 def best_climb_report(session: Sequence[Record]) -> list[str]:
-    """Amendment 12a (plan 1.22 D12-12, card 10): how far the ground asked at the commanded speed
-    (`ol_lift_w`), the lift toward the best-climb speed (`ol_lift`) and the climb's open end
-    (`ol_open`); then, per climb (rows with the vertical speed over 3 m/s), the seconds with the
-    collective (`ck_c`, up = -ck_c) within 0.05 of its top under 125 km/h and the pedal's largest
-    deflection either way (`ck_y`). A trace flown before amendment 12a gives only the climbs."""
+    """How far the ground asked at the commanded speed (`ol_lift_w`), the lift toward the
+    best-climb speed (`ol_lift`) and the climb's open end (`ol_open`); then, per climb (rows
+    with the vertical speed over 3 m/s), the seconds with the collective (`ck_c`, up = -ck_c)
+    within 0.05 of its top under 125 km/h and the pedal's largest deflection either way
+    (`ck_y`). A trace without the `ol_*` fields gives only the climbs."""
     lines: list[str] = []
     lifts = [(num(r, "t"), num(r, "ol_lift"), num(r, "ol_lift_w")) for r in session]
     lifts_seen = [
@@ -1142,9 +1138,8 @@ def best_climb_report(session: Sequence[Record]) -> list[str]:
 
 
 def speed_goal_report(session: Sequence[Record]) -> list[str]:
-    """Amendment 13 (plan 1.23 D13-2, card 11 rows 5 and 6): the speed goal flown (`ol_goal_spd`,
-    m/s in the trace) as its range in km/h, and the highest speed flown beside it. A trace flown
-    before amendment 13 has no field and gives no line."""
+    """The speed goal flown (`ol_goal_spd`, m/s in the trace) as its range in km/h, and the
+    highest speed flown beside it. A trace without the field gives no line."""
     goals = [g * 3.6 for r in session if (g := num(r, "ol_goal_spd")) is not None]
     if not goals:
         return []
@@ -1158,8 +1153,8 @@ def speed_goal_report(session: Sequence[Record]) -> list[str]:
 
 
 def slow_flight_report(session: Sequence[Record]) -> list[str]:
-    """Amendment 14 (plan 1.25 D14-12, card 12): what the slow-flight trace fields read over
-    the session. A trace flown before amendment 14 has no `ol_lam` and gives no line."""
+    """What the slow-flight trace fields read over the session. A trace without `ol_lam`
+    gives no line."""
     lams = [x for r in session if (x := num(r, "ol_lam")) is not None]
     if not lams:
         return []
@@ -1197,9 +1192,9 @@ def slow_flight_report(session: Sequence[Record]) -> list[str]:
 
 
 def beta_use_report(session: Sequence[Record]) -> list[str]:
-    """Amendment 15 (plan 1.26 D15-6, D15-7, card 12 B1): the sideslip at rest every reader holds
-    (`ol_beta_use`, deg, lambda x the learnt one) beside the learnt one (`ol_beta_rest`), each as
-    its range. A trace flown before amendment 15 has no field and gives no line."""
+    """The sideslip at rest every reader holds (`ol_beta_use`, deg, lambda x the learnt one)
+    beside the learnt one (`ol_beta_rest`), each as its range. A trace without the field gives
+    no line."""
     uses = [x for r in session if (x := num(r, "ol_beta_use")) is not None]
     if not uses:
         return []
@@ -1296,10 +1291,10 @@ def _past_and_back(errors: Sequence[float]) -> tuple[float, float]:
 def delivery(
     rows: Sequence[tuple[float, float, float]],
 ) -> tuple[float, float] | None:
-    """The lift row's delivery (plan 1.15 (3), D5-5): `rows` of (t, vertical speed, asked upward
-    acceleration `ol_a_u`). The achieved upward acceleration is the vertical speed's slope; it is
-    fitted as gain x what was asked some rows earlier, the lag with the smallest residual.
-    Returns (gain, lag s), or None with too few rows or nothing asked."""
+    """The lift row's delivery: `rows` of (t, vertical speed, asked upward acceleration
+    `ol_a_u`). The achieved upward acceleration is the vertical speed's slope; it is fitted as
+    gain x what was asked some rows earlier, the lag with the smallest residual. Returns
+    (gain, lag s), or None with too few rows or nothing asked."""
     n = len(rows)
     if n < 2 * _SLOPE_HALF_ROWS + _DELIVERY_MAX_LAG:
         return None
@@ -1356,10 +1351,10 @@ def _nose_reversals(noses: Sequence[float]) -> int:
 def early_nod(
     rows: Sequence[tuple[float, float]], speed_up: bool
 ) -> tuple[float, float] | None:
-    """The early nod of a speed change (plan 1.17 (2), D7-4): `rows` of (t, nose deg) from the
-    goal's change, the nose going down for a speed-up and up for a slow-down. Returns (how far
-    the nose comes back from its first turning point inside `_NOD_WINDOW_S`, the turning
-    point's time after the first row), or None when it does not turn in that window."""
+    """The early nod of a speed change: `rows` of (t, nose deg) from the goal's change, the
+    nose going down for a speed-up and up for a slow-down. Returns (how far the nose comes back
+    from its first turning point inside `_NOD_WINDOW_S`, the turning point's time after the
+    first row), or None when it does not turn in that window."""
     if not rows:
         return None
     way = -1.0 if speed_up else 1.0
@@ -1405,8 +1400,8 @@ def _solve3(m: list[list[float]], b: list[float]) -> list[float] | None:
 
 
 def lift_fit(rows: Sequence[tuple[float, float, float]]) -> tuple[float, float] | None:
-    """The lift row's two cells as the aircraft gave them over a height change (plan 1.16 (2),
-    `bench/lift_per_vs_fit.py`): `rows` of (t, vertical speed m/s, collective + up), and the
+    """The lift row's two cells as the aircraft gave them over a height change
+    (`bench/lift_per_vs_fit.py`): `rows` of (t, vertical speed m/s, collective + up), and the
     upward acceleration (the vertical speed's slope) fitted as k0 + cell x (collective moved)
     - z_w x vertical speed. Returns (cell m/s^2 per 1.0, z_w m/s^2 per m/s), or None with too
     few rows or nothing moving."""
@@ -1461,8 +1456,8 @@ def _inside_for_good(rows: Sequence[tuple[float, float]], t0: float) -> float | 
 
 
 #: The plan's own generator from rest to a height change, its top rate set to a given rate
-#: (plan 1.16 (6), "the plan drawn for the rate held"): one line in per change, `change m,
-#: rate m/s, IAS km/h`; one line out, the time after which it stays within 2 m of the change.
+#: ("the plan drawn for the rate held"): one line in per change, `change m, rate m/s, IAS
+#: km/h`; one line out, the time after which it stays within 2 m of the change.
 _PLAN_DRIVER = (
     _LUA_HEAD
     + r"""
@@ -1491,8 +1486,8 @@ end
 
 def plan_times(changes: Sequence[tuple[float, float, float]]) -> list[float]:
     """For each (change m, rate held m/s, IAS km/h), the time the height plan's own generator
-    takes to stay within 2 m of the change with its top rate set to the rate held (plan 1.16
-    (6), U81's comparison). Needs a Lua interpreter."""
+    takes to stay within 2 m of the change with its top rate set to the rate held. Needs a Lua
+    interpreter."""
     if not changes:
         return []
     out = _run_lua(_PLAN_DRIVER, [], [f"{c!r} {r!r} {v!r}" for c, r, v in changes])
@@ -1508,16 +1503,15 @@ def _ias_kmh(record: Record) -> float | None:
 
 
 def change_report(session: Sequence[Record]) -> list[str]:
-    """Each height and speed change the law was given (plan 1.15 (6), the next card's go): how
-    far past the goal and back through it. A height change also gives the lift row's delivery,
-    achieved over asked upward acceleration (D5-5), and (1.16 (2), (6), (8)) the lift cell and
-    the lift lost per m/s of vertical speed as the aircraft gave them, the lowest collective and
-    its fastest movement, the largest vertical speed, when the height was inside 2 m for good,
-    the lowest height clock and, where it slowed, the time the plan's own generator needs with
-    its top rate set to the largest vertical speed held (U81: at most 3 s more). A speed change
-    gives the lowest nose (U80, 1.15 (7): not below -10 deg), the early nod (1.17 (2), D7-4:
-    how far the nose comes back from its first turning point, and when), the nose's reversals
-    by more than 2 deg and (1.18 (3), D8-4) the nose against the heading reference."""
+    """Each height and speed change the law was given: how far past the goal and back
+    through it. A height change also gives the lift row's delivery, achieved over asked upward
+    acceleration, the lift cell and the lift lost per m/s of vertical speed as the aircraft gave
+    them, the lowest collective and its fastest movement, the largest vertical speed, when the
+    height was inside 2 m for good, the lowest height clock and, where it slowed, the time the
+    plan's own generator needs with its top rate set to the largest vertical speed held (at most
+    3 s more). A speed change gives the lowest nose (not below -10 deg), the early nod (how far
+    the nose comes back from its first turning point, and when), the nose's reversals by more
+    than 2 deg and the nose against the heading reference."""
     lines: list[str] = []
     owed: list[tuple[int, float, float, float, float | None]] = []
     for start, end, old, new in _goal_changes(
@@ -1659,9 +1653,9 @@ def change_report(session: Sequence[Record]) -> list[str]:
     return lines
 
 
-#: The recorded leg read ahead of each row for the ground replay (plan 1.19 (5), test (be)): the
-#: relayed grid's own rows, every 200 m to 1000 m (body-layer's `TERRAIN_STEP_M`,
-#: `TERRAIN_LOOKAHEAD_M`), on the track only.
+#: The recorded leg read ahead of each row for the ground replay: the relayed grid's own rows,
+#: every 200 m to 1000 m (body-layer's `TERRAIN_STEP_M`, `TERRAIN_LOOKAHEAD_M`), on the track
+#: only.
 _GROUND_STEP_M = 200.0
 _GROUND_ROWS = 5
 
@@ -1728,8 +1722,8 @@ class GroundStep:
 
 
 def _ground_under(record: Record) -> float | None:
-    """The ground's sea-level height under the aircraft: the law's own `ol_ground` (amendment
-    9), else the sea-level height less the radar height."""
+    """The ground's sea-level height under the aircraft: the law's own `ol_ground`, else the
+    sea-level height less the radar height."""
     g = num(record, "ol_ground")
     if g is not None:
         return g
@@ -1798,10 +1792,9 @@ def run_ground(session: Sequence[Record]) -> list[GroundStep]:
 
 
 def ground_report(session: Sequence[Record], steps: Sequence[GroundStep]) -> list[str]:
-    """The ground replay beside what was flown (plan 1.19 (5), test (be)): the line, the mode, the
-    floor's need ahead and the speed the ground allows, replayed and as the law's own trace
-    carries them (`ol_gline`, `ol_tf`, `ol_need_ahead`, `ol_v_allow`), and the lowest height above
-    ground flown."""
+    """The ground replay beside what was flown: the line, the mode, the floor's need ahead and
+    the speed the ground allows, replayed and as the law's own trace carries them (`ol_gline`,
+    `ol_tf`, `ol_need_ahead`, `ol_v_allow`), and the lowest height above ground flown."""
     if not steps:
         return ["ground replay: no rows"]
     by_t = {num(r, "t"): r for r in session}
