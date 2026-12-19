@@ -1,5 +1,5 @@
 """The inbound-speech counterpart to `server.py`'s outbound `/speak` path
-(`plans/inbound-speech/plan.md` Stage 3) -- a **bounded FIFO event queue**,
+(`plans/inbound-speech/plan.md`) -- a **bounded FIFO event queue**,
 not a "latest" cache, mirroring `aircraft-layer/src/collector/cache.py`'s
 `F10CommandQueue` shape and its own reasoning almost exactly: two spoken
 transmissions landing inside one body-layer poll interval must both
@@ -10,11 +10,9 @@ for F10 selections.
 `POST /transcribe` (`server.py`) pushes one `TranscriptEvent` per
 recognised clip; `GET /transcripts/poll` drains all of them, oldest first,
 mutating this queue's state on every call (drain-on-GET, at-most-once
-delivery, same contract `F10CommandQueue.drain_all`/`GET /f10_commands/
-poll` already established) -- consistent with the plan's own "two-poller
-load on the collector" risk note: body-layer is the only poller of this
-endpoint, so `/f10_commands/poll`'s single-poller caveat is not violated
-by adding a second, differently-named drain-on-GET endpoint.
+delivery, same contract as `F10CommandQueue.drain_all`/`GET /f10_commands/
+poll`) -- body-layer is the only poller of this endpoint, so the
+single-poller caveat holds here too.
 """
 
 from __future__ import annotations
@@ -35,10 +33,9 @@ _MAX_QUEUE_LEN = 64
 
 @dataclass(frozen=True)
 class TranscriptEvent:
-    """One recognised-and-matched transcript, exactly the eight fields
-    `plans/inbound-speech/plan.md` Decision 6's `GET /transcripts/poll` row
-    names, extended by `plans/voice-command-completeness/plan.md` Stage 3 --
-    text and match metadata only, **never** audio bytes, a WAV path, or
+    """One recognised-and-matched transcript (`plans/inbound-speech/
+    plan.md` Decision 6's `GET /transcripts/poll` row) -- text and match
+    metadata only, **never** audio bytes, a WAV path, or
     which engine ran (the plan's "body-layer never sees audio" invariant).
     `token`/`match_ratio`/`verb_anchored`/`ambiguous`/`slots` are
     `command_matcher.MatchResult`'s own fields, carried through unchanged
@@ -47,12 +44,8 @@ class TranscriptEvent:
     `match_ratio` alone: `token=None` cannot by itself distinguish "not a
     command attempt" from "verb-anchored but unresolved" from "ambiguous",
     three behaviourally distinct outcomes. `slots` (`plans/
-    watch-reporting/plan.md` Decision 2b-i) **replaces the earlier
-    `bearing_degrees` field** -- a breaking wire change, cheap because both
-    ends of this wire are Mac-local processes restarted together, not a
-    migration: a single dict generalises to every future parsed slot
-    (`follow`'s descriptor/clock/range) instead of adding a fourth
-    mutually-exclusive optional field per slot type. `t_wall` is
+    watch-reporting/plan.md` Decision 2b-i) is one dict for every parsed
+    slot, not a mutually-exclusive optional field per slot type. `t_wall` is
     `time.time()` at the moment `POST /transcribe` recognised the clip,
     not when body-layer eventually polls it."""
 
@@ -68,39 +61,35 @@ class TranscriptEvent:
     #: from that one in `server.py`).
     slots: Mapping[str, SlotValue] | None = None
     #: The capture-side correlation id (`plans/voice-latency-instrumentation/
-    #: plan.md` Stage 2), carried through from `POST /transcribe`'s own
+    #: plan.md`), carried through from `POST /transcribe`'s own
     #: optional body field when the capture process supplied one. `None`
-    #: for a clip posted with no id (an older capture process, or a direct
-    #: `curl`) -- joining on `None` is meaningless, so the reducer
+    #: for a clip posted with no id (e.g. a direct `curl`) -- joining on `None` is meaningless, so the reducer
     #: (`tools/join_voice_latency.py`) simply has nothing to join that row
     #: against, not an error.
     correlation_id: str | None = None
     #: `plans/brain-tool-calls/plan.md` D4's wire note -- `command_matcher.
-    #: MatchResult.addressed`, carried through unchanged. Additive: an
-    #: older body-layer reading this row treats an absent key as `False`
-    #: (`body._poll_transcripts`'s own `item.get("addressed", False)`).
+    #: MatchResult.addressed`, carried through unchanged. Body-layer reads
+    #: an absent key as `False` (`body._poll_transcripts`'s own
+    #: `item.get("addressed", False)`).
     addressed: bool = False
-    #: `plans/set-mark/plan.md` Stage 3 -- the capture side's own
-    #: `t_ptt_release_wall` (`server.py`'s already-parsed body field,
-    #: `plans/voice-latency-instrumentation/plan.md`), now carried onto
-    #: this row too. Before this it was used only for the `--latency-log`
-    #: and never reached `GET /transcripts/poll` at all -- a mark command
-    #: needs the real PTT-release wall-clock time to look up ownship's
-    #: position *at that moment* (`body.ownship_at_or_before`), not the
-    #: recognition-receipt time `t_wall` above already carries. `None`
-    #: for a clip posted with no release timestamp (an older capture
-    #: process, or a direct `curl`) -- the caller then falls back to a
+    #: The capture side's own `t_ptt_release_wall` (`server.py`'s parsed
+    #: body field, `plans/voice-latency-instrumentation/plan.md`) -- a mark
+    #: command needs the real PTT-release wall-clock time to look up
+    #: ownship's position *at that moment* (`body.ownship_at_or_before`,
+    #: `plans/set-mark/plan.md`), not the recognition-receipt time `t_wall`
+    #: above carries. `None` for a clip posted with no release timestamp
+    #: (e.g. a direct `curl`) -- the caller then falls back to a
     #: `now_sim`-derived wall time, same posture as `correlation_id`.
     t_ptt_release_wall: float | None = None
-    #: `[[BL-B166]]` -- `command_matcher.MatchResult.partial`/`.continuations`,
+    #: `command_matcher.MatchResult.partial`/`.continuations`,
     #: carried through. Additive: absent keys read as none.
     partial: Mapping[str, object] | None = None
     continuations: tuple[Mapping[str, object], ...] = ()
-    #: `[[BL-B171]]` -- `command_matcher.MatchResult.match_step`/
+    #: `command_matcher.MatchResult.match_step`/
     #: `.alternatives`; absent on the wire when unset.
     match_step: str | None = None
     alternatives: tuple[Mapping[str, object], ...] = ()
-    #: `[[BL-B174]]` -- `command_matcher.MatchResult.pick_candidates`.
+    #: `command_matcher.MatchResult.pick_candidates`.
     pick_candidates: tuple[Mapping[str, object], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:

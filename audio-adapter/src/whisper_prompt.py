@@ -1,10 +1,10 @@
-"""Fit the whisper prompt inside whisper.cpp's prompt budget (`[[BL-B130]]`).
+"""Fit the whisper prompt inside whisper.cpp's prompt budget.
 
 whisper.cpp keeps only the **last** `n_text_ctx / 2` = 224 tokens of the
 initial prompt and silently drops the front. Measured 2026-12-17: the shipped
-vocabulary plus the shipped rule words came to ~236 tokens, so the framing
-sentence and "scan ahead" -- the only "scan" in the prompt -- fell off, while
-the old 200-*word* guard (197 words) stayed silent
+vocabulary plus the shipped rule words came to ~236 tokens (197 words), so
+the framing sentence and "scan ahead" -- the only "scan" in the prompt -- fell
+off; a word count does not catch that
 (`docs/acceptance/2026-12-17-sortie-feedback.md`, "BL-B130 measured").
 
 Two pieces:
@@ -25,9 +25,8 @@ Two pieces:
   `worst_overflow` judges that over every mode at `PUT /rules`, so the
   caller can fail loud.
 
-Real tokens are counted and an unfittable prompt fails loud (`[[BL-B130]]`).
 The spelling alphabet is never in the first pass; letters get a targeted
-second pass, and out-of-mode rule words are what is cut (`[[BL-B175]]`).
+second pass.
 """
 
 from __future__ import annotations
@@ -159,7 +158,7 @@ def fit_prompt(
 ) -> PromptFit:
     """The first-pass prompt for `rules` in `modes`, made to fit `budget`.
 
-    `[[BL-B175]]`: the spelling alphabet is never in it (letters get their
+    The spelling alphabet is never in it (letters get their
     own second pass). Word order is always `to_prompt`'s -- reordering
     measured worse (`research/2026-11-18-state-hint-bench.md`) -- so tiers only decide what is cut when over budget: first
     the words only out-of-mode rules use (most tokens first); never the
@@ -199,8 +198,8 @@ def worst_overflow(
     budget: int = PROMPT_TOKEN_BUDGET,
 ) -> tuple[str, ...]:
     """Words whisper would drop in *some* mode the rules use -- judged at
-    `PUT /rules`, so the loud "action file error" (`[[BL-B130]]`) reflects
-    the rule files, never a handover in flight (`[[BL-B175]]` E8). Every
+    `PUT /rules`, so the loud "action file error" reflects the rule
+    files, never a handover in flight (E8). Every
     combination of the modes the rules name is fitted; `KNOWN_MODES` is
     small, so this is a handful of fits."""
     used = sorted({rule.mode for rule in rules if rule.mode is not None})

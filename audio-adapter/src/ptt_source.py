@@ -1,23 +1,23 @@
 """Push-to-talk: is the player holding the talk control down right now?
 
-`plans/inbound-speech/plan.md` Stage 4/5. Capture needs one bit of state
-and nothing else -- held or not -- and there are two ways to get it:
+`plans/inbound-speech/plan.md`. Capture needs one bit of state and nothing
+else -- held or not -- and there are three ways to get it:
 
-- **Now (Stage 4): a physical joystick button**, read straight from
-  Windows through `winmm.dll`'s `joyGetPosEx` via `ctypes`. No DCS
-  involved, which is the entire point of doing it first: the whole
-  capture -> transit -> recognition -> command -> readback chain becomes
-  testable on the Windows box with the sim closed.
-- **Later (Stage 5): the real Mi-24P intercom trigger**, arg 738 read by
+- **The real Mi-24P intercom trigger** (`DcsPTT`), arg 738 read by
   `Export.lua` and published by the collector. `aircraft-layer/research/
   2026-09-19-ptt-gate-feasibility.md` settled the numbers first-party:
   1.0 full press (radio), **0.5 right-press (intercom)**, 0.0 released,
   `crew_member_access = {0}` so it is the pilot's own trigger.
+- **A physical joystick button** (`JoystickPTT`), read straight from
+  Windows through `winmm.dll`'s `joyGetPosEx` via `ctypes`. No DCS
+  involved: the whole capture -> transit -> recognition -> command ->
+  readback chain is testable on the Windows box with the sim closed.
+- **A keypress** (`KeyTogglePTT`), for development without a stick.
 
-`PTTSource` is what makes that second one a drop-in rather than a rewrite
--- the same shape `TTSEngine`/`STTEngine` already have in this
-subproject, and for the same reason: the implementation is the part
-expected to change, so the capture loop must not name it.
+`PTTSource` is what makes these drop-ins rather than rewrites -- the same
+shape `TTSEngine`/`STTEngine` have in this subproject, and for the same
+reason: the implementation is the part expected to change, so the capture
+loop must not name it.
 
 **`joyGetPosEx` is a legacy API and its limits are real.** It reports at
 most 32 buttons per device and addresses devices by a small numeric id
@@ -234,7 +234,7 @@ def read_button_mask(device_id: int, winmm: ctypes.CDLL) -> int:
 
 
 class JoystickPTT:
-    """`PTTSource` over one physical joystick button (Stage 4).
+    """`PTTSource` over one physical joystick button.
 
     `button` is 0-based, as `joyGetPosEx` numbers them and as
     `tools/probe_joystick.py` prints them. Note DCS's own binding UI
@@ -278,9 +278,9 @@ class KeyTogglePTT:
 
     This exists so the whole capture chain -- mic, gate, transit,
     recognition, match, readback -- can be exercised on the Mac with no
-    Windows box and no joystick. `JoystickPTT` is the real gate, and
-    `DcsPTT` (Stage 5) is the real one after that; all three answer the
-    same single question, which is the point of the protocol.
+    Windows box and no joystick. `JoystickPTT` and `DcsPTT` are the real
+    gates; all three answer the same single question, which is the point
+    of the protocol.
     """
 
     def __init__(self, key: str = " ") -> None:
@@ -372,15 +372,15 @@ DEFAULT_DCS_POLL_HZ = 30.0
 
 
 class DcsPTT:
-    """`PTTSource` over the aircraft's own intercom trigger (Stage 5).
+    """`PTTSource` over the aircraft's own intercom trigger.
 
     Reads `GET /ptt/state` on a running collector, which publishes arg 738
     as `Export.lua` reports it. The collector is on the same machine as the
     capture process, so this is an HTTP hop over loopback -- deliberately,
     because it keeps the subproject boundary the project already uses rather
     than importing across it. (If capture ever moves *into* the collector,
-    which `audio-adapter/ROADMAP.md` argues it should at this stage, this
-    class is what disappears.)
+    as `audio-adapter/ROADMAP/AA-3.md` argues, this class is what
+    disappears.)
 
     **Two behaviours beyond "is it pressed", both from measurement:**
 

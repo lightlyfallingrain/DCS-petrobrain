@@ -1,6 +1,6 @@
 """The press-to-talk loop: edges in, clips out.
 
-`plans/inbound-speech/plan.md` Stage 4. Everything this module does is
+`plans/inbound-speech/plan.md`. Everything this module does is
 edge detection and sequencing, which is exactly why it is its own class
 rather than a `while True` in the entrypoint: the sequencing is where the
 bugs are (a clip started twice, a release that never stops the recorder,
@@ -37,8 +37,8 @@ class Recorder(Protocol):
 class ClipSink(Protocol):
     """Where an accepted clip goes. `TranscribeClient.transcribe` fits.
 
-    Widened (`plans/voice-latency-instrumentation/plan.md` Stage 1) to also
-    carry the correlation id minted for this clip and the PTT-release
+    Also carries (`plans/voice-latency-instrumentation/plan.md`) the
+    correlation id minted for this clip and the PTT-release
     wall-clock stamp, so the whole round trip can be joined back to one
     utterance across every process it crosses."""
 
@@ -56,7 +56,7 @@ class CaptureEvent:
     log file) is not forced through a console.
 
     `correlation_id`/`t_ptt_release_wall`/`post_duration_s`/`clip_duration_s`
-    (`plans/voice-latency-instrumentation/plan.md` Stage 1) are set for
+    (`plans/voice-latency-instrumentation/plan.md`) are set for
     every event this loop produces on a PTT release (`sent`/`dropped`/
     `error` alike -- the id is minted before the gate even runs, so a
     dropped or failed clip is just as traceable as a sent one);
@@ -123,7 +123,7 @@ class CaptureLoop:
         # for one implementation would make both of them carry a method
         # that always answers False.
         self._discard_if = discard_if
-        # The guard for a release that never arrives (user, 2026-09-23).
+        # The guard for a release that never arrives (user).
         # sox stops itself at `max_clip_s` via its own `trim`, so the audio
         # device is never held open forever -- but this loop would still
         # believe it was recording, and would then post whatever sox left
@@ -174,8 +174,7 @@ class CaptureLoop:
 
         if not down and self._recording:
             # Minted here, before the tail sleep and before the gate even
-            # runs (`plans/voice-latency-instrumentation/plan.md` Stage 1)
-            # -- so a clip the gate drops or that fails to send is just as
+            # runs -- so a clip the gate drops or that fails to send is just as
             # traceable in `--latency-log` as one that reaches the adapter.
             correlation_id = uuid.uuid4().hex[:12]
             t_ptt_release_wall = time.time()

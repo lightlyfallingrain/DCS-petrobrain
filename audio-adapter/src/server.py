@@ -1,8 +1,8 @@
 """`audio-adapter`'s own inbound HTTP server -- `POST /speak`, the one call
 body-layer's `AudioAdapterClient` makes for outbound speech
-(`plans/tts-voice-output/plan.md` stage 1/4) -- plus, since Stage 3 of
-`plans/inbound-speech/plan.md`, the inbound-speech pair `POST /transcribe`
-and `GET /transcripts/poll`.
+(`plans/tts-voice-output/plan.md`) -- plus the inbound-speech pair
+`POST /transcribe` and `GET /transcripts/poll`
+(`plans/inbound-speech/plan.md`).
 
 Structurally a direct copy of `aircraft-layer/src/api/server.py`'s
 `/text/push` handler shape (validate the JSON body, forward to a
@@ -11,20 +11,18 @@ than inventing a second request-parsing idiom. `GET /transcripts/poll`
 copies that same file's `GET /f10_commands/poll` shape instead: drain a
 bounded FIFO queue on every call, empty state `[]`, never `null`.
 
-`POST /stop` (`plans/inbound-speech/plan.md` Stage 3 follow-up) is the
-interrupt-only counterpart to `/speak`: no body, no synthesis, just
-`AudioSink.interrupt()` -- stop whatever is currently playing/queued on the
-configured target and say nothing new. It exists because `stop_talking` is
-a stated exception to this project's usual readback/confirm rule (user
-direction, 2026-09-20: "no readback or confirmation, just stop talking...
-more of a debug tool than crew feature") -- reaching the aircraft-layer's
-`AudioPlaybackSender._interrupt_playback`/`_clear_queue` previously required
-pushing a new urgent audio line through `/speak`, which is what produced an
-audible "Copy." every time. `AudioSink.interrupt()` reaches the same
-mechanism (for `--target aircraft-layer`, forwarding to the aircraft
-layer's own new `POST /audio/stop`; for `--target local`, killing whatever
-`afplay` process is in flight) without ever synthesizing or delivering
-anything.
+`POST /stop` is the interrupt-only counterpart to `/speak`: no body, no
+synthesis, just `AudioSink.interrupt()` -- stop whatever is currently
+playing/queued on the configured target and say nothing new. It exists
+because `stop_talking` is a stated exception to this project's usual
+readback/confirm rule (user direction: "no readback or confirmation, just
+stop talking... more of a debug tool than crew feature") -- pushing an
+urgent audio line through `/speak` to reach the aircraft-layer's
+interrupt would be heard as "Copy." every time. `AudioSink.interrupt()`
+reaches the same mechanism (for `--target aircraft-layer`, forwarding to
+the aircraft layer's own `POST /audio/stop`; for `--target local`,
+killing whatever `afplay` process is in flight) without ever synthesizing
+or delivering anything.
 
 This server is target-agnostic: it always synthesizes via a `TTSEngine`
 (`tts_engine.py`) and then calls one `AudioSink.deliver`, without knowing
@@ -38,8 +36,7 @@ passes an `STTEngine` -- without one (`stt_engine=None`, the constructor
 default), `POST /transcribe` answers `503` and `GET /transcripts/poll`
 always drains an empty queue, the same "optional collaborator, 503 when
 absent" posture `aircraft-layer/src/api/server.py`'s `text_sender`/
-`command_sender`/`audio_sender` already use for their own optional
-collaborators.
+`command_sender`/`audio_sender` use for their own optional collaborators.
 
 **Body-layer never sees audio, WAV paths, or engine names across this
 seam** (`plans/inbound-speech/plan.md` Decision 6) -- `POST /transcribe`
@@ -82,8 +79,7 @@ from tts_engine import TTSEngine, TTSSynthesisError
 logger = logging.getLogger(__name__)
 
 #: Loopback only -- body-layer's `AudioAdapterClient` is expected to run on
-#: the same box as this server for now (mirrors the compute-topology note
-#: in root `CLAUDE.md`: Mac runs both Ollama/brain and, now, TTS).
+#: the same box as this server (the Mac runs both Ollama/brain and TTS).
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7795
 
@@ -92,12 +88,12 @@ _TRANSCRIBE_PATH = "/transcribe"
 _TRANSCRIPTS_POLL_PATH = "/transcripts/poll"
 _STOP_PATH = "/stop"
 _RULES_PATH = "/rules"
-#: Testing aid (debug API, user direction 2026-12-04): typed text through
+#: Testing aid (debug API): typed text through
 #: the same matcher and queue as a spoken command. Only with `--debug-api`.
 _DEBUG_SAY_PATH = "/debug/say"
 _MAX_DEBUG_SAY_LEN = 200
 
-#: `X-Rules-Version` header name (`[[BL-17]]` D2). Module independence
+#: `X-Rules-Version` header name (D2). Module independence
 #: forbids importing this constant into body-layer's own `belief.
 #: audio_client.AudioAdapterClient` (the header's other reader) -- that
 #: side spells the literal string itself; keeping it as a named constant
@@ -108,12 +104,11 @@ RULES_VERSION_HEADER = "X-Rules-Version"
 #: `capture_loop.CaptureLoop`) -- a generous cap on what this server
 #: accepts from any caller costs nothing and forecloses an attacker-
 #: controlled LAN peer growing `--latency-log`/`--speech-log` without
-#: bound (security plan review, `plans/voice-latency-instrumentation/
-#: plan.md`: low-probability/low-impact on this project's single-user LAN
+#: bound (low-probability/low-impact on this project's single-user LAN
 #: scope, but cheap to close outright).
 _MAX_CORRELATION_ID_LEN = 128
 
-#: The talk channels a clip may arrive on (`[[BL-B175]]` A). Only the
+#: The talk channels a clip may arrive on. Only the
 #: intercom has a vocabulary; the radio's comes with `docs/concept/
 #: wingbrain.md`, and until then a clip naming any other channel is refused
 #: (capture already keeps radio clips away from Petrovich).
@@ -194,20 +189,18 @@ class AudioSink(Protocol):
         anything; `_handle_speak` below is where the swallow-vs-fail
         decision for the HTTP response is made (plan Decision 5).
 
-        `correlation_id` (`plans/voice-latency-instrumentation/plan.md`
-        Stage 1-4) is accepted and forwarded by every implementation of
-        this protocol, purely for logging -- it never changes delivery
+        `correlation_id` (`plans/voice-latency-instrumentation/plan.md`)
+        is accepted and forwarded by every implementation of this
+        protocol, purely for logging -- it never changes delivery
         behaviour. `None` (the default) for every caller that has none to
-        give, which is every call site before this plan and every local-
-        target call site after it; only `AircraftLayerAudioSink` actually
-        has anywhere to send it (the aircraft-layer worker thread's own
-        enqueue/playback-start/playback-finish log lines)."""
+        give; only `AircraftLayerAudioSink` actually has anywhere to send
+        it (the aircraft-layer worker thread's own enqueue/playback-start/
+        playback-finish log lines)."""
         ...
 
     def interrupt(self) -> None:
         """Stop whatever this sink is currently delivering/playing and drop
-        anything queued, without delivering anything new (`plans/
-        inbound-speech/plan.md` Stage 3 follow-up -- `POST /stop`'s
+        anything queued, without delivering anything new (`POST /stop`'s
         interrupt-only path, `stop_talking`'s stated exception to this
         project's usual readback/confirm rule). Raises `AudioDeliveryError`
         on failure, same contract as `deliver` -- `_handle_stop` below
@@ -251,8 +244,8 @@ def _make_handler(
             parsed = urlparse(self.path)
             path = parsed.path
             if path == _TRANSCRIPTS_POLL_PATH:
-                # `[[BL-B175]]` B -- body-layer reports Petrovich's modes on
-                # every poll; the prompt provider re-fits on a change.
+                # Body-layer reports Petrovich's modes on every poll; the
+                # prompt provider re-fits on a change.
                 modes = _parse_modes(parsed.query, unknown_modes_seen)
                 if modes is not None and modes != rule_state.modes:
                     rule_state.modes = modes
@@ -295,12 +288,12 @@ def _make_handler(
             """Read the request body per `Content-Length`, guarding the
             header itself before touching `rfile`.
 
-            A missing header reads as zero bytes, same as before. A
-            non-numeric value used to raise `ValueError` straight out of
-            `do_POST` -- `ThreadingHTTPServer` isolates that to a stray
-            traceback on one connection rather than a crash, but a
-            malformed request should get a clean `400`, not a traceback. A
-            *negative* value is worse than cosmetic: `self.rfile.read(n)`
+            A missing header reads as zero bytes. A non-numeric value
+            would raise `ValueError` straight out of `do_POST` --
+            `ThreadingHTTPServer` isolates that to a stray traceback on one
+            connection rather than a crash, but a malformed request should
+            get a clean `400`, not a traceback. A *negative* value is worse
+            than cosmetic: `self.rfile.read(n)`
             with a negative `n` reads until EOF rather than a bounded
             amount, so on a connection with no EOF forthcoming that
             handler thread blocks indefinitely on a single bad request.
@@ -462,8 +455,8 @@ def _make_handler(
                 )
                 return
 
-            # `[[BL-B175]]` D: the prompt this clip is decoded with, read
-            # before the decode so a mid-decode `PUT /rules` cannot mislabel it.
+            # The prompt this clip is decoded with, read before the decode
+            # so a mid-decode `PUT /rules` cannot mislabel it.
             clip_prompt: dict[str, Any] = (
                 prompt_info()
                 if clip_log is not None and prompt_info is not None
@@ -546,9 +539,8 @@ def _make_handler(
                     match_step=match.match_step,
                     alternatives=match.alternatives,
                     pick_candidates=match.pick_candidates,
-                    # `plans/set-mark/plan.md` Stage 3 -- already parsed
-                    # above for the latency log; now also carried onto
-                    # the row itself (`TranscriptEvent.t_ptt_release_wall`'s
+                    # Already parsed above for the latency log; also
+                    # carried onto the row itself (`TranscriptEvent.t_ptt_release_wall`'s
                     # own docstring on why).
                     t_ptt_release_wall=(
                         float(t_ptt_release_wall)
@@ -584,7 +576,7 @@ def _make_handler(
             rules: tuple[CompiledRule, ...],
             anchor_words: frozenset[str],
         ) -> tuple[Transcript, MatchResult, dict[str, Any]]:
-            """`[[BL-B175]]` C: decode `wav` again with `second.rule`'s
+            """Decode `wav` again with `second.rule`'s
             targeted prompt and keep whichever result `second_pass.choose`
             picks. A failed pass 2 keeps pass 1. Returns the result to send
             and the clip log's `second_pass` row."""
@@ -693,20 +685,17 @@ def _make_handler(
 
         def _handle_put_rules(self) -> None:
             """`PUT /rules` (`{"version": str, "rules": [{"id", "patterns",
-            "category", "mode"?}, ...]}`, `[[BL-17]]` D1/D2; optional `mode`
-            `[[BL-B175]]`; `category` added
-            D16/Stage 3b; `pattern` -> `patterns` D21/D25, multi-pattern
-            stage, deliberately not kept backward-compatible -- both ends
-            of this wire are reloaded together on every push) -- parses
-            and runs the collision check (`rule_patterns.compile_rules`,
-            D9) over the full set body-layer currently has loaded, then
-            swaps `rule_state`'s `rules`/`version`/`anchor_words` in via
-            `RuleRegistry.swap` (D8, widened by D15 to also recompute
-            `anchor_words` here, once, rather than per transcript).
-            Answers `{"version", "accepted":
-            [ids], "rejected": [{"id", "reason"}], "warnings": [str],
-            "prompt_truncated": [words whisper will drop, `[[BL-B130]]`]}`
-            -- `version` is always
+            "category", "mode"?}, ...]}`, D1/D2/D16/D21/D25; no backward
+            compatibility -- both ends of this wire are reloaded together
+            on every push) -- parses and runs the collision check
+            (`rule_patterns.compile_rules`, D9) over the full set body-layer
+            currently has loaded, then swaps `rule_state`'s `rules`/
+            `version`/`anchor_words` in via `RuleRegistry.swap` (D8, D15:
+            `anchor_words` recomputed here, once, rather than per
+            transcript). Answers `{"version", "accepted": [ids],
+            "rejected": [{"id", "reason"}], "warnings": [str],
+            "prompt_truncated": [words whisper will drop]}` -- `version` is
+            always
             the value the caller sent, even when every rule in the push
             was rejected, so body-layer can tell "the adapter is current
             with this push" from "the adapter never got the push at all"
@@ -717,8 +706,7 @@ def _make_handler(
             plays no part in `compile_rules`'s own matching/collision
             logic -- it is attached to each accepted `CompiledRule` by
             `dataclasses.replace` *after* `compile_rules` returns, purely
-            so it can ride along for Stage 3c's benefit; nothing reads it
-            back off the wire in this stage."""
+            so it rides along; nothing in this subproject reads it."""
             raw_body = self._read_body()
             if raw_body is None:
                 return
@@ -778,7 +766,7 @@ def _make_handler(
                     )
                     return
                 assert isinstance(patterns_raw, list)  # patterns_valid narrowed it
-                # `[[BL-B175]]` B -- optional; absent or null is "always in mode".
+                # Optional; absent or null is "always in mode".
                 mode = entry.get("mode")
                 if mode is not None and mode not in KNOWN_MODES:
                     self._respond_json(
@@ -805,11 +793,11 @@ def _make_handler(
                 for rule in accepted
             ]
             rule_state.swap(tuple(accepted), version)
-            # `[[BL-B130]]` -- the words whisper would still cut off the
-            # front of the prompt in some mode, even after fitting it;
-            # non-empty is a failure body-layer reports loudly, never
-            # silently (`[[BL-B175]]`: judged here, over every mode, so a
-            # handover in flight never raises it).
+            # The words whisper would still cut off the front of the
+            # prompt in some mode, even after fitting it; non-empty is a
+            # failure body-layer reports loudly, never silently. Judged
+            # here, over every mode, so a handover in flight never raises
+            # it.
             truncated = prompt_truncation() if prompt_truncation is not None else ()
             hazards = digit_hazards(accepted)
             for hazard in hazards:
@@ -854,16 +842,15 @@ class TTSAdapterServer:
     + `PUT /rules` HTTP server; mirrors `aircraft-layer`'s
     `TelemetryAPIServer` open()/close()/serve_forever() shape.
 
-    `stt_engine`/`transcript_queue` are Stage 3 additions
-    (`plans/inbound-speech/plan.md`). `stt_engine` defaults to `None` --
-    outbound-speech-only callers (this project's existing tests, and any
-    future run with no recogniser configured) need not construct one;
+    `stt_engine` defaults to `None` -- outbound-speech-only callers
+    (tests, and any run with no recogniser configured) need not construct
+    one;
     `_handle_transcribe` answers `503` in that case (module docstring).
     `transcript_queue` defaults to a fresh, empty `TranscriptQueue` --
     always constructed so `GET /transcripts/poll` always has something to
     drain (an empty list, not a 503), whether or not `stt_engine` is set.
 
-    `rule_registry` (`[[BL-17]]` D1/D2) defaults to a fresh, empty
+    `rule_registry` (D1/D2) defaults to a fresh, empty
     `rule_patterns.RuleRegistry` -- `PUT /rules` has nothing accepted yet
     and `/transcripts/poll` carries no `X-Rules-Version` header, the same
     "additive, true no-op until something is pushed" posture every other
@@ -887,12 +874,12 @@ class TTSAdapterServer:
         prompt_info: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._engine = engine
-        #: `--clip-log` (`[[BL-B175]]` D, testing aid): every `/transcribe`
+        #: `--clip-log` (testing aid): every `/transcribe`
         #: clip and what was heard, with the prompt from `prompt_info`.
         #: `None` is a true no-op.
         self._clip_log = clip_log
         self._prompt_info = prompt_info
-        #: `[[BL-B130]]` -- reports what whisper will cut from the fitted
+        #: Reports what whisper will cut from the fitted
         #: prompt after each `PUT /rules`; `None` (no whisper model) is a
         #: true no-op and `prompt_truncated` answers empty.
         self._prompt_truncation = prompt_truncation
@@ -904,8 +891,8 @@ class TTSAdapterServer:
         self._transcript_queue = (
             transcript_queue if transcript_queue is not None else TranscriptQueue()
         )
-        #: `--latency-log` (`plans/voice-latency-instrumentation/plan.md`
-        #: Stage 2) -- `None` (the default) is a true no-op, same posture as
+        #: `--latency-log` (`plans/voice-latency-instrumentation/plan.md`)
+        #: -- `None` (the default) is a true no-op, same posture as
         #: every other optional collaborator on this class.
         self._latency_log = latency_log
         self._rule_registry = (
