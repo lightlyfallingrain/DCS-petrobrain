@@ -1,34 +1,31 @@
 """The transcript -> candidate-token matcher (`plans/inbound-speech/plan.md`
-Stage 2, Decision 4 REVISED -- "the matcher moves to the adapter").
+Decision 4 REVISED -- "the matcher moves to the adapter").
 
-**Why this lives here, not in body-layer.** Stage 1 found the vocabulary
-still churning (15 -> 39 tokens in a day) and its normalisation rules
-recogniser-specific (whisper writes "180" for a spoken "one eight zero",
-loops short phrases, hears "report" as "record"). Both are facts about
-`vocabulary.py`/whisper, not about Petrovich's belief state, so they stay
-on this side of the seam. `audio-adapter` owns everything mechanical --
-normalise, anchor a verb, fuzzy-match a phrase, check separation -- and
-hands body-layer a resolved `{token, match_ratio}` (plus the extra fields
-this module adds, see `MatchResult`'s docstring) so body can decide what to
-do about it without ever seeing a phrase table.
+**Why this lives here, not in body-layer.** The vocabulary churns and its
+normalisation rules are recogniser-specific (whisper writes "180" for a
+spoken "one eight zero", loops short phrases, hears "report" as "record").
+Both are facts about `vocabulary.py`/whisper, not about Petrovich's belief
+state, so they stay on this side of the seam. `audio-adapter` owns
+everything mechanical -- normalise, anchor a verb, fuzzy-match a phrase,
+check separation -- and hands body-layer a resolved `{token, match_ratio}`
+(plus the extra fields this module adds, see `MatchResult`'s docstring) so
+body can decide what to do about it without ever seeing a phrase table.
 
 **The verb anchor fires first, but it is a cheap early-out, not the
 primary defence -- and it is deliberately permissive because of that.**
-An earlier version of this docstring claimed it was the single most
-important line of defence; live testing against this branch found that
-false. If the first normalised word does not resemble a known command
-verb, `match_transcript` stops immediately -- `verb_anchored=False`, no
-phrase scoring happens at all -- which is a real saving, but
-`VERB_ANCHOR_WORDS` is unavoidably full of ordinary English words this
-vocabulary's own verbs happen to be (`look`, `watch`, `report`, `scan`,
-`say`, `stop`, `cancel`, `full`), so an anchored verb is common, not rare:
-`"look at that"`, `"watch out"`, `"report says otherwise"` all anchor.
-**The phrase-sequence score below (`_phrase_match_ratio`) is the real
-defence** -- it is what actually rejects those three, because none of
-them resembles a *word sequence* this vocabulary knows, even though their
-first word does. See that function's docstring for why scoring word
-sequences rather than character streams is what makes ordinary sentences
-fail to score well, without any hand-tuned floor.
+If the first normalised word does not resemble a known command verb,
+`match_transcript` stops immediately -- `verb_anchored=False`, no phrase
+scoring happens at all -- which is a real saving, but `VERB_ANCHOR_WORDS`
+is unavoidably full of ordinary English words this vocabulary's own verbs
+happen to be (`look`, `watch`, `report`, `scan`, `say`, `stop`, `cancel`,
+`full`), so an anchored verb is common, not rare: `"look at that"`,
+`"watch out"`, `"report says otherwise"` all anchor. **The phrase-sequence
+score below (`_phrase_match_ratio`) is the real defence** -- it is what
+actually rejects those three, because none of them resembles a *word
+sequence* this vocabulary knows, even though their first word does. See
+that function's docstring for why scoring word sequences rather than
+character streams is what makes ordinary sentences fail to score well,
+without any hand-tuned floor.
 
 **The two floors (`VERB_FLOOR`, `MATCH_FLOOR`) guard mistakes of very
 different cost, and are set accordingly -- read them as a pair, not two
@@ -44,29 +41,22 @@ real transcript from the user's own recorded corpus (a mishearing of
 (`ratio("skin", "scan")` = 0.5) -- a spoken command discarded, not merely
 a noisier "say again". See `VERB_FLOOR`'s own comment for the full
 reasoning and `test_command_matcher.py` for the regression tests pinning
-both directions (real mishearings admitted, the reviewer's false
+both directions (real mishearings admitted, the adversarial false
 positives still rejected end to end).
 
 **`VERB_ANCHOR_WORDS` is derived from `vocabulary.PHRASES`, not
-hand-copied.** Decision 4 REVISED's own prose gives a verb set --
-`{scan, look, report, watch, cancel, stop, say, repeat}` plus the wake
-word and `nevermind` -- but transcribing that list here would be exactly
-the kind of hardcoded, driftable list the task this module implements
-warns against: `vocabulary.py`'s phrasings already changed four times in
-one day during Stage 1. `_derive_verb_anchor_words` instead takes the
-first word of *every* phrasing of *every* token, so a phrasing added to
-`PHRASES` is anchorable without a second edit here. That derivation is a
-strict superset of the prose list -- it also picks up `full` ("full
-scan"), `what` ("what do you see"), `hey` ("hey petrovich"), `never` and
-`disregard` ("never mind" / "disregard"). Keeping the extras is
-deliberate: excluding `never` would silently break `"never mind"` --
-the exact alternate spelling `vocabulary.py`'s own docstring says exists
-because `base.en` splits a spoken "nevermind" into two words
+hand-copied.** `_derive_verb_anchor_words` takes the first word of *every*
+phrasing of *every* token, so a phrasing added to `PHRASES` is anchorable
+without a second edit here. That derivation is a strict superset of
+Decision 4 REVISED's prose verb set (`{scan, look, report, watch, cancel,
+stop, say, repeat}` plus the wake word and `nevermind`) -- it also picks
+up `full` ("full scan"), `what` ("what do you see"), `hey` ("hey
+petrovich"), `never` and `disregard` ("never mind" / "disregard").
+Keeping the extras is deliberate: excluding `never` would silently break
+`"never mind"` -- the alternate spelling that exists because `base.en`
+splits a spoken "nevermind" into two words
 (`research/2026-09-19-whisper-contract-and-grammar-probe.md`'s wake-word
-addendum) -- and the identical argument applies to `hey petrovich`. A
-hand-curated subset would have to re-litigate each of these case by case;
-deriving all of them from the table itself is both simpler and strictly
-safer.
+addendum) -- and the identical argument applies to `hey petrovich`.
 
 **Numeric bearings are parsed before phrase-table lookup, not looked up in
 it.** `vocabulary.PHRASES["scan_bearing_deg"]`/`["report_bearing_deg"]`
@@ -157,29 +147,23 @@ _POINT_VERBS: tuple[str, ...] = ("look", "sight")
 _WHAT_VERB = "what"
 
 #: The floor `_phrase_match_ratio`'s word-sequence score must clear for a
-#: phrase to be a candidate at all. **Measured, not guessed**: this is the
-#: exact figure `tools/stt_bench.py`'s own `_MATCH_CUTOFF` uses, and that
-#: bench run is what produced Stage 1's 99.2% top-1 accuracy with zero
-#: unsafe errors on `small.en` + `--prompt` (`research/2026-09-19-corpus-
-#: bench-results.md`). Reusing the bench's own proven cutoff rather than
-#: inventing a second, unmeasured one -- **note the bench's own matcher
-#: scored whole character strings**, not word sequences, so this figure's
-#: provenance is "the cutoff that worked," not "the cutoff measured
-#: against this exact scoring function." The word-sequence rewrite below
-#: (fixing a verified false-positive command-execution bug, see module
-#: docstring) keeps this same number because it still separates real
+#: phrase to be a candidate at all. This is the figure `tools/stt_bench.py`'s
+#: own `_MATCH_CUTOFF` uses, and that bench run produced 99.2% top-1
+#: accuracy with zero unsafe errors on `small.en` + `--prompt`
+#: (`research/2026-09-19-corpus-bench-results.md`). **The bench's own
+#: matcher scored whole character strings**, not word sequences, so this
+#: figure's provenance is "the cutoff that worked," not "the cutoff
+#: measured against this exact scoring function"; it still separates real
 #: mishearings from free speech in the cases checked -- see
-#: `test_command_matcher.py`'s reviewer-verified fixtures.
+#: `test_command_matcher.py`'s fixtures.
 MATCH_FLOOR: float = 0.6
 
 #: `_WORD_REPAIR_FLOOR` -- the per-word character-ratio floor a heard word
 #: not already an exact match must clear to be credited against a
-#: remaining phrase word in `_phrase_match_ratio`'s repair pass -- now
-#: lives in `vocabulary.py` (imported above), not here: `[[BL-17]]` D13
-#: gave `rule_patterns.py` its own need for the identical floor, and
-#: `vocabulary.py` is the one place both modules can import it from
-#: without a circular import (see the import's own comment there for why
-#: `rule_patterns.py` specifically cannot import this module instead).
+#: remaining phrase word in `_phrase_match_ratio`'s repair pass -- lives in
+#: `vocabulary.py` (imported above): `rule_patterns.py` needs the identical
+#: floor, and `vocabulary.py` is the one place both modules can import it
+#: from without a circular import.
 
 #: The verb-anchor ratio floor (Decision 4 Layer 2 step 2). **Deliberately
 #: lower than `MATCH_FLOOR`, and that gap is the point, not an oversight.**
@@ -197,20 +181,19 @@ MATCH_FLOOR: float = 0.6
 #: the phrase score -- the real defence, see module docstring -- do the
 #: rejecting.
 #:
-#: Set to 0.5 from real corpus evidence, not Stage 1's bench cutoff:
+#: Set to 0.5 from real corpus evidence, not the bench cutoff:
 #: `"skin bearing 315"` is an actual whisper transcript from the user's
 #: own recorded corpus (a mishearing of "scan bearing three one five"),
-#: and at the old floor (`MATCH_FLOOR`, 0.6) `ratio("skin", "scan")` =
-#: 0.5 fails to anchor at all -- a real spoken command silently discarded
-#: to free speech, which is exactly the failure class Stage 1 measured
-#: its way toward avoiding. 0.5 admits it (and `"walk ahead"`, a mishearing
-#: of "look ahead"/"scan ahead", `ratio("walk","look")` = 0.5) while still
-#: rejecting the reviewer's false-positive fixtures end to end -- see
+#: and at `MATCH_FLOOR` (0.6) `ratio("skin", "scan")` = 0.5 fails to
+#: anchor at all -- a real spoken command silently discarded to free
+#: speech. 0.5 admits it (and `"walk ahead"`, a mishearing of "look
+#: ahead"/"scan ahead", `ratio("walk","look")` = 0.5) while still
+#: rejecting the false-positive fixtures end to end -- see
 #: `test_command_matcher.py`'s regression tests for both directions.
 VERB_FLOOR: float = 0.5
 
 #: How close a transcript's opening word must be to `"petrovich"` to count
-#: as the wake word (`[[AA-B7]]`). Whisper's own spellings of the name in
+#: as the wake word. Whisper's own spellings of the name in
 #: this repo's probes and logs are `petrovich` and `petrovitch` (0.947);
 #: 0.8 also admits `petrowich` (0.889) and `petrovic` (0.941) while
 #: leaving out `petro` (0.714), `petrol` (0.667) and `pedro` (0.571).
@@ -226,22 +209,20 @@ _WAKE_GREETING = "hey"
 #: `SEPARATION_MIN` -- the minimum ratio gap between the best and
 #: second-best *distinct* candidates (Decision 4 Layer 2 step 4, "the
 #: separation check") before they are treated as genuinely
-#: distinguishable rather than ambiguous -- now lives in `vocabulary.py`
-#: (imported above), not here: the E12 revision gave `rule_patterns.py`
-#: its own need for the identical near-tie guard, on a `WordSetElement`'s
-#: own fuzzy resolution, for the same reason `_WORD_REPAIR_FLOOR` moved
-#: there first (see that comment, two entries up). Not measured for
-#: either use -- Stage 1's bench recorded no case where two different
-#: tokens' ratios landed within a hair of each other on the real corpus,
-#: so there is no distribution to set this from; picked as a small
-#: fraction of `MATCH_FLOOR`'s own scale, revisit once live use produces
-#: real near-tie cases.
+#: distinguishable rather than ambiguous -- lives in `vocabulary.py`
+#: (imported above) for the same reason `_WORD_REPAIR_FLOOR` does (see
+#: that comment, two entries up). Not measured for either use -- the
+#: bench recorded no case where two different tokens' ratios landed
+#: within a hair of each other on the real corpus, so there is no
+#: distribution to set this from; picked as a small fraction of
+#: `MATCH_FLOOR`'s own scale, revisit once live use produces real
+#: near-tie cases.
 
 
 #: Words dropped before matching: hesitation sounds, articles, and the two
 #: prepositions this vocabulary's phrasings never contain. **Deliberately
 #: short.** Measured against both real phrasings and the adversarial set
-#: that caught the earlier false-execution bug, a wider list -- adding
+#: that catches false executions, a wider list -- adding
 #: "of", "on", "in", "this", "that" -- produced *identical* gains on every
 #: phrasing worth matching while raising every adversarial score, because
 #: those words carry meaning here: "scan the ridge on the left" is
@@ -267,8 +248,7 @@ FILLER_WORDS: frozenset[str] = frozenset(
         "well",
         "please",
         "just",
-        # articles -- no phrasing contains one, they were stripped from the
-        # vocabulary itself on 2026-09-19
+        # articles -- no phrasing contains one
         "the",
         "a",
         "an",
@@ -279,15 +259,13 @@ FILLER_WORDS: frozenset[str] = frozenset(
 
 
 #: Every `rule_patterns._DIGIT_WORD_HOMOPHONES` entry that is also a
-#: `FILLER_WORDS` member (`[[BL-B129]]` D3) -- today exactly `{"to"}` --
-#: passed as `strip_filler`'s own `preserve` for the rule-matching word
-#: list in `match_transcript`, so a rule's numeric slot still sees "to"
-#: to fuzzy-resolve as "two" rather than losing it to filler-stripping
-#: before `_consume_digit_run` ever runs. Derived, not hand-copied, so a
-#: future homophone addition that happens to collide with a filler word
-#: is caught here automatically rather than silently going dead the same
-#: way "to" originally did (found by running the real pipeline end to
-#: end, not assumed from the grammar alone).
+#: `FILLER_WORDS` member (exactly `{"to"}`) -- passed as `strip_filler`'s
+#: own `preserve` for the rule-matching word list in `match_transcript`, so
+#: a rule's numeric slot still sees "to" to fuzzy-resolve as "two" rather
+#: than losing it to filler-stripping before `_consume_digit_run` ever
+#: runs. Derived, not hand-copied, so a homophone addition that collides
+#: with a filler word is caught here automatically rather than silently
+#: going dead.
 _RULE_FILLER_PRESERVE: frozenset[str] = frozenset(_DIGIT_WORD_HOMOPHONES) & FILLER_WORDS
 
 
@@ -307,17 +285,17 @@ def strip_filler(normalized: str, preserve: frozenset[str] = frozenset()) -> str
     and take a different path through the matcher than an unmatched word
     does. Leaving it intact keeps it an ordinary no-match.
 
-    `preserve` (`[[BL-B129]]` D3) keeps a named word that would otherwise
+    `preserve` keeps a named word that would otherwise
     be dropped -- the one real conflict is `"to"`: it is both this
     module's own filler word (the comment above, "scan to the right")
     and `rule_patterns._DIGIT_WORD_HOMOPHONES`' only entry that overlaps
     `FILLER_WORDS`. Stripping it before a rule's own digit-run parsing
-    ever runs would silently defeat D3's bench-measured fix ("heading
+    ever runs would silently defeat the bench-measured homophone ("heading
     **to** seven zero" -> 270) -- `match_transcript`'s own call for the
     rule-matching word list passes `preserve=_RULE_FILLER_PRESERVE`
     (every digit homophone that is also a filler word) for exactly this
-    reason, while every other caller's default empty set keeps today's
-    behaviour, including the pinned `"scan to the right"` legacy case."""
+    reason, while every other caller's default empty set strips it,
+    including the pinned `"scan to the right"` legacy case."""
     kept = [
         word
         for word in normalized.split()
@@ -391,24 +369,22 @@ _WHERE_SLOT_NAMES: tuple[str, ...] = ("clock", "sector", "relative")
 #: reason `_FOLLOW_VERB`/`_REPORT_VERBS` are: `verb` here is already a
 #: possibly-misheard first word.
 #:
-#: **`"target"` itself, added for `[[BL-B102]]`** -- the user's own verb
-#: in his worked examples ("target that/it"), not previously a legal
-#: first word of this command ("target" was only ever this phrase's
-#: *noun*, as in "select target"). It anchors on its own (`_verb_anchor_
-#: ratio("target")` == `VERB_FLOOR` exactly, not below it) but did not
-#: previously fuzzy-match either existing verb well enough to reach this
-#: branch -- `ratio("target", "set")` == 0.444, `ratio("target",
-#: "select")` == 0.167, both under `VERB_FLOOR`. Checked ahead of
-#: `_ENGAGE_VERBS` in `match_transcript`'s own branch order, which
-#: matters: `ratio("target", "engage")` == `VERB_FLOOR` exactly too, so
-#: without that ordering "target it" would be genuinely ambiguous between
-#: selecting and engaging -- this command's own existing position in the
-#: function (before `engage`'s) is what makes "target" resolve to
+#: **`"target"` itself** -- the user's own verb in his worked examples
+#: ("target that/it"), not only this phrase's *noun*, as in "select
+#: target". It anchors on its own (`_verb_anchor_ratio("target")` ==
+#: `VERB_FLOOR` exactly, not below it) but does not fuzzy-match either
+#: other verb well enough to reach this branch -- `ratio("target", "set")`
+#: == 0.444, `ratio("target", "select")` == 0.167, both under
+#: `VERB_FLOOR`. Checked ahead of `_ENGAGE_VERBS` in `match_transcript`'s
+#: own branch order, which matters: `ratio("target", "engage")` ==
+#: `VERB_FLOOR` exactly too, so without that ordering "target it" would be
+#: genuinely ambiguous between selecting and engaging -- this command's
+#: position (before `engage`'s) is what makes "target" resolve to
 #: *selecting*, matching the user's own worked example ("target that" is
 #: the thing just described, not yet attacked).
 _SELECT_TARGET_VERBS: tuple[str, ...] = ("select", "set", "target")
 
-#: `set identification`'s verb (BL-B12 Stage 8), fuzzy-matched like the
+#: `set identification`'s verb, fuzzy-matched like the
 #: others; the branch also needs an `IDENTIFICATION_NOUNS` word, which is
 #: what keeps "set target ..." and "set speed ..." out of it.
 _SET_IDENTIFICATION_VERB = "set"
@@ -420,20 +396,17 @@ _STEP_VERB = "step"
 #: `engage`'s own verb (Decision 15), fuzzy-matched for the same reason.
 #: **The spec's `attack`/`attack-run` synonym is deliberately not
 #: admitted** -- see `vocabulary.PHRASES["engage"]`'s own comment for why
-#: (a measured verb-anchor collision with an existing pinned adversarial
-#: test, not an oversight).
+#: (a measured verb-anchor collision with a pinned adversarial test).
 _ENGAGE_VERBS: tuple[str, ...] = ("engage",)
 
-#: `greeting`'s own verb (`[[BL-B81]]`), fuzzy-matched for the same reason
+#: `greeting`'s own verb, fuzzy-matched for the same reason
 #: every other slotted token's verb is -- `verb` here is already a
 #: possibly-misheard first word.
 _GREETING_VERB = "good"
 
-#: BL-16 mode 2 Stage P2a's own slotted verbs (`turn_heading`/`set_speed`/
-#: `speed_step`/`set_altitude`/`altitude_step`) moved out of this module
-#: in `[[BL-17]]` Stage 4 -- every one of those commands is now matched
-#: by the rule engine (`config/rules/flight.lua`), not a slotted branch
-#: here.
+#: The flight-goal commands (`turn_heading`/`set_speed`/`speed_step`/
+#: `set_altitude`/`altitude_step`) are matched by the rule engine
+#: (`config/rules/flight.lua`), not a slotted branch here.
 
 #: HVRT's own bare single-word commands -> token, checked as an **exact,
 #: whole-transcript** match before any fuzzy verb-anchor branch runs --
@@ -453,18 +426,16 @@ _GREETING_VERB = "good"
 #: `len(words) == 1` guards it -- so `point`'s own fuzzy behaviour for
 #: an actual sentence is unchanged.
 #: Alternate bare-word spellings of one of `_HVRT_BARE_WORD_TOKENS`'s own
-#: exact keys (`[[BL-B129]]` D4, user direction 2026-11-18: *"'alright'
-#: is not a word we use -> map to 'right'"*). Keyed by the *whole*
-#: transcript's own word tuple, not a per-word fold -- a global
-#: normalisation fold (in `vocabulary.normalize_for_match`) was tried and
-#: reverted: it turned the whole transcript into one beginning with
-#: "right", which exposed this shortcut's own documented "right"~"sight"
-#: 0.8 collision (comment above) to every sentence *starting* with
-#: "alright"/"all right", not just the single bare word the bench
-#: actually measured -- "alright then let's go" resolved to `point`
-#: before this was narrowed, measured directly rather than assumed safe.
-#: Scoping the alias to the exact bare-word transcript keeps the fix to
-#: what the bench found broken, without widening the collision's reach.
+#: exact keys (user: *"'alright' is not a word we use -> map to
+#: 'right'"*). Keyed by the *whole* transcript's own word tuple, not a
+#: per-word fold: a global normalisation fold (in
+#: `vocabulary.normalize_for_match`) would turn the whole transcript into
+#: one beginning with "right", exposing this shortcut's own documented
+#: "right"~"sight" 0.8 collision (comment above) to every sentence
+#: *starting* with "alright"/"all right" ("alright then let's go" ->
+#: `point`, measured). Scoping the alias to the exact bare-word transcript
+#: keeps the fix to what the bench found, without widening the
+#: collision's reach.
 _BARE_WORD_ALIASES: dict[tuple[str, ...], str] = {
     ("alright",): "right",
     ("all", "right"): "right",
@@ -480,26 +451,20 @@ _HVRT_BARE_WORD_TOKENS: dict[str, str] = {
     "down": "hvrt_step_down",
 }
 
-#: One slot's resolved value -- a plain scalar for every slot type this
-#: vocabulary had before `[[BL-17]]` D7/D14's union types, or the
-#: `{"kind": ..., ...}` tagged table a union slot type (`speed_target`,
-#: and D7's own planned `direction`/`origin`) resolves to. `rule_
-#: patterns._consume_speed_target`'s own docstring is where this tagged
-#: shape is declared; this alias is this module's own copy of "what a
-#: slot value may be" so `MatchResult.slots`/`_match_rules`'s own filter
-#: can admit it, rather than silently dropping it the way the
-#: pre-Stage-4 `isinstance(value, (int, str))` filter did (the first
-#: real exerciser of a union slot through this path, caught by Stage
-#: 4's own differential test against the deleted legacy parsers it
-#: replaced).
+#: One slot's resolved value -- a plain scalar, or the `{"kind": ...,
+#: ...}` tagged table a union slot type (`speed_target`, and D7's planned
+#: `direction`/`origin`) resolves to. `rule_patterns._consume_speed_target`'s
+#: own docstring is where this tagged shape is declared; this alias is
+#: this module's own copy of "what a slot value may be" so
+#: `MatchResult.slots`/`_match_rules`'s own filter admit it rather than
+#: silently dropping it.
 SlotValue = int | str | dict[str, object]
 
 
 @dataclass(frozen=True)
 class MatchResult:
-    """What `match_transcript` hands the caller (body-layer, via Stage 3's
-    future `GET /transcripts/poll` -- not built this stage) about one
-    transcript.
+    """What `match_transcript` hands the caller (body-layer, via the
+    transcript queue) about one transcript.
 
     `verb_anchored` and `ambiguous` are not part of Decision 4 REVISED's
     two-field `{token, match_ratio}` seam-table shorthand, but that
@@ -527,17 +492,12 @@ class MatchResult:
       candidate; the caller combines `match_ratio` with its own STT
       confidence to choose act/confirm/say-again.
 
-    `slots` (`plans/watch-reporting/plan.md` Decision 2b-i) replaces the
-    single-purpose `bearing_degrees` field this dataclass used to carry --
-    a bare numeric bearing was the one precedent for a parsed value
-    attached to a token rather than enumerated as a phrase, and `follow`'s
-    three qualifiers (descriptor/clock/range) are three more of the same
-    shape. Rather than grow a fourth mutually-exclusive optional field,
-    every parsed slot lives in one dict: `"bearing_degrees"` for
-    `scan_bearing_deg`/`report_bearing_deg` (the value unchanged from the
-    old field, only the container changed), `"descriptor"`/`"clock"`/
-    `"range_km"` for `follow`. `None` (the default) means no slots were
-    parsed -- the common case, every token besides these four."""
+    `slots` (`plans/watch-reporting/plan.md` Decision 2b-i) holds every
+    value parsed for a token rather than enumerated as a phrase, in one
+    dict: e.g. `"bearing_degrees"` for `scan_bearing_deg`/
+    `report_bearing_deg`, `"descriptor"`/`"clock"`/`"range_km"` for
+    `follow`. `None` (the default) means no slots were parsed -- the
+    common case."""
 
     token: str | None
     match_ratio: float
@@ -557,27 +517,26 @@ class MatchResult:
     #: word" case -- those two are both `verb_anchored=False` but only one
     #: of them is addressed.
     addressed: bool = False
-    #: `[[BL-B166]]` -- `rule_patterns.partial_match`: a command whose
-    #: fixed words were all heard but a value was not (what was kept, what
-    #: is missing, how to ask for it). Only when nothing resolved.
+    #: `rule_patterns.partial_match`: a command whose fixed words were all
+    #: heard but a value was not (what was kept, what is missing, how to ask
+    #: for it). Only when nothing resolved.
     partial: Mapping[str, object] | None = None
-    #: `[[BL-B166]]` -- `rule_patterns.continuation_matches`: every way this
+    #: `rule_patterns.continuation_matches`: every way this
     #: transcript could be part of a long command, for body-layer to merge
     #: into a command it is holding. Only when no rule matched as heard.
     continuations: tuple[Mapping[str, object], ...] = ()
-    #: `[[BL-B171]]` -- which step of `[[BL-B173]]`'s order produced
-    #: `token`: `"exact"` (a rule or phrase as heard, step 2), `"likely"` (a
+    #: Which step of the repair order produced `token`: `"exact"` (a rule or phrase as heard, step 2), `"likely"` (a
     #: rule with one fixed word mis-heard, step 3a) or `"sound"` (a phrase by
     #: sound, step 3b). `None` when nothing resolved. For the speech log
     #: only, so it takes no part in equality.
     match_step: str | None = field(default=None, compare=False)
-    #: `[[BL-B171]]` Amendment 1 -- on an `ambiguous` step-3 result, the
+    #: On an `ambiguous` step-3 result, the
     #: commands that tied, each `{"token", "slots", "word"}` where `word` is
     #: what tells it from the others ("scan" / "report"), so body-layer can
     #: ask "which one?" instead of a yes/no confirm. Empty for ties on the
-    #: exact path, which keep today's confirm.
+    #: exact path, which keep the yes/no confirm.
     alternatives: tuple[Mapping[str, object], ...] = ()
-    #: `[[BL-B174]]` step 4 -- when nothing resolved, no partial and no tie:
+    #: Step 4 -- when nothing resolved, no partial and no tie:
     #: the template lines offered to the brain's small model, each
     #: `{"id", "line", "token", "slots"[, "partial"]}` (`template_pick`).
     #: Empty otherwise. For body-layer to post, so no part of equality.
@@ -587,9 +546,8 @@ class MatchResult:
 def opens_with_wake_word(words: list[str]) -> bool:
     """Whether a normalised, filler-stripped transcript begins with
     `"petrovich"` or `"hey petrovich"` -- the tier discriminator
-    (`vocabulary.ROUTING_TOKENS`). Only the opening counts: user
-    direction, 2026-10-25 (`[[AA-B7]]`), *"Petrovich later in the
-    sentence does not trigger that."*"""
+    (`vocabulary.ROUTING_TOKENS`). Only the opening counts (user:
+    *"Petrovich later in the sentence does not trigger that."*)"""
     if words and words[0] == _WAKE_GREETING:
         words = words[1:]
     return (
@@ -604,7 +562,7 @@ def _verb_anchor_ratio(
     """Best fuzzy ratio between `verb` and any word in `anchor_words`
     (`VERB_ANCHOR_WORDS` by default). `0.0` if the set is somehow empty
     (never true in practice; guards the `max()` call rather than
-    asserting). `anchor_words` is overridable (`[[BL-17]]` D8: "`VERB_
+    asserting). `anchor_words` is overridable (D8: "`VERB_
     ANCHOR_WORDS` becomes legacy union active rules") so `match_
     transcript`'s own gate can widen it per call without mutating the
     module-level constant every other caller still reads unchanged."""
@@ -621,20 +579,16 @@ def _match_rules(
     rules: tuple[CompiledRule, ...], words: list[str]
 ) -> MatchResult | None:
     """Tries every active rule's own pattern(s) against `words` (full-
-    consumption match, `rule_patterns.match_rule_with_ratio` -- D24:
-    a rule may carry more than one pattern since the multi-pattern
-    stage, and this tries every one of them, picking the best), returning
-    `None` if none matches.
+    consumption match, `rule_patterns.match_rule_with_ratio` -- D24: a
+    rule may carry more than one pattern, and this tries every one of
+    them, picking the best), returning `None` if none matches.
 
-    **`[[BL-17]]` D13**: a match's own `match_ratio` is no longer always
-    `1.0` -- `match_pattern_with_ratio` now returns the mean of each
+    **D13**: a match's own `match_ratio` is the mean of each
     literal/word-set position's own word-repair ratio (`rule_patterns.py`'s
-    own literal fuzz, widened to word-sets by the E12 revision). The
-    best-scoring match wins; a *second* match within `SEPARATION_MIN` of
-    the best is `ambiguous=True` (the same disposition two legacy
-    phrases at a near-tie already get, D13's "Ratio and the tie-break"),
-    not "two or more matches is always a tie" the way exact-literal
-    matching made true before D13. **E12's revision adds a second,
+    own literal and word-set fuzz). The best-scoring match wins; a
+    *second* match within `SEPARATION_MIN` of the best is
+    `ambiguous=True` (the same disposition two legacy phrases at a
+    near-tie get, D13's "Ratio and the tie-break"). **A second,
     independent source of `ambiguous=True`**: the winning match's own
     `WordSetElement` resolution can itself be a near-tie (two
     alternatives, e.g. "left"/"right", too close to call) with no second
@@ -642,9 +596,8 @@ def _match_rules(
     return value carries that, and it is folded in here rather than
     discarded, so a single-rule, single-candidate transcript can still
     come back ambiguous. Ties on ratio break by rule id (sorted), for
-    determinism -- no need to sort the whole `rules` tuple up front for
-    this (D15: that per-transcript sort is exactly what the caller no
-    longer has to pay for)."""
+    determinism -- without sorting the whole `rules` tuple up front (D15:
+    no per-transcript sort)."""
     matches: list[tuple[CompiledRule, dict[str, object], float, bool]] = []
     for rule in rules:
         result = match_rule_with_ratio(rule, words)
@@ -655,9 +608,8 @@ def _match_rules(
     if not matches:
         step = "likely"
         # No rule matched as heard, so try each rule as its *likely*
-        # template -- fixed words may be mis-heard, values may not
-        # (`[[BL-B166]]` long rules, `[[BL-B171]]` short ones). The same
-        # tie-break below applies.
+        # template -- fixed words may be mis-heard, values may not (long
+        # and short rules alike). The same tie-break below applies.
         for rule in rules:
             likely = likely_match(rule, words)
             if likely is not None:
@@ -675,14 +627,11 @@ def _match_rules(
                 alternatives = _rule_alternatives(
                     [(m[0], m[1]) for m in matches if ratio - m[2] < SEPARATION_MIN]
                 )
-    # `isinstance(value, (int, str, dict))` -- widened from `(int, str)`
-    # alone in `[[BL-17]]` Stage 4 to admit a union slot's own tagged
+    # `isinstance(value, (int, str, dict))` -- a union slot's own tagged
     # table (`speed_target`'s `{"kind": ..., ...}`, `SlotValue`'s own
-    # comment) rather than silently dropping it, the defect this stage's
-    # own differential test against `set_speed`/`speed_target` caught:
-    # every `SLOT_TYPES` consume function only ever returns `int`/`str`/
-    # a flat `dict`, so this is exactly the real value set, not a
-    # loosening past it.
+    # comment) must pass, not be silently dropped: every `SLOT_TYPES`
+    # consume function only ever returns `int`/`str`/a flat `dict`, so
+    # this is exactly the real value set.
     typed_slots: dict[str, SlotValue] = {
         name: value
         for name, value in slots.items()
@@ -762,15 +711,13 @@ def _phrase_match_ratio(
     heard_words: tuple[str, ...], phrase_words: tuple[str, ...]
 ) -> float:
     """Score `heard_words` against one known `phrase_words`, as a
-    **word-sequence** measure rather than a character-stream one -- the
-    fix for a real command-execution bug a reviewer found live on this
-    branch: the previous implementation ran `difflib.SequenceMatcher`
-    over the two *normalised strings*, i.e. character by character, which
-    scores prefix/character overlap between arbitrary sentences and a
-    2-3 word phrase table with no notion of word count at all.
-    `match_transcript("look at that")` scored 0.727 against `scan_ahead`
-    ("look ahead") that way and cleared `MATCH_FLOOR`, which is a false
-    command execution, not spurious noise: `"look"`, `"watch"`,
+    **word-sequence** measure rather than a character-stream one:
+    `difflib.SequenceMatcher` over the two *normalised strings*, i.e.
+    character by character, scores prefix/character overlap between
+    arbitrary sentences and a 2-3 word phrase table with no notion of
+    word count at all. `match_transcript("look at that")` scores 0.727
+    against `scan_ahead` ("look ahead") that way and clears
+    `MATCH_FLOOR`, which is a false command execution, not spurious noise: `"look"`, `"watch"`,
     `"report"`, `"scan"`, `"say"`, `"stop"`, `"cancel"` and `"full"` are
     all both real verbs in this vocabulary and ordinary English words a
     pilot would say without meaning to command anything.
@@ -778,9 +725,8 @@ def _phrase_match_ratio(
     Commands are word sequences; scoring them as one is what makes an
     unrelated sentence fail to resemble a 2-3 word phrase, without any
     hand-tuned floor beyond `_WORD_REPAIR_FLOOR` below. The algorithm
-    (reviewer-specified, reviewer-verified against a real
-    false-positive/real-mishearing fixture set -- see
-    `test_command_matcher.py`):
+    (verified against a real false-positive/real-mishearing fixture set
+    -- see `test_command_matcher.py`):
 
     1. `difflib.SequenceMatcher` over the two **word lists** -- each
        word `heard_words`/`phrase_words` share in the same relative
@@ -791,9 +737,8 @@ def _phrase_match_ratio(
        that ratio clears `_WORD_REPAIR_FLOOR` -- a positional repair
        ("watch" heard as "wach"), not a search across every remaining
        phrase word for whichever one happens to look similar (that
-       broader search was tried and still let long irrelevant sentences
-       inflate their score via coincidental short-word overlaps -- see
-       the module's implementation history / `implementation.md`).
+       broader search lets long irrelevant sentences inflate their score
+       via coincidental short-word overlaps).
        Unequal-length `"replace"` blocks, and every `"insert"`/`"delete"`
        opcode, contribute nothing: there is no well-defined "same
        position" to repair when the two sides padded differently, and
@@ -829,12 +774,12 @@ def _parse_follow_slots(text: str) -> dict[str, int | str] | None:
     difference. Returns `None` when none of the three resolves -- Decision
     2b-iii: "at least one must be present," never an empty slot dict.
 
-    **`[[BL-B102]]`'s `referent` slot** ("follow it"/"follow that
-    [group]") is a fourth, additive slot on this same dict -- a bare
-    referent with no other slot still makes this non-`None`, which is
-    what lets "follow it"/"follow that" reach body-layer at all: measured
-    (`plans/that-it-referent/plan.md`'s "Facts"), both anchor on `follow`
-    and then fail the phrase table today, resolving to `"say_again"`."""
+    **The `referent` slot** ("follow it"/"follow that [group]") is a
+    fourth, additive slot on this same dict -- a bare referent with no
+    other slot still makes this non-`None`, which is what lets "follow
+    it"/"follow that" reach body-layer at all: both anchor on `follow`
+    and fail the phrase table, which would resolve them to `"say_again"`
+    (`plans/that-it-referent/plan.md`'s "Facts")."""
     slots: dict[str, int | str] = {}
     descriptor = parse_descriptor(text)
     if descriptor is not None:
@@ -858,12 +803,12 @@ def _parse_report_slots(text: str) -> dict[str, int | str] | None:
     `descriptor` and `clock` reuse `vocabulary.parse_descriptor`/
     `parse_clock` **verbatim** -- the same two parsers `follow` uses, which
     is what makes `"report group near"` and `"report armor north"` work
-    without any new recognition surface. `sector`/`relative`/`band` are
-    this feature's three new parsers.
+    without any new recognition surface. `sector`/`relative`/`band` have
+    their own three parsers.
 
     Returns `None` when nothing resolves, so a zero-slot `"report"`/
     `"describe"` falls through to the ordinary phrase table and lands on
-    `report_all` as it always has. Mutual exclusion between the three
+    `report_all`. Mutual exclusion between the three
     *where* slots is the caller's (`match_transcript`'s) decision, not
     this parser's: it is a policy about what to do with a detected
     recognition error, and the same split `parse_bearing`'s three-way
@@ -890,9 +835,9 @@ def _parse_report_slots(text: str) -> dict[str, int | str] | None:
 def _parse_select_slots(text: str) -> dict[str, int | str] | None:
     """`select|set target <what> <where>`'s five slots (`plans/attack-run/
     plan.md` Decision 14) -- the identical five-slot schema `_parse_report_
-    slots` already parses (`BL-13` Stage 1), reused verbatim rather than
-    shared via a helper: the two commands' slot shapes happen to coincide
-    today, but nothing ties them together, and body-layer's own `_parse_
+    slots` parses, reused verbatim rather than shared via a helper: the
+    two commands' slot shapes happen to coincide, but nothing ties them
+    together, and body-layer's own `_parse_
     target_slots` makes the same independence call for the same reason.
 
     **Requires the literal word `"target"` to appear at all.** `"select"`/
@@ -902,7 +847,7 @@ def _parse_select_slots(text: str) -> dict[str, int | str] | None:
     saying, and its absence is the cheap, sufficient signal that this is
     not this command at all, before any slot is even looked at.
 
-    **`[[BL-B102]]`'s `referent` slot** ("target it"/"target that") is a
+    **The `referent` slot** ("target it"/"target that") is a
     sixth, additive slot -- the literal "target" check above already
     requires the verb-anchored word, so "target it"/"target that" still
     passes it and becomes a non-empty slot dict even with no descriptor/
@@ -928,7 +873,7 @@ def _parse_select_slots(text: str) -> dict[str, int | str] | None:
         slots["band"] = band
     if parse_referent(text):
         slots["referent"] = True
-    # `[[BL-B168]]`: "<compass> of|from mark N" is the mark's frame, not
+    # "<compass> of|from mark N" is the mark's frame, not
     # ownship's -- the compass word is not also a plain `sector`.
     mark_origin = parse_mark_origin(text)
     if mark_origin is not None:
@@ -946,17 +891,17 @@ def _parse_select_slots(text: str) -> dict[str, int | str] | None:
 
 
 #: Words a target command may contain that are not themselves a slot
-#: value: the verbs, glue around a mark, filler. `[[BL-B168]]`.
+#: value: the verbs, glue around a mark, filler.
 _SELECT_GLUE_WORDS: frozenset[str] = frozenset(
     {"select", "set", "target", "of", "from", "mark", "o'clock", "at", "on", "in"}
 )
 
 
 def _select_unheard(text: str, slots: Mapping[str, object]) -> str | None:
-    """`[[BL-B168]]` Q3 (user: *"ask"*): which part of a target command was
-    mis-heard, from the words no slot accounts for. `"where"` when no
-    where-part was parsed, else `"class"` when no class was (U3, user:
-    *"More likely case is class, not type"*), else `None` -- the command is
+    """Which part of a target command was mis-heard (so it can be asked
+    for), from the words no slot accounts for. `"where"` when no
+    where-part was parsed, else `"class"` when no class was (user: *"More
+    likely case is class, not type"*), else `None` -- the command is
     complete and a stray word is ignored. The first word is the verb,
     whatever whisper made of it."""
     accounted = (
@@ -990,7 +935,7 @@ def _select_unheard(text: str, slots: Mapping[str, object]) -> str | None:
     return None
 
 
-#: `[[BL-B168]]` -- "group <N>", the answer to the target question.
+#: "group <N>", the answer to the target question.
 _CHOOSE_GROUP_VERB = "group"
 
 
@@ -1010,8 +955,8 @@ def _parse_choose_group(words: list[str]) -> int | None:
 
 
 def _parse_identification_slots(text: str) -> dict[str, int | str] | None:
-    """`set identification <what> <where> is friendly|enemy|neutral`
-    (BL-B12 Stage 8). `None` when no identification noun is heard (not
+    """`set identification <what> <where> is friendly|enemy|neutral`.
+    `None` when no identification noun is heard (not
     this command -- fall through); otherwise a dict that carries the
     `identification` verdict only when exactly one was heard, so the
     body-layer handler can answer "say again" for a missing verdict
@@ -1071,7 +1016,7 @@ def _parse_engage_slots(text: str) -> dict[str, int | str] | None:
     caller then reads as "fall through to the ordinary phrase table,"
     where the bare forms are recorded phrasings.
 
-    **`[[BL-B102]]`'s `referent` slot** ("engage it"/"engage that") is a
+    **The `referent` slot** ("engage it"/"engage that") is a
     seventh, additive slot -- a heard referent alone is enough to make
     this non-`None`, intercepting the slotted branch instead of falling
     through to "resume the run" (body-layer's own decision: a heard
@@ -1102,8 +1047,8 @@ def _parse_engage_slots(text: str) -> dict[str, int | str] | None:
 
 
 def _parse_greeting_slots(text: str) -> dict[str, int | str] | None:
-    """`good <morning|day|evening|night> petrovich`'s one slot
-    (`[[BL-B81]]`), parsed against the *raw* `text` exactly as every other
+    """`good <morning|day|evening|night> petrovich`'s one slot, parsed
+    against the *raw* `text` exactly as every other
     slotted token's parser here is. `None` when no `TIME_OF_DAY_WORDS`
     member is heard -- a bare "good" (no greeting word at all) then falls
     through to the ordinary phrase table, exactly like a bare `"follow"`/
@@ -1139,7 +1084,7 @@ def _parse_point_slots(text: str) -> dict[str, int | str] | None:
     return slots if slots else None
 
 
-#: `[[BL-B102]]`'s own verbs -- `where_is_it`'s "where" and `mark_target`'s
+#: The referent verbs -- `where_is_it`'s "where" and `mark_target`'s
 #: "mark", fuzzy-matched for the same reason every other slotted token's
 #: verb is: `verb` here is already a possibly-misheard first word. Both
 #: are already anchorable (`VERB_ANCHOR_WORDS` is derived from `PHRASES`,
@@ -1159,14 +1104,14 @@ _WATCH_VERB = "watch"
 
 
 def _parse_where_is_it_slots(text: str) -> dict[str, int | str] | None:
-    """`[[BL-B102]]` -- "where is it"/"where is that [AAA]"'s referent
+    """The "where is it"/"where is that [AAA]"'s referent
     form. **Checks for the literal word `"target"` first**: "where is
     target" stays hard-bound to the attack target (Design) and must keep
     falling through unchanged to the ordinary phrase table, where that
     exact phrasing (and "where is it now", which *does* carry the
     pronoun "it" and so resolves here instead) is already recorded.
     `None` (falls through) when no referent word is heard at all --
-    unreachable in practice today, since every recorded `where_is_it`
+    unreachable in practice, since every recorded `where_is_it`
     phrasing besides "where is target" contains "it", but kept as the
     same defensive shape every other slotted parser here has."""
     words = normalize_for_match(text).split()
@@ -1185,7 +1130,7 @@ def _parse_where_is_it_slots(text: str) -> dict[str, int | str] | None:
 
 
 def _parse_mark_slots(text: str) -> dict[str, int | str] | None:
-    """`[[BL-B102]]` -- "mark it"/"mark that"'s referent form, the same
+    """The "mark it"/"mark that"'s referent form, the same
     explicit-"target"-anchor split `_parse_where_is_it_slots` uses: "mark
     target"/"remember target" (both recorded phrasings carry the literal
     word) keep falling through to the existing hard binding to the attack
@@ -1206,7 +1151,7 @@ def _parse_mark_slots(text: str) -> dict[str, int | str] | None:
 
 
 def _parse_watch_slots(text: str) -> dict[str, int | str] | None:
-    """`[[BL-B102]]` -- "watch it"/"watch that"'s referent form,
+    """The "watch it"/"watch that"'s referent form,
     dispatching `follow`'s own token/handler (`match_transcript`'s own
     branch below sets `token="follow"`) rather than a second resolution
     path: `_handle_follow` already reduces "the player named no specific
@@ -1229,7 +1174,7 @@ _TENS_WORDS_FOR_NUMBER_DETECTION: frozenset[str] = frozenset(
 
 
 def _has_unaccounted_number(words: list[str]) -> bool:
-    """`[[BL-B129]]` D5 -- `True` if any word is a digit or a recognised
+    """`True` if any word is a digit or a recognised
     number word that is not immediately followed by a distance unit
     (`_RANGE_UNIT_WORDS`) or by `"o'clock"`.
 
@@ -1239,11 +1184,10 @@ def _has_unaccounted_number(words: list[str]) -> bool:
     transcript independently rather than requiring full consumption
     (unlike `rule_patterns`'s grammar), so a direction word plus a bare,
     unmarked number ("right 45", "right forty five" -- whisper dropping
-    "turn" from "turn right forty five") previously resolved to `point`
-    on the `relative` slot alone, silently ignoring the number as
-    leftover. Found on the main-branch Stage 3c-sibling model sweep
-    (`research/2026-11-18-whisper-model-sweep-flight-corpus.md`): base.en
-    and medium.en both produced this exact drop.
+    "turn" from "turn right forty five") would resolve to `point` on the
+    `relative` slot alone, silently ignoring the number as leftover
+    (`research/2026-11-18-whisper-model-sweep-flight-corpus.md`: base.en
+    and medium.en both produce this drop).
 
     Deliberately checked only here, at the two `point`/`"what"` call
     sites, not folded into `_parse_point_slots` itself -- that function
@@ -1275,18 +1219,18 @@ def _where_slot_count(slots: dict[str, int | str]) -> int:
 
 
 # ---------------------------------------------------------------------------
-# `[[BL-B171]]` step 3b -- a phrase-table command by sound, for a short
-# command STT garbled past the word-sequence score ("and develop a clock" for
-# "scan twelve o'clock"). Runs only when nothing else resolved and no rule
+# Step 3b -- a phrase-table command by sound, for a short command STT
+# garbled past the word-sequence score ("and develop a clock" for "scan
+# twelve o'clock"). Runs only when nothing else resolved and no rule
 # partial was found. Numbers are never read from the sound of the whole
-# phrase (user, Amendment 1: *"all digits and digit matching from digit
-# specific BL-B166 logic"*): the scored words are the non-number ones, and
-# the only value it guesses is a clock hour, by consonant skeleton (U1).
-# `plans/bl-b171-short-fuzzy/plan.md` Stage 3 + Amendment 1.
+# phrase (user: *"all digits and digit matching from digit specific ...
+# logic"*): the scored words are the non-number ones, and the only value
+# it guesses is a clock hour, by consonant skeleton (U1).
+# `plans/bl-b171-short-fuzzy/plan.md`.
 # ---------------------------------------------------------------------------
 
 #: A phrase must score at least this by sound to act. Set against every
-#: logged say-again (2026-12-17 corpus test): admits "and develop a clock"
+#: logged say-again (corpus test): admits "and develop a clock"
 #: (0.86 as scan), keeps "you can", "lock it", "kind of life" out. A
 #: matching constant: no tuning loader in this subproject.
 SOUND_PHRASE_FLOOR: Final[float] = 0.6
@@ -1395,7 +1339,7 @@ def _sound_score(
     unless a non-number word was heard exactly -- what keeps "fly heading
     seven zero" from scoring as a scan (whole-phrase sound alone did, 0.65)
     and "you can" from "full scan" (a sound-alike anchor "can"/"scan" let
-    it through at 0.67). `[[BL-B174]]`'s step 4 drops the anchor
+    it through at 0.67). Step 4 (template pick) drops the anchor
     (`require_anchor=False`): there the score only ranks what the model is
     offered, and the model decides."""
     matcher = difflib.SequenceMatcher(None, list(heard), list(template), autojunk=False)
@@ -1449,7 +1393,7 @@ def _resolve_hour(word: str | None, hours: Sequence[int]) -> int | None:
 @dataclass(frozen=True)
 class SoundCandidate:
     """One phrase-table template scored by sound -- the ranking
-    `[[BL-B174]]` (step 4) takes its candidate templates from."""
+    step 4 (template pick) takes its candidate templates from."""
 
     template: tuple[str, ...]
     score: float
@@ -1557,10 +1501,10 @@ def match_transcript(
     rules: tuple[CompiledRule, ...] | None = None,
     anchor_words: frozenset[str] | None = None,
 ) -> MatchResult:
-    """`_with_repair_fields`, then `[[BL-B171]]`'s phrase-by-sound pass when
-    nothing resolved, no rule partial was found, and the clip is not
-    addressed to Petrovich by name; when that finds nothing either,
-    `[[BL-B174]]`'s step-4 candidates."""
+    """`_with_repair_fields`, then the phrase-by-sound pass when nothing
+    resolved, no rule partial was found, and the clip is not addressed to
+    Petrovich by name; when that finds nothing either, the step-4
+    template-pick candidates."""
     result = _with_repair_fields(text, rules, anchor_words)
     if (
         result.addressed
@@ -1583,7 +1527,7 @@ def _with_repair_fields(
     rules: tuple[CompiledRule, ...] | None = None,
     anchor_words: frozenset[str] | None = None,
 ) -> MatchResult:
-    """`_match_transcript_core` plus `[[BL-B166]]`'s repair fields: a
+    """`_match_transcript_core` plus the repair fields: a
     `partial` when nothing resolved, and `continuations` whenever no rule
     matched exactly as heard (a reply to "say again <part>" may also read
     as some legacy command; body-layer decides which it is)."""
@@ -1618,42 +1562,35 @@ def _match_transcript_core(
     match) -> cross-pipeline separation check. See module and
     `MatchResult` docstrings for the full outcome shape.
 
-    `rules` (`[[BL-17]]` D1/D8) is the adapter's currently-accepted,
-    immutable rule set -- `None`/`()` (every call site that predates
-    rules, and `server.py`'s own state before the first successful
-    `PUT /rules`) makes this function behave exactly as it did before
-    this plan, pinned by the whole existing matcher suite passing
-    unchanged with no rules pushed.
+    `rules` (D1/D8) is the adapter's currently-accepted, immutable rule
+    set -- `None`/`()` (no rules, and `server.py`'s own state before the
+    first successful `PUT /rules`) runs the legacy matcher alone.
 
-    `anchor_words` (`[[BL-17]]` D15) is the caller's own precomputed
+    `anchor_words` (D15) is the caller's own precomputed
     `rule_patterns.rule_anchor_words(rules)` -- `server.py` computes this
     once, at the same `PUT /rules` swap point that sets `rules` itself
     (`rule_patterns.RuleRegistry.swap`), rather than this function
-    rebuilding it from `rules` on every transcript. `None` (every call
-    site that predates D15, and every test that passes a bare `rules`
-    tuple) falls back to computing it here.
+    rebuilding it from `rules` on every transcript. `None` (and every test
+    that passes a bare `rules` tuple) falls back to computing it here.
 
-    **D13's own widened tie-break**: a rule and a legacy phrase can now
-    both resolve the same transcript (the rule engine's own literal fuzz
-    and the legacy matcher's `_phrase_match_ratio` repair overlap more
-    than exact-literal matching ever let them). When both resolve, the
-    higher-ratio one wins outright unless the two ratios are within
+    **D13's tie-break**: a rule and a legacy phrase can both resolve the
+    same transcript (the rule engine's own literal fuzz and the legacy
+    matcher's `_phrase_match_ratio` repair overlap). When both resolve,
+    the higher-ratio one wins outright unless the two ratios are within
     `SEPARATION_MIN`, in which case the result is `ambiguous=True` --
-    exactly the disposition two legacy phrases at a near-tie already
-    get (E3), just applied one level up."""
+    the disposition two legacy phrases at a near-tie get (E3), one level
+    up."""
     normalized = strip_filler(normalize_for_match(text))
     words = normalized.split()
     if not words:
         return MatchResult(token=None, match_ratio=0.0, verb_anchored=False)
 
-    # The wake word is checked before any verb anchoring (`[[AA-B7]]`).
-    # User direction, 2026-10-25: *"'[hey, ]Petrovich' at start is
-    # intentionally the keyword that means free text for the brain."* So
-    # "Petrovich, scan left" goes to the brain too, not to `scan_left`;
-    # without the name, the same words are a command. Returned as
-    # "not a command attempt", which body-layer already routes to the
-    # brain -- the wake word used to anchor as a verb itself, so every
-    # "Petrovich, ..." question got "say again".
+    # The wake word is checked before any verb anchoring. User: *"'[hey,
+    # ]Petrovich' at start is intentionally the keyword that means free
+    # text for the brain."* So "Petrovich, scan left" goes to the brain
+    # too, not to `scan_left`; without the name, the same words are a
+    # command. Returned as "not a command attempt", which body-layer routes
+    # to the brain.
     if opens_with_wake_word(words):
         return MatchResult(
             token=None, match_ratio=0.0, verb_anchored=False, addressed=True
@@ -1665,8 +1602,7 @@ def _match_transcript_core(
     # this sidesteps ("right" fuzzy-anchoring onto `_POINT_VERBS`).
     # `_BARE_WORD_ALIASES` (D4) resolves an "alright"/"all right"
     # whole-transcript spelling onto its own canonical key first; a
-    # plain `len(words) == 1` transcript falls back to its own one word,
-    # exactly as before D4.
+    # plain `len(words) == 1` transcript falls back to its own one word.
     bare_word = _BARE_WORD_ALIASES.get(tuple(words))
     if bare_word is None and len(words) == 1:
         bare_word = words[0]
@@ -1683,16 +1619,14 @@ def _match_transcript_core(
     # before every legacy slotted branch (and before the generic anchor
     # gate just below, so a rule whose own first literal is not already
     # a legacy verb -- e.g. "turn" -- is not cut off before it is ever
-    # tried). No longer an early return (D13): the legacy pipeline below
-    # still runs so the two can be compared.
+    # tried). Not an early return (D13): the legacy pipeline below still
+    # runs so the two can be compared.
     #
-    # **Its own word list, not the shared `words` above** (`[[BL-B129]]`
-    # D3): `strip_filler`'s `preserve=_RULE_FILLER_PRESERVE` keeps "to"
-    # (the one digit homophone that doubles as a filler word) so a
-    # rule's numeric slot can still fuzzy-resolve it to "two" --
-    # dropping it before `_consume_digit_run` ever ran was measured to
-    # silently defeat D3's own bench-measured fix ("heading **to** seven
-    # zero" -> 270) entirely. The legacy pipeline keeps the ordinary
+    # **Its own word list, not the shared `words` above**:
+    # `strip_filler`'s `preserve=_RULE_FILLER_PRESERVE` keeps "to" (the
+    # one digit homophone that doubles as a filler word) so a rule's
+    # numeric slot can still fuzzy-resolve it to "two" ("heading **to**
+    # seven zero" -> 270, bench-measured). The legacy pipeline keeps the ordinary
     # fully-stripped `words` unchanged -- its own pinned "scan to the
     # right" -> `scan_right` case depends on "to" staying gone there.
     rule_words = (
@@ -1718,8 +1652,7 @@ def _match_transcript_core(
         return legacy_match
     if legacy_match.token is None:
         # Nothing in the legacy pipeline resolved (including "never even
-        # verb-anchored") -- the rule stands on its own, exactly as
-        # Stage 1b/2 shipped it.
+        # verb-anchored") -- the rule stands on its own.
         return rule_match
     best, second = (
         (rule_match, legacy_match)
@@ -1735,15 +1668,12 @@ def _match_legacy(
     text: str, words: list[str], anchor_words: frozenset[str]
 ) -> MatchResult:
     """The legacy matching pipeline: verb anchor -> (bearing slot |
-    phrase match) -> separation check. Exactly `match_transcript`'s own
-    pre-D13 body, extracted so `match_transcript` can run it
-    unconditionally and compare its outcome against a rule match (D13)
-    rather than only running it when no rule has already claimed the
-    transcript."""
+    phrase match) -> separation check. `match_transcript` runs it
+    unconditionally and compares its outcome against a rule match (D13)."""
     verb = words[0]
     if _verb_anchor_ratio(verb, anchor_words) < VERB_FLOOR:
         # Cheap early-out (Decision 4 Layer 2 step 2) -- not the primary
-        # defence any more, see module docstring. Nothing downstream is
+        # defence, see module docstring. Nothing downstream is
         # scored at all.
         return MatchResult(token=None, match_ratio=0.0, verb_anchored=False)
 
@@ -1786,13 +1716,13 @@ def _match_legacy(
     # tried before the generic phrase table for the identical reason the
     # `follow` branch above is -- and **after** `follow`, an order that is
     # load-bearing and pinned by a test: `"follow"` and `"report"` are far
-    # apart under `SequenceMatcher` so the two branches do not contend
-    # today, but the follow branch's own comment records this collision
+    # apart under `SequenceMatcher` so the two branches do not contend,
+    # but the follow branch's own comment records this collision
     # class and a reordering must fail a test rather than a sortie.
     #
     # A zero-slot `"report"`/`"describe"`/`"report contacts"`/`"what do
     # you see"` parses to no slots here and falls through to the phrase
-    # table, landing on `report_all` exactly as before.
+    # table, landing on `report_all`.
     if any(
         difflib.SequenceMatcher(None, verb, report_verb).ratio() >= VERB_FLOOR
         for report_verb in _REPORT_VERBS
@@ -1809,7 +1739,7 @@ def _match_legacy(
                 token="report", match_ratio=1.0, verb_anchored=True, slots=report_slots
             )
 
-    # `set identification ...` (BL-B12 Stage 8), ahead of `select
+    # `set identification ...`, ahead of `select
     # target`: both take the verb "set", and the identification noun is
     # what tells them apart (`_parse_identification_slots` returns `None`
     # without it, so "set target ..." falls through unchanged).
@@ -1849,7 +1779,7 @@ def _match_legacy(
                 slots=select_slots,
             )
 
-    # `[[BL-B168]]` "group <N>" -- an exact first word: "group" is also a
+    # "group <N>" -- an exact first word: "group" is also a
     # descriptor, so this must not fuzz onto other verbs.
     option = _parse_choose_group(words)
     if option is not None:
@@ -1877,8 +1807,7 @@ def _match_legacy(
     # the identical reason. A bare `"engage"`/`"engage target"` parses to
     # no slots here (`_parse_engage_slots` returns `None`) and falls
     # through to the phrase table, landing on `engage` with `slots=None`
-    # exactly as before this branch existed -- this branch only
-    # intercepts the slotted form, "select target"/"report"'s own
+    # -- this branch only intercepts the slotted form, "select target"/"report"'s own
     # pattern. (`_ENGAGE_VERBS`' own comment explains why the spec's
     # `attack`/`attack-run` synonym is not admitted.)
     if any(
@@ -1896,7 +1825,7 @@ def _match_legacy(
                 slots=engage_slots,
             )
 
-    # `good <morning|day|evening|night> petrovich` (`[[BL-B81]]`), tried
+    # `good <morning|day|evening|night> petrovich`, tried
     # before the generic phrase table for the identical reason the slotted
     # branches above are. No other verb here is close to "good", so there
     # is no collision to order against, but the ordering is kept
@@ -1945,8 +1874,7 @@ def _match_legacy(
     # parser, deliberately not merged into `_POINT_VERBS` (that tuple's
     # own comment). A `where` slot resolves to `point`; none resolves
     # ("what do you see") falls through unchanged to the ordinary phrase
-    # table, where it still lands on `report_all` exactly as before this
-    # branch existed.
+    # table, where it lands on `report_all`.
     if difflib.SequenceMatcher(None, verb, _WHAT_VERB).ratio() >= VERB_FLOOR:
         what_slots = _parse_point_slots(text)
         if what_slots is not None:
@@ -1956,18 +1884,16 @@ def _match_legacy(
                 token="point", match_ratio=1.0, verb_anchored=True, slots=what_slots
             )
 
-    # BL-16 mode 2 Stage P2a's own `turn_heading`/`set_speed`/
-    # `speed_step`/`set_altitude`/`altitude_step` slotted branches moved
-    # to the rule engine in `[[BL-17]]` Stage 4 (`config/rules/
-    # flight.lua`) -- `_match_rules`, run unconditionally above, now
-    # matches all five.
+    # The flight-goal commands (`turn_heading`/`set_speed`/`speed_step`/
+    # `set_altitude`/`altitude_step`) are rules (`config/rules/
+    # flight.lua`), matched by `_match_rules` above.
 
-    # `[[BL-B102]]` -- "where is it"/"where is that [AAA]", tried before
+    # "where is it"/"where is that [AAA]", tried before
     # the generic phrase table for the identical reason the slotted
     # branches above are. "where is target" (no pronoun) parses to no
     # slots here (`_parse_where_is_it_slots` returns `None`) and falls
     # through to the phrase table, where it already resolves to
-    # `where_is_it` with `slots=None` -- unchanged.
+    # `where_is_it` with `slots=None`.
     if difflib.SequenceMatcher(None, verb, _WHERE_IS_IT_VERB).ratio() >= VERB_FLOOR:
         where_is_it_slots = _parse_where_is_it_slots(text)
         if where_is_it_slots is not None:
@@ -1978,7 +1904,7 @@ def _match_legacy(
                 slots=where_is_it_slots,
             )
 
-    # `[[BL-B102]]` -- "mark it"/"mark that", tried before the generic
+    # "mark it"/"mark that", tried before the generic
     # phrase table for the identical reason. "mark target"/"remember
     # target" parse to no slots here and fall through unchanged to the
     # phrase table, where they already resolve to `mark_target` with
@@ -1993,7 +1919,7 @@ def _match_legacy(
                 slots=mark_slots,
             )
 
-    # `[[BL-B102]]` -- "watch it"/"watch that", dispatching `follow`'s own
+    # "watch it"/"watch that", dispatching `follow`'s own
     # token/handler (`_parse_watch_slots`' own docstring). "watch
     # nearest"/"watch nearest air defence" parse to no slots here (no
     # referent word heard) and fall through unchanged to the phrase
