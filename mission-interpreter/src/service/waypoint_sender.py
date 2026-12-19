@@ -1,12 +1,11 @@
 """Video game add-on context: Petrobrain is a hobby add-on for the DCS World
 flight-simulation video game; nothing here touches real hardware.
 
-`plans/waypoints/plan.md` Stage 2 -- the waypoint sender. Turns the brief
+The waypoint sender. Turns the brief
 page's resolved `NavEditRow`s into body-layer's waypoint wire format and
 pushes it: `DELETE /waypoints`, then `POST /waypoints`. Called only from
 `POST /missions/{key}/send-waypoints`, i.e. only when the pilot presses Send
-(user, 2026-12-13: *"MI sends when player pushes send -button. No other
-logic."*).
+-- no other logic.
 
 Wire format (body-layer's `belief.waypoints.parse_waypoint_batch`): a JSON
 array in waypoint order, the array position being the waypoint number, each

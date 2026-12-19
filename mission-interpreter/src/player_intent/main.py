@@ -219,7 +219,7 @@ def write_compact(understanding: MissionUnderstanding, path: Path) -> None:
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run MI-1 through MI-5 over a .miz file and print the "
+        description="Run the interpretation pipeline over a .miz file and print the "
         "resulting MissionUnderstanding as JSON."
     )
     parser.add_argument("miz_path", help="Path to the .miz mission file")
