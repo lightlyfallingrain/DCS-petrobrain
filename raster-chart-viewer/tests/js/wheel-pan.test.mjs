@@ -1,4 +1,4 @@
-// RC-3 feedback (2026-12-09): unit tests for wheel-pan.js's pure core (no DOM) -- the
+// Unit tests for wheel-pan.js's pure core (no DOM) -- the
 // touchpad-vs-mouse-wheel classification a capture-phase `wheel` listener uses to decide whether
 // a wheel event pans the chart or falls through to OpenSeadragon's own zoom. Video game add-on
 // context -- this tests a browser pan/zoom gesture over DCS World's own RasterCharts, nothing

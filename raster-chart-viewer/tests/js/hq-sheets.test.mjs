@@ -1,4 +1,4 @@
-// HQ chart layers (plan Stage 4, [[RC-4]]): unit tests for hq-sheets.js's pure core -- parsing
+// HQ chart layers: unit tests for hq-sheets.js's pure core -- parsing
 // the server's `GET .../sheets` JSON and merging newly-published sheets into a drawing.js-shaped
 // store. No DOM, no fetch; the poll loop itself (`createController`) is DOM-gated and untested
 // here, same convention as every other module in this suite. Video game add-on context -- this
@@ -79,7 +79,7 @@ test("parseServerSheets drops a non-finite or NaN mark field rather than passing
   assert.deepEqual(HqSheets.parseServerSheets(raw)[0].marks, []);
 });
 
-// -- mergeSheets: U2 (new-at-bottom, visible, never the active layer) --------
+// -- mergeSheets: new-at-bottom, visible, never the active layer -------------
 
 test("a new sheet is inserted at the bottom of the stack (index 0), visible, and not the active layer", () => {
   var store = freshStore();
@@ -88,7 +88,7 @@ test("a new sheet is inserted at the bottom of the stack (index 0), visible, and
   assert.equal(store.layers[0].hq.sheetId, "sheet-1");
   assert.equal(store.layers[0].visible, true);
   assert.equal(store.layers[1].id, "L1"); // the pre-existing layer is now above it
-  assert.equal(store.activeLayerId, "L1"); // U2: never becomes the pen's layer
+  assert.equal(store.activeLayerId, "L1"); // never becomes the pen's layer
 });
 
 test("the merged layer carries the sheet's marks and an empty strokes list", () => {

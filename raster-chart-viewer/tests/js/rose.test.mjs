@@ -1,5 +1,5 @@
-// RC-3: unit tests for rose.js's pure core (no DOM) -- the compass rose's config parsing, its
-// fixed degree engraving, hit-testing and Shift-drag rotation (compass-rose-spec.md R2-R4).
+// Unit tests for rose.js's pure core (no DOM) -- the compass rose's config parsing, its fixed
+// degree engraving, hit-testing and Shift-drag rotation.
 // Video game add-on context -- this tests a browser measuring tool over DCS World's own
 // RasterCharts, nothing here touches real hardware.
 //
@@ -75,7 +75,7 @@ test("hitTestRose: anywhere on the disc is the body, outside is nothing", () => 
   assert.equal(Rose.hitTestRose({ x: 100, y: 100 }, c, 0), null);
 });
 
-// -- Shift-drag rotation (R3) -------------------------------------------------
+// -- Shift-drag rotation ------------------------------------------------------
 
 test("shiftRotate: no jump at the press, then the angle follows the pointer about a fixed centre", () => {
   const c = { x: 0, y: 0 };

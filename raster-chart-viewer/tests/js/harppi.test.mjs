@@ -1,4 +1,4 @@
-// RC-3: unit tests for harppi.js's pure core (no DOM) -- the drawing compass's own geometry
+// Unit tests for harppi.js's pure core (no DOM) -- the drawing compass's own geometry
 // (needle/marker/hinge derivation, the hinge-drag-sets-spread mapping, the four hit zones, the
 // bow's engraved scale) and its tools-config.json parsing. The mechanics it shares with every
 // chart tool (point-in-rect, z-order, gesture dispatch) live in chart-tools.js and are tested in
@@ -310,7 +310,7 @@ test("harppiSpecFromConfig reads optional arm_length_km and bow_radius_km, and r
   }
 });
 
-// -- minor and major ticks (user, 2026-12-09: "harppi need minor and major ticks as well") -----
+// -- minor and major ticks --------------------------------------------------------------------
 
 test("quadrantTickList: a configured major step marks majors at its own multiples", () => {
   const K = Harppi.CHART_PX_PER_KM;
@@ -357,7 +357,7 @@ test("harppiSpecFromConfig falls back when major_tick_km is below minor_tick_km 
   }
 });
 
-// -- H17: compass-look drawing helpers ----------------------------------------------------------
+// -- compass-look drawing helpers ----------------------------------------------------------
 
 test("pointAlong interpolates and rejects non-finite input", () => {
   assert.deepEqual(Harppi.pointAlong({ x: 0, y: 0 }, { x: 10, y: 20 }, 0.25), { x: 2.5, y: 5 });
@@ -378,7 +378,7 @@ test("taperedQuad returns null for a zero-length bar or non-finite input (sane v
   assert.equal(Harppi.taperedQuad({ x: 0, y: 0 }, { x: 1, y: 0 }, NaN, 5), null);
 });
 
-// -- H20: click redesign -- parts as grab targets, grab-relative rotate-and-scale ---------------
+// -- parts as grab targets, grab-relative rotate-and-scale ---------------
 
 function partsFixture() {
   const K = Harppi.CHART_PX_PER_KM;
@@ -429,7 +429,7 @@ test("harppiParts returns null for degenerate input (sane values)", () => {
   assert.equal(Harppi.harppiParts({ x: NaN, y: 0 }, 0, 100, 500), null);
 });
 
-// -- H21: with Shift, the grabbed arm spot stays under the cursor --------------------------------
+// -- with Shift, the grabbed arm spot stays under the cursor --------------------------------
 
 function spotWorld(arm, spot, pivotIsNeedle, pivot, sol, armPx) {
   const p = Harppi.armSpotLocal(arm, spot.f, spot.l, sol.spreadPx, armPx);
@@ -473,7 +473,7 @@ test("solveArmSpotDrag: an unreachable cursor stops the spread at a limit and st
   assert.equal(Harppi.solveArmSpotDrag(spot, true, { x: 0, y: 0 }, { x: NaN, y: 0 }, armPx, 0.05 * K, 40 * K), null);
 });
 
-// -- H24: the scale band is grabbable and only moves the harppi ---------------------------------
+// -- the scale band is grabbable and only moves the harppi ---------------------------------
 
 test("hitTestHarppiParts: the scale band answers as a move-only body part", () => {
   const K = Harppi.CHART_PX_PER_KM;
@@ -493,7 +493,7 @@ test("hitTestHarppiParts: the scale band answers as a move-only body part", () =
   // Just outside the band radially, still on the pen arm line: not the band.
   const ext = Harppi.bowBandExtent(bow.radiusPx, bow.labelPx);
   assert.notDeepEqual(hit(onBand(ext.outer + 5, halfMax)), { zone: "body", part: "band" });
-  // U42: the scale rides the needle arm -- 0 there, nothing past it towards negative values,
+  // The scale rides the needle arm -- 0 there, nothing past it towards negative values,
   // and it reaches the maximum on the pen side.
   const f = Harppi.bowFrame(parts.hinge, parts.needle, parts.marker);
   const fromNeedle = (r, a) => ({ x: parts.hinge.x + r * Math.cos(f.needleRad + f.dir * a), y: parts.hinge.y + r * Math.sin(f.needleRad + f.dir * a) });
@@ -524,7 +524,7 @@ test("arcEndPadsRad: the arc picture's ends scale with the span it is bent to (U
   assert.ok(Math.abs(p2.start - 2 * p1.start) < 1e-12 && Math.abs(p2.end - 2 * p1.end) < 1e-12);
 });
 
-// -- H3: two-finger touch, one finger on each arm, sets the spread -----------------------------
+// -- two-finger touch, one finger on each arm, sets the spread -----------------------------
 
 function armSpotAt(arm, spot, center, angleDeg, spreadPx, armPx) {
   const p = Harppi.armSpotLocal(arm, spot.f, spot.l, spreadPx, armPx);
@@ -581,7 +581,7 @@ test("armOfZone: needle arm, pen side, and neither for the hinge and the scale b
   assert.equal(Harppi.armOfZone(null), null);
 });
 
-// -- H27: a drag along the scale band sets the spread ------------------------------------------
+// -- a drag along the scale band sets the spread ------------------------------------------
 
 test("scaleDragSpread: turning the pointer about the hinge by the engraved angle reaches that spread", () => {
   const K = Harppi.CHART_PX_PER_KM;
