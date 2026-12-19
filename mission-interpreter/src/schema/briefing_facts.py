@@ -65,7 +65,7 @@ _HPA_PER_MMHG = 1.33322368
 _INHG_PER_MMHG = 0.0393701
 
 #: `weather.groundTurbulence` is in DCS's own internal unit; ×0.1 is the
-#: conversion to m/s (explore notes' worked example: 13 -> 1.3 m/s).
+#: conversion to m/s (worked example: 13 -> 1.3 m/s).
 _TURBULENCE_MPS_PER_UNIT = 0.1
 
 #: How close a route waypoint must be to a settlement/airfield/runway
@@ -78,9 +78,7 @@ _WAYPOINT_LABEL_RADIUS_M = 400.0
 @dataclass(frozen=True, slots=True)
 class WindReading:
     """One `weather.wind.<level>` entry, converted to the *from* (meteo)
-    bearing the pilot wants -- the file's own `dir` is the *to* bearing
-    (explore notes: "here I want to know the bearing wind is blowing
-    *from* not *to*")."""
+    bearing the pilot wants -- the file's own `dir` is the *to* bearing."""
 
     level: str
     altitude_m: float
