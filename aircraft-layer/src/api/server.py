@@ -1,355 +1,109 @@
-"""Mac-facing LAN API for querying the collector's cached telemetry +
-world-objects + Petrovich-indication state.
+"""Mac-facing LAN API over the collector's cached state and write channels.
 
-Plan stage 4. Unlike `collector.server.CollectorServer` (loopback-only, the
-Export.lua push hop), this server is LAN-reachable by design — it's the hop
-the body/brain process, on either Windows or Mac (compute topology note in
-`plans/aircraft-layer/plan.md`), polls over the network. Read-only.
+Unlike `collector.server.CollectorServer` (loopback-only, the Export.lua
+push hop), this server is LAN-reachable by design — it's the hop the
+body/brain process polls over the network.
 
-- `GET /telemetry/latest` -> the most recent sample as JSON, or JSON `null`
-  if the cache is still empty (not an error — Export.lua may not have
-  connected/sent anything yet).
-- `GET /world_objects/latest` -> the most recent `LoGetWorldObjects` snapshot
-  as JSON, or JSON `null` on the same "not an error" basis. Added by
-  `plans/pb1-perception-logger/plan.md` stage 3 as body-layer's Tier 3
-  fallback data source; same shape/lifecycle as `/telemetry/latest`.
-- `GET /petrovich_indication/latest` -> the most recent
-  `list_indication(HELPERAI_DEVICE_ID)` sample as JSON (parsed
-  `{leaf_name: text}` fields + timestamps), or JSON `null` on the same
-  "not an error" basis. Added by `plans/pb1-perception-logger/plan.md`
-  stage 4 as `HybridPerceptionSource`'s real detection-existence gate; same
-  shape/lifecycle as the other two `/latest` endpoints. Raw parsed text
-  only -- no detection/interpretation/association logic here, that is
-  body-layer's job (`body-layer/src/perception/association.py`).
-- `GET /petrovich_wheel/latest` -> the most recent `list_indication(10)`
-  (Petrovich's AI-Wheel state) sample as JSON, or JSON `null` on the same
-  "not an error" basis. Added by `plans/bl6-commands-inspect-adapt/plan.md`
-  (BL-6) as a live diagnostic for `scan_area`'s `task-status` console
-  command; same shape/lifecycle as the other `/latest` endpoints.
-- `POST /command/petrovich_search` -> the aircraft layer's first
-  inbound/write path (BL-6; `/text/push`, the original first write path,
-  was removed by `plans/default-crew-pipeline/plan.md`, BL-B96). Body
-  `{"mode": "forward"|"boresight"}`; a valid
-  mode forwards to `collector.command_sender.CommandSender.send_command`,
-  which fires the JSON command at `Export.lua`'s new inbound UDP listener
-  (driving Petrovich's AI Wheel), and responds `200 {"ok": true}` --
-  an "attempted the call" contract: a `200`
-  here means the datagram was hand off to the OS, never that Petrovich
-  actually searched (that confirmation is `/petrovich_wheel/latest`'s job).
-  `400 {"error": ...}` on a missing/invalid `mode` or non-JSON body;
-  `503 {"error": "command channel not configured"}` if this server was
-  built without a `command_sender`. Unlike `/audio/play` below, a send failure here
-  propagates as `500 {"error": ...}` rather than being swallowed --
-  `collector.command_sender.CommandSender.send_command` raises
-  `CommandSendError` on a clearly-failed send (see that module's docstring
-  for why this write path does not share the never-raises posture the
-  audio/display paths use).
-- `POST /audio/play` -> the aircraft layer's second inbound/write path
-  (BL-10 first slice, `plans/tts-voice-output/plan.md`). Body
-  `{"audio_b64": "<base64 WAV bytes>", "urgent": bool}`; forwards the
-  decoded bytes to `collector.audio_sender.AudioPlaybackSender.play_audio`,
-  which plays them through `winsound` on this (Windows) box, and responds
-  `200 {"ok": true}` -- same "attempted the call" contract as
-  `/command/petrovich_search`: a `200` means the audio was handed to
-  the playback queue, never that it was actually heard. `400 {"error": ...}`
-  on a missing/invalid `audio_b64`/`urgent` or non-JSON body; `503
-  {"error": "audio playback not configured"}` if this server was built
-  without an `audio_sender`. Unlike
-  `/command/petrovich_search`, this never propagates a `500` for a
-  playback failure -- `AudioPlaybackSender.play_audio` never raises (plan
-  Decision 5: audio is best-effort display-equivalent output, not a
-  verifiable command).
-- `POST /audio/stop` -> the aircraft layer's third inbound/write path
-  (`plans/inbound-speech/plan.md` Stage 3 follow-up, "stop_talking"'s
-  interrupt-only path). No request body is read or required -- forwards
-  directly to `collector.audio_sender.AudioPlaybackSender.interrupt`,
-  which clears the routine queue and stops in-flight playback without
-  enqueueing anything, and responds `200 {"ok": true}`. `503
-  {"error": "audio playback not configured"}` if this server was built
-  without an `audio_sender`, same as `/audio/play`. Like `/audio/play`,
-  this never propagates a `500` -- `AudioPlaybackSender.interrupt` never
-  raises (it is `_clear_queue`/`_interrupt_playback`, the same two calls
-  `/audio/play`'s own `urgent=True` path already uses, with the enqueue
-  dropped). This is a debug/utility tool rather than a crew feature (user
-  direction, 2026-09-20): it exists so a stop request can be silent --
-  interrupting playback with no new audio to acknowledge it -- rather than
-  needing to push an audio line just to reach the interrupt mechanism.
+**`/latest`-style reads** answer the most recent cached value as JSON, or
+JSON `null` when nothing has arrived yet (not an error — Export.lua or a
+Hook may not have sent anything). Raw values only; interpretation is
+body-layer's job.
 
-- `GET /ptt/state` -> the pilot's push-to-talk trigger, or `null` before it
-  has moved at all (`plans/inbound-speech/plan.md` Stage 5). A pure,
-  idempotent read of a *state*, not a queue: the capture process polls it
-  tens of times a second and must never consume anything by asking.
-  **Since `plans/spu8-intercom/plan.md` Stage 2, the served `"intercom"`
-  field is already gated by the SPU-8 switches** (`_handle_ptt_state`
-  combines this with `Spu8Cache`) -- see that function's own docstring.
-  `"radio"` is untouched.
-- `GET /spu8/state` -> the SPU-8 intercom panel (pilot NET-1, co-pilot ICS
-  power, volume), or `null` before the first line arrives
-  (`plans/spu8-intercom/plan.md` Stage 1). Same shape/lifecycle as
-  `/ptt/state`.
-- `GET /unit_velocity/latest` -> the most recent `UnitVelocitySnapshot`
-  (`plans/movement-detection/plan.md` Stage 1) as JSON, or JSON `null` on
-  the same "not an error" basis as every other `/latest` endpoint. A
-  **separate endpoint from `/world_objects/latest`, not merged into it**
-  (that plan's Decision 2): merging would mean either holding a world-objects
-  snapshot back until a matching velocity snapshot arrives, or emitting one
-  timestamp for two feeds whose sim-clock stamps genuinely differ (5 Hz vs.
-  1 Hz polls) -- silently destroying the provenance the dual-clock schema
-  exists to preserve. The join (by `unit_name`, within a skew bound) is
-  `perception.motion`'s job on the body-layer side, not this layer's.
-
-- `GET /line_of_sight/latest` -> the most recent `LineOfSightSnapshot`
-  (`plans/dcs-driven-los/plan.md`, X-B29) as JSON, or JSON `null` on the
-  same "not an error" basis as every other `/latest` endpoint. A separate
-  endpoint from `/world_objects/latest`/`/unit_velocity/latest`, same
-  "separate feed, separate clock, joined client-side by `unit_name`"
-  reasoning as `/unit_velocity/latest`'s own docstring.
-- `GET /mission_start/latest` -> the most recent `MissionStartEvent`
-  (`plans/bl15-mission-start/plan.md`, BL-15 Stage 1) as JSON, or JSON
-  `null` on the same "not an error" basis as every other `/latest`
-  endpoint -- no `onSimulationStart` has fired yet this collector
-  process's lifetime is the ordinary state at startup, not an error. Body-
-  layer polls this and compares `sequence` against the last value it saw
-  to detect a genuine mission (re)start; this endpoint does no comparison
-  or state of its own, same "this layer only serves, interpretation is
-  body-layer's job" split as `/petrovich_indication/latest`.
-- `GET /mission_start/miz?key=<key>` -> the current mission-start event's
-  **cached temp-copy bytes** (`plans/bl15-mission-start/plan-stage2.md`,
-  BL-15 Stage 2, Stage 4), `application/zip`. `400` if `key` is
-  missing/empty; `404` if no mission file is currently cached (no event
-  yet, or the current event's own file failed to read/validate); `409` if
-  `key` does not match the current event's key -- a newer event has
-  replaced the cache since whoever is asking last saw `mission_key` on
-  `/mission_start/latest`. Read-only; the collector never writes to the
-  file it reads from `collector.mission_file.compute_mission_file_result`.
-- `GET /firing/latest` -> `collector.firing_receiver.EmitterTracker.
-  snapshot()` as JSON (`plans/emitter-visibility/plan.md` Stage B,
-  `AC-B8`) -- `{"dcs_model_time_s", "received_wall_clock_s", "active":
+- `GET /telemetry/latest`, `GET /world_objects/latest` (`LoGetWorldObjects`),
+  `GET /petrovich_indication/latest` (parsed `list_indication(6)`
+  `{leaf_name: text}` fields), `GET /petrovich_wheel/latest`
+  (`list_indication(10)`, AI-Wheel state).
+- `GET /ptt/state` -- the push-to-talk trigger, `null` before it has moved.
+  A pure, idempotent read of a *state*, not a queue: the capture process
+  polls it tens of times a second and must never consume anything by
+  asking. **The served `"intercom"` field is gated by the SPU-8 switches**
+  (`_handle_ptt_state`); `"radio"` is untouched.
+- `GET /spu8/state` -- the SPU-8 intercom panel (pilot NET-1, co-pilot ICS
+  power, volume).
+- `GET /unit_velocity/latest`, `GET /line_of_sight/latest` -- **separate
+  endpoints from `/world_objects/latest`, not merged into it**: merging
+  would mean either holding a world-objects snapshot back until a matching
+  snapshot arrives, or emitting one timestamp for feeds whose sim-clock
+  stamps genuinely differ (5 Hz vs. 1 Hz polls) -- destroying the
+  provenance the dual-clock schema exists to preserve. The join (by
+  `unit_name`, within a skew bound) is body-layer's job.
+- `GET /mission_start/latest` -- body-layer compares `sequence` against the
+  last value it saw to detect a genuine mission (re)start; this endpoint
+  does no comparison of its own.
+- `GET /mission_start/miz?key=<key>` -- the current mission-start event's
+  **cached temp-copy bytes**, `application/zip`. `400` if `key` is
+  missing/empty; `404` if no mission file is cached (no event yet, or the
+  event's own file failed to read/validate); `409` if `key` does not match
+  the current event's key (a newer event has replaced the cache).
+- `GET /firing/latest` -- `collector.firing_receiver.EmitterTracker.
+  snapshot()`: `{"dcs_model_time_s", "received_wall_clock_s", "active":
   {unit_name: {"kind", "since_sim", "targets_ownship"}}, "mission_clock":
-  {"abs_time_s", "year", "month", "day"} | null}`. Unlike every
-  `/latest` endpoint above, this is never JSON `null`: an `EmitterTracker`
-  with nothing currently firing answers `{"dcs_model_time_s": null,
-  "received_wall_clock_s": <float>, "active": {}, "mission_clock": null}`
-  -- there is no "cache empty" state distinct from "nothing is firing
-  right now", so the response is always a well-formed object.
-  `mission_clock` (`BL-B124`, amendment 2026-11-25) is the mission's own
-  date + wall clock, read inside the same firing-event poll -- `null`
-  whenever the most recent poll's own `timer.getAbsTime()`/`env.mission.
-  date` read was unavailable, same "not an error" posture. Joined
-  client-side by `unit_name`, same convention as `/unit_velocity/latest`/
-  `/line_of_sight/latest`.
-- `POST /command/look_direction` -> the aircraft layer's fourth
-  inbound/write path (`plans/dcs-driven-los/plan.md` SS9). Body
-  `{"hour": <int 0..11>, "fov_half_deg": <int 5..180>}`; forwards to
-  `collector.command_sender.LookDirectionSender.send_look_direction`,
-  which fires the JSON command at the LOS Hook script's own inbound UDP
-  listener (not Export.lua's -- see that sender's own docstring for why),
-  and responds `200 {"ok": true}` on the same "attempted the call" contract
-  as `/command/petrovich_search`. `400 {"error": ...}` on a missing/
-  out-of-range `hour`/`fov_half_deg` or non-JSON body; `503
-  {"error": "look direction not configured"}` if this server was built
-  without a `look_direction_sender`; a send failure propagates as
-  `500 {"error": ...}`, same posture as `/command/petrovich_search`
-  (a dropped look-direction push is a real coverage gap, not an opaque
-  display string to swallow).
+  {"abs_time_s", "year", "month", "day"} | null, "own_weapons": ...}`.
+  Never JSON `null`: there is no "cache empty" state distinct from
+  "nothing is firing right now". `mission_clock` is `null` whenever the
+  most recent poll's own read was unavailable.
+- `GET /watched_args/latest` -- the continuous cockpit-arg readback (a
+  small, `polled.toml`-driven set `Export.lua` polls at 5 Hz and sends on
+  change).
+- `GET /sight_servo/latest`, `GET /payload/latest`,
+  `GET /ai_pilot_wheel/latest`, `GET /flight_control/latest`,
+  `GET /flight_desired/latest` -- the matching `schema` status lines.
 
-- `POST /command/cockpit_switch` -> the aircraft layer's fifth
-  inbound/write path (`plans/9k113-effectors/plan.md`, BL-B66 Stage 1),
-  **unchanged by Stage 4** (only this endpoint's own *readback* sibling,
-  `GET /cockpit_switch/latest`, is removed below). Body `{"device": int,
-  "cmd": int, "value": number}`; forwards to `collector.command_sender.
-  CommandSender.send_cockpit_switch`, which fires the JSON command at
-  `Export.lua`'s inbound UDP listener (writing *any* clickable cockpit
-  control -- **no allow-list**, user direction 2026-10-21, see
-  `aircraft-layer/CLAUDE.md`'s "What this is" section), and responds
-  `200 {"ok": true}` on the same "attempted the call" contract as
-  `/command/petrovich_search`. `400 {"error": ...}` on a missing/
-  non-integer `device`/`cmd` or a missing/non-finite `value`, or a
-  non-JSON body -- shape validation only, never a value/vocabulary check,
-  same posture `Export.lua`'s own dispatch takes. `503
-  {"error": "cockpit switch channel not configured"}` if this server was
-  built without a `command_sender`; a send failure propagates as
-  `500 {"error": ...}`, same posture as `/command/petrovich_search` (a
-  dropped switch write is a real behavioral gap, not an opaque display
-  string to swallow).
+**Writes** forward to a sender and answer `200 {"ok": true}` on an
+"attempted the call" contract: `200` means the datagram was handed to the
+OS, never that DCS acted on it (confirmation rides the matching status
+feed). Every write does shape validation only -- generous sanity bounds
+against a malformed or hostile LAN body; the receiving side (Export.lua or
+the Hook) validates again. `400 {"error": ...}` on a bad body; `503` if the
+server was built without the needed sender; a send failure propagates as
+`500` (a dropped command is a real behavioural gap, not a display line to
+swallow) -- except the audio paths, below.
 
-- `GET /watched_args/latest` -> the most recent `WatchedArgsState`
-  (`plans/effector-sequences/plan.md` Stage 4, replacing the old
-  `GET /cockpit_switch/latest`) as JSON, or JSON `null` on the same
-  "not an error" basis as every other `/latest` endpoint. The continuous
-  cockpit-arg readback -- a small, `polled.toml`-driven set of args
-  `Export.lua` polls at its own 5 Hz export tick and sends only on change.
-- `POST /command/watch_args` -> installs the set of args the continuous
-  feed above should watch (`plans/effector-sequences/plan.md` Stage 4).
-  Body `{"watch_id": "<1-16 char [A-Za-z0-9_] string>", "args": [int,
-  ...]}`; forwards to `collector.command_sender.CommandSender.
-  send_watch_args`, which fires the JSON command at `Export.lua`'s inbound
-  UDP listener (replacing the previously-installed set whole, never
-  merging), and responds `200 {"ok": true}` on the same "attempted the
-  call" contract as `/command/petrovich_search`. `400 {"error": ...}` on
-  a missing/malformed `watch_id`, or a missing/non-integer/out-of-range/
-  oversized `args` list, or a non-JSON body. `503
-  {"error": "watch_args channel not configured"}` if this server was
-  built without a `command_sender`; a send failure propagates as
-  `500 {"error": ...}`, same posture as `/command/petrovich_search`.
-- `POST /query/read_args` -> the aircraft layer's fifth inbound/write path,
-  and its first **synchronous** one (`plans/effector-sequences/plan.md`
-  Stage 4, S4.2, "readback by need" option B). Body `{"args": [int, ...]}`;
-  forwards to `collector.arg_read_broker.ArgReadBroker.read`, which fires
-  a one-shot `read_args` command at `Export.lua`'s inbound UDP listener
-  and **blocks this HTTP worker thread** waiting for `Export.lua`'s TCP
-  reply, up to `collector.arg_read_broker.ARG_READ_TIMEOUT_S` (about one
-  DCS frame plus the LAN round trip in the common case) -- unlike every
-  other endpoint on this API, a `200` here means the values were actually
-  read this call, not merely that a command was handed off. `400
-  {"error": ...}` on a missing/invalid `args` list (same shape rules as
-  `/command/watch_args`'s own `args`), or a non-JSON body. `503
-  {"error": "read_args channel not configured"}` if this server was built
-  without an `arg_read_broker`, or `{"error": "too many reads outstanding"}`
-  if `collector.arg_read_broker.MAX_OUTSTANDING_READS` concurrent reads are
-  already in flight. `504 {"error": ...}` if no reply arrives within the
-  timeout (no Export.lua peer connected, or a stalled frame).
-
-- `POST /command/sight_target` -> the aircraft layer's sixth
-  inbound/write path (`plans/9k113-sight-pointing/plan.md`, BL-B80 v2).
-  Body `{"goal_az_deg": number, "goal_el_deg": number, "goal_rate_az_
-  deg_s": number, "goal_rate_el_deg_s": number, "t_sim": number}`;
-  forwards to `collector.command_sender.CommandSender.send_sight_target`,
-  which fires the JSON command at `Export.lua`'s inbound UDP listener
-  (the same listener `/command/cockpit_switch` already targets) -- a
-  **persistent** world goal `Export.lua`'s own per-frame servo
-  rate-limits toward, not a one-shot write, responding `200 {"ok":
-  true}` on the same "attempted the call" contract as `/command/
-  cockpit_switch`. `400 {"error": ...}` on a missing/non-finite field or
-  a non-JSON body -- shape validation only, every field clamped-checked
-  against a generous sane range: `az`/`el` as before (Security plan
-  review's non-blocking recommendation), plus `t_sim` itself (**the same
-  review's required change**, re-plan v2) -- a non-finite or wildly
-  out-of-range `t_sim` would feed `Export.lua`'s own `clamp(t - t_sim, 0,
-  cap)` directly, so it is bounded exactly like `az`/`el`/`rate`, never
-  left unchecked on the assumption that only `az`/`el` could misbehave.
-  `503 {"error": "sight target channel not configured"}` if this server
-  was built without a `command_sender`; a send failure propagates as
-  `500 {"error": ...}`, same posture as `/command/cockpit_switch`.
-
-- `GET /sight_servo/latest` -> the most recent `SightServoState`
-  (`plans/9k113-sight-pointing/plan.md`, BL-B80 v2) as JSON, or JSON
-  `null` on the same "not an error" basis as every other `/latest`
-  endpoint. `Export.lua`'s own per-frame DCS-slave servo status -- mode,
-  setpoint, the mark-derived body direction (or `null` when invalid),
-  error, and the stall flag. A **second** feed from `/cockpit_switch/
-  latest` (see `schema.sight_servo`'s own "Departure, stated").
-- `GET /payload/latest` -> the most recent `PayloadSample` (`[[BL-B67]]`,
-  `plans/bl-b67-atgm-run/plan.md` Stage 4) as JSON, or JSON `null` on the
-  same "not an error" basis as every other `/latest` endpoint. The
-  ownship loadout (`LoGetPayloadInfo()` + `LoGetNameByType()`, read at
-  the same 5 Hz export tick, sent only on change) -- which stations hold
-  what and how many, and the currently-selected station. Read-only, no
-  write side: this layer carries the raw values and decides nothing (see
-  `schema.payload`'s own module docstring).
-- `GET /ai_pilot_wheel/latest` -> the most recent `AiPilotWheelState`
-  (`plans/flight-control/plan.md`, BL-16 mode 2, Stage P1, extended Stage
-  P2a/P2b with `goal_progress`/`goal_seq`) as JSON, or JSON `null` on the
-  same "not an error" basis as every other `/latest` endpoint.
-  `Export.lua`'s own per-frame `run_ai_pilot_wheel` status -- whether the
-  stick is parked, the flattened AI-pilot overlay readback (mode/course/
-  altitude/speed text), the last press issued, and (Stage P2) which goal
-  the per-frame loop is pursuing and how it is going.
-- `POST /command/ai_pilot_goal` -> the aircraft layer's seventh
-  inbound/write path (`plans/flight-control/plan.md`, "Stage P2 ready to
-  build", BL-16 mode 2's goal channel). Body `{"goal_seq": int, "param":
-  "heading"|"altitude"|"speed"|null, "heading_target_deg": number|null,
-  "altitude_target_m": number|null, "altitude_target_ref":
-  "radar"|"barometric"|null, "speed_target_kmh": number|null,
-  "hvrt_direction": "left"|"right"|"forward"|"back"|null, "hvrt_step":
-  "up"|"down"|null, "cbtm_action": "align"|"align_for_launch"|
-  "break_left"|"break_right"|"break_away"|null, "cbtm_seq": int|null,
-  "wake": bool}`
-  (`cbtm_action`/`cbtm_seq` are Stage P3+P4's own sibling one-shot
-  fields, "Revised 2026-11-18" -- same closed-vocabulary/
-  act-once-per-distinct-seq contract as `hvrt_step`, see `CommandSender.
-  send_ai_pilot_goal`'s own docstring; `wake`, `[[BL-B139]]`, is optional
-  and defaults `False`, marking a recovery-from-align-for-launch goal so
-  `Export.lua`'s own ticks force a one-step kick instead of settling
-  when the displayed value already matches the target); forwards to `collector.
-  command_sender.CommandSender.send_ai_pilot_goal`, which fires the
-  JSON command at
-  `Export.lua`'s inbound UDP listener (the same listener
-  `/command/cockpit_switch`/`/command/sight_target` already target), and
-  responds `200 {"ok": true}` on the same "attempted the call" contract
-  as those two. `hvrt_step` is a one-shot trigger (not named in the
-  plan's own "wire shape" section, added for Stage P2b's own task list --
-  see `send_ai_pilot_goal`'s docstring), acted on by `Export.lua` once
-  per distinct `goal_seq`, same as every other field on this message.
-  `400 {"error": ...}` on a missing/ out-of-range `goal_seq`, an invalid
-  `param`/`altitude_target_ref`/`hvrt_direction`/`hvrt_step`, an
-  out-of-range optional numeric field, or a non-JSON body -- shape
-  validation only, same division of labour as
-  `/command/sight_target`. `503 {"error": "ai_pilot_goal channel not
-  configured"}` if this server was built without a `command_sender`; a
-  send failure propagates as `500 {"error": ...}`, same posture as
-  `/command/cockpit_switch` (a dropped goal update is a real behavioral
-  gap, not an opaque display string to swallow).
-- `GET /flight_control/latest` -> the most recent `FlightControlState`
-  (`plans/flight-control/plan.md`, "Revised 2026-11-18", BL-16 mode 1,
-  Stage M1) as JSON, or JSON `null` on the same "not an error" basis as
-  every other `/latest` endpoint. `Export.lua`'s own per-frame `flight_
-  control` module status -- mode (`off`/`taking`/`active`/`armed`),
-  measured telemetry, the handover-diagnostics fields, and the A9 bands.
-  **No goal/take-seq fields any more** (BL-16 Stage 3, `plans/
-  flight-desired-state/plan.md`) -- the commanded heading/altitude/
-  speed is `GET /flight_desired/latest`'s own job now.
-- `POST /command/flight` -> BL-16 Stage 3's one numbered channel,
-  replacing `/command/flight_control` entirely. Body `{"epoch": int,
-  "seq": int, "until": float, "kind": "set"|"take"|"release"|
-  "align"|"align_for_launch"|"recover"|"translate"|"hover_hold"|
-  "hover_step", ...fields}`; forwards to `collector.command_sender.
-  CommandSender.send_flight`, which fires the JSON command at `Export.
-  lua`'s inbound UDP listener (the same listener every other
-  `/command/*` endpoint already targets), and responds `200 {"ok":
-  true}` on the same "attempted the call" contract as those -- **this
-  is "sent", never "accepted"**: whether `Export.lua` actually applied
-  it rides the next `GET /flight_desired/latest` poll's own `fd_acks`
-  ring (plan, section 3a), not this response. `400 {"error": ...}` on a
-  missing/out-of-range `epoch`/`seq`/`until`, an invalid `kind`, or an
-  out-of-range field -- shape validation only, same division of labour
-  as `/command/ai_pilot_goal`: `Export.lua`'s own `flight_desired.
+- `POST /command/petrovich_search` `{"mode": "forward"|"boresight"}` --
+  Petrovich's AI Wheel search.
+- `POST /audio/play` `{"audio_b64", "urgent", "correlation_id"?}` -- queues
+  the WAV for playback on this (Windows) box. Never `500`: playback is
+  best-effort display-equivalent output, `play_audio` never raises.
+- `POST /audio/stop` -- clears the queue and stops playback without
+  enqueueing anything, so a stop request can be silent. Never `500`.
+- `POST /command/look_direction` `{"hour": 0..11, "fov_half_deg": 5..180}`
+  -- to the LOS Hook script's own listener (not Export.lua's).
+- `POST /command/probe_points`, `POST /command/terrain_points` -- sibling
+  ops on the LOS Hook listener.
+- `POST /command/cockpit_switch` `{"device", "cmd", "value"}` -- writes *any*
+  clickable cockpit control; **no allow-list**, by user direction (see
+  `aircraft-layer/CLAUDE.md`'s "What this is" section).
+- `POST /command/watch_args` `{"watch_id", "args"}` -- installs the watched
+  set whole, never merging.
+- `POST /query/read_args` `{"args"}` -- the one **synchronous** endpoint:
+  blocks this HTTP worker thread until `Export.lua`'s TCP reply arrives or
+  `collector.arg_read_broker.ARG_READ_TIMEOUT_S` elapses, so `200` means
+  the values were actually read. `503` also when
+  `MAX_OUTSTANDING_READS` reads are in flight; `504` on timeout.
+- `POST /command/sight_target` -- a **persistent** world goal `Export.lua`'s
+  per-frame servo rate-limits toward. `t_sim` is bounded like the angles:
+  it feeds `Export.lua`'s own `clamp(t - t_sim, 0, cap)` directly.
+- `POST /command/ai_pilot_goal` -- mode 2's goal channel; `hvrt_step`/
+  `cbtm_action` are one-shot triggers acted on once per distinct seq (see
+  `CommandSender.send_ai_pilot_goal`).
+- `POST /command/flight` -- the one numbered flight channel. **"Sent",
+  never "accepted"**: whether `Export.lua` applied it rides the next
+  `GET /flight_desired/latest` poll's `fd_acks` ring. `flight_desired.
   handle_flight_command` checks every bound again and refuses the whole
-  request on any violation (the plan's own `[[AC-B14]]` lesson, read as
-  an ack reason rather than a dropped message). `503 {"error": "flight
-  channel not configured"}` if this server was built without a
-  `command_sender`; a send failure propagates as `500 {"error": ...}`.
-- `POST /command/reset` -> body-layer's own process-start reset (BL-16
-  sortie 2026-11-20, `docs/acceptance/2026-11-20-sortie-feedback.md`,
-  `plans/flight-control/debug.md`). Body `{"epoch": int}`; forwards to
-  `collector.command_sender.CommandSender.send_reset`, which fires
-  `{"op": "reset", "epoch": epoch}` at `Export.lua`'s inbound UDP
-  listener, the same one every other `/command/*` endpoint already
-  targets. `commands.lua`'s own `handle_reset_command` dispatches it to
-  every seq-carrying channel's own `reset(epoch)` (today: `flight_
-  control`/`ai_pilot_wheel`), each of which echoes the epoch back on its
-  own status line (`fc_reset_epoch`/`apw_reset_epoch`) so body-layer can
-  confirm it landed before sending anything that carries a `seq`.
-  `400 {"error": ...}` on a missing/out-of-range `epoch` or a non-JSON
-  body. `503 {"error": "reset channel not configured"}` if this server
-  was built without a `command_sender`; a send failure propagates as
-  `500 {"error": ...}` -- same posture as every other write here, since
-  a dropped reset is exactly the "keep retrying" signal body-layer's own
-  bounded resend loop needs.
+  request on any violation (an ack reason, not a dropped message).
+- `POST /command/flight_lease` -- the unnumbered lease, with `limits` and an
+  optional relayed `terrain` grid.
+- `POST /command/reset` `{"epoch"}` -- body-layer's process-start reset,
+  dispatched to every seq-carrying channel's own `reset(epoch)` and echoed
+  back on its status line (`fc_reset_epoch`/`apw_reset_epoch`) so
+  body-layer can confirm it landed before sending anything with a `seq`.
 
-A `GET /telemetry/since/{timestamp}` delta-query endpoint was implemented
-and then dropped (stage 5): its cursor filtered on receipt time, not
-content, so during a paused mission it returned every motionless sample as
-"new" -- not a useful "changed" signal, and the body/brain consumer's
-polling model doesn't need gap-free history anyway (it can just poll
-`/latest` as often as it needs). See `plans/aircraft-layer/plan.md`. The
-same reasoning applies to `/world_objects/latest` and
-`/petrovich_indication/latest` -- no delta variant for either.
+No delta-query (`since`) endpoints: a receipt-time cursor reports paused,
+motionless samples as "new", and consumers poll `/latest` as often as they
+need.
 
-Runs `http.server.ThreadingHTTPServer` (stdlib only, per plan decision 4) in
-the same process as `CollectorServer`, sharing one `TelemetryCache`, one
-`WorldObjectsCache`, and one `PetrovichIndicationCache` instance — see
-`collector.__main__`.
+Runs `http.server.ThreadingHTTPServer` (stdlib only) in the same process as
+`CollectorServer`, sharing its caches — see `collector.__main__`.
 """
 
 from __future__ import annotations
@@ -444,23 +198,20 @@ _AUDIO_STOP_PATH = "/audio/stop"
 #: body's `mode` field before forwarding to `CommandSender.send_command`.
 _VALID_SEARCH_MODES: tuple[SearchMode, ...] = ("forward", "boresight")
 
-#: `POST /command/look_direction`'s own range validation (`plans/
-#: dcs-driven-los/plan.md` SS9b) -- the collector-side layer of the
-#: three-deep defense (body-layer -> collector -> Hook) the Security plan
-#: review's Finding 4 confirmed sound. `0..11` is an o'clock hour
-#: (`perception.gaze`'s own granularity on the body-layer side);
-#: `5..180` degrees half-angle is the Hook's own accepted range (SS9b),
-#: 180 being the honest full-circle ceiling, never a fallback.
+#: `POST /command/look_direction`'s own range validation -- the
+#: collector-side layer of the three-deep defense (body-layer -> collector
+#: -> Hook). `0..11` is an o'clock hour (`perception.gaze`'s own
+#: granularity on the body-layer side); `5..180` degrees half-angle is the
+#: Hook's own accepted range, 180 being the honest full-circle ceiling,
+#: never a fallback.
 _LOOK_DIRECTION_HOUR_MIN = 0
 _LOOK_DIRECTION_HOUR_MAX = 11
 _LOOK_DIRECTION_FOV_MIN_DEG = 5
 _LOOK_DIRECTION_FOV_MAX_DEG = 180
 
-#: `POST /command/probe_points`'s own validation (`plans/
-#: expected-area-look/plan.md` Stage 1) -- the collector-side layer of
-#: the same three-deep defense `_LOOK_DIRECTION_*` above documents
-#: (body-layer -> collector -> Hook). `MAX_PROBE_POINTS` ("two open
-#: checks x three points") and the coordinate bound both match
+#: `POST /command/probe_points`'s own validation -- the collector-side layer
+#: of the same three-deep defense `_LOOK_DIRECTION_*` above documents.
+#: `MAX_PROBE_POINTS` and the coordinate bound both match
 #: `schema.line_of_sight`'s own declarations and the Hook's
 #: `SET_PROBES_TEMPLATE`/`_safeClampInt` pair exactly -- a mismatch here
 #: would validate a shape the Hook then silently reclamps differently.
@@ -468,27 +219,20 @@ _PROBE_POINTS_MAX_POINTS = MAX_PROBE_POINTS
 _PROBE_POINTS_COORD_ABS_MAX = 2_000_000
 _PROBE_POINTS_SEQ_MAX = 2**31 - 1
 
-#: `POST /command/terrain_points`'s own validation (BL-16 M3, `plans/
-#: flight-lift-vector/plan.md`, section E) -- "a sibling op on the same
-#: mechanism" as `probe_points` above, same three-deep-defense posture
-#: and the same coordinate/seq bounds (the Hook's own `_safeClampInt`
-#: reuses the identical constants under its own names).
+#: `POST /command/terrain_points`'s own validation -- a sibling op of
+#: `probe_points` above, same three-deep-defense posture and the same
+#: coordinate/seq bounds (the Hook's own `_safeClampInt` reuses the
+#: identical constants under its own names).
 _TERRAIN_POINTS_MAX_POINTS = MAX_TERRAIN_POINTS
 _TERRAIN_POINTS_COORD_ABS_MAX = 2_000_000
 _TERRAIN_POINTS_SEQ_MAX = 2**31 - 1
 
-#: BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) -- the
-#: `flight_lease`'s own optional `terrain` relay field: `"<seq>|x,z,h;
+#: The `flight_lease`'s own optional `terrain` relay field: `"<seq>|x,z,h;
 #: x,z,h;..."`, body-layer's own encoding of the newest answered grid.
-#: Generous sanity bounds, same posture as every other wire clamp in
-#: this file -- `_TERRAIN_POINTS_MAX_POINTS` points, comma/semicolon-
-#: delimited. This pattern only bounds the string's SHAPE (total
-#: length, digit-grouping); `_terrain_relay_passes_bounds` below is the
-#: layer that actually enforces the point count and that every
-#: coordinate/height is a finite number within `_TERRAIN_POINTS_COORD_
-#: ABS_MAX` -- added R1-c (`security-m3.md` findings 1/2) after this
-#: comment's own earlier claim ("each coordinate/height a finite
-#: number... bound") did not match what the regex alone checked.
+#: This pattern only bounds the string's SHAPE (total length,
+#: digit-grouping); `_terrain_relay_passes_bounds` below enforces the
+#: point count and that every coordinate/height is a finite number within
+#: `_TERRAIN_POINTS_COORD_ABS_MAX`.
 _TERRAIN_RELAY_MAX_LEN = 4096
 _TERRAIN_RELAY_PATTERN = re.compile(
     r"^-?\d+\|(-?\d+(\.\d+)?,-?\d+(\.\d+)?,-?\d+(\.\d+)?)"
@@ -497,21 +241,16 @@ _TERRAIN_RELAY_PATTERN = re.compile(
 
 
 def _terrain_relay_passes_bounds(raw: str) -> bool:
-    """R1-c (`plans/flight-lift-vector/performance-m3.md`'s sibling
-    security review, `security-m3.md` findings 1/2) -- the shape
-    regex/length cap above bounds the STRING, not the numbers or the
-    point count inside it: a long run of digits is a valid decimal
+    """The shape regex/length cap above bounds the STRING, not the numbers
+    or the point count inside it: a long run of digits is a valid decimal
     literal under the regex but overflows IEEE-754 double parsing to
-    `+-math.huge` on the Lua side (finding 1), and the regex places no
-    limit on how many `;`-separated entries the string carries at all
-    (finding 2, up to ~680 within the 4096-char cap against the
-    documented/intended `_TERRAIN_POINTS_MAX_POINTS`, 32). Checked here
+    `+-math.huge` on the Lua side, and the regex places no limit on how
+    many `;`-separated entries the string carries (up to ~680 within the
+    4096-char cap, against `_TERRAIN_POINTS_MAX_POINTS`, 32). Checked here
     as a second, independent layer -- `flight_control.lua`'s own
-    `parse_terrain_relay` applies the identical bounds, per this
-    project's own standing defense-in-depth posture for every other
-    wire clamp in this file. Only ever called after the shape regex
-    already matched, so this never needs to re-derive the grammar --
-    just reject on count/magnitude."""
+    `parse_terrain_relay` applies the identical bounds. Only ever called
+    after the shape regex already matched, so this never needs to
+    re-derive the grammar -- just reject on count/magnitude."""
     _, _, rest = raw.partition("|")
     entries = rest.split(";") if rest else []
     if len(entries) > _TERRAIN_POINTS_MAX_POINTS:
@@ -533,40 +272,33 @@ def _terrain_relay_passes_bounds(raw: str) -> bool:
     return True
 
 
-#: `/audio/play`'s optional `correlation_id` field (`plans/
-#: voice-latency-instrumentation/plan.md` Stage 4) -- the capture side
+#: `/audio/play`'s optional `correlation_id` field -- the capture side
 #: mints a fixed ~12-char id, so a generous cap costs nothing and forecloses
 #: an attacker-controlled LAN peer growing this process's own playback log
-#: without bound (same reasoning, same value, as audio-adapter's own copy
-#: of this constant in `server.py` -- duplicated rather than imported,
-#: module independence).
+#: without bound (same value as audio-adapter's own copy in `server.py` --
+#: duplicated rather than imported, module independence).
 _MAX_CORRELATION_ID_LEN = 128
 
-#: `/command/sight_target`'s own clamps (`plans/9k113-sight-pointing/
-#: plan.md`, BL-B80 v2) -- `az`/`el`/`rate` are the Security plan
-#: review's non-blocking recommendation, generous bounds well past the
-#: sight's own physical envelope (±60 deg az, +20/-15 deg el) and a sane
-#: slew rate, costing nothing real since Export.lua's own setpoint only
-#: ever *approaches* an out-of-range goal, never jumps to it, and DCS's
-#: own mechanical stops bound the head's real position regardless.
-#: `_SIGHT_TARGET_TSIM_BOUND` is the **required** change from that same
-#: review: `t_sim` feeds `Export.lua`'s own `clamp(t - t_sim, 0, cap)`
-#: directly, so an unbounded value there is as dangerous as an unbounded
-#: angle -- a day's worth of seconds is generous headroom past any real
-#: `LoGetModelTime()` value a sortie will ever produce.
+#: `/command/sight_target`'s own clamps -- `az`/`el`/`rate` are generous
+#: bounds well past the sight's own physical envelope (±60 deg az, +20/-15
+#: deg el) and a sane slew rate, costing nothing real since Export.lua's
+#: own setpoint only ever *approaches* an out-of-range goal, never jumps to
+#: it, and DCS's own mechanical stops bound the head's real position
+#: regardless. `_SIGHT_TARGET_TSIM_BOUND` matters more: `t_sim` feeds
+#: `Export.lua`'s own `clamp(t - t_sim, 0, cap)` directly, so an unbounded
+#: value there is as dangerous as an unbounded angle -- a day's worth of
+#: seconds is generous headroom past any real `LoGetModelTime()` value.
 _SIGHT_TARGET_AZ_BOUND = 360.0
 _SIGHT_TARGET_EL_BOUND = 90.0
 _SIGHT_TARGET_RATE_BOUND = 30.0
 _SIGHT_TARGET_TSIM_BOUND = 86400.0
 
 #: `/command/watch_args`'s own `watch_id` validation -- matches
-#: `Export.lua`'s own `[%w_]{1,16}` bound on the wire (`plans/
-#: effector-sequences/plan.md` Stage 4, S4.5).
+#: `Export.lua`'s own `[%w_]{1,16}` bound on the wire.
 _WATCH_ID_RE = re.compile(r"^[A-Za-z0-9_]{1,16}$")
 
-#: `/command/ai_pilot_goal`'s own bounds (`plans/flight-control/plan.md`,
-#: "Stage P2 ready to build", BL-16 mode 2) -- shape validation only,
-#: same division of labour as `/command/sight_target`'s own clamps: real
+#: `/command/ai_pilot_goal`'s own bounds -- shape validation only, same
+#: division of labour as `/command/sight_target`'s own clamps: real
 #: cockpit limits are enforced by `Export.lua`/DCS itself, these are
 #: generous sanity bounds against a malformed or hostile body on the LAN.
 _AI_PILOT_GOAL_SEQ_MAX = 2**31 - 1
@@ -593,14 +325,11 @@ _AI_PILOT_GOAL_VALID_HVRT_DIRECTIONS: tuple[str, ...] = (
     "back",
 )
 #: `hvrt_step`'s own closed vocabulary -- the one-shot altitude-tap
-#: trigger (Stage P2b's own task list, not named in the plan's "wire
-#: shape" section -- see `CommandSender.send_ai_pilot_goal`'s docstring).
+#: trigger (see `CommandSender.send_ai_pilot_goal`'s docstring).
 _AI_PILOT_GOAL_VALID_HVRT_STEPS: tuple[str, ...] = ("up", "down")
 
-#: `cbtm_action`'s own closed vocabulary -- Stage P3+P4's one-shot
-#: align/break channel (`plans/flight-control/plan.md`, "Revised
-#: 2026-11-18 -- Stages P3+P4 ready to build", "The CBTM one-shot wire
-#: channel"), same sibling-field shape as `hvrt_step` above.
+#: `cbtm_action`'s own closed vocabulary -- the one-shot align/break
+#: channel, same sibling-field shape as `hvrt_step` above.
 _AI_PILOT_GOAL_VALID_CBTM_ACTIONS: tuple[str, ...] = (
     "align",
     "align_for_launch",
@@ -609,21 +338,16 @@ _AI_PILOT_GOAL_VALID_CBTM_ACTIONS: tuple[str, ...] = (
     "break_away",
 )
 
-#: `/command/flight`'s own bounds (`plans/flight-desired-state/plan.md`,
-#: BL-16 Stage 3, section 5) -- shape validation only, same division of
-#: labour as `/command/ai_pilot_goal`'s own clamps: `Export.lua`'s own
+#: `/command/flight`'s own bounds -- shape validation only, same division
+#: of labour as `/command/ai_pilot_goal`'s own clamps: `Export.lua`'s own
 #: `flight_desired.handle_flight_command` checks every bound again and
-#: refuses the whole request (an ack reason, not a dropped message) if
-#: any one is violated (the plan's own `[[AC-B14]]` lesson), rather than
-#: trusting this layer's check alone. Replaces `_FLIGHT_CONTROL_SEQ_MAX`/
-#: `_FLIGHT_CONTROL_VALID_CMDS`/`_FLIGHT_CONTROL_GOAL_BOUNDS` (the old
-#: `flight_control` op, retired this stage).
+#: refuses the whole request (an ack reason, not a dropped message) if any
+#: one is violated, rather than trusting this layer's check alone.
 _FLIGHT_SEQ_MAX = 2**31 - 1
 #: Same ceiling as `_RESET_EPOCH_MAX` below: the epoch IS body-layer's
 #: reset epoch (`ConsolePerceptionRunner.command_reset_epoch`, wall-clock
-#: milliseconds, ~1.8e12), so a 2**31 bound rejected every real message
-#: with a 400 (sortie 2026-11-23, "you have controls" -> "Unable, not
-#: ready."). Lua encodes it with `%.0f`, so 2**53 is safe end to end.
+#: milliseconds, ~1.8e12), so a 2**31 bound would reject every real
+#: message. Lua encodes it with `%.0f`, so 2**53 is safe end to end.
 _FLIGHT_EPOCH_MAX = 2**53 - 1
 _FLIGHT_VALID_KINDS: tuple[str, ...] = (
     "set",
@@ -647,27 +371,18 @@ _FLIGHT_CONTROL_LIMITS_BOUNDS: dict[str, tuple[float, float]] = {
     "min_ias_kmh": (0.0, 500.0),
     "max_ias_kmh": (0.0, 500.0),
     "on_ground_agl_threshold_m": (0.0, 100.0),
-    # security-m1-m2.md Finding B, change-request round: `arm_lease_s`
-    # is itself a safety margin (U10's park-then-unpark escape window),
-    # not a flight-behaviour knob, so it gets a tight ceiling of its
-    # own rather than the generous sanity bound every other limit here
+    # `arm_lease_s` is itself a safety margin (the park-then-unpark escape
+    # window), not a flight-behaviour knob, so it gets a tight ceiling of
+    # its own rather than the generous sanity bound every other limit here
     # shares -- must match `Export.lua`'s own `FC_LIMIT_BOUNDS.arm_
     # lease_s` and body-layer's `tuning.py` `ARM_LEASE_S` `hi` exactly.
     "arm_lease_s": (0.0, 10.0),
-    # M2 additions (`Export.lua`'s own `FC_LIMIT_BOUNDS`, matched here
-    # key-for-key -- a field this dict does not name is silently
-    # dropped by the loop below, never forwarded at all, so adding a
-    # new wire key to body-layer's `flight_control_limits()` without a
-    # matching entry here would be a silent loss, not a rejection).
-    # **No `max_bank_deg` entry any more** (mode-1 batch, F-M1: "remove
-    # the 30 degree limit") -- removed key-for-key with `Export.lua`'s
-    # own `FC_LIMIT_BOUNDS` and body-layer's `tuning.py`, not widened.
-    # BL-16 lift-vector law, M3 (`plans/flight-lift-vector/plan.md`,
-    # section C) -- `max_climb_vs_mps` removed entirely, not widened,
-    # key-for-key with `Export.lua`'s own `FC_LIMIT_BOUNDS` and
-    # body-layer's `tuning.py` ("no number limit, limit comes from
-    # available power"). A field this dict does not name is silently
-    # dropped by the loop below, never forwarded.
+    # Matched key-for-key with `Export.lua`'s own `FC_LIMIT_BOUNDS` -- a
+    # field this dict does not name is silently dropped by the loop below,
+    # never forwarded at all, so adding a wire key to body-layer's
+    # `flight_control_limits()` without a matching entry here would be a
+    # silent loss, not a rejection. Bank and climb rate have no number
+    # limit: the limit comes from available power.
     "max_turn_bank_deg": (0.0, 60.0),
     "speed_band_frac": (0.0, 1.0),
     "alt_band_frac": (0.0, 1.0),
@@ -679,10 +394,8 @@ _FLIGHT_CONTROL_LIMITS_BOUNDS: dict[str, tuple[float, float]] = {
     "retreating_blade_stall_ias_kmh": (0.0, 500.0),
     "vrs_ias_threshold_kmh": (0.0, 200.0),
     "vrs_max_descent_mps": (0.0, 50.0),
-    # Debug 2026-11-29 (sortie-3 batch) -- the VRS cap's ceiling at 0
-    # km/h, same key-for-key matching requirement. `max_accel_mps2`,
-    # `rotor_rpm_floor_pct` and `vrs_tight_ias_kmh` went with today's
-    # law (BL-B154 Stage 8, U116), key-for-key with `Export.lua`.
+    # The VRS cap's ceiling at 0 km/h, same key-for-key matching
+    # requirement.
     "vrs_tight_max_descent_mps": (0.0, 50.0),
 }
 #: `/command/flight`'s own numeric fields -- same generous-sanity-bound
@@ -691,21 +404,20 @@ _FLIGHT_FIELD_BOUNDS: dict[str, tuple[float, float]] = {
     "heading_deg": (0.0, 360.0),
     "alt_m": (-500.0, 20_000.0),
     "ias_kmh": (0.0, 2_000_000.0),
-    # Mode-1 batch, Decision 27 -- the break's own signed rate override.
-    # Generous sanity bound (same posture as every other field here);
-    # `rules/actions.py`'s own `ActionParam(lo=1, hi=90)` is the tight,
-    # domain-specific bound on the magnitude the rule can ever send.
+    # The break's own signed rate override. Generous sanity bound (same
+    # posture as every other field here); `rules/actions.py`'s own
+    # `ActionParam(lo=1, hi=90)` is the tight, domain-specific bound on the
+    # magnitude the rule can ever send.
     "turn_rate_deg_s": (-90.0, 90.0),
 }
 
-#: `/command/reset`'s own bound (BL-16 sortie 2026-11-20, `docs/
-#: acceptance/2026-11-20-sortie-feedback.md`) -- shape validation only,
-#: same posture as every other `/command/*` endpoint's own clamp.
-#: Body-layer mints `epoch` from a wall-clock millisecond timestamp
-#: (`int(time.time() * 1000)`), well under the JSON/JS safe-integer
-#: ceiling; a non-negative whole number is all this layer needs to
-#: check -- `Export.lua`'s own `handle_reset_command` does not interpret
-#: the value at all, only echoes it back verbatim.
+#: `/command/reset`'s own bound -- shape validation only, same posture as
+#: every other `/command/*` endpoint's own clamp. Body-layer mints `epoch`
+#: from a wall-clock millisecond timestamp (`int(time.time() * 1000)`),
+#: well under the JSON/JS safe-integer ceiling; a non-negative whole number
+#: is all this layer needs to check -- `Export.lua`'s own
+#: `handle_reset_command` does not interpret the value at all, only echoes
+#: it back verbatim.
 _RESET_EPOCH_MAX = 2**53 - 1
 
 
@@ -756,13 +468,10 @@ class _MissionStartMizResponse:
 def _handle_mission_start_miz(
     file_cache: MissionFileCache, requested_key: str | None
 ) -> _MissionStartMizResponse:
-    """BL-15 Stage 2 (`plans/bl15-mission-start/plan-stage2.md`, Stage 4):
-    serves the **cached temp-copy bytes** of the current mission-start
+    """Serves the **cached temp-copy bytes** of the current mission-start
     event. `requested_key` is the `?key=` query parameter, required --
-    `400` if absent/empty (this layer's own call: the plan specifies the
-    `409`/`404` split below but says nothing about a missing query
-    param, and a client that doesn't know the key has nothing useful to
-    ask for anyway).
+    `400` if absent/empty (a client that doesn't know the key has nothing
+    useful to ask for).
 
     `404` if no mission file is currently cached (no event has fired
     yet, or the current event's file failed to read/validate --
@@ -800,15 +509,15 @@ def _handle_ptt_state(cache: PttCache, spu8_cache: Spu8Cache) -> dict[str, Any] 
     untouched trigger produces nothing. A consumer reads `null` as "not
     pressed", which is also what it means.
 
-    **The served `"intercom"` field is already gated by the SPU-8 switches**
-    (`plans/spu8-intercom/plan.md` Stage 2, plan Decision 1): `"intercom"`
-    is `sample.intercom and spu8_gate_open`, where `spu8_gate_open` is
-    `False` whenever `spu8_cache.latest() is None` -- fail-safe-closed, an
-    unknown intercom state must not let capture through (plan Decision 3).
+    **The served `"intercom"` field is gated by the SPU-8 switches**:
+    `"intercom"` is `sample.intercom and spu8_gate_open`, where
+    `spu8_gate_open` is `False` whenever `spu8_cache.latest() is None` --
+    fail-safe-closed, an unknown intercom state must not let capture
+    through.
     `"radio"` is untouched -- a full press is talking to ATC/another
     player, independent of the SPU-8 gate. This is the entire capture-
     gating mechanism: `audio-adapter`'s `DcsPTT` already reads `"intercom"`
-    verbatim off the wire, so no audio-adapter change is needed."""
+    verbatim off the wire."""
     sample = cache.latest()
     if sample is None:
         return None
@@ -837,8 +546,7 @@ def _handle_watched_args_latest(
 
 def _validate_arg_list(raw: Any) -> list[int] | None:
     """Shared shape validation for an `"args"` field, used by both
-    `/command/watch_args` and `/query/read_args` (`plans/
-    effector-sequences/plan.md` Stage 4) -- a list of non-bool ints in
+    `/command/watch_args` and `/query/read_args` -- a list of non-bool ints in
     `[0, MAX_WATCHED_ARG_NUMBER]`, deduped, at most `MAX_WATCHED_ARGS`
     entries. Returns the deduped, sorted list, or `None` if `raw` fails
     any of those checks (the caller responds `400`)."""
@@ -880,8 +588,7 @@ def _handle_ai_pilot_wheel_latest(
     cache: AiPilotWheelCache,
 ) -> dict[str, Any] | None:
     """`null` before the first AI-pilot-wheel line arrives -- same "not an
-    error" posture as `/sight_servo/latest` (`plans/flight-control/
-    plan.md`, BL-16 mode 2, Stage P1)."""
+    error" posture as `/sight_servo/latest`."""
     sample = cache.latest()
     return None if sample is None else sample.to_api_dict()
 
@@ -890,8 +597,7 @@ def _handle_flight_control_latest(
     cache: FlightControlCache,
 ) -> dict[str, Any] | None:
     """`null` before the first flight-control line arrives -- same "not an
-    error" posture as `/ai_pilot_wheel/latest` (`plans/flight-control/
-    plan.md`, "Revised 2026-11-18", BL-16 mode 1, Stage M1)."""
+    error" posture as `/ai_pilot_wheel/latest`."""
     sample = cache.latest()
     return None if sample is None else sample.to_api_dict()
 
@@ -900,8 +606,7 @@ def _handle_flight_desired_latest(
     cache: FlightDesiredCache,
 ) -> dict[str, Any] | None:
     """`null` before the first flight-desired line arrives -- same "not
-    an error" posture as `/flight_control/latest` (`plans/
-    flight-desired-state/plan.md`, BL-16 Stages 1-2)."""
+    an error" posture as `/flight_control/latest`."""
     sample = cache.latest()
     return None if sample is None else sample.to_api_dict()
 
@@ -1194,12 +899,11 @@ def _make_handler(
         def _handle_command_probe_points(self) -> None:
             """`POST /command/probe_points` -- forwards to the same
             `LookDirectionSender` instance `/command/look_direction`
-            already uses (`plans/expected-area-look/plan.md` Stage 1: one
-            Hook listener, two ops). `{"seq": int, "points": [[x, z],
+            uses (one Hook listener, several ops). `{"seq": int, "points": [[x, z],
             ...]}`; at most `MAX_PROBE_POINTS` points, each an integer
             pair with `|x|, |z| <= _PROBE_POINTS_COORD_ABS_MAX`. An empty
             `points` list is valid -- it is how a caller clears an open
-            check's probes (plan: "N = 0 clears")."""
+            check's probes."""
             if look_direction_sender is None:
                 self._respond_json(503, {"error": "look direction not configured"})
                 return
@@ -1282,9 +986,8 @@ def _make_handler(
             self._respond_json(200, {"ok": True})
 
         def _handle_command_terrain_points(self) -> None:
-            """`POST /command/terrain_points` -- BL-16 M3 (`plans/
-            flight-lift-vector/plan.md`, section E), "a sibling op on
-            the same mechanism" as `probe_points`: forwards to the same
+            """`POST /command/terrain_points` -- a sibling op of
+            `probe_points`: forwards to the same
             `LookDirectionSender` instance. `{"seq": int, "points":
             [[x, z], ...]}`; at most `MAX_TERRAIN_POINTS` points, each
             an integer pair with `|x|, |z| <= _TERRAIN_POINTS_COORD_
@@ -1374,10 +1077,8 @@ def _make_handler(
         def _handle_command_cockpit_switch(self) -> None:
             """`POST /command/cockpit_switch` -- shape validation only
             (device/cmd integers, value finite), **no allow-list of which
-            (device, cmd) pairs are accepted** (user direction 2026-10-21,
-            see the module docstring's own entry for this endpoint and
-            `aircraft-layer/CLAUDE.md`'s "What this is" section for the
-            quote). Reuses `command_sender` -- the same `CommandSender`
+            (device, cmd) pairs are accepted** (user direction, see
+            `aircraft-layer/CLAUDE.md`'s "What this is" section). Reuses `command_sender` -- the same `CommandSender`
             instance `/command/petrovich_search` already forwards
             through, since both target `Export.lua`'s one inbound command
             listener."""
@@ -1488,7 +1189,7 @@ def _make_handler(
 
         def _handle_query_read_args(self) -> None:
             """`POST /query/read_args` -- the one *synchronous* write path
-            on this API (`plans/effector-sequences/plan.md` Stage 4, S4.2).
+            on this API.
             Shape validation only (same `args` bounds as `/command/
             watch_args`), then blocks this handler thread inside
             `ArgReadBroker.read` until Export.lua answers or the broker's
@@ -1546,8 +1247,7 @@ def _make_handler(
             """`POST /command/sight_target` -- shape validation only
             (every field finite, each clamped to its own generous bound
             -- see the module docstring's own entry for this endpoint,
-            including `t_sim`'s own bound, the security plan review's
-            required change). Reuses `command_sender`, the same
+            including `t_sim`'s own bound). Reuses `command_sender`, the same
             `CommandSender` instance `/command/cockpit_switch` already
             forwards through, since both target `Export.lua`'s one
             inbound command listener."""
@@ -1605,8 +1305,7 @@ def _make_handler(
             if goal_rate_el_deg_s is None:
                 return
             # `t_sim` has no sign (DCS model time is never negative) --
-            # bounded to `[0, _SIGHT_TARGET_TSIM_BOUND]`, not `+-`, the
-            # security plan review's required change.
+            # bounded to `[0, _SIGHT_TARGET_TSIM_BOUND]`, not `+-`.
             t_sim_raw = data.get("t_sim")
             if (
                 isinstance(t_sim_raw, bool)
@@ -1641,9 +1340,8 @@ def _make_handler(
             self._respond_json(200, {"ok": True})
 
         def _handle_command_ai_pilot_goal(self) -> None:
-            """`POST /command/ai_pilot_goal` -- BL-16 mode 2's goal
-            channel (`plans/flight-control/plan.md`, "Stage P2 ready to
-            build", "The goal channel -- wire shape"). Shape validation
+            """`POST /command/ai_pilot_goal` -- mode 2's goal
+            channel. Shape validation
             only, mirroring `/command/sight_target`'s own division of
             labour: every field finite/in-range where present, `param`/
             `altitude_target_ref`/`hvrt_direction` checked against their
@@ -1841,11 +1539,9 @@ def _make_handler(
             else:
                 cbtm_seq = cbtm_seq_raw
 
-            # `[[BL-B139]]` -- the recovery-only wake flag. Optional,
-            # defaults `False` (every pre-existing caller that never
-            # sends it keeps the old no-op-when-already-there
-            # behaviour); a strict bool, same posture every other
-            # closed-vocabulary field on this endpoint already takes.
+            # The recovery-only wake flag. Optional, defaults `False`
+            # (no-op when already there); a strict bool, same posture
+            # every other closed-vocabulary field on this endpoint takes.
             wake_raw = data.get("wake", False)
             if not isinstance(wake_raw, bool):
                 self._respond_json(
@@ -1874,9 +1570,8 @@ def _make_handler(
             self._respond_json(200, {"ok": True})
 
         def _handle_command_flight(self) -> None:
-            """`POST /command/flight` -- BL-16 Stage 3's one numbered
-            channel (`plans/flight-desired-state/plan.md`, section 5),
-            replacing `/command/flight_control` entirely. Shape
+            """`POST /command/flight` -- the one numbered flight
+            channel. Shape
             validation only, mirroring `/command/ai_pilot_goal`'s own
             division of labour: `epoch`/`seq`/`until`/`kind` required,
             every other field optional and checked individually (every
@@ -2042,16 +1737,11 @@ def _make_handler(
             self._respond_json(200, {"ok": True})
 
         def _handle_command_flight_lease(self) -> None:
-            """`POST /command/flight_lease` -- BL-16 Stage 2's own
-            unnumbered lease (`plans/flight-desired-state/plan.md`,
-            refinement 3), replacing the old `{"cmd": "arm"}` message on
-            `/command/flight_control`. Shape validation only, same
-            division of labour as `/command/flight_control`'s own
-            `limits`: `epoch` a non-negative whole number (same bound as
-            `/command/reset`), `limits` an optional object whose fields
-            are each checked individually against `_FLIGHT_CONTROL_
-            LIMITS_BOUNDS` (the same bounds the lease's sibling endpoint
-            uses, since it carries the same `limits` bundle)."""
+            """`POST /command/flight_lease` -- the unnumbered lease. Shape
+            validation only: `epoch` a non-negative whole number (same
+            bound as `/command/reset`), `limits` an optional object whose
+            fields are each checked individually against
+            `_FLIGHT_CONTROL_LIMITS_BOUNDS`."""
             if command_sender is None:
                 self._respond_json(
                     503, {"error": "flight_lease channel not configured"}
@@ -2120,14 +1810,13 @@ def _make_handler(
                         return
                     limits[field] = float(value)
 
-            # BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) --
-            # the relayed terrain grid, validated on its own: "a bad
-            # terrain drops terrain only, never the lease or its
-            # limits" (the whole-message-reject-on-bad-field posture
-            # above is deliberately NOT extended to this field). An
-            # absent or malformed `terrain` simply sends no terrain this
-            # poll -- the law's own `terrain_max_age_s` already
-            # degrades a missing grid to "floor beneath only".
+            # The relayed terrain grid, validated on its own: a bad
+            # terrain drops terrain only, never the lease or its limits
+            # (the whole-message-reject-on-bad-field posture above is
+            # deliberately NOT extended to this field). An absent or
+            # malformed `terrain` simply sends no terrain this poll -- the
+            # law's own `terrain_max_age_s` degrades a missing grid to
+            # "floor beneath only".
             terrain_raw = data.get("terrain")
             terrain: str | None = None
             if isinstance(terrain_raw, str):
@@ -2151,8 +1840,7 @@ def _make_handler(
 
         def _handle_command_reset(self) -> None:
             """`POST /command/reset` -- body-layer's own process-start
-            reset (BL-16 sortie 2026-11-20, `docs/acceptance/
-            2026-11-20-sortie-feedback.md`). Shape validation only:
+            reset. Shape validation only:
             `epoch` a non-negative whole number, same division of
             labour as every other `/command/*` endpoint -- `Export.
             lua`'s own `handle_reset_command` does not interpret the
@@ -2251,7 +1939,7 @@ def _make_handler(
                 return
 
             # Never raises -- see AudioPlaybackSender.play_audio's own
-            # docstring and plan Decision 5 (never-raises posture, not
+            # docstring (never-raises posture, not
             # /command/petrovich_search's propagate-500 one).
             audio_sender.play_audio(audio, urgent, correlation_id)
             self._respond_json(200, {"ok": True})
@@ -2322,19 +2010,15 @@ class TelemetryAPIServer:
         debug_buffer: DebugBuffer | None = None,
     ) -> None:
         # `world_objects_cache`/`petrovich_indication_cache`/
-        # `petrovich_wheel_cache`/`unit_velocity_cache`/
-        # `spu8_cache` default to a fresh, never-populated cache
-        # rather than being required -- keeps every existing
-        # `TelemetryAPIServer(cache, host=..., port=...)` call site (tests
-        # included) working unchanged; the corresponding `/latest`
-        # endpoint on such a server just always
-        # answers `null`, same as an empty cache would -- and
-        # `/ptt/state`'s served `"intercom"` correctly reads as fail-safe-
-        # closed (plan Decision 3) against a never-populated `Spu8Cache`.
-        # `command_sender`/`audio_sender` default to `None`
-        # rather than a real sender for the same reason --
-        # `/command/petrovich_search`/`/audio/play` answer
-        # `503` rather than crashing when they aren't configured.
+        # `petrovich_wheel_cache`/`unit_velocity_cache`/`spu8_cache`
+        # default to a fresh, never-populated cache rather than being
+        # required, so a bare `TelemetryAPIServer(cache, host=...,
+        # port=...)` (tests included) works; the corresponding `/latest`
+        # endpoint then always answers `null`, and `/ptt/state`'s served
+        # `"intercom"` reads as fail-safe-closed against a never-populated
+        # `Spu8Cache`. `command_sender`/`audio_sender` default to `None`
+        # for the same reason -- `/command/petrovich_search`/`/audio/play`
+        # answer `503` rather than crashing when they aren't configured.
         self._cache = cache
         self._world_objects_cache = (
             world_objects_cache
