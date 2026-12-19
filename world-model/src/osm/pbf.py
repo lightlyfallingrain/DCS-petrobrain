@@ -3,27 +3,23 @@
 the project's own name, not the distribution name; see
 `docs/M9_OSM_RUN_INSTRUCTIONS.md`).
 
-This is the M9 real-data path: `osm.features.load_features` (Overpass JSON)
-and this module both produce the exact same `OsmFeatureSet`/`OsmNode`/
-`OsmWay` shapes, so everything downstream (`build.ingest_osm.ingest_osm`)
-needs no source-specific branching -- see `plans/m9-osm-geofabrik/plan.md`
-Design Decision 3.
+`osm.features.load_features` (Overpass JSON) and this module both produce
+the exact same `OsmFeatureSet`/`OsmNode`/`OsmWay` shapes, so everything
+downstream (`build.ingest_osm.ingest_osm`) needs no source-specific
+branching.
 
-**One pre-clipped, pre-merged file only** (Design Decision 2): this module
-never juggles multiple country extracts or derives a clip bbox itself --
-that is `osmium-tool`'s job, run by the user per
-`docs/M9_OSM_RUN_INSTRUCTIONS.md`. `load_features`/`stream_features` take
-exactly one path.
+**One pre-clipped, pre-merged file only**: this module never juggles
+multiple country extracts or derives a clip bbox itself -- that is
+`osmium-tool`'s job, run by the user per `docs/M9_OSM_RUN_INSTRUCTIONS.md`.
+`load_features`/`stream_features` take exactly one path.
 
 **Only tagged nodes are kept** as `OsmNode` instances -- untagged nodes
 exist purely to give ways their geometry, which pyosmium's location index
 (`locations=True, idx="sparse_mem_array"`) resolves internally without ever
 handing them to Python. Keeping every untagged node in a Python list (tens
-of millions in a country extract) would reproduce the exact memory blowup
-this milestone chose pyosmium specifically to avoid -- see the plan's "What
-changed from the deferred plan". This matches Overpass's own `out geom;`
-behaviour, which likewise never emits an untagged node as a standalone
-element.
+of millions in a country extract) would blow up memory. This matches
+Overpass's own `out geom;` behaviour, which likewise never emits an untagged
+node as a standalone element.
 
 A way with any node whose location the index never resolved (should not
 happen after `osmium extract --strategy=smart`, but is not assumed away) is
@@ -31,26 +27,21 @@ a counted skip, `ways_skipped_unresolved_nodes`, following this project's
 `relations_skipped` precedent for "unsupported construct, not a silent
 drop" (see `osm.features.OsmFeatureSet`'s docstring).
 
-**Bounded batching (M9 streaming-ingest fix)**: `_FeatureCollector` no
-longer accumulates every kept node/way in memory for the whole `apply_file`
-pass -- at `syria-full` scale (~8.6M ways kept) that reproduced the exact
-memory blowup this module was written to avoid, just one layer up (Python
-object overhead across millions of live `OsmWay` instances, not raw
-coordinate data). `stream_features` is the new bounded-memory entry point:
-it flushes kept nodes/ways to caller-supplied callbacks every `batch_size`
-elements, so peak memory is bounded by `batch_size`, not by the file's total
-element count. `load_features` is now a thin wrapper over `stream_features`
-with a single accumulate-everything callback and an effectively-unbounded
-batch size, so its existing public signature/behaviour is unchanged and
-`tests/test_osm_pbf.py`'s pre-existing correctness tests still pass as-is.
-See `plans/osm-streaming-ingest/plan.md`.
+**Bounded batching**: accumulating every kept node/way in memory for the
+whole `apply_file` pass blows up memory at `syria-full` scale (~8.6M ways
+kept -- Python object overhead across millions of live `OsmWay`
+instances, not raw coordinate data). `stream_features` is the
+bounded-memory entry point: `_FeatureCollector` flushes kept nodes/ways to
+caller-supplied callbacks every `batch_size` elements, so peak memory is
+bounded by `batch_size`, not by the file's total element count.
+`load_features` is a thin wrapper over `stream_features` with a single
+accumulate-everything callback and an effectively-unbounded batch size.
 
-**Area assembly (osm-landcover-optimization)**: `_FeatureCollector` also
-defines `area()`, which makes `apply_file` run libosmium's two-pass
-multipolygon manager automatically (fixture-verified against the installed
-pyosmium 4.3.1/libosmium 2.20.0 -- see the plan's "Context verified for this
-plan" section) -- no separate manager object, no second explicit pass coded
-here. A closed tagged way is delivered to *both* `way()` and `area()`; a
+**Area assembly**: `_FeatureCollector` also defines `area()`, which makes
+`apply_file` run libosmium's two-pass multipolygon manager automatically
+(fixture-verified against pyosmium 4.3.1/libosmium 2.20.0) -- no separate
+manager object, no second explicit pass coded here. A closed tagged way is
+delivered to *both* `way()` and `area()`; a
 `type=multipolygon`/`type=boundary` relation is delivered to `area()` only
 (never `way()`). Areas are buffered and flushed in their own batches
 (`_INGEST_BATCH_AREAS`, smaller than `_INGEST_BATCH_ELEMENTS` -- an area's
@@ -62,9 +53,8 @@ which elements reach `node()`/`way()`/`area()`/`relation()` at all (an
 untagged, or tagged-but-irrelevant, way/node is never handed to Python --
 fixture-verified: location resolution and multipolygon assembly are
 unaffected, they still see every element in the file regardless of the
-filter). This is the second, in-process filter alongside job (a)'s
-`osmium tags-filter` pre-filter (`tools/osm_tags_filter.txt`) -- additive,
-not a replacement; see the plan's mechanism-substitution note 3.
+filter). This in-process filter is additive to the `osmium tags-filter`
+pre-filter (`tools/osm_tags_filter.txt`), not a replacement.
 
 **`relation()`'s `multipolygon_relations_seen` vs `relations_skipped`**: a
 relation reaching `relation()` (i.e. one whose own tags passed `KeyFilter`)
@@ -77,23 +67,20 @@ the tag filter (e.g. `type=site`) is not assembled into geometry by this
 module and is counted as `relations_skipped`, preserving the "unsupported
 construct, not a silent drop" precedent for that name.
 
-**Progress reporting (progress-logging fix)**: the old mechanism here logged
-every `_PROGRESS_LOG_INTERVAL_ELEMENTS` raw elements *seen*, counted from
-inside `node()`/`way()`/`relation()`. That undercounted badly: `KeyFilter`
-stops most elements from ever reaching those callbacks, and a closed-way/
-relation two-pass area assembly runs in `apply_file`'s C++ core with no
-Python callback at all -- a real `syria-full`-scale run logged one progress
-line at 68.3s into an 81.0s parse of a single ~160MB pre-filtered extract,
-then nothing until it finished (measured against a tags-filtered Turkey
-extract; see `plans/osm-landcover-optimization/progress-logging.md`).
-`stream_features` now wraps the whole `apply_file` call in `progress.
-Heartbeat` instead: a background thread that logs every `_PROGRESS_LOG_
-INTERVAL_S` regardless of what's happening on the main thread, reading
-`_FeatureCollector`'s running counters. This only works because pyosmium
-4.3.1's `apply_file` releases the GIL periodically on its own even when no
-Python callback fires -- confirmed by measurement (a heartbeat thread ticked
-every ~1.0s throughout a 10.3s filtered `apply_file` call), not assumed; see
-the plan's "GIL release" finding. Since there is no exact byte- or
+**Progress reporting**: counting elements inside `node()`/`way()`/
+`relation()` undercounts badly: `KeyFilter` stops most elements from ever
+reaching those callbacks, and the two-pass area assembly runs in
+`apply_file`'s C++ core with no Python callback at all -- such a counter
+logged one progress line at 68.3s into an 81.0s parse of a single ~160MB
+pre-filtered extract (a tags-filtered Turkey extract), then nothing until
+it finished. `stream_features` therefore wraps the whole `apply_file` call
+in `progress.Heartbeat`: a background thread that logs every
+`_PROGRESS_LOG_INTERVAL_S` regardless of what's happening on the main
+thread, reading `_FeatureCollector`'s running counters. This only works
+because pyosmium 4.3.1's `apply_file` releases the GIL periodically on its
+own even when no Python callback fires -- confirmed by measurement (a
+heartbeat thread ticked every ~1.0s throughout a 10.3s filtered
+`apply_file` call), not assumed. Since there is no exact byte- or
 element-progress signal available during the silent stretches, the percent-
 complete/ETA the heartbeat reports is a **calibrated estimate** (elapsed
 time against `_PBF_CALIBRATED_BYTES_PER_S` applied to the input file's
@@ -132,27 +119,24 @@ _PROGRESS_LOG_INTERVAL_S = 30.0
 # nodes / 736K ways / 33.8K relations -> `stream_features` end-to-end in
 # 81.0s = ~1.98 MB/s. One data point, not a profiled average across tag
 # densities/relation complexity -- good enough for a rough ETA, not treated
-# as exact (see `plans/osm-landcover-optimization/progress-logging.md`).
+# as exact.
 _PBF_CALIBRATED_BYTES_PER_S = 1_980_000
 
 # How many kept nodes/ways `_FeatureCollector` buffers before flushing to its
 # callbacks, in the streaming (`stream_features`) path. Deliberately separate
 # from, and much smaller than, the raw *elements seen* count `progress_counts`
 # reports (which includes discarded untagged nodes), not kept objects
-# actually held in memory. At ~8.6M ways total (the stalled
-# `syria-full` run's own progress log), 50,000 keeps peak buffered way
-# objects to roughly 0.5% of the old unbounded case -- tens of MB, not
-# gigabytes -- while keeping the resulting SQLite commit count reasonable
-# (~170-ish commits for the full ways total, not thousands). See
-# `plans/osm-streaming-ingest/plan.md`'s "Risks & Unknowns" -- this number is
-# a rough estimate, not a profiled one, and may need re-tuning after a real
-# `syria-full` run.
+# actually held in memory. At ~8.6M ways total (a `syria-full` run's own
+# progress log), 50,000 keeps peak buffered way objects to roughly 0.5% of
+# the unbounded case -- tens of MB, not gigabytes -- while keeping the
+# resulting SQLite commit count reasonable (~170-ish commits for the full
+# ways total, not thousands). A rough estimate, not a profiled one; may need
+# re-tuning after a real `syria-full` run.
 _INGEST_BATCH_ELEMENTS = 50_000
 
 # Same idea as `_INGEST_BATCH_ELEMENTS`, but for areas: deliberately smaller,
 # because one `OsmArea` can carry thousands of ring vertices (a large forest
-# or reservoir relation), unlike a node/way's handful of fields -- see
-# `plans/osm-landcover-optimization/plan.md` Implementation Plan step 1.
+# or reservoir relation), unlike a node/way's handful of fields.
 _INGEST_BATCH_AREAS = 5_000
 
 # The tag keys `KeyFilter` restricts `node()`/`way()`/`area()`/`relation()`
@@ -173,9 +157,7 @@ _AREA_ASSEMBLED_RELATION_TYPES = frozenset({"multipolygon", "boundary"})
 class StreamFeaturesResult:
     """`stream_features`'s summary counts, returned once `apply_file` (and
     the trailing `flush()`) has completed -- a small named result rather
-    than a growing positional tuple, since osm-landcover-optimization added
-    a third count alongside the two `M9`/streaming-ingest-fix already
-    returned."""
+    than a growing positional tuple."""
 
     relations_skipped: int
     ways_skipped_unresolved_nodes: int
