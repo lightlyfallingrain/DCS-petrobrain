@@ -296,16 +296,17 @@ def _run(
     """Poll until interrupted, surviving a talk control that stops
     answering.
 
-    **A dead feed used to kill this process.** `CaptureLoop` raises on a
+    **A dead feed must not kill this process.** `CaptureLoop` raises on a
     `PTTError` deliberately -- a dead trigger must not look like silence --
-    but propagating that all the way out meant a collector restart, a DCS
-    crash or a mission reload left the pilot with no capture at all and a
-    traceback they could not act on mid-flight. The right handling is here
-    rather than in the loop: report it, drop any in-flight clip, and keep
-    trying. The loop keeps its loud failure; the process keeps running.
+    but propagating that all the way out would leave the pilot with no
+    capture at all after a collector restart, a DCS crash or a mission
+    reload, and a traceback they could not act on mid-flight. So the
+    handling is here rather than in the loop: report it, drop any
+    in-flight clip, and keep trying. The loop keeps its loud failure; the
+    process keeps running.
 
     `latency_log` (`--latency-log`, `plans/voice-latency-instrumentation/
-    plan.md` Stage 1) is `None` by default -- a true no-op. When set, every
+    plan.md`) is `None` by default -- a true no-op. When set, every
     `sent`/`dropped`/`error` event (every outcome `CaptureLoop` attaches a
     `correlation_id` to -- see that class's docstring) becomes one row,
     `stage: "capture"`."""

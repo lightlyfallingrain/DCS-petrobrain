@@ -196,17 +196,16 @@ def main() -> None:
     else:
         sink = make_local_sink()
 
-    # `[[BL-17]]` D1/D10 -- one `RuleRegistry`, shared between the server
+    # D1/D10 -- one `RuleRegistry`, shared between the server
     # (writes it on every `PUT /rules`) and the prompt provider below
     # (reads it on every recognition). `rule_prompt_provider` closes over
     # it rather than capturing a snapshot, so a rule pushed mid-sortie
     # changes the very next `/transcribe` call's prompt.
     rule_registry = RuleRegistry()
 
-    # `[[BL-B130]]` -- the prompt is fitted inside whisper.cpp's 224-token
-    # prompt budget, counted with the model's own vocabulary (read from
-    # the same file whisper runs). `[[BL-B175]]`: out-of-mode rule words are
-    # cut first, and an overflow in any mode is reported back on
+    # The prompt is fitted inside whisper.cpp's 224-token prompt budget,
+    # counted with the model's own vocabulary (read from the same file
+    # whisper runs). Out-of-mode rule words are cut first, and an overflow in any mode is reported back on
     # `PUT /rules` rather than whisper silently cutting the front.
     fitter = (
         RulePromptFitter(WhisperTokenCounter.from_ggml(args.whisper_model))

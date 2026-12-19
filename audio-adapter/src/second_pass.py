@@ -1,4 +1,4 @@
-"""The targeted second whisper pass (`[[BL-B175]]`).
+"""The targeted second whisper pass.
 
 The first pass is prompted with the whole vocabulary minus the spelling alphabet. When its result
 names a command whose letters or numbers are what matter, the same clip is decoded again with a

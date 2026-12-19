@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Stage 1's recognition bench (`plans/inbound-speech/plan.md`) -- the
-stop/go gate for the whole inbound-speech slice.
+"""The recognition bench (`plans/inbound-speech/plan.md`).
 
 **The question this script exists to answer is "would I fly with this?",
-not "is 91% enough?"** (settled decision 2, 2026-09-19: the user
-deliberately did not set a pass bar in advance, because he cannot know
-what will feel acceptable until he sees results). So this prints, per
+not "is 91% enough?"** (settled decision 2: the user deliberately did not
+set a pass bar in advance, because what will feel acceptable cannot be
+known before seeing results). So this prints, per
 engine: top-1 token accuracy, every confusion pair with actual sample
 misheard text, and the confidence distribution split by correct/incorrect
 -- concrete evidence to judge, not a single statistic to compare against a
 threshold.
 
-Runs three recognizer configurations over a recorded corpus of the user's
+Runs two recognizer configurations over a recorded corpus of the user's
 own voice, whichever are available on this host:
 
 1. `whisper-cli` without a grammar (free decoding).
@@ -108,9 +107,8 @@ from vocabulary import (
 
 #: `difflib.get_close_matches`' cutoff for mapping raw recognizer text back
 #: onto a known phrase, for scoring purposes only. This is deliberately a
-#: much simpler, single-shot match than Stage 2's future `belief.
-#: voice_commands.py` matcher (no verb anchor, no separation check, no
-#: confidence bands) -- this script only needs to know "which token does
+#: much simpler, single-shot match than the live `command_matcher` (no
+#: verb anchor, no separation check, no confidence bands) -- this script only needs to know "which token does
 #: this text look most like," not decide whether to act on it.
 _MATCH_CUTOFF = 0.6
 
@@ -131,7 +129,7 @@ class ClipResult:
     #: rather than a measured per-token probability (`Transcript.
     #: confidence_is_placeholder`) -- surfaced in `print_report` so a
     #: whisper.cpp JSON-schema mismatch is visible in the report instead
-    #: of silently inflating the confidence columns (review finding).
+    #: of silently inflating the confidence columns.
     #: Wall-clock seconds for this clip's recognition. Reported because
     #: "how light can we go" is a question about latency as much as
     #: accuracy: a model is only worth dropping to if it buys response
@@ -161,8 +159,8 @@ def _match_token(raw_text: str) -> tuple[str | None, bool]:
     difflib repairs it and scores it correct -- concealing a verb error.
     Verbs select the action here ("scan north" versus "report north"), so
     a matcher forgiving enough to repair one would act on the wrong
-    command while the bench reported success. Stage 2's real matcher
-    anchors on the verb and will not make that repair, so counting it as
+    command while the bench reported success. The live matcher anchors
+    on the verb and will not make that repair, so counting it as
     a clean hit here would overstate what the live path can do.
     """
     normalized = normalize_for_match(raw_text)

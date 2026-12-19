@@ -433,15 +433,15 @@ def test_stop_interrupt_failure_returns_500() -> None:
         thread.join(timeout=5)
 
 
-# -- Content-Length guard (security review, 2026-09-26) --------------------
+# -- Content-Length guard ---------------------------------------------------
 #
-# A non-numeric header used to raise ValueError straight out of do_POST
+# A non-numeric header would raise ValueError straight out of do_POST
 # (ThreadingHTTPServer isolates that to a stray traceback on one connection,
 # not a crash, but it should be a clean 400). A negative header is worse:
 # self.rfile.read(n) with a negative n reads until EOF rather than a
 # bounded amount, so it can block a handler thread indefinitely rather than
-# just misbehaving. Both must now get a clean 400 before rfile.read is
-# ever called.
+# just misbehaving. Both must get a clean 400 before rfile.read is ever
+# called.
 
 
 def test_speak_missing_content_length_returns_400(
@@ -452,7 +452,7 @@ def test_speak_missing_content_length_returns_400(
     status, resp_body = _post_raw_content_length(
         server, "/speak", body, content_length=None
     )
-    # No Content-Length reads as an empty body (same as before this fix) --
+    # No Content-Length reads as an empty body --
     # empty is not valid JSON, so this still ends in a 400, just via the
     # existing JSON-validation path rather than the header guard.
     assert status == 400
@@ -482,16 +482,13 @@ def test_speak_negative_content_length_returns_400(
 ) -> None:
     """A negative `Content-Length` must be rejected by `_read_body`'s own
     header guard, not fall through to the pre-existing JSON-validation
-    path. Both paths happen to answer `400`, so asserting the status alone
-    does not distinguish them -- the pre-fix code (`2802c4f`) already
-    guarded the *read* with `self.rfile.read(length) if length > 0 else
-    b""`, so a negative length there took the `else b""` branch and failed
-    `json.loads("")` instead, answering `400` with `"body must be valid
-    JSON"`. That passes this assertion's old status-only check but proves
-    nothing about the header guard. Asserting the guard's own error message
-    (`"invalid Content-Length: ..."`) instead fails against the pre-fix
-    code -- confirmed empirically by reverting `server.py` to `2802c4f` and
-    re-running this test."""
+    path. Both paths answer `400`, so asserting the status alone does not
+    distinguish them -- a read guarded only by `self.rfile.read(length) if
+    length > 0 else b""` sends a negative length to `json.loads("")`,
+    answering `400` with `"body must be valid JSON"`. Asserting the
+    guard's own error message (`"invalid Content-Length: ..."`) fails
+    without the header guard -- confirmed empirically against `server.py`
+    without it."""
     server, engine, sink = running_server
     body = json.dumps({"text": "hello"}).encode("utf-8")
     status, resp_body = _post_raw_content_length(

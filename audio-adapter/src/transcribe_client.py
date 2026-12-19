@@ -1,10 +1,10 @@
 """HTTP client for the adapter's own `POST /transcribe` endpoint.
 
-`plans/inbound-speech/plan.md` Stage 4's transit. The audio direction
-Slice 1 already built runs Mac -> Windows (`POST /audio/play`); this is
-its inverse, and it deliberately looks like it rather than inventing a
-second audio-transport idiom (settled point 3, user 2026-09-19): base64
-WAV in a JSON body, stdlib `urllib`, raise on failure.
+`plans/inbound-speech/plan.md`'s transit. Outbound audio runs Mac ->
+Windows (`POST /audio/play`); this is its inverse, and it deliberately
+looks like it rather than inventing a second audio-transport idiom
+(settled point 3): base64 WAV in a JSON body, stdlib `urllib`, raise on
+failure.
 
 The capture process holds this client and nothing else about
 recognition. It does not know which model runs, or whether the transcript
@@ -55,9 +55,8 @@ class TranscribeClient:
     ) -> None:
         """`POST /transcribe` with `{"wav_b64": <base64 WAV>}`, plus the two
         optional latency-instrumentation fields (`plans/
-        voice-latency-instrumentation/plan.md` Stage 1) when the caller
-        supplies them -- `capture_loop.CaptureLoop`'s own `ClipSink` contract,
-        widened the same way.
+        voice-latency-instrumentation/plan.md`) when the caller supplies
+        them -- `capture_loop.CaptureLoop`'s own `ClipSink` contract.
 
         Returns nothing on success: the endpoint answers `{"ok": true}`
         and the recognised text lands in the adapter's transcript queue

@@ -24,10 +24,9 @@ this subproject is stdlib-only (`audio-adapter/CLAUDE.md`).
     set PYTHONPATH=src
     python tools\\record_corpus.py --corpus-dir <dir>
 
-**A custom phrase list, instead of `vocabulary.PHRASES`** (added for BL-17 Stage 3c,
-`plans/speech-rules/plan.md`'s corpus step -- the new flight-command number-word/
-state-dependent forms are rule patterns now, never entries in `vocabulary.PHRASES`, so the
-default loop above cannot reach them at all): pass `--phrases-file <path>`, one phrase per
+**A custom phrase list, instead of `vocabulary.PHRASES`** (`plans/speech-rules/plan.md`'s
+corpus step -- rule patterns are never entries in `vocabulary.PHRASES`, so the default loop
+above cannot reach them at all): pass `--phrases-file <path>`, one phrase per
 line, `#`-comments and blank lines skipped. `--list-prompts` prints every phrase that would
 be recorded (from either source) and exits -- no `--corpus-dir`, no `sox`, same way it is
 used below.
@@ -44,14 +43,8 @@ recognition are separate steps joined only by a directory of `.wav`
 files, so they need not happen on the same machine, and the microphone,
 its preamp and the headset's own response are part of what the bench is
 measuring. A corpus captured through a different microphone would score
-a signal chain that never flies.
-
-Recording on the box you fly from is still the point: the microphone, its
-preamp and the headset's own response are part of what the bench measures.
-(An earlier note here promised a fair engine comparison by benching the same
-corpus on both machines. That is gone with the Windows recognizer, removed
-2026-09-19 -- see `stt_engine.py`. Recognition now happens on the Mac
-regardless of where the audio was captured.)
+a signal chain that never flies. Recognition happens on the Mac
+regardless of where the audio was captured (`stt_engine.py`).
 
 **Space is the push-to-talk key**: press it to start the take, say the
 phrase, press it again to stop. Single keypresses, no Enter. `r` redoes
@@ -227,10 +220,10 @@ def _clip_stats(path: Path) -> tuple[float, float] | None:
 def _clip_warning(path: Path) -> str | None:
     """A human-readable problem with the take just recorded, or None.
 
-    Two checks, both learned the expensive way. The first corpus was lost
-    to clips cut mid-word, and nothing noticed until bench time -- by
-    which point the session was over and the truncations arrived looking
-    like recognition failures rather than recording ones. Checking here
+    Two checks, both learned the expensive way. Clips cut mid-word go
+    unnoticed until bench time -- by which point the session is over and
+    the truncations arrive looking like recognition failures rather than
+    recording ones (a whole corpus was lost that way). Checking here
     costs milliseconds and catches it while the speaker is still sitting
     at the keyboard.
 
@@ -405,15 +398,14 @@ def _slug(phrase: str) -> str:
 def _load_phrase_groups(phrases_file: Path | None) -> list[tuple[str, Sequence[str]]]:
     """(token, [phrasings]) pairs to record.
 
-    `vocabulary.PHRASES` by default (Stage 1's own 34-phrasing corpus). When
-    `phrases_file` is given (BL-17 Stage 3c, `plans/speech-rules/plan.md`'s
-    corpus step -- the flight commands' new number-word/state-dependent
-    forms are rule patterns now, not entries in `vocabulary.PHRASES`, so the
-    fixed-vocabulary loop below cannot reach them at all), one phrase per
+    `vocabulary.PHRASES` by default. When `phrases_file` is given
+    (`plans/speech-rules/plan.md`'s corpus step -- rule patterns are not
+    entries in `vocabulary.PHRASES`, so the fixed-vocabulary loop below
+    cannot reach them at all), one phrase per
     non-blank, non-`#`-comment line, each its own token (slugged for the
     directory name, since a free-form list has no shared grouping the way
     `vocabulary.PHRASES` does). The same wording may deliberately appear on
-    more than one line (plan.md's Stage 3c list says "turn left thirty"
+    more than one line (the plan's corpus list has "turn left thirty"
     twice -- once to say normally, once as a refusal case in a different
     aircraft state) -- a repeat's token gets a numbered suffix so the two
     takes land in different directories rather than one recording session

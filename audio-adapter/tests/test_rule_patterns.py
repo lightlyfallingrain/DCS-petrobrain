@@ -870,9 +870,9 @@ class TestLiteralFuzz:
     ("left"/"right") is part of the command's own short phrase, fuzzy
     like a literal, while a `SlotElement`'s own open-ended value (a
     number, a landmark name -- genuinely arbitrary, unlike a unit class,
-    which the module docstring's own later correction moved to the
-    closed-set/fuzzy side) stays exact -- every shipped slot type is
-    open-ended today, not by any rule tied to `SlotElement` itself."""
+    which the module docstring puts on the closed-set/fuzzy side) stays
+    exact -- because every shipped slot type is open-ended, not by any
+    rule tied to `SlotElement` itself."""
 
     _PATTERN = "turn <direction:left|right> <degrees:angle>"
 
@@ -901,10 +901,9 @@ class TestLiteralFuzz:
         assert match_pattern(elements, _words("xyzzy left two zero")) is None
 
     def test_mis_transcribed_word_set_value_now_resolves_fuzzily(self) -> None:
-        """E12's revision flips the old pin (this test used to assert
-        `None`): "lift" scores 0.75 against "left" -- clears
-        `_WORD_REPAIR_FLOOR` -- and `direction` is a closed-set directive
-        now, not an exact-only value, so it resolves to the canonical
+        """E12: "lift" scores 0.75 against "left" -- clears
+        `_WORD_REPAIR_FLOOR` -- and `direction` is a closed-set directive,
+        not an exact-only value, so it resolves to the canonical
         "left", not the mis-heard "lift" itself."""
         elements = parse_pattern(self._PATTERN)
         result = match_pattern_with_ratio(elements, _words("turn lift two zero"))
@@ -963,19 +962,14 @@ class TestLiteralFuzz:
 
     def test_slot_value_is_never_fuzzy_repaired(self) -> None:
         """Same pin, for a `SlotElement` rather than a `WordSetElement`
-        -- narrowed by `[[BL-B129]]` D3, which is a deliberate, named
-        exception, not a reopening of this test's own claim. **D3 adds
-        a small, deterministic homophone *table*
-        (`_DIGIT_WORD_HOMOPHONES`, `TestDigitWordHomophones` above),
-        never a character-ratio fallback** -- "free" used to be this
-        test's own example precisely because it scored 0.667 against
-        "three" with nothing to forgive it; D3's own table now maps
-        "free" to "three" by name (the plan's own homophone list), so
-        it is no longer a case of "not a digit at all." "degrees" is
-        not in that table and scores only 0.5 against "three" (the same
-        ballpark "free" used to sit in) -- it still fails to parse,
-        pinning that a digit run has no *general* ratio-based fallback,
-        only the one named table D3 ships."""
+        -- narrowed by D3, a deliberate, named exception, not a reopening
+        of this test's own claim. **D3 is a small, deterministic homophone
+        *table* (`_DIGIT_WORD_HOMOPHONES`, `TestDigitWordHomophones`
+        above), never a character-ratio fallback** -- the table maps
+        "free" (0.667 against "three") to "three" by name. "degrees" is
+        not in that table and scores only 0.5 against "three" -- it fails
+        to parse, pinning that a digit run has no *general* ratio-based
+        fallback, only the one named table D3 ships."""
         elements = parse_pattern("<deg:heading>")
         assert match_pattern(elements, _words("heading degrees one five")) is None
 
@@ -1154,9 +1148,8 @@ class TestDistanceSlot:
         """`vocabulary.normalize_for_match` rewrites a genuine
         `digits.digits` run to the word "point" before this slot ever
         sees the words (`plans/set-mark/plan.md` Amendment 2) -- a
-        transcript literally containing "3.5" now reads as the decimal
-        3.5, no longer the digit-by-digit concatenation "35" a former
-        version of this test pinned as a known gap."""
+        transcript literally containing "3.5" reads as the decimal 3.5,
+        not the digit-by-digit concatenation "35"."""
         assert self._parse("3.5 km") == {"d": 3500}
 
     def test_a_dotted_bearing_chain_is_not_mistaken_for_a_decimal(self) -> None:

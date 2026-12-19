@@ -2,25 +2,25 @@
 """Phrase-keyed recognition bench (testing aid, `[[BL-17]]` Stage 3c).
 
 `stt_bench.py` scores clips against `vocabulary.TOKENS` directories; the
-Stage 3c corpus is keyed by *phrase* (`<corpus-dir>/<phrase_slug>/*.wav`,
+rule corpus is keyed by *phrase* (`<corpus-dir>/<phrase_slug>/*.wav`,
 `record_corpus.py --phrases-file`). This scores each clip end to end the way
 the adapter does -- whisper with a prompt, then `command_matcher.
 match_transcript` with the real pushed rules -- against what the phrase
 itself (slug, underscores to spaces) matches. Outcome per clip: `ok`,
 `miss` (no token -> "say again"), `WRONG` (a different token or slots).
 
-Prompts compared: `A_full` (today's `to_prompt` with every rule word),
+Prompts compared: `A_full` (`to_prompt` with every rule word),
 `B_flight_first` (flight-category rule words first), `C_flight_only`
 (out-of-state words removed). Results:
 `research/2026-11-18-state-hint-bench.md`. `D_tiered` is the shipped
-first-pass prompt (`[[BL-B175]]`: `whisper_prompt.fit_prompt`, no spelling
+first-pass prompt (`whisper_prompt.fit_prompt`, no spelling
 alphabet); `--two-pass` adds `D_two_pass`, `D_tiered` followed by the
 targeted second pass exactly as `/transcribe` runs it (`second_pass.py`).
 Results: `research/2026-12-18-tiered-prompt-bench.md`.
 
 The rules JSON is `[[id, patterns, category], ...]` as body-layer pushes it
 (`RuleSet.ids_and_pattern_lists()`, `patterns` a list of strings per rule,
-`[[BL-17]]` D25); dump it from `body-layer/`:
+D25); dump it from `body-layer/`:
 
     PYTHONPATH=src:../world-model/src .venv/bin/python -c "import json; \
     from pathlib import Path; from belief.contacts import ContactStore; \

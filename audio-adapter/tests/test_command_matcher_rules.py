@@ -1,7 +1,7 @@
 """`command_matcher.match_transcript`'s rule branch (`plans/speech-rules/
 plan.md` D8) -- with no rules pushed, the whole existing matcher suite
-(`test_command_matcher.py`) passes unchanged, which is Stage 1b's own
-acceptance test for "the adapter behaves exactly as today." These tests
+(`test_command_matcher.py`) passes unchanged -- the acceptance test for
+"no rules, no change." These tests
 cover the rule branch itself: a match, ambiguity between two rules, and
 the widened verb-anchor set."""
 
@@ -31,9 +31,9 @@ _TURN_RULE = _rule(
 
 
 def test_no_rules_behaves_exactly_as_before() -> None:
-    """`turn_heading_relative` is no longer a `PHRASES` entry -- with no
-    rules pushed (`rules=None`), "turn" never anchors at all, pinning
-    Stage 1b's own acceptance test from this side too."""
+    """`turn_heading_relative` is not a `PHRASES` entry -- with no rules
+    pushed (`rules=None`), "turn" never anchors at all, pinning the "no
+    rules, no change" acceptance test from this side too."""
     result = match_transcript("turn left two zero")
     assert result.token is None
     assert result.verb_anchored is False
@@ -99,11 +99,9 @@ def test_mis_transcribed_literal_still_resolves_the_rule() -> None:
 
 
 def test_mis_transcribed_word_set_value_now_resolves_the_rule() -> None:
-    """E12's revision (user direction, 2026-11-17) flips the old pin
-    this test used to be (`test_word_set_value_mis_transcription_does_
-    not_resolve_the_rule`): "lift" scores 0.75 against "left" and
-    `direction` is a closed-set directive now, not an exact-only value,
-    so it resolves cleanly to "left" -- same 0.875 overall ratio as the
+    """E12 (user direction): "lift" scores 0.75 against "left" and
+    `direction` is a closed-set directive, not an exact-only value, so it
+    resolves cleanly to "left" -- same 0.875 overall ratio as the
     mis-transcribed-literal case above, by the same averaging, and
     `ambiguous=False` since "lift" is not close to "right" at all."""
     result = match_transcript("turn lift two zero", rules=(_TURN_RULE,))
@@ -159,9 +157,9 @@ def test_rule_and_legacy_near_tie_is_ambiguous() -> None:
 
 def test_rule_wins_outright_when_no_legacy_phrase_resolves() -> None:
     """A rule match with nothing competing from the legacy pipeline
-    (the ordinary case for every rule today, since D9's own collision
-    check disables any rule that would otherwise tie with legacy) is
-    unambiguous, exactly as Stage 1b/2 shipped it."""
+    (the ordinary case for every rule, since D9's own collision check
+    disables any rule that would otherwise tie with legacy) is
+    unambiguous."""
     result = match_transcript("turn left two zero", rules=(_TURN_RULE,))
     assert result.ambiguous is False
     assert result.token == "turn_heading_relative"
@@ -233,11 +231,9 @@ class TestDigitHomophoneFillerConflict:
     ever saw it, making D3's own bench-measured fix a no-op for the one
     case it was built for."""
 
-    # `[[BL-B129]]` D6: the real shipped pattern string, now that
-    # "heading" is a literal in the pattern rather than a hidden anchor
-    # inside the slot's own `consume` -- a bare `"<heading_deg:heading>"`
-    # pattern never matches "heading to seven zero" at all any more
-    # (the slot itself no longer consumes the word "heading").
+    # The real shipped pattern string: "heading" is a literal in the
+    # pattern, not consumed by the slot, so a bare `"<heading_deg:heading>"`
+    # pattern never matches "heading to seven zero" at all.
     _HEADING_RULE = _rule(
         "turn_heading", "<verb:turn|fly> heading <heading_deg:heading>"
     )

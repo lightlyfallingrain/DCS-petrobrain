@@ -1,10 +1,9 @@
 """`--clip-log DIR` -- keep every recognised clip and what was heard in it
-(`[[BL-B175]]` part D, testing aid, user 2026-12-17: *"measure AND add to
-speech logging so that we get data when I fly missions"*).
+(testing aid, user: *"measure AND add to speech logging so that we get
+data when I fly missions"*).
 
-Before this, a PTT clip was transcribed and thrown away: body-layer's
-`--speech-log` kept the text, so a flown sortie could not be re-benched
-against another prompt. Each run gets its own `clips-<stamp>/` directory
+Body-layer's `--speech-log` keeps only the text; the audio is what lets a
+flown sortie be re-benched against another prompt. Each run gets its own `clips-<stamp>/` directory
 holding one WAV per `POST /transcribe` and `clips.jsonl`, one row per clip:
 the WAV file, the transcript, the match, and the whisper prompt it was
 decoded with (text, token count, words the fitter left out, words whisper

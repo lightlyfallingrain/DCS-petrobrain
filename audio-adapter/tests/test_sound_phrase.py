@@ -128,7 +128,7 @@ class TestTies:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """U2: "which one?" -- each alternative names its word. No two
-        shipped templates tie this way today, so the table is made up."""
+        shipped templates tie this way, so the table is made up."""
         monkeypatch.setattr(
             command_matcher,
             "_sound_templates_cache",
