@@ -1,7 +1,6 @@
 """`describe_position`: structured position understanding over the store.
 
-Four rules define what "position understanding" means at this stage (see
-`plans/m5-first-persistent-model/plan.md`'s `describe_position` contract):
+Four rules define what "position understanding" means:
 
 1. Every geographic claim carries its provenance and its positional
    uncertainty, side by side -- never collapsed into one undocumented fact.
@@ -14,49 +13,34 @@ Four rules define what "position understanding" means at this stage (see
 Input is always DCS-native `(x, z)`; lat/lon callers go through
 `dcs_coords.wgs84_to_dcs` before calling this function.
 
-**M5 Stage 3 status**: `nearest_road` (the DCS-sourced roadnet layer) has
-been wired in since Stage 2 -- it answers from `.routes`-derived `road`
+**Layer fields.** `nearest_road` answers from `.routes`-derived `road`
 features (`provenance["geometry"] == "dcs"`) when a build supplied
-`routes_path`, and is otherwise absent, same as any other
-feature-not-in-store case. `elevation` and `surface_type` needed no code
-change here to go live: both already read through `store.reader.sample_grid`
-(bilinear for `"elevation"`, nearest-cell for `"surface_type"`), which
-returns `None` whenever no `grid`/`grid_sample` rows exist -- so they were
-`None` at Stage 1/2 purely because `build.ingest_probe` had never run, not
-because of a special case here. Once a build supplies `probe_output_path`
-(Stage 3), the same code path answers real values. `elevation.external_m`/
-`delta_m` stay `None` always -- the SRTM comparison is metadata-only grid
-stats (`grid.stats_json`), not a per-point lookup this function performs;
-see `build.ingest_probe`'s module docstring.
+`routes_path`, and is otherwise absent. `nearest_junction` answers from
+`kind="junction"` rows (`build.ingest_junctions`, run whenever the roadnet
+stage ran) -- see `roadnet.junctions`'s module docstring for what `degree`/
+`connecting_road_ids` mean. `elevation` and `surface_type` read through
+`store.reader.sample_grid` (bilinear for `"elevation"`, nearest-cell for
+`"surface_type"`), which returns `None` whenever no `grid`/`grid_sample`
+rows exist. `elevation.external_m`/`delta_m` stay `None` always -- the SRTM
+comparison is metadata-only grid stats (`grid.stats_json`), not a per-point
+lookup this function performs; see `build.ingest_probe`'s module docstring.
+`elevation.source`/`surface_type.provenance` read the store's actual
+`grid.provenance` (`store.reader.grid_provenance`): `"srtm"`
+(`build.ingest_srtm`) or `"dcs_probe"` (`build.ingest_probe`), so the two
+never collapse into one undifferentiated label; `"unavailable"` when no grid
+of that kind has been built.
 
-**M6 status**: `nearby_ridges`/`nearby_valleys` answer from the same
-`nearest_feature` machinery as `nearest_road`/`nearest_water`, restricted to
-`kind="ridge"`/`"valley"` rows -- present only once a build's probe grid has
-run `build.ingest_terrain` (see `build/pipeline.py`), `None` otherwise, same
-absence-as-absence rule as every other field here. **Both being `None` at a
-position that does have a probe-grid-derived terrain layer built is itself a
-fact, not missing data**: it means the classifier found no ridge or valley
-component near enough to report, i.e. the terrain there is comparatively
-flat -- callers should not treat a `None`/`None` pair as "terrain semantics
-unavailable" the way they would for a layer that was never built at all.
+**Ridges and valleys.** `nearby_ridges`/`nearby_valleys` answer from the
+same `nearest_feature` machinery, restricted to `kind="ridge"`/`"valley"`
+rows -- present only once a build has run `build.ingest_terrain` (see
+`build/pipeline.py`), `None` otherwise. **Both being `None` at a position
+that does have a terrain layer built is itself a fact, not missing data**:
+no ridge or valley component lies near enough to report, i.e. the terrain
+there is comparatively flat -- callers should not treat a `None`/`None` pair
+as "terrain semantics unavailable" the way they would for a layer that was
+never built at all.
 
-**M10 status**: `nearest_junction` answers from the same `nearest_feature`
-machinery, restricted to `kind="junction"` rows -- present only once a
-build's roadnet stage has run `build.ingest_junctions` (see
-`build/pipeline.py`), `None` otherwise, same absence-as-absence rule. See
-`roadnet.junctions`'s module docstring for what `degree`/
-`connecting_road_ids` mean and the arm-counting rule behind them.
-
-**M7 Stage 2 status**: `elevation.source`/`surface_type.provenance` read the
-store's actual `grid.provenance` (`store.reader.grid_provenance`) instead of
-a hardcoded `"dcs"` -- a build's `elevation` grid can now come from either
-`"srtm"` (M7's primary full-theatre source, `build.ingest_srtm`) or
-`"dcs_probe"` (the live-mission probe, `build.ingest_probe`), and this field
-is exactly what keeps that distinction from silently collapsing into one
-undifferentiated label. `"unavailable"` when no grid of that kind has been
-built at all, same absence-as-absence rule as every other field.
-
-**M8 status**: `describe_position` accepts an optional `probe_db_path` --
+**Probe store.** `describe_position` accepts an optional `probe_db_path` --
 the region's `-probe.sqlite` sibling (`probe_store.paths.probe_store_path`).
 When given and present, the probe store is `ATTACH`ed on `conn` under the
 alias `"probe"` for the duration of this call (never the base store's own
@@ -65,15 +49,12 @@ returning), and `elevation`/`surface_type` try the probe store's
 nearest-cell `probe_store.reader.sample_probe_grid` *before* falling back to
 the base store's `sample_grid`. `elevation.source`/`surface_type.provenance`
 report `"probe"` when the probe store answered, so a caller can always tell
-which of the two stores produced a value -- this is the "report which store
-answered" requirement from `plans/m8-incremental-store/plan.md`. The new
-`coverage` field on both carries that chunk's tri-state
-`probe_store.models.ChunkStatus` value, or `"no_probe_store"` when
-`probe_db_path` is omitted or absent -- distinguishing "nobody has probed
-this chunk yet" from "this build has no probe store at all". Every other
-field is untouched, and behaviour is byte-for-byte identical to before M8
-whenever `probe_db_path` is `None` -- the plan's "degrades to today's exact
-behaviour when the probe store is absent" requirement.
+which of the two stores produced a value. The `coverage` field on both
+carries that chunk's tri-state `probe_store.models.ChunkStatus` value, or
+`"no_probe_store"` when `probe_db_path` is omitted or absent --
+distinguishing "nobody has probed this chunk yet" from "this build has no
+probe store at all". Every other field is untouched, and behaviour is
+identical to a base-only call whenever `probe_db_path` is `None`.
 
 Before trusting anything read from the `ATTACH`ed connection, this function
 runs both `probe_store.schema.check_probe_schema_version` *and*
@@ -82,51 +63,43 @@ recorded `theatre`/`chunk_size_m`/`probe_spacing_m`/`base_schema_version`
 meta against `theatre` and the live base store's actual schema version.
 Without this second check, a probe store built for a *different* theatre
 (or a stale chunk lattice) would silently answer as if it were the correct
-one -- exactly the "opening a mismatched pair must fail loudly" risk the
-plan's "Risks & Unknowns" calls out as the main new risk the two-store
-split introduces. Either check failing is treated identically: `DETACH`
-and fall back to base-only, never propagate the error up to
-`describe_position`'s own caller.
+one; a mismatched pair must fail loudly. Either check failing is treated
+identically: `DETACH` and fall back to base-only, never propagate the error
+up to `describe_position`'s own caller.
 
-**osm-landcover-optimization status (Design D6)**: `nearest_road_osm` is
-**removed** -- it had zero consumers, and an always-`None` field would read
-under rule 3 as "no OSM road nearby" rather than the truth, "this layer does
-not exist by design" (OSM roads are dropped from ingest entirely; see
-`build.ingest_osm`'s module docstring). `nearest_settlement`/`nearest_water`
-are unchanged fields and queries -- they now only ever answer from the new
-classifier's narrower `settlement`/`water` kinds (built-up/place polygons;
-river/lake/reservoir geometry), so no code here changed, only what the
-underlying rows mean. `inside_settlement`'s *query* is unchanged
-(`store.reader.containing_polygons`, holes honoured as before) but it now
-picks among multiple containing polygons with an explicit tie-break
-(`_preferred_settlement`): prefer a named polygon, then the smallest
-`area_m2` -- e.g. a small named village nested inside a larger unnamed
-built-up sprawl polygon answers with the village. `SettlementInfo`/
-`WaterInfo`/`NamedPlaceInfo` gain a `subtype` field carrying the narrower
-classification through (`built_up`/`city`/`town`/`village`;
-`river`/`lake`/`reservoir`/`river_area`; `peak`/`dam`/a place value/`None`
-for DCS-native towns). Two new fields:
+**OSM fields.** There is no OSM road field: OSM roads are not ingested
+(`build.ingest_osm`'s module docstring), and an always-`None` field would
+read under rule 3 as "no OSM road nearby" rather than the truth.
+`nearest_settlement`/`nearest_water` answer from the classifier's
+`settlement`/`water` kinds (built-up/place polygons; river/lake/reservoir
+geometry). `inside_settlement` (`store.reader.containing_polygons`, holes
+honoured) picks among multiple containing polygons with an explicit
+tie-break (`_preferred_settlement`): prefer a named polygon, then the
+smallest `area_m2` -- e.g. a small named village nested inside a larger
+unnamed built-up sprawl polygon answers with the village.
+`SettlementInfo`/`WaterInfo`/`NamedPlaceInfo` carry a `subtype` field
+(`built_up`/`city`/`town`/`village`; `river`/`lake`/`reservoir`/
+`river_area`; `peak`/`dam`/a place value/`None` for DCS-native towns).
 
 - `nearest_coastline`: the nearest `kind="coastline"` line (same 30 km
   default radius every other `nearest_feature` field uses), plus which side
   of it `(x, z)` falls on (`"sea"` or `"land"`) via
-  `geometry.signed_side_of_polyline` -- see that function's docstring and
-  Design D5 for the DCS axis-flip sign convention. **Unreliable within
+  `geometry.signed_side_of_polyline` -- see that function's docstring for
+  the DCS axis-flip sign convention. **Unreliable within
   `position_uncertainty_m` of the line** -- callers should hedge near the
-  coast, not treat `side` as exact there (Design D5's coastline risk note).
+  coast, not treat `side` as exact there.
 - `inside_landcover`: the smallest-area polygon (`inner_rings` holes
   honoured, same as `inside_settlement`) among `landcover` and `settlement`
   rows that carry a `landcover_class` tag, containing `(x, z)`. **`None`
   means "no mapped landcover (open ground or simply unmapped)", never
   "confirmed open ground" and never "this layer does not exist"** -- the
-  same M6 ridge/valley-style honesty note applies here: a store with real
+  same honesty note as ridges/valleys: a store with real
   `landcover`/`settlement` rows built and still answering `None` at some
   position is a real, meaningful answer (nothing OSM mapped there), not
   missing data.
 
-`query.search.PLACE_KINDS` is untouched -- peaks and dams are `named_place`
-rows like any DCS town, so `find_place_by_name` already finds them with no
-code change.
+`query.search.PLACE_KINDS` covers peaks and dams: they are `named_place`
+rows like any DCS town, so `find_place_by_name` finds them.
 """
 
 import sqlite3
@@ -158,9 +131,8 @@ _NO_PROBE_STORE = "no_probe_store"
 
 _DEFAULT_NAMED_PLACES_RADIUS_M = 5000.0
 _DEFAULT_NAVAIDS_RADIUS_M = 15000.0
-_DEFAULT_SURFACE_SPACING_M = 500.0  # M5's chosen grid spacing, used only as
-# a fallback label before Stage 3 has built a grid to read the real value
-# from.
+_DEFAULT_SURFACE_SPACING_M = 500.0  # The default grid spacing, used only as
+# a fallback label when no grid has been built to read the real value from.
 
 _SURFACE_TYPE_LABELS: dict[int, str] = {
     1: "LAND",
@@ -191,9 +163,7 @@ class SurfaceTypeInfo:
 
 @dataclass(frozen=True)
 class RoadInfo:
-    """`bearing_deg` (Revision 3 Stage 4, `plans/terrain-feature-probing/
-    plan.md`, closing `body-layer/BACKLOG.md`'s `BL-B14` world-model half)
-    is the compass bearing *from the feature's closest point to `(x, z)`*
+    """`bearing_deg` is the compass bearing *from the feature's closest point to `(x, z)`*
     -- the direction a pilot would need to look from the road to find the
     position being described, not the road's own `orientation_deg` axis.
     `None` when the closest point coincides with `(x, z)` (distance 0 --
@@ -212,10 +182,10 @@ class RoadInfo:
 
 @dataclass(frozen=True)
 class SettlementInfo:
-    """`subtype` (osm-landcover-optimization) is `"built_up"` for an
-    unnamed built-up `landuse` polygon, or `"city"`/`"town"`/`"village"` for
-    a named place-area polygon -- see `build.ingest_osm`'s D2 "Areas" rules
-    2-3. `area_m2` (landmark-words-no-names) is the same `tags["area_m2"]`
+    """`subtype` is `"built_up"` for an unnamed built-up `landuse` polygon,
+    or `"city"`/`"town"`/`"village"` for a named place-area polygon -- see
+    `build.ingest_osm._classify_area` rules 2-3. `area_m2` is the same
+    `tags["area_m2"]`
     `_preferred_settlement` already reads for its tie-break, surfaced here
     so a caller without subtype-based size evidence (`"built_up"`, or an
     unrecognised/missing subtype) can still size the settlement; `None` if
@@ -233,10 +203,10 @@ class SettlementInfo:
 
 @dataclass(frozen=True)
 class WaterInfo:
-    """`subtype` (osm-landcover-optimization) is `"river"` (a line) or
-    `"lake"`/`"reservoir"`/`"river_area"` (a polygon) -- see `build.
-    ingest_osm`'s D2 "Areas" rule 1 and "Lines" section. `bearing_deg`
-    (Stage 4) -- see `RoadInfo`'s docstring for the convention."""
+    """`subtype` is `"river"` (a line) or `"lake"`/`"reservoir"`/
+    `"river_area"` (a polygon) -- see `build.ingest_osm._classify_area`
+    rule 1 and `_classify_line`. `bearing_deg` -- see `RoadInfo`'s docstring
+    for the convention."""
 
     name: str | None
     distance_m: float
@@ -262,9 +232,8 @@ class NamedPlaceInfo:
 
 @dataclass(frozen=True)
 class CoastlineInfo:
-    """The nearest coastline line's structured facts (osm-landcover-
-    optimization, Design D6). `side` is `"sea"` or `"land"` -- see the
-    module docstring's status note and `geometry.signed_side_of_polyline`
+    """The nearest coastline line's structured facts. `side` is `"sea"` or
+    `"land"` -- see the module docstring's OSM fields note and `geometry.signed_side_of_polyline`
     for the sign convention; unreliable within `position_uncertainty_m` of
     the line itself."""
 
@@ -278,9 +247,9 @@ class CoastlineInfo:
 @dataclass(frozen=True)
 class LandcoverInfo:
     """The smallest-area `landcover`/built-up-`settlement` polygon
-    containing `(x, z)` (osm-landcover-optimization, Design D6). `None` on
-    `PositionDescription.inside_landcover` means "no mapped landcover" --
-    see the module docstring's status note before treating that as
+    containing `(x, z)`. `None` on `PositionDescription.inside_landcover`
+    means "no mapped landcover" -- see the module docstring's OSM fields
+    note before treating that as
     "confirmed open ground" or "layer absent"."""
 
     landcover_class: str
@@ -324,7 +293,7 @@ class NavaidInfo:
 
 @dataclass(frozen=True)
 class TerrainLineInfo:
-    """A nearest ridge/valley line's structured facts (M6). `orientation_deg`
+    """A nearest ridge/valley line's structured facts. `orientation_deg`
     and `elevation_range_m` come straight from the feature's `tags_json`
     (`terrain.features.to_stored_features`); `elevation_range_m` is `None`
     only if an older/foreign store row lacks the tag, never a fabricated
@@ -332,10 +301,10 @@ class TerrainLineInfo:
 
     `PositionDescription.nearby_ridges`/`nearby_valleys` being `None` at a
     position with a built terrain layer means "no notable relief found
-    nearby" (flat), not "data unavailable" -- see the module docstring's M6
-    status note. `bearing_deg` (Stage 4) -- see `RoadInfo`'s docstring for
+    nearby" (flat), not "data unavailable" -- see the module docstring's
+    ridges and valleys note. `bearing_deg` -- see `RoadInfo`'s docstring for
     the convention; this is what `body-layer`'s `belief.enrichment.
-    terrain_divide_qualifier` and Decision 3's dominance rule build on."""
+    terrain_divide_qualifier` and its dominance rule build on."""
 
     distance_m: float
     orientation_deg: float | None
@@ -375,7 +344,7 @@ class PositionDescription:
     lat: float
     lon: float
     #: MGRS grid reference, 1 m, as the DCS F10 map shows it
-    #: (`dcs_coords.mgrs`, 2026-12-07). `None` outside the UTM range.
+    #: (`dcs_coords.mgrs`). `None` outside the UTM range.
     mgrs: str | None
     elevation: ElevationInfo
     surface_type: SurfaceTypeInfo
@@ -412,8 +381,8 @@ def _bearing_from_feature(
     `(x, z)`, `store.reader.closest_point_on_feature`) to `(x, z)` -- `None`
     when `distance_m` is zero, since a zero-distance closest point
     coincides with `(x, z)` itself and `geometry.bearing_deg` has no
-    direction to report for `a == b` (Stage 4, see `RoadInfo`'s docstring
-    for the convention)."""
+    direction to report for `a == b` (see `RoadInfo`'s docstring for the
+    convention)."""
     if distance_m == 0.0:
         return None
     closest = closest_point_on_feature(x, z, feature)
@@ -454,7 +423,7 @@ def _settlement_info(
 
 
 def _preferred_settlement(candidates: list[StoredFeature]) -> StoredFeature | None:
-    """`inside_settlement`'s tie-break rule (Design D6): among every
+    """`inside_settlement`'s tie-break rule: among every
     `settlement` polygon containing the point, prefer a named one, then the
     smallest `area_m2` -- e.g. a small named village polygon nested inside a
     larger unnamed built-up sprawl polygon should answer with the village,
@@ -488,7 +457,7 @@ def _coastline_info(
         return None
     feature, distance = match
     side_value = signed_side_of_polyline((x, z), feature.geometry)
-    # D5: the point is to the geographic left (land) when cross_dcs < 0.
+    # The point is to the geographic left (land) when cross_dcs < 0.
     side = "land" if side_value < 0 else "sea"
     return CoastlineInfo(
         distance_m=distance,
@@ -584,8 +553,8 @@ def describe_position(
 ) -> PositionDescription:
     """Answer structured position understanding for DCS-native `(x, z)` in
     `theatre`, from whatever the store at `conn` has built. See the module
-    docstring for the four honesty rules and Stage 1's known-absent fields,
-    and the M8 status note for `probe_db_path`'s probe-then-base fallback."""
+    docstring for the four honesty rules and absent fields, and the probe
+    store note for `probe_db_path`'s probe-then-base fallback."""
     lat, lon = dcs_to_wgs84(theatre, x, z)
 
     probe_attached = False
