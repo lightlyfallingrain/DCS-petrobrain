@@ -127,7 +127,7 @@ class SurfaceGrid:
     use nearest-cell lookup, never interpolation -- the value is categorical,
     and interpolating an enum is a category error.
 
-    `provenance` is always `"dcs_probe"` in practice as of M7 -- SRTM has no
+    `provenance` is always `"dcs_probe"` in practice -- SRTM has no
     surface-classification data, so `surface_type` grids have exactly one
     real source -- but the field is still required (not hardcoded) so a
     future second source can't silently collapse into this one without a

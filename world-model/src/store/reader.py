@@ -482,8 +482,7 @@ def load_full_grid(conn: sqlite3.Connection, grid_kind: str) -> ElevationGrid | 
 
     Unlike `sample_grid` (single interpolated point lookup), this reads
     every stored `grid_sample` row for the grid in one query -- for
-    whole-grid analysis (`terrain.curvature`'s discrete-Laplacian
-    classification, M6) rather than per-point queries. Missing cells stay
+    whole-grid analysis rather than per-point queries. Missing cells stay
     `None`, matching `ElevationGrid.samples`' documented shape for a
     partial/sparse grid.
     """

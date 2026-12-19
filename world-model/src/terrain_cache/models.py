@@ -10,14 +10,12 @@ all -- "any mismatch -> full rebuild, never partial reuse", unchanged from
 read straight off the `meta` table's own `build_complete` row by
 `reader.is_build_complete` -- conflating the two would let an identity
 match on an interrupted cache look like permission for the OSM-cache-style
-whole-pass fast path, which is exactly the failure this plan's cache
-design exists to rule out.
+whole-pass fast path, which would serve an incomplete cache as complete.
 """
 
 from dataclasses import dataclass
 
-# Every field checked before treating a cache as identity-matching (see
-# `plans/landform-geomorphons/plan.md`'s "The cache" section). Deliberately
+# Every field checked before treating a cache as identity-matching. Deliberately
 # **excludes** `built_at` (diagnostics only, never part of the match) --
 # same convention as `osm_cache.models._INVALIDATION_KEY_FIELDS`.
 _INVALIDATION_KEY_FIELDS = (
@@ -52,8 +50,7 @@ class TerrainCacheMeta:
     `lookup_cells`/`flat_deg`, the lattice `spacing_m`/`margin_cells`,
     mask closing, thinning's junction-walk `max_turn_cos`/
     `min_line_length_cells`, Chaikin `chaikin_iterations`, the relief gate
-    `min_relief_m` and decimation's `decimation_tolerance_fraction` --
-    `fix/landform-relief-gate`)."""
+    `min_relief_m` and decimation's `decimation_tolerance_fraction`)."""
 
     dem_identity: str
     extractor_version: int

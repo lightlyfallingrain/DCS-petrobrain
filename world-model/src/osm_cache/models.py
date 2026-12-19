@@ -9,9 +9,8 @@ invalidation key.
 
 from dataclasses import dataclass
 
-# Every field the pipeline checks before treating a cache as usable (see
-# `plans/osm-classified-cache/plan.md`'s "Cache identity / invalidation key"
-# table). Deliberately **excludes** `built_at` -- that field records when
+# Every field the pipeline checks before treating a cache as usable.
+# Deliberately **excludes** `built_at` -- that field records when
 # the cache was populated, for diagnostics only, and is never part of the
 # match. Any mismatch on any of these is a full cache miss, never a partial
 # reuse.

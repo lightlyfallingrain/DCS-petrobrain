@@ -1,8 +1,7 @@
 """Persistent spatial store: one SQLite file per theatre-region.
 
-M5 decision (see `plans/m5-first-persistent-model/plan.md` "Key decision:
-spatial storage" for the full rationale and rejected alternatives --
-PostGIS, SpatiaLite, GeoPackage, FlatGeobuf/GeoParquet):
+Storage choice (PostGIS, SpatiaLite, GeoPackage and FlatGeobuf/GeoParquet
+were rejected):
 
 - **stdlib `sqlite3`, no new dependency.** DCS x/z is a metric projected
   plane, so the spatial predicates this project needs (point-to-point and

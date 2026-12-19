@@ -1,9 +1,8 @@
-"""The theatre-anchored chunk lattice (M8).
+"""The theatre-anchored chunk lattice.
 
 Pure functions only -- no SQL, no I/O. This is the coordinate system the
 probe store (`probe_store/`) uses to key its `chunk_coverage` and `feature`
-rows, and the one piece M8's design doc calls out as "most worth exhaustive
-unit tests" since everything else (coverage keys, grid/chunk alignment,
+rows -- the piece most worth exhaustive unit tests, since everything else (coverage keys, grid/chunk alignment,
 `add_probe_chunk`'s window assembly) depends on it being right.
 
 **Anchored at the DCS x/z origin, not a region's corner.** `chunk_ix =
@@ -17,8 +16,7 @@ region definition. Python's `//` floors correctly for negative operands,
 which matters here since Syria's DCS coordinates are negative on both axes
 in its western/southern reaches.
 
-`CHUNK_SIZE_M` (5,000 m, locked -- see `plans/m8-incremental-store/plan.md`
-"Locked parameters") must stay an integer multiple of the probe store's
+`CHUNK_SIZE_M` (5,000 m, locked) must stay an integer multiple of the probe store's
 `PROBE_SPACING_M` (100 m) so every chunk edge lands exactly on a probe grid
 cell boundary -- `probe_store.schema` asserts this relationship at import
 time rather than assuming it, since chunks.py itself has no reason to know

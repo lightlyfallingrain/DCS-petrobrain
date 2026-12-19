@@ -8,17 +8,15 @@ SRTM1 (1 arc-second, 3601x3601, ~30m) and SRTM3 (3 arc-second, 1201x1201,
 starting at the tile's north-west corner, with `-32768` marking a data void
 -- they differ only in grid resolution. `SrtmTile.from_file` derives the
 grid size from the file's byte length rather than hardcoding either, so it
-parses whichever resolution it's given. M4's actual tile (Stage 2,
-`data/raw/dem/N39E036.hgt`) is SRTM3 (1201x1201, 2,884,802 bytes) -- the
-user fetched 3 arc-second from viewfinderpanoramas.org, not the 1
-arc-second the recon note anticipated; this module's dynamic sizing meant
-no code change was needed to accommodate that. Parsed with stdlib
+parses whichever resolution it's given (the staged tiles, e.g.
+`data/raw/dem/N39E036.hgt`, are SRTM3, 1201x1201, 2,884,802 bytes).
+Parsed with stdlib
 `array` only -- no GDAL/rasterio dependency, per the recon note's Finding 12
 recommendation.
 
 Source: `viewfinderpanoramas.org` no-login mirror (recon Finding 10) -- a
 third-party-processed SRTM derivative, not the raw NASA product; see the
-module docstring in `elevation/__init__.py` and the M4 research note for
+module docstring in `elevation/__init__.py` and the recon note for
 provenance.
 """
 
@@ -153,7 +151,7 @@ def select_tile(tiles: list[SrtmTile], lat: float, lon: float) -> SrtmTile | Non
 
     A full theatre needs many `.hgt` tiles (each a fixed 1x1 degree by
     format), so any full-theatre elevation grid or multi-location
-    validation report (M7 Stage 2) must pick the right tile per point
+    validation report must pick the right tile per point
     rather than assume one shared tile/origin -- SRTM's native 1-degree
     tile registration doesn't line up with a DCS-metre grid's regular
     spacing. Linear scan is fine here: real tile lists are at most a few

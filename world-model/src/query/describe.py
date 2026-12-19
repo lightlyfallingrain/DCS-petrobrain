@@ -317,7 +317,7 @@ class TerrainLineInfo:
 
 @dataclass(frozen=True)
 class JunctionInfo:
-    """A nearest road-junction's structured facts (M10). `degree` and
+    """A nearest road-junction's structured facts. `degree` and
     `connecting_road_ids` come straight from the feature's `tags_json`
     (`roadnet.junctions.to_stored_features`) -- see that module's docstring
     for the arm-counting rule that produces `degree`."""

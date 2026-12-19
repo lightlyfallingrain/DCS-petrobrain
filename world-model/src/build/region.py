@@ -50,8 +50,7 @@ class RegionDefinition:
         centre_z: float,
         half_extent_m: float,
     ) -> "RegionDefinition":
-        """Convenience constructor for the equal-extents (square) case --
-        every region before M7's `syria-full`."""
+        """Convenience constructor for the equal-extents (square) case."""
         return cls(
             theatre=theatre,
             name=name,
