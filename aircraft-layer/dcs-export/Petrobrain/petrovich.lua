@@ -1,7 +1,6 @@
 --[[
 Petrobrain / petrovich -- Petrovich's own HelperAI classification feed
-and his AI-Wheel *search* state/effector (BL-6). `AC-B12`
-(`plans/ac-b12-export-modules/plan.md`): one of the `dofile`-loaded
+and his AI-Wheel *search* state/effector. One of the `dofile`-loaded
 module chunks `Export.lua` (the loader) composes. Depends only on `core`
 (loaded first) -- `WHEEL_MENU_BUTTON`/`WHEEL_CENTER_BUTTON` are read from
 there (shared with `ai_pilot_wheel.lua`, same physical device, per
@@ -16,8 +15,7 @@ local M = {}
 -- indicators_list-grepped.lua.
 local HELPERAI_DEVICE_ID = 6
 
--- BL-6 (plans/bl6-commands-inspect-adapt/plan.md): Petrovich's AI-Wheel
--- state indicator, confirmed live per
+-- Petrovich's AI-Wheel state indicator, confirmed live per
 -- aircraft-layer/research/2026-09-11-SUMMARY-petrovich-control.md.
 local WHEEL_INDICATOR_ID = 10
 
@@ -99,9 +97,8 @@ local function handle_petrovich_search_command(data, t)
     end
 end
 
--- The old inline `pending_release_t` check from `LuaExportAfterNextFrame`,
--- called every frame (not gated by the 5 Hz export throttle), same
--- placement as the single-file version.
+-- The per-frame release of a held search-wheel press, called every frame
+-- (not gated by the 5 Hz export throttle).
 local function release_pending_search(t)
     if pending_release_t ~= nil and t >= pending_release_t then
         safe_call(function()
@@ -141,8 +138,8 @@ local function push_indication(t, raw)
     end
 end
 
--- Petrovich AI-Wheel state poll (BL-6), same throttle/socket/
--- pcall-guard/one-shot-dump mechanism as the HelperAI poll above.
+-- Petrovich AI-Wheel state poll, same throttle/socket/pcall-guard/
+-- one-shot-dump mechanism as the HelperAI poll above.
 local function push_wheel_state(t)
     if client == nil then
         return

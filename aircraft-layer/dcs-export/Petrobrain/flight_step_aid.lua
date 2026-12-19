@@ -1,13 +1,11 @@
 --[[
-Petrobrain / flight_step_aid -- BL-B154 Stage 0 (`plans/flight-law-one-law/
-plan.md`, section 7, card item (b) and (c)): a testing aid, not normal-
-flight behaviour. Video game add-on context: the simulated Mi-24P in DCS
-World; nothing here controls real hardware.
+Petrobrain / flight_step_aid -- a testing aid, not normal-flight
+behaviour. Video game add-on context: the simulated Mi-24P in DCS World;
+nothing here controls real hardware.
 
-Written steps on all four controls, so the measurement flight can read
+Written steps on all four controls, so a measurement flight can read
 each control's first effect and the delay from the written command to the
-cockpit and to the acceleration. The pattern is the collective-step
-calibration's (`flight_control.lua`, `law_collective_step_cal`, U40(b)):
+cockpit and to the acceleration:
 
 - **Armed by a one-shot flag file**, `Scripts\aircraft_layer_written_step.
   flag`, read at load and spent by renaming it to `.flag.used`; if the
@@ -24,10 +22,10 @@ calibration's (`flight_control.lua`, `law_collective_step_cal`, U40(b)):
   settling those only restart the settle clock.
 
 The step is added to the written command after the law's output stage, in
-the command domain, so whichever law flies keeps flying underneath and
-does not know about it; the trace carries the step beside the written
-command and the cockpit position. Literals, not profile values: nothing
-in normal flight reads them.
+the command domain, so the law keeps flying underneath and does not know
+about it; the trace carries the step beside the written command and the
+cockpit position. Literals, not profile values: nothing in normal flight
+reads them.
 --]]
 
 local M = {}
