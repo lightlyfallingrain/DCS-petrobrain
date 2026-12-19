@@ -1,6 +1,5 @@
 """Tests for `progress.format_progress`/`ThrottledProgress`/`Heartbeat` --
-the shared mechanism every build stage's progress logging is migrated onto
-(see `plans/osm-landcover-optimization/progress-logging.md`).
+the shared mechanism every build stage's progress logging uses.
 
 `ThrottledProgress`'s throttling is tested with an injected clock (a small
 mutable counter), never real `time.sleep`, so it is deterministic. `Heartbeat`

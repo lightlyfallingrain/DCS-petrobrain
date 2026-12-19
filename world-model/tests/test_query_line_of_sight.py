@@ -1,11 +1,8 @@
 """Tests for `query.line_of_sight.line_of_sight_clear`.
 
-Moved from body-layer's `test_geometry.py` (`plans/
-world-model-los-generalization/plan.md`) along with the algorithm itself --
-these four scenarios (flat terrain, blocked by a ridge, a ridge below the
-sightline, missing elevation treated as non-blocking) are unchanged except
-for the observer/target argument shape, which is now a bare
-`(x, z, alt_m)` tuple instead of body-layer's `GeoPosition`.
+The four basic scenarios (flat terrain, blocked by a ridge, a ridge below the
+sightline, missing elevation treated as non-blocking) take the
+observer/target as a bare `(x, z, alt_m)` tuple.
 
 `store.reader.sample_grid` is monkeypatched at this module's own import
 site (`query.line_of_sight.sample_grid`) rather than exercised against a
@@ -89,7 +86,7 @@ def test_line_of_sight_treats_missing_elevation_as_non_blocking(
 def test_line_of_sight_clear_when_target_buried_by_grid_error_within_tolerance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Pins the `plans/missed-aaa-detection/debug.md` reproduction: a target
+    """Pins a missed-AAA-detection reproduction: a target
     at DCS-truth altitude, sitting under a grid cell that overestimates
     ground height by roughly M7's own recorded SRTM stddev (11.52 m), must
     read as visible from a close, steep attack-pass geometry -- not
@@ -137,8 +134,7 @@ def test_line_of_sight_still_blocked_by_a_ridge_well_beyond_tolerance(
     masks. It does **not** pin the boundary -- 50 m is >4x the 12.0 m
     tolerance, so this test passes identically for any
     `_TERRAIN_TOLERANCE_M` from 0 up to ~49 m and would not catch a
-    miscalibration anywhere in that range (`plans/missed-aaa-detection/
-    review.md`). The boundary itself -- excess just inside vs. just
+    miscalibration anywhere in that range. The boundary itself -- excess just inside vs. just
     outside 12.0 m -- is pinned by
     `test_line_of_sight_clear_when_terrain_excess_is_just_inside_tolerance`
     and `test_line_of_sight_blocked_when_terrain_excess_is_just_outside_
@@ -190,7 +186,7 @@ def test_line_of_sight_clear_when_terrain_excess_is_just_inside_tolerance(
 
 
 def test_line_of_sight_clear_is_reciprocal(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`plans/dcs-driven-los/plan.md` §3a: the offline primitive's own
+    """The offline primitive's own
     reciprocity, on its own terms -- `los(a, b) == los(b, a)` for a
     deterministic function of a symmetric sightline. This is a property
     of this function, not a claim about DCS: the live reciprocity the
@@ -214,7 +210,7 @@ def test_line_of_sight_clear_is_reciprocal(monkeypatch: pytest.MonkeyPatch) -> N
 def test_raising_the_observer_never_turns_clear_into_blocked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`plans/dcs-driven-los/plan.md` §3a: monotonicity -- raising the
+    """Monotonicity -- raising the
     observer's altitude, holding everything else fixed, can only ever
     straighten a grazing sightline over an obstruction, never introduce a
     new one. A clear verdict at the lower altitude must stay clear at the

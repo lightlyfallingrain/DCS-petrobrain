@@ -33,8 +33,7 @@ from dcs_coords import dcs_to_wgs84
 from osm.overpass import BBox, fetch_bbox
 
 _THEATRE = "Syria"
-# Centre: wgs84_to_dcs("Syria", 35.40109, 35.94868) -- the published OSLK ARP,
-# `plans/m5-first-persistent-model/plan.md` "Region" section.
+# Centre: wgs84_to_dcs("Syria", 35.40109, 35.94868) -- the published OSLK ARP.
 _CENTRE_X = 41934.892
 _CENTRE_Z = 5685.076
 _HALF_EXTENT_M = 10_000.0

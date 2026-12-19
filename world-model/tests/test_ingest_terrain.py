@@ -1,10 +1,6 @@
-"""Tests for `build.ingest_terrain.ingest_terrain` -- rewritten (not
-extended) for the geomorphons mechanism per `plans/landform-geomorphons/
-plan.md`'s "What must be rewritten" section: `ingest_terrain`'s whole
-signature and mechanism changed (SRTM tile paths + region in, not a
-pre-loaded `ElevationGrid` + watershed knobs), and `ingest_terrain_chunk`
-is gone entirely (see `build.pipeline.add_probe_chunk`'s own docstring for
-why the M8 chunk-scoped caller was dropped rather than ported).
+"""Tests for `build.ingest_terrain.ingest_terrain` -- the geomorphons
+mechanism, SRTM tile paths + region in. There is no chunk-scoped terrain
+ingest (see `build.pipeline.add_probe_chunk`'s docstring).
 
 Fixtures are small synthetic `.hgt` tiles (`SrtmTile.from_file`-parseable,
 same pattern `tests/test_pipeline_build_region.py`'s `_write_fake_hgt_tile`
@@ -339,8 +335,7 @@ def test_ingest_terrain_different_tile_set_forces_full_invalidation(
 def test_ingest_terrain_streams_one_call_per_tile_not_one_theatre_wide_call(
     tmp_path: Path,
 ) -> None:
-    """The memory-accumulation fix's whole point
-    (`plans/landform-geomorphons/performance.md`'s blocking finding): the
+    """Bounded memory: the
     caller gets fed one tile's features at a time, never the whole
     theatre's features in a single call -- otherwise a caller streaming
     straight to `insert_features` per call would still materialise one

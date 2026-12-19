@@ -1,18 +1,12 @@
-"""Tests for M8's `build.pipeline.add_probe_chunk` and its supporting
+"""Tests for `build.pipeline.add_probe_chunk` and its supporting
 `build.ingest_probe.ingest_probe_chunk` -- driven entirely by a synthetic
-fixture probe output file, never live DCS, mirroring how M7 verified
-pipeline code against fixtures (per `plans/m8-incremental-store/plan.md`'s
-Implementation Plan step 4).
+fixture probe output file, never live DCS.
 
-`ingest_terrain_chunk` (and the chunk-scoped ridge/valley extraction it
-powered) no longer exists -- `landform-geomorphons` replaced the
-watershed mechanism it was part of with one whose own processing unit is
-a whole SRTM tile, not a probe chunk, and did not design a chunk-scoped
-equivalent (see `build.pipeline.add_probe_chunk`'s own docstring). Tests
-that asserted specific ridge/valley extraction results from a chunk are
-rewritten below to assert the new, honest behaviour instead:
-`terrain_skipped=True`/`terrain_stats=None` always, and `"ridge"`/
-`"valley"` chunk coverage staying `UNQUERIED`.
+There is no chunk-scoped ridge/valley extraction -- terrain extraction's
+processing unit is a whole SRTM tile, not a probe chunk (see
+`build.pipeline.add_probe_chunk`'s own docstring). Chunk tests assert the
+honest behaviour: `terrain_skipped=True`/`terrain_stats=None` always, and
+`"ridge"`/`"valley"` chunk coverage staying `UNQUERIED`.
 
 `chunk_size_m=200.0`/`probe_spacing_m=100.0` (a 3x3 = 9-point chunk) are
 used here instead of the locked production defaults (5,000 m / 100 m, a

@@ -1,6 +1,6 @@
 """Tests for `osm.overpass.fetch_bbox`'s caching behavior.
 
-HARD CONSTRAINT (see `plans/m3-osm-overlay/plan.md`): pytest must never make
+HARD CONSTRAINT: pytest must never make
 a network call. `test_fetch_bbox_returns_cached_path_without_network_call`
 proves `fetch_bbox` never touches the network on a cache hit by
 monkeypatching `urllib.request.urlopen` to raise if called at all.

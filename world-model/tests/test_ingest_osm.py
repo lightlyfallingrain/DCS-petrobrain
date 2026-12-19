@@ -1298,8 +1298,7 @@ class TestHoleOuterContainmentInvariant:
         self,
     ) -> None:
         # Same geometry as `test_hole_dropped_when_simplified_hole_leaves_
-        # simplified_outer` -- previously kept unsimplified via the removed
-        # fallback (an invalid pairing); now dropped, so the invariant holds
+        # simplified_outer` -- the hole is dropped, so the invariant holds
         # trivially (no stored inner ring at all).
         outer_corners_dcs: list[Point] = [
             (_CENTRE_X - 1000.0, _CENTRE_Z - 1000.0),

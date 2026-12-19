@@ -1,7 +1,6 @@
 """Tests for `geometry`'s planar primitives against hand-computed answers,
 including degenerate cases (zero-length segment, point on a polygon
-vertex/edge, polygon wound both ways) -- see
-`plans/m5-first-persistent-model/plan.md` "Tests" section.
+vertex/edge, polygon wound both ways).
 """
 
 import pytest
@@ -178,7 +177,7 @@ def test_bbox_of_empty_raises() -> None:
         bbox_of([])
 
 
-# --- simplify_polyline (osm-landcover-optimization, Design D3) -------------
+# --- simplify_polyline -----------------------------------------------------
 
 
 def test_simplify_polyline_drops_point_within_tolerance() -> None:
@@ -200,7 +199,7 @@ def test_simplify_polyline_fewer_than_3_points_is_unchanged() -> None:
     assert simplify_polyline([], tol_m=1.0) == []
 
 
-# --- simplify_ring (osm-landcover-optimization, Design D3) -----------------
+# --- simplify_ring ---------------------------------------------------------
 
 
 def test_simplify_ring_drops_near_collinear_point_and_keeps_closure() -> None:
@@ -238,7 +237,7 @@ def test_simplify_ring_accepts_open_ring_input() -> None:
     assert len(result) == 5
 
 
-# --- ring_area_m2 (osm-landcover-optimization, Design D3) ------------------
+# --- ring_area_m2 ----------------------------------------------------------
 
 
 def test_ring_area_m2_rectangle() -> None:
@@ -283,7 +282,7 @@ def test_polygon_contains_with_no_holes_matches_point_in_polygon() -> None:
     assert polygon_contains((5.0, 5.0), _OUTER_SQUARE, []) is True
 
 
-# --- signed_side_of_polyline (osm-landcover-optimization, Design D5) -------
+# --- signed_side_of_polyline -----------------------------------------------
 
 
 def test_signed_side_of_polyline_opposite_sides_have_opposite_signs() -> None:

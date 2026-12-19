@@ -1,9 +1,8 @@
-"""Tests for `api.server.WorldModelAPIServer` -- MI-2
-(`plans/mi2-world-enrichment/plan.md`), world-model's first HTTP seam.
+"""Tests for `api.server.WorldModelAPIServer`, world-model's HTTP seam.
 
 Spins up a real server on an OS-assigned port against a small on-disk
 fixture store built directly from `store.writer` (same posture as
-`test_describe_position.py`'s Stage 1 smoke tests -- no real DCS/OSM raw
+`test_describe_position.py`'s smoke tests -- no real DCS/OSM raw
 files, which are gitignored), and queries it with `urllib.request`,
 mirroring `aircraft-layer/tests/test_api.py`'s established pattern for
 exactly this kind of test.
@@ -187,7 +186,7 @@ def test_find_place_by_name_kinds_whitespace_and_duplicates_cleaned(
 def test_find_place_by_name_empty_token_flood_handled_without_exception(
     running_server: WorldModelAPIServer,
 ) -> None:
-    """`plans/wm-m11-stage3/security-review.md`'s re-check: ~33,000 empty
+    """Security re-check: ~33,000 empty
     comma-separated `kinds` tokens must not raise an uncaught
     `sqlite3.OperationalError` -- cleaning drops every empty token, leaving
     the empty list, which is treated as "no kinds given"."""
@@ -293,7 +292,7 @@ def test_mgrs_to_position_outside_theatre_returns_400(
 ) -> None:
     # A point far outside the fixture's single-feature bbox plus its
     # 20 km margin -- a wrong 100 km square typed by mistake, still
-    # inside the same UTM zone (Decision U2's own worked example).
+    # inside the same UTM zone.
     lat, lon = dcs_to_wgs84(_THEATRE, 41934.892, 5685.076)
     far_mgrs = wgs84_to_mgrs(lat + 2.0, lon + 2.0)
     status, body = _get(

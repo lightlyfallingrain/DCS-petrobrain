@@ -3,7 +3,7 @@
 The fixture below is a literal, hand-copied subset (5 elements: 1 node, 4
 ways) of the single real Overpass response fetched for M3's known location
 (Gemerek, Sivas Province -- see `world-model/research/` for the M3 research
-note and `plans/m3-osm-overlay/plan.md` for the exact bbox/query). Mirrors
+note). Mirrors
 `tests/control_points.py`'s pattern of hardcoding real-world-sourced data
 directly in the test module rather than reading a file, so tests never touch
 the network -- see `world-model/CLAUDE.md`'s testing conventions.

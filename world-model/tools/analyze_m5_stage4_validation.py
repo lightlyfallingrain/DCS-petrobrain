@@ -220,8 +220,7 @@ def _spot_check_table(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                 "nearest_road_dcs_m": result.nearest_road.distance_m
                 if result.nearest_road
                 else None,
-                # nearest_road_osm removed (osm-landcover-optimization,
-                # Design D6): OSM roads are dropped from ingest entirely.
+                # No nearest_road_osm: OSM roads are not ingested.
                 "nearest_settlement": result.nearest_settlement.name
                 if result.nearest_settlement
                 else None,

@@ -1,52 +1,35 @@
-"""Smoke test for `query.describe_position` against a small fixture store
-built directly from `store.writer` (not from real DCS/OSM raw files, which
-are gitignored).
+"""Tests for `query.describe_position` against small fixture stores built
+directly from `store.writer` (not from real DCS/OSM raw files, which are
+gitignored).
 
-This is Stage 1's "does it answer without crashing, with the four honesty
-rules visibly respected" check. The full control-point tolerance-band test
-against the real Latakia data (per
-`plans/m5-first-persistent-model/plan.md`'s test spec) is Stage 4's job,
-once the roadnet layer (already wired since Stage 2) and the elevation/
-surface-type probe grid have real data to compare against -- Stage 4 is
-also where a *real* fixture (hardcoded literals from a live probe run, not
-synthetic) belongs, per `world-model/docs/CONVENTIONS.md`.
-
-Stage 3 adds `test_describe_position_reads_elevation_and_surface_type_from_
-a_built_grid`, confirming the wiring (`store.reader.sample_grid` ->
-`elevation.dcs_m` / `surface_type.value`) actually works end to end against
-a small **synthetic** grid built directly via `store.writer.insert_grid` --
-this is a wiring test, not a claim about real DCS terrain, so a synthetic
-grid is appropriate here (contrast `test_ingest_probe.py`'s docstring on why
-`elevation.dcs_grid` itself still needs a real fixture once one exists).
-
-Stage 4 adds the control-point tolerance-band test
-(`test_describe_position_control_point_latakia_arp`), the full 6-8 point
-manual spot-check table and the airfield/cross-subsystem/OSM-displacement
-checks called for in `plans/m5-first-persistent-model/checklist.md` live in
-`world-model/research/2026-09-04-m5-stage4-validation.md` and
-`tools/analyze_m5_stage4_validation.py` -- both require the real, gitignored
-`data/world-model/latakia-20km.sqlite`, so they cannot be pinned as CI
-tests (per the project's "real DCS files are gitignored, test fixtures must
-be hardcoded literals" rule). The control-point test below is the one part
-of Stage 4 that *is* pinnable in CI: it needs only `tests/control_points.py`
--- an independent, non-DCS-derived source (published real-world ARPs) -- and
-`describe_position`'s pure `dcs_coords.dcs_to_wgs84` call, not any store
-content.
-
-M8 adds the probe-then-base fallback control-point test
-(`test_describe_position_probe_store_answers_inside_probed_cell_falls_back_
-outside`) plus the "absent probe store behaves exactly as before" and
-"no probe store at all reports coverage honestly" checks -- see
-`plans/m8-incremental-store/plan.md`'s Implementation Plan step 3.
-
-osm-landcover-optimization (Design D6) adds: `nearest_road_osm`'s removal
-(`PositionDescription` no longer has the attribute at all); `inside_landcover`'s
-smallest-area precedence and its "a point inside a hole with nothing else
-mapped there answers None" case; `inside_settlement`'s named-over-unnamed
-tie-break; and `nearest_coastline.side` on both sides of a synthetic
-coastline. These use their own small, self-contained fixture
-(`_fixture_conn_landcover`) rather than `_fixture_conn`'s ARP-centred one, to
-keep the new polygons' coordinates simple to reason about by hand.
+- Smoke: answers without crashing, with the four honesty rules visibly
+  respected.
+- Grid wiring (`store.reader.sample_grid` -> `elevation.dcs_m` /
+  `surface_type.value`) against a small **synthetic** grid built via
+  `store.writer.insert_grid` -- a wiring test, not a claim about real DCS
+  terrain (contrast `test_ingest_probe.py`'s docstring on why
+  `elevation.dcs_grid` itself needs a real fixture).
+- Control points: tolerance-band checks that need only
+  `tests/control_points.py` -- an independent, non-DCS-derived source
+  (published real-world ARPs) -- and `describe_position`'s pure
+  `dcs_coords.dcs_to_wgs84` call, not any store content. The manual
+  spot-check table and the airfield/cross-subsystem/OSM-displacement checks
+  need the real, gitignored `data/world-model/latakia-20km.sqlite`, so they
+  live in `world-model/research/2026-09-04-m5-stage4-validation.md` and
+  `tools/analyze_m5_stage4_validation.py`, not CI (real DCS files are
+  gitignored; test fixtures must be hardcoded literals, per
+  `world-model/docs/CONVENTIONS.md`).
+- Probe store: probe-then-base fallback, "an absent probe store behaves
+  exactly as base-only" and "no probe store at all reports coverage
+  honestly".
+- Landcover: `PositionDescription` has no `nearest_road_osm`;
+  `inside_landcover`'s smallest-area precedence and its "a point inside a
+  hole with nothing else mapped there answers None" case;
+  `inside_settlement`'s named-over-unnamed tie-break; and
+  `nearest_coastline.side` on both sides of a synthetic coastline. These
+  use their own small fixture (`_fixture_conn_landcover`) rather than
+  `_fixture_conn`'s ARP-centred one, to keep the polygons' coordinates
+  simple to reason about by hand.
 """
 
 import sqlite3
@@ -358,8 +341,7 @@ def test_describe_position_finds_nearby_ridge_and_valley_features(
 
 
 def test_describe_position_control_point_latakia_arp(tmp_path: Path) -> None:
-    """Control-point test, non-circular per `plans/m5-first-persistent-
-    model/plan.md`'s repeated emphasis (never validate DCS-derived data
+    """Control-point test, non-circular (never validate DCS-derived data
     against DCS-derived data, M1 Finding 2): `describe_position`'s `lat`/
     `lon` for OSLK's live-DCS `(dcs_x, dcs_z)` must land within
     `expected_max_residual_m` of the *independently published* real-world
@@ -384,13 +366,11 @@ def test_describe_position_control_point_latakia_arp(tmp_path: Path) -> None:
 def test_describe_position_control_points_spread_across_theatre(
     tmp_path: Path,
 ) -> None:
-    """M7 Stage 1: the same non-circular tolerance-band check as
+    """The same non-circular tolerance-band check as
     `test_describe_position_control_point_latakia_arp`, but over every
     control point in `tests/control_points.py` -- Damascus, Latakia,
-    Beirut, Aleppo -- rather than Latakia alone. This is the "correctness
-    checked at more than one location once the store covers the whole
-    theatre" coverage `plans/m7-full-theatre-pipeline/plan.md` Stage 1
-    calls for. Store content is irrelevant here too (see the module
+    Beirut, Aleppo -- rather than Latakia alone, so correctness is checked
+    at more than one location across the theatre. Store content is irrelevant here too (see the module
     docstring and the Latakia-only test above) -- `lat`/`lon` come purely
     from `dcs_coords.dcs_to_wgs84`, so an empty-but-valid store answers
     for any point regardless of theatre location."""
@@ -516,8 +496,7 @@ def test_describe_position_probe_store_answers_inside_probed_cell_falls_back_out
 def test_describe_position_probe_store_wrong_theatre_falls_back_to_base(
     tmp_path: Path,
 ) -> None:
-    """Reviewer-reproduced gap (`plans/m8-incremental-store/review.md`
-    Required Fix #1): a probe store built for a *different* theatre, but
+    """A probe store built for a *different* theatre, but
     with a matching `PROBE_SCHEMA_VERSION`, must not be silently trusted --
     `check_probe_schema_version` alone would let this through.
     `describe_position` must fall back to base-only, exactly as if
@@ -662,7 +641,7 @@ def test_describe_position_no_probe_store_reports_coverage_honestly(
     assert result.surface_type.coverage == "no_probe_store"
 
 
-# --- osm-landcover-optimization (Design D6) ---------------------------
+# --- landcover, settlement and coastline answers ----------------------
 
 
 def _landcover_feature(
@@ -793,8 +772,7 @@ def _fixture_conn_landcover(tmp_path: Path) -> sqlite3.Connection:
 
 def test_describe_position_has_no_nearest_road_osm_attribute() -> None:
     """`nearest_road_osm` is removed from `PositionDescription` entirely --
-    not left present-but-always-`None` (Design D6's rationale: an
-    always-`None` field would read as "no OSM road nearby" rather than the
+    not left present-but-always-`None` (an always-`None` field would read as "no OSM road nearby" rather than the
     truth, "this layer does not exist by design")."""
     from dataclasses import fields
 

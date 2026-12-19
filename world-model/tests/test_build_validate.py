@@ -1,11 +1,10 @@
-"""Tests for `build.validate` -- M7 Stage 1's spot-check and road-count
-sanity checks. Uses a small synthetic store built directly via
+"""Tests for `build.validate` -- the spot-check and road-count sanity
+checks. Uses a small synthetic store built directly via
 `store.writer` (not real DCS/OSM raw files, which are gitignored), same
 pattern as `test_describe_position.py`'s fixture -- this module tests
 wiring (does `spot_check_positions` correctly summarize
 `describe_position`'s answers, does `check_road_count` correctly bucket a
-count into/out of tolerance), not real full-theatre data, which per
-`plans/m7-full-theatre-pipeline/plan.md`'s "Execution boundary" only the
+count into/out of tolerance), not real full-theatre data, which only the
 user's own build ever produces.
 """
 

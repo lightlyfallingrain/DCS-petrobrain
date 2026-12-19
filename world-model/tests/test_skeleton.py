@@ -1,6 +1,5 @@
-"""Tests for `terrain.skeleton` -- Stage B (mask/closing/thinning) and
-Stage C (junction-walking trace) acceptance, per
-`plans/landform-geomorphons/plan.md`.
+"""Tests for `terrain.skeleton` -- mask/closing/thinning and
+junction-walking trace acceptance.
 
 Thinning is checked against `tools/spike_geomorphons.py`'s own pixel-by-
 pixel Zhang-Suen reference (branch `spike/terrain-detection-resolution`,

@@ -1,5 +1,4 @@
-"""Tests for `query.divides.divides_between` --
-`plans/terrain-feature-probing/plan.md` Revision 3, Stage 3b.
+"""Tests for `query.divides.divides_between`.
 
 Hand-built `ridge` fixtures over a real on-disk store (`open_for_build`/
 `insert_features`, the same pattern `test_store_reader.py` uses), rather
@@ -87,8 +86,7 @@ def test_two_collinear_fragments_of_one_crest_count_as_one_divide(
     tmp_path: Path,
 ) -> None:
     """A real crest stored as two `LineString` fragments (an SRTM-tile-seam
-    cut or a declined skeleton-junction pairing, `plans/
-    landform-geomorphons/plan.md`) must merge into one divide, not two --
+    cut or a declined skeleton-junction pairing) must merge into one divide, not two --
     this is `DIVIDE_MERGE_M`'s whole reason to exist. The two fragments'
     crossings sit well within `DIVIDE_MERGE_M` of each other along the
     segment."""

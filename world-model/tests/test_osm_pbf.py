@@ -1,17 +1,15 @@
 """Tests for `osm.pbf.load_features`/`stream_features` against a tiny
 synthetic `.osm.pbf`.
 
-The plan (`plans/m9-osm-geofabrik/plan.md`, Stage 2) called for a "tiny
-committed fixture `.pbf`". This test instead **builds the fixture at test
-time** with `osmium.SimpleWriter` (the same "pyosmium's own writer" option
-the plan names) into `tmp_path`, rather than committing an opaque binary
+This test **builds the fixture at test time** with `osmium.SimpleWriter`
+into `tmp_path`, rather than committing an opaque binary
 blob to the repo: the fixture's exact node/way/tag content is then visible
 directly in this file's diff, staying consistent with
 `test_osm_features.py`'s "hardcode the fixture in the test module" pattern
 for the Overpass-sourced parser one file over. Verified equivalent to a
 real `osmium-tool`-built file by round-tripping through
 `osmium.SimpleHandler` against the real `data/raw/osm/syria-260911.osm.pbf`
-extract during M9 implementation (13M nodes / 1.86M ways / 0 unresolved
+extract (13M nodes / 1.86M ways / 0 unresolved
 way-nodes / 2,818 relations parsed cleanly).
 
 **osm-landcover-optimization update**: `osm.pbf`'s `KeyFilter` now
