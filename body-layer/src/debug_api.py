@@ -1,7 +1,6 @@
-"""Body-layer half of the debug API -- a testing aid, user direction
-2026-12-04 (DCS World video game add-on; nothing here controls real
-hardware): *"Aircraft and/or body layer to expose API for debugging, when
-command line arg is present."*
+"""Body-layer half of the debug API -- a testing aid (DCS World video game
+add-on; nothing here controls real hardware), exposed only when the command
+line asks for it.
 
 On only with `--debug-api`: a loopback HTTP server (`DEFAULT_PORT`) that
 answers two reads, and changes nothing:

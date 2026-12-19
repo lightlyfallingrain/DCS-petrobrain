@@ -1,5 +1,4 @@
-"""The apparent-angular-rate movement gate -- `plans/movement-detection/
-plan.md`, turning `body-layer/ROADMAP.md`'s 2026-09-20 design into code.
+"""The apparent-angular-rate movement gate.
 
 **The velocity vector must never leave this module.** `perception/` must
 not import `belief/` (`source.py`'s module docstring), and this module is
@@ -7,9 +6,7 @@ the one place that boundary is load-bearing for movement specifically: only
 the tri-state `bool | None` verdict (`is_apparently_moving`) is allowed to
 cross into `Observation.apparent_motion` -- omniscience is removed by this
 gate, not by the source that supplied `velocity` (DCS truth, taken from
-`Object.getVelocity()` in the mission-scripting environment, per the
-roadmap's explicit "the omniscience is then removed by the gate, not by
-the source" design).
+`Object.getVelocity()` in the mission-scripting environment).
 
 **The gate, stated precisely.** Given observer position `o`, target
 position `p`, target *absolute* velocity `v` (DCS m/s, not relative to
@@ -28,7 +25,7 @@ comparison -- both `s = v*t` and the range the angle is measured against
 carry the same `t`, so it cancels. Reaching for the inter-poll `dt` here
 would make the verdict poll-rate-dependent and break replay determinism.
 
-**Cheap early-out first, exactly as the roadmap specifies.** Since
+**Cheap early-out first.** Since
 `|v_perp| <= |v|`, if `|v| / range < threshold` the candidate is rejected
 with one divide and one compare, no vector algebra at all -- most
 candidates die here (`evaluate_motion_gate`'s first branch).
@@ -36,10 +33,10 @@ candidates die here (`evaluate_motion_gate`'s first branch).
 **Absolute velocity, not ownship-relative.** A stationary truck seen from a
 moving helicopter sweeps across the field of view but does not *look* like
 it's moving, because it's static against its background; humans discount
-self-motion through optic flow (the roadmap's own reasoning). The one
-documented exception -- a target against empty sky, with no static
-background to be judged against -- is **not implemented** here (the
-roadmap's own accepted limitation): its only beneficiaries are air contacts,
+self-motion through optic flow. The one documented exception -- a target
+against empty sky, with no static background to be judged against -- is
+**not implemented** here (an accepted limitation): its only beneficiaries
+are air contacts,
 which almost always clear this threshold on absolute velocity anyway.
 
 **The constant-bearing blind spot is not a bug.** A unit on a
@@ -88,21 +85,19 @@ MOTION_ANGULAR_THRESHOLD_RAD_S: Final[float] = math.radians(
     MOTION_THRESHOLD_LAB_ARCMIN_PER_S * MOTION_COCKPIT_PENALTY / 60.0
 )
 
-#: `plans/movement-detection/plan.md` Decision 3: objects arrive at 5 Hz,
-#: velocity at 1 Hz, so worst-case skew is ~1 s plus transport.
+#: Objects arrive at 5 Hz, velocity at 1 Hz, so worst-case skew is ~1 s
+#: plus transport.
 #:
 #: **Both rates are the aircraft-layer *producers*, not body-layer's own
-#: poll rate, and both were re-verified 2026-10-05** against the installed
-#: Lua rather than left as a plan quotation: `aircraft-layer/dcs-export/
+#: poll rate, verified 2026-10-05** against the installed Lua: `aircraft-layer/dcs-export/
 #: Export.lua`'s `EXPORT_INTERVAL_S = 0.2` gates the `LoGetWorldObjects`
 #: send, and `petrobrain-mission-telemetry-hook.lua`'s `POLL_INTERVAL_S =
-#: 1.0` gates the velocity send. `body._DEFAULT_POLL_INTERVAL_S` (1.0 s,
-#: unchanged since `abf49cd`) is irrelevant to this bound: the skew below
+#: 1.0` gates the velocity send. `body._DEFAULT_POLL_INTERVAL_S` (1.0 s)
+#: is irrelevant to this bound: the skew below
 #: is `|world_objects_t - unit_velocity_t|`, a difference between two
 #: *producer* sim stamps, so how often body-layer reads the two `/latest`
-#: endpoints cannot change it. Stated here because `BL-B34` and
-#: `BL-B30` both read this comment as a claim about the poll loop and
-#: flagged it as a mis-calibration; it is not one. Beyond this
+#: endpoints cannot change it -- this is not a claim about the poll loop.
+#: Beyond this
 #: bound a joined velocity sample is dropped to `None` (unknown, never
 #: reused as stale) -- tolerable because a ground vehicle's velocity barely
 #: changes over ~1 s, and anything whose velocity *does* change materially
@@ -128,9 +123,8 @@ class Vec3:
 @dataclass(frozen=True, slots=True)
 class MotionGateResult:
     """The gate's full inputs/verdict, for `perception.detection_trace`'s
-    consumption (`plans/movement-detection/plan.md`'s Affected Modules
-    section: "record the gate's inputs and verdict ... so a negative is
-    inspectable rather than silent"). `is_apparently_moving` below returns
+    consumption, so a negative is inspectable rather than silent.
+    `is_apparently_moving` below returns
     only `moving` -- the tri-state boolean that is the only thing allowed to
     cross into `belief/` (module docstring).
 

@@ -1,13 +1,10 @@
 """The spoken range bands -- one table for what Petrovich says about range
 and when a watched contact's range is news.
 
-User direction, 2026-12-06: *"All contacts regardless of
-group/classification/type should use the "(very) far/close/medium range".
-What those ranges are, has been specified in some item."* The item is
-BL-13's report grammar (decision 12): near < 2 km, medium distance 2-5 km,
-far 5 km+, with the older "very close" under 0.5 km (2026-09-19). Then, for
-a watched contact's "Getting closer"/"Moving away" line: *"yes, do it"* to
-firing it only when the band changes, not at every whole kilometre.
+Every contact, whatever its group/classification/type, uses the same
+bands (user's rule): very close under 0.5 km, near < 2 km, medium distance
+2-5 km, far 5 km+. A watched contact's "Getting closer"/"Moving away"
+line fires only when the band changes, not at every whole kilometre.
 
 A leaf module so `belief.contacts` (the crossing) and `belief.speech` (the
 words) read the same edges without importing each other."""

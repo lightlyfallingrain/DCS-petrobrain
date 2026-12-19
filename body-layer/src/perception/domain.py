@@ -1,5 +1,5 @@
 """The one pure rule "category (+ AGL for helicopters) -> surface / air /
-unknown" (`plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 1).
+unknown".
 
 A new, small module rather than folding this into `association.py` or
 `naked_eye_source.py`: both those sources, plus a dedicated test table, need
@@ -40,8 +40,8 @@ _WS_TYPE_DESTROYED: Final[int] = 6
 _WS_TYPE_HELICOPTER: Final[int] = 2
 
 #: A helicopter at or below this AGL is treated as a ground contact --
-#: "landed or hovering a few metres up" (explore-notes Q4, user: "ground
-#: rule"). Height only, no speed condition: the user's rule covers a low
+#: landed or hovering a few metres up (user's rule). Height only, no speed
+#: condition: the rule covers a low
 #: hover as well as a touchdown, and a helicopter passing through a few
 #: metres AGL is, for the pilot, at the ground in that moment.
 HELI_SURFACE_AGL_MAX_M: Final[float] = tuning.real(
@@ -68,15 +68,14 @@ def surface_domain(
     missing, destroyed, or not one of the recognised values.
 
     **`None` is not itself a verdict** -- it is "domain unknown this poll",
-    and every caller in this codebase treats it as air, today's flat model,
-    bit for bit (Stage 1 fail direction: an un-redeployed `Export.lua`
-    changes nothing rather than guessing). This function does not apply
+    and every caller in this codebase treats it as air (fail direction:
+    an un-redeployed `Export.lua` changes nothing rather than guessing). This function does not apply
     that fallback itself so a caller that *does* need to distinguish
     "known air" from "unknown" (logging, a one-shot warning) still can.
 
     `agl_m` is only consulted for a helicopter (`level1` Air, `level2`
     Helicopter) -- see `HELI_SURFACE_AGL_MAX_M`'s docstring. `None` AGL
-    (no live verdict this poll, Stage 5's carrier not wired, or the
+    (no live verdict this poll, the AGL carrier not wired, or the
     candidate outside its wedge) resolves a helicopter to air, same
     unknown-stays-air posture as a missing category."""
     if category is None or category == _WS_TYPE_DESTROYED:

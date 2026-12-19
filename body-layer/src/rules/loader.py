@@ -1,6 +1,5 @@
 """Reads `config/rules/*.lua` in sorted order and collects what each file
-registered, or why it could not be loaded (`plans/speech-rules/plan.md`
-Stage 1b item 2). Knows nothing about the Lua *mechanics* beyond calling
+registered, or why it could not be loaded. Knows nothing about the Lua *mechanics* beyond calling
 `RuleSandbox`'s own methods, and nothing about the action registry at
 all -- `engine.py` supplies `env_builder`, which is what actually wires a
 file's `when.speech` calls into this module's `RawRegistration`/
@@ -8,8 +7,8 @@ file's `when.speech` calls into this module's `RawRegistration`/
 `RuleSandbox.base_env()`.
 
 **A whole file's registrations are discarded together on any load-time
-failure** (D6: "a Lua syntax error, or an error while the file runs at
-load → that file's rules are discarded") -- a file loads in its own
+failure** (a Lua syntax error, or an error while the file runs at load)
+-- a file loads in its own
 environment table, so one bad file never touches another's."""
 
 from __future__ import annotations
@@ -50,15 +49,15 @@ class RuleLoadError:
 @dataclass(frozen=True)
 class RawRegistration:
     """One `when.speech(id, pattern | patterns, category, handler)` call
-    that ran cleanly (`category` added D16/U19; `patterns` widened from a
-    single string D21, `[[BL-17]]` multi-pattern stage). `handler` is the
+    that ran cleanly (`pattern` may be a single string or a list of
+    patterns). `handler` is the
     Lua function value, opaque to this module -- `engine.py` is what
     calls it, with a slots table, at dispatch time.
 
     `category` defaults to `"always"` only so this module's own tests
     (`test_rules_loader.py`), which exercise a deliberately simplified
-    fake env builder that predates categories and never constructs this
-    with one, do not need to supply it -- the real env builder
+    fake env builder that never constructs this with one, do not need to
+    supply it -- the real env builder
     (`engine.py`'s `_build_when_table`) always sets it explicitly,
     already validated against `rules.gates.GATE_REGISTRY`."""
 
@@ -71,12 +70,12 @@ class RawRegistration:
 
 @dataclass(frozen=True)
 class RawTriggerBinding:
-    """One `when.trigger(trigger, role, handler)` call that ran cleanly
-    (`plans/lua-trigger-rules/plan.md`). `trigger` is a trigger name and
+    """One `when.trigger(trigger, role, handler)` call that ran cleanly.
+    `trigger` is a trigger name and
     `role` one of `pilot`/`copilot`/`any`, both already validated by
     `engine.py`. Collected through the same per-file sink as
     `RawRegistration`, so a file that fails to load drops its bindings
-    too (D6)."""
+    too."""
 
     trigger: str
     role: str
@@ -104,9 +103,8 @@ def load_rules(
     """Loads every `*.lua` file directly under `rules_dir`, sorted by
     filename for a deterministic load order (and so a second run with no
     file changes always produces the same `RuleSet.version`). A missing
-    `rules_dir` loads as zero files, zero failures -- the same "additive,
-    no rules shipped yet behaves exactly like today" posture Stage 1b's
-    own acceptance test pins, not a reportable error; `--rules-dir`'s own
+    `rules_dir` loads as zero files, zero failures -- no rules behaves
+    exactly like an empty directory, not a reportable error; `--rules-dir`'s own
     default always points at a real, committed directory."""
     registrations: list[RawRegistration | RawTriggerBinding] = []
     failures: list[RuleLoadError] = []
@@ -128,7 +126,7 @@ def load_rules(
                 chunk()
         except (RuleCompileError, RuleRuntimeError, RuleBudgetExceeded) as exc:
             # The whole file is discarded -- any registrations it made
-            # before the failure are dropped too (D6).
+            # before the failure are dropped too.
             failures.append(RuleLoadError(file_label, None, str(exc)))
             continue
         registrations.extend(file_registrations)

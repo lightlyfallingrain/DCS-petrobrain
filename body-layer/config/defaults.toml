@@ -366,12 +366,12 @@ IFF_MOVEMENT_FRONT_BAND_M = 10000.0
 IFF_MOVEMENT_MIN_HEADING_CONFIDENCE = 0.7
 
 [belief.mark_flight]
-# D8 -- the closest-point-of-approach range (metres) below which the overflight is declared even if range is technically still falling (a mark passed very close abeam) -- the other declaration condition is range starting to *increase* (the pass has already happened).
+# The closest-point-of-approach range (metres) below which the overflight is declared even if range is technically still falling (a mark passed very close abeam) -- the other declaration condition is range starting to *increase* (the pass has already happened).
 # status: agreed-guess | range: 10.0 .. 1000.0
 # source: belief/mark_flight.py:MARK_FLIGHT_CPA_THRESHOLD_M
 MARK_FLIGHT_CPA_THRESHOLD_M = 100.0
 
-# D8 -- a mark-flight heading is re-issued only once the live bearing has drifted this far past the last one actually sent, so the AI- wheel's own physical-knob convergence (mode 2) and mode 1's own axes goal are not re-targeted every poll before either has settled ("Sane values, always": a goal that never stops moving is not a sane one).
+# A mark-flight heading is re-issued only once the live bearing has drifted this far past the last one actually sent, so the AI- wheel's own physical-knob convergence (mode 2) and mode 1's own axes goal are not re-targeted every poll before either has settled ("Sane values, always": a goal that never stops moving is not a sane one).
 # status: agreed-guess | range: 1.0 .. 30.0
 # source: belief/mark_flight.py:MARK_FLIGHT_HEADING_DEADBAND_DEG
 MARK_FLIGHT_HEADING_DEADBAND_DEG = 5.0
@@ -484,7 +484,7 @@ PTT_FEED_STALE_AFTER_S = 120.0
 PTT_RELEASE_DEBOUNCE_S = 0.1
 
 [belief.referent]
-# How long a mention stays resolvable by a bare/qualified pronoun (Decision 4: "time ok").
+# How long a mention stays resolvable by a bare/qualified pronoun.
 # status: judgement | range: 15.0 .. 180.0
 # source: belief/referent.py:REFERENT_WINDOW_S
 REFERENT_WINDOW_S = 60.0
@@ -528,12 +528,12 @@ TEMPLATE_PICK_TIMEOUT_S = 1.5
 # source: belief/terrain_ahead.py:TERRAIN_HALF_WIDTH_M
 TERRAIN_HALF_WIDTH_M = 200.0
 
-# BL-16 M3, section B (the user's own numbers, *"a rectangular shaped grid: 1 km ahead of aircraft, 200 m to both sides"*) -- how far ahead of the nose the grid reaches.
+# The user's own numbers (a rectangular grid, 1 km ahead of the aircraft, 200 m to both sides) -- how far ahead of the nose the grid reaches.
 # status: agreed-guess | range: 0.0 .. 3000.0
 # source: belief/terrain_ahead.py:TERRAIN_LOOKAHEAD_M
 TERRAIN_LOOKAHEAD_M = 1000.0
 
-# A grid older than this (by the collector's own receive time) is not relayed -- judgement call, "~3 polls past the slowest normal route" (the plan's own reasoning; a ~1 Hz poll and a 1 Hz Hook both feed this one path).
+# A grid older than this (by the collector's own receive time) is not relayed -- judgement call, ~3 polls past the slowest normal route (a ~1 Hz poll and a 1 Hz Hook both feed this one path).
 # status: judgement | range: 1.0 .. 30.0
 # source: belief/terrain_ahead.py:TERRAIN_RELAY_MAX_AGE_S
 TERRAIN_RELAY_MAX_AGE_S = 5.0
@@ -630,7 +630,7 @@ RESIGHT_MIN_INTERVAL_S = 60.0
 RESIGHT_MOVE_M = 250.0
 
 [perception.domain]
-# A helicopter at or below this AGL is treated as a ground contact -- "landed or hovering a few metres up" (explore-notes Q4, user: "ground rule").
+# A helicopter at or below this AGL is treated as a ground contact -- landed or hovering a few metres up (user's rule).
 # status: judgement | range: 0.0 .. 50.0
 # source: perception/domain.py:HELI_SURFACE_AGL_MAX_M
 HELI_SURFACE_AGL_MAX_M = 10.0
@@ -719,12 +719,12 @@ SIGHT_AHEAD_WINDOW_DWELL_S = 30.0
 # source: perception/light_level.py:EYE_FULL_DAYLIGHT_SUN_ELEV_DEG
 EYE_FULL_DAYLIGHT_SUN_ELEV_DEG = 6.0
 
-# **Stage 4 -- how long `body.py` keeps extrapolating sun elevation from the last mission-clock sample the firing-events Hook actually reported before giving up and forcing full dark instead; a *smaller* value here turns an ordinary single dropped poll into spurious blindness (the sun moves ~0.004 deg/s, so extrapolating a few seconds past the last sample is still accurate to well under the curve's own measurement error), while a *larger* value risks hiding a genuinely dead Hook/collector feed for longer before the user ever hears about it** (user Q6: "mission should always have both readable. Error if not.").
+# **How long `body.py` keeps extrapolating sun elevation from the last mission-clock sample the firing-events Hook actually reported before giving up and forcing full dark instead; a *smaller* value here turns an ordinary single dropped poll into spurious blindness (the sun moves ~0.004 deg/s, so extrapolating a few seconds past the last sample is still accurate to well under the curve's own measurement error), while a *larger* value risks hiding a genuinely dead Hook/collector feed for longer before the user ever hears about it** (user's rule: the mission clock must always be readable; error if not).
 # status: judgement | range: 2.0 .. 30.0
 # source: perception/light_level.py:MISSION_CLOCK_MAX_AGE_S
 MISSION_CLOCK_MAX_AGE_S = 5.0
 
-# Below this sun elevation, every optic -- including the 9K113's orange filter -- sees nothing but light sources (plan E4: "In real darkness, cannot see anything"); a *smaller* (more negative) value here keeps the 9K113 usable deeper into the night than measured, while a *larger* (less negative) value goes fully blind earlier than measured, which is the dangerous direction for the no-omniscience goal this feature exists for -- an over-generous floor leaves Petrovich reporting a unit no real crewman could see.
+# Below this sun elevation, every optic -- including the 9K113's orange filter -- sees nothing but light sources (in real darkness nothing can be seen); a *smaller* (more negative) value here keeps the 9K113 usable deeper into the night than measured, while a *larger* (less negative) value goes fully blind earlier than measured, which is the dangerous direction for the no-omniscience goal this feature exists for -- an over-generous floor leaves Petrovich reporting a unit no real crewman could see.
 # status: judgement | range: -30.0 .. -6.0
 # source: perception/light_level.py:SIGHT_FULL_DARK_SUN_ELEV_DEG
 SIGHT_FULL_DARK_SUN_ELEV_DEG = -12.0

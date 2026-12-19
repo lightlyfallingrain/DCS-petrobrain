@@ -1,9 +1,8 @@
-"""Light-level astronomy and the per-optic, per-tier light factor curve --
-`BL-B124` Stage 2, `plans/bl-b124-light-level/plan.md`.
+"""Light-level astronomy and the per-optic, per-tier light factor curve.
 
 **Pure, no DCS import.** `sun_elevation_deg` is ordinary local astronomy
-over a mission's own date, mission wall clock (the amendment's
-`abs_time_s`, seconds since 00:00 of the mission's start day, read from
+over a mission's own date, mission wall clock (`abs_time_s`, seconds
+since 00:00 of the mission's start day, read from
 `aircraft-layer`'s firing-events poll via `schema.firing.
 MissionClockSample` -- see that module's own docstring) and ownship
 lat/lon. `light_factor` is the anchored, per-optic, per-tier curve the
@@ -12,11 +11,10 @@ user's own dawn measurements established
 between three measured anchor points and flat at the two end-point
 tunables outside them.
 
-**Wired into `body.py`'s poll loop as of Stage 4.** Stage 3 threaded a
-`light_factor`/`sun_elevation_deg` parameter through `visibility.
-tier_ranges()`/`check_visibility()`/`belief.optic_policy.py` with a true
-no-op default; Stage 4 (`body._resolve_sun_elevation_deg`) computes a
-real value every poll from the firing-events Hook's `mission_clock` and
+**Wiring.** A `light_factor`/`sun_elevation_deg` parameter is threaded
+through `visibility.tier_ranges()`/`check_visibility()`/`belief.
+optic_policy.py` with a no-op default; `body._resolve_sun_elevation_deg`
+computes a real value every poll from the firing-events Hook's `mission_clock` and
 ownship lat/lon, extrapolating between 1 Hz samples via model time and
 forcing full dark (never a daylight fallback) once the clock has been
 unreadable for longer than `MISSION_CLOCK_MAX_AGE_S`.
@@ -27,22 +25,20 @@ Standard low-precision solar-position formula ("Astronomical Almanac"
 low-precision series, ~0.01 deg accuracy -- ample for a light factor
 whose own measured anchors are themselves only good to a few tenths of a
 degree). DCS's mission clock carries no explicit timezone; this module
-resolves one the same way the explore-notes derived it for the Syria test
-mission (`round(lon_deg / 15.0)` hours east of UTC -- the "local mean
-solar time" convention used whenever no political timezone is supplied,
-and it reproduces the explore-notes' own UTC+3 for Syria's longitude
-exactly). **Numerically verified against this plan's own anchor table**
+resolves one as `round(lon_deg / 15.0)` hours east of UTC -- the "local
+mean solar time" convention used whenever no political timezone is
+supplied; it gives UTC+3 for the Syria test mission's longitude, matching
+DCS. **Numerically verified against the anchor table**
 (`docs/concept/detection-in-non-perfect-conditions.md`'s 2020-06-01 Syria
 mission, N31 34'55" E40 17'01"): this formula puts sunrise at 05:19 local
 against DCS's own reported 05:18:29, and the three anchor elevations at
--5.338/-3.482/+0.303 deg against the plan's stated -5.3/-3.5/+0.3 -- the
+-5.338/-3.482/+0.303 deg against the stated -5.3/-3.5/+0.3 -- the
 reproducible check any future reviewer can re-run is in this module's own
 test file.
 
 ## `light_factor`
 
-The three measured anchors (-5.3 deg/-3.5 deg/+0.3 deg, the plan's
-amendment) carry a per-optic, per-tier `(presence, class, type)` factor,
+The three measured anchors (-5.3 deg/-3.5 deg/+0.3 deg) carry a per-optic, per-tier `(presence, class, type)` factor,
 computed as `measured_range / baseline_clear_day_range` against the
 BTR-60 naked-eye calibration already established in this codebase
 (`body-layer/research/2026-09-21-aspect-magnification-and-distinctiveness.md`
@@ -55,10 +51,9 @@ computed ratio above 1.0 (the naked eye's `+0.3 deg` class/type figures,
 definite truth") makes a >1.0 "better than clear daylight" reading noise,
 not a real effect, and "any optic = almost daylight perf" is the doc's
 own qualitative description of that anchor for every optic. **First-cut,
-status=judgement data, same posture as `FIRE_LIFE_FRACTION_MAX`** -- the
-test card (plan's "Test card outline" §1) is what turns these into
-measurements. Declared as plain module data, not individual tunables
-(plan's "Behaviour constants" section): the *shape* (which anchors exist,
+status=judgement data, same posture as `FIRE_LIFE_FRACTION_MAX`** -- a
+dawn test flight is what turns these into measurements. Declared as plain
+module data, not individual tunables: the *shape* (which anchors exist,
 in what order) is a code structure, not a dial.
 
 Outside `[SIGHT_FULL_DARK_SUN_ELEV_DEG, EYE_FULL_DAYLIGHT_SUN_ELEV_DEG]`
@@ -77,16 +72,15 @@ import tuning
 from perception.optics import Optic
 
 #: Below this sun elevation, every optic -- including the 9K113's orange
-#: filter -- sees nothing but light sources (plan E4: "In real darkness,
-#: cannot see anything"); a *smaller* (more negative) value here keeps
+#: filter -- sees nothing but light sources (in real darkness nothing can
+#: be seen); a *smaller* (more negative) value here keeps
 #: the 9K113 usable deeper into the night than measured, while a *larger*
 #: (less negative) value goes fully blind earlier than measured, which is
 #: the dangerous direction for the no-omniscience goal this feature
 #: exists for -- an over-generous floor leaves Petrovich reporting a unit
 #: no real crewman could see. Default -12.0 deg (~65 min before the test
-#: mission's sunrise) is a first-cut estimate per the explore-notes, not
-#: a measurement -- the test card's dawn pass (plan "Test card outline"
-#: §1) narrows it. `hi=-6.0` keeps this value structurally below the
+#: mission's sunrise) is a first-cut estimate, not a measurement -- a dawn
+#: test flight narrows it. `hi=-6.0` keeps this value structurally below the
 #: nearest measured anchor (-5.3 deg) by at least half a degree, so the
 #: piecewise-linear curve below never has to reconcile an override that
 #: crosses a fixed anchor.
@@ -118,7 +112,7 @@ EYE_FULL_DAYLIGHT_SUN_ELEV_DEG: float = tuning.real(
     status="judgement",
 )
 
-#: **Stage 4 -- how long `body.py` keeps extrapolating sun elevation from
+#: **How long `body.py` keeps extrapolating sun elevation from
 #: the last mission-clock sample the firing-events Hook actually
 #: reported before giving up and forcing full dark instead; a *smaller*
 #: value here turns an ordinary single dropped poll into spurious
@@ -126,8 +120,8 @@ EYE_FULL_DAYLIGHT_SUN_ELEV_DEG: float = tuning.real(
 #: past the last sample is still accurate to well under the curve's own
 #: measurement error), while a *larger* value risks hiding a genuinely
 #: dead Hook/collector feed for longer before the user ever hears about
-#: it** (user Q6: "mission should always have both readable. Error if
-#: not."). Default 5.0 s is a few times the Hook's own 1 Hz poll cadence
+#: it** (user's rule: the mission clock must always be readable; error
+#: if not). Default 5.0 s is a few times the Hook's own 1 Hz poll cadence
 #: -- generous enough to absorb one or two missed polls, tight enough
 #: that a real failure surfaces within a handful of seconds rather than
 #: minutes. `lo=2.0` keeps at least one full poll cycle of slack; `hi
@@ -141,9 +135,9 @@ MISSION_CLOCK_MAX_AGE_S: float = tuning.real(
     status="judgement",
 )
 
-#: The three measured dawn anchors, as sun elevation in degrees (plan's
-#: amendment, date-corrected from the explore-notes' own minutes-from-
-#: sunrise table using the test mission's confirmed 2020-06-01 date).
+#: The three measured dawn anchors, as sun elevation in degrees (converted
+#: from a minutes-from-sunrise table using the test mission's confirmed
+#: 2020-06-01 date).
 #: Fixed data, not tunable -- see module docstring.
 _ANCHOR_M28_DEG: float = -5.3
 _ANCHOR_M18_DEG: float = -3.5
@@ -208,7 +202,7 @@ def light_factor(optic: Optic, sun_elevation_deg: float) -> tuple[float, float, 
     """The `(presence, class, type)` multiplier this `optic` achieves at
     `sun_elevation_deg`, meant to multiply `optic.presence_range_mult`/
     `class_range_mult`/`type_range_mult` the same way those already scale
-    `visibility.tier_ranges()`'s thresholds (Stage 3's threading point).
+    `visibility.tier_ranges()`'s thresholds.
 
     Flat `(1.0, 1.0, 1.0)` at or above `EYE_FULL_DAYLIGHT_SUN_ELEV_DEG`
     (today's unmodified behaviour) and flat `(0.0, 0.0, 0.0)` at or below
@@ -292,7 +286,7 @@ def sun_elevation_deg(
     Raises `ValueError` if `abs_time_s` is non-finite (NaN/Infinity), or
     if the computation itself produces a non-finite intermediate --
     defence in depth alongside `schema.firing.MissionClockSample.
-    from_wire`'s own wire-boundary guard (`[[BL-B137]]`). This function
+    from_wire`'s own wire-boundary guard. This function
     is also reachable with a *locally extrapolated* `abs_time_s`
     (`body._resolve_sun_elevation_deg`'s `abs_time_s0 + (ownship.t_sim -
     model_time_at_capture)`) that never passes back through that parser,
@@ -302,7 +296,7 @@ def sun_elevation_deg(
     whenever the comparison that would replace it is NaN, so an
     unguarded NaN input would silently resolve to a concrete 90.0 deg
     (full daylight), the one outcome this feature's own design forbids
-    (user Q6: "error if not readable"). Checking before that clamp, not
+    (unreadable is an error, user's rule). Checking before that clamp, not
     after, is what stops the silent resolution rather than merely
     reporting it after the fact."""
     if not math.isfinite(abs_time_s):

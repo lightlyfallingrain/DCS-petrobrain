@@ -1,14 +1,14 @@
-"""`MissionMemory` -- the in-memory append-only store, plan Decision 4's
-strike bookkeeping, and the Co-moving Fields table's five fields.
+"""`MissionMemory` -- the in-memory append-only store, its strike
+bookkeeping, and the derived indices that must move together.
 
-**The store never decides anything** (Decision 4): a strike is proposed by
+**The store never decides anything**: a strike is proposed by
 whichever admission rule (`admission.py`) writes the replacement entry,
 naming the entry it supersedes via `strikes=<seq>`. This module only
 records that decision and keeps the derived indices consistent.
 
 **`append()` is the single construction site for a *live* `Entry`.**
-Every `seq`/mark-index/strike-bookkeeping invariant in the plan's Co-moving
-Fields table is enforced here, in one place, under one lock -- appends
+Every `seq`/mark-index/strike-bookkeeping invariant is enforced here, in
+one place, under one lock -- appends
 come from the poll thread, reads from the REPL/brain thread, and two
 fields updating between a reader's two reads is the failure the lock
 prevents. `entries.decode_entry` is the one other place an `Entry` is ever
@@ -38,12 +38,11 @@ from mission_memory.entries import (
 
 class MissionMemory:
     """Holds every entry appended this sortie, plus the derived indices
-    `admission.py`/`marks.py` and a future query surface need: `struck_by`
+    `admission.py`/`marks.py` and the query surface need: `struck_by`
     (seq -> the seq that struck it), and `latest_live_seq` (contact id ->
     the newest unstruck entry naming it, O(1), so the admission rules'
-    material-change check never scans the log -- the plan's own "Risks"
-    section names this as the one thing that must never move onto the poll
-    thread's critical path as an O(n) scan)."""
+    material-change check never scans the log -- an O(n) scan must never
+    move onto the poll thread's critical path)."""
 
     def __init__(self) -> None:
         self._entries: list[Entry] = []
@@ -55,7 +54,7 @@ class MissionMemory:
         self._lock = threading.Lock()
         #: Set by `log.MissionMemoryLogWriter.write` via `body.py`'s
         #: wiring -- `None` (the default) means every append simply holds
-        #: in memory, which is what every Stage 1 test exercises.
+        #: in memory, which is what most tests exercise.
         self._sink: Callable[[Entry], None] | None = None
 
     def set_sink(self, sink: Callable[[Entry], None] | None) -> None:
@@ -66,17 +65,16 @@ class MissionMemory:
         self._sink = sink
 
     def reset_for_new_mission(self) -> None:
-        """Give a clean slate on a genuine DCS mission (re)start (`BL-15`
-        Stage 1): so nothing from the previous mission can be recalled in
+        """Give a clean slate on a genuine DCS mission (re)start, so
+        nothing from the previous mission can be recalled in
         this one. Re-invokes `__init__` on this same object, then restores
         the one field that must survive -- the open `MissionMemoryLogWriter`
         sink, same mechanism as `belief.contacts.ContactStore.reset_for_
         new_mission`'s "re-run the constructor" pattern, see that method's
         own docstring. `_next_seq`/`_next_mark_index` restart at 1 inside
-        whatever log file is still open (the plan's own named risk -- a
-        future debrief tool reading that file across a restart would see
-        two entries with `seq=1`); full per-mission log re-rolling is a
-        separate, not-yet-decided follow-up, not this method's job."""
+        whatever log file is still open (a debrief tool reading that file
+        across a restart would see two entries with `seq=1`); per-mission
+        log re-rolling is undecided and not this method's job."""
         sink = self._sink
         self.__init__()  # type: ignore[misc]
         self.set_sink(sink)
@@ -118,9 +116,9 @@ class MissionMemory:
         contact's current belief against what was last written.
 
         **Not O(1)**: the seq lookup itself is, but resolving it to the
-        `Entry` object walks `_entries` from the end. Acceptable at this
-        plan's own estimated volumes (`~3600` entries in a worst-case
-        two-hour sortie, "Risks & Unknowns") -- if the log ever grows large
+        `Entry` object walks `_entries` from the end. Acceptable at the
+        estimated volumes (`~3600` entries in a worst-case two-hour sortie)
+        -- if the log ever grows large
         enough for this to matter, add a `seq -> Entry` index alongside
         `_latest_live` rather than widening this method's contract."""
         with self._lock:
@@ -151,8 +149,7 @@ class MissionMemory:
         """Append one new entry and return it. `strikes`, when given, must
         name an existing, not-yet-struck `seq` -- a second strike of one
         entry is a bug in the calling admission rule, not a chain, and is
-        rejected rather than silently layered (Co-moving Fields table,
-        `_struck_by` row).
+        rejected rather than silently layered (`_struck_by` invariant).
 
         `kind="mark"` entries get their `payload.index` **overwritten**
         here from `_next_mark_index`, regardless of what the caller passed

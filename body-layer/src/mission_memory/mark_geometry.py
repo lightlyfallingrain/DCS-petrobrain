@@ -1,20 +1,18 @@
-"""Mark geometry -- `plans/set-mark/plan.md` Stage 4: the origin-mark
-bearing/distance offset (D4) and the snail-reference resolution (D7,
-REVISED by Amendment 1).
+"""Mark geometry: the origin-mark bearing/distance offset and the
+snail-reference resolution.
 
 **Import direction**: this module imports `store.models.Region` (world-
 model's own built-region shape) directly -- the same in-process world-
 model seam `belief.enrichment`/`belief.tools` already use, not a second
-exception. Decision 1's own rule (`mission_memory` imports `belief`,
-never the reverse) says nothing about the world-model seam, which is
+exception. The package rule (`mission_memory` imports `belief`, never the
+reverse) says nothing about the world-model seam, which is
 sanctioned project-wide (root `CLAUDE.md`, "Subprojects").
 
 Both public functions below take an already-loaded `Region` (`body.py`'s
 own `load_only_region` call, the same one `_maybe_switch_theatre` already
 makes at mission-start/theatre-switch) rather than re-deriving theatre
 extent from scratch -- `point_in_built_region` is the one bounds check
-both share (Stage 4's own instruction: "one helper, not two hand-rolled
-bbox comparisons")."""
+both share (one helper, not two hand-rolled bbox comparisons)."""
 
 from __future__ import annotations
 
@@ -25,8 +23,7 @@ from dcs_coords.mgrs import utm_to_wgs84, wgs84_to_mgrs, wgs84_to_utm
 from dcs_coords.snail import snail_to_dcs
 from store.models import Region
 
-#: D6's own computed table (`plans/set-mark/plan.md` Decision 6) -- the
-#: real UTM zones each theatre's built region spans, computed directly
+#: The real UTM zones each theatre's built region spans, computed directly
 #: from each theatre's own already-published WGS84 bounding box
 #: (`world-model/research/2026-10-04-multi-theatre-afghanistan-caucasus-
 #: recon.md`, `2026-09-05-m7-syria-theatre-extent.md`,
@@ -34,9 +31,9 @@ from store.models import Region
 #: derived from `dcs_coords.projections.THEATRE_PROJECTIONS` -- that
 #: registry carries each theatre's own Transverse Mercator fit (what
 #: `dcs_to_wgs84`/`wgs84_to_dcs` use), a different thing from the real
-#: UTM zone(s) the theatre's geography happens to span; D4's "origin
-#: mark's own natural UTM zone" and this table's "every zone the theatre
-#: spans" are two deliberately separate registries.
+#: UTM zone(s) the theatre's geography happens to span; the offset's
+#: "origin mark's own natural UTM zone" and this table's "every zone the
+#: theatre spans" are two deliberately separate registries.
 _THEATRE_UTM_ZONES: dict[str, tuple[int, ...]] = {
     "Syria": (36, 37),
     "Afghanistan": (41, 42, 43),
@@ -48,11 +45,10 @@ _THEATRE_UTM_ZONES: dict[str, tuple[int, ...]] = {
 #: only (an 8-degree stripe; band is a pure function of latitude, not
 #: longitude), computed directly from each theatre's own already-
 #: published WGS84 bounding box, the same sources `_THEATRE_UTM_ZONES`
-#: above cites. **Review fix (`plans/set-mark/review.md` Required Fix
-#: 1)**: `resolve_snail` used to fix band to ownship's own current
-#: position on the false premise that every theatre sits well inside one
-#: band; checked directly via `dcs_coords.mgrs.wgs84_to_mgrs` against each
-#: theatre's bound, both Afghanistan (lat 29.7358-38.4958) and Syria (lat
+#: above cites. Band cannot be fixed to ownship's own current position:
+#: not every theatre sits inside one band. Checked directly via
+#: `dcs_coords.mgrs.wgs84_to_mgrs` against each theatre's bound, both
+#: Afghanistan (lat 29.7358-38.4958) and Syria (lat
 #: 31.194762-37.999037) straddle the band boundary at 32 degrees N (band
 #: R, 24-32N, meets band S, 32-40N); Caucasus (lat 40.8298-45.7123) and
 #: Kola (lat 64.1203-71.0246) each sit entirely inside one band (T and W
@@ -81,7 +77,7 @@ def offset_from_mark(
     theatre: str,
     region: Region,
 ) -> tuple[float, float] | None:
-    """D4: grid north of the origin mark's own natural UTM zone -- the
+    """Grid north of the origin mark's own natural UTM zone -- the
     origin's `dcs_to_wgs84` position's own zone pick (`wgs84_to_mgrs`'s
     zone, never a theatre-wide or universal one), add the bearing/
     distance offset in UTM metres, convert back. `None` if the origin
@@ -93,7 +89,7 @@ def offset_from_mark(
     real `pyproj` install; checked explicitly here rather than relying on
     `point_in_built_region`'s `<=` comparisons happening to reject NaN/Inf
     too), or the result falls outside `region`'s built extent (the real
-    off-map backstop, R5)."""
+    off-map backstop)."""
     try:
         lat, lon = dcs_to_wgs84(theatre, origin_x, origin_z)
     except ValueError:
@@ -133,16 +129,15 @@ def resolve_snail(
     ownship_z: float,
     region: Region,
 ) -> tuple[float, float] | None:
-    """D7 (REVISED, Amendment 1): try the two-letter square's reference
-    in every `(zone, band)` pair `_THEATRE_UTM_ZONES[theatre]` x
-    `_THEATRE_MGRS_BANDS[theatre]` covers -- band cannot be fixed to
-    ownship's own current band (review fix, `plans/set-mark/review.md`
-    Required Fix 1): Afghanistan and Syria genuinely span two MGRS bands
+    """Try the two-letter square's reference in every `(zone, band)` pair
+    `_THEATRE_UTM_ZONES[theatre]` x `_THEATRE_MGRS_BANDS[theatre]` covers
+    -- band cannot be fixed to ownship's own current band: Afghanistan and
+    Syria genuinely span two MGRS bands
     (R/S, split around 32 degrees N), so a pilot naming a square on the
     far side of that boundary from ownship would otherwise never see it
     tried. Keep the in-bounds candidates (`point_in_built_region`); none
     in bounds -> `None` ("unable, not on this map"); exactly one -> it;
-    more than one (D6: zone duplicates reachable on Kola; a band the
+    more than one (zone duplicates reachable on Kola; a band the
     square letters do not actually belong to can resolve to the same
     cell as the real band, via `mgrs_to_wgs84`'s own nearest-cycle
     fallback -- confirmed by direct computation, not assumed) -> the

@@ -1,8 +1,7 @@
 """Video game add-on context: Petrobrain is a hobby add-on for the DCS World
 flight-simulation video game; nothing here touches real hardware.
 
-`plans/waypoints/plan.md` Stage 1 -- the mission waypoints Petrovich holds as
-reference points (`[[BL-B143]]`). It is the record, the
+The mission waypoints Petrovich holds as reference points. It is the record, the
 thread-safe list, and the two ways in (mission-interpreter's JSON batch over
 HTTP, and the `.miz` route body-layer already loads via
 `belief.mission_phase`).
@@ -16,7 +15,7 @@ waypoint set (DCS's own terrain answer arrives after the batch), so a reader
 that already snapshotted is not invalidated by it.
 
 Waypoint numbers start at **0** (WP0 is the mission start location, then a
-running number; user, 2026-12-04: *"Ignore what F10 map says."*).
+running number, whatever the F10 map says -- user's rule).
 
 `ground_y` is never read from the wire: a batch carries mission-interpreter's
 planned route, and the ground under each point is DCS's answer at the live
@@ -91,7 +90,7 @@ def parse_waypoint_batch(raw: object) -> tuple[Waypoint, ...]:
     `index` is the array position, so a batch is always re-indexed 0..n-1.
     An empty list is a valid batch (a mission with no route)."""
     if not isinstance(raw, list):
-        raise ValueError(  # noqa: TRY004 -- plan: one error type for the HTTP layer
+        raise ValueError(  # noqa: TRY004 -- one error type for the HTTP layer
             f"waypoint batch must be a list, got {type(raw).__name__}"
         )
     if len(raw) > MAX_WAYPOINTS:
@@ -117,7 +116,7 @@ def waypoints_from_route(route: Sequence[CompactRoutePoint]) -> tuple[Waypoint, 
 
 def _parse_waypoint(item: object, index: int) -> Waypoint:
     if not isinstance(item, dict):
-        raise ValueError(  # noqa: TRY004 -- plan: one error type for the HTTP layer
+        raise ValueError(  # noqa: TRY004 -- one error type for the HTTP layer
             f"waypoint {index}: expected an object, got {type(item).__name__}"
         )
     return Waypoint(
@@ -156,7 +155,7 @@ def _number(value: object, field: str, index: int) -> float:
     # `bool` is an `int` subclass, so it has to be excluded before the
     # `int`/`float` check -- a JSON `true` never means a coordinate.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(  # noqa: TRY004 -- plan: one error type for the HTTP layer
+        raise ValueError(  # noqa: TRY004 -- one error type for the HTTP layer
             f"waypoint {index}: {field} must be a number, got {value!r}"
         )
     number = float(value)
@@ -182,7 +181,7 @@ def _optional_text(item: dict[str, Any], field: str, index: int) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str):
-        raise ValueError(  # noqa: TRY004 -- plan: one error type for the HTTP layer
+        raise ValueError(  # noqa: TRY004 -- one error type for the HTTP layer
             f"waypoint {index}: {field} must be a string, got {type(value).__name__}"
         )
     return value[:MAX_TEXT_LEN]
