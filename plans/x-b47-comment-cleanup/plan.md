@@ -21,6 +21,7 @@ Comments and docstrings state current truth only. History stays in Git.
 - D4 Tuning docstrings feed generated defaults: regenerate and diff when touched.
 - D5 Probe scripts (`Export.probe-*`, `*-probe-hook.lua`) are recon evidence: keep their dated findings and rationale; fix only references to files that no longer exist.
 - D6 Test docstrings keep plan test letters, section numbers and recorded digests/measurements (they trace a test to its requirement); fix only stale wording (e.g. "today's law", a removed law).
+- D7 Docstrings and argparse strings shown as `--help` are corrected when stale (user-approved); the equivalence check then reports only those string changes.
 
 ## Stages
 
