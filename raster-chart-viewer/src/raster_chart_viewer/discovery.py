@@ -1,7 +1,7 @@
 """Discover every installed terrain's RasterCharts and index its tiles.
 
 Terrains are discovered from `Mods/terrains/*/RasterCharts/`, never listed
-in code (MI-B4: "any terrain folder that is on disk can be opened").
+in code: any terrain folder that is on disk can be opened.
 
 **Caucasus's special case turns out to be only "which zip paths to scan",
 not a second discovery algorithm.** Four of five terrains have one root
@@ -25,8 +25,8 @@ from typing import Self
 
 from raster_chart_viewer.tilename import TileKey, parse_tile_name
 
-#: The label shown for Mariana's 62 scale-prefix-less tiles (U2, answered
-#: 2026-11-16: "expose as an 'unscaled' tier" rather than drop them).
+#: The label shown for Mariana's 62 scale-prefix-less tiles: exposed as an
+#: "unscaled" tier rather than dropped (user's choice).
 UNSCALED_TIER_LABEL = "unscaled"
 
 
@@ -41,7 +41,7 @@ class TileLocation:
 
 def tier_label(scale_m: int | None) -> str:
     """The tier label as shown in the terrain/tier picker and used in
-    cache paths. `None` (Mariana's unscaled tiles, U2) renders as
+    cache paths. `None` (Mariana's unscaled tiles) renders as
     `"unscaled"`, never dropped."""
     return UNSCALED_TIER_LABEL if scale_m is None else f"{scale_m}m"
 
@@ -89,8 +89,7 @@ def read_tile_bytes(location: TileLocation) -> bytes:
     timing) -- **but not for a multi-entry call**: reopening the same
     zip once per entry measured 4.1x slower than reusing one handle
     across a 100-entry batch, since `ZipFile()` re-parses that zip's
-    central directory every time (performance review, RC-1,
-    2026-11-16). `compose_view_tile`'s own entry loop and a warm-up
+    central directory every time. `compose_view_tile`'s own entry loop and a warm-up
     pass use `batch_tile_reader()` instead for exactly that reason; call
     this function directly only for a genuine one-off read."""
     with zipfile.ZipFile(location.zip_path) as zf:
