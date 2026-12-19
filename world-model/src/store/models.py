@@ -49,14 +49,13 @@ class StoredFeature:
     against collapsing mixed-source facts into one undocumented value.
     `id` is `None` before insertion.
 
-    **Reserved derived `tags` keys** (osm-landcover-optimization, Design D3;
-    precedent: junction `connecting_road_ids`, terrain `elevation_range_m`):
+    **Reserved derived `tags` keys** (like junction `connecting_road_ids`,
+    terrain `elevation_range_m`):
     - `inner_rings`: `list[[[x, z], ...], ...]` -- a `Polygon` feature's
       holes, each its own closed ring in the same `[[x, z], ...]` shape
       `geometry` uses. A derived tag rather than a new geometry column, so
-      `store.schema.SCHEMA_VERSION` stays unchanged and an existing M8 probe
-      store stays paired with its base store (see the plan's mechanism-
-      substitution note 2). `store.reader.containing_polygons`/
+      `store.schema.SCHEMA_VERSION` stays unchanged and a probe store stays
+      paired with its base store. `store.reader.containing_polygons`/
       `_distance_to_feature` honour it: a point inside a hole is not
       "contained" by the polygon, and its distance is measured to that
       hole's own ring.
@@ -65,13 +64,13 @@ class StoredFeature:
       `MIN_AREA_M2` gate) and never recomputed afterwards.
     - `landcover_class`: `str`, present only on `landcover` rows and
       built-up/place-area `settlement` rows -- the class `query.describe.
-      describe_position`'s `inside_landcover` reads (`build.ingest_osm`'s D2
-      "Areas" rules 2-4).
+      describe_position`'s `inside_landcover` reads (`build.ingest_osm.
+      _classify_area` rules 2-4).
 
     Any future non-OSM producer of holed polygons must reuse `inner_rings`
     with this exact shape, not invent a second convention.
 
-    **Reserved on any row with a non-`None` `name`** (`WM-B1`):
+    **Reserved on any row with a non-`None` `name`**:
     - `name_source`: `str`, one of `"name:en"`, `"int_name"`, `"name"` --
       which OSM tag `name` was taken from (`build.ingest_osm._select_name`'s
       Latin-1-renderability preference order). Lets a consumer, or a later
@@ -79,17 +78,6 @@ class StoredFeature:
       original-script value stored verbatim because no romanisation existed
       or none of the candidates rendered (`"name"`). Absent on an unnamed
       feature, same absent-not-null convention as the other derived tags.
-
-    **Reserved on `ridge`/`valley` rows** (`terrain.features`'s geomorphons
-    mechanism, `landform-geomorphons` plan -- superseded the retired
-    marker-controlled-watershed mechanism, which reserved this same key
-    off a now-deleted basin-adjacency structure):
-    - `adjacent_feature_ids`: `list[int]` -- the neighbouring valley/ridge
-      feature ids a pilot would reach next (e.g. "next valley over"). **Not
-      yet populated** -- this is a later stage's (`plans/landform-
-      geomorphons/plan.md`'s "Stage 3-5" scope note), not this mechanism's;
-      documented here now so the key stays reserved rather than redefined
-      by whichever later producer first needs it.
     """
 
     kind: str
@@ -114,11 +102,10 @@ class ElevationGrid:
     `origin_x + row * spacing_m`, `origin_z + col * spacing_m`.
 
     `provenance` records which source produced every cell in this grid --
-    `"srtm"` (M7 Stage 2's primary full-theatre source, see
-    `build.ingest_srtm`) or `"dcs_probe"` (the live-mission `land.getHeight`
-    probe, see `build.ingest_probe`). Required, not defaulted: per this
-    project's provenance invariant, a grid's source must never be left
-    implicit -- see `store/schema.py`'s version-3 note.
+    `"srtm"` (the primary full-theatre source, see `build.ingest_srtm`) or
+    `"dcs_probe"` (the live-mission `land.getHeight` probe, see
+    `build.ingest_probe`). Required, not defaulted: per this project's
+    provenance invariant, a grid's source must never be left implicit.
     """
 
     origin_x: float

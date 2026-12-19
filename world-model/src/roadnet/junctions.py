@@ -5,10 +5,8 @@ reason: a pure-geometry intermediate object (`JunctionCluster`) tests can
 assert on directly, before `to_stored_features` wraps it with store-facing
 provenance/confidence.
 
-**Design decision -- what "degree" counts** (see
-`plans/m10-road-junctions/plan.md`'s "Design decision" section for the full
-reasoning): two distinct road-vertex match shapes exist and are not
-comparable by raw feature-id count.
+**What "degree" counts**: two distinct road-vertex match shapes exist and
+are not comparable by raw feature-id count.
 
 - **Endpoint-endpoint**: N distinct roads' endpoints coincide. Each
   contributes one "arm". A plain two-road endpoint coincidence (degree 2) is
@@ -22,28 +20,27 @@ comparable by raw feature-id count.
   though only two distinct `road` feature ids are involved.
 
 Junction degree is the sum of arms at a clustered coordinate. A junction
-feature is emitted only where degree >= `min_degree` (first-guess 3, tuned in
-Stage 2 -- see `DEFAULT_JUNCTION_MIN_DEGREE`).
+feature is emitted only where degree >= `min_degree` (see
+`DEFAULT_JUNCTION_MIN_DEGREE`).
 
 Interior-vertex-to-interior-vertex matches (two roads crossing mid-span with
-neither having an endpoint there -- a true grade crossing) are out of scope
-for this pass: never unioned, not tested for, flagged in the plan's "Risks &
-Unknowns" as backlog.
+neither having an endpoint there -- a true grade crossing) are out of
+scope: never unioned, not tested for.
 
 Clustering uses grid-bucketed union-find (bucket cells sized a small multiple
-of `tolerance_m`, 3x3 neighbourhood scan) rather than naive O(n^2) all-pairs,
-per the recon's own proven approach -- a single `syria-full`-scale region can
+of `tolerance_m`, 3x3 neighbourhood scan) rather than naive O(n^2) all-pairs
+-- a single `syria-full`-scale region can
 carry >14,000 `road` features and correspondingly ~30k+ endpoints.
 
-**Stage 2 real-data validation (`latakia-20km`, 3,266 `road` features, 6,496
+**Real-data validation (`latakia-20km`, 3,266 `road` features, 6,496
 endpoints, 155,900 interior vertices).** At `DEFAULT_JUNCTION_TOLERANCE_M`/
-`DEFAULT_JUNCTION_MIN_DEGREE`'s first-guess values: 3,980 clusters (groups of
+`DEFAULT_JUNCTION_MIN_DEGREE`: 3,980 clusters (groups of
 2+ coincident vertices; a lone, non-coinciding vertex is not surfaced as a
 cluster at all -- see `extract_clusters`), of which 346 are degree-2 (dropped
 as route continuation) and 3,634 kept as `junction` features. 3,905 of the
 3,980 clusters are bit-exact (max intra-cluster distance < 1e-6 m); the
-tolerance/min-degree first guesses needed no adjustment against this real
-output -- a bearing spot-check of 5 random degree-3 clusters all showed two
+tolerance/min-degree values needed no adjustment against this real output
+-- a bearing spot-check of 5 random degree-3 clusters all showed two
 genuinely distinct road bearings meeting at the point (real T-junctions/
 crossings, not near-parallel-road false positives).
 
@@ -60,20 +57,16 @@ show. Because these roads are exactly coincident (not just close), no
 `min_degree` value excludes them without also excluding real high-arity
 intersections -- fixing this would require a different signal (e.g.
 deduplicating arms by outgoing bearing before counting degree), which is a
-change to the arm-counting rule itself, not a threshold tune, and is left as
-backlog rather than attempted in this pass. See
-`plans/m10-road-junctions/implementation.md` for the full finding.
+change to the arm-counting rule itself, not a threshold tune.
 
-**`vertex_bbox` (junctions-streaming-fix)**: `collect_endpoints`,
-`collect_interior_vertices` and `extract_clusters` all take an additive,
-opt-in `vertex_bbox: Bbox | None = None` parameter that restricts which
-vertices are collected/clustered to those whose point falls inside it.
-`None` preserves the original whole-layer behaviour exactly. This exists so
+**`vertex_bbox`**: `collect_endpoints`, `collect_interior_vertices` and
+`extract_clusters` all take an opt-in `vertex_bbox: Bbox | None = None`
+parameter that restricts which vertices are collected/clustered to those
+whose point falls inside it. `None` is whole-layer behaviour. This exists so
 `build.ingest_junctions.ingest_junctions_streaming` can run this module's
 grid-bucketed union-find over one padded spatial tile at a time (bounded
 memory) instead of the whole theatre's road layer at once -- see that
-function's docstring and `plans/junctions-streaming-fix/plan.md` for the
-padding/ownership-by-centroid scheme that makes per-tile clustering
+function's docstring for the padding/ownership-by-centroid scheme that makes per-tile clustering
 equivalent to one whole-layer pass.
 """
 
@@ -83,18 +76,14 @@ from geometry import distance_point_point
 from store.chunks import Bbox
 from store.models import Point, StoredFeature
 
-# First-guess value (Stage 1), tuned against real `latakia-20km` output in
-# Stage 2 -- see this module's own docstring update once Stage 2 lands, same
-# discipline a tuned threshold constant elsewhere in this codebase follows
-# (`terrain/curvature.py`'s, before it was deleted on
-# `feature/landform-geomorphons`). Chosen conservatively below the recon's
-# observed clean gap at 1.4 m between genuinely-coincident vertices and the
-# nearest unrelated vertex.
+# Chosen conservatively below the clean gap observed at 1.4 m between
+# genuinely-coincident vertices and the nearest unrelated vertex; validated
+# against real `latakia-20km` output (module docstring).
 DEFAULT_JUNCTION_TOLERANCE_M = 0.5
 
-# First-guess threshold (Stage 1): a plain two-road endpoint meeting (degree
-# 2) is route continuation, not a landmark; a genuine T-junction or multi-way
-# meeting (degree >= 3) is. See the module docstring's "Design decision".
+# A plain two-road endpoint meeting (degree 2) is route continuation, not a
+# landmark; a genuine T-junction or multi-way meeting (degree >= 3) is. See
+# the module docstring's "What degree counts".
 DEFAULT_JUNCTION_MIN_DEGREE = 3
 
 _EXACT_MATCH_TOLERANCE_M = 1e-6
@@ -316,11 +305,11 @@ def to_stored_features(
 ) -> list[StoredFeature]:
     """Wrap each `JunctionCluster` with degree `>= min_degree` into a
     store-facing `StoredFeature`: `kind="junction"`, `Point` geometry,
-    `provenance={"geometry": "dcs_derived"}` (mirrors M6's ridge/valley -- the
+    `provenance={"geometry": "dcs_derived"}` (like ridge/valley -- the
     source vertices are DCS-native but the junction *fact* is this module's
     derived analysis, not something DCS reports directly), `confidence=
     {"geometry": "high"}` when the cluster's max intra-cluster distance is
-    bit-exact (< 1e-6 m, matching the recon's own exact-match finding) else
+    bit-exact (< 1e-6 m) else
     `"medium"`. `position_uncertainty_m` defaults to the cluster's own
     measured max intra-cluster distance (an honest, measured value, not a
     placeholder) when not overridden by the caller."""

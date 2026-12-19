@@ -1,11 +1,8 @@
 """`divides_between`: counts distinct ridge crossings between two points.
 
-`plans/terrain-feature-probing/plan.md` Revision 3, Decision 1-2
-(2026-10-05). Against the real geomorphons output (234,799 landform rows,
-no basin topology -- the marker-controlled-watershed mechanism that would
-have produced basin adjacency "for free" was abandoned before shipping,
-see the plan's superseded-banner note), "the valley the contact is in" is
-not an object the store can answer. What the pilot's phrase actually needs
+The store has no basin topology (the geomorphons output is 234,799
+landform lines), so "the valley the contact is in" is not an object it can
+answer. What the pilot's phrase actually needs
 is answerable directly, though: *"target two o'clock, next valley"* is a
 claim about what lies *between* observer and target, not about which named
 basin the target occupies.
@@ -18,11 +15,9 @@ many distinct ridge *lines* (named crossings, not terrain height) does the
 straight observer->target segment cross. The two mechanisms share nothing
 but the store they both read.
 
-**Query-time, not a build-time tag** (Decision 1). The answer is
-ownship-relative -- it changes every poll as the helicopter moves -- so it
-cannot be precomputed per-feature at build time the way `adjacent_feature_
-ids` would have been under the now-void watershed design. Measured cost
-(Decision 1): a bbox query over the observer->target corridor returns ~5
+**Query-time, not a build-time tag.** The answer is ownship-relative -- it
+changes every poll as the helicopter moves -- so it cannot be precomputed
+per-feature at build time. Measured cost: a bbox query over the observer->target corridor returns ~5
 lines at Baalbek density, ~19 at theatre average for a 5 km corridor, each
 5-6 vertices -- cheaper than the `nearest_feature` call `query.describe.
 describe_position` already makes on the same path. Callers must not cache
@@ -40,11 +35,11 @@ from geometry import Point, distance_point_point
 from store.reader import features_in_bbox
 
 #: Crossings within this many metres of each other *along the observer->
-#: target segment* count as one divide (Decision 2, rule 2). Collapses two
-#: mechanical cases that would otherwise overcount a single real crest:
-#: a continuous ridge stored as two fragments cut at an SRTM tile seam or a
-#: declined skeleton-junction pairing (`plans/landform-geomorphons/plan.md`,
-#: "clip, don't merge"), and the parallel sub-crests of one ridge mass.
+#: target segment* count as one divide. Collapses two mechanical cases that
+#: would otherwise overcount a single real crest: a continuous ridge stored
+#: as two fragments cut at an SRTM tile seam or a declined skeleton-junction
+#: pairing ("clip, don't merge", `build.ingest_terrain`), and the parallel
+#: sub-crests of one ridge mass.
 #: Without this, one ridge mass can read as "2 divides crossed" and the
 #: "next valley" feature silently never fires (>=2 divides means silence,
 #: per `divides_between`'s own contract). First guess, tune by flying --
@@ -90,8 +85,7 @@ def divides_between(
 ) -> int:
     """The number of distinct ridge lines the straight segment
     `observer -> target` crosses, after merging crossings within
-    `DIVIDE_MERGE_M` of each other along the segment into one divide
-    (Decision 2).
+    `DIVIDE_MERGE_M` of each other along the segment into one divide.
 
     `theatre` is accepted for signature uniformity with this package's
     other ownship/observer-agnostic primitives (`query.line_of_sight.
@@ -102,8 +96,8 @@ def divides_between(
     Returns `0` for a zero-length segment (`observer == target`) --
     nothing is crossed when there is no path to cross it on.
 
-    **Fragment-gap undercount is accepted, not papered over** (Decision 2,
-    rule 1): a continuous crest stored as two segments with a seam gap can
+    **Fragment-gap undercount is accepted, not papered over**: a continuous
+    crest stored as two segments with a seam gap can
     let the sightline slip between them and read one fewer divide than the
     real terrain has. This costs a missing qualifier, never a wrong one --
     `divides_between`'s only caller (`body-layer`'s `belief.enrichment.

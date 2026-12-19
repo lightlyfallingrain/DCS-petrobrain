@@ -2,12 +2,8 @@
 operations.
 
 **Why this exists**: a long build stage that logs nothing for minutes is
-indistinguishable from a hang. This has come up three times against real
-`syria-full` runs (Stage 5 road-junction detection, then Stage 3 OSM
-overlay twice -- see `plans/osm-landcover-optimization/progress-logging.md`
-for the audit and root-cause behind this module) with a different ad hoc
-fix each time. This module is the one mechanism every stage should use
-instead, so the fix generalizes rather than recurring per-stage. See
+indistinguishable from a hang. This module is the one mechanism every
+build stage uses for it, rather than an ad hoc fix per stage. See
 `world-model/CLAUDE.md`'s "Progress reporting" convention.
 
 Two entry points, for the two shapes a long operation can take:
@@ -30,8 +26,7 @@ Two entry points, for the two shapes a long operation can take:
   releases the GIL periodically on its own, even across stretches with zero
   Python callbacks (a background thread ticked every ~1.0s throughout a
   10.3s `apply_file` call where most elements were filtered out before ever
-  reaching a callback -- see the progress-logging plan's "GIL release"
-  finding). Wrap the call in `with Heartbeat(report_fn):`; a background
+  reaching a callback). Wrap the call in `with Heartbeat(report_fn):`; a background
   daemon thread calls `report_fn()` every `interval_s` seconds until the
   block exits, regardless of what the main thread is doing at that moment
   (parsing, or a nested Python callback's own DB writes) -- so it gives a
