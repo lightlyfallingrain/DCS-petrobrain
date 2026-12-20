@@ -186,6 +186,15 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
         "scan_right",
         "scan_full",
         "scan_ahead",
+        *(
+            f"scan_bearing_{d}"
+            for d in ("n", "ne", "e", "se", "s", "sw", "w", "nw", "deg")
+        ),
+        *(f"scan_clock_{h}" for h in (8, 9, 10, 11, 12, 1, 2, 3, 4)),
+        "scan_boresight",
+        "report",
+        "report_all",
+        "report_bearing_deg",
         "stop_talking",
         "silence",
         "observ_on",

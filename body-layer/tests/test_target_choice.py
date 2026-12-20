@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from shipped_rules import install_rules
 
 import belief.crew_console as crew_console_module
 from belief.contacts import ContactStore
@@ -232,6 +233,7 @@ class TestQuestion:
     def test_other_command_drops_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
         console = _mixed(monkeypatch)
         console.handle_command("select_target", 10.0, slots={"clock": 12})
+        install_rules(console)
         console.handle_command("report_all", 11.0)
         assert console._pending_target_choice is None
 

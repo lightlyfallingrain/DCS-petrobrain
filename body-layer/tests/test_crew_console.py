@@ -635,6 +635,7 @@ def test_drain_brain_confirm_sets_pending_confirmation() -> None:
     store = ContactStore()
     brain_client = _CapturingBrainClient()
     console = CrewConsole(store=store, brain_client=brain_client)
+    install_rules(console)
 
     console.handle_line("Petrovich, scan somethinggarbled", now_sim=0.0)
     assert len(brain_client.payloads) == 1
@@ -2286,6 +2287,7 @@ def test_scan_bearing_n_registers_a_task_with_the_absolute_sector(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_bearing_n", now_sim=0.0)
@@ -2332,6 +2334,7 @@ def test_scan_boresight_registers_a_task_with_the_boresight_reason(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_boresight", now_sim=0.0)
@@ -2357,6 +2360,7 @@ def test_scan_boresight_on_the_ground_is_refused(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = True
 
     assert console.handle_command("scan_boresight", now_sim=0.0) == [
@@ -3018,6 +3022,7 @@ def test_cancel_task_names_a_bearing_scan_by_its_compass_word() -> None:
             conn=_FAKE_CONN, theatre="Syria", ownship=_ownship(x=0.0, z=0.0)
         ),
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_bearing_se", now_sim=0.0)
@@ -3039,6 +3044,7 @@ def test_cancel_task_names_a_clock_hour_scan_by_its_number_word() -> None:
             conn=_FAKE_CONN, theatre="Syria", ownship=_ownship(x=0.0, z=0.0)
         ),
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_clock_1", now_sim=0.0)
@@ -3994,6 +4000,7 @@ def test_dispatched_command_tokens_all_return_something(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.sight_ready = True
     for index, token in enumerate(sorted(DISPATCHED_COMMAND_TOKENS)):
         lines = console.handle_command(token, now_sim=index * 100.0)
@@ -4337,11 +4344,13 @@ def test_report_all_with_no_contacts_says_clear(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_all", now_sim=0.0) == ["Clear."]
 
 
 def test_report_all_without_enrichment_reports_not_configured() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     assert console.handle_command("report_all", now_sim=0.0) == [
         "no world-model connection configured"
     ]
@@ -4364,6 +4373,7 @@ def test_report_all_speaks_a_known_contact(monkeypatch: pytest.MonkeyPatch) -> N
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_all", now_sim=0.0)
 
@@ -4381,6 +4391,7 @@ def test_report_all_drops_a_lost_contact(monkeypatch: pytest.MonkeyPatch) -> Non
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_all", now_sim=LOST_THRESHOLD_S + 1.0)
 
@@ -4393,6 +4404,7 @@ def test_report_clock_3_with_no_contact_says_clock_position_clear(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_clock_3", now_sim=0.0) == [
         "Three o'clock, clear."
     ]
@@ -4426,6 +4438,7 @@ def test_report_clock_3_finds_the_matching_contact(
     # and `test_report_speaks_a_persisted_group_through_render_group_full_
     # disclosure`, below.
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     # OBS_E is east of ownship (3 o'clock); OBS_N is dead ahead (12 o'clock)
     # -- only the 3 o'clock contact must be named.
@@ -4445,6 +4458,7 @@ def test_report_bearing_n_with_no_contact_and_forward_heading_says_clear(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_n", now_sim=0.0) == ["North, clear."]
 
 
@@ -4458,6 +4472,7 @@ def test_report_bearing_s_with_forward_heading_cannot_see_it(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_s", now_sim=0.0) == [
         "Can't see south."
     ]
@@ -4476,6 +4491,7 @@ def test_report_bearing_s_still_reports_a_contact_believed_to_be_there(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_bearing_s", now_sim=0.0)
 
@@ -4532,6 +4548,7 @@ def test_report_bearing_s_just_inside_rear_cutoff_says_clear(
         store=ContactStore(),
         enrichment=_enrichment_context_with_heading(monkeypatch, 51.0),
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_s", now_sim=0.0) == ["South, clear."]
 
 
@@ -4546,6 +4563,7 @@ def test_report_bearing_s_just_past_rear_cutoff_cannot_see_it(
         store=ContactStore(),
         enrichment=_enrichment_context_with_heading(monkeypatch, 49.0),
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_s", now_sim=0.0) == [
         "Can't see south."
     ]
@@ -4572,6 +4590,7 @@ def test_report_bearing_s_rear_cutoff_uses_the_pilot_seats_own_mask(
         store=ContactStore(),
         enrichment=_enrichment_context_with_heading(monkeypatch, 49.0),
     )
+    install_rules(console)
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
     assert console.handle_command("report_bearing_s", now_sim=0.0) == ["South, clear."]
@@ -4588,6 +4607,7 @@ def test_report_bearing_deg_quantises_onto_the_nearest_sector(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     lines = console.handle_command(
         "report_bearing_deg", now_sim=0.0, slots={"bearing_degrees": 185}
     )
@@ -4600,6 +4620,7 @@ def test_report_bearing_deg_without_a_bearing_says_say_again(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_deg", now_sim=0.0) == [
         "say again -- no bearing heard"
     ]
@@ -4675,6 +4696,7 @@ def test_report_all_summarises_rather_than_truncating_multiple_contacts(
     # `REPORT_MAX_GROUPS` truncation alone" -- was true of the test this
     # replaced; the docstring above says what it is about now.)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_all", now_sim=0.0)
 
@@ -4728,6 +4750,7 @@ def test_report_speaks_a_persisted_group_as_one_counted_answer(
     store.tick(now_sim=0.0)
     assert len(store.groups) == 1
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_all", now_sim=0.0)
 
@@ -4810,6 +4833,7 @@ def test_report_speaks_an_already_spoken_group_in_full(
     )
 
     console = CrewConsole(store=store, enrichment=enrichment)
+    install_rules(console)
     lines = console.handle_command("report_all", now_sim=1.0)
 
     # All three contacts, after the push path has gone silent about them.
@@ -4856,6 +4880,7 @@ def test_slotted_report_with_no_slots_answers_the_whole_scene(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report", now_sim=0.0) == ["Clear."]
 
 
@@ -4881,6 +4906,7 @@ def test_slotted_report_clock_matches_the_legacy_clock_token(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     legacy = console.handle_command("report_clock_3", now_sim=0.0)
     console.scheduler.busy_until_sim = 0.0
@@ -4904,6 +4930,7 @@ def test_slotted_report_sector_matches_the_legacy_bearing_token(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
 
     assert console.handle_command("report", now_sim=0.0, slots={"sector": "north"}) == [
         "North, clear."
@@ -4929,6 +4956,7 @@ def test_slotted_report_drops_an_unrecognised_slot_value_rather_than_refusing(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     for slots in (
         {"sector": "nowhere"},
         {"clock": 6},
@@ -4943,11 +4971,13 @@ def test_slotted_report_drops_an_unrecognised_slot_value_rather_than_refusing(
 
 def test_slotted_report_is_dispatched_and_describable() -> None:
     """The two registrations a new token needs beyond its handler:
-    membership in `DISPATCHED_COMMAND_TOKENS` (which is what routes a
+    membership in `enabled_rule_ids` (which is what routes a
     confirm-band answer and a brain-layer reply to it at all), and a
     `_describe_token_for_confirm` readback that is not the raw token
     name."""
-    assert "report" in DISPATCHED_COMMAND_TOKENS
+    console = CrewConsole(store=ContactStore())
+    install_rules(console)
+    assert "report" in console.enabled_rule_ids
     assert "report" not in NO_RETURN_VALUE_COMMAND_TOKENS
     assert _describe_token_for_confirm("report") == "report"
     assert _describe_token_for_confirm("report", {"relative": "left"}) == "report left"
@@ -4983,6 +5013,7 @@ def test_scan_bearing_deg_quantises_and_registers_the_nearest_sector_task(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command(
@@ -5033,6 +5064,7 @@ def test_a_confirm_band_bearing_survives_the_affirm_round_trip(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     confirm_confidence = (ACT_FLOOR + CONFIRM_FLOOR) / 2
 
@@ -5072,6 +5104,7 @@ def test_a_reply_extends_the_callout_scheduler_occupancy(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.scheduler.busy_until_sim == 0.0
 
     console.handle_command("report_all", now_sim=10.0)
@@ -7804,6 +7837,7 @@ def test_slotted_report_band_boundary_is_lower_inclusive(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, band="near") == set()
@@ -7884,6 +7918,7 @@ def test_slotted_report_descriptor_can_empty_the_answer(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, descriptor="ship") == set()
@@ -7983,6 +8018,7 @@ def test_slotted_report_relative_uses_the_same_wedge_table_as_scan(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, relative="ahead") == {"OP_ARMORED"}
@@ -8021,6 +8057,7 @@ def test_every_relative_sector_is_inside_the_cockpit_mask(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     for relative in RELATIVE_SECTORS:
         # Reset between iterations: the previous relative's own readback
@@ -8067,6 +8104,7 @@ def test_slotted_report_clock_filter_spans_one_hour_either_side(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, clock=3) == {"OP_ARMORED"}
@@ -8173,6 +8211,7 @@ def test_slotted_report_does_not_filter_by_where_petrovich_is_looking(
     assert later < LOST_THRESHOLD_S, "fixture must land in 'estimated', not 'lost'"
     store.tick(now_sim=later)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, later, clock=2) == {"OP_ARMORED"}
@@ -8207,6 +8246,7 @@ def test_slotted_report_summary_does_not_leak_an_out_of_scope_group_member(
     assert len(store.groups) == 1, "fixture must reproduce the cohering group"
     assert len(store.groups[0].member_contact_ids) == 3
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command(
@@ -8243,6 +8283,7 @@ def test_slotted_report_band_label_follows_the_query_then_the_furthest(
     note."""
     store = _three_banded_contacts()
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert (
@@ -8311,6 +8352,7 @@ def test_slotted_report_freshness_window_is_growth_distance_based(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     growth_rate_mps = plausible_speed_mps("OP_ARMORED")
@@ -8895,6 +8937,7 @@ def test_report_records_every_in_scope_contact_as_one_mention_batch(
     armor_id = next(c.id for c in store.contacts if c.last_class_raw == "OP_ARMORED")
     aaa_id = next(c.id for c in store.contacts if c.last_class_raw == "OP_ZU23")
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     console.handle_command("report_all", now_sim=0.0)
 
@@ -9499,3 +9542,62 @@ def test_removed_crew_rules_have_no_static_fallback() -> None:
         assert console.observ_transition is None
         assert console.weapon_safety_transition is None
         assert not console.silenced
+
+
+def test_direction_rules_are_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(), tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+    for token in (
+        "scan_bearing_e",
+        "scan_clock_3",
+        "scan_boresight",
+        "report",
+        "report_clock_1",
+        "report_bearing_n",
+        "report_all",
+    ):
+        assert console.handle_command(token, 2.0) == []
+    assert not tasks.tasks
+    assert console.point_request_transition is None
+
+
+def test_trigger_can_scan_and_report_a_bearing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rules.actions import ACTION_NAMESPACES, ActionContext
+    from rules.engine import RuleSet, run_trigger_handlers
+    from rules.sandbox import RuleSandbox
+
+    (tmp_path / "custom.lua").write_text(
+        'when.trigger("seat-pilot", "any", function() scan.bearing(315) say(report.bearing(0).text) end)'
+    )
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(), tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+    sandbox = RuleSandbox()
+    ctx = ActionContext(console=console, now_sim=lambda: 4.0)
+    rules = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
+    outcome = run_trigger_handlers(rules, "seat-pilot", "copilot", sandbox)
+    assert not outcome.error
+    assert outcome.lines == ["North, clear."]
+    assert tasks.tasks[0].area.sector == "NW"
+
+
+def test_rule_report_keeps_deferred_correlation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    console = CrewConsole(
+        store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
+    )
+    install_rules(console)
+    console.scheduler.busy_until_sim = 8.0
+    assert console.handle_command("report_clock_2", 7.0, correlation_id="query") == []
+    (pending,) = console._pending_positional_replies
+    assert pending.correlation_id == "query"
+    assert pending.queued_since_sim == 7.0
+    assert console.rule_speech_context is None

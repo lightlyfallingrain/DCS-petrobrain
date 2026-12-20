@@ -4,9 +4,13 @@ Every spoken command is a Lua rule: a fixed-wording pattern with typed slots, pl
 that calls exposed actions and writes its own readback. `plans/speech-rules/plan.md` has the
 full design; this page is the one-page reference for writing/editing a rule.
 
-## Relative scans
+## Scans and reports
 
 Speech and trigger handlers can call `scan.relative("left")` with `"left"`, `"right"`, `"ahead"` or `"full"`. The action registers a scan without speaking. Call `say(...)` after success for a readback. A ground refusal ends the handler.
+
+`scan.sector("northeast")` takes one of the eight compass words. `scan.bearing(315)` takes compass degrees from 0 to 359 and returns the nearest compass word in `direction`. `scan.clock(2)` takes a forward clock hour (8 through 12 or 1 through 4). `scan.boresight()` searches the HUD box. All four register silent scans and supersede a previous look.
+
+`report.contacts(descriptor, clock, sector, relative, band)` accepts optional filters. Pass nil for omitted fields. `report.bearing(315)` selects the nearest compass sector. Both read current belief and return a summary in `text`. Speak it only when present. A busy channel defers the query and the scheduler speaks the updated answer later.
 
 ## Crew actions
 
@@ -145,8 +149,7 @@ primed. Today every word fits, so the mode changes nothing yet. A new category n
 | `distance` | a digit run (digit-by-digit, concatenated — "1 5" is 15, not 1+5) or a composed number word, optionally followed by a decimal fraction (the spoken word "point", or a literal "." between two digits — both read as "point", "3.5" and "three point five" are the same 3.5), then a required unit word (`kilometer(s)`/`kilometre(s)`/`km` or `meter(s)`/`metre(s)`/`m`) | int metres | **this is the one slot in this grammar where "the digits spoken" is not "the digits summed"**; "k"/"klicks" are not accepted unit words (non-match, not a guessed unit); capped at `MARK_MAX_DISTANCE_M`; a literal "." is read as a decimal only when it sits between exactly one digit run on each side — a dotted multi-digit chain like "1.8.0" (the pre-existing way a bearing's three digits are sometimes written back) is left alone and still concatenates, not misread as a decimal (`vocabulary.normalize_for_match`'s own comment) |
 | `snail_digits` | 1–4 digits, each 1–9 (not 0), optionally joined by the word "dash" ("five dash one dash six", "five one six", "2 9"; a joined numeral "29" reads as its digits) | str, dash-joined ("5-1-6") | a 0 or a 5th digit is simply where the slot stops consuming — the pattern's own full-consumption rule turns the remainder into a non-match |
 
-`bearing` is **not built yet** — the bearing/heading rename is paused (see
-`body-layer/ROADMAP/BL-17.md`); do not write a rule that assumes it exists.
+The `bearing` slot accepts a three-digit compass bearing in five-degree steps. The `report_filters` slot passes the parsed qualifiers directly as `s.descriptor`, `s.clock`, `s.sector`, `s.relative` and `s.band`. Only one of clock, sector and relative can be supplied.
 
 A slot that fails to parse means the rule did not match on this utterance — not an error, just
 a non-match (the same "say again" fallthrough any unmatched command gets).

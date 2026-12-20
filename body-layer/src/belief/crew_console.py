@@ -598,13 +598,7 @@ BORESIGHT_SCAN_REASON = "scan boresight command"
 #: new look, and already degrade sensibly ("no such contact") when belief
 #: is thin from not having scanned, so they need no special-casing here.
 _LOOK_COMMAND_TOKENS: frozenset[str] = frozenset(
-    set(_BEARING_SCAN_TOKENS)
-    | set(_CLOCK_SCAN_TOKENS)
-    | {
-        "scan_bearing_deg",
-        # "scan boresight" directs a new visual search
-        # exactly like the scan families above.
-        "scan_boresight",
+    {
         "watch_nearest",
         "watch_nearest_air_defence",
         "follow",
@@ -643,11 +637,7 @@ _LOOK_COMMAND_TOKENS: frozenset[str] = frozenset(
 #: command token. A rule wanting both calls `point.scan` before
 #: `point.sight`, so the sight's own start lands after the clear.
 _POINT_LOOK_SUPERSEDING_TOKENS: frozenset[str] = frozenset(
-    set(_BEARING_SCAN_TOKENS)
-    | set(_CLOCK_SCAN_TOKENS)
-    | {
-        "scan_bearing_deg",
-        "scan_boresight",
+    {
         "point",
         "cancel_task",
         "cancel_scan",
@@ -971,9 +961,7 @@ def _nearest_sector(degrees: int) -> Sector:
     for x degrees granularity now"), the numeric bearing tokens act on
     exactly the same eight buckets `scan_bearing_*`/`report_bearing_*` do
     -- no new geometry, no `AttentionArea.wedge_deg` use. `degrees` is
-    assumed already a legal, 5-degree-multiple bearing (`audio_adapter.
-    vocabulary.parse_bearing`'s own checksum already rejected anything
-    else upstream of this call)."""
+    in compass degrees. Only the speech parser applies a five-degree checksum."""
     return min(
         SECTORS,
         key=lambda sector: angular_delta_deg(
@@ -1167,36 +1155,20 @@ _LAUNCH_PRESS_S: Final = 0.5
 #: entirely, per the module docstring -- this method never even sees those
 #: two tokens). `say_again` **is** a member -- it has real dispatch
 #: behaviour here (an early branch, not the generic `elif` chain), via
-#: `_handle_say_again`. `scan_bearing_deg`/`report_bearing_deg` are
-#: included even though a missing `slots["bearing_degrees"]` degrades them
-#: to a "say again" line rather than raising, matching every other
-#: graceful-degradation branch in this class. `test_crew_console.py`
+#: `_handle_say_again`. Directional report IDs adapt typed and brain
+#: requests to the installed slotted report rule. `test_crew_console.py`
 #: asserts every member of this set either returns a non-empty result from
 #: `handle_command`, or is one of the documented no-return exceptions.
 DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
-    set(_BEARING_SCAN_TOKENS)
-    | set(_CLOCK_REPORT_TOKENS)
-    | set(_CLOCK_SCAN_TOKENS)
+    set(_CLOCK_REPORT_TOKENS)
     | set(_BEARING_REPORT_TOKENS)
     | {
-        "scan_bearing_deg",
-        # always a scan readback (or the no-world-model
-        # line), so no no-return-value exemption is needed.
-        "scan_boresight",
-        "report_bearing_deg",
-        "report_all",
         # An early branch in `handle_command`, ahead of the generic `elif`
         # chain (`_handle_say_again` always returns a non-empty line: the
         # repeat, "Unable, silence.", or "Unable.").
         "say_again",
         # "group N", dispatched ahead of the generic chain.
         "choose_group",
-        # The slotted crew query. Like `scan_bearing_deg`/
-        # `report_bearing_deg` above it is included even though every slot
-        # is optional: a zero-slot `report` is a legal whole-scene query,
-        # and audio-adapter resolves a bare "report" to `report_all`
-        # anyway, so this token only ever arrives with slots.
-        "report",
         "watch_nearest",
         "watch_nearest_air_defence",
         "follow",
@@ -2280,6 +2252,11 @@ class CrewConsole:
     #: that trigger. Built in `body.py` beside `rule_runner`; `None` when
     #: no rule engine is wired.
     trigger_rule_runner: Callable[[str, str], tuple[list[str], bool]] | None = field(
+        default=None, repr=False
+    )
+    # Present only during synchronous speech dispatch. Trigger actions use
+    # their own simulation clock and have no speech correlation ID.
+    rule_speech_context: tuple[float, str | None] | None = field(
         default=None, repr=False
     )
     #: The rule ids currently dispatchable -- loaded cleanly from
@@ -3872,20 +3849,13 @@ class CrewConsole:
         # select re-arms it in its own handler, after this. Ahead of
         # the on-ground gate below so even a refused look command
         # supersedes.
-        if (
-            token in _BEARING_SCAN_TOKENS
-            or token in _CLOCK_SCAN_TOKENS
-            or token
-            in {
-                "scan_bearing_deg",
-                "scan_boresight",
-                "select_target",
-                "engage",
-                "cancel_scan",
-                "cancel_task",
-                "point",
-            }
-        ):
+        if token in {
+            "select_target",
+            "engage",
+            "cancel_scan",
+            "cancel_task",
+            "point",
+        }:
             self._pending_boresight_target = None
         # A look command on the ground is heard and understood -- it
         # already ended silence, above, like any other command -- but not
@@ -3911,9 +3881,26 @@ class CrewConsole:
             # A look still waiting for the sight is superseded too --
             # otherwise it would start after "cancel scan".
             self.pending_point_request = None
-        bearing_degrees = slots.get("bearing_degrees") if slots is not None else None
-        if not isinstance(bearing_degrees, int):
-            bearing_degrees = None
+        # Typed commands and brain replies still carry the directional IDs.
+        if token in _CLOCK_REPORT_TOKENS:
+            slots = {"clock": _CLOCK_REPORT_TOKENS[token]}
+            token = "report"
+        elif token in _BEARING_REPORT_TOKENS:
+            slots = {"sector": _SECTOR_SCAN_LABELS[_BEARING_REPORT_TOKENS[token]]}
+            token = "report"
+        elif token == "report" and slots:
+            # Drop malformed JSON filters before crossing the strictly typed
+            # action boundary. The query widens just as for an unknown word.
+            slots = {
+                name: value
+                for name, value in slots.items()
+                if (
+                    name == "clock"
+                    and type(value) is int
+                    and value in _CLOCK_REPORT_LABELS
+                )
+                or (name != "clock" and isinstance(value, str))
+            }
         # Set `True` only for a flight-category rule's own readback while
         # flying (the `elif token in self.enabled_rule_ids` branch below);
         # every other dispatch keeps the default `bypass_gate=False`.
@@ -3923,29 +3910,7 @@ class CrewConsole:
         # `elif token in self.enabled_rule_ids` branch below) -- wait for
         # Lua.
         deferred_flight_readback = False
-        if token in _BEARING_SCAN_TOKENS:
-            sector = _BEARING_SCAN_TOKENS[token]
-            lines = self._handle_scan(
-                now_sim, sector=sector, sector_label=_SECTOR_SCAN_LABELS[sector]
-            )
-        elif token == "scan_bearing_deg":
-            if bearing_degrees is None:
-                lines = ["say again -- no bearing heard"]
-            else:
-                sector = _nearest_sector(bearing_degrees)
-                lines = self._handle_scan(
-                    now_sim, sector=sector, sector_label=_SECTOR_SCAN_LABELS[sector]
-                )
-        elif token in _CLOCK_SCAN_TOKENS:
-            clock = _CLOCK_SCAN_TOKENS[token]
-            lines = self._handle_scan(
-                now_sim,
-                relative_clock_hour=clock,
-                sector_label=f"{_CLOCK_REPORT_LABELS[clock]} o'clock",
-            )
-        elif token == "scan_boresight":
-            lines = self._handle_scan_boresight(now_sim)
-        elif token == "watch_nearest":
+        if token == "watch_nearest":
             lines = self._handle_watch_nearest(now_sim, correlation_id=correlation_id)
         elif token == "watch_nearest_air_defence":
             lines = self._handle_watch_nearest(
@@ -3980,33 +3945,6 @@ class CrewConsole:
             lines = self._handle_cancel_task(kinds=("scan_area", "scan_point"))
         elif token == "cancel_watch":
             lines = self._handle_cancel_task(kinds=("watch_contact",))
-        elif token == "report_all":
-            lines = self._handle_report(now_sim, correlation_id=correlation_id)
-        elif token in _CLOCK_REPORT_TOKENS:
-            lines = self._handle_report(
-                now_sim,
-                clock=_CLOCK_REPORT_TOKENS[token],
-                correlation_id=correlation_id,
-            )
-        elif token in _BEARING_REPORT_TOKENS:
-            lines = self._handle_report(
-                now_sim,
-                sector=_BEARING_REPORT_TOKENS[token],
-                correlation_id=correlation_id,
-            )
-        elif token == "report_bearing_deg":
-            if bearing_degrees is None:
-                lines = ["say again -- no bearing heard"]
-            else:
-                lines = self._handle_report(
-                    now_sim,
-                    sector=_nearest_sector(bearing_degrees),
-                    correlation_id=correlation_id,
-                )
-        elif token == "report":
-            lines = self._handle_slotted_report(
-                now_sim, slots, correlation_id=correlation_id
-            )
         elif token == "launch":
             lines = self._handle_launch()
         elif token in self.enabled_rule_ids:
@@ -4014,7 +3952,11 @@ class CrewConsole:
             # never shadow one of this table's own branches (ported rules
             # keep the static token's exact name, so this never fires for
             # them; only a rule-only id ever reaches here).
-            lines = self._handle_rule(token, slots, now_sim)
+            self.rule_speech_context = (now_sim, correlation_id)
+            try:
+                lines = self._handle_rule(token, slots, now_sim)
+            finally:
+                self.rule_speech_context = None
             # A flight-category rule's own readback may cut off an
             # in-flight routine callout (`CalloutScheduler.note_urgent`,
             # `_print`'s `bypass_gate` path): steering by voice is the one
@@ -6994,6 +6936,27 @@ class CrewConsole:
         """Start a sector scan from speech or a trigger, without speaking."""
         if direction not in _RELATIVE_SCAN_LABELS:
             raise ValueError("invalid scan direction")
+        return self._rule_scan(now_sim, relative=direction)
+
+    def scan_sector(self, word: str, now_sim: float) -> dict[str, object]:
+        if word not in _SECTOR_FOR_WORD:
+            raise ValueError("invalid compass direction")
+        return self._rule_scan(now_sim, sector=_SECTOR_FOR_WORD[word])
+
+    def scan_bearing(self, degrees: int, now_sim: float) -> dict[str, object]:
+        return self._rule_scan(now_sim, sector=_nearest_sector(degrees))
+
+    def _rule_scan(
+        self,
+        now_sim: float,
+        *,
+        relative: RelativeSector | None = None,
+        sector: Sector | None = None,
+        clock: int | None = None,
+        boresight: bool = False,
+    ) -> dict[str, object]:
+        if clock is not None and clock not in _CLOCK_REPORT_LABELS:
+            raise ValueError("invalid scan clock")
         self._pending_boresight_target = None
         if self.on_ground:
             return {"ok": False, "reason": "ON_GROUND"}
@@ -7003,13 +6966,35 @@ class CrewConsole:
             return {"ok": False, "reason": "NO_WORLD_MODEL"}
         if self.tasks is None:
             return {"ok": False, "reason": "NO_TASK_STORE"}
+        label = _SECTOR_SCAN_LABELS[sector] if sector is not None else ""
         self._handle_scan(
             now_sim,
-            relative_sector=direction,
-            sector_label=direction,
+            sector=sector,
+            relative_sector=relative,
+            relative_clock_hour=clock,
+            reason=BORESIGHT_SCAN_REASON if boresight else _SCAN_COMMAND_REASON,
+            sector_label=label,
             readback_text="",
         )
-        return {"ok": True}
+        return {"ok": True, "direction": label}
+
+    def report_contacts(
+        self, now_sim: float, slots: dict[str, int | str]
+    ) -> dict[str, object]:
+        correlation_id = (
+            self.rule_speech_context[1] if self.rule_speech_context else None
+        )
+        degrees = slots.get("bearing_degrees")
+        if isinstance(degrees, int):
+            lines = self._handle_report(
+                now_sim, sector=_nearest_sector(degrees), correlation_id=correlation_id
+            )
+        else:
+            lines = self._handle_slotted_report(
+                now_sim, slots, correlation_id=correlation_id
+            )
+        # One summary utterance, or none when the scheduler deferred it.
+        return {"ok": True, "text": lines[0] if lines else None}
 
     def scan_point(
         self, point: GeoPosition, radius_m: float, now_sim: float
@@ -7409,7 +7394,7 @@ class CrewConsole:
     ) -> list[str]:
         """`report_all`/`report_clock_<p>`/`report_bearing_<compass>`/
         `report_bearing_deg` (the last reduced to `sector` by
-        `handle_command` before this is ever called), and the slotted
+        `report_contacts` before this is ever called), and the slotted
         `report|describe [<what>] [<where>] [<how far>]` query via
         `_handle_slotted_report` -- **a read of current belief and nothing
         else.** No `AttentionArea`, no `PendingIntent`, no gaze change, no

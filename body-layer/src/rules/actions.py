@@ -970,13 +970,37 @@ def _silence(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     return {"ok": True}
 
 
-def _scan_relative(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    now = ctx.now_sim() if ctx.now_sim is not None else None
+def _look_action(name: str, *params: ActionParam) -> Action:
+    def invoke(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+        console = ctx.console
+        speech = console.rule_speech_context
+        now = speech[0] if speech else ctx.now_sim() if ctx.now_sim else None
+        if now is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        if name == "relative":
+            return console.scan_relative(cast(str, args["direction"]), now)
+        if name == "sector":
+            return console.scan_sector(cast(str, args["direction"]), now)
+        if name == "clock":
+            return console._rule_scan(now, clock=_int_arg(args, "hour"))
+        if name == "boresight":
+            return console._rule_scan(now, clock=12, boresight=True)
+        if name == "bearing":
+            return console.scan_bearing(_int_arg(args, "bearing_degrees"), now)
+        raise ValueError(name)
+
+    return Action(name=name, params=params, invoke=invoke)
+
+
+def _report_contacts(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    speech = ctx.console.rule_speech_context
+    now = speech[0] if speech else ctx.now_sim() if ctx.now_sim else None
     if now is None:
         return {"ok": False, "reason": "NOT_READY"}
-    direction = args["direction"]
-    assert isinstance(direction, str)
-    return ctx.console.scan_relative(direction, now)
+    return ctx.console.report_contacts(
+        now,
+        {key: value for key, value in args.items() if isinstance(value, (int, str))},
+    )
 
 
 def _point_scan(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
@@ -1254,10 +1278,28 @@ ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
         ),
     ),
     "scan": (
+        _look_action("relative", ActionParam(name="direction", kind="str")),
+        _look_action("sector", ActionParam(name="direction", kind="str")),
+        _look_action("clock", ActionParam(name="hour", lo=1, hi=12)),
+        _look_action("bearing", ActionParam(name="bearing_degrees", lo=0, hi=359)),
+        _look_action("boresight"),
+    ),
+    "report": (
         Action(
-            name="relative",
-            params=(ActionParam(name="direction", kind="str"),),
-            invoke=_scan_relative,
+            name="contacts",
+            params=(
+                ActionParam(name="descriptor", kind="str", optional=True),
+                ActionParam(name="clock", lo=1, hi=12, optional=True),
+                ActionParam(name="sector", kind="str", optional=True),
+                ActionParam(name="relative", kind="str", optional=True),
+                ActionParam(name="band", kind="str", optional=True),
+            ),
+            invoke=_report_contacts,
+        ),
+        Action(
+            name="bearing",
+            params=(ActionParam(name="bearing_degrees", lo=0, hi=359),),
+            invoke=_report_contacts,
         ),
     ),
     "point": POINT_ACTIONS,
