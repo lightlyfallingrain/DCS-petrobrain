@@ -123,7 +123,6 @@ from vocabulary import (
     parse_sector_word,
     parse_step_count,
     parse_step_direction,
-    parse_time_of_day,
     parse_weapon,
     report_verbs,
     resolve_digit_word,
@@ -438,11 +437,6 @@ def _boresight_word_heard(words: list[str]) -> bool:
         for word in words
     )
 
-
-#: `greeting`'s own verb, fuzzy-matched for the same reason
-#: every other slotted token's verb is -- `verb` here is already a
-#: possibly-misheard first word.
-_GREETING_VERB = "good"
 
 #: The flight-goal commands (`turn_heading`/`set_speed`/`speed_step`/
 #: `set_altitude`/`altitude_step`) are matched by the rule engine
@@ -1104,19 +1098,6 @@ def _parse_engage_slots(text: str) -> dict[str, int | str] | None:
     return slots if slots else None
 
 
-def _parse_greeting_slots(text: str) -> dict[str, int | str] | None:
-    """`good <morning|day|evening|night> petrovich`'s one slot, parsed
-    against the *raw* `text` exactly as every other
-    slotted token's parser here is. `None` when no `TIME_OF_DAY_WORDS`
-    member is heard -- a bare "good" (no greeting word at all) then falls
-    through to the ordinary phrase table, exactly like a bare `"follow"`/
-    `"engage"` does, and resolves to nothing there either."""
-    time_of_day = parse_time_of_day(text)
-    if time_of_day is None:
-        return None
-    return {"time_of_day": time_of_day}
-
-
 def _parse_point_slots(text: str) -> dict[str, int | str] | None:
     """`look|sight [<o'clock>|<compass>|<relative>] [<n> km]` / `what is
     [at] <where>`'s four slots (`plans/9k113-scan-procedure/plan-stage2.md`,
@@ -1618,7 +1599,7 @@ def match_transcript(
         or result.partial is not None
     ):
         return result
-    if _retired_scan(words) is not None:
+    if _retired_phrase(words) is not None:
         return result
     sound = _sound_phrase_match(text)
     if sound is not None:
@@ -1752,17 +1733,19 @@ def _match_transcript_core(
         if active_rules
         else VERB_ANCHOR_WORDS
     )
-    # Relative scans historically permit fillers and a trailing address.
+    # Migrated commands historically permit fillers and a trailing address.
     # Only an installed pattern can resolve the command.
-    scan_words = _retired_scan(words)
-    if scan_words is not None:
-        if rule_match is None and scan_words != rule_words:
+    phrase_words = _retired_phrase(words)
+    if phrase_words is not None:
+        if (
+            rule_match is None or rule_match.match_ratio < 1
+        ) and phrase_words != rule_words:
             rule_match = (
-                _match_rules(active_rules, scan_words) if active_rules else None
+                _match_rules(active_rules, phrase_words) if active_rules else None
             )
-        return rule_match or MatchResult(
-            token=None, match_ratio=0.0, verb_anchored=True
-        )
+        if rule_match is not None and rule_match.match_ratio == 1:
+            return rule_match
+        return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
     legacy_match = _match_legacy(text, words, widened_anchor_words)
 
     if rule_match is None:
@@ -1781,7 +1764,7 @@ def _match_transcript_core(
     return best
 
 
-def _retired_scan(words: list[str]) -> list[str] | None:
+def _retired_phrase(words: list[str]) -> list[str] | None:
     """Return the retired phrase without a trailing address, if present."""
     if words and words[-1] == "petrovich":
         words = words[:-1]
@@ -1794,6 +1777,21 @@ def _retired_scan(words: list[str]) -> list[str] | None:
         "scan full",
         "scan all around",
         "full scan",
+        "stop",
+        "silence",
+        "be quiet",
+        "shut up",
+        "observ on",
+        "observe on",
+        "observ off",
+        "observe off",
+        "weapons armed",
+        "weapons safe",
+        "radio check",
+        "good morning",
+        "good day",
+        "good evening",
+        "good night",
     }:
         return words
     return None
@@ -1958,26 +1956,6 @@ def _match_legacy(
                 match_ratio=1.0,
                 verb_anchored=True,
                 slots=engage_slots,
-            )
-
-    # `good <morning|day|evening|night> petrovich`, tried
-    # before the generic phrase table for the identical reason the slotted
-    # branches above are. No other verb here is close to "good", so there
-    # is no collision to order against, but the ordering is kept
-    # consistent with the others (branch order is pinned by a test). A
-    # bare "good" with no recognised time-of-day word parses to no slots
-    # here (`_parse_greeting_slots` returns `None`) and falls through to
-    # the phrase table, where it resolves to nothing (`"good"` alone is
-    # not one of `greeting`'s recorded phrasings) -- the "say again" shape
-    # every other slotted token's unresolved form takes.
-    if difflib.SequenceMatcher(None, verb, _GREETING_VERB).ratio() >= VERB_FLOOR:
-        greeting_slots = _parse_greeting_slots(text)
-        if greeting_slots is not None:
-            return MatchResult(
-                token="greeting",
-                match_ratio=1.0,
-                verb_anchored=True,
-                slots=greeting_slots,
             )
 
     # `look`/`sight` (`plans/9k113-scan-procedure/plan-stage2.md`), tried

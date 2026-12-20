@@ -72,7 +72,7 @@ _CLOCK_WORDS: dict[int, str] = {
     12: "twelve",
 }
 
-#: `report_all` and `stop_talking` are flat commands. The `report_bearing_*`
+#: `report_all` is a flat command. The `report_bearing_*`
 #: and `report_clock_*` families are the `report <target>` form, enumerated
 #: rather than parsed as a slot because a closed grammar has to list what it
 #: admits. Unit- and group-named targets ("report the tanks") are
@@ -96,18 +96,11 @@ _SCAN_CLOCK_TOKENS: tuple[str, ...] = tuple(
 VOICE_ONLY_TOKENS: tuple[str, ...] = (
     (
         "report_all",
-        "stop_talking",
         "say_again",
         # "group <N>", the answer to Petrovich's
         # "Which one? Group 1, ..." target question; valid only while that
         # question is open (body-layer's `_pending_target_choice`).
         "choose_group",
-        # Absolute silence until the next dispatched command (`plans/
-        # silence-command/implementation.md`) -- body-layer's
-        # `handle_command` dispatches this token. No `follow`/
-        # `watch_nearest`-style synonym pairing: this is its own command,
-        # not an alternate verb for an existing one.
-        "silence",
         # "scan boresight": a standing scan of the pilot's
         # HUD box (body-layer's own dispatch; no F10 equivalent).
         "scan_boresight",
@@ -173,63 +166,6 @@ VOICE_ONLY_TOKENS: tuple[str, ...] = (
         # `disengage` / `stop attack` / `abort` (Decision 2) -- a plain,
         # slot-free phrase, like `drop_target`.
         "disengage",
-        # `observ on` / `observ off` (direction: "OBSERV ON only on pilot
-        # command") -- plain, slot-free phrases, the same posture
-        # `drop_target`/`disengage` have; `VOICE_ONLY_TOKENS`.
-        #
-        # **Deliberately NOT added to `belief.voice_commands.CANCEL_TOKENS`**
-        # -- that set raises the floor a transcript's confidence must
-        # clear before it is *acted on*, which lowers the odds of exactly
-        # the failure that matters here: Petrovich not stopping the sight
-        # when told to. `cancel_task`/`silence`/`drop_target` are in that
-        # set because a *false act* destroys standing state a misfire
-        # cannot cheaply undo; a false act on `observ_off` costs nothing
-        # worse than re-entering OBSERV, while a *missed* act (the floor
-        # set too high) is the failure that matters here. Both tokens stay
-        # at the ordinary `ACT_FLOOR`.
-        "observ_on",
-        "observ_off",
-        # `weapons armed` / `weapons safe` (`plans/9k113-effectors/plan.md`
-        # §4) -- the weapons safety switches bar, plain slot-free phrases,
-        # same posture as `observ_on`/`observ_off` above. **Deliberately
-        # "weapons armed"/"weapons safe" only** -- the user's own final
-        # wording; "weapons on"/"weapons off" are not admitted.
-        #
-        # **Unlike `engage`'s own "attack" rejection below, "weapons" is
-        # admitted despite measuring the identical collision** --
-        # `difflib.SequenceMatcher(None, "tanks", "weapons").ratio() ==
-        # 0.5`, exactly `command_matcher.VERB_FLOOR`, so the adversarial
-        # sentence "the tanks are on the ridge" false-anchors on "weapons".
-        # The difference from `engage`: that word had a real substitute
-        # (`engage`/`engage target` cover the dispatched token); there is
-        # no substitute for "weapons armed"/"weapons safe" -- the user's
-        # own exact words, Decision 3. The phrase-sequence score
-        # (`_phrase_match_ratio`, "the real defence") still rejects the
-        # sentence end to end -- `token` stays `None` -- this only sets
-        # the intermediate `verb_anchored` flag on that one adversarial
-        # case (`test_transcribe_api.py::test_non_command_speech_enqueues_
-        # with_null_token` pins it).
-        "weapons_armed",
-        "weapons_safe",
-        # `mark_here`/`mark_target` are Lua rules (`config/rules/marks.lua`,
-        # `plans/set-mark/plan.md`), not entries here. `command_matcher.
-        # _parse_mark_slots`'s own referent branch ("mark it"/"mark that")
-        # returns the bare string `"mark_target"` directly, with no
-        # `TOKENS` membership needed.
-        # `radio check` / `good morning|day|evening|night petrovich`
-        # (`plans/radio-check/plan.md`) -- the user's own stated reason:
-        # "if intercom is off, there's no response. This is an easy check
-        # that A) intercom is ON and volume good B) that Petrobrain is
-        # operational." Both are ordinary commands dispatched through
-        # `handle_command` like any other token. `radio_check` is plain and
-        # slot-free, like `drop_target`. `greeting` carries one parsed slot
-        # (`time_of_day`, `TIME_OF_DAY_WORDS` below) -- the pilot's own
-        # word is echoed back, not enumerated as four separate tokens, the
-        # same "parse a slot, don't multiply tokens" choice as
-        # `follow`/`report`; it keeps one dispatch token on the body-layer
-        # side rather than four.
-        "radio_check",
-        "greeting",
         # Testing aid: "launch" -> body-layer presses Fire Shturm for
         # 0.5 s, to test whether the write lands. Unbenched.
         "launch",
@@ -425,7 +361,7 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # command most likely to be said casually and differently each time.
     # "describe" is six letters and phonetically distinct from every
     # existing anchor verb (`scan`, `watch`, `follow`, `report`, `cancel`,
-    # `stop`, `silence`), unlike bare "quiet" (rejected below) which sat a
+    # `stop`, `silence`), unlike bare "quiet" which sat a
     # 0.889 `SequenceMatcher` ratio from the ordinary word "quite" and would
     # have falsely anchored on "quite a nice day for flying today".
     # Measured directly against `command_matcher.match_transcript`: no
@@ -441,27 +377,6 @@ PHRASES: dict[str, tuple[str, ...]] = {
         "describe",
         "describe contacts",
     ),
-    # **Exactly one phrasing, and it counts only when it is the entire
-    # transmission** (user: "Let's just use 'stop'
-    # for this purpose. It's simple."). A "stop" inside a sentence --
-    # "stop scanning north" -- is not the stop rule.
-    #
-    # The single phrasing is not an oversight. Admitting "stop talking"
-    # or "quiet" as command phrasings while routing only on a bare "stop"
-    # would contradict itself: the longer forms would trigger the same
-    # behaviour through the command matcher, by the back door, and the
-    # whole-transmission rule would no longer mean what it says.
-    #
-    # The known risk of that simplicity: `stop` aborts Petrovich's speech,
-    # so a miss leaves him talking over something the player needs to
-    # hear. It is a single short syllable, the hardest thing for a
-    # recogniser to catch, and on clean synthetic speech it already came
-    # back as "cloud" and "stock". There is no fallback word -- so if the
-    # bench shows this token unreliable on the user's own voice, the
-    # decision needs revisiting rather than tuning around. Revisiting is
-    # cheap: adding a phrasing is a handful of clips, not a re-recorded
-    # corpus.
-    "stop_talking": ("stop",),
     # Standard aviation practice, and deliberately bidirectional: the
     # player says it when he missed what Petrovich said, and Petrovich
     # says it when recognition confidence falls below the band the bench
@@ -471,44 +386,6 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # The slot (`option`) is parsed, never enumerated
     # past three (the question offers at most three groups).
     "choose_group": ("group one", "group two", "group three"),
-    # Mutes Petrovich absolutely -- including urgent threat callouts --
-    # until any dispatched command clears it (body-layer's own call,
-    # `plans/silence-command/implementation.md`). A misfire here is worse
-    # than most: it does not just fail to act, it makes the crew go quiet
-    # near something the player never asked to stop hearing about, which
-    # is why body-layer gates this token behind the elevated
-    # `ACT_FLOOR_CANCEL` confidence floor (`voice_commands.CANCEL_TOKENS`)
-    # rather than the ordinary act floor.
-    #
-    # **Three phrasings; bare "quiet" is rejected.** "silence" is the
-    # user's own word and must be present. "quiet"/"be quiet"/"shut up"
-    # were candidates, measured against this file's own matcher
-    # (`command_matcher.match_transcript`) with all four wired in:
-    # "be quiet" and "shut up" cost nothing (no false command on
-    # adversarial sentences that merely contain one of their words --
-    # "be careful", "shut the door" come back `token=None`, and the
-    # existing phrase table -- `cancel`/`stop`/`watch nearest`/`scan
-    # left`/`follow nearest` -- is unaffected). Bare **"quiet" was
-    # dropped**: as a one-word phrase it becomes its own verb-anchor word
-    # (`VERB_ANCHOR_WORDS` is derived from each phrase's first word), and
-    # "quiet" sits a 0.889 `SequenceMatcher` ratio from the ordinary
-    # English word "quite" -- comfortably above `VERB_FLOOR` (0.5). That
-    # turns `match_transcript("quite a nice day for flying today")` from
-    # a clean anchor rejection into a false `verb_anchored=True`
-    # (`test_command_matcher.py`'s
-    # `test_verb_anchor_rejects_non_command_speech` pins it). "be quiet"
-    # keeps the second word "quiet" without that risk, since only a
-    # phrase's *first* word becomes an anchor. `"stop"` alone stays
-    # `stop_talking`'s -- that token means "stop talking right now", this
-    # one means "say nothing from here on"; a pilot who wants both says
-    # both.
-    #
-    # **Unbenched**: no recordings of this speaker saying any of these
-    # three phrasings exist in this corpus, so recognition accuracy on his
-    # voice is unmeasured. This one is worth weighing
-    # more carefully than most: it is a command reached for when busy and
-    # not wanting to repeat it.
-    "silence": ("silence", "be quiet", "shut up"),
     # The bare verb -- descriptor/clock/range are parsed slots
     # (`command_matcher.py`'s follow-slot fallback path), never enumerated
     # here. "follow nearest"/"follow nearest air defence" are NOT this
@@ -583,48 +460,8 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # `disengage` / `stop attack` / `abort` (Decision 2) -- a plain,
     # slot-free phrase, matching `drop_target`'s own posture.
     "disengage": ("disengage", "stop attack", "abort"),
-    # `observ on` -- the cockpit's own name for the mode (the panel reads
-    # "OBSERV"), said the way the readback itself says it back
-    # (`_handle_observ_on`: "Observ on."). Two phrasings, not one, because
-    # "OBSERV" is not an English word and a recognizer has no reason to
-    # prefer its spelling over the real word it is homophonic with --
-    # "observe" is the standard decoding of the same sound, so both are
-    # admitted rather than betting on one. **Unbenched**, like every
-    # token added here without a re-recorded corpus (the same cost this
-    # module's docstring notes for `cancel_scan`/`cancel_watch`/
-    # `silence`): no recordings of this speaker saying either phrasing
-    # exist yet.
-    "observ_on": ("observ on", "observe on"),
-    # `observ off` -- same two-spelling reasoning as `observ_on` above.
-    # **This is the direction that matters most** (Petrovich not stopping
-    # the sight when told to), so this pair's reliability matters more
-    # than `observ_on`'s -- see `VOICE_ONLY_TOKENS`' own comment on why
-    # that argues for the *ordinary* `ACT_FLOOR`, not a stricter one.
-    "observ_off": ("observ off", "observe off"),
-    # `weapons armed` / `weapons safe` -- the weapons safety switches bar.
-    # One phrasing each, like `drop_target`/`radio_check` -- the user's own
-    # exact words, with no recorded ambiguity to hedge against.
-    "weapons_armed": ("weapons armed",),
-    "weapons_safe": ("weapons safe",),
-    # `mark_here`/`mark_target`'s phrasings are Lua rules
-    # (`config/rules/marks.lua`) -- see `TOKENS`' own comment above.
-    # `radio check` -- a plain, slot-free phrase, matching `drop_target`'s
-    # posture: one exact wording, no recorded ambiguity to hedge against.
-    "radio_check": ("radio check",),
     # Testing aid -- one exact word, the user's own.
     "launch": ("launch",),
-    # `good <morning|day|evening|night> petrovich` -- like `follow`/
-    # `report`, the slot (`time_of_day`) is parsed
-    # (`command_matcher.py`'s greeting-slot branch), never enumerated as
-    # four tokens; these four phrasings are recogniser bias hints that
-    # also happen to be the closed set `parse_time_of_day` accepts, one
-    # per `TIME_OF_DAY_WORDS` value below.
-    "greeting": (
-        "good morning petrovich",
-        "good day petrovich",
-        "good evening petrovich",
-        "good night petrovich",
-    ),
     # "where is it?" (`plans/attack-run-los/plan.md` F3) -- three
     # phrasings, the pilot's own stated form plus two obvious variants
     # (no filler articles, per this module's own "what this speaker
@@ -1478,25 +1315,6 @@ def parse_relative_word(text: str) -> str | None:
     return None
 
 
-#: `greeting`'s closed slot vocabulary -- hand-synced
-#: mirror of body-layer's `belief.crew_console._GREETING_TIMES_OF_DAY`
-#: (module independence -- see `DESCRIPTOR_WORDS`' identical note above),
-#: which must accept exactly these four values and no others.
-TIME_OF_DAY_WORDS: tuple[str, ...] = ("morning", "day", "evening", "night")
-
-
-def parse_time_of_day(text: str) -> str | None:
-    """The `greeting` slot -- the first `TIME_OF_DAY_WORDS` member found
-    anywhere in the normalised transcript, or `None`. Whole-word matching
-    and `TIME_OF_DAY_WORDS` order as the tie-break, exactly as
-    `parse_sector_word`/`parse_relative_word` above."""
-    words = set(normalize_for_match(text).split())
-    for time_of_day in TIME_OF_DAY_WORDS:
-        if time_of_day in words:
-            return time_of_day
-    return None
-
-
 #: The `how far` slot's spoken vocabulary -> band name. Several spoken forms
 #: per band because this is the slot the pilot phrases most loosely, and
 #: the multi-word forms (*"close in"*, *"medium
@@ -1744,7 +1562,6 @@ def _static_recognised_words() -> tuple[str, ...]:
         *descriptor_spoken_words(),
         *SECTOR_WORDS,
         *RELATIVE_WORDS,
-        *TIME_OF_DAY_WORDS,
         *BAND_WORDS,
         *STEP_DIRECTION_WORDS,
         *WEAPON_WORDS,

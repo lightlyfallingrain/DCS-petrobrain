@@ -99,7 +99,6 @@ def test_exact_phrase_hits_every_token_family() -> None:
         # the new ownship-relative o'clock scan family, matched the same
         # way its report-family sibling already is above.
         "scan one o'clock": "scan_clock_1",
-        "stop": "stop_talking",
         "say again": "say_again",
     }
     for text, expected_token in cases.items():
@@ -300,7 +299,7 @@ def test_opening_wake_word_is_free_speech_for_the_brain(text: str) -> None:
     ],
 )
 def test_wake_word_only_counts_at_the_start(text: str, token: str) -> None:
-    assert match_transcript(text, rules=_SCANS).token == token
+    assert match_transcript(text, rules=_SCANS + _CREW).token == token
 
 
 def test_wake_floor_rejects_words_that_only_begin_like_the_name() -> None:
@@ -581,7 +580,7 @@ class TestNarrowCancels:
         assert match_transcript("stop watching").token == "cancel_watch"
 
     def test_a_bare_stop_still_silences(self) -> None:
-        assert match_transcript("stop").token == "stop_talking"
+        assert match_transcript("stop", rules=_CREW).token == "stop_talking"
 
     def test_a_bare_cancel_stays_the_all_modes_form(self) -> None:
         """An unqualified "cancel" cannot name which mode it means, and
@@ -614,7 +613,7 @@ class TestSilence:
     that whisper actually hears them on this speaker's voice.
 
     A fourth candidate, bare "quiet", was measured and rejected
-    (`vocabulary.py`'s own comment on `PHRASES["silence"]`) -- as a
+    because as a
     one-word phrase it would have become a verb-anchor word 0.889 close to
     the ordinary English word "quite", which broke
     `test_verb_anchor_rejects_non_command_speech` below. "quiet" survives
@@ -624,7 +623,7 @@ class TestSilence:
 
     def test_all_three_phrasings_resolve(self) -> None:
         for phrase in ("silence", "be quiet", "shut up"):
-            result = match_transcript(phrase)
+            result = match_transcript(phrase, rules=_CREW)
             assert result.token == "silence", phrase
             assert result.match_ratio == 1.0, phrase
             assert result.ambiguous is False, phrase
@@ -632,11 +631,11 @@ class TestSilence:
     def test_does_not_steal_stop_talking(self) -> None:
         """`"stop"` alone must keep meaning "stop talking right now", not
         fall through to "say nothing from here on"."""
-        assert match_transcript("stop").token == "stop_talking"
+        assert match_transcript("stop", rules=_CREW).token == "stop_talking"
 
     def test_does_not_steal_the_cancel_family(self) -> None:
         for phrase in ("cancel", "cancel task", "cancel scan", "cancel watch"):
-            assert match_transcript(phrase).token != "silence", phrase
+            assert match_transcript(phrase, rules=_CREW).token != "silence", phrase
 
     def test_adversarial_sentences_do_not_falsely_fire(self) -> None:
         """Ordinary sentences containing "quiet"/"shut"/"silence"/"be" as
@@ -651,11 +650,11 @@ class TestSilence:
             "report quietly",
             "stay quiet",
         ):
-            assert match_transcript(phrase).token != "silence", phrase
+            assert match_transcript(phrase, rules=_CREW).token != "silence", phrase
 
     def test_silence_is_separable_from_everything_else(self) -> None:
         for phrase in ("silence", "be quiet", "shut up"):
-            assert match_transcript(phrase).ambiguous is False, phrase
+            assert match_transcript(phrase, rules=_CREW).ambiguous is False, phrase
 
 
 # --- follow: watch's synonym (plans/watch-reporting/plan.md Decision 2a) ---
@@ -974,21 +973,21 @@ def test_disengage_matches_its_phrasings() -> None:
 
 class TestObservOnOff:
     """`observ_on`/`observ_off` -- plain, slot-free phrases, both spoken
-    forms admitted (`vocabulary.PHRASES`'s own comment: "OBSERV" is not an
+    forms admitted ("OBSERV" is not an
     English word, so a recognizer may decode the sound as the real word
     "observe" instead of the cockpit abbreviation, and nothing here bets
     on one over the other)."""
 
     def test_both_phrasings_resolve_each_token(self) -> None:
         for phrase in ("observ on", "observe on"):
-            result = match_transcript(phrase)
+            result = match_transcript(phrase, rules=_CREW)
             assert result.token == "observ_on", phrase
             assert result.match_ratio == 1.0, phrase
             assert result.verb_anchored is True, phrase
             assert result.ambiguous is False, phrase
             assert result.slots is None, phrase
         for phrase in ("observ off", "observe off"):
-            result = match_transcript(phrase)
+            result = match_transcript(phrase, rules=_CREW)
             assert result.token == "observ_off", phrase
             assert result.match_ratio == 1.0, phrase
             assert result.verb_anchored is True, phrase
@@ -1007,7 +1006,7 @@ class TestObservOnOff:
             ("please observe off", "observ_off"),
             ("um observe on", "observ_on"),
         ):
-            result = match_transcript(transcript)
+            result = match_transcript(transcript, rules=_CREW)
             assert result.token == token, transcript
 
     def test_does_not_collide_with_any_existing_phrase(self) -> None:
@@ -1021,7 +1020,7 @@ class TestObservOnOff:
             ("observ off", "observ_off"),
             ("observe off", "observ_off"),
         ):
-            result = match_transcript(phrase)
+            result = match_transcript(phrase, rules=_CREW)
             assert result.ambiguous is False, phrase
             assert result.token == expected, phrase
 
@@ -1035,14 +1034,14 @@ class TestWeaponsArmedSafe:
     posture `observ_on`/`observ_off` have)."""
 
     def test_both_phrasings_resolve(self) -> None:
-        result = match_transcript("weapons armed")
+        result = match_transcript("weapons armed", rules=_CREW)
         assert result.token == "weapons_armed"
         assert result.match_ratio == 1.0
         assert result.verb_anchored is True
         assert result.ambiguous is False
         assert result.slots is None
 
-        result = match_transcript("weapons safe")
+        result = match_transcript("weapons safe", rules=_CREW)
         assert result.token == "weapons_safe"
         assert result.match_ratio == 1.0
         assert result.verb_anchored is True
@@ -1059,9 +1058,11 @@ class TestWeaponsArmedSafe:
         false anchor."""
         from command_matcher import VERB_FLOOR, _verb_anchor_ratio
 
-        assert _verb_anchor_ratio("tanks") == pytest.approx(VERB_FLOOR)
+        assert _verb_anchor_ratio(
+            "tanks", command_matcher.rule_anchor_words(_CREW)
+        ) == pytest.approx(VERB_FLOOR)
 
-        result = match_transcript("the tanks are on the ridge")
+        result = match_transcript("the tanks are on the ridge", rules=_CREW)
         assert result.verb_anchored is True
         assert result.token is None  # the phrase-sequence score still rejects it
 
@@ -1070,7 +1071,7 @@ class TestWeaponsArmedSafe:
             ("weapons armed", "weapons_armed"),
             ("weapons safe", "weapons_safe"),
         ):
-            result = match_transcript(phrase)
+            result = match_transcript(phrase, rules=_CREW)
             assert result.ambiguous is False, phrase
             assert result.token == expected, phrase
 
@@ -1355,9 +1356,9 @@ class TestSlottedReport:
 
 
 def test_radio_check_matches_the_exact_phrase() -> None:
-    result = match_transcript("radio check")
+    result = match_transcript("radio check", rules=_CREW)
     assert result == MatchResult(
-        token="radio_check", match_ratio=1.0, verb_anchored=True
+        match_step="exact", token="radio_check", match_ratio=1.0, verb_anchored=True
     )
 
 
@@ -1369,8 +1370,9 @@ def test_each_greeting_resolves_with_its_time_of_day_slot() -> None:
         "good night petrovich": "night",
     }
     for text, expected_time_of_day in cases.items():
-        result = match_transcript(text)
+        result = match_transcript(text, rules=_CREW)
         assert result == MatchResult(
+            match_step="exact",
             token="greeting",
             match_ratio=1.0,
             verb_anchored=True,
@@ -1382,27 +1384,19 @@ def test_good_is_derived_into_the_verb_anchor_words() -> None:
     """Same structural check as `test_follow_is_derived_into_the_verb_
     anchor_words` -- `"good"` becomes anchorable because it is `greeting`'s
     phrasings' first word, not by a hand-maintained list."""
-    assert "good" in VERB_ANCHOR_WORDS
+    assert "good" in command_matcher.rule_anchor_words(_CREW)
 
 
 def test_greeting_with_no_recognisable_time_of_day_says_again() -> None:
-    """A `"good"`-anchored utterance that names no `TIME_OF_DAY_WORDS`
-    member is a detected recognition gap, the same shape `test_follow_
-    with_no_recognisable_slots_says_again` pins for `follow`: it falls
-    through this module's own dedicated branch (no slots resolved), and
-    then through the generic phrase table, which has no bare `"good"`
-    phrasing either."""
-    result = match_transcript("good")
+    """An incomplete greeting must never supply an unheard time of day."""
+    result = match_transcript("good", rules=_CREW)
     assert result.verb_anchored is True
     assert result.token is None
 
 
 def test_greeting_without_the_word_petrovich_still_resolves() -> None:
-    """The slot parser reads `time_of_day` anywhere in the transcript, the
-    same leniency `follow`'s/`report`'s own slot parsers have -- a
-    dropped "petrovich" (common for a short recognizer clip) must not
-    cost the greeting."""
-    result = match_transcript("good evening")
+    """The address at the end of the greeting is optional."""
+    result = match_transcript("good evening", rules=_CREW)
     assert result.token == "greeting"
     assert result.slots == {"time_of_day": "evening"}
 
@@ -1422,7 +1416,7 @@ def test_radio_check_does_not_falsely_fire_on_report_or_check_style_speech() -> 
         "report radio",
         "report the radio is working",
     ):
-        result = match_transcript(text)
+        result = match_transcript(text, rules=_CREW)
         assert result.token != "radio_check", text
 
 
@@ -1430,7 +1424,7 @@ def test_radio_check_survives_a_trailing_filler_word() -> None:
     """`strip_filler` drops "please" before this ever reaches the phrase
     table, the same mechanism `test_filler_words_do_not_cost_a_match`
     exercises for other short phrases."""
-    result = match_transcript("radio check please")
+    result = match_transcript("radio check please", rules=_CREW)
     assert result.token == "radio_check"
 
 
@@ -1441,24 +1435,15 @@ def test_good_night_does_not_collide_with_stop_or_cancel_style_speech() -> None:
     existing phrasings and therefore the likeliest accidental collision
     for another short phrase."""
     for text in ("good night petrovich", "good evening petrovich"):
-        result = match_transcript(text)
+        result = match_transcript(text, rules=_CREW)
         assert result.token == "greeting", text
 
 
 def test_good_job_degrades_rather_than_falsely_resolving_a_greeting() -> None:
-    """`"good job petrovich"` anchors on `"good"` but names no
-    `TIME_OF_DAY_WORDS` member, so this module's own dedicated branch
-    finds no slot and falls through; the generic phrase table then scores
-    it against `greeting`'s enumerated phrasings (closest by word-sequence
-    overlap) and can still clear `MATCH_FLOOR` -- a near miss, not a
-    different command, and it must never carry a slot it did not parse:
-    body-layer's own `_handle_greeting` is what turns a slot-less
-    `greeting` into "say again", the same degrade `scan_bearing_deg`'s
-    missing-bearing case takes."""
-    result = match_transcript("good job petrovich")
+    """Unrelated speech must never supply a greeting slot."""
+    result = match_transcript("good job petrovich", rules=_CREW)
     assert result.verb_anchored is True
-    if result.token == "greeting":
-        assert result.slots is None
+    assert result.token is None
 
 
 # --- `point` ("look"/"sight"/"what is at") -- BL-B89 Stage 2 --------------
@@ -1810,3 +1795,68 @@ def test_boresight_errors_are_terminal() -> None:
         result = match_transcript(phrase)
         assert result.token is None and result.verb_anchored, phrase
         assert not result.pick_candidates and not result.partial, phrase
+
+
+_CREW_PATTERNS = {
+    "radio_check": ("radio check",),
+    "greeting": ("good <time_of_day:morning|day|evening|night> [petrovich]",),
+    "stop_talking": ("stop",),
+    "silence": ("silence", "be quiet", "shut up"),
+    "observ_on": ("observ on", "observe on"),
+    "observ_off": ("observ off", "observe off"),
+    "weapons_armed": ("weapons armed",),
+    "weapons_safe": ("weapons safe",),
+}
+_CREW = tuple(
+    CompiledRule(
+        id=name, patterns=tuple(CompiledPattern(p, parse_pattern(p)) for p in patterns)
+    )
+    for name, patterns in _CREW_PATTERNS.items()
+)
+
+
+def test_crew_commands_require_installed_rules() -> None:
+    from rule_patterns import compile_rules
+    from server import _legacy_probe
+    from vocabulary import FREE_SPEECH_GUARD
+
+    accepted, rejected = compile_rules(
+        list(_CREW_PATTERNS.items()), _legacy_probe, FREE_SPEECH_GUARD
+    )
+    assert not rejected
+    for name, patterns in _CREW_PATTERNS.items():
+        others = tuple(r for r in accepted if r.id != name)
+        if name == "greeting":
+            patterns = tuple(
+                "good " + word for word in ("morning", "day", "evening", "night")
+            )
+        for phrase in patterns:
+            for text in (phrase, phrase + ", Petrovich"):
+                for rules in ((), others):
+                    result = match_transcript(text, rules=rules)
+                    assert result.token is None and not result.pick_candidates, text
+                assert match_transcript(text, rules=tuple(accepted)).token == name, text
+
+
+def test_greeting_recovery_and_rule_prompt() -> None:
+    from template_pick import build_candidates
+    from whisper_prompt import first_pass_prompt
+
+    found = build_candidates("gud morning", _CREW)[0]
+    assert found.token == "greeting"
+    assert found.slots == {"time_of_day": "morning"}
+    missing = build_candidates("good", _CREW)[0]
+    assert missing.token == "greeting" and missing.partial and not missing.slots
+    prompt = first_pass_prompt(_CREW, frozenset()).lower()
+    for word in (
+        "morning",
+        "day",
+        "evening",
+        "night",
+        "observ",
+        "weapons",
+        "silence",
+        "stop",
+        "radio",
+    ):
+        assert word in prompt.split()
