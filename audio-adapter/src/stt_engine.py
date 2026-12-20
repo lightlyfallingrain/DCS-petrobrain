@@ -14,24 +14,20 @@ standalone Piper binary exists for the Mac, see
 `plans/audio-adapter-os-independent/plan.md`).
 
 `WhisperCliEngine` is the only implementation. **The protocol is kept
-despite having one** for two concrete reasons rather than on the
-speculation that another engine might appear: Stage 3 needs a seam to
-inject a fake engine into tests without a binary, and whisper model and
-decoding variants swap behind it -- the model sweep
+despite having one** for two concrete reasons: tests need a seam to inject
+a fake engine without a binary, and whisper model and decoding variants
+swap behind it -- the model sweep
 (`research/2026-09-19-whisper-model-sweep.md`) is four configurations of
 one class.
 
-**A Windows implementation was removed on 2026-09-19, and is not coming
-back.** `WindowsSpeechEngine` shelled out to `System.Speech` with a
-`Choices` grammar; it was written but never once executed. The reason it
-went is structural, not a measurement: `System.Speech` is a
-command-and-control recognizer with no real free-dictation mode, and this
-project's design is two-tier -- a transmission opening with the wake word
-is free speech for the brain layer. Free speech therefore has to reach
-whisper regardless, so the LAN audio hop in Decision 2 exists either way,
-and a Windows recognizer could only ever have optimised the command tier
-while adding a second engine, a second vocabulary to keep in sync, and a
-second incompatible confidence scale feeding one set of behaviour bands.
+**No Windows recognizer.** `System.Speech` is a command-and-control
+recognizer with no real free-dictation mode, and this project's design is
+two-tier -- a transmission opening with the wake word is free speech for
+the brain layer. Free speech therefore has to reach whisper regardless, so
+the LAN audio hop in Decision 2 exists either way, and a Windows
+recognizer could only ever optimise the command tier while adding a second
+engine, a second vocabulary to keep in sync, and a second incompatible
+confidence scale feeding one set of behaviour bands.
 
 The whisper CLI/JSON contract **is** verified against a real binary
 (whisper.cpp 1.9.4, 2026-09-19) -- see
@@ -40,7 +36,7 @@ The whisper CLI/JSON contract **is** verified against a real binary
 Constrained decoding via `--grammar` exists here but **is not the
 project's chosen path**: a grammar cannot decline, so its failures are
 confident wrong commands rather than detectable misses. `--prompt` biasing
-is what Stage 1 settled on.
+is the chosen path.
 """
 
 from __future__ import annotations
@@ -78,9 +74,9 @@ class Transcript:
     `confidence_is_placeholder` is `True` only for `WhisperCliEngine`
     results where no per-token probability was found in the JSON output
     and `confidence` is therefore the documented `1.0` fallback, not a
-    real measurement (review finding: this must be visible to a caller,
-    not just a debug log line, since Decision 4's confidence-band
-    constants are meant to be set from *measured* confidence)."""
+    real measurement (visible to a caller, not just a debug log line,
+    since Decision 4's confidence-band constants are meant to be set from
+    *measured* confidence)."""
 
     text: str
     confidence: float
@@ -92,8 +88,8 @@ class STTEngine(Protocol):
     def transcribe(self, wav: bytes, prompt: str | None = None) -> Transcript:
         """Return a `Transcript` for `wav` (raw WAV file bytes). Raises
         `STTRecognitionError` on any failure. `prompt`, when given,
-        replaces the engine's own prompt for this one call (`[[BL-B175]]`
-        C's targeted second pass)."""
+        replaces the engine's own prompt for this one call (the targeted
+        second pass)."""
         ...
 
 
@@ -124,8 +120,7 @@ class WhisperCliEngine:
                              --grammar-penalty <p>]
 
     **This command line is verified against whisper.cpp 1.9.4 (Homebrew,
-    arm64), 2026-09-19** -- it was written from public documentation and
-    flagged unverified when this module was first authored. `-ojf`
+    arm64), 2026-09-19.** `-ojf`
     ("output JSON, full") is confirmed to emit `transcription[].text` and
     per-token `tokens[].p`, which is what `Transcript.confidence` reads,
     so the placeholder-confidence fallback below is a guard against a
@@ -134,12 +129,11 @@ class WhisperCliEngine:
 
     `grammar_path`, when set, is passed as `--grammar` **together with
     `--grammar-rule`** -- see the note at the call site for why the rule
-    name is mandatory rather than defaulted. Stage 1's bench runs this
-    class both with and without a grammar path and reports them as
-    separate rows, since constrained decoding can convert obvious garbage
-    into a confident wrong answer (plan's stated risk) rather than only
-    helping. That risk is now observed, not hypothetical: on a live
-    probe, "scan left" and "watch nearest" came back as exact vocabulary
+    name is mandatory rather than defaulted. The bench runs this class
+    both with and without a grammar path and reports them as separate
+    rows, since constrained decoding can convert obvious garbage into a
+    confident wrong answer rather than only helping. Observed on a live
+    probe: "scan left" and "watch nearest" came back as exact vocabulary
     matches under grammar (no capitalisation or trailing-period noise),
     while the longer "scan bearing northwest" collapsed to the single
     character "f" -- grammar helping short phrases and destroying a long
@@ -159,8 +153,8 @@ class WhisperCliEngine:
         self._model_path = model_path
         self._grammar_path = grammar_path
         self._grammar_penalty = grammar_penalty
-        #: A plain `str` (every call site before this plan) or a *provider*
-        #: callable (`[[BL-17]]` D10) -- `transcribe` resolves it fresh on
+        #: A plain `str` or a *provider* callable (D10) -- `transcribe`
+        #: resolves it fresh on
         #: every call, not once here, so a rule pushed mid-sortie changes
         #: the prompt whisper actually sees on the very next recognition
         #: without this engine being reconstructed.
@@ -207,7 +201,7 @@ class WhisperCliEngine:
                 "--no-timestamps",
             ]
             if prompt is not None:
-                # `[[BL-B175]]` C: a one-call override; the provider is not
+                # A one-call override; the provider is not
                 # consulted, so its cached fit still describes pass 1.
                 command += ["--prompt", prompt]
             elif self._prompt is not None:
@@ -216,7 +210,7 @@ class WhisperCliEngine:
                 # mishearing still comes back looking wrong instead of
                 # arriving as a confident in-vocabulary command. Resolved
                 # fresh here, not at construction -- see `__init__`'s own
-                # comment on why (`[[BL-17]]` D10's prompt provider).
+                # comment on why (D10's prompt provider).
                 prompt_text = self._prompt() if callable(self._prompt) else self._prompt
                 command += ["--prompt", prompt_text]
             if self._grammar_path is not None:
@@ -282,20 +276,19 @@ class WhisperCliEngine:
 def _parse_whisper_json(payload: object) -> Transcript:
     """Extract `Transcript` from whisper.cpp's `-ojf` JSON shape --
     `{"transcription": [{"text": ..., "tokens": [{"p": ...}, ...]}, ...]}`
-    per whisper.cpp's public output-format docs. **Unverified against a
-    real binary run** (module docstring). Falls back to a placeholder
+    (verified against a real binary, module docstring). Falls back to a
+    placeholder
     confidence of `1.0` if no per-token probabilities are present, rather
     than raising -- a missing confidence figure should degrade the bench's
     numbers, not crash it, but it is surfaced via
     `Transcript.confidence_is_placeholder` so a caller (`tools/
     stt_bench.py`'s `print_report`) can warn rather than silently trust it.
 
-    Every level of `payload` is `isinstance`-checked before use (review
-    finding: a non-dict root, or a non-dict segment/token, used to raise a
-    bare `AttributeError` from `.get()` instead of a clear
-    `STTRecognitionError` -- exactly the kind of failure that could be
-    misread as "the recognizer did badly" rather than "the JSON shape
-    assumption was wrong")."""
+    Every level of `payload` is `isinstance`-checked before use: a
+    non-dict root, segment or token raises a clear `STTRecognitionError`,
+    not a bare `AttributeError` from `.get()` that could be misread as "the
+    recognizer did badly" rather than "the JSON shape assumption was
+    wrong"."""
     if not isinstance(payload, dict):
         raise STTRecognitionError(
             f"unexpected whisper.cpp JSON shape: root is {type(payload).__name__}, "

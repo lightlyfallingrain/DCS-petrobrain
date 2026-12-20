@@ -1,11 +1,10 @@
-"""Tests for `belief.flight_authority` -- BL-16 (`plans/
-flight-desired-state/plan.md`, Stages 1-3). `advance_flight_authority`
-is exercised against a real loopback `http.server` instance via a real
+"""Tests for `belief.flight_authority`. `advance_flight_authority` is
+exercised against a real loopback `http.server` instance via a real
 `AircraftLayerClient`, same posture as `test_flight_control.py`'s own
-convention (the project's "no mocked `urllib`" rule). `decide_flight_
-speech`/`parse_acks`/`resolve_pending_take` are pure, so they are
-exercised directly against `FlightAuthorityState`/`PendingTake` values,
-no server needed."""
+convention (the project's "no mocked `urllib`" rule).
+`decide_flight_speech`/`parse_acks`/`resolve_pending_take` are pure, so
+they are exercised directly against `FlightAuthorityState`/`PendingTake`
+values, no server needed."""
 
 from __future__ import annotations
 
@@ -164,14 +163,12 @@ class TestAdvanceFlightAuthority:
     def test_a_non_finite_wire_value_degrades_to_none(
         self, server_with_sample: str, field: str, bad: float
     ) -> None:
-        """Security review, `plans/flight-lift-vector/security.md`
-        Required Fix 1: a LAN peer answering `GET /flight_desired/
-        latest` with a non-standard `NaN`/`Infinity` literal (which
-        Python's `json.loads` accepts by default) must not reach belief
-        state as a value -- it degrades to `None`, the same "nothing
-        received yet" state a missing field already gets, rather than
-        carrying a non-finite float into a later `clamp_*`/`int()`
-        call."""
+        """A LAN peer answering `GET /flight_desired/latest` with a
+        non-standard `NaN`/`Infinity` literal (which Python's `json.loads`
+        accepts by default) must not reach belief state as a value -- it
+        degrades to `None`, the same "nothing received yet" state a
+        missing field already gets, rather than carrying a non-finite
+        float into a later `clamp_*`/`int()` call."""
         _Handler.sample = dict(_Handler.sample or {})
         _Handler.sample[field] = bad
         client = AircraftLayerClient(base_url=server_with_sample)
@@ -259,13 +256,11 @@ class TestDecideFlightSpeech:
 
 
 class TestDecidePedalBindingSpeech:
-    """Low-speed yaw authority amendment (2026-11-28,
-    `plans/flight-lift-vector/plan.md`, section E) -- mirrors `TestDecide
-    FlightSpeech`'s own edge-watch shape, on `FlightControlState.pedal_
-    binding` rather than `FlightAuthorityState.mode_n`. The cases of today's law's silence above
-    the hover boundary (debug 2026-11-29, defect 3: "nothing" at cruise) went with that law at
-    BL-B154 Stage 8; the one law's speed-up fires only under 60 km/h IAS, and its wording above
-    the boundary is `TestSpeedUpForControlSpeech`'s."""
+    """Low-speed yaw authority -- mirrors `TestDecideFlightSpeech`'s own
+    edge-watch shape, on `FlightControlState.pedal_binding` rather than
+    `FlightAuthorityState.mode_n`. The law's speed-up fires only under
+    60 km/h IAS; its wording above the hover boundary is
+    `TestSpeedUpForControlSpeech`'s."""
 
     def test_no_sample_on_either_side_is_a_no_op(self) -> None:
         assert (
@@ -315,16 +310,13 @@ class TestDecidePedalBindingSpeech:
     def test_a_rising_edge_with_high_ias_but_low_ground_speed_still_speaks(
         self,
     ) -> None:
-        """Review 2026-11-29 required fix 1b: a hover with a meaningful
-        headwind reads a materially higher IAS than ground speed --
-        gating on `measured_speed` (IAS) at a threshold this tight
-        against the hover boundary would wrongly stay silent here, the
-        exact gap the fix closes. Ground speed (20 km/h, inside the
-        hover regime) is what must decide it, not IAS (60 km/h, which
-        would already be above the old 80 km/h cutoff and is still
-        comfortably inside this one too -- picked well above `PEDAL_
-        BINDING_SPEECH_MAX_KMH` so a regression back to comparing
-        `measured_speed` would make this test fail by going silent)."""
+        """A hover with a meaningful headwind reads a materially higher
+        IAS than ground speed -- gating on `measured_speed` (IAS) at a
+        threshold this tight against the hover boundary would wrongly
+        stay silent here. Ground speed (20 km/h, inside the hover regime)
+        is what must decide it, not IAS (140 km/h, well above
+        `PEDAL_BINDING_SPEECH_MAX_KMH`, so comparing `measured_speed`
+        would make this test fail by going silent)."""
         prev = FlightControlState(
             pedal_binding=False, measured_speed=140.0, measured_ground_speed=20.0
         )
@@ -337,11 +329,10 @@ class TestDecidePedalBindingSpeech:
 
 
 class TestControlsToPlayerEdge:
-    """`controls_to_player_edge` -- the SAU-handover trigger's own "when"
-    (`plans/flight-lift-vector/explore-notes.md`, "SAU in mode 1"): fires
-    on an `fd_mode` edge from `"m1"`/`"m2"`/`"taking"` into `"off"`, for
-    *every* cause -- unlike `decide_flight_speech`, which stays silent on
-    the causes in `_SILENT_OFF_CAUSES`."""
+    """`controls_to_player_edge` -- the SAU-handover trigger's own "when":
+    fires on an `fd_mode` edge from `"m1"`/`"m2"`/`"taking"` into `"off"`,
+    for *every* cause -- unlike `decide_flight_speech`, which stays silent
+    on the causes in `_SILENT_OFF_CAUSES`."""
 
     @pytest.mark.parametrize("prior_mode", ["m1", "m2", "taking"])
     @pytest.mark.parametrize(
@@ -385,8 +376,7 @@ class TestControlsToPlayerEdge:
 class TestControlsToPetrovichEdge:
     """`controls_to_petrovich_edge` -- the twin of `TestControlsToPlayerEdge`
     above, the other direction: fires on an `fd_mode` edge into `"m1"`
-    from anything else (`plans/flight-lift-vector/explore-notes.md`, "M4
-    SAU explore (2026-11-28)")."""
+    from anything else."""
 
     @pytest.mark.parametrize("prior_mode", ["off", "taking", "m2"])
     def test_fires_entering_m1_from_any_other_mode(self, prior_mode: str) -> None:
@@ -428,9 +418,8 @@ class TestControlsToPetrovichEdge:
 
 
 class TestDecideCarriedValueSpeech:
-    """Review-fix round (`plans/flight-desired-state/review-s3.md`
-    Required Fix 1): U2's "a carried value the new mode cannot fly
-    exactly is announced once, not urgent" line, the m2->m1 half."""
+    """Rule: "a carried value the new mode cannot fly exactly is announced
+    once, not urgent" -- the m2->m1 half."""
 
     def test_no_mode_n_on_either_side_is_a_no_op(self) -> None:
         assert (
@@ -463,12 +452,9 @@ class TestDecideCarriedValueSpeech:
     def test_a_carried_speed_of_0_is_flown_exactly_no_floor_no_announcement(
         self,
     ) -> None:
-        """BL-16 lift-vector law, Stage LV-1 (U8, "no floor"): the
-        plan's own worked example used to say mode 1 could not fly
-        0 km/h and announced its own minimum instead -- that floor
-        (`MIN_IAS_KMH`) is gone entirely now, so "speed 0" in mode 2,
-        then unpark, is flown exactly as commanded and says nothing new
-        (`clamp_speed(0.0) == 0.0`, matching the carried value exactly)."""
+        """No speed floor: "speed 0" in mode 2, then unpark, is flown
+        exactly as commanded and says nothing new (`clamp_speed(0.0) ==
+        0.0`, matching the carried value exactly)."""
         prev = FlightAuthorityState(fd_mode="m2", mode_n=3)
         new = FlightAuthorityState(
             fd_mode="m1", mode_n=4, mode_cause="unpark", ias_kmh=0.0
@@ -491,11 +477,10 @@ class TestDecideCarriedValueSpeech:
     def test_a_carried_agl_altitude_below_the_old_floor_is_flown_exactly_no_floor_no_announcement(
         self,
     ) -> None:
-        """BL-16 M3 (`plans/flight-lift-vector/plan.md`, section A, E10):
-        `clamp_altitude`'s own AGL floor is gone -- "allow player to
-        command any altitude and then accept it," so a carried low AGL
-        height is flown exactly as carried, not clamped up to `FLOOR_
-        AGL_M`, and says nothing new (no jump at the unpark)."""
+        """`clamp_altitude` has no AGL floor -- "allow player to command
+        any altitude and then accept it," so a carried low AGL height is
+        flown exactly as carried, not clamped up to `FLOOR_AGL_M`, and
+        says nothing new (no jump at the unpark)."""
         prev = FlightAuthorityState(fd_mode="m2", mode_n=3)
         new = FlightAuthorityState(
             fd_mode="m1",
@@ -509,10 +494,9 @@ class TestDecideCarriedValueSpeech:
     def test_a_carried_negative_agl_altitude_is_clamped_to_zero_and_announced(
         self,
     ) -> None:
-        """The one clamp branch `clamp_altitude`'s AGL side still has
-        after M3 (section A): `>= 0` (a negative height is not an
-        altitude) -- a carried negative value is the one case this
-        announcement still fires for."""
+        """The one clamp branch `clamp_altitude`'s AGL side has: `>= 0` (a
+        negative height is not an altitude) -- a carried negative value is
+        the one case this announcement fires for."""
         prev = FlightAuthorityState(fd_mode="m2", mode_n=3)
         new = FlightAuthorityState(
             fd_mode="m1",
@@ -542,10 +526,9 @@ class TestDecideCarriedValueSpeech:
     def test_neither_part_floors_any_more_zero_speed_and_zero_altitude_say_nothing(
         self,
     ) -> None:
-        """BL-16 lift-vector law, Stage LV-1 (U8, "no floor") removed
-        the speed floor; BL-16 M3 (section A) removed the altitude
-        floor too -- `ias_kmh = 0.0`/`alt_m = 0.0` are both flown
-        exactly as carried now, so this says nothing at all."""
+        """Neither speed nor altitude has a floor -- `ias_kmh = 0.0`/
+        `alt_m = 0.0` are both flown exactly as carried, so this says
+        nothing at all."""
         prev = FlightAuthorityState(fd_mode="m2", mode_n=3)
         new = FlightAuthorityState(
             fd_mode="m1",
@@ -559,8 +542,8 @@ class TestDecideCarriedValueSpeech:
 
     def test_a_voice_take_edge_is_never_this_announcement(self) -> None:
         """`mode_cause == "take"` (a voice take) never carries anything
-        from mode 2 -- only `"unpark"` does. (Its one line, amendment 13's
-        D13-3 take over the bound, needs a measured speed; none here.)"""
+        from mode 2 -- only `"unpark"` does. (Its one line, a take over the
+        bound, needs a measured speed; none here.)"""
         prev = FlightAuthorityState(fd_mode="off", mode_n=1)
         new = FlightAuthorityState(
             fd_mode="m1", mode_n=2, mode_cause="take", ias_kmh=0.0
@@ -584,10 +567,8 @@ def _take_edge(
 
 
 class TestTakeOverCapSpeech:
-    """(cj), BL-B154 amendment 13 (`plans/flight-law-one-law/plan.md`
-    1.23 (3), D13-3; U103 answered yes 2026-12-11): on a take more than
-    `TAKE_OVER_CAP_SAID_KMH` above `MAX_IAS_KMH` he says the speed he
-    will hold, once, not urgent."""
+    """User's choice: on a take more than `TAKE_OVER_CAP_SAID_KMH` above
+    `MAX_IAS_KMH` he says the speed he will hold, once, not urgent."""
 
     _LINE = f"Speed {' '.join(str(int(MAX_IAS_KMH)))}."
 
@@ -672,9 +653,8 @@ class TestTakeOverCapSpeech:
 
 
 class TestParseAcks:
-    """BL-16 Stage 3 (`plans/flight-desired-state/plan.md`, section 5) --
-    `parse_acks` reads `Export.lua`'s own semicolon-joined `fd_acks` ring
-    string."""
+    """`parse_acks` reads `Export.lua`'s own semicolon-joined `fd_acks`
+    ring string."""
 
     def test_none_is_empty(self) -> None:
         assert parse_acks(None) == []
@@ -700,9 +680,7 @@ class TestParseAcks:
 
 
 class TestResolvePendingTake:
-    """BL-16 Stage 3, section 3a -- the voice-take confirm/timeout
-    handshake, driven by `fd_acks` instead of `decide_flight_control`'s
-    own (deleted) `fc_take_seq`/`fc_mode` polling."""
+    """The voice-take confirm/timeout handshake, driven by `fd_acks`."""
 
     def test_no_pending_take_is_a_no_op(self) -> None:
         pending, decision = resolve_pending_take(None, "1:a:m1", 10.0)
@@ -763,11 +741,10 @@ class TestResolvePendingTake:
 
 
 class TestResolvePendingFlightReadbacks:
-    """BL-16 Stage 3b (`plans/flight-desired-state/plan.md`, section 3a)
-    -- `resolve_pending_flight_readbacks`, generalising `resolve_pending_
-    take`'s own ack-driven wait to every ordinary flight-channel
-    command's readback (U1: "Readback on acting on command -> wait for
-    lua")."""
+    """`resolve_pending_flight_readbacks`, generalising
+    `resolve_pending_take`'s own ack-driven wait to every ordinary
+    flight-channel command's readback (user's rule: "Readback on acting on
+    command -> wait for lua")."""
 
     def test_no_pending_entries_is_a_no_op(self) -> None:
         remaining, decisions = resolve_pending_flight_readbacks([], "1:a:m1", 10.0)
@@ -908,9 +885,8 @@ def test_handover_ack_timeout_exceeds_accept_window_with_margin() -> None:
 
 
 class TestSpeedUpForControlSpeech:
-    """BL-B154 amendment 14 (`plans/flight-law-one-law/plan.md` 1.25 D14-8, U104, test (cv)):
-    the `pedal_binding` rising edge is the one law's speed-up for control, said once with the
-    speed it now flies. Since Stage 8 (plan 1.28 (2)) this is the only wording."""
+    """The `pedal_binding` rising edge is the law's speed-up for control,
+    said once with the speed it now flies. This is the only wording."""
 
     @staticmethod
     def _pair(
@@ -970,10 +946,11 @@ class _GapClient:
 
 
 class TestStopsAcrossALinkGap:
-    """BL-B154 amendment 14 (1.25 D14-10, test (cw)): the adjustable pedal stops' two sequences
-    fire on the mode's edges, the controls-to-player one once when the law handed back alone
-    with the link down and the `off` is first seen after a gap of failed polls. The loop below
-    is `body.py`'s: capture the previous mirror, advance it (a failed poll keeps it), compare."""
+    """The adjustable pedal stops' two sequences fire on the mode's edges,
+    the controls-to-player one once when the law handed back alone with
+    the link down and the `off` is first seen after a gap of failed polls.
+    The loop below is `body.py`'s: capture the previous mirror, advance it
+    (a failed poll keeps it), compare."""
 
     @staticmethod
     def _edges(

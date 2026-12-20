@@ -28,24 +28,22 @@ from pathlib import Path
 DEFAULT_BELIEF = Path.home() / "dcs-belief-truth.jsonl"
 DEFAULT_TRACE = Path.home() / "dcs-detection-trace.jsonl"
 DEFAULT_SPEECH = Path.home() / "dcs-speech.jsonl"
-# `plans/expected-area-look/plan.md` Pass 3, `--expected-area-log` -- a
-# seventh per-run log (`body-layer/CLAUDE.md`'s "## Tuning"/structure
-# section lists it beside `--group-trace`/`--mission-memory`/
-# `--slew-trace`). Unlike `DEFAULT_BELIEF`/`DEFAULT_TRACE`/`DEFAULT_SPEECH`
-# above, `--expected-area-log` has **no default path in body.py itself**
-# (it defaults off, same posture as `--group-trace`/`--mission-memory`) --
-# so there is no home-directory filename to guess here either; `None`
-# means "point --expected-area at the stamped file this sortie actually
-# wrote" (the logger prints its resolved path to stderr as it starts,
-# same as every other per-run log).
+# `--expected-area-log` -- a per-run log (`body-layer/CLAUDE.md`'s
+# "## Tuning"/structure section lists it beside `--group-trace`/
+# `--mission-memory`/`--slew-trace`). Unlike `DEFAULT_BELIEF`/`DEFAULT_TRACE`/
+# `DEFAULT_SPEECH` above, `--expected-area-log` has **no default path in
+# body.py itself** (it defaults off, same posture as `--group-trace`/
+# `--mission-memory`) -- so there is no home-directory filename to guess
+# here either; `None` means "point --expected-area at the stamped file this
+# sortie actually wrote" (the logger prints its resolved path to stderr as
+# it starts, same as every other per-run log).
 DEFAULT_EXPECTED_AREA: Path | None = None
-# `BL-B66` Stage 4b (`plans/9k113-effectors/plan.md`) -- the aircraft-layer
-# side's own per-frame log (`Export.lua`'s `push_slew_trace`, flag
-# `aircraft_layer_slew_debug.flag`), copied over from the Windows box's
-# `Saved Games\DCS\Logs\` the same way `aircraft_layer_debug.log` already
-# is for `dcs-log-recon`. Already one valid JSON object per line (no
-# timestamp prefix, unlike the general debug log), so the same `rows()`
-# reader below handles it unmodified.
+# The aircraft-layer side's own per-frame 9K113 slew log (`Export.lua`'s
+# `push_slew_trace`, flag `aircraft_layer_slew_debug.flag`), copied over from
+# the Windows box's `Saved Games\DCS\Logs\` the same way
+# `aircraft_layer_debug.log` already is for `dcs-log-recon`. Already one valid
+# JSON object per line (no timestamp prefix, unlike the general debug log), so
+# the same `rows()` reader below handles it unmodified.
 DEFAULT_SLEW = Path.home() / "aircraft_layer_slew_trace.log"
 # The body-layer-side companion (`--slew-trace`, one row per *poll* rather
 # than per frame): desired-vs-actual degrees, for a coarse cross-check
@@ -381,17 +379,16 @@ def speech_report(path: Path, cap: int | None) -> None:
 
 
 def expected_area_report(path: Path, cap: int | None) -> None:
-    """`plans/expected-area-look/plan.md` Pass 3, `--expected-area-log` --
-    one row per check *opened* (`event == "open"`) and one per *verdict*
-    (`event == "verdict"`), see `body/expected_area_log.py`'s own module
-    docstring for why this log exists. Answers the plan's own top-listed
-    open risk ("how often the trigger fires in flight") and names BL-B114's
-    own flight signal directly: a `"cannot_look"` verdict on an `"echo"`-
-    kind check is exactly the silent merge-echo suppression Decision 2
-    keeps "as today" -- counted here as `merge-echo suppressed`, not
-    folded into the general cannot-look-cause histogram, since it is the
-    one cannot-look outcome that is not a missing probe/terrain/presence
-    fact but a deliberate silence."""
+    """`--expected-area-log` -- one row per check *opened* (`event ==
+    "open"`) and one per *verdict* (`event == "verdict"`), see
+    `body-layer/src/expected_area_log.py`'s own module docstring for why
+    this log exists. Answers how often the trigger fires in flight, and names
+    BL-B114's own flight signal directly: a `"cannot_look"` verdict on an
+    `"echo"`-kind check is exactly the silent merge-echo suppression --
+    counted here as `merge-echo suppressed`, not folded into the general
+    cannot-look-cause histogram, since it is the one cannot-look outcome
+    that is not a missing probe/terrain/presence fact but a deliberate
+    silence."""
     h(f"EXPECTED-AREA CHECKS  --  {path}")
     data = list(rows(path, cap))
     if not data:
@@ -464,14 +461,13 @@ def main() -> int:
     ap.add_argument("--speech", type=Path, default=DEFAULT_SPEECH)
     ap.add_argument("--slew", type=Path, default=DEFAULT_SLEW,
                     help="the aircraft-layer per-frame slew log "
-                         "(aircraft_layer_slew_trace.log, BL-B66 Stage 4b) -- "
+                         "(aircraft_layer_slew_trace.log) -- "
                          "copied over from the Windows box's Saved Games\\DCS\\Logs\\")
     ap.add_argument("--body-slew", type=Path, default=DEFAULT_BODY_SLEW,
                     help="the body-layer per-poll --slew-trace file, a coarser "
                          "cross-check -- no default path, since the flag has none")
     ap.add_argument("--expected-area", type=Path, default=DEFAULT_EXPECTED_AREA,
-                    help="the body-layer --expected-area-log file (plans/"
-                         "expected-area-look/plan.md Pass 3) -- no default path, "
+                    help="the body-layer --expected-area-log file -- no default path, "
                          "since the flag has none; point this at the stamped file "
                          "the sortie's own stderr line named")
     ap.add_argument("--no-snapshot", action="store_true",

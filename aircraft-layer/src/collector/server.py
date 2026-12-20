@@ -1,52 +1,33 @@
-"""Local TCP listener that receives Export.lua's telemetry + world-objects +
-Petrovich-indication push.
+"""Local TCP listener that receives Export.lua's push lines.
 
-Export.lua is deliberately dumb (plan decision 2): it only ever pushes its
-own ownship state (and, since `plans/pb1-perception-logger/plan.md` stage 3,
-`LoGetWorldObjects` ground truth, and since that plan's stage 4,
-`list_indication(HELPERAI_DEVICE_ID)`'s raw dump) to this local collector
-over loopback, and never listens for or answers requests itself. This
-server is the other end of that single push connection -- it accepts one
-connection at a time from Export.lua running inside the same DCS install,
-reads newline-delimited JSON lines, and feeds each parsed line into
-whichever of `TelemetryCache`/`WorldObjectsCache`/`PetrovichIndicationCache`
-matches its shape.
+Export.lua is deliberately dumb: it pushes its own state (ownship
+telemetry, `LoGetWorldObjects` ground truth, raw indication dumps, cockpit
+args, status lines) to this local collector over loopback; commands
+reach it separately, on its own UDP listener (`collector.command_sender`),
+and a one-shot read reply comes back on this connection. This server is the
+other end of that single push connection -- it accepts one connection at
+a time from Export.lua running inside the same DCS install, reads
+newline-delimited JSON lines, and feeds each parsed line into the cache
+that matches its shape.
 
 All line kinds share one connection and one JSON-lines wire format but have
-distinct shapes: a telemetry line is a flat object with a top-level `"x"`
-key; a world-objects line has a top-level `"objects"` key instead; a
-Petrovich-indication line has a top-level `"indication"` key instead; a
-Petrovich-wheel line (BL-6, `plans/bl6-commands-inspect-adapt/plan.md`) has
-a top-level `"wheel"` key instead; a push-to-talk line has a top-level
-`"ptt"` key instead; a SPU-8 intercom-state line (`plans/spu8-intercom/
-plan.md` Stage 1) has a top-level `"net1"` key instead; the continuous
-watched-cockpit-arg line (`plans/effector-sequences/plan.md` Stage 4,
-replacing the old 9K113 cockpit-switch feed) has a top-level `"watch_id"`
-key instead, and a one-shot read reply has a top-level `"read_id"` key
-instead (see `schema.TelemetrySample`/`schema.WorldObjectsSnapshot`/
-`schema.PetrovichIndicationSample`/`schema.PetrovichWheelSample`/
-`schema.PttSample`/`schema.Spu8Sample`/`schema.WatchedArgsState`). The
-ownship loadout line (`[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md` Stage
-4) has a top-level `"stations"` key instead (`schema.PayloadSample`). The
-AI-pilot-wheel status line (`plans/flight-control/plan.md`, BL-16 mode 2,
-Stage P1) has a top-level `"apw_parked_active"` key instead
-(`schema.AiPilotWheelState`); the push-to-talk line's own `"ptt_op"`
-field (same plan, Stage P-ICS) is additive on the existing `"ptt"` line,
-not a new kind. The flight-control status line (BL-16 mode 1, Stage M1)
-has a top-level `"fc_mode"` key instead (`schema.FlightControlState`). An
-old `Export.lua`'s cockpit-switch line (top-level
-`"missl_pw"` key) is dropped at DEBUG rather than parsed -- that feed no
-longer exists on this side. `_handle_line` distinguishes them
-by that key's presence before parsing, rather than trying each parser in
-turn and falling back on failure -- a genuinely malformed line of any kind
+distinct shapes, told apart by one top-level key: `"x"` telemetry,
+`"objects"` world objects, `"indication"` Petrovich indication, `"wheel"`
+Petrovich wheel, `"ptt"` push-to-talk (with an additive `"ptt_op"`
+field), `"net1"` SPU-8 intercom state, `"watch_id"` watched cockpit args,
+`"read_id"` one-shot read reply, `"servo_mode"` sight servo, `"stations"`
+ownship loadout, `"apw_parked_active"` AI-pilot wheel, `"fc_mode"` flight
+control, `"fd_mode"` flight desired (see the matching `schema` types). An
+old `Export.lua`'s cockpit-switch line (top-level `"missl_pw"` key) is
+dropped at DEBUG rather than parsed. `_handle_line` distinguishes kinds by
+that key's presence before parsing, rather than trying each parser in turn
+and falling back on failure -- a genuinely malformed line of any kind
 should be logged and dropped once, not misattributed to the wrong schema's
 error message.
 
 This module is intentionally thin. Its correctness against a real Export.lua
-is validated by the live DCS mission test (plan stage 3), not by unit tests
--- the parsing and caching logic it delegates to (`schema.TelemetrySample`,
-`schema.WorldObjectsSnapshot`, `schema.PetrovichIndicationSample`,
-`TelemetryCache`, `WorldObjectsCache`, `PetrovichIndicationCache`) is what's
+is validated by a live DCS mission, not by unit tests -- the parsing and
+caching logic it delegates to (`schema.*`, `collector.cache`) is what's
 unit-tested.
 """
 
@@ -107,147 +88,21 @@ logger = logging.getLogger(__name__)
 
 #: Wire-format version this collector expects the deployed `Export.lua` to
 #: report on connect. Bump BOTH this and `EXPORT_SCRIPT_VERSION` in
-#: `aircraft-layer/dcs-export/Export.lua` in the same commit whenever the wire
-#: format changes.
+#: `aircraft-layer/dcs-export/Export.lua` in the same commit whenever the
+#: wire format or any deployed `Petrobrain/` module changes
+#: (`tests/test_export_lua_constants_parity.py` checks the pair).
 #:
 #: Export.lua is deployed by *copying* into `Saved Games\DCS\Scripts\`, so the
-#: running copy can lag this repository silently and indefinitely. On
-#: 2026-09-21 a sortie ran an `Export.lua` predating the `is_ownship` flag
-#: (shipped 2026-09-09): ownship was evaluated as a detection candidate on
-#: every poll, 4113 times in one flight, and a Windows probe plus an hour of
-#: tracing went into a bug that did not exist in the code. A mismatch warning
-#: costs one log line and makes that failure loud instead of invisible.
-#: Bumped again 2026-10-22 ("...22c", `plans/9k113-sight-pointing/
-#: plan.md`, BL-B80 re-plan v2) for the non-additive `sight_target`
-#: reshape, the dropped `sight_az`/`sight_elev` fields, the three new
-#: lamp fields, and the new `sight_servo` status line -- see `Export.
-#: lua`'s own matching comment on `EXPORT_SCRIPT_VERSION`.
-#: Bumped again 2026-10-24 (`plans/effector-sequences/plan.md` Stage 4) for
-#: a **non-additive** reshape: `push_cockpit_switch_state` and its wire
-#: key "missl_pw" are removed entirely (an old `Export.lua`'s cockpit-
-#: switch line is now dropped at DEBUG rather than parsed), replaced by
-#: two new inbound ops (`watch_args`, `read_args`) and two new line kinds
-#: (`"watch_id"`, `"read_id"`).
-#: Bumped again 2026-10-29 (`[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md`
-#: Stage 4) for the new ownship-loadout line (wire key `"stations"`) --
-#: additive only (an old deployed script keeps working, it just never
-#: sends a `"stations"` line, and `PayloadCache` stays empty).
-#: Bumped again 2026-10-30 (`[[BL-B104]]` Stage 1) for the additive
-#: `category`/`subcategory` fields on world-object samples. The Lua side
-#: was bumped in that commit and this side was not, so every session
-#: warned of a mismatch against a correctly deployed script;
-#: `tests/test_export_lua_constants_parity.py` now checks the pair.
-#: Bumped again 2026-11-15 (`plans/flight-control/plan.md` Stage P-ICS,
-#: BL-16 mode 2) for the push-to-talk line's new `"ptt_op"` field --
-#: additive only, same reasoning.
-#: Bumped again the same day, "...15b" (Stage P1) for the new per-frame
-#: AI-pilot-wheel status line (wire key `"apw_parked_active"`) --
-#: additive only, same reasoning.
-#: Bumped again 2026-11-16 (`plans/flight-control/plan.md`, "Revised
-#: 2026-11-16" takeover/stabilisation revision) for the AI-pilot-wheel
-#: line's four new fields (`"apw_arg852"`/`"apw_arg952"`/`"apw_takeover_
-#: stage"`/`"apw_correction_path"`) **and** a non-additive reshape of
-#: `"apw_last_press"`'s own vocabulary -- see `Export.lua`'s own matching
-#: comment on `EXPORT_SCRIPT_VERSION`.
-#: Bumped again the same day, "...16b" (`[[AC-B12]]`, `plans/
-#: ac-b12-export-modules/plan.md`, main-loop decision on the review):
-#: the module split itself changes no wire field, but U1 made this
-#: version string the whole deployment-staleness check for the new
-#: multi-file `Scripts\Petrobrain\` deploy, which only works if the
-#: string changes whenever the deployed file set does -- before this
-#: bump, a deploy that missed the split reported the identical string as
-#: a correctly split one.
-#: "...16c" (fix/ai-wheel-pilot-seat-gate): the AI-wheel seat gate,
-#: plus `apw_seat`/`apw_cam_fwd_m` on the AI-pilot-wheel line.
-#: "...16d" (BL-16 Stage P2a/P2b merge): the goal channel and HVRT
-#: translate, adding `apw_goal_progress`/`apw_goal_seq` to the
-#: AI-pilot-wheel line -- see `Export.lua`'s own matching comment.
-#: "...16e" (review-fix round, `plans/flight-control/review-p2.md`): the
-#: HVRT mode-cycle bound/retry and the goal-channel-vs-HVRT arbitration
-#: fix -- no new wire field, but `"param"` can now read `null` on a
-#: message that also carries a non-null `"hvrt_direction"` where a
-#: pre-fix pairing could see both meaningful at once -- see `Export.
-#: lua`'s own matching comment.
-#: Bumped again 2026-11-18 (`plans/flight-control/plan.md`, "Revised
-#: 2026-11-18 -- mode 1 (unparked, raw axes) re-cut", Stage M1) for the
-#: new per-frame flight-control status line (wire key `"fc_mode"`) and
-#: the new `flight_control` inbound command op -- additive only, same
-#: reasoning as the AI-pilot-wheel bumps above.
-#: Bumped again 2026-11-20 (BL-16 sortie, `docs/acceptance/
-#: 2026-11-20-sortie-feedback.md`, `plans/flight-control/debug.md`) for
-#: the new `commands.lua` "reset" op (body-layer's own process-start
-#: reset) and the matching `"fc_reset_epoch"`/`"apw_reset_epoch"` fields
-#: on the flight-control/AI-pilot-wheel status lines -- additive only,
-#: same reasoning as every other additive bump above.
-#: Bumped again, "...20b" (`plans/flight-desired-state/plan.md`, BL-16
-#: Stages 1-2) for the new per-frame flight-desired status line (wire
-#: key `"fd_mode"`), the new `flight_lease` inbound op, and the removed
-#: `flight_control` `"arm"` command -- a pre-fix collector talking to a
-#: post-fix `Export.lua` would log a version mismatch, which is the
-#: point (`Export.lua`'s own matching comment).
-#: Bumped again, "...20c" (BL-16 Stage 3, same plan) for the retired
-#: `flight_control` op (replaced by the numbered `flight` op), the new
-#: `fd_epoch`/`fd_last_seq`/`fd_acks` fields on the flight-desired
-#: status line, and the `fc_mode` line's own dropped `fc_goal_*`/`fc_
-#: take_seq`/`fc_goal_seq`/`fc_last_cmd_seq` fields.
-#: Bumped 2026-12-04 for the debug API's two lines ("ft", "dbg_ack") and
-#: its two ops (`debug_pulse`, `debug_profile`) -- testing aid, additive.
-#: Bumped 2026-12-05 (BL-B154 Stage 1 continuation): no wire field changes,
-#: but four deployed `Petrobrain/` modules changed and one was added
-#: without a bump in Stage 1; this string is the whole staleness check.
-#: Bumped "...05b" (BL-B154 amendment 5): three deployed modules changed, no wire field.
-#: Bumped "...05c" (BL-B154 amendment 6): the same three modules changed, no wire field.
-#: Bumped "2026-12-06a" (BL-B154 amendment 7): the same three modules changed, no wire field.
-#: Bumped "2026-12-06b" (BL-B154 amendment 8): two deployed modules changed, no wire field.
-#: Bumped "2026-12-07a" (BL-B154 amendment 9): three deployed modules changed, no wire field.
-#: Bumped "2026-12-07b": the one law's ground slow-down bound, 140 -> 100 km/h; no wire field.
-#: Bumped "2026-12-07c" (BL-B154 amendment 10): three deployed modules changed, no wire field.
-#: Bumped "2026-12-07d" (BL-B154 amendment 10a): two deployed modules changed, no wire field.
-#: Bumped "2026-12-07e" (BL-B154, card 9: a commanded climb is not ground): two deployed modules
-#: changed, no wire field.
-#: Bumped "2026-12-08a" (BL-B154 amendment 11: the lost link hands back): one deployed module
-#: changed, no wire field.
-#: Bumped "2026-12-08b" (BL-B154 amendment 12a: full climbs at the best-climb speed): three
-#: deployed modules changed, no wire field.
-#: Bumped "2026-12-11a" (BL-B154 amendment 13: the 280 km/h bound on the speed goal): one
-#: deployed module changed, no wire field.
-#: Bumped "2026-12-11b" (BL-B154 amendment 14: slow flight and hover): four deployed modules
-#: changed, no wire field.
-#: Bumped "2026-12-11c" (BL-B154 amendment 15: card 12's fix): four deployed modules changed,
-#: no wire field.
-#: Bumped "2026-12-15" (BL-B154 Stage 8: today's flight law removed, the one law flies every
-#: take): four deployed modules and Export.lua changed; the status line loses `fc_law_kind`,
-#: `fc_terrain_w_floor` and `fc_speed_giving`, and the trace 55 fields.
+#: running copy can lag this repository silently and indefinitely. A stale
+#: copy once cost an hour of tracing a bug that did not exist in the code.
+#: This string is the whole deployment-staleness check for the multi-file
+#: `Scripts\Petrobrain\` deploy, so it must change whenever the deployed
+#: file set does; a mismatch warning costs one log line and makes that
+#: failure loud instead of invisible.
 EXPECTED_EXPORT_VERSION = "2026-12-15"
-#: Bumped 2026-10-05 (`plans/spu8-intercom/plan.md` Stage 1) for the new
-#: SPU-8 intercom state feed (args 377/664/457, wire key "net1") -- an
-#: additive wire-format change (an old deployed script keeps working, it
-#: just never sends a "net1" line, so `Spu8Cache` stays empty and
-#: downstream gating/volume default to their documented fail-safe/
-#: backward-compatible values), but the version string still moves per
-#: this file's own version-bump rule.
-#: Bumped again 2026-09-22 (`b` suffix, `plans/movement-detection/plan.md`
-#: Stage 1) for the `unit_name` field added to `WorldObjectSample` -- the
-#: join key the unit-velocity feed needs (see `schema/world_objects.py`'s
-#: docstring). Additive-only (an old deployed script keeps working, it just
-#: never sends `unit_name`, and the schema tolerates its absence), but the
-#: version string still moves so a stale-Export.lua sortie's `dcs.log`
-#: reflects that this field cannot be trusted yet -- same "make the mismatch
-#: loud" reasoning as the paragraph above, not a claim that this specific
-#: change is unsafe to skip.
-#: Bumped again 2026-10-21 (`plans/9k113-effectors/plan.md`, BL-B66 Stage 1)
-#: for the new cockpit-switch state feed (args 773/761/885/955/886/673,
-#: wire key "missl_pw") and the new `cockpit_switch` inbound command op --
-#: additive only, same reasoning as the two bumps above.
-#: Bumped again the same day (`"b"` suffix, BL-B66 Stage 4b) for two more
-#: fields on that same feed: args 874/876 (`sight_az`/`sight_elev`, the
-#: sight's own actual-position readback) -- additive only, same reasoning.
-#: Bumped again 2026-10-22 (`plans/9k113-sight-pointing/plan.md`, BL-B80)
-#: for the new `sight_target` inbound command op (the 9K113 pointing
-#: channel) -- additive only, same reasoning.
 #: Loopback-only by design -- Export.lua and the collector run on the same
-#: Windows box (plan decision 2); nothing outside this machine should be able
-#: to push telemetry samples.
+#: Windows box; nothing outside this machine should be able to push
+#: telemetry samples.
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7790
 
@@ -281,24 +136,19 @@ class CollectorServer:
         # SightServoCache simply drops "servo_mode" lines.
         sight_servo_cache: SightServoCache | None = None,
         # Same optional-cache reasoning again: a collector without a
-        # WatchedArgsCache simply drops "watch_id" lines -- replaces
-        # cockpit_switch_cache above (`plans/effector-sequences/plan.md`
-        # Stage 4, decided "remove").
+        # WatchedArgsCache simply drops "watch_id" lines.
         watched_args_cache: WatchedArgsCache | None = None,
         # Same optional-cache reasoning again: a collector without a
         # PayloadCache simply drops "stations" lines.
         payload_cache: PayloadCache | None = None,
         # Same optional-cache reasoning again: a collector without an
-        # AiPilotWheelCache simply drops "apw_parked_active" lines
-        # (`plans/flight-control/plan.md`, BL-16 mode 2, Stage P1).
+        # AiPilotWheelCache simply drops "apw_parked_active" lines.
         ai_pilot_wheel_cache: AiPilotWheelCache | None = None,
         # Same optional-cache reasoning again: a collector without a
-        # FlightControlCache simply drops "fc_mode" lines (`plans/
-        # flight-control/plan.md`, BL-16 mode 1, Stage M1).
+        # FlightControlCache simply drops "fc_mode" lines.
         flight_control_cache: FlightControlCache | None = None,
         # Same optional-cache reasoning again: a collector without a
-        # FlightDesiredCache simply drops "fd_mode" lines (`plans/
-        # flight-desired-state/plan.md`, BL-16 Stages 1-2).
+        # FlightDesiredCache simply drops "fd_mode" lines.
         flight_desired_cache: FlightDesiredCache | None = None,
         # Not optional, unlike every cache above -- a collector with no
         # `ArgReadBroker` simply drops "read_id" lines (the one-shot read
@@ -363,8 +213,7 @@ class CollectorServer:
         # on another thread can only observe this closure after the
         # syscall below runs, so the flag write happens-before the OSError
         # it is meant to explain. See serve_forever()'s docstring for why
-        # inferring shutdown from self._socket's value instead (the
-        # previous approach) is not safe here.
+        # inferring shutdown from self._socket's value instead is not safe.
         self._shutting_down = True
         if self._socket is not None:
             self._socket.close()
@@ -378,12 +227,8 @@ class CollectorServer:
         disconnect rather than exiting.
 
         **`accept()` itself is guarded, not just `_handle_connection`.**
-        Before this, an `OSError` from `accept()` (as opposed to from a
-        connection already in hand) was unguarded -- structurally the same
-        gap as the silent daemon-thread death found in the watch-reporting
-        review, and named as latent hardening in the 2026-09-26 security
-        review (no live trigger found, but the same shape cost a whole
-        sortie once already on this project). A caught error that just
+        An unguarded `OSError` from `accept()` would silently kill this
+        daemon thread. A caught error that just
         loops back to `accept()` immediately would trade a dead thread for
         a hot CPU spin with no operator-visible signal, which is not
         obviously better -- so this logs at `ERROR` (visible in a default,
@@ -401,8 +246,8 @@ class CollectorServer:
         `accept()` can raise from the `close()` call while `self._socket`
         still holds the (now-closed) old socket object, so checking
         `self._socket is None` in the `except` block below races that
-        second statement -- confirmed live (not theoretical) to
-        misclassify a clean shutdown as a failure on most runs. `close()`
+        second statement (confirmed live to misclassify a clean shutdown
+        as a failure on most runs). `close()`
         sets `self._shutting_down = True` as its *first* statement, before
         the socket is actually closed, so that flag's write always
         happens-before the `OSError` it is checked against. The socket
@@ -505,24 +350,21 @@ class CollectorServer:
                     reported,
                     EXPECTED_EXPORT_VERSION,
                 )
-            # `plans/effector-sequences/plan.md` Stage 4: a version line
-            # means a new Export.lua session (mission start/restart, or a
-            # reconnect) whose watched set was reset -- clearing turns the
-            # cache's stale pre-restart line into `None`, which is what
-            # tells body-layer to re-send its `watch_args` install.
+            # A version line means a new Export.lua session (mission
+            # start/restart, or a reconnect) whose watched set was reset --
+            # clearing turns the cache's stale pre-restart line into `None`,
+            # which is what tells body-layer to re-send its `watch_args`
+            # install.
             if self._watched_args_cache is not None:
                 self._watched_args_cache.clear()
-            # Debug 2026-11-30 (`plans/flight-lift-vector/
-            # debug-2026-11-30-sau-restart-2.md`) -- the same reasoning
-            # applies to these three "latest of one" mode/status caches:
-            # none of them is otherwise reset on a new Export.lua session,
-            # so each kept serving the *previous* mission's last-known
+            # The same applies to these three "latest of one" mode/status
+            # caches: none is otherwise reset on a new Export.lua session,
+            # so each would keep serving the *previous* mission's last-known
             # sample as "/latest" until this session's own first per-frame
-            # push happened to overwrite it. For `flight_desired_cache`
-            # specifically, that stale `fd_mode` reading is what raced
-            # body-layer's freshly-reset belief mirror and fired a mode-
-            # authority edge (the SAU channel effector sequences) for a
-            # change that never actually happened this mission.
+            # push overwrote it. A stale `fd_mode` would race body-layer's
+            # freshly-reset belief mirror and fire a mode-authority edge
+            # (the SAU channel effector sequences) for a change that never
+            # happened this mission.
             if self._ai_pilot_wheel_cache is not None:
                 self._ai_pilot_wheel_cache.clear()
             if self._flight_control_cache is not None:
@@ -600,21 +442,18 @@ class CollectorServer:
             return
 
         if "missl_pw" in data:
-            # That feed no longer exists on this side (`plans/
-            # effector-sequences/plan.md` Stage 4, decided "remove") --
-            # an old deployed Export.lua's cockpit-switch line is dropped
-            # at DEBUG rather than misreported as malformed telemetry,
-            # same posture as every other VERSION-MISMATCH-era removal.
+            # That feed no longer exists on this side -- an old deployed
+            # Export.lua's cockpit-switch line is dropped at DEBUG rather
+            # than misreported as malformed telemetry.
             logger.debug(
                 "dropping cockpit-switch line from an old Export.lua: %r", line
             )
             return
 
         if "watch_id" in data:
-            # `plans/effector-sequences/plan.md` Stage 4 -- the continuous
-            # watched-args feed, replacing the cockpit-switch line above.
-            # Ahead of the telemetry fallthrough for the same reason every
-            # other named kind above is.
+            # The continuous watched-args feed. Ahead of the telemetry
+            # fallthrough for the same reason every other named kind above
+            # is.
             try:
                 watched_sample = WatchedArgsState.from_dict(
                     data, received_wall_clock_s=time.time()
@@ -636,8 +475,8 @@ class CollectorServer:
             return
 
         if "servo_mode" in data:
-            # `[[BL-B80]]` v2 -- ahead of the telemetry fallthrough for
-            # the same reason every other named kind above is.
+            # Ahead of the telemetry fallthrough for the same reason every
+            # other named kind above is.
             try:
                 sight_servo_sample = SightServoState.from_dict(
                     data, received_wall_clock_s=time.time()
@@ -651,8 +490,7 @@ class CollectorServer:
             return
 
         if "stations" in data:
-            # `[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md` Stage 4 --
-            # ahead of the telemetry fallthrough for the same reason every
+            # Ahead of the telemetry fallthrough for the same reason every
             # other named kind above is.
             try:
                 payload_sample = PayloadSample.from_dict(
@@ -667,9 +505,8 @@ class CollectorServer:
             return
 
         if "apw_parked_active" in data:
-            # `plans/flight-control/plan.md`, BL-16 mode 2, Stage P1 --
-            # ahead of the telemetry fallthrough for the same reason
-            # every other named kind above is.
+            # Ahead of the telemetry fallthrough for the same reason every
+            # other named kind above is.
             try:
                 ai_pilot_wheel_sample = AiPilotWheelState.from_dict(
                     data, received_wall_clock_s=time.time()
@@ -683,9 +520,8 @@ class CollectorServer:
             return
 
         if "fc_mode" in data:
-            # `plans/flight-control/plan.md`, BL-16 mode 1, Stage M1 --
-            # ahead of the telemetry fallthrough for the same reason
-            # every other named kind above is.
+            # Ahead of the telemetry fallthrough for the same reason every
+            # other named kind above is.
             try:
                 flight_control_sample = FlightControlState.from_dict(
                     data, received_wall_clock_s=time.time()
@@ -699,9 +535,8 @@ class CollectorServer:
             return
 
         if "fd_mode" in data:
-            # `plans/flight-desired-state/plan.md`, BL-16 Stages 1-2 --
-            # ahead of the telemetry fallthrough for the same reason
-            # every other named kind above is.
+            # Ahead of the telemetry fallthrough for the same reason every
+            # other named kind above is.
             try:
                 flight_desired_sample = FlightDesiredState.from_dict(
                     data, received_wall_clock_s=time.time()

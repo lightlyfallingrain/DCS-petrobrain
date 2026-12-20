@@ -1,5 +1,5 @@
-"""Snail-reference input for the pilot brief page's nav-edit field (user,
-2026-12-11): `"37S CU 5-8-2"` or the short `"CU 5-8-2"`, whose zone/band
+"""Snail-reference input for the pilot brief page's nav-edit field:
+`"37S CU 5-8-2"` or the short `"CU 5-8-2"`, whose zone/band
 is taken from `context_mgrs` (the nearest preceding resolved row, the same
 context `mgrs_input.complete_mgrs` uses). Any depth 1-10; spaces around
 the dashes and lower case are tolerated. Anything else -> `None`, refused,

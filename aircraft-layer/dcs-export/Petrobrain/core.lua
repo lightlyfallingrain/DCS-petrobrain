@@ -1,32 +1,24 @@
 --[[
 Petrobrain / core -- shared infrastructure every other module needs: the
 collector TCP connection, the 5 Hz export gate, debug logging, and the
-small hand-rolled JSON helpers. `AC-B12` (`plans/ac-b12-export-modules/
-plan.md`): this is one of the `dofile`-loaded module chunks `Export.lua`
-(the loader) composes, split out of what used to be one 3,200-line file
-so each chunk gets its own Lua 5.1 200-local budget. Loaded FIRST --
-every other module depends on it, several reading its helpers as plain
-Lua globals (see "Cross-module access" below).
-
-Behaviour is unchanged from the single-file version; see
-`.claude/agent-memory/architect/project_export_lua_module_split_cross_file_sharing.md`
-for the two cross-file hazards this split's design works around.
+small hand-rolled JSON helpers. One of the `dofile`-loaded module chunks
+`Export.lua` (the loader) composes, each with its own Lua 5.1 200-local
+budget. Loaded FIRST -- every other module depends on it, several reading
+its helpers as plain Lua globals (see "Cross-module access" below).
 
 Cross-module access: `dofile`-loaded chunks do not share locals. The
 loader stores each module's returned table under a bare global of the
 same name (`core`, `telemetry`, `petrovich`, ...), so `commands.lua` (and
-any future module) can reach another module's own entry points as
-`othermodule.function_name(...)`. For the small set of per-frame helpers
-every *other* module's existing function bodies already call directly by
-a bare name (`safe_call(...)`, `debug_log(...)`, `client:send(...)`),
-making every call site read `core.safe_call(...)` instead would not be a
-pure move -- and the Lua test harness in `tests/test_*_lua.py` extracts
-those same function bodies verbatim and runs them standalone, so the
-calls inside them must stay exactly as they read today. Those names are
-therefore declared here as ordinary `local function`/`local NAME = ...`
-(so this file's own extraction and internal use both work unchanged) and
-then also published as bare globals in the block just above `return M`,
-which is the one place that mapping is visible.
+any other module) can reach another module's own entry points as
+`othermodule.function_name(...)`. A small set of per-frame helpers is
+called by a bare name from other modules' function bodies
+(`safe_call(...)`, `debug_log(...)`, `client:send(...)`), and the Lua test
+harness in `tests/test_*_lua.py` extracts those function bodies verbatim
+and runs them standalone, so the calls inside them must read exactly so.
+Those names are therefore declared here as ordinary `local function`/
+`local NAME = ...` (so this file's own extraction and internal use both
+work) and then also published as bare globals in the block just above
+`return M`, which is the one place that mapping is visible.
 --]]
 
 local socket = require("socket.core")
@@ -35,7 +27,7 @@ local M = {}
 
 local HOST = "127.0.0.1"
 local PORT = 7790
-local EXPORT_INTERVAL_S = 0.2 -- 5 Hz, per plan's confirmed conservative starting rate
+local EXPORT_INTERVAL_S = 0.2 -- 5 Hz, a conservative rate
 local RECONNECT_INTERVAL_S = 5.0
 
 -- Debug logging, gated so the branch is free when off. DCS internals here
@@ -131,14 +123,11 @@ end
 -- a measurement) -- `%.5f` on an integer-typed field (e.g. a seq of
 -- `-1`) emits `"-1.00000"`, which `json.loads` parses as a Python
 -- `float`, and every schema that demands a whole number for that field
--- then rejects the entire line (`plans/flight-control/debug.md`,
--- "Common root cause, both modes", 2026-11-19: `fc_take_seq`/
--- `fc_goal_seq`/`fc_last_cmd_seq`, `apw_goal_seq`/`apw_cbtm_seq`).
--- `%.0f`, not `%d`: Lua 5.1's `%d` goes through C `long`, which is
--- 32-bit on Windows, so a value past 2^31 (the millisecond reset epoch,
--- `fc_reset_epoch`/`apw_reset_epoch`, ~1.8e12) would wrap. `%.0f` prints
--- any integer-valued double exactly up to 2^53. `math.floor` first, so a
--- stray fraction can never print as a decimal.
+-- then rejects the entire line. `%.0f`, not `%d`: Lua 5.1's `%d` goes
+-- through C `long`, which is 32-bit on Windows, so a value past 2^31 (the
+-- millisecond reset epoch, `fc_reset_epoch`/`apw_reset_epoch`, ~1.8e12)
+-- would wrap. `%.0f` prints any integer-valued double exactly up to 2^53.
+-- `math.floor` first, so a stray fraction can never print as a decimal.
 local function fmt_int_or_null(v)
     if not is_finite_number(v) then
         return "null"
@@ -148,17 +137,15 @@ end
 
 -- Shared, mutable, cross-module: every `push_*` function in every other
 -- module reads/writes this directly (`if client == nil then return end`,
--- `client:close(); client = nil` on a failed send) -- the same pattern
--- this file used as a single chunk, now spanning several. A bare global,
--- not a table field, for the same "no textual change to the moved
--- function bodies" reason the block above `return M` explains.
+-- `client:close(); client = nil` on a failed send). A bare global, not a
+-- table field, for the same reason the block above `return M` explains.
 client = nil
 
 local next_reconnect_attempt_t = 0
 
--- Stage 5 finding: LuaExportActivityNextEvent's returned "next" time does
--- NOT gate LuaExportAfterNextFrame calls -- DCS calls the latter every
--- frame regardless (confirmed live: ActivityNextEvent fired exactly on the
+-- LuaExportActivityNextEvent's returned "next" time does NOT gate
+-- LuaExportAfterNextFrame calls -- DCS calls the latter every frame
+-- regardless (confirmed live: ActivityNextEvent fired exactly on the
 -- requested 0.2s schedule while AfterNextFrame fired every ~8ms, i.e. every
 -- frame). The throttle has to be enforced manually here instead.
 local last_export_t = -1
@@ -243,29 +230,25 @@ local function safe_call(fn)
 end
 
 -- Minimal, purpose-built extraction of {"op":"...","mode":"..."} out of a
--- small JSON object string -- not a general JSON parser (this project's
--- existing "hand-roll only what the fixed wire schema needs" policy, same
--- as encode_json_line above), since every inbound command this channel
--- carries is exactly one such flat object.
+-- small JSON object string -- not a general JSON parser (hand-roll only
+-- what the fixed wire schema needs, same as encode_json_line above), since
+-- every inbound command this channel carries is exactly one such flat
+-- object.
 local function extract_json_string_field(json_text, field_name)
     return json_text:match("\"" .. field_name .. "\"%s*:%s*\"([%w_]+)\"")
 end
 
 -- Same purpose-built extraction as extract_json_string_field above, for a
--- bare (unquoted) JSON number field shared by every numeric inbound op --
--- "cockpit_switch"'s "device"/"cmd"/"value" (plans/9k113-effectors/
--- plan.md, BL-B66 Stage 1) and "sight_target"'s "az_cmd"/"elev_cmd"
--- (plans/9k113-sight-pointing/plan.md, BL-B80). Accepts an optional
--- leading "-", an optional fractional part, and an optional exponent
--- (e.g. "1e-05") -- the sender's `json.dumps` emits exponent notation
--- for small magnitudes, which the original digits-only pattern silently
--- truncated at the "e" (BL-B80 bug, found 2026-10-22: "1e-05" parsed as
--- "1", a 60deg-equivalent sight command from a near-zero intent).
+-- bare (unquoted) JSON number field shared by every numeric inbound op.
+-- Accepts an optional leading "-", an optional fractional part, and an
+-- optional exponent (e.g. "1e-05") -- the sender's `json.dumps` emits
+-- exponent notation for small magnitudes, and a digits-only pattern would
+-- truncate at the "e" ("1e-05" parsed as "1", a 60deg-equivalent sight
+-- command from a near-zero intent).
 -- Returns nil if the field is absent, not shaped like a number, or
 -- parses to a non-finite value (NaN, or `math.huge`/`-math.huge` from a
--- huge exponent overflowing, e.g. "1e999") -- every caller already
--- treats nil as "ignore this command" the same way a nil mode already
--- does for petrovich_search.
+-- huge exponent overflowing, e.g. "1e999") -- every caller treats nil as
+-- "ignore this command".
 local function extract_json_number_field(json_text, field_name)
     local raw = json_text:match(
         "\"" .. field_name .. "\"%s*:%s*(-?%d+%.?%d*[eE]?[%-%+]?%d*)")
@@ -291,18 +274,17 @@ local function extract_json_id_field(json_text, field_name)
     return value
 end
 
--- BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) -- a third
--- sibling, for a field whose value carries characters `[%w_]+` cannot
--- (`flight_lease`'s own `terrain` relay string: digits, `.`, `,`, `;`,
--- `|`, `-`). Captures everything up to the next unescaped `"` -- safe
+-- A third sibling, for a field whose value carries characters `[%w_]+`
+-- cannot (`flight_lease`'s own `terrain` relay string: digits, `.`, `,`,
+-- `;`, `|`, `-`). Captures everything up to the next unescaped `"` -- safe
 -- here because this codebase only ever sends this field from its own
 -- `json.dumps` (never a value containing a literal `"`), never a
 -- general-purpose JSON-string unescape. Returns `nil` when the field
 -- is absent, not a quoted string, or longer than `max_len` (the whole-
--- message bound this field's own callers already enforce on the wire,
--- not re-derived here -- a length past it is simply treated as
--- missing, same "malformed -> absent, never guessed" posture as every
--- other extractor in this file).
+-- message bound this field's own callers enforce on the wire, not
+-- re-derived here -- a length past it is simply treated as missing, same
+-- "malformed -> absent, never guessed" posture as every other extractor
+-- in this file).
 local function extract_json_raw_string_field(json_text, field_name, max_len)
     local value = json_text:match("\"" .. field_name .. "\"%s*:%s*\"([^\"]*)\"")
     if value == nil or #value > max_len then
@@ -315,9 +297,9 @@ end
 -- `aircraft-layer/research/2026-09-11-SUMMARY-petrovich-control.md`. 3001
 -- opens/ensures the wheel's search page is current; 3015 is the centre
 -- button that starts a search (short press = SRCH BRST/boresight, long
--- press = SRCH FWD/forward sweep). Shared by two unrelated features that
--- both write this same physical device -- Petrovich's own search wheel
--- (`petrobrain/petrovich.lua`) and BL-16's AI-pilot-wheel
+-- press = SRCH FWD/forward sweep). Shared by two features that both write
+-- this same physical device -- Petrovich's own search wheel
+-- (`petrobrain/petrovich.lua`) and the AI-pilot wheel
 -- (`petrobrain/ai_pilot_wheel.lua`) -- so neither module owns them; both
 -- read them from here.
 local WHEEL_MENU_BUTTON = 3001
@@ -368,15 +350,13 @@ local function on_stop()
         client = nil
     end
     next_reconnect_attempt_t = 0
-    -- Pre-existing latent bug, found while testing this reset (stub
-    -- harness, plans/spu8-intercom/plan.md implementation notes): DCS's
-    -- model clock resets on a mission restart, but last_export_t did not
-    -- -- so after a restart, `t - last_export_t < EXPORT_INTERVAL_S`
-    -- compared a near-zero t against the *previous* sortie's last
-    -- export time, staying true for as long as that previous sortie had
-    -- run. Reset here so a restart's first frame clears the throttle
-    -- immediately, same reasoning the module-level initializer above
-    -- already relies on for the very first mission start.
+    -- DCS's model clock resets on a mission restart, so last_export_t must
+    -- too -- otherwise `t - last_export_t < EXPORT_INTERVAL_S` compares a
+    -- near-zero t against the *previous* sortie's last export time,
+    -- staying true for as long as that previous sortie had run. Reset here
+    -- so a restart's first frame clears the throttle immediately, same
+    -- reasoning the module-level initializer above relies on for the very
+    -- first mission start.
     last_export_t = -1
 end
 

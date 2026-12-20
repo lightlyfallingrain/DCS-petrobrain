@@ -1,6 +1,5 @@
-"""`[[BL-B166]]` Stage 3 (`plans/bl-b166-command-repair/plan.md`): the repair
-hold. Every arrow of the plan's "The hold, as the pilot meets it" diagram,
-plus the pure choice/merge/wording in `belief.voice_repair`.
+"""The repair hold: every path as the pilot meets it, plus the pure
+choice/merge/wording in `belief.voice_repair`.
 
 Video game add-on context: Petrobrain is a hobby add-on for the DCS World
 flight-simulation video game; Petrovich is a simulated crew member.
@@ -324,8 +323,8 @@ class TestTheHold:
         assert console.dispatched == []
 
     def test_bare_cancel_drops_only_the_hold(self) -> None:
-        """U4: bare "cancel" is `cancel_task` today; in a hold it must not
-        also stop a running task."""
+        """Bare "cancel" is `cancel_task`; in a hold it must not also stop
+        a running task."""
         console = _held()
         lines = _say(console, "Cancel.", 12.0, token="cancel_task")
         assert lines == ["Copy."]

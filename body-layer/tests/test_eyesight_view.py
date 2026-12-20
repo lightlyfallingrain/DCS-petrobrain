@@ -1,8 +1,7 @@
-"""Tests for `eyesight_view` -- the real-time ASCII eyesight view
-(`todo/todo.md`'s "Added 2026-09-25 (user)" entry). Covers the testable
-geometry/label/draw-order/off-edge logic; the frame's actual look is for a
-human (`tools/eyesight_sample.py`), the same split `speak_samples.py`
-already establishes for spoken phrasing."""
+"""Tests for `eyesight_view` -- the real-time ASCII eyesight view. Covers
+the testable geometry/label/draw-order/off-edge logic; the frame's actual
+look is for a human (`tools/eyesight_sample.py`), the same split
+`speak_samples.py` already establishes for spoken phrasing."""
 
 from __future__ import annotations
 
@@ -406,12 +405,11 @@ def _frame(markers: list[BeliefMarker], max_lines: int | None) -> list[str]:
 
 
 def test_frame_never_exceeds_its_line_budget() -> None:
-    """Found in use, not in testing (user, 2026-09-25): a long
-    beyond-radius list pushed the frame past the console's ~60 lines and
-    scrolled the canvas off the top — so the picture this tool exists to
-    show was the part that got lost. His workaround was raising the radius
-    to 10 km, which is backwards: it shrinks the list by making the view
-    coarser.
+    """Found in use: a long beyond-radius list pushed the frame past the
+    console's ~60 lines and scrolled the canvas off the top -- so the
+    picture this tool exists to show was the part that got lost. Raising
+    the radius to 10 km is the wrong workaround: it shrinks the list by
+    making the view coarser.
 
     The list is capped rather than the canvas, because the canvas is the
     instrument and the list is an overflow note about what it could not
@@ -456,9 +454,9 @@ def test_beyond_radius_list_is_ordered_by_range_not_by_rendered_text() -> None:
 
 
 def test_watched_contacts_draw_orange_and_unwatched_yellow() -> None:
-    """User, 2026-09-25: watched units in orange. The point is telling at a
+    """User's rule: watched units in orange. The point is telling at a
     glance which contacts are producing unprompted reports, so the colour
-    keys off `effective_attention`'s *derived* level — the same definition
+    keys off `effective_attention`'s *derived* level -- the same definition
     the watched-only callouts use. A view with its own definition would
     answer a different question than the one being asked of it."""
     markers = [

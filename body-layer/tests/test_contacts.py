@@ -1,5 +1,5 @@
-"""Tests for `belief.contacts` -- `Contact`, `SightingSpan`, `ContactStore`
-(`plans/pb2-contact-memory/plan.md` Stages 1 and 2)."""
+"""Tests for `belief.contacts` -- `Contact`, `SightingSpan`,
+`ContactStore`."""
 
 from __future__ import annotations
 
@@ -115,7 +115,7 @@ def test_same_object_observed_twice_nearby_produces_one_contact() -> None:
 
 
 def test_from_percept_sets_on_surface_and_last_alt_m_for_a_surface_look() -> None:
-    """`plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 2."""
+    """A surface contact's believed altitude is its real ground height."""
     ownship = OwnshipState(t_sim=0.0, x=0.0, z=0.0, alt_m=1584.0, heading_true_deg=0.0)
     observation = _observation(
         obs_id="OBS_1", t_sim=0.0, ownship=ownship, surface_alt_m=120.0
@@ -166,10 +166,10 @@ def test_record_updates_on_surface_and_last_alt_m_on_a_later_surface_look() -> N
 
 
 def test_live_los_clear_is_overwritten_not_folded_on_each_record() -> None:
-    """`plans/dcs-driven-los/plan.md` (X-B29): `Contact.live_los_clear` is
-    the most recent look's own raw value -- an overwrite, same semantics
-    as `last_class_raw`, never a fold with any ordering/specificity
-    relation (there is none between "clear" and "masked")."""
+    """`Contact.live_los_clear` is the most recent look's own raw value --
+    an overwrite, same semantics as `last_class_raw`, never a fold with any
+    ordering/specificity relation (there is none between "clear" and
+    "masked")."""
     store = ContactStore()
     store.ingest(
         [_observation(obs_id="OBS_1", t_sim=0.0, live_los_clear=True)], now_sim=0.0
@@ -201,25 +201,20 @@ def test_two_well_separated_objects_produce_two_contacts() -> None:
 
 
 def test_ambiguous_candidates_fold_within_a_group_else_found_a_new_contact() -> None:
-    """`plans/group-contact-identity/plan.md` Stage 3: `ingest`'s ambiguity
-    branch (`len(passing) >= 2`) no longer always founds a new contact --
-    it now depends on whether the passing candidates are already believed
-    to be one `Group` (D5 at contact grain). This test demonstrates both
-    outcomes from the same base geometry, per the plan's own instruction
-    that this test (previously `test_two_ambiguous_candidates_create_a_
-    new_contact_not_a_merge`, renamed because that name is no longer
-    accurate) be rewritten rather than extended to show both branches,
-    keeping the old assertion for the still-unchanged branch 3.
+    """`ingest`'s ambiguity branch (`len(passing) >= 2`) does not always
+    found a new contact -- it depends on whether the passing candidates
+    are already believed to be one `Group` (group-grain identity). This
+    test demonstrates both outcomes from the same base geometry: a fold
+    within a group, and a new contact for ungrouped candidates (branch 3).
 
     Every observation here declares no `position_uncertainty`, so each one
     falls back to the isotropic `_FALLBACK_UNCERTAINTY_RADIUS_M` (300m) on
     both the percept and (once a contact is founded from one) the contact
-    side -- `belief.association_over_time`'s 2D gate (`plans/
-    precise-position-belief/plan.md` Stage 3) then allows a candidate at up
-    to `GATE_SIGMA_THRESHOLD` (3) sigma of the summed covariance, which for
-    two isotropic 300m-radius sides at zero elapsed time works out to 900m
-    (see that module's own `_isotropic_covariance_from_radius` and
-    `GATE_SIGMA_THRESHOLD`)."""
+    side -- `belief.association_over_time`'s 2D gate then allows a
+    candidate at up to `GATE_SIGMA_THRESHOLD` (3) sigma of the summed
+    covariance, which for two isotropic 300m-radius sides at zero elapsed
+    time works out to 900m (see that module's own
+    `_isotropic_covariance_from_radius` and `GATE_SIGMA_THRESHOLD`)."""
     # --- Branch 3 (unchanged): A and B ungrouped, 1000m apart -- far
     # enough that B does not merge into A when it is created (each side's
     # isotropic gate covariance allows 900m at t=0, per this test's own
@@ -248,14 +243,14 @@ def test_ambiguous_candidates_fold_within_a_group_else_found_a_new_contact() -> 
     assert newest.contributing_observation_ids == ["OBS_C"]
     assert store.group_for_contact(newest.id) is None
 
-    # --- Branch 2 (new, Stage 3): D and E are 50m apart -- well inside
-    # the pair-cohesion backstop for two `Ural truck`s (`OP_TRUCK`, not
-    # `EAGER`, not an installation), so `tick()`'s reconcile forms one
-    # `Group` from them. A percept ambiguous between the two (same
-    # generous isotropic gate as above) must now fold onto whichever of
-    # the two is nearer its own implied position, rather than founding a
-    # fourth contact -- branch 1 (air-defence) does not apply (`Ural
-    # truck` is not in `AIR_DEFENSE_OP_CLASSES`), so branch 2 fires.
+    # --- Branch 2: D and E are 50m apart -- well inside the pair-cohesion
+    # backstop for two `Ural truck`s (`OP_TRUCK`, not `EAGER`, not an
+    # installation), so `tick()`'s reconcile forms one `Group` from them. A
+    # percept ambiguous between the two (same generous isotropic gate as
+    # above) must fold onto whichever of the two is nearer its own implied
+    # position, rather than founding a fourth contact -- branch 1
+    # (air-defence) does not apply (`Ural truck` is not in
+    # `AIR_DEFENSE_OP_CLASSES`), so branch 2 fires.
     contact_d_obs = _observation(
         obs_id="OBS_D", t_sim=0.0, bearing_deg=90.0, range_m=1000.0
     )
@@ -290,27 +285,23 @@ def test_ambiguous_candidates_fold_within_a_group_else_found_a_new_contact() -> 
 def test_fold_displacement_m_is_written_on_a_fold_and_reset_on_an_unambiguous_record() -> (
     None
 ):
-    """`plans/group-cohesion-admission-gate/plan.md` (`BL-B58`) commit 1 --
-    `Contact.fold_displacement_m` is provenance only here, nothing reads it
-    yet. Reuses `test_ambiguous_candidates_fold_within_a_group_else_found_a_
-    new_contact`'s own D/E/F geometry (two `Ural truck`s 50m apart, grouped;
-    an ambiguous percept placed closer to D folds onto it) so the fold this
-    test measures is the exact one that plan's probe replays -- independent
-    re-derivation, not a guess, via the same `fold_position` call `record`
-    itself makes.
+    """`Contact.fold_displacement_m` records the fold's displacement.
+    Reuses `test_ambiguous_candidates_fold_within_a_group_else_found_a_
+    new_contact`'s own D/E/F geometry (two `Ural truck`s 50m apart,
+    grouped; an ambiguous percept placed closer to D folds onto it) --
+    independent re-derivation, not a guess, via the same `fold_position`
+    call `record` itself makes.
 
-    **Geometry moved off `t_sim=0.0`, `plans/bounded-fold-displacement/
-    plan.md` §2c/§5.** Every fold below now has a 10s gap from its prior
-    genuine fuse, so `Contact.record`'s new `ambiguous_fold` bound
+    **Geometry off `t_sim=0.0`.** Every fold below has a 10s gap from its
+    prior genuine fuse, so `Contact.record`'s `ambiguous_fold` bound
     (`growth_rate_mps * elapsed`, here `15.0 m/s * 10.0 s = 150.0 m` for a
     `Ural truck`/`OP_TRUCK`) is wide enough that it never binds against
     this fixture's own few-metres-per-fold displacements -- confirmed
-    below, not assumed, so this test still measures an unclamped fold, same
-    as before that plan. At `t_sim=0.0` the bound is `0.0` by the same
-    formula (no elapsed time, no plausible travel) and every fold here
-    would move nothing at all, which is the defect this move fixes rather
-    than papers over; `test_fold_displacement_m_is_bounded_by_the_contacts_
-    own_plausible_speed` below exercises the bound actually clamping."""
+    below, not assumed, so this test measures an unclamped fold. At
+    `t_sim=0.0` the bound is `0.0` by the same formula (no elapsed time,
+    no plausible travel) and every fold here would move nothing at all;
+    `test_fold_displacement_m_is_bounded_by_the_contacts_own_plausible_
+    speed` below exercises the bound actually clamping."""
     store = ContactStore()
     contact_d_obs = _observation(
         obs_id="OBS_D", t_sim=0.0, bearing_deg=90.0, range_m=1000.0
@@ -341,8 +332,7 @@ def test_fold_displacement_m_is_written_on_a_fold_and_reset_on_an_unambiguous_re
 
     # A second fold onto the same contact tracks the *worst* single
     # unretired fold, never an accumulated sum (`fold_displacement_m`'s own
-    # docstring, `plans/bounded-fold-displacement/plan.md` Stage 3 --
-    # `+=` -> `max()`, since accumulation never retired in a dense scene).
+    # docstring -- accumulation would never retire in a dense scene).
     budget_after_first_fold = contact_d.fold_displacement_m
     position_before_second_fold = contact_d.position
     second_ambiguous_obs = _observation(
@@ -375,14 +365,13 @@ def test_fold_displacement_m_is_written_on_a_fold_and_reset_on_an_unambiguous_re
 
 
 def test_fold_displacement_m_is_bounded_by_the_contacts_own_plausible_speed() -> None:
-    """`plans/bounded-fold-displacement/plan.md` Stage 2 -- the clamp this
-    plan adds actually binds when a fold's own displacement would exceed
-    `growth_rate_mps * elapsed`, pinned as new behaviour rather than left
-    to the provenance test above (which deliberately stays clear of the
-    bound, §2c). Reuses the same D/E/F geometry, but with the fold only
-    `0.1s` after the founding look -- `15.0 m/s * 0.1 s = 1.5 m`, far
-    tighter than the ~5 m this fold would move unclamped (confirmed by the
-    provenance test's own ~10s-elapsed fold, which moves a few metres)."""
+    """The clamp binds when a fold's own displacement would exceed
+    `growth_rate_mps * elapsed` (the provenance test above deliberately
+    stays clear of the bound). Reuses the same D/E/F geometry, but with the
+    fold only `0.1s` after the founding look -- `15.0 m/s * 0.1 s =
+    1.5 m`, far tighter than the ~5 m this fold would move unclamped
+    (confirmed by the provenance test's own ~10s-elapsed fold, which moves
+    a few metres)."""
     store = ContactStore()
     contact_d_obs = _observation(
         obs_id="OBS_D", t_sim=0.0, bearing_deg=90.0, range_m=1000.0
@@ -417,29 +406,26 @@ def test_fold_displacement_m_is_bounded_by_the_contacts_own_plausible_speed() ->
 def test_fold_displacement_m_uses_the_tiny_unobserved_rate_for_a_surface_contact() -> (
     None
 ):
-    """`plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 8, closing
-    `review.md`'s Finding 6 -- the test above
+    """The surface-contact fold bound: the test above
     (`test_fold_displacement_m_is_bounded_by_the_contacts_own_plausible_
     speed`) never exercises a surface contact: its D/E/F observations all
     default `surface_alt_m=None`, so `contact_d.on_surface` stays `False`
-    and `contact_growth_rate_mps` never takes Stage 8's new branch at all
-    -- confirmed by reading `_observation`'s own default, not assumed. This
-    test gives D/E/F `surface_alt_m=0.0` instead, so the fold-displacement
-    bound actually goes through the real `Contact.record` ->
-    `contact_growth_rate_mps` -> `UNOBSERVED_MOTION_GROWTH_RATE_MPS` path
-    Stage 8 added.
+    and `contact_growth_rate_mps` never takes the surface branch at all.
+    This test gives D/E/F `surface_alt_m=0.0` instead, so the
+    fold-displacement bound actually goes through the real
+    `Contact.record` -> `contact_growth_rate_mps` ->
+    `UNOBSERVED_MOTION_GROWTH_RATE_MPS` path.
 
     `elapsed_s = 50.0` is deliberate, not arbitrary: it straddles the
-    plan's own Stage 8 worked-numbers section's ~42 s threshold (the
-    elapsed time the pre-Stage-8 unconditional class rate would need, at
-    `OP_ARMORED`'s 8.0 m/s, to close the ~340 m review.md's Finding 5
-    measured against the real `test_two_groups_one_bearing_stay_two_
-    contacts` scenario) -- so this test doubles as that finding's narrower,
-    cheaper differential (review.md's recommendation (b)), without needing
-    the scenario's own multi-second-per-poll timing to land exactly on it.
+    ~42 s an unconditional class rate (`OP_ARMORED`'s 8.0 m/s) would need
+    to close the ~340 m gap measured in the real
+    `test_two_groups_one_bearing_stay_two_contacts` scenario -- so this
+    test doubles as that scenario's narrower, cheaper differential, without
+    needing the scenario's own multi-second-per-poll timing to land
+    exactly on it.
 
     **D/E/F geometry (surface, `motion` left at its default `None` --
-    "never observed moving", Stage 8's `UNOBSERVED_MOTION_GROWTH_RATE_MPS`
+    "never observed moving", the `UNOBSERVED_MOTION_GROWTH_RATE_MPS`
     branch) is chosen by direct measurement against the real gate, not
     guessed**: D at range 1000 m, E at range 1100 m (both bearing 90 deg,
     `Ural truck`/`OP_TRUCK`), fold F at range 1040 m, `t_sim=50.0` --
@@ -447,15 +433,15 @@ def test_fold_displacement_m_uses_the_tiny_unobserved_rate_for_a_surface_contact
     elapsed time (the 100 m D/E separation here, vs. the provenance test's
     50 m, is itself needed for F's own 40 m offset to still read as
     ambiguous at 50 s elapsed; a tighter group loses the ambiguous match
-    before reaching a offset wide enough to make the clamp bind at all).
+    before reaching an offset wide enough to make the clamp bind at all).
     The unclamped fuse this geometry would produce (measured directly, by
-    patching `contact_growth_rate_mps` to the pre-Stage-8 unconditional
-    class rate in both `belief.contacts` and `belief.association_over_time`
-    -- `Contact.record`'s own clamp call and the spatial gate's covariance
+    patching `contact_growth_rate_mps` to the unconditional class rate in
+    both `belief.contacts` and `belief.association_over_time` --
+    `Contact.record`'s own clamp call and the spatial gate's covariance
     inflation each resolve their own imported copy of the name, so both
     must be patched for a faithful revert) is `~37.2 m`, comfortably clear
-    of the `0.3 m/s * 50.0 s = 15.0 m` bound Stage 8's tiny rate imposes --
-    so the assertion below is a real clamp, not a coincidence of the fuse
+    of the `0.3 m/s * 50.0 s = 15.0 m` bound the tiny rate imposes -- so
+    the assertion below is a real clamp, not a coincidence of the fuse
     naturally landing on 15.0 m."""
     store = ContactStore()
     contact_d_obs = _observation(
@@ -489,20 +475,18 @@ def test_fold_displacement_m_uses_the_tiny_unobserved_rate_for_a_surface_contact
     assert bound_m == pytest.approx(15.0)
     # The clamp actually bound: applied displacement sits at the tiny
     # rate's bound, not at the ~37.2 m the unclamped fuse would produce
-    # (module docstring's measurement) -- the differential this test
-    # exists to prove. Reverting `contact_growth_rate_mps` to the
-    # pre-Stage-8 unconditional class rate (8.0/15.0 m/s depending on
-    # class) makes this assertion fail, since the much wider bound
-    # (750.0 m for this `OP_TRUCK` fixture) would no longer clamp it.
+    # (docstring's measurement) -- the differential this test exists to
+    # prove. An unconditional class rate (8.0/15.0 m/s depending on class)
+    # makes this assertion fail, since the much wider bound (750.0 m for
+    # this `OP_TRUCK` fixture) would no longer clamp it.
     assert applied_displacement == pytest.approx(bound_m, abs=1e-6)
     assert contact_d.fold_displacement_m == pytest.approx(applied_displacement)
 
     # Contrast case, same elapsed time and fold shape: a surface contact
-    # *with* observed motion takes the class-rate branch instead, per
-    # Stage 8's `contact.motion.state == "moving"` check -- confirming the
-    # gate just exercised is actually Stage 8's motion/domain branch, not
-    # some other on_surface-only rule that happens to always return the
-    # tiny rate.
+    # *with* observed motion takes the class-rate branch instead, per the
+    # `contact.motion.state == "moving"` check -- confirming the gate just
+    # exercised is actually the motion/domain branch, not some other
+    # on_surface-only rule that happens to always return the tiny rate.
     store_moving = ContactStore()
     contact_g_obs = _observation(
         obs_id="OBS_SG",
@@ -549,12 +533,10 @@ def test_fold_displacement_m_uses_the_tiny_unobserved_rate_for_a_surface_contact
 def test_fold_displacement_m_tracks_the_worst_single_fold_not_an_accumulated_sum() -> (
     None
 ):
-    """`plans/bounded-fold-displacement/plan.md` Stage 3 -- `+=` -> `max()`.
-    Three consecutive folds on the same contact, displacements 6.0 m, then
-    9.95 m (larger), then 2.0 m (smaller): the budget must track the
-    *running maximum* (6.0 -> 9.95 -> still 9.95), never an accumulated sum
-    (which would have reached ~18.0 m after the third fold under this
-    field's pre-Stage-3 `+=` behaviour)."""
+    """Three consecutive folds on the same contact, displacements 6.0 m,
+    then 9.95 m (larger), then 2.0 m (smaller): the budget must track the
+    *running maximum* (6.0 -> 9.95 -> still 9.95), never an accumulated
+    sum (which would reach ~18.0 m after the third fold)."""
     store = ContactStore()
     contact_d_obs = _observation(
         obs_id="OBS_D", t_sim=0.0, bearing_deg=90.0, range_m=1000.0
@@ -597,25 +579,24 @@ def test_fold_displacement_m_tracks_the_worst_single_fold_not_an_accumulated_sum
 
 
 def test_air_defence_candidate_forces_a_new_contact_even_within_a_group() -> None:
-    """D6's carve-out (Stage 3 branch 1): even when every passing candidate
-    is a member of one and the same `Group`, an air-defence candidate must
-    still force a new contact -- a visible duplicate is the safe direction
-    for a possible threat; a wrong fold is not.
+    """The air-defence carve-out (branch 1): even when every passing
+    candidate is a member of one and the same `Group`, an air-defence
+    candidate must still force a new contact -- a visible duplicate is the
+    safe direction for a possible threat; a wrong fold is not.
 
     **Resolved via `belief.classification.parent_class_of`, never
-    `perception.object_model.profile_for`** (amendment A3 to `plans/
-    group-contact-identity/plan.md`): the candidates here hold a *class*-
-    level belief (`classification_raw="OP_SRSAM"`, the bare `OP_*` string
-    a contact carries before it is ever identified to a specific type),
-    and `profile_for("OP_SRSAM")` resolves to `OP_GROUPSOMETHING` (the
-    default bucket) rather than `OP_SRSAM` -- it keyword-matches DCS type
-    designations, not an already-bucketed class string. If this method
-    used `profile_for` instead of `parent_class_of`, branch 1 would never
-    fire for a class-level belief and this test would fail by falling
-    through to branch 2's fold (both candidates are in one group, exactly
-    as `test_ambiguous_candidates_fold_within_a_group_else_found_a_new_
-    contact` proves branch 2 does for a non-air-defence class) -- that is
-    the one failure this test exists to catch."""
+    `perception.object_model.profile_for`**: the candidates here hold a
+    *class*-level belief (`classification_raw="OP_SRSAM"`, the bare `OP_*`
+    string a contact carries before it is ever identified to a specific
+    type), and `profile_for("OP_SRSAM")` resolves to `OP_GROUPSOMETHING`
+    (the default bucket) rather than `OP_SRSAM` -- it keyword-matches DCS
+    type designations, not an already-bucketed class string. If this
+    method used `profile_for` instead of `parent_class_of`, branch 1 would
+    never fire for a class-level belief and this test would fail by
+    falling through to branch 2's fold (both candidates are in one group,
+    exactly as `test_ambiguous_candidates_fold_within_a_group_else_found_
+    a_new_contact` proves branch 2 does for a non-air-defence class) --
+    that is the one failure this test exists to catch."""
     assert "OP_SRSAM" in AIR_DEFENSE_OP_CLASSES
     store = ContactStore()
     contact_g_obs = _observation(
@@ -659,9 +640,8 @@ def test_contact_record_resolves_growth_rate_before_overwriting_last_class_raw()
 ):
     """`Contact.record` must resolve `growth_rate_mps` from the contact's
     own *current* `last_class_raw` before overwriting it with the
-    incoming percept's claim (`record`'s own docstring) -- reviewed and
-    found unpinned in `plans/group-contact-identity/plan.md` Stage 2's
-    review (reversing the two lines left the suite green).
+    incoming percept's claim (`record`'s own docstring) -- reversing the
+    two lines must fail this test.
 
     Proven by computing both candidate fused positions independently
     (via `fold_position` directly, the same call `record` makes) and
@@ -746,14 +726,13 @@ def test_contact_record_resolves_growth_rate_before_overwriting_last_class_raw()
 def test_two_gate_overlapping_objects_stay_at_two_contacts_across_a_mid_session_gap() -> (
     None
 ):
-    """Re-trace of the debugger's live reproduction
-    (`plans/contact-duplication-ambiguity-runaway/debug.md`): two distinct,
-    real objects close enough that their spatial gates legitimately overlap
-    at typical naked-eye ranges -- pre-fix, once two such contacts existed,
-    every subsequent re-observation of either one saw 2+ passing candidates
-    and `ContactStore.ingest`'s anti-guessing rule spawned a new contact
-    every single poll, forever (120 contacts for 2 real objects over 60
-    polls in the debugger's own random-sweep reproduction).
+    """The ambiguity runaway: two distinct, real objects close enough that
+    their spatial gates legitimately overlap at typical naked-eye ranges
+    -- once two such contacts exist, every subsequent re-observation of
+    either one would see 2+ passing candidates and `ContactStore.ingest`'s
+    anti-guessing rule would spawn a new contact every single poll,
+    forever (120 contacts for 2 real objects over 60 polls in a
+    random-sweep reproduction).
 
     Reuses `test_ambiguous_candidates_fold_within_a_group_else_found_a_
     new_contact`'s own already-verified overlapping-gate geometry for its
@@ -761,22 +740,20 @@ def test_two_gate_overlapping_objects_stay_at_two_contacts_across_a_mid_session_
     2000, 1000m apart -- a percept at range 1500 falls within both gates)
     rather than re-deriving new numbers, since that test already proves
     the overlap is real. A and B stay ungrouped at 1000m apart (far past
-    any cohesion backstop), so Stage 3 branch 3 (found a new contact,
-    unchanged) governs every re-observation below exactly as it did
-    before Stage 3 existed. Every re-observation of A or B
-    below is placed at that same ambiguous midpoint (bearing 0, range 1500)
-    -- if continuity were not skipping the gate, *every one* of these would
-    be genuinely ambiguous between the two existing contacts, reproducing
-    the runaway exactly. Object-permanence correlation is expected to
-    prevent it entirely, not merely reduce it, because it applies on every
-    poll a real `object_id` keeps resolving -- the gate is only ever reached
-    on each object's own founding poll.
+    any cohesion backstop), so branch 3 (found a new contact) governs every
+    re-observation below. Every re-observation of A or B below is placed
+    at that same ambiguous midpoint (bearing 0, range 1500) -- if
+    continuity were not skipping the gate, *every one* of these would be
+    genuinely ambiguous between the two existing contacts, reproducing the
+    runaway exactly. Object-permanence correlation is expected to prevent
+    it entirely, not merely reduce it, because it applies on every poll a
+    real `object_id` keeps resolving -- the gate is only ever reached on
+    each object's own founding poll.
 
     Also inserts a deliberate mid-session gap in object B's visibility (a
     handful of consecutive missed polls, well inside `OBJECT_ID_MEMORY_S`)
-    -- the scenario the original zero-gap design could not have handled:
-    any real gap there fell back to the still-widened, still-overlapping
-    gate, reproducing the bug on the very next reacquisition."""
+    -- a zero-gap continuity design would fall back to the still-widened,
+    still-overlapping gate on the very next reacquisition."""
     store = ContactStore()
 
     contact_a_obs = _observation(
@@ -829,11 +806,11 @@ def test_two_gate_overlapping_objects_stay_at_two_contacts_across_a_mid_session_
 
 
 def test_continuity_merges_directly_even_when_the_gate_would_have_failed() -> None:
-    """`plans/contact-duplication-ambiguity-runaway/plan.md`'s object-
-    permanence shortcut: a percept whose `continues_observation_id` resolves
-    to a contact merges into it directly, `passes_gate` never consulted --
-    proven here by placing the second percept far enough away that the
-    ordinary spatial gate would reject it outright."""
+    """The object-permanence shortcut: a percept whose
+    `continues_observation_id` resolves to a contact merges into it
+    directly, `passes_gate` never consulted -- proven here by placing the
+    second percept far enough away that the ordinary spatial gate would
+    reject it outright."""
     store = ContactStore()
     founding = _observation(obs_id="OBS_1", t_sim=0.0, bearing_deg=0.0, range_m=1000.0)
     store.ingest([founding], now_sim=0.0)
@@ -1014,11 +991,11 @@ def test_founding_percept_seeds_classification_at_its_own_level() -> None:
 
 
 def test_tick_mints_classification_changed_after_the_lifecycle_event() -> None:
-    """Founding tick emits CONTACT_DETECTED only (Stage 3's `previous is
-    None` rule -- no synthetic classification event on a brand new
-    contact). A subsequent percept that refines the classification (class
-    -> type, same real object) must mint CONTACT_CLASSIFICATION_CHANGED on
-    the *next* tick, ordered after that tick's own lifecycle event (per
+    """Founding tick emits CONTACT_DETECTED only (the `previous is None`
+    rule -- no synthetic classification event on a brand new contact). A
+    subsequent percept that refines the classification (class -> type,
+    same real object) must mint CONTACT_CLASSIFICATION_CHANGED on the
+    *next* tick, ordered after that tick's own lifecycle event (per
     `ContactStore.tick`'s docstring)."""
     store = ContactStore()
     founding = _observation(
@@ -1063,8 +1040,7 @@ def test_ingest_logs_observations_append_only() -> None:
 
 
 def test_tick_updates_last_emitted_certainty_without_replacing_the_contact() -> None:
-    """Stage 2 supersedes Stage 1's placeholder assertion that `tick` is a
-    no-op -- `tick` now materialises `last_emitted_certainty` (see
+    """`tick` materialises `last_emitted_certainty` (see
     `test_decay.py`/`test_events.py` for the certainty/event logic itself).
     This test only checks `tick` mutates the existing `Contact` in place
     rather than replacing it or touching its other fields."""
@@ -1161,7 +1137,7 @@ def test_identical_replay_twice_produces_byte_identical_events() -> None:
     assert len(store_a.events) == 3
 
 
-# --- BL-4: attention events, cooldown, area registry, event queue --------
+# --- attention events, cooldown, area registry, event queue ---------------
 
 
 def test_tick_emits_contact_attention_changed_on_direct_mark_change() -> None:
@@ -1360,7 +1336,6 @@ def test_add_area_rejects_sector_and_relative_sector_together() -> None:
 
 
 def test_add_area_rejects_relative_sector_and_relative_clock_hour_together() -> None:
-    # Stage 5 (`plans/voice-command-completeness/plan.md` Decision 5):
     # `relative_clock_hour` joins `sector`/`relative_sector` as a third,
     # pairwise mutually exclusive directional field.
     store = ContactStore()
@@ -1446,14 +1421,13 @@ def test_reproject_relative_areas_updates_only_relative_areas() -> None:
     assert projected_relative.wedge_deg == (90.0, 30.0)
 
 
-# --- Stage 3a: same-source, same-poll exclusion ------------------------------
+# --- Same-source, same-poll exclusion ----------------------------------------
 #
-# `plans/group-contact-model/plan.md` Stage 3a: two `Observation`s sharing
-# both `source` and `t_sim` may never resolve to the same contact via the
-# gate branch of `ContactStore.ingest`. These two observations are spatially
-# close enough (5 m apart) and class-compatible (identical raw
-# classification) that, absent this rule, the second would pass the ordinary
-# gate against the contact the first just founded.
+# Two `Observation`s sharing both `source` and `t_sim` may never resolve to
+# the same contact via the gate branch of `ContactStore.ingest`. These two
+# observations are spatially close enough (5 m apart) and class-compatible
+# (identical raw classification) that, absent this rule, the second would
+# pass the ordinary gate against the contact the first just founded.
 
 
 def test_same_source_same_poll_observations_never_merge() -> None:
@@ -1517,7 +1491,7 @@ def test_different_source_same_poll_observations_still_fuse() -> None:
     ]
 
 
-# --- Stage 4 fusion (plans/precise-position-belief/plan.md) -----------------
+# --- Position fusion -----------------------------------------------------------
 
 
 def _looks_from_orbiting_observer(
@@ -1549,12 +1523,11 @@ def _looks_from_orbiting_observer(
 def test_repeated_looks_from_orbiting_observer_tighten_and_never_reach_bare_truth() -> (
     None
 ):
-    """`plans/precise-position-belief/plan.md` Stage 4's own verify list:
-    repeated looks converge (uncertainty strictly decreases), converge to
-    truth + systematic bias and not to truth, and never below the floor.
-    Exercised directly against `Contact.record` -- the fold itself, not
-    `ContactStore.ingest`'s gate (already covered by `test_association_
-    over_time.py`'s own gate tests)."""
+    """Repeated looks converge (uncertainty strictly decreases), converge
+    to truth + systematic bias and not to truth, and never below the
+    floor. Exercised directly against `Contact.record` -- the fold itself,
+    not `ContactStore.ingest`'s gate (already covered by
+    `test_association_over_time.py`'s own gate tests)."""
     true_target = GeoPosition(x=1000.0, z=500.0, alt_m=500.0)
     bias_x, bias_z = 25.0, -15.0
     biased_target = GeoPosition(
@@ -1634,7 +1607,7 @@ def test_repeated_looks_from_orbiting_observer_tighten_and_never_reach_bare_trut
     assert abs(contact.last_position.x - true_target.x) > 5.0
 
 
-# --- position-belief runaway (plans/position-belief-runaway/debug.md) -----
+# --- position-belief runaway -------------------------------------------------
 
 
 def test_two_near_parallel_disagreeing_naked_eye_looks_do_not_run_away() -> None:
@@ -1701,8 +1674,8 @@ def test_two_near_parallel_disagreeing_naked_eye_looks_do_not_run_away() -> None
 def test_slow_directional_drift_never_reports_a_range_beyond_the_detection_cap() -> (
     None
 ):
-    """A second, independent way the runaway showed up: not one big jump,
-    but many small, individually-plausible near-parallel disagreements
+    """A second, independent runaway shape: not one big jump, but many
+    small, individually-plausible near-parallel disagreements
     (`FUSION_SANITY_SIGMA` alone would not catch any single step) whose
     bias compounds over a sortie. `clamp_to_detection_envelope`
     (`perception.visibility.NAKED_EYE_RANGE_CAP_M`) is the independent
@@ -1734,15 +1707,12 @@ def test_slow_directional_drift_never_reports_a_range_beyond_the_detection_cap()
     )
     # Bounded to the polls over which `association_over_time.passes_gate`
     # still accepts the drift as the same contact -- past this, the gate
-    # itself (unaffected by this fix) starts a new contact, which is
-    # correct behaviour, not part of the invariant this test checks.
+    # itself starts a new contact, which is correct behaviour, not part of
+    # the invariant this test checks.
     #
-    # Bound is 18, not 21 -- BL-12 Stage 2b gives this fixture's class
-    # (`_observation`'s default `"Ural truck"` -> `OP_TRUCK`) a 15 m/s
-    # plausible-speed bound instead of the old flat 20 m/s, so the gate's
-    # elapsed-motion inflation is narrower and the drift starts a second
-    # contact a few polls sooner than it used to (measured: poll 19 is the
-    # first split under the new rate, poll 22 under the old one).
+    # Bound is 18: this fixture's class (`_observation`'s default
+    # `"Ural truck"` -> `OP_TRUCK`) has a 15 m/s plausible-speed bound, so
+    # the drift starts a second contact at poll 19 (measured).
     for i in range(1, 19):
         bearing += 0.3
         rng += 150.0
@@ -1816,11 +1786,9 @@ def test_position_runaway_does_not_corrupt_a_second_contacts_cardinality() -> No
         ],
         now_sim=0.0,
     )
-    # Bound is 18, not 21 -- see `test_slow_directional_drift_never_reports_
-    # a_range_beyond_the_detection_cap`'s own comment: BL-12 Stage 2b's
-    # per-class plausible-speed table narrows this fixture's class
-    # (`OP_TRUCK`) to 15 m/s from the old flat 20, so the drift starts a
-    # second contact a few polls sooner.
+    # Bound is 18 -- see `test_slow_directional_drift_never_reports_a_range_
+    # beyond_the_detection_cap`'s own comment: this fixture's class
+    # (`OP_TRUCK`) has a 15 m/s plausible-speed bound.
     for i in range(1, 19):
         bearing += 0.3
         rng += 150.0
@@ -1873,7 +1841,7 @@ def test_position_runaway_does_not_corrupt_a_second_contacts_cardinality() -> No
     assert (separate_contact.cardinality.lo, separate_contact.cardinality.hi) == (4, 5)
 
 
-# --- range band crossings (plans/watch-reporting/plan.md Stage 2; bands 2026-12-06)
+# --- range band crossings ------------------------------------------------------
 
 
 def test_range_crossing_seeds_silently_when_first_watched() -> None:
@@ -1929,8 +1897,8 @@ def test_range_crossing_fires_on_opening_too() -> None:
 
 
 def test_range_crossing_is_silent_while_the_band_stays_far() -> None:
-    """Range bands (user, 2026-12-06): past 5 km everything is "far", so
-    closing from 8 km to 6 km changes nothing he would say."""
+    """Range bands (user's rule): past 5 km everything is "far", so closing
+    from 8 km to 6 km changes nothing he would say."""
     store = ContactStore()
     store.ingest([_observation(obs_id="OBS_1", t_sim=0.0, range_m=8000.0)], now_sim=0.0)
     contact_id = store.contacts[0].id
@@ -1942,9 +1910,8 @@ def test_range_crossing_is_silent_while_the_band_stays_far() -> None:
 
 
 def test_range_crossing_is_silent_across_a_whole_kilometre_inside_one_band() -> None:
-    """The change the user asked for (2026-12-06): 4.5 km to 3.5 km used to
-    say "Getting closer" at the 4 km mark; both are "medium distance" now,
-    so it is not news."""
+    """4.5 km to 3.5 km crosses the 4 km mark, but both are "medium
+    distance" (user's range bands), so it is not news."""
     store = ContactStore()
     store.ingest([_observation(obs_id="OBS_1", t_sim=0.0, range_m=4500.0)], now_sim=0.0)
     contact_id = store.contacts[0].id
@@ -1969,11 +1936,10 @@ def test_range_crossing_deadband_suppresses_a_boundary_jitter() -> None:
 
 
 def test_range_crossing_gated_on_freshness_not_position_alone() -> None:
-    """Decision 5's own named risk: a decayed position must never
-    manufacture a crossing nobody observed. `contact.last_announced_
-    range_band` stays untouched too -- Decision 5's "keeps its own last-
-    announced mark" rule, resuming on reacquisition rather than replaying a
-    silent band jump."""
+    """A decayed position must never manufacture a crossing nobody
+    observed. `contact.last_announced_range_band` stays untouched too --
+    it keeps its own last-announced mark, resuming on reacquisition rather
+    than replaying a silent band jump."""
     store = ContactStore()
     store.ingest([_observation(obs_id="OBS_1", t_sim=0.0, range_m=4500.0)], now_sim=0.0)
     contact_id = store.contacts[0].id
@@ -1988,9 +1954,9 @@ def test_range_crossing_gated_on_freshness_not_position_alone() -> None:
 
 
 def test_range_crossing_suppressed_when_uncertainty_exceeds_the_sigma_ceiling() -> None:
-    """Decision 5a-i's ceiling: a fresh but imprecise estimate cannot
-    resolve which band it is in, so nothing is reported -- distinct
-    from (and not caught by) the freshness gate above."""
+    """The precision ceiling: a fresh but imprecise estimate cannot resolve
+    which band it is in, so nothing is reported -- distinct from (and not
+    caught by) the freshness gate above."""
     huge_uncertainty = PositionUncertainty(sigma_cross_m=10.0, sigma_down_m=1000.0)
     store = ContactStore()
     store.ingest(
@@ -2046,30 +2012,19 @@ def test_tick_without_ownship_is_a_no_op_for_range_crossing() -> None:
 
 
 def test_range_crossing_does_not_fire_for_a_contact_behind_the_cockpit_mask() -> None:
-    """`plans/sortie-2026-09-26-fixes/diagnosis.md` (Defect 1). Sortie
-    finding, 2026-09-26: *"Crossings say which way -> yes, but also says
-    it for contacts outside FOV also contacts masked by cockpit."* Also
-    reproduced directly from that sortie's own belief-truth log: e.g.
-    `t_sim=354.448`, gaze `12_oclock`, spoken text `"Moving away, armor,
-    6 o'clock, 1 kilometre."` -- a contact reported dead astern while
-    Petrovich was looking forward.
+    """User: *"Crossings say which way -> yes, but also says it for
+    contacts outside FOV also contacts masked by cockpit."* A sortie spoke
+    `"Moving away, armor, 6 o'clock, 1 kilometre."` -- a contact reported
+    dead astern while Petrovich was looking forward.
 
-    The sixth block of `ContactStore.tick` (whole-kilometre range
-    crossings) gates only on watch attention, deadband, sigma, and
-    time-decayed freshness (`certainty_of`) -- never on whether the
-    contact's *current* bearing is even physically visible. This test
-    places the watched contact at 180 degrees relative to ownship heading
-    -- well past `perception.cockpit_mask`'s own `rear_cutoff_deg`
-    (130 degrees, `_CO_PILOT_MASK`), i.e. structurally invisible to the
-    naked eye regardless of gaze direction -- and still gets a crossing
-    event. This is not the already-fixed `los_masked_since_sim` bookkeeping
-    bug (`AGENTS.md`'s "Security / Performance Reviewer change request"
-    example, which concerns `CONTACT_ENGAGEMENT_CHANGED`'s own terrain-LOS
-    check resetting correctly): this block has no visibility check of any
-    kind to have a bookkeeping bug in.
-
-    Currently fails: no FOV/cockpit-mask/LOS gate exists on this path at
-    all, so the event fires exactly as if the contact were dead ahead."""
+    The sixth block of `ContactStore.tick` (range band crossings) must
+    gate on whether the contact's *current* bearing is physically visible,
+    not only on watch attention, deadband, sigma, and time-decayed
+    freshness (`certainty_of`). This test places the watched contact at
+    180 degrees relative to ownship heading -- well past
+    `perception.cockpit_mask`'s own `rear_cutoff_deg` (130 degrees,
+    `_CO_PILOT_MASK`), i.e. structurally invisible to the naked eye
+    regardless of gaze direction -- and asserts no crossing event."""
     store = ContactStore()
     store.ingest(
         [_observation(obs_id="OBS_1", t_sim=0.0, bearing_deg=180.0, range_m=4500.0)],
@@ -2091,12 +2046,12 @@ def test_range_crossing_does_not_fire_for_a_contact_behind_the_cockpit_mask() ->
 def test_range_crossing_station_selects_which_mask_the_callout_gate_applies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B123]]` -- `tick(station=...)` reaches `_callout_may_speak`'s
-    own `COCKPIT_MASKS[station]` lookup. The companion test above proves
-    the default (`STATION_CO_PILOT`) rejects a dead-astern contact;
-    this one swaps in a permissive synthetic mask for `STATION_PILOT`
-    and shows the same geometry then fires -- the selection happens,
-    not merely that some mask is consulted."""
+    """`tick(station=...)` reaches `_callout_may_speak`'s own
+    `COCKPIT_MASKS[station]` lookup. The companion test above proves the
+    default (`STATION_CO_PILOT`) rejects a dead-astern contact; this one
+    swaps in a permissive synthetic mask for `STATION_PILOT` and shows the
+    same geometry then fires -- the selection happens, not merely that
+    some mask is consulted."""
     from perception.cockpit_mask import STATION_PILOT, OcclusionMask
 
     permissive = OcclusionMask(breakpoints=((0.0, 90.0),), rear_cutoff_deg=200.0)
@@ -2116,18 +2071,17 @@ def test_range_crossing_station_selects_which_mask_the_callout_gate_applies(
 
 
 def test_range_crossing_still_fires_within_the_observability_grace_window() -> None:
-    """The companion to the test above -- Decision 1's own carve-out: a
-    contact briefly unobservable (masked for less than `belief.decay.
+    """The companion to the test above -- the grace carve-out: a contact
+    briefly unobservable (masked for less than `belief.decay.
     CALLOUT_OBSERVABILITY_GRACE_S`) must still get its crossing callout,
     unlike a contact that has *never* been confirmed observable (the test
     above). This contact is first seen dead ahead (bearing 0 relative to
     heading 0) -- clearing the cockpit mask and establishing `Contact.
     last_observable_sim` -- then ownship turns tail-on to it (heading 180,
     putting the contact dead astern) for the single tick that also crosses
-    the whole-kilometre boundary, one second later -- well inside the
-    10-second grace window. A contact sliding behind the doorframe for a
-    moment is still tracked, and this crossing is correct crew behaviour
-    from memory, per Decision 1."""
+    the band boundary, one second later -- well inside the 10-second grace
+    window. A contact sliding behind the doorframe for a moment is still
+    tracked, and this crossing is correct crew behaviour from memory."""
     store = ContactStore()
     store.ingest(
         [_observation(obs_id="OBS_1", t_sim=0.0, bearing_deg=0.0, range_m=4500.0)],
@@ -2156,7 +2110,7 @@ def test_range_crossing_still_fires_within_the_observability_grace_window() -> N
     assert crossed[0].range_band == 1
 
 
-# --- believed engagement (plans/watch-reporting/plan.md Stage 4) -----------
+# --- believed engagement -------------------------------------------------------
 
 _AAA_TYPE = "ZU-23-3 Sergey"  # range_min_m=0, range_max_m=2408, alt_min_m=0
 _SAM_WITH_FLOOR_TYPE = "S-125 Neva/Pechora"  # range 5926-25002, alt_min_m=213
@@ -2200,9 +2154,9 @@ def _place_contact_at_range(contact: Contact, range_m_value: float) -> None:
 
 
 def test_engagement_fires_danger_on_the_first_tick_already_inside() -> None:
-    """Decision 1: engagement seeds as outside, but the first evaluation
-    that finds itself already inside DOES fire (late-recognition
-    behaviour) -- no silent seed, unlike range-crossing."""
+    """Engagement seeds as outside, but the first evaluation that finds
+    itself already inside DOES fire (late-recognition behaviour) -- no
+    silent seed, unlike range-crossing."""
     store, _ = _watched_threat_contact(_AAA_TYPE, range_m=1000.0)
     store.tick(now_sim=0.0, ownship=_ownship())
     engaged = [e for e in store.events if e.kind == CONTACT_ENGAGEMENT_CHANGED]
@@ -2240,13 +2194,13 @@ def test_engagement_none_for_a_class_with_no_threat_rows() -> None:
 
 
 def test_engagement_leaves_with_1_5x_hysteresis() -> None:
-    """Decision 4e's Schmitt trigger -- enter at 1.0x max range, leave at
-    1.5x. A contact sitting between the two thresholds must stay engaged,
-    not flap. The contact is founded once and its position never
-    re-ingested -- only ownship moves between ticks, mirroring the
-    kilometre-crossing tests' own "move the observer, not the target"
-    pattern (re-ingesting a huge same-contact jump would instead fail the
-    percept-gate and found a second contact)."""
+    """The Schmitt trigger -- enter at 1.0x max range, leave at 1.5x. A
+    contact sitting between the two thresholds must stay engaged, not
+    flap. The contact is founded once and its position never re-ingested
+    -- only ownship moves between ticks, mirroring the range-crossing
+    tests' own "move the observer, not the target" pattern (re-ingesting a
+    huge same-contact jump would instead fail the percept-gate and found a
+    second contact)."""
     store, _ = _watched_threat_contact(_AAA_TYPE, range_m=1000.0)
     store.tick(now_sim=0.0, ownship=_ownship())  # range 1000 < 2408 -- enters
     assert store.contacts[0].last_emitted_engagement is True
@@ -2296,11 +2250,9 @@ def test_engagement_respects_the_altitude_floor() -> None:
 
 
 def _look(store: ContactStore, now_sim: float, *, live_los_clear: bool | None) -> None:
-    """`plans/dcs-driven-los/plan.md` (X-B29): the engagement term no
-    longer takes a `los_clear` callable -- it reads `Contact.
-    live_los_clear`, set from a naked-eye `Percept` in `record()`. Tests
-    simulate "Petrovich looked at this contact again this poll, with this
-    DCS-driven verdict" directly, rather than through a fake callable:
+    """The engagement term reads `Contact.live_los_clear`, set from a
+    naked-eye `Percept` in `record()`. Tests simulate "Petrovich looked at
+    this contact again this poll, with this DCS-driven verdict" directly:
     both `live_los_clear` and `last_seen_sim` move together, exactly as a
     real `record()` call would move them, since the engagement term reads
     `live_los_clear` as meaningful only within `OBSERVED_WINDOW_S` of
@@ -2311,9 +2263,9 @@ def _look(store: ContactStore, now_sim: float, *, live_los_clear: bool | None) -
 
 
 def test_engagement_los_masked_needs_the_full_dwell_to_clear() -> None:
-    """Decision 5a-ii: a masked verdict may only clear a danger state
-    after holding continuously for `LOS_MASK_CONFIRM_S` (5.0) -- a clear
-    verdict takes effect immediately, in the other direction."""
+    """A masked verdict may only clear a danger state after holding
+    continuously for `LOS_MASK_CONFIRM_S` (5.0) -- a clear verdict takes
+    effect immediately, in the other direction."""
     store, _ = _watched_threat_contact(_AAA_TYPE, range_m=1000.0)
 
     _look(store, 0.0, live_los_clear=True)
@@ -2393,12 +2345,10 @@ def test_engagement_out_of_range_leaves_a_fresh_dwell_for_re_entry() -> None:
 
 
 def test_engagement_fails_open_with_no_fresh_live_los_verdict() -> None:
-    """`plans/dcs-driven-los/plan.md` (X-B29): a contact that has never
-    been looked at by the naked-eye channel (`live_los_clear is None`)
-    reads as engaged, not masked -- the same fail-open posture as "no
-    world-model connection" under the pre-X-B29 design. A watch is a
-    standing instruction to keep looking, not a subscription to continuous
-    truth (plan SS11a) -- with no fresh look there is nothing to clear a
+    """A contact that has never been looked at by the naked-eye channel
+    (`live_los_clear is None`) reads as engaged, not masked -- fail-open.
+    A watch is a standing instruction to keep looking, not a subscription
+    to continuous truth -- with no fresh look there is nothing to clear a
     danger state on."""
     store, _ = _watched_threat_contact(_AAA_TYPE, range_m=1000.0)
     # Founding `ingest` never set `live_los_clear` (the scope/hybrid
@@ -2447,13 +2397,13 @@ def test_tick_without_ownship_is_a_no_op_for_engagement() -> None:
     assert not any(e.kind == CONTACT_ENGAGEMENT_CHANGED for e in store.events)
 
 
-# --- Eighth block: group reconciliation (plans/group-reporting/plan.md) ----
+# --- Eighth block: group reconciliation ---------------------------------------
 
 
 def test_contact_looks_up_by_id() -> None:
-    """`ContactStore.contact` -- `plans/contact-report-flood/plan.md` Stage
-    1's named lookup, added for `belief.callouts.CalloutScheduler`'s
-    merge-echo suppression check."""
+    """`ContactStore.contact` -- the id lookup
+    `belief.callouts.CalloutScheduler`'s merge-echo suppression check
+    uses."""
     store = ContactStore()
     store.ingest(
         [_observation(obs_id="OBS_1", t_sim=0.0, bearing_deg=0.0, range_m=1000.0)],
@@ -2492,11 +2442,10 @@ def test_tick_reconciles_group_membership_for_a_cohering_trio() -> None:
 
 
 def test_tick_excludes_a_held_contact_from_group_membership() -> None:
-    """`plans/expected-area-look/plan.md` Stage 3a's own "while held"
-    bullet -- a held contact (an open `ExpectedAreaCheck`'s `b_id`) is
-    excluded from `GroupStore.reconcile`'s clustering input, even while
-    it would otherwise cohere with its neighbours, because its own
-    identity is not yet settled."""
+    """A held contact (an open `ExpectedAreaCheck`'s `b_id`) is excluded
+    from `GroupStore.reconcile`'s clustering input, even while it would
+    otherwise cohere with its neighbours, because its own identity is not
+    yet settled."""
     store = ContactStore()
     store.ingest(
         [
@@ -2538,14 +2487,14 @@ def test_tick_is_idempotent_for_group_membership() -> None:
     assert store.groups[0].id == group_id
 
 
-# --- BL-B23: lost contacts excluded from group clustering ------------------
+# --- Lost contacts excluded from group clustering -----------------------------
 #
-# `body-layer/BACKLOG.md`'s BL-B23 -- `ContactStore.tick`'s eighth block now
-# filters `GroupStore.reconcile`'s input to not-`lost` contacts (`belief.
-# decay.certainty_of`), rather than the full historical `_contacts` set, so
-# `_cluster_contacts`'s O(n^2) pairing scales with the live threat picture
-# rather than with total-ever-seen. See `tick`'s own docstring for why this
-# is a clustering-input exclusion, never a deletion from `_contacts` itself.
+# `ContactStore.tick`'s eighth block filters `GroupStore.reconcile`'s input
+# to not-`lost` contacts (`belief.decay.certainty_of`), rather than the full
+# historical `_contacts` set, so `_cluster_contacts`'s O(n^2) pairing scales
+# with the live threat picture rather than with total-ever-seen. See
+# `tick`'s own docstring for why this is a clustering-input exclusion,
+# never a deletion from `_contacts` itself.
 
 
 def test_lost_contact_is_excluded_from_group_clustering() -> None:
@@ -2696,8 +2645,8 @@ def test_lost_contact_rejoins_clustering_cleanly_on_reacquisition() -> None:
 def test_lost_contact_still_answerable_by_describe_contact() -> None:
     """A contact excluded from clustering because it is `lost` must still
     be full memory -- `describe_contact` (the brain-facing "report" query)
-    keeps answering for it, since BL-B23's fix is a clustering-input
-    exclusion, never a deletion from `ContactStore._contacts`."""
+    keeps answering for it, since this is a clustering-input exclusion,
+    never a deletion from `ContactStore._contacts`."""
     store = ContactStore()
     store.ingest(
         [_observation(obs_id="OBS_1", t_sim=0.0, bearing_deg=0.0, range_m=1000.0)],
@@ -2715,12 +2664,12 @@ def test_lost_contact_still_answerable_by_describe_contact() -> None:
 
 
 def test_clustering_cost_scales_with_live_not_total_ever_seen() -> None:
-    """The regression BL-B23 exists to fix, measured directly rather than
-    only asserted: a store holding many long-`lost` contacts plus a small
-    live cluster reconciles that cluster correctly, and the `lost`
-    contacts are never passed to `GroupStore.reconcile` at all -- confirmed
-    via `store.groups` reflecting only the live pair, not by timing (timing
-    belongs in the performance log, not a unit test)."""
+    """Measured directly rather than only asserted: a store holding many
+    long-`lost` contacts plus a small live cluster reconciles that cluster
+    correctly, and the `lost` contacts are never passed to
+    `GroupStore.reconcile` at all -- confirmed via `store.groups`
+    reflecting only the live pair, not by timing (timing belongs in the
+    performance log, not a unit test)."""
     store = ContactStore()
     # A large number of contacts, all now long `lost` (bearings spread out
     # so none of them would cohere with each other even if they were live).
@@ -2763,10 +2712,9 @@ def test_clustering_cost_scales_with_live_not_total_ever_seen() -> None:
     }
 
 
-# --- `plans/expected-area-look/plan.md` (`BL-B111`): ContactStore's own --
-# --- expected-area-check primitives, exercised directly -- the same --
-# --- primitives `resolve_checks` and `ingest`'s own trigger wiring (see --
-# --- the dedicated section below) call. ---
+# --- Expected-area checks: ContactStore's own primitives, exercised ------
+# --- directly -- the same primitives `resolve_checks` and `ingest`'s own --
+# --- trigger wiring (see the dedicated section below) call. ---------------
 
 
 def _check_fixture(
@@ -2915,23 +2863,20 @@ def test_mark_lost_now_makes_certainty_of_read_lost_immediately() -> None:
     assert contacts_module.certainty_of(a, 0.0) == "lost"
 
 
-# --- `plans/expected-area-look/plan.md` (`BL-B111`) -- `ingest`'s own ----
-# --- trigger wiring, gated off by default (`ContactStore.__init__`'s -----
-# --- own docstring on why: the ten gate-characterisation tests above -----
-# --- (and every other pre-existing `ContactStore()` call site in this ----
-# --- file) hand-build `Observation`s with no continuity and would -------
-# --- otherwise see the trigger fire on every one of their gate-path ------
-# --- reacquisitions, which cannot happen in flight -- see `belief. -------
-# --- expected_area.a_out_of_view`'s own docstring and this project's -----
-# --- `.claude/agent-memory/implementer/ -----------------------------------
-# --- feedback_tautological_trigger_precondition.md`). Every test below --
-# --- passes `expected_area_checks=True` explicitly. ----------------------
+# --- Expected-area checks: `ingest`'s own trigger wiring, gated off by ----
+# --- default (`ContactStore.__init__`'s own docstring on why: the ---------
+# --- gate-characterisation tests above (and every other `ContactStore()` --
+# --- call site in this file) hand-build `Observation`s with no continuity --
+# --- and would otherwise see the trigger fire on every one of their -------
+# --- gate-path reacquisitions, which cannot happen in flight -- see -------
+# --- `belief.expected_area.a_out_of_view`'s own docstring). Every test ----
+# --- below passes `expected_area_checks=True` explicitly. ------------------
 
 
 def test_trigger_opens_a_fold_check_at_a_6s_gate_path_gap() -> None:
     """A gate-path fold against an eligible, out-of-view A (gap 6.0s >
     `FOCUS_DWELL_S`) founds B fresh and holds a check instead of folding
-    silently -- Stage 3a's "Action", the plan's own named short gap."""
+    silently -- the short-gap named case."""
     store = ContactStore(expected_area_checks=True)
     store.ingest(
         [_observation(obs_id="A1", t_sim=0.0, bearing_deg=0.0, range_m=3000.0)],
@@ -2947,7 +2892,7 @@ def test_trigger_opens_a_fold_check_at_a_6s_gate_path_gap() -> None:
 
 
 def test_trigger_opens_a_fold_check_at_a_700s_gate_path_gap() -> None:
-    """The plan's own long-gap named pair. A zero-growth class
+    """The long-gap named pair. A zero-growth class
     (`classification_raw="s-125"`, `object_model`'s
     `installation_component=True`) so A's believed area has not outgrown
     one binocular sweep by 700s (`area_fits_one_look`) -- the point this
@@ -3079,8 +3024,7 @@ def test_trigger_opens_a_merge_echo_check_for_a_not_lost_eligible_target() -> No
 def test_trigger_cap_falls_through_to_an_ordinary_fold_at_the_third_candidate() -> None:
     """`MAX_OPEN_CHECKS` (2): a third eligible gate-path fold, arriving
     once two checks are already open, is not held -- it folds exactly as
-    it would with the trigger off (Stage 3a's "Third concurrent check",
-    main loop's call 2026-11-11)."""
+    it would with the trigger off."""
     store = ContactStore(expected_area_checks=True)
     store.ingest(
         [

@@ -15,8 +15,8 @@
 #   pre-commit   rule-check-hook.sh        -- checks staged body-layer rule files
 #
 # All fail open except rule-check-hook.sh, which blocks a commit whose rule
-# files have errors (BL-17, user: "command and commit hook"); it still skips
-# when it cannot run, and `git commit --no-verify` bypasses it.
+# files have errors (user: "command and commit hook"); it still skips when it
+# cannot run, and `git commit --no-verify` bypasses it.
 #
 # If a hook already exists and is not ours, this appends rather than replacing
 # it -- silently discarding someone's existing hook would be worse than doing

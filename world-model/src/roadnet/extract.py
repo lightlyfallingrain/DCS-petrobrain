@@ -2,11 +2,10 @@
 sidecar `manifest.json` -- what makes a region extract *auditable* rather
 than an unexplained blob.
 
-Per the M5 acquisition decision (Option A, full local copy of
-`Syria.routes`), this is now an optional local cache under
-`data/processed/`, not a cross-machine transfer artifact -- development and
-Stage 2 rung 3 run against the full local file directly via `routes.
-iter_routes`'s `mmap` streaming walk. `build/ingest_roadnet.py` can read
+With a full local copy of `Syria.routes`, this is an optional local cache
+under `data/processed/`, not a cross-machine transfer artifact --
+development and builds run against the full local file directly via
+`routes.iter_routes`'s `mmap` streaming walk. `build/ingest_roadnet.py` can read
 either this extract or walk the full file directly; nothing in the pipeline
 requires the extract to exist.
 """

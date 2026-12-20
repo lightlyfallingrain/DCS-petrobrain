@@ -11,7 +11,7 @@ entries whose small mips are already cached, so a restart re-warms
 nothing it already has. The server keeps accepting requests while it
 runs -- nothing here blocks `server.py`'s request handling, and a real
 visitor's own request for an entry still mid-warm-up just inflates it
-itself (same cost as today, simply not pre-paid).
+itself (simply not pre-paid).
 """
 
 from __future__ import annotations
@@ -74,8 +74,7 @@ class WarmupScheduler:
         should use. Left at its default (`None`), a warm-up pass opens
         one `discovery.BatchZipReader` scoped to itself, so a whole tier
         -- thousands of entries, almost always sharing one zip -- opens
-        that zip once instead of once per entry (performance review
-        Finding 1, RC-1, 2026-11-16). A caller-supplied `self._read_bytes`
+        that zip once instead of once per entry. A caller-supplied `self._read_bytes`
         (tests) is used exactly as given, per entry, unwrapped."""
         if self._read_bytes is not None:
             self._run_warm_up(terrain, tier_label, tiles, self._read_bytes)

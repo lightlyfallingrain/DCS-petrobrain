@@ -1,7 +1,7 @@
-"""Tests for `belief.enrichment` -- `plans/bl3-world-enrichment/plan.md`.
-World-model calls (`describe_position`) and the terrain-aware projection
-(`perception.geometry.project_terrain_aware`) are monkeypatched, same
-posture as `test_geometry.py`'s own LOS tests: this module is about the
+"""Tests for `belief.enrichment`. World-model calls (`describe_position`)
+and the terrain-aware projection (`perception.geometry.
+project_terrain_aware`) are monkeypatched, same posture as
+`test_geometry.py`'s own LOS tests: this module is about the
 semantic-mapping/caching/motion-derivation logic, not world-model's store
 internals or the terrain fixed-point solve (covered by `test_geometry.py`).
 No live DCS/world-model build required."""
@@ -144,11 +144,11 @@ def test_semantic_facts_for_includes_every_present_field(
         # gating itself is tested separately below.
         nearest_water=_FakeInfo(name="Mediterranean Sea", distance_m=700.0),
         # Ridge dominant (close, no competing valley within range) rather
-        # than both present -- Stage 3a's dominance rule
-        # (`_dominant_terrain_kind`) fires at most one of ridge/valley, so
-        # a "both present" fixture would prove the opposite of what this
-        # test wants (`test_dominant_terrain_kind_*` below covers the
-        # dominance rule itself).
+        # than both present -- the dominance rule (`_dominant_terrain_kind`)
+        # fires at most one of ridge/valley, so a "both present" fixture
+        # would prove the opposite of what this test wants
+        # (`test_dominant_terrain_kind_*` below covers the dominance rule
+        # itself).
         nearby_ridges=_FakeInfo(distance_m=100.0),
         inside_landcover=_FakeLandcoverInfo(landcover_class="forest"),
         nearest_coastline=_FakeCoastlineInfo(distance_m=300.0, side="land"),
@@ -171,7 +171,7 @@ def test_semantic_facts_for_includes_every_present_field(
     assert any("on a ridge" == text for text in texts)
     assert any("in forest" == text for text in texts)
     assert any("near the coast" in text for text in texts)
-    # D7: the two new facts are appended after every pre-existing one.
+    # The two landcover/coast facts are appended after every other one.
     assert facts[-2].feature_id == "landcover:forest"
     assert facts[-1].feature_id == "coastline"
 
@@ -232,7 +232,7 @@ def test_semantic_facts_for_unnamed_settlement_uses_placeholder_text(
     assert fact.feature_id == "settlement:village:unnamed"
 
 
-# --- D7: subtype-aware unnamed wording -----------------------------------
+# --- subtype-aware unnamed wording -----------------------------------------
 
 
 def test_semantic_facts_for_unnamed_built_up_settlement_says_built_up_area(
@@ -348,7 +348,7 @@ def test_settlement_size_word_unrecognised_subtype_uses_area() -> None:
     )
 
 
-# --- D7: landcover fact ---------------------------------------------------
+# --- landcover fact ---------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -383,7 +383,7 @@ def test_semantic_facts_for_landcover_class_texts(
 def test_semantic_facts_for_landcover_built_up_class_produces_no_fact(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """D7: `built_up` is deliberately excluded -- `inside_settlement` already
+    """`built_up` is deliberately excluded -- `inside_settlement` already
     covers it, so a second fact would be redundant."""
     description = _FakeDescription(
         inside_landcover=_FakeLandcoverInfo(landcover_class="built_up")
@@ -413,7 +413,7 @@ def test_semantic_facts_for_no_landcover_produces_no_fact(
     assert facts == []
 
 
-# --- D7: coast fact ---------------------------------------------------
+# --- coast fact -------------------------------------------------------------
 
 
 def test_semantic_facts_for_coast_far_at_sea_says_over_the_sea(
@@ -439,8 +439,8 @@ def test_semantic_facts_for_coast_far_at_sea_says_over_the_sea(
 def test_semantic_facts_for_coast_sea_within_uncertainty_hedges_to_near_coast(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """D5's own risk note: `side` is unreliable within `position_uncertainty_m`
-    of the coastline, so even a `side == "sea"` reading that close hedges to
+    """`side` is unreliable within `position_uncertainty_m` of the
+    coastline, so even a `side == "sea"` reading that close hedges to
     "near the coast" rather than asserting "over the sea"."""
     description = _FakeDescription(
         nearest_coastline=_FakeCoastlineInfo(
@@ -519,18 +519,17 @@ def _store_with_one_contact() -> tuple[ContactStore, str]:
 def test_terrain_aware_position_reprojects_the_fused_estimate_not_the_last_look(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`plans/precise-position-belief/plan.md` Stage 4's own named risk: a
-    real bug where `_terrain_aware_world_position` walked back to the most
-    recent contributing `Percept` and reprojected *its own* raw bearing/
-    range, so every rendered report silently kept using one stale look
-    while `Contact.position`'s fused estimate improved invisibly beside it
-    -- unit tests on the fusion itself would all still pass, since none of
-    them render a report. Pinned here by feeding two looks at the *same*
-    bearing but different range (so the fused range sits strictly between
-    the two, per `belief.position_belief.fold_position`'s information-form
-    average) and asserting the range actually handed to
-    `project_terrain_aware` is that fused figure, not the second look's own
-    raw `range_m=1200.0`."""
+    """`_terrain_aware_world_position` must project `Contact.position`'s
+    fused estimate, not walk back to the most recent contributing
+    `Percept` and reproject *its own* raw bearing/range -- otherwise every
+    rendered report silently keeps using one stale look while the fused
+    estimate improves invisibly beside it, and unit tests on the fusion
+    itself would all still pass, since none of them render a report.
+    Pinned here by feeding two looks at the *same* bearing but different
+    range (so the fused range sits strictly between the two, per
+    `belief.position_belief.fold_position`'s information-form average) and
+    asserting the range actually handed to `project_terrain_aware` is that
+    fused figure, not the second look's own raw `range_m=1200.0`."""
     recorded_ranges: list[float] = []
 
     def fake_project_terrain_aware(
@@ -560,10 +559,10 @@ def test_terrain_aware_position_reprojects_the_fused_estimate_not_the_last_look(
     # Ground truth for what the fused range *should* be, computed directly
     # from the same primitives Contact.record uses -- both looks carry no
     # declared position_uncertainty, so both use the isotropic fallback.
-    # `growth_rate_mps` (BL-12 Stage 2b) must match what `Contact.record`
-    # itself resolves for this fixture's classification (`_observation`'s
-    # default `"Ural truck"` -> `OP_TRUCK`), or this "ground truth" diverges
-    # from the real `ContactStore.ingest` path it is meant to mirror.
+    # `growth_rate_mps` must match what `Contact.record` itself resolves
+    # for this fixture's classification (`_observation`'s default
+    # `"Ural truck"` -> `OP_TRUCK`), or this "ground truth" diverges from
+    # the real `ContactStore.ingest` path it is meant to mirror.
     first_percept = percept_of(first)
     second_percept = percept_of(second)
     first_position = implied_position(first_percept)
@@ -611,10 +610,9 @@ def test_terrain_aware_position_reprojects_the_fused_estimate_not_the_last_look(
 def test_terrain_aware_position_short_circuits_for_a_surface_contact(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`plans/bl-b104-ground-contacts-on-ground/plan.md` Decision 0/"no
-    world model elevation grid": a surface contact is already on the
-    ground at its own real height, so no terrain solve runs for it at
-    all -- `contact.last_position` unchanged."""
+    """No world-model elevation grid: a surface contact is already on the
+    ground at its own real height, so no terrain solve runs for it at all
+    -- `contact.last_position` unchanged."""
     calls: list[float] = []
 
     def fake_project_terrain_aware(
@@ -845,7 +843,7 @@ def test_cache_picks_iterative_max_iterations_when_watched(
     assert seen_max_iterations == [5]
 
 
-# --- WorldEnrichmentCache: quantised key (BL-11 Stage 3b) ----------------
+# --- WorldEnrichmentCache: quantised key ------------------------------------
 
 
 def _counting_cache_fakes(
@@ -985,8 +983,7 @@ def test_relative_geometry_accounts_for_ownship_heading() -> None:
     assert result["clock_position"] == 12
 
 
-# --- terrain_divide_qualifier (`plans/terrain-feature-probing/plan.md`
-# Revision 3, Decision 2/5) --------------------------------------------------
+# --- terrain_divide_qualifier -------------------------------------------------
 
 
 def _patch_divides(
@@ -1124,7 +1121,7 @@ def test_motion_when_seen_skips_duplicate_positions() -> None:
     assert motion_when_seen(store, contact) is None
 
 
-# --- near-radius gating and non-Latin-1 names (live findings, 2026-09-18) ---
+# --- near-radius gating and non-Latin-1 names (found live) -----------------
 #
 # Both came out of the first sortie that had Petrovich speaking. He reported
 # "near <Arabic name> (~28700m)" -- a landmark 28.7 km away, named in a script
@@ -1148,17 +1145,15 @@ def test_every_gated_kind_shares_todays_placeholder_radius() -> None:
     that differentiating them later is a conscious edit with a visible
     diff, not an accident.
 
-    `ridge`/`valley` no longer appear here (`plans/terrain-feature-probing/
-    plan.md` Revision 3, Stage 3a): the plain near-radius gate they used to
-    share with settlement/road/water is retired for those two kinds,
-    superseded entirely by `TERRAIN_QUALIFIER_MAX_M`/`TERRAIN_DOMINANCE_
-    FACTOR`'s dominance rule -- see `test_dominant_terrain_kind_*` below."""
+    `ridge`/`valley` do not appear here: they are not gated by the plain
+    near-radius rule settlement/road/water share, but by
+    `TERRAIN_QUALIFIER_MAX_M`/`TERRAIN_DOMINANCE_FACTOR`'s dominance rule
+    -- see `test_dominant_terrain_kind_*` below."""
     assert set(NEAR_FACT_RADIUS_M) == {"settlement", "road", "water"}
     assert set(NEAR_FACT_RADIUS_M.values()) == {1000.0}
 
 
-# --- Stage 3a: terrain position-qualifier dominance (`plans/
-# terrain-feature-probing/plan.md` Revision 3, Decision 3) ------------------
+# --- terrain position-qualifier dominance ------------------------------------
 
 
 def test_dominant_terrain_kind_both_close_emits_nothing() -> None:
@@ -1214,7 +1209,7 @@ def test_dominant_terrain_kind_absent_kind_does_not_block_the_other() -> None:
 def test_semantic_facts_for_position_qualifier_uses_fixed_phrasing_no_distance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 5's position-qualifier wording is a fixed phrase, unlike
+    """The position-qualifier wording is a fixed phrase, unlike
     `_proximity_text`'s "near X (Nm)" shape -- no distance figure is spoken
     once the dominance rule has fired."""
     description = _FakeDescription(nearby_valleys=_FakeInfo(distance_m=120.0))
@@ -1289,8 +1284,7 @@ def test_displayable_name_passes_none_through() -> None:
     assert displayable_name(None) is None
 
 
-# --- proximity wording: "on"/"next to" at short range (2026-09-19 roadmap
-# item) ------------------------------------------------------------------
+# --- proximity wording: "on"/"next to" at short range -----------------------
 
 
 def test_proximity_text_at_zero_distance_says_on() -> None:
@@ -1306,11 +1300,10 @@ def test_proximity_text_in_the_next_to_band_says_next_to() -> None:
 
 
 def test_proximity_text_single_metres_is_on_not_near() -> None:
-    """User direction 2026-09-19: "<10m from road -> on road". An earlier
-    pass read the roadmap's "0 m" literally and left a 0.5-10 m gap that
-    rendered as "near a road (~4 metres)" -- absurd for something a crew
-    member would simply call *on* the road, and below what any eye resolves.
-    The three bands now tile with no gap."""
+    """User's rule: "<10m from road -> on road". Reading it as "0 m" would
+    leave a 0.5-10 m gap that renders as "near a road (~4 metres)" --
+    absurd for something a crew member would simply call *on* the road,
+    and below what any eye resolves. The three bands tile with no gap."""
     assert _proximity_text("a road", 0.0) == "on a road"
     assert _proximity_text("a road", 4.0) == "on a road"
     assert _proximity_text("a road", 9.9) == "on a road"

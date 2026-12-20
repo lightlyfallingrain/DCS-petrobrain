@@ -1,12 +1,11 @@
-"""`[[BL-B171]]` -- "which one?" when a garbled short command fits two
-different commands equally (`plans/bl-b171-short-fuzzy/plan.md`
-Amendment 1, item 4). Pure: no console state, no I/O.
+"""Asks "which one?" when a garbled short command fits two different commands
+equally. Pure: no console state, no I/O.
 
 Video game add-on context: Petrobrain is a hobby add-on for the DCS World
 flight-simulation video game; Petrovich is a simulated crew member.
 
-User, 2026-12-17 (U2): *"not confirm, but clarification request, which one?
-In "have controls" case just "say again"."* `audio-adapter` sends the tied
+A clarification request, not a confirmation; for "have controls" just "say
+again" (user's rule). `audio-adapter` sends the tied
 commands as `MatchResult.alternatives`, each with the word that tells it
 from the others; Petrovich asks *"Scan or report?"* and the pilot's one-word
 reply picks. `CrewConsole` holds the question (`PendingClarification`) and
@@ -37,8 +36,8 @@ CLARIFY_WORD_FLOOR: float = tuning.real(
 MATCH_STEPS: frozenset[str] = frozenset({"exact", "likely", "sound"})
 
 #: Offered words that make a "which one?" meaningless: "I" in a reply is
-#: ambiguous about whose seat. Today only "i/you have controls" (user,
-#: 2026-12-17: *"the only use of you/I in Petrobrain commands"*).
+#: ambiguous about whose seat. Only "i/you have controls" uses you/I among
+#: Petrobrain commands.
 PRONOUN_WORDS: frozenset[str] = frozenset({"i", "you"})
 
 #: At most this many alternatives are asked about.

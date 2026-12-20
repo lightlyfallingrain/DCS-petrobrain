@@ -46,8 +46,7 @@ def test_out_of_range_raises(lat: float, lon: float) -> None:
 
 # (name, lat, lon) -- every theatre's registered tmerc origin (`lat_0=0`,
 # `central_meridian`), plus the 36/37 zone boundary and the Syria band S/T
-# boundary (B135-adjacent: these are exactly the inputs a chart fit near a
-# zone seam needs `mgrs_to_wgs84`/`wgs84_to_utm` to round-trip correctly),
+# boundary (the inputs a chart fit near a zone seam needs `mgrs_to_wgs84`/`wgs84_to_utm` to round-trip correctly),
 # and Kola's Norway exception (zone 32 override, `_utm_zone`).
 _ROUND_TRIP_POINTS = [
     ("syria_origin", 0.0, 39.0),

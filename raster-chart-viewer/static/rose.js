@@ -1,21 +1,20 @@
 "use strict";
 
-// RC-3: the compass rose, a bearing tool over the chart. Video game add-on context -- this is a
+// The compass rose, a bearing tool over the chart. Video game add-on context -- this is a
 // browser measuring tool over DCS World's own RasterCharts, nothing here touches real hardware.
 //
-// The user's description (plans/rc3-chart-measuring/compass-rose-spec.md): a clear plastic disc
+// A clear plastic disc
 // with degree markings on its edge. The player turns it until N lines up with a grid line and
-// reads a bearing off the edge where a drawn line crosses it. No readout and no computed north
-// (U2/U5): the rose only carries engraving.
+// reads a bearing off the edge where a drawn line crosses it. No readout and no computed north:
+// the rose only carries engraving.
 //
-// Settled 2026-12-09 (R2-R4, "1 - yes 2 - yes 3 - mock-up look"):
-// - R2: it lies on the chart and scales with zoom, like every tool since U20; its radius comes
+// - It lies on the chart and scales with zoom, like every tool; its radius comes
 //   from tools-config.json `roses[0].radius_km`. A rose already on the chart keeps its own radius
-//   (stored in the shared `lengthPx` field), as a ruler keeps its length (U27).
-// - R3: a plain drag anywhere on the disc moves it (chart-tools.js's generic body move); Shift-drag
+//   (stored in the shared `lengthPx` field), as a ruler keeps its length.
+// - A plain drag anywhere on the disc moves it (chart-tools.js's generic body move); Shift-drag
 //   rotates it about its centre, following the pointer, through the same shiftDragStart/shiftDrag
-//   hooks the ruler's U31 uses -- Shift can be pressed or released mid-drag. No rim circle.
-// - R4: the mock's look: a tinted clear disc, dark engraving, 1 deg / 5 deg / 10 deg ticks,
+//   hooks the ruler uses -- Shift can be pressed or released mid-drag. No rim circle.
+// - The look: a tinted clear disc, dark engraving, 1 deg / 5 deg / 10 deg ticks,
 //   numbers every 10 deg (N/E/S/W at the cardinals), a centre cross.
 //
 // Same two-layer shape as ruler.js and harppi.js: a pure core with no DOM, exported for
@@ -28,7 +27,7 @@
   var CHART_M_PER_PX = 32;
   var CHART_PX_PER_KM = 1000 / CHART_M_PER_PX;
 
-  // Built-in rose (R2's first cut: 10 km radius). label_size_km is the height of the numbers.
+  // Built-in rose (first cut: 10 km radius). label_size_km is the height of the numbers.
   var DEFAULT_ROSE_SPEC = { radiusKm: 10, labelSizeKm: 0.6 };
   var ROSE_RADIUS_MIN_KM = 0.5;
   var ROSE_RADIUS_MAX_KM = 500;
@@ -36,7 +35,8 @@
   // Numbers taller than a sixth of the radius would collide around the ring.
   var ROSE_LABEL_SIZE_MAX_RADIUS_FRACTION = 1 / 6;
 
-  // Tick lengths as fractions of the radius (R4: minor every 1 deg, medium every 5, major every 10).
+  // Tick lengths as fractions of the radius (minor every 1 deg, medium every 5, major every
+  // 10).
   var MINOR_TICK_RADIUS_FRACTION = 0.03;
   var MEDIUM_TICK_RADIUS_FRACTION = 0.055;
   var MAJOR_TICK_RADIUS_FRACTION = 0.09;
@@ -126,7 +126,7 @@
     };
   }
 
-  // A press anywhere on the disc grabs it (R3); there are no other zones.
+  // A press anywhere on the disc grabs it; there are no other zones.
   function hitTestRose(point, center, radiusPx) {
     if (!isFinitePoint(point) || !isFinitePoint(center) || !(radiusPx > 0)) {
       return null;
@@ -136,7 +136,7 @@
     return dx * dx + dy * dy <= radiusPx * radiusPx ? { zone: "body" } : null;
   }
 
-  // R3: Shift-drag rotates about the centre. The start records the rose's angle relative to the
+  // Shift-drag rotates about the centre. The start records the rose's angle relative to the
   // centre-to-pointer direction, so the turn starts without a jump. Null for a press on the
   // centre (no direction) or non-finite input.
   function shiftRotateStart(center, angleDeg, pointerPoint) {
@@ -166,8 +166,8 @@
     return { center: { x: state.center.x, y: state.center.y }, angleDeg: normalizeAngleDeg((rad * 180) / Math.PI) };
   }
 
-  // U38 (user, 2026-12-10: tool size "a certain (configurable) proportion of screen width ... .4
-  // for rose", set "At take-out"): a rose taken out of the box is this share of the view's width
+  // Tool size is a configurable share of the screen width, set at take-out: a rose taken out of
+  // the box is this share of the view's width
   // across (its diameter).
   var DEFAULT_SCREEN_FRACTION = 0.4;
   var SCREEN_FRACTION_MIN = 0.05;
@@ -189,7 +189,7 @@
     return { fraction: f, error: null };
   }
 
-  // U38: the radius for a rose taken out of a view `viewWidthChartPx` wide, held to the
+  // The radius for a rose taken out of a view `viewWidthChartPx` wide, held to the
   // configurable bounds; null if the width is unusable.
   function radiusForViewPx(viewWidthChartPx, fraction) {
     if (!isFiniteNumber(viewWidthChartPx) || viewWidthChartPx <= 0 || !isFiniteNumber(fraction)) {
@@ -199,7 +199,7 @@
     return Math.min(Math.max(r, ROSE_RADIUS_MIN_KM * CHART_PX_PER_KM), ROSE_RADIUS_MAX_KM * CHART_PX_PER_KM);
   }
 
-  // U38: the numbers' height for a rose of radius `radiusPx`, in the configured rose's proportion.
+  // The numbers' height for a rose of radius `radiusPx`, in the configured rose's proportion.
   function labelSizePxForRadius(spec, radiusPx) {
     return (spec.labelSizeKm / spec.radiusKm) * radiusPx;
   }
@@ -245,11 +245,11 @@
       var enabled = false; // 32m tier only, as the other tools
       var spec = DEFAULT_ROSE_SPEC;
 
-      // T24 (user, 2026-12-10: "make the tools themselvel look 70's soviet and used/weathered"):
-      // an aged, amber-yellowed celluloid protractor disc, scratched and grimy, faded black ink.
+      // The tools look 70s Soviet and used/weathered: an aged, amber-yellowed celluloid
+      // protractor disc, scratched and grimy, faded black ink.
       var DISC_FILL = "rgba(232, 200, 120, 0.42)";
       var RIM_STROKE = "rgba(130, 92, 32, 0.9)";
-      var SPOKE_STROKE = "rgba(28, 22, 12, 0.22)"; // R5: the faint 10-degree lines
+      var SPOKE_STROKE = "rgba(28, 22, 12, 0.22)"; // the faint 10-degree lines
       var INNER_RING_STROKE = "rgba(60, 45, 20, 0.35)";
       var ENGRAVING = "rgba(28, 22, 12, 0.85)";
       var WEAR_TILE_KM = 6; // one wear tile spans this much of the disc
@@ -262,7 +262,7 @@
         return Math.sqrt(dx * dx + dy * dy);
       }
 
-      var screenFraction = DEFAULT_SCREEN_FRACTION; // U38
+      var screenFraction = DEFAULT_SCREEN_FRACTION;
 
       function factory(initial) {
         var tool = {
@@ -282,7 +282,7 @@
           shiftDrag: function (state, point) {
             return shiftRotate(state, point);
           },
-          // `scaleOverride` (screen px per chart px) is for the toolbox picture (T8), drawn at
+          // `scaleOverride` (screen px per chart px) is for the toolbox picture, drawn at
           // its own size rather than the map's zoom.
           draw: function (ctx, project, scaleOverride) {
             var scale = scaleOverride || screenPxPerChartPx();
@@ -294,7 +294,7 @@
               return;
             }
             var R = tool.lengthPx * scale;
-            var labelPx = labelSizePxForRadius(spec, tool.lengthPx) * scale; // U38: scales with the rose
+            var labelPx = labelSizePxForRadius(spec, tool.lengthPx) * scale; // scales with the rose
             var majorLen = R * MAJOR_TICK_RADIUS_FRACTION;
             ctx.save();
             ctx.translate(c.x, c.y);
@@ -353,9 +353,9 @@
             }
             // A faint inner ring inside the numbers, and the centre cross.
             var innerRing = labelRadius - labelPx * 1.1;
-            // R5 (user, 2026-12-10: "draw faint lines from center point to each x*10 bearing"):
-            // hairlines from the centre out to the inner ring (or to the ticks when the numbers
-            // are not drawn), starting just past the centre cross so the 36 lines do not blot it.
+            // Faint hairlines at every 10 deg bearing, from the centre out to the inner ring (or to
+            // the ticks when the numbers are not drawn), starting just past the centre cross so the
+            // 36 lines do not blot it.
             var spokeOuter = labelPx >= LABEL_MIN_SCREEN_PX && innerRing > 0 ? innerRing : R - majorLen;
             var spokeInner = R * CENTRE_CROSS_RADIUS_FRACTION * 1.4;
             if (spokeOuter > spokeInner) {
@@ -392,8 +392,8 @@
       }
 
 
-      // T8 (user, 2026-12-09: "At bottom of tool box, put image of rose and above it harppi. Fit
-      // to tool box width with same margin as buttons have."): draws this tool into `canvas` at
+      // The toolbox picture (at the bottom of the tool box, fitted to its width with the buttons'
+      // margin): draws this tool into `canvas` at
       // the canvas's CSS width, with the tool's own draw code, and sets the canvas height to fit.
       function sizePreview(canvas, widthPx, heightPx) {
         var dpr = window.devicePixelRatio || 1;
@@ -431,8 +431,7 @@
           manager.addInstance("rose");
         }
       });
-      // T12 (user, 2026-12-09: "remove button for: ruler, harppi, rose. Keep images and their
-      // functionality"): the button is only shown when the page gives a toolbar for it; the
+      // The button is only shown when the page gives a toolbar for it; the
       // toolbox picture (drawPreview + chart-tools addSpawnSource) takes tools out instead.
       if (toolbarContainer) {
         toolbarContainer.appendChild(roseButton);
@@ -449,7 +448,7 @@
             console.warn("tools-config.json: " + result.error + "; using the built-in 10 km rose");
           }
           spec = result.spec;
-          var fraction = screenFractionFromConfig(config); // U38
+          var fraction = screenFractionFromConfig(config);
           if (fraction.error) {
             console.warn("tools-config.json: " + fraction.error + "; using " + DEFAULT_SCREEN_FRACTION);
           }

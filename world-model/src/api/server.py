@@ -1,5 +1,4 @@
-"""World-model's first HTTP seam (MI-2, `plans/mi2-world-enrichment/plan.md`)
--- a read-only LAN-reachable wrapper around `query.describe.
+"""World-model's HTTP seam -- a read-only LAN-reachable wrapper around `query.describe.
 describe_position`, `query.search.find_place_by_name`, and
 `query.line_of_sight.line_of_sight_clear`, mirroring `aircraft-layer/src/
 api/server.py`'s shape exactly (module-level path constants, a
@@ -12,8 +11,7 @@ Unlike the aircraft-layer API, this server has **no `POST` routes at all**
 -- world-model's query surface is entirely read-only, so only the `400`
 "bad query param" case applies here, never `503`/non-GET handling.
 
-**Two modes (BL-15 Stage 2, `plans/bl15-mission-start/plan-stage2.md`
-Implementation Plan Stage 3).** The original, single-theatre mode binds
+**Two modes.** The single-theatre mode binds
 one server instance to exactly one already-open `sqlite3.Connection` and
 one `theatre` string at construction time (mirrors `describe_position`'s
 own `(conn, theatre, ...)` signature -- the connection is already scoped
@@ -26,7 +24,7 @@ internally -- a caller passing the wrong theatre string against this
 process would otherwise get a plausible-looking but wrong lat/lon with no
 indication anything went wrong).
 
-**The new `world_model_dir` mode** (`WorldModelAPIServer(world_model_dir=...)`,
+**The `world_model_dir` mode** (`WorldModelAPIServer(world_model_dir=...)`,
 no `conn`/`theatre`) instead resolves a connection *per request*, from
 the request's own `theatre` query param -- `_TheatreConnectionCache.
 resolve` opens `<world_model_dir>/<theatre.lower()>-full.sqlite` lazily,
@@ -34,18 +32,15 @@ read-only (`file:...?mode=ro`, the same URI form `body-layer/src/
 perception/geometry.py`'s `open_world_model` uses), caches it by theatre
 name, and applies the identical two guards body-layer's own
 `_maybe_switch_theatre` runs before trusting a store: `theatre` must be a
-known key of `dcs_coords.projections.THEATRE_PROJECTIONS` (closes the
-path-injection/SQLite-URI-injection class described in the security
-memory `project_mission_theatre_field_unsanitized_into_path_and_sqlite_uri`
--- `theatre` here is as untrusted as the LAN caller sending it, so it is
-checked against this closed registry *before* it ever reaches a path or a
-URI string), and the opened store's own built region (if any) must agree
+known key of `dcs_coords.projections.THEATRE_PROJECTIONS` (`theatre` here
+is as untrusted as the LAN caller sending it, so it is checked against this
+closed registry *before* it ever reaches a path or a SQLite URI string --
+no path or URI injection), and the opened store's own built region (if any) must agree
 with the requested `theatre`. **In this mode, `/find_place_by_name` also
-requires `theatre`** (the single-theatre mode's own route never needed
-it, since there was only ever one theatre to query) -- `world_enrich.
-world_model_client.WorldModelClient.get_find_place_by_name` already sends
-it on every call (harmless, ignored, in single-theatre mode) specifically
-so this mode's requirement costs that caller nothing. Serialized onto the
+requires `theatre`** (the single-theatre mode has only one theatre to
+query) -- `world_enrich.world_model_client.WorldModelClient.
+get_find_place_by_name` sends it on every call (harmless, ignored, in
+single-theatre mode). Serialized onto the
 same single `HTTPServer` thread as the single-theatre mode (see below),
 so the connection cache needs no locking. `close()` closes every cached
 connection, not just one.
@@ -69,13 +64,13 @@ be used from the thread that created it unless opened with
 `check_same_thread=False`, and even then concurrent statement execution on
 one connection object is not safe. Serializing all requests onto one
 thread sidesteps both problems with no real cost: this is an offline,
-low-volume, single-consumer read path (see the plan's Risks & Unknowns --
-"dozens of calls, not thousands"). Note this only fixes the *concurrent
+low-volume, single-consumer read path ("dozens of calls, not
+thousands"). Note this only fixes the *concurrent
 access* half of sqlite3's thread rules -- if `serve_forever()` is ever run
 on a different thread than the one that opened `conn` (e.g. a background
 server thread in a test), the connection must still be opened with
 `check_same_thread=False` by the caller; this module does not open the
-connection itself, so it cannot enforce that. (The new `world_model_dir`
+connection itself, so it cannot enforce that. (The `world_model_dir`
 mode opens its own connections, always with `mode=ro`, which does not need
 `check_same_thread=False` -- every open and every query happens on
 whichever single thread calls `serve_forever()`.)
@@ -86,12 +81,8 @@ stdlib `dataclasses.asdict()` -- every dataclass involved
 `@dataclass(frozen=True)` with only primitives/`list`/`None`/other such
 dataclasses as field types, so `asdict()` recurses through all of it
 correctly and the result round-trips through `json.dumps` with no custom
-`to_dict` method needed anywhere in `query/`.
-
-**osm-landcover-optimization**: no code change here -- `PositionDescription`
-gained `nearest_coastline`/`inside_landcover` and lost `nearest_road_osm`
-(Design D6), and `asdict()` picks up both changes automatically, same as
-every earlier field addition to that dataclass.
+`to_dict` method needed anywhere in `query/` -- a field added to
+`PositionDescription` reaches the wire with no change here.
 """
 
 from __future__ import annotations
@@ -127,17 +118,15 @@ _FIND_PLACE_BY_NAME_PATH = "/find_place_by_name"
 _LINE_OF_SIGHT_PATH = "/line_of_sight"
 _MGRS_TO_POSITION_PATH = "/mgrs_to_position"
 
-#: Out-of-theatre refusal margin for `/mgrs_to_position` (`plans/
-#: mi-brief-nav-edit/plan.md`, Decision U2) -- a first cut, not
-#: independently measured: the pilot broadcasts an MGRS from inside the
+#: Out-of-theatre refusal margin for `/mgrs_to_position` -- a first cut,
+#: not independently measured: the pilot broadcasts an MGRS from inside the
 #: built region, never from off its edge, so 20 km is generous slack
 #: around the store's own bbox rather than a precisely fitted bound.
 _MGRS_OUT_OF_THEATRE_MARGIN_M = 20_000.0
 
 #: Upper bound on the number of distinct kind names `/find_place_by_name`'s
-#: `kinds=` query param may carry -- `plans/wm-m11-stage3/security-
-#: review.md`'s re-check (required fix 2): an unvalidated `kinds=` let
-#: ~33,000 comma-separated tokens each bind one SQL variable in
+#: `kinds=` query param may carry: an unvalidated `kinds=` lets ~33,000
+#: comma-separated tokens each bind one SQL variable in
 #: `store.reader.feature_name_ascii_matches`'s `kind IN (?,...)`, raising
 #: an uncaught `sqlite3.OperationalError`. Counted from every `kind=`
 #: literal the store writer can actually produce: `build/ingest_osm.py`
@@ -216,8 +205,7 @@ def _parse_kinds(params: dict[str, str]) -> list[str] | None:
     mirrors `_require_float`'s raise/caller-catches shape. Each
     comma-separated token is stripped, empty tokens are dropped, and
     duplicates are removed (order preserved): a caller-side flood of empty
-    tokens (`plans/wm-m11-stage3/security-review.md`'s re-check) then
-    cleans to the empty list, which is treated exactly like a missing
+    tokens then cleans to the empty list, which is treated exactly like a missing
     `kinds` param -- `find_place_by_name`'s own default (`query.search.
     PLACE_KINDS`) applies, same as if `kinds` had never been sent.
     Otherwise, more than `_MAX_KIND_FILTERS` distinct kinds is rejected
@@ -294,13 +282,12 @@ def _line_of_sight_response(
 def _mgrs_to_position_response(
     conn: sqlite3.Connection, theatre: str, params: dict[str, str]
 ) -> tuple[int, Any]:
-    """`(status, body)` for `/mgrs_to_position` -- the one new capability
-    this stage adds: MGRS string -> DCS `(x, z)`, the inverse of
-    `describe_position`'s own `mgrs` field (`plans/mi-brief-nav-edit/
-    plan.md`). Refuses (`400`) a position that resolves outside the
-    built region's own bbox by more than `_MGRS_OUT_OF_THEATRE_MARGIN_M`
-    -- reuses `store.reader.feature_layer_bbox` rather than a new
-    per-theatre bound (Decision U2, "do not reinvent the wheel")."""
+    """`(status, body)` for `/mgrs_to_position`: MGRS string -> DCS
+    `(x, z)`, the inverse of `describe_position`'s own `mgrs` field.
+    Refuses (`400`) a position that resolves outside the built region's
+    own bbox by more than `_MGRS_OUT_OF_THEATRE_MARGIN_M` -- reuses
+    `store.reader.feature_layer_bbox` rather than a new per-theatre
+    bound."""
     mgrs = params.get("mgrs")
     if mgrs is None:
         return 400, {"error": "missing required query param 'mgrs'"}
@@ -369,7 +356,7 @@ class _TheatreConnectionCache:
         except sqlite3.Error:
             return f"world model for theatre {theatre!r} not built: {db_path}"
         except ValueError as exc:
-            # Wrong `schema_version` (WM-M11 Stage 5): the store exists
+            # Wrong `schema_version`: the store exists
             # but this code cannot read it -- say so, not "not built".
             return f"world-model store {db_path} is unusable: {exc}"
 
@@ -576,8 +563,8 @@ class WorldModelAPIServer:
     `TelemetryAPIServer` shape (`open()`/`close()`/`serve_forever()`/
     `port`/context manager).
 
-    Give either `(conn, theatre)` (the original single-theatre mode) or
-    `world_model_dir` (BL-15 Stage 2's new multi-theatre mode) -- never
+    Give either `(conn, theatre)` (the single-theatre mode) or
+    `world_model_dir` (the multi-theatre mode) -- never
     both, never neither. See the module docstring for what each mode
     actually does."""
 

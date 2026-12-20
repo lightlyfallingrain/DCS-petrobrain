@@ -1,43 +1,38 @@
 """HTTP client for `brain-layer`'s `POST /escalate` / `GET /replies/poll`
-(`plans/brain-layer/plan.md` D1/D2) -- `BrainLayerClient`, the first real
-(non-stand-in) implementation of `belief.escalation.BrainClient`.
+-- `BrainLayerClient`, the real (non-stand-in) implementation of
+`belief.escalation.BrainClient`.
 
 Mirrors `aircraft_client.AircraftLayerClient`/`belief.audio_client.
 AudioAdapterClient`'s shape (stdlib `urllib.request`, this subproject's
 own independent copy rather than an import of anything in `brain-layer/`
 -- module independence, the world-model seam is the sole sanctioned
 in-process exception) with one structural difference: `handle()` must
-**never block the caller**, even briefly (D2's user constraint: "the
-game world moves on"). A synchronous `urlopen` call -- even a fast one --
+**never block the caller**, even briefly (user's rule: the game world
+moves on). A synchronous `urlopen` call -- even a fast one --
 sits on `body.py`'s poll thread if called directly (1.0 s per poll by
 default, and the argument does not depend on the rate), so `handle()`
 instead hands the payload to a **single-slot background worker thread**
 and returns in microseconds; the worker does the actual POST.
 
 **The single slot is this client's own local newest-wins mirror of
-`brain-layer`'s server-side `job.JobSlot` (D3).** If `handle()` is called
+`brain-layer`'s server-side `job.JobSlot`.** If `handle()` is called
 again while the worker is still mid-POST (the brain is slow or wedged),
 the new payload simply overwrites the slot -- the worker, once free,
 posts only the most recently handed-over payload. This is deliberate and
-cheap, not a queue: D3 already establishes that the newest utterance is
-the one worth answering, and a client-side queue would just relocate the
-staleness problem D3 solves server-side to the network hop.
+cheap, not a queue: the newest utterance is the one worth answering, and a
+client-side queue would just relocate the staleness problem the server
+slot solves to the network hop.
 
-**`poll_replies()` no longer performs its own network call on the
-caller's thread** (`plans/brain-layer/plan.md`'s pre-Stage-2 prerequisite
-1, `plans/brain-layer/performance-review.md`). It used to be a plain
-synchronous GET, bounded only by `poll_timeout_s` (5.0s) -- fine against a
-down brain (a fast connection-refused, measured 13.4ms) but not against a
-*wedged* one (TCP-accepted, never answering): measured at exactly
-`poll_timeout_s`, every single poll, with no backoff, degrading the
-shared crew-text poll thread's cycle by ~83% at its 1s default interval
-and taking perception/F10/transcripts/gaze down with it -- because
-nothing else on that thread runs until this one 5s call returns.
+**`poll_replies()` performs no network call on the caller's thread.** A
+synchronous GET is fine against a down brain (a fast connection-refused,
+measured 13.4 ms) but not against a *wedged* one (TCP-accepted, never
+answering): it costs the full timeout every poll, degrading the shared
+crew-text poll thread's cycle by ~83% at its 1 s default interval and
+taking perception/F10/transcripts/gaze down with it.
 
-The fix mirrors `handle()`'s own shape exactly, per the user's own
-2026-09-25 direction ("brain must not block any other functionality...
-if thinking takes time, other things happen meanwhile"): a **persistent
-background thread**, started lazily on first `poll_replies()` call, loops
+So it mirrors `handle()`'s own shape (user's rule: the brain must not
+block any other functionality; if thinking takes time, other things
+happen meanwhile): a **persistent background thread**, started lazily on first `poll_replies()` call, loops
 forever doing the actual `GET /replies/poll` round trip and depositing
 whatever it receives into a small internal buffer. `poll_replies()`
 itself never touches the network at all -- it only drains that buffer
@@ -66,7 +61,7 @@ from belief.utterance import PartialParse
 
 logger = logging.getLogger(__name__)
 
-#: D2: "a short timeout (0.5s)" -- the POST itself must not sit on the
+#: A short timeout -- the POST itself must not sit on the
 #: worker thread any longer than this even when the brain is wedged,
 #: since a wedged POST would delay every *subsequent* utterance from
 #: reaching the worker's single slot (the slot cannot be overwritten
@@ -75,7 +70,7 @@ _ESCALATE_TIMEOUT_S = 0.5
 
 #: Per network round trip inside the background poll thread's own loop
 #: (module docstring) -- generous, matching every other client's own
-#: default. This is no longer a bound on anything the crew-text poll
+#: default. This is not a bound on anything the crew-text poll
 #: thread waits for; it only bounds how long one background-thread
 #: iteration can take before it gives up and retries.
 _POLL_TIMEOUT_S = 5.0
@@ -94,7 +89,7 @@ _POLL_LOOP_INTERVAL_S = 0.2
 #: its own before this backoff ever applies.
 _POLL_RETRY_BACKOFF_S = 1.0
 
-#: `plans/brain-tool-calls/plan.md` D4 -- `available()` reports `False`
+#: `available()` reports `False`
 #: once the background poll thread's last *successful* round is older
 #: than this many seconds, so a down or newly-wedged brain-layer process
 #: is noticed within a couple of retry cycles rather than only once a
@@ -109,8 +104,7 @@ class BrainLayerError(RuntimeError):
     when one `GET /replies/poll` round trip fails (unreachable, timed
     out, or a malformed response) -- caught there, logged, and retried
     after `_POLL_RETRY_BACKOFF_S`. **`poll_replies()` itself never raises
-    this** (a behaviour change from Stage 1's synchronous version): a
-    background-thread failure has no synchronous caller to raise to, and
+    this**: a background-thread failure has no synchronous caller to raise to, and
     "the game world moves on" applies here exactly as it already does to
     `handle()`. Kept as a public name since tests and callers may still
     want to catch it around the rare case of constructing/using this
@@ -118,10 +112,9 @@ class BrainLayerError(RuntimeError):
 
 
 def _partial_parse_to_dict(parse: PartialParse) -> dict[str, Any]:
-    """Serialises `belief.utterance.PartialParse` across the wire --
-    `plans/brain-layer/plan.md`'s affected-files note: "`EscalationPayload`
-    gains the candidate list the brain needs -- it is already in
-    `partial_parse`, so this is serialisation, not new belief." No field
+    """Serialises `belief.utterance.PartialParse` across the wire -- the
+    candidate list the brain needs is already in `partial_parse`, so this
+    is serialisation, not new belief. No field
     here is derived from ground truth; every value already existed in
     body's own belief-derived `PartialParse`/`ReferenceCandidate`
     (`belief.utterance`), which itself is built from `belief.tools.
@@ -143,14 +136,14 @@ def _partial_parse_to_dict(parse: PartialParse) -> dict[str, Any]:
 
 
 def _payload_to_dict(payload: EscalationPayload) -> dict[str, Any]:
-    """`plans/brain-tool-calls/plan.md` D1 -- `mode`/`round`/`steps`/
-    `tools`/`commands` ride alongside the BR-1 fields unchanged above.
-    None of these five carries a coordinate: `tools`/`commands` are
+    """`mode`/`round`/`steps`/`tools`/`commands` ride alongside the
+    unaddressed-decider fields above. None of these five carries a
+    coordinate: `tools`/`commands` are
     `belief.tool_api.BRAIN_TOOL_SPECS`-shaped parameter *schemas*, and
     `steps` is each round's own `{tool, args, observation}` dict, where
-    `args` are already-validated handles/scalars (D3) and `observation`
-    is a `belief.tool_api.ToolObservation.summary` string -- D2's "no raw
-    x/z" by construction of what is put into each, not by a check here."""
+    `args` are already-validated handles/scalars and `observation` is a
+    `belief.tool_api.ToolObservation.summary` string -- no raw x/z by
+    construction of what is put into each, not by a check here."""
     return {
         "utterance_id": payload.utterance_id,
         "transcript": payload.transcript,
@@ -172,7 +165,7 @@ def _reply_from_dict(data: dict[str, Any]) -> BrainReply | None:
     """Defensive structural parse of one `GET /replies/poll` item -- `None`
     (skip, not raise) on anything malformed, the same "schema mismatch is
     skipped, not fatal" posture `body._poll_transcripts` already applies
-    to its own drain-on-poll payload. This is *not* D10/D3's validator
+    to its own drain-on-poll payload. This is *not* the semantic validator
     (that checks a reply's *semantic* legality -- a `PICK`'s id was
     actually offered, a tool-call's args match its `ParamSpec`s -- against
     the original payload/turn; `belief.brain_reply`'s job). `StubDecider`
@@ -180,8 +173,7 @@ def _reply_from_dict(data: dict[str, Any]) -> BrainReply | None:
     does a well-behaved `ToolLoopDecider` -- this is the floor under a
     malformed or adversarial reply from either.
 
-    **`plans/brain-tool-calls/plan.md` D1/D2/D7's three new kinds** widen
-    the structural checks below: `tool_call` needs `tool`/`args`,
+    **The three tool-loop kinds** widen the structural checks below: `tool_call` needs `tool`/`args`,
     `answer` needs `form`/`refs`, `command` needs `target`/`slots` (plus
     the shared `token`/`because`) -- each optional at this layer (a
     missing field degrades at validation, not here) but type-checked when
@@ -261,17 +253,16 @@ class BrainLayerClient:
     poll_timeout_s: float = _POLL_TIMEOUT_S
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _pending: dict[str, Any] | None = field(default=None, repr=False)
-    #: `[[BL-B174]]` D5: a step-4 pick has its own slot, so it never
+    #: A template pick has its own slot, so it never
     #: replaces a not-yet-posted brain turn (or the reverse).
     _pending_pick: dict[str, Any] | None = field(default=None, repr=False)
-    #: `[[BL-B174]]`: a take-off warm-up request not yet posted.
+    #: A take-off warm-up request not yet posted.
     _pending_warm: bool = field(default=False, repr=False)
     _worker: threading.Thread | None = field(default=None, repr=False)
-    #: `awaiting_reply_id()` is never non-`None` from this client in Stage
-    #: 1 -- the A/B answer round trip that would set it is Stage 3's own
-    #: addition (`plans/brain-layer/plan.md`), not built yet. Kept as a
-    #: real field (not a hardcoded `None` return) so Stage 3 has
-    #: somewhere to write it without changing this class's shape.
+    #: `awaiting_reply_id()` is never non-`None` from this client -- the
+    #: A/B answer round trip that would set it is not built. Kept as a
+    #: real field (not a hardcoded `None` return) so it has somewhere to
+    #: write without changing this class's shape.
     _awaiting_reply_id: str | None = field(default=None, repr=False)
     #: Guards `_poll_buffer` and `_poll_worker` -- separate from `_lock`
     #: above (which guards the unrelated `handle()` slot) so a poll-thread
@@ -293,7 +284,7 @@ class BrainLayerClient:
     _last_poll_success_wall: float | None = field(default=None, repr=False)
 
     def available(self) -> bool:
-        """`plans/brain-tool-calls/plan.md` D4 -- whether an addressed
+        """Whether an addressed
         utterance may be escalated at all. `False` before this client's
         background poll thread has ever completed a round (nothing has
         confirmed brain-layer is there yet) or once its last successful
@@ -318,7 +309,7 @@ class BrainLayerClient:
             self._ensure_worker()
 
     def warm_up(self) -> None:
-        """`[[BL-B174]]`: ask brain-layer to load the pick model now (called
+        """Ask brain-layer to load the pick model now (called
         at take-off). Same background worker as `handle()`; never blocks."""
         with self._lock:
             self._pending_warm = True
@@ -339,7 +330,7 @@ class BrainLayerClient:
         POST is in flight is picked up by the *next* iteration, not lost
         -- but if two calls land before this thread reads the slot at
         all, only the newer one survives (module docstring's newest-wins
-        mirror of D3)."""
+        mirror)."""
         while True:
             with self._lock:
                 warm, self._pending_warm = self._pending_warm, False

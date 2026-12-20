@@ -1,12 +1,10 @@
 """`PttHoldGate`: should Petrovich *start* a new routine utterance right
 now, given whether the player currently holds the ICS (intercom) or
-RADIO trigger (`body-layer/ROADMAP/BL-B133.md`)?
+RADIO trigger?
 
-**User direction, verbatim:** *"when player presses ICS / RADIO trigger,
-while either is pressed, Petrovich does not start talking. This prevents
-him speaking while I'm speaking."* Then, resolving the two open
-questions: *"1 - say urgent ones even when I hold trigger 2 - let it
-play"* -- an urgent line (`SpeechWorker.enqueue(bypass_gate=True)`) is
+While the player holds either trigger, Petrovich does not start talking,
+so he never speaks over the player (user's rule). An urgent line
+(`SpeechWorker.enqueue(bypass_gate=True)`) is
 never held, and a line already *playing* when the trigger goes down
 plays to the end. Only the start of the *next* routine line waits.
 
@@ -39,11 +37,9 @@ Two distinct unknowns, both resolved the same way, both logged once
   (`aircraft-layer/src/api/server.py`'s `_handle_ptt_state` docstring) but
   telemetry every tick regardless of value -- so a steadily *held*
   trigger's own `received_wall_clock_s` ages exactly like a dead
-  collector's last cached sample, and cannot tell the two apart (review
-  fix 1, `plans/bl-b133-ptt-speech-hold/review.md`: this is what the
-  previous PTT-sample-keyed version actually got wrong -- a routine, genuinely
-  held trigger longer than the bound released early, which is precisely
-  the behaviour U1 exists to prevent). Telemetry refreshing is a property
+  collector's last cached sample, and cannot tell the two apart (keying
+  on it would release a genuinely held trigger early once the bound
+  passed -- exactly what this gate exists to prevent). Telemetry refreshing is a property
   of the feed, independent of PTT value, so its own age tells "the
   collector/DCS side has stopped updating" without being confused by an
   ordinary long intercom/radio call. What this bound guards against is

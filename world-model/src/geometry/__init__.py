@@ -1,12 +1,11 @@
 """Planar geometry primitives in the DCS x/z metre plane.
 
-DCS's authoritative simulated space is a projected metric plane (M1 decision
--- `+proj=tmerc +axis=neu`, so `x` is the north component and `z` is the east
+DCS's authoritative simulated space is a projected metric plane
+(`+proj=tmerc +axis=neu`, so `x` is the north component and `z` is the east
 component), which means ordinary Euclidean geometry in (x, z) *is* distance
 in metres with no geodesic math and no reprojection. That is the whole
 justification for this module existing rather than reaching for a GIS
-geometry library (see `plans/m5-first-persistent-model/plan.md` "Key
-decision: spatial storage").
+geometry library.
 
 This module is used by both `build/` (bbox computation at ingest time) and
 `query/` (nearest-feature search at read time). It is shared deliberately:
@@ -158,14 +157,11 @@ def bbox_of(points: list[Point]) -> tuple[float, float, float, float]:
     return (min(xs), max(xs), min(zs), max(zs))
 
 
-# --- osm-landcover-optimization additions (Design D2-D5) -------------------
+# --- Simplification, area, ring-with-holes containment, side-of-line -------
 #
 # `simplify_polyline`/`simplify_ring` (iterative Douglas-Peucker),
 # `ring_area_m2` (shoelace), `polygon_contains` (ring-with-holes containment)
-# and `signed_side_of_polyline` (coastline land/sea side) -- pure additions,
-# no change to anything above this line. See `plans/
-# osm-landcover-optimization/plan.md` Implementation Plan step 2 and Design
-# D3/D5.
+# and `signed_side_of_polyline` (coastline land/sea side).
 
 
 def _perpendicular_distance(p: Point, a: Point, b: Point) -> float:
@@ -191,7 +187,7 @@ def simplify_polyline(points: list[Point], tol_m: float) -> list[Point]:
     kept vertices. `points[0]` and `points[-1]` are always kept. Iterative
     (an explicit stack, not recursion) so an unusually long vertex chain
     (a large forest/water relation's outer ring) cannot hit Python's
-    recursion limit -- see the plan's Design D3.
+    recursion limit.
 
     Fewer than 3 points is returned unchanged (nothing to simplify)."""
     if len(points) < 3:
@@ -227,7 +223,7 @@ def simplify_ring(ring: list[Point], tol_m: float) -> list[Point] | None:
     input convention). Returns `None` if the ring degenerates below 3
     distinct vertices, either before or after simplification -- not a
     polygon any more, a counted drop for the caller (`build.ingest_osm`'s
-    D3 ring pipeline).
+    per-ring pipeline).
 
     A ring has no natural start/end for Douglas-Peucker's "farthest point
     from the line between two anchors" step (its anchors would be the same
@@ -291,8 +287,7 @@ def polygon_contains(p: Point, outer: list[Point], holes: list[list[Point]]) -> 
     """`True` iff `p` lies inside `outer` and outside every ring in `holes`
     -- a point inside (or on the boundary of, per `point_in_polygon`'s own
     boundary convention) a hole is not contained by the polygon, matching
-    `store.reader`'s `inner_rings` containment rule (`plans/
-    osm-landcover-optimization/plan.md` Design, substitution 2)."""
+    `store.reader`'s `inner_rings` containment rule."""
     if not point_in_polygon(p, outer):
         return False
     return not any(point_in_polygon(p, hole) for hole in holes)
@@ -320,8 +315,7 @@ def _vertex_pseudo_normal(points: list[Point], vertex_index: int) -> Point:
     (per `_unit_perpendicular`), then re-normalized. Summing unit (not
     length-scaled) normals is what makes this "angle-weighted": the
     resultant vector's direction bisects the angle between the two
-    segments, without either segment's raw length skewing the result (see
-    the plan's Design D5)."""
+    segments, without either segment's raw length skewing the result."""
     prev = _unit_perpendicular(points[vertex_index - 1], points[vertex_index])
     nxt = _unit_perpendicular(points[vertex_index], points[vertex_index + 1])
     nx = (prev[0] if prev is not None else 0.0) + (nxt[0] if nxt is not None else 0.0)
@@ -341,8 +335,8 @@ def signed_side_of_polyline(p: Point, points: list[Point]) -> float:
     (in point order, at least 2 points) `p` lies on: negative means `p` is
     to the geographic left of the polyline's direction, positive means to
     the right -- matching `cross_dcs = (bx-ax)(pz-az) - (bz-az)(px-ax)` at
-    the segment closest to `p` (see the plan's Design D5 for the coastline
-    land/sea reading of this sign in DCS's `x`-north/`z`-east axes).
+    the segment closest to `p` (`query.describe` reads this sign as the
+    coastline land/sea side in DCS's `x`-north/`z`-east axes).
 
     Raises `ValueError` if `points` has fewer than 2 points.
 

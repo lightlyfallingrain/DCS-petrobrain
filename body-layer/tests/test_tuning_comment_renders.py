@@ -6,26 +6,21 @@ reads a one-line description, not a design essay). The consequence is that
 anything load-bearing written *after* the first sentence reaches nobody who
 only reads the generated file.
 
-**This has now happened twice, which is why it is a test rather than a note.**
-`X-T26`'s review found `FIRE_LIFE_FRACTION_MAX`'s first sentence excluded by a
-blank `#:` line, and `BL-B71` shipped
-`GUIDANCE_OPTIC_MIN_INTERVAL_S`'s coupling to `HANDS_BUSY_DURATION_S` in its
-*second* sentence -- a real constraint between two pilot-editable keys, stated
-where the rendered file cannot carry it. Root `CLAUDE.md` names the trap by
-name ("check the **rendered** `defaults.toml`, not the `#:` comment it was
-generated from") and it recurred anyway, because the rule depends on a reader
-remembering it at the moment their attention is on the constant's value.
-Retro 2026-10-17, raised independently by the implementer and the reviewer.
+**A test rather than a note**, because the trap recurs: a reader's
+attention is on the constant's value, not on what the rendered file will
+keep. A real constraint between two pilot-editable keys stated in a second
+sentence (for example `GUIDANCE_OPTIC_MIN_INTERVAL_S`'s coupling to
+`HANDS_BUSY_DURATION_S`) is stated where the rendered file cannot carry it.
 
 **Deliberately narrow.** The check fires only when a later sentence names
 *another declared tuning constant* -- i.e. a cross-key coupling, the one class
 where a dropped sentence is a correctness problem rather than lost context.
-Measured against `main` at the time of writing: a broad obligation-word check
-(`must`/`never`/`cannot`) flagged 7 of 25 declarations, nearly all ordinary
-explanatory prose, which is exactly the signal-to-noise that gets a test
-deleted. This rule flagged **0 of 25**, and would have flagged
-`GUIDANCE_OPTIC_MIN_INTERVAL_S` before its fix. A test that cries wolf is worse
-than no test; this one is quiet until the specific defect reappears.
+A broad obligation-word check (`must`/`never`/`cannot`) flagged 7 of 25
+declarations when measured, nearly all ordinary explanatory prose, which is
+exactly the signal-to-noise that gets a test deleted. This rule flagged
+**0 of 25** clean declarations and catches the coupling case. A test that
+cries wolf is worse than no test; this one is quiet until the specific
+defect reappears.
 """
 
 from __future__ import annotations

@@ -85,7 +85,7 @@ def test_api_point_to_xz_maps_y_to_z() -> None:
     # Finding 1). So this beacon's DCS `z` is 5704.970703, and the
     # `.miz` 2-D form calls that same east coordinate `y`: a swapped
     # axis here would land this point ~5.7 km off, not hundreds of km,
-    # but still well outside `~100 m` acceptance (plan U6) -- exactly
+    # but still well outside `~100 m` acceptance -- exactly
     # the silent-wrongness this pin exists to catch.
     x, z = api_point_to_xz(x=43058.035156, y=5704.970703)
     assert (x, z) == (43058.035156, 5704.970703)
@@ -268,7 +268,7 @@ _BOX = [[0.0, 0.0], [0.0, 2000.0], [1000.0, 2000.0], [1000.0, 0.0], [0.0, 0.0]]
 def test_backdrop_fill_on_a_closed_polyline_reaches_the_page_and_survives_restart(
     tmp_path: Path,
 ) -> None:
-    """MI-B12 (user, 2026-12-16): tag boxes get a translucent dark backdrop."""
+    """Tag boxes get a translucent dark backdrop."""
     store = _store(tmp_path)
     sheet = store.create_draft("Tags")
     store.add_marks(
@@ -347,7 +347,7 @@ def test_add_marks_rejects_non_list(tmp_path: Path) -> None:
     assert exc.value.status == 422
 
 
-# --- Stage 2.5 (U20): a polyline gains a split point at a fit-piece seam --
+# --- a polyline gains a split point at a fit-piece seam ---------------------
 
 
 def _two_piece_fit() -> ChartFit:

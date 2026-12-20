@@ -1,23 +1,22 @@
 """Parses the startup-loaded sequence files (`config/sequences/
-<aircraft-dir>/*.md`) -- `plans/effector-sequences/plan.md`, "File
-formats (Stages 1-2)", D5 and R13 (per-aircraft layout).
+<aircraft-dir>/*.md`), one directory per aircraft.
 
-**Pure, startup-time parsing. No engine, no poll-loop wiring** (Stage
-2's `belief.effector_engine` consumes what this returns) -- this
+**Pure, startup-time parsing. No engine, no poll-loop wiring**
+(`belief.effector_engine` consumes what this returns) -- this
 module's only job is to turn a directory of per-aircraft markdown-table
 files into `dict[(aircraft, role, trigger), SequenceFile]`, each
 validated against its *own* aircraft directory's already-resolved
-`effector_registry.EffectorDef` mapping (R13: "a sequence file resolves
-effectors only against its own aircraft's registry").
+`effector_registry.EffectorDef` mapping (a sequence file resolves
+effectors only against its own aircraft's registry).
 
-**A bad file is never fatal** (D5): each file is validated alone and a
+**A bad file is never fatal**: each file is validated alone and a
 bad one is dropped with every error collected (not just the first);
 every other file still loads. `load_sequences` never raises on bad
-*content*. **Each aircraft directory is independent (R13)**: a bad
+*content*. **Each aircraft directory is independent**: a bad
 registry (or a missing one -- no subdirectory loaded for it) only drops
 the sequences that live under that one directory.
 
-Two tables per file (plan): a 2-column header table naming exactly
+Two tables per file: a 2-column header table naming exactly
 `aircraft` / `petrovich-role` / `run-on-trigger` (the key for duplicate
 detection, not the filename) plus, optionally, `step-delay-s`
 (`_OPTIONAL_HEADER_KEYS`'s own docstring has why), and a 5-column data
@@ -30,20 +29,15 @@ data row is one of:
 - a **wait row** -- `condition` is `wait_s(<n>)`, every other cell
   blank;
 - a **say-only row** (effector blank, `petrovich-says` set) -- reserved
-  and rejected this cut (D7's seam: "say-only rows arrive with the
-  guidance-unit-ready trigger").
+  and rejected (reserved for a guidance-unit-ready trigger).
 
 `EffectorTrigger` (below) is this module's own source of truth for which
 `run-on-trigger` values are recognised, and the single place a trigger's
 pilot-facing description and cardinality are recorded --
 `body-layer/tools/render_triggers.py` renders both into `config/
-sequences/triggers.md`. **Merged 2026-10-23** (user request, the
-`triggers.md` follow-up to this plan): `effector_engine.py` previously
-declared its own `EffectorTrigger` enum with the same five members and a
-comment asking a human to keep it in sync by hand; it now imports this
-one instead, so there is exactly one declaration rather than two kept in
-sync by convention. `KNOWN_TRIGGERS` is derived from it, never spelled
-out a second time."""
+sequences/triggers.md`. `effector_engine.py` imports this enum rather
+than declaring its own, so there is exactly one declaration.
+`KNOWN_TRIGGERS` is derived from it, never spelled out a second time."""
 
 from __future__ import annotations
 
@@ -61,8 +55,7 @@ from belief.effector_registry import EffectorDef, aircraft_dir_name
 
 class EffectorTrigger(Enum):
     """The trigger names a sequence file's `run-on-trigger` header cell
-    may name, this cut (plan decision 2, explore-notes decision 2: "yes,
-    BL-B66 first, expand later"). `.value` is the exact `run-on-trigger`
+    may name. `.value` is the exact `run-on-trigger`
     header string. See `TRIGGER_INFO` for each member's pilot-facing
     description and cardinality."""
 
@@ -71,11 +64,9 @@ class EffectorTrigger(Enum):
     OBSERV_OFF = "observ-off"
     WEAPONS_ARM = "weapons-arm"
     WEAPONS_SAFE = "weapons-safe"
-    #: Added 2026-10-23 (`plans/effector-sequences/explore-notes.md`,
-    #: "Two new triggers: mission start" -- user, verbatim: "Add trigger
-    #: for mission-start that fires once at every mission start and
-    #: separate for mission-start-in-air that fires once at mission start
-    #: only if airborne (AGL > 10 m)"). Fired from `body.py`'s own
+    #: `mission-start` fires once at every mission start;
+    #: `mission-start-in-air` fires once at mission start only if airborne
+    #: (AGL > 10 m) (user's rule). Fired from `body.py`'s own
     #: mission-(re)start handling, once the first *fresh* post-restart
     #: ownship sample is in hand -- see that module's `_run_crew_text_
     #: poll_loop` for why a fresh sample cannot be assumed on the same
@@ -91,59 +82,45 @@ class EffectorTrigger(Enum):
     #: bounded-fallback comment has the full account of why that case
     #: cannot be classified from the stale sample it has instead.
     MISSION_START_IN_AIR = "mission-start-in-air"
-    #: Added 2026-11-16 (user: "Add effector sequence triggers for when
-    #: Player changes to pilot seat / copilot seat"). Fired from `body.py`
+    #: The player changed to the pilot / copilot seat. Fired from `body.py`
     #: on a change of the player's seat as `Export.lua` reads it from the
     #: camera (`belief.ai_pilot_wheel.seat_change`) -- a change between two
     #: known seats only, never the first reading of a mission, and never
     #: while a mission (re)start is still resolving.
     SEAT_PILOT = "seat-pilot"
     SEAT_COPILOT = "seat-copilot"
-    #: Added 2026-11-17 (user: "add the attack-run-* triggers"). Fired from
-    #: `body.py` on the edges of `runner.attack_run_state`
+    #: Fired from `body.py` on the edges of `runner.attack_run_state`
     #: (`attack_run_trigger_edges`): a start only when no run was active
     #: (re-engaging during a run fires nothing), the missiles variant
     #: *instead of* the plain one when the engage carried `missiles`, and
     #: a stop on every way a run ends -- disengage, drop target, cancel,
     #: lost contact. Not on a mission (re)start: that drops every effector
-    #: run anyway (D11). Missile launch/impact are BL-B67's own
-    #: `atgm-*` triggers, not added here.
+    #: run anyway. Missile launch/impact are the `atgm-*` triggers below.
     ATTACK_RUN_START = "attack-run-start"
     ATTACK_RUN_START_MISSILES = "attack-run-start-missiles"
     ATTACK_RUN_STOP = "attack-run-stop"
-    #: Added 2026-11-20 (`plans/flight-lift-vector/explore-notes.md`,
-    #: "SAU in mode 1" -- user, verbatim: "Mode 1 must work without SAU,
-    #: but it can use SAU and can toggle channels on/off as needed. On
-    #: handover to player (mode off), set pitch, bank and heading
-    #: channels ON."). Fired from `body.py`'s own `belief.
+    #: User's rule: on handover to the player (mode off), set the pitch,
+    #: bank and heading SAU channels ON. Fired from `body.py`'s own `belief.
     #: flight_authority` neighbourhood, on the same `fd_mode` edge
     #: `decide_flight_speech` watches into `"off"` from `"m1"`/`"m2"`/
     #: `"taking"` -- but for *every* cause, not just the ones that get the
     #: urgent line, since the SAU channels need to be on for the player
     #: regardless of why he got the controls back.
     CONTROLS_TO_PLAYER = "controls-to-player"
-    #: Added 2026-11-28 (`plans/flight-lift-vector/explore-notes.md`, "M4
-    #: SAU explore (2026-11-28)" -- settled: "yes, drop SAU usage from
-    #: BL-16, build that handover SAU channels on/off as suggested" --
-    #: "on entering mode 1 ... SAU H, K, T OFF, B ON"). Fired from
+    #: User's rule: on entering mode 1, SAU H, K, T OFF, B ON. Fired from
     #: `body.py`'s own `belief.flight_authority` neighbourhood, on
     #: `controls_to_petrovich_edge` -- `fd_mode` moving into `"m1"` from
     #: anything else, whichever path got him there (a voice take or the
     #: unpark mode 2 -> mode 1 path). The twin of `CONTROLS_TO_PLAYER`
     #: above, read the other direction; never fires on entering mode 2.
     CONTROLS_TO_PETROVICH = "controls-to-petrovich"
-    #: Added `[[BL-B67]]` (`plans/bl-b67-atgm-run/plan.md` Stage 6,
-    #: "2026-11-17 -- missile launch/impact triggers are this entry's
-    #: atgm-* ones"). Fired from `body.py` on the ATGM run's own
+    #: `[[BL-B67]]`. Fired from `body.py` on the ATGM run's own
     #: InFlight -> Resetting transition (the tracked missile's own
-    #: flight ending, confirmed or backstop) -- "the missile's flight
-    #: ended... the code cannot tell hit from miss" (user, 2026-11-17,
-    #: confirming this is the same moment a once-planned separate
-    #: `missile-hit` trigger would have fired, so no second trigger was
-    #: added).
+    #: flight ending, confirmed or backstop) -- the code cannot tell hit
+    #: from miss, so there is no separate `missile-hit` trigger.
     ATGM_IMPACT = "atgm-impact"
     #: Fired on the ATGM run's own end, by any exit except a mission
-    #: (re)start (which drops every running sequence anyway, D11) --
+    #: (re)start (which drops every running sequence anyway) --
     #: disengage, drop target, cancel, lost contact (the same edges
     #: `ATTACK_RUN_STOP` fires on, while an ATGM run is the one that
     #: ends), **and** an `engage <target>` that switches weapon away
@@ -327,10 +304,8 @@ _REQUIRED_HEADER_KEYS: Final[tuple[str, ...]] = (
 )
 #: Optional header params a file may add beside the three required ones
 #: above -- present only when a file needs to say something the required
-#: three cannot. `step-delay-s` (added 2026-11-28, user direction on
-#: `[[BL-16]]` M4: "for the SAU channel on/off changes, do not wait
-#: between them, just turn all on right away ... this case is an
-#: exception") overrides `belief.effector_engine.
+#: three cannot. `step-delay-s` (user's rule: SAU channel on/off changes
+#: do not wait between them) overrides `belief.effector_engine.
 #: EFFECTOR_SEQUENCE_STEP_DELAY_S` for every write in *this* file only --
 #: the global ~1s spacing stays the default for every other sequence.
 #: A file that omits it keeps the engine's own default unchanged.
@@ -350,7 +325,7 @@ _SEPARATOR_CELL_RE = re.compile(r"^:?-+:?$")
 
 def _strip_petrovich_says(raw: str) -> str:
     """Strips surrounding whitespace, then one matching pair of quote
-    characters, from a `petrovich-says` cell (`[[BL-B119]]`) -- the
+    characters, from a `petrovich-says` cell -- the
     pilot writes these cells quoted (`"observ on"`) so the markdown
     table reads cleanly; the quoting itself is not part of what
     `belief.effector_engine` speaks. Case/punctuation normalisation
@@ -364,8 +339,8 @@ def _strip_petrovich_says(raw: str) -> str:
 @dataclass(frozen=True, slots=True)
 class Condition:
     """One row's gate, evaluated against the observed cockpit readback
-    at the moment the row is reached (plan R5/D3) -- Stage 2's job, not
-    this module's; this module only validates that `effector`/`value`
+    at the moment the row is reached -- `belief.effector_engine`'s job,
+    not this module's; this module only validates that `effector`/`value`
     are names the registry actually knows."""
 
     effector: str
@@ -394,8 +369,8 @@ Row = SwitchRow | WaitRow
 #: continuous `watch_args` feed (`aircraft-layer/src/schema/watched_args.py`'s
 #: `MAX_WATCHED_ARGS`) -- stated again here (no cross-subproject import)
 #: since this is the load-time check that ties a sequence file's own
-#: `read_args` set to that runtime bound (plan S4.3: "a file whose set
-#: exceeds 64 is a D5 file error").
+#: `read_args` set to that runtime bound (a file whose set exceeds 64 is a
+#: file error).
 _MAX_READ_ARGS = 64
 
 
@@ -407,11 +382,10 @@ class SequenceFile:
     rows: tuple[Row, ...]
     source_path: Path
     #: Every switch row's effector `.arg` union every explicit
-    #: `condition`'s effector `.arg` (plan S4.3) -- computed once at load
+    #: `condition`'s effector `.arg` -- computed once at load
     #: time, read once per run start and once after each `WaitRow`
     #: (`belief.effector_engine.advance`'s one-shot snapshot read). A
-    #: condition that names another switch is included, deliberately --
-    #: "yes, a condition that names another switch is included."
+    #: condition that names another switch is included, deliberately.
     read_args: frozenset[int]
     #: The optional `step-delay-s` header param, parsed and range-checked
     #: already (`_parse_header`) -- `None` when the file did not set it,
@@ -422,7 +396,7 @@ class SequenceFile:
 
 @dataclass(frozen=True, slots=True)
 class SequenceError:
-    """One loader finding, collected rather than raised (D5). `line` is
+    """One loader finding, collected rather than raised. `line` is
     the 1-indexed source line of the markdown table row that triggered
     it when known, `None` for a file-level or header-level problem."""
 
@@ -681,7 +655,7 @@ def _compute_read_args(
     rows: list[Row], registry: Mapping[str, EffectorDef]
 ) -> frozenset[int]:
     """Every switch row's effector `.arg`, union every explicit
-    `condition`'s effector `.arg` (plan S4.3). Every name here already
+    `condition`'s effector `.arg`. Every name here already
     resolved against `registry` in `_parse_data_table`, so a direct
     index is safe."""
     args: set[int] = set()
@@ -695,11 +669,10 @@ def _compute_read_args(
 
 @dataclass(frozen=True, slots=True)
 class EffectorTable:
-    """A table built by a Lua rule (`effector.sequence()`,
-    `plans/lua-trigger-rules/plan.md` U1) -- the same rows a `.md` file
+    """A table built by a Lua rule (`effector.sequence()`) -- the same rows a `.md` file
     loads into, run by the same `belief.effector_engine` row runner, so
     nothing downstream can tell where the rows came from. No `condition`
-    column (U3: Lua `if` does it), so every `SwitchRow.condition` is
+    column (Lua `if` does it), so every `SwitchRow.condition` is
     `None`. `label` names the rule file, for log lines only."""
 
     rows: tuple[Row, ...]
@@ -803,10 +776,10 @@ def load_sequences(
     registries: Mapping[str, Mapping[str, EffectorDef]],
 ) -> tuple[dict[tuple[str, str, str], SequenceFile], list[SequenceError]]:
     """Returns `(sequences_by_key, errors)`, keyed by
-    `(aircraft, petrovich_role, trigger)` -- the plan's "key for
-    duplicate detection (not the filename)".
+    `(aircraft, petrovich_role, trigger)` -- the key for duplicate
+    detection (not the filename).
 
-    `sequences_dir` holds one subdirectory per aircraft (R13), e.g.
+    `sequences_dir` holds one subdirectory per aircraft, e.g.
     `config/sequences/mi-24p/`; `registries` is `effector_registry.
     load_registries_by_aircraft`'s own return shape, keyed by that same
     directory name. A sequence file is validated against *only* its own
@@ -823,10 +796,10 @@ def load_sequences(
     `(aircraft, role, trigger)` key across two or more files -- whether
     in the same aircraft directory or, in principle, two different ones
     whose headers happen to agree -- drops every file sharing it, with
-    one error per dropped file (plan: "both files rejected -- neither
-    silently wins"). A file whose own `aircraft` header does not map
+    one error per dropped file (neither silently wins). A file whose own
+    `aircraft` header does not map
     (via `aircraft_dir_name`) to the directory it was actually found in
-    is its own, separate file error (R13) -- it is never silently
+    is its own, separate file error -- it is never silently
     resolved against the directory it happens to sit in, nor against the
     directory its header names."""
     errors: list[SequenceError] = []

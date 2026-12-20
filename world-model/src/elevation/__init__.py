@@ -6,9 +6,8 @@ diagnostic DCS-vs-external elevation comparison. Mirrors
 `coordinates/`/`osm/`'s shape: DCS-side parsing lives in
 `elevation.dcs_grid`, external-source parsing lives in `elevation.dem`.
 
-M4 does not introduce a persistent spatial storage layer -- see
-`world-model/research/` for the M4 research note. `land.getHeight` is
-Mission Scripting-only (same environment as `coord.LOtoLL`, M1); there is no
+This package holds no persistent storage. `land.getHeight` is Mission
+Scripting-only (same environment as `coord.LOtoLL`); there is no
 offline-extractable DCS heightmap, so all DCS-side elevation data originates
 from a live-mission probe run, not from pipeline-computed values.
 """

@@ -1,6 +1,4 @@
-"""`fit_projection_model` on synthetic samples (plan "Stage 2, revised
-(U10/U11)", Stage 2.1: the projection fitter shipped without tests). A
-known model generates line samples with noise and a few gross outliers;
+"""`fit_projection_model` on synthetic samples. A known model generates line samples with noise and a few gross outliers;
 the fit has to recover the projection's own parameter (TM central meridian
 or LCC standard parallel), reject the outliers, and agree with pyproj where
 it is installed. No chart data: DCS World video game add-on, synthetic

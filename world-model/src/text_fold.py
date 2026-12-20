@@ -5,9 +5,8 @@ which folds the caller's search text into the same space) -- a stored name
 and a search string are then always compared in identical terms, never a
 mix of folded and unfolded text.
 
-`U1` (`plans/wm-m11-stage3/plan.md`, answered 2026-12-07 by the user,
-verbatim: *"'Gumusler' must match 'Gümüşler' (ignore accents/
-diacritics)"*) requires an ASCII query to match a name that differs from it
+User requirement, verbatim: *"'Gumusler' must match 'Gümüşler' (ignore
+accents/diacritics)"* -- an ASCII query to match a name that differs from it
 only by case or by diacritics. `casefold()` alone folds case and a few
 ligatures (`ß` -> `ss`) but leaves precomposed accented letters (`ü`, `ş`,
 `ä`, ...) untouched; NFKD-decomposing a casefolded string splits each of
@@ -16,7 +15,7 @@ which this function then strips. Five letters are distinct Unicode code
 points rather than a base letter plus a combining mark, so NFKD has
 nothing to decompose off them -- `ø`/`ı`/`æ`/`ł`/`đ` get an explicit
 post-casefold substitution instead (verified directly against each of
-these, not asserted; see the plan's "Design: name folding"):
+these, not asserted):
 
     'Gümüşler'.casefold()          -> 'gümüşler'   (already case-folded)
     NFKD + strip combining marks   -> 'gumusler'    (ü, ş decompose)
@@ -29,9 +28,8 @@ these, not asserted; see the plan's "Design: name folding"):
 **What this does not cover, stated plainly**: Cyrillic and Arabic names
 cannot match an ASCII query under any folding scheme -- folding normalizes
 Unicode case/accent variants of the *same* letters, it does not
-transliterate between scripts. See the plan's "Design: name folding" for
-why that gap is accepted rather than built here, and
-`tests/test_text_fold.py` for a Cyrillic negative case that documents it
+transliterate between scripts. That gap is accepted;
+`tests/test_text_fold.py` has a Cyrillic negative case that documents it
 rather than silently assuming it.
 
 **Residual risk**: `_EXPLICIT_FOLD_MAP` and the algorithm below live in
@@ -40,7 +38,7 @@ code, but `feature.name_ascii` is *stored*, computed once at build time
 retroactively re-fold an existing store's stored values -- there is no
 separate version counter for this content alone. If this function ever
 changes, `store.schema.SCHEMA_VERSION` must be bumped by hand to force a
-rebuild (see that module's version-4 note).
+rebuild.
 """
 
 import unicodedata

@@ -215,8 +215,8 @@ def feature_name_ascii_matches(
 ) -> list[tuple[int, str]]:
     """Return `(feature.id, feature.name_ascii)` for every feature of one
     of `kinds` whose `name_ascii` contains `needle_ascii` as a literal
-    substring -- `query.search.find_place_by_name`'s SQL prefilter
-    (WM-M11 Stage 3). The `name_ascii` is returned alongside each id so a
+    substring -- `query.search.find_place_by_name`'s SQL prefilter. The
+    `name_ascii` is returned alongside each id so a
     caller can tell an exact match from a substring one straight from this
     result, with no second Python-side fold of the feature's real `name`.
 
@@ -250,9 +250,7 @@ def features_by_ids(conn: sqlite3.Connection, ids: list[int]) -> list[StoredFeat
     `find_place_by_name`'s small match-set fetch. Deliberately not wired
     back into `features_in_bbox` itself -- that function has its own
     correctness-critical R*Tree-vs-brute-force test and a separate,
-    unresolved bind-parameter-count risk at large candidate counts; see
-    `plans/wm-m11-stage3/plan.md`'s "Design: find_place_by_name query
-    shape"."""
+    unresolved bind-parameter-count risk at large candidate counts."""
     if not ids:
         return []
     placeholders = ",".join("?" for _ in ids)
@@ -327,8 +325,7 @@ def _closest_point_on_polyline(p: Point, points: list[Point]) -> Point:
 def closest_point_on_feature(x: float, z: float, feature: StoredFeature) -> Point:
     """The closest point on `feature`'s own geometry to `(x, z)` -- the
     companion to `_distance_to_feature` above (same `geom_type` handling),
-    added for `query.describe.py`'s `bearing_deg` fields (`plans/
-    terrain-feature-probing/plan.md` Revision 3, Stage 4): for a
+    for `query.describe.py`'s `bearing_deg` fields: for a
     `LineString`/`Polygon` feature, the honest bearing *origin* is the
     closest point on its actual geometry, not its centroid.
 
@@ -450,11 +447,10 @@ def grid_provenance(conn: sqlite3.Connection, grid_kind: str) -> str | None:
     `grid_kind`, or `None` if no such grid has been built yet.
     `query/describe.py`'s `elevation.source`/`surface_type.provenance` use
     this instead of a hardcoded label, so a store built from SRTM never gets
-    silently reported as DCS-probed or vice versa -- see `store/schema.py`'s
-    version-3 note and `store/models.py`'s `ElevationGrid.provenance`.
-    `None` for a grid row written before this field existed (schema version
-    2 or earlier), which `store.schema.open_store_read_only` refuses to open, so
-    in practice this is only `None` when no grid of `grid_kind` exists."""
+    silently reported as DCS-probed or vice versa -- see `store/models.py`'s
+    `ElevationGrid.provenance`. `store.schema.open_store_read_only` refuses
+    a store too old to carry this field, so this is only `None` when no
+    grid of `grid_kind` exists."""
     meta = _load_grid_meta(conn, grid_kind)
     return None if meta is None else meta.provenance
 
@@ -486,8 +482,7 @@ def load_full_grid(conn: sqlite3.Connection, grid_kind: str) -> ElevationGrid | 
 
     Unlike `sample_grid` (single interpolated point lookup), this reads
     every stored `grid_sample` row for the grid in one query -- for
-    whole-grid analysis (`terrain.curvature`'s discrete-Laplacian
-    classification, M6) rather than per-point queries. Missing cells stay
+    whole-grid analysis rather than per-point queries. Missing cells stay
     `None`, matching `ElevationGrid.samples`' documented shape for a
     partial/sparse grid.
     """

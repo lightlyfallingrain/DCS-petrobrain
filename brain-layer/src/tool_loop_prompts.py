@@ -1,19 +1,18 @@
 """The `ToolLoopDecider` prompt (`decider.py`) -- `plans/brain-tool-calls/
-plan.md` D1/Stage 2, built from `brain-layer/research/2026-11-12-tool-call-
-form.md`'s own measured prompt rather than written fresh: that note's
-"Design inputs for Stage 2" says plainly that its own prompt text, the
-command notes, and the three worked examples are "the starting point for
-`ToolLoopDecider`'s prompt." This module is that starting point, adapted
-from the wire shapes body-layer actually sends (`belief.tool_api.
-BRAIN_TOOL_SPECS`'s `{name, params: [{name, kind, required, choices, lo,
-hi, max_len}]}`) rather than the probe's own local fixture dataclasses.
+plan.md` D1, built from `brain-layer/research/2026-11-12-tool-call-form.md`'s
+own measured prompt (its prompt text, command notes and three worked
+examples), adapted to the wire shapes body-layer actually sends
+(`belief.tool_api.BRAIN_TOOL_SPECS`'s `{name, params: [{name, kind,
+required, choices, lo, hi, max_len}]}`) rather than the probe's own local
+fixture dataclasses.
 
 **Byte-stable prefix (R3).** `build_system_prompt` depends only on
-`tools`/`commands`, both fixed for the whole process (`tools` is always
-`belief.tool_api.BRAIN_TOOL_SPECS`; `commands` is `()` until Stage 3) --
-so it is computed once by the caller and reused across every round of
-every turn, exactly as the research note measured. Only `build_user_
-message`'s own steps block grows between rounds."""
+`tools`/`commands`, both fixed for the whole process (`tools` is
+`belief.tool_api.BRAIN_TOOL_SPECS`, `commands` is
+`belief.tool_api.BRAIN_COMMAND_SPECS`) -- so it is computed once by the
+caller and reused across every round of every turn, as the research note
+measured. Only `build_user_message`'s own steps block grows between
+rounds."""
 
 from __future__ import annotations
 
@@ -30,16 +29,13 @@ _KIND_TO_JSON_TYPE: dict[str, str] = {
     "memory_ref": "string",
 }
 
-#: Same closed grammar the Stage 0 probe measured (`tools/stage0_tool_
-#: call_probe.py`'s `_FINAL_GRAMMAR_BLOCK`), word for word except for the
-#: `command` line's slot-schema wording -- Stage 2 had no commands to
-#: offer yet (`commands` was always `()`), so that sentence was rendered
-#: conditionally by `_command_block` below rather than hard-coded here.
-#: **Stage 3 keeps that split** (the `FINAL command ...` form itself is
-#: listed here, since it is part of the closed grammar regardless of
-#: whether any command happens to be offered; `_command_block` below is
-#: only the per-command roster plus the one worked-example sentence that
-#: needs `commands` to be non-empty to make sense).
+#: Same closed grammar the probe measured (`tools/stage0_tool_call_probe.py`'s
+#: `_FINAL_GRAMMAR_BLOCK`), word for word except for the `command` line's
+#: slot-schema wording. The `FINAL command ...` form itself is listed here,
+#: since it is part of the closed grammar regardless of whether any
+#: command happens to be offered; `_command_block` below is only the
+#: per-command roster plus the one worked-example sentence that needs
+#: `commands` to be non-empty to make sense.
 _FINAL_GRAMMAR_BLOCK = """When you have what you need, finish with ONE line, exactly one of:
 FINAL answer <form> <json list of refs> [BECAUSE "<words>"]  -- form is one of: our_position (no refs), memory (mark refs), contacts (contact refs, at most 3), nothing_seen (no refs). Add BECAUSE "<words>" only when form is contacts with exactly one ref and more than one candidate fit -- quote the words the pilot said (or a tool told you) that pick this one over the others.
 FINAL ask <json list of refs>                -- two or more candidates fit and nothing the pilot said tells them apart
@@ -85,9 +81,8 @@ def tool_to_json_schema(tool: dict[str, Any]) -> dict[str, Any]:
 
 
 def _command_block(commands: tuple[dict[str, Any], ...]) -> str:
-    """`plans/brain-tool-calls/plan.md` Stage 3's own follow-up ("derive
-    the command notes from `BRAIN_COMMANDS`' slot schemas... so the two
-    cannot drift"): `commands` is `belief.tool_api.BRAIN_COMMAND_SPECS`,
+    """Command notes derived from the commands' own schemas, so the two
+    cannot drift: `commands` is `belief.tool_api.BRAIN_COMMAND_SPECS`,
     `{"token", "takes_target", "meaning"}` per entry -- rendered here
     rather than hand-written, since body is what owns the allowlist."""
     if not commands:
@@ -115,14 +110,14 @@ def build_system_prompt(
 
 
 def _render_header(header: dict[str, Any]) -> str:
-    """Stage 2's own line (`contact_counts`/`estimated_units`/
+    """The situational line (`contact_counts`/`estimated_units`/
     `our_position`, `belief.escalation._situational_header`) stays plain
-    scene-setting prose -- none of it is an offered ref. **Stage 3 adds
-    `recent_contacts`** (D4's "header refs"): each `{"id", "summary"}`
-    pair *is* an offered ref -- this is what lets "Petrovich, where is
-    it?"/"which one's the BMP?" answer without a tool call, so each one
-    is listed by its own handle, exactly as a tool observation's own
-    candidates already are (`_render_steps` below)."""
+    scene-setting prose -- none of it is an offered ref.
+    `recent_contacts` (D4's "header refs") is different: each `{"id",
+    "summary"}` pair *is* an offered ref -- this is what lets "Petrovich,
+    where is it?"/"which one's the BMP?" answer without a tool call, so
+    each one is listed by its own handle, as a tool observation's own
+    candidates are (`_render_steps` below)."""
     counts = header.get("contact_counts")
     units = header.get("estimated_units")
     lines = [

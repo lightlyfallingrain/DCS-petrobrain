@@ -1,7 +1,6 @@
 """Offline replay of the real-time ASCII eyesight view (`eyesight_view.py`)
-from an already-recorded `--detection-trace` JSONL file -- `todo/todo.md`'s
-"Added 2026-09-25 (user)" entry, its "usable without a live DCS session"
-suggestion.
+from an already-recorded `--detection-trace` JSONL file, usable without a
+live DCS session.
 
 Not a test -- a dev/pilot acceptance aid, mirroring `speak_samples.py`'s
 and `summarize_detection_trace.py`'s own "assertion-free, for a human"
@@ -12,8 +11,8 @@ needing DCS or the aircraft layer running at all.
 **Two things a recorded trace file cannot give this tool, and it degrades
 honestly rather than pretending otherwise:**
 
-- **No ownship heading.** `DetectionTraceWriter` never wrote it (BL-9's
-  own trace shape has no heading field), so every frame here is drawn
+- **No ownship heading.** `DetectionTraceWriter` never writes it (the
+  trace shape has no heading field), so every frame here is drawn
   relative to true north (heading 0), not the pilot's actual forward
   direction. The geometry (bearing/range math, gate outcomes, draw order)
   is exactly what a live frame would use; only the "which way was the

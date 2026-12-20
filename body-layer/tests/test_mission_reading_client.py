@@ -1,5 +1,4 @@
-"""Tests for `mission_reading_client.MissionInterpreterClient` -- `plans/
-bl15-mission-start/plan-stage2.md` Stages 5-6.
+"""Tests for `mission_reading_client.MissionInterpreterClient`.
 
 Two small fake HTTP servers, built directly on `http.server` (module
 independence -- no import of `mission-interpreter/`'s or
@@ -89,11 +88,11 @@ class _FakeMiServer:
         }
         self.full_calls: list[str] = []
         self.cancel_calls: list[str] = []
-        # MI-B14: what `POST /missions/{key}/start` returns; `None` = 404
-        # (no route stored -- also what an MI without the route answers).
+        # What `POST /missions/{key}/start` returns; `None` = 404 (no route
+        # stored -- also what an MI without the route answers).
         self.start_response: dict[str, Any] | None = None
         self.start_calls: list[str] = []
-        # BL-B12: the areas document and the airborne POSTs, in order.
+        # The areas document and the airborne POSTs, in order.
         self.areas_doc: dict[str, Any] = {"revision": 0, "edits": None}
         self.events: list[str] = []
 
@@ -214,8 +213,8 @@ def _drain_status(client: MissionInterpreterClient) -> StatusResultInput | None:
 
 
 def test_ensure_route_uses_stored_route_when_mi_already_has_one() -> None:
-    """MI-B14: a mission MI already stores is started by key alone --
-    `POST .../start` answers the route, no `.miz` fetch, no `PUT`."""
+    """A mission MI already stores is started by key alone -- `POST
+    .../start` answers the route, no `.miz` fetch, no `PUT`."""
     with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
         mi.start_response = {
             "start_kind": "hot",
@@ -237,9 +236,9 @@ def test_ensure_route_uses_stored_route_when_mi_already_has_one() -> None:
 
 
 def test_ensure_route_sends_the_start_even_when_a_reading_is_stored() -> None:
-    """MI-B14's defect: a stored reading (`GET /readings/{key}` 200) used
-    to skip every mission-start call, so a restarted MI never learned the
-    current mission. The start call goes out whatever the reading says."""
+    """A stored reading (`GET /readings/{key}` 200) must not skip the
+    mission-start call, or a restarted MI never learns the current
+    mission. The start call goes out whatever the reading says."""
     with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
         mi.readings_queue[_KEY] = [
             {
@@ -276,7 +275,7 @@ def test_ensure_route_fetches_miz_and_puts_when_no_route_stored() -> None:
         assert result.key == _KEY
         assert result.start_kind == "cold"
         assert result.route == ((0, 0.0, 0.0),)
-        # MI-B14: the start call came first, answered 404, then the PUT.
+        # The start call came first, answered 404, then the PUT.
         assert mi.start_calls == [_KEY]
         assert mi.put_bodies == [_MIZ_BYTES]
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Operator CLI for a chart <-> DCS x/z fit (plan `plans/hq-chart-layers/
-plan.md` Stage 2). Not part of the runtime service -- `chartfit_solve.py`
+"""Operator CLI for a chart <-> DCS x/z fit. Not part of the runtime
+service -- `chartfit_solve.py`
 (pure Python, no DCS/image dependency) holds the math this tool drives;
 this file adds the DCS install (`raster_chart_viewer.discovery`/`mosaic`/
 `ddsmip`, read-only) and `dcs_coords` (lat/lon/UTM -> DCS x/z) on top.
 
-Subcommands, in the order an operator runs them (plan Stage 2b/2c):
+Subcommands, in the order an operator runs them:
 
 - `seed`: a handful of hand-picked graticule/UTM crossings (already
   carrying both `xz` and a measured `px`) -> one coarse global affine.
@@ -14,34 +14,30 @@ Subcommands, in the order an operator runs them (plan Stage 2b/2c):
   px -- for an operator to go look at.
 - `crops`: PNG crops around a list of points' `px` (or `predicted_px` if
   `px` is not yet set), with a crosshair at the centre, to a scratch
-  directory -- **never committed** (root `CLAUDE.md`: chart imagery is
-  Eagle Dynamics', never kept). For by-eye picking and spot checks.
+  directory -- **never committed** (chart imagery is Eagle Dynamics',
+  never kept). For by-eye picking and spot checks.
 - `refine`: automatic local centroid refinement of each `predicted_px`
   against the real decoded tiles, for a graticule (black) or UTM (teal)
   crossing -- a convenience default; a crop should still be read before
   trusting a refined point for `solve`/`accept`.
-  Every one of a set of points with the same intended `role` that this
-  file read the reply for
 - `solve`: fit the global affine and the per-sheet model from every
   `fit`-role point with both `xz` and `px` set, report both candidates'
   held-out residuals (stratified by sheet, `chartfit_solve.
   stratified_holdout_split`), and write the solved model.
-- `accept`: the Stage 2c gate (gate run 1 method) -- residuals of a solved
+- `accept`: the global-model gate -- residuals of a solved
   *global/per-sheet* model against DCS-feature control points (`kind=
   "navaid"` etc.) with their own picked `px`, the verdict (`chartfit_solve.
   gate_verdict`), and an SVG of the residual vectors over the chart's
-  outline (never the chart image itself). (Gate runs 2/3, `local-gate`/
-  `grid100-gate`, were superseded by the paper-sheet pipeline below and
-  removed in Stage 2.6; git history has them.)
+  outline (never the chart image itself).
 
-- `build-fit`: Stage 2.5, U20 -- assembles the runtime fit `chartfit.py`
+- `build-fit`: assembles the runtime fit `chartfit.py`
   itself consumes from the server's current per-cell results
   (`paper_sheets.build_runtime_pieces`, one `chartfit.PolyPiece` per 1x1
   cell). Writes a local candidate file whose `accept_median_m`/
   `accept_max_m` can never themselves clear the gate bar -- only
   `navaid-gate --report` rewrites those two, on an actual passing
   run against real taps.
-- `navaid-gate`: Stage 2.5, U15/U19 -- `--push` reads every
+- `navaid-gate`: `--push` reads every
   gate-candidate navaid live from the installed `beacons.lua`
   (`navaid_beacons.py`, never committed as a static list) and pushes a
   3km search ring for each, centred on its real DCS position mapped
@@ -50,20 +46,19 @@ Subcommands, in the order an operator runs them (plan Stage 2b/2c):
   confirms the *chart's own printed symbol*, not the fit's own guess).
   `--report` reads back the navaid taps, computes each one's
   residual against `--fit`, flags a paper sheet whose own navaids read
-  coherently worse than the others (U19 -- re-tap that sheet and re-run
-  rather than averaging it away), runs the same `gate_verdict` (U6) the
-  other gates do, and writes an SVG of the residual vectors over the
+  coherently worse than the others (re-tap that sheet and re-run rather
+  than averaging it away), runs the same `gate_verdict` the other gates
+  do, and writes an SVG of the residual vectors over the
   *paper sheets' own outlines* (never the chart image). On a pass, `PUT
   .../fits/<terrain>/<tier>` with the now-measured accept numbers.
-- `fit-points`: Stage 2.6 -- the desk check's own input. Writes a
-  points file in the same shape `send_test_sheet.py --fit-check` reads
-  (`role == "acceptance"`, `dcs_x`/`dcs_z`), built straight from
-  `--fit` itself rather than from any committed Stage 2 output (U12:
-  there is none any more). Two kinds of point, labelled so the chart
+- `fit-points`: the desk check's own input. Writes a points file in the
+  same shape `send_test_sheet.py --fit-check` reads (`role ==
+  "acceptance"`, `dcs_x`/`dcs_z`), built straight from `--fit` itself
+  (no points file is committed). Two kinds of point, labelled so the chart
   shows which is which: every whole-degree lat/lon crossing the fit
   actually covers (`xz_to_px` returns something), converted through
-  `dcs_coords` -- this is what the ~100 m accuracy claim rests on
-  (U21: the per-cell graticule fit, not the navaid taps); and every
+  `dcs_coords` -- this is what the ~100 m accuracy claim rests on (the
+  per-cell graticule fit, not the navaid taps); and every
   navaid-gate beacon (`navaid_beacons.gate_ring_ids`, read live, never
   a static list), as the same coarse check the gate itself uses.
 
@@ -221,7 +216,7 @@ def save_points(path: Path, points: list[Point]) -> None:
 
 # --------------------------------------------------------------------------
 # xz helpers for the printed grid -- the only place lat/lon/UTM enters this
-# tool (plan: "There is no lat/lon at runtime").
+# tool (there is no lat/lon at runtime).
 # --------------------------------------------------------------------------
 
 
@@ -666,7 +661,7 @@ def cmd_accept(
     report_out: Path,
     svg_out: Path | None,
 ) -> dict[str, Any]:
-    """Stage 2c gate: residuals of the solved model against DCS-feature
+    """The global-model gate: residuals of the solved model against DCS-feature
     control points with their own measured `px`, the verdict, and
     (optionally) an SVG of the residual vectors."""
     solved = json.loads(solved_in.read_text())
@@ -805,8 +800,8 @@ def render_residual_svg(
 
 
 # --------------------------------------------------------------------------
-# calibrate (plan "Stage 2, revised (U10/U11)", Stage 2.1/2.2): the paper
-# sheet map, measured from the chart and pushed to the viewer server.
+# calibrate: the paper sheet map, measured from the chart and pushed to the
+# viewer server.
 # --------------------------------------------------------------------------
 
 #: The tool's on-disk survey cache, beside the tile cache (`cache/`,
@@ -859,7 +854,7 @@ def load_or_survey(
 
 def calibration_report(survey: chartlines.Survey, results: dict[str, Any]) -> str:
     """Plain-text summary: the jog grid, edge states, the paper sheets
-    (seam bookkeeping only, U20 -- no verdict of their own), every cut in
+    (seam bookkeeping only -- no verdict of their own), every cut in
     the picture, and each cell's verdict/held-out error and every requested
     click."""
     lines: list[str] = []
@@ -997,8 +992,7 @@ def cmd_calibrate_once(
     return results
 
 
-#: `calibrate --watch` polls the server's click revision this often
-#: (plan "Where code runs": "it polls the click revision every 2 s").
+#: `calibrate --watch` polls the server's click revision this often.
 WATCH_POLL_S = 2.0
 
 
@@ -1124,7 +1118,7 @@ def cmd_calibrate_watch(
 
 
 # --------------------------------------------------------------------------
-# build-fit / navaid-gate (Stage 2.5, U15/U19/U20): assembling the runtime
+# build-fit / navaid-gate: assembling the runtime
 # fit itself, and the live gate that decides whether it may go live.
 # --------------------------------------------------------------------------
 
@@ -1139,7 +1133,7 @@ def cmd_calibrate_watch(
 #: numbers with what it measured.
 UNPROVEN_ACCEPT_M = chartfit_solve.GATE_MAX_THRESHOLD_M + 1.0
 
-#: U15: the plan's own figure for the navaid gate's search ring.
+#: The navaid gate's search ring radius.
 NAVAID_GATE_RING_RADIUS_M = 3000.0
 
 
@@ -1159,10 +1153,9 @@ def cmd_build_fit(
     fit_id: str,
     out_path: Path,
 ) -> dict[str, Any]:
-    """Assembles the runtime fit `chartfit.py` itself consumes (Stage
-    2.5, U20) from the server's *current* per-cell results -- the same
-    `cells` field `chartlines.build_results` (Stage 2.4b) already
-    produces and `PUT .../results` already stores, round-tripped back
+    """Assembles the runtime fit `chartfit.py` itself consumes from the
+    server's *current* per-cell results -- the same `cells` field
+    `chartlines.build_results` produces and `PUT .../results` stores, round-tripped back
     through the identical `{a_px, b_px, bow, n}` shape `_curve_json`
     writes (`chartlines.py`) -- never re-surveyed or re-fit here. Each
     cell's own `CellModel`/`verdict` is reconstructed exactly as
@@ -1251,13 +1244,12 @@ def cmd_navaid_gate_push(
     ring_radius_m: float,
     metres_per_px: float,
 ) -> dict[str, Any]:
-    """U15: for every gate-candidate navaid read live from the
+    """For every gate-candidate navaid read live from the
     installed `beacons.lua` (`navaid_beacons.py` -- never a committed
     list), maps its real DCS position through `fit_path`'s candidate
     fit and pushes a search ring centred there, in chart px, into the
     results document's `navaid_gate` field -- never the predicted point
-    itself (root `CLAUDE.md`'s no-omniscience posture applied to this
-    tool: the ring says roughly where to look, the user's own tap says
+    itself (no omniscience: the ring says roughly where to look, the user's own tap says
     what is actually printed there). A navaid the fit does not cover
     (`xz_to_px` returns `None`) is silently left out -- an off-chart
     candidate is not a ring to push, never a guess."""
@@ -1304,11 +1296,9 @@ def render_navaid_gate_svg(
     sheets: list[dict[str, Any]],
 ) -> str:
     """Like `render_residual_svg`, but over the *paper sheets' own
-    outlines* (plan: "an SVG of residual vectors over sheet outlines"),
-    not a generic mosaic-sized square -- each `sheets[]` entry's
-    `outline` (`chartlines.build_results`'s own loops, chart px) drawn
-    as a closed polygon. Never the chart image itself (root
-    `CLAUDE.md`)."""
+    outlines*, not a generic mosaic-sized square -- each `sheets[]`
+    entry's `outline` (`chartlines.build_results`'s own loops, chart px)
+    drawn as a closed polygon. Never the chart image itself."""
     mosaic_px = 32768
     scale = 400.0 / mosaic_px
     canvas = 400
@@ -1379,10 +1369,10 @@ def _sheet_coherence(
     median_threshold_m: float,
     metres_per_px: float,
 ) -> dict[str, dict[str, Any]]:
-    """U19: a sheet whose own navaids read coherently worse than at
-    least one other sheet's -- this sheet individually failing the
-    median bar while some other sheet clears it (`flagged`). U21 adds
-    `shifted`: the sheet's navaids all miss the same way (see
+    """A sheet whose own navaids read coherently worse than at least one
+    other sheet's -- this sheet individually failing the median bar while
+    some other sheet clears it (`flagged`); and `shifted`: the sheet's
+    navaids all miss the same way (see
     `chartfit_solve.sheet_shifts`), which fails the gate. Detection only: this tool
     cannot re-tap for the user, so a flagged sheet is reported for a
     human to look at, never auto-retried."""
@@ -1422,7 +1412,7 @@ def cmd_navaid_gate_report(
     report_out: Path,
     svg_out: Path | None,
 ) -> dict[str, Any]:
-    """U6/U19: reads back every navaid click (`navaidClickFor`'s own
+    """Reads back every navaid click (`navaidClickFor`'s own
     latest-wins rule, server-side: the click store's own `created_at`),
     computes each one's residual against `fit_path`'s candidate fit,
     the per-sheet coherence check (`_sheet_coherence`), and the same
@@ -1507,7 +1497,7 @@ def cmd_navaid_gate_report(
     )
     shifted = sorted(sheet for sheet, c in coherence.items() if c["shifted"])
     if verdict.passed and shifted:
-        # U21: one sheet's navaids all missing the same way fails the gate
+        # One sheet's navaids all missing the same way fails the gate
         # even when the overall numbers clear the coarse bar.
         verdict = replace(
             verdict,
@@ -1559,11 +1549,8 @@ def cmd_navaid_gate_report(
 
 
 # --------------------------------------------------------------------------
-# `fit-points`: Stage 2.6 -- repairs the Stage 5 desk check
-# (`send_test_sheet.py --fit-check`), which reads a points file that
-# nothing has written since U12 moved fits out of the repo and the
-# paper-sheet pipeline replaced the single global/per-sheet points
-# file `solve`/`accept` used.
+# `fit-points`: writes the points file the desk check
+# (`send_test_sheet.py --fit-check`) reads, from a fit.
 # --------------------------------------------------------------------------
 
 
@@ -1625,8 +1612,8 @@ def cmd_fit_points(
     guessed at:
     - every whole-degree lat/lon crossing, converted through
       `dcs_coords` -- this is what directly exercises the per-cell
-      graticule fit, which is where the ~100 m accuracy claim rests
-      (U21), labelled `grid:<lat><N|S>_<lon><E|W>`;
+      graticule fit, which is where the ~100 m accuracy claim rests,
+      labelled `grid:<lat><N|S>_<lon><E|W>`;
     - every navaid-gate beacon, read live from the installed
       `beacons.lua` (`navaid_beacons.py`, never a static list) --
       the same coarse check `navaid-gate` itself runs, labelled
@@ -1639,7 +1626,7 @@ def cmd_fit_points(
     def with_label(record: dict[str, Any]) -> dict[str, Any]:
         """Where `send_test_sheet.py` draws this record's label: the first
         of east/west/north/south, `FIT_CHECK_LABEL_OFFSET_M` away, that
-        the fit covers (RC-B5: a point on the fitted area's own border has
+        the fit covers (a point on the fitted area's own border has
         its default east label off the fit, which refuses the whole
         batch); `no_label` when none is."""
         x, z = record["dcs_x"], record["dcs_z"]
@@ -1770,7 +1757,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "Survey once, then poll --server's click revision every "
             f"{WATCH_POLL_S:g} s and re-push the sheet map with the user's "
-            "seam-toggle overrides on every change (Stage 2.3). Requires --server."
+            "seam-toggle overrides on every change. Requires --server."
         ),
     )
     calibrate.add_argument("--dcs-install", type=Path, required=True)
@@ -1804,13 +1791,13 @@ def _build_parser() -> argparse.ArgumentParser:
     navaid_gate_mode.add_argument(
         "--push",
         action="store_true",
-        help="Push a 3km search ring for every gate-candidate navaid (U15).",
+        help="Push a 3km search ring for every gate-candidate navaid.",
     )
     navaid_gate_mode.add_argument(
         "--report",
         action="store_true",
         help=(
-            "Read back navaid taps, report the gate verdict (U6/U19), and "
+            "Read back navaid taps, report the gate verdict, and "
             "PUT the fit live on a pass."
         ),
     )

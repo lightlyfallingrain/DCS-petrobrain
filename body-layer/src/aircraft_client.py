@@ -2,209 +2,93 @@
 
 Unlike the world-model seam (`perception.geometry`, in-process import), this
 is a real network call -- aircraft-layer/DCS may be a different box than
-body-layer, per `plans/pb1-perception-logger/plan.md`'s framing of the two
-seams. Stdlib only (`urllib.request`), consistent with `aircraft-layer/`'s
-and `world-model/`'s dependency policy.
+body-layer. Stdlib only (`urllib.request`), consistent with
+`aircraft-layer/`'s and `world-model/`'s dependency policy.
 
-`GET /world_objects/latest` (stage 3) and `GET /petrovich_indication/latest`
-(stage 4) are the endpoints `plans/pb1-perception-logger/plan.md` adds to
-the aircraft layer (`aircraft-layer/src/api/server.py`) alongside the
-pre-existing `GET /telemetry/latest` (`aircraft-layer/src/api/server.py`,
-`aircraft-layer/src/schema`). All three return JSON `null` when the
-collector's cache is still empty -- not an error, Export.lua may not have
-connected or DCS may not be running a mission -- and this client passes
-that through as `None` rather than raising.
+**Two failure postures.**
 
-`trigger_petrovich_search`/`get_petrovich_wheel_latest` (BL-6, `plans/
-bl6-commands-inspect-adapt/plan.md`) are this milestone's first
-inbound/write path (`BL-B96` removed the original first, `push_text_line`/
-`POST /text/push`) and its matching read. `trigger_petrovich_search`
-raises `AircraftLayerError` on failure rather than swallowing it, not the
-`get_*` methods' swallow-and-return-`None` posture -- per the plan's explicit
-asymmetry note on `aircraft-layer/src/collector/command_sender.py`: a
-dropped search command is a real
-behavioral gap the caller needs to know about, not an expected "listener
-absent" state. `get_petrovich_wheel_latest` is an ordinary `get_*` read
-(swallows nothing itself, `None` on an empty cache) mirroring
-`get_petrovich_indication_latest`'s shape exactly, just against
-`list_indication(10)`'s wheel-state feed instead of `list_indication(6)`'s
-classification feed.
+- **Reads (`get_*`)** return the aircraft layer's latest cached sample as a
+  shallow `dict` pass-through, or `None` when the collector's cache is
+  still empty -- not an error: Export.lua may not have connected, or DCS
+  may not be running a mission. This client does no joining or
+  interpretation; each feed's one caller resolves the typed decision
+  itself (e.g. `naked_eye_source.py` joins velocity/LOS/firing per
+  `unit_name`, `belief.ptt_hold.PttHoldGate` resolves PTT hold/debounce,
+  `body.py`'s `_check_for_new_mission` compares mission-start `sequence`
+  values, `belief.ai_pilot_wheel`/`belief.flight_control`/
+  `belief.flight_authority` resolve their own status feeds).
+- **Writes and commands (`trigger_petrovich_search`, `post_*`, `write_*`,
+  `set_watch_args`)** raise `AircraftLayerError` on failure rather than
+  swallowing it: a dropped command is a real behavioural gap the caller
+  needs to know about (a search not started, a 9K113 switch silently not
+  thrown, a look-direction cone gone stale, an expected-area check stuck),
+  not an expected "listener absent" state. Every write is a pure
+  pass-through with **no validation and no allow-list** of its own -- the
+  one module above this client that knows what the values mean (e.g.
+  `belief.sight_effector` for device/cmd numbers) validates them.
 
-`get_unit_velocity_latest` (`plans/movement-detection/plan.md`) is this
-seam's `GET /unit_velocity/latest` counterpart to `get_world_objects_latest`
-above -- same "not an error" empty-cache posture, same `dict[str, Any]`
-shallow pass-through (`aircraft-layer/src/schema/unit_velocity.py`'s
-`UnitVelocitySnapshot.to_dict`). `naked_eye_source.py` is the one caller,
-resolving the per-`unit_name` join against a world-objects snapshot itself
--- this client does no joining or interpretation, mirroring every other
-`get_*` method here.
+**Exceptions to the read posture.**
 
-`get_line_of_sight_latest`/`get_ptt_state_latest` (`body-layer/ROADMAP/BL-B133.md`) is this seam's
-`GET /ptt/state` counterpart to `get_spu8_state_latest` -- same "not an
-error" empty-cache posture: `None` until the trigger first moves at all
-this collector process's lifetime. `belief.ptt_hold.PttHoldGate` is the
-one caller, resolving the typed hold/debounce/staleness decision itself
--- this client does no interpretation, same division of labour every
-other `get_*` method here already has.
+- `get_firing_latest` never returns `None`: the aircraft layer's response
+  is never JSON `null` (`EmitterTracker.snapshot()`'s own docstring: there
+  is no "cache empty" state distinct from "nothing is firing right now").
+  It still raises `AircraftLayerError` on a transport/parse failure. Its
+  `"mission_clock"` key (`{"abs_time_s", "year", "month", "day"}` or
+  `null`) and `"own_weapons"` key pass through unparsed.
+- `read_args` (`POST /query/read_args`) is **synchronous** -- it blocks
+  until the aircraft layer's own `ArgReadBroker` round-trips a one-shot
+  read through `Export.lua` (or the request times out), unlike every other
+  method here, which either returns immediately from a cache or
+  fires-and-forgets a command. It raises `AircraftLayerError` on any
+  failure (non-200, including the aircraft layer's own `504`/`503`), **and
+  re-validates the response body before returning it**: every value must
+  be a finite, non-bool number, every key a decimal string in 0..4095 that
+  is one of the args actually *requested*, and the whole map at most 64
+  entries -- the HTTP response is still a trust boundary (a compromised
+  aircraft-layer/collector dependency, or a plain bug in the forwarding
+  path), and a NaN must never reach `belief.effector_engine`'s own
+  `_matches` (`abs(NaN - t) < g` is `False`, which would read as "differs"
+  and write).
+- `get_mission_file` (`GET /mission_start/miz?key=<key>`) returns raw
+  bytes, not JSON, and is the one method whose caller
+  (`belief.mission_reading_client.MissionInterpreterClient`, on its own
+  background thread, never the poll thread) needs the collector's two
+  non-generic failure reasons: `404` (nothing cached yet) and `409` (a
+  newer mission-start event has already replaced the cache). Both are
+  distinct exceptions, not the ordinary `AircraftLayerError`, because the
+  caller's own retry/give-up logic needs to tell them apart from a plain
+  transport failure. This client enforces its own size cap on the
+  response body as it streams it (the HTTP response is a trust boundary
+  regardless of what `Content-Length` claims), independent of whatever cap
+  the collector itself applies.
 
-`post_look_direction` (`plans/dcs-driven-los/
-plan.md`, X-B29) are this seam's `GET /line_of_sight/latest` and
-`POST /command/look_direction` counterparts. `get_line_of_sight_latest`
-follows `get_unit_velocity_latest`'s exact "not an error" empty-cache
-posture; `naked_eye_source.py` resolves the per-`unit_name` join itself,
-same split of responsibility as the velocity feed. `post_look_direction`
-follows `trigger_petrovich_search`'s raise-on-failure posture, not the
-`get_*` methods' swallow-and-return-`None` one -- a dropped look-direction
-push is a real coverage gap (the query cone can go stale, plan SS9c), not
-an opaque display string to swallow.
+**Cockpit-arg readback** has two paths: `get_watched_args_latest` (`GET
+/watched_args/latest`), the **continuous** feed -- a small
+`polled.toml`-driven arg set `Export.lua` polls at its own export tick and
+sends only on change, installed by `set_watch_args` (`POST
+/command/watch_args`) -- and `read_args` above, the one-shot read.
 
-`get_mission_start_latest` (`plans/bl15-mission-start/plan.md`, BL-15
-Stage 1) is this seam's `GET /mission_start/latest` counterpart to
-`get_line_of_sight_latest` above -- same "not an error" empty-cache
-posture (no `onSimulationStart` has fired yet this collector process's
-lifetime, the ordinary state before a mission ever loads). `body.py`'s
-`_check_for_new_mission` is the one caller, comparing the returned
-`sequence` against the last one it saw to detect a genuine mission
-(re)start -- this client does no comparison or interpretation itself, same
-split of responsibility as every other `get_*` method here.
+**Feeds and channels with non-obvious contracts.**
 
-`get_firing_latest` (`plans/emitter-visibility/plan.md` Stage B, `AC-B8`)
-is this seam's `GET /firing/latest` counterpart to `get_line_of_sight_
-latest` above, with one difference: the aircraft layer's own response is
-never JSON `null` (`EmitterTracker.snapshot()`'s own docstring: there is
-no "cache empty" state distinct from "nothing is firing right now"), so
-this method's return type carries no `None` case for that reason -- it
-still raises `AircraftLayerError` on a genuine transport/parse failure
-(an aircraft-layer instance predating `AC-B8` has no such route at all,
-same as every other `get_*` on an unreachable endpoint). `naked_eye_
-source.py` resolves the per-`unit_name` join itself, same split of
-responsibility as the velocity and LOS feeds. The response dict also
-carries a `"mission_clock"` key (`BL-B124`, amendment 2026-11-25) --
-`{"abs_time_s", "year", "month", "day"}` or `null` -- this client makes
-no attempt to parse it; a future caller reads it straight out of the
-returned dict, same shallow pass-through posture as every other field
-here.
-
-`write_cockpit_switch` (`plans/9k113-effectors/plan.md`, BL-B66 Stage 1)
-is this seam's write side for the generic cockpit-switch channel. It
-follows `trigger_petrovich_search`'s raise-on-failure
-posture, not the `get_*` methods' swallow-and-return-`None` one -- a
-dropped cockpit-switch write is a real behavioral gap (a 9K113 power-up
-switch silently not thrown), not a state to swallow. It
-takes a raw `device`/`cmd`/`value` triple and performs **no validation
-and no allow-list check** of its own -- `belief.sight_effector` is the
-one module above this client that knows which device/cmd numbers mean
-what; this client is a pure pass-through, same division of labour
-`post_look_direction` already has for its own two already-validated
-integers. **Its matching readback, `get_cockpit_switch_state_latest`, is
-removed** (`plans/effector-sequences/plan.md` Stage 4, decided "remove")
--- see `get_watched_args_latest`/`read_args` below, this seam's two
-replacement read paths.
-
-`get_watched_args_latest`/`set_watch_args`/`read_args` (`plans/
-effector-sequences/plan.md` Stage 4, "readback by need" option B) are
-this seam's two cockpit-arg readback paths, replacing `get_cockpit_
-switch_state_latest` above.
-
-- `get_watched_args_latest` is an ordinary `get_*` read (`GET
-  /watched_args/latest`, swallows nothing itself, `None` on an empty
-  cache) mirroring `get_petrovich_wheel_latest`'s shape exactly -- the
-  **continuous** feed, a small `polled.toml`-driven arg set `Export.lua`
-  polls at its own export tick (the same cadence as the telemetry line)
-  and sends only on change.
-- `set_watch_args` (`POST /command/watch_args`) follows `write_cockpit_
-  switch`'s raise-on-failure posture -- installing the wrong watched
-  set, or failing to install one at all, is a real behavioral gap
-  (`sight_ready`/`home_phase` silently never updating), not an opaque
-  display string to swallow.
-- `read_args` (`POST /query/read_args`) is this seam's first
-  **synchronous** call -- it blocks until the aircraft layer's own
-  `ArgReadBroker` round-trips a one-shot read through `Export.lua` (or
-  the request times out), unlike every other method here, which either
-  returns immediately from a cache or fires-and-forgets a command. Also
-  raises `AircraftLayerError` on any failure (non-200, including the
-  aircraft layer's own `504`/`503`), **and re-validates the response
-  body before returning it** (security plan review required change 1,
-  `plans/effector-sequences/security-stage4-plan.md`): every value must
-  be a finite, non-bool number, every key a decimal string in 0..4095
-  that is one of the args actually *requested*, and the whole map at
-  most 64 entries -- the HTTP response is still a trust boundary (a
-  compromised aircraft-layer/collector dependency, or a plain bug in the
-  forwarding path), and a NaN must never reach `belief.effector_engine`'s
-  own `_matches` (`abs(NaN - t) < g` is `False`, which would read as
-  "differs" and write).
-
-`write_sight_target` (`plans/9k113-sight-pointing/plan.md`, BL-B80) is a
-third, narrower write op on the same `POST /command/*` family -- a
-persistent **world** goal direction/rate Export.lua's own per-frame servo
-rate-limits toward, not a one-shot `cockpit_switch` write. Same
-raise-on-failure posture as `write_cockpit_switch`, same "no validation,
-this client is a pure pass-through" division. **v2 (re-plan) drops the
-degree<->raw conversion entirely** -- the wire carries degrees directly,
-and `Export.lua`'s own servo converts internally; `belief.sight_effector.
-write_sight_target` is still the one caller above this client, just a
-pure pass-through now rather than a conversion site.
-
-`get_spu8_state_latest` (`plans/effector-sequences/plan.md` D6, BL-B90
-Stage 2) is this seam's `GET /spu8/state` counterpart to `get_cockpit_
-switch_state_latest` -- same "not an error" empty-cache posture. Its one
-caller is `CrewConsole.drain_config_error` via `body.py`'s poll loop,
-reading `gate_open` to decide whether the intercom is up before speaking
-the one-shot "bad sequence file" error line (D6: *"once the intercom is
-up"*).
-
-`get_sight_servo_latest` is this seam's read side for the same feed --
-`Export.lua`'s per-frame DCS-slave servo status (mode, setpoint, the
-mark-derived body direction when valid, error, stall flag), a *second*
-feed from `/cockpit_switch/latest` (that one is change-gated; this one
-changes every frame under the per-frame value-change mechanism, a
-different rate class -- see the plan's Affected Files "Departure,
-stated").
-
-`get_payload_latest` (`[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md` Stage
-4) is this seam's `GET /payload/latest` counterpart to `get_watched_args_
-latest` -- same "not an error" empty-cache posture: an ordinary `get_*`
-read, swallows nothing itself, `None` on an empty cache. The ownship
-loadout (`LoGetPayloadInfo()` + `LoGetNameByType()`, read at the aircraft
-layer's own export tick, sent only on change). Station selection, family
-identification, and the "count dropped without a launch" inference are
-`belief.atgm_run`'s job (Stage 3/5 of the plan), not this client's -- same
-division of labour every other `get_*` method here already has.
-
-`get_ai_pilot_wheel_latest` (`plans/flight-control/plan.md`, BL-16 mode 2,
-Stage P1) is this seam's `GET /ai_pilot_wheel/latest` counterpart to
-`get_sight_servo_latest` -- same "not an error" empty-cache posture.
-`Export.lua`'s own per-frame AI-pilot-wheel status (parked state, the
-flattened overlay readback, the last press issued); `belief.ai_pilot_
-wheel.advance_parked_flight_state` is the one caller.
-
-`write_ai_pilot_goal` (Stage P2a/P2b, "Stage P2 ready to build") is this
-seam's write side for the goal channel -- `POST /command/ai_pilot_goal`,
-following `write_sight_target`'s exact raise-on-failure, pure-pass-through
-posture.
-
-`write_reset` (BL-16 sortie 2026-11-20, `docs/acceptance/
-2026-11-20-sortie-feedback.md`) is this seam's write side for body-
-layer's own process-start reset -- `POST /command/reset`, same raise-
-on-failure, pure-pass-through posture as `write_flight_control`/`write_
-ai_pilot_goal`. `body.py`'s own poll loop is the one caller, deciding
-when to (re)send it and when it has been confirmed; this client does no
-retry or confirmation logic of its own.
-
-`get_mission_file` (`plans/bl15-mission-start/plan-stage2.md` Stage 4) is
-this seam's `GET /mission_start/miz?key=<key>` counterpart -- the one
-read here that returns raw bytes, not JSON, and the one method whose
-caller (`belief.mission_reading_client.MissionInterpreterClient`, on its
-own background thread, never the poll thread) genuinely needs the two
-non-generic failure reasons the collector's route defines: `404` (nothing
-cached yet) and `409` (a newer mission-start event has already replaced
-the cache -- the staleness guard the plan's Stage 4 describes). Both are
-distinct exceptions, not the ordinary `AircraftLayerError`, because the
-caller's own retry/give-up logic needs to tell them apart from a plain
-transport failure. This client enforces its own size cap on the response
-body as it streams it (mirroring `read_args`'s re-validation posture --
-the HTTP response is a trust boundary regardless of what `Content-Length`
-claims), independent of whatever cap the collector itself applies."""
+- `get_sight_servo_latest`: `Export.lua`'s per-frame DCS-slave servo
+  status (mode, setpoint, the mark-derived body direction when valid,
+  error, stall flag) -- a separate feed from `/cockpit_switch/latest`
+  because it changes every frame, a different rate class from the
+  change-gated one.
+- `write_sight_target`: a persistent **world** goal direction/rate
+  Export.lua's own per-frame servo rate-limits toward, not a one-shot
+  `cockpit_switch` write. The wire carries degrees; `Export.lua`'s servo
+  converts internally.
+- `get_spu8_state_latest`: read by `CrewConsole.drain_config_error` via
+  `body.py`'s poll loop, which uses `gate_open` to wait until the intercom
+  is up before speaking the one-shot "bad sequence file" error line.
+- `get_payload_latest`: the ownship loadout (`LoGetPayloadInfo()` +
+  `LoGetNameByType()`, sent only on change). Station selection, family
+  identification and the "count dropped without a launch" inference are
+  `belief.atgm_run`'s job.
+- `write_reset` (`POST /command/reset`): body-layer's own process-start
+  reset. `body.py`'s poll loop decides when to (re)send it and when it is
+  confirmed; this client does no retry or confirmation logic of its own."""
 
 from __future__ import annotations
 
@@ -221,9 +105,8 @@ from typing import Any, Literal
 _DEFAULT_TIMEOUT_S = 2.0
 
 #: `get_mission_file`'s own size cap -- the collector's response is a
-#: trust boundary independent of its own 100 MB cap (`plans/
-#: bl15-mission-start/plan-stage2.md` Stage 4, "a first cut, 6x the one
-#: measured sample"); this client enforces the same figure rather than
+#: trust boundary independent of its own 100 MB cap (a first cut, 6x the
+#: one measured sample); this client enforces the same figure rather than
 #: trusting `Content-Length` or streaming without bound.
 _MISSION_FILE_MAX_BYTES = 100 * 1024 * 1024
 
@@ -240,8 +123,7 @@ class AircraftLayerError(RuntimeError):
 
 class MissionFileNotFound(AircraftLayerError):
     """`GET /mission_start/miz` returned `404` -- no mission file is
-    cached for any key yet (`plans/bl15-mission-start/plan-stage2.md`
-    Stage 4)."""
+    cached for any key yet."""
 
 
 class MissionFileStale(AircraftLayerError):
@@ -311,7 +193,7 @@ class AircraftLayerClient:
         as a dict (see `aircraft-layer/src/schema/unit_velocity.py`'s
         `UnitVelocitySnapshot.to_dict`), or `None` if nothing has been
         received yet -- same "not an error" posture as `get_world_objects_
-        latest` (`plans/movement-detection/plan.md`)."""
+        latest`."""
         result = self._get_json("/unit_velocity/latest")
         if result is None:
             return None
@@ -326,7 +208,7 @@ class AircraftLayerClient:
         `LineOfSightSnapshot` as a dict (see `aircraft-layer/src/schema/
         line_of_sight.py`'s `LineOfSightSnapshot.to_dict`), or `None` if
         nothing has been received yet -- same "not an error" posture as
-        `get_unit_velocity_latest` (`plans/dcs-driven-los/plan.md`)."""
+        `get_unit_velocity_latest`."""
         result = self._get_json("/line_of_sight/latest")
         if result is None:
             return None
@@ -341,11 +223,10 @@ class AircraftLayerClient:
         `MissionStartEvent` as a dict (see `aircraft-layer/src/schema/
         mission_start.py`'s `MissionStartEvent.to_dict`, i.e.
         `{"sequence", "qnh", "atmosphere_type", "theatre",
-        "received_wall_clock_s"}` -- `qnh`/`atmosphere_type` added by
-        `[[BL-B118]]`), or `None` if
+        "received_wall_clock_s"}`), or `None` if
         no `onSimulationStart` has fired yet this collector process's
         lifetime -- same "not an error" posture as `get_line_of_sight_
-        latest` (`plans/bl15-mission-start/plan.md`)."""
+        latest`."""
         result = self._get_json("/mission_start/latest")
         if result is None:
             return None
@@ -359,8 +240,7 @@ class AircraftLayerClient:
         """`GET /firing/latest` -> the most recent `EmitterTracker.
         snapshot()` as a dict (`{"dcs_model_time_s", "received_wall_
         clock_s", "active", "mission_clock", "own_weapons"}` --
-        `"own_weapons"` added by `[[BL-B67]]` Stage 5, see
-        `aircraft-layer/src/collector/firing_receiver.py`'s
+        `"own_weapons"` is `aircraft-layer/src/collector/firing_receiver.py`'s
         `OwnWeaponLedger.snapshot`). Never `None` -- see the module
         docstring."""
         result = self._get_json("/firing/latest")
@@ -375,8 +255,7 @@ class AircraftLayerClient:
         as a dict (see `aircraft-layer/src/schema/watched_args.py`'s
         `WatchedArgsState.to_api_dict`, i.e. `{"t", "received_wall_clock_s",
         "watch_id", "args"}`), or `None` if nothing has been received yet
-        -- the continuous readback feed (`plans/effector-sequences/plan.md`
-        Stage 4)."""
+        -- the continuous readback feed."""
         result = self._get_json("/watched_args/latest")
         if result is None:
             return None
@@ -388,8 +267,7 @@ class AircraftLayerClient:
 
     def set_watch_args(self, watch_id: str, args: list[int]) -> None:
         """`POST /command/watch_args` -> installs the set of args the
-        continuous feed above should watch (`plans/effector-sequences/
-        plan.md` Stage 4). Raises `AircraftLayerError` on any failure,
+        continuous feed above should watch. Raises `AircraftLayerError` on any failure,
         mirroring `write_cockpit_switch` -- see the module docstring for
         why."""
         self._post_json(
@@ -399,7 +277,7 @@ class AircraftLayerClient:
 
     def read_args(self, args: list[int]) -> dict[str, float]:
         """`POST /query/read_args` -> a synchronous one-shot read of
-        `args` (`plans/effector-sequences/plan.md` Stage 4, S4.2). Blocks
+        `args`. Blocks
         until the aircraft layer's own `ArgReadBroker` round-trips the
         read through `Export.lua`, or raises `AircraftLayerError` on any
         failure (non-200, including the aircraft layer's own `504` on a
@@ -444,8 +322,7 @@ class AircraftLayerClient:
         `Spu8Sample.to_api_dict`, i.e. `{"t", "received_wall_clock_s",
         "net1", "ics_power", "vol", "net1_on", "ics_power_on",
         "gate_open"}`), or `None` if nothing has been received yet --
-        same "not an error" posture as `get_watched_args_latest`
-        (`plans/effector-sequences/plan.md` D6)."""
+        same "not an error" posture as `get_watched_args_latest`."""
         result = self._get_json("/spu8/state")
         if result is None:
             return None
@@ -463,7 +340,7 @@ class AircraftLayerClient:
         already gated by the SPU-8 switches, server-side), or `None` if
         the trigger has not moved at all this collector process's
         lifetime -- same "not an error" posture as `get_spu8_state_
-        latest` (`body-layer/ROADMAP/BL-B133.md`)."""
+        latest`."""
         result = self._get_json("/ptt/state")
         if result is None:
             return None
@@ -476,7 +353,7 @@ class AircraftLayerClient:
     def write_cockpit_switch(self, device: int, cmd: int, value: float) -> None:
         """`POST /command/cockpit_switch` -> writes any clickable cockpit
         control (`aircraft-layer/src/collector/command_sender.py`'s
-        `CommandSender.send_cockpit_switch`, BL-B66 Stage 1). Raises
+        `CommandSender.send_cockpit_switch`). Raises
         `AircraftLayerError` on any failure, mirroring
         `trigger_petrovich_search` -- see the module docstring for why."""
         self._post_json(
@@ -496,8 +373,7 @@ class AircraftLayerClient:
         head's current world goal direction, rate, and the sim time it
         was computed at, to `Export.lua`'s per-frame servo
         (`aircraft-layer/src/collector/command_sender.py`'s
-        `CommandSender.send_sight_target`, `plans/9k113-sight-pointing/
-        plan.md`, BL-B80 v2). Raises `AircraftLayerError` on any failure,
+        `CommandSender.send_sight_target`). Raises `AircraftLayerError` on any failure,
         mirroring `write_cockpit_switch` -- see the module docstring for
         why."""
         self._post_json(
@@ -515,9 +391,8 @@ class AircraftLayerClient:
         """`GET /sight_servo/latest` -> the most recent DCS-slave servo
         status (see `aircraft-layer/src/schema/sight_servo.py`'s
         `SightServoState.to_api_dict`), or `None` if nothing has been
-        received yet -- same "not an error" posture as `get_cockpit_
-        switch_state_latest` (`plans/9k113-sight-pointing/plan.md`,
-        BL-B80 v2)."""
+        received yet -- the "not an error" posture of every `get_*`
+        here."""
         result = self._get_json("/sight_servo/latest")
         if result is None:
             return None
@@ -533,7 +408,7 @@ class AircraftLayerClient:
         to_api_dict`, i.e. `{"t", "received_wall_clock_s",
         "current_station", "stations"}`), or `None` if nothing has been
         received yet -- same "not an error" posture as `get_sight_servo_
-        latest` (`[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md` Stage 4)."""
+        latest`."""
         result = self._get_json("/payload/latest")
         if result is None:
             return None
@@ -548,8 +423,7 @@ class AircraftLayerClient:
         status (see `aircraft-layer/src/schema/ai_pilot_wheel.py`'s
         `AiPilotWheelState.to_api_dict`), or `None` if nothing has been
         received yet -- same "not an error" posture as `get_sight_servo_
-        latest` (`plans/flight-control/plan.md`, BL-16 mode 2, Stage P1).
-        `belief.ai_pilot_wheel.advance_parked_flight_state` is the one
+        latest`. `belief.ai_pilot_wheel.advance_parked_flight_state` is the one
         caller, resolving the typed `ParkedFlightState` itself -- this
         client does no interpretation, same division of labour every
         other `get_*` method here already has."""
@@ -582,10 +456,8 @@ class AircraftLayerClient:
         cbtm_seq: int | None = None,
         wake: bool = False,
     ) -> None:
-        """`POST /command/ai_pilot_goal` -> sends BL-16 mode 2's goal
-        channel message (`plans/flight-control/plan.md`, "Stage P2 ready
-        to build", "The goal channel -- wire shape") to `Export.lua`'s
-        per-frame nudge loop (`aircraft-layer/src/collector/command_
+        """`POST /command/ai_pilot_goal` -> sends mode 2's goal channel
+        message to `Export.lua`'s per-frame nudge loop (`aircraft-layer/src/collector/command_
         sender.py`'s `CommandSender.send_ai_pilot_goal`). Raises
         `AircraftLayerError` on any failure, mirroring `write_sight_
         target`/`write_cockpit_switch` -- see the module docstring for
@@ -594,29 +466,26 @@ class AircraftLayerClient:
         client is a pure pass-through, same division of labour every
         other `write_*` method here already has.
 
-        `hvrt_step` is a one-shot trigger (Stage P2b's own task list,
-        not the plan's "wire shape" section -- see `CommandSender.send_
+        `hvrt_step` is a one-shot trigger (see `CommandSender.send_
         ai_pilot_goal`'s own docstring), so `body.py`'s own call site
         must bump `goal_seq` on every call that carries one, even if
         nothing else changed -- `Export.lua` acts on it exactly once per
         distinct `goal_seq`.
 
-        `cbtm_action`/`cbtm_seq` are Stage P3+P4's own sibling one-shot
-        fields (plan, "Revised 2026-11-18 -- Stages P3+P4 ready to
-        build", "The CBTM one-shot wire channel") -- same message, this
-        channel's own distinct sequence space, same "act once per
+        `cbtm_action`/`cbtm_seq` are sibling one-shot fields for the CBTM
+        channel -- same message, its own distinct sequence space, same "act once per
         distinct seq" contract as `hvrt_step`.
 
-        `wake` (`[[BL-B139]]`, `docs/acceptance/2026-11-27-mode2-recovery-
-        feedback.md`) marks the message as a recovery-from-align-for-
+        `wake` (`docs/acceptance/2026-11-27-mode2-recovery-feedback.md`)
+        marks the message as a recovery-from-align-for-
         launch goal: ED's AI pilot only reacts to a *change* of its
         displayed set altitude/speed, so a recovery target that already
         equals what the overlay shows would otherwise settle with zero
         presses and never wake the AI up. `body._apply_ai_pilot_wheel_goal`
         is the one caller that ever passes `True` -- exactly while
         `ParkedFlightState.align_phase == "recovering"` -- so an ordinary
-        voice goal that happens to match the held value keeps its existing
-        no-op-when-already-there behaviour. `Export.lua`'s own goal ticks
+        voice goal that happens to match the held value stays a
+        no-op when already there. `Export.lua`'s own goal ticks
         are what actually decide and bound the one-step kick; this client
         only carries the flag."""
         self._post_json(
@@ -641,8 +510,7 @@ class AircraftLayerClient:
         status (see `aircraft-layer/src/schema/flight_control.py`'s
         `FlightControlState.to_api_dict`), or `None` if nothing has been
         received yet -- same "not an error" posture as `get_ai_pilot_
-        wheel_latest` (`plans/flight-control/plan.md`, "Revised
-        2026-11-18", BL-16 mode 1, Stage M1). `belief.flight_control.
+        wheel_latest`. `belief.flight_control.
         advance_flight_control_state` is the one caller, resolving the
         typed `FlightControlState` itself -- this client does no
         interpretation, same division of labour every other `get_*`
@@ -662,8 +530,7 @@ class AircraftLayerClient:
         desired/mode-authority status (see `aircraft-layer/src/schema/
         flight_desired.py`'s `FlightDesiredState.to_api_dict`), or
         `None` if nothing has been received yet -- same "not an error"
-        posture as `get_flight_control_latest` (`plans/
-        flight-desired-state/plan.md`, BL-16 Stages 1-2). `belief.
+        posture as `get_flight_control_latest`. `belief.
         flight_authority.advance_flight_authority` is the one caller;
         this client does no interpretation."""
         result = self._get_json("/flight_desired/latest")
@@ -679,17 +546,14 @@ class AircraftLayerClient:
     def write_flight_lease(
         self, epoch: int, limits: dict[str, float], terrain: str = ""
     ) -> None:
-        """`POST /command/flight_lease` -> BL-16 Stage 2's own unnumbered
-        lease (`plans/flight-desired-state/plan.md`, refinement 3) --
-        replaces the old `write_flight_control(..., "arm", ...)` send.
+        """`POST /command/flight_lease` -> the unnumbered flight lease.
         Sent every poll while the aircraft layer is up (`body.py`'s own
         `_apply_flight_control`), so `Export.lua` can self-arm on a park
-        edge without body-layer ever stating the mode. `terrain` (BL-16
-        M3, `plans/flight-lift-vector/plan.md`, section E) is the newest
+        edge without body-layer ever stating the mode. `terrain` is the newest
         answered grid, `belief.terrain_ahead.build_terrain_relay`'s own
         encoding, or `""` ("nothing to relay this poll"). Raises
-        `AircraftLayerError` on any failure, mirroring `write_flight_
-        control` -- see the module docstring for why."""
+        `AircraftLayerError` on any failure -- see the module docstring
+        for why."""
         self._post_json(
             "/command/flight_lease",
             {"epoch": epoch, "limits": limits, "terrain": terrain},
@@ -703,10 +567,8 @@ class AircraftLayerClient:
         kind: str,
         fields: dict[str, object],
     ) -> None:
-        """`POST /command/flight` -> BL-16 Stage 3's one numbered
-        channel (`plans/flight-desired-state/plan.md`, section 5),
-        replacing `write_flight_control` entirely (the `flight_control`
-        op is retired). Raises `AircraftLayerError` on any failure,
+        """`POST /command/flight` -> the one numbered flight channel.
+        Raises `AircraftLayerError` on any failure,
         mirroring `write_ai_pilot_goal`/`write_sight_target` -- see the
         module docstring for why. `belief.flight_authority`'s request
         queue/`body.py`'s `_apply_flight_requests` decide *when* to call
@@ -715,8 +577,8 @@ class AircraftLayerClient:
 
         **This call's own success means only "sent", never "accepted"**
         -- whether `Export.lua` actually applied the request rides the
-        next `GET /flight_desired/latest` poll's own `fd_acks` ring
-        (plan, section 3a), which the caller matches separately."""
+        next `GET /flight_desired/latest` poll's own `fd_acks` ring,
+        which the caller matches separately."""
         body: dict[str, object] = {
             "epoch": epoch,
             "seq": seq,
@@ -728,15 +590,13 @@ class AircraftLayerClient:
 
     def write_reset(self, epoch: int) -> None:
         """`POST /command/reset` -> body-layer's own process-start reset
-        (BL-16 sortie 2026-11-20, `docs/acceptance/
-        2026-11-20-sortie-feedback.md`, `plans/flight-control/debug.md`):
-        `Export.lua`'s `commands.lua` dispatches it to every seq-carrying
-        channel's own `reset(epoch)` (today: `flight_control`/`ai_pilot_
+        (`docs/acceptance/2026-11-20-sortie-feedback.md`): `Export.lua`'s `commands.lua` dispatches it to every seq-carrying
+        channel's own `reset(epoch)` (`flight_control`/`ai_pilot_
         wheel`), each of which echoes `epoch` back on its own status line
         (`fc_reset_epoch`/`apw_reset_epoch`) so `body.py`'s own poll loop
         can confirm it landed before sending anything that carries a
         `seq`. Raises `AircraftLayerError` on any failure, mirroring
-        `write_flight_control`/`write_ai_pilot_goal` -- a dropped reset
+        `write_ai_pilot_goal` -- a dropped reset
         is exactly the "keep retrying" signal the caller's own bounded
         resend loop needs, not a state to swallow."""
         self._post_json("/command/reset", {"epoch": epoch})
@@ -744,7 +604,7 @@ class AircraftLayerClient:
     def post_look_direction(self, hour: int, fov_half_deg: int) -> None:
         """`POST /command/look_direction` -> pushes the currently-commanded
         look-direction wedge (`aircraft-layer/src/collector/command_sender.
-        LookDirectionSender`, `plans/dcs-driven-los/plan.md` SS9). Raises
+        LookDirectionSender`). Raises
         `AircraftLayerError` on any failure -- see the module docstring for
         why this call, unlike the `get_*` methods above, does not swallow
         failure."""
@@ -756,8 +616,8 @@ class AircraftLayerClient:
     def post_probe_points(self, seq: int, points: Sequence[tuple[int, int]]) -> None:
         """`POST /command/probe_points` -> pushes the currently-open
         expected-area check(s)' own probe points (`aircraft-layer/src/
-        collector/command_sender.LookDirectionSender.send_probe_points`,
-        `plans/expected-area-look/plan.md` Stage 1). `belief.expected_area`
+        collector/command_sender.LookDirectionSender.send_probe_points`).
+        `belief.expected_area`
         is the one caller; `points=[]` clears (the Hook's own "N = 0
         clears" contract). Same raise-on-failure posture as `post_look_
         direction` above -- a dropped probe push leaves an open check
@@ -771,9 +631,8 @@ class AircraftLayerClient:
     def post_terrain_points(self, seq: int, points: Sequence[tuple[int, int]]) -> None:
         """`POST /command/terrain_points` -> pushes the current poll's
         terrain grid (`aircraft-layer/src/collector/command_sender.
-        LookDirectionSender.send_terrain_points`, BL-16 M3, `plans/
-        flight-lift-vector/plan.md`, section E -- "a sibling op on the
-        same mechanism" as `post_probe_points` above). `belief.body`
+        LookDirectionSender.send_terrain_points`, a sibling op on the
+        same mechanism as `post_probe_points` above). `belief.body`
         (via `belief.terrain_ahead.compose_terrain_grid`) is the one
         caller, every poll. Same raise-on-failure posture as `post_
         probe_points` -- a dropped push leaves the law without a fresh
@@ -803,8 +662,8 @@ class AircraftLayerClient:
 
     def trigger_petrovich_search(self, mode: Literal["forward", "boresight"]) -> None:
         """`POST /command/petrovich_search` -> drives Petrovich's AI Wheel
-        to start a search (`aircraft-layer/src/collector/command_sender.py`,
-        BL-6): `"forward"` for `SRCH FWD` (long press), `"boresight"` for
+        to start a search (`aircraft-layer/src/collector/command_sender.py`):
+        `"forward"` for `SRCH FWD` (long press), `"boresight"` for
         `SRCH BRST` (short press). Raises `AircraftLayerError` on any
         failure -- **not** the `get_*` methods'
         swallow-and-return-`None` posture, since a dropped search command is
@@ -814,8 +673,7 @@ class AircraftLayerClient:
 
     def get_mission_file(self, key: str) -> bytes:
         """`GET /mission_start/miz?key=<key>` -> the cached temp-copy
-        `.miz` bytes for `key` (aircraft-layer Stage 4, `plans/
-        bl15-mission-start/plan-stage2.md`). Raises `MissionFileNotFound`
+        `.miz` bytes for `key`. Raises `MissionFileNotFound`
         on a `404` (nothing cached), `MissionFileStale` on a `409` (a
         newer mission-start event already replaced the cache), or plain
         `AircraftLayerError` on any other transport failure -- see the

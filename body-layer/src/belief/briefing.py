@@ -1,5 +1,4 @@
-"""`BriefingState`/`advance_briefing_state` -- `plans/bl15-mission-start/
-plan-stage2.md` Stages 5-6. The single construction site (besides the
+"""`BriefingState`/`advance_briefing_state` -- the single construction site (besides the
 runner-field default, `body.ConsolePerceptionRunner.briefing_state`) for
 `BriefingState`, and the one place the "when" of this behaviour lives
 (root `CLAUDE.md`, "Behaviour as actions and params"): what mission key is
@@ -26,29 +25,29 @@ whether an old run needs cancelling -- from that captured value, never
 from the field the reset already wiped.
 
 **Two result kinds flow in, from two different MI responses, because
-they carry different guarantees.** A `RouteResultInput` (Stage 1's
-model-free route read, `PUT /missions/{key}` or its `route`/`start_kind`
-pair inside `GET /readings/{key}`) carries plain, untagged `x`/`y` and no
-theatre at all -- it is enough to classify cold/hot/air and to give
-`BL-B143` a route, but not enough to trust across a theatre mismatch,
+they carry different guarantees.** A `RouteResultInput` (the model-free
+route read, `PUT /missions/{key}` or its `route`/`start_kind` pair inside
+`GET /readings/{key}`) carries plain, untagged `x`/`y` and no theatre at
+all -- it is enough to classify cold/hot/air and to supply a route, but
+not enough to trust across a theatre mismatch,
 since it carries no theatre to check. A `StatusResultInput` carrying a
 `"done"` state's `reading` is the full compact `RuntimeMissionUnderstanding`
 (`belief.mission_phase.load_mission_understanding_data`), Tagged
 throughout, including a real `theatre` -- checked against the
 DCS-reported theatre this module already holds (`state.theatre`, set at
-the mission-start event, DCS authoritative) before it is ever trusted
-(plan's "What 'the reading' is in body-layer"). A route result's
+the mission-start event, DCS authoritative) before it is ever trusted.
+A route result's
 `place_name` is always `None` (MI's own model-free read never calls the
 world model) -- carried straight into `mission_phase.CompactRoutePoint`
 with a synthesized `epistemic_status="FACT"` (it is a deterministic parse
 of the mission file, no judgement involved) and
 `basis=("mission-interpreter:route_read",)`, so `BriefingState.
 mission_reading.route` is the *same* type (`mission_phase.
-CompactRoutePoint`) whichever result produced it -- `body-layer/
-ROADMAP/BL-B143.md`'s already-in-place consumer reads one shape, not two.
+CompactRoutePoint`) whichever result produced it -- its consumers read
+one shape, not two.
 
-**The construction-site discipline** (plan's "Co-moving Fields" section,
-the `ParkedFlightState` precedent): this dataclass is never directly
+**The construction-site discipline** (the `ParkedFlightState`
+precedent): this dataclass is never directly
 constructed with arguments anywhere in this file -- `advance_briefing_
 state` and its helpers build every new state with `dataclasses.
 replace(...)`, starting from `previous`. The one bare reference to this
@@ -75,12 +74,10 @@ logger = logging.getLogger(__name__)
 
 #: How long body-layer waits, from the moment a mission key enters
 #: `"lookup"` or `"running"`, for the MI service to answer at all, before
-#: giving up and speaking "Unable briefing." (cold starts only -- plan's
-#: "Constants checked" section). A behaviour-affecting constant (it
-#: decides when he says "unable", root CLAUDE.md's tuning rule), so it
-#: goes through `tuning.py` rather than a bare literal. 30 s first cut:
-#: longer than an MI service restart, shorter than a cold start's taxi
-#: (the plan's own reasoning, not independently re-measured here).
+#: giving up and speaking "Unable briefing." (cold starts only). A
+#: behaviour-affecting constant (it decides when he says "unable"), so it
+#: goes through `tuning.py` rather than a bare literal. 30 s: longer than
+#: an MI service restart, shorter than a cold start's taxi (not measured).
 MI_UNREACHABLE_GIVE_UP_S: float = tuning.real(
     "belief.briefing.MI_UNREACHABLE_GIVE_UP_S",
     30.0,
@@ -102,10 +99,8 @@ _MI_TERMINAL_FAILURE_STATES = frozenset({"failed", "cancelled"})
 class MissionReading:
     """`runner.mission_reading` -- key, theatre and source path for
     provenance, the parsed route (and, once a full run lands, phases too),
-    and the full compact artifact as last received, kept opaque for the
-    later walk-through (plan: "nothing in this service reads it back as
-    anything but bytes" applies here just the same -- nothing in this
-    module interprets `compact_artifact` beyond what `load_mission_
+    and the full compact artifact as last received, kept opaque (nothing
+    in this module interprets `compact_artifact` beyond what `load_mission_
     understanding_data` already extracted into `route`/`phases`)."""
 
     key: str
@@ -114,7 +109,7 @@ class MissionReading:
     route: tuple[CompactRoutePoint, ...]
     phases: tuple[MissionPhaseInfo, ...] = ()
     compact_artifact: dict[str, Any] | None = None
-    #: BL-B12: the front and areas the pilot sent from the brief page's
+    #: The front and areas the pilot sent from the brief page's
     #: questions box (`belief.area_picture`), empty until one arrives.
     area_picture: AreaPicture = field(default_factory=AreaPicture)
 
@@ -132,16 +127,15 @@ class BriefingState:
     theatre: str | None = None
     #: `None` until a route result has classified this mission's start
     #: kind; thereafter whether it is a **ground start** -- cold or hot
-    #: (BL-B12 U12, 2026-12-16: "hot ground start - do run MI properly";
-    #: an air start stays route-only) -- for the rest of this mission.
+    #: (user's rule: a hot ground start runs MI properly; an air start
+    #: stays route-only) -- for the rest of this mission.
     ground_start: bool | None = None
     #: The last `GET /readings/{key}` `state` string seen for this key, or
     #: `None` before any status result has arrived -- for the record only
-    #: since BL-B12 retired MI's questions console.
+    #: (MI has no questions console).
     mi_status: str | None = None
-    #: Set once the lift-off edge has told MI this key is airborne (BL-B12:
-    #: the questions box locks; `plans/bl-b12-iff/plan.md` Stage 4) --
-    #: guards against sending it twice.
+    #: Set once the lift-off edge has told MI this key is airborne (the
+    #: questions box locks) -- guards against sending it twice.
     airborne_sent: bool = False
     #: The newest `edits/areas` revision applied to `mission_reading`; a
     #: result at or below it is stale and dropped.
@@ -153,7 +147,7 @@ class BriefingState:
     #: anchor `MI_UNREACHABLE_GIVE_UP_S` is measured from. Reset to the
     #: current call's `now_wall` on every phase entry into either state,
     #: and again on every MI status answer for this key while `"running"`
-    #: (so the bound measures MI silence, not run length -- 2026-12-07),
+    #: (so the bound measures MI silence, not run length),
     #: `None` otherwise (nothing to time out from `"route_only"`/`"ready"`/
     #: `"failed"`/`"idle"`).
     resolving_since_wall: float | None = None
@@ -162,8 +156,8 @@ class BriefingState:
     #: genuine DCS mission (re)start -- set once, at `_advance_on_reset`,
     #: from the caller's own `adopted` argument, and read exactly once, by
     #: `_apply_route_result`'s cold branch, to suppress `request_full_key`
-    #: (plan's Invariants, "Model work on the ground," E10: "an adopted
-    #: mid-mission event never starts one"). Always `False` for a genuine
+    #: (an adopted mid-mission event never starts a model run). Always
+    #: `False` for a genuine
     #: reset, regardless of `previous.adopted` -- each reset builds a fresh
     #: value for this field rather than inheriting it via `replace`.
     adopted: bool = False
@@ -187,7 +181,7 @@ class BriefingEvents:
     start_route_key: str | None = None
     request_full_key: str | None = None
     cancel_key: str | None = None
-    #: BL-B12: ask MI for the areas newer than `areas_since` ...
+    #: Ask MI for the areas newer than `areas_since` ...
     fetch_areas_key: str | None = None
     #: ... or, at lift-off, tell MI this key is airborne and fetch them
     #: one last time.
@@ -196,7 +190,7 @@ class BriefingEvents:
 
 
 #: How often, on the ground with the reading in, body-layer asks MI whether
-#: the pilot has sent new areas (BL-B12). How soon a Send reaches Petrovich
+#: the pilot has sent new areas. How soon a Send reaches Petrovich
 #: while taxiing; nothing in flight depends on it, so a plain literal.
 AREAS_POLL_INTERVAL_S = 3.0
 
@@ -369,7 +363,7 @@ def _apply_areas(
     on_ground: bool,
     now_wall: float,
 ) -> tuple[BriefingState, MissionReading | None, BriefingEvents]:
-    """BL-B12 Stage 4: the pilot's areas. Applied when newer than what is
+    """The pilot's areas. Applied when newer than what is
     held; asked for every `AREAS_POLL_INTERVAL_S` while on the ground with
     a ground-start reading in; at the lift-off edge, MI is told the key is
     airborne (Send locks) and the areas are fetched one last time."""
@@ -411,12 +405,11 @@ def _advance_on_reset(
     now_wall: float,
     adopted: bool,
 ) -> tuple[BriefingState, None, BriefingEvents]:
-    """Plan's Co-moving rows 1-3 and 11-12: every mission (re)start,
+    """Every mission (re)start,
     including the adopted first event (`body.py`'s own `first_event_
     adopted` case passes `reset=True` here too -- both are "clean slate,
     adopt this key" from this module's perspective). **Not** a difference
-    this function can ignore, though: the plan's Invariants ("Model work
-    on the ground," E10) requires an adopted mid-mission event never
+    this function can ignore, though: an adopted mid-mission event never
     starts a full MI run, and that decision is made later, by `_apply_
     route_result`'s cold branch, once this key's start kind is known --
     too late for `body.py`'s own call site to supply the distinction
@@ -425,10 +418,10 @@ def _advance_on_reset(
     function's own behaviour (load the route either way, via `start_
     route_key`) is identical for both cases.
 
-    A different key cancels an in-flight `"running"` run (row 11); the
-    same key while `"running"` needs no special case at all -- re-issuing
+    A different key cancels an in-flight `"running"` run; the same key
+    while `"running"` needs no special case at all -- re-issuing
     `start_route_key`/(later) a full-run request against the identical
-    key is idempotent on the MI side (row 12)."""
+    key is idempotent on the MI side."""
     cancel_key = (
         previous.key
         if previous.phase == "running" and previous.key != event_key
@@ -478,7 +471,7 @@ def _apply_route_result(
     now_wall: float,
     on_ground: bool,
 ) -> tuple[BriefingState, MissionReading | None, BriefingEvents, bool]:
-    """Plan's Co-moving rows 4-5: `handled` is `True` when this result
+    """`handled` is `True` when this result
     produced a real transition (so the caller returns immediately, same
     poll); `False` for a dropped (not-current-key) result, so the caller
     keeps evaluating status/lift-off/give-up for the *current* key this
@@ -497,12 +490,11 @@ def _apply_route_result(
         # `say_unable=on_ground`, not `bool(state.ground_start)` (unlike `_apply_
         # status_result`'s two failure branches): the start kind is never
         # known at this point (the route fetch itself is what would have
-        # supplied it), so there is no cold/hot/air to condition on. The
-        # user's own decision (option A, 2026-12-05, "BL-15 - option A"):
-        # on the ground he cannot tell hot from cold either, so he says
-        # "unable" regardless of what the start would have turned out to
-        # be; in the air the failure is logged only, same reasoning
-        # `_apply_give_up_timer`'s own `"lookup"` branch now carries.
+        # supplied it), so there is no cold/hot/air to condition on. User's
+        # choice: on the ground he cannot tell hot from cold either, so he
+        # says "unable" regardless of what the start would have turned out
+        # to be; in the air the failure is logged only, same reasoning
+        # `_apply_give_up_timer`'s own `"lookup"` branch carries.
         return (
             replace(state, phase="failed", resolving_since_wall=None),
             mission_reading,
@@ -512,8 +504,8 @@ def _apply_route_result(
     if route_result.route is None or route_result.start_kind is None:
         return state, mission_reading, BriefingEvents(), False
     ground_start = route_result.start_kind in ("cold", "hot")
-    # Plan's Invariants ("Model work on the ground," E10): an adopted
-    # mid-mission event never starts a full run, however it classifies --
+    # An adopted mid-mission event never starts a full run, however it
+    # classifies --
     # `run_full` is `False` for an adopted cold start, so it takes the
     # same route-only, no-timer path as a hot/air start (`state.adopted`
     # is not otherwise consulted below; `cold` is still recorded on the
@@ -543,15 +535,13 @@ def _apply_status_result(
     events: BriefingEvents,
     now_wall: float,
 ) -> tuple[BriefingState, MissionReading | None, BriefingEvents]:
-    """Plan's Co-moving rows 6-9.
+    """Apply one MI status result for the current key.
 
     Any answer from the MI service while `"running"` -- queued, running,
     awaiting answers -- restarts the give-up clock: `MI_UNREACHABLE_GIVE_
     UP_S` bounds how long the service may stay *silent*, not how long a
-    model run may take (a real reading runs for minutes). Before this,
-    the clock ran from the full-run request regardless, so every real
-    run was given up on at 30 s while MI was answering every poll
-    (2026-12-07, live)."""
+    model run may take (a real reading runs for minutes; a clock running
+    from the full-run request would give up on every real run)."""
     state = replace(state, mi_status=status_result.state)
     if state.phase == "running":
         state = replace(state, resolving_since_wall=now_wall)
@@ -603,13 +593,12 @@ def _apply_status_result(
 def _apply_give_up_timer(
     state: BriefingState, events: BriefingEvents, now_wall: float, on_ground: bool
 ) -> tuple[BriefingState, BriefingEvents]:
-    """Plan's Co-moving row 9's "unreachable past give-up" half -- the
-    `"failed"/"cancelled"` half is `_apply_status_result`'s. Fires only
+    """The "unreachable past give-up" case -- the `"failed"/"cancelled"`
+    case is `_apply_status_result`'s. Fires only
     from `"lookup"`/`"running"` (the only two phases that set `resolving_
     since_wall`). In `"lookup"` the start kind is not known yet, so
-    `say_unable` follows the user's option A decision (2026-12-05,
-    "BL-15 - option A"): on the ground only, since he cannot tell hot
-    from cold either; silent in the air. `"running"` is only ever
+    `say_unable` follows the user's choice: on the ground only, since he
+    cannot tell hot from cold either; silent in the air. `"running"` is only ever
     reached when `cold is True`, so "iff cold" is unconditionally true
     there -- `on_ground` plays no part once the start kind is known."""
     if (

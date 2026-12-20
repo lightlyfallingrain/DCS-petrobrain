@@ -165,11 +165,11 @@ def test_all_nullable_fields_round_trip() -> None:
 
 
 def test_composition_item_immobile_round_trips() -> None:
-    """`[[BL-B112]]`, schema 2: `CompositionItem.immobile` is an ordinary
-    bool, round-tripping like any other field -- the interesting case
-    (a pre-schema-2 file missing the key entirely) is
-    `test_schema_1_composition_without_immobile_decodes_as_false`
-    below, not this one."""
+    """Schema 2: `CompositionItem.immobile` is an ordinary bool,
+    round-tripping like any other field -- the interesting case (a
+    schema-1 file missing the key entirely) is
+    `test_schema_1_composition_without_immobile_decodes_as_false` below,
+    not this one."""
     kwargs = _base_kwargs()
     entry = Entry(
         **kwargs,  # type: ignore[arg-type]
@@ -197,8 +197,7 @@ def test_composition_item_immobile_round_trips() -> None:
 
 
 def test_schema_1_composition_without_immobile_decodes_as_false() -> None:
-    """A hand-written schema-1 JSON line (no `immobile` key at all, since
-    every entry written before `[[BL-B112]]` predates the field) must
+    """A hand-written schema-1 JSON line (no `immobile` key at all) must
     still decode without error, defaulting `immobile` to `False`
     (`_decode_composition`'s own comment -- a missing key here is
     corrupt-free by construction, not a case to raise on)."""
@@ -238,8 +237,8 @@ def test_schema_1_composition_without_immobile_decodes_as_false() -> None:
 
 
 def test_iff_round_trips_and_a_schema_2_entry_has_none() -> None:
-    """BL-B12 Amendment 3: the side on a lost entry; entries written before
-    it carry `"iff": null` and decode to `None`."""
+    """The side on a lost entry; entries written without it carry
+    `"iff": null` and decode to `None`."""
     kwargs = {
         **_base_kwargs(),
         "schema": 3,

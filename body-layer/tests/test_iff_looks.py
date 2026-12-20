@@ -1,5 +1,5 @@
-"""BL-B12 Stage 9 -- a believed enemy joins the exact-location looks
-(`plans/bl-b12-iff/plan.md`; DCS World video game add-on, simulated units)."""
+"""A believed enemy joins the exact-location looks (DCS World video game
+add-on, simulated units)."""
 
 from __future__ import annotations
 

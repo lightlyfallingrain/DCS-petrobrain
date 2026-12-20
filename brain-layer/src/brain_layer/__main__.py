@@ -1,19 +1,19 @@
 """Run the `brain-layer` process: `POST /escalate` -> a `Decider` -> `GET
-/replies/poll` (`plans/brain-layer/plan.md` Stage 1/2).
+/replies/poll` (`plans/brain-layer/plan.md`).
 
-`--decider stub` (**still the default**, preserving `run-scripts/
-run-brain.sh`'s existing meaning unchanged -- switching the default
-silently out from under an existing run-script is exactly the kind of
-surprise this project's own "verify state, not the account of it" rule
-warns about) wires `StubDecider`, `--stub-delay-s` reproducing the
-plan's own worked scenario. `--decider ollama` wires `OllamaDecider`
-(Stage 2, D6): a real local model behind `--brain-model` (default
+`--decider stub` (the default, so `run-scripts/run-brain.sh` without the
+flag keeps its meaning) wires `StubDecider`, `--stub-delay-s` reproducing
+the plan's own worked scenario. `--decider tool_loop` wires
+`ToolLoopDecider` (`plans/brain-tool-calls/plan.md`), the decider
+body-layer's addressed turns need; `--decider ollama` wires
+`OllamaDecider`, the classify/discriminate decider for the unaddressed
+path. Both run a real local model behind `--brain-model` (default
 `qwen3:4b-instruct-2507-q4_K_M`), with one throwaway warm-up generation
-at startup (D8's mitigation) so the first real escalation never pays the
-cold-load latency.
+at startup (D8) so the first real escalation never pays the cold-load
+latency.
 
 Usage: python -m brain_layer [--host HOST] [--port PORT]
-           [--decider stub|ollama] [--stub-delay-s SECONDS]
+           [--decider stub|ollama|tool_loop] [--stub-delay-s SECONDS]
            [--brain-model MODEL] [--ollama-url URL]
            [--decide-timeout-s SECONDS]
 """
@@ -40,9 +40,9 @@ from template_pick import (
 
 logger = logging.getLogger(__name__)
 
-#: D6's default -- confirmed present in local ollama as of 2026-09-25.
-#: Never compiled into any decision logic, only this flag's own default
-#: (D6: "no model name is compiled into any logic").
+#: D6's default (confirmed present in local Ollama). Never compiled into
+#: any decision logic, only this flag's own default (D6: "no model name is
+#: compiled into any logic").
 DEFAULT_BRAIN_MODEL = "qwen3:4b-instruct-2507-q4_K_M"
 
 
@@ -72,11 +72,11 @@ def _build_decider(args: argparse.Namespace) -> Decider:
 
 
 def _build_picker(args: argparse.Namespace) -> StubTemplatePicker | TemplatePicker:
-    """`[[BL-B174]]` step 4: the real picker whenever a real decider runs
-    (it shares the model and the daemon), the stub otherwise. No warm-up
-    here: body-layer asks for one at take-off (`POST /warm_up`), because
-    on the ground the larger mission-interpreter model may need the memory
-    and Ollama would swap the two (user, 2026-12-18)."""
+    """The real template picker whenever a real decider runs (it shares
+    the model and the daemon), the stub otherwise. No warm-up here:
+    body-layer asks for one at take-off (`POST /warm_up`), because on the
+    ground the larger mission-interpreter model may need the memory and
+    Ollama would swap the two."""
     if args.decider == "stub":
         return StubTemplatePicker()
     client = OllamaClient(
@@ -95,11 +95,9 @@ def main() -> None:
         default="stub",
         help=(
             "which Decider to run behind POST /escalate (default: stub). "
-            "'tool_loop' is `plans/brain-tool-calls/plan.md` BR-2 Stage 2's "
-            "ToolLoopDecider -- the one body-layer's addressed turns "
-            "actually need; 'ollama' is BR-1's own classify/discriminate "
-            "decider, kept for the unaddressed path per that plan's own "
-            "'keep StubDecider/OllamaDecider working' note."
+            "'tool_loop' is ToolLoopDecider (plans/brain-tool-calls/plan.md), "
+            "the one body-layer's addressed turns need; 'ollama' is the "
+            "classify/discriminate decider for the unaddressed path."
         ),
     )
     parser.add_argument(

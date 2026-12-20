@@ -4,20 +4,17 @@
 #   architect dispatch   -> goal-aligner's GOAL check should already exist
 #   implementer dispatch -> goal-aligner's PLAN check should already exist
 #
-# Why: goal-aligner and goal-aligner (docs/BEHAVIOUR_ALIGNMENT.md, user direction 2026-10-30)
-# catch a goal or plan that is correct about everything except why it is being done -- a debug
-# view drawing the scan plan instead of the actual gaze, a ground unit at ownship elevation, a
-# missile aimed at a group centroid. Each of those survived every other gate because each gate
-# checks something else, so the check is only worth anything if it actually runs, and a rule
-# that has to be remembered at dispatch time is the shape this project keeps breaking
-# (AGENTS.md, "Where work happens").
+# Why: goal-aligner (docs/BEHAVIOUR_ALIGNMENT.md) catches a goal or plan that is correct about
+# everything except why it is being done -- a debug view drawing the scan plan instead of the
+# actual gaze, a ground unit at ownship elevation, a missile aimed at a group centroid. Each
+# gate checks something else, so this check is only worth anything if it actually runs, and a
+# rule that has to be remembered at dispatch time is easily skipped.
 #
 # Quiet when the check is on record: it looks for plans/<feature>/alignment.md in any worktree
 # (the file usually lives in the feature's worktree, not the root) and stays silent if the
 # section is there. For an implementer the check must also be current: if any worktree's
 # plan.md was committed (or is dirty) after the newest commit to alignment.md, an amendment
-# landed unchecked and it reminds again (user direction, 2026-11-29). So it nags once per plan
-# change, not once per stage.
+# landed unchecked and it reminds again. So it nags once per plan change, not once per stage.
 #
 # Advisory only: injects context, always exits 0. Never blocks a dispatch -- the user may have
 # waived the check, and a hook that refused would be the hook overruling them.
@@ -67,9 +64,7 @@ if [ -n "$feature" ]; then
         fi
     done < <(git -C "$PROJECT_DIR" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
     # Implementer: the plan check must also be newer than the newest plan.md in any worktree.
-    # One check per feature went quiet for ~15 BL-16 amendments, and the two unchecked ones
-    # (uncapping the terrain branch, over U21's goal-height clearance) interacted into two
-    # out-of-control upsets. User, 2026-11-29: run goal-aligner more often.
+    # Amendments that each look harmless can interact; every amendment gets its own check.
     if [ -n "$found" ]; then
         if [ "$newest_align" -ge "$newest_plan" ]; then
             exit 0

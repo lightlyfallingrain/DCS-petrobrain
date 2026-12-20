@@ -1,6 +1,5 @@
-"""MI-10 (`plans/kneeboard-sync/plan.md` Stage 5 and its amendments U1, U3,
-A1, A2, A5, A7): the pilot's brief and Navigation-plan edits held by the MI
-service on disk, per mission key, shared by every device showing the brief.
+"""The pilot's brief and Navigation-plan edits held by the MI service on
+disk, per mission key, shared by every device showing the brief.
 
 DCS World video game add-on (Mi-24P), single-player; nothing here touches
 real hardware.
@@ -92,7 +91,7 @@ def test_edits_are_per_mission_key(tmp_path: Path) -> None:
 def test_a_brief_section_write_leaves_every_other_section_as_stored(
     tmp_path: Path,
 ) -> None:
-    """U3: the desktop edits Threats, the tablet (which never saw that)
+    """Edits merge per section: the desktop edits Threats, the tablet (which never saw that)
     then writes Comms -- Threats must still be the desktop's."""
     store = ReadingStore(tmp_path)
     store.save_brief_section(_KEY, "threat", {"text": "desktop"})
@@ -173,7 +172,7 @@ def test_an_unreadable_stored_file_is_an_edits_file_error(
 
 
 def test_clear_keeps_the_pilots_edits(tmp_path: Path) -> None:
-    """A7: `--rebuild` re-reads the mission; the plan belongs to the
+    """`--rebuild` re-reads the mission; the plan belongs to the
     mission, not to that reading."""
     store = ReadingStore(tmp_path)
     store.save_miz(_KEY, b"miz bytes")
@@ -460,8 +459,7 @@ def test_the_page_loads_the_sync_core_and_it_is_served(
 def test_writes_for_a_key_with_no_stored_mission_are_404_and_store_nothing(
     server: tuple[str, Path], method: str, path: str, body: bytes | None
 ) -> None:
-    """Security pass, user choice "C" (2026-12-15): no edit files under an
-    invented key."""
+    """No edit files under an invented key."""
     base, readings = server
     if method == "PUT" and body is None:
         body = _json(_nav())

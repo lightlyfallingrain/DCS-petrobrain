@@ -1,23 +1,21 @@
 #!/bin/bash
 # Daily refresh of the derived status page (docs/status/petrobrain-status.html).
 #
-# INTENDED to be run by a launchd agent at 05:00 local time, and NOT currently
-# installed anywhere (verified 2026-09-27: launchctl has no petrobrain job and
-# ~/Library/LaunchAgents/ has no plist). Today it runs only when invoked by hand or
-# by /status-page. The plist template is `.claude/scripts/com.petrobrain.status-page.plist`;
-# if it is ever bootstrapped, say so here and in the skill, with the date.
+# INTENDED to be run by a launchd agent at 05:00 local time, and NOT installed:
+# it runs only when invoked by hand or by /status-page. The plist template is
+# `.claude/scripts/com.petrobrain.status-page.plist`; if it is ever bootstrapped,
+# say so here and in the skill.
 #
-# The reason launchd is the intended host, kept because it still decides the design:
-# it uses local wall-clock time, so this stays at 05:00 across DST changes without
-# intervention, and a job missed because the Mac was asleep fires when it wakes.
+# Why launchd is the intended host: it uses local wall-clock time, so this stays
+# at 05:00 across DST changes without intervention, and a job missed because the
+# Mac was asleep fires when it wakes.
 #
 # It does nothing at all unless there is something to do. Three guards, each
 # logged so a silent morning is distinguishable from a broken one:
 #
 #   1. No commits in the last 24 hours -> nothing changed, skip.
 #   2. Working tree dirty, or not on main -> the user is mid-task. Skip rather
-#      than run an agent in a checkout somebody is working in; that race has
-#      already cost this project once.
+#      than run an agent in a checkout somebody is working in.
 #   3. `claude` CLI missing -> skip loudly.
 #
 # The page is DERIVED. If it disagrees with a ROADMAP.md, the page is wrong.
@@ -25,7 +23,7 @@
 # is cosmetic, a stale roadmap is a correctness problem, so nothing here is
 # allowed to fail in a way that blocks anything -- EXCEPT the mechanical check
 # below, which is the one failure this script must never publish or commit
-# through (see plans/obsidian-links-and-tags/review.md, R1).
+# through.
 #
 # Generation is split into two `claude -p` calls either side of that check,
 # rather than one call that generates-and-publishes:
@@ -124,14 +122,13 @@ printf '%s\n' "$GEN_OUT" >>"$LOG"
 # Every exit path from here on runs after Phase 1 may have already touched the working tree, and
 # guard 2 at the top of this script ("working tree dirty -> SKIP") means ANY leftover modified
 # tracked file turns one bad run into a silent permanent outage: every subsequent run skips
-# forever, logging only "working tree has uncommitted changes" (see
-# plans/obsidian-links-and-tags/review.md, round 2 required fix 1 and round 4 RF4-8).
+# forever, logging only "working tree has uncommitted changes".
 #
-# Reverting only $PAGE re-opens that wedge one file sideways, which is what round 4 found. Phase 1
-# is a `claude -p --permission-mode acceptEdits` run told in PROSE not to touch anything outside
-# docs/status/, and prose is exactly as reliable as that run's instruction-following. If it edits
-# any other tracked file and the forward-count check then fails, the page is restored and the other
-# file is left modified -- permanent outage, with nothing in the log naming the file responsible.
+# Reverting only $PAGE is not enough. Phase 1 is a `claude -p --permission-mode acceptEdits` run
+# told in PROSE not to touch anything outside docs/status/, and prose is exactly as reliable as
+# that run's instruction-following. If it edits any other tracked file and the forward-count check
+# then fails, restoring only the page leaves the other file modified -- permanent outage, with
+# nothing in the log naming the file responsible.
 #
 # So the revert is scoped to the SET, not to the file this script happens to know about. Guard 2
 # proved the tracked tree clean immediately before Phase 1 ran, so every tracked path dirty now is
@@ -141,8 +138,8 @@ printf '%s\n' "$GEN_OUT" >>"$LOG"
 # `git checkout --` cannot undo everything: a staged *addition* of a new file stays staged, and an
 # untracked file is not in the set at all (harmless for the wedge, since guard 2 passes
 # --untracked-files=no). So the tree is re-checked afterwards and a loud ABORT is logged naming
-# what remains, rather than the script reporting a clean revert it did not achieve. A human reading
-# the log then has the one thing the old failure mode denied them: the name of the file to clear.
+# what remains, rather than the script reporting a clean revert it did not achieve -- the log
+# names the file to clear.
 revert_phase1() {
     local dirty extra still f
     dirty=$(git diff --name-only HEAD 2>/dev/null)
@@ -175,7 +172,7 @@ if [ ! -f "$PAGE" ]; then
     exit 0
 fi
 
-# --- Mechanical check (R1's real mitigation). The forward-only map
+# --- Mechanical check. The forward-only map
 # (#graph-upcoming) must contain at least one open/active/hold/block node --
 # "nothing done appears" there by design (SKILL.md), so zero nodes is never a
 # correct render, only a stub read as the full roadmap. Strip classDef lines

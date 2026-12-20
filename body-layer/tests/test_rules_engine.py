@@ -1,6 +1,5 @@
 """`rules.engine.RuleSet`/`run_rule` -- the full load->dispatch path over
-real `*.lua` files, no mocking of `lupa` (`plans/speech-rules/plan.md`
-Stage 1b item 4)."""
+real `*.lua` files, no mocking of `lupa`."""
 
 from __future__ import annotations
 
@@ -104,9 +103,9 @@ def test_a_valid_category_loads_and_is_carried_on_the_compiled_rule(
 
 
 def test_an_unrecognised_category_disables_only_that_rule(tmp_path: Path) -> None:
-    """D16/U19 -- a bad `when.speech` call (here, an unrecognised
-    category) disables that one rule, not the whole file -- the file's
-    other, valid rule still loads."""
+    """A bad `when.speech` call (here, an unrecognised category) disables
+    that one rule, not the whole file -- the file's other, valid rule
+    still loads."""
     (tmp_path / "r.lua").write_text(
         'when.speech("bad_category", "x", "not_a_real_category", function(s) end)\n'
         'when.speech("good_rule", "y", "always", function(s) end)\n',
@@ -122,9 +121,9 @@ def test_an_unrecognised_category_disables_only_that_rule(tmp_path: Path) -> Non
 def test_a_missing_category_degrades_to_a_load_error_not_a_crash(
     tmp_path: Path,
 ) -> None:
-    """The pre-D16 three-argument call shape (no `category`) is a bad
-    `when.speech` call now, same as any other -- not a bare Python
-    `TypeError` escaping the sandbox and discarding the whole file."""
+    """A three-argument call shape (no `category`) is a bad `when.speech`
+    call, same as any other -- not a bare Python `TypeError` escaping the
+    sandbox and discarding the whole file."""
     (tmp_path / "r.lua").write_text(
         'when.speech("old_style", "x", function(s) end)\n'
         'when.speech("good_rule", "y", "always", function(s) end)\n',
@@ -140,9 +139,9 @@ def test_a_missing_category_degrades_to_a_load_error_not_a_crash(
 def test_a_lua_array_of_patterns_loads_as_one_rule_with_several_patterns(
     tmp_path: Path,
 ) -> None:
-    """D21 -- `when.speech`'s second argument may be a non-empty Lua
-    array table of strings, not just one string; the rule loads once,
-    carrying every pattern."""
+    """`when.speech`'s second argument may be a non-empty Lua array table
+    of strings, not just one string; the rule loads once, carrying every
+    pattern."""
     (tmp_path / "r.lua").write_text(
         'when.speech("mark_here", '
         '{"mark here", "mark this position", "remember this location"}, '
@@ -169,15 +168,15 @@ def test_a_lua_array_of_patterns_loads_as_one_rule_with_several_patterns(
 def test_a_bad_shaped_pattern_list_disables_only_that_rule(
     tmp_path: Path, patterns_literal: str
 ) -> None:
-    """D21 -- an empty table, or a table with a non-string element, is a
-    bad `when.speech` call: one `RuleLoadError`, not a crash -- same
-    posture `_coerce_patterns` documents. A trailing `nil` hole
-    (`{"ok", nil}`) is deliberately not covered here: Lua's own `#`
-    operator (what `len()` reaches through lupa) is undefined on a table
-    with holes and, measured directly against the pinned `lupa==2.8`,
-    collapses `{"ok", nil}` to a length-1 table -- `_coerce_patterns`
-    then sees one valid pattern, not a bad shape. This is Lua's own
-    table-length semantics, not a defect in the coercion."""
+    """An empty table, or a table with a non-string element, is a bad
+    `when.speech` call: one `RuleLoadError`, not a crash -- same posture
+    `_coerce_patterns` documents. A trailing `nil` hole (`{"ok", nil}`) is
+    deliberately not covered here: Lua's own `#` operator (what `len()`
+    reaches through lupa) is undefined on a table with holes and, measured
+    directly against the pinned `lupa==2.8`, collapses `{"ok", nil}` to a
+    length-1 table -- `_coerce_patterns` then sees one valid pattern, not a
+    bad shape. This is Lua's own table-length semantics, not a defect in
+    the coercion."""
     (tmp_path / "r.lua").write_text(
         f'when.speech("bad_patterns", {patterns_literal}, "always", '
         "function(s) end)\n"
@@ -233,9 +232,8 @@ def test_an_unknown_rule_id_is_a_defensive_no_op(tmp_path: Path) -> None:
 
 
 def test_a_reload_picks_up_an_edited_file(tmp_path: Path) -> None:
-    """D2/U11 -- rule files reload at mission restart; `--rules-dir`
-    pointing at a temp directory lets this be exercised without a real
-    DCS mission."""
+    """Rule files reload at mission restart; `--rules-dir` pointing at a
+    temp directory lets this be exercised without a real DCS mission."""
     rule_file = tmp_path / "r.lua"
     rule_file.write_text(
         'when.speech("greet", "hi", "always", function(s) say("first") end)',
@@ -285,9 +283,9 @@ def test_a_successful_action_returns_its_result_table(tmp_path: Path) -> None:
 
 
 def test_a_failed_action_ends_the_handler_and_says_unable(tmp_path: Path) -> None:
-    """User, 2026-11-18: rules do not check `r.ok`. A failed action ends
-    the handler; lines already said stay, and `unable(reason)` follows.
-    Not an error."""
+    """User's rule: rules do not check `r.ok`. A failed action ends the
+    handler; lines already said stay, and `unable(reason)` follows. Not an
+    error."""
     rule_set, sandbox = _probe_rule_set(
         tmp_path,
         '  say("Arming.")\n  probe.one(3)\n  say("never")',
@@ -321,9 +319,9 @@ def test_a_rule_cannot_catch_a_failed_action(tmp_path: Path) -> None:
 
 
 def test_an_out_of_bounds_argument_is_a_rule_error(tmp_path: Path) -> None:
-    """A bad call is a bug in the rule file (user, 2026-11-18: rules are
-    fixed, not recovered from): "Action file error.", never a closed
-    "unable" reason."""
+    """A bad call is a bug in the rule file (user's rule: rules are fixed,
+    not recovered from): "Action file error.", never a closed "unable"
+    reason."""
     rule_set, sandbox = _probe_rule_set(tmp_path, "  probe.one(99999)")
     outcome = run_rule(rule_set, "probe_rule", None, sandbox)
     assert outcome == type(outcome)(lines=[], error=True)
@@ -360,15 +358,13 @@ def test_infinite_argument_is_a_rule_error_not_a_bare_exception(
 
 
 def test_digits_rejects_a_string_slot_as_a_dispatch_error(tmp_path: Path) -> None:
-    """Review of Security Required Fix 1 (`plans/speech-rules/
-    review-security-fix.md`): `digits` is a bare global with no pre-
-    existing "the rule author checks and handles this" contract, so a
-    `WordSetElement` slot (always a Lua string) reaching `digits(s.
-    direction)` is a rule-file bug, not a legitimate precondition
-    failure -- it must raise `RuleRuntimeError` and surface as a D6
-    dispatch error (stderr log, "Action file error.") rather than
-    degrade to a silent "Unable." that reads as one of `_UNABLE_
-    TEMPLATES`' closed reasons."""
+    """`digits` is a bare global with no "the rule author checks and
+    handles this" contract, so a `WordSetElement` slot (always a Lua
+    string) reaching `digits(s.direction)` is a rule-file bug, not a
+    legitimate precondition failure -- it must raise `RuleRuntimeError`
+    and surface as a dispatch error (stderr log, "Action file error.")
+    rather than degrade to a silent "Unable." that reads as one of
+    `_UNABLE_TEMPLATES`' closed reasons."""
     (tmp_path / "r.lua").write_text(
         'when.speech("spell_word", "x", "always", function(s) say(digits(s.direction)) end)',
         encoding="utf-8",
@@ -381,12 +377,11 @@ def test_digits_rejects_a_string_slot_as_a_dispatch_error(tmp_path: Path) -> Non
 
 
 def test_digits_rejects_nan_as_a_dispatch_error(tmp_path: Path) -> None:
-    """The `digits` twin of the action-wrapper `nan` test above, updated
-    the same way as the string-slot test immediately above: `int(nan)`
+    """The `digits` twin of the action-wrapper `nan` test above: `int(nan)`
     raises `ValueError`, not a `LuaError`, with no stdlib needed to
-    produce the `nan` in the first place, and `_digits_readback` now
-    turns that into a `RuleRuntimeError` so it surfaces as a D6 dispatch
-    error instead of a silent "Unable."."""
+    produce the `nan` in the first place, and `_digits_readback` turns that
+    into a `RuleRuntimeError` so it surfaces as a dispatch error instead of
+    a silent "Unable."."""
     (tmp_path / "r.lua").write_text(
         'when.speech("spell_nan", "x", "always", function(s) say(digits(0/0)) end)',
         encoding="utf-8",

@@ -1,5 +1,5 @@
-"""Tests for `belief.brain_client.BrainLayerClient` -- `plans/brain-layer/
-plan.md` D2's non-blocking HTTP client.
+"""Tests for `belief.brain_client.BrainLayerClient` -- the non-blocking
+HTTP client.
 
 Uses a small fake HTTP server built directly on `http.server` (not an
 import of `brain-layer/`'s own `server.py` -- module independence, the
@@ -97,10 +97,9 @@ class _FakeBrainServer:
 
 class _WedgedServer:
     """A TCP listener that accepts every connection and then never reads
-    from or writes to it -- the "up but wedged" case
-    `plans/brain-layer/performance-review.md` actually measured (5015ms
-    per `poll_replies()` call, every call, no backoff), as opposed to a
-    refused connection (nothing listening, fails fast) or a healthy 404.
+    from or writes to it -- the "up but wedged" case (measured: 5015 ms
+    per `poll_replies()` call, every call, without backoff), as opposed to
+    a refused connection (nothing listening, fails fast) or a healthy 404.
     Built on raw `socket` rather than `http.server` so no HTTP-level
     machinery can accidentally answer the request."""
 
@@ -193,7 +192,7 @@ def test_handle_posts_the_payload(fake_server: _FakeBrainServer) -> None:
 
 
 def test_handle_returns_immediately_even_when_the_server_is_slow() -> None:
-    """D2's core guarantee, proven at the client level: `handle()` never
+    """The core guarantee, proven at the client level: `handle()` never
     waits on the network, however long the server takes to respond."""
     with _FakeBrainServer(escalate_delay_s=1.0) as server:
         client = BrainLayerClient(base_url=server.base_url)
@@ -276,12 +275,10 @@ def test_poll_replies_skips_malformed_items(fake_server: _FakeBrainServer) -> No
 
 
 def test_poll_replies_never_blocks_or_raises_when_the_server_is_unreachable() -> None:
-    """The Stage 2 prerequisite this client exists to satisfy
-    (`plans/brain-layer/performance-review.md`, user direction 2026-09-25:
-    "brain must not block any other functionality") -- `poll_replies()`
-    must return immediately and never raise, however unreachable the far
-    side is, since it is called every tick from the shared crew-text poll
-    thread."""
+    """User's rule: "brain must not block any other functionality" --
+    `poll_replies()` must return immediately and never raise, however
+    unreachable the far side is, since it is called every tick from the
+    shared crew-text poll thread."""
     client = BrainLayerClient(base_url="http://127.0.0.1:1")  # nothing listening
     start = time.monotonic()
     replies = client.poll_replies()
@@ -296,37 +293,34 @@ def test_unreachable_brain_logs_one_line_without_traceback(
 ) -> None:
     """Connection refused is an expected state (brain-layer not started
     yet), so the retry warning carries no traceback -- one spewed every
-    `_POLL_RETRY_BACKOFF_S` buried everything else in the terminal.
+    `_POLL_RETRY_BACKOFF_S` would bury everything else in the terminal.
 
     Filters `caplog.records` down to **this client's own poll-worker
-    thread** (`BL-B92`) -- `caplog.at_level(level, logger=name)` only
-    scopes the *level* of the named logger, not which records land in
+    thread** -- `caplog.at_level(level, logger=name)` only scopes the
+    *level* of the named logger, not which records land in
     `caplog.records`. Any other `BrainLayerClient` pointed at an
     unreachable or malformed-reply server elsewhere in this suite leaves
     its own `_poll_loop` daemon thread running forever (nothing stops a
-    `daemon=True` thread -- see `_run_plain_logger_main_for_n_polls`'s
-    docstring in `tests/test_body.py`), retrying on its own clock and
-    logging via the *same* `belief.brain_client` logger name -- so an
-    unfiltered `caplog.records[0]` can be a stray record from a
-    completely different, already-leaked client instance (one whose
-    failure carries a traceback, e.g. `test_invalid_reply_still_logs_a_
-    traceback`'s), not this test's own connection-refused one. Logger
-    name alone cannot discriminate between two instances of the same
-    client class, unlike `BL-B92`'s fix on `test_body.py`'s
-    `_ConnectionReporter` tests (one logger, one call site) -- thread
-    identity can.
+    `daemon=True` thread), retrying on its own clock and logging via the
+    *same* `belief.brain_client` logger name -- so an unfiltered
+    `caplog.records[0]` can be a stray record from a completely different,
+    already-leaked client instance (one whose failure carries a traceback,
+    e.g. `test_invalid_reply_still_logs_a_traceback`'s), not this test's
+    own connection-refused one. Logger name alone cannot discriminate
+    between two instances of the same client class, unlike
+    `test_body.py`'s `_ConnectionReporter` tests (one logger, one call
+    site) -- thread identity can.
 
     The connection-refused condition itself is injected, not produced by
-    a real bound-but-unlistened socket: on at least one host this test
-    has run on, `connect()` against such a socket does not refuse
-    instantly -- it blocks for this client's whole 5.0s `poll_timeout_s`,
-    past the 2.0s deadline below, which previously made this test fail
-    *always* on that host rather than flake. Monkeypatching
-    `urllib.request.urlopen` (the one call site `_poll_once` makes,
-    `belief/brain_client.py`) to raise the same `URLError`-wrapping-
-    `OSError` shape a real refused connection produces reproduces
-    `_poll_loop`'s `exc_info=not isinstance(exc.__cause__, (URLError,
-    OSError))` split exactly, deterministically, on every host."""
+    a real bound-but-unlistened socket: on some hosts `connect()` against
+    such a socket does not refuse instantly -- it blocks for this client's
+    whole 5.0 s `poll_timeout_s`, past the 2.0 s deadline below.
+    Monkeypatching `urllib.request.urlopen` (the one call site
+    `_poll_once` makes, `belief/brain_client.py`) to raise the same
+    `URLError`-wrapping-`OSError` shape a real refused connection produces
+    reproduces `_poll_loop`'s `exc_info=not isinstance(exc.__cause__,
+    (URLError, OSError))` split exactly, deterministically, on every
+    host."""
 
     def _refused(url: str, timeout: float = 0.0) -> object:
         raise urllib.error.URLError(ConnectionRefusedError(61, "Connection refused"))
@@ -391,9 +385,9 @@ def test_awaiting_reply_id_is_none_in_stage_1(fake_server: _FakeBrainServer) -> 
 
 
 def test_available_is_false_before_the_first_poll_completes() -> None:
-    """`plans/brain-tool-calls/plan.md` D4 -- nothing has yet confirmed
-    this client's background poll thread is actually reaching
-    brain-layer, so it must not be read as available by default."""
+    """Nothing has yet confirmed this client's background poll thread is
+    actually reaching brain-layer, so it must not be read as available by
+    default."""
     client = BrainLayerClient(base_url="http://127.0.0.1:1")  # nothing listening
     assert client.available() is False
 

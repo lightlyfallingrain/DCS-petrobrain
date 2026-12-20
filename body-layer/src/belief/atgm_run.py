@@ -1,8 +1,7 @@
-"""The ATGM run's own per-poll state and "when" (`[[BL-B67]]`,
-`plans/bl-b67-atgm-run/plan.md`). Stage 1 built the run skeleton that ties
-the run's lifecycle to `belief.attack_run.AttackRunState` (`body.py`'s one
-construction site, the engage-apply block). **Stage 3 adds the "when"
-itself** -- `decide`, the state machine (Preparing -> Tracking -> InFlight
+"""The ATGM run's own per-poll state and "when" (`[[BL-B67]]`). The run's
+lifecycle is tied to `belief.attack_run.AttackRunState` (`body.py`'s one
+construction site, the engage-apply block). **This module is the "when"**
+-- `decide`, the state machine (Preparing -> Tracking -> InFlight
 -> Resetting -> Selecting -> Tracking/Empty), the range latches, the
 missile-family profiles, and the in-flight hold's own trigger (`belief.
 callouts.CalloutScheduler.tick`'s `hold_routine` keyword lives in that
@@ -18,21 +17,17 @@ tuple, matching `attack_run.decide`'s own `(state, speech)` shape rather
 than root `CLAUDE.md`'s "Behaviour as actions and params" table taken
 over-literally; that table names `say(text)` as a *kind* of thing this
 run does, not a instruction that every "when" function must route speech
-through its own `actions` return. `body.py`'s poll loop (Stage 7) is the
+through its own `actions` return. `body.py`'s poll loop is the
 executor for both: `fire`/`select_station` through `effector_engine`,
 `say` through the existing `CrewConsole._print`/scheduler path.
 
-**Against synthetic events, by design** (Stage 3's own scope). Nothing in
-this module imports `perception.own_weapons` (Stage 5, not built) or
-`effector_sequences.EffectorTrigger` (Stage 6's own new members,
-`ATGM_IMPACT`/`ATGM_RUN_END`, not added yet) -- `LaunchEvent`/
-`FailedLaunch` are declared here as the input shape Stage 5's real
-`OwnWeaponTracker` will eventually produce (plan: `OwnWeaponEvents(launch,
-failed_launch, missile_gone, own_feed_fresh, t_sim)`), and `Fire.trigger`
-is a plain string (`"atgm-impact"`) rather than the not-yet-existing enum
-member, so this module has nothing to import from either future stage.
-Stage 6/7 wire the real producer and the real trigger enum in; this
-module's own shape does not change when they do.
+**Independent of its producers.** Nothing in this module imports
+`perception.own_weapons` or `effector_sequences.EffectorTrigger`:
+`LaunchEvent`/`FailedLaunch` are declared here as the input shape
+`perception.own_weapons.OwnWeaponTracker` produces (it imports them from
+here), and `Fire.trigger` is a plain string (`"atgm-impact"`) that
+`body.py` maps onto the `EffectorTrigger` member -- so this module stays
+pure and testable against synthetic events.
 
 A companion state beside `runner.attack_run_state`, never a replacement
 and never a field on `AttackRunState`: that state is reset wholesale on
@@ -135,10 +130,7 @@ _FAMILY_MAX_RANGE_M: Final[Mapping[str, float]] = {
     "shturm": SHTURM_MAX_RANGE_M,
     "ataka": ATAKA_MAX_RANGE_M,
 }
-#: Loose, case-insensitive substring hints `family_of` matches against --
-#: a stand-in for `atgm.toml`'s own DCS-store-name-confirmed table (Stage
-#: 5/6, Q1/Q6), which supersedes this once Stage 0's sortie answers the
-#: real store/type names. Until then this is every caller's best guess,
+#: Loose, case-insensitive substring hints `family_of` matches against,
 #: covering both the plain family word and the DCS missile designation.
 _FAMILY_NAME_HINTS: Final[Mapping[str, str]] = {
     "shturm": "shturm",
@@ -152,8 +144,8 @@ def family_of(type_or_store_name: str | None) -> str | None:
     """`"shturm"` / `"ataka"` / `None` -- the one place this module turns
     a raw DCS type/store name into a family. `None` in (unknown station,
     or a store name that matches neither hint) gives `None` out, never a
-    guess: the launch line's own "no invented number" rule (Stage 3 task
-    list) depends on this function being honest about not knowing."""
+    guess: the launch line's own "no invented number" rule depends on this
+    function being honest about not knowing."""
     if type_or_store_name is None:
         return None
     lowered = type_or_store_name.lower()
@@ -164,10 +156,9 @@ def family_of(type_or_store_name: str | None) -> str | None:
 
 
 class AtgmPhase(str, Enum):
-    """Where the run is, mirroring the plan's own `stateDiagram-v2`
-    exactly (`Refused` is not a member here -- it is spoken and the run
-    never starts, so no `AtgmRunState` is ever constructed for it,
-    `belief.crew_console._handle_engage`'s own gate, Stage 1)."""
+    """Where the run is (`Refused` is not a member here -- it is spoken
+    and the run never starts, so no `AtgmRunState` is ever constructed for
+    it, `belief.crew_console._handle_engage`'s own gate)."""
 
     PREPARING = "preparing"
     TRACKING = "tracking"
@@ -175,9 +166,8 @@ class AtgmPhase(str, Enum):
     RESETTING = "resetting"
     #: Reachable only *within* one `decide` call -- see `decide`'s own
     #: docstring on why `AtgmRunState.phase` never holds this value once
-    #: `decide` returns. Kept as a named phase (rather than inlined) for
-    #: the one-to-one match with the plan's own diagram, which a future
-    #: reader will have open beside this file.
+    #: `decide` returns. Kept as a named phase (rather than inlined) so the
+    #: state machine reads one-to-one with the module docstring's chain.
     SELECTING = "selecting"
     EMPTY = "empty"
 
@@ -185,9 +175,8 @@ class AtgmPhase(str, Enum):
 @dataclass(frozen=True, slots=True)
 class LaunchEvent:
     """One confirmed launch (`S_EVENT_SHOT`, ours, a guided weapon object
-    that exists) -- Stage 5's real shape (`perception.own_weapons.
-    OwnWeaponTracker`) will carry more than this; `decide` only ever reads
-    `type_name`. `None` means the event arrived with no identifiable
+    that exists), produced by `perception.own_weapons.OwnWeaponTracker`;
+    `decide` only ever reads `type_name`. `None` means the event arrived with no identifiable
     type -- `family_of(None)` is `None`, so the launch line falls back to
     `"Missile."` rather than inventing a family."""
 
@@ -197,14 +186,13 @@ class LaunchEvent:
 
 @dataclass(frozen=True, slots=True)
 class FailedLaunch:
-    """A `S_EVENT_SHOT` for us with no weapon object (round 7, decision 4:
-    *"that's probably failed launch then. Log it and treat as not
-    launched."*). `decide` does not even branch on this field -- "treat as
-    not launched" means the state machine does nothing with it at all; the
-    caller (`body.py`, Stage 7) logs the raw event directly to the sight
-    trace/belief-truth log, never through `decide`'s return. Carried on
-    `AtgmInputs` only so Stage 5's producer and this module agree on the
-    shape before either Stage 7 or the perception tracker exists."""
+    """A `S_EVENT_SHOT` for us with no weapon object -- a failed launch
+    (user's rule: log it and treat as not launched). `decide` does not even
+    branch on this field -- "treat as not launched" means the state machine
+    does nothing with it at all; the caller (`body.py`) logs the raw event
+    directly to the sight trace/belief-truth log, never through `decide`'s
+    return. Carried on `AtgmInputs` so the producer and this module share
+    one shape."""
 
     t_sim: float
     type_name: str | None = None
@@ -214,11 +202,9 @@ class FailedLaunch:
 class Fire:
     """Start an effector sequence run (`belief.effector_engine.
     fire_trigger`) -- `trigger` is a plain string, not `effector_
-    sequences.EffectorTrigger`, because Stage 6 has not added `"atgm-
-    impact"`/`"atgm-run-end"` to that enum yet (see module docstring).
-    Stage 7 maps this string onto the real enum member once it exists;
-    until then this is a complete, typed description of what should
-    happen, just not yet wired to anything that executes it."""
+    sequences.EffectorTrigger`, so this module imports nothing from the
+    effector layer (see module docstring); `body.py` maps it onto the
+    enum member."""
 
     trigger: str
 
@@ -226,10 +212,10 @@ class Fire:
 @dataclass(frozen=True, slots=True)
 class SelectStation:
     """Turn the pylon-select knob to `step` (`belief.effector_engine.
-    write_effector`, Stage 6) -- `step` is the knob position (1-8, per
+    write_effector`) -- `step` is the knob position (1-8, per
     `switch-reference.md`'s `SHSCHO-KNOB-PTR` row), never the payload
-    array index directly; whether the two coincide is Stage 0's own open
-    question (Q3), not this module's problem."""
+    array index directly; whether the two coincide is not this module's
+    problem."""
 
     step: int
 
@@ -241,9 +227,8 @@ AtgmAction = Fire | SelectStation
 
 @dataclass(frozen=True, slots=True)
 class AtgmInputs:
-    """One poll's worth of inputs to `decide`, synthetic for Stage 3 --
-    nothing here is read from a live DCS feed yet; Stage 4/5/6/7 wire real
-    producers in behind these same names, unchanged.
+    """One poll's worth of inputs to `decide` -- plain values, so tests can
+    feed synthetic events; `body.py` fills them from the live producers.
 
     `station_counts` is step -> ATGM count on that station, the knob-step
     keying `_resolve_station_selection`/the Preparing/Resetting/Tracking
@@ -252,23 +237,20 @@ class AtgmInputs:
     launched yet this run (`_current_family` prefers `AtgmRunState.
     tracked_family`, set from `LaunchEvent.type_name` at the moment of
     launch, the instant one exists) -- this is the "else the selected
-    station's store name" half of the plan's own `missile_family` state
-    param.
+    station's store name" half of the `missile_family` state param.
 
     `launch`/`failed_launch`/`missile_gone` are this poll's own events,
-    `None`/`False` when nothing happened. `own_feed_fresh` is carried for
-    Stage 5's eventual producer and for completeness against the plan's
-    own state-param list, but Stage 3's backstop (`_in_flight_tick`)
-    deliberately does **not** consult it -- round 8, N1's own wording is
-    *"after 25 s leave the flight silently... by 25 s the missile is
-    physically gone, whatever the feed says"* -- the flight-elapsed timer
-    alone is the backstop's one trigger, both for "the Hook stopped
-    reporting" and for "the flight genuinely ran long"; a separate feed-
-    staleness trigger would fire earlier than the user's own 25 s figure
-    for the first cause and is not asked for.
+    `None`/`False` when nothing happened. `own_feed_fresh` is carried from
+    the producer, but the in-flight backstop (`_in_flight_tick`)
+    deliberately does **not** consult it (user's rule: after 25 s leave the
+    flight silently -- by then the missile is physically gone, whatever the
+    feed says) -- the flight-elapsed timer alone is the backstop's one
+    trigger, both for "the Hook stopped reporting" and for "the flight
+    genuinely ran long"; a separate feed-staleness trigger would fire
+    earlier than the 25 s figure for the first cause and is not asked for.
 
     `impact_sequence_running` mirrors `EffectorRunState.runs` holding
-    `"atgm-impact"` (Stage 6) -- `True` while the wait(1s)+reset press/
+    `"atgm-impact"` -- `True` while the wait(1s)+reset press/
     release sequence is still in progress; Resetting waits on it rather
     than on a fixed delay of its own, so a slow/retried effector write
     never races the knob being turned before the reset actually landed."""
@@ -335,7 +317,7 @@ def _resolve_station_selection(
 
 
 def _current_family(state: AtgmRunState, inputs: AtgmInputs) -> str | None:
-    """The plan's own `missile_family` state param: the launch event's
+    """The `missile_family` state param: the launch event's
     type name once one exists (`state.tracked_family`, set at the
     Preparing/Tracking -> InFlight transition and never cleared mid-run),
     else the selected station's store name, resolved fresh every poll
@@ -349,7 +331,7 @@ def _current_family(state: AtgmRunState, inputs: AtgmInputs) -> str | None:
 def _maybe_range_call(
     state: AtgmRunState, inputs: AtgmInputs
 ) -> tuple[AtgmRunState, OutgoingSpeech | None]:
-    """Round 7's range-call rule, "per run": the first poll `belief_range_
+    """The range-call rule, "per run": the first poll `belief_range_
     m` and the family are both known decides everything -- beyond the
     family's max range says "Out of range." once and arms `in_range_call_
     pending`; within it says nothing and the run is immediately `range_
@@ -358,13 +340,12 @@ def _maybe_range_call(
     range." once -- unless that same poll's `belief_range_m` has already
     fallen below `ATGM_MIN_RANGE_M` (a one-poll jump across both bounds,
     e.g. a stale belief range catching up at speed), in which case the run
-    still settles (`range_calls_done`) but says nothing: the plan's own
-    "Inside 400 m says nothing" (round 3, "just track") governs that
-    poll's speech rather than the max-bound latch speaking "In range." as
+    still settles (`range_calls_done`) but says nothing: "inside 400 m
+    says nothing, just track" governs that poll's speech rather than the max-bound latch speaking "In range." as
     a side effect of crossing it on the way through. Both latches are
     one-way: once `range_calls_done` is `True` it stays `True` for the
     rest of the run, including every later missile (`AtgmRunState`'s own
-    docstring; Co-moving Fields table)."""
+    docstring)."""
     if state.range_calls_done:
         return state, None
     family = _current_family(state, inputs)
@@ -394,11 +375,8 @@ def _render_launch_line(
 ) -> OutgoingSpeech:
     """`"<Family>, N second(s)."` when both the family and a believed
     range are known and the family has a declared speed; `"Missile."`
-    (no time) otherwise -- Stage 3's own task list: "an unknown family
-    gives 'Missile.' with no time (no invented number)." Extended the same
-    way for an unknown *range*, which the plan's prose does not name
-    explicitly but whose only consistent treatment, under the same "no
-    invented number" rule, is the identical fallback."""
+    (no time) otherwise -- an unknown family or an unknown *range* gives
+    no invented number."""
     if family is None or belief_range_m is None:
         return render_atgm_launch(None, None)
     speed_mps = _FAMILY_SPEED_MPS.get(family)
@@ -414,7 +392,7 @@ def _preparing_tick(
     """Preparing -> Tracking/Empty, gated on `observ_observed` (the
     stateDiagram's "OBSERV observed on, station selected"). Waits silently
     -- no speech, no action -- every poll OBSERV is not yet observed on;
-    `belief.crew_console.drain_atgm_engage` (Stage 1) already said "Observ
+    `belief.crew_console.drain_atgm_engage` already said "Observ
     on, wait." and fired the switch once, at run start, so there is
     nothing left for this function to say while it waits."""
     if not inputs.observ_observed:
@@ -444,8 +422,7 @@ def _tracking_drop_check(
     the drop: a station that still shows ammo just clears the timer and
     keeps tracking (a partial drop, nothing to select), one that reads
     empty goes to the next loaded station (silently) or "No more
-    missiles." (round 7/4's own wording, reused here for the jettison
-    case the plan explicitly folds into the same rule)."""
+    missiles." (the jettison case follows the same rule)."""
     selected_step = state.selected_step
     current_count = (
         inputs.station_counts.get(selected_step, 0) if selected_step is not None else 0
@@ -462,9 +439,9 @@ def _tracking_drop_check(
     if elapsed < ATGM_UNCONFIRMED_DROP_GRACE_S:
         return state, (), ()
 
-    # Grace window elapsed with no launch -- logged (Stage 7's own job,
-    # reading the raw count-drop, not through this return) as "count drop
-    # without launch."
+    # Grace window elapsed with no launch -- logged (by `body.py`, reading
+    # the raw count-drop, not through this return) as "count drop without
+    # launch."
     if current_count > 0:
         new_state = replace(
             state,
@@ -502,9 +479,9 @@ def _in_flight_tick(
     state: AtgmRunState, inputs: AtgmInputs, *, already_in_flight: bool
 ) -> tuple[AtgmRunState, tuple[OutgoingSpeech, ...], tuple[AtgmAction, ...]]:
     """InFlight -> Resetting, on either a confirmed `missile_gone`
-    ("Impact.") or the backstop (Decision N1: silently, after `ATGM_MAX_
-    FLIGHT_S`, no speech, Stage 7's own ERROR log -- not this function's
-    job to log, only to decide). Either way fires the reset sequence
+    ("Impact.") or the backstop (silently, after `ATGM_MAX_FLIGHT_S`, no
+    speech; `body.py` logs an ERROR -- not this function's job to log,
+    only to decide). Either way fires the reset sequence
     (`Fire("atgm-impact")`) -- the wait(1s)+Radiation-Reset press/release
     the knob is never turned before (Resetting waits on `impact_sequence_
     running`, not a fixed delay, see `AtgmInputs`'s own docstring).
@@ -583,9 +560,8 @@ def decide(
     carries `say`.
 
     **Range calls and launch detection both apply while Preparing or
-    Tracking** (the plan's own wording, "Range calls" section: "the first
-    poll in Tracking *or Preparing*"; the stateDiagram's own `Preparing
-    -> InFlight: LaunchEvent, same` edge) -- handled together in this
+    Tracking** (a launch from Preparing goes straight to InFlight) --
+    handled together in this
     function's first block so a launch arriving on the very poll Preparing
     would otherwise have resolved a station selection pre-empts that
     selection entirely (the physical missile left the rail; which station

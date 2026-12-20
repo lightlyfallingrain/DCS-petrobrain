@@ -1,12 +1,11 @@
 """`SpeechWorker`: moves `CrewConsole._print`'s synchronous `push_speech`
-call off body-layer's poll thread (`[[BL-B106]]`, `plans/async-speech/
-plan.md`), so Petrovich's mouth (Piper synthesis, or full playback under
+call off body-layer's poll thread, so Petrovich's mouth (Piper synthesis, or full playback under
 `--target local`, both measured in seconds) can never stall his eyes and
 arms -- the same poll thread that also does perception ingest, F10/
 transcript dispatch, and `post_look_direction`.
 
 **Mirrors `aircraft-layer/src/collector/audio_sender.py`'s
-`AudioPlaybackSender` shape exactly** (plan Decision 1), not
+`AudioPlaybackSender` shape exactly**, not
 `belief.brain_client.BrainLayerClient`'s single-slot newest-wins worker:
 speech must preserve order and must not silently drop an intermediate
 reply just because a later one arrived -- "one mouth... never spoken over
@@ -19,17 +18,16 @@ thread, `open()`/`close()` lifecycle, drop-oldest-on-overflow, and an
 shape is the same.
 
 **Overflow policy deliberately does *not* copy `AudioPlaybackSender.
-_enqueue`'s warn-on-every-drop.** It mirrors `BL-B87`'s
+_enqueue`'s warn-on-every-drop.** It mirrors
 `_pending_positional_replies` instead (`crew_console.
-_positional_reply_overflow_warned`): exactly one `WARNING`, on the first
-drop, never again for the life of this instance -- per plan Stage 4,
-"drop-oldest + exactly one rate-limited WARNING despite multiple drops."
+_positional_reply_overflow_warned`): drop-oldest, and exactly one
+`WARNING`, on the first drop, never again for the life of this instance.
 A sustained flood would otherwise flood the log for the rest of the
 sortie.
 
 **The worker thread times the `push_speech` call and reports connection
-state, but never calls `CrewConsole.speech_log_sink` itself** (plan
-Decision 2). `_speech_log_sink`'s closure (`body.py`) reads `runner.
+state, but never calls `CrewConsole.speech_log_sink` itself**.
+`_speech_log_sink`'s closure (`body.py`) reads `runner.
 last_t_sim`/`runner.scan_plan`/`runner.last_ownship_state` **live**, by
 design -- safe only when called from the poll thread that mutates those
 fields. A worker thread calling it directly would be a real cross-thread
@@ -49,31 +47,29 @@ server.py:58,501`), so `POST /stop` is already safe to call while a
 `POST /speak` is in flight on another connection -- this costs at most
 one small round trip, never seconds.
 
-**`ptt_gate` (`body-layer/ROADMAP/BL-B133.md`) holds the *start* of a
+**`ptt_gate` holds the *start* of a
 routine item, on this worker's own background thread, before `_process`
 is ever called for it.** Blocking here is safe -- this thread does
 nothing else -- and preserves order (the held item stays dequeued-but-
 unstarted rather than going back on the queue, so nothing behind it can
 jump ahead). An urgent item still preempts immediately: `enqueue`'s
 existing `bypass_gate=True` branch calls `interrupt()` before this
-worker thread ever sees the new item, and `interrupt()` now also wakes
+worker thread ever sees the new item, and `interrupt()` also wakes
 the wait so the currently-held (not yet started, never spoken) routine
 item is abandoned rather than finishing its wait first and delaying the
 urgent item behind it -- see `_wait_for_ptt_release`'s own docstring. A
 line already *playing* is untouched: the gate only runs before
-`_process` starts, never during it, so `_process` itself needs no
-change.
+`_process` starts, never during it.
 
-**Review fix 2 (`plans/bl-b133-ptt-speech-hold/review.md`): `_gate_lock`
-closes a real lost-wakeup race, not a theoretical one.** The first
-version cleared a bare `threading.Event` unconditionally at the top of
-`_wait_for_ptt_release`; an `interrupt()` landing in the narrow window
-between `_run` dequeuing a routine item and that `clear()` running was
+**`_gate_lock` closes a real lost-wakeup race, not a theoretical one.**
+With a bare `threading.Event` cleared at the top of
+`_wait_for_ptt_release`, an `interrupt()` landing in the narrow window
+between `_run` dequeuing a routine item and that `clear()` running is
 silently wiped, leaving the wait blocked on `is_held()` alone until the
-trigger was physically released -- confirmed by direct repro (review's
-own: setting the abort signal before calling `_wait_for_ptt_release`
-left the call blocked a full second later against a held gate). The
-fix cannot be "don't clear at the top" on its own -- an urgent item's
+trigger is physically released (reproduced: setting the abort signal
+before calling `_wait_for_ptt_release` left the call blocked a full
+second later against a held gate). "Don't clear at the top" alone is
+not enough either -- an urgent item's
 own `enqueue(bypass_gate=True)` calls `interrupt()` but never itself
 consumes the signal (it skips `_wait_for_ptt_release` entirely), so a
 leftover un-consumed signal would then wrongly abort a later, unrelated
@@ -84,10 +80,10 @@ the `Event` alone, which stays only as a prompt-wake optimisation.
 `_run` sets `_gate_wait_active=True, _gate_wait_superseded=False` under
 the lock *before* calling `_wait_for_ptt_release`, so an `interrupt()`
 that takes the lock anywhere from that point onward (including the
-exact window the old code lost) sees `_gate_wait_active` already `True`
-and marks this specific wait superseded; `_run` resets
+window a bare `Event` would lose) sees `_gate_wait_active` already
+`True` and marks this specific wait superseded; `_run` resets
 `_gate_wait_active=False` the moment the wait resolves, so the flag can
-never leak into the next item's wait the way the bare `Event` did."""
+never leak into the next item's wait."""
 
 from __future__ import annotations
 
@@ -114,9 +110,9 @@ _PTT_WAIT_POLL_INTERVAL_S = 0.05
 #: `F10CommandQueue`/`_pending_positional_replies`'s identical cap --
 #: generous relative to any plausible callout rate (seconds of speech per
 #: line), so this is insurance against a producer bug, not a limit ever
-#: expected to bind in normal use. Not a behaviour-affecting tunable
-#: (plan Decision/Risks: "the queue bound is a defensive literal"), so it
-#: stays an ordinary module literal, no `tuning.py` entry.
+#: expected to bind in normal use. Not a behaviour-affecting tunable (a
+#: defensive literal), so it is an ordinary module literal, no `tuning.py`
+#: entry.
 _MAX_QUEUE_LEN = 64
 
 
@@ -154,10 +150,9 @@ class _SpeechResult:
     `push_duration_s` is always a real measured value, never `None` --
     matching `CrewConsole._print`'s own existing fallback-path semantics
     (`time.monotonic() - t0` is computed unconditionally after the
-    `push_speech` try/except, win or lose), not the plan sketch's
-    illustrative "`None` iff `push_speech` raised": the fallback path
-    computes a duration on a failed push too, and the two paths should
-    agree on what a failed push's row looks like."""
+    `push_speech` try/except, win or lose): the fallback path computes a
+    duration on a failed push too, and the two paths should agree on what
+    a failed push's row looks like."""
 
     line: str
     bypass_gate: bool
@@ -206,11 +201,11 @@ class SpeechWorker:
         #: sit through a full `_PTT_WAIT_POLL_INTERVAL_S` after an
         #: interrupt); never the source of truth for whether a wait was
         #: superseded -- see `_gate_wait_superseded` and the module
-        #: docstring's "Review fix 2."
+        #: docstring's `_gate_lock` paragraph.
         self._ptt_wait_abort = threading.Event()
         #: `_gate_lock` protects the pair below, which together are the
         #: actual source of truth `_wait_for_ptt_release` checks (module
-        #: docstring, "Review fix 2"). `_gate_wait_active` is `True` for
+        #: docstring). `_gate_wait_active` is `True` for
         #: exactly the span from `_run` dequeuing a routine item meant to
         #: wait on the gate to that wait resolving one way or the other --
         #: `interrupt()` consults it to decide whether *this* wait (not
@@ -367,7 +362,7 @@ class SpeechWorker:
             # only thing that ever ends this loop early; `clear()` is
             # safe to call unconditionally since it is a prompt-wake
             # optimisation only, never the source of truth (module
-            # docstring, "Review fix 2").
+            # docstring).
             self._ptt_wait_abort.wait(timeout=_PTT_WAIT_POLL_INTERVAL_S)
             self._ptt_wait_abort.clear()
         return True
@@ -377,8 +372,7 @@ class SpeechWorker:
         true no-op when no gate is configured (tests, or any future
         caller with no PTT feed). `body._reset_mission_state` calls this
         so a cached `held=True` PTT sample from the mission that just
-        ended cannot carry into the new one (`body-layer/ROADMAP/
-        BL-B133.md` review fix 1)."""
+        ended cannot carry into the new one."""
         if self._ptt_gate is not None:
             self._ptt_gate.reset_for_new_mission()
 

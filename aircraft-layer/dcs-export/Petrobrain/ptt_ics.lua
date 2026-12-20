@@ -1,23 +1,21 @@
 --[[
 Petrobrain / ptt_ics -- push-to-talk, the SPU-8 intercom panel, and the
-mission-start co-pilot ICS write. `AC-B12` (`plans/ac-b12-export-
-modules/plan.md`): one of the `dofile`-loaded module chunks `Export.lua`
-(the loader) composes. Depends only on `core` (loaded first), read as
-bare globals. Grouped here rather than in `telemetry.lua` because the
-mission-start write's only consumer is the ICS switch write, not
-telemetry -- `M.on_mission_start_tick` does its own `LoGetSelfData` check
-rather than depending on `telemetry.send_ownship`'s own field-completeness
-gate, since the single-file version's mission-start logic only ever
-depended on `self_data` being non-nil, never on the ownship line's own
-field completeness or send success (confirmed by its placement, before
-the field-completeness check, in the original `LuaExportAfterNextFrame`).
+mission-start co-pilot ICS write. One of the `dofile`-loaded module
+chunks `Export.lua` (the loader) composes. Depends only on `core` (loaded
+first), read as bare globals. Grouped here rather than in
+`telemetry.lua` because the mission-start write's only consumer is the
+ICS switch write, not telemetry -- `M.on_mission_start_tick` does its own
+`LoGetSelfData` check rather than depending on `telemetry.send_ownship`'s
+own field-completeness gate: the mission-start logic depends only on
+`self_data` being non-nil, never on the ownship line's own field
+completeness or send success.
 --]]
 
 local M = {}
 
 --: Arg 738 is the pilot's stick trigger: 1.0 full press (radio), 0.5 right
 --: press (intercom), 0.0 released. First-party from the module's own
---: clickabledata.lua and confirmed live 2026-09-23 -- see
+--: clickabledata.lua and confirmed live -- see
 --: aircraft-layer/research/2026-09-19-ptt-gate-feasibility.md and its three
 --: addenda, which also record that a full press TRANSITS 0.5 for 19-32 ms
 --: on its way to 1.0. That transit is why this project reports the raw
@@ -26,13 +24,12 @@ local M = {}
 --: tuned and tested without redeploying a file into Saved Games.
 local ARG_PILOT_PTT = 738
 
---: `plans/flight-control/plan.md` Stage P-ICS (2026-11-15): the operator
---: seat's own trigger, `OP-STICK-PTT-PTR`, identical encoding to arg 738
---: above -- first-party, DCS-SRS's own `Mi24P.lua` reads it for the
---: copilot seat too. Read and sent alongside 738 rather than a separate
+--: The operator seat's own trigger, `OP-STICK-PTT-PTR`, identical encoding
+--: to arg 738 above -- first-party, DCS-SRS's own `Mi24P.lua` reads it for
+--: the copilot seat too. Read and sent alongside 738 rather than a separate
 --: feed: "audio capture must listen to both pilot and copilot ICS (VOIP)
---: triggers and treat them equally" (user, verbatim) -- the pilot speaks
---: from the CPG seat while BL-16's parked mode runs.
+--: triggers and treat them equally" -- the pilot speaks from the CPG seat
+--: while the parked mode runs.
 local ARG_OPERATOR_PTT = 856
 
 --: Below this, two readings of either arg are the same reading. The arg is
@@ -90,16 +87,14 @@ local function push_ptt_state(t)
     end
 end
 
---: SPU-8 intercom panel (plans/spu8-intercom/plan.md Stage 1): arg 377 is
---: the pilot's NET-1 ("intercom 1") switch, arg 664 is the co-pilot's ICS
---: power switch (operator panel -- unreachable to a player flying as
---: pilot, but cross-seat writable, see set_copilot_ics_on below), arg 457
---: is the pilot's SPU-8 volume knob (continuous 0..1). All three
---: confirmed live 2026-10-05 -- see audio-adapter/ROADMAP.md's Slice 2
---: entry. 377/664 animate through intermediate values (observed 0.32,
---: 0.64) for ~0.1s on a flip, same as arg 738 (PTT) above -- this project
---: reports the raw values and decides nothing, per its "deliberately
---: dumb" policy.
+--: SPU-8 intercom panel: arg 377 is the pilot's NET-1 ("intercom 1")
+--: switch, arg 664 is the co-pilot's ICS power switch (operator panel --
+--: unreachable to a player flying as pilot, but cross-seat writable, see
+--: set_copilot_ics_on below), arg 457 is the pilot's SPU-8 volume knob
+--: (continuous 0..1). All three confirmed live. 377/664 animate through
+--: intermediate values (observed 0.32, 0.64) for ~0.1s on a flip, same as
+--: arg 738 (PTT) above -- this project reports the raw values and decides
+--: nothing, per its "deliberately dumb" policy.
 local ARG_SPU8_NET1 = 377
 local ARG_SPU8_ICS_POWER = 664
 local ARG_SPU8_VOL = 457
@@ -154,7 +149,7 @@ local function push_spu8_state(t)
 end
 
 -- SPU-8 device (GetDevice(55)) / command code for the co-pilot's ICS power
--- switch -- confirmed live 2026-10-05: from the pilot seat,
+-- switch -- confirmed live: from the pilot seat,
 -- GetDevice(55):performClickableAction(3015, v) moved arg 664 0->1 and
 -- back 1->0, held both times, and the switch was seen to physically move
 -- in the cockpit. CMD_SPU8_O_ICS gates mouse clickspots (crew_member_access
@@ -164,8 +159,8 @@ local SPU8_DEVICE_ID = 55
 local CMD_SPU8_O_ICS = 3015
 
 --: How long after the first frame in the cockpit to wait before setting
---: the co-pilot ICS switch ON (plans/spu8-intercom/plan.md Stage 4,
---: "when mission starts, wait 5 s, then set co-pilot ICS switch ON").
+--: the co-pilot ICS switch ON ("when mission starts, wait 5 s, then set
+--: co-pilot ICS switch ON").
 local MISSION_START_ICS_DELAY_S = 5.0
 
 -- DCS model-time of the first frame LoGetSelfData() succeeded this
@@ -180,9 +175,9 @@ local mission_start_model_t = nil
 -- release_t` reset.
 local copilot_ics_set = false
 
--- Executes the mission-start co-pilot ICS write once (plans/spu8-intercom/
--- plan.md Stage 4) -- self-contained here, no round trip through the
--- collector, mirroring BL-6's AI-Wheel effector shape exactly.
+-- Executes the mission-start co-pilot ICS write once -- self-contained
+-- here, no round trip through the collector, the same shape as the
+-- AI-Wheel search effector.
 local function set_copilot_ics_on()
     safe_call(function()
         GetDevice(SPU8_DEVICE_ID):performClickableAction(CMD_SPU8_O_ICS, 1)
@@ -211,9 +206,8 @@ local function on_mission_start_tick(t)
 end
 
 local function on_stop()
-    -- plans/spu8-intercom/plan.md Stage 4: reset so a mission restart
-    -- re-triggers the 5-second wait rather than staying latched from a
-    -- previous sortie.
+    -- Reset so a mission restart re-triggers the 5-second wait rather than
+    -- staying latched from a previous sortie.
     mission_start_model_t = nil
     copilot_ics_set = false
 end

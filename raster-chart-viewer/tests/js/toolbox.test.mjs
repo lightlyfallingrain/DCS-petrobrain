@@ -1,5 +1,5 @@
-// RC-3: unit tests for toolbox.js's pure core -- the toolbox's size and position (toolbox-spec.md
-// T1-T3). Video game add-on context -- a browser viewer for DCS World's own RasterCharts, nothing
+// Unit tests for toolbox.js's pure core -- the toolbox's size and position. Video game add-on
+// context -- a browser viewer for DCS World's own RasterCharts, nothing
 // here touches real hardware.
 //
 // Run with: node --test raster-chart-viewer/tests/js/*.test.mjs

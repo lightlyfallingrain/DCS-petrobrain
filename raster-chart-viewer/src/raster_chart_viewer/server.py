@@ -16,9 +16,7 @@ closing over whatever state this server needs.
 - `GET /terrains/<terrain>/tiers/<tier>` -> `{"tiles_wide", "tiles_tall",
   "max_level", "tile_size_px"}` -- the grid metadata the viewer page
   needs to configure OpenSeadragon's custom `TileSource` for this
-  (terrain, tier) (plan Stage 5, "custom TileSource"; not named in the
-  plan's own endpoint list, which predates writing the client against
-  it). `404` for an unknown terrain or tier.
+  (terrain, tier). `404` for an unknown terrain or tier.
 - `GET /tile/<terrain>/<tier>/<level>/<x>/<y>.jpg` -> the composed JPEG
   for that OpenSeadragon view tile (`cache.compose_view_tile`); `404` for
   an unknown terrain/tier or a `level` outside `[0, grid.max_level]`.
@@ -30,17 +28,17 @@ closing over whatever state this server needs.
   OpenSeadragon viewer page and its vendored assets) -- `/` maps to
   `index.html`.
 
-**HQ chart layers (plan Stage 3, [[RC-4]])** -- `sheets.SheetStore`, one
-per terrain that has a 32m `ChartFit` loaded from `--fits-dir` at
+**HQ chart layers** -- `sheets.SheetStore`, one per mission short key,
+on a terrain that has a 32m `ChartFit` loaded from `--fits-dir` at
 construction. `/api/v1/...` routes (`do_POST`/`do_GET`/`do_DELETE`) are
-documented on `sheets.py`'s own module docstring and the plan's "Server
-API (Stage 3) -- contract" table; every one of them is JSON in, JSON
+documented on `sheets.py`'s own module docstring; every one of them is
+JSON in, JSON
 out, LAN-only, no auth (the same posture as aircraft-layer and
 body-layer). A terrain with no fit for `32m` answers every HQ route with
 409 `terrain_not_fitted` -- never a guess at where a mark belongs.
 
-**Paper-sheet calibration (plan "Stage 2, revised (U10/U11)", Stage
-2.2/2.3)** -- `calibration.CalibrationStore`, one per (terrain, tier),
+**Paper-sheet calibration** -- `calibration.CalibrationStore`, one per
+(terrain, tier),
 documented on `calibration.py`'s own module docstring:
 
 - `GET /api/v1/calibration/<terrain>/<tier>` -- the stored clicks and
@@ -52,8 +50,7 @@ documented on `calibration.py`'s own module docstring:
   201 with its new `id`;
 - `DELETE .../clicks/<id>` -- undo.
 
-**The runtime fit itself (Stage 2.5, U20)** -- `PUT /api/v1/fits/<terrain>/
-<tier>`: the URL's `terrain`/`tier` are checked against the terrain's own
+**The runtime fit itself** -- `PUT /api/v1/fits/<terrain>/<tier>`: the URL's `terrain`/`tier` are checked against the terrain's own
 known tiers before anything else touches them (same pattern as
 `_handle_tier_info`/`_calibration_store` -- 404 for either one unknown,
 which also closes off a `tier` crafted to climb out of `--fits-dir`,
@@ -69,12 +66,12 @@ terrain/tier than the URL -> 400 `terrain_tier_mismatch`; a claimed
 `gate_not_passed` (this is the one gate check the server itself can
 re-run; it has no access to the taps behind a caller's claimed
 point/sheet counts, so those stay the gate tool's own responsibility).
-On success: atomic write to `--fits-dir`, 200. Per U17, a new fit takes
-effect only at the **next server restart** -- this route never
+On success: atomic write to `--fits-dir`, 200. A new fit takes effect
+only at the **next server restart** (user's choice) -- this route never
 hot-swaps a loaded `SheetStore`'s fit. 404 `fits_not_enabled` if the
 server was started with no `--fits-dir`.
 
-**Kneeboard sync (plan Stage 2, [[RC-5]])** -- `mission_layers.
+**Kneeboard sync** -- `mission_layers.
 MissionLayerStore`, one per mission short key (the first 12 hex
 characters of mission-interpreter's own 64-char key), lazily created
 on first `POST /api/v1/missions/<key>/ops` (its own module docstring
@@ -86,9 +83,9 @@ only `--state-dir` (no fit, unlike HQ sheets) -- 404
 started with none.
 
 An optional `warmup.WarmupScheduler` is touched from the tier-info and
-tile handlers -- the two requests that name a specific `(terrain, tier)`
-(plan, "started the first time that terrain/tier is actually touched (its
-first tile or tier-listing request)"); the plural `/terrains/<t>/tiers`
+tile handlers -- the two requests that name a specific `(terrain, tier)`,
+so warm-up starts the first time that terrain/tier is actually touched;
+the plural `/terrains/<t>/tiers`
 listing never names one tier, so it is not a touch point.
 """
 
@@ -135,15 +132,11 @@ logger = logging.getLogger(__name__)
 #: server.py`'s own `DEFAULT_HOST`.
 DEFAULT_HOST = "0.0.0.0"
 
-#: 7800 was the first choice but collides with audio-adapter's Piper TTS
-#: server (`audio-adapter/src/tts_engine.py` `DEFAULT_PIPER_URL`,
-#: `audio-adapter/RUN.md`), which runs on the same Windows box -- missed
-#: by the original `DEFAULT_PORT`-only grep because Piper's port is a
-#: bare URL string, not a `DEFAULT_PORT` constant (reviewer fix,
-#: 2026-11-16; `.claude/agent-memory/architect/
-#: feedback_grep_default_port_before_assigning_one.md`). **7801**: one
-#: past the aircraft-layer family (7790-7799, 7794 retired) *and* past
-#: Piper, re-grepped for 7801-7809 repo-wide with no hits.
+#: Not 7800: that is audio-adapter's Piper TTS server
+#: (`audio-adapter/src/tts_engine.py` `DEFAULT_PIPER_URL`,
+#: `audio-adapter/RUN.md`), on the same Windows box -- a bare URL string,
+#: so a `DEFAULT_PORT`-only grep misses it. **7801**: one past the
+#: aircraft-layer family (7790-7799) *and* past Piper.
 DEFAULT_PORT = 7801
 
 _TERRAINS_PATH = "/terrains"
@@ -154,11 +147,11 @@ _TILE_RE = re.compile(
     r"(?P<vx>\d+)/(?P<vy>\d+)\.jpg$"
 )
 
-#: HQ chart layers (plan Stage 3). HQ sheets exist only on the 32m tier
-#: (plan "Settled by this plan": the page polls "while the tier is
-#: 32m") -- there is no `<tier>` segment in any of these routes.
+#: HQ chart layers. HQ sheets exist only on the 32m tier (the page polls
+#: while the tier is 32m) -- there is no `<tier>` segment in any of these
+#: routes.
 _HQ_TIER = "32m"
-#: RC-5 Stage 4: keyed by mission short key, not terrain -- `terrain`
+#: Keyed by mission short key, not terrain -- `terrain`
 #: moves into the create request's own body (`_handle_create_sheet`).
 _API_MISSION_SHEETS_RE = re.compile(r"^/api/v1/missions/(?P<key>[^/]+)/sheets$")
 _API_SHEET_MARKS_RE = re.compile(r"^/api/v1/sheets/(?P<id>[^/]+)/marks$")
@@ -166,8 +159,8 @@ _API_SHEET_PUBLISH_RE = re.compile(r"^/api/v1/sheets/(?P<id>[^/]+)/publish$")
 _API_SHEET_BIN_RE = re.compile(r"^/api/v1/sheets/(?P<id>[^/]+)/bin$")
 _API_SHEET_RE = re.compile(r"^/api/v1/sheets/(?P<id>[^/]+)$")
 
-#: Paper-sheet calibration (plan "Stage 2, revised (U10/U11)", Stage
-#: 2.2/2.3): `calibration.CalibrationStore`, one per (terrain, tier).
+#: Paper-sheet calibration: `calibration.CalibrationStore`, one per
+#: (terrain, tier).
 _API_CALIBRATION_RE = re.compile(
     r"^/api/v1/calibration/(?P<terrain>[^/]+)/(?P<tier>[^/]+)$"
 )
@@ -181,10 +174,10 @@ _API_CALIBRATION_CLICK_RE = re.compile(
     r"^/api/v1/calibration/(?P<terrain>[^/]+)/(?P<tier>[^/]+)/clicks/(?P<id>[^/]+)$"
 )
 
-#: The runtime fit itself (Stage 2.5, U20): `PUT .../fits/<terrain>/<tier>`.
+#: The runtime fit itself: `PUT .../fits/<terrain>/<tier>`.
 _API_FITS_RE = re.compile(r"^/api/v1/fits/(?P<terrain>[^/]+)/(?P<tier>[^/]+)$")
 
-#: Kneeboard sync (plan Stage 2, [[RC-5]]): one mission's chart layers
+#: Kneeboard sync: one mission's chart layers
 #: and drawings, shared across devices -- `mission_layers.py`'s own
 #: module docstring has the read/write split (whole-document GET,
 #: operation POST) and the lazy-creation contract these two routes
@@ -241,9 +234,9 @@ def _build_sheet_stores(
     state_dir: Path,
 ) -> dict[str, SheetStore]:
     """Re-opens every already-persisted mission's HQ sheets at startup
-    (RC-5: `SheetStore` re-keyed from terrain to mission short key,
-    created lazily from then on, on first `POST .../missions/<key>/
-    sheets` -- `_handle_create_sheet`'s own comment has the
+    (`SheetStore` is keyed by mission short key, created lazily from
+    then on, on first `POST .../missions/<key>/sheets` --
+    `_handle_create_sheet`'s own comment has the
     lazy-registration mechanics, mirroring `_build_mission_layer_stores`
     above). A persisted file whose terrain has no loaded `32m` fit is
     skipped, logged, same posture as `chartfit.load_fits_dir`'s own
@@ -279,12 +272,12 @@ def _build_sheet_stores(
 
 def _build_mission_layer_stores(state_dir: Path) -> dict[str, MissionLayerStore]:
     """Re-opens every already-persisted mission's chart layers at
-    startup, for restart continuity (plan Stage 2) -- a `GET .../layers`
+    startup, for restart continuity -- a `GET .../layers`
     or `POST .../ops` for a key not found here is still perfectly
     valid; `_make_handler`'s own route handlers create a store for it
     lazily (`mission_layers.py`'s own module docstring: "only a
     successful `apply_ops` call creates the on-disk file"), the same
-    lazy-creation posture `_build_sheet_stores` now also uses."""
+    lazy-creation posture `_build_sheet_stores` also uses."""
     stores: dict[str, MissionLayerStore] = {}
     if not state_dir.is_dir():
         return stores
@@ -682,7 +675,7 @@ def _make_handler(
             self.end_headers()
             self.wfile.write(jpeg_bytes)
 
-        # --- HQ chart layers (plan Stage 3/4) --------------------------
+        # --- HQ chart layers ----------------------------------------------
 
         def _find_store_for_sheet(self, sheet_id: str) -> SheetStore | None:
             """`/api/v1/sheets/<id>/...` carries no terrain -- the one
@@ -773,7 +766,7 @@ def _make_handler(
             store = sheet_stores.get(key)
             # Lazily created, same posture as mission layers'
             # _handle_post_mission_ops: **a mission is always exactly
-            # one terrain** (plan "Decisions"), so `terrain` in the
+            # one terrain**, so `terrain` in the
             # body is only consulted the first time this key is seen --
             # a later create request for the same key keeps using the
             # store (and its terrain/fit) that key already has, even if
@@ -873,7 +866,7 @@ def _make_handler(
             self.send_response(204)
             self.end_headers()
 
-        # --- Kneeboard sync: mission chart layers (plan Stage 2) -------
+        # --- Kneeboard sync: mission chart layers ------------------------
 
         def _handle_get_mission_layers(self, key: str, query: str) -> None:
             if not is_valid_mission_key(key):
@@ -896,7 +889,7 @@ def _make_handler(
             # serialized text here (each layer's own cached
             # `wire_json()`), so this response costs O(changed
             # layers), not O(document), on the poll that sees a
-            # revision change (`[[RC-B14]]`).
+            # revision change.
             self._respond_json_raw(200, store.snapshot_since_json(since))
 
         def _handle_post_mission_ops(self, key: str) -> None:
@@ -963,8 +956,7 @@ def _make_handler(
             already-serialized JSON text -- skips a second `json.dumps`
             pass over a payload that can be large (the mission-layers
             GET route's full-document response,
-            `mission_layers.MissionLayerStore.snapshot_since_json`,
-            `[[RC-B14]]`)."""
+            `mission_layers.MissionLayerStore.snapshot_since_json`)."""
             payload = json_text.encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -993,8 +985,8 @@ class RasterChartViewerServer:
         fits_dir: Path | None = None,
         state_dir: Path | None = None,
     ) -> None:
-        """`fits_dir`/`state_dir` are both optional and go together
-        (plan Stage 3): omit both for a viewer with no HQ chart layers
+        """`fits_dir`/`state_dir` are both optional and go together: omit
+        both for a viewer with no HQ chart layers
         at all (every existing route is unaffected, and no `*.json` fit
         is ever read); giving `fits_dir` without `state_dir` is a
         configuration error (a fit with nowhere to persist its sheets),
@@ -1020,7 +1012,7 @@ class RasterChartViewerServer:
             if state_dir is not None
             else {}
         )
-        # Kneeboard sync (plan Stage 2, [[RC-5]]): mission chart layers,
+        # Kneeboard sync: mission chart layers,
         # same "only somewhere to persist" requirement as calibration --
         # no fit needed, since this store holds no DCS-coordinate ink.
         self._mission_layer_stores = (

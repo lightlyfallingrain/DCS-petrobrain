@@ -1,20 +1,17 @@
-"""`body._apply_flight_requests` -- BL-16 mode 1, Stage 3 (`plans/
-flight-desired-state/plan.md`, section 5): the glue between `CrewConsole`'s
-one-shot transition fields and the one numbered `flight` channel
-(`AircraftLayerClient.write_flight`), replacing `_apply_flight_control`/
-`write_flight_control` entirely. `belief.flight_control`'s own pure
-functions (`take_controls`/`release_controls`) are tested directly in
+"""`body._apply_flight_requests` -- mode 1: the glue between
+`CrewConsole`'s one-shot transition fields and the one numbered `flight`
+channel (`AircraftLayerClient.write_flight`). `belief.flight_control`'s own
+pure functions (`take_controls`/`release_controls`) are tested directly in
 `test_flight_control.py`; these tests exercise only the composition
 `body.py` adds on top: sending a pending transition/goal with a freshly
 minted `seq`, queuing a `PendingTake` for a take, and the lease.
 
-**Removed along with `_apply_flight_control`** (Stage 3's own
-deletions): the `wire_seq`/`lua_last_cmd_seq` reconciliation (the
-staleness floor is `flight_desired`'s own `fd_epoch`/`fd_last_seq` now),
-`flight_control_system_release_pending` (superseded by `belief.
-flight_authority.resolve_pending_take`'s own timeout handling), and the
-"goal held during `TAKING`" logic (`Export.lua`'s own stamp-filtered
-`build_take_seed` handles that now, per `test_flight_control_lua.py`)."""
+Not here: a `wire_seq`/`lua_last_cmd_seq` reconciliation (the staleness
+floor is `flight_desired`'s own `fd_epoch`/`fd_last_seq`), a system-release
+pending flag (`belief.flight_authority.resolve_pending_take`'s own timeout
+handling covers it), and "goal held during `TAKING`" (`Export.lua`'s own
+stamp-filtered `build_take_seed` handles that, per
+`test_flight_control_lua.py`)."""
 
 from __future__ import annotations
 
@@ -31,12 +28,11 @@ from body import _apply_flight_requests
 
 class _FakeRunner:
     """Stands in for `ConsolePerceptionRunner` -- `_apply_flight_requests`
-    only reads/writes `command_seq`, mission-wide per the plan's own
-    "one body-layer counter" (section 5). BL-16 M3 (`plans/
-    flight-lift-vector/plan.md`, section E) also reads `last_ownship_
-    state` (via `_compose_and_relay_terrain`) -- `None` here (no
-    telemetry simulated in this file) takes that function's own early
-    return, so `_terrain_sent`/`_terrain_seq` are never touched."""
+    only reads/writes `command_seq`, mission-wide ("one body-layer
+    counter"). It also reads `last_ownship_state` (via
+    `_compose_and_relay_terrain`) -- `None` here (no telemetry simulated in
+    this file) takes that function's own early return, so
+    `_terrain_sent`/`_terrain_seq` are never touched."""
 
     def __init__(self, command_seq: int = 0) -> None:
         self.command_seq = command_seq
@@ -116,11 +112,10 @@ class TestApplyFlightRequests:
         assert pending.says == "I have controls."
 
     def test_a_release_transition_is_sent_and_cleared(self) -> None:
-        """Debug-2026-11-23, problem 1 -- a release is now queued as
-        its own `PendingTake` (`flight_pending_release`), the exact
-        `take` twin, so `drain_flight_control` waits for Lua's own ack
-        before ever speaking "You have controls." -- it is no longer
-        spoken at dispatch time."""
+        """A release is queued as its own `PendingTake`
+        (`flight_pending_release`), the exact `take` twin, so
+        `drain_flight_control` waits for Lua's own ack before ever speaking
+        "You have controls." -- never at dispatch time."""
         client = _FakeAircraftClient()
         runner = _FakeRunner()
         console = _console()
@@ -178,12 +173,11 @@ class TestApplyFlightRequests:
     def test_a_goal_request_s_staged_readback_is_queued_against_the_sent_seq(
         self,
     ) -> None:
-        """BL-16 Stage 3b (`plans/flight-desired-state/plan.md`, section
-        3a, U1) -- `handle_command` stages the rule's own readback text
-        into `pending_flight_readback_lines` rather than printing it;
-        this is the glue that pairs it with the exact `seq` just sent,
-        so `drain_flight_control` can wait for that `seq`'s own ack
-        before ever speaking it."""
+        """Wait for Lua: `handle_command` stages the rule's own readback
+        text into `pending_flight_readback_lines` rather than printing it;
+        this is the glue that pairs it with the exact `seq` just sent, so
+        `drain_flight_control` can wait for that `seq`'s own ack before ever
+        speaking it."""
         client = _FakeAircraftClient()
         runner = _FakeRunner()
         console = _console()
@@ -247,10 +241,9 @@ class TestApplyFlightRequests:
             assert epoch == 7
 
     def test_a_stale_transition_is_discarded_while_overlay_flying(self) -> None:
-        """BL-16 mode 1's Co-moving row 11: an `axes_*` goal action
-        spoken just before a park -- both one-shots must be discarded
-        unsent, with no `seq` consumed, whenever `flight_mode() ==
-        "overlay"` by the time this poll runs."""
+        """An `axes_*` goal action spoken just before a park -- both
+        one-shots must be discarded unsent, with no `seq` consumed,
+        whenever `flight_mode() == "overlay"` by the time this poll runs."""
         client = _FakeAircraftClient()
         runner = _FakeRunner()
         console = _console(overlay=True)
@@ -270,11 +263,10 @@ class TestApplyFlightRequests:
     def test_a_staged_readback_is_dropped_with_unable_not_ready_on_the_same_edge(
         self,
     ) -> None:
-        """BL-16 Stage 3b -- the Co-moving row 11 mode flip above drops
-        the queued transition unsent; a readback `handle_command` had
-        already staged for that now-unsent request must not leak into a
-        later, unrelated dispatch, so it speaks "Unable, not ready."
-        right here instead."""
+        """The mode flip above drops the queued transition unsent; a
+        readback `handle_command` had already staged for that now-unsent
+        request must not leak into a later, unrelated dispatch, so it speaks
+        "Unable, not ready." right here instead."""
         client = _FakeAircraftClient()
         runner = _FakeRunner()
         console = _console(overlay=True)

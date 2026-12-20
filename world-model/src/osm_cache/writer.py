@@ -1,7 +1,6 @@
 """Write-side primitives for the OSM classified-feature cache.
 
-**Atomicity contract** ("no corrupt half-populated cache" requirement, see
-`plans/osm-classified-cache/plan.md`'s "Invalidation & atomicity"): a cache
+**Atomicity contract** (no corrupt half-populated cache): a cache
 is populated at `osm_cache_tmp_path(base_db_path)` throughout the whole
 streaming pass and is only renamed to its canonical path -- via
 `os.replace`, one atomic filesystem operation -- inside `finalize_cache`,

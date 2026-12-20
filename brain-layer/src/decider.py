@@ -1,16 +1,15 @@
-"""The `Decider` protocol and Stage 1's model-free implementation
-(`plans/brain-layer/plan.md` Stage 1) -- the thing that turns one
-escalation payload into one reply from the closed vocabulary D5/D10/D11
-define: `PICK <id> BECAUSE <words>`, `ASK`, `CONFIRM <token>`, or
-`UNABLE <reason>`. Stage 1 never calls Ollama; `OllamaDecider` is Stage
-2's addition behind this same protocol.
+"""The `Decider` protocol and its implementations (`plans/brain-layer/plan.md`)
+-- the thing that turns one escalation payload into one reply from the
+closed vocabulary D5/D10/D11 define: `PICK <id> BECAUSE <words>`, `ASK`,
+`CONFIRM <token>`, or `UNABLE <reason>`. `StubDecider` never calls Ollama;
+`OllamaDecider` and `ToolLoopDecider` do, behind this same protocol.
 
 **Wire shape, not prose.** Unlike the plan's D5/D10 discussion of a model's
 raw one-line text answer, `Decider.decide` returns an already-structured
 dict (`{"kind": "pick"|"ask"|"confirm"|"unable", ...}`) -- the "one line
 drawn from a closed vocabulary" constraint is about what a *model* is
-allowed to produce internally (Stage 2's `OllamaDecider` prompt/parse
-step, D10's validator), not about the wire format between this process and
+allowed to produce internally (`OllamaDecider`'s prompt/parse step, D10's
+validator), not about the wire format between this process and
 body-layer. `StubDecider` is plain code with nothing to parse, so it
 builds the structured reply directly; `server.py` serialises whatever a
 `Decider` returns straight onto `GET /replies/poll`.
@@ -20,8 +19,7 @@ branch inside `StubDecider`.** D11: two of the three `UNABLE` reasons are
 "decided structurally by code rather than by any decider... [it] usually
 can[, n]either needs asking" -- i.e. this is a fact read off the payload,
 not a judgement call, so it belongs in a shared helper both `StubDecider`
-today and `OllamaDecider` (Stage 2) can call *before* reaching for any
-model-specific logic, rather than being reinvented per decider."""
+and `OllamaDecider` call *before* reaching for any model-specific logic."""
 
 from __future__ import annotations
 
@@ -42,8 +40,7 @@ from tool_loop_prompts import (
 #: D11's closed set, minus `NO_LINE_OF_SIGHT` -- that reason needs a real
 #: world-model LOS call this module has no access to (the payload crossing
 #: the wire is plain JSON, no world-model connection), so it is not
-#: structurally derivable here. Nothing in Stage 1's scope emits a
-#: place-directed command that would need it (see plan D11's own table).
+#: structurally derivable here (see plan D11's own table).
 _NO_SUCH_COMMAND = "NO_SUCH_COMMAND"
 _NO_MATCH = "NO_MATCH"
 
@@ -72,21 +69,20 @@ def structural_unable_reason(payload: dict[str, Any]) -> str | None:
 
 class Decider(Protocol):
     """One escalation payload in, one structured reply dict out. No I/O
-    contract implied -- `StubDecider` does none; `OllamaDecider` (Stage 2)
-    will call Ollama from inside this method."""
+    contract implied -- `StubDecider` does none; `OllamaDecider` calls
+    Ollama from inside this method."""
 
     def decide(self, payload: dict[str, Any]) -> dict[str, Any]: ...
 
 
 @dataclass
 class StubDecider:
-    """Stage 1's `Decider` -- deterministic, no model call at all. Exists
-    to prove the async round trip (D2/D3/D4/D8) end to end with **zero
-    model risk** (plan Stage 1): every hard part of the design is provable
-    at the REPL with Ollama not running.
+    """A deterministic `Decider`, no model call at all. Proves the async
+    round trip (D2/D3/D4/D8) end to end with **zero model risk**: every
+    hard part of the design is provable at the REPL with Ollama not
+    running.
 
-    `delay_s` is the configurable artificial delay the plan's Stage 1
-    acceptance criteria are measured against (set to 8.0 to reproduce the
+    `delay_s` is a configurable artificial delay (8.0 reproduces the
     plan's own worked scenario) -- stands in for real inference latency so
     `job.py`'s newest-wins/staleness machinery and `crew_console.py`'s
     stand-by/D4 revalidation logic are exercised without any model
@@ -94,13 +90,13 @@ class StubDecider:
 
     `reply`, when set, is returned verbatim regardless of `payload` -- test
     control, for forcing a specific `PICK`/`ASK`/`CONFIRM`/`UNABLE` case
-    (the task's own requirement: "the stub must be able to emit UNABLE
-    <reason> with the three closed reasons"). When unset, the stub falls
-    back to `structural_unable_reason` and then, absent a structural
-    reason, a bare `ASK` naming every candidate the payload itself
-    offered -- there is no free judgement in a stub, and `ASK` is the
-    honest answer to "which one" when nothing distinguishes them (the same
-    degrade-rather-than-guess posture D10 requires of a real decider)."""
+    (including `UNABLE <reason>` with each of the three closed reasons).
+    When unset, the stub falls back to `structural_unable_reason` and then,
+    absent a structural reason, a bare `ASK` naming every candidate the
+    payload itself offered -- there is no free judgement in a stub, and
+    `ASK` is the honest answer to "which one" when nothing distinguishes
+    them (the same degrade-rather-than-guess posture D10 requires of a real
+    decider)."""
 
     delay_s: float = 0.0
     reply: dict[str, Any] | None = None
@@ -117,10 +113,10 @@ class StubDecider:
 
 
 #: `num_ctx`, set explicitly rather than inherited from Ollama's own 32k
-#: default (D6: "the default costs 4.6GB of nothing" -- measured on this
-#: machine 2026-09-25, dropping to `num_ctx=2048` takes the default
-#: model's resident footprint from 7.5GB to 2.9GB). BR-1's own prompts
-#: measure ~155 tokens; 2048 is comfortable headroom, not a tight fit.
+#: default (D6: "the default costs 4.6GB of nothing" -- measured 2026-09-25,
+#: dropping to `num_ctx=2048` takes the default model's resident footprint
+#: from 7.5GB to 2.9GB). These prompts measure ~155 tokens; 2048 is
+#: comfortable headroom, not a tight fit.
 DEFAULT_NUM_CTX = 2048
 
 #: Generous above the ~6-token closed-vocabulary answer D6 measured, to
@@ -166,9 +162,8 @@ def _unquote(words: str) -> str:
     whether the evidence appears verbatim in the transcript -- and the
     transcript contains `near Gemerek`, never `"near Gemerek"`. The quote
     characters alone reject it, independently of whether the model chose
-    a genuinely discriminating word (found live, reviewer session
-    2026-09-25 -- reproduced directly against the installed code, not
-    merely read).
+    a genuinely discriminating word (reproduced against the installed
+    code).
 
     Deliberately strips only *one matched pair*, and only when the string
     both starts and ends with it: evidence that legitimately contains a
@@ -222,7 +217,7 @@ def _parse_classify_reply(raw: str) -> dict[str, Any]:
 
 @dataclass
 class OllamaDecider:
-    """Stage 2's real `Decider` -- calls a local Ollama daemon through
+    """The model-backed `Decider` -- calls a local Ollama daemon through
     `ollama_client.OllamaClient`, using D5's two prompt shapes
     (`prompts.py`). Reuses `structural_unable_reason` exactly as
     `StubDecider` does (module docstring), so the two code-decidable
@@ -287,20 +282,16 @@ class OllamaDecider:
 
 
 #: `brain-layer/research/2026-11-12-tool-call-form.md` conclusion 2/4 --
-#: Stage 0's measured `num_ctx` (the largest prompt seen was 1801 tokens
-#: at this value, with headroom) and round cap. `TOOL_LOOP_NUM_CTX`
-#: deliberately does not reuse `DEFAULT_NUM_CTX` above (BR-1's own 2048,
-#: measured against a ~155-token prompt) even though the numbers
-#: coincide today -- the two are independent measurements against very
-#: different prompt sizes, and a future change to one must not silently
-#: move the other.
+#: the measured `num_ctx` (the largest prompt seen was 1801 tokens at this
+#: value, with headroom) and round cap. `TOOL_LOOP_NUM_CTX` deliberately
+#: does not reuse `DEFAULT_NUM_CTX` above (measured against a ~155-token
+#: prompt) even where the numbers coincide -- the two are independent
+#: measurements against very different prompt sizes, and a change to one
+#: must not silently move the other.
 TOOL_LOOP_NUM_CTX = 2048
 
 #: Conclusion 3 -- `BRAIN_MAX_TOOL_ROUNDS`' body-side default (plan D9).
-#: brain-layer has no tuning loader (root `CLAUDE.md`'s "Outside
-#: body-layer the loader does not exist yet"), so this stays a plain
-#: literal; noted here as wanting the mechanism if this subproject ever
-#: grows one.
+#: brain-layer has no tuning loader, so this stays a plain literal.
 TOOL_LOOP_MAX_ROUNDS = 4
 
 #: Generous relative to a `FINAL ...` line's own length (~20-60 tokens
@@ -312,14 +303,13 @@ TOOL_LOOP_NUM_PREDICT = 120
 
 #: Per-round network timeout for the tool loop's own `OllamaClient`
 #: instance -- independent of `ollama_client.DEFAULT_TIMEOUT_S` (5.0s,
-#: BR-1's own two-call-per-decide budget) because a tool-loop turn can
-#: run up to `TOOL_LOOP_MAX_ROUNDS + 1` rounds, each needing to fit
+#: `OllamaDecider`'s two-call-per-decide budget) because a tool-loop turn
+#: can run up to `TOOL_LOOP_MAX_ROUNDS + 1` rounds, each needing to fit
 #: inside `server.py`'s own `DEFAULT_DECIDE_TIMEOUT_S` (12.0s) -- a
 #: single round, not the whole turn, is what `decide()` is called for
-#: (D1: each round is its own `POST /escalate`), so this is sized the
-#: same as a BR-1 round rather than the whole turn's budget. Plain
-#: literal, same "no tuning loader here" note as the two constants
-#: above.
+#: (D1: each round is its own `POST /escalate`), so this is sized for one
+#: round rather than the whole turn's budget. Plain literal (no tuning
+#: loader here).
 TOOL_LOOP_TIMEOUT_S = 5.0
 
 
@@ -330,12 +320,10 @@ class ToolLoopDecider:
     stateless across rounds; body-layer's `steps`/`round` carry the
     turn's own history on the wire, re-sent every POST). Builds the
     system prompt once per call from `payload["tools"]`/`["commands"]`
-    (byte-stable within a turn, R3 -- `tools` never changes process-wide
-    and `commands` is `()` throughout Stage 2) and the user message from
+    (byte-stable within a turn, R3) and the user message from
     `payload["transcript"]`/`["situational_header"]`/`["steps"]`, then
-    calls Ollama's native `/api/chat` `tools` (Stage 0's measured
-    winner -- `brain-layer/research/2026-11-12-tool-call-form.md`
-    conclusion 1).
+    calls Ollama's native `/api/chat` `tools` (the measured winner --
+    `brain-layer/research/2026-11-12-tool-call-form.md` conclusion 1).
 
     Returns one of the wire shapes `belief.escalation.BrainReply`
     decodes: `{"kind": "tool_call", "tool": ..., "args": ...}` from a

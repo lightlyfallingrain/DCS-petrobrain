@@ -1,7 +1,6 @@
-"""Offline half of the rule checker (`[[BL-17]]`, "Rule checker, without
-flying"): reads the rules body-layer loaded -- a JSON list of
-`{"id", "patterns", "category"}` on stdin (`patterns` widened from a
-single string, D21/D25) -- and runs the same `compile_rules` collision
+"""Offline half of the rule checker ("Rule checker, without flying"):
+reads the rules body-layer loaded -- a JSON list of
+`{"id", "patterns", "category"}` on stdin (D21/D25) -- and runs the same `compile_rules` collision
 check `PUT /rules` runs, with no server and no whisper. Also expands
 every accepted rule's own patterns into concrete sample utterances (each
 word-set alternative, optional groups in and out, every pattern) and
@@ -47,7 +46,7 @@ _EXTRA_SLOT_SAMPLES: dict[str, tuple[str, ...]] = {
 }
 
 #: Bound on samples per rule, across the union of every one of the
-#: rule's own patterns, not per pattern (`[[BL-17]]` D21/D24) -- a
+#: rule's own patterns, not per pattern (D21/D24) -- a
 #: pattern with several word-sets and optionals multiplies quickly, and
 #: a few dozen cover every branch a shipped rule has, so a rule with
 #: several patterns still gets at most this many samples total.
@@ -90,7 +89,7 @@ def _expand(elements: tuple[Element, ...]) -> list[list[str]]:
 
 def _samples(rule: CompiledRule) -> list[dict[str, Any]]:
     """Every pattern's own expansion, unioned across `rule.patterns`
-    (`[[BL-17]]` D21/D24) -- a rule with several patterns still gets at
+    (D21/D24) -- a rule with several patterns still gets at
     most `_MAX_SAMPLES_PER_RULE` dry-run samples total, not per
     pattern."""
     out: list[dict[str, Any]] = []

@@ -1,10 +1,9 @@
-"""Tests for `tool_loop_prompts.py`'s BR-2 Stage 3 additions -- the
-command-notes block rendered from `belief.tool_api.BRAIN_COMMAND_SPECS`'s
+"""Tests for `tool_loop_prompts.py`'s command-notes block rendered from `belief.tool_api.BRAIN_COMMAND_SPECS`'s
 own wire shape (`{"token", "takes_target", "meaning"}`, module
 independence: this subproject never imports body-layer's `tool_api`, so
 the fixtures below are hand-written to match that shape, the same
 convention `test_ollama_client.py`'s fake server payloads already
-follow) and the header's new `recent_contacts` rendering (D4)."""
+follow) and the header's `recent_contacts` rendering (D4)."""
 
 from __future__ import annotations
 
@@ -23,8 +22,7 @@ _TARGET_COMMAND = {
 
 
 def test_no_commands_yet_renders_the_stage2_sentence() -> None:
-    """Stage 2's own no-commands sentence still renders when `commands`
-    is empty -- `_command_block`'s per-roster text (`FIXED_COMMAND_ONLY`,
+    """The no-commands sentence renders when `commands` is empty -- `_command_block`'s per-roster text (`FIXED_COMMAND_ONLY`,
     a token line) stays absent; the fixed `FINAL command <token> ...`
     grammar line is unaffected either way (next test)."""
     prompt = build_system_prompt((), ())

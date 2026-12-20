@@ -1,9 +1,7 @@
-"""HTTP client for world-model's new read-only API
-(`world-model/src/api/server.py`, MI-2 -- `plans/mi2-world-enrichment/
-plan.md`).
+"""HTTP client for world-model's read-only API
+(`world-model/src/api/server.py`).
 
-This is mission-interpreter's first real HTTP seam to another subproject,
-mirroring `body-layer/src/aircraft_client.py`'s shape (stdlib
+Mirrors `body-layer/src/aircraft_client.py`'s shape (stdlib
 `urllib.request` only, a frozen/slots dataclass wrapping `base_url`/
 `timeout_s`, one `get_*` method per endpoint, a `_get_json(path)` helper).
 
@@ -11,7 +9,7 @@ mirroring `body-layer/src/aircraft_client.py`'s shape (stdlib
 is no "not built yet" expected-empty state.** `aircraft_client.py`'s
 `get_*` methods return `None` on an empty cache because Export.lua may
 genuinely not have connected yet; that is a real, expected runtime state.
-Once mission-interpreter's MI-2 stage runs, a world-model query failure
+Once enrichment runs, a world-model query failure
 (network error, non-200, malformed JSON, or a shape that isn't what the
 route promises) is always a real gap -- world-model's store either has the
 theatre built or it does not, and if this client is being called at all,
@@ -65,10 +63,9 @@ class WorldModelClient:
     timeout_s: float = _DEFAULT_TIMEOUT_S
     #: Answers already fetched, keyed by exact `(x, z)` -- one client per
     #: MI run (`player_intent.main.interpret`), so this lives one run and
-    #: never serves a stale answer across runs. 2026-12-09: the Outpost
-    #: mission made 1369 lookups, 683 of them an exact repeat (a group's
-    #: first unit sits on its first waypoint); user asked "would caching
-    #: at MI end help?" after a 56 s lookup stage.
+    #: never serves a stale answer across runs. The Outpost mission made
+    #: 1369 lookups, 683 of them an exact repeat (a group's first unit sits
+    #: on its first waypoint), in a 56 s lookup stage.
     _position_cache: dict[tuple[float, float], dict[str, Any]] = field(
         default_factory=dict, compare=False, repr=False
     )
@@ -99,10 +96,9 @@ class WorldModelClient:
         <comma-separated>]` -> a list of raw `PlaceMatch` JSON objects
         (see `world-model/src/query/search.py`). `theatre` is sent on
         every call even though single-theatre-mode servers ignore it
-        (that route takes no `theatre` param there) -- world-model's new
-        `--world-model-dir` multi-theatre mode (BL-15 Stage 2,
-        `plans/bl15-mission-start/plan-stage2.md` Implementation Plan
-        Stage 3) requires it on this route too, since there is no single
+        (that route takes no `theatre` param there) -- world-model's
+        `--world-model-dir` multi-theatre mode requires it on this route
+        too, since there is no single
         bound connection to fall back to; sending it unconditionally
         means this client works unchanged against either server mode."""
         params: dict[str, str] = {"text": text, "theatre": self.theatre}

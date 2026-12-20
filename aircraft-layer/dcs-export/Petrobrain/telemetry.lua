@@ -1,22 +1,19 @@
 --[[
 Petrobrain / telemetry -- the ownship kinematic-state line, the
-`LoGetWorldObjects` ground-truth feed, and the ownship loadout feed.
-`AC-B12` (`plans/ac-b12-export-modules/plan.md`): one of the `dofile`-
-loaded module chunks `Export.lua` (the loader) composes. Depends only on
-`core` (loaded first), read as bare globals (`client`, `safe_call`,
-`debug_log`, `debug_dump`, `encode_json_line`, `json_escape_string`,
-`encode_scalar`) per `core.lua`'s own header comment.
+`LoGetWorldObjects` ground-truth feed, and the ownship loadout feed. One
+of the `dofile`-loaded module chunks `Export.lua` (the loader) composes.
+Depends only on `core` (loaded first), read as bare globals (`client`,
+`safe_call`, `debug_log`, `debug_dump`, `encode_json_line`,
+`json_escape_string`, `encode_scalar`) per `core.lua`'s own header
+comment.
 
 `M.send_ownship` returns `true` only once the ownship telemetry line has
 actually been sent -- the loader gates `ptt_ics`/`effectors`/`petrovich`'s
-own per-tick pushes on that, exactly the "self_data complete AND the
-telemetry send succeeded" gate the original single-file
-`LuaExportAfterNextFrame` enforced with one shared early `return`.
-`M.send_world_objects` is called separately, in between those pushes and
-the loader's own `client ~= nil` checks for the two Petrovich feeds --
-splitting the two preserves the exact original call order (watched-args
-and payload sent *before* the world-objects poll, not after) even though
-both now live in the same module.
+own per-tick pushes on that ("self_data complete AND the telemetry send
+succeeded"). `M.send_world_objects` is called separately, in between
+those pushes and the loader's own `client ~= nil` checks for the two
+Petrovich feeds, so watched-args and payload are sent *before* the
+world-objects poll, not after.
 --]]
 
 local M = {}
@@ -44,22 +41,22 @@ local FIELD_ORDER = {
 -- fabricated fact, not an observed one (see `WorldObjectSample.is_ownship`'s
 -- docstring in `aircraft-layer/src/schema/world_objects.py`). The object is
 -- still sent either way -- flagging, never omitting, ownship's own entry is
--- the whole point of this field (backlog decision, `todo/todo.md`).
+-- the whole point of this field.
 --
--- `unit_name` (`plans/movement-detection/plan.md` Decision 1) is `obj.
--- UnitName`, passed through as-is, or JSON `null` when the object carries
--- none (scenery/statics may not) -- the join key the unit-velocity feed
--- needs, since mission scripting's `Unit:getName()` returns the identical
--- string. See `WorldObjectSample.unit_name`'s own docstring.
+-- `unit_name` is `obj.UnitName`, passed through as-is, or JSON `null` when
+-- the object carries none (scenery/statics may not) -- the join key the
+-- unit-velocity feed needs, since mission scripting's `Unit:getName()`
+-- returns the identical string. See `WorldObjectSample.unit_name`'s own
+-- docstring.
 --
--- `category`/`subcategory` (BL-B104 Stage 1) are `obj.Type.level1`/
--- `obj.Type.level2`, passed through as-is -- the wsType enumeration
+-- `category`/`subcategory` are `obj.Type.level1`/`obj.Type.level2`, passed
+-- through as-is -- the wsType enumeration
 -- (`aircraft-layer/research/2026-10-30-world-object-category-and-agl.md`
 -- finding 1: `LoGetWorldObjects` shares `LoGetObjectById`'s documented
 -- `Type = {level1..level4}` shape). `null` when the object carries no
 -- `Type` table at all, never a fabricated value -- see
 -- `WorldObjectSample.category`'s own docstring for how `None` is then
--- treated on the body-layer side (as air, today's flat model, bit for bit).
+-- treated on the body-layer side.
 local function encode_world_objects_line(t, world_objects, player_plane_id)
     local parts = {}
     for object_id, obj in pairs(world_objects) do
@@ -94,29 +91,26 @@ local function encode_world_objects_line(t, world_objects, player_plane_id)
     return "{\"t\":" .. tostring(t) .. ",\"objects\":[" .. table.concat(parts, ",") .. "]}\n"
 end
 
--- Bounded diagnostic logging (stage 5), own copy: `Export.lua`'s
--- `LuaExportActivityNextEvent` keeps its own independent counter/limit for
--- the same reason -- two unrelated diagnostic counters, not shared state.
+-- Bounded diagnostic logging, own copy: `Export.lua`'s
+-- `LuaExportActivityNextEvent` keeps its own independent counter/limit --
+-- two unrelated diagnostic counters, not shared state.
 local send_count = 0
 local ACTIVITY_LOG_LIMIT = 40
 
---: `BL-B67`, `plans/bl-b67-atgm-run/plan.md` Stage 4 -- the ownship
---: loadout feed's own change-gate signature (current station + each
---: station's resolved name/count), read/written only by
+--: The ownship loadout feed's own change-gate signature (current station +
+--: each station's resolved name/count), read/written only by
 --: `push_payload_state`.
 local payload_last_signature = nil
 
--- Sends the ownship loadout feed's own change-gated line (`BL-B67`,
--- `plans/bl-b67-atgm-run/plan.md` Stage 4) -- called inside the 5 Hz
--- export section, same cadence as the telemetry line (and, like
+-- Sends the ownship loadout feed's own change-gated line -- called inside
+-- the 5 Hz export section, same cadence as the telemetry line (and, like
 -- `effectors.push_watched_args_state`, after the telemetry send has
 -- already succeeded, so `client` is alive and we are actually in the
 -- cockpit). `LoGetPayloadInfo()`'s own documented shape (research doc
 -- `aircraft-layer/research/2026-10-29-bl-b67-loadout-and-atgm-object-
 -- recon.md` Finding 1) is `{CurrentStation, Stations = {{container,
 -- weapon = {l1..l4}, count}, ...}, Cannon = {shells}}`; `Cannon` is not
--- sent -- nothing in the plan reads it yet, and adding an unused field now
--- would just be one more thing a future reshape has to account for.
+-- sent -- nothing reads it.
 -- `LoGetNameByType` turns each station's four-level `weapon` code into a
 -- display name, falling back to `Export.lua`'s own `"?"` placeholder
 -- (never the raw level numbers) when that call fails or returns a non-
@@ -284,13 +278,11 @@ local function send_world_objects(t)
 end
 
 local function on_stop()
-    -- `BL-B67`, `plans/bl-b67-atgm-run/plan.md` Stage 4: "a stale X must
-    -- never survive" (this project's own convention) -- a reconnect to the
-    -- same collector process (no export_version re-send) still starts
-    -- from an empty signature rather than one that belonged to the
-    -- mission that just ended, so the new mission's first loadout line is
-    -- always sent rather than possibly matching a leftover signature by
-    -- coincidence.
+    -- "A stale X must never survive" -- a reconnect to the same collector
+    -- process (no export_version re-send) still starts from an empty
+    -- signature rather than one that belonged to the mission that just
+    -- ended, so the new mission's first loadout line is always sent rather
+    -- than possibly matching a leftover signature by coincidence.
     payload_last_signature = nil
 end
 

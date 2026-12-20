@@ -1,8 +1,8 @@
-"""`plans/waypoints/plan.md` Stage 1 wiring in `body.py` (DCS World video
-game add-on): the waypoint list is cleared at mission start, loaded from the
-`.miz` route once, never overwritten after MI's Send, survives the runner's
-mission reset as the same object, and each waypoint's DCS ground height
-rides the mark height relay."""
+"""Waypoint wiring in `body.py` (DCS World video game add-on): the waypoint
+list is cleared at mission start, loaded from the `.miz` route once, never
+overwritten after MI's Send, survives the runner's mission reset as the
+same object, and each waypoint's DCS ground height rides the mark height
+relay."""
 
 from __future__ import annotations
 

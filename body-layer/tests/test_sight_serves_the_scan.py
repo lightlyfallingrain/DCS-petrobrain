@@ -1,5 +1,4 @@
-"""`[[BL-B169]]` Stage 1 -- one scan, all optics (`plans/bl-b169-sight-on-mark/
-plan.md` D10-D12).
+"""One scan, all optics.
 
 The 9K113 serves the commanded scan only once its gyros have aligned, and
 only where it can reach the commanded area; otherwise eyes and binoculars

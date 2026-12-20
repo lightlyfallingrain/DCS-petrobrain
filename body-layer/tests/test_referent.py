@@ -1,8 +1,8 @@
-"""Tests for `belief.referent` -- `[[BL-B102]]`, `plans/that-it-referent/
-plan.md` Stage 1. Pure unit tests over `ReferentMemory`/`resolve_referent`:
-window pruning, bare-last, qualified-filter, target-priority tie-break,
-group->lead-member reduction (including the `group_membership_state is
-None` fallback), nearest-wins tie-break, and expired/empty -> "unable".
+"""Tests for `belief.referent`. Pure unit tests over
+`ReferentMemory`/`resolve_referent`: window pruning, bare-last,
+qualified-filter, target-priority tie-break, group->lead-member reduction
+(including the `group_membership_state is None` fallback), nearest-wins
+tie-break, and expired/empty -> "unable".
 
 `CrewConsole`-level integration (mention recording via `_print`, the
 unseen/lost-contact case end to end) lives in `test_crew_console.py`."""
@@ -166,9 +166,9 @@ def test_resolve_referent_qualified_filter_with_no_survivors_is_unable() -> None
 
 
 def test_resolve_referent_target_priority_wins_over_a_qualified_match() -> None:
-    """Decision 2's own worked example: "if attack target is AAA, which
-    would take priority" -- the attack target wins even when it is not
-    the nearest qualified match."""
+    """User's worked example: "if attack target is AAA, which would take
+    priority" -- the attack target wins even when it is not the nearest
+    qualified match."""
     store = ContactStore()
     memory = ReferentMemory()
     memory.record(
@@ -304,7 +304,7 @@ def test_resolve_referent_group_mention_falls_back_to_one_surviving_member() -> 
     """`group_membership_state`'s own "fewer than two members still
     resolve" guard -- one member retired, the group itself still exists
     with a stale membership set. The fallback picks the one id that
-    still resolves to a live `Contact` (Facts section / Design step 6)."""
+    still resolves to a live `Contact`."""
     store, group_id = _store_with_one_real_group()
     group = next(g for g in store.groups if g.id == group_id)
     survivor_id, retired_id = sorted(group.member_contact_ids)
@@ -347,20 +347,18 @@ def test_resolve_referent_group_mention_with_no_resolvable_group_is_unable() -> 
     assert lines == ["Unable, no contact."]
 
 
-# --- Decision 4: an unseen/"lost" contact still resolves ----------------
+# --- An unseen/"lost" contact still resolves ----------------------------------
 
 
 def test_resolve_referent_bare_referent_resolves_a_contact_even_after_it_is_lost() -> (
     None
 ):
-    """Decision 4 (explore-notes, user: "time ok, but use belief if not
-    visible") -- `resolve_referent` itself never reads `certainty` at
-    all, so a mentioned contact that has since gone `"lost"` is still the
-    bare-referent winner. The certainty-aware filtering this decision
-    actually guards against lives in `CrewConsole._report_scope`'s
-    `restrict_to_ids` mode (tested in `test_crew_console.py`), not here --
-    this test pins that `resolve_referent`'s own bare-last path never
-    needed that fix in the first place."""
+    """User's rule: "time ok, but use belief if not visible" --
+    `resolve_referent` itself never reads `certainty` at all, so a
+    mentioned contact that has since gone `"lost"` is still the
+    bare-referent winner. Certainty-aware filtering lives in
+    `CrewConsole._report_scope`'s `restrict_to_ids` mode (tested in
+    `test_crew_console.py`), not here."""
     store = ContactStore()
     store.ingest(
         [
@@ -377,10 +375,9 @@ def test_resolve_referent_bare_referent_resolves_a_contact_even_after_it_is_lost
     # observation -- past `LOST_THRESHOLD_S` since it was last seen (so
     # `certainty_of` reads "lost" by then), but still within
     # `REFERENT_WINDOW_S` of the mention itself (a report/callout at this
-    # later tick, describing the contact from belief). This is the
-    # realistic shape of the case Decision 4 covers: the window is
-    # measured from when Petrovich last *spoke* about it, not from when
-    # it was last *seen*.
+    # later tick, describing the contact from belief). The window is
+    # measured from when Petrovich last *spoke* about it, not from when it
+    # was last *seen*.
     mention_t_sim = LOST_THRESHOLD_S + 1.0
     assert certainty_of(contact, mention_t_sim) == "lost"
     memory = ReferentMemory()

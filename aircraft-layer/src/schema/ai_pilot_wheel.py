@@ -1,7 +1,5 @@
 """ED's AI-pilot wheel (HELPER_AI, device 30) status, mode 2's own per-frame
-feed -- `plans/flight-control/plan.md`, "Revised 2026-11-15"/"Revised
-2026-11-16" (Stage P1, then its takeover/stabilisation revision).
-`Export.lua`'s `run_ai_pilot_wheel` status, pushed at 5 Hz (the same
+feed. `Export.lua`'s `run_ai_pilot_wheel` status, pushed at 5 Hz (the same
 cadence as the telemetry/sight-servo lines), wire key
 `"apw_parked_active"` (doubles as the collector's route key, same pattern
 as `"servo_mode"`/`"net1"`/`"ptt"`).
@@ -16,47 +14,32 @@ currently populated (unparked, or that overlay box empty this frame).
 issued (e.g. `"correction_hold_phase1"`), `None` if it has issued none
 yet this activation.
 
-`arg_852`/`arg_952`/`takeover_stage`/`correction_path` are additive
-(the "Revised 2026-11-16" takeover revision, point 7 -- "The P1 telemetry
-mystery") -- diagnostic only, so a recurrence of either open question
-(952 disagreeing with 852, or a correction path other than the expected
-one) is directly visible on the wire rather than re-inferred from a
-probe. All four are optional on the wire (missing -> `None`), so a line
-pushed by an older `Export.lua` that does not yet send them still parses
-cleanly.
+`arg_852`/`arg_952`/`takeover_stage`/`correction_path` are diagnostic
+only, so 952 disagreeing with 852, or a correction path other than the
+expected one, is directly visible on the wire. `seat`/`cam_fwd_m` are
+diagnostic too: the seat `Export.lua` placed the player in from the
+camera (`"pilot"`/`"operator"`/`None` not known yet) and the raw forward
+camera offset behind it, so a live flight shows whether the seat gate
+reads what the cockpit shows.
 
-`seat`/`cam_fwd_m` are additive too (fix/ai-wheel-pilot-seat-gate): the
-seat `Export.lua` placed the player in from the camera (`"pilot"`/
-`"operator"`/`None` not known yet) and the raw forward camera offset
-behind it -- diagnostic, so a live flight shows whether the seat gate
-reads what the cockpit shows. Optional on the wire like the four above.
-
-`goal_progress`/`goal_seq` are Stage P2's own additions (`plans/
-flight-control/plan.md`, "Stage P2 ready to build", "The goal channel --
-wire shape"): `goal_progress` is `Export.lua`'s own report of where the
-goal-channel loop is -- `"idle"`/`"pressing"`/`"cycling_mode"`/
-`"settled"`/`"mode_blocked"`/`"released_timeout"` -- and `goal_seq`
-echoes the sequence number of the goal message it is reporting against,
-so `belief.ai_pilot_wheel`'s own poll can tell which goal a `"settled"`/
+`goal_progress` is `Export.lua`'s own report of where the goal-channel
+loop is -- `"idle"`/`"pressing"`/`"cycling_mode"`/`"settled"`/
+`"mode_blocked"`/`"released_timeout"` -- and `goal_seq` echoes the
+sequence number of the goal message it is reporting against, so
+`belief.ai_pilot_wheel`'s own poll can tell which goal a `"settled"`/
 `"mode_blocked"` report belongs to rather than assuming it is the latest
-one sent. Both optional on the wire, same "an older Export.lua still
-parses cleanly" reasoning as the takeover-revision fields above.
+one sent. `cbtm_status`/`cbtm_seq` report the one-shot align/break
+channel (`"idle"`/`"running"`/`"done"`) with the same sequence echo.
 
-`cbtm_status`/`cbtm_seq` are Stage P3+P4's own additions (`plans/
-flight-control/plan.md`, "Revised 2026-11-18 -- Stages P3+P4 ready to
-build", "The CBTM one-shot wire channel") -- `Export.lua`'s own report
-of the one-shot align/break channel (`"idle"`/`"running"`/`"done"`) and
-the `cbtm_seq` it is reporting against, same "echo the sequence number
-being reported on" shape as `goal_progress`/`goal_seq` above. Both
-optional on the wire, same old-Export.lua-still-parses reasoning.
+`reset_epoch` mirrors `Export.lua`'s own echo of the last body-layer
+process-start reset it actually applied (`ai_pilot_wheel.reset`'s own
+`epoch` argument) -- `None` until the first such reset this DCS session.
+Same shape and purpose as `schema.flight_control.FlightControlState.
+reset_epoch`.
 
-`reset_epoch` (BL-16 sortie 2026-11-20, `docs/acceptance/
-2026-11-20-sortie-feedback.md`) mirrors `Export.lua`'s own echo of the
-last body-layer process-start reset it actually applied (`ai_pilot_
-wheel.reset`'s own `epoch` argument) -- `None` until the first such
-reset this DCS session. Same shape and same purpose as `schema.flight_
-control.FlightControlState.reset_epoch`, mirroring the other seq-
-carrying channel's own generation."""
+Every field after `last_press` is optional on the wire (missing ->
+`None`), so a line from a deployed `Export.lua` that lags the repo still
+parses."""
 
 from __future__ import annotations
 

@@ -1,28 +1,18 @@
 """`brain-layer`'s own inbound HTTP server -- `POST /escalate`,
 `GET /replies/poll`, `GET /health` (`plans/brain-layer/plan.md` D1/D2).
 
-Structurally a direct copy of `audio-adapter/src/server.py`'s shape
-(stdlib `http.server.ThreadingHTTPServer`, one handler factory closing
-over its collaborators, `_respond_json`) -- **not** FastAPI, despite the
-plan's own affected-modules table naming it: every other subproject in
-this repo (`world-model`, `aircraft-layer`, `audio-adapter`) declares
-`dependencies = []` and builds its HTTP surface on the standard library
-alone, and root `CLAUDE.md`/`AGENTS.md` both treat a new dependency as an
-escalation-worthy decision, not a routine implementation choice. The
-plan's own Decisions (D1-D11) never argue for a specific web framework;
-the table entry is one line in an affected-files list, not a Decision.
-Following the established stdlib-only convention is the local, reversible
-call here (`AGENTS.md`'s "pick one and proceed" rule) -- reversible later,
-with cause, not by default.
+Same shape as `audio-adapter/src/server.py` (stdlib
+`http.server.ThreadingHTTPServer`, one handler factory closing over its
+collaborators, `_respond_json`) -- stdlib only, no web framework, like
+every other subproject's HTTP surface: a new dependency is an
+escalation-worthy decision.
 
 **`POST /escalate` is fire-and-forget** (D2: "`handle()` returns
 immediately... The brain replies into its own queue"). The handler
 validates the body just enough to build a `job.Job`, submits it to the
 single `JobSlot` (D3's newest-wins), starts a **daemon** worker thread that
 calls the configured `Decider`, and responds `202` before that thread has
-necessarily finished -- the POST itself never waits on `Decider.decide`,
-which is exactly what makes an 8s `StubDecider` delay provable without
-blocking anything on either side of the wire.
+necessarily finished -- the POST itself never waits on `Decider.decide`.
 
 **The worker checks `JobSlot.is_current` immediately before publishing**
 (not before calling `decide` -- a job superseded mid-decision must still
@@ -33,33 +23,25 @@ job's reply is discarded... when it lands," implemented at the one point
 that matters.
 
 **`Decider.decide()` runs under its own bounded timeout**
-(`plans/brain-layer/plan.md`'s pre-Stage-2 prerequisite 2,
-`plans/brain-layer/performance-review.md`): `_handle_escalate`'s daemon
-worker thread is already unjoined and never awaited by the HTTP request
-thread (the module docstring above -- `POST /escalate` has already
-responded `202` before this thread necessarily runs at all), but nothing
-previously bounded how long `decide()` itself could take. Stage 1's
-`StubDecider` is always fast or boundedly-delayed, so this was invisible;
-Stage 2's `OllamaDecider` calls a real model over HTTP, and a hung Ollama
-daemon (model-load stall, OOM, daemon wedge) would otherwise leak one
+(`plans/brain-layer/performance-review.md`): the daemon worker thread is
+never awaited by the HTTP request thread, but a hung Ollama daemon
+(model-load stall, OOM, daemon wedge) would otherwise leak one
 permanently-blocked thread per escalated utterance across a multi-hour
-sortie -- and produce exactly the wedged-server condition the client-side
-fix above exists to survive.
+sortie.
 
-`_run_job` now races `decide()` on a throwaway single-worker
-`ThreadPoolExecutor`, bounded by `_DECIDE_TIMEOUT_S`, and **does not wait
+`_run_job` races `decide()` on a throwaway single-worker
+`ThreadPoolExecutor`, bounded by `decide_timeout_s`, and **does not wait
 for that executor to shut down** (`shutdown(wait=False)`) -- this is a
 bound on `_run_job`'s own daemon thread (already off the HTTP request
 thread, so nothing here ever blocks a caller), not a claim that a
 genuinely-hung network call can be forcibly killed: Python cannot
-preempt a blocked thread. The real, effective fix for an unbounded hang
-is `OllamaDecider`'s own `urllib` call carrying a socket-level timeout
-(so `decide()` itself reliably returns, one way or another, well inside
-`_DECIDE_TIMEOUT_S`); this wrapper is the decider-agnostic backstop that
-still holds even if a future `Decider` implementation forgets its own
-timeout -- a timed-out `decide()` degrades to a dropped job, the same
-documented behaviour `_run_job`'s `except Exception` already gives any
-other decider failure."""
+preempt a blocked thread. The effective fix for an unbounded hang is
+`OllamaDecider`'s own `urllib` call carrying a socket-level timeout (so
+`decide()` itself reliably returns, one way or another, well inside
+`decide_timeout_s`); this wrapper is the decider-agnostic backstop that
+still holds even if a `Decider` implementation forgets its own timeout --
+a timed-out `decide()` degrades to a dropped job, the same behaviour
+`_run_job`'s `except Exception` gives any other decider failure."""
 
 from __future__ import annotations
 
@@ -90,27 +72,24 @@ DEFAULT_PORT = 7796
 _ESCALATE_PATH = "/escalate"
 _REPLIES_POLL_PATH = "/replies/poll"
 _HEALTH_PATH = "/health"
-#: `[[BL-B174]]`: body-layer asks for the pick model to be loaded at take-off.
+#: Body-layer asks for the pick model to be loaded at take-off.
 _WARM_UP_PATH = "/warm_up"
 
 #: Bounds one `Decider.decide()` call (module docstring's "`Decider.decide()`
 #: runs under its own bounded timeout"). Generous relative to `OllamaDecider`'s
 #: own per-request `urllib` timeout (`ollama_client.DEFAULT_TIMEOUT_S`,
 #: 5.0s) times at most two sequential model calls (D5's classify/discriminate
-#: split) plus overhead -- bounded, not tuned; Stage 4 is where real-sortie
-#: numbers replace every constant like this one. Public (not `_`-prefixed)
+#: split) plus overhead -- bounded, not tuned. Public (not `_`-prefixed)
 #: since `brain_layer/__main__.py`'s `--decide-timeout-s` reads it as its
 #: own default.
 DEFAULT_DECIDE_TIMEOUT_S = 12.0
 
-#: Caps `POST /escalate`'s request body (`[[BR-B2]]`). An escalated
-#: utterance's payload is a situational header plus a handful of
-#: candidate summaries -- a few KB in practice -- so 256KiB is generous
-#: headroom, not a measured ceiling. This is a behaviour-affecting
-#: constant (root `CLAUDE.md`'s tuning rule) that would want the tuning
-#: mechanism; `brain-layer` has no loader yet (`body-layer/CLAUDE.md`'s
-#: `tuning.py` is body-layer-only), so it stays a plain module constant
-#: until one exists here.
+#: Caps `POST /escalate`'s request body. An escalated utterance's payload is
+#: a situational header plus a handful of candidate summaries -- a few KB
+#: in practice -- so 256KiB is generous headroom, not a measured ceiling.
+#: A behaviour-affecting constant that would want the tuning mechanism;
+#: `brain-layer` has no loader (`tuning.py` is body-layer-only), so it
+#: stays a plain module constant.
 MAX_ESCALATE_BODY_BYTES = 262_144
 
 
@@ -202,17 +181,15 @@ def _make_handler(
 
         def _read_body(self) -> bytes | None:
             """Read the request body per `Content-Length`, guarding the
-            header itself before touching `rfile` (`[[BR-B2]]`) --
-            same shape as `audio-adapter/src/server.py`'s `_read_body`,
-            ported rather than reinvented (root `CLAUDE.md`'s "do not
-            reinvent the wheel"). A missing header reads as zero bytes.
-            A non-numeric or negative value is rejected with a clean
-            `400` rather than raising `ValueError` out of `do_POST` or
-            reading until EOF on a negative length. Also caps the
-            declared length at `MAX_ESCALATE_BODY_BYTES`, which audio-
-            adapter's own version does not need (its bodies are a single
-            short utterance) but an escalation payload carrying the
-            whole candidate/header shape does. Returns `None` (having
+            header itself before touching `rfile` -- same shape as
+            `audio-adapter/src/server.py`'s `_read_body`. A missing header
+            reads as zero bytes. A non-numeric or negative value is
+            rejected with a clean `400` rather than raising `ValueError`
+            out of `do_POST` or reading until EOF on a negative length.
+            Also caps the declared length at `MAX_ESCALATE_BODY_BYTES`,
+            which audio-adapter's own version does not need (its bodies are
+            a single short utterance) but an escalation payload carrying
+            the whole candidate/header shape does. Returns `None` (having
             already sent the error response) when the header cannot be
             trusted."""
             raw_header = self.headers.get("Content-Length", "0") or "0"
@@ -237,10 +214,10 @@ def _make_handler(
             return self.rfile.read(length) if length > 0 else b""
 
         def _handle_warm_up(self) -> None:
-            """`[[BL-B174]]`: load the pick model in the background and
-            answer 202 at once. The body is ignored (but read, bounded, so
-            the connection stays clean). No warm-up configured (stub
-            picker) or one already running: still 202, nothing started."""
+            """Load the pick model in the background and answer 202 at
+            once. The body is ignored (but read, bounded, so the connection
+            stays clean). No warm-up configured (stub picker) or one
+            already running: still 202, nothing started."""
             if self._read_body() is None:
                 return
             if warm_up is not None and warming.acquire(blocking=False):
@@ -270,8 +247,9 @@ def _make_handler(
                 return
 
             job = Job(utterance_id=utterance_id, payload=data)
-            # `[[BL-B174]]` D5: a step-4 pick has its own slot and decider,
-            # so it never supersedes (or is superseded by) a brain turn.
+            # `plans/bl-b174-brain-template-pick/plan.md` D5: a step-4 pick
+            # has its own slot and decider, so it never supersedes (or is
+            # superseded by) a brain turn.
             if data.get("mode") == TEMPLATE_PICK_MODE:
                 run_decider, slot, timeout_s = picker, pick_slot, PICK_DECIDE_TIMEOUT_S
             else:

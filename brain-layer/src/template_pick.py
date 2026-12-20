@@ -1,4 +1,4 @@
-"""`[[BL-B174]]` step 4: the small model picks which offered command line a
+"""Template pick: the small model picks which offered command line a
 garbled clip most likely was (`plans/bl-b174-brain-template-pick/plan.md`).
 
 A payload with `mode == "template_pick"` carries the transcript and
@@ -34,15 +34,15 @@ TEMPLATE_PICK_MODE: Final[str] = "template_pick"
 #: A command line is under 15 tokens; room for the NONE answer and a stray
 #: quote, small enough that a runaway answer is cut off.
 PICK_NUM_PREDICT: Final[int] = 30
-#: Measured BR-1 prompts were ~155-210 tokens at 2048; this prompt with
-#: eight lines is of the same order.
+#: Measured classify/discriminate prompts were ~155-210 tokens at 2048; this
+#: prompt with eight lines is of the same order.
 PICK_NUM_CTX: Final[int] = 2048
 #: Network bound for one pick. Body-layer gives up at 1.5 s
-#: (`TEMPLATE_PICK_TIMEOUT_S`, user answer 4); this only keeps a hung
-#: Ollama from holding a worker. Plain literal: no tuning loader here.
+#: (`TEMPLATE_PICK_TIMEOUT_S`); this only keeps a hung Ollama from holding
+#: a worker. Plain literal: no tuning loader here.
 PICK_TIMEOUT_S: Final[float] = 2.0
 #: The picker's client keeps the model loaded this long after each call
-#: (`OllamaClient.keep_alive`). A cold load measured 9.7 s on 2026-12-18
+#: (`OllamaClient.keep_alive`). A cold load measured 9.7 s
 #: (`tools/template_pick_bench.py`) against the 1.5 s pick budget; picks come
 #: minutes apart in flight, past Ollama's 5 min default. Plain literal: no
 #: tuning loader here.
@@ -140,8 +140,8 @@ class TemplatePicker:
     def warm_up(self) -> None:
         """Load the model and start its keep-alive. Called on take-off
         (`POST /warm_up`), not at startup: on the ground the larger
-        mission-interpreter model may need the memory (user, 2026-12-18).
-        Never raises -- a failed warm-up only means the first pick is cold."""
+        mission-interpreter model may need the memory. Never raises -- a
+        failed warm-up only means the first pick is cold."""
         try:
             replace(self.ollama_client, timeout_s=PICK_WARM_TIMEOUT_S).warm_up(
                 model=self.model, num_ctx=PICK_NUM_CTX

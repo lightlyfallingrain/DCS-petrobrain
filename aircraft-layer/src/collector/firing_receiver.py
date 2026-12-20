@@ -1,17 +1,16 @@
 """Collector-side receiver and emitter state machine for the firing-event
-channel -- `plans/emitter-visibility/plan.md` Stage B (`AC-B8`).
+channel.
 
 **The state machine lives here, not in body-layer.** `perception/` is
-deliberately recomputed-per-poll and stateless (the plan's "Answers to the
-five design questions" #1) -- body-layer's job is to turn "who is
+deliberately recomputed-per-poll and stateless -- body-layer's job is to turn "who is
 currently emitting" into visibility and callouts, not to own the latch and
 watchdog that decide *who that is*. Mirrors `UnitVelocityReceiver`/
 `LineOfSightReceiver`'s open()/serve_forever()/close() lifecycle for the
-network half; `EmitterTracker` below is the new piece, a small stateful
+network half; `EmitterTracker` below is a small stateful
 machine fed raw, already-parsed `FiringRawEvent`s and queried for a
 poll-shaped snapshot (`GET /firing/latest`, `api.server`).
 
-**The latch and the watchdog, from the plan's "Co-moving Fields" table:**
+**The latch and the watchdog:**
 
 - `S_EVENT_SHOOTING_START` opens an entry: `since_sim` = the event's own
   time, `expires_at_sim = now + FIRING_WATCHDOG_S` -- a start whose end
@@ -23,15 +22,15 @@ poll-shaped snapshot (`GET /firing/latest`, `api.server`).
   the event stream does or fails to do.
 - `S_EVENT_SHOOTING_END` tightens the same entry's expiry to
   `max(now, since_sim + FIRING_MIN_VISIBLE_S)` -- **one formula covers
-  both of the plan's two END rows** (a same-batch END right after START,
+  both END cases** (a same-batch END right after START,
   and a later-batch END arriving after the unit had already been firing
   for a while): if `since_sim` is recent, the `max` resolves to
   `since_sim + FIRING_MIN_VISIBLE_S`, which is comfortably in the future --
   a sub-poll burst still survives at least one body-layer poll. If
   `since_sim` is old (the unit had already been firing long enough that
   `FIRING_MIN_VISIBLE_S` has already elapsed), the `max` resolves to `now`,
-  and the entry is gone on the very next `snapshot()` -- exactly the
-  plan's "gone on the next poll at the latest."
+  and the entry is gone on the very next `snapshot()` -- gone on the next
+  poll at the latest.
 - `S_EVENT_DEAD`/`S_EVENT_CRASH` naming a unit with an open `FIRING` or
   `LAUNCH_FLASH` entry removes that entry outright, independent of its
   watchdog -- a dead unit is not firing, and does not wait for a timer to
@@ -40,7 +39,7 @@ poll-shaped snapshot (`GET /firing/latest`, `api.server`).
   the *batch's own* `dcs_model_time_s` -- this is what makes the watchdog
   real: an entry with no further events at all still disappears once its
   own expiry passes.
-- `S_EVENT_SHOT` (`[[BL-B124]]` Stage 5) opens/refreshes a `LAUNCH_FLASH`
+- `S_EVENT_SHOT` opens/refreshes a `LAUNCH_FLASH`
   entry for the initiator: `since_sim` = the event's own time,
   `expires_at_sim = now + LAUNCH_FLASH_DURATION_S` -- a fixed, few-second
   window, never watchdog-extended by further events the way `FIRING` is.
@@ -48,7 +47,7 @@ poll-shaped snapshot (`GET /firing/latest`, `api.server`).
 
 **Mission-restart reset.** `dcs_model_time_s` going backwards between two
 ingested batches (a new mission, or a bridge reconnect) clears every
-tracked entry -- "no entry survives a mission boundary" (plan). A small
+tracked entry -- no entry survives a mission boundary. A small
 negative tolerance (`_RESTART_TOLERANCE_S`) absorbs harmless jitter between
 two polls of the *same* running mission (the Hook's own `timer.getTime()`
 is monotonic within one mission, but two samples a second apart are not
@@ -73,10 +72,9 @@ from schema.firing import (
 
 logger = logging.getLogger(__name__)
 
-#: Loopback only, same reasoning as every other channel in this module. An
+#: Loopback only, same reasoning as every other channel in this module. A
 #: distinct loopback port: `collector.server.DEFAULT_PORT` (7790),
-#: 7792 (formerly `text_sender.TextOverlaySender`, retired by `BL-B96`), `command_sender.DEFAULT_PORT` (7793),
-#: 7794 (formerly the F10 command channel, retired by `BL-B96`),
+#: `command_sender.DEFAULT_PORT` (7793),
 #: `unit_velocity_receiver.DEFAULT_PORT` (7795),
 #: `line_of_sight_receiver.DEFAULT_PORT` (7796),
 #: `command_sender.LOOK_DIRECTION_DEFAULT_PORT` (7797), and this one (7798).
@@ -91,35 +89,31 @@ _RECV_BUFFER_SIZE = 65536
 #: the two sides agree on this string by convention, the same way
 #: `source.py`'s `PROVENANCE_EMITTER_*` constants agree with `perception.
 #: emitters.EmitterKind.value` by convention rather than a shared import.
-#: `EMITTER_KIND_LAUNCH_FLASH` below is this tracker's second entry kind
-#: (`[[BL-B124]]` Stage 5); `S_EVENT_SHOT`'s `LAUNCH_SMOKE` seam
-#: (`[[BL-B74]]`) is still not built, so those two remain the only two.
+#: `EMITTER_KIND_LAUNCH_FLASH` below is this tracker's second entry kind;
+#: `S_EVENT_SHOT`'s `LAUNCH_SMOKE` seam (`[[BL-B74]]`) is not built, so
+#: those two are the only two.
 EMITTER_KIND_FIRING: Final[str] = "firing"
 
-#: `[[BL-B124]]` Stage 5 -- a missile/rocket launch's few-second light
-#: source (`S_EVENT_SHOT`, treated the same for missiles and rockets per
-#: the user's own words, `explore-notes.md`: "Treat missile and rocket
-#: launch similarly"). Never `EmitterKind.LAUNCH_SMOKE`'s name
-#: (`[[BL-B74]]`'s own long decaying smoke tail, explicitly out of scope
-#: here -- the user's own distinction, "the plume is there for a few
-#: seconds. And smoke trail, though that we do not see in the dark").
+#: A missile/rocket launch's few-second light source (`S_EVENT_SHOT`,
+#: treated the same for missiles and rockets). Never
+#: `EmitterKind.LAUNCH_SMOKE`'s name (`[[BL-B74]]`'s own long decaying
+#: smoke tail, a different thing: "the plume is there for a few seconds.
+#: And smoke trail, though that we do not see in the dark").
 EMITTER_KIND_LAUNCH_FLASH: Final[str] = "launch_flash"
 
 #: **Behaviour-affecting -- how long a gun-fire sighting survives one body-
 #: layer poll past the `S_EVENT_SHOOTING_END` that closed it (or past the
 #: `S_EVENT_SHOOTING_START` that opened it, if no `END` has arrived yet).**
 #: A *smaller* value here risks a sub-poll burst (`START`/`END` landing in
-#: the same drained batch, plan "Co-moving Fields" row 2) going invisible
+#: the same drained batch) going invisible
 #: before body-layer's own 1 Hz poll ever samples it; a *larger* value
 #: keeps reporting a unit as firing after it has actually stopped. Set to
 #: the poll interval itself (1.0 s, matching every `dostring_in`-based feed
 #: in this codebase) plus a safety margin, so a burst landing anywhere in
 #: one poll window is guaranteed visible to the very next body-layer poll.
-#: **This subproject has no `tuning.*` loader yet** (unlike body-layer,
-#: root `CLAUDE.md`'s "Behaviour-affecting constants are tunable" section)
-#: -- declared as an ordinary module constant; flagged in the implementer's
-#: report as a candidate for that mechanism if/when aircraft-layer grows
-#: one.
+#: **This subproject has no `tuning.*` loader** (unlike body-layer) --
+#: declared as an ordinary module constant, a candidate for that
+#: mechanism if aircraft-layer grows one.
 FIRING_MIN_VISIBLE_S: Final[float] = 1.5
 
 #: **Behaviour-affecting -- the longest a `FIRING` entry survives with no
@@ -143,24 +137,19 @@ FIRING_MIN_VISIBLE_S: Final[float] = 1.5
 #: plausible single continuous engagement, since the downside of
 #: overshooting is small and the downside of undershooting is a false "not
 #: firing anymore" read on a unit still shooting at the aircraft. Whether
-#: `S_EVENT_SHOOTING_START` retriggers mid-burst is still unconfirmed and
-#: needs a live answer (plan's Risks & Unknowns) before this value's true
-#: safe floor is known; until then this stays a conservative guess rather
-#: than a measured bound. Same no-tuning-mechanism-yet note as
-#: `FIRING_MIN_VISIBLE_S` above.
+#: `S_EVENT_SHOOTING_START` retriggers mid-burst is unconfirmed, so this
+#: is a conservative guess rather than a measured bound. Same
+#: no-tuning-mechanism note as `FIRING_MIN_VISIBLE_S` above.
 FIRING_WATCHDOG_S: Final[float] = 180.0
 
 #: **Behaviour-affecting -- how long a missile/rocket launch (`S_EVENT_
-#: SHOT`) stays a `LAUNCH_FLASH` light source after the event, "a few
-#: seconds" per the user** (`explore-notes.md`: "the plume is there for a
-#: few seconds"). A *smaller* value here risks the flash disappearing
-#: before even one body-layer poll samples it at the 1 Hz Hook cadence;
-#: a *larger* value keeps a launch visible as a light source longer than
-#: a real launch flash/plume actually burns. Default 4.0 s is the user's
-#: own rough figure; no measurement exists yet (plan's own "Risks &
-#: Unknowns"), so this stays a first-cut guess narrowed by the test
-#: card, same posture `FIRING_MIN_VISIBLE_S`/`FIRING_WATCHDOG_S` above
-#: already take. Same no-tuning-mechanism-yet note as those two.
+#: SHOT`) stays a `LAUNCH_FLASH` light source after the event** ("the
+#: plume is there for a few seconds"). A *smaller* value here risks the
+#: flash disappearing before even one body-layer poll samples it at the
+#: 1 Hz Hook cadence; a *larger* value keeps a launch visible as a light
+#: source longer than a real launch flash/plume actually burns. 4.0 s is
+#: the user's own rough figure, unmeasured. Same no-tuning-mechanism note
+#: as `FIRING_MIN_VISIBLE_S`/`FIRING_WATCHDOG_S` above.
 LAUNCH_FLASH_DURATION_S: Final[float] = 4.0
 
 #: Absorbs harmless non-monotonicity between two polls of the *same*
@@ -170,37 +159,33 @@ LAUNCH_FLASH_DURATION_S: Final[float] = 4.0
 _RESTART_TOLERANCE_S: Final[float] = 0.5
 
 #: Event kinds that remove an open `FIRING` entry for the unit they name,
-#: independent of its watchdog -- "a dead unit is not firing" (plan
-#: "Co-moving Fields" row: "initiator seen as `S_EVENT_DEAD`/`_CRASH`...
-#: the `FIRING` entry is removed").
+#: independent of its watchdog -- a dead unit is not firing.
 _DEATH_KINDS: Final[frozenset[str]] = frozenset({"S_EVENT_DEAD", "S_EVENT_CRASH"})
 
-#: `[[BL-B67]]` Stage 5 -- how long an `OwnWeaponLedger` entry survives
-#: after its own `gone_t` is set (plan: "keeps entries 60s after
-#: gone_t"). Generous past any plausible poll gap on the body-layer side
-#: -- the consumer (`perception.own_weapons.OwnWeaponTracker`) only ever
-#: needs the entry to still exist for the one or two polls immediately
-#: after `gone_t`, to diff against its own last-seen snapshot and emit
+#: How long an `OwnWeaponLedger` entry survives after its own `gone_t` is
+#: set. Generous past any plausible poll gap on the body-layer side -- the
+#: consumer (`perception.own_weapons.OwnWeaponTracker`) only ever needs the
+#: entry to still exist for the one or two polls immediately after
+#: `gone_t`, to diff against its own last-seen snapshot and emit
 #: `missile_gone`; this is slack for a missed poll, not a feature. Same
-#: no-tuning-mechanism-yet posture as every other behaviour-affecting
+#: no-tuning-mechanism posture as every other behaviour-affecting
 #: constant in this module (see `FIRING_MIN_VISIBLE_S`'s own note).
 OWN_WEAPON_RETENTION_S: Final[float] = 60.0
 
-#: `[[BL-B67]]` Stage 5 -- the ledger's own cap (plan: "caps at 32"), well
-#: above "the run never has more than one in flight" (the Hook-side
-#: `PB_OWN_WEAPONS` cap is 8) -- this side's own entries additionally
-#: linger for `OWN_WEAPON_RETENTION_S` after `gone_t`, so a busy sortie
-#: with several runs across the retention window needs headroom beyond
-#: the Hook's own in-flight cap. The oldest entry (by `shot_t`) is dropped
-#: when a new one would exceed this.
+#: The ledger's own cap, well above "the run never has more than one in
+#: flight" (the Hook-side `PB_OWN_WEAPONS` cap is 8) -- this side's own
+#: entries additionally linger for `OWN_WEAPON_RETENTION_S` after
+#: `gone_t`, so a busy sortie with several runs across the retention
+#: window needs headroom beyond the Hook's own in-flight cap. The oldest
+#: entry (by `shot_t`) is dropped when a new one would exceed this.
 OWN_WEAPON_LEDGER_CAP: Final[int] = 32
 
 
 class OwnWeaponEntry:
     """One of our own weapons, as the ledger currently believes it
-    (`[[BL-B67]]` Stage 5 plan: "`{type, category, guidance, exists_at_
-    shot, shot_t, gone_t | None}`") -- mutable, updated in place for the
-    same reason `ActiveEmitter` above is."""
+    (`{type, category, guidance, exists_at_shot, shot_t, gone_t | None}`)
+    -- mutable, updated in place for the same reason `ActiveEmitter`
+    above is."""
 
     __slots__ = (
         "category",
@@ -239,9 +224,8 @@ class OwnWeaponEntry:
 
 
 class OwnWeaponLedger:
-    """A small, `seq`-keyed ledger of our own weapons (`[[BL-B67]]` Stage
-    5 plan: "a small `OwnWeaponLedger` beside `EmitterTracker`, fed the
-    same batches"). Composed directly into `EmitterTracker` (below) --
+    """A small, `seq`-keyed ledger of our own weapons, beside
+    `EmitterTracker` and fed the same batches. Composed directly into `EmitterTracker` (below) --
     `ingest()` is called from the same `EmitterTracker.ingest()` call
     that feeds the firing-emitter latch, and `snapshot()` feeds `GET
     /firing/latest`'s own `"own_weapons"` key, mirroring `EmitterTracker`
@@ -264,7 +248,7 @@ class OwnWeaponLedger:
     def ingest(self, own_events: tuple[OwnWeaponRawEvent, ...], now: float) -> None:
         """Apply this poll's own-weapon entries, in order, then prune
         every entry whose `gone_t` is more than `OWN_WEAPON_RETENTION_S`
-        old, and enforce `OWN_WEAPON_LEDGER_CAP` (plan: "caps at 32")."""
+        old, and enforce `OWN_WEAPON_LEDGER_CAP`."""
         for event in own_events:
             if event.kind == "OWN_SHOT":
                 self._entries[event.seq] = OwnWeaponEntry(
@@ -340,17 +324,15 @@ class EmitterTracker:
         self._last_dcs_model_time_s: float | None = None
         #: The most recent poll's own `MissionClockSample`, or `None` --
         #: either no batch has arrived yet, or the most recent batch's own
-        #: read failed/was absent (`BL-B124`). Overwritten every `ingest()`
-        #: call with exactly what that batch reported -- this tracker does
-        #: not try to paper over a transient miss by holding onto a stale
-        #: reading; a consumer that wants "last known good" behaviour
-        #: builds that on its own side (deferred to Stage 4, out of this
-        #: stage's scope).
+        #: read failed/was absent. Overwritten every `ingest()` call with
+        #: exactly what that batch reported -- this tracker does not paper
+        #: over a transient miss by holding onto a stale reading; a
+        #: consumer that wants "last known good" behaviour builds that on
+        #: its own side.
         self._last_mission_clock: MissionClockSample | None = None
-        #: `[[BL-B67]]` Stage 5 -- composed directly into this tracker
-        #: (`OwnWeaponLedger`'s own docstring on why), fed the same
-        #: batches and cleared on the same mission-restart detection this
-        #: `ingest()` already does for `self._active`.
+        #: Composed directly into this tracker (`OwnWeaponLedger`'s own
+        #: docstring on why), fed the same batches and cleared on the same
+        #: mission-restart detection this `ingest()` does for `self._active`.
         self._own_weapons = OwnWeaponLedger()
 
     def ingest(self, batch: FiringEventBatch) -> None:
@@ -405,30 +387,24 @@ class EmitterTracker:
                 )
         elif event.kind in _DEATH_KINDS:
             existing = self._active.get(event.initiator)
-            # "a `LAUNCH_SMOKE` entry is kept" (plan) -- not reachable today
-            # since no `LAUNCH_SMOKE` entry is ever created, but the kind
-            # check is left explicit rather than an unconditional `del` so
-            # this method does not have to be revisited the day `[[BL-B74]]`
-            # starts creating them. `LAUNCH_FLASH` is removed alongside
-            # `FIRING` -- a dead unit is not a light source any more than
-            # it is still firing.
+            # Kind check left explicit rather than an unconditional `del`,
+            # so a future `LAUNCH_SMOKE` entry (`[[BL-B74]]`) is kept.
+            # `LAUNCH_FLASH` is removed alongside `FIRING` -- a dead unit is
+            # not a light source any more than it is still firing.
             if existing is not None and existing.kind in (
                 EMITTER_KIND_FIRING,
                 EMITTER_KIND_LAUNCH_FLASH,
             ):
                 del self._active[event.initiator]
         elif event.kind == "S_EVENT_SHOT":
-            # `[[BL-B124]]` Stage 5 -- a missile/rocket launch, a few-
-            # second `LAUNCH_FLASH` light source at the launcher's own
-            # name (the initiator of the shot, same join key `FIRING`
-            # uses). **Does not overwrite an existing `FIRING` entry** --
-            # a unit already tracked as gun-firing (its own watchdog is
-            # already the longer-lived, more informative state for
-            # visibility purposes) stays `FIRING`; only a unit with no
-            # active entry, or one already `LAUNCH_FLASH`, gets this
-            # entry (re)started. `[[BL-B74]]`'s `LAUNCH_SMOKE` seam is
-            # untouched -- a different, longer-lived kind this stage does
-            # not build.
+            # A missile/rocket launch, a few-second `LAUNCH_FLASH` light
+            # source at the launcher's own name (the initiator of the shot,
+            # same join key `FIRING` uses). **Does not overwrite an
+            # existing `FIRING` entry** -- a unit already tracked as
+            # gun-firing (its own watchdog is the longer-lived, more
+            # informative state for visibility purposes) stays `FIRING`;
+            # only a unit with no active entry, or one already
+            # `LAUNCH_FLASH`, gets this entry (re)started.
             existing = self._active.get(event.initiator)
             if existing is None or existing.kind == EMITTER_KIND_LAUNCH_FLASH:
                 self._active[event.initiator] = ActiveEmitter(
@@ -444,7 +420,7 @@ class EmitterTracker:
         `*Snapshot.to_dict()` shape in this module even though this one is
         computed on demand rather than stored. `None` entries never
         appear in `active`: it only ever holds units this tracker
-        currently believes are emitting. `mission_clock` (`BL-B124`) is
+        currently believes are emitting. `mission_clock` is
         `None` whenever the most recent batch's own read was absent or
         failed -- the same "not an error, just unavailable this poll"
         posture every other optional sub-wire field in this codebase

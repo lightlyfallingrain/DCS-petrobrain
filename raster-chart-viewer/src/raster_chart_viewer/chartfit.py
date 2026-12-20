@@ -1,29 +1,27 @@
-"""The runtime half of a chart <-> DCS fit (plan Stage 2/3, [[RC-4]]).
+"""The runtime half of a chart <-> DCS fit.
 
 A `ChartFit` maps DCS x/z (metres, DCS-authoritative, `.miz`'s 2-D `x`
 north / `y` east, with `y` renamed `z` once in `sheets.py`'s
 `api_point_to_xz`) to chart px and back, for one (terrain, tier). It
 holds no lat/lon and imports neither `pyproj` nor `dcs_coords` -- the
-runtime viewer's one dependency stays Pillow (plan "Settled by this
-plan": "the runtime viewer does not import the shared library"). Lat/lon
+runtime viewer's one dependency stays Pillow (the runtime viewer does
+not import the shared library). Lat/lon
 and MGRS are needed only to *build* a fit -- the offline `fit_chart.py`
 tool, which runs in WSL with `dcs_coords`/pyproj on its own path, never
 the server's -- from the printed graticule and grid.
 
 The fit model is one or more pieces, each valid over its own region in
-DCS x/z. Stage 2's grid fit (2b) wrote a single `AffinePiece` covering
-the whole chart. Stage 2.5 (U20) adds `PolyPiece`: one per 1x1 degree
-cell, built by `paper_sheets.build_runtime_pieces` from that stage's
-per-cell Coons-patch fit (`paper_sheets.CellModel`) -- a plain affine
-cannot approximate that patch's own bow terms to the plan's 5 m bar
-(`PolyPiece`'s own docstring), so a piece is a pair of independently-fit
-bivariate polynomials instead, forward and inverse never one derived by
-inverting the other (a degree > 1 2D map has no closed-form inverse in
-general). Both piece
-kinds share one 4-method interface (`Piece`, below) -- named "model,
-pieces, valid region, residual report" in the plan precisely so a
-denser fit slots in without a `sheets.py`/`server.py` change, which is
-exactly what Stage 2.5 does.
+DCS x/z: a single `AffinePiece` covering the whole chart, or a
+`PolyPiece` per 1x1 degree cell, built by
+`paper_sheets.build_runtime_pieces` from the per-cell Coons-patch fit
+(`paper_sheets.CellModel`) -- a plain affine cannot approximate that
+patch's own bow terms to the 5 m bar (`PolyPiece`'s own docstring), so a
+piece is a pair of independently-fit bivariate polynomials instead,
+forward and inverse never one derived by inverting the other (a
+degree > 1 2D map has no closed-form inverse in general). Both piece
+kinds share one 4-method interface (`Piece`, below) -- model, pieces,
+valid region, residual report -- so a denser fit slots in without a
+`sheets.py`/`server.py` change.
 
 A fit file is **never partially trusted**: `load_fit` refuses a file that
 is malformed, carries a non-finite number anywhere, has no pieces, has a
@@ -46,11 +44,11 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 #: The only two confidence values a fit file may report. "provisional":
-#: Stage 2's DCS-feature gate passed on its own measurement. "confirmed":
-#: Stage 5's in-sim flight check also passed. Anything else is a fit that
-#: failed its own acceptance and must never be loaded (plan Stage 2
-#: gate diagram, "STOP" branch never writes a file at all, but a hand-
-#: edited or corrupted one could still claim a third value).
+#: the DCS-feature gate passed on its own measurement. "confirmed": an
+#: in-sim flight check also passed. Anything else is a fit that failed its
+#: own acceptance and must never be loaded (a failed gate never writes a
+#: file at all, but a hand-edited or corrupted one could still claim a
+#: third value).
 ALLOWED_CONFIDENCE = ("provisional", "confirmed")
 
 
@@ -105,7 +103,7 @@ class AffinePiece:
         scale is uniform, so no "at" point is needed. `sqrt(|det|)` is
         the geometric-mean scale (px^2/m^2 -> px/m), sane for the
         near-similarity transforms a chart fit actually produces (no
-        large shear expected; Stage 2's residual report would flag one
+        large shear expected; the residual report would flag one
         long before this runs)."""
         return math.sqrt(abs(self.determinant()))
 
@@ -116,7 +114,7 @@ def poly_piece_basis(u: float, v: float, degree: int) -> tuple[float, ...]:
     polynomial is evaluated against. Shared, pure, and public so
     `paper_sheets.build_runtime_pieces` (which fits the matching
     coefficients by least squares, escalating `degree` only until the
-    measured approximation error clears Stage 2.5's 5 m bar) and this
+    measured approximation error clears the 5 m bar) and this
     module's own evaluation can never silently disagree on what a
     coefficient means -- the one reason `paper_sheets.py`, otherwise
     pyproj/chartfit-free, imports this module at all."""
@@ -146,9 +144,9 @@ def _point_in_polygon(
     not repeated at the end), **inclusive of the boundary**. A point
     exactly on a shared edge between two adjacent cells' own regions is
     therefore inside *both* polygons -- `ChartFit._piece_for_xz`'s own
-    fixed piece order is what then settles it to exactly one (plan,
-    "Runtime fit format": "the pieces are ordered, so a point on a seam
-    maps to exactly one sheet"), not this function trying to be
+    fixed piece order is what then settles it to exactly one (the pieces
+    are ordered, so a point on a seam maps to exactly one piece), not
+    this function trying to be
     half-open on an arbitrarily rotated edge. Boundary membership is
     checked first and directly (`_point_on_segment`, exact up to `eps`);
     the interior is then the standard even-odd ray-casting rule."""
@@ -176,15 +174,14 @@ def _poly_eval(coeffs: Sequence[float], basis: Sequence[float]) -> float:
 
 @dataclass(frozen=True, slots=True)
 class PolyPiece:
-    """One 1x1 degree cell's own forward/inverse map (Stage 2.5, U20),
-    built by `paper_sheets.build_runtime_pieces` from that stage's
-    per-cell Coons patch (`paper_sheets.CellModel`): densely sampled,
+    """One 1x1 degree cell's own forward/inverse map, built by
+    `paper_sheets.build_runtime_pieces` from the per-cell Coons patch (`paper_sheets.CellModel`): densely sampled,
     then fit as a pair of independently-fit bivariate polynomials, one
     direction each, never one derived by inverting the other (no
     closed-form inverse for a 2D polynomial map in general). A plain
     `AffinePiece` cannot stand in for this: the Coons patch's own bow
     term puts tens of px of curvature across a single degree, far past
-    the plan's 5 m approximation-error bar for a piece
+    the 5 m approximation-error bar for a piece
     (`build_runtime_pieces`'s own docstring has the measured figures).
 
     Each direction's own input is normalised first (`(value - centre) /
@@ -200,9 +197,8 @@ class PolyPiece:
     pieces`) model, so a cell's ownership of its own ground is never in
     question even when the correction field drawn across it is a
     neighbour's. `x_min`/`x_max`/`z_min`/`z_max` is `region`'s own
-    bounding box, a quick pre-check before the exact polygon test
-    (plan, "Runtime fit format": "the box stays as a quick pre-check" --
-    a lat/lon box is rotated in DCS x/z near Syria's west edge, so the
+    bounding box, a quick pre-check before the exact polygon test (a
+    lat/lon box is rotated in DCS x/z near Syria's west edge, so the
     box alone would overlap a neighbour's)."""
 
     x_min: float
@@ -251,8 +247,8 @@ class PolyPiece:
         same way `AffinePiece.local_scale_px_per_m` is -- there is no
         closed-form linear part for a degree > 1 polynomial, and this is
         only ever used to size a symbol or a line width, not a position
-        (root `CLAUDE.md` tolerates an approximation there that it would
-        not tolerate for `xz_to_px`/`px_to_xz`)."""
+        (an approximation acceptable there that would not be for
+        `xz_to_px`/`px_to_xz`)."""
         cx = sum(p[0] for p in self.region) / len(self.region)
         cz = sum(p[1] for p in self.region) / len(self.region)
         step = max(self.fwd_scale * 1e-3, 1.0)
@@ -269,7 +265,7 @@ class PolyPiece:
 #: Either piece kind: both expose the same 4 methods (`contains_xz`,
 #: `forward`, `inverse_xz`, `local_scale_px_per_m`), so `ChartFit` below
 #: dispatches on neither's identity, only on `pieces`' own fixed order
-#: (module docstring; plan, "the pieces are ordered").
+#: (module docstring).
 Piece = AffinePiece | PolyPiece
 
 
@@ -363,8 +359,7 @@ class ChartFit:
         stored DCS points and the drawn chart px so a route line bends
         at a cell seam exactly where the paper itself does, rather than
         drawing one straight px line across two pieces' own, generally
-        different, maps (plan, "Runtime fit format": "the one change
-        that reaches outside the fit").
+        different, maps.
 
         Generic over *which* piece kind changes (`_piece_for_xz`'s own
         identity, not any piece's internals), by bisection on a coarse
@@ -373,7 +368,7 @@ class ChartFit:
         future fit mixes `AffinePiece` and `PolyPiece` or adds a third
         kind. A stretch of the segment with **no** piece at all (a true
         gap) inserts nothing there: there is no fit to bend it against,
-        so the best this can do is leave it straight, same as today."""
+        so the best this can do is leave it straight."""
         # Only the pieces whose box the segment's own box touches: a route's
         # segment meets one or two of a chart's ~136.
         near = [
@@ -605,7 +600,7 @@ def parse_fit(raw: Any) -> ChartFit:
 
 def load_fit(path: Path) -> ChartFit:
     """Loads and validates a fit file written by the offline
-    `fit_chart.py build-fit` step (Stage 2.5). Raises `ValueError` for
+    `fit_chart.py build-fit` step. Raises `ValueError` for
     anything `parse_fit` rejects; `FileNotFoundError`/`OSError`
     propagate as-is for a missing/unreadable path -- the caller
     (`server.py`'s fit loading at construction) treats every one of

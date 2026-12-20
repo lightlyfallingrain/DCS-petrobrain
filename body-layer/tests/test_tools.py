@@ -1,7 +1,7 @@
-"""Tests for `belief.tools` -- `plans/pb2-contact-memory/plan.md` Stage 4's
-brain-API-minus-a-transport. Covers the four §3.3 read tools, the bare
-watch/unwatch/stats helpers `belief.console` needs to stay logic-free, and
-the plan's absent-not-empty constraint on `facts`."""
+"""Tests for `belief.tools` -- the brain API minus a transport. Covers the
+four read tools, the bare watch/unwatch/stats helpers `belief.console`
+needs to stay logic-free, and the absent-not-empty constraint on
+`facts`."""
 
 from __future__ import annotations
 
@@ -94,10 +94,9 @@ def _enrichment_context(monkeypatch: pytest.MonkeyPatch) -> EnrichmentContext:
         "project_terrain_aware",
         lambda conn, theatre, observer, bearing, rng, *, max_iterations: observer,
     )
-    # `terrain_divide_qualifier` (`plans/terrain-feature-probing/plan.md`
-    # Revision 3) queries `store.reader.features_in_bbox` directly rather
-    # than through `describe_position` -- `_FAKE_CONN` has no `feature_
-    # bbox` table, so stub the divide count to 0.
+    # `terrain_divide_qualifier` queries `store.reader.features_in_bbox`
+    # directly rather than through `describe_position` -- `_FAKE_CONN` has
+    # no `feature_bbox` table, so stub the divide count to 0.
     monkeypatch.setattr(
         enrichment_module,
         "divides_between",
@@ -242,9 +241,8 @@ def test_describe_contact_classification_confidence_decays_with_elapsed_time() -
 
 
 def test_describe_contact_facts_never_carry_bl3_scope_keys() -> None:
-    """The plan's explicit Stage 4 constraint: semantic/general_area/clock
-    fields must be absent from `facts`, not present with a null/empty
-    value."""
+    """Semantic/general_area/clock fields must be absent from `facts`, not
+    present with a null/empty value."""
     store = _store_with_one_contact()
     result = describe_contact(store, store.contacts[0].id, now_sim=0.0)
     assert result is not None
@@ -372,12 +370,12 @@ def test_get_stats_counts_observations_contacts_and_events() -> None:
     }
 
 
-# --- BL-3 enrichment threading -------------------------------------------
+# --- Enrichment threading ------------------------------------------------------
 
 
 def test_describe_contact_without_enrichment_matches_bl2_shape() -> None:
-    """`enrichment=None` (the default) must leave `facts` byte-for-byte
-    BL-2's original shape -- see `test_describe_contact_facts_shape`."""
+    """`enrichment=None` (the default) must leave `facts` byte-for-byte in
+    its unenriched shape -- see `test_describe_contact_facts_shape`."""
     store = _store_with_one_contact()
     contact = store.contacts[0]
     result = describe_contact(store, contact.id, now_sim=0.0)
@@ -427,11 +425,10 @@ def test_describe_contact_with_enrichment_sets_terrain_qualifier_when_one_divide
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`_add_enrichment_facts` must actually write `terrain_divide_
-    qualifier`'s result into `facts["terrain_qualifier"]` -- the half of
-    the Stage 5 wiring Review: terrain-feature-probing Rev3 found
-    untested. `_enrichment_context`'s own stub always returns 0 divides, so
-    this overrides it to 1 plus a valley-dominant `nearest_feature`, the
-    same pattern `test_enrichment.py`'s `_patch_divides` uses."""
+    qualifier`'s result into `facts["terrain_qualifier"]`.
+    `_enrichment_context`'s own stub always returns 0 divides, so this
+    overrides it to 1 plus a valley-dominant `nearest_feature`, the same
+    pattern `test_enrichment.py`'s `_patch_divides` uses."""
     store = _store_with_one_contact()
     contact = store.contacts[0]
     context = _enrichment_context(monkeypatch)
@@ -474,8 +471,7 @@ def test_find_contact_threads_enrichment_through_every_result(
     assert "semantic" in results[0]["facts"]
 
 
-# --- `limit` -- enrich-before-cap fix (plans/brain-tool-calls/
-# performance-review.md) --------------------------------------------------
+# --- `limit` -- enrich before the cap --------------------------------------------
 
 
 def _store_with_n_contacts(n: int, classification_raw: str = "T-72") -> ContactStore:
@@ -685,7 +681,7 @@ def test_describe_contact_summary_includes_clock_range_when_enriched(
     )
 
 
-# --- BL-4: watch_area/unwatch_area/list_areas, get_attention_state,
+# --- watch_area/unwatch_area/list_areas, get_attention_state,
 # list_events/acknowledge_event ------------------------------------------
 
 
@@ -739,8 +735,8 @@ def test_get_attention_state_reports_area_derived_effective_value() -> None:
 
 def test_get_contacts_watched_filter_includes_area_derived_contacts() -> None:
     """`get_contacts(filter="watched")` must broaden to *effective*
-    attention (BL-4) -- a contact inside a priority area shows up even
-    though its own direct mark is still `"normal"`."""
+    attention -- a contact inside a priority area shows up even though its
+    own direct mark is still `"normal"`."""
     store = _store_with_one_contact()
     contact = store.contacts[0]
     watch_area(store, contact.last_position, radius_m=500.0, level="priority")
@@ -993,7 +989,7 @@ def test_get_situation_reports_the_active_mission_phase_name(
     assert "Phase: attack." in result["summary"]
 
 
-# --- _highest_attention_contact: BL-7 mission-phase tie-break --------------
+# --- _highest_attention_contact: mission-phase tie-break -----------------------
 
 
 def test_highest_attention_contact_falls_back_to_recency_without_a_tracker() -> None:
@@ -1103,15 +1099,14 @@ def test_poll_events_matches_list_events_unacknowledged_only() -> None:
     assert poll_events(store) == list_events(store, unacknowledged_only=True)
 
 
-# --- BL-6: scan_area/get_task_status/cancel_task -------------------------
+# --- scan_area/get_task_status/cancel_task -------------------------------------
 
 
 def test_scan_area_registers_a_normal_level_area_and_a_pending_task() -> None:
-    # `plans/scan-is-not-watch/debug.md`: a scan is an instruction to look,
-    # not a deliberate watch mark -- a scanned-but-unwatched contact must
-    # not become eligible for `belief.callouts._WATCHED_ONLY_KINDS`
-    # reporting. `watch_area`'s own default (`level="watch"`) is untouched;
-    # this function no longer shares it.
+    # A scan is an instruction to look, not a deliberate watch mark -- a
+    # scanned-but-unwatched contact must not become eligible for
+    # `belief.callouts._WATCHED_ONLY_KINDS` reporting. `watch_area`'s own
+    # default (`level="watch"`) does not apply here.
     store = ContactStore()
     tasks = TaskStore()
     center = GeoPosition(x=0.0, z=0.0, alt_m=0.0)
@@ -1165,7 +1160,7 @@ def test_cancel_task_cancels_and_removes_the_area() -> None:
     assert list_areas(store) == []
 
 
-# --- plans/watch-as-standing-mode/plan.md: watch_contact_task -------------
+# --- watch_contact_task --------------------------------------------------------
 
 
 def test_watch_contact_task_marks_watched_and_registers_a_task() -> None:
@@ -1211,9 +1206,8 @@ def test_cancel_task_returns_false_for_unknown_id() -> None:
 
 
 def test_attack_target_task_sets_priority_attention_and_registers_a_task() -> None:
-    """`plans/attack-run/plan.md` Decision 2/5 -- `attack_target_task`'s
-    one difference from `watch_contact_task`: the attention level is
-    `"priority"`, not `"watch"`."""
+    """`attack_target_task`'s one difference from `watch_contact_task`: the
+    attention level is `"priority"`, not `"watch"`."""
     store = _store_with_one_contact()
     tasks = TaskStore()
     contact = store.contacts[0]
@@ -1229,9 +1223,9 @@ def test_attack_target_task_sets_priority_attention_and_registers_a_task() -> No
 
 
 def test_attack_target_task_stores_the_descriptor_for_step_to_read_back() -> None:
-    """Decision 6 -- the `<what>` descriptor heard on the selecting
-    command is remembered on the task itself, defaulting to `None` when
-    none is given."""
+    """The `<what>` descriptor heard on the selecting command is
+    remembered on the task itself, defaulting to `None` when none is
+    given."""
     store = _store_with_one_contact()
     tasks = TaskStore()
     contact = store.contacts[0]
@@ -1283,8 +1277,7 @@ def test_cancel_task_reaches_an_already_succeeded_task_and_removes_its_area() ->
 
 
 def test_group_fact_absent_when_contact_belongs_to_no_group() -> None:
-    """`plans/group-reporting/plan.md` Stage 2 -- absent-not-null, same
-    convention as `"cardinality"`/`"motion"`."""
+    """Absent-not-null, same convention as `"cardinality"`/`"motion"`."""
     store = _store_with_one_contact()
     store.tick(now_sim=0.0)
 
@@ -1324,12 +1317,11 @@ def test_group_fact_present_for_a_cohering_trio() -> None:
 
 
 def test_group_fact_tree_present_with_a_class_level_breakdown() -> None:
-    """`plans/group-collapse/plan.md` Stage 2 -- `facts["group"]["tree"]`
-    is a shallow (`CollapseDepth.SUBCLASS`) `belief.group_view.collapse`,
-    present whenever `store.tick` has never run with `ownship` (this
-    store's own observability bookkeeping is untracked, so the gate is a
-    no-op, same as `ContactStore.callout_observable`'s own documented
-    default)."""
+    """`facts["group"]["tree"]` is a shallow (`CollapseDepth.SUBCLASS`)
+    `belief.group_view.collapse`, present whenever `store.tick` has never
+    run with `ownship` (this store's own observability bookkeeping is
+    untracked, so the gate is a no-op, same as
+    `ContactStore.callout_observable`'s own documented default)."""
     store = ContactStore()
     store.ingest(
         [
@@ -1397,13 +1389,13 @@ def _direct_contact_for_observability_test(
 
 
 def test_group_fact_tree_absent_when_no_member_is_observable() -> None:
-    """The cost-pruning gate, Decision 6/6a: once `ContactStore.callout_
-    observable`'s own bookkeeping is tracked and no member has ever been
-    confirmed observable, the whole group is not observable -- `tree` is
-    omitted, the same absent-not-null convention as every other optional
-    fact key, never a filtered/empty tree. `last_observable_sim` is set by
-    hand (see `_direct_contact_for_observability_test`) rather than via a
-    real geometry/mask walk, which is `test_contacts.py`'s job."""
+    """The cost-pruning gate: once `ContactStore.callout_observable`'s own
+    bookkeeping is tracked and no member has ever been confirmed
+    observable, the whole group is not observable -- `tree` is omitted,
+    the same absent-not-null convention as every other optional fact key,
+    never a filtered/empty tree. `last_observable_sim` is set by hand (see
+    `_direct_contact_for_observability_test`) rather than via a real
+    geometry/mask walk, which is `test_contacts.py`'s job."""
     store = ContactStore()
     members = [
         _direct_contact_for_observability_test("C1", 0.0, class_raw="OP_ARMORED"),

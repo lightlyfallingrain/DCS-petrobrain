@@ -3,11 +3,11 @@ Petrobrain / debug_api -- a testing aid, not normal-flight behaviour.
 Video game add-on context: the simulated Mi-24P in DCS World; nothing
 here controls real hardware.
 
-User direction, 2026-12-04: *"Aircraft and/or body layer to expose API
-for debugging, when command line arg is present. Allow sending control
+The user asked for: *"Aircraft and/or body layer to expose API for
+debugging, when command line arg is present. Allow sending control
 commands to direct - heading, alt, speed - change rates - individiual
 control movemnets Read back - telemetry - contorl postions - whatever
-else is needed"*; may take the controls *"When debug flag is on and a
+else is needed"*; it may take the controls *"When debug flag is on and a
 mission has started (mission time >1s)"*.
 
 Off unless `Scripts\aircraft_layer_debug_api.flag` exists when this
@@ -34,28 +34,26 @@ endpoints:
   **Departs on purpose** from body-layer's "no LAN message carries a
   flight-axis value" invariant: the user asked for single control
   movements, and only behind this flag.
-- **`debug_hold` op** (2026-12-04, for the BL-B154 Stage 0 hand-flown
-  items: "stick held", a raise "over about 4 s"): one control written at
-  an absolute `value` (-1..1) for `hold_s`, reached from where it stands
-  in a straight line over `ramp_s`; the law's output on that control is
-  ignored meanwhile. Holds on different controls run side by side; a new
-  hold on a held control starts from where the old one stood. When it
-  ends the law has that control again (`write_outputs`' own rate limit
-  smooths the hand-back). Same mission-time and floor rules as a pulse;
-  the floor ends every hold and the pulse at once. `debug_release` ends
-  them all.
-  **Hand-back ramp** (2026-12-04, after the Stage 0 flight: an ended hold
-  jumped straight back to the law's wound-up output and jolted the
-  aircraft every time, twice into an upset): a hold, a floor stop and a
-  release all hand back over `release_s` (default 1 s): the written value
-  moves from where the hold left it to the law's own output of each frame
-  in a straight line, then the law has the control alone.
+- **`debug_hold` op** (hand-flown items such as "stick held", a raise
+  "over about 4 s"): one control written at an absolute `value` (-1..1)
+  for `hold_s`, reached from where it stands in a straight line over
+  `ramp_s`; the law's output on that control is ignored meanwhile. Holds
+  on different controls run side by side; a new hold on a held control
+  starts from where the old one stood. When it ends the law has that
+  control again. Same mission-time and floor rules as a pulse; the floor
+  ends every hold and the pulse at once. `debug_release` ends them all.
+  **Hand-back ramp**: a hold, a floor stop and a release all hand back
+  over `release_s` (default 1 s): the written value moves from where the
+  hold left it to the law's own output of each frame in a straight line,
+  then the law has the control alone (an instant hand-back jumps to the
+  law's wound-up output and jolts the aircraft, twice into an upset in
+  flight).
 - **`debug_profile` op**: sets one existing numeric key of
   `flight_profile.ACTIVE` (the law's gains, rates and limits) to a
   finite number, for experiments; `{"reset": true}` restores every
   changed key. Changed keys are restored at `LuaExportStop` too, so a
   change never outlives the mission it was made in. A key `one_law__NAME`
-  sets `NAME` in the one law's own block (BL-B154): only the names in
+  sets `NAME` in the one law's own block: only the names in
   `ONE_LAW_KEYS`, each inside its bounds; and the one name in
   `ONE_LAW_SHARED_KEYS` (`routine_climb_rate_mps`), which is the
   profile's own top-level value, bounded the same way.
@@ -325,16 +323,13 @@ function M.pulse_state()
     return pulse.axis, pulse.offset
 end
 
--- The one law's settings (`profile.one_law`, BL-B154 plan 1.14) that may be
--- set in flight with a key `one_law__NAME`: only these, each inside the
--- plan's own range for it (sane values; `plans/flight-law-one-law/plan.md`
--- 1.6, 1.7, 1.12, 1.14, 1.15). `k_ball_pedal`'s range is a first cut (the
--- plan names none); the pedals' own 0.8 /s bound applies on top.
--- `turn_ped_scale` and `bank_lead_share` reach 0, which is off and flies as
--- card 1 did (1.15 (4)); `speed_accel_cap_mps2` tops out at today's 1.4;
--- `lift_per_vs_scale` 0 is off and flies as card 2 did (1.16 (4), D6-5);
--- `accel_age_s` and `speed_trail_s` 0 fly the law of 1.16 (1.17 (3), D7-4),
--- and the card changes them only in a hold.
+-- The one law's settings (`profile.one_law`) that may be set in flight with
+-- a key `one_law__NAME`: only these, each inside its sane range
+-- (`plans/flight-law-one-law/plan.md`). `k_ball_pedal`'s range is a first
+-- cut; the pedals' own 0.8 /s bound applies on top. `turn_ped_scale`,
+-- `bank_lead_share`, `lift_per_vs_scale`, `accel_age_s` and
+-- `speed_trail_s` reach 0, which is off; `speed_accel_cap_mps2` tops out
+-- at 1.4. A card changes `accel_age_s` and `speed_trail_s` only in a hold.
 local ONE_LAW_KEYS = {
     k_rate_pitch = { 1.0, 2.5 },
     k_rate = { 2.0, 6.0 },
@@ -356,34 +351,32 @@ local ONE_LAW_KEYS = {
     lift_ahead_s = { 0.0, 0.8 },
     accel_age_s = { 0.0, 0.4 },
     speed_trail_s = { 0.0, 2.0 },
-    -- Amendment 9 (plan 1.19 (3)): the stage's switch (1 on, 0 the law as
-    -- built) and its three values.
+    -- Ground ahead: the switch (1 on, 0 the floor under him only) and its
+    -- three values.
     ground_ahead = { 0, 1 },
     ground_rise_share = { 0.25, 1.0 },
     ground_rate_ahead_s = { 0.5, 4.0 },
     ground_need_lag_s = { 0.0, 2.0 },
-    -- Amendment 10 (plan 1.20 (3)): the ground's switch (1 on, 0 the law of
-    -- 1.19) and its slowing pace and time; the pedals' switch (1 on, 0 the
-    -- yaw before amendment 10, card 9 rows 1 and 2) and its two gains (both
-    -- 0 is the ball loop). `climb_sane_max_mps` is a sane-values ceiling,
-    -- not a value to fly with (U95), so it is not here; nor are D10-6's two
-    -- (parked, U94).
+    -- Ground toward the performance end: its switch (1 on, 0 off) and its
+    -- slowing pace and time; the pedals' switch (1 on, 0 toward a centred
+    -- ball) and its two gains (both 0 is the ball loop).
+    -- `climb_sane_max_mps` is a sane-values ceiling, not a value to fly
+    -- with, so it is not here.
     ground_perf = { 0, 1 },
     perf_slow_accel_mps2 = { 0.8, 2.5 },
     ground_slow_time_s = { 5.0, 20.0 },
     slip_pedals = { 0, 1 },
     k_slip_pedal = { 0.0, 0.03 },
     k_slip_pedal_p = { 0.0, 0.03 },
-    -- Amendment 12a (plan 1.22 D12-12): the two switches (0 off) and the
-    -- best-climb speed and the lift's span, each in its in-flight range.
+    -- The two climb switches (0 off) and the best-climb speed and the
+    -- lift's span, each in its in-flight range.
     speed_lift = { 0, 1 },
     climb_by_speed = { 0, 1 },
     best_climb_kmh = { 120.0, 150.0 },
     lift_span_mps = { 0.5, 4.0 },
-    -- Amendment 14 (plan 1.25 D14-11), card 12: the pedal line, the
-    -- speed-up for control, the hover turn's acceleration, and the testing
-    -- aid `ped_stop_test` (the right stop read nearer than learnt; a take
-    -- sets it back to 0).
+    -- Slow flight: the pedal line, the speed-up for control, the hover
+    -- turn's acceleration, and the testing aid `ped_stop_test` (the right
+    -- stop read nearer than learnt; a take sets it back to 0).
     k_ped = { 2.0, 8.0 },
     ped_fade_to_kmh = { 70.0, 100.0 },
     yaw_out_s = { 0.5, 2.0 },
@@ -391,16 +384,14 @@ local ONE_LAW_KEYS = {
     yaw_up_accel_mps2 = { 1.0, 2.5 },
     hover_yaw_accel_deg_s2 = { 2.0, 8.0 },
     ped_stop_test = { 0.0, 0.15 },
-    -- Amendment 15 (plan 1.26 D15-7), card 12: the fast clauses' time, the
-    -- pedal margin the floor may spend (U107) and the sideslip-at-rest blend
-    -- (U108; 0 is the law of amendment 14).
+    -- The fast clauses' time, the pedal margin the floor may spend and the
+    -- sideslip-at-rest blend (0 uses the learnt rest everywhere).
     yaw_out_fast_s = { 0.0, 1.0 },
     ped_margin_floor = { 0.0, 0.05 },
     slip_rest_blend = { 0, 1 },
-    -- Amendment 16 (plan 1.27 D16-6, breaks), card 13: the break's own
-    -- clearance, loss, arrest and spare switch, and the testing aid
-    -- `lift_short_test` (the collective's top read lower, provoking a power
-    -- shortage; a take sets it back to 0).
+    -- Breaks: the break's own clearance, loss, arrest and spare switch,
+    -- and the testing aid `lift_short_test` (the collective's top read
+    -- lower, provoking a power shortage; a take sets it back to 0).
     break_clear_agl_m = { 50.0, 200.0 },
     break_loss_max_m = { 50.0, 200.0 },
     break_arrest_mps2 = { 0.5, 3.0 },
@@ -409,19 +400,18 @@ local ONE_LAW_KEYS = {
 }
 
 -- The one value the one law reads from the profile's own top level that a
--- card sets in flight (card 9 row 3, 2026-12-07: the height row's climb):
+-- card sets in flight (the height row's climb):
 -- `one_law__routine_climb_rate_mps` names `profile.routine_climb_rate_mps`.
 -- It is one number with several readers: the height plan's climb, the
--- ground line and the floor's line (1.19 D9-2), D9-6's speed the ground
--- allows and D10-1's routine end all move with it (and today's law reads
--- it too). Bounds, a first cut: 4 m/s is half the shipped 8; 15 m/s is
--- above the 8.5 to 10.5 m/s flown (sortie 10) and under
--- `climb_sane_max_mps` 25.
+-- ground line and the floor's line, the speed the ground allows and the
+-- routine end of the climb bound all move with it. Bounds, a first cut:
+-- 4 m/s is half the shipped 8; 15 m/s is above the 8.5 to 10.5 m/s flown
+-- (sortie 10) and under `climb_sane_max_mps` 25.
 local ONE_LAW_SHARED_KEYS = {
     routine_climb_rate_mps = { 4.0, 15.0 },
-    -- Amendment 14 (plan 1.25 D14-11, card 12): today's hover yaw loop and
-    -- drift hold, which the one law reads near hover (and today's law too).
-    -- Bounds, first cuts: a third to three times the shipped 0.03 and 0.3.
+    -- The hover yaw loop and drift hold, which the one law reads near
+    -- hover. Bounds, first cuts: a third to three times the shipped 0.03
+    -- and 0.3.
     k_yaw_rate_i = { 0.01, 0.09 },
     k_drift_hold = { 0.1, 0.9 },
 }

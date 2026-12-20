@@ -1,7 +1,7 @@
-"""Tests for `schema.pilot_brief_page.build_pilot_brief_json` --
-`plans/mi-brief-prose/plan.md` Stage 6. Builds the stored-JSON shape by
-hand (same convention `test_service_briefing_text.py` already uses for
-`render_pilot_briefing`) rather than running the whole pipeline."""
+"""Tests for `schema.pilot_brief_page.build_pilot_brief_json`. Builds the
+stored-JSON shape by hand (same convention `test_service_briefing_text.py`
+uses for `render_pilot_briefing`) rather than running the whole
+pipeline."""
 
 from __future__ import annotations
 
@@ -13,12 +13,11 @@ def _tagged(value: object) -> dict[str, object]:
 
 
 def test_allied_operations_and_friendly_ground_filtered_to_relevant_only() -> None:
-    """Plan Invariants/alignment Finding 2: every known own-side flight/
-    ground group stays in `understanding.json`; the page is the one
-    place that drops the non-relevant ones. 2026-12-08 brief-page
-    feedback: renamed "Allied flights" -> "Allied operations" (now an
-    object with `flights`/`notes`); the ground group's own editor name
-    ("PAN") is dropped from the page (item 5)."""
+    """Every known own-side flight/ground group stays in
+    `understanding.json`; the page is the one place that drops the
+    non-relevant ones. The section is "Allied operations" (an object with
+    `flights`/`notes`); the ground group's own editor name ("PAN") is
+    dropped from the page."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -87,9 +86,8 @@ def test_allied_operations_and_friendly_ground_filtered_to_relevant_only() -> No
 
 
 def test_friendly_ground_sorted_by_waypoint_number() -> None:
-    """2026-12-08 brief-page feedback, item 5: "sort by wp number (or
-    other location param) so that it follows the route progression" --
-    a group with no resolved waypoint sorts last."""
+    """Friendly ground sorts by waypoint number so it follows the route
+    progression -- a group with no resolved waypoint sorts last."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -139,10 +137,9 @@ def test_friendly_ground_sorted_by_waypoint_number() -> None:
 
 
 def test_mission_name_comes_from_briefing_facts() -> None:
-    """2026-12-08 brief-page feedback, item 1: the page's title is the
-    mission's own name, never the storage key hash -- `schema.
-    briefing_facts._mission_name` already resolves the fallback, this
-    page just passes the value through."""
+    """The page's title is the mission's own name, never the storage key
+    hash -- `schema.briefing_facts._mission_name` already resolves the
+    fallback, this page just passes the value through."""
     understanding = {
         "briefing_facts": _tagged({"side": "red", "mission_name": "Counteraction"}),
     }
@@ -153,8 +150,8 @@ def test_mission_name_comes_from_briefing_facts() -> None:
 
 
 def test_theatre_passed_through_for_the_map_tab() -> None:
-    """2026-12-11: the Map tab opens the chart viewer on the mission's
-    own terrain (`?terrain=`), so the page carries `mission.theatre`."""
+    """The Map tab opens the chart viewer on the mission's own terrain
+    (`?terrain=`), so the page carries `mission.theatre`."""
     assert build_pilot_brief_json({"theatre": _tagged("Syria")})["theatre"] == "Syria"
     assert build_pilot_brief_json({})["theatre"] is None
 
@@ -226,13 +223,12 @@ def test_loadout_uses_short_weapon_names() -> None:
 
 
 def test_loadout_totals_atgm_hardpoints_and_rocket_pods() -> None:
-    """2026-12-08 brief-route-loadout feedback, "Hardpoints, pylons,
-    stations" (the final word, no halving for any aircraft): the real
-    CSAR mission's own loadout, `{B919B0F4...}` ("2 x 9M114 Shturm") on
-    4 hardpoints (1, 2, 5, 6), is 8 missiles total; `{6A4B9E69...}`
-    ("20 x S-8KOM") on 2 pylons (3, 4) is 40 rounds. No
-    `ownship_unit_type` here, so pylon numbers print verbatim (the
-    Mi-24 renumbering case is tested in `test_miz_weapon_short_names.py`)."""
+    """No halving for any aircraft: the real CSAR mission's own loadout,
+    `{B919B0F4...}` ("2 x 9M114 Shturm") on 4 hardpoints (1, 2, 5, 6), is
+    8 missiles total; `{6A4B9E69...}` ("20 x S-8KOM") on 2 pylons (3, 4)
+    is 40 rounds. No `ownship_unit_type` here, so pylon numbers print
+    verbatim (the Mi-24 renumbering case is tested in
+    `test_miz_weapon_short_names.py`)."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -262,8 +258,7 @@ def test_loadout_totals_atgm_hardpoints_and_rocket_pods() -> None:
 
 
 def test_loadout_prints_mi24_missile_stations_when_ownship_is_mi24() -> None:
-    """2026-12-08 brief-route-loadout feedback, "Hardpoints, pylons,
-    stations": the LAN page threads `ownship_unit_type` through to
+    """The LAN page threads `ownship_unit_type` through to
     `loadout_display_items` exactly like the console renderer does
     (`test_service_briefing_text.py`'s sibling test) -- same
     "Springfield" worked example."""
@@ -291,10 +286,9 @@ def test_loadout_prints_mi24_missile_stations_when_ownship_is_mi24() -> None:
 
 def test_comms_and_navaids_come_from_narrative() -> None:
     """With no `radio_presets` on `briefing_facts`, `comms` items carry
-    no resolved channel -- nothing to resolve against. 2026-12-08
-    brief-page feedback, item 8: "ndbs" renamed to "navaids" on the
-    page's own JSON (the stored field name, `BriefingNarrative.ndbs`,
-    is unchanged)."""
+    no resolved channel -- nothing to resolve against. The page's own
+    JSON calls the NDB list "navaids" (the stored field name,
+    `BriefingNarrative.ndbs`, is unchanged)."""
     understanding = {
         "briefing_facts": _tagged({"side": "red"}),
         "narrative": _tagged(
@@ -325,8 +319,7 @@ def test_comms_and_navaids_come_from_narrative() -> None:
 
 
 def test_comms_channel_resolved_from_ownship_radio_presets() -> None:
-    """Required fix, `plans/mi-brief-prose/plan.md`'s review-stages4-6.md:
-    the channel shown comes from `BriefingFacts.radio_presets` (file),
+    """The channel shown comes from `BriefingFacts.radio_presets` (file),
     never the model's own prose claim about which channel it is. The
     real CSAR mission's own R-863 holds 119.7 MHz on both file channel 1
     (cockpit ch0) and file channel 10 (cockpit ch9) -- nothing in the
@@ -369,15 +362,14 @@ def test_comms_channel_resolved_from_ownship_radio_presets() -> None:
 
 
 def test_comms_strips_models_own_radio_channel_wording_before_splitting() -> None:
-    """Second review follow-up, 2026-12-08: the real CSAR mission's own
-    Skala line showed the radio/channel fact twice -- once in the
-    model's own "R-863 radio, ch 0" wording, once in the code-appended
-    tag. That model wording also breaks the frequency segment's clean
-    "<number> MHz" shape, so stripping it must happen *before*
-    `_split_comms_line` is tried -- the line then rebuilds into the
-    target format just like a mission whose model never wrote that
-    wording in the first place, rather than getting stuck on the
-    fallback path with the old wording merely removed."""
+    """The real CSAR mission's own Skala line would show the
+    radio/channel fact twice -- once in the model's own "R-863 radio,
+    ch 0" wording, once in the code-appended tag. That model wording also
+    breaks the frequency segment's clean "<number> MHz" shape, so
+    stripping it must happen *before* `_split_comms_line` is tried -- the
+    line then rebuilds into the target format just like a mission whose
+    model never wrote that wording in the first place, rather than
+    getting stuck on the fallback path with the wording merely removed."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -482,11 +474,9 @@ def test_comms_channel_not_resolved_when_frequency_matches_no_preset() -> None:
 
 
 def test_comms_reads_whole_number_frequency_without_a_decimal_point() -> None:
-    """2026-12-08 brief-comms feedback, root cause: `_FREQUENCY_RE` used
-    to require a decimal point, so "124 MHz" was never read (only
-    "124.550" matched) -- the real mission's own whole-number
-    frequencies ("124 MHz", "133 MHz", "28 MHz") must resolve a channel
-    the same way a decimal one does."""
+    """A whole-number frequency resolves a channel like a decimal one:
+    the real mission's own "124 MHz", "133 MHz", "28 MHz" must match, not
+    only "124.550"."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -550,9 +540,9 @@ def test_frequency_regex_does_not_match_a_bare_integer_with_no_mhz_following() -
 
 
 def test_comms_line_builder_rebuilds_name_radio_channel_purpose_frequency() -> None:
-    """2026-12-08 brief-comms feedback, item 2's exact target shape:
-    "<name> - <radio> <channel> - <what for> (<frequency>)", the band
-    word ("FM") dropped once the radio is shown."""
+    """Target shape: "<name> - <radio> <channel> - <what for>
+    (<frequency>)", the band word ("FM") dropped once the radio is
+    shown."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -618,9 +608,9 @@ def test_comms_line_builder_lists_several_channels_for_one_frequency() -> None:
 
 
 def test_comms_line_builder_drops_radio_segment_with_no_preset_match() -> None:
-    """2026-12-08 brief-comms feedback: "no preset for the frequency:
-    <name> - <what for> (<frequency>)" -- the radio segment is left out
-    entirely rather than printed empty when nothing resolves."""
+    """No preset for the frequency: "<name> - <what for> (<frequency>)"
+    -- the radio segment is left out entirely rather than printed empty
+    when nothing resolves."""
     understanding = {
         "briefing_facts": _tagged({"side": "red", "ownship_unit_type": "Mi-24P"}),
         "narrative": _tagged(
@@ -692,14 +682,11 @@ def test_comms_line_builder_falls_back_when_not_cleanly_splittable() -> None:
 
 
 def test_comms_splits_a_line_with_an_extra_segment_before_the_frequency() -> None:
-    """2026-12-08 late follow-up, the "Springfield" mission's own real
-    line: an extra "call sign Almakfir" segment between the name and the
-    frequency used to break the split entirely (positional code assumed
-    the frequency was always the *second* segment), and the model's own
-    "(R-863 Channel 6)" wording was never stripped at all. Segments are
-    now classified by content, not position, and the extra segment is
-    folded into the name in parentheses -- exact worked example from the
-    task."""
+    """The "Springfield" mission's own real line: an extra "call sign
+    Almakfir" segment between the name and the frequency must not break
+    the split, and the model's own "(R-863 Channel 6)" wording is
+    stripped. Segments are classified by content, not position, and the
+    extra segment is folded into the name in parentheses."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -737,14 +724,12 @@ def test_comms_splits_a_line_with_an_extra_segment_before_the_frequency() -> Non
 
 
 def test_comms_sole_candidate_call_sign_folds_into_name_not_purpose() -> None:
-    """review-round4.md's required fix, the real CSAR reading's own
-    line: with only **one** candidate segment between name and
-    frequency, the old "sole candidate is the purpose, used verbatim"
-    rule took a "call sign <X>" segment as the purpose -- the "What
-    for" column showed a callsign. A callsign-shaped segment is never a
-    purpose, however many candidates there are; folded into the name
-    instead, leaving purpose empty (acceptable when the only candidate
-    was a callsign)."""
+    """The real CSAR reading's own line: with only **one** candidate
+    segment between name and frequency, a "call sign <X>" segment must
+    not become the purpose (the "What for" column would show a callsign).
+    A callsign-shaped segment is never a purpose, however many candidates
+    there are; folded into the name instead, leaving purpose empty
+    (acceptable when the only candidate was a callsign)."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -782,13 +767,12 @@ def test_comms_sole_candidate_call_sign_folds_into_name_not_purpose() -> None:
 
 
 def test_comms_fallback_strips_model_channel_wording_leaving_one_channel() -> None:
-    """2026-12-08 late follow-up: "the fallback also states the radio
-    channel twice (the model's wording plus the code's bracket)" -- the
-    model's own "(R-863 Channel N)" wording (same as the splittable
-    Rayak line above, but here inside a segment that also carries a
-    second frequency, so the line still can't be cleanly split) must be
-    stripped before the code's own "[R-863 ch0]" tag is appended, so the
-    channel shows up exactly once."""
+    """The fallback must not state the radio channel twice (the model's
+    wording plus the code's bracket) -- the model's own "(R-863 Channel
+    N)" wording (same as the splittable Rayak line above, but here inside
+    a segment that also carries a second frequency, so the line still
+    can't be cleanly split) is stripped before the code's own "[R-863
+    ch0]" tag is appended, so the channel shows up exactly once."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -824,13 +808,11 @@ def test_comms_fallback_strips_model_channel_wording_leaving_one_channel() -> No
 
 
 def test_comms_data_shape_matches_the_table_columns() -> None:
-    """2026-12-08 brief-comms feedback round 3 ("format comms list into
-    table as well"): each `comms` item is exactly the four fields
-    `static/index.html`'s Comms table reads -- `name`, `radio_channel`,
-    `purpose`, `frequency` -- built server-side, never re-parsed from a
-    single `text` string in the browser. Matches the task's own worked
-    example: `| Sarukh-Control | R-863 ch5, ch18 | control frequency |
-    124 MHz |`."""
+    """Each `comms` item is exactly the four fields `static/index.html`'s
+    Comms table reads -- `name`, `radio_channel`, `purpose`, `frequency`
+    -- built server-side, never re-parsed from a single `text` string in
+    the browser. Worked example: `| Sarukh-Control | R-863 ch5, ch18 |
+    control frequency | 124 MHz |`."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -863,11 +845,10 @@ def test_comms_data_shape_matches_the_table_columns() -> None:
 
 
 def test_friendly_ground_data_shape_matches_the_table_columns() -> None:
-    """2026-12-08 brief-comms feedback, item 3: the page now renders
-    friendly ground as a `| what | where | MGRS |` table
-    (`static/index.html`'s `renderAlliedOperations`) built from exactly
-    these three fields -- `unit_type` ("what"), `nearest_waypoint_index`
-    ("where"), `mgrs` ("MGRS")."""
+    """The page renders friendly ground as a `| what | where | MGRS |`
+    table (`static/index.html`'s `renderAlliedOperations`) built from
+    exactly these three fields -- `unit_type` ("what"),
+    `nearest_waypoint_index` ("where"), `mgrs` ("MGRS")."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -897,14 +878,11 @@ def test_friendly_ground_data_shape_matches_the_table_columns() -> None:
 
 
 def test_nav_table_is_one_row_per_waypoint_wp0_through_the_last() -> None:
-    """2026-12-08 late follow-up: "must include WP 0 ... since there's
-    column WP, we don't need WP<N> in the From column. We don't need To
-    column either, since that is the next waypoint on next line" -- one
-    row per waypoint (WP0 through the route's own last waypoint, from
-    two legs), not one row per leg. CRS/DIST on a row are the leg
-    arriving *at* that waypoint (2026-12-09, user: "each line has course
-    and distance to *that* waypoint ... WP0 will always have empty course
-    and distance"). MGRS is each waypoint's own position."""
+    """One row per waypoint (WP0 through the route's own last waypoint,
+    from two legs), not one row per leg -- the WP column numbers rows, so
+    there are no From/To columns. CRS/DIST on a row are the leg arriving
+    *at* that waypoint; WP0 always has empty course and distance. MGRS is
+    each waypoint's own position."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -986,10 +964,9 @@ def test_missing_briefing_facts_degrades_to_empty_sections_not_an_exception() ->
 
 
 def test_radio_presets_reshaped_to_cockpit_name_and_zero_based_channel() -> None:
-    """2026-12-08 brief-page feedback, item 9: keyed by cockpit radio
-    name, channel numbered from 0 (the file's own channel 1 -> cockpit
-    ch0) -- the same shift the console brief and the comms channel
-    resolution already use."""
+    """Keyed by cockpit radio name, channel numbered from 0 (the file's
+    own channel 1 -> cockpit ch0) -- the same shift the console brief and
+    the comms channel resolution use."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -1016,8 +993,7 @@ def test_radio_presets_reshaped_to_cockpit_name_and_zero_based_channel() -> None
 
 def test_radio_presets_rejects_non_finite_stored_frequency() -> None:
     """ "Sane values, always" -- a NaN/Infinity stored in the mission
-    file's own radio-preset table never reaches the page (review
-    follow-up, 2026-12-08)."""
+    file's own radio-preset table never reaches the page."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -1038,10 +1014,9 @@ def test_radio_presets_rejects_non_finite_stored_frequency() -> None:
 
 
 def test_comms_text_named_contact_matched_by_callsign_brings_role_into_table() -> None:
-    """2026-12-08 brief-page feedback, item 7's amendment: a text-named
-    contact line with no frequency, matched to a table row by its own
-    "callsign <n>" mention, moves its "what they do" phrase onto that
-    row rather than staying as a line under the table."""
+    """A text-named contact line with no frequency, matched to a table
+    row by its own "callsign <n>" mention, moves its "what they do"
+    phrase onto that row rather than staying as a line under the table."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -1097,10 +1072,9 @@ def test_comms_text_named_contact_matched_by_type_and_count_when_callsign_disagr
 ):
     """The real CSAR mission's own discrepancy: the text's "callsign
     255" matches no table row (the DCS editor's own callsign for that
-    pair is "111") -- falls back to the unique type+count match among
-    unmatched rows, per the amendment's own words ("the text's callsign
-    can differ from the editor's ... fall back to an unambiguous
-    type+count match")."""
+    pair is "111") -- the text's callsign can differ from the editor's,
+    so this falls back to the unique type+count match among unmatched
+    rows."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -1151,8 +1125,7 @@ def test_comms_text_named_contact_matched_by_type_and_count_when_callsign_disagr
 def test_comms_text_named_contact_with_no_match_stays_as_a_note() -> None:
     """A contact the text names that matches no table row at all (no
     callsign token, no type/count the table carries) stays as a line
-    under the Allied operations table -- amendment, 2026-12-08: "lines
-    without one move to Allied operations as lines under the table"."""
+    under the Allied operations table."""
     understanding = {
         "briefing_facts": _tagged({"side": "red", "friendly_flights": []}),
         "narrative": _tagged(
@@ -1175,9 +1148,9 @@ def test_comms_text_named_contact_with_no_match_stays_as_a_note() -> None:
 
 
 def test_own_flight_comms_line_dropped_when_it_says_nothing_more() -> None:
-    """Amendment, 2026-12-08: the own-flight self-description belongs
-    with the Flight line, not the table -- dropped entirely here since
-    it says nothing beyond "own flight"."""
+    """The own-flight self-description belongs with the Flight line, not
+    the table -- dropped entirely here since it says nothing beyond "own
+    flight"."""
     understanding = {
         "briefing_facts": _tagged({"side": "red", "own_callsign": "220"}),
         "narrative": _tagged(
@@ -1225,11 +1198,11 @@ def test_own_flight_comms_line_attaches_extra_role_to_flight_line() -> None:
 
 
 def test_comms_purpose_after_colon_splits_and_drops_model_radio_remark() -> None:
-    """2026-12-09, user: "comms extraction bugged" on the Mi-24P Outpost
-    campaign's Khmeimim reading -- every line put the purpose after a
-    colon in the frequency segment, so none split. The model's own
-    "(R-863 channel not named here)" and the leading band word go once
-    code shows the channel. Lines are the real reading's own text."""
+    """The Mi-24P Outpost campaign's Khmeimim reading: every line put the
+    purpose after a colon in the frequency segment, and each must still
+    split. The model's own "(R-863 channel not named here)" and the
+    leading band word go once code shows the channel. Lines are the real
+    reading's own text."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -1307,9 +1280,9 @@ def test_comms_band_word_kept_when_no_radio_resolves() -> None:
 
 
 def test_navaids_split_into_name_frequency_rows() -> None:
-    """2026-12-09, user: "format navaids into table | name (wrapped) |
-    frequency | MGRS |". Real lines from the Outpost reading; MGRS stays
-    empty until MI-B8. A line with no single frequency keeps its text."""
+    """Navaids as a `| name (wrapped) | frequency | MGRS |` table. Real
+    lines from the Outpost reading; MGRS stays empty (not built). A line
+    with no single frequency keeps its text."""
     understanding = {
         "briefing_facts": _tagged({"side": "red"}),
         "narrative": _tagged(
@@ -1348,8 +1321,8 @@ def test_navaids_split_into_name_frequency_rows() -> None:
 
 
 def test_em_dash_separators_split_too() -> None:
-    """Review round 5: a later model generation writes " — " -- the
-    navaid name must not keep a dangling dash, and comms split the same."""
+    """A model run may write " — " -- the navaid name must not keep a
+    dangling dash, and comms split the same."""
     understanding = {
         "briefing_facts": _tagged({"side": "red"}),
         "narrative": _tagged(
@@ -1380,10 +1353,9 @@ def test_em_dash_separators_split_too() -> None:
 
 
 def test_comms_comma_and_em_dash_style_splits_on_the_frequency() -> None:
-    """2026-12-09, user: "radio channel change did not work" -- a fresh
-    model run of the Outpost mission wrote commas and an em dash. The
-    split is anchored on the line's one "<n> MHz", so punctuation does
-    not matter. Lines from the user's screenshot."""
+    """A fresh model run of the Outpost mission wrote commas and an em
+    dash. The split is anchored on the line's one "<n> MHz", so
+    punctuation does not matter. Lines from a real reading."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -1441,9 +1413,9 @@ def test_comms_comma_and_em_dash_style_splits_on_the_frequency() -> None:
 
 
 def test_epistemic_tag_stripped_and_khz_comms_lines_become_navaids() -> None:
-    """2026-12-09, user, mission key 8180dad1d565: "These are in allied
-    operation section, though they belong to navaids" and "both navaids
-    and comms names start with INFERENCE". Lines from that reading."""
+    """kHz lines the model filed under comms belong to navaids, and a
+    leading "INFERENCE" tag is stripped from navaid and comms names.
+    Lines from a real reading."""
     understanding = {
         "briefing_facts": _tagged({"side": "red"}),
         "narrative": _tagged(
@@ -1480,10 +1452,10 @@ def test_epistemic_tag_stripped_and_khz_comms_lines_become_navaids() -> None:
 
 
 def test_call_sign_is_the_name_and_meta_notes_dropped() -> None:
-    """2026-12-09, user: name "Volga", what for "middle-zone controller up
-    to 75 km from the airbase"; name "Rubin", what for "ATC Kuznetsov
-    aircraft carrier". Lines from that reading, including the model's own
-    "(name only; channel omitted)" notes and "purpose:" label."""
+    """Name "Volga", what for "middle-zone controller up to 75 km from
+    the airbase"; name "Rubin", what for "ATC Kuznetsov aircraft
+    carrier". Lines from a real reading, including the model's own "(name
+    only; channel omitted)" notes and "purpose:" label."""
     understanding = {
         "briefing_facts": _tagged(
             {
@@ -1532,11 +1504,10 @@ def test_call_sign_is_the_name_and_meta_notes_dropped() -> None:
 
 
 def test_template_brackets_and_placeholders_removed() -> None:
-    """2026-12-09, user: "`<middle zone controller>; follow commands` ->
-    the '<' and '>' should not be there" and navaid name "`<name>` -> no
-    '<' and '>'". Lines from that reading; a placeholder-only name stays
-    empty rather than showing "name". A call sign written twice shows
-    once."""
+    """Template angle brackets the model copied are removed
+    (`<middle zone controller>; follow commands`, navaid name `<name>`).
+    Lines from a real reading; a placeholder-only name stays empty rather
+    than showing "name". A call sign written twice shows once."""
     understanding = {
         "briefing_facts": _tagged({"side": "red"}),
         "narrative": _tagged(
@@ -1573,8 +1544,8 @@ def test_template_brackets_and_placeholders_removed() -> None:
 
 
 def test_nav_rows_carry_a_snail_reference_from_their_mgrs() -> None:
-    """User, 2026-12-11: the page toggles each waypoint between MGRS and
-    snail; the snail comes from the stored MGRS (`coords.SNAIL_DEPTH`)."""
+    """The page toggles each waypoint between MGRS and snail; the snail
+    comes from the stored MGRS (`coords.SNAIL_DEPTH`)."""
     understanding = {
         "briefing_facts": _tagged(
             {

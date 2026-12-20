@@ -1,13 +1,11 @@
-"""Tests for `belief.ai_pilot_wheel` -- BL-16 mode 2 Stage P1 (`plans/
-flight-control/plan.md`, "Revised 2026-11-15") and Stage P2a/P2b
-("Revised 2026-11-16 -- Stage P2 ready to build"). `advance_parked_flight_
-state` is exercised against a real loopback `http.server` instance via a
-real `AircraftLayerClient`, same posture as `test_aircraft_client.py`'s
-own convention (and the project's stated "no mocked `urllib`" rule) --
-not a mocked client double. The Stage P2 goal-channel functions below
-(`request_goal`/the three actions/`decide_ai_pilot_wheel`) are pure, so
-they are exercised directly against `AiPilotWheelGoal`/`ParkedFlightState`
-values, no server needed."""
+"""Tests for `belief.ai_pilot_wheel` -- mode 2 (the AI pilot wheel).
+`advance_parked_flight_state` is exercised against a real loopback
+`http.server` instance via a real `AircraftLayerClient`, same posture as
+`test_aircraft_client.py`'s own convention (and the project's stated "no
+mocked `urllib`" rule) -- not a mocked client double. The goal-channel
+functions below (`request_goal`/the three actions/`decide_ai_pilot_wheel`)
+are pure, so they are exercised directly against
+`AiPilotWheelGoal`/`ParkedFlightState` values, no server needed."""
 
 from __future__ import annotations
 
@@ -120,9 +118,9 @@ class TestAdvanceParkedFlightState:
         assert state.held_altitude_ref == "R"
         assert state.held_speed == pytest.approx(60.0)
         assert state.last_press == "altitude_nudge_up"
-        # `server_with_sample`'s own body predates the "Revised
-        # 2026-11-16" diagnostic fields -- absent, not an error, same
-        # "missing is None" posture every optional field here already has.
+        # `server_with_sample`'s own body omits the diagnostic fields --
+        # absent, not an error, same "missing is None" posture every
+        # optional field here has.
         assert state.raw_arg_852 is None
         assert state.raw_arg_952 is None
         assert state.takeover_stage is None
@@ -132,13 +130,12 @@ class TestAdvanceParkedFlightState:
         assert state.lua_reset_epoch is None
 
     def test_the_reset_epoch_is_parsed_through(self) -> None:
-        """BL-16 sortie 2026-11-20 (`docs/acceptance/
-        2026-11-20-sortie-feedback.md`) -- `lua_reset_epoch` mirrors
-        `Export.lua`'s own `apw_reset_epoch` echo verbatim. This one
-        also pins the explicit-reconstruction hazard `advance_parked_
-        flight_state`'s own docstring warns about: a new mirror field
-        left out of that function's `ParkedFlightState(...)` call would
-        silently reset to the default every poll rather than raise."""
+        """`lua_reset_epoch` mirrors `Export.lua`'s own `apw_reset_epoch`
+        echo verbatim. This one also pins the explicit-reconstruction
+        hazard `advance_parked_flight_state`'s own docstring warns about: a
+        new mirror field left out of that function's
+        `ParkedFlightState(...)` call would silently reset to the default
+        every poll rather than raise."""
         body: dict[str, Any] = {
             "t": 123.5,
             "received_wall_clock_s": 1000.0,
@@ -219,9 +216,9 @@ class TestAdvanceParkedFlightState:
         assert state.correction_path == "hold"
 
     def test_a_held_max_speed_is_the_max_sentinel_not_unknown(self) -> None:
-        """2026-11-28 sortie: the overlay reads the literal "MAX" once
-        "speed up" passes 250; `held_speed` must be a known step there,
-        or the next "slow down" has nothing to step from."""
+        """The overlay reads the literal "MAX" once "speed up" passes 250;
+        `held_speed` must be a known step there, or the next "slow down" has
+        nothing to step from."""
         body: dict[str, Any] = {
             "t": 123.5,
             "received_wall_clock_s": 1000.0,
@@ -358,8 +355,7 @@ class TestAdvanceParkedFlightState:
 
 
 class TestRequestGoal:
-    """`request_goal`'s own rotation rule (plan, "`AiPilotWheelGoal` --
-    the new co-moving state, and the rotation rule")."""
+    """`request_goal`'s own rotation rule."""
 
     def test_a_first_target_queues_at_the_back(self) -> None:
         goal = request_goal(
@@ -410,10 +406,9 @@ class TestRequestGoal:
         assert goal.pending_order == ("heading",)
 
     def test_a_new_goal_clears_an_outstanding_hvrt_translate(self) -> None:
-        """Review fix (BL-16 Stage P2 arbitration, main loop's own rule):
-        "speaking any new heading/altitude/speed goal clears an
-        outstanding translate direction... then the goal proceeds
-        normally" -- latest command wins, nothing lost."""
+        """Arbitration rule: "speaking any new heading/altitude/speed goal
+        clears an outstanding translate direction... then the goal
+        proceeds normally" -- latest command wins, nothing lost."""
         goal = AiPilotWheelGoal(hvrt_direction="left", goal_seq=1)
         goal = request_goal(goal, "altitude", 10.0, altitude_target_m=300.0)
         assert goal.hvrt_direction is None
@@ -437,12 +432,11 @@ class TestSetParkedHeading:
         assert goal.heading_target_deg == pytest.approx(350.0)
 
     def test_stamps_the_order_argument(self) -> None:
-        """2026-11-20 rework -- every call stamps `heading_requested_
-        order`, regardless of whether the target is new, queued or
-        already active, since this is the only path that ever sets
-        `heading_target_deg` (`decide_ai_pilot_wheel`'s F-P7 rule reads
-        this to tell "requested before the break" from "during or
-        after it")."""
+        """Every call stamps `heading_requested_order`, regardless of
+        whether the target is new, queued or already active, since this is
+        the only path that ever sets `heading_target_deg`
+        (`decide_ai_pilot_wheel`'s "latest wins" rule reads this to tell
+        "requested before the break" from "during or after it")."""
         goal = set_parked_heading(AiPilotWheelGoal(), 1.0, 90.0, 7)
         assert goal.heading_requested_order == 7
 
@@ -453,7 +447,7 @@ class TestNearestSpeedStep:
         assert nearest_speed_step(100.0) == 120.0
 
     def test_exactly_the_top_step_is_that_step_not_max(self) -> None:
-        # BL-B140: "speed 2 5 0" must give 250, not MAX -- the overlay has a 250 step.
+        # "speed 2 5 0" must give 250, not MAX -- the overlay has a 250 step.
         assert nearest_speed_step(250.0) == 250.0
 
     def test_above_the_top_step_snaps_to_the_max_sentinel(self) -> None:
@@ -520,8 +514,7 @@ class TestAiPilotGoalRequest:
 
 
 class TestResolveAltitudeReference:
-    """The 700 m radar cap (plan, "The 700 m radar cap -- the defined
-    answer for a request above it")."""
+    """The 700 m radar cap -- the defined answer for a request above it."""
 
     def test_at_or_above_the_cap_is_always_barometric(self) -> None:
         assert resolve_altitude_reference(900.0, "radar", "radar") == "barometric"
@@ -589,11 +582,11 @@ class TestHvrtDirection:
 
 
 class TestGoalParamForWire:
-    """Review fix (BL-16 Stage P2): the `param` value actually sent on
-    the wire is `None` whenever an HVRT translate is outstanding, even
-    if `active_param` is still set internally -- the single place the
-    wire's own invariant (`param`/`hvrt_direction` never both meaningful
-    on one message) is enforced."""
+    """The `param` value actually sent on the wire is `None` whenever an
+    HVRT translate is outstanding, even if `active_param` is still set
+    internally -- the single place the wire's own invariant
+    (`param`/`hvrt_direction` never both meaningful on one message) is
+    enforced."""
 
     def test_active_param_passes_through_with_no_hvrt_direction(self) -> None:
         goal = AiPilotWheelGoal(active_param="altitude", altitude_target_m=300.0)
@@ -615,9 +608,8 @@ class TestGoalParamForWire:
 
 
 class TestDecideAiPilotWheel:
-    """The rotation mechanism (plan, "`AiPilotWheelGoal` -- the new
-    co-moving state, and the rotation rule"): promote/demote/preempt
-    sequences and the takeover-coexistence gate."""
+    """The rotation mechanism: promote/demote/preempt sequences and the
+    takeover-coexistence gate."""
 
     def test_no_goal_at_all_is_a_no_op(self) -> None:
         state = ParkedFlightState()
@@ -634,9 +626,8 @@ class TestDecideAiPilotWheel:
         assert result.goal.goal_seq == 1
 
     def test_a_single_outstanding_goal_never_rotates(self) -> None:
-        """No slice limit applies when nothing else is waiting (plan:
-        "When only one parameter is outstanding, no slice limit
-        applies")."""
+        """No slice limit applies when nothing else is waiting ("When only
+        one parameter is outstanding, no slice limit applies")."""
         goal = AiPilotWheelGoal(
             heading_target_deg=90.0,
             active_param="heading",
@@ -818,7 +809,7 @@ def _advance_with(body: dict[str, Any], state: ParkedFlightState) -> ParkedFligh
 
 
 class TestPlayerSeat:
-    """Seat-change triggers (user, 2026-11-16): `apw_seat` mirrored into
+    """Seat-change triggers (user's rule): `apw_seat` mirrored into
     `player_seat`, and `seat_change` deciding what counts as a move."""
 
     _BASE: ClassVar[dict[str, Any]] = {
@@ -857,8 +848,7 @@ class TestPlayerSeat:
 
 
 class TestPayloadCountDropped:
-    """Stage P3+P4's launch-detection helper (plan, "Launch detection --
-    implemented, reusing only the payload feed")."""
+    """The launch-detection helper, reusing only the payload feed."""
 
     def test_no_previous_reading_is_never_a_drop(self) -> None:
         assert payload_count_dropped(None, {1: 2}) is False
@@ -880,8 +870,8 @@ class TestPayloadCountDropped:
 
 
 class TestCaptureFlightSnapshot:
-    """`cbtm_align_for_launch`'s own pre-align snapshot (plan,
-    "`AlignPhase` and `FlightSnapshot`")."""
+    """`cbtm_align_for_launch`'s own pre-align snapshot (`AlignPhase` and
+    `FlightSnapshot`)."""
 
     def test_prefers_the_outstanding_goal_target_over_the_held_value(self) -> None:
         state = ParkedFlightState(
@@ -936,8 +926,8 @@ class TestCaptureFlightSnapshot:
 
 
 class TestCbtmBreakTargetHeadingDeg:
-    """Mode-1 batch, Decision 32 -- the heading an unpark-take seeds
-    when it lands while a mode-2 break is active."""
+    """The heading an unpark-take seeds when it lands while a mode-2 break
+    is active."""
 
     def test_break_left_is_entry_minus_90(self) -> None:
         assert cbtm_break_target_heading_deg("break_left", 100.0) == 10.0
@@ -965,8 +955,8 @@ class TestCbtmApplyAlign:
 
 
 class TestCbtmApplyAlignForLaunch:
-    """Fix 1 (plan check, 2026-11-18): a second "align for launch" said
-    mid-recovery keeps the first snapshot."""
+    """A second "align for launch" said mid-recovery keeps the first
+    snapshot."""
 
     def test_captures_fresh_from_none(self) -> None:
         state = ParkedFlightState(
@@ -1011,7 +1001,7 @@ class TestCbtmApplyAlignForLaunch:
 
 
 class TestSeedRecoveryGoal:
-    """Decision 26's own priority order."""
+    """The recovery priority order."""
 
     def test_altitude_is_active_speed_is_queued(self) -> None:
         snapshot = FlightSnapshot(10.0, 300.0, "barometric", 200.0, 50.0)
@@ -1035,18 +1025,14 @@ class TestSeedRecoveryGoal:
 
 
 class TestDecideAiPilotWheelCbtm:
-    """Stage P3+P4's own additions to `decide_ai_pilot_wheel` (plan,
-    "`decide_ai_pilot_wheel` -- the align/break/recovery 'when'").
+    """`decide_ai_pilot_wheel`'s align/break/recovery "when".
 
-    **Reworked 2026-11-20** (`docs/acceptance/2026-11-20-sortie-
-    feedback.md`, "Mode 2 root cause and the 'latest wins' direction"):
-    F-P7 now decides purely from command order
+    The break rule decides purely from command order
     (`AiPilotWheelGoal.heading_requested_order` vs. `ParkedFlightState.
-    cbtm_action_order`), never from `lua_cbtm_status` -- every test
-    below stamps those two fields directly rather than relying on
-    `lua_cbtm_status`, which some tests still set (to a value that
-    would have mattered under the old status-gated rule) specifically
-    to prove the new rule no longer reads it."""
+    cbtm_action_order`), never from `lua_cbtm_status` -- every test below
+    stamps those two fields directly; some tests still set
+    `lua_cbtm_status` (to a value a status-gated rule would act on)
+    specifically to prove the rule does not read it."""
 
     def test_a_break_drops_a_heading_requested_before_it_and_clears_align_phase(
         self,
@@ -1130,13 +1116,12 @@ class TestDecideAiPilotWheelCbtm:
     def test_a_heading_goal_commanded_during_a_still_running_break_is_not_dropped(
         self,
     ) -> None:
-        """The direction this rework is named for (user, verbatim,
-        2026-11-20): "If player commands anything during a break, act
-        on it. Latest player command always wins." A heading commanded
-        *after* the break was sent (a higher `heading_requested_order`
-        than `cbtm_action_order`) is flown immediately -- even while
-        `lua_cbtm_status` still reports `"running"`, proving the rule
-        no longer waits for `Export.lua` to report the break done."""
+        """User's rule: "If player commands anything during a break, act on
+        it. Latest player command always wins." A heading commanded *after*
+        the break was sent (a higher `heading_requested_order` than
+        `cbtm_action_order`) is flown immediately -- even while
+        `lua_cbtm_status` still reports `"running"`, proving the rule does
+        not wait for `Export.lua` to report the break done."""
         goal = AiPilotWheelGoal(
             heading_target_deg=60.0,
             pending_order=("heading",),
@@ -1238,9 +1223,9 @@ class TestDecideAiPilotWheelCbtm:
     def test_recovery_promotes_speed_on_settled_param_never_the_slice_timer(
         self,
     ) -> None:
-        """Decision 26: recovery promotes strictly on `settled_param`,
-        never the slice timer -- even well past `AI_PILOT_GOAL_SLICE_S`,
-        altitude stays active until Lua reports it settled."""
+        """Recovery promotes strictly on `settled_param`, never the slice
+        timer -- even well past `AI_PILOT_GOAL_SLICE_S`, altitude stays
+        active until Lua reports it settled."""
         snapshot = FlightSnapshot(10.0, 300.0, "barometric", 150.0, agl_m=500.0)
         goal = AiPilotWheelGoal(
             altitude_target_m=300.0,
@@ -1286,12 +1271,11 @@ class TestDecideAiPilotWheelCbtm:
     def test_a_fresh_command_for_one_recovering_parameter_leaves_the_other_alone(
         self,
     ) -> None:
-        """Q6/the plan's own Co-moving table row: a fresh voice command
-        for one recovering parameter replaces that parameter's own
-        target via the ordinary `request_goal` 'latest wins' path --
-        the other keeps recovering untouched. Exercised at the
-        `request_goal` level, which is what a fresh `set_parked_
-        altitude` call during recovery actually goes through."""
+        """A fresh voice command for one recovering parameter replaces that
+        parameter's own target via the ordinary `request_goal` 'latest
+        wins' path -- the other keeps recovering untouched. Exercised at the
+        `request_goal` level, which is what a fresh `set_parked_altitude`
+        call during recovery actually goes through."""
         snapshot = FlightSnapshot(10.0, 300.0, "barometric", 150.0, agl_m=500.0)
         goal = seed_recovery_goal(AiPilotWheelGoal(), snapshot, now_sim=0.0)
         assert goal.active_param == "altitude"

@@ -6,7 +6,7 @@ references throughout the parsed `mission` tree -- not just the four
 briefing/sortie fields the secondhand research note anticipated, but also
 every trigger-action's user-facing text (`DictKey_ActionText_*`,
 `DictKey_ActionRadioText_*`, `DictKey_ActionComment_*`). This module
-implements the plan's corrected MI-1 scope: walk the *entire* parsed tree
+walks the *entire* parsed tree
 and replace any string value matching `^DictKey_` via a lookup into
 `l10n/DEFAULT/dictionary`'s parsed table, rather than a fixed list of known
 fields.
@@ -31,7 +31,7 @@ def resolve_dict_keys(node: Any, dictionary: dict[str, str]) -> Any:
     unchanged (and logged) rather than raised on -- the vocabulary of
     DictKey-bearing fields is not closed (see this module's docstring), so
     treating a miss as fatal would make the whole parse fragile against a
-    field this session's one sample mission simply didn't happen to use.
+    field the sample missions simply didn't happen to use.
 
     Returns a new structure; does not mutate `node` in place (dicts/lists
     from `_vendor.dcs_lua.loads` are ordinary mutable Python containers, but

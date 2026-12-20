@@ -1,6 +1,5 @@
-"""`debug_api` (body-layer half of the debug API, testing aid, 2026-12-04;
-DCS World video game add-on): the said-lines ring and the loopback state
-server."""
+"""`debug_api` (body-layer half of the debug API, a testing aid; DCS World
+video game add-on): the said-lines ring and the loopback state server."""
 
 from __future__ import annotations
 

@@ -1,43 +1,37 @@
-"""Single-detection <-> world-object association -- `plans/pb1-perception-
-logger/plan.md`'s "Association design" section, resolved into code.
+"""Single-detection <-> world-object association.
 
 `HybridPerceptionSource` (`perception.hybrid_source`) calls `associate()`
 each time it sees a new-or-changed HelperAI detection (`middle_list_text`),
 to decide which `LoGetWorldObjects` candidate (if any) that detection refers
 to. This module is pure and fixture-testable -- no network I/O, no
-world-model queries -- per the plan's explicit requirement that the
-decision logic be testable against recorded/hand-authored fixtures without a
-live aircraft-layer connection.
+world-model queries -- so the decision logic is testable against
+recorded/hand-authored fixtures without a live aircraft-layer connection.
 
-**Scope note** (see `plans/pb1-perception-logger/plan.md`'s Invariant
-Check): this is a *disambiguator*, not a *gate*. `HybridPerceptionSource`
+**Scope note**: `associate()` is a *disambiguator*, not a *gate*. `HybridPerceptionSource`
 already confirmed a real detection exists (HelperAI populated
 `middle_list_text`) before calling `associate()` at all -- what this module
 decides is only *which* world object that real detection most plausibly
 refers to, and how confidently. Picking the wrong nearby object among
 several similar ones is an association error, not an omniscience leak.
 
-That describes `associate()`, which remains the module's subject. It is no
-longer true of the module as a whole: `filter_ownship()` and
-`filter_player_bubble()` below *are* unconditional pre-filters, called by
-both `HybridPerceptionSource` and `NakedEyePerceptionSource` before any
-channel-specific logic (`filter_player_bubble()` is the computation-scope
-limit from `todo/todo.md`'s "Player bubble" item -- see that function's own
-docstring and `PLAYER_BUBBLE_RADIUS_M`'s docstring for why it lives here and
-not in `visibility.py`). They live here rather than in `geometry.py` -- the
+`filter_ownship()` and `filter_player_bubble()` below, by contrast, *are*
+unconditional pre-filters, called by both `HybridPerceptionSource` and
+`NakedEyePerceptionSource` before any channel-specific logic
+(`filter_player_bubble()` is the computation-scope limit -- see that
+function's own docstring and `PLAYER_BUBBLE_RADIUS_M`'s docstring for why
+it lives here and not in `visibility.py`). They live here rather than in `geometry.py` -- the
 more obvious home for something every tier shares -- because
 `WorldObjectCandidate` is defined in this module. Placement is deliberate,
 not expedient.
 
-Algorithm (plan's "Association design" section, unchanged here):
+Algorithm:
 1. Candidate pool = every `WorldObjectCandidate` passed in, no coalition/IFF
-   filtering (plan decision, `Risks & Unknowns`).
+   filtering.
 2. Plausibility filter: drop candidates outside `RANGE_CAP_M` or outside
    `FORWARD_HEMISPHERE_HALF_WIDTH_DEG` of ownship's true heading.
 3. Type-match scoring: keyword overlap between the detection's
    classification text and each surviving candidate's `object_type`, or its
-   resolved reporting name, whichever scores higher (`_type_match_score`,
-   `plans/pb2-contact-memory/plan.md` Stage 0).
+   resolved reporting name, whichever scores higher (`_type_match_score`).
 4. Decision: zero survivors -> `None` (caller drops the detection, emits no
    `Observation`). Exactly one survivor, or one candidate strictly
    top-scored by more than `TYPE_MATCH_TIE_MARGIN`: confident single match
@@ -47,8 +41,8 @@ Algorithm (plan's "Association design" section, unchanged here):
    `AMBIGUOUS_ASSOCIATION_METHOD`).
 
 All thresholds below are named, tunable starting constants, not inline
-literals -- per the plan's own flagged risk that none of them are validated
-against real multi-target scenes yet.
+literals -- none of them are validated against real multi-target scenes
+yet.
 """
 
 from __future__ import annotations
@@ -68,11 +62,11 @@ from perception.source import OwnshipState
 
 #: Generous optical-detection envelope for a ground vehicle from a
 #: helicopter -- not derived from any DCS sensor-range figure (none exists
-#: for Petrovich, see the plan's Risks section), a plausibility bound only.
+#: for Petrovich), a plausibility bound only.
 RANGE_CAP_M: Final[float] = 5000.0
 
-#: The player bubble (`todo/todo.md`, "Player bubble: 10 km, settled
-#: 2026-09-28", user direction): ground/air unit detection *computation* is
+#: The player bubble (user's choice, 10 km): ground/air unit detection
+#: *computation* is
 #: bounded to this radius around ownship. Nothing beyond it is considered at
 #: all -- not gated late, not scored and discarded -- because it is applied
 #: here, at `filter_player_bubble()` below, which both concrete
@@ -84,14 +78,14 @@ RANGE_CAP_M: Final[float] = 5000.0
 #:
 #: **This is a computation-scope limit, not a perception limit, and the two
 #: must never collapse into one constant even though they carry the same
-#: number today.** `visibility.NAKED_EYE_RANGE_CAP_M` (10000.0) is a sanity
+#: number.** `visibility.NAKED_EYE_RANGE_CAP_M` (10000.0) is a sanity
 #: bound on what the naked eye is allowed to *claim* to have seen -- itself
 #: an admitted guess, scaled by whichever optic is active. This constant
 #: answers a different question: what is even worth computing in the first
 #: place, regardless of which optic or channel might eventually look at it.
-#: They diverged the moment the 9K113 sight landed (`BL-B64` Stage 2,
-#: `SightCone` above): its cone reaches 20 km while the naked eye's own
-#: cap stays at 10 km, and that exception is evaluated *within* the
+#: They already diverge for the 9K113 sight (`SightCone` below): its cone
+#: reaches 20 km while the naked eye's own cap stays at 10 km, and that
+#: exception is evaluated *within* the
 #: bubble filter below (narrowed to the sight's own FOV via `sight_cone`),
 #: not by raising this radius -- raising it would reinstate the
 #: whole-sphere cost the bubble exists to remove, at four times the area.
@@ -182,13 +176,12 @@ class WorldObjectCandidate:
     #: bearings. `None` only when a malformed/synthetic dict is missing the
     #: key outright (defensive; unreachable from the real wire schema) --
     #: never coerced to a guessed aspect, same tri-state discipline as
-    #: `is_ownship` above (`plans/aspect-aware-profiles/plan.md`). Consumed
+    #: `is_ownship` above. Consumed
     #: by `visibility.check_visibility` for aspect-aware apparent extent
     #: (`object_model.apparent_extent_m`); `associate()`/`filter_ownship()`
     #: in this module don't need it.
     heading_true_deg: float | None = None
-    #: DCS-native velocity, m/s (`perception.motion.Vec3`) -- `plans/
-    #: movement-detection/plan.md`. `None` means "no velocity sample joined
+    #: DCS-native velocity, m/s (`perception.motion.Vec3`). `None` means "no velocity sample joined
     #: for this object this poll", which is **unknown, never "stopped"**:
     #: absent `UnitName`, a non-unique `UnitName` among this poll's
     #: candidates, or the velocity sample too stale/missing to trust (see
@@ -199,8 +192,8 @@ class WorldObjectCandidate:
     #: moving` is the only thing allowed to turn it into something `belief/`
     #: can see.
     velocity: Vec3 | None = None
-    #: DCS-driven true-to-true line-of-sight verdict (`plans/dcs-driven-los/
-    #: plan.md`, X-B29) -- `building_clear and terrain_clear`, joined onto
+    #: DCS-driven true-to-true line-of-sight verdict -- `building_clear and
+    #: terrain_clear`, joined onto
     #: this candidate by `naked_eye_source._resolve_los_by_unit_name`.
     #: `None` means "no live verdict this poll" (feed absent, this unit
     #: outside the queried wedge, or the join skew exceeded `LOS_MAX_AGE_S`)
@@ -213,11 +206,9 @@ class WorldObjectCandidate:
     #: The object's domain -- `True` surface (on the ground), `False` air,
     #: `None` unknown -- resolved once here via `perception.domain.
     #: surface_domain` from `WorldObjectSample.category`/`.subcategory`
-    #: (`Type.level1`/`.level2`) and (for a helicopter only) `agl_m`
-    #: (`plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 1).
-    #: `None` is treated as air everywhere this is consumed -- today's flat
-    #: model, bit for bit, for an un-redeployed `Export.lua` or any other
-    #: unrecognised category.
+    #: (`Type.level1`/`.level2`) and (for a helicopter only) `agl_m`.
+    #: `None` is treated as air everywhere this is consumed -- the flat
+    #: model, for an older `Export.lua` or any other unrecognised category.
     is_surface: bool | None = None
 
     @staticmethod
@@ -244,23 +235,20 @@ class WorldObjectCandidate:
         and skew check; this method's only job is the raw-floats -> `Vec3`
         conversion, the same "converted once in `from_dict`" pattern
         `heading_true_rad` -> degrees already uses above. `None` (the
-        default) keeps every existing `from_dict` call site -- test
-        fixtures included -- compiling and behaving exactly as before.
+        default) means no velocity sample.
 
         `live_los_clear` is the caller's already-resolved tri-state LOS
-        verdict (`plans/dcs-driven-los/plan.md`) -- the caller
-        (`naked_eye_source.py`) is responsible for the `unit_name` join and
-        skew check; this method just threads the resolved value through,
-        same split of responsibility as `velocity` above. `None` (the
-        default) keeps every existing `from_dict` call site compiling and
-        behaving exactly as before.
+        verdict -- the caller (`naked_eye_source.py`) is responsible for
+        the `unit_name` join and skew check; this method just threads the
+        resolved value through, same split of responsibility as `velocity`
+        above. `None` (the default) means no live verdict.
 
-        `agl_m` is the caller's already-resolved helicopter AGL (Stage 5's
-        LOS-hook carrier) -- same split of responsibility as `velocity`/
+        `agl_m` is the caller's already-resolved helicopter AGL (carried by
+        the LOS hook) -- same split of responsibility as `velocity`/
         `live_los_clear` above, consumed only by `is_surface`'s helicopter
-        branch (`perception.domain.surface_domain`). `None` (the default,
-        and every call site before Stage 5) resolves a helicopter to air,
-        same unknown-stays-air posture as a missing category."""
+        branch (`perception.domain.surface_domain`). `None` (the default)
+        resolves a helicopter to air, same unknown-stays-air posture as a
+        missing category."""
         x, z = wgs84_to_dcs(theatre, float(data["lat_deg"]), float(data["lon_deg"]))
         is_ownship_raw = data.get("is_ownship")
         heading_true_rad = data.get("heading_true_rad")
@@ -332,11 +320,10 @@ def filter_ownship(
 @dataclass(frozen=True, slots=True)
 class SightCone:
     """A directional exemption to `PLAYER_BUBBLE_RADIUS_M` -- direction §7
-    (`docs/acceptance/2026-10-15-9k113-sight-direction.md`), `plans/
-    9k113-sight/plan.md` §12/§12a/§12b. The 9K113, especially in narrow
-    FOV mode, resolves targets well past the bubble's own 10 km cost
-    radius; this is the shape the bubble's own docstring already
-    prescribed for that case -- evaluated *inside* `filter_player_bubble`
+    (`docs/acceptance/2026-10-15-9k113-sight-direction.md`). The 9K113,
+    especially in narrow FOV mode, resolves targets well past the bubble's
+    own 10 km cost radius; this is the shape the bubble's own docstring
+    prescribes for that case -- evaluated *inside* `filter_player_bubble`
     below, narrowed to the sight's own field of view, never by raising
     `PLAYER_BUBBLE_RADIUS_M` itself (which would reinstate the
     whole-sphere cost the bubble exists to remove, at four times the
@@ -348,16 +335,15 @@ class SightCone:
     actual_aim_azimuth_deg`), never belief's desired aim: an instantly-
     teleporting cone pointed at a direction the sight has not actually
     reached yet would let Petrovich perceive at range in a direction he
-    could not have been looking a moment earlier -- an omniscience leak,
-    not a placeholder (plan §15a/§15b point 3). `depth_m` is the cone's
+    could not have been looking a moment earlier -- an omniscience leak.
+    `depth_m` is the cone's
     own reach past the bubble radius, **not** validated against it here
     (a `depth_m` shorter than `PLAYER_BUBBLE_RADIUS_M` would simply admit
-    nothing new, harmlessly) -- the caller (`optic.range_cap_m`, today
-    20 km for both sight settings) decides how far.
+    nothing new, harmlessly) -- the caller (`optic.range_cap_m`, 20 km for
+    both sight settings) decides how far.
 
     Measured cost: negligible at every percentile on a real engagement
-    trace, `plans/9k113-sight/performance-cone-gate.md` -- built with no
-    candidate cap or pre-filter, per that review's verdict."""
+    trace, so there is no candidate cap or pre-filter."""
 
     azimuth_deg: float
     half_angle_deg: float
@@ -380,14 +366,12 @@ def filter_player_bubble(
     late. Equal-to-radius is kept (`<=`), matching `associate()`'s own
     `> RANGE_CAP_M` rejection convention elsewhere in this module.
 
-    `sight_cone` (`BL-B64` Stage 2, `SightCone`'s own docstring above)
-    admits a candidate beyond the radius too, when it falls inside the
-    cone's azimuth wedge and within its depth -- `None` (every caller
-    before this entry, and every OBSERV-off poll today) is a true no-op:
+    `sight_cone` (`SightCone`'s own docstring above) admits a candidate
+    beyond the radius too, when it falls inside the cone's azimuth wedge
+    and within its depth -- `None` (every OBSERV-off poll) is a true no-op:
     the whole branch below only runs for a candidate that has *already*
     failed the radius test, so an OBSERV-off tick pays nothing beyond the
-    one extra `is None` check (plan §12b's measured cost, negligible even
-    when active)."""
+    one extra `is None` check (the cost is negligible even when active)."""
     observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
     survivors: list[WorldObjectCandidate] = []
     for candidate in candidates:
@@ -505,14 +489,13 @@ def _type_match_score(classification_raw: str, object_type: str) -> int:
     are frequently unrelated words (`"Slava cruiser"` vs `"MOSCOW"`,
     `"SA-3 launcher"` vs `"5p73 s-125 ln"`), so scoring against the raw type
     alone silently returns 0 for most non-coincidental cases (see
-    `plans/pb2-contact-memory/plan.md` Stage 0, and
     `aircraft-layer/research/2026-09-08-pb1-5-worldobjects-filter-and-ambient-
-    detection.md` Finding 6 for the real tuples that surfaced this). Resolve
+    detection.md` Finding 6 for real tuples). Resolve
     `object_type` through `reporting_names.reporting_name_for` and score
     against **both** the raw type and the resolved reporting name, taking
     the max -- so a candidate whose raw type happens to share a keyword
-    (e.g. the Ural-truck coincidence) still scores at least as well as
-    before, and nothing that matched before this fix regresses."""
+    (e.g. the Ural-truck coincidence) scores at least as well as on the
+    raw type alone."""
     classification_keywords = _keywords(classification_raw)
     raw_score = len(classification_keywords & _keywords(object_type))
 

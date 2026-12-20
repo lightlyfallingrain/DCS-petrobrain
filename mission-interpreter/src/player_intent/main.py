@@ -1,54 +1,42 @@
-"""MI-5 entry point (`plans/mi5-player-questions/plan.md`, Implementation
-Plan stage 4): wires MI-1 through MI-5 into one script -- parse a `.miz`,
-filter author-only knowledge, enrich against world-model, build the
-mechanical `MissionUnderstanding`, synthesize the briefing narrative
-against a local Ollama daemon, and print the final `MissionUnderstanding`
-as JSON. **The player-question console is gone** (BL-B12, user 2026-12-16:
-*"all interaction is to be via briefing page"*): the pilot answers on the
-brief page's questions box (`service.areas`), not in a terminal.
+"""The interpretation pipeline's CLI: parse a `.miz`, filter author-only
+knowledge, enrich against world-model, build the mechanical
+`MissionUnderstanding`, synthesize the briefing narrative against a local
+Ollama daemon, and print the final `MissionUnderstanding` as JSON. There
+is no player-question console: all interaction is via the brief page (its
+questions box, `service.areas`).
 
-**`plans/mi-briefing-reading/plan.md` Stages 1-6** resolve the player's
-own side once (`schema.build.find_ownship_side`) and thread it through:
-`filter.crew_available.filter_crew_available` is now side-aware (an
-own-side hidden/hiddenOnPlanner/hiddenOnMFD group is "known," any other
-side's group is excluded regardless of its flags); `filter.type_prior`
-derives the per-coalition unit-type identification prior (every group,
-every side, deliberately past every author-only marker); `schema.
-briefing_facts` builds the pilot's printed-brief facts from the resolved
-ownship group; `synth.synthesize` produces one `BriefingNarrative`
-(Stage 5, replacing the original `purpose`/`task` fields) from the
-own side's own text only; `schema.territory` extracts the drawing
-geometry (Stage 6, U5; the legend is now chosen per drawn colour on the
-brief page, BL-B12, so `legend` stays `None` here). The old threat-signal mechanism
-(`filter.threat_signals`, `known_threats`) was removed by Stage 1 -- the
-own-side-hidden-units-as-threats defect, E3.
+The player's own side is resolved once (`schema.build.find_ownship_side`)
+and threaded through: `filter.crew_available.filter_crew_available` is
+side-aware (an own-side hidden/hiddenOnPlanner/hiddenOnMFD group is
+"known," any other side's group is excluded regardless of its flags);
+`filter.type_prior` derives the per-coalition unit-type identification
+prior (every group, every side, deliberately past every author-only
+marker); `schema.briefing_facts` builds the pilot's printed-brief facts
+from the resolved ownship group; `synth.synthesize` produces one
+`BriefingNarrative` from the own side's own text only;
+`schema.territory` extracts the drawing geometry (the legend is chosen
+per drawn colour on the brief page, so `legend` stays `None` here).
 
-No committed MI-3->MI-4->MI-5 CLI chain existed before this stage
-(`mission-interpreter/ROADMAP.md`), so this follows the exact same
-construction sequence `tests/test_synth_live_ollama.py` already uses end
-to end, rather than inventing a second loading convention -- a script,
-not a new subcommand framework, per the plan's own framing.
+This follows the same construction sequence
+`tests/test_synth_live_ollama.py` uses end to end, rather than a second
+loading convention -- a script, not a subcommand framework.
 
-**`interpret()` is the one pipeline, shared by this CLI and the MI service**
-(`plans/bl15-mission-start/plan-stage2.md` Stage 2: "the pipeline body
-moves into one function both the CLI and the service call ...; no second
-pipeline"). It derives `theatre` from the parsed mission file itself
-(`RawMission.theatre`) rather than taking it as a parameter -- "the
-theatre taken from the .miz and passed to the world-model API (validated
-there)," the same plan section -- so `--theatre` is no longer a CLI flag:
-the theatre a mission declares is a mission fact, not something to also
+**`interpret()` is the one pipeline, shared by this CLI and the MI
+service** -- no second pipeline. It derives `theatre` from the parsed
+mission file itself (`RawMission.theatre`) and passes it to the
+world-model API (validated there), so there is no `--theatre` flag: the
+theatre a mission declares is a mission fact, not something to also
 hand-type on the command line and risk disagreeing with. A mismatch with
-whatever the world-model API is actually serving (single-theatre mode:
-its own bound theatre; Stage 3's multi-theatre mode: an unbuilt/unknown
-theatre) is a `WorldModelClientError` the caller sees, same as any other
-world-model failure -- not a second check duplicated here.
+whatever the world-model API is actually serving (single-theatre mode: its
+own bound theatre; multi-theatre mode: an unbuilt/unknown theatre) is a
+`WorldModelClientError` the caller sees, same as any other world-model
+failure -- not a second check duplicated here.
 
-`--emit-compact PATH` (MI-6, `plans/mi6-runtime-compilation/plan.md`) is
-additive: if given, the full
+`--emit-compact PATH` is additive: if given, the full
 `MissionUnderstanding` is also compiled into the compact
 `RuntimeMissionUnderstanding` and written to that path as JSON. The
-existing unconditional stdout dump of the full `MissionUnderstanding` is
-unchanged by this flag.
+unconditional stdout dump of the full `MissionUnderstanding` is unchanged
+by this flag.
 """
 
 from __future__ import annotations
@@ -85,12 +73,12 @@ from world_enrich.world_model_client import WorldModelClient
 
 DEFAULT_WORLD_MODEL_URL = "http://127.0.0.1:7792"
 #: Mirrors `synth.ollama_client`'s own (private) `_DEFAULT_BASE_URL` --
-#: duplicated rather than imported so a test (or the MI service, Stage 2)
+#: duplicated rather than imported so a test (or the MI service)
 #: can override it without reaching into that module's privates; `OllamaClient`
 #: itself is still the single source of truth for what it talks to when
 #: this default is passed through unchanged.
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
-#: inkling-2-mini replaced qwen3:14b on 2026-12-04 (user: "MI is better off on inkling").
+#: The user's model choice for MI.
 DEFAULT_OLLAMA_MODEL = "inkling-2-mini:latest"
 
 
@@ -101,8 +89,7 @@ logger = logging.getLogger(__name__)
 def _stage(name: str) -> Iterator[None]:
     """One line when a run stage starts and one when it ends, with its
     duration -- a run is minutes of otherwise silent work, and the
-    person at the MI console needs to see it progress (user,
-    2026-12-07: "it's good to see what it is doing, how it progresses")."""
+    person at the MI console needs to see it progress."""
     logger.info("MI run: %s ...", name)
     started = time.monotonic()
     yield
@@ -116,11 +103,11 @@ def interpret(
     ollama_model: str,
     ollama_url: str = DEFAULT_OLLAMA_URL,
 ) -> MissionUnderstanding:
-    """MI-1 through MI-4 over one `.miz`, end to end -- parse, filter
+    """The whole pipeline over one `.miz`, end to end -- parse, filter
     author-only knowledge, enrich against world-model, build the
     mechanical `MissionUnderstanding`, synthesize the briefing narrative,
     and extract the drawn territory geometry. No questions are asked
-    (BL-B12: the brief page carries them)."""
+    (the brief page carries them)."""
     with _stage(f"reading mission file {Path(miz_path).name}"):
         raw = read_miz(miz_path)
     own_side = find_ownship_side(raw)
@@ -232,7 +219,7 @@ def write_compact(understanding: MissionUnderstanding, path: Path) -> None:
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run MI-1 through MI-5 over a .miz file and print the "
+        description="Run the interpretation pipeline over a .miz file and print the "
         "resulting MissionUnderstanding as JSON."
     )
     parser.add_argument("miz_path", help="Path to the .miz mission file")

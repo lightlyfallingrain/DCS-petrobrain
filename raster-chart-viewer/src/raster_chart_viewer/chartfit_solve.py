@@ -1,7 +1,6 @@
 """Offline chart-fit math: weighted least-squares affine, the piecewise
 per-sheet model, spatially stratified hold-out selection, and the residual
-report. Pure Python -- no numpy, no pyproj (`plans/hq-chart-layers/plan.md`
-Stage 2b); the one dependency on DCS/chart-specific knowledge is the sheet
+report. Pure Python -- no numpy, no pyproj; the one dependency on DCS/chart-specific knowledge is the sheet
 size (`SHEET_PX`), which mirrors `mosaic.py`'s own `SHEET_TILES_PER_SIDE *
 TILE_SIZE_PX` (research note `2026-11-16-rastercharts-all-terrains-recon.md`
 section E, pinned for Syria 32m by `test_mosaic.py`'s 4x4-sheet convention)
@@ -35,8 +34,8 @@ from typing import Literal
 #: `TILE_SIZE_PX` (1024) each -- mirrors `mosaic.py`'s own constants
 #: without importing it (module docstring). Confirmed for Syria 32m by
 #: `test_mosaic.py`'s 4x4-sheet convention (16 sheets, {aa,ab,xab,xac} x
-#: {-2,-1,0,1}); applied uniformly to every terrain/tier per that module's
-#: own "build it all first" posture (U3 there).
+#: {-2,-1,0,1}); applied uniformly to every terrain/tier, as in that
+#: module.
 SHEET_PX = 8 * 1024
 
 ControlKind = Literal[
@@ -154,8 +153,7 @@ def _weighted_least_squares(
     """Weighted least squares for `target ~= theta . basis_row` via the
     normal equations `(X^T W X) theta = X^T W y`. `n_params` is read off
     `basis_rows[0]`'s own length, generically -- `fit_affine`'s own
-    `[x, z, 1.0]` (3 terms) is the one caller left since Stage 2.6
-    removed the U8 100km-square gate's degree-2 polynomial basis.
+    `[x, z, 1.0]` (3 terms) is the one caller.
     Raises `ValueError` if fewer points than parameters, or the system
     is singular (collinear points, or too few distinct points for the
     requested degree)."""
@@ -256,8 +254,7 @@ def stratified_holdout_split(
     """Split `points` into `(train, holdout)`, holding out a fraction of
     *each* sheet's own points rather than a fraction of the pool as a
     whole -- so a hold-out residual drawn from several sheets, never
-    only one (plan, Stage 2b: "a hold-out split that never draws from a
-    single sheet"). A sheet with fewer than 2 points contributes nothing
+    only one. A sheet with fewer than 2 points contributes nothing
     to holdout (there is nothing to spare)."""
     rng = random.Random(seed)
     by_sheet: dict[str, list[ControlPoint]] = {}
@@ -323,8 +320,7 @@ def compute_residuals(
 ) -> ResidualReport:
     """Residual = `model`'s predicted chart px for each point's own `xz`,
     minus its actually-measured `px`, converted to ground metres via the
-    tier's nominal scale (plan diagram, "The fit procedure and its
-    gate"). `metres_per_px` is passed in, never assumed, so this module
+    tier's nominal scale. `metres_per_px` is passed in, never assumed, so this module
     carries no Syria-specific constant."""
     per_point: list[PointResidual] = []
     by_sheet: dict[str, list[float]] = {}
@@ -357,21 +353,19 @@ def compute_residuals(
     )
 
 
-#: U6's own gate bar (plan, "U6: The acceptance bar for '~100 m'"):
-#: median at most 100 m, every point at most 200 m, over at least 12
-#: points on at least 4 sheets. Named here (not just `gate_verdict`'s
-#: own defaults) so `server.py`'s `PUT .../fits` route can re-check a
-#: fit's embedded `accept_median_m`/`accept_max_m` against the same
-#: numbers the tool judged it by, independently -- the server never
-#: trusts a caller's own claim that its gate passed (root `CLAUDE.md`,
-#: "code owns truth"), the same reasoning `paper_sheets._anchor_control`
-#: already applies to a click crossing the tool's own HTTP boundary.
+#: The navaid gate bar, over at least 12 points on at least 4 sheets.
+#: Named here (not just `gate_verdict`'s own defaults) so `server.py`'s
+#: `PUT .../fits` route can re-check a fit's embedded
+#: `accept_median_m`/`accept_max_m` against the same numbers the tool
+#: judged it by, independently -- the server never trusts a caller's own
+#: claim that its gate passed (code owns truth), the same reasoning
+#: `paper_sheets._anchor_control` applies to a click crossing the tool's
+#: own HTTP boundary.
 #:
-#: U21 (user, 2026-12-12) replaced U6's 100 m / 200 m bar: the first live
-#: run showed the 1:1M chart prints navaid symbols 0.3-1.7 km from where
-#: DCS places them, scattered in every direction, while the graticule fits
-#: to ~23 m. The navaid check is now a coarse one -- median at most
-#: 1000 m, every point at most 2000 m (a first cut, from that run's
+#: The check is coarse (user's choice): the 1:1M chart prints navaid
+#: symbols 0.3-1.7 km from where DCS places them, scattered in every
+#: direction, while the graticule fits to ~23 m. So median at most
+#: 1000 m, every point at most 2000 m (a first cut, from a live run's
 #: 663 m / 1735 m) -- plus no sheet whose navaids all miss one way
 #: (`fit_chart.py`'s `_sheet_coherence`). The accuracy claim rests on the
 #: per-cell graticule fit instead.
@@ -381,11 +375,11 @@ GATE_MIN_POINTS = 12
 GATE_MIN_SHEETS = 4
 
 
-#: U21: a sheet whose navaids all miss the same way is a fit problem, not
+#: A sheet whose navaids all miss the same way is a fit problem, not
 #: print scatter. Flagged when at least `SHIFT_MIN_POINTS` navaids on it
 #: have a mean miss vector of at least `SHIFT_MIN_M` that is at least
 #: `SHIFT_MIN_RATIO` of their mean miss length (1.0 = all exactly the same
-#: way). First cut: on the first live run the misses averaged to a 188 m
+#: way). First cut: on a live run the misses averaged to a 188 m
 #: vector over 19 navaids that missed by 663 m (median).
 SHIFT_MIN_POINTS = 3
 SHIFT_MIN_M = 500.0
@@ -403,7 +397,7 @@ class SheetShift:
 def sheet_shifts(
     per_point: list[PointResidual], metres_per_px: float
 ) -> dict[str, SheetShift]:
-    """U21: per sheet, whether its points all miss the same way."""
+    """Per sheet, whether its points all miss the same way."""
     by_sheet: dict[str, list[PointResidual]] = {}
     for pr in per_point:
         by_sheet.setdefault(pr.sheet, []).append(pr)
@@ -442,7 +436,7 @@ def gate_verdict(
     min_points: int = GATE_MIN_POINTS,
     min_sheets: int = GATE_MIN_SHEETS,
 ) -> GateVerdict:
-    """U6: median at most `median_threshold_m` and every point at most
+    """Median at most `median_threshold_m` and every point at most
     `max_threshold_m`, over at least `min_points` points on at least
     `min_sheets` sheets. Returns the verdict with the numbers it was
     judged against, never a bare bool -- a failing report must still say
@@ -500,7 +494,7 @@ def gate_verdict(
 
 
 # --------------------------------------------------------------------------
-# Chart projection model (U9, gate run 4): chart px -> affine -> projected
+# Chart projection model: chart px -> affine -> projected
 # metres -> map projection inverse -> lat/lon, fitted once to many printed
 # graticule/UTM line samples. Pure Python like the rest of this module:
 # WGS84 ellipsoidal LCC (one standard parallel) and transverse Mercator

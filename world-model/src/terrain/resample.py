@@ -1,9 +1,9 @@
 """Vectorised resampling of one or more SRTM tiles onto a DCS-metre
-lattice -- part of `plans/landform-geomorphons/plan.md` design decision 1.
+lattice.
 
-Replaces `build.ingest_srtm.ingest_srtm_grid`'s per-cell Python loop
+`build.ingest_srtm.ingest_srtm_grid`'s per-cell Python loop
 (`dcs_to_wgs84` + `select_tile` + `height_at`, ~2.2 microsec/cell measured)
-for this module's own, much finer-grained (~90m) lattice, where a tile's
+is too slow for this module's much finer-grained (~90m) lattice, where a tile's
 worth of cells (~1.5M for a 1x1 degree window at that spacing) would make
 the per-cell loop the dominant pipeline cost. The whole lattice's DCS x/z
 -> lat/lon conversion is one `dcs_coords.arrays.dcs_to_wgs84_array` call;

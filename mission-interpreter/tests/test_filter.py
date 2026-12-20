@@ -1,13 +1,10 @@
-"""Tests for the own-side knowledge boundary (`plans/mi-briefing-reading/
-plan.md` Stage 2) -- `filter.crew_available.filter_crew_available` is
-side-aware: an own-side group is "known" unless `late_activation`; a
-group on any other side is excluded regardless of its flags, full stop.
-This supersedes the pre-Stage-2 invariant ("every hidden/late-activation
-group is dropped, no matter the side"), which treated own-side
-`hidden`/`hiddenOnPlanner`/`hiddenOnMFD` the same as an enemy's -- the
-defect this plan's Stage 1/2 fixes (own-side-hidden-units-as-threats, E3;
-explore notes: "location of own coalition units is known, they would
-report to HQ").
+"""Tests for the own-side knowledge boundary --
+`filter.crew_available.filter_crew_available` is side-aware: an own-side
+group is "known" unless `late_activation`; a group on any other side is
+excluded regardless of its flags, full stop. Own-side
+`hidden`/`hiddenOnPlanner`/`hiddenOnMFD` do not exclude a group (own
+coalition units' locations are known, they would report to HQ), so
+those are never mistaken for hidden threats.
 
 The primary tests here use the committed synthetic fixture
 (`fixtures/synthetic_mission.py`) rather than the gitignored real sample,
@@ -67,7 +64,7 @@ def test_synthetic_fixture_own_side_hidden_groups_are_known_late_activation_is_n
 ) -> None:
     """The synthetic fixture's own side is blue (the `Visible Group`'s
     `Player`-skill unit). Its hidden/hiddenOnPlanner/hiddenOnMFD groups are
-    also blue, so they are now "known" -- only the late-activation group
+    also blue, so they are "known" -- only the late-activation group
     stays excluded."""
     raw = read_miz(write_synthetic_miz(tmp_path / "synthetic.miz"))
 
@@ -121,9 +118,8 @@ def test_synthetic_fixture_late_activation_name_does_not_leak_anywhere_in_output
 
 def test_synthetic_fixture_trigrules_and_trig_are_not_on_crew_available() -> None:
     """`CrewAvailableMission` must not expose `trigrules`/`trig` at all --
-    a structural check, not a values check, since the plan requires these
-    kept only as raw-tree data for research/debugging (Decision 1a,
-    Decision 5)."""
+    a structural check, not a values check, since these are kept only as
+    raw-tree data for research/debugging."""
     field_names = {f.name for f in dataclasses.fields(CrewAvailableMission)}
     assert "trigger_rules" not in field_names
     assert "trig_raw" not in field_names
@@ -245,7 +241,7 @@ def test_real_sample_excludes_every_other_side_and_own_side_late_activation() ->
 
 
 def test_briefing_images_scoped_to_own_side(tmp_path: Path) -> None:
-    """`plans/mi-brief-prose/plan.md` Stage 1: only `own_side`'s own
+    """Only `own_side`'s own
     entry from `RawMission.briefing_images` survives onto
     `CrewAvailableMission` -- the fixture's own briefing image is on the
     red side ("R") only, blue's own entry ("B") is a confirmed-empty

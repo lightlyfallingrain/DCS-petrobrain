@@ -1,4 +1,4 @@
-"""The motion belief -- `plans/movement-detection/plan.md` Stage 3.
+"""The motion belief -- whether a contact is moving or stopped.
 
 `classification.py`/`cardinality.py`'s sibling in shape (a small fold rule
 `belief.contacts.Contact.record` calls instead of overwriting), but a
@@ -11,14 +11,12 @@ confident that claim still is.
 even after founding.** Those two are always seeded at founding (a real
 claim, however coarse) because every source supplies *some* classification
 evidence. Motion is different: only the naked-eye channel supplies a
-velocity-derived verdict at all (the plan's Stage 2 join lives entirely in
+velocity-derived verdict at all (the velocity join lives entirely in
 `naked_eye_source.py`), so a contact seen only through the scope/hybrid
 channel never receives a motion percept and should stay honestly
 `None` -- "never observed for movement," not silently "stopped."
 
-**The fold is deliberately asymmetric** (`body-layer/ROADMAP.md`'s
-2026-09-20 design, restated in `plans/movement-detection/plan.md`'s
-Decision 4): one above-threshold (`True`) percept promotes to `"moving"`
+**The fold is deliberately asymmetric**: one above-threshold (`True`) percept promotes to `"moving"`
 immediately -- motion is positive evidence, noticed at once. Demoting to
 `"stopped"` from an already-`"moving"` claim requires
 `belief.decay.MOTION_STOP_CONFIRM_S` of **continuous** sub-threshold
@@ -33,12 +31,11 @@ started moving again, so `pending_stop_since_sim` survives a `None` poll
 unchanged; only a `True` reading resets it).
 
 **A contact's *founding* motion percept is NOT adopted outright**
-(`[[BL-B112]]`, reversing the earlier "adopt the founding claim as-is"
-rule `classification.py`/`cardinality.py` still follow for their own
-claims). At Mi-24 ranges a single glance cannot tell a unit driving
-straight at the helicopter from one parked -- the user's own answer
-(explore-notes.md Q2, 2026-11-12): *"a short watch, for example the
-existing 5 s stop confirmation, and nothing from one glance."* So a
+(unlike the "adopt the founding claim as-is" rule
+`classification.py`/`cardinality.py` follow for their own claims). At
+Mi-24 ranges a single glance cannot tell a unit driving straight at the
+helicopter from one parked -- it takes a short watch (the 5 s stop
+confirmation), nothing from one glance (user's rule). So a
 founding `False` reading runs through the same `MOTION_STOP_CONFIRM_S`
 countdown the demotion branch already uses, rather than becoming
 `"stopped"` from one reading -- `motion` stays honestly `None` ("never
@@ -83,8 +80,8 @@ class FoldMotionOutcome:
     """`fold_motion`'s result. `motion` is `None` when `held` was already
     `None` and either `incoming` was `None` too (nothing to hold, nothing
     to adopt) or a founding `False` reading's own watch
-    (`MOTION_STOP_CONFIRM_S`) has not yet completed (`[[BL-B112]]`:
-    "never observed for movement" is honest until that watch confirms
+    (`MOTION_STOP_CONFIRM_S`) has not yet completed ("never observed for
+    movement" is honest until that watch confirms
     `"stopped"`). `pending_stop_since_sim` is the watch/demotion-countdown
     state -- the sim time the *first* `False` reading arrived since
     `motion` was last confirmed `"moving"` (or, for a founding contact,
@@ -128,8 +125,8 @@ def fold_motion(
 
     # incoming is False.
     if held is None:
-        # Founding claim, no prior "moving" belief -- but `[[BL-B112]]`
-        # still requires a watch before adopting "stopped" (module
+        # Founding claim, no prior "moving" belief -- a watch is still
+        # required before adopting "stopped" (module
         # docstring): the same countdown the demotion branch below uses,
         # started (or continued) from `pending_stop_since_sim`.
         since = (

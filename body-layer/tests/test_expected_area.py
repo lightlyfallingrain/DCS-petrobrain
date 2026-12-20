@@ -1,10 +1,9 @@
-"""Tests for `belief.expected_area` -- `BL-B111`,
-`plans/expected-area-look/plan.md`.
+"""Tests for `belief.expected_area`.
 
-Table-driven per clause for `area_visibility` (Stage 2's own instruction).
-Builds `Contact`s the same way `test_contacts.py` does (`Contact.
-from_percept(id, percept_of(_observation(...)))`), rather than a second
-construction helper."""
+Table-driven per clause for `area_visibility`. Builds `Contact`s the same
+way `test_contacts.py` does (`Contact.from_percept(id,
+percept_of(_observation(...)))`), rather than a second construction
+helper."""
 
 from __future__ import annotations
 
@@ -106,8 +105,7 @@ def test_area_fits_one_look_for_a_tight_fresh_contact() -> None:
 
 def test_area_does_not_fit_one_look_once_it_has_grown_wide() -> None:
     a = _contact("A", range_m=3000.0, classification_raw="OP_ARMORED")
-    # Armour, 700 s gap -- the plan's own named example of an area that
-    # has outgrown one binocular sweep.
+    # Armour, 700 s gap -- an area that has outgrown one binocular sweep.
     assert area_fits_one_look(a, now_sim=700.0, observer=_OBSERVER) is False
 
 
@@ -323,7 +321,7 @@ def test_composition_compatible_for_matching_counts_and_class() -> None:
 
 
 def test_composition_incompatible_for_the_3_and_8_example() -> None:
-    """The plan's own named example: "3 and 8 makes me more suspicious."""
+    """User's example: "3 and 8 makes me more suspicious."""
     a = _contact("A", classification_raw="OP_ARMORED", count_bucket="OP_3UNITS")
     b = _contact("B", classification_raw="OP_ARMORED", count_bucket="OP_8TO10UNITS")
     assert composition_compatible(a, b) is False
@@ -369,8 +367,8 @@ def test_relocation_not_warranted_when_nothing_changed() -> None:
 
 
 def test_relocation_not_warranted_on_bucket_edge_jitter_alone() -> None:
-    """Decision 3's own measured finding: a bucket crossing alone (no real
-    displacement) must not fire -- jitter at the 0.5 km edge."""
+    """Measured: a bucket crossing alone (no real displacement) must not
+    fire -- jitter at the 0.5 km edge."""
     assert (
         relocation_warranted(
             before_clock=2,
@@ -414,7 +412,7 @@ def test_relocation_warranted_on_a_real_bearing_correction() -> None:
 
 def test_relocation_not_warranted_if_bucket_changed_but_move_is_small() -> None:
     # Clock bucket changed, but the real displacement is well under both
-    # thresholds -- Decision 3's "both conditions" requirement.
+    # thresholds -- both conditions are required.
     assert (
         relocation_warranted(
             before_clock=2,
@@ -510,11 +508,10 @@ def test_resolve_checks_different_when_a_observed() -> None:
 
 
 def test_sam_vignette_700s_gap_b_is_a_resolves_same() -> None:
-    """Stage 3a's own named vignette (plan, "The look"'s "A observed"
-    section): a SAM (A) is held from memory across a 700 s gap; B,
-    re-observed at A's own place with A's own composition and class,
-    resolves "same" once the look says "visible" -- the group is not
-    reported as a second contact just because the hold ran long."""
+    """The "A observed" vignette: a SAM (A) is held from memory across a
+    700 s gap; B, re-observed at A's own place with A's own composition
+    and class, resolves "same" once the look says "visible" -- the group
+    is not reported as a second contact just because the hold ran long."""
     a = _contact("A", classification_raw="s-125")
     b = _contact("B", classification_raw="s-125")
     store = _FakeStore({"A": a, "B": b})
@@ -624,8 +621,8 @@ def test_resolve_checks_cannot_look_at_the_deadline_releases_for_fold_kind() -> 
 def test_resolve_checks_cannot_look_at_the_deadline_stays_silent_for_echo_kind() -> (
     None
 ):
-    """Decision 2 -- the echo case stays silent, not released, even once
-    the deadline is reached."""
+    """The echo case stays silent, not released, even once the deadline
+    is reached."""
     a = _contact("A")
     b = _contact("B")
     store = _FakeStore({"A": a, "B": b})
@@ -757,10 +754,9 @@ def test_resolve_checks_same_without_relocation_line_never_mints_contact_relocat
 def test_resolve_checks_absent_when_a_was_announced_mints_contact_absent() -> None:
     """`CONTACT_ABSENT` (`belief.contacts.ContactStore.record_absence`)
     is minted only when A had previously been announced -- the "absent"
-    branch's own new wiring, beyond the pre-existing `marked_lost`
-    assertion (`test_resolve_checks_absent_when_visible_but_composition_
-    misfits`, which leaves `a_was_announced` empty and so never mints
-    this)."""
+    branch's own wiring, beyond the `marked_lost` assertion
+    (`test_resolve_checks_absent_when_visible_but_composition_misfits`,
+    which leaves `a_was_announced` empty and so never mints this)."""
     a = _contact("A", classification_raw="OP_ARMORED", count_bucket="OP_3UNITS")
     b = _contact("B", classification_raw="OP_ARMORED", count_bucket="OP_8TO10UNITS")
     store = _FakeStore({"A": a, "B": b})

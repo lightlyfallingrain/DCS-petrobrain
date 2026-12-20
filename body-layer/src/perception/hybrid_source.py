@@ -1,7 +1,5 @@
-"""`HybridPerceptionSource` -- the only concrete `PerceptionSource` this
-project builds (`plans/pb1-perception-logger/plan.md`'s "Single
-implementation, not two" section explains why there is no second tier to
-branch on).
+"""`HybridPerceptionSource` -- the HelperAI-indication perception channel
+(one implementation; there is no second tier to branch on).
 
 Each `poll()`:
 1. Fetches the latest HelperAI indication (`GET /petrovich_indication/
@@ -22,11 +20,9 @@ Each `poll()`:
    the player's own aircraft via `association.filter_ownship()` --
    `LoGetWorldObjects` is unfiltered ground truth and includes ownship
    itself, identified by the aircraft-layer's `is_ownship` flag (see that
-   function's docstring; the flag replaced an earlier 50 m proximity
-   heuristic found necessary via a live sortie,
-   `plans/pb1.5-naked-eye-detection/debug.md`). Then drops anything beyond
-   `association.PLAYER_BUBBLE_RADIUS_M` via `association.
-   filter_player_bubble()` (`todo/todo.md`'s "Player bubble" item) -- a
+   function's docstring; a proximity heuristic is not reliable). Then drops
+   anything beyond `association.PLAYER_BUBBLE_RADIUS_M` via `association.
+   filter_player_bubble()` -- a
    candidate outside the bubble never reaches `associate()`'s own per-leaf
    loop at all. `associate()`'s own `RANGE_CAP_M` (5000 m, tighter than the
    10 km bubble today) still runs inside that loop and is unaffected --
@@ -43,27 +39,23 @@ Each `poll()`:
    pair above) cannot both resolve to the same candidate.
 4. Builds one `Observation` per successfully-resolved leaf. A leaf for which
    `associate()` finds nothing plausible is dropped individually (logged as
-   a rate signal, not per-instance noise -- per the plan's Association
-   design section) without blocking the other leaves in the same poll.
+   a rate signal, not per-instance noise) without blocking the other
+   leaves in the same poll.
 
 Debounce compares the *whole set* of distinct populated texts this poll
 against the set that produced the last emitted `Observation`s -- the exact
-window is an implementation detail, not an architectural one (plan stage 6),
-picked here because it's the cheapest thing that stops a persisting
+window is an implementation detail, not an architectural one, picked here
+because it's the cheapest thing that stops a persisting
 detection set from spamming `body.py`'s output every poll tick while still
 re-emitting immediately on any real change (including every leaf clearing
 and the same text reappearing later -- see `poll`'s handling of a
-momentarily-empty leaf set resetting the debounce state). This mirrors PB-1's
-single-`middle_list_text`-value debounce exactly when only one leaf is ever
-populated, which is why every existing on_change test still passes
-unmodified.
+momentarily-empty leaf set resetting the debounce state). With only one
+leaf ever populated this is exactly a single-`middle_list_text`-value
+debounce.
 
-5. **Object-permanence correlation** (`plans/contact-duplication-
-   ambiguity-runaway/plan.md`, a scope addition reversing the original plan's
-   exclusion of this channel -- see that plan's Decision section for why the
-   "which leaf refers to which of last poll's leaves" problem the original
-   exclusion worried about isn't actually the problem this needs to solve):
-   a persistent `_object_id_to_last_observation_id: dict[int, str]` map,
+5. **Object-permanence correlation** (keyed on the associated object, so it
+   does not need to solve "which leaf refers to which of last poll's
+   leaves"): a persistent `_object_id_to_last_observation_id: dict[int, str]` map,
    keyed on `AssociationResult.candidate.object_id`, structurally identical
    to `naked_eye_source.py`'s own mechanism -- never cleared, independent of
    `emit_mode`, and independent of this channel's own text-equality debounce
@@ -103,30 +95,21 @@ from perception.source import (
 
 logger = logging.getLogger(__name__)
 
-#: Placeholder fixed uncertainty for this channel, declared here rather
-#: than in `belief.association_over_time` (`plans/precise-position-belief/
-#: plan.md` Stage 1 -- that module's duplicated copy is deleted, moved to
-#: the source that actually knows it). Isotropic, not range-derived: this
-#: channel does not quantise its geometry into a reporting vocabulary the
-#: way naked-eye does, so there is no bucket width to derive an honest
-#: figure from. Per the original plan this constant was written against:
-#: "use a reasonable fixed uncertainty and say so plainly in a comment --
-#: don't overthink it, this gets revisited." Still exactly that placeholder,
-#: not a calibrated value.
+#: Placeholder fixed uncertainty for this channel, declared here, in the
+#: source that actually knows it, rather than in belief. Isotropic, not
+#: range-derived: this channel does not quantise its geometry into a
+#: reporting vocabulary the way naked-eye does, so there is no bucket width
+#: to derive an honest figure from. A reasonable fixed placeholder, not a
+#: calibrated value.
 #:
 #: **Used as both `sigma_cross_m` and `sigma_down_m`** for this channel's
-#: own perturbation (Stage 2, applied here as a required review fix rather
-#: than in the original Stage 2 commit -- see `perception/estimation.py`'s
-#: module docstring and the plan's Decision 2, now answered "yes" in
-#: `plans/precise-position-belief/implementation.md`). Without this,
-#: `associate()`'s truth-exact geometry would reach `belief/` unperturbed,
-#: behind a cosmetic uncertainty band -- exactly the omniscience hole this
-#: whole plan exists to close, and it sat open on the channel the pilot
-#: actually flies with.
+#: own perturbation (see `perception/estimation.py`'s module docstring).
+#: Without this, `associate()`'s truth-exact geometry would reach `belief/`
+#: unperturbed, behind a cosmetic uncertainty band -- an omniscience hole.
 SCOPE_UNCERTAINTY_M: Final[float] = 300.0
 
 #: This channel's own `optic_class` for `perception.estimation`'s
-#: correlated field model (`BL-B108` Stage 1) -- a scope/radar detection is
+#: correlated field model -- a scope/radar detection is
 #: not looked at through any of `perception.optics`' named optics, but
 #: still needs a field-seed key distinct from every one of them, so a
 #: scope-channel look and a naked-eye look of the same real object are
@@ -173,15 +156,13 @@ class HybridPerceptionSource:
 
     aircraft_client: AircraftLayerClient
     theatre: str
-    #: `"on_change"` (default) preserves PB-1's original text-equality
-    #: debounce byte-for-byte -- every existing test constructs this class
-    #: without passing `emit_mode` and must keep passing untouched
-    #: (`plans/pb2-contact-memory/plan.md` Stage 3). `"every_poll"` skips the
+    #: `"on_change"` (default) is the text-equality debounce. `"every_poll"`
+    #: skips the
     #: debounce check entirely and emits one `Observation` per distinct
     #: populated leaf on every poll, regardless of whether the detection set
-    #: changed -- source-level debounce was a PB-1 device to keep the text
-    #: logger readable and starves the belief layer's decay/lifecycle logic
-    #: of the continuity it needs (plan's Interface confirmation gap 2).
+    #: changed -- source-level debounce keeps a text logger readable but
+    #: starves the belief layer's decay/lifecycle logic of the continuity it
+    #: needs.
     emit_mode: Literal["on_change", "every_poll"] = "on_change"
 
     _last_emitted_texts: tuple[str, ...] | None = field(
@@ -197,7 +178,7 @@ class HybridPerceptionSource:
 
     def reset_for_new_mission(self) -> None:
         """Clear this source's own dedup/counter state on a genuine DCS
-        mission (re)start (`BL-15` Stage 1, `BL-B68`'s diagnosed gap).
+        mission (re)start.
         Cannot re-invoke `__init__` wholesale -- `theatre`/`aircraft_client`
         must stay exactly as they are -- so this clears each dedup/counter
         attribute directly, same reasoning as `NakedEyePerceptionSource.
@@ -269,8 +250,7 @@ class HybridPerceptionSource:
             # `perception.estimation`'s module docstring. `object_id` anchors
             # the never-redrawn systematic bias; it never leaves `perception/`.
             #
-            # `plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 3: a
-            # surface candidate's true range is the horizontal ground
+            # A surface candidate's true range is the horizontal ground
             # distance, not `associate()`'s own slant range (which, unlike
             # naked-eye's flat-projection centroid, includes the candidate's
             # real altitude difference from ownship) -- belief's
@@ -320,9 +300,7 @@ class HybridPerceptionSource:
                     # Type level (3): HelperAI's indication text is
                     # type-specific by construction (`"Ural truck"`,
                     # `"SA-3 launcher"`), never a coarser class guess --
-                    # see `plans/classification-refinement/plan.md`'s design
-                    # section on why this channel is level 3 by channel, not
-                    # by parsing the string.
+                    # level 3 by channel, not by parsing the string.
                     classification_level=3,
                     continues_observation_id=continues_observation_id,
                     position_uncertainty=PositionUncertainty(

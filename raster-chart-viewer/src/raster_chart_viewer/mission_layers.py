@@ -1,13 +1,12 @@
 """Mission chart layers and drawings: the shared, on-disk source of
-truth one mission's devices poll and edit (plan Stage 2, [[RC-5]]).
+truth one mission's devices poll and edit.
 
 Video game add-on context: this holds nothing but freehand marker ink
 and a layer list the player drew on a browser chart over DCS World's
 own RasterCharts -- nothing here touches real hardware.
 
 One `MissionLayerStore` per mission short key (the first 12 hex
-characters of the Mission Interpreter's own 64-char mission key,
-`plans/kneeboard-sync/explore-notes.md` "Settled, Short key"),
+characters of the Mission Interpreter's own 64-char mission key),
 lock-guarded and persisted at `<state-dir>/mission-layers-<key>.json`
 (atomic `os.replace`, so a crash mid-write never leaves a half-written
 file for the next load to trust) -- the same discipline
@@ -16,15 +15,14 @@ per-mission sheets.
 
 The materialized document is `{"revision": n, "layers": [...]}`, the
 same shape the browser's own store already holds
-(`static/drawing.js`'s `createStore`), minus the two fields the plan's
-own "Decisions" keep per-device, unsynced, and so never put on the
-wire at all: `activeLayerId` (a UI cursor, "where does *this* device's
+(`static/drawing.js`'s `createStore`), minus the two fields kept
+per-device, unsynced, and so never put on the wire at all: `activeLayerId` (a UI cursor, "where does *this* device's
 next stroke go") and `hqSeen` (which HQ sheets this *tab* has already
 merged -- a different mechanism, `sheets.py`/`hq-sheets.js`, untouched
 by this module).
 
-**Writes are operations, reads are a whole-document snapshot** (plan
-"Decisions"): freehand drawing is continuous and many-pointed, so
+**Writes are operations, reads are a whole-document snapshot**: freehand
+drawing is continuous and many-pointed, so
 resending the entire document on every stroke would be wasteful and
 would risk clobbering a layer rename/visibility change another device
 made moments earlier; reading back the whole document is simplest and
@@ -34,16 +32,15 @@ resyncs completely, no oplog replay needed. `apply_ops` mirrors
 of the batch" contract -- one bad op in a POST stores nothing from
 that batch, 422 with `op_index`/`reason`.
 
-**Lazy creation, not eager** (plan Stage 2): a `GET .../layers` for a
+**Lazy creation, not eager**: a `GET .../layers` for a
 key this process has never written for answers the fresh, empty
 single-layer document without ever touching disk; only a *successful*
 `apply_ops` call creates the on-disk file (`server.py`'s own handlers
 own this lazy-registration decision, not this module -- see that
 module's comment on `_handle_post_mission_ops`).
 
-**Layer/stroke ids are client-minted, not server-assigned** (plan
-"Decisions": keeps the existing human-readable `"L<n>"`/`"S<n>"`
-convention and avoids a two-phase optimistic-apply-then-remap dance on
+**Layer/stroke ids are client-minted, not server-assigned** (keeps the
+human-readable `"L<n>"`/`"S<n>"` convention and avoids a two-phase optimistic-apply-then-remap dance on
 the client) -- this module never mints one itself except when it must
 replace a deleted *last* layer with a fresh one (mirroring
 `static/drawing.js`'s own `deleteLayer`: a store always has at least
@@ -79,14 +76,14 @@ def is_valid_mission_key(key: str) -> bool:
     return bool(_KEY_PATTERN.match(key))
 
 
-#: --- Bounds (plan "Implementation Plan" Stage 2, first cuts) -----------
+#: --- Bounds (first cuts) -----------------------------------------------
 #: Same "generous, not measured" reasoning as `sheets.py`'s own bounds
 #: comment -- no real-usage data exists yet for how many strokes/points
 #: a planning session produces; cheap to retune later, and not stored
 #: in the file format, so a later change needs no migration. Plain
 #: module constants with a `#:` comment, not the tuning mechanism
 #: (`body-layer/src/tuning.py`'s loader does not exist outside
-#: body-layer, root `CLAUDE.md` "Behaviour-affecting constants").
+#: body-layer).
 
 #: A single `POST .../ops` body may carry at most this many operations.
 MAX_OPS_PER_BATCH = 200
@@ -205,7 +202,7 @@ class Layer:
     visible: bool = True
     strokes: list[Stroke] = field(default_factory=list)
     #: This layer's own `json.dumps(to_wire())`, computed once and
-    #: reused by `wire_json()` below (`[[RC-B14]]`) -- not part of the
+    #: reused by `wire_json()` below -- not part of the
     #: wire shape or this dataclass's own equality (`init=False`,
     #: `compare=False`), so a `Layer(...)` constructor call anywhere
     #: in this module (including `_copy_layer`) always starts
@@ -227,7 +224,7 @@ class Layer:
         changes (`apply_ops`'s copy-on-write, via `_copy_layer`, never
         carries over a source layer's cache). Lets `_document_json`
         rebuild the whole document's JSON text in O(changed layers),
-        not O(document), on every write and poll (`[[RC-B14]]`)."""
+        not O(document), on every write and poll."""
         cached = self._wire_json
         if cached is None:
             cached = json.dumps(self.to_wire())
@@ -238,9 +235,9 @@ class Layer:
 def _copy_layer(layer: Layer) -> Layer:
     """A deep-enough copy for a batch's try-then-commit: a failed batch
     must never leave a partial mutation on one of `self._layers`'s own
-    live `Layer` objects. `apply_ops` now calls this only for the
-    layer(s) a batch's own ops actually name, not for every layer in
-    the document (`[[RC-B14]]`'s required fix) -- the result is always
+    live `Layer` objects. `apply_ops` calls this only for the layer(s)
+    a batch's own ops actually name, not for every layer in the
+    document -- the result is always
     a fresh, uncached `Layer`, so a change to this layer's content
     never looks like a cache hit on the one it was copied from."""
     return Layer(
@@ -264,8 +261,8 @@ def _copy_layer_if_targeted(
     that one layer so a failed batch can never leave a partial
     mutation on a `Layer` object `self._layers` still shares. Copies
     at most once per distinct layer id per batch (`copied_ids`), so
-    the cost is O(the batch's own distinct layers), never O(document)
-    -- `[[RC-B14]]`. A `raw_op` that is not a dict, or names no
+    the cost is O(the batch's own distinct layers), never O(document).
+    A `raw_op` that is not a dict, or names no
     existing layer (a fresh `add_layer`'s own id, or garbage an
     `_apply_one_op` will reject anyway), is left alone; validation
     stays `_apply_one_op`'s job."""
@@ -288,14 +285,14 @@ def _document_json(revision: int, layers: list[Layer]) -> str:
     across every write and poll until it is next copied by
     `apply_ops`'s copy-on-write, so both `_persist` and the GET poll's
     full-document response (`snapshot_since_json`) cost O(changed
-    layers) plus this cheap string join, not O(document) (`[[RC-B14]]`)."""
+    layers) plus this cheap string join, not O(document)."""
     layers_json = ", ".join(layer.wire_json() for layer in layers)
     return f'{{"revision": {revision}, "layers": [{layers_json}]}}'
 
 
 def fresh_layers_document() -> dict[str, Any]:
-    """The document an unseen mission key starts with (plan Stage 2:
-    "one empty 'Layer 1', revision 0") -- never persisted by a GET,
+    """The document an unseen mission key starts with (one empty
+    "Layer 1", revision 0) -- never persisted by a GET,
     only a successful `apply_ops` batch creates the on-disk file."""
     return {
         "revision": 0,
@@ -470,10 +467,10 @@ def _apply_delete_stroke(layers: list[Layer], op: dict[str, Any]) -> None:
 
 
 #: Every op kind this document accepts, mirroring the subset of
-#: `static/drawing.js`'s own pure-core mutations the plan's Stage 3
-#: sends over the wire (add/delete layer, rename, move, visibility,
-#: add/delete stroke) -- active-layer selection is deliberately not
-#: one of these (plan "Decisions": per-device, unsynced).
+#: `static/drawing.js`'s own pure-core mutations sent over the wire
+#: (add/delete layer, rename, move, visibility, add/delete stroke) --
+#: active-layer selection is deliberately not one of these (per-device,
+#: unsynced).
 _OP_HANDLERS = {
     "add_layer": _apply_add_layer,
     "delete_layer": _apply_delete_layer,
@@ -506,9 +503,8 @@ class MissionLayerStore:
     gives."""
 
     def __init__(self, key: str, state_path: Path) -> None:
-        # Same posture as sheets.SheetStore's own `_key` (RC-5 review round 1, optional
-        # refinement): not read back anywhere yet, kept for a future log/debug need rather than
-        # discarded, since the caller (server.py) already has it to hand.
+        # Same posture as sheets.SheetStore's own `_key`: not read back anywhere yet, kept for a
+        # log/debug need rather than discarded, since the caller (server.py) already has it.
         self._key = key
         self._state_path = state_path
         self._lock = threading.Lock()
@@ -540,9 +536,8 @@ class MissionLayerStore:
         exact JSON text `server.py`'s GET route writes to the wire
         directly. Reuses each layer's own cached `wire_json()`
         (`_document_json`), so building this costs O(changed layers),
-        not O(document) -- the GET-poll half of `[[RC-B14]]`'s
-        measured cost, alongside `apply_ops`'s own write-side fix
-        below."""
+        not O(document) -- the GET-poll half, alongside `apply_ops`'s
+        own write side below."""
         with self._lock:
             if _is_finite_number(since) and int(since) == self._revision:
                 return f'{{"revision": {self._revision}}}'
@@ -556,11 +551,11 @@ class MissionLayerStore:
         none" contract). Returns the new revision on success.
 
         Copies only the layer(s) the batch's own ops actually name
-        (`_copy_layer_if_targeted`), not every layer in the document --
-        `[[RC-B14]]`'s required fix: the previous whole-document deep
-        copy made every single-op write cost O(document size), 340-400
-        ms at ~380k points, reachable well inside this module's own
-        declared per-layer bounds."""
+        (`_copy_layer_if_targeted`), not every layer in the document: a
+        whole-document deep copy would make every single-op write cost
+        O(document size), 340-400 ms at ~380k points (measured),
+        reachable well inside this module's own declared per-layer
+        bounds."""
         if not isinstance(raw_ops, list):
             raise OpsError(422, "invalid_op", op_index=0, reason="ops must be a list")
         if len(raw_ops) == 0:
@@ -595,8 +590,7 @@ class MissionLayerStore:
 
     def _persist(self) -> None:
         # `_document_json`, not a fresh `json.dumps` over every layer's
-        # every point -- this is the write side of [[RC-B14]]'s fix:
-        # an unchanged layer's JSON text is reused from its own cache,
+        # every point -- an unchanged layer's JSON text is reused from its own cache,
         # so this call costs O(changed layers), not O(document). File
         # format/on-disk bytes are unchanged (`_document_json`'s own
         # docstring; `test_document_json_matches_json_dumps`).

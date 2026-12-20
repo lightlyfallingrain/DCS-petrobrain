@@ -1,6 +1,6 @@
-"""Check `config/rules/*.lua` without flying (`[[BL-17]]`, "Rule checker,
-without flying"). User: *"Syntax check and type check to catch errors while
-editing the rule lua files, without actually flying."*
+"""Check `config/rules/*.lua` without flying (`[[BL-17]]`). User: *"Syntax
+check and type check to catch errors while editing the rule lua files,
+without actually flying."*
 
 Five checks, each reported as `file: rule 'id': message` (a Lua error's own
 message carries the line number):
@@ -18,20 +18,20 @@ message carries the line number):
    values from step 3 (each directive alternative, each slot form),
    against the real actions on a throwaway `CrewConsole` that is flying
    through the AI overlay (and, separately, hovering, and separately
-   flying on the raw axes -- BL-16 mode 1, so the `_by_mode`-wrapped
-   actions' own axes bodies run too, not just the overlay ones), and
-   once more with every action failing, so the "unable" path runs too
-   (an action failing is a normal outcome, not a finding). Catches a
-   misspelt action, a wrong argument, `nil` arithmetic, a `digits()` of a
-   string, and an `effector.write` naming an effector or value the
-   registry does not have. A branch none of the samples reaches is not
-   checked -- this is a dry run, not a type checker.
-5. **Trigger handlers, by dry run** (`when.trigger`, `plans/lua-trigger-
-   rules/plan.md`) -- every handler is called for each player seat
-   (pilot, operator) times who flies (the player, Petrovich in mode 1,
-   Petrovich in mode 2), as Petrovich in the pilot and the copilot seat
-   (a handler runs only where its role matches), with `t.row` and
-   `effector.execute` checked against the real registry.
+   flying on the raw axes in mode 1, so the `_by_mode`-wrapped actions'
+   own axes bodies run too, not just the overlay ones), and once more
+   with every action failing, so the "unable" path runs too (an action
+   failing is a normal outcome, not a finding). Catches a misspelt
+   action, a wrong argument, `nil` arithmetic, a `digits()` of a string,
+   and an `effector.write` naming an effector or value the registry does
+   not have. A branch none of the samples reaches is not checked -- this
+   is a dry run, not a type checker.
+5. **Trigger handlers, by dry run** (`when.trigger`) -- every handler is
+   called for each player seat (pilot, operator) times who flies (the
+   player, Petrovich in mode 1, Petrovich in mode 2), as Petrovich in the
+   pilot and the copilot seat (a handler runs only where its role
+   matches), with `t.row` and `effector.execute` checked against the real
+   registry.
 
 Exit status: 0 clean, 1 errors found.
 
@@ -96,12 +96,12 @@ _FLYING = ParkedFlightState(
 #: Never parked -- `console.parked_flight_state` for every scenario that
 #: is not flying through the AI overlay (the two mode-1 scenarios below).
 _NOT_PARKED = ParkedFlightState()
-#: BL-16 mode 1 Stage M1/Stage 3 -- `_AXES_FLYING_DIAG` is the plain
-#: diagnostics mirror (`FlightControlState` carries nothing else since
-#: Stage 3), `_AXES_FLYING_AUTHORITY` the desired-state/authority mirror
-#: a dry run needs so the `_by_mode`-wrapped actions' own axes bodies
+#: Mode 1 -- `_AXES_FLYING_DIAG` is the plain diagnostics mirror
+#: (`FlightControlState` carries nothing else), `_AXES_FLYING_AUTHORITY`
+#: the desired-state/authority mirror a dry run needs so the
+#: `_by_mode`-wrapped actions' own axes bodies
 #: (`axes_set_heading`/`axes_step_speed`/...) actually run, not just the
-#: unchanged overlay ones every pre-existing scenario already covered.
+#: overlay ones the other scenarios cover.
 _AXES_FLYING_DIAG = FlightControlState(
     measured_heading=120.0,
     measured_altitude=300.0,
@@ -120,15 +120,13 @@ _AXES_FLYING_AUTHORITY = FlightAuthorityState(
 def _authority_for(
     state: ParkedFlightState, axes_authority: FlightAuthorityState | None
 ) -> FlightAuthorityState:
-    """BL-16 Stage 2/3 (`plans/flight-desired-state/plan.md`): `Crew
-    Console.flight_mode()`/`current_crew_state()` read `flight_
-    authority_state` now, not `parked_flight_state`/`flight_control_
-    state` directly -- mirror the same scenario onto it so a dry run
-    still reaches the real action bodies, not just the gate. `state.
-    held_altitude_ref` is `ParkedFlightState`'s own "R"/"B" letter
-    (review-s12.md optional refinement 2) -- mapped onto `FlightAuthority
-    State.alt_ref`'s own `"agl"`/`"baro"` vocabulary, never passed
-    through verbatim."""
+    """`CrewConsole.flight_mode()`/`current_crew_state()` read
+    `flight_authority_state`, not `parked_flight_state`/
+    `flight_control_state` directly -- mirror the same scenario onto it so
+    a dry run still reaches the real action bodies, not just the gate.
+    `state.held_altitude_ref` is `ParkedFlightState`'s own "R"/"B" letter
+    -- mapped onto `FlightAuthorityState.alt_ref`'s own `"agl"`/`"baro"`
+    vocabulary, never passed through verbatim."""
     if state.parked_active:
         return FlightAuthorityState(
             fd_mode="m2",
@@ -318,7 +316,7 @@ def _dry_run(
 
 #: Who flies, as `flight_authority_state.fd_mode`, for the trigger dry
 #: run -- the three states a rule can tell apart (`param.flying()` /
-#: `param.flight_mode()`, plan U8).
+#: `param.flight_mode()`).
 _WHO_FLIES: tuple[tuple[str, str], ...] = (
     ("player flies", "off"),
     ("Petrovich mode 1", "m1"),

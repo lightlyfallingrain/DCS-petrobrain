@@ -1,41 +1,33 @@
 """The pilot's printed brief: a fixed-template renderer, not a generic
-key-value dump -- `plans/mi-briefing-reading/plan.md` Stage 7. Replaces
-the original `render_briefing` (a generic walk over `RuntimeMissionUnderstanding`'s
-own JSON shape), which is exactly the "little value in key-value pair
-lists for me" the user named (explore notes, 2026-12-07).
+key-value dump (key-value lists have little value to the pilot).
 
-**Section order follows the explore notes' own worked layout
-verbatim** (`plans/mi-briefing-reading/explore-notes.md`): Mission /
-Flight / Route / Support / Threat / Friendly operations / Bullseye, then
-start date-time / Side / Flight / Task, then Weather, then Take off and
-departure -- ending with the radio presets (decision #6: "take them,
-append to end of briefing"). A section whose content is empty is omitted
-entirely, never printed with an empty header.
+**Section order**: Mission / Flight / Route / Support / Threat / Friendly
+operations / Bullseye, then start date-time / Side / Flight / Task, then
+Weather, then Take off and departure -- ending with the radio presets. A
+section whose content is empty is omitted entirely, never printed with an
+empty header.
 
 **Operates on plain `Mapping[str, Any]` data (a `dataclasses.asdict()`'d
-`BriefingFacts`/`BriefingNarrative`), not the dataclasses themselves** --
-a deliberate deviation from the plan's own signature sketch
-(`render_pilot_briefing(facts: BriefingFacts, narrative:
-BriefingNarrative) -> str`), for one reason: `service/runs.py`'s
-"reused reading" path (`_print_saved_reading`) has only the stored
-`understanding.json`'s JSON dict to work from (`service/store.py`'s own
-"loads return plain JSON-shaped dicts, never reconstructed dataclasses"
-convention) -- reconstructing real dataclass instances from that JSON
-would be a second, parallel deserializer this module has no other reader
-that needs. A fresh run's own `BriefingFacts`/`BriefingNarrative`
-instances are converted once, via `dataclasses.asdict`, at the one call
-site in `runs.py`, so both paths share this one renderer.
+`BriefingFacts`/`BriefingNarrative`), not the dataclasses themselves**:
+`service/runs.py`'s "reused reading" path (`_print_saved_reading`) has
+only the stored `understanding.json`'s JSON dict to work from
+(`service/store.py`'s own "loads return plain JSON-shaped dicts, never
+reconstructed dataclasses" convention) -- reconstructing real dataclass
+instances from that JSON would be a second, parallel deserializer this
+module has no other reader that needs. A fresh run's own
+`BriefingFacts`/`BriefingNarrative` instances are converted once, via
+`dataclasses.asdict`, at the one call site in `runs.py`, so both paths
+share this one renderer.
 
 **Nav-table rendering does not reproduce the mission author's exact
-prose** (e.g. explore notes' "Taftanaz > 325 deg, 37 km > Ryehanli
-area... ELT on ARK-UD channel 4, Taftanaz") -- that sentence blends
-structured nav data with free-text operational detail (the ELT channel)
-that is not itself a `BriefingFacts` field anywhere in this pipeline.
-Each leg is rendered as `WP<n> -> <bearing>, <distance> -> WP<n+1>`, with
+prose** (e.g. "Taftanaz > 325 deg, 37 km > Ryehanli area... ELT on ARK-UD
+channel 4, Taftanaz") -- that sentence blends structured nav data with
+free-text operational detail (the ELT channel) that is not itself a
+`BriefingFacts` field anywhere in this pipeline. Each leg is rendered as
+`WP<n> -> <bearing>, <distance> -> WP<n+1>`, with
 `NavLeg.from_place_name`/`.to_place_name` appended to the `WP<n>` label
-when the waypoint qualifies (`schema.briefing_facts._route_point_name`)
--- always `WP<n>`, 2026-12-08 brief-route-loadout feedback, never a
-place name standing in for it."""
+when the waypoint qualifies (`schema.briefing_facts._route_point_name`) --
+always `WP<n>`, never a place name standing in for it."""
 
 from __future__ import annotations
 
@@ -57,14 +49,13 @@ _WIND_LEVEL_LABELS: dict[str, str] = {
 }
 
 #: Wind levels the brief does not print: 8000 m is far above where a
-#: Mi-24P flies (user, 2026-12-07, "fix the other minor things"). The
-#: data keeps it.
+#: Mi-24P flies. The data keeps it.
 _WIND_LEVELS_NOT_PRINTED: frozenset[str] = frozenset({"at8000"})
 
 
 def _untagged(value: object) -> object:
-    """Narrative text without a leading epistemic tag (review round 8:
-    the console showed "Mission: INFERENCE: ..."); non-strings as-is."""
+    """Narrative text without a leading epistemic tag (never "Mission:
+    INFERENCE: ..."); non-strings as-is."""
     return strip_epistemic_tag(value) if isinstance(value, str) else value
 
 
@@ -80,8 +71,7 @@ def render_pilot_briefing(
     if mission_summary:
         lines.append(f"Mission: {_untagged(mission_summary)}")
 
-    # "Flight:" is printed once, in the side/flight/task block below
-    # (user, 2026-12-07).
+    # "Flight:" is printed once, in the side/flight/task block below.
     flight_line = _flight_line(facts)
 
     nav_lines = _nav_table_lines(facts.get("nav_table"))
@@ -145,9 +135,8 @@ def _flight_line(facts: Mapping[str, Any]) -> str | None:
 
 
 def _waypoint_label(index: Any, place_name: Any) -> str:
-    """Always `WP<index>` (2026-12-08 brief-route-loadout feedback,
-    "always WP<N>"), with the qualifying place name appended -- never a
-    replacement for the index."""
+    """Always `WP<index>`, with the qualifying place name appended --
+    never a replacement for the index."""
     label = f"WP{index}"
     return (
         f"{label} {place_name}" if isinstance(place_name, str) and place_name else label
@@ -261,10 +250,9 @@ def _loadout_items(
     """One line per distinct weapon, by short display name with its
     **total** round/missile count (`miz.weapon_short_names.
     loadout_display_items` -- the one shared formatter both this
-    renderer and `schema.pilot_brief_page` use, 2026-12-08 brief-page
-    feedback item 2), with the pylon/station numbers it hangs on (Mi-24
-    numbering when `ownship_unit_type` is a Mi-24, 2026-12-08
-    brief-route-loadout feedback, "Hardpoints, pylons, stations")."""
+    renderer and `schema.pilot_brief_page` use), with the pylon/station
+    numbers it hangs on (Mi-24 numbering when `ownship_unit_type` is a
+    Mi-24)."""
     stations_raw = loadout.get("stations")
     stations: Sequence[Any] = stations_raw if isinstance(stations_raw, Sequence) else ()
     return loadout_display_items(
@@ -325,8 +313,7 @@ def render_briefing_report(
     """Wraps `render_pilot_briefing` with the MI service console's own
     run title and the console-answers appendix -- `answers_from_
     understanding`'s own output is kept (still useful for "what did I
-    answer"), moved under this renderer rather than the retired generic
-    one. `service/runs.py`'s two print sites (a just-finished run, a
+    answer"). `service/runs.py`'s two print sites (a just-finished run, a
     reused saved reading) both call this, not `render_pilot_briefing`
     directly."""
     lines = [f"=== {title} ===", render_pilot_briefing(facts, narrative).rstrip("\n")]

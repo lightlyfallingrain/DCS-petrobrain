@@ -1,5 +1,4 @@
-"""The goal functions `flight_control.lua` keeps when today's law goes (BL-B154 Stage 8,
-`plans/flight-law-one-law/plan.md`, section 1.28 (1)): `law_apply_goal`, `law_break_goal`,
+"""The goal functions `flight_control.lua` keeps beside the one law: `law_apply_goal`, `law_break_goal`,
 `law_lambda` and `law_turn_rate_at_bank`, each on a state the one law's own `init_at_take`
 makes, never through DCS globals.
 
@@ -7,10 +6,8 @@ Petrobrain is a hobby add-on for the DCS World flight-simulation video game; the
 the Lua code that flies the simulated Mi-24P for the player's AI copilot. Nothing here controls
 real hardware.
 
-Moved here from `test_flight_control_law.py` and `test_flight_control_law_simple_break_2026_12_
-03.py`, where they were seated on today's law's `law_init_at_take`. The one law's state carries
-the same goal fields under the same names (`flight_law_one.lua`, `M.init_at_take`), so each test
-keeps its assertions."""
+The one law's state carries the goal fields these functions read and write
+(`flight_law_one.lua`, `M.init_at_take`)."""
 
 from __future__ import annotations
 
@@ -94,7 +91,7 @@ def _run(driver: str) -> list[str]:
 
 
 def test_the_state_is_the_one_laws() -> None:
-    """Every test below is seated on the one law's take, not today's law's."""
+    """Every test below is seated on the one law's take."""
     lines = _run("""
 local state = new_state(200.0, 300.0)
 print(state.kind, state.alt_goal_m, state.alt_goal_ref, string.format("%.6f", state.speed_goal_mps * 3.6))

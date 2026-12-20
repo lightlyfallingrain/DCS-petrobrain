@@ -1,9 +1,7 @@
-"""Pure-function tests for `belief.effector_engine` -- `plans/
-effector-sequences/plan.md` Stage 2 (D1/D3/D4/D8/D9/R12) and Stage 4,
-S4.3/S4.7 (E1-E9: the one-shot snapshot read, `assumed_writes`,
-`absolute_write`). No live DCS/aircraft-layer needed -- every write and
-every read goes through a fake `AircraftLayerClient` double, same
-posture as `test_sight_effector.py`.
+"""Pure-function tests for `belief.effector_engine`, including the one-shot
+snapshot read, `assumed_writes` and `absolute_write`. No live
+DCS/aircraft-layer needed -- every write and every read goes through a fake
+`AircraftLayerClient` double, same posture as `test_sight_effector.py`.
 
 Real-poll-loop integration tests (the takeoff edge, mission restart,
 the startup-error banner/audio line) live in `test_body.py` instead --
@@ -132,11 +130,10 @@ _COVERED_BUTTON = EffectorDef(
     shape="default_blue_cover",
 )
 
-#: Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
-#: defect 4) -- a non-absolute, `blind_write` shape (a momentary button
-#: whose own arg is the click pulse, not a persisted state): used by
-#: the "writes regardless of readback" tests, the opposite fixture to
-#: `_COVERED_BUTTON` above.
+#: A non-absolute, `blind_write` shape (a momentary button whose own arg
+#: is the click pulse, not a persisted state): used by the "writes
+#: regardless of readback" tests, the opposite fixture to `_COVERED_BUTTON`
+#: above.
 _BLIND_BUTTON = EffectorDef(
     name="blind_button",
     source_element="BLIND-BUTTON-PTR",
@@ -274,7 +271,7 @@ _SEQUENCES = {
 }
 
 
-# --- fire_trigger (D1) -------------------------------------------------------
+# --- fire_trigger ------------------------------------------------------------
 
 
 def test_fire_trigger_starts_immediately_when_idle() -> None:
@@ -303,7 +300,7 @@ def test_fire_trigger_second_pending_fire_is_a_noop() -> None:
     again = fire_trigger(state, EffectorTrigger.TAKEOFF, now_sim=12.0)
 
     # The `.md` run is a no-op; the firing itself is still recorded for the
-    # rules bound to it (`plans/lua-trigger-rules/plan.md`, alignment E1).
+    # rules bound to it.
     assert replace(again, fired=state.fired) == state
     assert again.fired == (*state.fired, EffectorTrigger.TAKEOFF)
 
@@ -332,13 +329,13 @@ def test_e1_successful_read_runs_rows_the_same_poll() -> None:
 
 
 def test_role_other_than_copilot_does_not_fire_a_copilot_sequence() -> None:
-    """`[[BL-B123]]` Stage 5 -- `advance(role="pilot")` looks up `(AIRCRAFT,
-    "pilot", trigger)` instead of the default `(AIRCRAFT, PETROVICH_ROLE,
-    trigger)`. Every shipped (and this fixture's own) sequence file
-    carries `petrovich-role: copilot`, so passing `role="pilot"`
-    correctly finds nothing -- a true no-op, not a wrong-role write, over
-    the exact same fixture `test_cold_takeoff_writes_four_switches_in_
-    order_with_spacing` below exercises with the default role."""
+    """`advance(role="pilot")` looks up `(AIRCRAFT, "pilot", trigger)`
+    instead of the default `(AIRCRAFT, PETROVICH_ROLE, trigger)`. Every
+    shipped (and this fixture's own) sequence file carries
+    `petrovich-role: copilot`, so passing `role="pilot"` correctly finds
+    nothing -- a true no-op, not a wrong-role write, over the exact same
+    fixture `test_cold_takeoff_writes_four_switches_in_order_with_spacing`
+    below exercises with the default role."""
     client = _FakeAircraftClient()
     client.read_values = {773: 0.0, 761: 0.0, 885: 0.0, 955: 0.0}
     state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
@@ -393,13 +390,13 @@ def test_cold_takeoff_writes_four_switches_in_order_with_spacing() -> None:
 
 
 def test_step_delay_s_override_writes_every_row_the_same_poll() -> None:
-    """`[[BL-16]]` M4, user direction 2026-11-28: the SAU channel rows
-    must go out "right away," with no gap -- a file's own `step-delay-s`
-    header param (`SequenceFile.step_delay_s`) overrides `EFFECTOR_
-    SEQUENCE_STEP_DELAY_S` for every write in that file. Same four-switch
-    fixture as `test_cold_takeoff_writes_four_switches_in_order_with_
-    spacing` above, but `step_delay_s=0.0`: all four writes land from a
-    single `advance` call, not one per call."""
+    """User's rule: the SAU channel rows must go out "right away," with no
+    gap -- a file's own `step-delay-s` header param
+    (`SequenceFile.step_delay_s`) overrides
+    `EFFECTOR_SEQUENCE_STEP_DELAY_S` for every write in that file. Same
+    four-switch fixture as `test_cold_takeoff_writes_four_switches_in_
+    order_with_spacing` above, but `step_delay_s=0.0`: all four writes land
+    from a single `advance` call, not one per call."""
     client = _FakeAircraftClient()
     client.read_values = {773: 0.0, 761: 0.0, 885: 0.0, 955: 0.0}
     no_gap_trigger = EffectorTrigger.OBSERV_ON
@@ -444,8 +441,8 @@ def test_other_sequences_keep_the_default_spacing_unaffected() -> None:
 
 
 def test_second_takeoff_with_everything_already_on_writes_nothing_one_read() -> None:
-    """Plan P1/(b): "second takeoff: exactly one read_args with the four
-    takeoff args, zero writes, nothing spoken"."""
+    """Second takeoff: exactly one read_args with the four takeoff args,
+    zero writes, nothing spoken."""
     client = _FakeAircraftClient()
     client.read_values = {773: 1.0, 761: 1.0, 885: 1.0, 955: 1.0}
     state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
@@ -538,7 +535,7 @@ def test_e2_implicit_self_check_writes_absolute_after_timeout() -> None:
 
 def test_e2_explicit_condition_unknown_readback_skips_on_timeout() -> None:
     """Unlike the implicit self-check above, an explicit `condition`'s
-    unknown-readback timeout *skips* the row (D3, unchanged by R12)."""
+    unknown-readback timeout *skips* the row."""
     client = _FakeAircraftClient()
     client.fail_reads = True
     gated_sequences = dict(_SEQUENCES)
@@ -607,23 +604,18 @@ def test_e2_non_absolute_unknown_readback_skips_with_warning() -> None:
 
 
 def test_blind_write_writes_even_on_unknown_readback() -> None:
-    """Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
-    defect 4) -- the opposite of the test above: `_BLIND_BUTTON` is a
-    non-absolute shape too, but `blind_write=True` means an unknown
-    self-check readback does not skip the write -- the 2026-11-29
-    sortie's own second take, where a readback timeout silently
-    dropped all four SAU channel-off presses.
+    """The opposite of the test above: `_BLIND_BUTTON` is a non-absolute
+    shape too, but `blind_write=True` means an unknown self-check readback
+    does not skip the write (a readback timeout must not silently drop the
+    SAU channel-off presses).
 
-    Debug 2026-11-30 (`plans/flight-lift-vector/
-    debug-2026-11-30-sau-restart.md`): a `blind_write` row with no
-    `condition` needs no snapshot at all (`_execute_switch_row` never
-    reads it for that case), so `advance` no longer makes it wait on
-    `client.read_args` first -- it writes on the very first call, even
-    with every read failing. The give-up/wait shape this test used to
-    exercise is now `test_blind_write_never_waits_on_a_failing_
-    readback` below; this test keeps its own name and fixture (a
-    failing-reads client) to pin that the write still lands -- just
-    immediately, not after the wait."""
+    A `blind_write` row with no `condition` needs no snapshot at all
+    (`_execute_switch_row` never reads it for that case), so `advance` does
+    not make it wait on `client.read_args` first -- it writes on the very
+    first call, even with every read failing. The no-wait shape is
+    `test_blind_write_never_waits_on_a_failing_readback` below; this test
+    pins, with a failing-reads client, that the write lands
+    immediately."""
     client = _FakeAircraftClient()
     client.fail_reads = True
     sequences = {
@@ -651,20 +643,17 @@ def test_blind_write_writes_even_on_unknown_readback() -> None:
 
 
 def test_blind_write_never_waits_on_a_failing_readback() -> None:
-    """Debug 2026-11-30 (`plans/flight-lift-vector/
-    debug-2026-11-30-sau-restart.md`) -- the actual sortie-7 defect:
-    with the *old* behaviour, a `blind_write` row still blocked on
-    `client.read_args` before it could write, and the give-up clock for
-    that block (`EFFECTOR_CONDITION_READBACK_WAIT_S`) is measured in
-    **sim** time -- so a connectivity gap that also stalls telemetry
-    (freezing `now_sim`) froze the give-up clock right along with it,
-    and the row never got evaluated at all, however long real time
-    passed. Reproduces that exact shape: reads fail every call and
-    `now_sim` never advances past the very first call (frozen sim
-    clock) for 50 calls -- far more than `EFFECTOR_CONDITION_READBACK_
-    WAIT_S` worth of *real* retries, but zero sim-seconds. The fixed
-    engine writes on the first call regardless, because the row never
-    needed the read in the first place."""
+    """A `blind_write` row must not block on `client.read_args` before it
+    writes: the give-up clock for such a block
+    (`EFFECTOR_CONDITION_READBACK_WAIT_S`) is measured in **sim** time, so
+    a connectivity gap that also stalls telemetry (freezing `now_sim`)
+    would freeze the give-up clock right along with it, and the row would
+    never be evaluated at all, however long real time passed. Reproduces
+    that exact shape: reads fail every call and `now_sim` never advances
+    past the very first call (frozen sim clock) for 50 calls -- far more
+    than `EFFECTOR_CONDITION_READBACK_WAIT_S` worth of *real* retries, but
+    zero sim-seconds. The engine writes on the first call regardless,
+    because the row never needed the read in the first place."""
     client = _FakeAircraftClient()
     client.fail_reads = True
     sequences = {
@@ -693,20 +682,18 @@ def test_blind_write_never_waits_on_a_failing_readback() -> None:
 
 
 def test_blind_write_press_then_release_survives_a_frozen_sim_clock() -> None:
-    """Debug 2026-11-30 (`plans/flight-lift-vector/
-    debug-2026-11-30-sau-restart.md`) -- the exact shape of sortie 7's
-    SAU hand-back stall: press, `wait_s(0.5)`, release, all three rows
-    `blind_write` (the real `controls-to-player.md`/`controls-to-
-    petrovich.md` shape). `WaitRow` clears the cursor's own snapshot,
-    so the *old* engine needed a fresh `client.read_args` to even look
-    at the release row -- if that read then failed forever and `now_
-    sim` also never advanced (a connectivity gap that stalls telemetry
-    stalls the give-up clock right along with it), the release was
-    never attempted, leaving the button believed pressed. The fixed
-    engine never asks for that read at all: the press lands on the
-    first call, the wait elapses on the second (sim time advances
-    normally here -- only the *read* is broken, not the clock), and
-    the release lands on the third, with zero reads ever issued."""
+    """The SAU hand-back shape: press, `wait_s(0.5)`, release, all three
+    rows `blind_write` (the real `controls-to-player.md`/`controls-to-
+    petrovich.md` shape). `WaitRow` clears the cursor's own snapshot, so an
+    engine that needed a fresh `client.read_args` to look at the release
+    row would, if that read failed forever and `now_sim` also never
+    advanced (a connectivity gap that stalls telemetry stalls the give-up
+    clock right along with it), never attempt the release, leaving the
+    button believed pressed. The engine never asks for that read at all:
+    the press lands on the first call, the wait elapses on the second (sim
+    time advances normally here -- only the *read* is broken, not the
+    clock), and the release lands on the third, with zero reads ever
+    issued."""
     client = _FakeAircraftClient()
     client.fail_reads = True
     sequences = {
@@ -755,7 +742,7 @@ def test_blind_write_press_then_release_survives_a_frozen_sim_clock() -> None:
 def test_blind_write_writes_even_when_already_matching() -> None:
     """`blind_write` skips the "already matches" self-check too, not
     only the unknown-readback case -- "regardless of readback OR
-    earlier state" (user, 2026-11-29)."""
+    earlier state" (user's rule)."""
     client = _FakeAircraftClient()
     client.read_values = {236: 1.0}  # already "on" -- an ordinary
     # self-check would report `self_matched` and never write.
@@ -864,12 +851,12 @@ def test_e3_wait_row_triggers_a_second_read() -> None:
 
 
 def test_e3_wait_row_old_snapshot_mutation_would_use_stale_state() -> None:
-    """*Mutation* (plan E3): if the wait row did not reset the snapshot,
-    the post-wait row would see the pre-wait reading of `observ` (0.0,
-    i.e. off) rather than re-reading it -- harmless here since the
-    engine never reads `observ`'s own pre-wait value for this row
-    (there is no condition on it), but demonstrated via the read-call
-    count: a correct implementation issues a second `read_args` call."""
+    """*Mutation*: if the wait row did not reset the snapshot, the
+    post-wait row would see the pre-wait reading of `observ` (0.0, i.e.
+    off) rather than re-reading it -- harmless here since the engine never
+    reads `observ`'s own pre-wait value for this row (there is no
+    condition on it), but demonstrated via the read-call count: a correct
+    implementation issues a second `read_args` call."""
     client = _FakeAircraftClient()
     client.read_values = {773: 0.0, 886: 0.0}
     waiting_sequences = {
@@ -1053,7 +1040,7 @@ def test_e5_file_writing_the_same_switch_on_then_off_both_write() -> None:
     assert client.writes == [(7, 3002, 1.0), (7, 3002, 0.0)]
 
 
-# --- E6: D9, a failed write leaves assumed_writes unchanged ------------------
+# --- a failed write leaves assumed_writes unchanged --------------------------
 
 
 def test_e6_failed_write_leaves_assumed_writes_unchanged_retries_next_poll() -> None:
@@ -1079,7 +1066,7 @@ def test_d9_failed_on_then_off_ends_off() -> None:
     """Fire OBSERV_ON then OBSERV_OFF. While the write to `observ`
     keeps failing, neither trigger's write lands; once writes succeed
     again, both land within the same poll, in fire order, so the state
-    ends at "off" -- exactly the plan's own D9 example."""
+    ends at "off"."""
     client = _FakeAircraftClient()
     client.read_values = {886: 1.0}  # on, so the self-check does not skip "on"
     client.fail_device_cmds.add((7, 3002))
@@ -1141,7 +1128,7 @@ def test_e8_absolute_write_true_only_for_default_2_position_tumb() -> None:
     assert _COVERED_BUTTON.absolute_write is False
 
 
-# --- D8: wait rows (Stage 2 regression, still true under Stage 4) ------------
+# --- wait rows ---------------------------------------------------------------
 
 
 def test_wait_row_overrides_the_gap_for_one_transition() -> None:
@@ -1203,7 +1190,7 @@ def test_wait_row_overrides_the_gap_for_one_transition() -> None:
     assert client.writes == [(6, 3028, 1.0), (7, 3002, 1.0)]
 
 
-# --- D4-adjacent: pending restart re-evaluates immediately -------------------
+# --- pending restart re-evaluates immediately --------------------------------
 
 
 def test_pending_restart_may_execute_the_same_poll() -> None:
@@ -1221,9 +1208,9 @@ def test_pending_restart_may_execute_the_same_poll() -> None:
     # `assumed_writes` entry (also written at sim 0.0) wins over the
     # fake client's unmoved `read_values` (`>=`, not `>`): the restarted
     # run's own self-check sees the switch already on and skips. One
-    # write in total, not two -- D1's "same poll's advance may execute
-    # it" plus R12's self-check plus `assumed_writes` together collapse
-    # a same-poll restart into no additional write.
+    # write in total, not two -- "the same poll's advance may execute it"
+    # plus the self-check plus `assumed_writes` together collapse a
+    # same-poll restart into no additional write.
     assert client.writes == [(7, 3002, 1.0)]
     assert state.pending[EffectorTrigger.OBSERV_ON] is False
     assert EffectorTrigger.OBSERV_ON not in state.runs
@@ -1242,7 +1229,7 @@ def test_trigger_with_no_loaded_sequence_fires_into_nothing() -> None:
     assert EffectorTrigger.WEAPONS_ARM not in state.runs
 
 
-# --- D11: mission reset drops assumed_writes too -----------------------------
+# --- mission reset drops assumed_writes too ----------------------------------
 
 
 def test_mission_reset_drops_assumed_writes() -> None:
@@ -1250,13 +1237,13 @@ def test_mission_reset_drops_assumed_writes() -> None:
 
 
 def test_mission_reset_drops_spoken_too() -> None:
-    """`[[BL-B119]]`: `spoken` is a field on `EffectorRunState`, so the
+    """`spoken` is a field on `EffectorRunState`, so the
     `field(default_factory=EffectorRunState)` mission reset drops it
     exactly like `assumed_writes` -- no reset-specific code needed."""
     assert EffectorRunState().spoken == ()
 
 
-# --- BL-B119: a completed row speaks its own `petrovich-says` line ----------
+# --- a completed row speaks its own `petrovich-says` line --------------------
 
 
 def test_bl_b119_written_row_reports_its_line_once() -> None:
@@ -1285,9 +1272,9 @@ def test_bl_b119_written_row_reports_its_line_once() -> None:
 
 
 def test_bl_b119_self_check_skip_still_reports_its_line() -> None:
-    """Pilot decision (Q1, 2026-11-16): found already at the target value
-    still speaks -- a confirmation the commanded state holds, not only a
-    confirmation a write just happened."""
+    """Pilot's choice: found already at the target value still speaks -- a
+    confirmation the commanded state holds, not only a confirmation a
+    write just happened."""
     client = _FakeAircraftClient()
     client.read_values = {886: 1.0}
     sequences = {
@@ -1460,10 +1447,9 @@ def test_bl_b119_two_triggers_in_one_poll_report_in_fire_order() -> None:
     assert state.spoken == ("Weapons armed.", "Observ on.")
 
 
-# -- `[[BL-17]]` D20 (`plans/speech-rules/plan.md` Stage 3d): rule-
-# originated ad hoc effector writes (`request_write`/`EffectorRunState.
-# ad_hoc_runs`), sharing `_execute_switch_row` with the sequence-row
-# passes above -- no sequence file involved in any of these.
+# -- `[[BL-17]]`: rule-originated ad hoc effector writes (`request_write`/
+# `EffectorRunState.ad_hoc_runs`), sharing `_execute_switch_row` with the
+# sequence-row passes above -- no sequence file involved in any of these.
 
 
 def test_request_write_enqueues_an_idle_ad_hoc_run() -> None:
@@ -1479,7 +1465,7 @@ def test_request_write_enqueues_an_idle_ad_hoc_run() -> None:
 
 
 def test_request_write_to_an_already_pending_effector_is_a_no_op() -> None:
-    """Mirrors `fire_trigger`'s own D1 "fire while already running" shape
+    """Mirrors `fire_trigger`'s own "fire while already running" shape
     -- a second dispatch naming the *same effector* while one is still
     pending is dropped, even though it mints a fresh request id (every
     real dispatch does)."""
@@ -1494,10 +1480,9 @@ def test_request_write_to_an_already_pending_effector_is_a_no_op() -> None:
 
 
 def test_request_write_with_a_differing_value_replaces_the_pending_request() -> None:
-    """Stage 3d review fix 2 (`plans/speech-rules/review-stage3d.md`
-    Required Fix 2) -- a second `effector.write` naming the same
-    effector as an already-pending ad hoc run, but a *different* target
-    value, replaces the pending entry (latest wins, nothing lost -- U21/
+    """A second `effector.write` naming the same effector as an
+    already-pending ad hoc run, but a *different* target value, replaces
+    the pending entry (latest wins, nothing lost --
     `AiPilotWheelGoal`'s existing convention for this same kind of
     arbitration), unlike the same-value case above where a repeated
     command really is the same request twice."""
@@ -1541,8 +1526,8 @@ def test_advance_ad_hoc_real_write_succeeds_and_speaks() -> None:
 
 
 def test_advance_ad_hoc_no_says_speaks_nothing_on_success() -> None:
-    """D20: "queued" is the synchronous answer; the rule's own handler
-    says nothing on dispatch (the silent-on-dispatch convention the
+    """The synchronous answer is "queued"; the rule's own handler says
+    nothing on dispatch (the silent-on-dispatch convention the
     observ/weapons handlers already follow) -- `says=None` must not
     manufacture a line out of nowhere once the write resolves."""
     client = _FakeAircraftClient()
@@ -1580,10 +1565,10 @@ def test_advance_ad_hoc_failed_write_retries_silently_then_succeeds() -> None:
 def test_advance_ad_hoc_unknown_readback_on_non_absolute_effector_retries_forever() -> (
     None
 ):
-    """D20's own documented departure from a sequence row's behaviour:
-    a non-absolute effector with no readback ever arriving is kept and
-    retried with a fresh read next poll, not silently abandoned the way
-    a sequence row would skip past it for good."""
+    """A deliberate departure from a sequence row's behaviour: a
+    non-absolute effector with no readback ever arriving is kept and
+    retried with a fresh read next poll, not silently abandoned the way a
+    sequence row would skip past it for good."""
     client = _FakeAircraftClient()
     client.fail_reads = True
     state = request_write(
@@ -1609,7 +1594,7 @@ def test_advance_ad_hoc_unknown_readback_on_non_absolute_effector_retries_foreve
 def test_advance_ad_hoc_and_sequence_row_same_poll_collision_shares_failed_effectors() -> (
     None
 ):
-    """D9's same-poll collision rule applies across the two passes, not
+    """The same-poll collision rule applies across the two passes, not
     just within one of them: once a sequence row's write to `observ`
     fails this poll, an ad hoc write to the same effector in the same
     `advance()` call must not also attempt to write -- it holds too."""

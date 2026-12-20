@@ -1,11 +1,10 @@
-"""Tests for `belief.mission_phase` -- `plans/bl7-mission-phase-relevance/
-plan.md`. Fixture-based throughout, no live Mission Interpreter dependency:
-`tests/fixtures/mission_understanding_sample.json` is a hand-written
-compact-artifact-shaped JSON (a real MI-6 `--emit-compact` output's
-`dataclasses.asdict` shape, verified against `runtime.compact.
-RuntimeMissionUnderstanding` at authorship time) with 4 route points
-(indices 0-3, spaced 5000m apart along +x) and 3 phases (ingress@0,
-attack@2, egress@3)."""
+"""Tests for `belief.mission_phase`. Fixture-based throughout, no live
+Mission Interpreter dependency: `tests/fixtures/mission_understanding_
+sample.json` is a hand-written compact-artifact-shaped JSON (a real
+`--emit-compact` output's `dataclasses.asdict` shape, verified against
+`runtime.compact.RuntimeMissionUnderstanding` at authorship time) with 4
+route points (indices 0-3, spaced 5000m apart along +x) and 3 phases
+(ingress@0, attack@2, egress@3)."""
 
 from __future__ import annotations
 
@@ -55,9 +54,8 @@ def test_load_mission_understanding_parses_the_fixture() -> None:
 def test_load_mission_understanding_raises_on_missing_theatre_key(
     tmp_path: Path,
 ) -> None:
-    """`theatre` (Stage 5, multi-theatre-afghanistan plan) is required --
-    every real compact artifact carries it -- same fail-loud posture as
-    `phases`/`route`."""
+    """`theatre` is required -- every real compact artifact carries it --
+    same fail-loud posture as `phases`/`route`."""
     raw = json.loads(_FIXTURE_PATH.read_text())
     del raw["theatre"]
     bad_path = tmp_path / "bad.json"
@@ -124,9 +122,8 @@ def test_load_mission_understanding_raises_on_missing_basis(tmp_path: Path) -> N
         load_mission_understanding(bad_path)
 
 
-# --- load_mission_understanding_data (plans/bl15-mission-start/
-# plan-stage2.md Stages 5-6 -- "a load_mission_understanding_data(obj)
-# entry beside the path loader (same parser)") -----------------------------
+# --- load_mission_understanding_data (an entry beside the path loader, same
+# parser) ----------------------------------------------------------------------
 
 
 def test_load_mission_understanding_data_parses_the_same_fixture_object() -> None:
@@ -151,9 +148,9 @@ def test_load_mission_understanding_data_raises_on_missing_theatre() -> None:
         load_mission_understanding_data(raw)
 
 
-# --- isfinite route-coordinate boundary check (plan's "Boundary values":
-# "json.loads accepts the non-standard NaN/Infinity tokens, so every x/y
-# is math.isfinite-checked; one bad value rejects the whole reading") ----
+# --- isfinite route-coordinate boundary check: `json.loads` accepts the
+# non-standard NaN/Infinity tokens, so every x/y is math.isfinite-checked;
+# one bad value rejects the whole reading. -------------------------------------
 
 
 @pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])

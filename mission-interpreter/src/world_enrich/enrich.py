@@ -1,7 +1,6 @@
-"""`enrich_mission`: walks a `CrewAvailableMission` (MI-1.5's output) and
-attaches world-model context to every coordinate-bearing entity it carries,
-producing an `EnrichedMission` (`schema.py`) -- `plans/mi2-world-enrichment/
-plan.md`.
+"""`enrich_mission`: walks a `CrewAvailableMission` (the filter's output)
+and attaches world-model context to every coordinate-bearing entity it
+carries, producing an `EnrichedMission` (`schema.py`).
 
 **The single most important thing in this module: the mission file's `y`
 field is DCS's `z` axis, not a literal `z` field.** `miz.tree.RoutePoint`/
@@ -17,8 +16,7 @@ result. See `tests/test_enrich.py`'s explicit axis-mapping assertion,
 which uses a fixture with visibly distinct `x`/`y` values so a swap bug
 cannot pass by coincidence.
 
-Scope (see the plan's "Scope narrowing" section for the full reasoning,
-not restated here):
+Scope:
 - One `describe_position` call per route waypoint and per group's
   representative position (its first unit's `x`/`y`; skipped -- `world_ref`
   is `None` -- when the group has no units). No per-unit enrichment.
@@ -28,11 +26,11 @@ not restated here):
   established point-for-polygon convention (mean of vertices), not a
   different approximation.
 - One `find_place_by_name` call per named `TriggerZone` (never a `Group`:
-  its name is a callsign/label, see `_enrich_group`, 2026-12-07), skipped
+  its name is a callsign/label, see `_enrich_group`), skipped
   (no call made) when the name is empty/whitespace-only, mirroring
   `find_place_by_name`'s own empty-string guard so an unnamed entity
   doesn't burn a call for nothing.
-- No free-text extraction from briefing prose (deferred to MI-4).
+- No free-text extraction from briefing prose.
 """
 
 from __future__ import annotations
@@ -96,10 +94,10 @@ def _enrich_group(group: Group, client: WorldModelClient) -> EnrichedGroup:
         # names are callsigns and author labels ("Group 1", "Springfield11")
         # that almost never name a place, and at ~0.8 s per world-model
         # name search they cost a real mission ~5 minutes before the model
-        # step even started (measured 2026-12-07, ~350 lookups). Where the
-        # group is comes from `describe_position` (nearest settlement).
-        # Trigger zones keep the name search -- authors name those after
-        # places. User decision, 2026-12-07.
+        # step even started (measured, ~350 lookups). Where the group is
+        # comes from `describe_position` (nearest settlement). Trigger
+        # zones keep the name search -- authors name those after places.
+        # User decision.
         world_ref = WorldRef(
             position=client.get_describe_position(first_unit.x, first_unit.y),
             name_matches=(),

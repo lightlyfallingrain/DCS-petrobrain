@@ -1,5 +1,4 @@
-"""Emitter resolution -- `plans/emitter-visibility/plan.md`: the shared
-mechanism by which a unit's own emission (gun fire, a SAM launch's smoke
+"""Emitter resolution: the shared mechanism by which a unit's own emission (gun fire, a SAM launch's smoke
 trail, or a burning hull) makes it detectable at any range out to the
 player bubble and through tree cover, without raising classification or
 identification. See `docs/acceptance/2026-10-15-firing-unit-visibility.md`
@@ -7,14 +6,12 @@ for the user's own words and `perception.visibility.check_visibility`'s
 own docstring for where the `emitter` parameter this module feeds actually
 bypasses gates.
 
-**One mechanism, four emitter kinds named, three built.** The plan's
-"The one mechanism, three emitters" section is explicit that body-layer
+**One mechanism, four emitter kinds named, three built.** Body-layer
 must see *"this object is emitting, and has been since t"* and nothing
-about how that was learned. `EmitterKind.BURNING` (Stage A, `BL-B72`),
-`EmitterKind.FIRING` (Stage B, `BL-B73`) and `EmitterKind.LAUNCH_FLASH`
-(`BL-B124` Stage 5 -- a missile/rocket launch's own few-second light
-source) are all resolved here; `LAUNCH_SMOKE` (`BL-B74`, the decaying
-smoke tail, a different and longer-lived light source) is still not
+about how that was learned. `EmitterKind.BURNING`, `EmitterKind.FIRING`
+and `EmitterKind.LAUNCH_FLASH` (a missile/rocket launch's own few-second
+light source) are all resolved here; `LAUNCH_SMOKE` (`BL-B74`, the
+decaying smoke tail, a different and longer-lived light source) is not
 built -- `resolve_emitters` below only ever folds the three built kinds
 into the one `dict[int, Emitter]` `visibility.py` consults, never a
 parallel map it has to check twice.
@@ -23,8 +20,8 @@ parallel map it has to check twice.
 `burning_emitters` is a stateless function of this poll's own
 `GET /world_objects/latest` object dicts and `GET /unit_velocity/latest`
 samples -- no latch, no missed burst, no start-without-end, because there
-is nothing to accumulate between polls (plan: "Stage A has no state at
-all: the predicate is recomputed from each poll's samples").
+is nothing to accumulate between polls (the predicate is recomputed from
+each poll's samples).
 
 **Firing is an event, and the state that makes it a poll-shaped answer
 anyway lives upstream, in the collector, not here.** `firing_emitters`
@@ -32,15 +29,14 @@ below is just as pure as `burning_emitters` -- it only ever reads this
 poll's `GET /firing/latest` snapshot (`aircraft_layer.collector.
 firing_receiver.EmitterTracker.snapshot()`'s wire shape) and this poll's
 `raw_objects`, joined by `unit_name`. The latch, the watchdog, and the
-per-kind death semantics the plan's "Co-moving Fields" table specifies are
-`EmitterTracker`'s job (plan's "Answers to the five design questions" #1:
-body-layer's perception is deliberately recomputed-per-poll and stateless,
+per-kind death semantics are `EmitterTracker`'s job (body-layer's
+perception is deliberately recomputed-per-poll and stateless,
 so a latch/watchdog machine would be its first stateful input and would
 break replay determinism). By the time a `FIRING` entry reaches this
 module, "is this unit currently firing" is already a plain yes/no this
 poll can answer the same way it answers "is this unit burning."
 
-**`LAUNCH_FLASH` is the same shape as `FIRING`** (`BL-B124` Stage 5) --
+**`LAUNCH_FLASH` is the same shape as `FIRING`** --
 `launch_flash_emitters` below reads the same `GET /firing/latest`
 `"active"` map, the collector's `EmitterTracker` having already resolved
 the few-second launch window before this poll ever fetched it. It carries
@@ -48,8 +44,7 @@ no `targets_ownship` distinction (a launch is not "aimed at" anyone the
 way a gun burst's target field is) -- presence only, no class or type,
 same as `BURNING`.
 
-**`resolve_emitters` is the single merge point for all three maps, per the
-plan's own instruction** (`Co-moving Fields` table, last row): a unit
+**`resolve_emitters` is the single merge point for all three maps**: a unit
 could in principle fire, launch and burn all at once, and `FIRING` wins
 over `LAUNCH_FLASH` wins over `BURNING` for wording priority -- resolved
 once, here, never twice (naked_eye_source.py calls this one function, not
@@ -68,19 +63,18 @@ import tuning
 
 class EmitterKind(str, Enum):
     """Which emitter source made a candidate self-reveal. `LAUNCH_SMOKE`
-    (`BL-B74`) is named here, per the plan's own docstring convention of
-    naming every kind in this enum even before it is produced, but
-    `resolve_emitters` below never returns it -- a different, longer-lived
-    light source (the decaying smoke tail) this stage does not build. A
+    (`BL-B74`) is named here (every kind is named even before it is
+    produced), but `resolve_emitters` below never returns it -- a
+    different, longer-lived light source (the decaying smoke tail) that is
+    not built. A
     plain `str` subclass, same convention as `perception.detection_trace.
     GateOutcome`, so `.value` serialises directly to JSON and onto
     `DetectionTrace.emitter_kind` without a custom encoder.
 
-    `LAUNCH_FLASH` (`BL-B124` Stage 5) is a missile/rocket launch's own
-    few-second light source, deliberately a *different* name from
-    `LAUNCH_SMOKE` -- the user's own distinction (`explore-notes.md`:
-    "the plume is there for a few seconds. And smoke trail, though that
-    we do not see in the dark"). `collector.firing_receiver.
+    `LAUNCH_FLASH` is a missile/rocket launch's own few-second light
+    source, deliberately a *different* name from `LAUNCH_SMOKE` -- the
+    user's own distinction: the plume lasts a few seconds; the smoke
+    trail lasts longer but is not seen in the dark. `collector.firing_receiver.
     EMITTER_KIND_LAUNCH_FLASH` agrees on this string by the same
     cross-subproject convention `EMITTER_KIND_FIRING`'s own docstring
     states."""
@@ -98,12 +92,12 @@ class Emitter:
     gates 3/5, and the only thing `naked_eye_source.py` needs to pick the
     right `PROVENANCE_EMITTER_*` value.
 
-    `targets_ownship` (`BL-B73`) is `False` for every `BURNING` emitter
+    `targets_ownship` is `False` for every `BURNING` emitter
     (burning carries no notion of a target at all) and for a `FIRING`
     emitter the collector's `EmitterTracker` did not resolve a named
     ownship target for -- `naked_eye_source.py` reads it only when
-    `kind is FIRING`, mirroring the plan's own distinction between
-    *"taking fire"* and *"something firing... far"*."""
+    `kind is FIRING`, mirroring the distinction between *"taking fire"*
+    and *"something firing... far"*."""
 
     kind: EmitterKind
     targets_ownship: bool = False
@@ -120,12 +114,9 @@ class Emitter:
 #: flown 2026-09-25, FLOWN AND CLOSED -- do not re-fly it): "fire is
 #: present at a life fraction <= 0.69 and absent at >= 0.84. The
 #: threshold lies in (0.69, 0.84]." This default is the band's midpoint,
-#: a **stated assumption awaiting a sortie** (plan Risks: "Handled as
-#: `tuning.real(..., status='assumption')` at the band's midpoint... not
-#: an open question and not a reason to probe again" -- `tuning.Status`
-#: has no literal `"assumption"` value, so this is declared
-#: `"judgement"`, the closest of the five real values to "a reasoned pick
-#: inside an already-measured bracket, not a fresh guess") -- a future
+#: a **stated assumption awaiting a sortie**, not a reason to probe again
+#: -- declared `"judgement"` (a reasoned pick inside an already-measured
+#: bracket, not a fresh guess) -- a future
 #: flight narrows this within the bracket `lo`/`hi` already enforce; it
 #: does not need a new probe to do it. Whether the true threshold is
 #: global or per-type is the same probe's other open follow-up, also not
@@ -251,7 +242,7 @@ def launch_flash_emitters(
     raw_objects: list[dict[str, Any]],
     firing_active: dict[str, Any] | None,
 ) -> dict[int, Emitter]:
-    """`BL-B124` Stage 5's sibling of `firing_emitters` above -- same
+    """The launch-flash sibling of `firing_emitters` above -- same
     `GET /firing/latest` `"active"` map, same `unit_name` join, same
     non-unique-`unit_name`-drops-to-unresolved rule, same "no latch, no
     watchdog, no sim-time skew check here" reasoning (the collector's
@@ -295,8 +286,8 @@ def resolve_emitters(
 ) -> dict[int, Emitter]:
     """The single merge point `naked_eye_source.py` calls instead of
     `burning_emitters`/`firing_emitters`/`launch_flash_emitters` separately
-    -- the plan's "Co-moving Fields" table requires precedence between
-    `BURNING`/`FIRING` be resolved **once**, here, "never in two places."
+    -- precedence between the kinds is resolved **once**, here, never in
+    two places.
     `FIRING` wins over `BURNING` for wording priority when a unit happens
     to be both (a burning vehicle whose crew is still fighting it):
     `visibility.check_visibility`'s tier clamp is identical either way
@@ -305,7 +296,7 @@ def resolve_emitters(
     and therefore which callout wording and priority -- `naked_eye_
     source.py` picks for the object.
 
-    `LAUNCH_FLASH` (`BL-B124` Stage 5) merges in between the two, winning
+    `LAUNCH_FLASH` merges in between the two, winning
     over `BURNING` (a launching unit's flash is the more immediately
     salient fact) but losing to `FIRING` if a unit is somehow both at
     once (the collector's own `EmitterTracker._apply` already keeps an

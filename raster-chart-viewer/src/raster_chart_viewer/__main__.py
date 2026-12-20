@@ -37,17 +37,15 @@ _DEFAULT_STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "static"
 #: into it.
 _DEFAULT_CACHE_SUBDIR = "raster-chart-viewer-cache"
 
-#: `raster-chart-viewer/state/`, gitignored (plan Stage 3): HQ sheets
-#: persist here so a send at the desk survives a viewer restart before
-#: flight (E4).
+#: `raster-chart-viewer/state/`, gitignored: HQ sheets persist here so a
+#: send at the desk survives a viewer restart before flight.
 _DEFAULT_STATE_DIR = Path(__file__).resolve().parent.parent.parent / "state"
 
 #: `raster-chart-viewer/fits/`, committed: the accepted chart fits, one
-#: per terrain/tier (U12 reversed, user 2026-12-15: "Add the fits to git.
-#: These are important data and not likely to change."). Before that they
-#: lived in `<state-dir>/fits/`, and a viewer started with a fresh state
-#: dir silently had no Syria fit. A `PUT /api/v1/fits/...` writes here, so
-#: a new or changed fit shows up as a git diff.
+#: per terrain/tier -- important data, not likely to change (user's
+#: choice), and a fresh state dir must not silently lose them. A `PUT
+#: /api/v1/fits/...` writes here, so a new or changed fit shows up as a
+#: git diff.
 _DEFAULT_FITS_DIR = Path(__file__).resolve().parent.parent.parent / "fits"
 
 
@@ -94,14 +92,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help=(
             "Chart<->DCS fit files directory. Defaults to the subproject's "
-            "committed fits/ (U12 reversed by the user, 2026-12-15)."
+            "committed fits/."
         ),
     )
     parser.add_argument(
         "--state-dir",
         type=Path,
         default=_DEFAULT_STATE_DIR,
-        help="HQ sheet persistence directory (plan Stage 3).",
+        help="HQ sheet persistence directory.",
     )
     parser.add_argument(
         "-v", "--verbose", action="store_true", help="Enable DEBUG logging."

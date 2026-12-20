@@ -1,16 +1,15 @@
 """Generate `body-layer/config/effectors-raw/mi-24p.toml` from ED's own Mi-24P
-cockpit scripts -- `plans/effector-sequences/plan.md` Stage 0.
+cockpit scripts.
 
 Reads `devices.lua`, `command_defs.lua` and `clickabledata.lua` from the
 installed Mi-24P module's `Cockpit/Scripts` directory, resolves every
 `elements[...]` entry's symbolic device/command references to integers,
 and emits one TOML entry per clickable element (`device`/`device_name`,
 `cmds`/`cmd_names`, `args`, optional `arg_values`, optional `helper_args`,
-`values` (settable-value ranges, 2026-10-23 follow-up -- see the "value
-ranges" section below), `label`, `shape`, `seat`/`seat_explicit` -- lists
-everywhere, so a consumer never branches on a helper-call vs.
-raw-table-literal element). **Stdlib only. Parses
-the Lua as text; never executes it.**
+`values` (settable-value ranges -- see the "value ranges" section below),
+`label`, `shape`, `seat`/`seat_explicit` -- lists everywhere, so a
+consumer never branches on a helper-call vs. raw-table-literal element).
+**Stdlib only. Parses the Lua as text; never executes it.**
 
 **The exact forms below are confirmed against a live install, build
 2.9.30.28738, 2026-10-23** -- see `aircraft-layer/research/
@@ -19,11 +18,10 @@ is built against. `clickable_defs.lua`'s 22 helper signatures are baked
 into `_HELPER_SIGNATURES` below rather than parsed at runtime: their
 bodies are mesh/sound triggers irrelevant to id resolution, and only the
 *parameter order* (which this generator needs) is fixed, known Lua
-source this tool's author has already read once.
+source.
 
 **DCS-BIOS is never read by this tool** -- it is GPL-3.0 and this
-project's registry must stay DCS-native (`plans/effector-sequences/
-plan.md`, "Registry scope and source"). DCS-BIOS is read by hand, by a
+project's registry must stay DCS-native. DCS-BIOS is read by hand, by a
 human, when a curated entry's label is ambiguous -- never parsed here.
 
 **Only runs on a machine with the Mi-24P module installed** (a Windows
@@ -78,11 +76,11 @@ from pathlib import Path
 from typing import Final
 
 _BODY_LAYER_ROOT = Path(__file__).resolve().parent.parent
-#: R13 (Stage 2, 2026-10-23): one raw dump per aircraft directory name
-#: (`effector_registry.aircraft_dir_name`) -- this tool still only reads
-#: the Mi-24P scripts tree (`_SCRIPTS_SUBPATH` below, unchanged), so its
-#: own default output names that one aircraft explicitly rather than
-#: generalising the input side too.
+#: One raw dump per aircraft directory name
+#: (`effector_registry.aircraft_dir_name`) -- this tool only reads the
+#: Mi-24P scripts tree (`_SCRIPTS_SUBPATH` below), so its own default
+#: output names that one aircraft explicitly rather than generalising the
+#: input side too.
 _DEFAULT_OUT_PATH = _BODY_LAYER_ROOT / "config" / "effectors-raw" / "mi-24p.toml"
 _SCRIPTS_SUBPATH = Path("Mods") / "aircraft" / "Mi-24P" / "Cockpit" / "Scripts"
 
@@ -162,16 +160,15 @@ _NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
 _VERSION_RE = re.compile(r'"version"\s*:\s*"([^"]+)"')
 
 #: `crew_member_access`'s only three forms seen live (Q6, 2026-10-23) --
-#: `plans/effector-sequences/plan.md` Stage 0's `{0}`/`{1}`/`{0, 1}` ->
-#: `"pilot"`/`"operator"`/`"both"` mapping. A set outside this table is
-#: unhandled rather than guessed at.
+#: the `{0}`/`{1}`/`{0, 1}` -> `"pilot"`/`"operator"`/`"both"` mapping. A
+#: set outside this table is unhandled rather than guessed at.
 _SEAT_BY_NUMBERS: dict[frozenset[int], str] = {
     frozenset({0}): "pilot",
     frozenset({1}): "operator",
     frozenset({0, 1}): "both",
 }
 
-# --- value ranges (2026-10-23 follow-up) -------------------------------
+# --- value ranges ------------------------------------------------------
 #
 # What each control can be *set to* -- `aircraft-layer/research/
 # 2026-10-23-mi24p-clickable-value-ranges.md` is the source of truth this
@@ -200,19 +197,16 @@ _SEAT_BY_NUMBERS: dict[frozenset[int], str] = {
 # live) makes it dead code in the real helper too -- applying it here
 # would disagree with what the switch actually does.
 #
-# **Amended after the first real Windows run (DCS 2.9.30.28738,
-# 2026-10-23 follow-up)**: a positional parameter read this way is often
-# a constant-arithmetic expression, not a bare literal -- `1/9`, `1/20`,
-# `-2/3`, `0.2 * 5 / 6` all appear on real calls (`_lua_scalar` evaluates
+# A positional parameter read this way is often a constant-arithmetic
+# expression, not a bare literal -- `1/9`, `1/20`, `-2/3`, `0.2 * 5 / 6`
+# all appear on real calls (DCS 2.9.30.28738); `_lua_scalar` evaluates
 # these via `_lua_arithmetic`/`_eval_constant_arithmetic` rather than
-# leaving them `_UNRESOLVED`; the research note's earlier "every real
-# call uses d = 0.1" for `multiposition_switch` was wrong and has been
-# corrected there). `radio_wheel_1` is TUMB/relative, not LEV/continuous
-# -- it is emitted as a stepped discrete range with `relative=True`, not
-# a continuous axis. Every computed numeric field is rounded
-# (`_round_value`) before being stored, since float division on a
-# fraction like the ones above produces noise
-# (`0.30000000000000004`) that would otherwise be re-emitted verbatim.
+# leaving them `_UNRESOLVED`. `radio_wheel_1` is TUMB/relative, not
+# LEV/continuous -- it is emitted as a stepped discrete range with
+# `relative=True`, not a continuous axis. Every computed numeric field is
+# rounded (`_round_value`) before being stored, since float division on a
+# fraction like the ones above produces noise (`0.30000000000000004`) that
+# would otherwise be re-emitted verbatim.
 
 
 class ValueKind:
@@ -222,9 +216,9 @@ class ValueKind:
     #: A raw-table-literal action whose `class` entry is the bare `0`
     #: (`class_type.NULL`) -- a placeholder action ED's own source
     #: assigns no behaviour to, confirmed live on `ILS-ADJUST-HANDLE-PTR`/
-    #: `BRAKE-LEVEL-OP-PTR` (2026-10-23 follow-up). Distinct from
-    #: `"unknown"`: there is nothing unrecognised here, the control
-    #: simply has no settable value for this action.
+    #: `BRAKE-LEVEL-OP-PTR` (2026-10-23). Distinct from `"unknown"`: there
+    #: is nothing unrecognised here, the control simply has no settable
+    #: value for this action.
     NONE = "none"
 
 
@@ -766,19 +760,16 @@ class DuplicateNameError(Exception):
     no effect on the `elements[`-heads completeness count, which only
     watches `clickabledata.lua` and never this file's own internal
     consistency -- so it is checked explicitly rather than trusted to
-    surface some other way (found by mutation review, 2026-10-23)."""
+    surface some other way."""
 
 
 @dataclass(frozen=True)
 class RawElement:
-    """`plan.md` Stage 0's output schema: lists everywhere (`cmds`,
-    `cmd_names`, `args`, plus `arg_values` when present) so a consumer
-    never branches between a helper-call element and a raw-table-literal
-    one. `seat` is always one of `"pilot"`/`"operator"`/`"both"` --
-    never the plan's original literal `"default"` -- with
-    `seat_explicit` carrying whether `crew_member_access` was actually
-    present in the source (see this tool's module docstring / the
-    Implementer's report for why)."""
+    """The output schema: lists everywhere (`cmds`, `cmd_names`, `args`,
+    plus `arg_values` when present) so a consumer never branches between a
+    helper-call element and a raw-table-literal one. `seat` is always one
+    of `"pilot"`/`"operator"`/`"both"`, with `seat_explicit` carrying
+    whether `crew_member_access` was actually present in the source."""
 
     name: str
     device_id: int
@@ -792,7 +783,7 @@ class RawElement:
     seat_explicit: bool
     arg_values: list[float] | None = None
     #: Verbatim source text of every positional call argument after the
-    #: draw argument (`helper_args` in `plan.md`'s Output section) --
+    #: draw argument (`helper_args`) --
     #: `animation_speed_`/`arg_val_`/`turn_box_`/crew-class trailing
     #: parameters this generator does not otherwise resolve. `None` for
     #: a raw-table-literal element (it has no positional call at all) or
@@ -1207,9 +1198,8 @@ def _parse_raw_literal(
     call, confirmed 2026-10-23 to use `device = devices.<symbol>` (not
     `cockpit_device_id`), `action = ...`/`action = {...}` for the
     command reference(s), `arg = ...`/`arg = {...}` for the draw
-    argument(s), and `hint = _("...")` for the label -- the plan's
-    original guessed field names (`cockpit_device_id`, `name`) were
-    wrong and are not accepted here."""
+    argument(s), and `hint = _("...")` for the label -- `cockpit_device_id`
+    and `name` are not accepted."""
     device_match = _RAW_DEVICE_RE.search(body)
     if device_match is None:
         return UnhandledElement(
@@ -1366,7 +1356,7 @@ def _read_simple_rhs(text: str, start: int) -> str:
 def _find_ignored_statements(
     stripped: str, consumed_spans: list[tuple[int, int]]
 ) -> list[tuple[int, str]]:
-    """`plan.md` point 6's "statements ignored": blank out every matched
+    """The "statements ignored" count: blank out every matched
     `elements[...]` head's own span, then any remaining non-blank line is
     a top-level statement this scanner does not treat as part of the
     clickable-element surface at all -- the file's own preamble
@@ -1527,7 +1517,7 @@ def scan_clickabledata(
 
 #: TOML basic-string short escapes (TOML spec: `\b \t \n \f \r \" \\`).
 #: Every other control codepoint below U+0020, plus DEL (U+007F), has no
-#: short form and must go out as `\uXXXX` -- `BL-B91`: `label`/`name` are
+#: short form and must go out as `\uXXXX` -- `label`/`name` are
 #: ED-sourced free text, unlike every numeric field here, which is regex-
 #: constrained to `-?\d+` before it ever reaches this renderer, so this is
 #: the one place a stray control character could otherwise produce a raw
@@ -1696,14 +1686,14 @@ def _unknown_value_ranges(
     """Every `(element name, action index, reason)` whose `ValueRange`
     is `"unknown"` across every handled element -- parse-level success
     (the element itself is `handled`, not `unhandled`) says nothing about
-    whether its *value range* was determined, and that gap was
-    previously silent: a reader had to grep the rendered TOML by hand to
-    find out how many controls this run could not place a settable value
-    on. Deliberately not fatal (see the module docstring's "Fails
-    closed, at two levels" -- a value-range unknown already fails closed
-    at the `ValueRange` level, so refusing to write the whole registry
-    over it would be a second, redundant refusal) -- loud instead:
-    `main` prints every one and a count in the summary line."""
+    whether its *value range* was determined; without this, a reader would
+    have to grep the rendered TOML by hand to find out how many controls
+    this run could not place a settable value on. Deliberately not fatal
+    (see the module docstring's "Fails closed, at two levels" -- a
+    value-range unknown already fails closed at the `ValueRange` level, so
+    refusing to write the whole registry over it would be a second,
+    redundant refusal) -- loud instead: `main` prints every one and a
+    count in the summary line."""
     found: list[tuple[str, int, str]] = []
     for name in sorted(handled):
         for i, vr in enumerate(handled[name].value_ranges):

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Export DCS-authoritative control features for the chart-fit acceptance
-gate (`plans/hq-chart-layers/plan.md` Stage 2c). Read-only against the
+gate. Read-only against the
 installed DCS tree and, optionally, an already-built region store --
 nothing here writes into either.
 
@@ -20,12 +20,11 @@ Four feature kinds, three of them optional:
 - **`road_junction`** -- only if `--sqlite` names a built region store
   (`world-model/src/store`) that holds `kind="junction"` rows
   (`roadnet.junctions`). Silently empty otherwise -- a missing store is
-  not an error, per the plan's "if one is given".
+  not an error.
 - **`runway_end`** -- only if `--runway-probe-output` names a
-  `runway_probe.lua` output file (Stage 2a); not implemented yet, since
-  no live-mission run of that probe has happened as of this tool's first
-  use (2a recon, "Unresolved") -- a path that does not parse is reported,
-  never guessed at.
+  `runway_probe.lua` output file; not implemented yet, since that probe's
+  output format is unconfirmed by a live-mission run -- a path that does
+  not parse is reported, never guessed at.
 
 Output is the same point-record JSON shape `raster-chart-viewer/tools/
 fit_chart.py` reads and writes (`id`, `kind`, `label`, `xz`, `xz_source`,

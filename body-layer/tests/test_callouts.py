@@ -1,26 +1,24 @@
-"""Tests for `belief.callouts` -- `plans/callout-scheduling/plan.md`.
+"""Tests for `belief.callouts` -- callout scheduling.
 
-Slice A (the scheduler): occupancy blocks speech, an expired candidate is
-dropped unspoken and unacknowledged, a vanished contact's candidate is
-skipped in favour of the next one, and the urgent path resets occupancy.
+The scheduler: occupancy blocks speech, an expired candidate is dropped
+unspoken and unacknowledged, a vanished contact's candidate is skipped in
+favour of the next one, and the urgent path resets occupancy.
 
-Slice B (aggregation): `group_candidates`/`render_group_report` collapse
+Aggregation: `group_candidates`/`render_group_report` collapse
 same-`(unit type word, range word)` reports within a clock span, a mixed
 type never merges, `"very close"` never merges with a kilometre range, a
 group never manufactures an exact count, and the whole pipeline is
 replay-deterministic.
 
 **The headline test, `test_2c_transcript_fixture_renders_three_lines_not_
-seven`, is the fixture the plan asks to be constructed and actually run** --
-it reproduces the shape of the 2026-09-21 cones 2C sortie transcript quoted
-in the plan (three close infantry detections, a BTR-70 identification, two
-more infantry detections, a truck identification) with events staggered
-over real sim time the way a sortie actually produces them (not bunched at
-one instant -- see this test's own docstring for why that distinction
-matters), and asserts 7 candidate events collapse to exactly 3 spoken
-lines -- 4 before `plans/group-cohesion-admission-gate/plan.md` (`BL-B58`,
-BL-12 Stage 3.5); see this test's own docstring for why that count
-dropped, read off a run rather than predicted."""
+seven`,** reproduces the shape of a real sortie transcript (three close
+infantry detections, a BTR-70 identification, two more infantry
+detections, a truck identification) with events staggered over real sim
+time the way a sortie actually produces them (not bunched at one instant
+-- see this test's own docstring for why that distinction matters), and
+asserts 7 candidate events collapse to far fewer spoken lines; see that
+test's own docstring for the exact count, read off a run rather than
+predicted."""
 
 from __future__ import annotations
 
@@ -155,11 +153,10 @@ def _enrichment_context(monkeypatch: pytest.MonkeyPatch) -> EnrichmentContext:
         "project_terrain_aware",
         lambda conn, theatre, observer, bearing, rng, *, max_iterations: observer,
     )
-    # `terrain_divide_qualifier` (`plans/terrain-feature-probing/plan.md`
-    # Revision 3) queries `store.reader.features_in_bbox` directly rather
-    # than through `describe_position` -- `_FAKE_CONN` has no `feature_
-    # bbox` table, so stub the divide count to 0 (no divides crossed), same
-    # as a flat/featureless store would answer.
+    # `terrain_divide_qualifier` queries `store.reader.features_in_bbox`
+    # directly rather than through `describe_position` -- `_FAKE_CONN` has
+    # no `feature_bbox` table, so stub the divide count to 0 (no divides
+    # crossed), same as a flat/featureless store would answer.
     monkeypatch.setattr(
         enrichment_module,
         "divides_between",
@@ -269,8 +266,7 @@ def test_callout_priority_ranks_newer_event_above_older_at_same_range() -> None:
 def test_callout_priority_firing_seen_outranks_an_ordinary_priority_attention_event() -> (
     None
 ):
-    """`plans/emitter-visibility/plan.md` Stage B, finding 2 -- a
-    `CONTACT_FIRING_SEEN` candidate must not be buried behind even the
+    """A `CONTACT_FIRING_SEEN` candidate must not be buried behind even the
     highest *ordinary* attention rank, because its urgency is independent
     of `-attention_rank` entirely (its own `threat_band` already sorts
     ahead of `_DEFAULT_THREAT_BAND` before attention is ever consulted)."""
@@ -348,7 +344,7 @@ def test_callout_priority_firing_not_targeting_still_outranks_default_band() -> 
     )
 
 
-# --- report_priority (plans/voice-command-completeness/plan.md) ------------
+# --- report_priority ---------------------------------------------------------
 
 
 def test_report_priority_ranks_priority_attention_above_watch_above_normal() -> None:
@@ -388,7 +384,7 @@ def test_report_priority_no_relative_now_sorts_last() -> None:
     assert report_priority(enriched) < report_priority(unenriched)
 
 
-# --- group_facts (plans/voice-command-completeness/plan.md Stage 2) --------
+# --- group_facts -------------------------------------------------------------
 
 
 def test_group_facts_chains_same_bucket_members_by_clock() -> None:
@@ -482,7 +478,7 @@ def test_expired_candidate_is_never_spoken_and_never_acknowledged() -> None:
     past_deadline = CALLOUT_MAX_AGE_S + 1.0
     assert scheduler.tick(store, now_sim=past_deadline) == []
     # Expired, not spoken -- but a future brain's `poll_events` must still
-    # see it (plan Decision 2: "body acks only what body said").
+    # see it ("body acks only what body said").
     assert len(store.unacknowledged_events) == 1
     # Re-ticking must not re-attempt it forever, and must still not speak it.
     assert scheduler.tick(store, now_sim=past_deadline + 1.0) == []
@@ -521,12 +517,11 @@ def test_vanished_contacts_candidate_is_skipped_and_the_next_is_taken(
     # `ownship_at_observation`, which both observations share (bearing 0,
     # range 1000 m, ownship at the origin), so OBS_A and OBS_B actually
     # fold to the *same* fused position (0 m apart). That coincidence is
-    # harmless for `plans/contact-report-flood/plan.md` Stage 1's merge-
-    # echo suppression too, despite being spatially plausibly-same: both
-    # are founded in the *same* poll (`t_sim=0.0`), and that check only
-    # ever compares against a *strictly earlier-founded* contact
-    # (`other.first_seen_sim < this_contact.first_seen_sim`), so neither
-    # suppresses the other here.
+    # harmless for merge-echo suppression too, despite being spatially
+    # plausibly-same: both are founded in the *same* poll (`t_sim=0.0`),
+    # and that check only ever compares against a *strictly
+    # earlier-founded* contact (`other.first_seen_sim <
+    # this_contact.first_seen_sim`), so neither suppresses the other here.
     store._groups._groups = {}
     vanished_id = store.contacts[0].id
     live_id = store.contacts[1].id
@@ -563,8 +558,7 @@ def test_vanished_contacts_candidate_is_skipped_and_the_next_is_taken(
     assert live_id not in {e.contact_id for e in store.unacknowledged_events}
 
 
-# --- Merge-echo CONTACT_DETECTED suppression (plans/contact-report-flood/
-# plan.md Stage 1-2) -----------------------------------------------------
+# --- Merge-echo CONTACT_DETECTED suppression ---------------------------------
 
 
 def _br_observation(
@@ -603,7 +597,7 @@ def _br_observation(
 
 
 def test_merge_echo_refounding_near_a_live_contact_is_not_spoken() -> None:
-    """The mechanism `debug.md`'s live trace found: two already-separate,
+    """The merge-echo mechanism a live trace showed: two already-separate,
     already-identified contacts (A, B) are founded and both speak, then a
     third, ambiguous founding (C) appears between them -- `ContactStore.
     ingest`'s own anti-guessing rule (`test_two_ambiguous_candidates_
@@ -616,11 +610,10 @@ def test_merge_echo_refounding_near_a_live_contact_is_not_spoken() -> None:
     is suppressed because a live, plausibly-same contact (A or B) already
     exists -- one spoken line is permanently lost here, not retried
     (`_render_event` returning `None` adds the event to `_consumed`
-    immediately, the same one-shot treatment the pre-existing vanished-
-    candidate/duplicate-signature cases already get), collapsing what
-    would otherwise be 3 spoken lines for one patch of ground down to 2 --
-    the plan's own "at most 2, not 6" bound for the live six-vehicle
-    shape."""
+    immediately, the same one-shot treatment the vanished-candidate/
+    duplicate-signature cases get), collapsing what would otherwise be 3
+    spoken lines for one patch of ground down to 2 -- "at most 2, not 6"
+    for the live six-vehicle shape."""
     store = ContactStore()
     scheduler = CalloutScheduler()
     spoken: list[str] = []
@@ -664,12 +657,11 @@ def test_merge_echo_refounding_near_a_live_contact_is_not_spoken() -> None:
 def test_group_of_already_reported_and_merge_echo_suppressed_members_is_silent() -> (
     None
 ):
-    """`plans/redundant-group-disclosure/plan.md`'s own worked case, built
-    directly on the merge-echo fixture above: A already spoke its own
-    `CONTACT_DETECTED` individually, and C's own founding was merge-echo-
-    suppressed against A (the test above). If a `Group` later persists A
-    and C together -- a real shape, since C is believed to be the same
-    real thing continuity already abandoned -- the group's first
+    """Built directly on the merge-echo fixture above: A already spoke its
+    own `CONTACT_DETECTED` individually, and C's own founding was
+    merge-echo-suppressed against A (the test above). If a `Group` later
+    persists A and C together -- a real shape, since C is believed to be
+    the same real thing continuity already abandoned -- the group's first
     disclosure must say nothing: both members' content already reached
     the pilot, A directly and C via the contact its announcement was
     suppressed in favour of (`CalloutScheduler._already_reported_member_
@@ -681,20 +673,18 @@ def test_group_of_already_reported_and_merge_echo_suppressed_members_is_silent()
     cohere naturally; the taxonomy under test does not care how a group
     came to exist, only what it currently contains.
 
-    **BL-12 Stage 1 note**: the injected `Group` below is given
-    `last_observed_sim=6.0`, matching `_last_reconciled_sim` at injection
-    time (the last real `store.tick(now_sim=6.0)` call above -- `poll()`
-    never calls `store.tick()`, so `GroupStore.reconcile` never runs again
-    after the direct injection). Stage 1 made `.groups` mean *currently
-    observed*, filtered on exactly this field; without it the injected
-    group would be invisible to `CalloutScheduler.tick`'s group-disclosure
-    loop (`for belief_group in store.groups:`) and the suppression check
-    this test is named for would never run at all -- true in an earlier
-    version of this fixture, caught by review (`plans/
-    group-contact-identity/review.md`, Stage 1 required fix 1) via mutation
-    of `_already_reported_member_ids`. Setting the field keeps the group
-    reachable by the real production path, and the final assertion reads
-    `store.groups` accordingly."""
+    The injected `Group` below is given `last_observed_sim=6.0`, matching
+    `_last_reconciled_sim` at injection time (the last real
+    `store.tick(now_sim=6.0)` call above -- `poll()` never calls
+    `store.tick()`, so `GroupStore.reconcile` never runs again after the
+    direct injection). `.groups` means *currently observed*, filtered on
+    exactly this field; without it the injected group would be invisible
+    to `CalloutScheduler.tick`'s group-disclosure loop (`for belief_group
+    in store.groups:`) and the suppression check this test is named for
+    would never run at all (mutating `_already_reported_member_ids` would
+    not fail it). Setting the field keeps the group reachable by the real
+    production path, and the final assertion reads `store.groups`
+    accordingly."""
     from belief.groups import Group
 
     store = ContactStore()
@@ -742,20 +732,17 @@ def test_group_of_already_reported_and_merge_echo_suppressed_members_is_silent()
 
 
 def test_simultaneously_founded_mutually_close_contacts_both_speak() -> None:
-    """The real regression `plans/contact-report-flood/implementation.md`
-    found against the live sortie-1004 snapshot: debug.md's own named
-    six-vehicle cluster has four contacts (`CONTACT_3/4/5/7`) founded in
-    the *exact same poll*, and they are pairwise `contacts_plausibly_same`
-    of each other (confirmed against their real recorded believed
-    positions). Without the `other.first_seen_sim < this_contact.
-    first_seen_sim` condition in `_render_event`, every one of them sees
-    the others as live peers the instant all four exist, and all four
-    mutually suppress -- zero spoken lines for the whole cluster, directly
-    verified against this module's own `CalloutScheduler` in that
-    investigation. With the condition, a same-poll peer never suppresses
-    another: both contacts here speak, even though they are mutually
-    plausibly-same by the same gate the ambiguous-founding test above
-    uses (range 1000/1500, 500 m apart -- well inside the ~900 m gate)."""
+    """A live sortie's six-vehicle cluster has four contacts founded in the
+    *exact same poll*, and they are pairwise `contacts_plausibly_same` of
+    each other (confirmed against their real recorded believed positions).
+    Without the `other.first_seen_sim < this_contact.first_seen_sim`
+    condition in `_render_event`, every one of them sees the others as
+    live peers the instant all four exist, and all four mutually suppress
+    -- zero spoken lines for the whole cluster. With the condition, a
+    same-poll peer never suppresses another: both contacts here speak,
+    even though they are mutually plausibly-same by the same gate the
+    ambiguous-founding test above uses (range 1000/1500, 500 m apart --
+    well inside the ~900 m gate)."""
     store = ContactStore()
     scheduler = CalloutScheduler()
     spoken: list[str] = []
@@ -889,11 +876,11 @@ def test_contact_reacquired_is_never_suppressed_by_a_nearby_contact() -> None:
 
 
 def test_contact_relocated_is_suppressed_when_reacquired_speaks_same_tick() -> None:
-    """Stage 3b: "Suppress RELOCATED when REACQUIRED is spoken in the
-    same tick" -- a merge that reacquires a lost contact already states
-    its place (`CONTACT_REACQUIRED`'s own positional-callout text), so a
-    pending `CONTACT_RELOCATED` for that same contact must not also be
-    spoken, on this tick or any later one.
+    """Rule "suppress RELOCATED when REACQUIRED is spoken in the same tick"
+    -- a merge that reacquires a lost contact already states its place
+    (`CONTACT_REACQUIRED`'s own positional-callout text), so a pending
+    `CONTACT_RELOCATED` for that same contact must not also be spoken, on
+    this tick or any later one.
 
     A's own `CONTACT_DETECTED` is deliberately never spoken here (no
     initial `scheduler.tick()` call) -- speaking it would cache its
@@ -984,7 +971,7 @@ def test_urgent_call_resets_occupancy_even_mid_routine_line() -> None:
     assert console.scheduler.busy_until_sim >= 5.0
 
 
-# --- note_reply (plans/voice-command-completeness/plan.md Decision 2) ------
+# --- note_reply ---------------------------------------------------------------
 
 
 def test_note_reply_extends_occupancy_past_the_reply_duration() -> None:
@@ -1042,12 +1029,12 @@ def test_group_never_speaks_an_exact_count_unless_every_member_is_attended_and_e
 def test_2c_transcript_fixture_renders_three_lines_not_seven(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Reproduces the shape of the plan's quoted 2026-09-21 cones 2C sortie
-    transcript: three infantry detections clustered at 12/1 o'clock and
-    0.5 km, a BTR-70 identification at 1 o'clock and very close, two more
-    infantry detections at 2 o'clock and very close, and a truck
-    identification at 12 o'clock and very close -- seven lines in the real
-    sortie, collapsed here to four.
+    """Reproduces the shape of a real sortie transcript: three infantry
+    detections clustered at 12/1 o'clock and 0.5 km, a BTR-70
+    identification at 1 o'clock and very close, two more infantry
+    detections at 2 o'clock and very close, and a truck identification at
+    12 o'clock and very close -- seven lines in the real sortie, collapsed
+    here to four.
 
     **Events are staggered over ~18s of sim time, not bunched at one
     instant.** A real sortie produces detections as Petrovich actually
@@ -1055,121 +1042,47 @@ def test_2c_transcript_fixture_renders_three_lines_not_seven(
     counted from *its own* arrival -- polled here every second, the way
     `body.py`'s poll loop actually calls `drain_events`.
 
-    **Rewritten a second time for `BL-B48` / BL-12 Stage 0a
-    (2026-10-11) -- line 3 changed and line 4 is new. Read off a run, not
-    predicted.** The previous rewrite (for `plans/group-cohesion-redesign/
-    plan.md`'s infantry `EAGER` release, user-confirmed 2026-10-01: "the
-    infantry pair now merges") recorded a result wider than that sentence:
-    with `_pair_backstop_m` dropping the absolute backstop whenever
-    *either* member was infantry, single-link chaining let an unbounded
-    infantry edge bridge two *non*-infantry members that could not clear
-    the ordinary backstop themselves, so the first three infantry, the
-    BTR-70 and the truck became **one five-member group** and spoke as
-    *"BTR-70 and truck, in 1 o'clock group."*
+    **The grouping, read off a run, not predicted.** The seven detections
+    resolve into one three-infantry group, `CONTACT_1`/`CONTACT_2`/
+    `CONTACT_3` (the 12/1-o'clock trio). An unbounded infantry edge needs
+    **both** members `EAGER`, so mixed infantry/armour and infantry/truck
+    edges are bounded and cannot bridge a non-infantry member in.
 
-    That bridging is `BL-B48`, and Stage 0a requires **both** members
-    `EAGER`. The mixed infantry/armour and infantry/truck edges are now
-    bounded, so no bridge exists, and the fixture's seven detections
-    resolve into **two infantry-only pairs** instead of one five-member
-    group (dumped from the run): `CONTACT_1`/`CONTACT_3`, the two
-    12-o'clock infantry at 0.5 km, and `CONTACT_6`/`CONTACT_7`, the two
-    2-o'clock infantry from t=12. `CONTACT_2` -- the 1-o'clock infantry
-    individually announced as line 1 -- joins neither: infantry-infantry
-    pairs still have no absolute backstop, so its exclusion is the
-    *relative* test's doing, not Stage 0a's.
+    At t=12 the 2-o'clock pair's own gate candidates are not only each
+    other. The trio has not been re-observed since t=0 (`CONTACT_2` not at
+    all), so by t=12 their covariance has inflated for 12s of elapsed time
+    on top of this fixture's undeclared-uncertainty fallback
+    (`_FALLBACK_UNCERTAINTY_RADIUS_M`, 300m on both sides of the gate) --
+    wide enough that OBS_5 and OBS_6 (2 o'clock, 300m -- several hundred
+    metres from the trio) still pass the spatial+class gate against all
+    three. All three are group members, so OBS_5 folds onto the nearest
+    of them (`CONTACT_2`), OBS_6 onto the nearest of what remains
+    (`CONTACT_1`) -- never founding new contacts at all: undercount
+    replacing overcount, an accepted failure mode (user's choice), here
+    reached because the fixture's wide fallback gate plus 12s of
+    no-reobservation inflation reaches this far, which a declared, tighter
+    uncertainty would not.
 
-    The spoken total is still four lines, and the still-four is the point
-    of this test rather than an incidental: it is the group *content* that
-    changed, not the flood control. Measured timings, one line per
-    detection window: t=0, t=4, t=9, t=14. The 2-o'clock pair (founded
-    t=12) says nothing inside the polling window; that is recorded as
-    observed and no mechanism is claimed for it here.
+    That fold also moves `CONTACT_1`'s fused position toward the 2-o'clock
+    percepts (`fold_position` is a real weighted fuse, not a no-op). The
+    group admission gate carries `CONTACT_1`'s `fold_displacement_m` (a
+    219m single-tick drift) into the `CONTACT_1`-`CONTACT_4` pairwise test
+    as an inflation term. That pair's raw gap (82.2m) already clears the
+    88.0m infantry/BTR-70 backstop on its own, so only the inflated test
+    excludes the edge: `CONTACT_4` (BTR-70) is not dragged into the
+    infantry group by position drift and stays ungrouped, the same outcome
+    `GROUP_REPORTING_MIN_MEMBERS` gives any contact with no cohering
+    neighbour. Silence beats placing a BTR-70 in an infantry group it is
+    not in (user's rule).
 
-    **Unaffected by `plans/contact-report-flood/plan.md` Stage 1's
-    `CONTACT_DETECTED` merge-echo suppression (confirmed by running this
-    fixture, not guessed).** The first three infantry are founded in the
-    *same* poll (`t_sim=0.0`, one `ingest()` call), and the suppression
-    check only ever compares against a *strictly earlier-founded* contact
-    (`other.first_seen_sim < this_contact.first_seen_sim`) -- a same-poll
-    peer is a simultaneous, independent sighting, never a merge-echo of an
-    abandoned identity, so it is excluded from the check by design (see
-    that check's own comment for why real sortie data forced this
-    exclusion). This fixture's four lines come out exactly as before.
-    Confirmed by actually running this fixture against the implementation,
-    not predicted from the mechanism alone. This test pins the real,
-    current behaviour.
-
-    **The `plans/redundant-group-disclosure/plan.md` (2026-10-05) note
-    that used to close this docstring described the five-member group's
-    line and no longer applies to anything this fixture renders.** It
-    recorded that the group's first disclosure stopped speaking the full
-    roster -- *"Three infantry, BTR-70 and truck, 1 o'clock, very
-    close."* -- and named only what was new relative to line 1, because
-    one member (`CONTACT_2`) had already been announced individually.
-    That five-member group was the `BL-B48` bridge, so the behaviour is
-    still live in `render_group_disclosure` but is no longer exercised
-    here. `tests/test_speech.py` is where that renderer's
-    already-reported rule is pinned directly.
-
-    **Rewritten a third time for BL-12 Stage 3 (2026-10-12) -- line 4
-    changed again, and the group membership assertion below changed with
-    it. Not in `plans/group-contact-identity/plan.md`'s own named
-    rewrite list (`test_contacts.py:132`/`:183`, the merge-echo fixture)
-    -- found by running the full suite after Stage 3 landed, not
-    predicted, and read off a run rather than guessed, same posture as
-    every earlier rewrite of this fixture.**
-
-    The mechanism: at t=12 the 2-o'clock pair's own gate candidates are
-    no longer only each other. `CONTACT_1`/`CONTACT_2`/`CONTACT_3` have
-    not been re-observed since t=0 (`CONTACT_2` not at all), so by t=12
-    their covariance has inflated for 12s of elapsed time on top of this
-    fixture's undeclared-uncertainty fallback (`_FALLBACK_UNCERTAINTY_
-    RADIUS_M`, 300m on both sides of the gate) -- wide enough that OBS_5
-    and OBS_6 (2 o'clock, 300m -- several hundred metres from the 12/1
-    o'clock trio) still pass the spatial+class gate against all three.
-    All three are `GROUP_1` members, so Stage 3 branch 2 fires: OBS_5
-    folds onto the nearest of them (`CONTACT_2`), OBS_6 onto the nearest
-    of what remains (`CONTACT_1`) -- never founding `CONTACT_6`/
-    `CONTACT_7` at all. This is `plans/group-contact-identity/plan.md`
-    Stage 3's accepted failure mode 2 (undercount replaces overcount,
-    confirmed by the user, Q5) firing on a *different* real cluster than
-    the one the plan's own rationale measured (16m median real spacing)
-    -- the fixture's wide fallback gate plus 12s of no-reobservation
-    inflation reaches this far, which a declared, tighter uncertainty
-    would not have. Flagged for the user rather than silently accepted:
-    the fold then **also** moves `CONTACT_1`/`CONTACT_2`'s fused
-    positions toward the 2-o'clock percepts (`fold_position` is a real
-    weighted fuse, not a no-op), which pulls the next `tick()`'s cluster
-    boundary wide enough to absorb `CONTACT_4` (BTR-70) too -- a unit
-    that was never itself an ambiguous candidate. The three named failure
-    modes in the plan's Stage 3 section (within-group record swapping,
-    undercount, false group continuity) do not individually describe
-    this specific second-order path (an accepted within-group fold
-    dragging an *unrelated, previously un-grouped* contact into the
-    cluster via position drift); this test now pins the measured result
-    as a record of that path, not as an endorsement that it needs no
-    further look.
-
-    **Rewritten a fourth time for BL-12 Stage 3.5 (2026-10-12) -- line 4
-    is gone, and the group membership assertion drops `CONTACT_4`. This is
-    the fix for the exact path the third rewrite flagged, not a new
-    finding: `BL-B58`'s admission gate (`plans/
-    group-cohesion-admission-gate/plan.md`) now carries `CONTACT_1`'s
-    `fold_displacement_m` (the 219m single-tick drift the third rewrite's
-    paragraph above describes) into the `CONTACT_1`-`CONTACT_4` pairwise
-    test as an inflation term. That pair's raw gap (82.2m) already clears
-    the 88.0m infantry/BTR-70 backstop on its own -- the no-op the plan's
-    §1 measures directly on this fixture's own geometry -- so only the
-    inflated test excludes the edge. `CONTACT_4` is not evicted from
-    anywhere (it was never a member before this tick) and no new group is
-    founded; it is simply ungrouped, the same outcome `GROUP_REPORTING_
-    MIN_MEMBERS` already gives any contact with no cohering neighbour.
-    Read off a run, not predicted, same posture as every earlier rewrite:
-    the spoken total drops from four lines to three, and `GROUP_1` is the
-    three-infantry cluster Stage 0a alone would have produced from the
-    12/1-o'clock trio. A quieter Petrovich here is the intended outcome,
-    per the user's decision 3 on `BL-B58` -- silence beats placing a
-    BTR-70 in an infantry group it is not in."""
+    **Merge-echo suppression does not affect this fixture.** The first
+    three infantry are founded in the *same* poll (`t_sim=0.0`, one
+    `ingest()` call), and the suppression check only ever compares against
+    a *strictly earlier-founded* contact (`other.first_seen_sim <
+    this_contact.first_seen_sim`) -- a same-poll peer is a simultaneous,
+    independent sighting, never a merge-echo of an abandoned identity.
+    `tests/test_speech.py` pins the group disclosure's already-reported
+    rule directly."""
     store = ContactStore()
     enrichment = _enrichment_context(monkeypatch)
     scheduler = CalloutScheduler()
@@ -1331,51 +1244,44 @@ def test_2c_transcript_fixture_renders_three_lines_not_seven(
     for t in (12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0):
         poll(t)
 
-    # Range bands (user, 2026-12-06): every report says a band word, not a
-    # figure. The shorter lines leave the scheduler room for the 12-o'clock
-    # infantry pair's own disclosure inside this polling window -- a real
-    # pair, reported once, not a repeat.
+    # Range bands (user's rule): every report says a band word, not a
+    # figure. The 12-o'clock infantry group's disclosure names only the
+    # pair not already announced individually (line 1) -- a real pair,
+    # reported once, not a repeat.
     assert spoken == [
         "infantry, 1 o'clock, close.",
         "Pair of infantry, 12 o'clock, close.",
         "armor 1 o'clock, very close is BTR-70.",
         "unit 12 o'clock, very close is truck.",
     ]
-    # The grouping itself, asserted beside the sentences: Stage 3.5's
-    # admission gate (see this test's own docstring, fourth rewrite) now
-    # excludes `CONTACT_4` (the BTR-70) from `GROUP_1` -- its own gap to
-    # the pre-existing cluster already clears `_pair_backstop_m`, but the
-    # link only closed because Stage 3's fold rewrote `CONTACT_1`'s fused
-    # position, and `CONTACT_1`'s `fold_displacement_m` budget now makes
-    # that admission fail. `GROUP_1` stays the three-infantry cluster
-    # Stage 0a alone would have produced from the 12/1-o'clock trio;
-    # `CONTACT_4` is ungrouped (ordinary, individually reported, ineligible
-    # to speak here only because its own `CONTACT_DETECTED` is already
-    # past `CALLOUT_MAX_AGE_S` before polling starts -- this test's own
-    # earlier paragraph).
+    # The grouping itself, asserted beside the sentences: the admission
+    # gate (see this test's own docstring) excludes `CONTACT_4` (the
+    # BTR-70) from the group -- its own gap to the cluster already clears
+    # `_pair_backstop_m`, but `CONTACT_1`'s `fold_displacement_m` budget
+    # makes that admission fail. The group stays the three-infantry
+    # cluster from the 12/1-o'clock trio; `CONTACT_4` is ungrouped
+    # (ordinary, individually reported, ineligible to speak here only
+    # because its own `CONTACT_DETECTED` is already past `CALLOUT_MAX_AGE_S`
+    # before polling starts).
     assert sorted(sorted(g.member_contact_ids) for g in store.groups) == [
         ["CONTACT_1", "CONTACT_2", "CONTACT_3"],
     ]
 
 
 def test_bounded_fold_displacement_incident_2_neither_absorbs_nor_evicts() -> None:
-    """`plans/bounded-fold-displacement/plan.md` §2a/§2d -- incident 2
-    (`plans/group-cohesion-admission-gate/plan.md` §2a's own probe 2
-    geometry, three infantry in a ~95 m knot at 1,000 m plus a
-    continuously-observed ZSU-23-4 195 m away, the infantry unobserved for
-    20 s before two fresh percepts fold on) under the real,
-    now-built-in `ambiguous_fold` bound, with **no monkeypatching** -- the
-    plan's probes installed this mechanism externally; here it is the
-    merged one.
+    """A three-infantry knot (~95 m) at 1,000 m plus a continuously-observed
+    ZSU-23-4 195 m away, the infantry unobserved for 20 s before two fresh
+    percepts fold on -- under the built-in `ambiguous_fold` bound, with
+    **no monkeypatching**.
 
-    Before this plan: the fold's own 132.7 m single-tick displacement both
-    **absorbed** the ZSU (`CONTACT_4`) into the group and **evicted**
-    `CONTACT_2`, the no-longer-reachable [[BL-B58]]/[[BL-B59]] pair. Under
-    the bound (`plausible_speed_mps(OP_INFANTRY)=2.0 m/s * 20s elapsed =
-    40.0 m`), the fold's own displacement drops to 40.0 m and **neither
-    happens**: the roster stays the three original infantry, no air
-    defence is asserted, and the ZSU's own contact never merges with
-    anyone across 20 ticks of continuous re-observation."""
+    An unbounded fold's 132.7 m single-tick displacement would both
+    **absorb** the ZSU (`CONTACT_4`) into the group and **evict**
+    `CONTACT_2`. Under the bound
+    (`plausible_speed_mps(OP_INFANTRY)=2.0 m/s * 20s elapsed = 40.0 m`),
+    the fold's own displacement drops to 40.0 m and **neither happens**:
+    the roster stays the three original infantry, no air defence is
+    asserted, and the ZSU's own contact never merges with anyone across
+    20 ticks of continuous re-observation."""
     store = ContactStore()
 
     def ingest_and_tick(observations: list[Observation], t_sim: float) -> None:
@@ -1484,15 +1390,16 @@ def test_bounded_fold_displacement_incident_2_neither_absorbs_nor_evicts() -> No
 
 def test_replay_is_deterministic() -> None:
     """Replaying the same recorded event script twice produces a
-    byte-identical sequence of spoken lines -- the analogue of BL-9's
+    byte-identical sequence of spoken lines -- the analogue of
     `test_trace_sink_does_not_perturb_the_observation_contact_or_event_
-    streams`, and the direct check on this plan's central claim: every
+    streams`, and the direct check on the scheduler's central claim: every
     piece of `CalloutScheduler` state is a sim-time float or an id set
-    derived from events, never wall clock, so nothing here can vary between
-    two runs of the same script. No `EnrichmentContext` is used (so no
-    monkeypatching is needed for a plain determinism check) -- grouping
-    degrades to "no grouping" without one (documented, accepted), which
-    does not weaken this test's claim about scheduling order/occupancy."""
+    derived from events, never wall clock, so nothing here can vary
+    between two runs of the same script. No `EnrichmentContext` is used
+    (so no monkeypatching is needed for a plain determinism check) --
+    grouping degrades to "no grouping" without one (documented, accepted),
+    which does not weaken this test's claim about scheduling
+    order/occupancy."""
 
     def run_script() -> list[str]:
         store = ContactStore()
@@ -1531,8 +1438,7 @@ def test_replay_is_deterministic() -> None:
     assert first_run != []
 
 
-# --- watched-only speech: CONTACT_MOTION_CHANGED (plans/watch-reporting/
-# plan.md Stage 1) -----------------------------------------------------------
+# --- watched-only speech: CONTACT_MOTION_CHANGED -----------------------------
 
 
 def _store_with_a_founded_contact_that_then_starts_moving() -> tuple[ContactStore, str]:
@@ -1591,10 +1497,9 @@ def _store_with_a_moving_scanned_contact() -> tuple[ContactStore, str]:
     """`_store_with_a_moving_watched_contact`'s sibling, but attention comes
     from a `tools.scan_area`-registered `AttentionArea` covering the
     contact's position instead of a direct `set_attention(..., "watch")`
-    mark -- `plans/scan-is-not-watch/debug.md`'s regression guard. A scan is
-    an instruction to look, not a deliberate watch: a contact merely caught
-    inside a scanned area must not enter the watched-only reporting family
-    (`belief.callouts._WATCHED_ONLY_KINDS`)."""
+    mark. A scan is an instruction to look, not a deliberate watch: a
+    contact merely caught inside a scanned area must not enter the
+    watched-only reporting family (`belief.callouts._WATCHED_ONLY_KINDS`)."""
     store, contact_id = _store_with_a_founded_contact_that_then_starts_moving()
     tasks = TaskStore()
     # `_observation`'s default `bearing_deg=0.0`/`range_m=1000.0` (not its
@@ -1613,11 +1518,11 @@ def _store_with_a_moving_scanned_contact() -> tuple[ContactStore, str]:
 
 
 def test_scanned_but_unwatched_contact_never_speaks_a_motion_change() -> None:
-    """`plans/scan-is-not-watch/debug.md`: a scanned area confers only
-    `"normal"` attention (`tools.scan_area`), never `"watch"` -- a contact
-    caught inside one must not speak a `CONTACT_MOTION_CHANGED` callout any
-    more than a never-marked contact would (`test_unwatched_contact_never_
-    speaks_a_motion_change` above)."""
+    """A scanned area confers only `"normal"` attention
+    (`tools.scan_area`), never `"watch"` -- a contact caught inside one must
+    not speak a `CONTACT_MOTION_CHANGED` callout any more than a
+    never-marked contact would (`test_unwatched_contact_never_speaks_a_
+    motion_change` above)."""
     store, _ = _store_with_a_moving_scanned_contact()
     motion_event = next(e for e in store.events if e.kind == CONTACT_MOTION_CHANGED)
     assert motion_event in store.unacknowledged_events
@@ -1651,8 +1556,8 @@ def test_watched_contact_speaks_a_motion_change() -> None:
 
 
 def test_watching_after_the_event_fired_still_speaks_it() -> None:
-    """Decision 1: motion is gated at the speech layer, so attention
-    changing *after* the event still does the right thing."""
+    """Motion is gated at the speech layer, so attention changing *after*
+    the event still does the right thing."""
     store, contact_id = _store_with_a_founded_contact_that_then_starts_moving()
     _start_moving(store, t_sim=1.0)
     # Watched only now, after the motion event already fired.
@@ -1664,15 +1569,15 @@ def test_watching_after_the_event_fired_still_speaks_it() -> None:
 
 
 def test_watched_contact_motion_stays_silent_while_out_of_sight() -> None:
-    """`plans/scan-is-not-watch/debug.md` Defect 2: `CONTACT_MOTION_CHANGED`
-    can only ever be derived from a fresh naked-eye percept (`belief.motion.
-    fold_motion` runs only from `Contact.record` during `ingest`, never from
-    `ContactStore.tick` alone -- see that module's own docstring). Ticking a
-    genuinely watched contact forward with no further observations, well
-    past the point its certainty has decayed to `"lost"`, must never
-    manufacture a second motion event: nothing here changed `Contact.
-    motion.state`, so there is nothing new to compare against, and the one
-    real event already spoken stays the only one in the log."""
+    """`CONTACT_MOTION_CHANGED` can only ever be derived from a fresh
+    naked-eye percept (`belief.motion.fold_motion` runs only from
+    `Contact.record` during `ingest`, never from `ContactStore.tick` alone
+    -- see that module's own docstring). Ticking a genuinely watched
+    contact forward with no further observations, well past the point its
+    certainty has decayed to `"lost"`, must never manufacture a second
+    motion event: nothing here changed `Contact.motion.state`, so there is
+    nothing new to compare against, and the one real event already spoken
+    stays the only one in the log."""
     store, _ = _store_with_a_moving_watched_contact()
     scheduler = CalloutScheduler()
     spoken = scheduler.tick(store, now_sim=1.0)
@@ -1687,13 +1592,12 @@ def test_watched_contact_motion_stays_silent_while_out_of_sight() -> None:
 
 def test_watch_report_min_gap_suppresses_a_second_watched_only_callout() -> None:
     """`WATCH_REPORT_MIN_GAP_S` -- a callout about a contact whose
-    `_last_spoken_sim` entry is still within the gap is lost, not deferred
-    (Decision 3). Exercised directly against the scheduler's own bookkeeping
+    `_last_spoken_sim` entry is still within the gap is lost, not
+    deferred. Exercised directly against the scheduler's own bookkeeping
     (`EVENT_COOLDOWN_S`, at 15s, already spaces two real same-kind events
     further apart than `WATCH_REPORT_MIN_GAP_S`'s own 8s, so a natural
-    two-event scenario can never actually land inside this gap in this
-    single-kind stage -- see this milestone's own Decision 3 on why the gap
-    only starts to bind once multiple watched-only kinds exist)."""
+    same-kind two-event scenario can never land inside this gap -- the gap
+    binds across different watched-only kinds)."""
     store, contact_id = _store_with_a_moving_watched_contact()
     motion_event = next(e for e in store.events if e.kind == CONTACT_MOTION_CHANGED)
     scheduler = CalloutScheduler()
@@ -1720,8 +1624,7 @@ def test_watch_report_min_gap_allows_a_callout_once_it_elapses() -> None:
     assert scheduler.tick(store, now_sim=past_gap) == ["BMP-2, moving."]
 
 
-# --- watched-only speech: CONTACT_RANGE_CROSSED (plans/watch-reporting/
-# plan.md Stage 2) ------------------------------------------------------
+# --- watched-only speech: CONTACT_RANGE_CROSSED ------------------------------
 
 
 def test_watched_contact_speaks_a_range_crossing() -> None:
@@ -1748,26 +1651,26 @@ def test_watched_contact_speaks_a_range_crossing() -> None:
 
     scheduler = CalloutScheduler()
     spoken = scheduler.tick(store, now_sim=1.0)
-    # "Getting closer": close -> very close (bands, 2026-12-06) (Decision 3 REVISED, 2026-09-25).
-    # Before that revision this asserted the bare "BMP-2.", which was also
-    # exactly what a fresh CONTACT_DETECTED rendered -- so this test could
-    # not have told the two apart. It can now.
+    # "Getting closer": close -> very close (range bands). The bare
+    # "BMP-2." is exactly what a fresh CONTACT_DETECTED renders, so the
+    # direction word is what tells the two apart.
     assert spoken == ["Getting closer, BMP-2."]
 
 
 def test_scanned_but_unwatched_contact_never_speaks_a_range_crossing() -> None:
-    """`plans/scan-is-not-watch/debug.md`'s regression guard, applied to
-    `CONTACT_RANGE_CROSSED`: identical geometry to `test_watched_contact_
-    speaks_a_range_crossing` above (its `dwp_x`/`dwp_z` are enrichment-only
-    -- `belief.percept.percept_of` strips `derived_world_position`, so the
-    contact's actual `last_position` comes from the observation's `bearing_
-    deg`/`range_m` against `ownship_at_observation`, i.e. `_observation`'s
-    defaults, ~`(1000.0, 0.0)`), but attention comes from `tools.scan_area`
-    instead of a direct watch mark. Unlike `CONTACT_MOTION_CHANGED`,
-    `CONTACT_RANGE_CROSSED` is gated (and its own bookkeeping kept) at
-    *emission* (`ContactStore.tick`'s sixth block, `belief.events.
-    CONTACT_RANGE_CROSSED`'s own docstring) -- an unwatched contact never
-    gets the event appended to the log at all, not merely left unspoken."""
+    """The scan-is-not-watch guard, applied to `CONTACT_RANGE_CROSSED`:
+    identical geometry to `test_watched_contact_speaks_a_range_crossing`
+    above (its `dwp_x`/`dwp_z` are enrichment-only -- `belief.percept.
+    percept_of` strips the derived world position, so the contact's
+    actual `last_position` comes from the observation's `bearing_deg`/
+    `range_m` against `ownship_at_observation`, i.e. `_observation`'s
+    defaults, ~`(1000.0, 0.0)`), but attention comes from
+    `tools.scan_area` instead of a direct watch mark. Unlike
+    `CONTACT_MOTION_CHANGED`, `CONTACT_RANGE_CROSSED` is gated (and its own
+    bookkeeping kept) at *emission* (`ContactStore.tick`'s sixth block,
+    `belief.events.CONTACT_RANGE_CROSSED`'s own docstring) -- an unwatched
+    contact never gets the event appended to the log at all, not merely
+    left unspoken."""
     store = ContactStore()
     store.ingest(
         [
@@ -1807,17 +1710,16 @@ def test_scanned_but_unwatched_contact_never_speaks_a_range_crossing() -> None:
     assert scheduler.tick(store, now_sim=1.0) == []
 
 
-# --- attack-run target suppression (plans/attack-run/plan.md Decision 5,
-# Stage 5) ---------------------------------------------------------------
+# --- attack-run target suppression -------------------------------------------
 
 
 def test_attack_run_target_never_speaks_a_range_crossing() -> None:
-    """Decision 5 -- the exact fixture `test_watched_contact_speaks_a_
-    range_crossing` uses (a `"priority"`-attention contact crossing a
-    kilometre mark, which an attack-run target's selection raises it to),
-    but with the contact named as the current attack-run target: the
-    range countdown §1 struck must not come back through the `_WATCHED_
-    ONLY_KINDS` back door."""
+    """The exact fixture `test_watched_contact_speaks_a_range_crossing`
+    uses (a `"priority"`-attention contact crossing a kilometre mark, which
+    an attack-run target's selection raises it to), but with the contact
+    named as the current attack-run target: the attack run has no range
+    countdown, and it must not come back through the
+    `_WATCHED_ONLY_KINDS` back door."""
     store = ContactStore()
     store.ingest(
         [
@@ -1850,7 +1752,7 @@ def test_attack_run_suppression_is_narrow_to_the_one_contact_id() -> None:
     """The gate names one contact id, not every `"priority"`-attention
     contact -- a second, genuinely watched/prioritised contact's own
     range crossing must still speak. "An attack run must not blind the
-    intercom to a SAM" (Decision 5's own words)."""
+    intercom to a SAM"."""
     store = ContactStore()
     store.ingest(
         [
@@ -1882,8 +1784,7 @@ def test_attack_run_suppression_is_narrow_to_the_one_contact_id() -> None:
     assert spoken == ["Getting closer, BMP-2."]
 
 
-# --- watched-only speech: CONTACT_ENGAGEMENT_CHANGED (plans/watch-reporting/
-# plan.md Stage 4) -----------------------------------------------------
+# --- watched-only speech: CONTACT_ENGAGEMENT_CHANGED -------------------------
 
 
 def _founded_far_threat_contact() -> tuple[ContactStore, str]:
@@ -1896,8 +1797,8 @@ def _founded_far_threat_contact() -> tuple[ContactStore, str]:
     drained/cooled down, leaving only `CONTACT_ENGAGEMENT_CHANGED` live
     for the caller's own scheduler at the final, close tick (t=2) --
     avoiding the watched-only-kind collision `_store_with_a_founded_
-    contact_that_then_starts_moving` (Stage 1) exists to avoid, extended
-    to a *second* colliding kind here."""
+    contact_that_then_starts_moving` exists to avoid, extended to a
+    *second* colliding kind here."""
     store = ContactStore()
     store.ingest(
         [
@@ -1952,7 +1853,7 @@ def test_unwatched_contact_never_speaks_an_engagement_change() -> None:
     assert scheduler.tick(store, now_sim=0.0) == []
 
 
-# --- Stage 1 (plans/group-reporting/plan.md): per-contact disclosure gating -
+# --- per-contact disclosure gating -------------------------------------------
 
 
 def test_reacquired_with_unchanged_render_is_suppressed() -> None:
@@ -1997,25 +1898,19 @@ def test_reacquired_with_changed_render_is_still_spoken() -> None:
     `class`), so the rendered line differs from the one already spoken --
     the signature gate must not suppress genuinely new information. (The
     refinement also fires its own `CONTACT_CLASSIFICATION_CHANGED` event
-    in the same tick -- that kind is untouched by Stage 1's gate, and is
-    exactly the "changed" case this test needs: it is never the
-    byte-identical repeat Stage 1 exists to suppress.)
+    in the same tick -- that kind is untouched by the signature gate, and
+    is exactly the "changed" case this test needs: it is never the
+    byte-identical repeat the gate exists to suppress.)
 
-    **Tie-break note, Stage 4:** both events land in `callout_priority`'s
-    tuple with an identical tie (same contact, same `t_sim`, no
-    enrichment so `range_m` is `math.inf` for both) -- which one speaks
-    first is decided by Python's stable sort over `store.
-    unacknowledged_events`'s own emission order, `CONTACT_REACQUIRED` then
-    `CONTACT_CLASSIFICATION_CHANGED` (`ContactStore.tick`'s own
-    "lifecycle -> classification" order). Before Stage 4, `group_
-    candidates` incidentally reordered `CONTACT_CLASSIFICATION_CHANGED`
-    ahead of everything else (its always-singleton carve-out was computed
-    into a `singles` list appended to `groups` *before* the grouped
-    remainder), so it used to win this same tie -- an artifact of that
-    now-retired function's construction order, never a designed priority
-    rule (nothing in `callout_priority`'s tuple encodes "prefer
-    classification changes"). This test now pins the natural, un-reordered
-    tie instead."""
+    **Tie-break note:** both events land in `callout_priority`'s tuple with
+    an identical tie (same contact, same `t_sim`, no enrichment so
+    `range_m` is `math.inf` for both) -- which one speaks first is decided
+    by Python's stable sort over `store.unacknowledged_events`'s own
+    emission order, `CONTACT_REACQUIRED` then
+    `CONTACT_CLASSIFICATION_CHANGED` (`ContactStore.tick`'s own "lifecycle
+    -> classification" order). Nothing in `callout_priority`'s tuple
+    encodes "prefer classification changes"; this test pins the natural,
+    un-reordered tie."""
     store = ContactStore()
     scheduler = CalloutScheduler()
 
@@ -2046,11 +1941,11 @@ def test_reacquired_with_changed_render_is_still_spoken() -> None:
 
     # The CONTACT_CLASSIFICATION_CHANGED event is still live (only one
     # thing is spoken per `tick()` call, and occupancy from the line just
-    # spoken must clear first) -- untouched by Stage 1's signature gate
-    # (that gate only ever sees `CONTACT_DETECTED`/`CONTACT_REACQUIRED`),
-    # so it speaks on its own next turn regardless of what the reacquired
-    # line above already said. Still well within `CALLOUT_MAX_AGE_S` of
-    # the event's own `t_sim` (`lost_at + 1.0`).
+    # spoken must clear first) -- untouched by the signature gate (that
+    # gate only ever sees `CONTACT_DETECTED`/`CONTACT_REACQUIRED`), so it
+    # speaks on its own next turn regardless of what the reacquired line
+    # above already said. Still well within `CALLOUT_MAX_AGE_S` of the
+    # event's own `t_sim` (`lost_at + 1.0`).
     third_line = scheduler.tick(store, now_sim=lost_at + 4.6)
     assert third_line == ["unit is truck."]
 
@@ -2077,7 +1972,7 @@ def test_first_detection_is_never_suppressed() -> None:
     assert scheduler.tick(store, now_sim=0.0) == ["truck."]
 
 
-# --- Slice C: group disclosure wiring (plans/group-reporting/plan.md Stage 4) -
+# --- group disclosure wiring -------------------------------------------------
 
 
 def _cohering_group(
@@ -2154,9 +2049,9 @@ def test_group_priority_uses_the_highest_attention_rank_and_nearest_range() -> N
 def test_fresh_cohering_trio_speaks_one_group_line_and_acknowledges_all_members() -> (
     None
 ):
-    """§4's test list, first bullet: a fresh cluster's first tick speaks
-    one group line, not three detections; all three members' `CONTACT_
-    DETECTED` events end up acknowledged afterward."""
+    """A fresh cluster's first tick speaks one group line, not three
+    detections; all three members' `CONTACT_DETECTED` events end up
+    acknowledged afterward."""
     store = ContactStore()
     _cohering_group(store)
     scheduler = CalloutScheduler()
@@ -2168,7 +2063,7 @@ def test_fresh_cohering_trio_speaks_one_group_line_and_acknowledges_all_members(
 
 
 def test_grouped_contacts_own_classification_changed_still_speaks_on_its_own() -> None:
-    """§1's "deliberately untouched" carve-out: a grouped contact's
+    """The "deliberately untouched" carve-out: a grouped contact's
     `CONTACT_CLASSIFICATION_CHANGED` still fires and speaks on its own tick,
     even while grouped -- only `CONTACT_DETECTED`/`CONTACT_REACQUIRED` are
     gated on group membership.
@@ -2208,20 +2103,20 @@ def test_grouped_contacts_own_classification_changed_still_speaks_on_its_own() -
     # event are live candidates this tick (the group's composition changing
     # is exactly what a refined member is expected to do, per `belief.
     # groups`' own docstring); which one wins *this* tick's priority
-    # contest is not a Stage 4 guarantee (both tuples tie on every key but
-    # recency, and that tie is an artefact of timing, not a rule) -- what
-    # this test pins is that the classification event is never dropped for
-    # being grouped: across two ticks (enough sim time for whichever wins
-    # the first to clear its own speaking budget), both lines are
-    # eventually heard.
+    # contest is not guaranteed (both tuples tie on every key but recency,
+    # and that tie is an artefact of timing, not a rule) -- what this test
+    # pins is that the classification event is never dropped for being
+    # grouped: across two ticks (enough sim time for whichever wins the
+    # first to clear its own speaking budget), both lines are eventually
+    # heard.
     spoken = scheduler.tick(store, now_sim=2.0) + scheduler.tick(store, now_sim=8.0)
     assert "unit is truck." in spoken
     assert store.unacknowledged_events == []
 
 
 def test_progressive_disclosure_silent_until_composition_changes() -> None:
-    """§4's fifth bullet: after a group's line is spoken once, an
-    unchanged tick stays silent; a composition change re-triggers it."""
+    """After a group's line is spoken once, an unchanged tick stays silent;
+    a composition change re-triggers it."""
     store = ContactStore()
     _cohering_group(store)
     scheduler = CalloutScheduler()
@@ -2258,23 +2153,20 @@ def test_progressive_disclosure_silent_until_composition_changes() -> None:
 def test_opening_range_alone_does_not_re_speak_the_group(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """2026-10-01 sortie defect, `plans/group-undermerging/debug.md`'s
-    second finding -- the user's own words, flying away from an
-    already-fully-reported group: *"while it probably is caused by
-    distance changing, that's still constant reports that add no value...
-    repeating the whole group composition every time adds noise."* Six
-    real spoken lines from that sortie were byte-identical except for the
-    range clause, re-triggered roughly every 500 m of opening range.
+    """User, flying away from an already-fully-reported group: *"while it
+    probably is caused by distance changing, that's still constant reports
+    that add no value... repeating the whole group composition every time
+    adds noise."* Lines byte-identical except for the range clause,
+    re-triggered roughly every 500 m of opening range, are the defect.
 
     Reproduced here by moving *ownship* (not the contacts) between calls
     -- the fixture's faked `project_terrain_aware` always returns its
     `observer` argument unchanged, so a contact's own fused position does
-    not move the rendered range under this fake (confirmed directly: see
-    `plans/group-undermerging/debug.md`); `relative_geometry`'s live
-    ownship term is the one lever that does. Composition does not change
-    at all. A pre-fix scheduler re-speaks the identical composition with
-    a new range clause every time ownship opens enough to cross a range
-    bucket; the fix must stay silent."""
+    not move the rendered range under this fake; `relative_geometry`'s
+    live ownship term is the one lever that does. Composition does not
+    change at all. The scheduler must stay silent rather than re-speak the
+    identical composition with a new range clause every time ownship
+    opens enough to cross a range bucket."""
     near_enrichment = _enrichment_context(monkeypatch)  # also installs the fakes
     store = ContactStore()
     _cohering_group(store)
@@ -2301,9 +2193,9 @@ def test_opening_range_alone_does_not_re_speak_the_group(
 
 
 def test_two_groups_changed_in_the_same_tick_one_speaks_the_other_stays_live() -> None:
-    """§4's sixth bullet: two groups changed in the same tick -- exactly
-    one speaks; the other is still a live candidate next tick (not lost,
-    no expiry -- `belief.groups`' own "groups need no expiry" note)."""
+    """Two groups changed in the same tick -- exactly one speaks; the
+    other is still a live candidate next tick (not lost, no expiry --
+    `belief.groups`' own "groups need no expiry" note)."""
     store = ContactStore()
     _cohering_group(store, n=3, classification_raw="Ural truck")
     _cohering_group(
@@ -2332,8 +2224,7 @@ def test_two_groups_changed_in_the_same_tick_one_speaks_the_other_stays_live() -
     assert signatures.count(None) == 1
 
 
-# --- grouped-contact suppression of the watched-only kinds (performance
-# review 2026-10-05, finding 1) ----------------------------------------------
+# --- grouped-contact suppression of the watched-only kinds -------------------
 
 
 def _watched_cohering_group_that_starts_moving(
@@ -2370,14 +2261,12 @@ def _watched_cohering_group_that_starts_moving(
 def test_a_watched_group_that_starts_moving_speaks_one_line_not_one_per_member() -> (
     None
 ):
-    """Performance review 2026-10-05, finding 1, and the speech-flood twin
-    it names. Before this, watching every member of a group (sortie
-    2026-10-05 Item 3) turned one event stream into N: N co-timed
-    `CONTACT_MOTION_CHANGED` events, each costing two `describe_contact`
-    calls per tick and each re-offered every non-busy tick until spoken or
-    `CALLOUT_MAX_AGE_S`, because `tick` speaks one candidate without
-    consuming the losers. One line for the group, as the `CONTACT_
-    DETECTED`/`CONTACT_REACQUIRED` branch already does for a grouped
+    """Watching every member of a group must not turn one event stream into
+    N: N co-timed `CONTACT_MOTION_CHANGED` events, each costing two
+    `describe_contact` calls per tick and each re-offered every non-busy
+    tick until spoken or `CALLOUT_MAX_AGE_S`, because `tick` speaks one
+    candidate without consuming the losers. One line for the group, as the
+    `CONTACT_DETECTED`/`CONTACT_REACQUIRED` branch does for a grouped
     contact -- the peers are `_consumed`, so they are gone for good rather
     than re-offered next tick."""
     store = ContactStore()
@@ -2464,18 +2353,17 @@ def test_group_callout_member_id_is_none_when_the_group_has_shrunk() -> None:
 
 
 def test_a_watched_peer_still_speaks_when_the_groups_keeper_is_unwatched() -> None:
-    """Review round 2, 2026-10-05, required fix 1. The suppression elects
-    one keeper per group and `_consumed`s the peers; if the keeper is
-    chosen without regard for whether it is itself *watched*, the filter's
-    own not-watched check drops the keeper's event with a bare `continue`
-    while every peer is already consumed -- so **nothing speaks for the
-    group at all**. Going quiet is the worse failure direction here (it is
-    unobservable to the pilot, and "says too little" is one of the ED
-    Petrovich failures this project exists to fix) and strictly worse than
-    the flood the suppression was added to stop.
+    """The suppression elects one keeper per group and `_consumed`s the
+    peers; if the keeper is chosen without regard for whether it is itself
+    *watched*, the filter's own not-watched check drops the keeper's event
+    with a bare `continue` while every peer is already consumed -- so
+    **nothing speaks for the group at all**. Going quiet is the worse
+    failure direction here (it is unobservable to the pilot, and "says too
+    little" is one of the ED Petrovich failures this project exists to
+    fix) and strictly worse than the flood the suppression stops.
 
     Mixed-watched groups are this feature's own accepted design, not a
-    contrived state: Item 3's settled scope is "tag once, static" (see
+    contrived state: watching is "tag once, static" (see
     `test_a_unit_that_joins_the_group_later_is_not_retroactively_watched`)
     while `belief.groups.GroupStore.reconcile` rebuilds `member_contact_
     ids` on every call, so a watched group gains unwatched members as
@@ -2483,8 +2371,8 @@ def test_a_watched_peer_still_speaks_when_the_groups_keeper_is_unwatched() -> No
 
     Leaving `min(member_contact_ids)` unwatched is what makes this test
     bite rather than merely pass: with no threat envelope resolvable for
-    these fixtures the pre-fix keeper election was exactly that `min`, so
-    the unwatched member *is* the member the old code would have kept.
+    these fixtures a watch-blind keeper election would be exactly that
+    `min`, so the unwatched member *is* the member such code would keep.
     Asserted below rather than assumed."""
     store = ContactStore()
     member_ids = _cohering_group(store, n=3, apparent_motion=None)
@@ -2538,9 +2426,9 @@ def test_an_ungrouped_watched_contacts_motion_callout_is_untouched() -> None:
 
 def test_ungrouped_singleton_output_is_byte_identical() -> None:
     """Regression guard: a lone, ungrouped contact's `CONTACT_DETECTED`
-    output is untouched by any of Stage 4's group-membership filtering --
-    exactly `test_first_detection_is_never_suppressed`'s own assertion,
-    repeated here under Slice C's own name for discoverability."""
+    output is untouched by any group-membership filtering -- exactly
+    `test_first_detection_is_never_suppressed`'s own assertion, repeated
+    here under the group-disclosure section for discoverability."""
     store = ContactStore()
     scheduler = CalloutScheduler()
     store.ingest(
@@ -2559,27 +2447,22 @@ def test_ungrouped_singleton_output_is_byte_identical() -> None:
     assert scheduler.tick(store, now_sim=0.0) == ["truck."]
 
 
-# --- `plans/callout-observability-gate/debug.md` -------------------------
+# --- The no-omniscience gate at the *speech* choke point ---------------------
 #
-# The no-omniscience gate at the *speech* choke point. `plans/
-# sortie-2026-09-26-fixes/plan.md` Stage 1 wired the observability gate
-# into `ContactStore.tick`'s fifth and sixth blocks only (`CONTACT_MOTION_
-# CHANGED`, `CONTACT_RANGE_CROSSED`); the 2026-10-05 sortie then spoke 17
+# `ContactStore.tick`'s fifth and sixth blocks (`CONTACT_MOTION_CHANGED`,
+# `CONTACT_RANGE_CROSSED`) are gated at emission; a sortie spoke 17
 # *unprompted* lines about 5/6/7 o'clock -- body azimuths 150/180/150
 # against `_CO_PILOT_MASK.rear_cutoff_deg`'s 130 -- every one of them
 # either a `CONTACT_CLASSIFICATION_CHANGED` line or a group-disclosure
-# line, neither of which passes through either gated block. (20
-# masked-hour lines in all; the other 3 answered a `report` and are the
-# pull path, deliberately not gated -- `plans/post-review-fixes/
-# explore-notes.md` §9.) These tests cover the two newly-gated paths; the
-# three directions this fix must *not* break (grace window, deferral rather
-# than loss, and no-op when `tick` is never given an `ownship`); the
-# bounded-deferral property the gate's *placement* rests on; and the one
-# kind deliberately **exempt** from the gate, `CONTACT_ENGAGEMENT_CHANGED`
-# (`callouts._OBSERVABILITY_EXEMPT_KINDS`, decided in the review loop,
-# 2026-10-06, on the Reviewer's recommendation -- not by the user, and
-# narrowed to the entering transition by that day's security deep
-# analysis).
+# line, neither of which passes through either gated block. (Answers to a
+# `report` are the pull path, deliberately not gated.) These tests cover
+# the two speech-gated paths; the three directions the gate must *not*
+# break (grace window, deferral rather than loss, and no-op when `tick` is
+# never given an `ownship`); the bounded-deferral property the gate's
+# *placement* rests on; and the one kind deliberately **exempt** from the
+# gate, `CONTACT_ENGAGEMENT_CHANGED` (`callouts._OBSERVABILITY_EXEMPT_KINDS`,
+# an engineering decision, not the user's, narrowed to the entering
+# transition).
 #
 # Geometry: `_observation`'s fixed `bearing_deg=0.0`/`range_m=1000.0` put
 # every contact in this file at `(1000.0, 0.0, alt 500.0)`, so ownship at
@@ -2826,8 +2709,8 @@ def _threat_ownship(x: float, heading_true_deg: float, t_sim: float) -> OwnshipS
 
 def test_engagement_change_speaks_about_a_cockpit_masked_bearing() -> None:
     """`_OBSERVABILITY_EXEMPT_KINDS` -- the one kind the gate does not
-    apply to (decided in the review loop, 2026-10-06, not by the user --
-    see that set's own docstring). A watched AAA contact that has
+    apply to (an engineering decision, not the user's -- see that set's
+    own docstring). A watched AAA contact that has
     been astern long enough for `CALLOUT_OBSERVABILITY_GRACE_S` to lapse
     still gets its danger call when ownship enters its firing envelope: an
     engagement change is a threat cue about an already-perceived contact,
@@ -2915,22 +2798,21 @@ def _watched_aaa_store() -> tuple[ContactStore, str]:
 
 
 def test_engagement_change_is_silent_about_leaving_a_masked_envelope() -> None:
-    """Security deep analysis 2026-10-06, Finding 1 -- the exemption is
-    **per-transition**, not per-kind. `_OBSERVABILITY_EXEMPT_KINDS`'
-    admission bar's property (1) is *"the cost of silence is a missed
-    threat cue the pilot needs in order to evade"*, and a *"Safe from
-    ..."* line is not that: nothing is evaded by hearing it. So the
-    `engaged is False` transition is gated like every other kind, while
-    `test_engagement_change_speaks_about_a_cockpit_masked_bearing` above
-    proves the `engaged is True` transition still speaks.
+    """The exemption is **per-transition**, not per-kind.
+    `_OBSERVABILITY_EXEMPT_KINDS`' admission bar's property (1) is *"the
+    cost of silence is a missed threat cue the pilot needs in order to
+    evade"*, and a *"Safe from ..."* line is not that: nothing is evaded by
+    hearing it. So the `engaged is False` transition is gated like every
+    other kind, while `test_engagement_change_speaks_about_a_cockpit_
+    masked_bearing` above proves the `engaged is True` transition still
+    speaks.
 
-    The scenario is the reachable one the review traced, not a contrived
-    state: the danger call is spoken while the contact is astern, the
-    pilot egresses, and range then opens past `ENGAGEMENT_LEAVING_
-    HYSTERESIS` -- at which point a kind-level exemption would volunteer
-    an unprompted classification-and-position line about a contact the
-    cockpit mask says he cannot see, which is the very defect this branch
-    exists to fix."""
+    The scenario is a reachable one, not a contrived state: the danger
+    call is spoken while the contact is astern, the pilot egresses, and
+    range then opens past `ENGAGEMENT_LEAVING_HYSTERESIS` -- at which point
+    a kind-level exemption would volunteer an unprompted
+    classification-and-position line about a contact the cockpit mask says
+    he cannot see, which is the very defect the gate exists to prevent."""
     store, _contact_id = _watched_aaa_store()
     scheduler = CalloutScheduler()
 
@@ -2965,12 +2847,11 @@ def test_engagement_change_is_silent_about_leaving_a_masked_envelope() -> None:
 def test_exempt_line_discloses_only_belief_derived_facts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Security deep analysis 2026-10-06, Finding 3 -- the one *ungated*
-    spontaneous line, rendered the way it renders in flight: through
-    `_contact_report_text` with an `EnrichmentContext`, so it speaks the
-    believed unit type **plus** the believed clock hour **plus** the
-    believed range, not the bare `"Danger, ZU-23-3 Sergey."` the test
-    above pins.
+    """The one *ungated* spontaneous line, rendered the way it renders in
+    flight: through `_contact_report_text` with an `EnrichmentContext`, so
+    it speaks the believed unit type **plus** the believed clock hour
+    **plus** the believed range, not the bare `"Danger, ZU-23-3 Sergey."`
+    the test above pins.
 
     Every one of those facts is belief-derived, which is what makes the
     exemption defensible and what this test exists to keep true:
@@ -3005,10 +2886,9 @@ def test_exempt_line_discloses_only_belief_derived_facts(
 
 
 def test_observability_exemption_set_membership_is_pinned() -> None:
-    """Security deep analysis 2026-10-06, Finding 3's second half. The
-    whole point of a named set over an inline `!=` is that joining it is a
-    deliberate act -- but nothing asserted its contents, so a kind could
-    be added silently. `_TEMPLATED_KINDS` has the opposite failure
+    """The whole point of a named set over an inline `!=` is that joining
+    it is a deliberate act -- so its contents are asserted, and a kind
+    cannot be added silently. `_TEMPLATED_KINDS` has the opposite failure
     direction (adding a kind there *gates* it, which is safe), so only
     this set needs the equality.
 
@@ -3018,8 +2898,7 @@ def test_observability_exemption_set_membership_is_pinned() -> None:
     assert _OBSERVABILITY_EXEMPT_KINDS == frozenset({CONTACT_ENGAGEMENT_CHANGED})
 
 
-# --- `hold_routine` (`[[BL-B67]]` Stage 3, "Silence while the missile   -
-# --- flies") ------------------------------------------------------------
+# --- `hold_routine` (`[[BL-B67]]`, "Silence while the missile flies") -----
 
 
 def test_hold_routine_defers_a_routine_event_and_speaks_it_once_cleared() -> None:
@@ -3027,11 +2906,10 @@ def test_hold_routine_defers_a_routine_event_and_speaks_it_once_cleared() -> Non
     own source, `SOURCE_PETROVICH_DETECTION_ASSOCIATED` -- the hybrid
     channel, per that module's own constant) is neither consumed nor
     spoken while `hold_routine=True`, and speaks the first tick it is
-    `False` again -- this is also the "hybrid-only contact event" case
-    Stage 3's own test list names separately: the hold gates by event
-    *kind*, never by source, so a hybrid-sourced routine candidate is held
-    by exactly the same mechanism as any other, with no special case
-    needed for it."""
+    `False` again -- this is also the "hybrid-only contact event" case:
+    the hold gates by event *kind*, never by source, so a hybrid-sourced
+    routine candidate is held by exactly the same mechanism as any other,
+    with no special case needed for it."""
     store = ContactStore()
     store.ingest(
         [
@@ -3214,9 +3092,9 @@ def test_hold_routine_defers_group_disclosure_too() -> None:
     assert scheduler.tick(store, now_sim=1.0, hold_routine=True) == []
 
 
-# --- `plans/expected-area-look/plan.md` (`BL-B111`) Stage 3a -- the hold --
-# --- check, ahead of `CALLOUT_MAX_AGE_S`; age measured from release; -----
-# --- the merge-echo skip for a believed-distinct pair. -------------------
+# --- Expected-area checks: the hold check, ahead of `CALLOUT_MAX_AGE_S`; ---
+# --- age measured from release; the merge-echo skip for a believed- -------
+# --- distinct pair. --------------------------------------------------------
 
 
 def test_held_callout_is_deferred_past_callout_max_age_s_and_still_speaks_on_release() -> (
@@ -3263,7 +3141,7 @@ def test_held_callout_is_deferred_past_callout_max_age_s_and_still_speaks_on_rel
 
 
 def test_believed_distinct_pair_is_exempt_from_merge_echo_suppression() -> None:
-    """Stage 3a: a pair the store has already told apart
+    """A pair the store has already told apart
     (`ContactStore.record_believed_distinct`, an expected-area check's
     own "different" verdict) must never be silenced as an echo of each
     other again -- without this, `test_merge_echo_refounding_near_a_

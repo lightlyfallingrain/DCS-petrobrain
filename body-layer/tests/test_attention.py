@@ -1,5 +1,5 @@
 """Tests for `belief.attention` -- `AttentionArea`, `area_contains`,
-`effective_attention` (`plans/bl4-attention-events/plan.md`)."""
+`effective_attention`."""
 
 from __future__ import annotations
 
@@ -157,14 +157,13 @@ def test_effective_attention_best_of_multiple_areas() -> None:
     assert area_id == "AREA_STRONG"
 
 
-# -- RelativeSector wedge bounds (plan's "Sector bounds" table) -------------
+# -- RelativeSector wedge bounds ---------------------------------------------
 
 
 def test_relative_sector_wedge_bounds_match_the_plan_table() -> None:
-    # `plans/f10-command-vocabulary/plan.md`'s table, in relative bearing
-    # degrees with 12 o'clock = 0: ahead 11->1 (center 0, half-width 30),
-    # left 9->11 (center -60, half-width 30), right 1->3 (center +60,
-    # half-width 30), full 9->3 (center 0, half-width 90).
+    # In relative bearing degrees with 12 o'clock = 0: ahead 11->1 (center
+    # 0, half-width 30), left 9->11 (center -60, half-width 30), right 1->3
+    # (center +60, half-width 30), full 9->3 (center 0, half-width 90).
     ownship = GeoPosition(x=0.0, z=0.0, alt_m=0.0)
     expected: dict[RelativeSector, tuple[float, float]] = {
         "ahead": (0.0, 30.0),
@@ -210,8 +209,7 @@ def test_project_relative_area_returns_fixed_areas_unchanged() -> None:
     assert projected is area
 
 
-# -- relative_clock_hour projection (Stage 5, plans/
-# voice-command-completeness/plan.md Decision 5) -----------------------------
+# -- relative_clock_hour projection -------------------------------------------
 
 
 def test_project_relative_area_rotates_a_clock_hour_by_heading() -> None:
@@ -234,7 +232,7 @@ def test_project_relative_area_clock_hour_wraps_across_360() -> None:
     assert projected.wedge_deg == (330.0, 15.0)
 
 
-# -- area_wedge_deg precedence (plan D3) -------------------------------------
+# -- area_wedge_deg precedence -----------------------------------------------
 
 
 def test_area_wedge_deg_explicit_wedge_wins_over_sector() -> None:

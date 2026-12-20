@@ -1,5 +1,4 @@
-"""Tests for `belief.ptt_hold.PttHoldGate` (`[[BL-B133]]`,
-`body-layer/ROADMAP/BL-B133.md`).
+"""Tests for `belief.ptt_hold.PttHoldGate`.
 
 Exercised against a real loopback `http.server` instance, mirroring
 `test_aircraft_client.py`'s own pattern -- cheap to spin up and catches
@@ -8,11 +7,11 @@ staleness timing itself is exercised with injected fake clocks
 (`monotonic`/`wall_clock`), never a real `time.sleep`, so these tests are
 deterministic and fast.
 
-`telemetry_received_wall_clock_s` is a required constructor argument
-(review fix 1, `plans/bl-b133-ptt-speech-hold/review.md`) -- every
-construction below supplies one; `_fresh_telemetry` is the default for
-tests that are not themselves exercising feed staleness (a real-time
-`time.time`, so nothing ever looks stale just because a test didn't ask)."""
+`telemetry_received_wall_clock_s` is a required constructor argument --
+every construction below supplies one; `_fresh_telemetry` is the default
+for tests that are not themselves exercising feed staleness (a real-time
+`time.time`, so nothing ever looks stale just because a test didn't
+ask)."""
 
 from __future__ import annotations
 
@@ -35,11 +34,10 @@ def _fresh_telemetry() -> float:
 
 
 def _ptt_body(*, intercom: bool, radio: bool) -> dict[str, object]:
-    # The PTT sample's own `received_wall_clock_s` no longer feeds
-    # staleness (review fix 1 -- that is keyed to the telemetry feed
-    # instead, via the constructor's `telemetry_received_wall_clock_s`),
-    # so this fixture no longer needs to control it; a fixed value is
-    # fine everywhere.
+    # The PTT sample's own `received_wall_clock_s` does not feed staleness
+    # (that is keyed to the telemetry feed instead, via the constructor's
+    # `telemetry_received_wall_clock_s`), so this fixture does not need to
+    # control it; a fixed value is fine everywhere.
     return {
         "t": 123.5,
         "received_wall_clock_s": 123.0,
@@ -134,7 +132,7 @@ def test_intercom_held_reports_held(intercom_held_server: str) -> None:
 
 
 def test_radio_held_reports_held(radio_held_server: str) -> None:
-    """Radio, not just intercom, holds speech too (U1's own 'either')."""
+    """Radio, not just intercom, holds speech too (user: "either")."""
     gate = PttHoldGate(
         AircraftLayerClient(base_url=radio_held_server),
         telemetry_received_wall_clock_s=_fresh_telemetry,
@@ -239,12 +237,11 @@ def _gate_over_sequence(
 
 # -- staleness (held reading stuck past the bound) -------------------------
 #
-# Review fix 1 (`plans/bl-b133-ptt-speech-hold/review.md`): staleness is
-# keyed to the *telemetry* feed's own freshness, not the PTT sample's own
-# timestamp -- `Export.lua` sends `ptt` only on change but telemetry every
-# tick, so only the telemetry feed's age can distinguish "still genuinely
-# held" from "the collector/DCS side died while the cache happened to read
-# held."
+# Staleness is keyed to the *telemetry* feed's own freshness, not the PTT
+# sample's own timestamp -- `Export.lua` sends `ptt` only on change but
+# telemetry every tick, so only the telemetry feed's age can distinguish
+# "still genuinely held" from "the collector/DCS side died while the cache
+# happened to read held."
 
 
 def test_a_long_genuine_hold_with_a_live_telemetry_feed_stays_held() -> None:

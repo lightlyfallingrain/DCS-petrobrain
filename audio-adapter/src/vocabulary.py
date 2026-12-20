@@ -1,42 +1,27 @@
-"""The spoken command vocabulary (`plans/inbound-speech/plan.md` Stage 1).
+"""The spoken command vocabulary (`plans/inbound-speech/plan.md`).
 
-**This file is the primary command vocabulary, not a mirror of the F10
-menu.** It began as a hand-synced duplicate of that menu, and the
-docstrings and tests here said so; the user's direction on 2026-09-19
-inverted the relationship: *"The F10 menu is only a temporary solution.
-Voice is primary. It's alright if F10 menu goes stale, we'll remove it at
-some point."* So the F10 command set is now the derived, legacy thing,
-and this vocabulary is free to grow past it.
+**This file is the primary command vocabulary.** Voice is the only
+command transport; *"Voice is primary"*.
 
-The split below is kept, but only as history rather than an obligation.
-`LEGACY_F10_TOKENS` are the 15 that happened to coincide with the former F10
-menu, and `VOICE_ONLY_TOKENS` are the ones that never existed there.
-**Divergence between the two is expected and is not a bug.** The F10 path
-itself was removed by `BL-B96` (`plans/default-crew-pipeline/plan.md`),
-along with aircraft-layer's `ALLOWED_COMMANDS`/`f10_command_receiver.py`,
-which had hand-synced this same 15-token set with `crew_console.py` and the
-Hook script's F10 menu; the split's *value* here stays unchanged (that
-plan's own Decision) since it costs nothing and the constant is pure
-naming/classification, not a transport dependency. `audio-adapter` must
-stand alone (root `CLAUDE.md`'s module-independence rule -- the
-body-layer<->world-model in-process import is the sole sanctioned
-exception, and this is not it), so it cannot import
+`LEGACY_F10_TOKENS` are the 15 tokens that coincided with the removed F10
+radio menu, and `VOICE_ONLY_TOKENS` are the rest. The split is pure
+naming/classification, not a transport dependency, and **divergence
+between the two is expected and is not a bug**. `audio-adapter` must
+stand alone (module independence), so it cannot import
 `body-layer/src/belief/crew_console.py`'s `_RELATIVE_SCAN_TOKENS`/
 `_BEARING_SCAN_TOKENS` tables directly.
 
-Nothing here is synced automatically. Stage 2's matcher and the body-layer
-command path are where these tokens acquire behaviour; voice is now the
-only transport.
+Nothing here is synced automatically. The matcher and the body-layer
+command path are where these tokens acquire behaviour.
 
-`PHRASES` is this file's own addition, not mirrored from anywhere -- it is
-the recogniser **bias hint list**: the spoken phrasings a constrained
-grammar or prompt (whisper.cpp `--prompt`, and `--grammar` where used)
-should steer
-decoding toward, and the prompt list `tools/stt_bench.py` and the corpus
-recording instructions are built from. Several phrasings per token,
-matching the examples in `plans/inbound-speech/plan.md` Decision 4 --
-deliberately not exhaustive; Stage 1's bench is what will show which
-phrasings this user actually says and which get misheard.
+`PHRASES` is the recogniser **bias hint list**: the spoken phrasings a
+constrained grammar or prompt (whisper.cpp `--prompt`, and `--grammar`
+where used) should steer decoding toward, and the prompt list
+`tools/stt_bench.py` and the corpus recording instructions are built
+from. Several phrasings per token, matching the examples in
+`plans/inbound-speech/plan.md` Decision 4 -- deliberately not exhaustive;
+the bench shows which phrasings this user actually says and which get
+misheard.
 """
 
 from __future__ import annotations
@@ -46,9 +31,9 @@ import re
 import unicodedata
 from collections.abc import Iterable
 
-#: The 15 tokens that also existed in the now-removed F10 radio menu, in
-#: that menu's own order. Kept as a named group for traceability only --
-#: it carries no obligation to match (see this module's docstring).
+#: The 15 tokens that also existed in the removed F10 radio menu, in that
+#: menu's own order. A named group for traceability only -- it carries no
+#: obligation to match (see this module's docstring).
 LEGACY_F10_TOKENS: tuple[str, ...] = (
     "scan_ahead",
     "scan_left",
@@ -70,12 +55,11 @@ LEGACY_F10_TOKENS: tuple[str, ...] = (
 )
 
 #: Clock positions worth recognising: 8 through 4 the short way round,
-#: i.e. the forward hemisphere. Deliberately not all twelve (user
-#: direction, 2026-09-19). The reason is not recording time but the
-#: project's own no-omniscience rule: Petrovich cannot see behind the
-#: aircraft, so "report six o'clock" names a direction he has nothing to
-#: report about. A command whose only honest answer is "I can't see
-#: there" is not worth teaching a recogniser.
+#: i.e. the forward hemisphere. Deliberately not all twelve. The reason is
+#: not recording time but the project's own no-omniscience rule: Petrovich
+#: cannot see behind the aircraft, so "report six o'clock" names a
+#: direction he has nothing to report about. A command whose only honest
+#: answer is "I can't see there" is not worth teaching a recogniser.
 FORWARD_CLOCK_POSITIONS: tuple[int, ...] = (8, 9, 10, 11, 12, 1, 2, 3, 4)
 
 #: Spoken number words for `FORWARD_CLOCK_POSITIONS`, since a recogniser
@@ -97,25 +81,18 @@ _CLOCK_WORDS: dict[int, str] = {
 #: rather than parsed as a slot because a closed grammar has to list what it
 #: admits. Unit- and group-named targets ("report the tanks") are
 #: deliberately absent: that target set is open, so it cannot be enumerated
-#: into a grammar, and it belongs to free speech once the brain layer exists.
-#: Commands with no F10 equivalent -- the first vocabulary this project
-#: added for voice on its own terms rather than by transcribing a menu.
-#: `scan_clock_<p>` -- the ownship-relative o'clock scan family (`plans/
-#: voice-command-completeness/plan.md` Stage 5, user direction 2026-09-23:
-#: *"'scan 1 o'clock' directs scan at a narrow sector that is own ship
-#: relative. That is needed."*). Own-ship-relative direction today is only
-#: `scan_ahead`/`scan_left`/`scan_right`/`scan_full` -- `left` alone spans
-#: three o'clock hours (11, 10, 9), a 90-degree wedge, and there was no way
-#: to say "just there" relative to the nose. Same nine forward hours as
-#: `report_clock_*`, for the identical no-omniscience reason (`FORWARD_
-#: CLOCK_POSITIONS`'s own comment).
+#: into a grammar, and it belongs to free speech for the brain layer.
+#: `scan_clock_<p>` -- the ownship-relative o'clock scan family
+#: (`plans/voice-command-completeness/plan.md`: *"'scan 1 o'clock' directs
+#: scan at a narrow sector that is own ship relative. That is needed."*).
+#: `left` alone spans three o'clock hours (11, 10, 9), a 90-degree wedge;
+#: this says "just there" relative to the nose. Same nine forward hours as
+#: `report_clock_*`, for the identical no-omniscience reason
+#: (`FORWARD_CLOCK_POSITIONS`'s own comment).
 #:
-#: **Unbenched, like every token added here**: nine tokens with no
-#: recordings in this corpus, the same cost that kept `cancel_scan`/
-#: `cancel_watch` off voice until 2026-09-23 (see those tokens' own
-#: comment below) -- cheapest to add when the corpus is next re-recorded,
-#: not free today. Their recognition accuracy on this user's voice is
-#: unmeasured as of this stage.
+#: **Unbenched**: nine tokens with no recordings in this corpus -- cheapest
+#: to add when the corpus is next re-recorded. Their recognition accuracy
+#: on this user's voice is unmeasured.
 _SCAN_CLOCK_TOKENS: tuple[str, ...] = tuple(
     f"scan_clock_{p}" for p in FORWARD_CLOCK_POSITIONS
 )
@@ -125,16 +102,15 @@ VOICE_ONLY_TOKENS: tuple[str, ...] = (
         "report_all",
         "stop_talking",
         "say_again",
-        # `[[BL-B168]]` -- "group <N>", the answer to Petrovich's
+        # "group <N>", the answer to Petrovich's
         # "Which one? Group 1, ..." target question; valid only while that
         # question is open (body-layer's `_pending_target_choice`).
         "choose_group",
         # Absolute silence until the next dispatched command (`plans/
-        # silence-command/implementation.md`, user direction 2026-10-04) --
-        # body-layer's `handle_command` already dispatches this token; it
-        # has no F10 button. No `follow`/`watch_nearest`-style synonym
-        # pairing: this is its own command, not an alternate verb for an
-        # existing one.
+        # silence-command/implementation.md`) -- body-layer's
+        # `handle_command` dispatches this token. No `follow`/
+        # `watch_nearest`-style synonym pairing: this is its own command,
+        # not an alternate verb for an existing one.
         "silence",
         "scan_bearing_deg",
         "report_bearing_deg",
@@ -148,42 +124,36 @@ VOICE_ONLY_TOKENS: tuple[str, ...] = (
         # hundreds, far past what a closed grammar can list.
         "follow",
         # `report|describe [<what>] [<where>] [<how far>]` -- the slotted
-        # crew query (`plans/crew-query-path/plan.md` Decision A, user
-        # decision 12 of `plans/post-review-fixes/explore-notes.md`), the
-        # same shape `follow` above already has and for the same reason:
+        # crew query (`plans/crew-query-path/plan.md` Decision A), the
+        # same shape `follow` above has and for the same reason:
         # 9 clock hours x 8 cardinals x 3 relative x 3 bands x 7
         # descriptors is in the thousands, far past what a closed grammar
         # can list. `descriptor`/`clock` reuse `parse_descriptor`/
-        # `parse_clock` verbatim; `sector`/`relative`/`band` get the three
-        # parsers added below.
+        # `parse_clock` verbatim; `sector`/`relative`/`band` have their
+        # own parsers below.
         #
         # **The legacy `report_all`/`report_clock_*`/`report_bearing_*`/
-        # `report_bearing_deg` tokens stay**, and four separate consumers
-        # are why. **Not `LEGACY_F10_TOKENS`** -- the plan's Decision A
-        # said so and this comment inherited it, but that tuple holds the
-        # scan/watch/cancel tokens and has never held a `report_*` one,
-        # so the legacy report families are not reachable from the F10
-        # menu at all. What does reach them: `TOKENS` membership, which
-        # is what the STT bench corpus iterates to print its record-these
-        # prompts (`tools/stt_bench.py`'s `_print_prompts`); body-layer's
-        # `_CLOCK_REPORT_TOKENS`/`_BEARING_REPORT_TOKENS` dispatch tables
-        # and its `DISPATCHED_COMMAND_TOKENS` pinned test; the brain's
-        # structured replies (`belief/brain_reply.py`); and the
-        # typed-console path (`belief/voice_commands.py`). Retiring them
-        # is a separate job. A zero-slot `"report"`/`"describe"` still
+        # `report_bearing_deg` tokens stay**, because four consumers reach
+        # them: `TOKENS` membership, which is what the STT bench corpus
+        # iterates to print its record-these prompts (`tools/stt_bench.py`'s
+        # `_print_prompts`); body-layer's `_CLOCK_REPORT_TOKENS`/
+        # `_BEARING_REPORT_TOKENS` dispatch tables and its
+        # `DISPATCHED_COMMAND_TOKENS` pinned test; the brain's structured
+        # replies (`belief/brain_reply.py`); and the typed-console path
+        # (`belief/voice_commands.py`). A zero-slot `"report"`/`"describe"`
         # falls through to `report_all` through the ordinary phrase table.
         "report",
         # `select|set target <what> <where>` / `drop target` (`plans/
-        # attack-run/plan.md` Decision 14, BL-14 Stage 1) -- `select_
-        # target` carries the same five slots `report` above does
-        # (`descriptor`/`clock`/`sector`/`relative`/`band`), parsed, never
-        # enumerated, for the identical combinatorial reason. `drop_target`
-        # is a plain, slot-free phrase matched by the ordinary phrase
-        # table, like `cancel_watch`.
+        # attack-run/plan.md` Decision 14) -- `select_target` carries the
+        # same five slots `report` above does (`descriptor`/`clock`/
+        # `sector`/`relative`/`band`), parsed, never enumerated, for the
+        # identical combinatorial reason. `drop_target` is a plain,
+        # slot-free phrase matched by the ordinary phrase table, like
+        # `cancel_watch`.
         "select_target",
         "drop_target",
         # `step [<count>] left/right/near/far` (`plans/attack-run/plan.md`
-        # Decision 6, BL-14 Stage 4) -- `direction`/`count` are parsed
+        # Decision 6) -- `direction`/`count` are parsed
         # slots (`parse_step_direction`/`parse_step_count` below), not
         # enumerated phrases, for the same reason `follow`/`report`'s
         # slots are: 4 directions x several counts is small enough to
@@ -191,150 +161,115 @@ VOICE_ONLY_TOKENS: tuple[str, ...] = (
         # hints only, not the closed set this token accepts.
         "step",
         # `engage [<what> <where>] [guns|rockets|missiles]` /
-        # `attack [<what> <where>]` (Decision 15, BL-14 Stage 5) -- the
-        # same five what/where slots `select_target` parses, plus one new
-        # weapon slot (`parse_weapon` below) that nothing on the body-
-        # layer side reads yet (Decision 15: accepted, not required).
+        # `attack [<what> <where>]` (Decision 15) -- the same five
+        # what/where slots `select_target` parses, plus one weapon slot
+        # (`parse_weapon` below) that nothing on the body-layer side reads
+        # (Decision 15: accepted, not required).
         "engage",
         # `set identification <what> <where> is friendly|enemy|neutral`
-        # (BL-B12 Stage 8, `plans/bl-b12-iff/plan.md`; user, round 1, Q4)
-        # -- the pilot sets a contact's side. The what/where slots are
+        # (`plans/bl-b12-iff/plan.md`) -- the pilot sets a contact's side. The what/where slots are
         # `follow`'s (`descriptor`/`clock`/`referent`), the verdict is
         # `parse_identification` below; parsed, never enumerated.
         "set_identification",
         # `disengage` / `stop attack` / `abort` (Decision 2) -- a plain,
         # slot-free phrase, like `drop_target`.
         "disengage",
-        # `observ on` / `observ off` (`BL-B64` Stage 2, direction §6:
-        # "OBSERV ON only on pilot command") -- plain, slot-free phrases,
-        # the same posture `drop_target`/`disengage` already have. There
-        # is no F10 equivalent (user direction: "OK to skip F10 menu
-        # command" on the merge blocking this pair in), so both are
-        # `VOICE_ONLY_TOKENS` rather than `LEGACY_F10_TOKENS` members by
-        # construction, not by omission.
+        # `observ on` / `observ off` (direction: "OBSERV ON only on pilot
+        # command") -- plain, slot-free phrases, the same posture
+        # `drop_target`/`disengage` have; `VOICE_ONLY_TOKENS`.
         #
         # **Deliberately NOT added to `belief.voice_commands.CANCEL_TOKENS`**
         # -- that set raises the floor a transcript's confidence must
         # clear before it is *acted on*, which lowers the odds of exactly
-        # the thing the attack-run sortie feedback (§2, the reason this
-        # pair must ship before merge) calls out: Petrovich not stopping
-        # the sight when told to. `cancel_task`/`silence`/`drop_target`
-        # are in that set because a *false act* destroys standing state a
-        # misfire cannot cheaply undo; a false act on `observ_off` costs
-        # nothing worse than re-entering OBSERV, while a *missed* act
-        # (the floor set too high) is the failure that matters here. Both
-        # tokens stay at the ordinary `ACT_FLOOR`.
+        # the failure that matters here: Petrovich not stopping the sight
+        # when told to. `cancel_task`/`silence`/`drop_target` are in that
+        # set because a *false act* destroys standing state a misfire
+        # cannot cheaply undo; a false act on `observ_off` costs nothing
+        # worse than re-entering OBSERV, while a *missed* act (the floor
+        # set too high) is the failure that matters here. Both tokens stay
+        # at the ordinary `ACT_FLOOR`.
         "observ_on",
         "observ_off",
-        # `weapons armed` / `weapons safe` (`BL-B66`, `plans/
-        # 9k113-effectors/plan.md` §4) -- the weapons safety switches bar,
-        # plain slot-free phrases, same posture as `observ_on`/
-        # `observ_off` above. **Deliberately "weapons armed"/"weapons
-        # safe" only** -- user direction 2026-10-21 dropped "weapons
-        # on"/"weapons off" (explore-notes.md point 7 had proposed
-        # "weapons off/safe" as the matching pair; the user's own final
-        # answer was "weapons armed/safe", not that). No F10 menu
-        # equivalent, same reasoning `observ_on`/`observ_off`'s own
-        # comment gives (voice is primary, the F10 vocabulary is the
-        # legacy, non-growing one) -- checked, per the task brief's own
-        # instruction to check.
+        # `weapons armed` / `weapons safe` (`plans/9k113-effectors/plan.md`
+        # §4) -- the weapons safety switches bar, plain slot-free phrases,
+        # same posture as `observ_on`/`observ_off` above. **Deliberately
+        # "weapons armed"/"weapons safe" only** -- the user's own final
+        # wording; "weapons on"/"weapons off" are not admitted.
         #
-        # **Unlike `engage`'s own "attack" rejection above, "weapons" is
-        # added here despite measuring the identical collision** --
+        # **Unlike `engage`'s own "attack" rejection below, "weapons" is
+        # admitted despite measuring the identical collision** --
         # `difflib.SequenceMatcher(None, "tanks", "weapons").ratio() ==
-        # 0.5`, exactly `command_matcher.VERB_FLOOR`, so the reviewer's
-        # own adversarial sentence ("the tanks are on the ridge") now
-        # false-anchors on "weapons" too. The difference from `engage`:
-        # that word had a real substitute (`engage`/`engage target`
-        # already cover the dispatched token); there is no substitute
-        # for "weapons armed"/"weapons safe" -- the user's own exact
-        # words, Decision 3. The phrase-sequence score (`_phrase_match_
-        # ratio`, this module's own docstring on why that is "the real
-        # defence") still rejects the sentence end to end -- `token`
-        # stays `None` -- this only flips the intermediate `verb_anchored`
-        # flag from `False` to `True` on that one adversarial case, which
-        # `test_transcribe_api.py::test_non_command_speech_enqueues_with_
-        # null_token` had to be updated to reflect (one assertion, not the
-        # test's own `token is None` outcome). Flagged for the user/
-        # reviewer rather than silently absorbed.
+        # 0.5`, exactly `command_matcher.VERB_FLOOR`, so the adversarial
+        # sentence "the tanks are on the ridge" false-anchors on "weapons".
+        # The difference from `engage`: that word had a real substitute
+        # (`engage`/`engage target` cover the dispatched token); there is
+        # no substitute for "weapons armed"/"weapons safe" -- the user's
+        # own exact words, Decision 3. The phrase-sequence score
+        # (`_phrase_match_ratio`, "the real defence") still rejects the
+        # sentence end to end -- `token` stays `None` -- this only sets
+        # the intermediate `verb_anchored` flag on that one adversarial
+        # case (`test_transcribe_api.py::test_non_command_speech_enqueues_
+        # with_null_token` pins it).
         "weapons_armed",
         "weapons_safe",
-        # `mark_here`/`mark_target` moved off this table onto Lua rules
-        # (`config/rules/marks.lua`) by `plans/set-mark/plan.md` Stage 5 --
-        # the same migration `turn_heading_relative` already went
-        # through, `[[BL-17]]` Stage 2. `command_matcher._parse_mark_
-        # slots`'s own referent branch ("mark it"/"mark that") still
+        # `mark_here`/`mark_target` are Lua rules (`config/rules/marks.lua`,
+        # `plans/set-mark/plan.md`), not entries here. `command_matcher.
+        # _parse_mark_slots`'s own referent branch ("mark it"/"mark that")
         # returns the bare string `"mark_target"` directly, with no
-        # `TOKENS` membership needed, matching that same precedent.
+        # `TOKENS` membership needed.
         # `radio check` / `good morning|day|evening|night petrovich`
-        # (`[[BL-B81]]`, `plans/radio-check/plan.md`) -- the user's own
-        # stated reason: "if intercom is off, there's no response. This
-        # is an easy check that A) intercom is ON and volume good B) that
-        # Petrobrain is operational." Both are ordinary commands dispatched
-        # through `handle_command` like any other token (body-layer side
-        # already wired, `01a69ec7`); this vocabulary is what makes them
-        # recognisable from speech. `radio_check` is plain and slot-free,
-        # like `drop_target`. `greeting` carries one parsed slot
+        # (`plans/radio-check/plan.md`) -- the user's own stated reason:
+        # "if intercom is off, there's no response. This is an easy check
+        # that A) intercom is ON and volume good B) that Petrobrain is
+        # operational." Both are ordinary commands dispatched through
+        # `handle_command` like any other token. `radio_check` is plain and
+        # slot-free, like `drop_target`. `greeting` carries one parsed slot
         # (`time_of_day`, `TIME_OF_DAY_WORDS` below) -- the pilot's own
         # word is echoed back, not enumerated as four separate tokens, the
-        # same `follow`/`report`-style "parse a slot, don't multiply
-        # tokens" choice this file already makes, even though four values
-        # would fit a closed grammar; it keeps one dispatch token on the
-        # body-layer side rather than four.
+        # same "parse a slot, don't multiply tokens" choice as
+        # `follow`/`report`; it keeps one dispatch token on the body-layer
+        # side rather than four.
         "radio_check",
         "greeting",
-        # Testing aid (2026-11-28): "launch" -> body-layer presses Fire
-        # Shturm for 0.5 s, to test whether the write lands. Unbenched.
+        # Testing aid: "launch" -> body-layer presses Fire Shturm for
+        # 0.5 s, to test whether the write lands. Unbenched.
         "launch",
         # "where is it?" (`plans/attack-run-los/plan.md` F3) -- a plain,
         # slot-free phrase, matching `drop_target`/`disengage`'s own
-        # posture. **Voice only** (Decision 3, user: "voice only") --
-        # like `observ_on`/`observ_off`/`weapons_armed`/`weapons_safe`
-        # above, there is no F10 menu equivalent and body-layer's
-        # `handle_line`/`_handle_utterance` typed-console surface does
-        # not recognise it either (that plan's own Decision 3). The
-        # body-layer side already dispatches this token
-        # (`DISPATCHED_COMMAND_TOKENS`); this entry is what makes it
-        # recognisable from speech. **Unbenched**, like every token
-        # added here without a re-recorded corpus.
+        # posture. **Voice only** (Decision 3) -- body-layer's
+        # `handle_line`/`_handle_utterance` typed-console surface does not
+        # recognise it. **Unbenched**, like every token added without a
+        # re-recorded corpus.
         "where_is_it",
         # `look|sight [<o'clock>|<compass>|<relative>] [<n> km]` / `what is
-        # [at] <where>` (`plans/9k113-scan-procedure/plan-stage2.md`,
-        # BL-B89 Stage 2) -- an explicit request for the 9K113, distinct
-        # from `scan`'s own optic-agnostic sector command (`scan <where>`
-        # keeps choosing eyes/binoculars/9K113 on its own; `look`/`sight`
-        # always means the sight). `clock`/`sector`/`relative`/
-        # `distance_km` are all parsed slots
-        # (`command_matcher.py`'s point-slot branch), never enumerated here
-        # -- the same combinatorial reason `follow`/`report` are slotted.
-        # One token for both the sector form (`relative`) and the bounded
-        # point form (`clock`/compass `sector`), per the plan's "one
-        # token, dispatch on which slot fired."
+        # [at] <where>` (`plans/9k113-scan-procedure/plan-stage2.md`) -- an
+        # explicit request for the 9K113, distinct from `scan`'s own
+        # optic-agnostic sector command (`scan <where>` chooses
+        # eyes/binoculars/9K113 on its own; `look`/`sight` always means the
+        # sight). `clock`/`sector`/`relative`/`distance_km` are all parsed
+        # slots (`command_matcher.py`'s point-slot branch), never enumerated
+        # here -- the same combinatorial reason `follow`/`report` are
+        # slotted. One token for both the sector form (`relative`) and the
+        # bounded point form (`clock`/compass `sector`): "one token,
+        # dispatch on which slot fired."
         "point",
-        # BL-16 mode 2 Stage P2a/P2b's own FLT/HVR goal vocabulary
-        # (`level_flight`/`turn_heading`/`set_speed`/`speed_step`/
-        # `set_altitude`/`altitude_step`/`hold_altitude`/`level_off`, and
-        # the seven HVRT tokens) all moved out of this static vocabulary
-        # in `[[BL-17]]` Stage 4 -- every one is now a rule id
+        # The flight-goal and HVRT commands are rule ids
         # (`config/rules/flight.lua`, `rule_patterns`'s own grammar), not
-        # a `PHRASES` entry; `command_matcher`'s rule branch (D8) matches
-        # them, not the phrase table below (HVRT's seven bare direction
-        # words are a separate, pre-rule exact-match shortcut,
-        # `_HVRT_BARE_WORD_TOKENS` in `command_matcher.py`, unaffected by
-        # this move). Every corresponding `parse_*` slot parser below is
-        # deleted in the same stage.
+        # `PHRASES` entries; `command_matcher`'s rule branch (D8) matches
+        # them. HVRT's seven bare direction words are a separate, pre-rule
+        # exact-match shortcut, `_HVRT_BARE_WORD_TOKENS` in
+        # `command_matcher.py`.
     )
     + tuple(f"report_bearing_{d}" for d in ("n", "ne", "e", "se", "s", "sw", "w", "nw"))
     + tuple(f"report_clock_{p}" for p in FORWARD_CLOCK_POSITIONS)
     + _SCAN_CLOCK_TOKENS
 )
 
-#: Numeric bearings are a **slot, not an enumeration** (user direction,
-#: 2026-09-19: *"'<verb> bearing <south/etc>' is something I'll never
-#: actually say. Just '<verb> south'. On the other hand '<verb> bearing
-#: 320' is entirely possible."*). The compass words keep their bare form
-#: and lose the "bearing" form entirely; degrees arrive as a parsed
-#: number instead.
+#: Numeric bearings are a **slot, not an enumeration** (user: *"'<verb>
+#: bearing <south/etc>' is something I'll never actually say. Just '<verb>
+#: south'. On the other hand '<verb> bearing 320' is entirely
+#: possible."*). The compass words keep their bare form and have no
+#: "bearing" form; degrees arrive as a parsed number instead.
 #:
 #: Spoken digit by digit, always three digits ("bearing three two zero",
 #: "bearing zero zero five"), which is standard readback form and removes
@@ -348,15 +283,13 @@ VOICE_ONLY_TOKENS: tuple[str, ...] = (
 #: without `degrees` so the caller can ask the player to say again rather
 #: than act on a number nobody said. What body-layer's
 #: `belief.crew_console._nearest_sector` then does with a value that *does*
-#: pass this checksum is a separate, later decision: it quantises the
-#: parsed bearing onto the nearest of the eight `Sector` compass buckets
-#: (45-degree wide) before acting, because the user judged "o'clock
-#: direction is enough, no need for x degrees granularity now"
-#: (2026-09-23). Do not read that act-time quantisation back into this
-#: constant, or "restore" 5-degree precision here later under the belief
-#: that it was ever wanted at the acted-on value -- the checksum runs at
-#: recognition time, the quantisation at act time, and neither one implies
-#: anything about the other's resolution.
+#: pass this checksum is a separate decision: it quantises the parsed
+#: bearing onto the nearest of the eight `Sector` compass buckets
+#: (45-degree wide) before acting ("o'clock direction is enough, no need
+#: for x degrees granularity now"). Do not read that act-time quantisation
+#: back into this constant, or "restore" 5-degree precision at the acted-on
+#: value -- the checksum runs at recognition time, the quantisation at act
+#: time, and neither one implies anything about the other's resolution.
 BEARING_RESOLUTION_DEG = 5
 
 #: Every legal bearing: 0, 5, 10 ... 355.
@@ -395,7 +328,7 @@ def bearing_phrase(verb: str, degrees: int) -> str:
 
 
 #: Tokens that route or retract a transmission rather than commanding
-#: anything (user direction, 2026-09-19). They are listed here because the
+#: anything. They are listed here because the
 #: recogniser must hear them and the bench must measure them, but nothing
 #: downstream should ever dispatch them as commands -- see each entry's
 #: phrasing note below, and `plans/inbound-speech/plan.md` for the tiering
@@ -417,18 +350,17 @@ def bearing_phrase(verb: str, degrees: int) -> str:
 #: what forbids acting on anything before the transmission closes, since
 #: the last word can withdraw everything before it. Every decision
 #: therefore happens at PTT release, with no exceptions -- including
-#: `stop_talking`, which an earlier draft had firing mid-stream for
-#: barge-in latency.
+#: `stop_talking`, despite the barge-in latency that costs.
 ROUTING_TOKENS: tuple[str, ...] = ("wake_petrovich", "cancel_nevermind")
 
 #: Every token the recogniser should admit. This, not any subgroup, is
-#: what the grammar, the bench and Stage 2's matcher are built from.
+#: what the grammar, the bench and the matcher are built from.
 TOKENS: tuple[str, ...] = LEGACY_F10_TOKENS + VOICE_ONLY_TOKENS + ROUTING_TOKENS
 
 #: Spoken phrasings per token.
 #:
 #: **Phrasings are what this speaker actually says, not every English way
-#: of saying it** (user direction, 2026-09-19: *"'scan to the right' vs
+#: of saying it** (user: *"'scan to the right' vs
 #: 'scan right' -> 'scan right' only. Or more generally <verb>
 #: <left/right/ahead/etc>/<north/etc> without 'to the'."*). Directional
 #: commands are bare verb plus direction, and filler articles are dropped
@@ -440,15 +372,13 @@ TOKENS: tuple[str, ...] = LEGACY_F10_TOKENS + VOICE_ONLY_TOKENS + ROUTING_TOKENS
 #: costs recording time and widens the error surface while contributing
 #: no recognition coverage at all.
 PHRASES: dict[str, tuple[str, ...]] = {
-    # **`look` is no longer an alias of `scan`** (`plans/
-    # 9k113-scan-procedure/plan-stage2.md`, user direction: *"Let's
-    # reserve 'scan <direction>' for scanning. 'Look' for 9K113 scan."*).
-    # `"look ahead"`/`"look left"`/`"look right"` used to live here;
-    # removed, not left as a second phrasing -- they now resolve to the
-    # `point` token's `relative` slot instead (`command_matcher.py`'s
-    # point-slot branch), which sets `ScanPlan.commanded_sector` through
-    # the identical mechanism these three tokens already drive, just under
-    # a distinct, 9K113-only vocabulary surface.
+    # **`look` is not an alias of `scan`** (`plans/9k113-scan-procedure/
+    # plan-stage2.md`: *"Let's reserve 'scan <direction>' for scanning.
+    # 'Look' for 9K113 scan."*). "look ahead"/"look left"/"look right"
+    # resolve to the `point` token's `relative` slot instead
+    # (`command_matcher.py`'s point-slot branch), which sets
+    # `ScanPlan.commanded_sector` through the same mechanism these three
+    # tokens drive, under a distinct, 9K113-only vocabulary surface.
     "scan_ahead": ("scan ahead",),
     "scan_left": ("scan left",),
     "scan_right": ("scan right",),
@@ -473,15 +403,14 @@ PHRASES: dict[str, tuple[str, ...]] = {
         "follow nearest air defense",
     ),
     "cancel_task": ("cancel task", "cancel"),
-    # Narrow cancels (user, 2026-09-23: *"cancel task <task> should work
-    # cancel <task>"*). They were F10-only when the tokens were added,
-    # because this corpus has no recordings of them and the 99.2% gate was
-    # measured on recordings -- but a menu-only way to say something the
-    # pilot is already saying out loud is the wrong side of that trade.
+    # Narrow cancels (user: *"cancel task <task> should work cancel
+    # <task>"*). This corpus has no recordings of them, so they are
+    # unbenched -- but a menu-only way to say something the pilot is
+    # already saying out loud is the wrong side of that trade.
     #
     # **`"cancel"` alone stays with `cancel_task`.** A bare "cancel" cannot
-    # name which mode it means, and guessing is what the narrow tokens were
-    # introduced to stop; the all-modes reading is the honest one for an
+    # name which mode it means, and guessing is what the narrow tokens
+    # exist to stop; the all-modes reading is the honest one for an
     # unqualified cancel, and its readback names everything it stopped.
     #
     # `"stop scan"`/`"stop watch"` do not collide with the `stop` token:
@@ -496,19 +425,17 @@ PHRASES: dict[str, tuple[str, ...]] = {
     ),
     # Voice-only. `report` carries five phrasings because it is the
     # command most likely to be said casually and differently each time.
-    # "describe"/"describe contacts" added 2026-10-05 (sortie debrief,
-    # `plans/sortie-2026-10-05-refinements/plan.md` Item 2): "describe" is
-    # six letters and phonetically distinct from every existing anchor
-    # verb (`scan`, `watch`, `follow`, `report`, `cancel`, `stop`,
-    # `silence`), unlike bare "quiet" (rejected above) which sat a 0.889
-    # `SequenceMatcher` ratio from the ordinary word "quite" and would
+    # "describe" is six letters and phonetically distinct from every
+    # existing anchor verb (`scan`, `watch`, `follow`, `report`, `cancel`,
+    # `stop`, `silence`), unlike bare "quiet" (rejected below) which sat a
+    # 0.889 `SequenceMatcher` ratio from the ordinary word "quite" and would
     # have falsely anchored on "quite a nice day for flying today".
-    # Measured directly against `command_matcher.match_transcript` with
-    # this phrasing wired in: no collision against any other verb anchor
-    # word, and adversarial sentences ("describe the mission to me",
-    # "describing the situation", "the scribe wrote it down") all come
-    # back `token=None` -- none of them resembles a known phrase's word
-    # sequence, the real defence per that module's docstring.
+    # Measured directly against `command_matcher.match_transcript`: no
+    # collision against any other verb anchor word, and adversarial
+    # sentences ("describe the mission to me", "describing the situation",
+    # "the scribe wrote it down") all come back `token=None` -- none of
+    # them resembles a known phrase's word sequence, the real defence per
+    # that module's docstring.
     "report_all": (
         "report",
         "report contacts",
@@ -517,7 +444,7 @@ PHRASES: dict[str, tuple[str, ...]] = {
         "describe contacts",
     ),
     # **Exactly one phrasing, and it counts only when it is the entire
-    # transmission** (user direction, 2026-09-19: "Let's just use 'stop'
+    # transmission** (user: "Let's just use 'stop'
     # for this purpose. It's simple."). A "stop" inside a sentence --
     # "stop scanning north" -- is not the stop rule.
     #
@@ -531,19 +458,19 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # so a miss leaves him talking over something the player needs to
     # hear. It is a single short syllable, the hardest thing for a
     # recogniser to catch, and on clean synthetic speech it already came
-    # back as "cloud" and "stock". With the alternates gone there is no
-    # fallback word -- so if Stage 1's bench shows this token unreliable
-    # on the user's own voice, the decision genuinely needs revisiting
-    # rather than tuning around. Revisiting is cheap: adding a phrasing
-    # is a handful of clips, not a re-recorded corpus.
+    # back as "cloud" and "stock". There is no fallback word -- so if the
+    # bench shows this token unreliable on the user's own voice, the
+    # decision needs revisiting rather than tuning around. Revisiting is
+    # cheap: adding a phrasing is a handful of clips, not a re-recorded
+    # corpus.
     "stop_talking": ("stop",),
     # Standard aviation practice, and deliberately bidirectional: the
     # player says it when he missed what Petrovich said, and Petrovich
-    # says it when recognition confidence falls below the band Stage 1's
-    # bench measures. Asking beats both guessing and silence -- a crew
+    # says it when recognition confidence falls below the band the bench
+    # measures. Asking beats both guessing and silence -- a crew
     # member who did not catch something says so.
     "say_again": ("say again", "repeat", "repeat that"),
-    # `[[BL-B168]]` -- the slot (`option`) is parsed, never enumerated
+    # The slot (`option`) is parsed, never enumerated
     # past three (the question offers at most three groups).
     "choose_group": ("group one", "group two", "group three"),
     # Mutes Petrovich absolutely -- including urgent threat callouts --
@@ -555,8 +482,7 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # `ACT_FLOOR_CANCEL` confidence floor (`voice_commands.CANCEL_TOKENS`)
     # rather than the ordinary act floor.
     #
-    # **Three phrasings, not one -- and a fourth, bare "quiet", was
-    # weighed and rejected, not merely not thought of.** "silence" is the
+    # **Three phrasings; bare "quiet" is rejected.** "silence" is the
     # user's own word and must be present. "quiet"/"be quiet"/"shut up"
     # were candidates, measured against this file's own matcher
     # (`command_matcher.match_transcript`) with all four wired in:
@@ -569,23 +495,19 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # (`VERB_ANCHOR_WORDS` is derived from each phrase's first word), and
     # "quiet" sits a 0.889 `SequenceMatcher` ratio from the ordinary
     # English word "quite" -- comfortably above `VERB_FLOOR` (0.5). That
-    # turned `match_transcript("quite a nice day for flying today")` from
-    # a clean anchor rejection into a false `verb_anchored=True`, which
-    # broke `test_verb_anchor_rejects_non_command_speech`'s pinned
-    # expectation (`test_command_matcher.py`) -- a real, measured
-    # collision, not merely a theoretical one, and exactly the risk this
-    # token's own addition was told to weigh phrase by phrase. "be quiet"
+    # turns `match_transcript("quite a nice day for flying today")` from
+    # a clean anchor rejection into a false `verb_anchored=True`
+    # (`test_command_matcher.py`'s
+    # `test_verb_anchor_rejects_non_command_speech` pins it). "be quiet"
     # keeps the second word "quiet" without that risk, since only a
     # phrase's *first* word becomes an anchor. `"stop"` alone stays
     # `stop_talking`'s -- that token means "stop talking right now", this
     # one means "say nothing from here on"; a pilot who wants both says
     # both.
     #
-    # **Unbenched, like every token added here**: no recordings of this
-    # speaker saying any of these three phrasings exist in this corpus,
-    # so recognition accuracy on his voice is unmeasured -- the same cost
-    # that kept `cancel_scan`/`cancel_watch` off voice until 2026-09-23
-    # (see those tokens' own comment above). This one is worth weighing
+    # **Unbenched**: no recordings of this speaker saying any of these
+    # three phrasings exist in this corpus, so recognition accuracy on his
+    # voice is unmeasured. This one is worth weighing
     # more carefully than most: it is a command reached for when busy and
     # not wanting to repeat it.
     "silence": ("silence", "be quiet", "shut up"),
@@ -624,7 +546,7 @@ PHRASES: dict[str, tuple[str, ...]] = {
     "select_target": ("select target armor north", "set target two o'clock"),
     # `drop target` (Decision 2) -- a plain, slot-free phrase, one exact
     # wording, matching `cancel_watch`'s own posture for a short command
-    # with no recorded ambiguity to hedge against yet.
+    # with no recorded ambiguity to hedge against.
     "drop_target": ("drop target",),
     # `step [<count>] left/right/near/far` (`plans/attack-run/plan.md`
     # Decision 6) -- slots parsed (`command_matcher.py`'s step-slot
@@ -645,13 +567,10 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # adversarial sentence ("the tanks are on the ridge") from
     # `verb_anchored=False` (silently falls through to free speech) to
     # `verb_anchored=True, token=None` ("say again") -- a real behaviour
-    # change for an ordinary descriptive remark, not a cosmetic one, and
-    # one this implementer may not fix by rewriting a pinned test
-    # (`AGENTS.md`'s own rule). `engage`/`engage target` cover the token
-    # the plan's Stage 5 wiring actually dispatches; the `attack`
-    # synonym is flagged here rather than silently dropped.
+    # change for an ordinary descriptive remark. `engage`/`engage target`
+    # cover the dispatched token.
     "engage": ("engage", "engage target"),
-    # BL-B12 Stage 8 -- recogniser bias hints only, one per verdict word.
+    # Recogniser bias hints only, one per verdict word.
     "set_identification": (
         "set identification armor two o'clock is enemy",
         "set identification that is friendly",
@@ -673,26 +592,22 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # exist yet.
     "observ_on": ("observ on", "observe on"),
     # `observ off` -- same two-spelling reasoning as `observ_on` above.
-    # **This is the direction the attack-run sortie feedback actually
-    # cares about** (§2: Petrovich not stopping the sight when told to),
-    # so this pair's reliability matters more than `observ_on`'s -- see
-    # `VOICE_ONLY_TOKENS`' own comment on why that argues for the
-    # *ordinary* `ACT_FLOOR`, not a stricter one.
+    # **This is the direction that matters most** (Petrovich not stopping
+    # the sight when told to), so this pair's reliability matters more
+    # than `observ_on`'s -- see `VOICE_ONLY_TOKENS`' own comment on why
+    # that argues for the *ordinary* `ACT_FLOOR`, not a stricter one.
     "observ_off": ("observ off", "observe off"),
-    # `weapons armed` / `weapons safe` (`BL-B66`) -- the weapons safety
-    # switches bar. One phrasing each, like `drop_target`/`radio_check` --
-    # these are the user's own exact words, with no recorded ambiguity to
-    # hedge against yet.
+    # `weapons armed` / `weapons safe` -- the weapons safety switches bar.
+    # One phrasing each, like `drop_target`/`radio_check` -- the user's own
+    # exact words, with no recorded ambiguity to hedge against.
     "weapons_armed": ("weapons armed",),
     "weapons_safe": ("weapons safe",),
-    # `mark_here`/`mark_target`'s own phrasings moved onto Lua rules
-    # (`config/rules/marks.lua`) by `plans/set-mark/plan.md` Stage 5 --
-    # see `TOKENS`'s own comment above for why removing them is safe.
-    # `radio check` (`[[BL-B81]]`) -- a plain, slot-free phrase, matching
-    # `drop_target`'s posture: one exact wording, no recorded ambiguity to
-    # hedge against yet.
+    # `mark_here`/`mark_target`'s phrasings are Lua rules
+    # (`config/rules/marks.lua`) -- see `TOKENS`' own comment above.
+    # `radio check` -- a plain, slot-free phrase, matching `drop_target`'s
+    # posture: one exact wording, no recorded ambiguity to hedge against.
     "radio_check": ("radio check",),
-    # Testing aid (2026-11-28) -- one exact word, the user's own.
+    # Testing aid -- one exact word, the user's own.
     "launch": ("launch",),
     # `good <morning|day|evening|night> petrovich` -- like `follow`/
     # `report`, the slot (`time_of_day`) is parsed
@@ -710,8 +625,7 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # phrasings, the pilot's own stated form plus two obvious variants
     # (no filler articles, per this module's own "what this speaker
     # actually says" rule -- "where is target", not "where is the
-    # target"), matching `mark_here`/`mark_target`'s own "a couple of
-    # plausible ways to say it" posture for a new, unbenched command.
+    # target"); an unbenched command.
     "where_is_it": ("where is it", "where is target", "where is it now"),
     # `point`'s own verbs -- the slots (`clock`/`sector`/`relative`/
     # `distance_km`) are parsed (`command_matcher.py`'s point-slot
@@ -728,23 +642,14 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # `report_all`, and giving it its own verb-anchor branch is
     # `command_matcher.py`'s job (that module's own comment on why).
     "point": ("look", "sight"),
-    # BL-16 mode 2 Stage P2a/P2b's own `level_flight`/`turn_heading`/
-    # `set_speed`/`speed_step`/`set_altitude`/`altitude_step`/
-    # `hold_altitude`/`level_off` and the seven HVRT bare-word tokens all
-    # moved out of this table in `[[BL-17]]` Stage 4 -- every one is now
-    # a rule id (`config/rules/flight.lua`), and its own words reach the
-    # whisper prompt through the active-rule-words path (D10) instead of
-    # this static table. HVRT's seven bare words still match via
+    # The flight-goal and HVRT tokens are rule ids
+    # (`config/rules/flight.lua`), and their words reach the whisper
+    # prompt through the active-rule-words path (D10) instead of this
+    # static table. HVRT's seven bare words match via
     # `command_matcher._HVRT_BARE_WORD_TOKENS`'s own exact pre-rule
-    # shortcut (unaffected by this move); their rule patterns exist for
-    # `PUT /rules`'s collision check and the loader, not for recognition.
+    # shortcut; their rule patterns exist for `PUT /rules`'s collision
+    # check and the loader, not for recognition.
     # Routing, not commands -- see ROUTING_TOKENS.
-    #
-    # The wake word carries both the bare and the greeted form because a
-    # player says both, often in the same sortie. It is also the one
-    # entry here whose *misses* matter more than its confusions, so the
-    # bench's per-clip listing is worth reading for this token even if
-    # the headline accuracy looks acceptable.
     "wake_petrovich": ("petrovich", "hey petrovich"),
     # "disregard" is the formal radio equivalent and costs one more
     # recording to find out which of the three actually survives this
@@ -756,8 +661,7 @@ PHRASES: dict[str, tuple[str, ...]] = {
 #: under a different verb. The pairing is deliberate: "scan north" and
 #: "report north" differ only in the verb, and confusing them swaps one
 #: action for another rather than merely garbling a word. If the bench
-#: finds that pair unreliable, the fix is a vocabulary change, and Stage 1
-#: is when that is still cheap.
+#: finds that pair unreliable, the fix is a vocabulary change.
 for _direction, _word in (
     ("n", "north"),
     ("ne", "northeast"),
@@ -787,7 +691,7 @@ for _position in FORWARD_CLOCK_POSITIONS:
     PHRASES[f"report_clock_{_position}"] = (
         f"report {_CLOCK_WORDS[_position]} o'clock",
     )
-    # `scan <clock>` -- Stage 5's ownship-relative o'clock scan family, one
+    # `scan <clock>` -- the ownship-relative o'clock scan family, one
     # phrasing each like its `report_clock_*` sibling: the number word is
     # the discriminating content, and a second carrier phrase would cost
     # recording time without adding evidence about it.
@@ -830,7 +734,7 @@ def to_gbnf() -> str:
     **Verified against whisper.cpp 1.9.4 (Homebrew, arm64), 2026-09-19.**
     This grammar parses and constrains decoding as intended -- but only
     when the caller also passes `--grammar-rule root`, which
-    `stt_engine.WhisperCliEngine` now does. The rule name here and
+    `stt_engine.WhisperCliEngine` does. The rule name here and
     `stt_engine.GRAMMAR_ROOT_RULE` must stay in agreement; a mismatch
     fails silently, leaving decoding unconstrained rather than erroring.
     """
@@ -860,7 +764,7 @@ _DIGIT_WORDS: dict[str, str] = {
 }
 
 #: Radio-procedure spellings of a digit, read as the plain digit word
-#: everywhere a transcript is matched. User direction, 2026-12-17: *"in
+#: everywhere a transcript is matched. User: *"in
 #: radio comms 9 is often spelled as "niner", add that as excepted word
 #: to whisper and map it to 9."* Also carried in the whisper prompt
 #: (`_static_recognised_words`), so whisper is biased toward hearing it.
@@ -921,16 +825,12 @@ def normalize_for_match(text: str) -> str:
     digits written where this vocabulary spells number words.
 
     **Deliberately does NOT fold "alright"/"all right" onto "right"**
-    (`[[BL-B129]]` D4's own mechanism lives in `command_matcher.py`
-    instead, scoped to the bare-word case only) -- see
-    `command_matcher._BARE_WORD_ALIASES`'s own docstring for why a
-    global fold here was tried and reverted: it would feed the HVRT
+    (that alias lives in `command_matcher._BARE_WORD_ALIASES`, scoped to
+    the bare-word case only): a global fold here would feed the HVRT
     bare-word shortcut's own measured collision
     (`SequenceMatcher("right", "sight") == 0.8`) to every sentence
     *starting* with "alright", not just the single bare word the bench
-    actually measured ("alright then let's go" -> `point`, a real new
-    false command, found by running the counterfactual rather than
-    assuming the fold was safe).
+    measured ("alright then let's go" -> `point`, a false command).
 
     **The digit case is the one that matters.** Without it every
     `report_clock_*` clip scores as a miss while having been heard
@@ -944,8 +844,8 @@ def normalize_for_match(text: str) -> str:
     normalization step shared with scoring.
 
     **A "." between two digits is a decimal point, not punctuation --
-    except inside the existing dotted-bearing chain below** (`plans/
-    set-mark/plan.md` Amendment 2, user direction 2026-12-11): "1.5
+    except inside the dotted-bearing chain below** (`plans/
+    set-mark/plan.md`): "1.5
     kilometers" must stay distinguishable from digit-by-digit "1 5
     kilometers" (= 15), so before the general punctuation strip below
     removes every "." a genuine `digits.digits` run -- exactly one dot,
@@ -955,16 +855,15 @@ def normalize_for_match(text: str) -> str:
     (``(?<!\\d\\.)``/``(?!\\.\\d)``) is what keeps this from re-reading the
     *other* dotted convention just below ("1.8.0" for a spoken bearing
     "one eight zero") as a decimal -- that chain has a dot on both
-    sides of its middle digit and is left untouched, still falling
-    through to the ordinary strip exactly as before (confirmed by
-    running both forms, not assumed: `test_vocabulary.py`'s own
-    "Screen bearing 1.8.0" case is the regression this guards). A "."
+    sides of its middle digit and is left untouched, falling through to
+    the ordinary strip (`test_vocabulary.py`'s "Screen bearing 1.8.0"
+    case guards this). A "."
     elsewhere (trailing sentence punctuation, "1." with nothing after
     the dot) is unaffected either way.
     """
     # NFKC first: "²"/"①" pass `str.isdigit()` but `int()` rejects them, and
-    # every numeric reader downstream pairs the two (`[[BL-B171]]` security
-    # pass: "report ³ o'clock" raised `ValueError` out of `parse_clock`).
+    # every numeric reader downstream pairs the two ("report ³ o'clock"
+    # would raise `ValueError` out of `parse_clock`).
     normalized = unicodedata.normalize("NFKC", text).strip().lower()
     normalized = re.sub(r"(?<!\d\.)(\d+)\.(\d+)(?!\.\d)", r"\1 point \2", normalized)
     for variant in _OCLOCK_VARIANTS:
@@ -985,16 +884,14 @@ def normalize_for_match(text: str) -> str:
             # bearing scores as a total miss, which is the same class of
             # silent error the clock-digit bridging fixed -- a
             # representation difference reading as a recognition failure.
-            # **Deliberately scoped to "bearing" only, not "heading" too**
-            # (`plans/set-mark/plan.md` Amendment 2 tried and reverted
-            # this widening): it changes the word *count* downstream of
-            # any "heading"/"bearing" occurrence, which the legacy
+            # **Deliberately scoped to "bearing" only, not "heading" too**:
+            # it changes the word *count* downstream of any
+            # "heading"/"bearing" occurrence, which the legacy
             # phrase-fuzzy matcher (`command_matcher._match_legacy`)
-            # scores -- widening it made "heading 315" (no verb) fuzzy-
-            # match `scan_bearing_deg`'s own sample phrasing well enough
-            # to clear `MATCH_FLOOR`, a real regression caught by
-            # `test_flight_rules_matching.py`'s own
-            # `test_heading_alone_without_the_verb_does_not_match`.
+            # scores -- with "heading" too, "heading 315" (no verb)
+            # fuzzy-matches `scan_bearing_deg`'s own sample phrasing well
+            # enough to clear `MATCH_FLOOR` (`test_flight_rules_matching.py`'s
+            # `test_heading_alone_without_the_verb_does_not_match`).
             # `rule_patterns._consume_heading` instead splits a
             # multi-character numeral word in place at the character
             # level, so it needs no help from this function to leave a
@@ -1036,13 +933,11 @@ _WORD_DIGITS: dict[str, str] = {name: str(i) for i, name in enumerate(_DIGIT_NAM
 #: Words whisper writes for a spoken digit, each mapped to the digit word
 #: it sounds like -- read **only where a number is expected** (a numeric
 #: rule slot, the legacy bearing/clock/range readers; never a command word
-#: or a word-set). Started as `[[BL-B129]]` D3's homophones -- bench
-#: evidence: "heading **to** seven zero" (x3) -> 270, "altitude 3 **to** 0
-#: radar" -> 320, both the one measured homophone, "to" for "two"; the rest
-#: of that first table was the plan's own named set, unmeasured on the
-#: corpus but the same kind of substitution. Extended for `[[BL-B166]]` (user,
-#: 2026-12-17: *"it's about speech, not writing ... souns alike is the
-#: correct approach"*). Grows from the speech log's garbled words.
+#: or a word-set). Bench evidence for the homophone "to" for "two":
+#: "heading **to** seven zero" (x3) -> 270, "altitude 3 **to** 0 radar" ->
+#: 320; the rest are the same kind of substitution (user: *"it's about
+#: speech, not writing ... souns alike is the correct approach"*). Grows
+#: from the speech log's garbled words.
 DIGIT_SOUND_ALIKES: dict[str, str] = {
     "to": "two",
     "too": "two",
@@ -1080,7 +975,7 @@ _DIGIT_SPOKEN: dict[str, str] = {
 #: Ordered spelling-to-sound rewrites for `sound_key` -- crude on
 #: purpose: enough that "tree"/"three" and "nain"/"nine" meet while
 #: "right"/"eight", "the"/"three" and "fine"/"nine" stay apart (measured,
-#: `plans/bl-b166-command-repair/plan.md` Amendment 1 REVISED).
+#: `plans/bl-b166-command-repair/plan.md`).
 _SOUND_REWRITES: tuple[tuple[str, str], ...] = (
     ("eigh", "ei"),
     ("igh", "ai"),
@@ -1099,13 +994,13 @@ _SOUND_REWRITES: tuple[tuple[str, str], ...] = (
 
 #: Sound-key ratio a non-table word must reach against one digit, and its
 #: lead over the next digit, to be read as that digit. First cuts from the
-#: Amendment 1 REVISED measurement: 0.8 admits "seben"/"zeero"/"sicks" and
+#: plan's measurement: 0.8 admits "seben"/"zeero"/"sicks" and
 #: keeps "right" (0.57), "night" (0.75) and "the" (0.5) out; the 0.2 lead
 #: keeps a word sitting between two digits unread.
 DIGIT_SOUND_KEY_FLOOR: float = 0.8
 
 #: Real number words that are not single digits -- "seventy" is seventy,
-#: never a mis-heard "seven" (user, 2026-12-17: *""seven" vs "seventy": we
+#: never a mis-heard "seven" (user: *""seven" vs "seventy": we
 #: already use "7 0" for this reason"*), so the sound fallback never reads
 #: one as a digit. Words of one or two letters are excluded the same way
 #: ("it" keys close to "eight"); the short ones that matter ("to", "oh",
@@ -1169,8 +1064,8 @@ def consonant_skeleton(word: str) -> str:
     """`sound_key` with vowels, "h", "w" and "y" dropped and voicing
     folded (d=t, v=f ...): the consonants in the order they are said.
 
-    `[[BL-B171]]` Amendment 1: `sound_key` compares respellings, vowels
-    included, and heard "develop" as seven/eleven on shared letters; the
+    `sound_key` compares respellings, vowels included, and hears
+    "develop" as seven/eleven on shared letters; the
     user hears it as *twelve* (*"The way I've learned to pronounce it it's
     much closer to twelve o'clock"*). As skeletons, "develop" `tflp`
     against twelve `tlf` 0.57, two/eight 0.40 -- the ear's pick."""
@@ -1227,12 +1122,11 @@ def resolve_digit_word(
 
 #: The per-word character-ratio floor a heard word not already an exact
 #: match must clear to be credited as a repair of some *other* word.
-#: **Declared here, not in `command_matcher.py` (its original home) or
-#: `rule_patterns.py`**, so both can import the one value without a real
-#: circular import: `command_matcher.py` imports `rule_patterns` (for its
-#: own D8 rule-matching branch) and `rule_patterns.py` -- since
-#: `[[BL-17]]` D13 -- needs this same floor for its own literal-word
-#: fuzz, but `rule_patterns.py` must never import `command_matcher.py`
+#: **Declared here, not in `command_matcher.py` or `rule_patterns.py`**,
+#: so both can import the one value without a circular import:
+#: `command_matcher.py` imports `rule_patterns` (for its own D8
+#: rule-matching branch) and `rule_patterns.py` needs this same floor for
+#: its own literal-word fuzz, but must never import `command_matcher.py`
 #: (that module's own `LegacyProbeResult` docstring explains why: the
 #: injected `legacy_probe` callable exists specifically to avoid that
 #: cycle). `vocabulary.py` is a dependency of both and of neither, so it
@@ -1240,23 +1134,19 @@ def resolve_digit_word(
 #: other. Measured against `command_matcher.py`'s own real
 #: false-positive/real-mishearing fixture set -- see that module's
 #: `_phrase_match_ratio` for the provenance ("skin bearing 315"/"walk
-#: ahead" admitted, the reviewer's adversarial sentences still rejected).
+#: ahead" admitted, the adversarial sentences still rejected).
 _WORD_REPAIR_FLOOR: float = 0.5
 
 #: Minimum ratio gap between the best and second-best *distinct*
 #: candidates before they are treated as genuinely distinguishable rather
-#: than ambiguous. **Relocated here from `command_matcher.py` (its
-#: original home) for the identical reason `_WORD_REPAIR_FLOOR` was**
-#: (comment above): `[[BL-17]]`'s E12 revision (user direction,
-#: 2026-11-17 -- "directive words... get fuzzy matching," only an open/
-#: arbitrary *value* stays exact) gives `rule_patterns.py` its own need
-#: for this same near-tie guard, on a `WordSetElement`'s own fuzzy
-#: resolution ("left" vs "right" must never silently swap on a
-#: coin-flip) -- not a second hand-tuned number, the one `command_
-#: matcher.py` already uses between two competing token/rule matches.
-#: Not measured for either use -- see `command_matcher.py`'s own
-#: former comment for the "no real near-tie case on the bench corpus yet"
-#: provenance, unchanged by the move.
+#: than ambiguous. **Declared here for the same reason `_WORD_REPAIR_FLOOR`
+#: is** (comment above): `rule_patterns.py` needs the same near-tie guard
+#: on a `WordSetElement`'s own fuzzy resolution ("directive words... get
+#: fuzzy matching," only an open/arbitrary *value* stays exact; "left" vs
+#: "right" must never silently swap on a coin-flip) -- not a second
+#: hand-tuned number, the one `command_matcher.py` uses between two
+#: competing token/rule matches. Not measured for either use: there is no
+#: real near-tie case on the bench corpus.
 SEPARATION_MIN: float = 0.05
 
 
@@ -1309,7 +1199,7 @@ def parse_bearing(text: str) -> BearingParse:
 
     digits: list[str] = []
     for word in words[words.index("bearing") + 1 :]:
-        # Sound-alikes too ("tree two zero"), `[[BL-B166]]`: a number is
+        # Sound-alikes too ("tree two zero"): a number is
         # expected after "bearing".
         resolved = resolve_digit_word(word)
         if resolved is None:
@@ -1354,7 +1244,7 @@ def parse_clock(text: str) -> int | None:
         if word == "o'clock" and index > 0:
             hour = _CLOCK_WORD_TO_HOUR.get(words[index - 1])
             if hour is None:
-                # A sound-alike hour ("tree o'clock"), `[[BL-B166]]`.
+                # A sound-alike hour ("tree o'clock").
                 resolved = resolve_digit_word(words[index - 1])
                 if resolved is not None and int(resolved) in _CLOCK_WORDS:
                     hour = int(resolved)
@@ -1419,7 +1309,7 @@ def parse_range_km(text: str) -> int | None:
             elif number_word in _RANGE_NUMBER_WORDS:
                 value = _RANGE_NUMBER_WORDS[number_word]
             else:
-                # A sound-alike ("tree kilometres"), `[[BL-B166]]`.
+                # A sound-alike ("tree kilometres").
                 resolved = resolve_digit_word(number_word, _RANGE_UNIT_WORDS)
                 if resolved is not None:
                     value = int(resolved)
@@ -1466,7 +1356,7 @@ def parse_descriptor(text: str) -> str | None:
 
 
 #: How the pilot says a class that the descriptor table spells otherwise
-#: (`[[BL-B168]]`: the user's own example is *"set target, triple A, 1
+#: (the user's own example is *"set target, triple A, 1
 #: o'clock, 3 km"*; whisper writes "triple A" / "triple-A", which
 #: normalisation turns into two words). Read only by `parse_descriptor`.
 DESCRIPTOR_SPOKEN_FORMS: dict[tuple[str, ...], str] = {
@@ -1489,7 +1379,7 @@ def descriptor_spoken_words() -> tuple[str, ...]:
 
 
 def parse_mark_origin(text: str) -> tuple[str, int] | None:
-    """`<compass> of|from mark <N>` (`[[BL-B168]]`: *"set target, armor,
+    """`<compass> of|from mark <N>` (*"set target, armor,
     north east of/from mark 3"*) -> `(sector, N)`, or `None`. The compass
     word must come right before "of"/"from", which comes right before
     "mark"; N is read by sound (`resolve_digit_word`), one or two words."""
@@ -1513,9 +1403,9 @@ def parse_mark_origin(text: str) -> tuple[str, int] | None:
 
 #: The two verbs the slotted `report` token admits (`plans/crew-query-path/
 #: plan.md` Decision A) -- both fuzzy-tested at `command_matcher.VERB_FLOOR`,
-#: so **every** slotted form works under either verb. `"describe"` shipped
-#: 2026-10-05 as a bare `report_all` phrasing only; listing it here is what
-#: makes it a substitutable verb rather than merely an anchorable one.
+#: so **every** slotted form works under either verb. Listing `"describe"`
+#: here is what makes it a substitutable verb rather than merely an
+#: anchorable one (a bare `report_all` phrasing).
 _REPORT_VERBS: tuple[str, ...] = ("report", "describe")
 
 
@@ -1562,10 +1452,9 @@ def parse_sector_word(text: str) -> str | None:
     return None
 
 
-#: The `where` slot's ownship-relative half -- **this is `BL-B28`**
-#: (`plans/crew-query-path/plan.md`'s first measured finding: there is no
-#: `report_left`/`report_right` token at all, so `"report left"` resolved
-#: to `report_bearing_e` at ratio 0.75 -- *report east*). The four values
+#: The `where` slot's ownship-relative half -- without it `"report left"`
+#: resolves to `report_bearing_e` at ratio 0.75 -- *report east*
+#: (`plans/crew-query-path/plan.md`, measured). The four values
 #: are exactly body-layer's `perception.gaze.RelativeSector` literals, the
 #: same table `belief.attention.project_relative_area` reads, so
 #: `report left` and `scan left` agree on what "left" means by
@@ -1585,7 +1474,7 @@ def parse_relative_word(text: str) -> str | None:
     return None
 
 
-#: `greeting`'s closed slot vocabulary (`[[BL-B81]]`) -- hand-synced
+#: `greeting`'s closed slot vocabulary -- hand-synced
 #: mirror of body-layer's `belief.crew_console._GREETING_TIMES_OF_DAY`
 #: (module independence -- see `DESCRIPTOR_WORDS`' identical note above),
 #: which must accept exactly these four values and no others.
@@ -1606,7 +1495,7 @@ def parse_time_of_day(text: str) -> str | None:
 
 #: The `how far` slot's spoken vocabulary -> band name. Several spoken forms
 #: per band because this is the slot the pilot phrases most loosely, and
-#: the multi-word forms decision 12 gives (*"close in"*, *"medium
+#: the multi-word forms (*"close in"*, *"medium
 #: distance"*, *"far out"*) are all discriminated by their **first** word,
 #: so a single word-level table covers them without a phrase matcher.
 #:
@@ -1645,20 +1534,18 @@ def parse_band(text: str) -> str | None:
     return None
 
 
-#: `[[BL-B102]]`'s referent words -- "it"/"that", the only two
-#: pronoun forms `_report_scope`/`command_matcher.py`'s new slot
-#: parsers recognise (explore-notes decision 6: "keep current
-#: vocabulary"). **Deliberately not folded into `FILLER_WORDS`** --
-#: `command_matcher.FILLER_WORDS`'s own docstring already measured that
-#: adding "that" there inflates adversarial false-positive scores for no
-#: matching gain, and both words carry real meaning here, the referent
-#: itself. "them" added by `[[BL-B171]]` (user, 2026-12-17: *"mark
-#: it/that/them" is better*); before that "mark them" fell to the phrase
-#: table and matched `mark_here` -- ownship's position -- at 0.75.
+#: Referent words -- "it"/"that"/"them", the only pronoun forms
+#: `_report_scope`/`command_matcher.py`'s slot parsers recognise.
+#: **Deliberately not folded into `FILLER_WORDS`** --
+#: `command_matcher.FILLER_WORDS`'s own docstring measured that adding
+#: "that" there inflates adversarial false-positive scores for no
+#: matching gain, and these words carry real meaning here, the referent
+#: itself. Without "them", "mark them" falls to the phrase table and
+#: matches `mark_here` -- ownship's position -- at 0.75.
 REFERENT_WORDS: tuple[str, ...] = ("it", "that", "them")
 
 
-#: BL-B12 Stage 8: the verdicts the pilot can set (user, round 1, Q4:
+#: The verdicts the pilot can set (user:
 #: *"set identification, <what> <where> is friendly/enemy/neutral"*).
 #: Hand-synced with body-layer's `belief.iff.Verdict` (module
 #: independence); "hostile" is Petrovich's own judgement, not settable.
@@ -1783,14 +1670,10 @@ def parse_weapon(text: str) -> str | None:
     return None
 
 
-#: BL-16 mode 2 Stage P2a's own slot parsers for `turn_heading`'s numeric
-#: and compass forms, `set_speed`, `speed_step`, `set_altitude`,
-#: `altitude_step` all moved out of this module in `[[BL-17]]` Stage 4 --
-#: every one of those commands is now matched and slot-parsed by the
-#: rule engine (`rule_patterns.py`'s `heading`/`speed_target`/`quantity`
-#: slot types), not a hand-written parser here. The compass-point form of
-#: `turn_heading` ("heading north") is not ported -- the shipped
-#: `heading` slot type is three digits only (D7); dropped, not replaced.
+#: The flight-goal commands are matched and slot-parsed by the rule engine
+#: (`rule_patterns.py`'s `heading`/`speed_target`/`quantity` slot types),
+#: not by a hand-written parser here. The `heading` slot type is three
+#: digits only (D7): "heading north" is not a heading command.
 
 #: Framing sentence for `to_prompt`. Whisper's initial prompt conditions
 #: the decoder on *style and domain* as much as on individual words, so
@@ -1803,26 +1686,23 @@ _PROMPT_FRAMING = "Helicopter crew intercom, pilot to gunner."
 #: one `recognised_words` returns. "Petrovich" is a proper noun and the
 #: routing discriminator; a general-English decoder has no reason to
 #: prefer it over "Petrovitch" or "petro which". "SAM"/"AAA" are spoken as
-#: acronyms, and lowercase "sam" reads as a name -- the 2026-10-15 log has
-#: "set target, long range, same ahead".
+#: acronyms, and lowercase "sam" reads as a name -- a logged transcript
+#: reads "set target, long range, same ahead".
 _PROMPT_DISPLAY_FORMS: dict[str, str] = {
     "petrovich": "Petrovich",
     "sam": "SAM",
     "aaa": "AAA",
 }
 
-#: Ordinary sentences that must stay non-commands -- `[[BL-17]]` D9's own
-#: "free-speech guard," run against every candidate rule at `PUT /rules`
-#: time: if adding a rule makes any of these verb-anchored or matched,
-#: that rule is disabled (`rule_patterns.compile_rules`'s own collision
-#: check). Pulled from `test_command_matcher.py`'s own pinned adversarial
+#: Ordinary sentences that must stay non-commands -- D9's "free-speech
+#: guard," run against every candidate rule at `PUT /rules` time: if
+#: adding a rule makes any of these verb-anchored or matched, that rule is
+#: disabled (`rule_patterns.compile_rules`'s own collision check). A
+#: representative set of `test_command_matcher.py`'s pinned adversarial
 #: fixtures -- the exact sentences that caught this matcher's real
-#: false-execution bugs (module docstring there: `"look at that"` scoring
-#: as `scan_ahead`, `"the tanks are on the ridge"` fuzzy-anchoring on
-#: `"weapons"`) -- not every adversarial sentence that test file pins (a
-#: representative set, not a second copy of that file's full fixture
-#: list), so both the rule check and a dedicated new test here read one
-#: shared tuple rather than each hand-copying a slightly different list.
+#: false-execution bugs (`"look at that"` scoring as `scan_ahead`, `"the
+#: tanks are on the ridge"` fuzzy-anchoring on `"weapons"`) -- so both the
+#: rule check and a dedicated test read one shared tuple.
 FREE_SPEECH_GUARD: tuple[str, ...] = (
     "look at that",
     "watch out",
@@ -1850,7 +1730,7 @@ def _static_recognised_words() -> tuple[str, ...]:
     """The part of `recognised_words()` that never changes at runtime --
     every word of every `PHRASES` phrasing, then every slot table's
     words, lowercase, in first-seen order, with no `extra_words`.
-    Computed once at import time (`[[BL-17]]` D15) and reused as the
+    Computed once at import time and reused as the
     base for every `recognised_words` call, rather than re-walking these
     fixed tables on every recognition for a set that cannot change
     without a code change."""
@@ -1886,14 +1766,14 @@ def recognised_words(extra_words: Iterable[str] = ()) -> tuple[str, ...]:
     asserts it). **A word the matcher acts on belongs in one of these
     tables**, never only as a literal in `command_matcher.py` -- a word
     whisper is not biased toward comes back as a near-homophone ("silence"
-    as "violence", 2026-10-15) and the pilot gets "say again" (user
-    direction 2026-10-23: vocabulary and prompt kept in sync as a rule).
+    as "violence") and the pilot gets "say again" (vocabulary and prompt
+    are kept in sync as a rule).
 
-    `extra_words` (`[[BL-17]]` D10) is the *current* set of active rule
-    words -- `server.py`'s own caller derives this from every active
-    rule's own literal/word-set words -- appended after this vocabulary's
-    own words, so a word already here is never duplicated. `()` (the
-    default) is every call site that predates rules, unchanged."""
+    `extra_words` (D10) is the *current* set of active rule words --
+    `server.py`'s own caller derives this from every active rule's own
+    literal/word-set words -- appended after this vocabulary's own words,
+    so a word already here is never duplicated. `()` (the default) adds
+    none."""
     words: dict[str, None] = dict.fromkeys(_STATIC_RECOGNISED_WORDS)
     for word in extra_words:
         for found in re.findall(r"[a-z']+", word.lower()):
@@ -1920,22 +1800,21 @@ def to_prompt(
     **Every recognised word once, space-joined** -- not a sample of whole
     phrasings. whisper.cpp keeps only the last `n_text_ctx/2` = 224 prompt
     tokens and drops the front, so the prompt cannot simply list all 123
-    phrasings (~300 GPT-2 tokens); sampling 24 of them instead left most
-    commands added after the 2026-09-19 bench (silence, engage, set
-    target, describe...) and every slot word (SAM, guns, closer...) out of
-    the prompt entirely. The word list is ~135 tokens. Commas are omitted
+    phrasings (~300 GPT-2 tokens); sampling 24 of them instead left many
+    commands (silence, engage, set target, describe...) and every slot
+    word (SAM, guns, closer...) out of the prompt entirely. The word list is ~135 tokens. Commas are omitted
     because each costs a token. Benched 2026-10-23 on the 252-clip corpus,
     `small.en`: 249/252 against the sampled prompt's 248/252, p90 0.86 s
     against 2.10 s (the sampled prompt provoked repetition loops such as
     "scan ahead, scan north, scan north, ..."); a phrase-fragment variant
-    scored 247/252. The corpus predates the new commands, so this shows
-    no regression on the old ones, not the gain on the new.
+    scored 247/252. The corpus predates many commands, so this shows no
+    regression on the recorded ones, not the gain on the rest.
 
-    `extra_words` (`[[BL-17]]` D10) is forwarded to `recognised_words`
+    `extra_words` (D10) is forwarded to `recognised_words`
     unchanged -- the active rule words, when any rule is loaded. The
     224-token cap above is a test for the *shipped* vocabulary only; at
     runtime, fitting the prompt with rule words inside the cap is
-    `whisper_prompt.fit_prompt`'s job (`[[BL-B130]]`), which calls this
+    `whisper_prompt.fit_prompt`'s job, which calls this
     with `omit` -- lowercase words left out of the prompt to make it fit.
     """
     words = [

@@ -1,19 +1,15 @@
-"""The closed `FINAL ...` grammar -- `plans/brain-tool-calls/plan.md`
-Stage 0's measured form (`brain-layer/research/2026-11-12-tool-call-form.md`
-conclusion 1: native `/api/chat` `tools` for the *call*, but every final
-reply stays this one closed text line in `content`, in both forms). Moved
-here from `tools/stage0_tool_call_probe.py`, which defined it first and
-now imports it from here instead of carrying its own copy -- `ToolLoopDecider`
-(`decider.py`) needs the identical parser the probe was measured against,
-and the alternative (a second, hand-synced copy in `src/`) is exactly the
-drift-by-duplication failure mode this project's own docstrings warn
-against elsewhere (e.g. `belief.brain_reply`'s `OFFERED_CONFIRM_VOCABULARY`
-comment on a mirrored constant's two unsafe drift directions).
+"""The closed `FINAL ...` grammar -- the measured form
+(`brain-layer/research/2026-11-12-tool-call-form.md` conclusion 1: native
+`/api/chat` `tools` for the *call*, but every final reply stays this one
+closed text line in `content`). `ToolLoopDecider` (`decider.py`) and
+`tools/stage0_tool_call_probe.py` share this one parser, so the decider
+runs the exact parser the probe was measured against, with no hand-synced
+second copy.
 
 **Pure parsing, no I/O, never raises.** Anything that is not cleanly one
 of the four `FINAL ...` shapes is `ParsedLine(kind="malformed")` -- the
 same "unparseable degrades, never invents" posture `decider.py`'s own
-`_parse_discriminate_reply`/`_parse_classify_reply` already have."""
+`_parse_discriminate_reply`/`_parse_classify_reply` have."""
 
 from __future__ import annotations
 
@@ -48,13 +44,13 @@ class ParsedLine:
     `"malformed"` for anything `parse_final_text` itself produces. A bare
     tool call (Ollama's native `tool_calls`) is not this module's
     concern -- `decider.ToolLoopDecider` reads that straight off
-    `ollama_client.ChatResult`, exactly as the Stage 0 probe's own
-    `_interpret_native_result` already does.
+    `ollama_client.ChatResult`, as the probe's own
+    `_interpret_native_result` does.
 
     `tool`/`args` exist only for `tools/stage0_tool_call_probe.py`'s own
-    *grammar*-form `"call"` kind (`CALL <tool> <json>>`, Stage 0's
-    losing, now-measurement-only alternative) -- `parse_final_text` never
-    sets either, and `final_to_dict` never reads them."""
+    *grammar*-form `"call"` kind (`CALL <tool> <json>>`, the measured and
+    rejected alternative) -- `parse_final_text` never sets either, and
+    `final_to_dict` never reads them."""
 
     kind: str
     tool: str | None = None
@@ -71,9 +67,9 @@ class ParsedLine:
 
 
 def parse_final_text(text: str) -> ParsedLine:
-    """The four `FINAL ...` shapes, exactly as measured in Stage 0 --
-    used for a native reply's `content` (which must never itself contain
-    a tool call; the model has the native `tools` field for that)."""
+    """The four `FINAL ...` shapes, exactly as measured -- used for a
+    native reply's `content` (which must never itself contain a tool call;
+    the model has the native `tools` field for that)."""
     stripped = text.strip()
     match = _FINAL_COMMAND_RE.match(stripped)
     if match:
@@ -123,9 +119,9 @@ def final_to_dict(parsed: ParsedLine) -> dict[str, Any] | None:
     if parsed.kind == "final_command":
         # `target`/`because` are dedicated `belief.escalation.BrainReply`
         # fields, not ordinary slots -- popped out here so `slots` holds
-        # only whatever else the model tried to fill (Stage 3 exposes no
-        # such extra slot yet; `belief.brain_reply._validate_turn_command`
-        # rejects a non-empty one).
+        # only whatever else the model tried to fill
+        # (`belief.brain_reply._validate_turn_command` rejects a non-empty
+        # one).
         slots = dict(parsed.slots or {})
         target = slots.pop("target", None)
         because = slots.pop("because", None)

@@ -1,8 +1,7 @@
-"""Tests for `tools/join_voice_latency.py` -- the Stage 5 reducer
-(`plans/voice-latency-instrumentation/plan.md`). A dev/pilot post-flight
-aid, not a test harness itself, but its own join/ordering/gap-flagging
-logic is ordinary pure-function code worth covering directly, same
-posture as any other module in this codebase."""
+"""Tests for `tools/join_voice_latency.py` -- the voice-latency reducer. A
+dev/pilot post-flight aid, not a test harness itself, but its own
+join/ordering/gap-flagging logic is ordinary pure-function code worth
+covering directly, same posture as any other module in this codebase."""
 
 from __future__ import annotations
 
@@ -195,8 +194,8 @@ def test_main_counts_unattributed_rows_separately(
 def test_truncated_last_line_is_skipped_and_all_other_rows_still_join(
     tmp_path: Path, capsys: object
 ) -> None:
-    """`BL-B88` -- the realistic trigger for a malformed line is a process
-    killed mid-write (a DCS crash, a mission reload, a power-cycle), which
+    """The realistic trigger for a malformed line is a process killed
+    mid-write (a DCS crash, a mission reload, a power-cycle), which
     truncates exactly the *last* line of whichever file was open. That one
     line must cost itself, not every row in the file: the well-formed row
     above it still joins, the run completes, and the skipped count appears

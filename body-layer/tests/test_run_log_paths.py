@@ -1,5 +1,5 @@
-"""Tests for `run_log_paths` and `body._per_run_log_paths` -- `BL-11`
-Stage 5's per-run log filenames.
+"""Tests for `run_log_paths` and `body._per_run_log_paths` -- per-run log
+filenames.
 
 Both halves are tested: the pure stamping helper, and the wiring that
 applies it to the three log paths at once. The wiring is the part with the
@@ -195,9 +195,8 @@ def test_an_unresolvable_tilde_user_degrades_rather_than_raising(
     """`Path.expanduser()` raises `RuntimeError` -- neither `OSError` nor
     `ValueError` -- when the leading component names a user with no
     resolvable home, so a mistyped `--detection-trace '~sgotz/trace.jsonl'`
-    for `~sg/` killed `main()` with a traceback before the crew started.
-    That is the same defect as `--detection-trace .`, from the statement
-    added while fixing it.
+    must not kill `main()` with a traceback before the crew starts -- the
+    same failure class as `--detection-trace .`.
 
     The working directory is an empty one so that "and it created nothing
     on the way out" is checkable rather than dependent on where pytest was
@@ -282,8 +281,8 @@ def test_a_tilde_path_lands_under_the_home_directory(
     assert list(cwd.iterdir()) == []
 
 
-# --- `_resolve_group_trace_log_path` (BL-12 amendment A4's sibling function,
-# not a fourth parameter on `_per_run_log_paths` -- see its own docstring) --
+# --- `_resolve_group_trace_log_path` (a sibling function, not a fourth
+# parameter on `_per_run_log_paths` -- see its own docstring) -------------
 
 
 def test_group_trace_none_stays_none() -> None:
@@ -318,7 +317,7 @@ def test_group_trace_degrades_rather_than_raising(
     assert "group-trace: could not create log directory" in capsys.readouterr().err
 
 
-# --- `_resolve_mission_memory_log_path` (BL-8's own sibling of
+# --- `_resolve_mission_memory_log_path` (sibling of
 # `_resolve_group_trace_log_path`, same reasoning) ------------------------
 
 
@@ -354,8 +353,8 @@ def test_mission_memory_degrades_rather_than_raising(
     assert "mission-memory: could not create log directory" in capsys.readouterr().err
 
 
-# --- `_resolve_expected_area_log_path` (`plans/expected-area-look/plan.md`
-# Pass 3's own sibling of `_resolve_group_trace_log_path`, same reasoning) -
+# --- `_resolve_expected_area_log_path` (sibling of
+# `_resolve_group_trace_log_path`, same reasoning) ------------------------
 
 
 def test_expected_area_log_none_stays_none() -> None:

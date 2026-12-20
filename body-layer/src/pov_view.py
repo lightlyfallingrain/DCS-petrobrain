@@ -1,11 +1,9 @@
 """The real-time ASCII Petrovich-POV debug view -- the forward-looking twin
-of `eyesight_view.py`'s top-down plan view (`plans/pov-view/plan.md`,
-`BL-B99`, the user's own request `body-layer/ROADMAP/BL-B99.md`).
+of `eyesight_view.py`'s top-down plan view.
 
 **This module may show ground truth, deliberately, for exactly the reason
 `eyesight_view.py`'s own module docstring states** -- same debug/testing/
-calibration exemption, same user direction (2026-09-25), restated for this
-tool specifically (`BL-B99` roadmap entry, 2026-10-25). A view restricted
+calibration exemption (user's rule). A view restricted
 to belief could not answer "why did his optic not see that," which is what
 this instrument exists for.
 
@@ -23,10 +21,10 @@ world-horizon-relative, pitch/roll-independent (`perception.geometry.
 elevation_deg`'s own convention, positive up) -- the gyro-stabilised 9K113
 sight and a target's world depression both read naturally in this frame,
 which keeps a ground target still on the canvas while the airframe
-pitches and rolls. Revisit if it reads wrong in flight.
+pitches and rolls.
 
-**Player bubble (user, 2026-10-25): "Ignore all units outside player
-bubble."** Ground-truth trace rows dropped by the bubble
+**Player bubble (user's rule: ignore all units outside the player
+bubble).** Ground-truth trace rows dropped by the bubble
 (`GateOutcome.PLAYER_BUBBLE`) are excluded by the ground-truth builder, and
 a believed contact beyond `perception.association.PLAYER_BUBBLE_RADIUS_M`
 is excluded by the believed-marker builder -- both before any drawing
@@ -42,8 +40,8 @@ against that optic's own `fov_half_angle_deg` -- reimplemented locally
 (`_angular_separation_deg`) rather than importing `optics.within_optic_fov`,
 since this module takes a resolved boresight + half-angle, not an `Optic`.
 
-**A persistent border and gridline frame is drawn first, per the user's
-own mock** (`plans/pov-view/review.md` Required Fix 2): a dim gray `-`
+**A persistent border and gridline frame is drawn first** (user's
+layout): a dim gray `-`
 border row at the elevation extremes, a dim gray `|` border column at the
 azimuth extremes, and dim gray `|` gridlines at every 30-degree azimuth
 tick, all the way through the canvas body -- a ruled grid, not just a
@@ -60,24 +58,20 @@ two edges draw as `_EYE_EDGE_GLYPH` (distinct from the gridline's own
 spanning the sector's azimuth width are recoloured green so the sector
 reads as a highlighted band rather than two free-floating lines.
 
-**Off-canvas handling differs by axis, not symmetric** (`plans/pov-view/
-plan.md`'s "Open decisions"): azimuth beyond `azimuth_half_deg` is dropped
+**Off-canvas handling differs by axis, not symmetric**: azimuth beyond `azimuth_half_deg` is dropped
 (the naked eye's own hard FOV limit -- nothing can legitimately sit beyond
 it), elevation beyond `elevation_up_deg`/`elevation_down_deg` is clipped to
 the canvas edge (a display choice, not a perceptual one).
 
 **The optic-FOV disc is a background tint when colour is on, dots when it
-is off** (user amendment, 2026-10-25: "the optics FOV highlight could use
-background color instead"). A `.`-glyph disc hides whatever already
+is off** (user's choice). A `.`-glyph disc hides whatever already
 occupied the cell -- a gridline, a believed marker, a ground-truth glyph
 -- which is exactly what this instrument must never do to a real marker.
 With colour on, every cell inside the disc's angular radius gets
 `Canvas.set_bg` instead of a glyph overwrite, so whatever is drawn there
 (including nothing -- a tinted blank) keeps its own glyph/foreground.
 With colour off there is no way to show a tint in plain text, so this
-falls back to the dot-glyph the user originally specified ("draw the
-current optic's FOV with dots '.'"), unchanged from before this
-amendment. The naked eye's green sector is unaffected by this -- it has
+falls back to a `.` dot-glyph disc. The naked eye's green sector is unaffected by this -- it has
 no disc, only the two edge lines and the border highlight."""
 
 from __future__ import annotations
@@ -117,7 +111,7 @@ from perception.geometry import GeoPosition, bearing_deg, elevation_deg, range_m
 #: docstring).
 DEFAULT_AZIMUTH_HALF_DEG: Final[float] = 90.0
 
-#: The user's own mock numbers (`BL-B99` roadmap entry) -- +10/-20 degrees
+#: The user's layout -- +10/-20 degrees
 #: of elevation, asymmetric because Petrovich looks down at ground targets
 #: far more often than up.
 DEFAULT_ELEVATION_UP_DEG: Final[float] = 10.0
@@ -127,12 +121,10 @@ DEFAULT_ELEVATION_DOWN_DEG: Final[float] = -20.0
 #: boresight sits under (`eyesight_view.DEFAULT_WIDTH`'s own reasoning).
 #: Chosen with `DEFAULT_AZIMUTH_HALF_DEG` so one column reads ~2.3 deg --
 #: fine enough that the 9K113 narrow FOV (6 deg total) spans several
-#: columns, not one (main-loop amendment to `plans/pov-view/plan.md`: the
-#: plan's own 79-col/4.56-deg-per-row prototype was too coarse for exactly
-#: this reason).
+#: columns, not one (~4.5 deg per column is too coarse for that).
 DEFAULT_WIDTH: Final[int] = 79
 
-#: Degrees of elevation per canvas row -- the user's own mock is
+#: Degrees of elevation per canvas row -- the user's layout is
 #: ~2.5 deg/row (12 rows for a 30-degree +10..-20 span). Chosen directly,
 #: not aspect-ratio-corrected like `eyesight_view._ROW_METER_STRETCH`: this
 #: canvas has no physical distance unit to keep circular, just two angles.
@@ -147,7 +139,7 @@ DEFAULT_DEG_PER_ROW: Final[float] = 2.5
 #: should not have this view silently push something else off the top.
 DEFAULT_MAX_LINES: Final[int] = 60
 
-#: Per-optic colour, the user's own scheme (`BL-B99` roadmap entry):
+#: Per-optic colour, the user's own scheme:
 #: binoculars blue, 9K113 wide gray, 9K113 narrow brown. `"unaided"` is not
 #: looked up here -- it draws the green border, a different code path
 #: entirely (module docstring).
@@ -158,8 +150,8 @@ _OPTIC_DISC_COLOR: Final[dict[str, str]] = {
 }
 
 #: The same per-optic scheme, as a background tint instead of a dot's
-#: foreground colour -- the colour-on disc rendering (module docstring,
-#: user amendment 2026-10-25). Unknown optic names fall back to `BG_GRAY`
+#: foreground colour -- the colour-on disc rendering (module
+#: docstring). Unknown optic names fall back to `BG_GRAY`
 #: in `render_frame` itself, mirroring `_OPTIC_DISC_COLOR.get`'s own
 #: `GRAY` fallback above.
 _OPTIC_DISC_BG_COLOR: Final[dict[str, str]] = {
@@ -168,8 +160,7 @@ _OPTIC_DISC_BG_COLOR: Final[dict[str, str]] = {
     "sight_narrow": BG_BROWN,
 }
 
-#: The naked-eye sector's two green edge lines (`plans/pov-view/review.md`
-#: Required Fix 3) -- deliberately not the dim gray gridline's own `|`, so
+#: The naked-eye sector's two green edge lines -- deliberately not the dim gray gridline's own `|`, so
 #: the eye sector still reads distinctly with colour off. U+2016 DOUBLE
 #: VERTICAL LINE, chosen over `:` for a closer visual match to a border
 #: line; swap for `:` if a target terminal's font renders this unreliably.
@@ -177,7 +168,7 @@ _EYE_EDGE_GLYPH: Final[str] = "‖"
 
 #: Vertical gridline columns, azimuth ticks every 30 degrees -- dim gray,
 #: drawn before any marker/disc/eye-line so every one of those wins its
-#: cell (`plans/pov-view/review.md` Required Fix 2).
+#: cell.
 _GRIDLINE_STEP_DEG: Final[int] = 30
 
 
@@ -214,15 +205,15 @@ def pov_ground_truth_markers_from_trace(
     detection_trace.DetectionTrace` records -- `eyesight_view.
     ground_truth_markers_from_trace`'s forward-POV twin.
 
-    **Player-bubble rows are dropped, not drawn as unseen** (user,
-    2026-10-25, "Ignore all units outside player bubble"): a
+    **Player-bubble rows are dropped, not drawn as unseen** (user's rule):
+    a
     `GateOutcome.PLAYER_BUBBLE` row never reached `check_visibility` at
     all, so it is not a "rejected" sighting in the sense every other
     outcome is -- it was never computation in the first place.
 
     **A row with no `true_elevation_deg` is also dropped**, not plotted at
-    a fabricated elevation -- this is only ever a pre-`BL-B99` trace row
-    (the field's `None` default), never a row this plan's own construction
+    a fabricated elevation -- this is only ever a test-constructed row
+    (the field's `None` default), never a row the production construction
     sites produce."""
     return [
         PovGroundTruthMarker(
@@ -246,8 +237,8 @@ def pov_believed_markers_from_contacts(
     snapshot -- `eyesight_view.believed_markers_from_contacts`'s
     forward-POV twin.
 
-    **A contact beyond `PLAYER_BUBBLE_RADIUS_M` is dropped** (user,
-    2026-10-25) -- the same bubble `pov_ground_truth_markers_from_trace`
+    **A contact beyond `PLAYER_BUBBLE_RADIUS_M` is dropped** -- the same
+    bubble `pov_ground_truth_markers_from_trace`
     honours on the ground-truth side, applied here because a believed
     contact has no gate outcome of its own to read: the bubble is a
     computation-scope limit on the naked-eye channel's own candidate pool
@@ -297,8 +288,8 @@ def _angular_separation_deg(
 
 def _elevation_ticks(elevation_up_deg: float, elevation_down_deg: float) -> list[float]:
     """Every multiple of 10 degrees within `[elevation_down_deg,
-    elevation_up_deg]`, ascending -- the user's own mock marks +10/0/-10/
-    -20, which is exactly this for the default range."""
+    elevation_up_deg]`, ascending -- +10/0/-10/-20 for the default
+    range."""
     ticks = []
     value = math.ceil(elevation_down_deg / 10.0) * 10.0
     while value <= elevation_up_deg + 1e-9:
@@ -378,11 +369,10 @@ def render_frame(
     ]
 
     # Border + gridlines, dim gray, drawn first so every marker/disc/
-    # eye-line below wins its cell (Required Fix 2, module docstring).
+    # eye-line below wins its cell (module docstring).
     # Border rows first: a `set_if_blank` vertical gridline below this
     # point skips an already-filled border cell, which is what keeps the
-    # top/bottom rows solid dashes rather than broken by a "|" (matches
-    # the user's own mock).
+    # top/bottom rows solid dashes rather than broken by a "|".
     for col in range(cols):
         canvas.set_if_blank(0, col, "-", GRAY, DIM)
         canvas.set_if_blank(total_rows - 1, col, "-", GRAY, DIM)
@@ -424,8 +414,7 @@ def render_frame(
         # background tint (`set_bg`, additive -- never overwrites
         # whatever glyph/foreground already occupies the cell, so a
         # gridline or a believed/ground-truth marker inside the FOV stays
-        # visible, user amendment 2026-10-25). With colour off, falls
-        # back to the dot-glyph the user originally specified
+        # visible). With colour off, falls back to the dot glyph
         # (unconditional `set`, not `set_if_blank`, so the dot still wins
         # over a border/gridline cell beneath it -- there is no
         # background layer to carry that distinction in plain text).
@@ -477,7 +466,7 @@ def render_frame(
     canvas_lines = canvas.render(color=color)
 
     # Azimuth header: tick marks every 30 deg, labels above them -- the
-    # user's own mock layout.
+    # user's layout.
     margin = "    "
     label_row = [" "] * cols
     tick_row = [" "] * cols

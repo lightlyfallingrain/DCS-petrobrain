@@ -1,5 +1,4 @@
-"""Operator (copilot) barometric altimeter QNH sync -- BL-B118
-(`plans/bl16-qnh-mission-start/plan.md`). At every mission (re)start,
+"""Operator (copilot) barometric altimeter QNH sync. At every mission (re)start,
 Petrovich drives the operator altimeter's pressure window (device 42,
 arg 834) to the mission's QNH.
 
@@ -12,8 +11,7 @@ self-calibrating (secant-method) closed loop, not a fixed-gain write:
 each step estimates the gain from the previous step's own observed
 response and uses it to size the next delta, bounded so a wrong or
 sign-flipped estimate only costs an extra iteration, never a runaway
-write. See the plan's "The closed loop" for the full derivation; this
-module is that pseudocode, literally.
+write.
 
 `AltimeterQnhSyncState` is a frozen dataclass, `replace()`-only past
 construction -- `start_altimeter_qnh_sync` is the single construction
@@ -217,8 +215,8 @@ def advance_altimeter_qnh_sync(
     aircraft_client: AircraftLayerClient,
     now_wall: float,
 ) -> AltimeterQnhSyncState:
-    """One poll's worth of the closed loop (the plan's "The closed loop",
-    steps 2-4). Returns `state` unchanged once `phase` is no longer
+    """One poll's worth of the closed loop (estimate gain, size and write
+    the next delta, check convergence). Returns `state` unchanged once `phase` is no longer
     `"running"` -- the caller (`body.py`'s poll loop) is what notices a
     transition into a `failed_*` phase and arms `crew_console.
     altimeter_qnh_failed_pending`; this function only advances the state

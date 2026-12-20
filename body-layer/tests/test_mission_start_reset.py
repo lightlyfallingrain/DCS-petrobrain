@@ -1,17 +1,15 @@
-"""Per-class completeness tests for `reset_for_new_mission()` --
-`plans/bl15-mission-start/plan.md` (BL-15 Stage 1).
+"""Per-class completeness tests for `reset_for_new_mission()`.
 
-**This is the test that would have caught `BL-B68`'s own gap** (clearing
-`store` but not `attack_run_state`): rather than hand-listing which fields
-a reset must clear and asserting each one individually (a list that can
-silently fall out of sync with a class's own field declarations the moment
-someone adds a new one), every test here enumerates the class's *actual*
-fields at test time (`dataclasses.fields()` for the two dataclasses,
-`vars()` for the three plain classes) and asserts that every field not
-named in that class's documented preserve-set equals the value a fresh
-constructor call would give it. A field added later and not threaded
-through a preserve-set update fails this test immediately, rather than
-surviving a mission restart unnoticed.
+Rather than hand-listing which fields a reset must clear and asserting each
+one individually (a list that can silently fall out of sync with a class's
+own field declarations the moment someone adds a new one), every test here
+enumerates the class's *actual* fields at test time (`dataclasses.fields()`
+for the two dataclasses, `vars()` for the three plain classes) and asserts
+that every field not named in that class's documented preserve-set equals
+the value a fresh constructor call would give it. A field added later and
+not threaded through a preserve-set update fails this test immediately,
+rather than surviving a mission restart unnoticed (e.g. clearing `store`
+but not `attack_run_state`).
 
 The orchestration tests at the bottom (`_reset_mission_state`/`_check_for_
 new_mission`) are unit tests against `body`'s private functions directly
@@ -97,12 +95,12 @@ def _assert_value_matches_fresh_default(
 
 
 #: `ContactStore.reset_for_new_mission`'s own documented preserve-set --
-#: `plans/expected-area-look/plan.md` -- `_expected_area_checks` is
-#: `body.py`'s own standing choice of mechanism (Pass 2: always `True` in
-#: production), not per-mission belief state, so a mission restart must
-#: not silently turn the trigger back off. Compared by value below (same
-#: posture `test_crew_console_reset_preserves_declared_fields_and_resets_
-#: rest`'s own `silenced` field takes), not identity -- a plain `bool`.
+#: `_expected_area_checks` is `body.py`'s own standing choice of mechanism
+#: (always `True` in production), not per-mission belief state, so a
+#: mission restart must not silently turn the trigger back off. Compared
+#: by value below (same posture `test_crew_console_reset_preserves_
+#: declared_fields_and_resets_rest`'s own `silenced` field takes), not
+#: identity -- a plain `bool`.
 _CONTACT_STORE_PRESERVE = {"_expected_area_checks"}
 
 
@@ -143,10 +141,9 @@ def test_task_store_reset_clears_every_field() -> None:
 
 
 def test_fired_on_tracker_reset_clears_every_field() -> None:
-    """Batch 2 review follow-up (`plans/bl15-mission-start/review.md`):
-    `FiredOnTracker` predates `BL-15` and was not brought under this
-    completeness-test pattern when it was built -- see its own
-    `reset_for_new_mission` docstring for what staleness here costs."""
+    """`FiredOnTracker` under the same completeness-test pattern -- see its
+    own `reset_for_new_mission` docstring for what staleness here
+    costs."""
     tracker = FiredOnTracker()
     field_names = set(vars(tracker))
     _poison(tracker, field_names, preserve=set())
@@ -163,10 +160,9 @@ def test_fired_on_tracker_reset_clears_every_field() -> None:
 # --- ConsolePerceptionRunner -- a dataclass, enumerated via dataclasses.fields --
 
 #: `ConsolePerceptionRunner.reset_for_new_mission`'s own documented
-#: preserve-set (its docstring and `plans/bl15-mission-start/plan.md`'s
-#: "reset mechanism" section are the two other places this list is
-#: written down -- kept in sync by hand, same as every preserve-set in
-#: this codebase).
+#: preserve-set (its docstring is the other place this list is written
+#: down -- kept in sync by hand, same as every preserve-set in this
+#: codebase).
 _RUNNER_PRESERVE = {
     "aircraft_client",
     "sources",
@@ -177,26 +173,24 @@ _RUNNER_PRESERVE = {
     "world_model_conn",
     "theatre",
     "world_model_store",
-    # BL-16 sortie 2026-11-20 (`docs/acceptance/2026-11-20-sortie-
-    # feedback.md`) -- the body-layer process-start reset's own three
-    # fields. They name a fact about this process, not this mission,
-    # so `reset_for_new_mission` passes them through unchanged, same
-    # reasoning as `theatre`/`world_model_store` above.
+    # The body-layer process-start reset's own three fields. They name a
+    # fact about this process, not this mission, so `reset_for_new_mission`
+    # passes them through unchanged, same reasoning as
+    # `theatre`/`world_model_store` above.
     "command_reset_epoch",
     "command_reset_confirmed",
     "command_reset_last_sent_wall",
-    # BL-16 fail-loud (2026-11-20) -- the stale-deployment warning's own
-    # two fields, same process-not-mission reasoning as the three above.
+    # The stale-deployment warning's own two fields, same
+    # process-not-mission reasoning as the three above.
     "command_reset_unconfirmed_since_wall",
     "command_reset_warned",
-    # BL-16 Stage 3 (`plans/flight-desired-state/plan.md`, section 5) --
-    # the `flight` channel's own mission-wide counter: "one body-layer
+    # The `flight` channel's own mission-wide counter: "one body-layer
     # counter, for the whole process", never reset across a mission
     # restart, same reasoning as `command_reset_epoch` above.
     "command_seq",
-    # `plans/waypoints/plan.md` -- the waypoint listener holds this same
-    # object, so it is preserved and cleared explicitly at mission start
-    # (`_clear_waypoints_for_mission_start`), never replaced.
+    # The waypoint listener holds this same object, so it is preserved and
+    # cleared explicitly at mission start (`_clear_waypoints_for_mission_
+    # start`), never replaced.
     "waypoints",
 }
 
@@ -244,32 +238,30 @@ _CREW_CONSOLE_PRESERVE = {
     "transcript_log",
     "speech_client",
     "speech_log_sink",
-    # `[[BL-B106]]` (`plans/async-speech/plan.md` Decision 4 / "Refresh"
-    # section) -- the worker thread and the shared audio-adapter
-    # reporter both persist across a mission restart, same as
-    # `speech_client`/`brain_client` above. `speech_worker`'s own
-    # *queued content* does not survive (`reset_for_new_mission` calls
-    # `speech_worker.interrupt()` before passing it through) -- that is
-    # a side effect on the object this preserve-set's identity check
-    # cannot see, not a reason to leave it out of this set.
+    # The worker thread and the shared audio-adapter reporter both persist
+    # across a mission restart, same as `speech_client`/`brain_client`
+    # above. `speech_worker`'s own *queued content* does not survive
+    # (`reset_for_new_mission` calls `speech_worker.interrupt()` before
+    # passing it through) -- that is a side effect on the object this
+    # preserve-set's identity check cannot see, not a reason to leave it
+    # out of this set.
     "speech_worker",
     "audio_adapter_reporter",
     "silenced",
-    # `plans/effector-sequences/plan.md` D6 -- describes this *process's*
-    # startup state, not per-mission state, same as `silenced` above.
+    # Describes this *process's* startup state, not per-mission state, same
+    # as `silenced` above.
     "config_error_pending",
-    # BL-16 fail-loud (2026-11-20) -- same reasoning as `config_error_
-    # pending` above. `commands_ready` is deliberately **not** here: it
-    # resets to its declared default (`True`) and `body.py`'s poll loop
-    # refreshes it the very next poll (that field's own docstring).
+    # Same reasoning as `config_error_pending` above. `commands_ready` is
+    # deliberately **not** here: it resets to its declared default (`True`)
+    # and `body.py`'s poll loop refreshes it the very next poll (that
+    # field's own docstring).
     "command_reset_slow_pending",
-    # `[[BL-17]]` (`plans/speech-rules/plan.md` D4) -- the closure itself
-    # is built once by `body.py` at process start and never rebuilt per
-    # mission; `_ever_enabled_rule_ids` is process history (same
-    # reasoning as `config_error_pending`), not per-mission state.
-    # `enabled_rule_ids`/`action_file_error_pending` are deliberately
-    # **not** here -- both reset to their declared default and are
-    # re-populated synchronously by `body.py`'s own mission-restart
+    # `[[BL-17]]`: the closure itself is built once by `body.py` at process
+    # start and never rebuilt per mission; `_ever_enabled_rule_ids` is
+    # process history (same reasoning as `config_error_pending`), not
+    # per-mission state. `enabled_rule_ids`/`action_file_error_pending` are
+    # deliberately **not** here -- both reset to their declared default and
+    # are re-populated synchronously by `body.py`'s own mission-restart
     # handler (see those two fields' own docstrings).
     "rule_runner",
     "_ever_enabled_rule_ids",
@@ -308,9 +300,8 @@ def test_crew_console_reset_preserves_declared_fields_and_resets_rest() -> None:
 
 
 def test_crew_console_reset_preserves_silenced_true() -> None:
-    """A pilot's deliberate mute survives a mission restart -- the plan's
-    stated conservative default, pending the user's own call (see the
-    plan's "Decisions Requiring User Input")."""
+    """A pilot's deliberate mute survives a mission restart -- a
+    conservative default."""
     crew_console = CrewConsole(store=ContactStore(), silenced=True)
 
     crew_console.reset_for_new_mission()
@@ -408,10 +399,10 @@ def test_check_for_new_mission_does_nothing_on_first_poll_even_with_sequence_pre
 
 
 def test_check_for_new_mission_fires_on_the_first_event_seen_arriving() -> None:
-    """User decision 2026-10-28: body-layer up with no mission, then the
-    mission starts -- the first event is a mission start this process
-    watched arrive, so it arms both mission-start triggers rather than
-    being taken silently as the baseline."""
+    """User's choice: body-layer up with no mission, then the mission
+    starts -- the first event is a mission start this process watched
+    arrive, so it arms both mission-start triggers rather than being taken
+    silently as the baseline."""
     client = _FakeMissionStartClient()
     runner = ConsolePerceptionRunner(
         aircraft_client=cast(AircraftLayerClient, object())
@@ -532,8 +523,8 @@ def test_check_for_new_mission_is_a_no_op_when_cache_is_empty() -> None:
     assert runner.last_mission_start_sequence == 1
 
 
-# --- `[[BL-B118]]`: `_maybe_start_altimeter_qnh_sync`, via `_check_for_ ----
-# --- new_mission`'s two adoption sites --------------------------------
+# --- `_maybe_start_altimeter_qnh_sync`, via `_check_for_new_mission`'s two
+# --- adoption sites ------------------------------------------------------------
 
 
 def test_check_for_new_mission_arms_qnh_sync_on_first_event_adopted() -> None:
@@ -657,16 +648,14 @@ class _FakeMissionReadingClient:
 
 
 def test_adopted_first_event_cold_start_never_requests_a_full_run() -> None:
-    """Wiring-level proof of required fix #1 (Reviewer,
-    `review-stage2-stages5-6.md`): `_check_for_new_mission`'s
-    first-event-adopted call site must pass `adopted=True` all the way
-    through to `belief.briefing._apply_route_result`, so that once the
-    deferred route result classifies this mission as a cold start (a
-    later poll, via `_advance_mission_briefing`), `request_full` is never
-    called -- the plan's Invariants (E10): an adopted mid-mission event
-    never starts a model run. Before the fix, both call sites behaved
-    identically and this cold-classified adopted mission would silently
-    kick off a full MI run."""
+    """Wiring-level proof: `_check_for_new_mission`'s first-event-adopted
+    call site must pass `adopted=True` all the way through to
+    `belief.briefing._apply_route_result`, so that once the deferred route
+    result classifies this mission as a cold start (a later poll, via
+    `_advance_mission_briefing`), `request_full` is never called -- an
+    adopted mid-mission event never starts a model run. If both call sites
+    behaved identically, this cold-classified adopted mission would
+    silently kick off a full MI run."""
     key = "a" * 64
     start_client = _FakeMissionStartClient()
     start_client.event = {
@@ -770,11 +759,8 @@ def test_reset_mission_state_is_a_noop_for_fired_on_tracker_when_omitted() -> No
 
 
 def test_reset_mission_state_resets_lost_contact_tracker_when_given() -> None:
-    """`[[BL-B112]]`: `LostContactTracker`'s own twin of
-    `test_reset_mission_state_resets_fired_on_tracker_when_given` --
-    brought under this mechanism from the day it is added, unlike
-    `FiredOnTracker`, which needed the Batch 2 review follow-up to
-    discover the gap."""
+    """`LostContactTracker`'s own twin of
+    `test_reset_mission_state_resets_fired_on_tracker_when_given`."""
     runner = ConsolePerceptionRunner(
         aircraft_client=cast(AircraftLayerClient, object())
     )
@@ -809,14 +795,12 @@ class _FakePttSource:
 
 
 def test_reset_mission_state_resets_ptt_gate_via_speech_worker_when_given() -> None:
-    """`[[BL-B133]]` review fix 1 (`plans/bl-b133-ptt-speech-hold/
-    review.md`): `CrewConsole.reset_for_new_mission` preserves
-    `speech_worker` as the same object (it is not rebuilt), so this is
-    the one call site that must clear a stuck `held=True` cached PTT
-    sample from the mission that just ended. Goes through the real
-    `SpeechWorker.reset_for_new_mission`/`PttHoldGate.reset_for_new_
-    mission`, not a stand-in, since the point is that the delegation
-    itself is wired."""
+    """`CrewConsole.reset_for_new_mission` preserves `speech_worker` as the
+    same object (it is not rebuilt), so this is the one call site that must
+    clear a stuck `held=True` cached PTT sample from the mission that just
+    ended. Goes through the real `SpeechWorker.reset_for_new_mission`/
+    `PttHoldGate.reset_for_new_mission`, not a stand-in, since the point is
+    that the delegation itself is wired."""
     runner = ConsolePerceptionRunner(
         aircraft_client=cast(AircraftLayerClient, object())
     )
@@ -846,9 +830,8 @@ def test_reset_mission_state_is_a_noop_for_speech_worker_when_omitted() -> None:
     _reset_mission_state(runner, None, MissionMemory())
 
 
-# --- BL-15 Stage 3: theatre switching (`_maybe_switch_theatre`) and loud- --
-# refusal mode (`_enter_refusal_mode`) -- `plans/bl15-mission-start/plan.md`
-# Stage 3, revised by `stage1-decisions.md` decision 1. -----------------------
+# --- theatre switching (`_maybe_switch_theatre`) and loud-refusal mode
+# (`_enter_refusal_mode`) --------------------------------------------------------
 
 
 def _build_region_store(path: Path, theatre: str) -> None:
@@ -989,9 +972,9 @@ def test_maybe_switch_theatre_enters_refusal_mode_when_store_not_built(
 def test_maybe_switch_theatre_enters_refusal_mode_on_stale_schema_version(
     tmp_path: Path,
 ) -> None:
-    """World-model WM-M11 Stage 5: a store built at another
-    `SCHEMA_VERSION` is refused at open (`ValueError`), and the switch
-    must take the same refusal path as an unbuilt store, not crash."""
+    """A world-model store built at another `SCHEMA_VERSION` is refused at
+    open (`ValueError`), and the switch must take the same refusal path as
+    an unbuilt store, not crash."""
     db_path = tmp_path / "syria-full.sqlite"
     _build_region_store(db_path, "Syria")
     runner = _runner_on(db_path, "Syria")

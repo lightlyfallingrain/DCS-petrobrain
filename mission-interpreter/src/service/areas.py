@@ -1,22 +1,21 @@
-"""The brief page's questions box, against one mission -- `plans/bl-b12-iff/
-plan.md` Stage 1 (BL-B12). DCS World video game add-on; the areas are
-simulated mission ground.
+"""The brief page's questions box, against one mission. DCS World video
+game add-on; the areas are simulated mission ground.
 
 Two jobs, both read the mission file on demand (never stored separately):
 
 - `drawn_rows` -- what the page offers besides the typed boxes: one row per
   filled colour the mission author drew (*"Red shaded area near Kafr Nubl:
-  [enemy area]"*) and one per drawn line (*"frontline?"*), user round 8.
+  [enemy area]"*) and one per drawn line (*"frontline?"*).
 - `compile_areas` -- what **Send** does: the pilot's input document (typed
   boxes, drawn-row choices, an optional explicit frontline side) into an
   `AreaPicture` plus per-entry refusals, in the page's grid via the same
   MGRS/snail completion the Navigation plan uses (`nav_edit`), with WP0's
   MGRS as the shorthand context.
 
-**Send never draws on the map** (user, 2026-12-16: *"Drawing on map from
-briefing *requires* use to press button."*); this module only compiles.
+**Send never draws on the map** (drawing from the briefing always takes
+its own button press); this module only compiles.
 
-The free-text box (plan Stage 3) is read by the model before this runs
+The free-text box is read by the model before this runs
 (`synth.free_text_areas`); its checked entries arrive here as
 `FreeTextRead` and go through the same parser as the typed boxes.
 """
@@ -63,9 +62,9 @@ from schema.territory import (
     extract_territory,
 )
 
-#: Drawn-row choices (user round 8, 3). `"ignore"` drops the drawing.
+#: Drawn-row choices. `"ignore"` drops the drawing.
 DRAWN_AREA_CHOICES: tuple[str, ...] = (*AREA_BOXES, "ignore")
-#: DCS route point `type` of a landing waypoint (U3: "last landing waypoint").
+#: DCS route point `type` of a landing waypoint.
 _LANDING_TYPE = "Land"
 #: Protocol bounds on the input document -- untrusted HTTP input.
 MAX_FREE_TEXT_CHARS = 4000
@@ -112,7 +111,7 @@ def _own_group(raw: RawMission) -> Group | None:
 
 
 def _friendly_points(group: Group | None) -> tuple[Point, ...]:
-    """WP0, WP1 and the last landing waypoint (U3)."""
+    """WP0, WP1 and the last landing waypoint."""
     if group is None or group.route is None:
         return ()
     points = group.route.points

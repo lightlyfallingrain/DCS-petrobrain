@@ -1,7 +1,7 @@
-"""Integration tests for `plans/movement-detection/plan.md` Stage 3 --
-`Contact.record`'s motion fold and `ContactStore.tick`'s `CONTACT_MOTION_
-CHANGED` emission, end to end through `ContactStore.ingest`/`tick` (not the
-pure `fold_motion`/`motion_event_kind` unit tests, which live in
+"""Integration tests for movement detection -- `Contact.record`'s motion
+fold and `ContactStore.tick`'s `CONTACT_MOTION_CHANGED` emission, end to
+end through `ContactStore.ingest`/`tick` (not the pure
+`fold_motion`/`motion_event_kind` unit tests, which live in
 `test_belief_motion.py`/`test_events.py`). Mirrors `test_contacts.py`'s own
 `_observation` helper, extended with `apparent_motion`."""
 
@@ -112,16 +112,15 @@ def test_tick_emits_contact_motion_changed_after_promotion() -> None:
 def test_motion_changed_does_not_fire_for_an_unwatched_contact_behind_the_cockpit_mask() -> (
     None
 ):
-    """`plans/sortie-2026-09-26-fixes/decisions.md` Decision 4.2: `CONTACT_
-    MOTION_CHANGED` carries the identical structural gap as `CONTACT_RANGE_
-    CROSSED` (no visibility check of any kind), but a *wider* blast radius
-    -- it fires for every contact, watched or not, unlike the crossing
+    """`CONTACT_MOTION_CHANGED` needs the same visibility check as
+    `CONTACT_RANGE_CROSSED`, with a *wider* blast radius without it -- it
+    fires for every contact, watched or not, unlike the crossing
     callout's watch-only gate. This contact is founded at bearing 180
     (dead astern of a level-heading ownship, past the cockpit mask's rear
-    cutoff) and never watched at all -- the unwatched case Decision 4.2
-    specifically calls out needing its own coverage, not just the watched
-    one `test_range_crossing_does_not_fire_for_a_contact_behind_the_cockpit_
-    mask` in `test_contacts.py` already covers."""
+    cutoff) and never watched at all -- the unwatched case needs its own
+    coverage, not just the watched one
+    `test_range_crossing_does_not_fire_for_a_contact_behind_the_cockpit_
+    mask` in `test_contacts.py` covers."""
     store = ContactStore()
     obs1 = _observation(
         obs_id="OBS_1", t_sim=0.0, apparent_motion=None, bearing_deg=180.0

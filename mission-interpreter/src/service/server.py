@@ -1,6 +1,5 @@
-"""The MI service's HTTP surface (`plans/bl15-mission-start/
-plan-stage2.md` Implementation Plan Stage 2) -- mirrors `brain-layer/src/
-server.py`'s shape (stdlib `http.server.ThreadingHTTPServer`, a
+"""The MI service's HTTP surface -- mirrors `brain-layer/src/server.py`'s
+shape (stdlib `http.server.ThreadingHTTPServer`, a
 `_make_handler(...)` factory closing over the server's collaborators,
 `_respond_json`, an owning class with `open()`/`close()`/`serve_forever()`/
 `port`/context manager) -- the established stdlib-only convention every
@@ -12,21 +11,19 @@ Routes:
 - `GET /health` -- `{"ok": True}`.
 - `PUT /missions/{key}` -- the `.miz` bytes as the request body. **Trusts
   the `key` named in the URL; does not re-derive or verify it against the
-  uploaded bytes' own hash** (plan, "Amended 2026-12-04, later the same
-  day": the bytes received are always DCS's temp copy, while `key` is a
-  hash over the *original* file's tables, computed by the collector
-  (Stage 4) -- hashing the uploaded temp-copy bytes would produce a
-  different value even for an unchanged mission, since DCS re-serialises
-  every table into the temp copy (finding 3), so a bytes-vs-key check
-  would reject every normal upload. `miz.mission_key.mission_key` stays
-  in this subproject only for the collector-parity hash test
-  (`tests/test_miz_mission_key.py`) -- nothing in this service calls it
-  anymore). Idempotent: a key with an already-stored route is returned
-  without re-parsing. Otherwise runs Stage 1's model-free `runtime.
-  route_read.read_route` synchronously (seconds, no model, no world
+  uploaded bytes' own hash** (the bytes received are always DCS's temp
+  copy, while `key` is a hash over the *original* file's tables, computed
+  by the collector -- DCS re-serialises every table into the temp copy, so
+  hashing the uploaded bytes would produce a different value even for an
+  unchanged mission, and a bytes-vs-key check would reject every normal
+  upload. `miz.mission_key.mission_key` stays in this subproject only for
+  the collector-parity hash test (`tests/test_miz_mission_key.py`) --
+  nothing in this service calls it). Idempotent: a key with an
+  already-stored route is returned without re-parsing. Otherwise runs the
+  model-free `runtime.route_read.read_route` synchronously (seconds, no model, no world
   model), stores the result, and returns it.
 - `POST /missions/{key}/start` -- no body; body-layer sends it on every
-  mission start (MI-B14). Runs `PUT`'s opening steps (`--rebuild`'s
+  mission start. Runs `PUT`'s opening steps (`--rebuild`'s
   clear, the airborne lock's reset); then, if a route is stored for
   `key`, returns it exactly as `PUT`'s stored-route branch does and
   announces the mission start (so `GET /brief/current` names it).
@@ -46,41 +43,38 @@ Routes:
   other state (including `failed`/`cancelled`) is a `200` with `state`
   naming it.
 - `GET /brief/current` -- the most-recently-started mission key's pilot
-  brief page JSON (`schema.pilot_brief_page.build_pilot_brief_json`,
-  `plans/mi-brief-prose/plan.md` Stage 6; "current" = `RunManager.
-  current_key()`, in-memory, reset on service restart). `404` with a
+  brief page JSON (`schema.pilot_brief_page.build_pilot_brief_json`;
+  "current" = `RunManager.current_key()`, in-memory, reset on service
+  restart). `404` with a
   clear reason if no mission has ever started this process, or no
   reading exists yet for the current key.
 - `GET /page-config` -- `{"chart_viewer_url": str | None}`, the
   raster chart viewer the brief page's Map tab embeds
-  (`--chart-viewer-url`; 2026-12-10, user: "embed the raster chart
-  viewer. IP from petrobrain config file."). `None` when not given.
+  (`--chart-viewer-url`, set from the Petrobrain config file). `None` when
+  not given.
 - `GET /brief/<key>/images/<n>.png` -- streams the `n`-th (0-indexed)
   `l10n/DEFAULT` briefing-image file straight from the stored `.miz`'s
   zip member, `Content-Type: image/png`. `404` for an unknown key or an
   out-of-range `n`.
-- `POST /missions/{key}/send-waypoints` -- the pilot's Send
-  (`plans/waypoints/plan.md` Stage 2): same body as `nav-recompute`,
+- `POST /missions/{key}/send-waypoints` -- the pilot's Send: same body as `nav-recompute`,
   resolved the same way, then pushed whole to body-layer's waypoint API
   (`--body-layer-url`, `service.waypoint_sender`). `503` without a URL,
   `400` if any row is unresolved (nothing sent), `502` if body-layer
   fails, `200 {"ok": true, "count": n}`.
-- `POST /missions/{key}/draw-route` -- the pilot's "Draw on map"
-  (`plans/mi-b10-draw-route/plan.md`): same body and resolution as
+- `POST /missions/{key}/draw-route` -- the pilot's "Draw on map": same body and resolution as
   `send-waypoints`, then a new published "FPL" HQ sheet on the chart
   viewer (`--chart-viewer-url`, `service.chart_route_sender`). `503`
   without a URL, `400` if any row is unresolved (nothing drawn), `502`
   with the viewer's reason if it refuses or fails, `200 {"ok": true,
   "count": n, "sheet_id": id}`.
-- `POST /missions/{key}/draw-allied` -- Allied operations' "Draw on map"
-  (`plans/mi-b13-draw-allied/plan.md`): no body; the listed allied
+- `POST /missions/{key}/draw-allied` -- Allied operations' "Draw on map":
+  no body; the listed allied
   flights' routes and friendly ground groups (1 km circles), from the
   stored reading, as new "allied flights"/"allied ground" sheets in the
   own coalition's colour. `503` without a URL, `409` nothing to draw,
   `502` with the viewer's reason, `200 {"ok": true, "flights": n,
   "ground": m}`.
-- MI-10, the pilot's edits shared across devices (`plans/kneeboard-sync/
-  plan.md` Stage 5 and its amendments): `GET /missions/{key}/edits/brief`
+- The pilot's edits, shared across devices: `GET /missions/{key}/edits/brief`
   and `GET /missions/{key}/edits/nav` (`?since=<revision>`) --
   `{"revision": n}` when unchanged since `since`, else `{"revision": n,
   "edits": ...}`, `{"revision": 0, "edits": null}` for a key never
@@ -92,13 +86,13 @@ Routes:
   brief page itself, `static/index.html`) -- mirrors `raster_chart_
   viewer/server.py`'s own `_serve_static`/`_guess_static_content_type`
   (same traversal-safety check, same content-type table), not a new
-  pattern (root `CLAUDE.md`, "Do not reinvent the wheel").
+  pattern.
 
-**No listing route, and no `DELETE` beyond MI-10's edit Reset** -- nothing
-in the plan's Stage 2 description calls for either, and this service has no multi-tenant
-cleanup story yet (readings simply accumulate under `--readings-dir`,
-same as the plan's own "third-party missions never near version
-control" framing, not a cache this process manages the lifetime of)."""
+**No listing route, and no `DELETE` beyond the edit Reset** -- nothing
+needs either, and this service has no multi-tenant cleanup story
+(readings simply accumulate under `--readings-dir`, kept away from version
+control as third-party missions, not a cache this process manages the
+lifetime of)."""
 
 from __future__ import annotations
 
@@ -160,8 +154,8 @@ from world_enrich.world_model_client import WorldModelClient, WorldModelClientEr
 logger = logging.getLogger(__name__)
 
 #: Loopback by default -- mirrors `brain-layer/src/server.py`'s own
-#: reasoning: U3 runs this service in its own Mac terminal tab, same box
-#: as body-layer unless the user says otherwise (`--host 0.0.0.0` then).
+#: reasoning: this service runs in its own Mac terminal tab, same box as
+#: body-layer unless the user says otherwise (`--host 0.0.0.0` then).
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7802
 
@@ -184,15 +178,15 @@ _DRAW_AREAS_SUFFIX = "/draw-areas"
 _BRIEF_CURRENT_PATH = "/brief/current"
 _PAGE_CONFIG_PATH = "/page-config"
 _BRIEF_IMAGE_RE = re.compile(r"^/brief/(?P<key>[^/]+)/images/(?P<index>\d+)\.png$")
-#: MI-10's shared edit documents: `/missions/{key}/edits/brief`,
+#: The shared edit documents: `/missions/{key}/edits/brief`,
 #: `/missions/{key}/edits/brief/{section_id}`, `/missions/{key}/edits/nav`.
 _EDITS_RE = re.compile(
     r"^/missions/(?P<key>[^/]+)/edits/(?P<doc>brief|nav|areas)(?:/(?P<section>[^/]+))?$"
 )
-#: BL-B12: body-layer's lift-off signal -- the questions box (`edits/areas`)
-#: is accepted on the ground only (user, round 7: "on ground").
+#: Body-layer's lift-off signal -- the questions box (`edits/areas`) is
+#: accepted on the ground only.
 _AIRBORNE_SUFFIX = "/airborne"
-#: MI-B14: body-layer's per-mission-start signal, sent before any `.miz`.
+#: Body-layer's per-mission-start signal, sent before any `.miz`.
 _START_SUFFIX = "/start"
 #: Reading the stored `.miz` for the questions box can fail like any
 #: mission read (plus a missing file).
@@ -201,7 +195,7 @@ _AREAS_MISSION_ERRORS: tuple[type[Exception], ...] = (
     *BAD_MISSION_FILE_EXCEPTIONS,
 )
 
-#: Body caps for MI-10's edit routes (plan Stage 5, first cuts): one brief
+#: Body caps for the edit routes (first cuts): one brief
 #: section's edit -- a few paragraphs or a table of a few dozen rows -- and
 #: the whole Navigation plan (`_MAX_NAV_EDIT_WAYPOINTS` rows, each with its
 #: recomputed twin). Protocol bounds, not behaviour constants.
@@ -218,8 +212,8 @@ _BODY_DRAIN_MAX_BYTES = 1024 * 1024
 
 #: Caps `PUT /missions/{key}`'s request body -- collector and MI each
 #: declare their own literal (module independence, no shared tuning
-#: loader outside body-layer). 6x the one measured 16 MB real sample
-#: (plan's "Constants checked" section), a first cut, not a tuned ceiling.
+#: loader outside body-layer). 6x the one measured 16 MB real sample, a
+#: first cut, not a tuned ceiling.
 #: Also doubles as `POST /missions/{key}/nav-recompute`'s own body cap
 #: (`_read_body` is shared by both routes) -- the pilot's current
 #: waypoint array is small by construction (dozens of waypoints at
@@ -236,7 +230,7 @@ MAX_MIZ_BODY_BYTES = 100 * 1024 * 1024
 #: and `recompute_nav_table` makes one synchronous world-model HTTP call
 #: per non-blank-`mgrs` row against world-model's single-threaded server
 #: -- an oversized array would wedge every other caller's query for the
-#: duration ([[MI-B9]], security deep analysis). Same shape as
+#: duration. Same shape as
 #: world-model's own `_MAX_KIND_FILTERS` guard.
 _MAX_NAV_EDIT_WAYPOINTS = 500
 
@@ -345,7 +339,7 @@ def _reject_json_constants(token: str) -> None:
     `NaN`/`Infinity`/`-Infinity` tokens Python otherwise accepts, so a
     non-finite number in an edit body takes the same 400 path as malformed
     JSON. Duplicated from `raster_chart_viewer.server` rather than shared,
-    across the module-independence boundary (plan Stage 5)."""
+    across the module-independence boundary."""
     raise ValueError(f"unexpected constant in JSON body: {token}")
 
 
@@ -360,8 +354,8 @@ def _finite_float(token: str) -> float:
 
 
 def _check_nav_edits(data: Any) -> None:
-    """MI-10 `PUT /missions/{key}/edits/nav`'s body, top level only (A5:
-    the server stores, the page owns the schema): an object whose `rows`
+    """`PUT /missions/{key}/edits/nav`'s body, top level only (the server
+    stores, the page owns the schema): an object whose `rows`
     and `recomputed` are arrays, `rows` within `_MAX_NAV_EDIT_WAYPOINTS`
     and `recomputed` within one more (it carries WP0 too). `ValueError`
     (caller's 400) otherwise."""
@@ -427,7 +421,7 @@ def _make_handler(
     body_layer_url: str | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     resolved_static_dir = static_dir.resolve()
-    # BL-B12: mission keys whose lift-off body-layer has reported -- in
+    # Mission keys whose lift-off body-layer has reported -- in
     # memory only; a service restart in flight would re-open Send, which
     # is harmless (body-layer stops reading the areas at lift-off).
     airborne: set[str] = set()
@@ -562,14 +556,14 @@ def _make_handler(
                 return
 
             if store.has_route(key):
-                # Idempotent -- plan: "PUT on a key with a stored route
-                # returns it without re-parsing."
+                # Idempotent: PUT on a key with a stored route returns it
+                # without re-parsing.
                 self._respond_json(200, store.load_route(key))
                 manager.announce_mission_start(key)
                 return
 
             # No key/bytes hash check here -- see the module docstring's
-            # `PUT /missions/{key}` entry (revised 2026-12-04): `key` is
+            # `PUT /missions/{key}` entry: `key` is
             # trusted as given, the collector's own responsibility.
             store.save_miz(key, data)
             try:
@@ -584,7 +578,7 @@ def _make_handler(
                 self._respond_json(400, {"error": f"bad mission file: {exc}"})
                 return
             store.save_route(key, result)
-            # Plan Stage 6: the own side's briefing-image filenames,
+            # The own side's briefing-image filenames,
             # read once here (a second, cheap `read_miz` pass) and stored
             # in `images.json` -- never re-parsed by `GET /brief/...`.
             store.save_images(key, read_briefing_images(store.miz_path(key)))
@@ -592,7 +586,7 @@ def _make_handler(
             manager.announce_mission_start(key)
 
         def _handle_post_start(self, key: str) -> None:
-            """`POST /missions/{key}/start` (MI-B14): the mission-start
+            """`POST /missions/{key}/start`: the mission-start
             signal for a mission MI may already hold. Mirrors
             `_handle_put_mission`'s opening steps and stored-route branch;
             a `404` sends the caller on to `PUT` with the `.miz` bytes."""
@@ -624,15 +618,14 @@ def _make_handler(
             # service-level fact, not part of the stored `understanding.json`
             # `build_pilot_brief_json` reads -- added here, not there.
             page["key"] = key
-            # `run_id` (`plans/mi-brief-nav-edit/plan.md`, Decision U1) no
-            # longer scopes the pilot's edits: since MI-10 (U1, 2026-12-15,
-            # "make them per mission") they are per key, server-side. The
-            # page uses it only to remove its old `localStorage` entries.
+            # `run_id` does not scope the pilot's edits -- they are per
+            # mission key, server-side. The page uses it only to remove its
+            # old `localStorage` entries.
             page["run_id"] = manager.current_run_seq()
             page["images"] = [
                 {"index": index, "filename": name} for index, name in enumerate(images)
             ]
-            # BL-B12's questions box: the drawn rows to offer, and whether
+            # The questions box: the drawn rows to offer, and whether
             # Send is still open (ground only).
             try:
                 page["area_questions"] = drawn_rows(store.miz_path(key))
@@ -656,15 +649,14 @@ def _make_handler(
                 return
             miz_path = store.miz_path(key)
             member = f"l10n/DEFAULT/{images[index]}"
-            # [[MI-B6]]: a crafted/corrupted briefing-image entry must not
+            # A crafted/corrupted briefing-image entry must not
             # decompress unbounded (`read_capped_zip_member`'s own
             # docstring has the live-confirmed finding on why checking
             # `ZipInfo.file_size` alone is not enough) nor escape as a raw
             # traceback -- `read_capped_zip_member` folds every
             # decompression-time failure and an oversized entry into
-            # `MizParseError`, so this widened `except` now only needs to
-            # add that one type to the original `FileNotFoundError`/
-            # `zipfile.BadZipFile` (the whole `.miz` itself missing or not
+            # `MizParseError`, so this `except` adds that one type to
+            # `FileNotFoundError`/`zipfile.BadZipFile` (the whole `.miz` itself missing or not
             # a valid zip at all, raised by the `ZipFile(...)` call below,
             # before any member is touched).
             try:
@@ -716,21 +708,21 @@ def _make_handler(
             if not is_valid_key(key):
                 self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
                 return
-            # BL-B12: no questions console any more; body-layer sent this at
-            # lift-off, so it now means the same as `/airborne`.
+            # Body-layer sends this at lift-off; it means the same as
+            # `/airborne`.
             if store.has_route(key):
                 airborne.add(key)
             self._respond_json(200, {"ok": True})
 
         def _handle_post_airborne(self, key: str) -> None:
-            """`POST /missions/{key}/airborne` (BL-B12): body-layer's
+            """`POST /missions/{key}/airborne`: body-layer's
             lift-off edge. From here until the mission is started again
             (`PUT /missions/{key}`), the questions box refuses Send."""
             if not is_valid_key(key):
                 self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
                 return
             # Only a stored mission's key: a LAN scanner posting invented
-            # keys must not grow this set (BL-B12 security pass).
+            # keys must not grow this set.
             if store.has_route(key):
                 airborne.add(key)
             self._respond_json(200, {"ok": True})
@@ -743,8 +735,7 @@ def _make_handler(
             self._respond_json(200, {"ok": True})
 
         def _handle_post_nav_recompute(self, key: str) -> None:
-            """`POST /missions/{key}/nav-recompute` (`plans/
-            mi-brief-nav-edit/plan.md`): stateless, lookup-only -- writes
+            """`POST /missions/{key}/nav-recompute`: stateless, lookup-only -- writes
             nothing to `route.json`/`understanding.json`, called on
             every edit purely for display. `theatre` comes from the
             key's own stored `understanding.json` (the full run already
@@ -868,8 +859,7 @@ def _make_handler(
             return rows, theatre
 
         def _handle_post_send_waypoints(self, key: str) -> None:
-            """`POST /missions/{key}/send-waypoints` (`plans/waypoints/
-            plan.md` Stage 2): the pilot's Send. Same body and same
+            """`POST /missions/{key}/send-waypoints`: the pilot's Send. Same body and same
             resolution as `nav-recompute`, then the whole list goes to
             body-layer (`waypoint_sender`). `503` with no `--body-layer-url`;
             any unresolved row -> `400`, nothing sent; body-layer failure ->
@@ -902,8 +892,7 @@ def _make_handler(
             self._respond_json(200, {"ok": True, "count": count})
 
         def _handle_post_draw_route(self, key: str) -> None:
-            """`POST /missions/{key}/draw-route` (`plans/mi-b10-draw-route/
-            plan.md`): the pilot's "Draw on map". Same body and resolution
+            """`POST /missions/{key}/draw-route`: the pilot's "Draw on map". Same body and resolution
             as `send-waypoints`, then a new published "FPL" HQ sheet on the
             chart viewer (`chart_route_sender`). `503` with no
             `--chart-viewer-url`; any unresolved row -> `400`, nothing
@@ -944,8 +933,8 @@ def _make_handler(
             )
 
         def _handle_post_draw_allied(self, key: str) -> None:
-            """`POST /missions/{key}/draw-allied` (`plans/mi-b13-draw-
-            allied/plan.md`): Allied operations' "Draw on map". No body:
+            """`POST /missions/{key}/draw-allied`: Allied operations' "Draw
+            on map". No body:
             positions come from the stored reading's briefing facts (the
             page JSON carries none), filtered to what the page lists. Up to
             two new published sheets, "allied flights" and "allied ground",
@@ -1035,12 +1024,12 @@ def _make_handler(
             self._respond_json(200, {"ok": True, "flights": flights, "ground": ground})
 
         def _handle_post_draw_areas(self, key: str) -> None:
-            """`POST /missions/{key}/draw-areas` (BL-B12 Stage 2): the
+            """`POST /missions/{key}/draw-areas`: the
             questions box's "Draw on map" -- the front and areas as last
             **sent** (the stored `edits/areas` picture, not what is typed
             but unsent), as a new "areas" sheet in the own coalition's
-            colours. The only way the areas reach the map (user: "Drawing
-            on map from briefing *requires* use to press button"). `503`
+            colours. The only way the areas reach the map: drawing from the
+            briefing always takes a button press. `503`
             with no viewer URL; `404` no reading/theatre; `409` nothing
             sent; `500` a stored non-finite point; `502` viewer failure;
             success `200 {"ok": true, "count": marks}`."""
@@ -1105,14 +1094,14 @@ def _make_handler(
                 return
             self._respond_json(200, {"ok": True, "count": len(marks)})
 
-        # -- shared edit documents (MI-10) ---------------------------------
+        # -- shared edit documents -----------------------------------------
 
         def _edits_target(
             self, match: re.Match[str], *, allow_section: bool
         ) -> tuple[str, EditDoc, str | None] | None:
             """Validates an `_EDITS_RE` match: `(key, doc, section_id)`, or
             `None` having already sent the 400/404. A section id is only
-            meaningful on a brief write (U3: one section per write); the
+            meaningful on a brief write (one section per write); the
             reads and the nav document take none."""
             key = match["key"]
             doc: EditDoc = (
@@ -1169,12 +1158,11 @@ def _make_handler(
 
         def _handle_write_edits(self, match: re.Match[str], *, delete: bool) -> None:
             """`PUT`/`DELETE` of `/missions/{key}/edits/brief/{section_id}`
-            (one section, U3) or `/missions/{key}/edits/nav` (the whole
-            plan). `DELETE` is the page's Reset (A1). `200 {"revision": n}`.
+            (one section) or `/missions/{key}/edits/nav` (the whole
+            plan). `DELETE` is the page's Reset. `200 {"revision": n}`.
             `404` for a key with no stored mission: the brief page exists
             only for one, and refusing the rest keeps a LAN peer from
-            creating edit files under invented keys (MI-10 security pass,
-            user choice "C", 2026-12-15). Checked after the body is read,
+            creating edit files under invented keys. Checked after the body is read,
             so the client gets the 404 rather than a reset."""
             target = self._edits_target(match, allow_section=True)
             if target is None:
@@ -1264,7 +1252,7 @@ def _make_handler(
             self._respond_json(200, {"revision": revision, "edits": stored})
 
         def _read_free_text(self, key: str, clean: dict[str, Any]) -> FreeTextRead:
-            """The model's reading of the free-text box (plan Stage 3),
+            """The model's reading of the free-text box,
             reused from the stored document when the text is unchanged, so
             a re-Send does not wait for the model again."""
             text = clean["free_text"]

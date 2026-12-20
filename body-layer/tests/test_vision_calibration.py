@@ -1,41 +1,40 @@
 """Regression tests for `tests/fixtures/vision_calibration.json`.
 
-**The fixture is contaminated and these tests are no longer evidence about
-human visibility (2026-09-21).** The authoritative PNG set was captured
-with DCS's "detection aid dots" enabled -- a small dark marker DCS draws
-at a target to make it findable at range -- so every grade records what
-was visible *with that aid*, optimistically, by an unmeasured amount that
-grows with range.
+**The fixture is contaminated and these tests are not evidence about human
+visibility.** The authoritative PNG set was captured with DCS's "detection
+aid dots" enabled -- a small dark marker DCS draws at a target to make it
+findable at range -- so every grade records what was visible *with that
+aid*, optimistically, by an unmeasured amount that grows with range.
 
-The tests are deliberately kept and still pass. What they now pin is that
-the model still agrees with the data it was actually fitted to, which is
-a real regression guard against an accidental constant change. What they
-no longer support is any claim of the form "this is what a person can
-see". Do not derive new constants here without re-shooting with the aid
-off; see `body-layer/research/2026-09-21-first-cones-sortie-results.md`,
-which also explains why the contamination does *not* account for that
-sortie's finding that the model sees too little at the presence tier.
+The tests are deliberately kept and still pass. What they pin is that the
+model still agrees with the data it was actually fitted to, which is a
+real regression guard against an accidental constant change. What they do
+not support is any claim of the form "this is what a person can see". Do
+not derive new constants here without re-shooting with the aid off; see
+`body-layer/research/2026-09-21-first-cones-sortie-results.md`, which also
+explains why the contamination does *not* account for that sortie's
+finding that the model sees too little at the presence tier.
 
 The fixture carries two source sets. The **authoritative** one
 (`source_set == "png-2026-09-17"`, `authoritative == True`) is a nine-range
 ladder -- 503 m to 8.89 km, one 12-unit complex, four optics per range,
 each range's ground truth taken from an F10 ruler frame -- captured as
 lossless PNGs and graded from native-resolution crops. The other
-(`jpeg-2026-09-17`) is the earlier compressed-JPEG set, kept for provenance
+(`jpeg-2026-09-17`) is an earlier compressed-JPEG set, kept for provenance
 and deliberately excluded from every assertion below: its artefacts hid
-roughly one tier of detail, which is exactly why a first pass concluded
-that class was never resolvable at any range.
+roughly one tier of detail, enough to make class look never resolvable at
+any range.
 
 `visibility.py`'s three angular-radius constants were derived *from* the
-authoritative rows on 2026-09-17, so these tests are a conformance check on
-that derivation, not an independent confirmation of it. What they are for
-is the next edit, not this one: the moment someone changes
+authoritative rows, so these tests are a conformance check on that
+derivation, not an independent confirmation of it. What they are for is
+the next edit: the moment someone changes
 `LOWRES`/`MEDRES`/`HIRES_ANGULAR_RADIUS_RAD`, `optics.BINOCULAR_OPTIC`'s
 per-tier multipliers, or `NAKED_EYE_RANGE_CAP_M`,
 `test_computed_tier_matches_ground_truth` fails and names the range that
-stopped matching what the screenshots show -- slice 2A's own edit is the
-first case of this actually happening, see `_KNOWN_TIER_REGRESSIONS`/
-`_KNOWN_GATE_REGRESSIONS` below for the two rows it broke and why.
+stopped matching what the screenshots show -- see `_KNOWN_TIER_REGRESSIONS`/
+`_KNOWN_GATE_REGRESSIONS` below for the rows the per-tier multipliers
+break and why.
 
 1. `test_fixture_loads_and_has_records` / `test_fixture_record_is_well_formed`
    -- structural checks: required keys present, `objects` non-empty,
@@ -52,20 +51,17 @@ first case of this actually happening, see `_KNOWN_TIER_REGRESSIONS`/
    folding those rows back in: at two of its four ranges the JPEG grade is
    strictly worse than what the PNG ladder shows at a comparable or longer
    range, which is only explicable as compression loss.
-5. **Group-detectability rungs** (`plans/group-detectability/plan.md`
-   Stage 3, `body-layer/research/2026-09-22-four-column-calibration-
-   ladder.md`) -- not drawn from the JSON fixture above (that fixture has
-   no group geometry at all, only per-record `objects`/`size_m`), but
-   hand-built here directly against the twelve-unit, 200 m-line complex
-   the ladder describes: `test_group_admitted_at_4km`/`_3km` (comfortably
-   admitted, no rounding sensitivity), `test_group_admission_at_the_
-   derived_resolution_boundary` (the 5.44 km rung -- see that test's own
-   docstring for a real discrepancy this stage's implementation found:
-   the literal `RESOLUTION_ANGULAR_RADIUS_RAD = 0.0013` the plan
-   specifies derives a 5384.6 m threshold, ~55 m *short* of the
-   photographed 5440 m rung), and
+5. **Group-detectability rungs** (`body-layer/research/2026-09-22-four-
+   column-calibration-ladder.md`) -- not drawn from the JSON fixture above
+   (that fixture has no group geometry at all, only per-record
+   `objects`/`size_m`), but hand-built here directly against the
+   twelve-unit, 200 m-line complex the ladder describes:
+   `test_group_admitted_at_4km`/`_3km` (comfortably admitted, no rounding
+   sensitivity), `test_group_admission_at_the_derived_resolution_boundary`
+   (the 5.44 km rung -- see that test's own docstring for why the
+   constant is rounded down), and
    `test_infantry_group_admitted_ceiling_predicts_the_1_91km_rejection`
-   -- the plan's own claimed out-of-sample prediction, checked directly.
+   -- an out-of-sample prediction, checked directly.
 """
 
 from __future__ import annotations
@@ -88,8 +84,8 @@ from perception.visibility import check_visibility
 _FIXTURES_DIR = Path(__file__).parent / "fixtures"
 _FIXTURE_PATH = _FIXTURES_DIR / "vision_calibration.json"
 
-#: The grade vocabulary the plan's "Fixture format" section defines, plus
-#: `null` for an optic not photographed at that range.
+#: The fixture's grade vocabulary, plus `null` for an optic not
+#: photographed at that range.
 _VALID_GRADES: frozenset[str] = frozenset(
     {
         "nothing",
@@ -207,47 +203,41 @@ def test_object_model_resolves_every_object_type(record: dict[str, Any]) -> None
         assert profile.op_class != ""
 
 
-#: **Slice 2A (`plans/detection-cones-slice2/plan.md`) moves this
-#: module's numbers again, and this time not all of it re-derives clean.**
-#: `_achieved_tier` no longer takes a flat `magnification` -- it takes the
-#: `optic` (whose `presence_range_mult`/`class_range_mult`/
-#: `type_range_mult` replace it) and `distinctiveness`. Calling it with no
-#: `optic` argument now resolves to `UNAIDED_OPTIC` (1.0 on every tier),
-#: not the old default's `BINOCULAR_RANGE_MULTIPLIER` (4.0) -- so every
-#: call below now passes `optic=BINOCULAR_OPTIC` explicitly, since this
-#: fixture's `grades["binocular"]` column is what it was captured against.
+#: `_achieved_tier` takes the `optic` (whose `presence_range_mult`/
+#: `class_range_mult`/`type_range_mult` set the per-tier reach) and
+#: `distinctiveness`. With no `optic` argument it resolves to
+#: `UNAIDED_OPTIC` (1.0 on every tier), so every call below passes
+#: `optic=BINOCULAR_OPTIC` explicitly, since this fixture's
+#: `grades["binocular"]` column is what it was captured against.
 #:
 #: **Two real, known regressions against the photographed ground truth,
 #: both `xfail`ed below rather than edited or deleted** (per this file's
-#: own module docstring: "do not derive new constants here... a moved row
-#: is not automatically a regression, and each change needs judging
-#: against the sortie data rather than the fixture" -- these two *are*
-#: judged, and are genuine regressions, not fixture noise):
+#: own module docstring: "do not derive new constants here" -- these two
+#: *are* judged, and are genuine regressions, not fixture noise):
 #:
 #: - **`C-8890m`, `C-6580m` (`test_gate_admits_every_photographed_range`)**
 #:   -- `BINOCULAR_OPTIC.presence_range_mult` (2.42, BTR-60-derived) is
-#:   lower than the old flat `BINOCULAR_RANGE_MULTIPLIER` (4.0) that
-#:   `LOWRES_ANGULAR_RADIUS_RAD` was itself derived against using this
-#:   exact 8.89 km/7 m ground-truth point. At 2.42, an 8 m object's
-#:   presence threshold is `8 / 0.003 * 2.42 = 6453.33 m` -- below both
-#:   6580 m and 8890 m. This is the decisions doc's accepted "known
-#:   unmodelled residual" (a single per-optic multiplier will be somewhat
-#:   wrong for one class of object either way), landing exactly where the
-#:   angular-radius constants have the least margin (the farthest,
-#:   least-precisely-bounded rows).
+#:   lower than the flat 4.0 multiplier `LOWRES_ANGULAR_RADIUS_RAD` was
+#:   itself derived against using this exact 8.89 km/7 m ground-truth
+#:   point. At 2.42, an 8 m object's presence threshold is
+#:   `8 / 0.003 * 2.42 = 6453.33 m` -- below both 6580 m and 8890 m. This
+#:   is an accepted "known unmodelled residual" (a single per-optic
+#:   multiplier will be somewhat wrong for one class of object either
+#:   way), landing exactly where the angular-radius constants have the
+#:   least margin (the farthest, least-precisely-bounded rows).
 #: - **`C-1000m` (`test_computed_tier_matches_ground_truth`)** -- class
 #:   threshold `min(6453.33, 8 / 0.014 * 3.50 * 1.0 = 2000) = 2000 m`
-#:   exceeds 1000 m, so this row no longer resolves `hires`
+#:   exceeds 1000 m, so this row does not resolve `hires`
 #:   (`type_range_mult=3.00` gives a threshold of `8 / 0.028 * 3.00 =
 #:   857.14 m`, just short of 1000 m) -- it resolves `medres` instead.
-#:   `type_range_mult` (3.00) is lower than the old flat 4.0 the `hires`
+#:   `type_range_mult` (3.00) is lower than the flat 4.0 the `hires`
 #:   constant was derived against at this exact range, for the same
 #:   BTR-60-derivation reason as the gate regression above.
 #:
 #: Every other row in the ladder (`C-5040m` down to `C-503m`, and the
-#: `medres` rows `C-1990m`/`C-1500m`) still matches ground truth exactly
-#: under the new per-tier multipliers -- verified by running this file,
-#: not assumed from the arithmetic on paper.
+#: `medres` rows `C-1990m`/`C-1500m`) matches ground truth exactly under
+#: the per-tier multipliers -- verified by running this file, not assumed
+#: from the arithmetic on paper.
 _KNOWN_TIER_REGRESSIONS: frozenset[str] = frozenset({"C-1000m"})
 _KNOWN_GATE_REGRESSIONS: frozenset[str] = frozenset({"C-8890m", "C-6580m"})
 
@@ -266,9 +256,9 @@ def test_computed_tier_matches_ground_truth(record: dict[str, Any]) -> None:
 
     This is the test that will break when `visibility.py`'s constants are
     next edited, and the range it names is the range whose ground truth the
-    edit contradicts. `_KNOWN_TIER_REGRESSIONS` above names the one row
-    slice 2A's own per-tier multipliers genuinely broke -- see this
-    module's docstring block just above for the derivation."""
+    edit contradicts. `_KNOWN_TIER_REGRESSIONS` above names the one row the
+    per-tier multipliers genuinely break -- see the comment block just
+    above for the derivation."""
     if _record_id(record) in _KNOWN_TIER_REGRESSIONS:
         pytest.xfail(
             "slice 2A's BTR-60-derived type_range_mult (3.00) is lower "
@@ -282,13 +272,12 @@ def test_computed_tier_matches_ground_truth(record: dict[str, Any]) -> None:
     # The screenshot ladder carries no aspect/heading data, so both size
     # measures are the same plain size_m here -- exactly what
     # object_model.apparent_extent_m would itself fall back to for an
-    # unknown aspect (`plans/aspect-aware-profiles/plan.md`), and the
-    # split `_achieved_tier` now takes (`presence_size_m`,
-    # `recognition_extent_m`) doesn't change this test's numbers.
-    # `optic=BINOCULAR_OPTIC`, `distinctiveness=1.0` (the default): this
-    # complex (SA-3/SA-3 TR/ZU23) is not infantry or an S-300 radar, so it
-    # gets the "ordinary" default, matching `object_model.profile_for`'s
-    # own resolution for these types.
+    # unknown aspect, and the split `_achieved_tier` takes
+    # (`presence_size_m`, `recognition_extent_m`) doesn't change this
+    # test's numbers. `optic=BINOCULAR_OPTIC`, `distinctiveness=1.0` (the
+    # default): this complex (SA-3/SA-3 TR/ZU23) is not infantry or an
+    # S-300 radar, so it gets the "ordinary" default, matching
+    # `object_model.profile_for`'s own resolution for these types.
     largest_size_m = _largest_size_m(record)
     computed_tier, _confidence = visibility._achieved_tier(
         record["range_m"], largest_size_m, largest_size_m, BINOCULAR_OPTIC
@@ -305,15 +294,14 @@ def test_computed_tier_matches_ground_truth(record: dict[str, Any]) -> None:
 def test_gate_admits_every_photographed_range(record: dict[str, Any]) -> None:
     """Every range in the ladder showed at least presence through
     binoculars, so `check_visibility`'s outer range gate must admit all of
-    them -- including 8.89 km, which the pre-calibration
-    `NAKED_EYE_RANGE_CAP_M` of 5000 m silently rejected.
+    them -- including 8.89 km, so `NAKED_EYE_RANGE_CAP_M` must be past it.
 
     Recomputes the gate's own arithmetic rather than calling
     `check_visibility`, which would also need an ownship pose, a cockpit
     mask pass and a terrain-LOS database; the range term is the only part
     this ladder has ground truth for. `_KNOWN_GATE_REGRESSIONS` above names
-    the two rows slice 2A's own presence multiplier genuinely broke -- see
-    this module's docstring block above `_KNOWN_TIER_REGRESSIONS`."""
+    the two rows the binocular presence multiplier genuinely breaks -- see
+    the comment block above `_KNOWN_TIER_REGRESSIONS`."""
     if _record_id(record) in _KNOWN_GATE_REGRESSIONS:
         pytest.xfail(
             "slice 2A's BTR-60-derived presence_range_mult (2.42) is lower "
@@ -362,7 +350,7 @@ def test_jpeg_set_is_excluded_and_understates() -> None:
 
 
 # --------------------------------------------------------------------------
-# Group-detectability rungs (`plans/group-detectability/plan.md` Stage 3)
+# Group-detectability rungs
 # --------------------------------------------------------------------------
 #
 # Hand-built against the twelve-unit, 200 m-line complex `body-layer/
@@ -405,8 +393,8 @@ def _line_candidates(
     """`count` candidates evenly spaced across a `line_length_m` line,
     cross-range (z) at a fixed slant range (x) -- the ladder's own "spread
     along a 200 m line" geometry. Adjacent spacing is `200 / (count - 1) ~=
-    18.2 m` for the default `count=12`, matching the plan's own worked
-    "200 m / 12 units ~ 18 m spacing" figure."""
+    18.2 m` for the default `count=12` ("200 m / 12 units ~ 18 m
+    spacing")."""
     spacing_m = line_length_m / (count - 1)
     return [
         WorldObjectCandidate(
@@ -416,11 +404,10 @@ def _line_candidates(
             z=(i - (count - 1) / 2.0) * spacing_m,
             alt_m=500.0,
             is_ownship=False,
-            # `live_los_clear=True` (`plans/bl11-stage4-fail-closed/
-            # plan.md`, `BL-11` Stage 4 step 3): gate 4 now rejects a
-            # `None` verdict outright, and these candidates are meant to
-            # clear every gate but the angular-radius/group-salience one
-            # this ladder actually tests.
+            # `live_los_clear=True`: gate 4 rejects a `None` verdict
+            # outright, and these candidates are meant to clear every gate
+            # but the angular-radius/group-salience one this ladder
+            # actually tests.
             live_los_clear=True,
         )
         for i in range(count)
@@ -482,12 +469,9 @@ def test_group_admission_at_the_derived_resolution_boundary() -> None:
     inside the threshold. That is `LOWRES_ANGULAR_RADIUS_RAD`'s own
     convention and the reason for it -- a threshold derived from an
     observation must admit that observation, or the derivation cannot be
-    reproduced from the data it cites.
-
-    The plan specified `0.0013`, the same figure rounded the other way,
-    which put the boundary at 5384.6 m and left this rung 55 m outside.
-    Caught during implementation and corrected; this test is the guard.
-    Boundary is now `7 / 0.00128 = 5468.75 m`."""
+    reproduced from the data it cites. Rounded up (`0.0013`) the boundary
+    would sit at 5384.6 m, 55 m short of this rung. Boundary is
+    `7 / 0.00128 = 5468.75 m`."""
     ownship = _group_ownship()
     observer = _observer()
 
@@ -516,11 +500,11 @@ def test_group_admission_at_the_derived_resolution_boundary() -> None:
 
 
 def test_lone_unit_at_4km_is_not_admitted() -> None:
-    """The failure mode the plan's brief names explicitly: a single 7 m
-    vehicle, with no group around it, stays rejected at the 4 km rung
-    that the *group* is admitted at -- group salience never applies to a
-    unit the group pass hasn't separately found to be a member of a
-    cohesive, resolvable group of at least `GROUP_MIN_MEMBERS`."""
+    """A single 7 m vehicle, with no group around it, stays rejected at
+    the 4 km rung that the *group* is admitted at -- group salience never
+    applies to a unit the group pass hasn't separately found to be a
+    member of a cohesive, resolvable group of at least
+    `GROUP_MIN_MEMBERS`."""
     ownship = _group_ownship()
     candidate = WorldObjectCandidate(
         object_id=4000,
@@ -535,8 +519,8 @@ def test_lone_unit_at_4km_is_not_admitted() -> None:
 
 
 def test_infantry_group_admitted_ceiling_predicts_the_1_91km_rejection() -> None:
-    """The plan's own claimed out-of-sample prediction, checked directly:
-    infantry (`size_m=1.8`) has a group-admitted ceiling of
+    """An out-of-sample prediction, checked directly: infantry
+    (`size_m=1.8`) has a group-admitted ceiling of
     `1.8 / RESOLUTION_ANGULAR_RADIUS_RAD` -- computed here and reported
     against the photographed 1.91 km rung ("detection + unit count (no
     infantry)"), where the twelve-unit naked-eye ladder shows every other
@@ -545,7 +529,7 @@ def test_infantry_group_admitted_ceiling_predicts_the_1_91km_rejection() -> None
     that range at all, independent of the group predicate."""
     ceiling_m = 1.8 / visibility.RESOLUTION_ANGULAR_RADIUS_RAD
     assert ceiling_m == pytest.approx(1406.25, abs=0.1)
-    # The photographed rung the plan claims this predicts, unprompted:
+    # The photographed rung this predicts, unprompted:
     assert ceiling_m < 1910.0
 
     ownship = _group_ownship()
@@ -584,9 +568,8 @@ def test_group_salience_does_not_affect_medres_or_hires_thresholds() -> None:
     `medres`/`hires` tiers, and the ranges at which they're achieved, are
     identical whether or not a candidate is group-salient. Checked at
     500 m (`medres` for a 7 m T-72B: `7 / 0.014 = 500 m`) and 250 m
-    (`hires`: `7 / 0.028 = 250 m`) -- the two ranges the plan's own
-    constraints name explicitly ("Do not change MEDRES/HIRES -- the
-    ladder matches them exactly at 500 m and 250 m")."""
+    (`hires`: `7 / 0.028 = 250 m`) -- the ladder matches MEDRES/HIRES
+    exactly at those two ranges."""
     ownship = _group_ownship()
     medres_candidate = WorldObjectCandidate(
         object_id=7000,

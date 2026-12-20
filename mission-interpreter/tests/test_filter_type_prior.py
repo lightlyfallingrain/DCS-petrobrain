@@ -1,13 +1,11 @@
 """Tests for `filter.type_prior.derive_type_priors` -- the per-coalition
-identification prior (`plans/mi-briefing-reading/plan.md` Stage 3), the
-one deliberate exception to the author-only-knowledge boundary.
+identification prior, the one deliberate exception to the
+author-only-knowledge boundary.
 
-Uses hand-built `RawMission`/`Group`/`Unit` dataclasses (mirroring the
-deleted `test_filter_threat_signals.py`'s own precedent) rather than the
+Uses hand-built `RawMission`/`Group`/`Unit` dataclasses rather than the
 shared synthetic `.miz` fixture, reproducing Flaming Aleppo's own real
-type-overlap table (explore notes, "Second mission: Flaming Aleppo") --
-checked directly against that sample mission's real bytes, 2026-12-07
-(see `filter/type_prior.py`'s own module docstring).
+type-overlap table -- checked directly against that sample mission's real
+bytes (see `filter/type_prior.py`'s own module docstring).
 """
 
 from __future__ import annotations
@@ -88,7 +86,7 @@ def _prior_for(priors: tuple[CoalitionTypePrior, ...], side: str) -> CoalitionTy
     return next(p for p in priors if p.side == side)
 
 
-# Flaming Aleppo's own type-overlap table (explore notes), reproduced
+# Flaming Aleppo's own type-overlap table, reproduced
 # directly as (object_type, expected_op_class, present_on_own, present_on_enemy).
 _OVERLAP_TABLE: tuple[tuple[str, str, bool, bool], ...] = (
     ("T-55", "OP_ARMORED", True, True),
@@ -185,11 +183,10 @@ def test_one_prior_per_coalition_present_even_with_no_groups() -> None:
 
 
 def test_no_threat_signal_shaped_leak_anywhere_in_output() -> None:
-    """Re-homed from the deleted `test_filter_threat_signals.py`'s own
-    coordinate-leak regression test -- this is now the one module
-    touching every group unconditionally. `CoalitionTypePrior` has no
-    position/name/count field at all, so this is a structural check that
-    nothing on the dataclass could carry one."""
+    """No raw position/name leak: this is the one module touching every
+    group unconditionally. `CoalitionTypePrior` has no position/name/count
+    field at all, so this is a structural check that nothing on the
+    dataclass could carry one."""
     mission = _flaming_aleppo_mission()
 
     priors = derive_type_priors(mission)
@@ -204,9 +201,9 @@ def test_no_threat_signal_shaped_leak_anywhere_in_output() -> None:
 
 
 def test_has_manpads_true_when_a_stinger_team_is_present() -> None:
-    """`plans/mi-brief-prose/plan.md` Stage 2 -- Flaming Aleppo's enemy
-    side carries "Soldier stinger" (`_OVERLAP_TABLE`), hidden; this is the
-    one deliberate exception that reads past `hidden` on purpose (see
+    """Flaming Aleppo's enemy side carries "Soldier stinger"
+    (`_OVERLAP_TABLE`), hidden; this is the one deliberate exception that
+    reads past `hidden` on purpose (see
     `test_hidden_enemy_group_still_contributes_its_type`)."""
     mission = _flaming_aleppo_mission()
 
@@ -234,24 +231,23 @@ def test_has_manpads_matches_case_insensitively() -> None:
     assert _prior_for(priors, "red").has_manpads is True
 
 
-#: **The shared anchor, `mission_key`-style (review required fix 1,
-#: `plans/mi-briefing-reading/review-stages1-4.md`).** `test_miz_mission_key
+#: **The shared anchor, `mission_key`-style.** `test_miz_mission_key
 #: .py`'s own pin is against one *externally computed* value (a SHA-256
 #: over fixture bytes) that both the mission-interpreter and collector
 #: sides independently assert against -- a drift in *either* side's
 #: implementation changes what it computes and fails that side's own
 #: test. This table is the same shape: it was computed once, externally
 #: to both implementations, by running body-layer's real `profile_for`
-#: against every unit-type string below (checked directly, 2026-12-07 --
-#: see `filter/type_prior.py`'s own module docstring) and is now copied
+#: against every unit-type string below (see `filter/type_prior.py`'s own
+#: module docstring) and is copied
 #: verbatim into **both** `test_filter_type_prior.py` (here) and
 #: `body-layer/tests/test_object_model_type_prior_pin.py`. Neither
 #: subproject imports the other (module independence) -- this test
 #: catches a drift in `type_prior.py`'s own `_TYPE_TO_OP_CLASS`; the
 #: body-layer test catches a drift in `profile_for`'s real result for
-#: these same strings. Keep the two literal tuples identical; a future
-#: change to either side's table that isn't mirrored in the other now
-#: fails that side's own test, not silently.
+#: these same strings. Keep the two literal tuples identical; a change to
+#: either side's table that isn't mirrored in the other fails that side's
+#: own test, not silently.
 _PINNED_TYPE_TO_OP_CLASS: tuple[tuple[str, str], ...] = (
     ("T-55", "OP_ARMORED"),
     ("T-72B", "OP_ARMORED"),

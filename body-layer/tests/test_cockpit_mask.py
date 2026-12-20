@@ -1,12 +1,11 @@
 """Tests for `perception.cockpit_mask` -- the pure mechanism (interpolation,
 rear cutoff, symmetric mirroring) behind the naked-eye channel's body-frame
-occlusion gate (`plans/cockpit-visibility/plan.md`).
+occlusion gate.
 
 Deliberately built entirely against a small hand-authored synthetic mask,
-never against `COCKPIT_MASKS`'s shipped values -- that is the point of the
-plan's D3 mechanism/calibration split: this file must still pass unchanged
-once the shipped mask's placeholder numbers are replaced with real derived
-angles.
+never against `COCKPIT_MASKS`'s shipped values -- mechanism and
+calibration are separate: this file must still pass unchanged once the
+shipped mask's placeholder numbers are replaced with real derived angles.
 """
 
 from __future__ import annotations
@@ -128,9 +127,9 @@ def test_max_depression_holds_flat_past_last_breakpoint_before_cutoff() -> None:
 
 
 def test_cockpit_masks_has_an_entry_for_both_stations() -> None:
-    """`[[BL-B123]]` Stage 2 -- a mechanism check only (both stations are
-    keyed), never a pin on either station's actual shipped numbers, per
-    this file's own module docstring."""
+    """A mechanism check only (both stations are keyed), never a pin on
+    either station's actual shipped numbers, per this file's own module
+    docstring."""
     assert STATION_CO_PILOT in COCKPIT_MASKS
     assert STATION_PILOT in COCKPIT_MASKS
     assert isinstance(COCKPIT_MASKS[STATION_PILOT], OcclusionMask)

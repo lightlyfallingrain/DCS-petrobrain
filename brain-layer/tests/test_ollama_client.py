@@ -119,7 +119,7 @@ def test_warm_up_sends_num_predict_one(fake_ollama: _FakeOllamaServer) -> None:
     assert fake_ollama.received[0]["options"] == {"num_ctx": 2048, "num_predict": 1}
 
 
-# --- generate_with_usage (brain-tool-calls Stage 0) -------------------
+# --- generate_with_usage ----------------------------------------------
 
 
 def test_generate_with_usage_returns_text_and_token_counts(
@@ -166,7 +166,7 @@ def test_generate_unchanged_by_the_usage_refactor(
     assert result == "PICK CONTACT_7 BECAUSE near the village"
 
 
-# --- chat (brain-tool-calls Stage 0, native tool-call form) ------------
+# --- chat (native tool-call form) --------------------------------------
 
 
 def test_chat_posts_messages_and_tools_and_parses_tool_calls(
@@ -256,7 +256,7 @@ def test_chat_raises_on_unreachable_server() -> None:
         )
 
 
-# --- response byte cap (`[[BR-B3]]`) ------------------------------------
+# --- response byte cap ------------------------------------------------
 
 
 def test_generate_raises_when_response_exceeds_byte_cap(

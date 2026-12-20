@@ -1,6 +1,6 @@
-"""Tests for `belief.escalation` -- `plans/bl5a-text-mode-crew-interaction/
-plan.md` Stage 3's `handle_player_utterance` (the one body->brain entry
-point) and the `NullBrainClient`/`DebugPrintBrainClient` stand-ins."""
+"""Tests for `belief.escalation` -- `handle_player_utterance` (the one
+body->brain entry point) and the `NullBrainClient`/`DebugPrintBrainClient`
+stand-ins."""
 
 from __future__ import annotations
 
@@ -113,17 +113,15 @@ def test_null_brain_client_produces_no_output_and_no_reply() -> None:
 
 
 def test_null_brain_client_is_never_available() -> None:
-    """`plans/brain-tool-calls/plan.md` D4 -- with no brain behind it at
-    all, an addressed utterance must hear "Unable, no brain."
-    immediately, never wait out a turn budget for a reply this client
-    can never produce."""
+    """With no brain behind it at all, an addressed utterance must hear
+    "Unable, no brain." immediately, never wait out a turn budget for a
+    reply this client can never produce."""
     assert NullBrainClient().available() is False
 
 
 def test_debug_print_brain_client_poll_replies_is_also_empty() -> None:
-    """`plans/brain-layer/plan.md` -- `poll_replies()` is a new protocol
-    method, but neither stand-in's documented "does nothing" behaviour
-    changes because of it."""
+    """`poll_replies()` is a protocol method, but neither stand-in's
+    documented "does nothing" behaviour changes because of it."""
     client = DebugPrintBrainClient()
     assert client.poll_replies() == []
 

@@ -1,5 +1,4 @@
-"""Stateless nav-plan recompute for the pilot brief page's edit mode
-(`plans/mi-brief-nav-edit/plan.md`, Implementation Plan step 3). Every
+"""Stateless nav-plan recompute for the pilot brief page's edit mode. Every
 edit the pilot makes resends the *whole* current waypoint array (an
 insert/delete shifts every later index -- the page never patches one
 row); this module walks it once and returns the same row shape the
@@ -25,8 +24,8 @@ is never updated on failure), so a bad row does not also break every
 touching it. `wp0` (the stored route's own first point, never itself
 editable) seeds both trackers for row 1.
 
-**A row can instead be placed by its arriving leg** (2026-12-11, user:
-"set course and distance (edit the fields) -> MGRS calculated"):
+**A row can instead be placed by its arriving leg** (course and distance
+edited, MGRS calculated):
 `defined_by == "leg"` puts it `distance_km` along `course_deg` (true,
 the same planar DCS-grid convention as `leg_bearing_distance_m`, of
 which this is the inverse) from the previous row's resolved position,
@@ -67,8 +66,8 @@ class NavEditWaypoint:
     defined_by: str = "mgrs"
     course_deg: float | None = None
     distance_km: float | None = None
-    #: Typed snail reference, when `defined_by == "snail"` (user,
-    #: 2026-12-11): `"CU 5-8-2"` or `"37S CU 5-8-2"`, any depth.
+    #: Typed snail reference, when `defined_by == "snail"`: `"CU 5-8-2"` or
+    #: `"37S CU 5-8-2"`, any depth.
     snail: str | None = None
 
 
@@ -88,8 +87,7 @@ class NavEditRow:
     `error` is set, with every other field but `index`/`place_name` left
     `None`, exactly when this row's own position could not be resolved --
     `static/index.html` renders that distinctly from an ordinary blank
-    cell (plan amendment, Finding 1: a dash alone does not say "refused",
-    only "not computed")."""
+    cell (a dash alone does not say "refused", only "not computed")."""
 
     index: int
     place_name: str | None
@@ -131,10 +129,8 @@ def recompute_nav_table(
 
     `wp0_mgrs` is WP0's own already-resolved MGRS string (or `None`),
     computed by the caller via `resolve_wp0_mgrs` and cached once per key
-    on `RunManager` (`plans/mi-brief-nav-edit/performance-review.md`,
-    finding 1, when it was a world-model round trip; since 2026-12-11 it
-    is an in-process `dcs_coords` conversion, so the cache is now cheap
-    rather than load-bearing)."""
+    on `RunManager` (an in-process `dcs_coords` conversion, so the cache is
+    cheap rather than load-bearing)."""
     wp0_x = float(wp0["x"])
     wp0_y = float(wp0["y"])
     wp0_raw_place_name = wp0.get("place_name")
@@ -337,7 +333,7 @@ def _lookup_place_name(
     """Blank `place_name` on a resolved row -- reuses `schema.
     briefing_facts._route_point_name` verbatim (not reimplemented) for
     the same "inside, or within a few hundred metres" rule the read-only
-    table already applies (plan's own wording)."""
+    table already applies."""
     position = world_client.get_describe_position(x, y)
     world_ref = WorldRef(position=position, name_matches=())
     return _route_point_name(world_ref)

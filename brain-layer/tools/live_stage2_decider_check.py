@@ -8,15 +8,13 @@ classify call (a paraphrased known command vs. genuine nonsense), plus
 
 Assertion-free by design, same posture as `live_cross_process_check.py`/
 `body-layer/tools/speak_samples.py` -- it prints numbers and replies for a
-human to judge. This is the instrument for the one verification gap this
-stage's implementation could not close in-sandbox: no test here runs a
-real Ollama daemon, so nothing here can prove a real model's own quoting/
-deliberation habits against the live prompts short of running this.
+human to judge. No test here runs a real Ollama daemon, so nothing else
+can prove a real model's own quoting/deliberation habits against the
+live prompts.
 
 **Scenario 5 exists because scenarios 1-4 cannot show the failure mode
 that actually matters in production** (`plans/brain-layer/performance-
-review.md`'s Stage 2 MONITOR finding, carried forward as a recommended
-refinement by `plans/brain-layer/review.md`'s Stage 2 fold review):
+review.md`'s MONITOR finding):
 Ollama serialises generation on one daemon, so a single deliberating
 reply (the D6 measurement: `qwen3:4b` reasoning for 32.7s against its own
 prompt instructions) does not just make *that* reply slow -- it chain-

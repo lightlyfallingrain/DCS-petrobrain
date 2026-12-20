@@ -1,5 +1,4 @@
-"""The pilot's front and areas, as Petrovich holds them -- `plans/bl-b12-iff/
-plan.md` Stages 4-5 (BL-B12). DCS World video game add-on; the areas are
+"""The pilot's front and areas, as Petrovich holds them. DCS World video game add-on; the areas are
 simulated mission ground, nothing here touches real hardware.
 
 **Briefing knowledge, not perception.** The pilot typed these on the brief
@@ -11,13 +10,13 @@ A leaf module: parse (`parse_area_picture`, every coordinate
 `math.isfinite`-checked -- a LAN peer's JSON) and pure geometry queries
 (`area_at`, `border_distance_m`, `in_known_enemy`).
 
-Rules, all the user's (`plans/bl-b12-iff/explore-notes.md` rounds 6-7):
+Rules, all the user's:
 
-- **An area beats the line** (round 6, 4).
+- **An area beats the line.**
 - **A known enemy location beats an enemy area; any other overlap of
-  different kinds is no area** (U15).
-- **Past a frontline's ends there is no side** (*"past the ends, no
-  activity is expected"*). `left`/`right` are relative to the line's own
+  different kinds is no area.**
+- **Past a frontline's ends there is no side** (no activity is expected
+  there). `left`/`right` are relative to the line's own
   start-to-end direction; DCS `x` is north, `z` east.
 - **Nothing given, nothing inferred**: an empty picture answers `None`
   everywhere.
@@ -44,8 +43,8 @@ Point = tuple[float, float]
 
 #: How near a border a contact must be for Petrovich to say whose area it
 #: is in, in metres -- farther in, the pilot already knows from where he is
-#: flying. User, 2026-12-16 (round 3, G): *"Say "enemy/friendly area" when
-#: they are near to the borderline (say <= 2km, configurable)."*
+#: flying. User's choice: say "enemy/friendly area" near the border (2 km,
+#: configurable).
 IFF_AREA_BORDER_SPEAK_M: float = tuning.real(
     "belief.area_picture.IFF_AREA_BORDER_SPEAK_M",
     2000.0,
@@ -263,10 +262,9 @@ def area_to_speak(
 ) -> Side | None:
     """The area word for a contact at `(x, z)` seen from ownship at
     `(own_x, own_z)`, or `None` when it would tell the pilot nothing new
-    (user, round 3 G and Q1): spoken when the contact is within
+    (user's rule): spoken when the contact is within
     `IFF_AREA_BORDER_SPEAK_M` of a border, or in a different area from
-    ownship; a neutral area always (U10: *"a neutral side that must not be
-    engaged"*)."""
+    ownship; a neutral area always (a neutral side must not be engaged)."""
     side = area_at(picture, x, z)
     if side is None:
         return None

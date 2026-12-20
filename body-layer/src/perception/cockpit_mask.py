@@ -1,39 +1,28 @@
-"""Body-relative occlusion mask for the naked-eye perception channel --
-`plans/cockpit-visibility/plan.md`, replacing `visibility.py`'s old flat
-`NAKED_EYE_FOV_HALF_WIDTH_DEG` azimuth cone (see that module's docstring
-for why: no elevation term at all meant Petrovich saw through the fuselage
-and the floor, and the cone's one number was borrowed from the 9K113's
-sight limits, not derived from the cockpit).
+"""Body-relative occlusion mask for the naked-eye perception channel. A
+flat azimuth cone would let Petrovich see through the fuselage and the
+floor (no elevation term); this mask is derived from the cockpit.
 
-**Mechanism/calibration split (plan D3, `body-layer/CLAUDE.md`'s
-"mechanism and calibration never share a commit" rule, from BL-2.6):** this
-module is committed twice. The first commit lands this file's structure --
-`OcclusionMask`, its interpolation, `is_visible`, and the per-station
-`COCKPIT_MASKS` table wired into `visibility.py` -- with clearly provisional
-numbers. The second commit only replaces those numbers with angles derived
-from real cockpit screenshots, plus a derivation note; no other line in
-this module changes between the two. `test_cockpit_mask.py` tests the
-mechanism entirely against its own small synthetic masks, never against
-`COCKPIT_MASKS`'s shipped values -- a mask table replacement in commit 2
-must not be able to break that test file at all.
+**Mechanism and calibration are separate (`body-layer/CLAUDE.md`):**
+`test_cockpit_mask.py` tests the mechanism entirely against its own small
+synthetic masks, never against `COCKPIT_MASKS`'s shipped values -- a mask
+table replacement must not be able to break that test file at all.
 
-**Mask shape (D2):** a maximum-depression-per-azimuth-band table, small and
-coarse by intent ("no need to take to canopy beam, that's too much
-detail" -- user, plan D2), linearly interpolated between breakpoints, plus
+**Mask shape:** a maximum-depression-per-azimuth-band table, small and
+coarse by intent (no detail down to the canopy beams -- user's rule),
+linearly interpolated between breakpoints, plus
 a hard rear cutoff matching `docs/concept/state-transitions.jpg`'s "no
 visibility to rear hemisphere": beyond `rear_cutoff_deg` nothing is visible
 at all, regardless of elevation.
 
-**Symmetric, not left/right-asymmetric (D5):** one table, mirrored across
+**Symmetric, not left/right-asymmetric:** one table, mirrored across
 the centreline via `abs(azimuth_deg)` in `is_visible` below. The real
 cockpit is not actually symmetric (the left seat structure is more
 obstructed than the right in the reference screenshots), but modelling that
 would make `scan_left`/`scan_right` differ in detection performance for a
-questionable amount of realism at this coarseness -- see the plan's D5 for
-the full argument. The mechanism itself does not assume symmetry (nothing
+questionable amount of realism at this coarseness. The mechanism itself does not assume symmetry (nothing
 below stops a future per-side table); only the populated values do.
 
-**Per-station, not global (D6):** `COCKPIT_MASKS` is keyed by crew station --
+**Per-station, not global:** `COCKPIT_MASKS` is keyed by crew station --
 retrofitting a station dimension later, through a gate that assumed one
 global mask, would cost far more than keying it now. `STATION_PILOT`'s own
 entry is measured (2026-12-12) -- see `_PILOT_MASK`'s own comment.
@@ -43,8 +32,8 @@ entry is measured (2026-12-12) -- see `_PILOT_MASK`'s own comment.
 azimuth, interpolated the same way as the bottom edge. `top_breakpoints=None`
 means no top limit (the front seat, which has no measured top edge). The
 rear seat's roof needs one because it drops below the horizon near
-90--100 degrees and hides ground targets there (measured 2026-12-12,
-`plans/pilot-seat-mask/plan.md`). Both edge tables are signed, so a negative
+90--100 degrees and hides ground targets there (measured 2026-12-12).
+Both edge tables are signed, so a negative
 value is valid -- each comparison is signed, with no assumption that either
 table stays non-negative.
 """
@@ -55,14 +44,12 @@ from dataclasses import dataclass
 from itertools import pairwise
 from typing import Final
 
-#: Petrovich's own seat when he is copilot -- the first station this
-#: project modelled (D6). A future wingman perspective (`todo/todo.md`'s
-#: parked "wingman brain") would add a further key here, not restructure
-#: this type.
+#: Petrovich's own seat when he is copilot. A future wingman perspective
+#: would add a further key here, not restructure this type.
 STATION_CO_PILOT: Final[str] = "co_pilot"
 
 #: Petrovich's seat when the player occupies the front (operator) seat
-#: and he is pilot (`[[BL-B123]]`). See `_PILOT_MASK`'s own comment --
+#: and he is pilot. See `_PILOT_MASK`'s own comment --
 #: measured (2026-12-12).
 STATION_PILOT: Final[str] = "pilot"
 
@@ -127,14 +114,11 @@ class OcclusionMask:
         return _interpolate(self.top_breakpoints, abs_azimuth_deg)
 
 
-#: **Measured from the co-pilot seat in DCS (user, 2026-09-17).** Replaces
-#: the screenshot-derived first pass, which this measurement shows was wrong
-#: in both directions: the nose was far too permissive (45 deg estimated vs
-#: 22 measured) and the rear cutoff far too tight (100 vs 130). All angles
+#: **Measured from the co-pilot seat in DCS (user, 2026-09-17).** A
+#: screenshot-derived estimate was wrong in both directions (nose 45 deg vs
+#: 22 measured, rear cutoff 100 vs 130). All angles
 #: are **relative to the airframe boresight**, which is the frame the mask
-#: works in (D1), so no attitude correction applies -- unlike the derivation
-#: this supersedes, which had to back out an assumed 5 deg nose-down cruise
-#: attitude from every reading.
+#: works in, so no attitude correction applies.
 #:
 #: - **az 0-60 deg: 22 deg down, flat.** The forward allowance does not
 #:   taper across the nose arc; it is constant out to 60 deg.
@@ -148,12 +132,11 @@ class OcclusionMask:
 #:
 #: The real cockpit is not quite symmetric -- the left side is more
 #: obstructed than the right, visible in the reference screenshots -- but
-#: the user judged the difference insignificant, and D5 keeps one mirrored
-#: table.
+#: the user judged the difference insignificant, so one table is mirrored.
 #:
 #: Still approximate: read off a live cockpit view, not derived from the
-#: airframe model. But *measured* rather than inferred, which the screenshot
-#: pass was not. Retune from a fresh measurement, never from a screenshot.
+#: airframe model, but *measured* rather than inferred. Retune from a fresh
+#: measurement, never from a screenshot.
 _CO_PILOT_MASK: Final[OcclusionMask] = OcclusionMask(
     breakpoints=(
         (0.0, 22.0),
@@ -165,7 +148,7 @@ _CO_PILOT_MASK: Final[OcclusionMask] = OcclusionMask(
 )
 
 #: **Measured from the pilot (rear) seat in DCS (user, 2026-12-12).**
-#: Reference: `plans/pilot-seat-mask/plan.md`. The user gave the LEFT side
+#: The user gave the LEFT side
 #: points of a horizontally symmetrical polygon (inside the polygon is
 #: window the pilot can see outside), mirrored here across the centreline
 #: -- the same symmetry as the front seat. Points verbatim (degrees
@@ -196,7 +179,7 @@ _PILOT_MASK: Final[OcclusionMask] = OcclusionMask(
     ),
 )
 
-#: Per-station occlusion masks (D6). `STATION_PILOT`'s entry is measured
+#: Per-station occlusion masks. `STATION_PILOT`'s entry is measured
 #: (2026-12-12) -- see `_PILOT_MASK`'s own comment.
 COCKPIT_MASKS: Final[dict[str, OcclusionMask]] = {
     STATION_CO_PILOT: _CO_PILOT_MASK,
@@ -207,7 +190,7 @@ COCKPIT_MASKS: Final[dict[str, OcclusionMask]] = {
 def is_visible(mask: OcclusionMask, azimuth_deg: float, elevation_deg: float) -> bool:
     """Whether a target at `azimuth_deg` (signed, `perception.geometry.
     BodyRelativeDirection.azimuth_deg` convention) / `elevation_deg`
-    (signed, same convention) clears `mask`. Symmetric mirroring (D5)
+    (signed, same convention) clears `mask`. Symmetric mirroring
     happens here, via `abs(azimuth_deg)` -- `OcclusionMask` itself only
     ever sees an already-folded `[0, 180]` azimuth."""
     abs_azimuth_deg = abs(azimuth_deg)

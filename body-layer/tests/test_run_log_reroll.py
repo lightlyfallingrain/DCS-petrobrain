@@ -1,7 +1,7 @@
-"""Tests for `body._reroll_run_logs` -- `plans/bl15-mission-start/plan.md`
-Stage 1 Decision 5 ("per mission", not a marker line): on an in-process
-mission (re)start, the per-run logs roll to a fresh stamped filename, the
-same mechanism `BL-11` Stage 5 already applies once at process start.
+"""Tests for `body._reroll_run_logs` -- logs are per mission, not split by
+a marker line: on an in-process mission (re)start, the per-run logs roll
+to a fresh stamped filename, the same mechanism applied once at process
+start.
 
 Exercises the mechanism directly (not through a real poll loop thread) --
 `test_body.py`'s own poll-loop tests are the wiring-level proof that the
@@ -180,9 +180,9 @@ def test_reroll_rewires_mission_memory_sink(tmp_path: Path) -> None:
 def test_reroll_closes_the_old_slew_trace_writer_and_opens_a_new_one(
     tmp_path: Path,
 ) -> None:
-    """`BL-B66` Stage 4b -- same open-handle-close-before-reassign shape as
-    the detection-trace test above, same reason (`SightTraceWriter.
-    __init__` also opens its file eagerly)."""
+    """Same open-handle-close-before-reassign shape as the detection-trace
+    test above, same reason (`SightTraceWriter.__init__` also opens its
+    file eagerly)."""
     base = tmp_path / "slew_trace.jsonl"
     old_writer = SightTraceWriter(base)
 

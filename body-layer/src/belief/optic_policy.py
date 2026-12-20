@@ -1,12 +1,8 @@
 """When Petrovich raises binoculars, and when he puts them down.
 
-`plans/binocular-optic/plan.md` Stage 2. The optical model already existed
-and was unreachable; this is the decision that reaches it.
-
-**It is a phase cycle, not an interrupt** (user direction, 2026-09-23:
-*"when scan detects target, do not immediately raise binoculars. First
-complete the current sector naked eye scan to get as many naked eye
-detections as possible, then raise binoculars to take a closer look"*):
+**It is a phase cycle, not an interrupt** (user's rule: complete the
+current naked-eye sector scan first, to collect as many naked-eye
+detections as possible, then raise binoculars for a closer look):
 
 - **Scan phase** -- the naked-eye plan runs to completion. Detections
   accumulate; nothing is glassed.
@@ -50,21 +46,18 @@ from perception.light_level import light_factor as _optic_light_factor
 from perception.object_model import apparent_extent_m, distinctiveness_of, profile_for
 
 #: How many sigma of a contact's own `PositionEstimate.bearing_uncertainty_
-#: deg` the look sweep must cover -- `plans/precise-position-belief/plan.md`
-#: Stage 5. Declared independently of `belief.association_over_time.
-#: GATE_SIGMA_THRESHOLD` (which happens to share this value) rather than
-#: importing it: that constant answers a different question (does an
-#: incoming percept plausibly refer to this contact) from this one (how
-#: wide must a sweep be to actually cover the belief), and the two
-#: modules' own history (`association_over_time.py`'s docstring, Stage
-#: 3b-i) is exactly about not letting two different questions share a
-#: number by accident. At 3 km with `perception.estimation.
-#: BEARING_SIGMA_DEG=3.0`, a single fresh look's own 1-sigma cross-range
-#: angle is ~3 degrees, so a 3-sigma sweep is +/-9 degrees -- narrower than
-#: the pre-Stage-5 fixed +/-15 (`CLOCK_BUCKET_DEG / 2.0`), and a
-#: well-refined contact (several looks fused, tight covariance) narrows
-#: further still, collapsing to a single-step stare once the sweep fits in
-#: one binocular field of view.
+#: deg` the look sweep must cover. Declared independently of
+#: `belief.association_over_time.GATE_SIGMA_THRESHOLD` (which happens to
+#: share this value) rather than importing it: that constant answers a
+#: different question (does an incoming percept plausibly refer to this
+#: contact) from this one (how wide must a sweep be to actually cover the
+#: belief), and two different questions must not share a number by
+#: accident. At 3 km with `perception.estimation.BEARING_SIGMA_DEG=3.0`, a
+#: single fresh look's own 1-sigma cross-range angle is ~3 degrees, so a
+#: 3-sigma sweep is +/-9 degrees -- narrower than the clock-bucket fallback
+#: of +/-15 (`CLOCK_BUCKET_DEG / 2.0`), and a well-refined contact (several
+#: looks fused, tight covariance) narrows further still, collapsing to a
+#: single-step stare once the sweep fits in one binocular field of view.
 LOOK_SWEEP_SIGMA: Final[float] = 3.0
 from perception.optics import (
     BINOCULAR_OPTIC,
@@ -80,23 +73,20 @@ from perception.visibility import tier_ranges
 def _light_factor_for(
     optic: Optic, sun_elevation_deg: float | None
 ) -> tuple[float, float, float]:
-    """`BL-B124` Stage 4 -- resolves `tier_ranges()`'s own `light_factor`
-    tuple for one specific `optic`. `None` (every pre-Stage-4 caller and
-    every existing test) is a true no-op, `(1.0, 1.0, 1.0)`.
+    """Resolve `tier_ranges()`'s own `light_factor` tuple for one specific
+    `optic`. `None` is a true no-op, `(1.0, 1.0, 1.0)`.
 
     **Why every `tier_ranges()` call site below calls this itself, with
     its own explicit `optic`, instead of receiving one shared tuple from
-    its caller** (the shape Stage 3 threaded, and this stage's own
-    correctness fix over it): `perception.light_level.light_factor`'s own
-    curve is genuinely per-optic -- the user's measured dawn anchors give
+    its caller**: `perception.light_level.light_factor`'s own curve is
+    genuinely per-optic -- the user's measured dawn anchors give
     binoculars a shallower fall-off than the naked eye, and the 9K113's
-    orange filter a shallower one still (Q5, `plans/bl-b124-light-level/
-    explore-notes.md`: *"use binoculars as long as they can viably see,
-    then 9K113 only while there is enough light..."*). `improvement_
-    window_m` below compares `UNAIDED_OPTIC` against `BINOCULAR_OPTIC` in
-    one call; a single shared factor would apply the *eye's* dimming to
-    the binocular side of that comparison too, collapsing exactly the
-    cross-optic difference this feature exists to model. So every
+    orange filter a shallower one still (user's rule: use binoculars as
+    long as they can viably see, then the 9K113 only while there is enough
+    light). `improvement_window_m` below compares `UNAIDED_OPTIC` against
+    `BINOCULAR_OPTIC` in one call; a single shared factor would apply the
+    *eye's* dimming to the binocular side of that comparison too,
+    collapsing exactly the cross-optic difference this models. So every
     function below threads `sun_elevation_deg` (the one real quantity,
     optic-independent) rather than a precomputed tuple, and resolves the
     tuple itself at each `tier_ranges()` call, against whichever optic
@@ -129,15 +119,14 @@ MAX_LOOK_S: Final[float] = 6.0
 STEADY_RATE_LIMIT_DEG_S: Final[float] = 12.0
 
 #: How long the 1 s hand movement of switching the sight on/off, or
-#: between its settings, suppresses observation entirely -- direction §6
-#: (`docs/acceptance/2026-10-15-9k113-sight-direction.md`), `plans/
-#: 9k113-sight/plan.md` Stage 2. Any cockpit action that touches the
-#: sight sets `OpticState.hands_busy_until_sim` to `now_sim + this`; while
-#: it is set, no optic yields observations at all -- Petrovich's eyes are
-#: on the switch, not through any instrument. Not sourced from the
-#: manual; a project modelling choice, same footing as `MAX_LOOK_S`
-#: above. Raising it makes the switch cost more attention per toggle;
-#: lowering it toward 0 makes OBSERV effectively free to flip.
+#: between its settings, suppresses observation entirely
+#: (`docs/acceptance/2026-10-15-9k113-sight-direction.md`). Any cockpit
+#: action that touches the sight sets `OpticState.hands_busy_until_sim` to
+#: `now_sim + this`; while it is set, no optic yields observations at all
+#: -- Petrovich's eyes are on the switch, not through any instrument. Not
+#: sourced from the manual; a project modelling choice, same footing as
+#: `MAX_LOOK_S` above. Raising it makes the switch cost more attention per
+#: toggle; lowering it toward 0 makes OBSERV effectively free to flip.
 HANDS_BUSY_DURATION_S: Final[float] = tuning.real(
     "belief.optic_policy.HANDS_BUSY_DURATION_S",
     1.0,
@@ -148,9 +137,9 @@ HANDS_BUSY_DURATION_S: Final[float] = tuning.real(
 
 #: The 9K113's own manoeuvre-tolerance threshold, mirroring
 #: `STEADY_RATE_LIMIT_DEG_S`'s role but for a gyro-stabilised sight rather
-#: than a pair of hands holding binoculars steady -- direction §8
-#: (*"Gyros are sensitive to violent manouvres and OBSERV must be
-#: swithced OFF is pilot manouvres violently"*), plan §13.
+#: than a pair of hands holding binoculars steady (user's rule: the gyros
+#: are sensitive to violent manoeuvres, so OBSERV must be switched off when
+#: the pilot manoeuvres violently).
 #: **Deliberately a separate constant, not a reuse** -- a stabilised
 #: sight tolerates far more attitude-rate than an arm does, so the same
 #: number here would force OBSERV off during perfectly flyable
@@ -168,15 +157,15 @@ SIGHT_STEADY_RATE_LIMIT_DEG_S: Final[float] = tuning.real(
 )
 
 #: The sight's own dwell ceiling, mirroring `MAX_LOOK_S`'s role but much
-#: longer -- direction §9 (*"When using 9K113 we typically use it for a
-#: longer period of time"*), plan §13. Unlike `MAX_LOOK_S` (which only
-#: fires when recognition genuinely is not happening), this is also the
-#: *scheduled* break trigger: dwelling at the sight this long, regardless
-#: of whether something is still worth looking at, forces a brief
-#: naked-eye glance away (`SIGHT_GLANCE_AWAY_S`) before resuming --
-#: direction §9's *"Maybe take eyes off it for a quick glance around and
-#: then continue with the sight."* A project modelling choice, tuned from
-#: flying like every dwell/scan constant before it.
+#: longer, and also the *scheduled* break trigger: dwelling at the sight
+#: this long, regardless of whether something is still worth looking at,
+#: forces a brief naked-eye glance away (`SIGHT_GLANCE_AWAY_S`) before
+#: resuming. User: *"When using 9K113 we typically use it for a longer
+#: period of time"* and *"Maybe take eyes off it for a quick glance around
+#: and then continue with the sight."* Unlike `MAX_LOOK_S` (which only
+#: fires when recognition genuinely is not happening), this fires on
+#: schedule. A project modelling choice, tuned from flying like every
+#: dwell/scan constant before it.
 SIGHT_MAX_DWELL_S: Final[float] = tuning.real(
     "belief.optic_policy.SIGHT_MAX_DWELL_S",
     30.0,
@@ -187,11 +176,11 @@ SIGHT_MAX_DWELL_S: Final[float] = tuning.real(
 
 #: How long the brief naked-eye glance away from the sight lasts, mirroring
 #: `SCAN_CYCLE_PERIOD_S`'s role as the home phase's own dwell boundary --
-#: but here the *interruption's* duration, not the home phase's: direction
-#: §9's "inverted dwell shape" (plan §13) swaps which phase is home and
-#: which is the bounded break, so the breaks' own timescale inverts with
-#: it -- brief here, where `MAX_LOOK_S` (the old break, now unused while
-#: OBSERV is on) was the long one.
+#: but here the *interruption's* duration, not the home phase's: while
+#: OBSERV is on, the sight is home and the naked-eye scan is the bounded
+#: break (`OpticState.home_phase`), so the breaks' own timescale inverts
+#: with it -- brief here, where `MAX_LOOK_S` (the binocular break, unused
+#: while OBSERV is on) is the long one.
 SIGHT_GLANCE_AWAY_S: Final[float] = tuning.real(
     "belief.optic_policy.SIGHT_GLANCE_AWAY_S",
     3.0,
@@ -209,57 +198,48 @@ SIGHT_GLANCE_AWAY_S: Final[float] = tuning.real(
 #: contact could have used.
 RETRY_RANGE_FRACTION: Final[float] = 0.8
 
-#: `plans/sortie-2026-09-26-fixes/decisions.md` Decision 2/2a -- alongside
-#: `RETRY_RANGE_FRACTION` above (which stays, for the *closing-on* case),
-#: a time-based re-eligibility for the *watched-or-orbited* case: a contact
-#: held at roughly constant range (a stand-off, an orbit) can never satisfy
-#: `RETRY_RANGE_FRACTION` and would otherwise be locked out of binoculars
-#: for the rest of the encounter after a single attempt. **This is a
-#: starting value to tune against a flown sortie, not a measurement** --
-#: proposed as `4 * SCAN_CYCLE_PERIOD_S`, long enough that re-looks don't
-#: dominate "identification takes priority over search" every completed
-#: scan cycle, short enough that a stalled contact gets retried well inside
-#: a typical encounter rather than after hundreds of seconds.
+#: Time-based re-eligibility, alongside `RETRY_RANGE_FRACTION` above (which
+#: covers the *closing-on* case), for the *watched-or-orbited* case: a
+#: contact held at roughly constant range (a stand-off, an orbit) can never
+#: satisfy `RETRY_RANGE_FRACTION` and would otherwise be locked out of
+#: binoculars for the rest of the encounter after a single attempt. **This
+#: is a starting value to tune against a flown sortie, not a measurement**
+#: -- `4 * SCAN_CYCLE_PERIOD_S`, long enough that re-looks don't dominate
+#: "identification takes priority over search" every completed scan cycle,
+#: short enough that a stalled contact gets retried well inside a typical
+#: encounter rather than after hundreds of seconds.
 OPTIC_RETRY_INTERVAL_S: Final[float] = 4.0 * SCAN_CYCLE_PERIOD_S
 
 #: How long a contact must wait, once a sight look at it has ended without
 #: advancing its classification tier, before the sight is willing to look
 #: at it again -- too low and a stalled contact can still nearly
-#: monopolise the sight as before, too high and one stalled for a merely
-#: transient reason is abandoned for unreasonably long; the default is
-#: about two laps of the search cycle (`BL-B85`). The user's own words:
-#: *"we can't just indefinately look at one thing. Needs a timer value or
-#: the like that forces moving on"* (`docs/acceptance/
-#: 2026-10-20-sortie-feedback.md` F4). Measured empirically: a contact
-#: whose classification never advances past `presence` is re-admitted by
-#: `OPTIC_RETRY_INTERVAL_S` alone every retry interval regardless of
-#: whether the previous look taught anything, and with several such
-#: contacts in regard the sight never reaches an idle poll at all
-#: (`plans/9k113-narrow-search/review.md`'s 900 s/three-contact
-#: reproduction: busy 792/900 polls, `sight_search_leg` never advancing
-#: past `"wide"`). **Extends `is_worth_a_look`'s existing time-based
-#: re-eligibility, not a second mechanism**: when a contact's
-#: classification level is unchanged since its last committed attempt
-#: (`OpticState.attempted_at_level`), this cooldown applies in place of
-#: the shorter `OPTIC_RETRY_INTERVAL_S` -- `RETRY_RANGE_FRACTION`'s
-#: range-based escape (a contact that has genuinely closed) is untouched
-#: either way, so a contact that is merely stuck at long, constant range
-#: still gives way, while one actually closing on the aircraft is retried
-#: as before. **Sight-only.** Only `_decide_sighting`'s own candidate
-#: filter passes this; `GLASSING`'s call to `is_worth_a_look` does not, so
-#: a stalled contact under binoculars keeps the pre-existing `OPTIC_
-#: RETRY_INTERVAL_S` behaviour unchanged -- a mid-range contact stuck at
-#: `presence` inside the binocular window could already starve `GLASSING`
-#: the same way before this feature shipped (`BL-B85.md`), and extending
-#: the same cooldown to it would be a `GLASSING` behaviour change beyond
-#: what this fix was asked for; filed as a backlog note rather than built
-#: here. Picked as roughly two of the search cycle's own full laps (`wide
-#: -> narrow_near -> narrow_far`), measured at ~66 s each in the review's
-#: realistic-case run -- long enough that the search cycle and other
-#: contacts get real time back, short enough that a contact stalled for an
-#: unrelated, transient reason is retried well inside a typical encounter.
-#: A starting value to tune against a flown sortie, same footing as
-#: `OPTIC_RETRY_INTERVAL_S` was when it shipped.
+#: monopolise the sight, too high and one stalled for a merely transient
+#: reason is abandoned for unreasonably long; the default is about two
+#: laps of the search cycle. User's rule: the sight cannot look at one
+#: thing indefinitely; a timer must force moving on
+#: (`docs/acceptance/2026-10-20-sortie-feedback.md` F4). Without it, a
+#: contact whose classification never advances past `presence` is
+#: re-admitted by `OPTIC_RETRY_INTERVAL_S` alone every retry interval
+#: regardless of whether the previous look taught anything, and with
+#: several such contacts in regard the sight never reaches an idle poll at
+#: all (a measured 900 s three-contact run: busy 792/900 polls,
+#: `sight_search_leg` never advancing past `"wide"`). **Extends
+#: `is_worth_a_look`'s existing time-based re-eligibility, not a second
+#: mechanism**: when a contact's classification level is unchanged since
+#: its last committed attempt (`OpticState.attempted_at_level`), this
+#: cooldown applies in place of the shorter `OPTIC_RETRY_INTERVAL_S` --
+#: `RETRY_RANGE_FRACTION`'s range-based escape (a contact that has
+#: genuinely closed) is untouched either way, so a contact that is merely
+#: stuck at long, constant range still gives way, while one actually
+#: closing on the aircraft is retried as before. **Sight-only.** Only
+#: `_decide_sighting`'s own candidate filter passes this; `GLASSING` uses
+#: its own, separate cooldown. Roughly two of the search
+#: cycle's own full laps (`wide -> narrow_near -> narrow_far`), measured
+#: at ~66 s each in a realistic-case run -- long enough that the search
+#: cycle and other contacts get real time back, short enough that a
+#: contact stalled for an unrelated, transient reason is retried well
+#: inside a typical encounter. A starting value to tune against a flown
+#: sortie.
 SIGHT_STALL_COOLDOWN_S: Final[float] = tuning.real(
     "belief.optic_policy.SIGHT_STALL_COOLDOWN_S",
     132.0,
@@ -273,25 +253,19 @@ SIGHT_STALL_COOLDOWN_S: Final[float] = tuning.real(
 # is not itself a `tuning.real` (it is derived at import from
 # `FOCUS_DWELL_S`/`SCAN_PLAN`, both independently tunable), so nothing in
 # either constant's own `lo`/`hi` bounds catches a retuning that pushes
-# `OPTIC_RETRY_INTERVAL_S` above `SIGHT_STALL_COOLDOWN_S`'s low end.
-# `plans/9k113-narrow-search/review.md`'s "Review -- F5 boresight + BL-B85
-# refinement" found this coupling was previously guarded by a bare
-# `assert` here -- reachable by a single, realistic, in-bounds
-# `SIGHT_STALL_COOLDOWN_S` override (e.g. 40.0, comfortably inside its own
-# declared `lo=30.0, hi=400.0`) -- which crashed the whole process at
-# import, violating this project's own tuning policy ("a bad value warns
-# and continues on the code default -- it never refuses to start",
-# `body-layer/CLAUDE.md`'s "Tuning"). Floor the effective cooldown instead
-# of asserting the inversion can't happen: a stalled contact then never
-# waits *less* than the ordinary retry interval, whatever either constant
-# is tuned to. No startup warning on an inversion, deliberately: the only
-# once-only startup-warning mechanism this module has is `tuning.py`'s
-# `_check_scan_decay_coupling`, a named check wired into its own registry
-# of `RejectedEntry`/`AppliedEntry` state -- there is no standalone
-# print-once helper to reuse without building a second instance of that
-# same machinery, which this fix was explicitly asked not to do for this
-# pair. The floor also makes a warning less necessary than it would be
-# for `decay.py`'s own coupling: there, a bad combination is silently
+# `OPTIC_RETRY_INTERVAL_S` above `SIGHT_STALL_COOLDOWN_S`'s low end. An
+# `assert` here would crash the process at import on a realistic in-bounds
+# override, violating the tuning policy ("a bad value warns and continues
+# on the code default -- it never refuses to start", `body-layer/
+# CLAUDE.md`'s "Tuning"). Floor the effective cooldown instead: a stalled
+# contact then never waits *less* than the ordinary retry interval,
+# whatever either constant is tuned to. No startup warning on an
+# inversion, deliberately: the only once-only startup-warning mechanism is
+# `tuning.py`'s `_check_scan_decay_coupling`, a named check wired into its
+# own registry of `RejectedEntry`/`AppliedEntry` state, and there is no
+# standalone print-once helper to reuse without duplicating that
+# machinery. The floor also makes a warning less necessary than it is for
+# `decay.py`'s own coupling: there, a bad combination is silently
 # *rejected back to defaults*, which is worth announcing; here, a bad
 # combination is silently *widened to a safe value*, which is its own
 # intended behaviour, not a rejection.
@@ -299,7 +273,6 @@ _EFFECTIVE_SIGHT_STALL_COOLDOWN_S: Final[float] = max(
     SIGHT_STALL_COOLDOWN_S, OPTIC_RETRY_INTERVAL_S
 )
 
-#: `plans/expected-area-check/plan.md` (`BL-B110`) Stage 1, "Selectivity" --
 #: `GLASSING`'s own analogue of `SIGHT_STALL_COOLDOWN_S` above, same
 #: mechanism (`is_worth_a_look`'s `stall_cooldown_s` branch), not the same
 #: number: how long binoculars leave a contact alone after a look at it
@@ -310,8 +283,7 @@ _EFFECTIVE_SIGHT_STALL_COOLDOWN_S: Final[float] = max(
 #: intervals (`OPTIC_RETRY_INTERVAL_S`, 64 s) -- long enough that a stuck
 #: contact stops taking the glass budget, short enough that one blocked by
 #: a transient cause (aspect, a tree line, a manoeuvre) is tried again
-#: inside an encounter. A starting value, same footing as `SIGHT_STALL_
-#: COOLDOWN_S` when it shipped (`BL-B85`) -- unflown.
+#: inside an encounter. A starting value, unflown.
 GLASS_STALL_COOLDOWN_S: Final[float] = tuning.real(
     "belief.optic_policy.GLASS_STALL_COOLDOWN_S",
     180.0,
@@ -329,14 +301,13 @@ _EFFECTIVE_GLASS_STALL_COOLDOWN_S: Final[float] = max(
     GLASS_STALL_COOLDOWN_S, OPTIC_RETRY_INTERVAL_S
 )
 
-#: `plans/expected-area-check/plan.md` Stage 1, "Priority 4" -- how much a
-#: binocular look must be expected to tighten the range of a contact the
-#: pilot asked to watch, in metres, before Petrovich raises binoculars
-#: just for its position. Reasoning: about a vehicle group's own spacing;
-#: a smaller improvement is lost inside the group itself. **No cross-key
-#: coupling to any other tunable**: if the binocular range-sense gain
-#: elsewhere were ever retuned away to nothing, `location_gain_for`'s own
-#: gain would simply fall to 0 and location looks would stop -- the
+#: How much a binocular look must be expected to tighten the range of a
+#: contact the pilot asked to watch, in metres, before Petrovich raises
+#: binoculars just for its position. Reasoning: about a vehicle group's own
+#: spacing; a smaller improvement is lost inside the group itself. **No
+#: cross-key coupling to any other tunable**: if the binocular range-sense
+#: gain elsewhere were ever retuned away to nothing, `location_gain_for`'s
+#: own gain would simply fall to 0 and location looks would stop -- the
 #: honest consequence, not a bug.
 EXACT_LOCATION_MIN_GAIN_M: Final[float] = tuning.real(
     "belief.optic_policy.EXACT_LOCATION_MIN_GAIN_M",
@@ -348,9 +319,8 @@ EXACT_LOCATION_MIN_GAIN_M: Final[float] = tuning.real(
 
 #: The widest sector a binocular *search* will sweep (user: *"cap binocular
 #: scan at 30 deg azimuth, there's no wide area binocular scan"*). A wider
-#: commanded scan simply gets no search phase -- see `plans/binocular-optic/
-#: plan.md` D6 for the arithmetic that makes a 180-degree sweep absurd
-#: (~60 steps) where a 30-degree one is about twelve.
+#: commanded scan simply gets no search phase: a 180-degree sweep would
+#: take ~60 steps where a 30-degree one takes about twelve.
 MAX_SEARCH_SECTOR_HALF_WIDTH_DEG: Final[float] = 15.0
 
 #: How long the look rests on each step of a search sweep. Short, because
@@ -360,16 +330,12 @@ MAX_SEARCH_SECTOR_HALF_WIDTH_DEG: Final[float] = 15.0
 #: identification look is for, and it happens on a later cycle.
 SEARCH_STEP_S: Final[float] = 0.8
 
-#: The band edges the sight's own search cycle sweeps -- `plans/
-#: 9k113-scan-procedure/plan.md` Stage 1, replacing the narrow-search
-#: plan's near/far-band split with three bands tied to actual points of
-#: interest (`SightSearchLeg`'s own docstring has the cycle). **Keep in
-#: sync with `body._SEARCH_BAND_M`**, which independently owns the naked-
-#: eye/binocular search's own near/far edge -- the two tunable sets happen
-#: to share `SIGHT_SEARCH_NEAR_M`'s *old* default, not this one, and are
-#: declared independently on purpose: one answers "where does the naked
-#: eye's/binoculars' own reach end", the other "where does the sight's own
-#: wide/narrow split fall".
+#: The band edges the sight's own search cycle sweeps: three bands tied to
+#: actual points of interest (`SightSearchLeg`'s own docstring has the
+#: cycle). Declared independently of `body._SEARCH_BAND_M`, which owns the
+#: naked-eye/binocular search's own near/far edge: one answers "where does
+#: the naked eye's/binoculars' own reach end", the other "where does the
+#: sight's own wide/narrow split fall".
 #:
 #: **Known residual coupling, not caught by per-key bounds** (the same
 #: shape as `belief.decay`'s documented `OBSERVED_WINDOW_S <
@@ -381,11 +347,9 @@ SEARCH_STEP_S: Final[float] = 0.8
 #: is safe; tuning more than one of these four together is not protected.
 #:
 #: Where the naked eye's own reach ends -- `wide_near`'s own near edge.
-#: **Lowered to 1.5 km from the narrow-search plan's 2333 m** (explore-
-#: notes, verbatim: *"wide scan near -> 0.5 km is too close. naked eye can
-#: detect, no 9K113 needed. more like 1.5 km - 4 km"*) -- `lo` lowered
-#: from 1000.0 to 500.0 to keep the new, lower default comfortably off
-#: the floor.
+#: 1.5 km (user's rule: 0.5 km is too close, the naked eye detects there
+#: without the 9K113; more like 1.5-4 km); `lo=500.0` keeps the default
+#: comfortably off the floor.
 SIGHT_SEARCH_NEAR_M: Final[float] = tuning.real(
     "belief.optic_policy.SIGHT_SEARCH_NEAR_M",
     1_500.0,
@@ -394,9 +358,8 @@ SIGHT_SEARCH_NEAR_M: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: `wide_near`/`wide_far`'s own boundary -- the mock's own placeholder
-#: (explore-notes: *"rows and time per pass were not corrected... should
-#: be tunable"*), confirmed only as a starting value, not a measurement.
+#: `wide_near`/`wide_far`'s own boundary -- a starting value, not a
+#: measurement (user's rule: tunable).
 SIGHT_SEARCH_WIDE_MID_M: Final[float] = tuning.real(
     "belief.optic_policy.SIGHT_SEARCH_WIDE_MID_M",
     4_000.0,
@@ -407,17 +370,12 @@ SIGHT_SEARCH_WIDE_MID_M: Final[float] = tuning.real(
 
 #: `wide_far`'s own far edge (tune alongside `SIGHT_SEARCH_NEAR_M`, the
 #: same residual coupling above), and the boundary at which `narrow_far_
-#: sweep` takes over -- "wide's far edge is wide's own useful reach;
-#: beyond that only narrow brings information" (the 2026-10-20 F4
-#: follow-up's own principle). **A plain tunable, not derived** -- the
-#: narrow-search plan's `_SIGHT_WIDE_SEARCH_FAR_M` (`body.py`) scaled
-#: this value from `SIGHT_SEARCH_NEAR_M * SIGHT_WIDE_OPTIC.
-#: presence_range_mult`, which only made sense while `SIGHT_SEARCH_
-#: NEAR_M` *was* the naked eye's own presence reach; now that it has
-#: been lowered specifically because it no longer is (see that
-#: constant's own default above), the derivation's premise is gone and
-#: this replaces it outright. A starting value, like the two bands
-#: either side of it.
+#: sweep` takes over -- wide's far edge is wide's own useful reach; beyond
+#: that only narrow brings information. **A plain tunable, not derived**
+#: from `SIGHT_SEARCH_NEAR_M * SIGHT_WIDE_OPTIC.presence_range_mult`: that
+#: product only made sense while `SIGHT_SEARCH_NEAR_M` was the naked eye's
+#: own presence reach, which it deliberately no longer is. A starting
+#: value, like the two bands either side of it.
 SIGHT_SEARCH_WIDE_FAR_M: Final[float] = tuning.real(
     "belief.optic_policy.SIGHT_SEARCH_WIDE_FAR_M",
     8_000.0,
@@ -426,9 +384,9 @@ SIGHT_SEARCH_WIDE_FAR_M: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: The sight narrow setting's own presence reach (`2333 * 5.81`,
-#: `plans/9k113-sight/plan.md` §17) -- `narrow_far_sweep`'s own far edge,
-#: and the whole search cycle's outer limit. Unchanged by this stage.
+#: The sight narrow setting's own presence reach (`2333 * 5.81`) --
+#: `narrow_far_sweep`'s own far edge, and the whole search cycle's outer
+#: limit.
 SIGHT_SEARCH_FAR_M: Final[float] = tuning.real(
     "belief.optic_policy.SIGHT_SEARCH_FAR_M",
     13_556.0,
@@ -437,17 +395,16 @@ SIGHT_SEARCH_FAR_M: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: `look <o'clock>`/`look <compass>`'s own bounded search (`plans/
-#: 9k113-scan-procedure/plan-stage2.md`, "The sweep itself") -- how many
+#: `look <o'clock>`/`look <compass>`'s own bounded search -- how many
 #: complete traversals of the commanded wedge's own step list before
-#: reporting "<where> clear" and resuming. **2, the explore notes'
-#: verbatim answer** ("two proper sweeps of the area"), not a derived
-#: value. Too low risks missing a contact the S-shape's own alternating
-#: rows have not yet reached on a single pass; too high makes a genuinely
-#: empty wedge take a long time to report clear. `lo=1` (a single sweep
-#: is still a meaningful answer, just a faster one) and `hi=5` (beyond
-#: that the "bounded" search starts to resemble the idle cycle's own
-#: open-ended one, defeating the point of giving it a bound at all).
+#: reporting "<where> clear" and resuming. **2, the user's own answer**
+#: ("two proper sweeps of the area"), not a derived value. Too low risks
+#: missing a contact the S-shape's own alternating rows have not yet
+#: reached on a single pass; too high makes a genuinely empty wedge take a
+#: long time to report clear. `lo=1` (a single sweep is still a meaningful
+#: answer, just a faster one) and `hi=5` (beyond that the "bounded" search
+#: starts to resemble the idle cycle's own open-ended one, defeating the
+#: point of giving it a bound at all).
 POINT_SWEEP_COUNT: Final[int] = tuning.whole(
     "belief.optic_policy.POINT_SWEEP_COUNT", 2, lo=1, hi=5, status="judgement"
 )
@@ -455,12 +412,10 @@ POINT_SWEEP_COUNT: Final[int] = tuning.whole(
 #: How long a `look <where>` waiting for OBSERV waits for the 9K113 to be
 #: usable (OBSERV on and the gyros aligned) before Petrovich gives up and
 #: says the guidance is not ready -- too short and the look is dropped
-#: before the gyros finish aligning. `[[BL-B169]]` D3 (user U1, 2026-12-17):
-#: the wait includes gyro alignment (lamp 898), measured 10-13 s after
-#: "observ on" (`aircraft-layer/research/2026-10-22-9k113-ai-axis-
-#: obedience-prior-art.md`), so 25 s is about twice that -- a stated first
-#: cut. `plans/9k113-scan-procedure/plan-stage2.md`, "What 'ready' means",
-#: has the original phase-lag reasoning.
+#: before the gyros finish aligning. The wait includes gyro alignment
+#: (lamp 898), measured 10-13 s after "observ on" (`aircraft-layer/
+#: research/2026-10-22-9k113-ai-axis-obedience-prior-art.md`), so 25 s is
+#: about twice that -- a stated first cut.
 POINT_READY_TIMEOUT_S: Final[float] = tuning.real(
     "belief.optic_policy.POINT_READY_TIMEOUT_S",
     25.0,
@@ -471,15 +426,13 @@ POINT_READY_TIMEOUT_S: Final[float] = tuning.real(
 
 #: A spoken distance narrows the bounded point search to a band this many
 #: kilometres either side of the stated range, instead of the wedge's own
-#: full near-to-far reach (`plans/9k113-scan-procedure/plan-stage2.md`,
-#: "The sweep itself", second bullet). A starting value, not a
-#: measurement -- a kilometre either side is comfortably wider than a
-#: pilot's own range estimate is likely to be wrong by, without
-#: re-widening the band back out to the unbounded reach it is meant to
-#: narrow. `lo=0.25` (below that a slightly-off range estimate would
-#: search past where the contact actually is) and `hi=3.0` (beyond that
-#: the band is not meaningfully narrower than "near to far" and the
-#: distance slot buys nothing).
+#: full near-to-far reach. A starting value, not a measurement -- a
+#: kilometre either side is comfortably wider than a pilot's own range
+#: estimate is likely to be wrong by, without re-widening the band back
+#: out to the unbounded reach it is meant to narrow. `lo=0.25` (below that
+#: a slightly-off range estimate would search past where the contact
+#: actually is) and `hi=3.0` (beyond that the band is not meaningfully
+#: narrower than "near to far" and the distance slot buys nothing).
 POINT_DISTANCE_BAND_HALF_KM: Final[float] = tuning.real(
     "belief.optic_policy.POINT_DISTANCE_BAND_HALF_KM",
     1.0,
@@ -488,17 +441,16 @@ POINT_DISTANCE_BAND_HALF_KM: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: BL-B71's de-escalation-only hysteresis band (plan §7's "a ladder that
+#: The guidance ladder's de-escalation-only hysteresis band (a ladder that
 #: thrashes at the boundary would be worse than one that never
-#: de-escalates at all") -- a *fraction* of the lower rung's own presence
+#: de-escalates at all) -- a *fraction* of the lower rung's own presence
 #: threshold, not a fixed metre band, because the ladder's rungs are
 #: 2.42x apart (`presence_range_mult`), so a fixed band would be enormous
 #: at the naked-eye rung and negligible at the sight's, and
 #: `GUIDANCE_OPTIC_MIN_INTERVAL_S` must exceed the time this band buys
 #: (~10 s of closing at 0.25) or a fly-past re-crosses it early, so the two
-#: are retuned together. Escalation has no
-#: band at all (plan: "Escalate when range_m > threshold(current)") --
-#: only stepping *down* to a less capable optic waits for this margin.
+#: are retuned together. Escalation has no band at all -- only stepping
+#: *down* to a less capable optic waits for this margin.
 #: Sized against the sorties' own measured closing rate (median 60 m/s):
 #: 0.25 gives a ~583 m band at the naked-eye rung, about 10 s of closing,
 #: which is what `GUIDANCE_OPTIC_MIN_INTERVAL_S` below must then exceed
@@ -514,8 +466,8 @@ GUIDANCE_OPTIC_HYSTERESIS_FRACTION: Final[float] = tuning.real(
     status="agreed-guess",
 )
 
-#: BL-B71 guard 3: the shortest time between two guidance-optic grants,
-#: clocked by `OpticState.guidance_optic_since_sim` -- must stay above
+#: The shortest time between two guidance-optic grants, clocked by
+#: `OpticState.guidance_optic_since_sim` -- must stay above
 #: `HANDS_BUSY_DURATION_S` (tuning it below that makes a grant
 #: re-chargeable before the previous charge even finishes) and must
 #: also exceed the ~4.5 s a fly-past needs to re-cross `GUIDANCE_OPTIC_
@@ -553,12 +505,12 @@ class OpticPhase(str, Enum):
     SCANNING = "scanning"
     GLASSING = "glassing"
     SEARCHING = "searching"
-    #: Dwelling at the 9K113 sight (`BL-B64` Stage 2, direction §6/§9) --
-    #: reachable only as the *home* phase (`OpticState.home_phase`), never
-    #: entered the way `GLASSING`/`SEARCHING` are. While OBSERV is on this
-    #: plays the role `SCANNING` plays today: the resting phase `decide`
-    #: returns to at every phase boundary. See `OpticState.home_phase`'s
-    #: own docstring for the full inversion.
+    #: Dwelling at the 9K113 sight -- reachable only as the *home* phase
+    #: (`OpticState.home_phase`), never entered the way `GLASSING`/
+    #: `SEARCHING` are. While OBSERV is on this plays the role `SCANNING`
+    #: plays otherwise: the resting phase `decide` returns to at every phase
+    #: boundary. See `OpticState.home_phase`'s own docstring for the full
+    #: inversion.
     SIGHTING = "sighting"
 
 
@@ -581,33 +533,28 @@ class LookTarget:
     current_level: str
     #: How far the *believed* bearing may be from the true one, degrees.
     #:
-    #: **This is why a look is a sweep and not a stare.** Originally, a
-    #: contact's position was reconstructed from a quantised percept -- the
-    #: reporting vocabulary's 30-degree clock bucket -- so the belief could
-    #: be up to 15 degrees off in azimuth, against a binocular field of view
-    #: of 4.25. Aiming a single stare at the believed position would miss
-    #: the target most of the time, and a mock-flight test caught exactly
-    #: that as four vanished observations. He knows it is "around two
-    #: o'clock"; he sweeps around two o'clock.
+    #: **This is why a look is a sweep and not a stare.** A contact's
+    #: position can be up to many degrees off in azimuth, against a
+    #: binocular field of view of 4.25. Aiming a single stare at the
+    #: believed position would miss the target most of the time, and a
+    #: mock-flight test caught exactly that as four vanished observations.
+    #: He knows it is "around two o'clock"; he sweeps around two o'clock.
     #:
-    #: **As of `plans/precise-position-belief/plan.md` Stage 5, this is a
-    #: real measured number, not the fixed bucket half-width.**
+    #: **A measured number when a `PositionEstimate` is available.**
     #: `look_target_for`'s `bearing_uncertainty_deg` parameter passes
     #: `LOOK_SWEEP_SIGMA * contact.position.bearing_uncertainty_deg(observer)`
-    #: when the caller has a real `PositionEstimate` to hand -- see that
-    #: function's own docstring. The `CLOCK_BUCKET_DEG / 2.0` default below
-    #: is kept as the fallback for any caller (present or future) that does
-    #: not yet have one, not because it is still the honest figure.
+    #: when the caller has one -- see that function's own docstring. The
+    #: `CLOCK_BUCKET_DEG / 2.0` default below is the fallback for any caller
+    #: that does not.
     bearing_uncertainty_deg: float = CLOCK_BUCKET_DEG / 2.0
 
-    #: Whether the pilot asked for this contact to be watched (user,
-    #: 2026-09-25: identify by glass *"for all contacts, but even more so
-    #: watched contacts"*). Read from `belief.attention.
-    #: effective_attention`'s derived level, the same definition the
-    #: watched-only callouts and the eyesight view's orange both use --
-    #: keeping the three in step matters, because "why is he glassing
-    #: that one" and "why is that one reporting to me" should have the
-    #: same answer.
+    #: Whether the pilot asked for this contact to be watched (user's rule:
+    #: identify by glass all contacts, watched contacts even more so). Read
+    #: from `belief.attention.effective_attention`'s derived level, the same
+    #: definition the watched-only callouts and the eyesight view's orange
+    #: both use -- keeping the three in step matters, because "why is he
+    #: glassing that one" and "why is that one reporting to me" should have
+    #: the same answer.
     #:
     #: Only `choose_look` reads it. It deliberately does **not** affect
     #: `is_worth_a_look`/`can_still_improve`: an unwatched contact inside
@@ -615,42 +562,38 @@ class LookTarget:
     #: the *order* looks happen in, never whether they happen at all.
     watched: bool = False
 
-    #: `plans/expected-area-look/plan.md` Stage 3a -- this target is A's
-    #: own expected place for an open `ExpectedAreaCheck`, not an ordinary
-    #: classification candidate. `choose_glass_look` ranks it ahead of
-    #: every other bucket (user Q5); `_area_or_glass_can_improve` (below)
-    #: never lets it read as "nothing left to learn" on classification
-    #: grounds alone, since an area-check look is about confirming a
-    #: *place*, not raising a tier -- it runs to its own `MAX_LOOK_S`
-    #: budget regardless of A's believed classification. `False` (the
-    #: default) is a true no-op for every pre-`BL-B111` caller/test.
+    #: This target is A's own expected place for an open
+    #: `ExpectedAreaCheck`, not an ordinary classification candidate.
+    #: `choose_glass_look` ranks it ahead of every other bucket (user's
+    #: rule: an area check wins the step); `_area_or_glass_can_improve`
+    #: (below) never lets it read as "nothing left to learn" on
+    #: classification grounds alone, since an area-check look is about
+    #: confirming a *place*, not raising a tier -- it runs to its own
+    #: `MAX_LOOK_S` budget regardless of A's believed classification.
+    #: `False` (the default) is a true no-op.
     area_check: bool = False
 
     #: How much a binocular look is expected to tighten this contact's own
-    #: down-range uncertainty, metres (`plans/expected-area-check/plan.md`
-    #: Stage 1, "Priority 4") -- `location_gain_for`'s own output, `0.0`
-    #: with no `PositionEstimate` or beyond binocular presence range for
-    #: the believed type. Read only by `choose_glass_look`'s exact-location
-    #: bucket and `_glass_can_improve`'s admission predicate; `0.0` (the
-    #: default) is a true no-op for every pre-Stage-1 caller/test.
+    #: down-range uncertainty, metres -- `location_gain_for`'s own output,
+    #: `0.0` with no `PositionEstimate` or beyond binocular presence range
+    #: for the believed type. Read only by `choose_glass_look`'s
+    #: exact-location bucket and `_glass_can_improve`'s admission predicate;
+    #: `0.0` (the default) is a true no-op.
     location_gain_m: float = 0.0
 
-    #: BL-B12 Stage 9 (`plans/bl-b12-iff/plan.md`): Petrovich believes this
-    #: contact is enemy (any strength; hostile is a kind of enemy). Joins
-    #: `watched` in `_glass_can_improve`'s exact-location clause -- the
-    #: user wants exact location *"for enemy units especially"*
-    #: (`[[BL-B110]]`, 2026-11-02). Ordering is unchanged.
+    #: Petrovich believes this contact is enemy (any strength; hostile is a
+    #: kind of enemy). Joins `watched` in `_glass_can_improve`'s
+    #: exact-location clause -- the user wants exact location *"for enemy
+    #: units especially"*. Ordering is unchanged.
     believed_enemy: bool = False
 
 
-#: Which leg of the idle sight's search cycle is current --
-#: `plans/9k113-scan-procedure/plan.md` Stage 1: a wide S-scan
+#: Which leg of the idle sight's search cycle is current: a wide S-scan
 #: near-to-mid (`"wide_near"`, close threats/targets), then wide far
 #: (`"wide_far"`, points of interest), then a narrow far sweep for
-#: detection (`"narrow_far_sweep"`) -- the mock's own steps 1/2/5.
-#: Narrow's *identification* visits (the mock's steps 3/4) are not legs of
-#: this cycle at all; they are `choose_sighting_look` picking an
-#: already-detected contact, which pre-empts the idle cycle entirely
+#: detection (`"narrow_far_sweep"`). Narrow's *identification* visits are
+#: not legs of this cycle at all; they are `choose_sighting_look` picking
+#: an already-detected contact, which pre-empts the idle cycle entirely
 #: whenever something is worth looking at (see that function's own
 #: docstring).
 #:
@@ -664,19 +607,18 @@ SightSearchLeg = Literal["wide_near", "wide_far", "narrow_far_sweep"]
 
 @dataclass(frozen=True)
 class BoundedSightLook:
-    """A `look <o'clock>`/`look <compass>`'s own standing state (`plans/
-    9k113-scan-procedure/plan-stage2.md`'s "State" section) -- a fixed
+    """A `look <o'clock>`/`look <compass>`'s own standing state -- a fixed
     wedge and range band, searched for a bounded number of complete
     traversals (`POINT_SWEEP_COUNT`) before reporting "<where> clear" and
     resuming whatever the idle cycle/task was already doing. **A wedge, not
     a point** -- `(center_azimuth_deg, half_width_deg)`, the exact shape
-    `_sight_commanded_sector` already expresses a commanded sector in, per
-    the plan's own "what it must not be: a single aim line" instruction.
+    `_sight_commanded_sector` already expresses a commanded sector in; a
+    single aim line would miss a contact off the pilot's stated direction.
 
     `sweeps_completed` is reset only at creation; it survives an
-    interrupting look (a found contact does not consume a sweep, the
-    plan's own "The sweep itself" section) because nothing but `_advance_
-    bounded_look`'s own completion branch ever increments it."""
+    interrupting look (a found contact does not consume a sweep) because
+    nothing but `_advance_bounded_look`'s own completion branch ever
+    increments it."""
 
     center_azimuth_deg: float
     half_width_deg: float
@@ -700,20 +642,17 @@ class BoundedSightLook:
 
 @dataclass(frozen=True)
 class AreaLookReport:
-    """One open `[[BL-B111]]` expected-area check's own look outcome, read
-    by `body.py` as `belief.expected_area.area_visibility`'s
+    """One open expected-area check's own look outcome, read by `body.py`
+    as `belief.expected_area.area_visibility`'s
     `look_completed_naturally` state param -- so that field is read off a
-    real recorded look rather than approximated from a deadline
-    (`plans/expected-area-look/plan.md` Pass 2: "the deadline
-    approximation ... is not acceptable").
+    real recorded look rather than approximated from a deadline.
 
     `contact_id` is **A's** id (`LookTarget.contact_id` for the
     `area_check=True` target `body.py` built from A's believed place) --
     the look targets A's place, never B's, so `body.py` matches this
     against each open check's own `a_id`, not `b_id`.
 
-    Frozen once the look ends, by whichever of the two ways it can end
-    (`_decide_without_guidance`'s own Co-moving Fields rows):
+    Frozen once the look ends, by whichever of the two ways it can end:
 
     - **naturally** -- `look_is_finished` says so, while still `steady`:
       `natural_end=True`, `steady=True`, `look_ended_sim=now_sim`.
@@ -787,26 +726,23 @@ class OpticState:
     #: starts the cycle there.
     phase_started_sim: float | None = None
     #: Which free-scan sector (`SCANNING`'s own partition of the active
-    #: scan table, `perception.geometry.sector_runs_for_legs`) is current
-    #: -- `plans/expected-area-check/plan.md` Stage 1. `0` by default,
-    #: a true no-op for every pre-Stage-1 caller/test (`n_sectors=1`
-    #: callers never advance past it). Advanced only at a glass *step*'s
-    #: end (Co-moving Fields table), never mid-step.
+    #: scan table, `perception.geometry.sector_runs_for_legs`) is current.
+    #: `0` by default, a true no-op for `n_sectors=1` callers, which never
+    #: advance past it. Advanced only at a glass *step*'s end, never
+    #: mid-step.
     scan_sector_index: int = 0
     #: When the *current glass step* began -- distinct from `phase_
     #: started_sim`, which for a multi-look step tracks only the latest
-    #: look's own sweep timing (Co-moving Fields table: a fresh `GLASSING`
-    #: entry for a second look within one step carries this forward
-    #: unchanged, not reset). `None` outside an active glass step. The
+    #: look's own sweep timing (a fresh `GLASSING` entry for a second look
+    #: within one step carries this forward unchanged, not reset). `None` outside an active glass step. The
     #: rolling glass budget reads `now_sim - glass_step_started_sim` for
     #: the step currently in progress.
     glass_step_started_sim: float | None = None
     #: The glass time (seconds) spent in each of the last `n_sectors - 1`
-    #: *completed* steps, oldest first -- `plans/expected-area-check/
-    #: plan.md` Stage 1, "Glass budget" (rolling, not reset once per
-    #: cycle, so the budget cannot land twice inside one flank's revisit
-    #: window). A step with nothing to glass contributes `0.0`. Empty
-    #: tuple by default, a true no-op for every pre-Stage-1 caller/test.
+    #: *completed* steps, oldest first -- the rolling glass budget (rolling,
+    #: not reset once per cycle, so the budget cannot land twice inside one
+    #: flank's revisit window). A step with nothing to glass contributes
+    #: `0.0`. Empty tuple by default, a true no-op.
     glass_recent_steps_s: tuple[float, ...] = ()
     #: Where the current look points, body-relative. `None` while scanning.
     look_azimuth_deg: float | None = None
@@ -821,9 +757,9 @@ class OpticState:
     #: current step every poll. `look_is_finished` and the attempted-range
     #: marking test against *this* envelope, not the current step, because
     #: a contact deliberately outside today's step may still be inside the
-    #: sweep the look as a whole covers (`plans/binocular-optic/
-    #: stage3b.md` D4). `None` outside `GLASSING` (and while `SEARCHING`,
-    #: which has its own end condition and never reads these).
+    #: sweep the look as a whole covers. `None` outside `GLASSING` (and
+    #: while `SEARCHING`, which has its own end condition and never reads
+    #: these).
     look_envelope_azimuth_deg: float | None = None
     look_envelope_half_width_deg: float | None = None
     #: Range at the last *committed* attempt, per contact --
@@ -835,41 +771,36 @@ class OpticState:
     #: `pending_attempted_at_range_m` below for the look-in-progress twin
     #: this is merged from.
     attempted_at_range_m: dict[str, float] = field(default_factory=dict)
-    #: `plans/sortie-2026-09-26-fixes/plan.md` Stage 2 (Fix B1) -- the
-    #: attempt marks a look-in-progress has covered but not yet delivered.
-    #: Populated at the SCANNING -> GLASSING transition exactly where
-    #: `attempted_at_range_m` used to be populated directly; merged into
-    #: `attempted_at_range_m`/`attempted_at_time_sim` only when the current
-    #: look reaches its own natural end (`look_is_finished` true while
-    #: still steady) -- an interruption (`not steady`, or `lower_binoculars`
-    #: called from outside) drops this map instead, via `_back_to_home`,
-    #: without ever committing it. This is the fix for the diagnosed
-    #: defect: a look cut short by a player command delivered less than a
-    #: full look's worth of dwell and must not burn the same retry budget
-    #: as a completed one. Empty outside `GLASSING`.
+    #: The attempt marks a look-in-progress has covered but not yet
+    #: delivered. Populated at the SCANNING -> GLASSING transition; merged
+    #: into `attempted_at_range_m`/`attempted_at_time_sim` only when the
+    #: current look reaches its own natural end (`look_is_finished` true
+    #: while still steady) -- an interruption (`not steady`, or
+    #: `lower_binoculars` called from outside) drops this map instead, via
+    #: `_back_to_home`, without ever committing it. A look cut short by a
+    #: player command delivered less than a full look's worth of dwell and
+    #: must not burn the same retry budget as a completed one. Empty
+    #: outside `GLASSING`.
     pending_attempted_at_range_m: dict[str, float] = field(default_factory=dict)
-    #: `plans/sortie-2026-09-26-fixes/plan.md` Stage 3 (Fix B2) --
     #: `attempted_at_range_m`'s time-of-attempt twin, committed at the same
     #: point (value: `now_sim` at commit). Drives `is_worth_a_look`'s
-    #: time-based re-eligibility branch (`belief.optic_policy.
-    #: OPTIC_RETRY_INTERVAL_S`) alongside the existing range-based one --
-    #: see that constant's own docstring for why a watched-or-orbited
-    #: contact held at roughly constant range needs a time basis, not only
-    #: a range one.
+    #: time-based re-eligibility branch (`OPTIC_RETRY_INTERVAL_S`)
+    #: alongside the range-based one -- see that constant's own comment
+    #: for why a watched-or-orbited contact held at roughly constant range
+    #: needs a time basis, not only a range one.
     attempted_at_time_sim: dict[str, float] = field(default_factory=dict)
-    #: `BL-B85` -- `attempted_at_range_m`'s classification-level twin: the
-    #: contact's `LookTarget.current_level` at the moment of the last
-    #: *committed* attempt (merged from `pending_attempted_at_level` the
-    #: same way, and at the same commit sites, as `attempted_at_range_m`
-    #: is merged from `pending_attempted_at_range_m`). Drives `is_worth_a_
-    #: look`'s `stall_cooldown_s` branch: if a fresh candidate's level
-    #: still matches what is recorded here, the look that covered it last
-    #: time taught nothing, and the longer `SIGHT_STALL_COOLDOWN_S`
-    #: applies in place of `OPTIC_RETRY_INTERVAL_S`. Populated alongside
-    #: `attempted_at_range_m` for both `GLASSING` and `SIGHTING` so the two
-    #: dicts never fall out of step with each other regardless of which
-    #: phase last attempted a given contact, even though only `_decide_
-    #: sighting`'s candidate filter currently reads it as a cooldown.
+    #: `attempted_at_range_m`'s classification-level twin: the contact's
+    #: `LookTarget.current_level` at the moment of the last *committed*
+    #: attempt (merged from `pending_attempted_at_level` the same way, and
+    #: at the same commit sites, as `attempted_at_range_m` is merged from
+    #: `pending_attempted_at_range_m`). Drives `is_worth_a_look`'s
+    #: `stall_cooldown_s` branch: if a fresh candidate's level still matches
+    #: what is recorded here, the look that covered it last time taught
+    #: nothing, and the longer stall cooldown applies in place of
+    #: `OPTIC_RETRY_INTERVAL_S`. Populated alongside `attempted_at_range_m`
+    #: for both `GLASSING` and `SIGHTING` so the two dicts never fall out of
+    #: step with each other regardless of which phase last attempted a
+    #: given contact.
     attempted_at_level: dict[str, str] = field(default_factory=dict)
     #: `pending_attempted_at_range_m`'s level twin, same reason
     #: `attempted_at_level` is `attempted_at_range_m`'s -- the level
@@ -877,97 +808,85 @@ class OpticState:
     #: the next candidacy check is "has this contact's level moved since
     #: the look that attempted it began", not since it ended.
     pending_attempted_at_level: dict[str, str] = field(default_factory=dict)
-    #: `plans/sortie-2026-09-26-fixes/plan.md` Stage 4 (Fix C) -- the
-    #: `contact_id` of the *primary* (chosen/centred) target of the current
-    #: look, set at the same SCANNING -> GLASSING transition site as
-    #: `pending_attempted_at_range_m`/`attempted_at_time_sim` above, cleared
-    #: by `_back_to_home`. Names only the look's chosen centre, not
+    #: The `contact_id` of the *primary* (chosen/centred) target of the
+    #: current look, set at the same SCANNING -> GLASSING transition site
+    #: as `pending_attempted_at_range_m`/`attempted_at_time_sim` above,
+    #: cleared by `_back_to_home`. Names only the look's chosen centre, not
     #: every contact its field of view happens to also cover -- a look
     #: centred on contact A that incidentally covers contact B still counts
-    #: as "not on B" for `follow <target>`'s continuation check
-    #: (`decisions.md` Decision 2: "if binoculars were in use AND looking at
-    #: <target> continue"), matching the user's own fallback ("if...NOT
-    #: looking at target, lower...re-point at the target") rather than
-    #: requiring full envelope-overlap testing. `None` while `SCANNING` or
+    #: as "not on B" for `follow <target>`'s continuation check (user's
+    #: rule: if binoculars are in use and looking at the target, continue;
+    #: if not looking at it, lower and re-point at it) rather than requiring
+    #: full envelope-overlap testing. `None` while `SCANNING` or
     #: `SEARCHING`.
     look_contact_id: str | None = None
-    #: Which sight setting the current look is using -- `plans/
-    #: 9k113-narrow-search/plan.md` Stage 4 Part A. Set once, at look-start,
-    #: to `sight_look_optic(chosen)`; read, not recomputed, at look-
-    #: continuation (the look's own envelope/field of view are fixed for
-    #: its whole run, same reason `look_envelope_azimuth_deg` is). **Not**
-    #: `sight_search_leg` below -- a different question asked of a
+    #: Which sight setting the current look is using. Set once, at
+    #: look-start, to `sight_look_optic(chosen)`; read, not recomputed, at
+    #: look-continuation (the look's own envelope/field of view are fixed
+    #: for its whole run, same reason `look_envelope_azimuth_deg` is).
+    #: **Not** `sight_search_leg` below -- a different question asked of a
     #: different activity (which sight setting resolves a specific chosen
-    #: target, vs. which *search* leg is currently running); `LOOK_SWEEP_
-    #: SIGMA`'s own docstring is this module's standing reminder against
-    #: letting two different questions share one number. Default
+    #: target, vs. which *search* leg is currently running). Default
     #: `SIGHT_NARROW_OPTIC` is harmless -- never read outside an active
-    #: look, so a pre-existing `OpticState()` construction carries an unread
-    #: value, not a wrong one.
+    #: look, so a fresh `OpticState()` carries an unread value, not a wrong
+    #: one.
     look_optic: Optic = SIGHT_NARROW_OPTIC
     #: Where the sight head *actually* points, as distinct from
     #: `look_azimuth_deg`/`look_elevation_deg` above (belief's *desired*
-    #: aim) -- `plans/9k113-sight/plan.md` §15a, direction §12. `None`
-    #: exactly when no fixed look is commanded, mirroring `look_azimuth_
-    #: deg`'s own contract. Advanced by `advance_sight_aim` at the one
-    #: place `OpticDecision`'s desired aim becomes a `Gaze`
-    #: (`body._apply_active_gaze`) -- carried here, not computed inside
-    #: `gaze_at`, because `gaze_at` must stay a pure function of `t_sim`
-    #: alone for replay determinism, which is exactly what this class's own
-    #: "frozen and replaced rather than mutated" rule protects. Today
-    #: `actual := desired` unconditionally (`advance_sight_aim`'s own
-    #: docstring) -- permanently correct for the naked eye and binoculars,
-    #: a stated placeholder for a sighted optic until `[[BL-B66]]` inserts
-    #: a real controller between these two fields without moving this one.
+    #: aim). `None` exactly when no fixed look is commanded, mirroring
+    #: `look_azimuth_deg`'s own contract. Set at the one place
+    #: `OpticDecision`'s desired aim becomes a `Gaze`
+    #: (`body._apply_active_gaze`): via `advance_sight_aim` (`actual :=
+    #: desired`) for the naked eye and binoculars, and from
+    #: `belief.sight_head.SightHead`'s simulated body direction for the
+    #: sight. Carried here, not computed inside `gaze_at`, because `gaze_at`
+    #: must stay a pure function of `t_sim` alone for replay determinism,
+    #: which is exactly what this class's own "frozen and replaced rather
+    #: than mutated" rule protects.
     #:
     #: **Every branch of `decide` below that constructs a fresh `OpticState`
     #: (rather than `replace`-ing one) must carry these two fields forward
     #: explicitly** -- they are not part of this cycle's own phase
     #: bookkeeping, so there is no phase-transition reason to reset them,
-    #: and a future controller needs continuity across polls to converge at
-    #: all.
+    #: and a controller needs continuity across polls to converge at all.
     actual_aim_azimuth_deg: float | None = None
     actual_aim_elevation_deg: float | None = None
 
     #: Which phase `decide` treats as *home* -- `SCANNING` (default) or
-    #: `SIGHTING` -- `BL-B64` Stage 2, plan §13, direction §6/§9/§13a.
-    #: Set to `SIGHTING` only by the pilot's own "Observ on" command
-    #: (`body.py`'s poll loop, mirroring `lower_binoculars`'s own
+    #: `SIGHTING`. Set to `SIGHTING` only by the pilot's own "Observ on"
+    #: command (`body.py`'s poll loop, mirroring `lower_binoculars`'s own
     #: external-caller shape) and back to `SCANNING` by "Observ off" **or**
     #: by a violent manoeuvre (`SIGHT_STEADY_RATE_LIMIT_DEG_S`) -- never by
-    #: `lower_binoculars` itself, which must leave this field alone (§13a's
-    #: first named trap: *"the pilot asking for something is itself
-    #: evidence that what Petrovich is doing matters less than what was
-    #: just asked for"* governs the current *dwell*, not the standing
-    #: OBSERV mode).
+    #: `lower_binoculars` itself, which must leave this field alone: the
+    #: pilot asking for something means what Petrovich is doing matters
+    #: less than what was just asked for, which governs the current
+    #: *dwell*, not the standing OBSERV mode.
     #:
-    #: **`SCANNING` default means every OBSERV-off poll is bit-identical to
-    #: before this field existed** -- `decide`'s dispatch below only takes
-    #: a different path when this is `SIGHTING`, so a caller that never
-    #: sets it exercises exactly the code this entry found already
-    #: working.
+    #: **The `SCANNING` default keeps every OBSERV-off poll on the ordinary
+    #: path** -- `decide`'s dispatch below only takes a different path when
+    #: this is `SIGHTING`.
     #:
-    #: **The inversion, direction §9:** with `home_phase=SCANNING` (today),
-    #: `SCANNING` rests and `GLASSING`/`SEARCHING` are the phase entered at
-    #: a scan boundary to look closer. With `home_phase=SIGHTING`,
-    #: `SIGHTING` itself rests (long dwell, picking and sweeping a look
-    #: target exactly as `GLASSING` does today, just without a gating scan
-    #: to complete first) and `SCANNING` becomes the bounded interruption
-    #: -- a brief naked-eye glance away, entered at a *dwell* boundary
-    #: (`SIGHT_MAX_DWELL_S`) precisely as `GLASSING` is entered at a scan
-    #: boundary today, and left again after `SIGHT_GLANCE_AWAY_S`. Reusing
-    #: `OpticPhase.SCANNING` for both roles (home, and the glance-away) is
-    #: deliberate, not a conflation: distinguishing them only ever needs
-    #: `state.phase == state.home_phase`, exactly how `lower_binoculars`
-    #: already asks "am I home".
+    #: **The inversion:** with `home_phase=SCANNING`, `SCANNING` rests and
+    #: `GLASSING`/`SEARCHING` are the phase entered at a scan boundary to
+    #: look closer. With `home_phase=SIGHTING`, `SIGHTING` itself rests
+    #: (long dwell, picking and sweeping a look target exactly as
+    #: `GLASSING` does, just without a gating scan to complete first) and
+    #: `SCANNING` becomes the bounded interruption -- a brief naked-eye
+    #: glance away, entered at a *dwell* boundary (`SIGHT_MAX_DWELL_S`)
+    #: precisely as `GLASSING` is entered at a scan boundary, and left
+    #: again after `SIGHT_GLANCE_AWAY_S`. Reusing `OpticPhase.SCANNING` for
+    #: both roles (home, and the glance-away) is deliberate, not a
+    #: conflation: distinguishing them only ever needs `state.phase ==
+    #: state.home_phase`, exactly how `lower_binoculars` already asks "am I
+    #: home".
     home_phase: OpticPhase = OpticPhase.SCANNING
     #: Set by any cockpit action that touches the sight (the pilot's
     #: "Observ on"/"Observ off" command, `body.py`'s poll loop) to
     #: `now_sim + HANDS_BUSY_DURATION_S` -- while `now_sim` is still below
     #: this, `decide` suppresses every optic's observations (`OpticDecision.
-    #: suppressed`) rather than advancing any phase logic, direction §6's
-    #: "1 s hand movement" (plan Stage 2). `None` (the default, and the
-    #: value whenever no such action has ever run) is a true no-op.
+    #: suppressed`) rather than advancing any phase logic: the 1 s hand
+    #: movement. `None` (the default, and the value whenever no such action
+    #: has ever run) is a true no-op.
     hands_busy_until_sim: float | None = None
     #: When the *current* look-within-`SIGHTING` started -- distinct from
     #: `phase_started_sim`, which for `SIGHTING` tracks the *whole dwell*
@@ -976,26 +895,23 @@ class OpticState:
     #: `GLASSING` (where entering the phase and starting the look are the
     #: same event). `None` while idle (nothing chosen) or outside
     #: `SIGHTING` entirely. **Doubles as the active search leg's own per-leg
-    #: clock** (`plans/9k113-narrow-search/plan.md` Stage 3) -- the same
-    #: field, not a second one, because a look and a search leg are never
-    #: both running at once (`sight_search_leg` only advances while `chosen
-    #: is None`, i.e. no look is in progress), so there is no ambiguity
-    #: about whose clock this is at any given poll.
+    #: clock** -- the same field, not a second one, because a look and a
+    #: search leg are never both running at once (`sight_search_leg` only
+    #: advances while `chosen is None`, i.e. no look is in progress), so
+    #: there is no ambiguity about whose clock this is at any given poll.
     look_started_sim: float | None = None
     #: Which leg of the idle search cycle is current -- `SightSearchLeg`'s
     #: own docstring has the cycle. Default `"wide_near"` (the cycle's own
-    #: first leg) is a true no-op for every pre-existing caller/test: read
-    #: only inside `_decide_sighting`'s idle branch, never by
+    #: first leg) is harmless outside the sight: read only inside `_decide_sighting`'s idle branch, never by
     #: `SCANNING`/`GLASSING`/`SEARCHING`-at-home, which have their own,
     #: unrelated, single-optic sweeps.
     sight_search_leg: SightSearchLeg = "wide_near"
 
     #: When the locked ATGM run's bearing-line depression search
-    #: (`_decide_sighting_locked`, `plans/atgm-run-sight-tracking/
-    #: plan.md`) last (re)started -- the sweep's own per-poll clock,
-    #: separate from `look_started_sim` (which that same function also
-    #: carries forward, unread by the sweep itself, so a future reader
-    #: does not have to untangle two different meanings sharing one
+    #: (`_decide_sighting_locked`) last (re)started -- the sweep's own
+    #: per-poll clock, separate from `look_started_sim` (which that same
+    #: function also carries forward, unread by the sweep itself, so a
+    #: reader does not have to untangle two different meanings sharing one
     #: field). `None` while the lock is not currently sweeping: not yet
     #: engaged, or the contact is already `sight_lock_seen` (nothing to
     #: search for) -- cleared on every `sight_lock_seen` poll so a later
@@ -1004,14 +920,12 @@ class OpticState:
     #: than wherever an uninterrupted cycle would have reached.
     sight_lock_search_since_sim: float | None = None
 
-    #: A `look <o'clock>`/`look <compass>` currently active, or `None`
-    #: (`plans/9k113-scan-procedure/plan-stage2.md`'s "State" section).
+    #: A `look <o'clock>`/`look <compass>` currently active, or `None`.
     #: Checked by `_decide_sighting`'s idle branch *before* the ordinary
     #: `sight_search_leg` cycle -- while set, the bounded wedge/band is
     #: searched in its place, the cycle's own legs left untouched so they
     #: resume exactly where they were once this clears (`_advance_bounded_
-    #: look`'s own docstring). `None` on every pre-existing `OpticState`,
-    #: so this is a true no-op for every caller that never sets it.
+    #: look`'s own docstring). `None` by default, a true no-op.
     bounded_look: BoundedSightLook | None = None
     #: One-shot signal: `bounded_look` just completed its own `POINT_
     #: SWEEP_COUNT` traversals with nothing found, and `body.py` owes the
@@ -1024,36 +938,35 @@ class OpticState:
     #: and must not announce as if they were.
     point_clear_label: str | None = None
 
-    #: `BL-B71`'s standing guidance grant -- the optic `attack_run`'s
-    #: request is currently overriding every other optic decision with,
-    #: or `None` when no attack run is engaged (or `decide` has never
-    #: granted one). **Set only by `decide`'s own `_apply_guidance` step**
-    #: -- never by any of the phase-dispatch branches above, which is what
-    #: makes "the 9K113 is never reached for autonomously" (`BL-B71.md`'s
-    #: hard gate) checkable by reading `_apply_guidance` alone rather than
-    #: auditing every call site. `None` on every pre-existing `OpticState`,
-    #: so a caller that never passes `guidance_request` to `decide` never
-    #: sets this -- a true no-op, same posture as `hands_busy_until_sim`.
+    #: The standing guidance grant -- the optic `attack_run`'s request is
+    #: currently overriding every other optic decision with, or `None` when
+    #: no attack run is engaged (or `decide` has never granted one). **Set
+    #: only by `decide`'s own `_apply_guidance` step** -- never by any of
+    #: the phase-dispatch branches above, which is what makes "the 9K113 is
+    #: never reached for autonomously" checkable by reading
+    #: `_apply_guidance` alone rather than auditing every call site. `None`
+    #: by default, so a caller that never passes `guidance_request` to
+    #: `decide` never sets this -- a true no-op, same posture as
+    #: `hands_busy_until_sim`.
     guidance_optic: Optic | None = None
-    #: When `guidance_optic` was last (re)granted -- `BL-B71` guard 3's own
-    #: clock (`GUIDANCE_OPTIC_MIN_INTERVAL_S`). `None` exactly when
+    #: When `guidance_optic` was last (re)granted -- the clock for
+    #: `GUIDANCE_OPTIC_MIN_INTERVAL_S`. `None` exactly when
     #: `guidance_optic` is `None` -- the two are set and cleared together,
     #: never independently (`_apply_guidance`'s own contract).
     guidance_optic_since_sim: float | None = None
 
-    #: `plans/expected-area-look/plan.md` Pass 2 -- every open
-    #: `[[BL-B111]]` check's own `AreaLookReport`, keyed by **A's**
-    #: `contact_id` (not `b_id`; see that dataclass's own docstring). A
-    #: dict rather than one bare field because at most `belief.
-    #: expected_area.MAX_OPEN_CHECKS` (2) checks may be open at once, and
-    #: a single-slot field would lose one report's own natural-end
-    #: outcome whenever both looks happen to finish and restart within
-    #: the same `decide()` call ("several looks per step"). Entries are
-    #: never pruned here -- `body.py` is what knows a check has closed
+    #: Every open expected-area check's own `AreaLookReport`, keyed by
+    #: **A's** `contact_id` (not `b_id`; see that dataclass's own
+    #: docstring). A dict rather than one bare field because at most
+    #: `belief.expected_area.MAX_OPEN_CHECKS` (2) checks may be open at
+    #: once, and a single-slot field would lose one report's own natural-end
+    #: outcome whenever both looks happen to finish and restart within the
+    #: same `decide()` call ("several looks per step"). Entries are never
+    #: pruned here -- `body.py` is what knows a check has closed
     #: (`resolve_checks`'s own return), and this dict surviving a closed
-    #: check's own id a poll longer than needed is harmless (nothing
-    #: reads an id `resolve_checks` is not still looking for). Empty by
-    #: default, a true no-op for every pre-`BL-B111` caller/test.
+    #: check's own id a poll longer than needed is harmless (nothing reads
+    #: an id `resolve_checks` is not still looking for). Empty by default, a
+    #: true no-op.
     area_look_reports: dict[str, AreaLookReport] = field(default_factory=dict)
 
 
@@ -1066,10 +979,10 @@ class OpticDecision:
     #: alone" -- the scan phase does not override the gaze at all.
     look_azimuth_deg: float | None = None
     look_elevation_deg: float | None = None
-    #: `True` while `OpticState.hands_busy_until_sim` is active -- `BL-B64`
-    #: Stage 2, direction §6. `_apply_active_gaze` (`body.py`) reads this
-    #: to suppress `NakedEyePerceptionSource` entirely for the poll, rather
-    #: than assigning any particular optic -- `optic` is still populated on
+    #: `True` while `OpticState.hands_busy_until_sim` is active.
+    #: `_apply_active_gaze` (`body.py`) reads this to suppress
+    #: `NakedEyePerceptionSource` entirely for the poll, rather than
+    #: assigning any particular optic -- `optic` is still populated on
     #: this branch (as `UNAIDED_OPTIC`) only because the field is not
     #: optional; it is never acted on while this is `True`.
     suppressed: bool = False
@@ -1084,25 +997,22 @@ def advance_sight_aim(
     dt_s: float,
 ) -> tuple[float | None, float | None]:
     """Converge the sight's *actual* pointing direction toward belief's
-    *desired* one, one poll at a time -- `plans/9k113-sight/plan.md` §15a,
-    direction §12/§12a. Called from the one conversion point where
-    `OpticDecision`'s desired aim becomes the `Gaze`/cone perception
-    actually uses (`body._apply_active_gaze`), so a future controller
+    *desired* one, one poll at a time. Called from the one conversion
+    point where `OpticDecision`'s desired aim becomes the `Gaze`/cone
+    perception actually uses (`body._apply_active_gaze`), so a controller
     replaces this function's body without moving that call site.
 
-    **A pure pass-through**, `actual := desired` instantly -- *permanently*
-    correct for the naked eye and binoculars (a head turn is instant
-    against a 1 Hz poll). **`[[BL-B80]]` v1 added a readback-preferring
-    branch for the sight tier (874/876 read as a position); that branch is
-    removed** -- those args echo the *demand*, not a position (confirmed
-    by probe runs 1-10, `docs/acceptance/2026-10-22-9k113-ai-latency-
-    probe.md`), and the sight's own actual aim is now `belief.sight_head.
-    SightHead`'s own simulated body direction, read by `body._apply_
-    active_gaze` directly rather than through this function at all.
+    **A pure pass-through**, `actual := desired` instantly -- correct for
+    the naked eye and binoculars (a head turn is instant against a 1 Hz
+    poll). The sight tier does not use this function: its actual aim is
+    `belief.sight_head.SightHead`'s own simulated body direction, read by
+    `body._apply_active_gaze` directly. Args 874/876 cannot serve as a
+    readback -- they echo the *demand*, not a position
+    (`docs/acceptance/2026-10-22-9k113-ai-latency-probe.md`).
 
     `actual_azimuth_deg`/`actual_elevation_deg` (the prior poll's own
     `actual` aim) and `dt_s` are accepted and unused -- reserved for a
-    future rate-limited controller for the naked-eye/binocular case (the
+    rate-limited controller for the naked-eye/binocular case (the
     sight tier's own rate limiting lives in `SightHead` instead)."""
     return desired_azimuth_deg, desired_elevation_deg
 
@@ -1115,8 +1025,7 @@ def _step_centres_deg(half_width_deg: float, fov_full_width_deg: float) -> list[
     `look_sweep` (sweeping the *known* angular uncertainty around one
     believed direction) -- both need the same "how many steps of this
     width does it take to cover this span, evenly centred" arithmetic, and
-    only the number of steps and what each represents differ
-    (`plans/binocular-optic/stage3b.md` D2).
+    only the number of steps and what each represents differ.
     """
     steps_across = max(1, math.ceil((2.0 * half_width_deg) / fov_full_width_deg))
     if steps_across == 1:
@@ -1158,19 +1067,19 @@ def search_pattern(
     defaults to `MAX_SEARCH_SECTOR_HALF_WIDTH_DEG` (user: *"cap binocular
     scan at 30 deg azimuth, there's no wide area binocular scan"*) -- a
     wider commanded scan is swept only across its middle, rather than
-    taking a minute to cover. **`plans/9k113-narrow-search/plan.md` Stage 3
-    passes the sight's own, much wider field of regard here instead** --
-    the binocular cap is a UX choice about how long a sweep is worth
-    taking, not a property of this function, which the sight's own search
-    legs have no reason to inherit.
+    taking a minute to cover. **The sight's search legs pass the sight's
+    own, much wider field of regard here instead** -- the binocular cap is
+    a UX choice about how long a sweep is worth taking, not a property of
+    this function, which the sight's own search legs have no reason to
+    inherit.
 
-    `center_azimuth_deg` (Stage 2 of the same plan) shifts every generated
-    azimuth by this amount -- `0.0` (the default) is a true no-op for every
-    caller that predates it, including `body._search_sweep`'s own
-    unsplit, free-scan-excluded sweep. Needed once a caller sweeps a
-    sub-span with a genuinely non-zero centre (the in-regard/out-of-regard
-    halves a commanded sector splits into), where sweeping symmetrically
-    about `0.0` regardless of the sector actually asked for would be wrong.
+    `center_azimuth_deg` shifts every generated azimuth by this amount --
+    `0.0` (the default) sweeps symmetrically about dead ahead, as
+    `body._search_sweep`'s own unsplit, free-scan-excluded sweep does.
+    Needed once a caller sweeps a sub-span with a genuinely non-zero
+    centre (the in-regard/out-of-regard halves a commanded sector splits
+    into), where sweeping symmetrically about `0.0` regardless of the
+    sector actually asked for would be wrong.
     """
     half_width = min(sector_half_width_deg, max_half_width_deg)
     azimuths = _step_centres_deg(half_width, fov_full_width_deg)
@@ -1202,7 +1111,7 @@ def look_sweep(
 ) -> list[tuple[float, float]]:
     """The steps one binocular identification look works through, sweeping
     the believed bearing's own angular uncertainty instead of staring at
-    its centre (`plans/binocular-optic/stage3b.md`).
+    its centre.
 
     **A sibling of `search_pattern`, not a reuse of it.** `search_pattern`
     covers unknown ground between two ranges and derives elevation from a
@@ -1225,31 +1134,29 @@ def look_sweep(
     direction is sampled even if the poll rate under-samples the rest of
     the sweep.
 
-    **`N == 1` reproduces today's stare exactly** -- when the uncertainty
-    fits inside one field of view, the sweep is a single step at the
-    believed direction for the whole look. The stare is this function's
-    degenerate case, not a branch elsewhere.
+    **`N == 1` is a stare** -- when the uncertainty fits inside one field
+    of view, the sweep is a single step at the believed direction for the
+    whole look. The stare is this function's degenerate case, not a branch
+    elsewhere.
 
-    **`regard_optic` truncates the sweep at the mount's own field of regard
-    (`BL-B64` security follow-up, `plans/9k113-sight/security.md`'s
-    "Notable Discoveries").** `_decide_sighting` already rejects a *chosen*
-    target outside the sight's field of regard before this function ever
-    runs -- but the sweep this function builds *around* that validated
-    target still reaches `bearing_uncertainty_deg` past it on either side,
-    and a fresh contact's 15-degree default uncertainty is wider than the
-    narrow sight's own 3-degree half-angle, so a target only a few degrees
-    inside the boundary swept steps well past it. Every such step was
+    **`regard_optic` truncates the sweep at the mount's own field of
+    regard.** `_decide_sighting` already rejects a *chosen* target outside
+    the sight's field of regard before this function ever runs -- but the
+    sweep this function builds *around* that validated target still
+    reaches `bearing_uncertainty_deg` past it on either side, and a fresh
+    contact's 15-degree default uncertainty is wider than the narrow
+    sight's own 3-degree half-angle, so a target only a few degrees inside
+    the boundary would sweep steps well past it. Each such step would be
     committed as `look_azimuth_deg` exactly as the chosen target itself
-    would have been, feeding the player-bubble cone from a direction the
-    9K113 cannot physically point -- the same leak the required fix closed,
-    one level downstream.
+    is, feeding the player-bubble cone from a direction the 9K113 cannot
+    physically point.
 
     **Truncated, not narrowed.** Dropping the out-of-regard steps (rather
     than shrinking `bearing_uncertainty_deg` before sweeping) keeps every
     step on the reachable side at its full width, so the half of the
-    uncertainty that is *not* adjacent to the boundary is swept exactly as
-    before. Narrowing the envelope instead would have reduced coverage on
-    the unconstrained side too, for no benefit -- the contact may just as
+    uncertainty that is *not* adjacent to the boundary is swept in full.
+    Narrowing the envelope instead would reduce coverage on the
+    unconstrained side too, for no benefit -- the contact may just as
     well have drifted away from the boundary as into it, and nothing about
     the boundary makes that direction less likely. A mount that cannot
     swing past its limit does not search less on the side it *can* reach
@@ -1262,13 +1169,13 @@ def look_sweep(
 
     **A true no-op when `regard_optic` is `None`** (the default, and the
     only value `GLASSING`'s binocular call ever passes -- `BINOCULAR_OPTIC.
-    regard_azimuth_half_deg` is `None`, so filtering by it would have been
-    a no-op there regardless; passing `None` through this parameter
-    instead keeps that unconditional, not merely incidental). Also a
-    no-op, field by field, for any `regard_optic` whose own `regard_*`
-    attributes are `None` -- `within_field_of_regard` already treats an
-    unset bound as unrestricted, and this function relies on that rather
-    than re-deriving it.
+    regard_azimuth_half_deg` is `None`, so filtering by it would be a no-op
+    there regardless; passing `None` through this parameter instead keeps
+    that unconditional, not merely incidental). Also a no-op, field by
+    field, for any `regard_optic` whose own `regard_*` attributes are
+    `None` -- `within_field_of_regard` already treats an unset bound as
+    unrestricted, and this function relies on that rather than
+    re-deriving it.
 
     **The centre step (offset zero) always survives the filter.** It is
     exactly `(centre_azimuth_deg, centre_elevation_deg)` -- the chosen
@@ -1311,9 +1218,9 @@ def is_steady(
 
     `rate_limit_deg_s` defaults to `STEADY_RATE_LIMIT_DEG_S` (binoculars'
     own threshold), kept as a parameter rather than a second copy of this
-    function so `[[BL-B64]]` Stage 2 can reuse it for the sight's own,
-    higher `SIGHT_STEADY_RATE_LIMIT_DEG_S` (`body.py`'s poll loop calls
-    this twice per poll, once per threshold)."""
+    function so the sight can use its own, higher
+    `SIGHT_STEADY_RATE_LIMIT_DEG_S` (`body.py`'s poll loop calls this
+    twice per poll, once per threshold)."""
     if len(attitude_samples) < 2:
         return True
 
@@ -1351,16 +1258,16 @@ def improvement_window_m(
     type"*, and the first is the general rule the second is an instance of:
     a contact known only to exist is worth glassing to learn what *kind* of
     thing it is, and one already classed is worth glassing to learn what it
-    *is*. Reading it as type-only made the feature nearly unusable, and the
-    numbers say why -- for a 7 m vehicle:
+    *is*. Reading it as type-only would make the feature nearly unusable,
+    and the numbers say why -- for a 7 m vehicle:
 
         presence -> class:   500 m unaided,  1750 m glassed
         class    -> type:    250 m unaided,   750 m glassed
 
     Classification is both the commoner want and the far wider band. A
-    type-only trigger would have confined binoculars to inside 750 m, where
-    the interesting question is usually *"what is that"* at three times
-    that range.
+    type-only trigger would confine binoculars to inside 750 m, where the
+    interesting question is usually *"what is that"* at three times that
+    range.
 
     **Computed from the existing calibration rather than tuned.** Closer
     than the lower bound, the naked eye reaches that tier on the next dwell
@@ -1373,10 +1280,10 @@ def improvement_window_m(
     A contact already at `type` has no next tier: `(0.0, 0.0)`, a window
     nothing falls inside.
 
-    `sun_elevation_deg` (`BL-B124` Stage 4, default `None`, a true no-op)
-    is resolved to each optic's own factor by `_light_factor_for` below,
-    separately for `UNAIDED_OPTIC` and `BINOCULAR_OPTIC` -- see that
-    helper's own docstring for why one shared factor cannot serve both.
+    `sun_elevation_deg` (default `None`, a true no-op) is resolved to each
+    optic's own factor by `_light_factor_for` below, separately for
+    `UNAIDED_OPTIC` and `BINOCULAR_OPTIC` -- see that helper's own
+    docstring for why one shared factor cannot serve both.
     """
     profile = profile_for(object_type)
     # Aspect is unknown for a belief (the contact may have turned since it
@@ -1415,21 +1322,19 @@ def location_gain_for(
     sun_elevation_deg: float | None = None,
 ) -> float:
     """How much a binocular look is expected to tighten `position`'s own
-    down-range uncertainty, metres -- `plans/expected-area-check/plan.md`
-    Stage 1, "Priority 4, exact location". `0.0` with no belief to
-    tighten (a founding percept, no `PositionEstimate` yet) and `0.0`
-    beyond binoculars' own presence range for the believed type
-    (`tier_ranges`, the same call `improvement_window_m` above makes) --
-    a look that cannot even detect the contact at this range buys it
-    nothing. Otherwise `position.range_uncertainty_m(observer) -
+    down-range uncertainty, metres. `0.0` with no belief to tighten (a
+    founding percept, no `PositionEstimate` yet) and `0.0` beyond
+    binoculars' own presence range for the believed type (`tier_ranges`,
+    the same call `improvement_window_m` above makes) -- a look that
+    cannot even detect the contact at this range buys it nothing.
+    Otherwise `position.range_uncertainty_m(observer) -
     look_sigma_m(range_m, BINOCULAR_OPTIC).sigma_down`, floored at `0.0`
     (never negative: a look is never modelled as making a belief *worse*
-    for position, which is Stage 0a's own guarantee for the fold this
-    gain is measuring against).
+    for position, which the position fold itself guarantees).
 
-    `sun_elevation_deg` (`BL-B124` Stage 4, default `None`, a true no-op)
-    is resolved to `BINOCULAR_OPTIC`'s own factor by `_light_factor_for`
-    below before it reaches `tier_ranges()`."""
+    `sun_elevation_deg` (default `None`, a true no-op) is resolved to
+    `BINOCULAR_OPTIC`'s own factor by `_light_factor_for` below before it
+    reaches `tier_ranges()`."""
     if position is None:
         return 0.0
     profile = profile_for(object_type)
@@ -1455,11 +1360,10 @@ def sight_look_optic(
     *,
     sun_elevation_deg: float | None = None,
 ) -> Optic:
-    """Which of the sight's two settings a look at `target` should use --
-    `plans/9k113-narrow-search/plan.md` Stage 4 Part A, direction §8
-    (*"wide<->narrow should use similar logic to naked eye and binocular
-    usage"*) and the settled "least capable optic that suffices"
-    (`docs/acceptance/2026-10-20-sortie-feedback.md`, F4/F5).
+    """Which of the sight's two settings a look at `target` should use
+    (user's rule: wide/narrow follows the same logic as naked eye and
+    binocular usage -- the least capable optic that suffices,
+    `docs/acceptance/2026-10-20-sortie-feedback.md`, F4/F5).
 
     **Not a reuse of `least_capable_sufficient_optic`/`_LADDER`** -- that
     function answers "can this instrument *see* the target at all" (a
@@ -1473,8 +1377,8 @@ def sight_look_optic(
     eye->binocular->wide->narrow ladder still wants `least_capable_
     sufficient_optic`, not this.
 
-    `sun_elevation_deg` (`BL-B124` Stage 4, default `None`, a true no-op)
-    is resolved to each `optic`'s own factor by `_light_factor_for` below."""
+    `sun_elevation_deg` (default `None`, a true no-op) is resolved to each
+    `optic`'s own factor by `_light_factor_for` below."""
     profile = profile_for(target.object_type)
     extent = apparent_extent_m(profile, None)
     distinctiveness = distinctiveness_of(profile)
@@ -1502,9 +1406,8 @@ def sight_can_still_improve(
     """Whether the sight -- wide or narrow, whichever `sight_look_optic`
     would pick -- could still raise `target`'s tier. The `SIGHTING`
     counterpart of `can_still_improve`, which asks the same question of
-    the naked eye/binoculars pair; required fix from `plans/
-    9k113-narrow-search/review.md` ("the worth-a-look gate... is bound by
-    the naked-eye/binocular pair, not the sight's own reach").
+    the naked eye/binoculars pair: a worth-a-look gate bound by that pair
+    would ignore the sight's own reach.
 
     **An upper-bound check against `SIGHT_NARROW_OPTIC`'s own class/type
     threshold, with no lower bound -- deliberately not `improvement_
@@ -1517,16 +1420,15 @@ def sight_can_still_improve(
     bound would incorrectly exclude close targets that `sight_look_optic`
     itself still resolves with wide.
 
-    `sun_elevation_deg` (`BL-B124` Stage 4) defaults to `None`, a true
-    no-op -- this function is used as a bare `can_improve` callback
-    (`Callable[[LookTarget], bool]`, `is_worth_a_look`/`look_is_finished`)
-    at two call sites in `_decide_sighting`, so it keeps a keyword-only
-    default-only parameter rather than widening that callback's own
-    contract; those two call sites wrap this function in a closure that
-    captures the poll's real `sun_elevation_deg` instead (`_decide_
-    sighting`'s own docstring). Resolved to `SIGHT_NARROW_OPTIC`'s own
-    factor by `_light_factor_for` before it reaches `tier_ranges()`
-    below."""
+    `sun_elevation_deg` defaults to `None`, a true no-op -- this function
+    is used as a bare `can_improve` callback (`Callable[[LookTarget],
+    bool]`, `is_worth_a_look`/`look_is_finished`) at two call sites in
+    `_decide_sighting`, so it keeps a keyword-only default-only parameter
+    rather than widening that callback's own contract; those two call
+    sites wrap this function in a closure that captures the poll's real
+    `sun_elevation_deg` instead (`_decide_sighting`'s own docstring).
+    Resolved to `SIGHT_NARROW_OPTIC`'s own factor by `_light_factor_for`
+    before it reaches `tier_ranges()` below."""
     if target.current_level == "type":
         return False
     profile = profile_for(target.object_type)
@@ -1543,11 +1445,10 @@ def sight_can_still_improve(
     return target.range_m <= threshold_m
 
 
-#: The ladder `BL-B71`'s guidance override walks, ascending capability --
+#: The ladder the guidance override walks, ascending capability --
 #: `Optic.presence_range_mult` ascending *is* `fov_half_angle_deg`
-#: descending across the whole shipped table (`BL-B71.md`'s own
-#: derivation), so this is the existing four-optic table in presence
-#: order, not a new ranking invented for this feature. A future optic
+#: descending across the whole shipped table, so this is the existing
+#: four-optic table in presence order, not a new ranking. A new optic
 #: joins the ladder by being added here, in its own presence-ascending
 #: place.
 _LADDER: Final[tuple[Optic, ...]] = (
@@ -1567,18 +1468,15 @@ def least_capable_sufficient_optic(
     sun_elevation_deg: float | None = None,
 ) -> Optic:
     """The least capable optic, between `floor` and `ceiling` inclusive on
-    `_LADDER`, whose own presence threshold still reaches `range_m` --
-    `BL-B71`'s naive ladder lookup (`plans/attack-run-sortie-fixes/plan.md`
-    §6/§7 Stage 1).
+    `_LADDER`, whose own presence threshold still reaches `range_m` -- the
+    naive ladder lookup.
 
     **A sibling of `improvement_window_m` above, deliberately not a
-    generalisation of it** (the plan's own framing): that function asks
-    whether binoculars would raise a contact's *recognition tier*, over
-    two hardcoded optics; this one asks whether the instrument in
-    Petrovich's hands can *see* the thing he is guiding on at all, over
-    the whole ladder -- two different questions, kept as two functions
-    (`LOOK_SWEEP_SIGMA`'s own docstring is this module's standing
-    reminder against letting two different questions share one number).
+    generalisation of it**: that function asks whether binoculars would
+    raise a contact's *recognition tier*, over two hardcoded optics; this
+    one asks whether the instrument in Petrovich's hands can *see* the
+    thing he is guiding on at all, over the whole ladder -- two different
+    questions, kept as two functions.
 
     **No memory of a previous grant** -- this is the naive per-tick
     answer; `guidance_request_for` below applies the de-escalation
@@ -1588,10 +1486,10 @@ def least_capable_sufficient_optic(
     own `TOO_FAR`/remembered-sighting fallback is what speaks in that
     case, not this function.
 
-    `sun_elevation_deg` (`BL-B124` Stage 4, default `None`, a true no-op)
-    is resolved to each rung's own factor by `_light_factor_for` below --
-    `optic` is the loop variable here, so each rung of `_LADDER` gets its
-    own curve, not one shared across the whole ladder."""
+    `sun_elevation_deg` (default `None`, a true no-op) is resolved to each
+    rung's own factor by `_light_factor_for` below -- `optic` is the loop
+    variable here, so each rung of `_LADDER` gets its own curve, not one
+    shared across the whole ladder."""
     profile = profile_for(object_type)
     # Aspect is unknown for a belief the same way `improvement_window_m`
     # treats it -- the profile's own extent, not a guess from a stale
@@ -1622,17 +1520,17 @@ def guidance_request_for(
     ceiling: Optic,
     sun_elevation_deg: float | None = None,
 ) -> Optic:
-    """`BL-B71` Stage 3's hysteresis wrapper around `least_capable_
-    sufficient_optic` above -- escalation is immediate (the plan's own
-    "Escalate when range_m > threshold(current)"); de-escalation steps
-    down one rung at a time and only once `range_m` is past that rung's
-    own presence threshold by `GUIDANCE_OPTIC_HYSTERESIS_FRACTION`'s
-    margin (guard 2). **Guard 1 ("do not re-evaluate while `MASKED`") and
-    guard 3 (the minimum interval between grants) are both the caller's
-    job, not this function's** -- `belief.attack_run.decide` simply never
-    calls this on a masked tick, and `optic_policy.decide`'s own `_apply_
-    guidance` clocks guard 3 against `OpticState.guidance_optic_since_sim`
-    -- neither input exists for this pure range/profile function to read.
+    """The hysteresis wrapper around `least_capable_sufficient_optic`
+    above -- escalation is immediate (escalate when `range_m` exceeds the
+    current rung's threshold); de-escalation steps down one rung at a time
+    and only once `range_m` is past that rung's own presence threshold by
+    `GUIDANCE_OPTIC_HYSTERESIS_FRACTION`'s margin (guard 2). **Guard 1
+    ("do not re-evaluate while `MASKED`") and guard 3 (the minimum
+    interval between grants) are both the caller's job, not this
+    function's** -- `belief.attack_run.decide` simply never calls this on
+    a masked tick, and `optic_policy.decide`'s own `_apply_guidance`
+    clocks guard 3 against `OpticState.guidance_optic_since_sim` --
+    neither input exists for this pure range/profile function to read.
 
     `previous` is the *caller's own* last request (`AttackRunState.
     requested_optic`), **never** `OpticState.guidance_optic` -- the two
@@ -1643,11 +1541,11 @@ def guidance_request_for(
     or a re-point onto a different contact) means "start from `floor`,
     nothing to de-escalate from yet."
 
-    `sun_elevation_deg` (`BL-B124` Stage 4, default `None`, a true no-op)
-    is resolved to each rung's own factor by `_light_factor_for` below
-    (same per-rung reasoning as `least_capable_sufficient_optic` above),
-    and forwarded unresolved to the `least_capable_sufficient_optic` call
-    this function makes, which resolves it the same way."""
+    `sun_elevation_deg` (default `None`, a true no-op) is resolved to each
+    rung's own factor by `_light_factor_for` below (same per-rung
+    reasoning as `least_capable_sufficient_optic` above), and forwarded
+    unresolved to the `least_capable_sufficient_optic` call this function
+    makes, which resolves it the same way."""
     profile = profile_for(object_type)
     extent = apparent_extent_m(profile, None)
     distinctiveness = distinctiveness_of(profile)
@@ -1673,8 +1571,8 @@ def guidance_request_for(
         baseline_rank = floor_rank
 
     if range_m > presence_threshold_m(baseline):
-        # Guard 2 does not gate escalation (the plan's own wording) --
-        # walk straight up to whichever rung resolves the target.
+        # Guard 2 does not gate escalation -- walk straight up to
+        # whichever rung resolves the target.
         return least_capable_sufficient_optic(
             range_m,
             object_type,
@@ -1707,12 +1605,12 @@ def can_still_improve(
     stop condition asked "is this still *worth* a look", every look would
     end on the poll after it began, because the contact it was aimed at had
     just been marked. The retry rule governs *starting* a look; this governs
-    *continuing* one. A test caught the conflation.
+    *continuing* one.
 
-    `sun_elevation_deg` (`BL-B124` Stage 4) defaults to `None`, a true
-    no-op -- forwarded unresolved to `improvement_window_m` below, which
-    resolves it per-optic -- see `sight_can_still_improve`'s own docstring
-    for why this stays keyword-only-with-default rather than widening the
+    `sun_elevation_deg` defaults to `None`, a true no-op -- forwarded
+    unresolved to `improvement_window_m` below, which resolves it
+    per-optic -- see `sight_can_still_improve`'s own docstring for why
+    this stays keyword-only-with-default rather than widening the
     `can_improve` callback contract this function is also used through.
     """
     if target.current_level == "type":
@@ -1730,18 +1628,17 @@ def _glass_can_improve(
     *,
     sun_elevation_deg: float | None = None,
 ) -> bool:
-    """`GLASSING`'s own `can_improve` -- `plans/expected-area-check/
-    plan.md` Stage 1, Decision 8 REVERSED: the ordinary classification
-    window, **or** a watched or believed-enemy contact (BL-B12 Stage 9)
-    whose exact-location gain still clears `EXACT_LOCATION_MIN_GAIN_M`. Passed through the existing
+    """`GLASSING`'s own `can_improve`: the ordinary classification window,
+    **or** a watched or believed-enemy contact whose exact-location gain
+    still clears `EXACT_LOCATION_MIN_GAIN_M`. Passed through the existing
     `can_improve` parameter to both `is_worth_a_look` and `look_is_
-    finished`, so a location-only look neither fails to start nor ends
-    on its first poll (the 9K113 narrow-search trap, `look_is_finished`'s
-    own docstring) -- the identical reasoning that made `sight_can_still_
-    improve` a parameter rather than a second copy of either function.
+    finished`, so a location-only look neither fails to start nor ends on
+    its first poll (`look_is_finished`'s own docstring) -- the identical
+    reasoning that made `sight_can_still_improve` a parameter rather than
+    a second copy of either function.
 
-    `sun_elevation_deg` (`BL-B124` Stage 4) defaults to `None`, a true
-    no-op, same callback-contract reasoning as `can_still_improve`."""
+    `sun_elevation_deg` defaults to `None`, a true no-op, same
+    callback-contract reasoning as `can_still_improve`."""
     return can_still_improve(target, sun_elevation_deg=sun_elevation_deg) or (
         (target.watched or target.believed_enemy)
         and target.location_gain_m >= EXACT_LOCATION_MIN_GAIN_M
@@ -1753,27 +1650,26 @@ def _area_or_glass_can_improve(
     *,
     sun_elevation_deg: float | None = None,
 ) -> bool:
-    """`_glass_can_improve`, extended for an area-check look
-    (`plans/expected-area-look/plan.md` Stage 3a's own ending list: "A is
+    """`_glass_can_improve`, extended for an area-check look. "A is
     observed" is resolved upstream, by `belief.expected_area.resolve_
     checks`, *before* it ever asks whether the look finished -- never
     here; "its sweep has held each step for >= 1 poll" is already what
     the sweep step mechanics give for free; so this only has to stop this
-    function ending the look early on *classification* grounds, "`MAX_
-    LOOK_S`" governs the rest via `look_is_finished`'s own dwell clock
-    exactly as it does for an ordinary classification look).
+    function ending the look early on *classification* grounds --
+    `MAX_LOOK_S` governs the rest via `look_is_finished`'s own dwell clock
+    exactly as it does for an ordinary classification look.
 
     An `area_check` target is never "done improving": the look is about
-    confirming a *place* (Stage 2's `area_visibility`), not raising A's
-    classification tier, and A may well already be fully identified. Used
-    in place of `_glass_can_improve` at every `GLASSING` call site that
-    decides whether the *current* look should keep running or whether a
-    *fresh* one is worth starting, so an area-check target is admitted
-    and kept running on its own terms rather than one built for a
-    different question.
+    confirming a *place* (`belief.expected_area.area_visibility`), not
+    raising A's classification tier, and A may well already be fully
+    identified. Used in place of `_glass_can_improve` at every `GLASSING`
+    call site that decides whether the *current* look should keep running
+    or whether a *fresh* one is worth starting, so an area-check target is
+    admitted and kept running on its own terms rather than one built for
+    a different question.
 
-    `sun_elevation_deg` (`BL-B124` Stage 4) defaults to `None`, a true
-    no-op, same callback-contract reasoning as `can_still_improve`."""
+    `sun_elevation_deg` defaults to `None`, a true no-op, same
+    callback-contract reasoning as `can_still_improve`."""
     return target.area_check or _glass_can_improve(
         target, sun_elevation_deg=sun_elevation_deg
     )
@@ -1789,31 +1685,27 @@ def is_worth_a_look(
 ) -> bool:
     """Whether this contact would gain anything from a *new* look now.
 
-    `now_sim` defaults to `0.0` so every pre-existing call site that never
-    supplied one keeps compiling and behaving identically -- `state.
-    attempted_at_time_sim` is empty for those (no committed attempt has a
-    time recorded), so the time-based branch below never fires for them
+    `now_sim` defaults to `0.0`; a caller that never supplies one has no
+    committed attempt with a time recorded (`state.attempted_at_time_sim`
+    is empty), so the time-based branch below never fires for it
     regardless of the default's value.
 
     `can_improve` defaults to `can_still_improve` (the naked-eye/binocular
-    window) -- a true no-op for every pre-existing caller. `_decide_
-    sighting`'s candidate filter passes `sight_can_still_improve` instead,
-    so a contact beyond binocular's own reach but still within the
-    sight's is admitted as a candidate (`plans/9k113-narrow-search/
-    review.md` required fix).
+    window). `_decide_sighting`'s candidate filter passes
+    `sight_can_still_improve` instead, so a contact beyond binocular's own
+    reach but still within the sight's is admitted as a candidate.
 
-    `stall_cooldown_s` (`BL-B85`) defaults to `None`, a true no-op for
-    every pre-existing caller -- `GLASSING`'s own call never passes it, so
-    its re-eligibility stays exactly `OPTIC_RETRY_INTERVAL_S` regardless of
-    whether a contact's classification ever moves. `_decide_sighting`'s
-    candidate filter passes `SIGHT_STALL_COOLDOWN_S`: when a contact's
-    level has not changed since its last committed attempt (`state.
-    attempted_at_level`), that longer cooldown governs the time-based
-    branch below in place of `OPTIC_RETRY_INTERVAL_S` -- the sight has had
-    its look and taught nothing, so the search cycle and other contacts
-    get the time back instead. The range-based escape (`RETRY_RANGE_
-    FRACTION`) is unaffected either way: a contact that has genuinely
-    closed is worth retrying regardless of whether its level has moved."""
+    `stall_cooldown_s` defaults to `None`: re-eligibility is then exactly
+    `OPTIC_RETRY_INTERVAL_S` regardless of whether a contact's
+    classification ever moves. `_decide_sighting` passes the sight's stall
+    cooldown and `GLASSING` passes its own: when a contact's level has not
+    changed since its last committed attempt (`state.attempted_at_level`),
+    that longer cooldown governs the time-based branch below in place of
+    `OPTIC_RETRY_INTERVAL_S` -- the look taught nothing, so the search
+    cycle and other contacts get the time back instead. The range-based
+    escape (`RETRY_RANGE_FRACTION`) is unaffected either way: a contact
+    that has genuinely closed is worth retrying regardless of whether its
+    level has moved."""
     if not can_improve(target):
         return False
     if target.contact_id in state.pending_attempted_at_range_m:
@@ -1831,9 +1723,8 @@ def is_worth_a_look(
     # Tried before: worth repeating once it has genuinely closed
     # (`RETRY_RANGE_FRACTION`, the closing-on case) -- **or** once enough
     # time has passed regardless of range (`OPTIC_RETRY_INTERVAL_S`, the
-    # watched-or-orbited case D5 didn't cover: a contact held at roughly
-    # constant range can never satisfy the range test alone). Either
-    # condition suffices.
+    # watched-or-orbited case: a contact held at roughly constant range can
+    # never satisfy the range test alone). Either condition suffices.
     closed_enough = target.range_m <= attempted_at * RETRY_RANGE_FRACTION
     attempted_at_time = state.attempted_at_time_sim.get(target.contact_id)
     attempted_at_level = state.attempted_at_level.get(target.contact_id)
@@ -1860,13 +1751,13 @@ def choose_look(targets: Sequence[LookTarget]) -> LookTarget | None:
     target, so a look that covers three unresolved contacts resolves three;
     choosing the nearest instead would spend the same look on one.
 
-    **Directions covering a watched contact are preferred outright** (user,
-    2026-09-25: identify by glass *"for all contacts, but even more so
-    watched contacts"*). Ordered: how many watched contacts the direction
-    covers, then how many contacts in total, then nearest. So a look at one
+    **Directions covering a watched contact are preferred outright**
+    (user's rule: identify by glass all contacts, watched contacts even
+    more so). Ordered: how many watched contacts the direction covers,
+    then how many contacts in total, then nearest. So a look at one
     watched contact beats a look at three unwatched ones, and among looks
-    covering the same number of watched contacts the old coverage rule
-    still applies unchanged.
+    covering the same number of watched contacts the coverage rule still
+    applies unchanged.
 
     This orders looks; it does not gate them. An unwatched contact inside
     its improvement window is still worth identifying and still gets its
@@ -1891,27 +1782,25 @@ def choose_look(targets: Sequence[LookTarget]) -> LookTarget | None:
 
 
 def _classification_bucket(target: LookTarget) -> int:
-    """Shared by `choose_sighting_look` and `choose_glass_look` below
-    (root `CLAUDE.md`, "Do not reinvent the wheel"): `0` for a contact
-    already at `"class"` (one look from full identification, `"type"`),
-    `1` for anything else -- the explore notes' procedure (*"first units
-    not yet identified that might be inside identification range... same
-    thing for class"*)."""
+    """Shared by `choose_sighting_look` and `choose_glass_look` below:
+    `0` for a contact already at `"class"` (one look from full
+    identification, `"type"`), `1` for anything else -- the user's
+    procedure (*"first units not yet identified that might be inside
+    identification range... same thing for class"*)."""
     return 0 if target.current_level == "class" else 1
 
 
 def choose_sighting_look(targets: Sequence[LookTarget]) -> LookTarget | None:
     """`_decide_sighting`'s own candidate ordering -- `choose_look`'s
-    coverage/watched/range rule, with an outer priority bucket on top:
-    `plans/9k113-scan-procedure/plan.md` Stage 1, the explore notes'
-    procedure. A contact already at `"class"` is visited before any
-    contact still seeking `"class"` -- within one bucket, `choose_look`'s
-    own ordering applies unchanged.
+    coverage/watched/range rule, with an outer priority bucket on top
+    (user's procedure): a contact already at `"class"` is visited before
+    any contact still seeking `"class"` -- within one bucket,
+    `choose_look`'s own ordering applies unchanged.
 
     Implemented by grouping and delegating to `choose_look` rather than
     re-deriving its coverage math. `current_level == "type"` never
     appears in `targets` here -- `sight_can_still_improve` already
-    excludes it from `worth_looking` upstream, same as today."""
+    excludes it from `worth_looking` upstream."""
     if not targets:
         return None
     by_bucket: dict[int, list[LookTarget]] = {}
@@ -1921,24 +1810,21 @@ def choose_sighting_look(targets: Sequence[LookTarget]) -> LookTarget | None:
 
 
 def choose_glass_look(targets: Sequence[LookTarget]) -> LookTarget | None:
-    """The binocular glass step's own candidate ordering -- `plans/
-    expected-area-check/plan.md` Stage 1, "Optics priority", the user's
-    refined order (type identification, then classification, then exact
-    location), with `plans/expected-area-look/plan.md` Stage 3a's
-    `area_check` bucket added ahead of all three (user Q5: *"an area
-    check wins the step"*). Four buckets: `-1` is any `area_check`
-    target, ranked first and unconditionally -- it is not a
+    """The binocular glass step's own candidate ordering -- the user's
+    order (type identification, then classification, then exact
+    location), with an `area_check` bucket ahead of all three (user's
+    rule: an area check wins the step). Four buckets: `-1` is any
+    `area_check` target, ranked first and unconditionally -- it is not a
     classification candidate at all, so it is never compared against
     `can_still_improve`. `0`/`1` are `choose_sighting_look`'s own
     `_classification_bucket` (a `class` contact in its type window beats
     any other target `can_still_improve` still admits); `2` is a target
     `can_still_improve` no longer admits but whose `watched` (or
     `believed_enemy`) and `location_gain_m` qualify it for an
-    exact-location look anyway (`_glass_can_
-    improve`'s own second clause) -- ranked last, per the user's *"exact
-    location... classification"* order (Decision 8 REVERSED). Within a
-    bucket, `choose_look`'s own order (watched -> coverage -> nearest)
-    is unchanged, so a watched contact still wins inside each priority.
+    exact-location look anyway (`_glass_can_improve`'s own second
+    clause) -- ranked last, per the user's order. Within a bucket,
+    `choose_look`'s own order (watched -> coverage -> nearest) is
+    unchanged, so a watched contact still wins inside each priority.
 
     `targets` here is everything `is_worth_a_look(..., can_improve=
     _area_or_glass_can_improve)` admitted -- it may contain exact-
@@ -1997,34 +1883,28 @@ def look_is_finished(
     that never could be was never in it. `max_dwell_s` then only fires
     when recognition is not happening at all.
 
-    **The test is against the sweep's envelope, not the field of view**
-    (`plans/binocular-optic/stage3b.md` D4). As written against the field
-    of view, this would end every sweep on its first poll: step 0 may
-    deliberately point away from a target that is still inside the
-    believed bearing's own uncertainty, and that is the entire premise of
-    sweeping. Today's stare is the `N = 1` case where the envelope *is*
-    the field of view, so this widening is a strict generalisation, not a
-    new rule -- the predicate keeps its old meaning exactly where it
-    currently applies.
+    **The test is against the sweep's envelope, not the field of view.**
+    Against the field of view, this would end every sweep on its first
+    poll: step 0 may deliberately point away from a target that is still
+    inside the believed bearing's own uncertainty, and that is the entire
+    premise of sweeping. A stare is the `N = 1` case where the envelope
+    *is* the field of view.
 
     `started_sim`/`max_dwell_s` default to `None` (meaning "use `state.
-    phase_started_sim`") and `MAX_LOOK_S` -- `GLASSING`'s own shape,
-    unchanged. `[[BL-B64]]` Stage 2's `SIGHTING` branch passes `state.
-    look_started_sim`/`SIGHT_MAX_DWELL_S` instead, because for `SIGHTING`
-    `phase_started_sim` tracks the *whole dwell* since entering the sight,
-    not this one look's own clock (`OpticState.look_started_sim`'s own
-    docstring).
+    phase_started_sim`") and `MAX_LOOK_S` -- `GLASSING`'s own shape.
+    `SIGHTING` passes `state.look_started_sim`/`SIGHT_MAX_DWELL_S`
+    instead, because for `SIGHTING` `phase_started_sim` tracks the *whole
+    dwell* since entering the sight, not this one look's own clock
+    (`OpticState.look_started_sim`'s own docstring).
 
-    `can_improve` defaults to `can_still_improve`, a true no-op for every
-    pre-existing caller. `_decide_sighting` passes `sight_can_still_
-    improve` instead -- it must, and not only at the candidate-admission
-    step (`is_worth_a_look`): if this function kept judging an in-progress
-    sight look against the eye/binocular window, a contact admitted only
-    because the sight can still reach it would read as already outside
-    that narrower window on the very next poll, ending the look one poll
-    after it started and committing `attempted_at_range_m` as if it had
-    actually resolved something -- silently reintroducing the gate defect
-    one poll later (`plans/9k113-narrow-search/review.md` required fix).
+    `can_improve` defaults to `can_still_improve`. `_decide_sighting`
+    passes `sight_can_still_improve` instead -- it must, and not only at
+    the candidate-admission step (`is_worth_a_look`): if this function
+    judged an in-progress sight look against the eye/binocular window, a
+    contact admitted only because the sight can still reach it would read
+    as already outside that narrower window on the very next poll, ending
+    the look one poll after it started and committing
+    `attempted_at_range_m` as if it had actually resolved something.
     """
     look_started_sim = (
         started_sim if started_sim is not None else state.phase_started_sim
@@ -2069,7 +1949,7 @@ def _target_in_current_look(state: OpticState, target: LookTarget) -> bool:
 
 
 #: `home_phase -> the optic it rests on` -- `SCANNING` rests naked-eye,
-#: `SIGHTING` rests wide-sight (direction §8's wide/narrow axis mirrors
+#: `SIGHTING` rests wide-sight (the user's wide/narrow axis mirrors
 #: naked-eye/binocular: wide is the broad, idle-dwell setting; narrow is
 #: reserved for an active look, same role `BINOCULAR_OPTIC` plays for
 #: `GLASSING`). Keyed by the enum rather than an `if`/`elif` chain so a
@@ -2083,10 +1963,9 @@ _HOME_OPTIC: Final[dict[OpticPhase, Optic]] = {
 
 def _mark_area_look_interrupted(state: OpticState, now_sim: float) -> OpticState:
     """Freeze the current look's own `AreaLookReport` as interrupted
-    before handing off to `_back_to_home` -- `plans/expected-area-look/
-    plan.md` Pass 2's Co-moving Fields table, "external: `lower_
-    binoculars`, OBSERV on, scan command | interrupt | report marked
-    `natural_end=False`". Every external interruption of a `GLASSING`
+    before handing off to `_back_to_home` (an external `lower_binoculars`,
+    OBSERV on or a scan command interrupts the look and marks its report
+    `natural_end=False`). Every external interruption of a `GLASSING`
     look that is not itself the look's own natural end must mark this, or
     a stale `natural_end=True` left over from an earlier, already-
     consumed look at the same contact id could otherwise be misread by
@@ -2114,14 +1993,14 @@ def _back_to_home(
     state: OpticState, now_sim: float
 ) -> tuple[OpticState, OpticDecision]:
     """End whatever glass/sight phase was running and hand back to
-    `state.home_phase` -- `SCANNING` unless OBSERV is on (`BL-B64` Stage 2,
-    plan §13), in which case `SIGHTING`.
+    `state.home_phase` -- `SCANNING` unless OBSERV is on, in which case
+    `SIGHTING`.
 
-    **Also drops `pending_attempted_at_range_m`** (Stage 2, Fix B1): any
-    attempt marks a look-in-progress had not yet committed are discarded
-    here, never carried into the next look -- this is what makes an
-    interruption (`not steady`, or `lower_binoculars`, both of which reach
-    this function without ever committing the pending map first) leave the
+    **Also drops `pending_attempted_at_range_m`**: any attempt marks a
+    look-in-progress had not yet committed are discarded here, never
+    carried into the next look -- this is what makes an interruption
+    (`not steady`, or `lower_binoculars`, both of which reach this
+    function without ever committing the pending map first) leave the
     interrupted contact immediately eligible again, instead of burning the
     retry budget for dwell it never delivered. `attempted_at_range_m`/
     `attempted_at_time_sim` (the *committed* marks) are untouched -- not
@@ -2129,29 +2008,21 @@ def _back_to_home(
     a natural look-end's caller already merged them in before calling this
     function.
 
-    **Renamed from `_back_to_home`** (`BL-B64` Stage 2) -- the
-    destination is no longer always `SCANNING`, so the old name would
-    silently lie the day `home_phase` differs. Every pre-existing call
-    site reached only `SCANNING` before this change and still does
-    whenever `home_phase` holds its default; this is the generalisation
-    that makes the OBSERV-off path provably unchanged (§13's own claim).
-
     **`home_phase is SIGHTING`: the aim is carried through, never nulled**
-    here -- and, as of `[[BL-B98]]`'s fix, `_start_glance_away` no longer
-    nulls it upstream either, so this now delivers "the sight stays at
-    last position" on every resume into `SIGHTING`: a mid-lap
-    interruption (`lower_binoculars`, `not steady`) reaching this
-    function directly, *and* a glance-away resume (`SIGHT_MAX_DWELL_S`,
-    or `_idle_sight_search`'s lap-completion trigger), both of which
-    leave `state.look_azimuth_deg`/`look_elevation_deg` exactly where
-    the sight last pointed. The `0.0`-default branch below only fires
-    when the aim was genuinely never set (a fresh `OpticState`, or
-    right after `_force_observ_off`'s OBSERV-off reset -- see that
-    function and the non-SIGHTING branch below). `home_phase is
-    SCANNING`: byte-for-byte unchanged, aim nulled exactly as before --
+    -- the sight stays at its last position on every resume into
+    `SIGHTING`: a mid-lap interruption (`lower_binoculars`, `not steady`)
+    reaching this function directly, *and* a glance-away resume
+    (`SIGHT_MAX_DWELL_S`, or `_idle_sight_search`'s lap-completion
+    trigger), since `_start_glance_away` leaves `state.look_azimuth_deg`/
+    `look_elevation_deg` exactly where the sight last pointed. The
+    `0.0`-default branch below only fires when the aim was genuinely never
+    set (a fresh `OpticState`, or right after `_force_observ_off`'s
+    OBSERV-off reset -- see that function and the non-SIGHTING branch
+    below). `home_phase is SCANNING`: the aim is nulled --
     `UNAIDED_OPTIC` is unrestricted and free-scans, so it has no "last
     position" to preserve, and this is also the believed-aim reset to
-    boresight that OBSERV going off requires (`[[BL-B98]]`'s rule 1)."""
+    boresight that OBSERV going off requires (user's rule: the sight
+    resets when OBSERV switches off)."""
     if state.home_phase is OpticPhase.SIGHTING:
         azimuth = state.look_azimuth_deg if state.look_azimuth_deg is not None else 0.0
         elevation = (
@@ -2194,13 +2065,10 @@ def _back_to_home(
             pending_attempted_at_level={},
             look_contact_id=None,
             look_started_sim=None,
-            # `plans/9k113-scan-procedure/plan-stage2.md`'s Co-moving
-            # Fields table: OBSERV going off (home_phase leaving SIGHTING,
-            # the only branch that reaches this `replace`) tears a
-            # bounded point look down the same way it nulls the aim --
-            # a true no-op whenever `bounded_look` was already `None`
-            # (every pre-existing caller, and this branch whenever the
-            # cause is something other than OBSERV).
+            # OBSERV going off (home_phase leaving SIGHTING, the only
+            # branch that reaches this `replace`) tears a bounded point
+            # look down the same way it nulls the aim -- a true no-op
+            # whenever `bounded_look` was already `None`.
             bounded_look=None,
         ),
         OpticDecision(optic=_HOME_OPTIC[state.home_phase]),
@@ -2210,31 +2078,27 @@ def _back_to_home(
 def _start_glance_away(
     state: OpticState, now_sim: float, targets: Sequence[LookTarget]
 ) -> tuple[OpticState, OpticDecision]:
-    """Force the brief naked-eye glance away from the sight -- direction
-    §9's inverted dwell shape (plan §13): entered from `SIGHTING` at its
-    own dwell boundary (`SIGHT_MAX_DWELL_S`), exactly as `GLASSING` is
-    entered from `SCANNING` at a scan boundary today, with the roles of
-    "home" and "the bounded interruption" swapped (`OpticState.
+    """Force the brief naked-eye glance away from the sight: entered from
+    `SIGHTING` at its own dwell boundary (`SIGHT_MAX_DWELL_S`), exactly as
+    `GLASSING` is entered from `SCANNING` at a scan boundary, with the
+    roles of "home" and "the bounded interruption" swapped (`OpticState.
     home_phase`). `home_phase` itself is left at `SIGHTING` -- this is a
     scheduled break *within* OBSERV staying on, not OBSERV turning off
     (that is `_force_observ_off`, a manoeuvre-only path).
 
     **Commits a pending contact's mark only if that look made no progress
-    on it** (`BL-B85` required fix, `plans/9k113-narrow-search/review.md`
-    "Review -- BL-B85": Part 2 of the original fix committed every pending
-    mark unconditionally, which also throttled a contact whose
-    classification was genuinely advancing -- measured at a re-look
-    cadence of ~94 s instead of the pre-`BL-B85` ~33 s). "Made no
+    on it.** Committing every pending mark unconditionally would also
+    throttle a contact whose classification is genuinely advancing
+    (measured at a re-look cadence of ~94 s instead of ~33 s). "Made no
     progress" means `pending_attempted_at_level[contact_id]` (the level
     recorded at *this look's start*, same convention `pending_attempted_
     at_level`'s own docstring describes) still matches the contact's
     *current* level in `targets` at the moment the dwell boundary fires.
     If it does not match, the mark is dropped instead -- the same
-    treatment a genuine interruption already gives it (`_back_to_home`'s
-    Fix B1, `plans/sortie-2026-09-26-fixes/plan.md` Stage 2: "an
-    interrupted look does not mark the target attempted"), because a look
-    that taught something is not the stalled case `SIGHT_STALL_COOLDOWN_S`
-    exists to throttle.
+    treatment a genuine interruption already gives it (`_back_to_home`:
+    an interrupted look does not mark the target attempted), because a
+    look that taught something is not the stalled case
+    `SIGHT_STALL_COOLDOWN_S` exists to throttle.
 
     The whole-dwell clock this fires from and the per-look natural-end
     timeout (`look_is_finished`'s `max_dwell_s`) share the same constant,
@@ -2242,26 +2106,23 @@ def _start_glance_away(
     *before* the natural-end check -- so a contact that never resolves
     (`can_still_improve`/`sight_can_still_improve` stays true the whole
     dwell) has its look cut off here on every single cycle, never reaching
-    the natural-end commit at all. A contact stuck like that now gets
-    committed here (this function's original `BL-B85` fix), which is what
-    lets `SIGHT_STALL_COOLDOWN_S` engage for it at all.
+    the natural-end commit at all. Committing it here is what lets
+    `SIGHT_STALL_COOLDOWN_S` engage for it at all.
 
     **Deliberately leaves `look_azimuth_deg`/`look_elevation_deg` on
-    `state` untouched** (`[[BL-B98]]`, user direction 2026-10-25: *"The
-    sight does/must reset when OBSERV switches to OFF, but not when it
-    remains ON regardless of not using it actively"*). This is a
-    scheduled break within OBSERV staying on (see `home_phase` above),
-    never OBSERV turning off, so the believed aim the sight holds must
-    survive it -- `_back_to_home`'s own SIGHTING branch, and `_enter_
-    binocular_search`'s carry-through, both read whatever is left here
-    to resume at. Nulling it (the pre-fix behaviour) made every
+    `state` untouched** (user's rule: the sight resets when OBSERV
+    switches off, but not while it remains on, even when not actively in
+    use). This is a scheduled break within OBSERV staying on (see
+    `home_phase` above), never OBSERV turning off, so the believed aim the
+    sight holds must survive it -- `_back_to_home`'s own SIGHTING branch,
+    and `_enter_binocular_search`'s carry-through, both read whatever is
+    left here to resume at. Nulling it would make every
     glance-away-triggered resume -- both this whole-dwell boundary and
     `_idle_sight_search`'s lap-completion trigger, since both call this
     same function -- land dead ahead `(0.0, 0.0)` instead of the sight's
-    actual last position, which is `[[BL-B98]]`'s defect. The genuine
-    OBSERV-off reset to boresight is `_force_observ_off`'s job, via
-    `_back_to_home`'s non-SIGHTING branch, which still nulls both fields
-    -- that path is untouched by this fix."""
+    actual last position. The genuine OBSERV-off reset to boresight is
+    `_force_observ_off`'s job, via `_back_to_home`'s non-SIGHTING branch,
+    which nulls both fields."""
     current_level_by_id = {
         target.contact_id: target.current_level for target in targets
     }
@@ -2301,15 +2162,15 @@ def _start_glance_away(
 def _force_observ_off(
     state: OpticState, now_sim: float
 ) -> tuple[OpticState, OpticDecision]:
-    """Violent manoeuvre forces OBSERV off entirely -- direction §8
-    (*"Gyros are sensitive to violent manouvres and OBSERV must be
-    swithced OFF is pilot manouvres violently"*), plan §13. Unlike
-    `_start_glance_away` (a scheduled break, OBSERV stays on), this drops
-    `home_phase` back to `SCANNING` -- the standing mode itself ends, not
-    just the current dwell, same as the pilot commanding "Observ off"
-    (`body.py`'s poll loop sets `home_phase` the same way; this is the
-    one path that does it from inside `decide` itself, because a violated
-    rate limit is read every poll, not dispatched as a command)."""
+    """Violent manoeuvre forces OBSERV off entirely (user's rule: the gyros
+    are sensitive to violent manoeuvres, so OBSERV must be switched off
+    when the pilot manoeuvres violently). Unlike `_start_glance_away` (a
+    scheduled break, OBSERV stays on), this drops `home_phase` back to
+    `SCANNING` -- the standing mode itself ends, not just the current
+    dwell, same as the pilot commanding "Observ off" (`body.py`'s poll
+    loop sets `home_phase` the same way; this is the one path that does it
+    from inside `decide` itself, because a violated rate limit is read
+    every poll, not dispatched as a command)."""
     state_with_mode_off = replace(state, home_phase=OpticPhase.SCANNING)
     return _back_to_home(state_with_mode_off, now_sim)
 
@@ -2322,16 +2183,15 @@ def lower_binoculars(state: OpticState, now_sim: float) -> OpticState:
     for something is itself evidence that what Petrovich is doing matters
     less than what was just asked for.
 
-    **Must not drop OBSERV** (`BL-B64` Stage 2, plan §13a's first named
-    trap). §6 makes OBSERV a *pilot-commanded standing mode*, distinct from
-    the current dwell this function ends -- so this generalises to "am I
-    already home" (`state.phase is state.home_phase`) rather than hardcoding
-    `SCANNING`, and `_back_to_home` (which this calls) returns to `state.
-    home_phase` unchanged, never to `SCANNING` unconditionally. Lowering
-    binoculars while OBSERV is on and the sight is already resting idle
-    (`phase is SIGHTING is home_phase`, no look chosen) is correctly a
-    no-op, exactly as lowering binoculars while naked-eye scanning
-    already is today.
+    **Must not drop OBSERV.** OBSERV is a *pilot-commanded standing mode*,
+    distinct from the current dwell this function ends -- so this asks
+    "am I already home" (`state.phase is state.home_phase`) rather than
+    hardcoding `SCANNING`, and `_back_to_home` (which this calls) returns
+    to `state.home_phase` unchanged, never to `SCANNING` unconditionally.
+    Lowering binoculars while OBSERV is on and the sight is already
+    resting idle (`phase is SIGHTING is home_phase`, no look chosen) is
+    correctly a no-op, exactly as lowering binoculars while naked-eye
+    scanning is.
 
     **One case `SCANNING`-at-home never has to handle, that `SIGHTING`-at-
     home does: an active look *within* the home phase itself.** `SCANNING`
@@ -2341,7 +2201,7 @@ def lower_binoculars(state: OpticState, now_sim: float) -> OpticState:
     docstring), so a look can be in progress while `phase is home_phase`
     both hold. Lowering then drops that look back to idle, same phase,
     `home_phase` untouched -- OBSERV stays on, only the current dwell's
-    look ends, same distinction §13a draws for the standing mode.
+    look ends.
     """
     if state.phase is state.home_phase:
         if state.look_contact_id is None:
@@ -2360,11 +2220,10 @@ def lower_binoculars(state: OpticState, now_sim: float) -> OpticState:
     return _back_to_home(_mark_area_look_interrupted(state, now_sim), now_sim)[0]
 
 
-#: The search cycle's fixed order -- `plans/9k113-scan-procedure/plan.md`
-#: Stage 1. `_next_search_leg` walks it; never read directly outside this
-#: module. **No `"binocular"` entry** -- unlike the narrow-search plan's
-#: four-leg order, the out-of-regard excursion is not a leg of this cycle
-#: at all; see `SightSearchLeg`'s own docstring.
+#: The search cycle's fixed order. `_next_search_leg` walks it; never read
+#: directly outside this module. **No `"binocular"` entry** -- the
+#: out-of-regard excursion is not a leg of this cycle at all; see
+#: `SightSearchLeg`'s own docstring.
 _SEARCH_LEG_ORDER: Final[tuple[SightSearchLeg, ...]] = (
     "wide_near",
     "wide_far",
@@ -2394,33 +2253,27 @@ def _enter_binocular_search(
     sight_out_of_regard_search: Sequence[tuple[float, float]],
 ) -> tuple[OpticState, OpticDecision]:
     """A commanded sector's out-of-regard remainder, searched via the
-    ordinary `OpticPhase.SEARCHING` dispatch (unchanged -- it already
-    hardcodes `BINOCULAR_OPTIC`, correct for this caller too), not through
+    ordinary `OpticPhase.SEARCHING` dispatch (it already hardcodes
+    `BINOCULAR_OPTIC`, correct for this caller too), not through
     `_decide_sighting` again.
 
     **Triggered once per lap from the mandatory glance-away's own resume
     point** (`_decide_without_guidance`'s `home_phase is SIGHTING`
     branch, right where `elapsed >= SIGHT_GLANCE_AWAY_S` would otherwise
-    call `_back_to_home` directly) -- `plans/9k113-scan-procedure/plan.md`
-    Stage 1: *"the out-of-regard binocular excursion... does not count
-    toward a lap"*. Moved out of `_idle_sight_search`'s own leg-stepping
-    logic (where the narrow-search plan entered it as a fourth
-    `"binocular"` leg) specifically so it never competes with that
-    function's "a lap of the three named legs just completed" detection --
-    the two triggers are now independent events rather than one leg
-    cycle expressing both.
+    call `_back_to_home` directly) -- the out-of-regard binocular
+    excursion does not count toward a lap. Kept out of
+    `_idle_sight_search`'s own leg-stepping logic so it never competes
+    with that function's "a lap of the three named legs just completed"
+    detection -- the two triggers are independent events rather than one
+    leg cycle expressing both.
 
     **Deliberately omits `look_azimuth_deg`/`look_elevation_deg` from the
     `replace()` below** -- this function's sole call site (the glance-
     away's own resume point, see above) is reached after `_start_glance_
-    away`, which as of `[[BL-B98]]`'s fix no longer nulls either field,
-    so omitting them here simply carries the sight's real last position
-    through into the excursion unchanged. (Before that fix, `_start_
-    glance_away` nulled both fields, and omitting them here meant this
-    resumed dead ahead `(0.0, 0.0)` on every entry instead -- the F4/F5
-    acceptance criterion, `docs/acceptance/2026-10-20-sortie-feedback.md`,
-    *"Leave 9K113 at last position"*, measured broken by this stage's own
-    tests, `TestSightSearchLegs`.)
+    away`, which leaves both fields at the sight's last position, so
+    omitting them here carries that position through into the excursion
+    unchanged (user's rule: leave the 9K113 at its last position,
+    `docs/acceptance/2026-10-20-sortie-feedback.md` F4/F5).
 
     **Sets `sight_search_leg` to `"wide_near"` immediately at entry**,
     not on exit, so that whenever this excursion ends (pattern exhausted,
@@ -2455,8 +2308,7 @@ def _enter_binocular_search(
 def _advance_bounded_look(
     state: OpticState, now_sim: float, steps: Sequence[tuple[float, float]]
 ) -> tuple[OpticState, bool]:
-    """One poll of a `look <o'clock>`/`look <compass>` bounded search --
-    `plans/9k113-scan-procedure/plan-stage2.md`'s "The sweep itself".
+    """One poll of a `look <o'clock>`/`look <compass>` bounded search.
     `steps` is `body.py`'s own fresh-every-poll generation of the active
     `bounded_look`'s wedge/band (the same pattern `_idle_sight_search`'s
     three `sight_*_search` sequences already follow), never read from
@@ -2483,9 +2335,9 @@ def _advance_bounded_look(
     restarts the *current* traversal from its first step (never losing
     `sweeps_completed`, which this function alone advances) rather than
     resuming mid-step -- a deliberately simpler "resume" than the idle
-    cycle's own leg-position tracking, since the plan's own correctness
-    requirement is "a found contact does not consume a sweep," not
-    "resumes at the exact same step."
+    cycle's own leg-position tracking, since the requirement is "a found
+    contact does not consume a sweep," not "resumes at the exact same
+    step."
     """
     bounded = state.bounded_look
     assert bounded is not None
@@ -2533,15 +2385,15 @@ def _advance_bounded_look(
 def _idle_sight_rest(state: OpticState) -> tuple[OpticState, OpticDecision]:
     """The defensive fallback for when no search leg has anything to step
     through at all. **Never reached in production**: `body._commanded_
-    or_default_sector` always yields a non-empty in-regard span (Stage 2's
-    own geometry argument -- every named `RelativeSector`, and the
-    synthesized default, straddles or contains azimuth 0), so `_idle_
-    sight_search` below always finds a non-empty leg to step. It is
-    reached by a direct `decide()`/`_decide_sighting()` call that supplies
-    none of the three `sight_*_search` sequences -- most of this module's
-    own tests -- and must still never leave the aim unset (closes F5):
-    hold the last position, or dead ahead if there never was one, exactly
-    `_back_to_home`'s own convention for the same question."""
+    or_default_sector` always yields a non-empty in-regard span (every
+    named `RelativeSector`, and the synthesized default, straddles or
+    contains azimuth 0), so `_idle_sight_search` below always finds a
+    non-empty leg to step. It is reached by a direct `decide()`/
+    `_decide_sighting()` call that supplies none of the three
+    `sight_*_search` sequences -- most of this module's own tests -- and
+    must still never leave the aim unset: hold the last position, or dead
+    ahead if there never was one, exactly `_back_to_home`'s own convention
+    for the same question."""
     azimuth = state.look_azimuth_deg if state.look_azimuth_deg is not None else 0.0
     elevation = (
         state.look_elevation_deg if state.look_elevation_deg is not None else 0.0
@@ -2582,8 +2434,7 @@ def _idle_sight_search(
     whichever leg is current.
 
     **A completed lap (stepping off `narrow_far_sweep`, the cycle's last
-    leg) forces the mandatory naked-eye pause instead of continuing**
-    (`plans/9k113-scan-procedure/plan.md` Stage 1, item 5) --
+    leg) forces the mandatory naked-eye pause instead of continuing** --
     independent of `SIGHT_MAX_DWELL_S`'s own scheduled break, which this
     is an additional entry path into (`_start_glance_away`, same
     function, same `SIGHT_GLANCE_AWAY_S` duration). `sight_search_leg`/
@@ -2595,10 +2446,9 @@ def _idle_sight_search(
 
     **Skips an empty leg defensively rather than stalling on it** (an
     attitude-emptied leg, `_idle_sight_rest` for what happens if every
-    leg is empty); a leg that becomes empty exactly at the poll it would
-    have completed a lap is not specially detected as a lap completion --
-    see `plans/9k113-scan-procedure/implementation.md` for this edge
-    case."""
+    leg is empty). Skipping an empty `narrow_far_sweep` wraps straight to
+    the first leg without counting a lap, so no glance-away fires on that
+    path."""
     sequences: dict[SightSearchLeg, Sequence[tuple[float, float]]] = {
         "wide_near": sight_wide_near_search,
         "wide_far": sight_wide_far_search,
@@ -2666,13 +2516,12 @@ def _idle_sight_search(
 #: narrow and a large range error (the believed point's own weakness) is
 #: never covered, too wide and most of the cycle is spent looking at
 #: sky/ground nowhere near any target, eating into the dwell against
-#: `SIGHT_MAX_DWELL_S` finding nothing. `plans/atgm-run-sight-tracking/
-#: plan.md`'s own motivating case: a naked-eye/binocular range estimate
-#: ~700 m short at ~2.3 km put the believed depression several degrees
-#: steeper than the real target's, and the fixed altitude (`body._look_
-#: target_position`) does not by itself fix a bad *range*. A starting
-#: value, not a measurement -- comfortably wider than the one traced
-#: error.
+#: `SIGHT_MAX_DWELL_S` finding nothing. Motivating case: a
+#: naked-eye/binocular range estimate ~700 m short at ~2.3 km put the
+#: believed depression several degrees steeper than the real target's,
+#: and the fixed altitude (`body._look_target_position`) does not by
+#: itself fix a bad *range*. A starting value, not a measurement --
+#: comfortably wider than that error.
 SIGHT_LOCK_SEARCH_BAND_HALF_DEG: Final[float] = tuning.real(
     "belief.optic_policy.SIGHT_LOCK_SEARCH_BAND_HALF_DEG",
     15.0,
@@ -2719,9 +2568,8 @@ def _bearing_line_search_offsets(
     step_deg: float, band_half_width_deg: float
 ) -> tuple[float, ...]:
     """The bearing-line search's own depression offsets from the believed
-    point, centre outward -- `plans/atgm-run-sight-tracking/plan.md`:
-    *"Sweep from the believed depression outward (nearer/further:
-    steeper/shallower) within a bounded band."*
+    point, centre outward: sweep from the believed depression outward
+    (nearer/further: steeper/shallower) within a bounded band.
 
     Index 0 is always `0.0` (the believed depression itself -- the
     trustworthy-bearing, uncertain-range point the belief already
@@ -2758,33 +2606,30 @@ def _decide_sighting_locked(
     sun_elevation_deg: float | None = None,
 ) -> tuple[OpticState, OpticDecision]:
     """`sight_lock_contact_id`'s own branch of `_decide_sighting`
-    (`[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md` Stage 1, "Keeping the
-    look through launch") -- pins the look to `contact_id`, skipping the
-    dwell break (`SIGHT_MAX_DWELL_S`) and the look-finished re-pick
-    entirely: an ATGM run locked onto its target must never glance away
-    or re-pick mid-flight.
+    (`[[BL-B67]]`, keeping the look through launch) -- pins the look to
+    `contact_id`, skipping the dwell break (`SIGHT_MAX_DWELL_S`) and the
+    look-finished re-pick entirely: an ATGM run locked onto its target
+    must never glance away or re-pick mid-flight.
 
     **While `sight_lock_seen`** (`body._sight_lock_seen`'s own reading of
     `SightHead.aim_source`, threaded through one poll lagged like
     `sight_lock_contact_id` itself) -- the contact is already resolved
     through the sight this run -- points directly at the target's
-    current body direction every poll, no sweep, exactly as this
-    function always did before `plans/atgm-run-sight-tracking/plan.md`.
+    current body direction every poll, no sweep.
 
-    **While not `sight_lock_seen`** (the run-2 trace that plan fixes:
-    bearing correct, range -- and so depression -- wrong), the believed
-    point is only the sweep's own *centre*: azimuth still follows the
-    believed world bearing every poll (`found.azimuth_deg`, re-derived
-    fresh from the current ownship position each time this runs, so it
-    tracks as the aircraft closes), but elevation steps through
-    `_bearing_line_search_offsets` around the believed depression --
-    nearer then further, repeating -- until a later poll admits the
-    contact and `sight_lock_seen` turns `True`. No separate "last seen
-    depression" bookkeeping is needed for a later loss to resume from
-    the right place: `found.elevation_deg` is `_look_targets`' own fresh
-    read of `contact.last_position` every poll, which a successful
-    admission has already improved by the time the sweep needs to
-    restart.
+    **While not `sight_lock_seen`** (bearing correct, range -- and so
+    depression -- wrong), the believed point is only the sweep's own
+    *centre*: azimuth still follows the believed world bearing every poll
+    (`found.azimuth_deg`, re-derived fresh from the current ownship
+    position each time this runs, so it tracks as the aircraft closes),
+    but elevation steps through `_bearing_line_search_offsets` around the
+    believed depression -- nearer then further, repeating -- until a later
+    poll admits the contact and `sight_lock_seen` turns `True`. No
+    separate "last seen depression" bookkeeping is needed for a later loss
+    to resume from the right place: `found.elevation_deg` is
+    `_look_targets`' own fresh read of `contact.last_position` every
+    poll, which a successful admission has already improved by the time
+    the sweep needs to restart.
 
     `contact_id` missing from `targets` this poll (masked, or
     momentarily absent from the candidate list) holds the sight at its
@@ -2795,9 +2640,9 @@ def _decide_sighting_locked(
     on a violent manoeuvre -- the lock is a tracking preference, not a
     gyro-safety override.
 
-    `sun_elevation_deg` (`BL-B124` Stage 4, default `None`, a true no-op)
-    is forwarded unresolved to the `sight_look_optic` call below, which
-    resolves it itself."""
+    `sun_elevation_deg` (default `None`, a true no-op) is forwarded
+    unresolved to the `sight_look_optic` call below, which resolves it
+    itself."""
     found = next(
         (target for target in targets if target.contact_id == contact_id), None
     )
@@ -2873,37 +2718,33 @@ def _decide_sighting(
     sight_lock_seen: bool = False,
     sun_elevation_deg: float | None = None,
 ) -> tuple[OpticState, OpticDecision]:
-    """`SIGHTING`'s own body -- `BL-B64` Stage 2, plan §13, direction
-    §8/§9. Only ever called from `decide` while `state.phase is OpticPhase.
-    SIGHTING` **and** `state.home_phase is OpticPhase.SIGHTING` -- `decide`'s
-    own dispatch checks both explicitly immediately before calling this
-    (`BL-B64` Stage 2 review, Pass 2 required fix), rather than assuming the
-    two fields stay in agreement once `phase` has entered `SIGHTING`. Before
-    that fix, a pilot's "Observ off" changed `home_phase` alone and this
-    function had no way to notice, so the two could diverge and this
-    docstring's claim did not hold; it is enforced now, not merely assumed.
+    """`SIGHTING`'s own body. Only ever called from `decide` while
+    `state.phase is OpticPhase.SIGHTING` **and** `state.home_phase is
+    OpticPhase.SIGHTING` -- `decide`'s own dispatch checks both explicitly
+    immediately before calling this, rather than assuming the two fields
+    stay in agreement once `phase` has entered `SIGHTING`: a pilot's
+    "Observ off" changes `home_phase` alone, and this function has no way
+    to notice.
 
-    The three `sight_*_search` sequences (`plans/9k113-scan-procedure/
-    plan.md` Stage 1) are the idle branch's own active search cycle --
-    `body.py` computes them fresh every poll from the commanded-or-
-    default sector (the same way `search` is computed for `SCANNING`-at-
-    home) and threads them through `decide`/`_decide_without_guidance`
-    unchanged; all three default to empty, a true no-op for every
-    pre-existing caller/test, none of which pass them. **The out-of-regard
-    binocular excursion is no longer one of them** -- it is triggered from
-    `_decide_without_guidance`'s own glance-away resume point instead
-    (`_enter_binocular_search`'s own docstring), so this function never
-    reads `sight_out_of_regard_search` at all.
+    The three `sight_*_search` sequences are the idle branch's own active
+    search cycle -- `body.py` computes them fresh every poll from the
+    commanded-or-default sector (the same way `search` is computed for
+    `SCANNING`-at-home) and threads them through `decide`/
+    `_decide_without_guidance` unchanged; all three default to empty.
+    **The out-of-regard binocular excursion is not one of them** -- it is
+    triggered from `_decide_without_guidance`'s own glance-away resume
+    point instead (`_enter_binocular_search`'s own docstring), so this
+    function never reads `sight_out_of_regard_search` at all.
 
-    **Plays the role `GLASSING` plays today** -- pick a target via
-    `choose_sighting_look`, sweep its believed-bearing envelope via `look_sweep`,
-    using the narrow sight (the role `BINOCULAR_OPTIC` plays for
-    `GLASSING`) -- **but as the home phase**: no scan boundary to wait
+    **Plays the role `GLASSING` plays** -- pick a target via
+    `choose_sighting_look`, sweep its believed-bearing envelope via
+    `look_sweep`, using the narrow sight (the role `BINOCULAR_OPTIC` plays
+    for `GLASSING`) -- **but as the home phase**: no scan boundary to wait
     for, so a target is picked the instant one is worth looking at, and
     picking the *next* target (once the current one's look reaches its
     own natural end, `look_is_finished`) does not itself end the dwell --
     only `SIGHT_MAX_DWELL_S`, the whole-dwell clock on `phase_started_sim`,
-    does that (direction §9's scheduled break, `_start_glance_away`).
+    does that (the scheduled break, `_start_glance_away`).
     `state.look_started_sim` is the separate, *per-look* clock `look_is_
     finished` needs for the natural-end check -- see that field's own
     docstring for why it must not be `phase_started_sim` here.
@@ -2915,21 +2756,20 @@ def _decide_sighting(
     carry forward automatically rather than needing the explicit
     carry-forward `decide`'s other two fresh-construction sites require.
 
-    `sight_lock_contact_id` (`[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md`
-    Stage 1) hands off to `_decide_sighting_locked` immediately after the
-    `sight_steady` check -- a forced OBSERV-off still wins over the lock,
-    nothing else does. `None` (the default) is every pre-existing
-    caller's unchanged behaviour. `sight_lock_seen` (`plans/
-    atgm-run-sight-tracking/plan.md`) is `_decide_sighting_locked`'s own
-    parameter of the same name, passed straight through -- read only
-    there, and only while `sight_lock_contact_id` is not `None`.
+    `sight_lock_contact_id` (`[[BL-B67]]`) hands off to
+    `_decide_sighting_locked` immediately after the `sight_steady` check
+    -- a forced OBSERV-off still wins over the lock, nothing else does.
+    `None` (the default) means no lock. `sight_lock_seen` is
+    `_decide_sighting_locked`'s own parameter of the same name, passed
+    straight through -- read only there, and only while
+    `sight_lock_contact_id` is not `None`.
 
-    `sun_elevation_deg` (`BL-B124` Stage 4, default `None`, a true no-op)
-    is forwarded unresolved to `_decide_sighting_locked` and to the
-    `sight_look_optic` call below, both of which resolve it themselves;
-    the two `can_improve=lambda t: sight_can_still_improve(...)` call sites
-    below are what actually give `sight_can_still_improve` a real value
-    (its own keyword-only default stays `None` -- see that function's
+    `sun_elevation_deg` (default `None`, a true no-op) is forwarded
+    unresolved to `_decide_sighting_locked` and to the `sight_look_optic`
+    call below, both of which resolve it themselves; the two
+    `can_improve=lambda t: sight_can_still_improve(...)` call sites below
+    are what actually give `sight_can_still_improve` a real value (its own
+    keyword-only default stays `None` -- see that function's
     docstring)."""
     if not sight_steady:
         return _force_observ_off(state, now_sim)
@@ -3025,11 +2865,10 @@ def _decide_sighting(
             ),
         )
 
-    # `BL-B64` security finding (`plans/9k113-sight/security.md`, required
-    # fix 1): a target outside the sight's own field of regard is excluded
-    # from the candidate list before `choose_sighting_look` ever sees it -- rejected,
-    # not clamped (`within_field_of_regard`'s own docstring has the
-    # attribution argument against clamping). `SIGHT_WIDE_OPTIC`'s
+    # A target outside the sight's own field of regard is excluded from
+    # the candidate list before `choose_sighting_look` ever sees it --
+    # rejected, not clamped (`within_field_of_regard`'s own docstring has
+    # the attribution argument against clamping). `SIGHT_WIDE_OPTIC`'s
     # `regard_*` fields are read rather than `SIGHT_NARROW_OPTIC`'s only
     # because one has to be named and the two are identical (`optics.py`'s
     # own docstring: "both settings share one sight head, so what angles it
@@ -3054,11 +2893,10 @@ def _decide_sighting(
     chosen = choose_sighting_look(worth_looking)
     if chosen is None:
         if state.bounded_look is not None:
-            # `look <o'clock>`/`look <compass>` is active (`plans/
-            # 9k113-scan-procedure/plan-stage2.md`) -- step its own bounded
-            # search in place of the ordinary idle cycle, checked first so
-            # a standing bounded look is not silently pre-empted by the
-            # three-leg cycle underneath it. A found target already
+            # `look <o'clock>`/`look <compass>` is active -- step its own
+            # bounded search in place of the ordinary idle cycle, checked
+            # first so a standing bounded look is not silently pre-empted
+            # by the three-leg cycle underneath it. A found target already
             # returned above (`chosen is not None`), so a look never
             # interrupts here without clearing `look_started_sim`
             # (`_advance_bounded_look`'s own docstring) -- this branch is
@@ -3086,8 +2924,7 @@ def _decide_sighting(
                 ),
             )
         # Nothing worth a closer look: step through the idle search cycle
-        # instead of resting with no aim (`plans/9k113-narrow-search/
-        # plan.md` Stage 3, closing F5's defect).
+        # instead of resting with no aim.
         return _idle_sight_search(
             state,
             now_sim,
@@ -3099,9 +2936,8 @@ def _decide_sighting(
 
     # Starting a new look at the chosen target -- same shape as `decide`'s
     # own SCANNING-at-home body entering `GLASSING`, swept against
-    # whichever sight setting suffices (`sight_look_optic`, `plans/
-    # 9k113-narrow-search/plan.md` Stage 4 Part A) rather than always
-    # narrow.
+    # whichever sight setting suffices (`sight_look_optic`) rather than
+    # always narrow.
     #
     # `regard_optic=SIGHT_WIDE_OPTIC` truncates the sweep at the mount's
     # own field of regard (`look_sweep`'s own docstring has the full
@@ -3159,11 +2995,9 @@ def _within_sector(
 ) -> bool:
     """Whether `target`'s *believed* body azimuth, **this poll's**
     `LookTarget` (not where the eye last saw it), falls inside the swept
-    sector's own wedge -- `plans/expected-area-check/plan.md` Stage 1,
-    "Glass step". `None` (every pre-Stage-1 caller) means no restriction
-    at all, the pre-Stage-1 "every live contact is a candidate"
-    behaviour. `sector_wedge_deg` is already widened by the half-
-    binocular-field margin by the caller (`body.py`) -- this function
+    sector's own wedge. `None` means no restriction at all: every live
+    contact is a candidate. `sector_wedge_deg` is already widened by the
+    half-binocular-field margin by the caller (`body.py`) -- this function
     only tests membership. No wraparound handling: every sector this
     project's tables ever produce sits inside the forward hemisphere."""
     if sector_wedge_deg is None:
@@ -3176,11 +3010,9 @@ def _glass_budget_admits_look(
     state: OpticState, now_sim: float, glass_budget_per_cycle_s: float | None
 ) -> bool:
     """Whether a look starting now may run to its own full `MAX_LOOK_S`
-    without the rolling glass budget being exceeded -- `plans/
-    expected-area-check/plan.md` Stage 1, "Glass budget": gates the
-    *start* of a look, never its length. `glass_budget_per_cycle_s=None`
-    (every pre-Stage-1 caller) is a true no-op: unlimited budget, always
-    admits."""
+    without the rolling glass budget being exceeded: gates the *start* of
+    a look, never its length. `glass_budget_per_cycle_s=None` is a true
+    no-op: unlimited budget, always admits."""
     if glass_budget_per_cycle_s is None:
         return True
     current_step_spent_s = (
@@ -3195,11 +3027,10 @@ def _glass_budget_admits_look(
 def _rolled_glass_window(
     recent_steps_s: tuple[float, ...], step_time_s: float, n_sectors: int
 ) -> tuple[float, ...]:
-    """The rolling budget window after one glass step ends -- the
-    Co-moving Fields table's "window <- last n-1 of (window +
-    step_time_s)" -- kept to exactly the previous `n_sectors - 1`
-    entries, the set of steps inside any one leg's own revisit window.
-    `n_sectors <= 1` (every pre-Stage-1 caller) always yields `()`."""
+    """The rolling budget window after one glass step ends -- the last
+    `n_sectors - 1` entries of `recent_steps_s + (step_time_s,)`, the set
+    of steps inside any one leg's own revisit window. `n_sectors <= 1`
+    always yields `()`."""
     window = recent_steps_s + (step_time_s,)
     keep = max(0, n_sectors - 1)
     return window[-keep:] if keep > 0 else ()
@@ -3215,7 +3046,7 @@ def _advance_sector(
     advances `scan_sector_index` modulo `n_sectors`, re-anchors `SCANNING`
     at `anchor_sim` (the caller's choice: `now_sim` if a look actually
     ran, the previous anchor plus the sector period if the sector was
-    quiet -- Co-moving Fields table, "no drift"), and clears `glass_step_
+    quiet -- no drift), and clears `glass_step_
     started_sim`.
 
     **Respects `state.home_phase`, exactly `_back_to_home`'s own rule**:
@@ -3263,13 +3094,10 @@ def _start_glass_look(
     """Start one binocular look at `chosen`, covering every target in
     `worth_looking` that falls in its own field of view -- shared by the
     `SCANNING`-at-home transition into `GLASSING` and the "another look,
-    same step" continuation inside `GLASSING` itself (`plans/
-    expected-area-check/plan.md` Stage 1, "several looks per step",
-    factored out of what was previously one inline construction so both
-    call sites build the look identically). `reset_step_clock` is `True`
-    only for the first look of a fresh step (`glass_step_started_sim :=
-    now_sim`); a continuation leaves it unchanged (Co-moving Fields
-    table: "carries the step clock (not reset)")."""
+    same step" continuation inside `GLASSING` itself, so both call sites
+    build the look identically. `reset_step_clock` is `True` only for the
+    first look of a fresh step (`glass_step_started_sim := now_sim`); a
+    continuation leaves the step clock unchanged."""
     fov_full_width_deg = (BINOCULAR_OPTIC.fov_half_angle_deg or 0.0) * 2.0
     sweep = look_sweep(
         centre_azimuth_deg=chosen.azimuth_deg,
@@ -3279,9 +3107,9 @@ def _start_glass_look(
     )
     envelope_half_width = max(chosen.bearing_uncertainty_deg, 0.0)
 
-    # Stage 2 (Fix B1): every contact this look covers goes into the
-    # *pending* map, not the committed one -- the look has not yet
-    # delivered any benefit, only started.
+    # Every contact this look covers goes into the *pending* map, not the
+    # committed one -- the look has not yet delivered any benefit, only
+    # started.
     pending = dict(state.pending_attempted_at_range_m)
     pending_level = dict(state.pending_attempted_at_level)
     for target in worth_looking:
@@ -3293,11 +3121,11 @@ def _start_glass_look(
     glass_step_started_sim = (
         now_sim if reset_step_clock else state.glass_step_started_sim
     )
-    # `plans/expected-area-look/plan.md` Pass 2 -- an `area_check` look
-    # opens a fresh `AreaLookReport` for `chosen`'s own id; any other
-    # look leaves the dict exactly as carried forward (a prior check's
-    # own finished/interrupted report is not this look's business to
-    # touch, per `OpticState.area_look_reports`'s own docstring).
+    # An `area_check` look opens a fresh `AreaLookReport` for `chosen`'s
+    # own id; any other look leaves the dict exactly as carried forward (a
+    # prior check's own finished/interrupted report is not this look's
+    # business to touch, per `OpticState.area_look_reports`'s own
+    # docstring).
     area_look_reports = dict(state.area_look_reports)
     if chosen.area_check:
         area_look_reports[chosen.contact_id] = AreaLookReport(
@@ -3327,16 +3155,15 @@ def _start_glass_look(
         attempted_at_level=dict(state.attempted_at_level),
         pending_attempted_at_level=pending_level,
         look_contact_id=chosen.contact_id,
-        # Carried forward explicitly -- the same `BL-B64` Stage 1 review
-        # rule `_decide_without_guidance`'s `SEARCHING` branch comment
-        # cites: every fresh `OpticState(...)` construction (not
-        # `replace`) must carry these forward rather than reset them.
+        # Carried forward explicitly: every fresh `OpticState(...)`
+        # construction (not `replace`) must carry these forward rather
+        # than reset them (`OpticState.actual_aim_azimuth_deg`).
         actual_aim_azimuth_deg=state.actual_aim_azimuth_deg,
         actual_aim_elevation_deg=state.actual_aim_elevation_deg,
         home_phase=state.home_phase,
         hands_busy_until_sim=state.hands_busy_until_sim,
-        # `BL-B71`: an ordinary glass-phase entry must not reset a
-        # standing guidance grant's bookkeeping.
+        # An ordinary glass-phase entry must not reset a standing guidance
+        # grant's bookkeeping.
         guidance_optic=state.guidance_optic,
         guidance_optic_since_sim=state.guidance_optic_since_sim,
         area_look_reports=area_look_reports,
@@ -3372,30 +3199,23 @@ def _decide_without_guidance(
     sight_lock_seen: bool = False,
     sun_elevation_deg: float | None = None,
 ) -> tuple[OpticState, OpticDecision]:
-    """The ordinary phase-cycle dispatch -- `decide`'s whole body before
-    `BL-B71`, renamed and kept otherwise unchanged so that the public
-    `decide` below can post-process its result through `_apply_guidance`
-    without touching any of the dispatch logic itself (the plan's own
-    "leaves the phase machine otherwise untouched"). Advance the cycle one
-    poll and say what to look through.
+    """The ordinary phase-cycle dispatch; the public `decide` below
+    post-processes its result through `_apply_guidance` without touching
+    any of the dispatch logic itself. Advance the cycle one poll and say
+    what to look through.
 
     `search` is the sweep to run when there is nothing worth a closer look
     -- empty when the active scan is free or its sector is too wide to
-    sweep (Stage 3). **Identification takes priority over search**: a
-    contact already detected and resolvable is worth more than looking for
+    sweep. **Identification takes priority over search**: a contact
+    already detected and resolvable is worth more than looking for
     another one, and the user's own sequencing says so (*"detected targets
     then get the dwell behaviour"*).
 
     **`scan_cycle_period_s` is the *current sector's own* period, not
-    necessarily the whole free-scan cycle** (`plans/expected-area-check/
-    plan.md` Stage 1) -- kept under its pre-Stage-1 name deliberately
-    (not renamed to `sector_period_s`) so every pre-Stage-1 call site
-    (~130 in `test_optic_policy.py` alone) keeps compiling and behaving
-    identically: with `sector_wedge_deg=None`/`n_sectors=1`/`glass_
-    budget_per_cycle_s=None` (every one of those sites), there is exactly
-    one "sector" spanning the whole cycle, no azimuth filter, and no
-    budget limit -- bit-identical to the pre-Stage-1 single-phase
-    dispatch. `body.py` is the one caller that passes real sector
+    necessarily the whole free-scan cycle.** With `sector_wedge_deg=None`/
+    `n_sectors=1`/`glass_budget_per_cycle_s=None` (the defaults), there is
+    exactly one "sector" spanning the whole cycle, no azimuth filter, and
+    no budget limit. `body.py` is the one caller that passes real sector
     values, computed each poll from `OpticState.scan_sector_index` and
     the active scan table's own partition (`perception.geometry.
     sector_runs_for_legs`). `sector_wedge_deg` is the swept sector's own
@@ -3405,48 +3225,42 @@ def _decide_without_guidance(
     `glass_budget_per_cycle_s` is `perception.gaze.GLASS_BUDGET_PER_
     CYCLE_S`.
 
-    `sight_lock_contact_id` (`[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md`
-    Stage 1) is threaded straight through to `_decide_sighting`, read
-    only there -- `None` (the default) is a true no-op for every
-    pre-existing caller. `sight_lock_seen` (`plans/
-    atgm-run-sight-tracking/plan.md`) is threaded through the same way,
-    `False` (the default) likewise a true no-op.
+    `sight_lock_contact_id` (`[[BL-B67]]`) is threaded straight through to
+    `_decide_sighting`, read only there -- `None` (the default) means no
+    lock. `sight_lock_seen` is threaded through the same way, `False` by
+    default.
 
     The three `sight_*_search` sequences are `search`'s own sibling for
-    the `SIGHTING` branch below (`plans/9k113-scan-procedure/plan.md`
-    Stage 1) -- threaded straight through to `_decide_sighting`, read
-    only there. `sight_out_of_regard_search` is **not** threaded through
-    to `_decide_sighting`; this function reads it directly, at the
-    glance-away resume point below (`_enter_binocular_search`'s own
-    docstring has the reasoning). All four default to empty, a true
-    no-op for every pre-existing caller.
+    the `SIGHTING` branch below -- threaded straight through to
+    `_decide_sighting`, read only there. `sight_out_of_regard_search` is
+    **not** threaded through to `_decide_sighting`; this function reads it
+    directly, at the glance-away resume point below
+    (`_enter_binocular_search`'s own docstring has the reasoning). All four
+    default to empty.
 
     Pure: same inputs, same outputs, no clock read and no store access --
     which is what keeps a replay identical, the property `gaze_at` was
     built around and this has to preserve.
 
-    `sight_steady` (`BL-B64` Stage 2, direction §8) defaults to `True` --
-    a true no-op for every pre-existing caller, exactly like `group_
-    salient`/`forest` elsewhere in this codebase. It is `steady`'s sibling
-    at the sight's own, higher rate limit (`SIGHT_STEADY_RATE_LIMIT_DEG_S`)
-    -- `body.py`'s poll loop calls `is_steady` twice per poll, once per
+    `sight_steady` defaults to `True`. It is `steady`'s sibling at the
+    sight's own, higher rate limit (`SIGHT_STEADY_RATE_LIMIT_DEG_S`) --
+    `body.py`'s poll loop calls `is_steady` twice per poll, once per
     threshold, and only the `SIGHTING` branch below ever reads this one.
-    `steady` itself is unaffected: `GLASSING`/`SEARCHING` still gate on the
-    binocular threshold exactly as before, since neither is reachable
-    while `home_phase is SIGHTING` (the trigger that would enter them --
-    `choose_look` succeeding inside the `SCANNING`-at-home body -- only
-    runs when `home_phase is SCANNING`).
+    `steady` itself still gates `GLASSING`/`SEARCHING` on the binocular
+    threshold, since neither is reachable while `home_phase is SIGHTING`
+    (the trigger that would enter them -- `choose_look` succeeding inside
+    the `SCANNING`-at-home body -- only runs when `home_phase is
+    SCANNING`).
 
-    **OBSERV-off is bit-identical by construction**: every branch below
-    that is new (the hands-busy check, the `SIGHTING` phase, the
-    glance-away sub-state of `SCANNING`) is reached only when `state.
+    **The OBSERV-off path is independent of the sight branches by
+    construction**: the hands-busy check, the `SIGHTING` phase and the
+    glance-away sub-state of `SCANNING` are reached only when `state.
     home_phase is OpticPhase.SIGHTING` or `state.hands_busy_until_sim` is
-    set -- neither of which any pre-existing caller, or the dataclass
-    default, ever produces.
+    set -- neither of which the dataclass default produces.
 
-    `sun_elevation_deg` (`BL-B124` Stage 4, default `None`, a true no-op)
-    is forwarded unresolved to `_decide_sighting` below -- see that
-    function's own docstring. The three `can_improve=lambda t:
+    `sun_elevation_deg` (default `None`, a true no-op) is forwarded
+    unresolved to `_decide_sighting` below -- see that function's own
+    docstring. The three `can_improve=lambda t:
     _area_or_glass_can_improve(...)` call sites below give `_area_or_
     glass_can_improve` a real value explicitly; its own keyword-only
     default stays `None` (same callback-contract reasoning that
@@ -3454,20 +3268,17 @@ def _decide_without_guidance(
     if state.phase_started_sim is None:
         # First poll: start the cycle from this mission's own clock rather
         # than from zero, and scan before deciding anything. Home-aware
-        # (`_HOME_OPTIC`) rather than hardcoding `UNAIDED_OPTIC` --
-        # resolves to the same value as before whenever `home_phase` holds
-        # its default (`SCANNING`), which is every pre-existing caller.
+        # (`_HOME_OPTIC`) rather than hardcoding `UNAIDED_OPTIC`, which
+        # would be wrong while OBSERV is on.
         return (
             replace(state, phase_started_sim=now_sim),
             OpticDecision(optic=_HOME_OPTIC[state.home_phase]),
         )
 
     if state.hands_busy_until_sim is not None and now_sim < state.hands_busy_until_sim:
-        # The 1 s hand movement (`BL-B64` Stage 2, direction §6) -- no
-        # phase advances, no look is picked, and the caller
-        # (`body._apply_active_gaze`) suppresses every optic's
-        # observations for this poll. `None` on every pre-existing
-        # `OpticState`, so this branch is unreachable before this entry.
+        # The 1 s hand movement -- no phase advances, no look is picked,
+        # and the caller (`body._apply_active_gaze`) suppresses every
+        # optic's observations for this poll.
         return state, OpticDecision(optic=UNAIDED_OPTIC, suppressed=True)
 
     if state.phase is OpticPhase.SEARCHING:
@@ -3493,30 +3304,18 @@ def _decide_without_guidance(
             # own natural end, so it never delivered the benefit the
             # attempted-marking rule presupposes. `_back_to_home` drops
             # `pending_attempted_at_range_m` without ever merging it into
-            # the committed map (Stage 2, Fix B1) -- the interrupted
-            # contact is immediately eligible for a new look again.
+            # the committed map -- the interrupted contact is immediately
+            # eligible for a new look again.
             #
-            # **Stated simplification (`plans/expected-area-check/
-            # plan.md` Co-moving Fields table's interrupt-while-GLASSING
-            # row is not implemented exactly)**: the sector index and the
-            # rolling glass window are left unchanged here rather than
-            # advanced as that row prescribes, so an interrupted step
-            # effectively restarts the *same* sector's sweep rather than
-            # moving on. Pilot-driven and rare; bounded (the sector still
-            # advances the next time it completes naturally); `n_sectors
-            # <= 1` (every commanded scan, where `SEARCHING`'s own sibling
-            # row has the identical gap) makes this a true no-op there.
+            # **Stated simplification**: the sector index and the rolling
+            # glass window are left unchanged here rather than advanced,
+            # so an interrupted step effectively restarts the *same*
+            # sector's sweep rather than moving on. Pilot-driven and rare;
+            # bounded (the sector still advances the next time it
+            # completes naturally); `n_sectors <= 1` (every commanded scan,
+            # where `SEARCHING` has the identical gap) makes this a true
+            # no-op there.
             return _back_to_home(_mark_area_look_interrupted(state, now_sim), now_sim)
-        # Look-follow (Stage 1, "Body rotation"): shift the sweep to
-        # track the chosen contact's own azimuth drift since last poll.
-        # **Azimuth only** (a stated, reversible simplification: the plan
-        # asks for elevation too, but there is no existing field holding
-        # last poll's envelope *elevation* to diff against, and the
-        # Co-moving Fields table is explicit that this feature adds no
-        # new `OpticState` field -- elevation drift is also far smaller
-        # than azimuth drift for a circling/sidestepping approach at the
-        # ranges this feature targets). An absent chosen contact leaves
-        # everything unchanged, as today.
         # `glassing_state` rather than reassigning `state` itself: mypy's
         # narrowing of `state.phase_started_sim` (from the function's own
         # top-of-body `is None` check) does not survive a reassignment of
@@ -3524,16 +3323,13 @@ def _decide_without_guidance(
         # of this dispatch (the `SCANNING`-at-home code below, read the
         # *original*, never-reassigned `state`) would otherwise lose it.
         glassing_state = state
-        # Look-follow (Stage 1, "Body rotation"): shift the sweep to
-        # track the chosen contact's own azimuth drift since last poll.
-        # **Azimuth only** (a stated, reversible simplification: the plan
-        # asks for elevation too, but there is no existing field holding
-        # last poll's envelope *elevation* to diff against, and the
-        # Co-moving Fields table is explicit that this feature adds no
-        # new `OpticState` field -- elevation drift is also far smaller
-        # than azimuth drift for a circling/sidestepping approach at the
-        # ranges this feature targets). An absent chosen contact leaves
-        # everything unchanged, as today.
+        # Look-follow: shift the sweep to track the chosen contact's own
+        # azimuth drift since last poll. **Azimuth only** (a stated,
+        # reversible simplification: no `OpticState` field holds last
+        # poll's envelope *elevation* to diff against, and elevation drift
+        # is far smaller than azimuth drift for a circling/sidestepping
+        # approach at these ranges). An absent chosen contact leaves
+        # everything unchanged.
         if (
             glassing_state.look_contact_id is not None
             and glassing_state.look_envelope_azimuth_deg is not None
@@ -3583,11 +3379,11 @@ def _decide_without_guidance(
                 committed_level[contact_id] = glassing_state.pending_attempted_at_level[
                     contact_id
                 ]
-            # `plans/expected-area-look/plan.md` Pass 2 -- if the look
-            # that just finished naturally was an area-check look, freeze
-            # its own `AreaLookReport` as `natural_end=True`/`steady=True`
-            # *before* any further look starts and possibly reuses the
-            # same `OpticState.look_contact_id` for something else. Reads
+            # If the look that just finished naturally was an area-check
+            # look, freeze its own `AreaLookReport` as
+            # `natural_end=True`/`steady=True` *before* any further look
+            # starts and possibly reuses the same
+            # `OpticState.look_contact_id` for something else. Reads
             # `glassing_state` (not `state`) because the look-follow shift
             # above may have moved the envelope since the poll started.
             committed_area_look_reports = dict(glassing_state.area_look_reports)
@@ -3613,10 +3409,10 @@ def _decide_without_guidance(
                 pending_attempted_at_level={},
                 area_look_reports=committed_area_look_reports,
             )
-            # Stage 1, "several looks per step": another look may start
-            # within the same glass step, back to back, if something else
-            # in this sector is still worth it and the rolling budget
-            # admits a full `MAX_LOOK_S` more.
+            # Several looks per step: another look may start within the
+            # same glass step, back to back, if something else in this
+            # sector is still worth it and the rolling budget admits a
+            # full `MAX_LOOK_S` more.
             next_worth_looking = [
                 target
                 for target in targets
@@ -3651,11 +3447,11 @@ def _decide_without_guidance(
                 committed_state, now_sim, anchor_sim=now_sim, n_sectors=n_sectors
             )
         # Step-indexed exactly as `SEARCHING` above: `step_s` is derived
-        # from the sweep's own step count rather than a new constant
-        # (`plans/binocular-optic/stage3b.md` D3), so a sweep running out
-        # of steps and `MAX_LOOK_S` expiring are the same event -- `N = 1`
-        # (today's stare) gives `step_s == MAX_LOOK_S`, unchanged. Reads
-        # `glassing_state`, so a look-follow shift above is reflected.
+        # from the sweep's own step count rather than a new constant, so a
+        # sweep running out of steps and `MAX_LOOK_S` expiring are the
+        # same event -- `N = 1` (a stare) gives `step_s == MAX_LOOK_S`.
+        # Reads `glassing_state`, so a look-follow shift above is
+        # reflected.
         assert glassing_state.phase_started_sim is not None  # narrowed at fn top
         step_count = len(glassing_state.search_pattern_steps)
         if step_count > 0:
@@ -3692,12 +3488,11 @@ def _decide_without_guidance(
             # conditions fired (`SIGHT_MAX_DWELL_S`, or an unsteady poll) --
             # up to `SIGHT_MAX_DWELL_S` of the sight, the cone, and any
             # look in progress continuing to run under a readback that
-            # already said "Observ off" (`BL-B64` Stage 2 review, Pass 2
-            # required fix). `_back_to_home` both ends the dwell at the
-            # very next poll and drops any pending look the same way every
-            # other interruption on this phase already does (`not steady`,
-            # `lower_binoculars`) -- this is not a new mechanism, it is the
-            # existing interruption path reached from a third trigger.
+            # already said "Observ off". `_back_to_home` both ends the
+            # dwell at the very next poll and drops any pending look the
+            # same way every other interruption on this phase already does
+            # (`not steady`, `lower_binoculars`) -- the existing
+            # interruption path reached from a third trigger.
             return _back_to_home(state, now_sim)
         return _decide_sighting(
             state,
@@ -3715,10 +3510,8 @@ def _decide_without_guidance(
 
     # state.phase must be SCANNING here (the only phase not already
     # dispatched above). Whether this is the *home* phase or the sight's
-    # own bounded glance-away interruption (direction §9, plan §13)
-    # depends entirely on `home_phase` -- `SCANNING is state.home_phase`
-    # for every pre-existing caller, which is exactly the branch
-    # unchanged below.
+    # own bounded glance-away interruption depends entirely on
+    # `home_phase`.
     if state.home_phase is OpticPhase.SIGHTING:
         # The brief naked-eye glance away from the sight -- entered by
         # `_start_glance_away`, left again after `SIGHT_GLANCE_AWAY_S`
@@ -3727,12 +3520,11 @@ def _decide_without_guidance(
         # sighting`, which this glance will return to).
         elapsed = now_sim - state.phase_started_sim
         if elapsed >= SIGHT_GLANCE_AWAY_S:
-            # `plans/9k113-scan-procedure/plan.md` Stage 1: the commanded
-            # sector's out-of-regard remainder, if any, is swept once per
-            # lap right here -- as the mandatory pause ends, not as a
-            # fourth leg of `_idle_sight_search`'s own cycle
-            # (`_enter_binocular_search`'s own docstring). Its own exit
-            # already resumes `SIGHTING` at a fresh `wide_near` leg.
+            # The commanded sector's out-of-regard remainder, if any, is
+            # swept once per lap right here -- as the mandatory pause
+            # ends, not as a fourth leg of `_idle_sight_search`'s own
+            # cycle (`_enter_binocular_search`'s own docstring). Its own
+            # exit already resumes `SIGHTING` at a fresh `wide_near` leg.
             if sight_out_of_regard_search:
                 return _enter_binocular_search(
                     state, now_sim, sight_out_of_regard_search
@@ -3790,28 +3582,26 @@ def _decide_without_guidance(
                     # sim` too, same reason -- this branch is only ever
                     # reached with `home_phase is SCANNING` (`decide`'s own
                     # dispatch above), so this is a no-op in value, but the
-                    # *rule* ("every fresh `OpticState(...)` construction
-                    # must carry these forward explicitly") is what `BL-B64`
-                    # Stage 1's own review flagged as the real trap here.
+                    # rule ("every fresh `OpticState(...)` construction
+                    # must carry these forward explicitly") still applies.
                     actual_aim_azimuth_deg=state.actual_aim_azimuth_deg,
                     actual_aim_elevation_deg=state.actual_aim_elevation_deg,
                     home_phase=state.home_phase,
                     hands_busy_until_sim=state.hands_busy_until_sim,
-                    # `BL-B71`: also not part of this phase's own
-                    # bookkeeping -- a search-sweep entry unrelated to any
-                    # standing guidance grant must not reset it (`_apply_
-                    # guidance`, which runs after this dispatch, would
-                    # otherwise read a freshly-`None`d `guidance_optic_
-                    # since_sim` as "never granted" and recharge the
-                    # hands-busy cost for a grant that was already
-                    # standing).
+                    # Also not part of this phase's own bookkeeping -- a
+                    # search-sweep entry unrelated to any standing guidance
+                    # grant must not reset it (`_apply_guidance`, which
+                    # runs after this dispatch, would otherwise read a
+                    # freshly-`None`d `guidance_optic_since_sim` as "never
+                    # granted" and recharge the hands-busy cost for a grant
+                    # that was already standing).
                     guidance_optic=state.guidance_optic,
                     guidance_optic_since_sim=state.guidance_optic_since_sim,
-                    # `plans/expected-area-look/plan.md` Pass 2 -- `SEARCHING`
-                    # is unrelated to any open check, so this carries the
-                    # dict forward unread (same posture as every other
-                    # field above), rather than losing a just-finished
-                    # look's report to a fresh `OpticState(...)` default.
+                    # `SEARCHING` is unrelated to any open area check, so
+                    # this carries the dict forward unread (same posture as
+                    # every other field above), rather than losing a
+                    # just-finished look's report to a fresh
+                    # `OpticState(...)` default.
                     area_look_reports=dict(state.area_look_reports),
                 ),
                 OpticDecision(
@@ -3822,8 +3612,7 @@ def _decide_without_guidance(
             )
         # Nothing to glass this sector: advance it, anchored at the
         # *previous* anchor plus the sector period (no drift) rather than
-        # `now_sim` -- Co-moving Fields table's "quiet" row, which is what
-        # keeps a fully quiet cycle exactly `scan_cycle_period_s *
+        # `now_sim`, which is what keeps a fully quiet cycle exactly `scan_cycle_period_s *
         # n_sectors` long rather than creeping by a poll per sector.
         return _advance_sector(
             state,
@@ -3856,25 +3645,24 @@ def _apply_guidance(
     now_sim: float,
     guidance_request: Optic | None,
 ) -> tuple[OpticState, OpticDecision]:
-    """`BL-B71`'s override step -- runs after `_decide_without_guidance`
+    """The guidance override step -- runs after `_decide_without_guidance`
     has already produced `(state, decision)` from the ordinary phase
     dispatch, and only ever changes `decision.optic` plus the two
     `guidance_*` fields on `state`; `phase`, `look_azimuth_deg`, and the
     whole SCANNING/GLASSING/SEARCHING/SIGHTING cycle are left exactly as
-    the dispatch decided (the plan's own "leaves the phase machine
-    otherwise untouched"). `decide` never calls this while `decision.
+    the dispatch decided. `decide` never calls this while `decision.
     suppressed` -- the hands-busy window already means no optic yields
     observations this poll, so there is nothing to override and no grant
     to charge.
 
     **The sight ceiling is re-derived from `state.home_phase` on every
     call, never cached or latched** -- this is what makes "the 9K113 is
-    never reached for autonomously" (`BL-B71.md`'s hard gate) structural
-    rather than a check a caller could forget: a sight-ranked request is
-    silently capped to `BINOCULAR_OPTIC` whenever `home_phase` is not
-    `SIGHTING`, so a pilot's "Observ off" (which only ever changes `home_
-    phase`, read fresh here every poll) demotes any standing sight grant
-    to binoculars on the very next poll, and a violated `sight_steady`
+    never reached for autonomously" structural rather than a check a
+    caller could forget: a sight-ranked request is silently capped to
+    `BINOCULAR_OPTIC` whenever `home_phase` is not `SIGHTING`, so a
+    pilot's "Observ off" (which only ever changes `home_phase`, read
+    fresh here every poll) demotes any standing sight grant to binoculars
+    on the very next poll, and a violated `sight_steady`
     (`_force_observ_off`, which also only ever changes `home_phase`)
     demotes it the same way -- neither transition needs its own special
     case here, because this function never trusts a cached answer to "is
@@ -3883,10 +3671,10 @@ def _apply_guidance(
     `guidance_request is None` means the run is not engaged (or `attack_
     run.decide` has nothing to request this tick, which in practice only
     happens for a `MASKED` tick -- see that module) -- revokes any
-    standing grant (the Co-moving Fields table's `disengage`/`drop_target`/
-    run-ends row): `guidance_optic`/`guidance_optic_since_sim` both go to
-    `None` together, never independently, and `decision` is returned
-    unchanged (whatever the ordinary phase dispatch already picked)."""
+    standing grant (disengage, drop target, run ends):
+    `guidance_optic`/`guidance_optic_since_sim` both go to `None`
+    together, never independently, and `decision` is returned unchanged
+    (whatever the ordinary phase dispatch already picked)."""
     if guidance_request is None:
         if state.guidance_optic is None:
             return state, decision
@@ -3899,15 +3687,13 @@ def _apply_guidance(
     if _LADDER.index(guidance_request) > _LADDER.index(BINOCULAR_OPTIC) and (
         state.home_phase is not OpticPhase.SIGHTING or decision.look_azimuth_deg is None
     ):
-        # `plans/9k113-narrow-search/plan.md` Stage 1's fourth path:
         # `home_phase is SIGHTING` is not by itself proof that a sight tier
         # has an aim to grant onto -- the glance-away sub-phase's own
         # decision is bare `OpticDecision(optic=UNAIDED_OPTIC)` (no aim,
         # because the naked eye never needs one), and a guidance request
         # arriving during exactly that poll must still be capped, or it
         # would hand back a sight optic with the glance's own `look_
-        # azimuth_deg=None` untouched -- the same defect F5 found, through
-        # a fourth path.
+        # azimuth_deg=None` untouched.
         effective_request = BINOCULAR_OPTIC
 
     if effective_request == state.guidance_optic:
@@ -3933,16 +3719,13 @@ def _apply_guidance(
     # changing -- compared against the standing grant if there is one,
     # or against the phase's own home optic otherwise (the first grant
     # of a run, where nothing has been granted yet to compare against).
-    # Known narrow gap, left as-is (review's optional refinement, `plans/
-    # attack-run-sortie-fixes/review-bl-b71.md`): this first-grant
-    # comparison uses `_HOME_OPTIC[state.home_phase]` rather than
-    # `decision.optic`, so a first grant can overcharge hands-busy when
-    # the ordinary phase dispatch already happened to be using the same
-    # optic the request resolves to (e.g. a GLASSING phase already up on
-    # binoculars for an unrelated contact). Not safety-relevant -- it
-    # only ever charges a cost that was not strictly owed, never skips a
-    # real one -- so left uncorrected rather than widened beyond the
-    # required fix this task was scoped to.
+    # Known narrow gap, left as-is: this first-grant comparison uses
+    # `_HOME_OPTIC[state.home_phase]` rather than `decision.optic`, so a
+    # first grant can overcharge hands-busy when the ordinary phase
+    # dispatch already happened to be using the same optic the request
+    # resolves to (e.g. a GLASSING phase already up on binoculars for an
+    # unrelated contact). Not safety-relevant -- it only ever charges a
+    # cost that was not strictly owed, never skips a real one.
     previous_optic = (
         state.guidance_optic
         if state.guidance_optic is not None
@@ -3985,43 +3768,38 @@ def decide(
     sight_usable: bool = True,
 ) -> tuple[OpticState, OpticDecision]:
     """Advance the cycle one poll and say what to look through --
-    `_decide_without_guidance`'s ordinary phase dispatch, then `BL-B71`'s
-    `_apply_guidance` override on top of it.
+    `_decide_without_guidance`'s ordinary phase dispatch, then
+    `_apply_guidance`'s override on top of it.
 
-    `sight_usable` (`[[BL-B169]]`, `plans/bl-b169-sight-on-mark/plan.md`
-    D10/D12) -- `False` while OBSERV is on but the 9K113 cannot serve the
-    scan: gyros still aligning (lamp 898 not lit), or a commanded scan
-    area wholly outside its field of regard. User, 2026-12-17: *"use eyes
-    and binoculars while gyro's align (10 s) then use 9K113"* and *"Is one
-    or more is not available (off or out of limits) simply do not use
-    it."* The cycle then runs as if OBSERV were off (eyes and binoculars
+    `sight_usable` -- `False` while OBSERV is on but the 9K113 cannot
+    serve the scan: gyros still aligning (lamp 898 not lit), or a
+    commanded scan area wholly outside its field of regard. User's rule:
+    use eyes and binoculars while the gyros align (10 s), then the 9K113;
+    an optic that is unavailable (off or out of limits) is simply not
+    used. The cycle then runs as if OBSERV were off (eyes and binoculars
     on the commanded scan) while `home_phase` stays `SIGHTING`, so the
     sight is entered by the ordinary glance-away return the poll it
     becomes usable. Not applied during an ATGM run's sight lock, which
-    owns the sight. `True` (the default) is today's behaviour.
+    owns the sight. `True` (the default) means the sight serves the scan
+    whenever OBSERV is on.
 
-    `sight_lock_contact_id` (`[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md`
-    Stage 1) is `_decide_without_guidance`'s own parameter of the same
-    name, passed straight through -- `body.py`'s poll loop sets it from
-    `runner.atgm_run_state.contact_id` whenever an ATGM run is engaged.
-    `None` (the default) is a true no-op for every pre-existing caller.
+    `sight_lock_contact_id` (`[[BL-B67]]`) is `_decide_without_guidance`'s
+    own parameter of the same name, passed straight through -- `body.py`'s
+    poll loop sets it from `runner.atgm_run_state.contact_id` whenever an
+    ATGM run is engaged. `None` (the default) means no lock.
 
-    `sight_lock_seen` (`plans/atgm-run-sight-tracking/plan.md`) is the
-    same shape: `_decide_without_guidance`'s own parameter of the same
-    name, passed straight through, read only while `sight_lock_contact_
-    id` is not `None`. `body.py`'s poll loop sets it from `body._sight_
-    lock_seen(self.sight_head, self.atgm_run_state)`. `False` (the
-    default) is a true no-op for every pre-existing caller.
+    `sight_lock_seen` is the same shape: `_decide_without_guidance`'s own
+    parameter of the same name, passed straight through, read only while
+    `sight_lock_contact_id` is not `None`. `body.py`'s poll loop sets it
+    from `body._sight_lock_seen(self.sight_head, self.atgm_run_state)`.
+    `False` by default.
 
-    `guidance_request` (`plans/attack-run-sortie-fixes/plan.md` §6/§7)
-    defaults to `None` -- a true no-op for every pre-existing caller,
-    exactly like `sight_steady`/`group_salient`/`forest` elsewhere in this
-    module. `body.py`'s poll loop sets it from `AttackRunState.
-    requested_optic` whenever an attack run is engaged; `belief.attack_
-    run.decide` is the only producer of that value.
+    `guidance_request` defaults to `None`, no guidance override. `body.py`'s
+    poll loop sets it from `AttackRunState.requested_optic` whenever an
+    attack run is engaged; `belief.attack_run.decide` is the only producer
+    of that value.
 
-    The four `sight_*_search`/`sight_out_of_regard_search` sequences
-    (`plans/9k113-scan-procedure/plan.md` Stage 1) are
+    The four `sight_*_search`/`sight_out_of_regard_search` sequences are
     `_decide_without_guidance`'s own parameters of the same name, passed
     straight through; see that function's docstring.
 
@@ -4030,17 +3808,12 @@ def decide(
     poll, so there is nothing for `_apply_guidance` to override and no
     new grant for it to charge.
 
-    `sector_wedge_deg`/`n_sectors`/`glass_budget_per_cycle_s`
-    (`plans/expected-area-check/plan.md` Stage 1) are `_decide_without_
-    guidance`'s own parameters of the same name, passed straight
-    through; see that function's docstring for why `scan_cycle_period_s`
-    keeps its pre-Stage-1 name and shape.
+    `sector_wedge_deg`/`n_sectors`/`glass_budget_per_cycle_s` are
+    `_decide_without_guidance`'s own parameters of the same name, passed
+    straight through; see that function's docstring.
 
-    `sun_elevation_deg` (`BL-B124` Stage 4, `plans/bl-b124-light-level/
-    plan.md`) defaults to `None` -- a true no-op for every pre-existing
-    caller, exactly like `guidance_request`/`sight_steady` above.
-    `body.py`'s poll loop supplies the real value; `_decide_without_
-    guidance`'s own
+    `sun_elevation_deg` defaults to `None`, a true no-op. `body.py`'s poll
+    loop supplies the real value; `_decide_without_guidance`'s own
     parameter of the same name is where it is actually read."""
     mask_sight = (
         not sight_usable
@@ -4100,45 +3873,40 @@ def look_target_for(
     positive clockwise) and elevation positive up, the same frame
     `within_optic_fov` tests in -- via `body_relative_direction`, the same
     conversion `perception.visibility.check_visibility` uses, rather than a
-    second derivation of it (F5, `docs/acceptance/
-    2026-10-20-sortie-feedback.md`: a look target's azimuth/elevation must
-    rotate with pitch and bank exactly as a live detection's does, or the
+    second derivation of it. A look target's azimuth/elevation must rotate
+    with pitch and bank exactly as a live detection's does, or the
     sight's field-of-regard check it is tested against means two different
-    things depending on which path produced the number it is testing).
+    things depending on which path produced the number it is testing.
 
-    `pitch_deg`/`bank_deg` both default to `0.0` -- a true no-op for every
-    pre-existing call site, mirroring `perception.source.OwnshipState`'s
-    own default convention. `body._look_targets` is the one caller with
-    a real ownship to hand, and passes `ownship.pitch_deg`/`ownship.
-    bank_deg`.
+    `pitch_deg`/`bank_deg` both default to `0.0` (wings level), mirroring
+    `perception.source.OwnshipState`'s own default convention.
+    `body._look_targets` is the one caller with a real ownship to hand,
+    and passes `ownship.pitch_deg`/`ownship.bank_deg`.
 
-    `LookTarget.location_gain_m` (`plans/expected-area-check/plan.md`
-    Stage 1) is always computed here, via `location_gain_for(position,
-    observer, object_type)` -- `0.0` whenever `position` is `None`, the
-    same true no-op every pre-Stage-1 call site already gets for free.
+    `LookTarget.location_gain_m` is always computed here, via
+    `location_gain_for(position, observer, object_type)` -- `0.0` whenever
+    `position` is `None`.
 
-    `position` (`plans/precise-position-belief/plan.md` Stage 5, `Contact.
-    position` -- the fused `belief.position_belief.PositionEstimate`) is
-    optional and keyword-only, kept separate from `target_position` rather
-    than replacing it: `target_position` is *always* needed (it is what the
-    azimuth/elevation/range below are computed from -- `Contact.
-    last_position`, which already reads `position`'s mean under the hood),
-    while `position`'s own covariance is only needed for the sweep width.
-    When supplied, `LookTarget.bearing_uncertainty_deg` becomes
-    `LOOK_SWEEP_SIGMA * position.bearing_uncertainty_deg(observer)` -- a
-    real, measured sweep width instead of the fixed clock-bucket half-width
-    default (see that field's own docstring). `None` (the default) leaves
-    `LookTarget`'s own default untouched, for any caller with no
-    `PositionEstimate` to hand.
+    `position` (`Contact.position` -- the fused `belief.position_belief.
+    PositionEstimate`) is optional and keyword-only, kept separate from
+    `target_position` rather than replacing it: `target_position` is
+    *always* needed (it is what the azimuth/elevation/range below are
+    computed from -- `Contact.last_position`, which already reads
+    `position`'s mean under the hood), while `position`'s own covariance
+    is only needed for the sweep width. When supplied,
+    `LookTarget.bearing_uncertainty_deg` becomes `LOOK_SWEEP_SIGMA *
+    position.bearing_uncertainty_deg(observer)` -- a real, measured sweep
+    width instead of the fixed clock-bucket half-width default (see that
+    field's own docstring). `None` (the default) leaves `LookTarget`'s own
+    default untouched, for any caller with no `PositionEstimate` to hand.
 
-    `area_check` (`plans/expected-area-look/plan.md` Stage 3a) defaults
-    to `False`, a true no-op for every pre-`BL-B111` caller -- `body.
-    _look_targets` is the one caller that passes `True`, for A's own
-    target while an `ExpectedAreaCheck` naming it as `a_id` is open.
+    `area_check` defaults to `False` -- `body._look_targets` is the one
+    caller that passes `True`, for A's own target while an
+    `ExpectedAreaCheck` naming it as `a_id` is open.
 
-    `sun_elevation_deg` (`BL-B124` Stage 4, default `None`, a true no-op)
-    is forwarded unresolved to the `location_gain_for` call below, which
-    resolves it to `BINOCULAR_OPTIC`'s own factor itself."""
+    `sun_elevation_deg` (default `None`, a true no-op) is forwarded
+    unresolved to the `location_gain_for` call below, which resolves it
+    to `BINOCULAR_OPTIC`'s own factor itself."""
     slant_m = range_m(observer, target_position)
     body_direction = body_relative_direction(
         observer,

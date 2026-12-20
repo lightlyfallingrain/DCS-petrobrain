@@ -1,8 +1,8 @@
 """Regenerate `body-layer/config/defaults.toml` from the `tuning.*`
-declarations in `src/**/*.py` -- `plans/configurable-constants/plan.md`
-Stage 1. Never hand-edit `defaults.toml`: it is a *rendering* of the code,
-never the authority, and `tests/test_tuning_defaults_toml.py`'s staleness
-test fails CI if this script's output no longer matches the committed file.
+declarations in `src/**/*.py`. Never hand-edit `defaults.toml`: it is a
+*rendering* of the code, never the authority, and
+`tests/test_tuning_defaults_toml.py`'s staleness test fails CI if this
+script's output no longer matches the committed file.
 
 **AST, not import.** Importing every tunable module to read `tuning.real(...)`
 calls as they execute would itself depend on `PETROBRAIN_TUNING` being unset
@@ -16,7 +16,7 @@ the source as text/AST needs none of that.
   positional arguments;
 - `lo`/`hi` (when present) and `status` -- the call's keyword arguments;
 - the description -- the first sentence of the contiguous `#:` comment
-  block immediately above the assignment (plan, "Where provenance lives").
+  block immediately above the assignment.
 
 Usage (from `body-layer/`):
 
@@ -39,10 +39,9 @@ _DEFAULTS_TOML_PATH = (
     Path(__file__).resolve().parent.parent / "config" / "defaults.toml"
 )
 
-#: `tuning.*` accessor names this generator understands. `whole` is not
-#: used by any constant converted so far but is included for forward
-#: compatibility -- the generator should not need a second commit the day
-#: Stage 3 first uses it.
+#: `tuning.*` accessor names this generator understands. `whole` is
+#: included even when no constant uses it, so the first one that does needs
+#: no generator change.
 _ACCESSOR_NAMES = {"real", "whole", "fraction", "table", "sequence"}
 
 #: Splits on a sentence-ending period: not preceded or followed by a
@@ -180,8 +179,8 @@ def _scan_file(path: Path) -> list[Declaration]:
         default = positional[1]
         if accessor == "table":
             # `table`'s default is a dict literal referenced by name in
-            # practice (Stage 3); when it is an inline literal, _literal
-            # already produced the dict above.
+            # practice; when it is an inline literal, _literal already
+            # produced the dict above.
             pass
 
         lo = keywords.get("lo")

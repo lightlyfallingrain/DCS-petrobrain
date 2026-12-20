@@ -1,16 +1,15 @@
-"""Paper-sheet calibration store (plan `plans/hq-chart-layers/plan.md`,
-"Stage 2, revised (U10/U11)", Stage 2.2/2.3).
+"""Paper-sheet calibration store.
 
 Video game add-on context: this stores the sheet map of DCS World's
 in-game RasterCharts picture; nothing here touches real hardware.
 
 One `CalibrationStore` per (terrain, tier), lock-guarded, two files under
-the server's `--state-dir` (gitignored, never committed, U12), each with
+the server's `--state-dir` (gitignored, never committed), each with
 one writer and each replaced atomically (`os.replace`, `SheetStore`'s
 pattern):
 
 - `calibration-<terrain>-<tier>.clicks.json` -- the user's clicks
-  (`POST`/`DELETE .../clicks`, Stage 2.3): a seam toggle or a labelled
+  (`POST`/`DELETE .../clicks`): a seam toggle or a labelled
   crossing tap, each stamped with its own `id` and `created_at` at
   accept time (never taken from the caller -- provenance, code owns
   truth), written by the page through the server;
@@ -18,8 +17,8 @@ pattern):
   the offline tool (`tools/fit_chart.py calibrate`) through
   `PUT .../results`.
 
-The store holds no image work and no projection maths (plan, "Where code
-runs"): it validates, stores and serves. Every number in a results
+The store holds no image work and no projection maths: it validates,
+stores and serves. Every number in a results
 document goes through `math.isfinite` and a bound at parse
 (`parse_results`); the document is re-serialised from what was parsed,
 never stored raw.
@@ -41,11 +40,11 @@ and the new override, or `None` to clear it back to automatic --
 `paper_sheets.overrides_from_clicks` is the consumer), a labelled
 crossing tap (`seed`/`anchor`/`check`: a whole-degree lat/lon label,
 prefilled by the page from the nearest predicted crossing, plus the raw
-px actually tapped), or a Stage 2.5 `navaid` tap (identified by
+px actually tapped), or a `navaid` tap (identified by
 `navaid_id` instead -- a navaid is almost never *on* a whole-degree
 crossing). `add_click` never fits anything -- a crossing click's
-*position* is corrected by whatever later reads it (the per-sheet fit,
-Stage 2.4; a navaid tap, by `fit_chart.py navaid-gate`), not by this
+*position* is corrected by whatever later reads it (the per-cell fit;
+a navaid tap, by `fit_chart.py navaid-gate`), not by this
 store.
 """
 
@@ -81,7 +80,7 @@ OUTLINE_LOOPS_MAX = 8
 OUTLINE_POINTS_MAX = 5000
 CROSSINGS_MAX = 4000
 REQUESTED_CLICKS_MAX = 200
-#: Stage 2.4b (U20): one entry per 1x1 cell, so roughly the same order
+#: One entry per 1x1 cell, so roughly the same order
 #: as `SHEET_CELLS_MAX * SHEETS_MAX` but far short of it in practice.
 CELLS_MAX = 4000
 #: Every px pair in the document, counted together.
@@ -101,16 +100,16 @@ CURVE_COEFF_PX_MAX = JOG_PX_MAX
 #: corners may too. One 1-degree cell (~3,500 px at 32 m/px) is the most
 #: a measured neighbour line can sit beyond the image.
 CURVE_CORNER_MARGIN_PX = 4096.0
-#: U20's own first-cut "Check" bar is 50/150 m; this is a cap on the
+#: The first-cut "Check" bar is 50/150 m; this is a cap on the
 #: stored number, not the good/bad threshold itself (`paper_sheets.py`
 #: owns that).
 HELD_OUT_M_MAX = RESIDUAL_M_MAX
-#: Stage 2.5 (U15): headroom over the plan's own bar (12 navaids on 4+
-#: sheets) -- `beacons.lua`'s own gate-candidate types (`tools.
-#: navaid_beacons.GATE_CANDIDATE_TYPES`) number 72 for Syria, measured
-#: 2026-12-12, comfortably short of this cap.
+#: Headroom over the navaid gate's minimum (12 navaids on 4+ sheets) --
+#: `beacons.lua`'s own gate-candidate types (`tools.
+#: navaid_beacons.GATE_CANDIDATE_TYPES`) number 72 for Syria (measured),
+#: comfortably short of this cap.
 NAVAID_GATE_MAX = 150
-#: A ring's own radius in chart px -- the plan's 3 km search ring,
+#: A ring's own radius in chart px -- the 3 km search ring,
 #: converted once by the tool that pushes it (`fit_chart.py navaid-
 #: gate`), never recomputed here (this store does no projection maths).
 #: 2000 px covers a 3 km ring even at an unusually fine px/m scale; a
@@ -119,8 +118,8 @@ NAVAID_GATE_MAX = 150
 NAVAID_RING_RADIUS_PX_MAX = 2000.0
 
 #: Request body cap for `PUT .../results`. Larger than the HQ-sheet routes'
-#: `sheets.BODY_MAX_BYTES` (256 KiB): Syria 32m's first real document
-#: (2026-12-11, 224 edges, 2 sheets) was 119,222 bytes, and every sheet
+#: `sheets.BODY_MAX_BYTES` (256 KiB): a real Syria 32m document (224
+#: edges, 2 sheets) was 119,222 bytes, and every sheet
 #: outline repeats its border's traces, so a map of ~20 sheets could pass
 #: 256 KiB.
 RESULTS_BODY_MAX_BYTES = 2 * 1024 * 1024
@@ -130,17 +129,16 @@ OVERRIDES = ("seam", "not_seam")
 VERDICTS = ("good", "needs_click", "bad", "no_data")
 REQUEST_KINDS = ("seed", "anchor", "check")
 #: `paper_sheets.SIDES`' own order, restated here rather than imported --
-#: this module stays independent of the fit's own internals (plan,
-#: "The store holds no... projection maths").
+#: this module stays independent of the fit's own internals (the store
+#: holds no projection maths).
 CELL_SIDES = ("south", "east", "north", "west")
 
-#: What the user can tap (plan "What the user clicks, and why each click
-#: is worth it", and the API table's `POST .../clicks` body).
+#: What the user can tap (`POST .../clicks` body).
 CLICK_KINDS = ("seed", "anchor", "check", "seam_toggle", "navaid")
 #: ... of those, the ones that label a whole-degree graticule crossing
 #: (`lat`/`lon` integers) rather than an edge.
 _CROSSING_CLICK_KINDS = ("seed", "anchor", "check")
-#: Stage 2.5's gate click (U15): a navaid is almost never *on* a
+#: The navaid gate click: a navaid is almost never *on* a
 #: whole-degree crossing, so it is identified by `navaid_id` (the gate
 #: set's own id, e.g. `"ADA"`) rather than `lat`/`lon` -- the only field
 #: `navaid-gate` (`fit_chart.py`) needs to match a tap back to which
@@ -148,13 +146,12 @@ _CROSSING_CLICK_KINDS = ("seed", "anchor", "check")
 NAVAID_ID_MAX = 40
 _NAVAID_ID_RE = re.compile(rf"^[A-Za-z0-9_.-]{{1,{NAVAID_ID_MAX}}}$")
 
-#: `POST .../clicks` 429s at this many stored clicks (plan API table) --
-#: never a silent evict of an earlier one (`sheets.py`'s own E7
-#: precedent: a click is never lost without the caller being told).
+#: `POST .../clicks` 429s at this many stored clicks -- never a silent
+#: evict of an earlier one (`sheets.py`'s precedent: a click is never
+#: lost without the caller being told).
 CLICKS_MAX = 500
-#: A crossing click's own uncertainty, finite only (plan "weight from
-#: +/-1.5 px" is this field's eventual consumer, Stage 2.4's fit, not
-#: this store).
+#: A crossing click's own uncertainty, finite only (its consumer is the
+#: per-cell fit, not this store).
 CLICK_UNCERTAINTY_M_MAX = 100_000.0
 
 _EDGE_KEY_RE = re.compile(r"^[mp]-?\d{1,3}:-?\d{1,3}$")
@@ -298,7 +295,7 @@ class _PxCounter:
 
 
 def _curve(raw: Any, path: str, points: _PxCounter) -> dict[str, Any]:
-    """One `EdgeCurve` (`paper_sheets.py`), U20's pixel-space shape: its
+    """One `EdgeCurve` (`paper_sheets.py`), in pixel space: its
     own two chord corners `a_px`/`b_px`, directly in chart px like any
     other point in the document (`points`), plus its `bow` and `skew`
     terms, px-scaled like a jog (`CURVE_COEFF_PX_MAX`)."""
@@ -764,7 +761,7 @@ class CalibrationStore:
     def add_click(self, raw: Any) -> dict[str, Any]:
         """Validate and append one click (`POST .../clicks`). 429
         `too_many_clicks` at `CLICKS_MAX` -- never a silent evict of an
-        earlier one (`sheets.py`'s own E7 precedent)."""
+        earlier one (`sheets.py`'s own precedent)."""
         fields = parse_click_request(raw, self._size)
         with self._lock:
             if len(self._clicks) >= CLICKS_MAX:

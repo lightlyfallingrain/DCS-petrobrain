@@ -1,16 +1,13 @@
 """`BeliefTruthLogWriter` -- a flag-gated ground-truth/belief consistency
-log (`--belief-truth-log`), added alongside the real-time eyesight view
-(`eyesight_view.py`) for the same underlying reason, `todo/todo.md`'s
-"Added 2026-09-25 (user)" entry and its 2026-09-26 follow-up.
+log (`--belief-truth-log`), a companion to the real-time eyesight view
+(`eyesight_view.py`).
 
-**Why this exists, in one line: the defect it is built to catch was
-already sitting in `--detection-trace`'s own output, every poll, and
-nobody found it until a pilot happened to say so out loud.** On
-2026-09-24 Petrovich reported contacts at 87.5 km against a 10 km
-detection cap (`plans/position-belief-runaway/debug.md`) -- a slow drift
-with no single step large enough to look wrong in isolation. A log nobody
-reads does not fix that; this module exists to make the check automatic
-and loud rather than manual and lucky.
+**Why this exists: a belief defect can sit in `--detection-trace`'s own
+output every poll and go unnoticed** -- e.g. contacts reported at 87.5 km
+against a 10 km detection cap, a slow drift with no single step large
+enough to look wrong in isolation. A log nobody reads does not catch that;
+this module makes the check automatic and loud rather than manual and
+lucky.
 
 **Read-only and one-directional, exactly `detection_trace_writer.py`'s own
 precedent and model** -- this is the second module in this codebase
@@ -18,8 +15,8 @@ deliberately allowed to hold both ground truth and belief at once. It
 reads `perception.detection_trace.DetectionTrace` (ground truth) and
 `belief.contacts.Contact` (belief) side by side, and it reuses that
 module's own `observation_id_to_contact_id` join rather than building a
-second, differently-wrong one (user direction, 2026-09-26: "reuse rather
-than duplicate ... that pairing belongs in one place that both read").
+second, differently-wrong one (that pairing belongs in one place that both
+read).
 Nothing here ever calls anything that mutates `ContactStore`, and no
 ground-truth field it reads is ever passed into `ContactStore.ingest`,
 `Percept`, or `Contact`.
@@ -53,26 +50,25 @@ than honest vagueness:**
   when it is actually a T-80) is not flagged as a discrepancy here; that
   finer distinction is out of this module's scope.
 
-**The tripwire is narrower than the full row, deliberately** (user
-direction: "catching the absurd, not tuning a detector"). Two physically-
+**The tripwire is narrower than the full row, deliberately** -- it catches
+the absurd; it does not tune a detector (user's rule). Two physically-
 impossible checks only, printed to stderr the moment either fires so a
 developer sees it live rather than having to grep a file afterward:
 
 - a believed range from ownship beyond `perception.visibility.
   NAKED_EYE_RANGE_CAP_M` -- the channel that produced this contact could
-  never have detected anything that far out in the first place (this is
-  exactly the shape of the 87.5 km/10 km defect above).
+  never have detected anything that far out in the first place (the shape
+  of the 87.5 km/10 km defect above).
 - a position error more than `POSITION_ERROR_UNCERTAINTY_MULTIPLE` times
   the contact's own stated position uncertainty -- belief claiming
-  precision it plainly does not have (`plans/precise-position-belief/
-  plan.md`'s own failure mode).
+  precision it plainly does not have.
 
 Cardinality/classification discrepancies are still recorded on every row
 (so they are discoverable by grepping the JSONL) but do not fire the
 stderr tripwire -- neither is "physically impossible" the way a
 10 km-cap channel reporting 87.5 km is; both are ordinary, expected
 perception error at some rate, and a tripwire that fires on ordinary
-error is one that gets ignored (user direction, same message).
+error is one that gets ignored.
 
 Buffers before flushing, mirroring `DetectionTraceWriter`'s own reasoning
 -- disk I/O never sits on the poll loop's own critical path. Deliberately
@@ -140,8 +136,7 @@ class BeliefTruthRow:
     true_z: float
     believed_x: float
     believed_z: float
-    #: `plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 2 -- the
-    #: contact's own believed altitude (`Contact.last_alt_m`) and whether
+    #: The contact's own believed altitude (`Contact.last_alt_m`) and whether
     #: the most recent look that fed it was a surface one
     #: (`Contact.on_surface`). Logged so a sortie can be triaged for
     #: "believed altitude within a few metres of truth" without a second
@@ -218,8 +213,7 @@ def evaluate_pair(
     `BeliefTruthLogWriter.write_poll` calls per matched pair each poll."""
     true_position = project_from_bearing_range(observer, true_bearing_deg, true_range_m)
     believed_position = contact.last_position
-    # Horizontal-only (`plans/bl-b104-ground-contacts-on-ground/plan.md`
-    # Stage 2): `believed_position.alt_m` is now a surface contact's real
+    # Horizontal-only: `believed_position.alt_m` is a surface contact's real
     # ground height, not the flat-model's observer-altitude placeholder
     # `true_position` is still built with, so a 3D `range_m` would charge
     # this comparison for an altitude difference the two positions were
@@ -289,7 +283,7 @@ class BeliefTruthLogWriter:
         self._stderr = stderr
         #: Set by `_fail` after the first write error -- see that method.
         self._disabled = False
-        #: `BL-B76`'s own object-permanence cache: the DCS `object_id`s a
+        #: Object-permanence cache: the DCS `object_id`s a
         #: contact's *admitted* observations have ever carried, so a later
         #: poll's *rejected* candidate (which has an `object_id` but no
         #: `observation_id` -- `Contact` itself retains no ground-truth
@@ -327,25 +321,22 @@ class BeliefTruthLogWriter:
         """Write one `kind: "speech"` row -- what Petrovich actually said,
         on the same timeline as the belief-versus-truth rows.
 
-        **Why it belongs in this file and not its own** (user, 2026-09-25):
-        *"we should also have ... what Petrovich says to that log also, then
-        all the information would be in one log file."* Correlating a
+        **Why it belongs in this file and not its own** (user's choice: all
+        the information in one log file). Correlating a
         callout against the belief state that produced it is the whole
         point, and two files with two clocks make that a join the reader has
         to perform by hand.
 
         `gaze_label`/`gaze_center_deg`/`optic_name` capture **where he was
-        looking at the moment he spoke**. That is what turns the defect this
-        was added for -- *"callouts like 'ground 10 o'clock, 2 km' even
-        though scan right has been commanded"* -- from two observations a
-        human has to correlate into one line that either shows the
-        contradiction or does not.
+        looking at the moment he spoke**. That turns a defect like a
+        "ground 10 o'clock, 2 km" callout while scan right is commanded from
+        two observations a human has to correlate into one line that either
+        shows the contradiction or does not.
 
         `ownship_pitch_deg`/`ownship_bank_deg`/`ownship_heading_true_deg`/
-        `ownship_alt_m` (added for the 2026-10-15 attack-run sortie's open
-        question, `docs/acceptance/2026-10-15-attack-run-sortie-feedback.md`
-        S3: an ", obstructed" qualifier firing with the target in plain
-        sight, on flat desert) capture ownship's own attitude/position **at
+        `ownship_alt_m` (e.g. to triage an ", obstructed" qualifier firing
+        with the target in plain sight on flat desert) capture ownship's
+        own attitude/position **at
         the moment of the utterance**, exactly mirroring `perception.source.
         OwnshipState`'s own fields and sign convention -- positive
         `ownship_pitch_deg` is nose up, positive `ownship_bank_deg` is right
@@ -357,14 +348,13 @@ class BeliefTruthLogWriter:
         "was the mask verdict right" question reconstructible from the log
         rather than merely asserted.
 
-        Rows carry `kind` so a reader can tell them apart. Belief-truth rows
-        written before this existed have no `kind` field, so **treat a
-        missing `kind` as `"belief_truth"`** rather than skipping the row --
-        there are already such files on the user's disk.
+        Rows carry `kind` so a reader can tell them apart. Older
+        belief-truth logs have rows with no `kind` field, so **treat a
+        missing `kind` as `"belief_truth"`** rather than skipping the row.
 
         `attack_run_target_contact_id`/`attack_run_tier`/`attack_run_
-        azimuth_deg`/`attack_run_elevation_deg` (`plans/attack-run/
-        plan.md` Stage 5) carry one attack-run guidance utterance's own
+        azimuth_deg`/`attack_run_elevation_deg` carry one attack-run
+        guidance utterance's own
         context -- the target, which tier produced it, and the current
         axis errors -- so a sortie can be triaged from this log instead of
         recalled. **These are `belief.attack_run._tier1_alignment`'s own
@@ -376,8 +366,8 @@ class BeliefTruthLogWriter:
         That is also why no mask-verdict field is recorded here: computing
         one from these axis values would answer a question about a
         different rotation than the one that actually ran during
-        perception, which risks looking like an answer while being wrong
-        in exactly the way this investigation is trying to rule out. `None`
+        perception, which risks looking like an answer while being wrong.
+        `None`
         (the default, every row that is not attack-run guidance, or where
         ownship state was unavailable) omits the corresponding field, the
         same absent-not-null convention `gaze_label`/`gaze_center_deg`/
@@ -385,14 +375,14 @@ class BeliefTruthLogWriter:
         never "zero".
 
         `correlation_id`/`push_sent_wall`/`push_acked_wall`/`push_duration_s`
-        (`plans/voice-latency-instrumentation/plan.md` Stage 3) join this
+        join this
         row to the rest of one utterance's timeline across every process it
         crosses (`tools/join_voice_latency.py`). `push_sent_wall`/
         `push_acked_wall` are ordinary wall-clock, recorded for ordering/
         context only -- `_print`'s own `time.monotonic()` bracket around
         the `push_speech` call is what makes `push_duration_s` the
-        trustworthy number (see that method's docstring and the plan's
-        "What the investigation found" on cross-machine clocks). `None`
+        trustworthy number (wall clocks differ across machines; see that
+        method's docstring). `None`
         for every line that was never pushed to `speech_client` at all
         (`silenced`, or no `speech_client` configured)."""
         row: dict[str, object] = {
@@ -459,24 +449,22 @@ class BeliefTruthLogWriter:
         records`** -- see module docstring; the poll loop owns that, once
         every reader of this poll's collector has had its turn.
 
-        `attack_run_target_contact_id` (`plans/attack-run-sortie-fixes/
-        plan.md` BL-B70 §9) is the caller's (`body.py`'s poll loop,
+        `attack_run_target_contact_id` is the caller's (`body.py`'s poll loop,
         reading `ConsolePerceptionRunner.attack_run_state.last_contact_id`)
         own knowledge of which contact an active attack run is guiding
         on -- this module computes nothing about *which* contact matters,
         it only measures the one it is told about. When supplied, writes
         one extra `kind: "attack_run_los_tripwire"` row per poll
         (`_write_attack_run_tripwire`) -- a measurement, not an invariant
-        assertion (the plan's own reasoning: an unenforced guarantee
-        declared in one stage and never checked in the next is exactly
-        `BL-B64`'s field-of-regard finding's shape)."""
+        assertion: a guarantee declared but never checked is exactly what
+        this row exists to measure."""
         if self._disabled:
             return
         contacts_by_id = {contact.id: contact for contact in store.contacts}
         obs_to_contact_id = observation_id_to_contact_id(store)
         observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
 
-        # `BL-B76`'s object-permanence cache (see `_write_attack_run_
+        # The object-permanence cache (see `_write_attack_run_
         # tripwire`'s own docstring) is kept warm every poll, regardless of
         # whether a run is active -- a run that starts targeting a contact
         # that was already being observed should not have to wait for its
@@ -549,20 +537,17 @@ class BeliefTruthLogWriter:
         now_sim: float,
     ) -> None:
         """One `kind: "attack_run_los_tripwire"` row per poll, for the one
-        contact an active attack run is guiding on -- `plans/
-        attack-run-sortie-fixes/plan.md` BL-B70 §9's own measurement,
-        widened by `BL-B76` Step 1 to distinguish *why* there was no fresh
-        observation this poll, not only whether there was one.
+        contact an active attack run is guiding on -- it distinguishes
+        *why* there was no fresh observation this poll, not only whether
+        there was one.
 
-        **Three outcomes, not two.** The original (`present_in_snapshot`
-        alone) could not tell "rejected at gate 4, blocked" apart from
-        "never evaluated this poll" -- both read as `False`. `outcome` now
-        names which of the three actually happened:
+        **Three outcomes, not two.** A bare "present" flag cannot tell
+        "rejected at gate 4, blocked" apart from "never evaluated this
+        poll". `outcome` names which of the three actually happened:
 
         - `"admitted"` -- the target's candidate cleared every gate this
-          poll (the original, only, case `present_in_snapshot=True` used
-          to mean). `join_skew_s`/`live_los_clear` are the live-LOS join's
-          own fields, as before.
+          poll. `join_skew_s`/`live_los_clear` are the live-LOS join's
+          own fields.
         - `"rejected"` -- the target's candidate was evaluated this poll
           and a gate rejected it; `gate_outcome` names which one
           (`GateOutcome.value`: `"terrain_los"`, `"range_or_size"`,
@@ -573,12 +558,10 @@ class BeliefTruthLogWriter:
           (`perception.detection_trace.DetectionTraceCollector`) runs
           upstream of the gate chain, so it is set on a rejected row exactly
           as it would be on an admitted one; this `False`-vs-`None` split
-          is the whole point of this change (direction, 2026-10-16: *"Before
-          acting on LOS none, we should know how often that happens ...
-          log it and then ignore in cockpit behaviour."*).
+          is the point: measure how often LOS is unknown before acting on
+          it (user's rule: log it, do not act on it in cockpit behaviour).
         - `"absent"` -- the target was not evaluated by `check_visibility`
-          at all this poll (outside the pushed wedge, F5's own residual
-          cause, or gated out even earlier by gaze/player-bubble in a way
+          at all this poll (outside the pushed wedge, or gated out even earlier by gaze/player-bubble in a way
           this module cannot further distinguish without a second join).
 
         **The join for `"rejected"`, and why it is sound enough to ship.**
@@ -619,13 +602,10 @@ class BeliefTruthLogWriter:
         `"rejected"` rate with that in mind; it is an upper bound, not an
         exact count.
 
-        `present_in_snapshot` is kept for backward compatibility and is now
-        `outcome != "absent"` -- **its meaning has widened**: it used to be
-        `True` only for `"admitted"`, and is now also `True` for
-        `"rejected"`. `plans/`, the `sortie-log-triage` skill, and anything
-        else reading this field for "was this an admission" rather than
-        "was the target evaluated at all" should be checked against the new
-        `outcome` field instead."""
+        `present_in_snapshot` is kept for backward compatibility and is
+        `outcome != "absent"` -- `True` for `"admitted"` and `"rejected"`
+        alike. A reader asking "was this an admission" must read `outcome`,
+        not this field."""
         t_sim: float | None = None
         outcome = "absent"
         gate_outcome: str | None = None
@@ -737,8 +717,8 @@ class BeliefTruthLogWriter:
         self._polls_since_flush = 0
 
     def close(self) -> None:
-        """Flush and close, never raising -- the same `BL-11` Stage 5
-        reasoning as `detection_trace_writer.DetectionTraceWriter.close`:
+        """Flush and close, never raising -- the same reasoning as
+        `detection_trace_writer.DetectionTraceWriter.close`:
         `flush` early-returns once disabled, so unwritable buffered data
         comes out of `close()`, which the poll loop calls from a `finally:`
         block."""
@@ -748,9 +728,9 @@ class BeliefTruthLogWriter:
 
     def _fail(self, exc: OSError) -> None:
         """Report one write failure, then stop writing for the rest of the
-        run -- `BL-11` Stage 5, the same policy and the same reasoning as
+        run -- the same policy and the same reasoning as
         `detection_trace_writer.DetectionTraceWriter._fail`: a full disk
-        mid-flight was previously swallowed by the poll loop's own broad
+        mid-flight would otherwise be swallowed by the poll loop's own broad
         `except Exception`, one traceback per poll, with nothing saying the
         log had stopped being useful. Only this writer stops; perception,
         belief and speech are untouched.

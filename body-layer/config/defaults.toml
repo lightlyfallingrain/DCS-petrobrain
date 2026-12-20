@@ -15,32 +15,32 @@
 # source: belief/ai_pilot_wheel.py:AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M
 AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M = 700.0
 
-# "Good enough" tolerance this module declares to mirror the *takeover-correction* loop's own closed-loop release point ("the read current altitude equals the AI's held altitude") -- a plain Lua local (`AI_PILOT_ALT_TOLERANCE_M`, `Export.lua`, renamed from `AI_PILOT_NUDGE_EPSILON_M` by the "Revised 2026-11-16" takeover revision) -- because the Architecture decision keeps all per-frame press timing in Lua.
+# "Good enough" tolerance this module declares to mirror the *takeover-correction* loop's own closed-loop release point ("the read current altitude equals the AI's held altitude") -- a plain Lua local (`AI_PILOT_ALT_TOLERANCE_M`, `Export.lua`) -- all per-frame press timing lives in Lua.
 # status: agreed-guess | range: 1.0 .. 200.0
 # source: belief/ai_pilot_wheel.py:AI_PILOT_ALTITUDE_TOLERANCE_M
 AI_PILOT_ALTITUDE_TOLERANCE_M = 20.0
 
-# The rotation fairness budget (plan, "AiPilotWheelGoal -- the new co-moving state, and the rotation rule"): when more than one of heading/altitude/speed is outstanding, `decide_ai_pilot_wheel` demotes the active parameter and promotes the next one after this many seconds, so every outstanding goal starts moving early rather than waiting for strict FIFO-to-completion.
+# The rotation fairness budget: when more than one of heading/altitude/speed is outstanding, `decide_ai_pilot_wheel` demotes the active parameter and promotes the next one after this many seconds, so every outstanding goal starts moving early rather than waiting for strict FIFO-to-completion (user's rule: "can rotate between goals... queued or interleaved").
 # status: judgement | range: 0.5 .. 30.0
 # source: belief/ai_pilot_wheel.py:AI_PILOT_GOAL_SLICE_S
 AI_PILOT_GOAL_SLICE_S = 3.0
 
-# Declared to mirror the same judgement call as mode 1's own D-c default (`plans/flight-control/plan.md`, "Series -- unparked mode"), not re-litigated here.
+# Declared to mirror the same judgement call as mode 1's own heading band default.
 # status: judgement | range: 1.0 .. 30.0
 # source: belief/ai_pilot_wheel.py:AI_PILOT_HEADING_TOLERANCE_DEG
 AI_PILOT_HEADING_TOLERANCE_DEG = 5.0
 
-# `plans/flight-control/plan.md`, "Revised 2026-11-18 -- Stages P3+P4 ready to build", "F-P9 / Q-P3-2 -- the AGL floor, answered": the user's own original 40 m figure, now read as a *drop* below the AGL recorded at the moment "align for launch" was spoken, not an absolute floor -- a shot started at 30 m AGL is legal; recovery fires once the aircraft has sunk this far below *that* starting height.
+# The user's 40 m figure, read as a *drop* below the AGL recorded at the moment "align for launch" was spoken, not an absolute floor -- a shot started at 30 m AGL is legal; recovery fires once the aircraft has sunk this far below *that* starting height.
 # status: agreed-guess | range: 5.0 .. 200.0
 # source: belief/ai_pilot_wheel.py:AI_PILOT_RECOVER_AGL_DROP_M
 AI_PILOT_RECOVER_AGL_DROP_M = 40.0
 
-# Same plan section, Q5 -- an absolute IAS ceiling (there is no "starting IAS" to measure a drop against; an overspeed is an overspeed wherever the dive started), unchanged from the original plan's own figure.
+# An absolute IAS ceiling (there is no "starting IAS" to measure a drop against; an overspeed is an overspeed wherever the dive started).
 # status: agreed-guess | range: 100.0 .. 400.0
 # source: belief/ai_pilot_wheel.py:AI_PILOT_RECOVER_IAS_CEILING_KMH
 AI_PILOT_RECOVER_IAS_CEILING_KMH = 280.0
 
-# The wheel's own discrete speed steps, km/h IAS -- corrected from the original table's `(0, 60, 120, 160, 200, 250)`: Stage P0's re-fly measured `120 -> 150 -> 200 -> 250 -> MAX`, not 160. The low end (0/60) stays the user's own unmeasured figures (flagged in the plan's Risks section).
+# The wheel's own discrete speed steps, km/h IAS -- measured `120 -> 150 -> 200 -> 250 -> MAX`.
 # status: agreed-guess
 # source: belief/ai_pilot_wheel.py:AI_PILOT_SPEED_STEPS_KMH
 AI_PILOT_SPEED_STEPS_KMH = [0, 60, 120, 150, 200, 250]
@@ -93,7 +93,7 @@ ALTIMETER_QNH_TOLERANCE_MMHG = 0.3
 IFF_AREA_BORDER_SPEAK_M = 2000.0
 
 [belief.association_over_time]
-# How fast an unobserved-moving contact's position uncertainty grows, metres/second, when `Contact.motion` is `"stopped"` or `None` ("never observed moving") -- user direction, 2026-10-30 (explore-notes.md, "E5 fold on a closing run"): "not observed moving -> not expected to move -> tiny growth".
+# How fast an unobserved-moving contact's position uncertainty grows, metres/second, when `Contact.motion` is `"stopped"` or `None` ("never observed moving") -- user's rule: not observed moving -> not expected to move -> tiny growth.
 # status: judgement | range: 0.0 .. 1.0
 # source: belief/association_over_time.py:UNOBSERVED_MOTION_GROWTH_RATE_MPS
 UNOBSERVED_MOTION_GROWTH_RATE_MPS = 0.3
@@ -135,7 +135,7 @@ SHTURM_MAX_RANGE_M = 5000.0
 SHTURM_SPEED_MPS = 345.0
 
 [belief.attack_run]
-# `ATTACK_RUN_ELEVATION_GATE_DEG` (10.0): deliberately wide (§11: "it's there to make me aim at the correct unit, not wrong one"), so a lofted nose stays inside it.
+# `ATTACK_RUN_ELEVATION_GATE_DEG` (10.0): deliberately wide (user's rule: "it's there to make me aim at the correct unit, not wrong one"), so a lofted nose stays inside it.
 # status: agreed-guess | range: 1.0 .. 45.0
 # source: belief/attack_run.py:ATTACK_RUN_ELEVATION_GATE_DEG
 ATTACK_RUN_ELEVATION_GATE_DEG = 10.0
@@ -145,7 +145,7 @@ ATTACK_RUN_ELEVATION_GATE_DEG = 10.0
 # source: belief/attack_run.py:ATTACK_RUN_LINED_UP_AZIMUTH_DEG
 ATTACK_RUN_LINED_UP_AZIMUTH_DEG = 5.0
 
-# How stale a relative observation may be and still be trusted for tier 1 (Decision 16) -- two polls at the crew loop's `_DEFAULT_POLL_INTERVAL_S` (1.0 s), so a single missed poll does not immediately drop to silence.
+# How stale a relative observation may be and still be trusted for tier 1 -- two polls at the crew loop's `_DEFAULT_POLL_INTERVAL_S` (1.0 s), so a single missed poll does not immediately drop to silence.
 # status: judgement | range: 0.5 .. 10.0
 # source: belief/attack_run.py:ATTACK_RUN_RELATIVE_MAX_AGE_S
 ATTACK_RUN_RELATIVE_MAX_AGE_S = 2.0
@@ -156,7 +156,7 @@ ATTACK_RUN_RELATIVE_MAX_AGE_S = 2.0
 SEEN_AIM_HEIGHT_OFFSET_M = 1.2
 
 [belief.briefing]
-# How long body-layer waits, from the moment a mission key enters `"lookup"` or `"running"`, for the MI service to answer at all, before giving up and speaking "Unable briefing." (cold starts only -- plan's "Constants checked" section).
+# How long body-layer waits, from the moment a mission key enters `"lookup"` or `"running"`, for the MI service to answer at all, before giving up and speaking "Unable briefing." (cold starts only).
 # status: judgement | range: 5.0 .. 300.0
 # source: belief/briefing.py:MI_UNREACHABLE_GIVE_UP_S
 MI_UNREACHABLE_GIVE_UP_S = 30.0
@@ -173,7 +173,7 @@ INTER_UTTERANCE_GAP_S = 0.75
 SPEECH_RATE_WPS = 2.5
 
 [belief.crew_console]
-# `plans/brain-tool-calls/plan.md` D9/D5 -- the tool loop's own round cap, declared now alongside the turn-budget constants it is bounded by though nothing calls it until Stage 2 builds that loop.
+# The tool loop's own round cap.
 # status: agreed-guess | range: 1.0 .. 8.0
 # source: belief/crew_console.py:BRAIN_MAX_TOOL_ROUNDS
 BRAIN_MAX_TOOL_ROUNDS = 4
@@ -188,12 +188,12 @@ BRAIN_REPLY_MAX_AGE_S = 20.0
 # source: belief/crew_console.py:ON_GROUND_AGL_THRESHOLD_M
 ON_GROUND_AGL_THRESHOLD_M = 10.0
 
-# `[[BL-17]]` D16/U20 -- how long Petrovich holds an understood but not yet actionable rule command, such as a flight command caught by the takeover-settle window, before giving up and speaking "unable" instead of flying it once ready.
+# How long Petrovich holds an understood but not yet actionable rule command, such as a flight command caught by the takeover-settle window, before giving up and speaking "unable" instead of flying it once ready.
 # status: agreed-guess | range: 1.0 .. 15.0
 # source: belief/crew_console.py:RULE_GATE_HOLD_TIMEOUT_S
 RULE_GATE_HOLD_TIMEOUT_S = 5.0
 
-# `plans/brain-layer/plan.md` D8 -- how long an outstanding brain turn waits for a reply before Petrovich speaks "stand by" once, purely deterministically (no model involvement).
+# How long an outstanding brain turn waits for a reply before Petrovich speaks "stand by" once, purely deterministically (no model involvement).
 # status: agreed-guess | range: 0.5 .. 10.0
 # source: belief/crew_console.py:STAND_BY_AFTER_S
 STAND_BY_AFTER_S = 2.0
@@ -204,7 +204,7 @@ STAND_BY_AFTER_S = 2.0
 # source: belief/decay.py:IDENTITY_HALF_LIFE_S
 IDENTITY_HALF_LIFE_S = 600.0
 
-# `[[BL-B112]]` (explore-notes.md, user, 2026-11-12): *"use 'last I saw' if it is a mobile unit. Use when location inaccuracy grows to >= 0.5 km."* How far a contact could plausibly have moved since it was last seen (`distance_since_last_seen_m` below) before `certainty_of` hedges it as "estimated" rather than stating it as "tracked" fact -- the user gave this figure directly, 0.5 km, so it is not independently derived.
+# How far a contact could plausibly have moved since it was last seen (`distance_since_last_seen_m` below) before `certainty_of` hedges it as "estimated" ("last I saw") rather than stating it as "tracked" fact -- user's rule, 0.5 km for a mobile unit, not independently derived.
 # status: agreed-guess | range: 100.0 .. 2000.0
 # source: belief/decay.py:LAST_I_SAW_GROWTH_THRESHOLD_M
 LAST_I_SAW_GROWTH_THRESHOLD_M = 500.0
@@ -220,40 +220,40 @@ LOST_THRESHOLD_S = 120.0
 POSITION_HALF_LIFE_S = 30.0
 
 [belief.effector_engine]
-# How long a run waits, per snapshot (Stage 4: once at run start, once again after each wait row), for `client.read_args` to succeed before giving up on the readback ever arriving and treating every arg as unknown -- long enough to survive a brief collector/Export.lua gap, short enough that a genuinely-down aircraft layer does not stall a sequence indefinitely.
+# How long a run waits, per snapshot (once at run start, once again after each wait row), for `client.read_args` to succeed before giving up on the readback ever arriving and treating every arg as unknown -- long enough to survive a brief collector/Export.lua gap, short enough that a genuinely-down aircraft layer does not stall a sequence indefinitely.
 # status: derived | range: 1.0 .. 30.0
 # source: belief/effector_engine.py:EFFECTOR_CONDITION_READBACK_WAIT_S
 EFFECTOR_CONDITION_READBACK_WAIT_S = 5.0
 
-# Minimum seconds between successive writes *within one trigger's own* sequence -- renamed from `belief.sight_effector.GUIDANCE_UNIT_SWITCH_DELAY_S` (D10); same value, same reasoning (the measured ~3-frame/~0.1s DCS switch-animation ramp plus margin).
+# Minimum seconds between successive writes *within one trigger's own* sequence (the measured ~3-frame/~0.1s DCS switch-animation ramp plus margin).
 # status: derived | range: 0.5 .. 5.0
 # source: belief/effector_engine.py:EFFECTOR_SEQUENCE_STEP_DELAY_S
 EFFECTOR_SEQUENCE_STEP_DELAY_S = 1.0
 
 [belief.enrichment]
-# `landmark-words-no-names` (F7 settled, `docs/acceptance/2026-10-20-sortie-feedback.md`): the area, in m^2, below which a subtype-less/`"built_up"` settlement polygon reads as "a village" rather than "a town" in speech -- the only size evidence available when `world-model`'s `SettlementInfo.subtype` isn't one of the named `city`/`town`/`village` place values.
+# The area, in m^2, below which a subtype-less/`"built_up"` settlement polygon reads as "a village" rather than "a town" in speech -- the only size evidence available when `world-model`'s `SettlementInfo.subtype` isn't one of the named `city`/`town`/`village` place values.
 # status: judgement | range: 100000.0 .. 5000000.0
 # source: belief/enrichment.py:BUILT_UP_VILLAGE_MAX_AREA_M2
 BUILT_UP_VILLAGE_MAX_AREA_M2 = 1000000.0
 
 [belief.expected_area]
-# `plans/expected-area-look/plan.md` Stage 3b -- "same" requires the count-interval midpoints of A (before the hold) and B not to differ by more than this ratio, the larger over the smaller.
+# "Same" requires the count-interval midpoints of A (before the hold) and B not to differ by more than this ratio, the larger over the smaller.
 # status: judgement | range: 1.2 .. 5.0
 # source: belief/expected_area.py:COMPOSITION_MATCH_RATIO
 COMPOSITION_MATCH_RATIO = 2.0
 
-# `plans/expected-area-look/plan.md` Stage 2 -- how wide A's believed area (its growth-inflated covariance, the same formula the gate's own `_contact_covariance` already uses) may be, in half-degrees from the observer, and still fit inside one binocular sweep.
+# How wide A's believed area (its growth-inflated covariance, the same formula the gate's own `_contact_covariance` already uses) may be, in half-degrees from the observer, and still fit inside one binocular sweep.
 # status: judgement | range: 4.25 .. 30.0
 # source: belief/expected_area.py:EXPECTED_AREA_MAX_HALF_WIDTH_DEG
 EXPECTED_AREA_MAX_HALF_WIDTH_DEG = 15.0
 
 [belief.flight_authority]
-# How old a `flight` request may be when `Export.lua` applies it (BL-16 Stage 3, `plans/flight-desired-state/plan.md`, section 3a) -- must stay at least one body-layer poll plus `Export.lua`'s own push cadence below `belief.flight_control.HANDOVER_ACK_TIMEOUT_S`, which bounds the whole round trip this deadline is the Lua-side half of (`test_handover_ack_timeout_exceeds_accept_window_with_margin` pins `HANDOVER_ACK_TIMEOUT_S >= FLIGHT_REQUEST_ACCEPT_WINDOW_S + 1.0 +0.2`).
+# How old a `flight` request may be when `Export.lua` applies it -- must stay at least one body-layer poll plus `Export.lua`'s own push cadence below `belief.flight_control.HANDOVER_ACK_TIMEOUT_S`, which bounds the whole round trip this deadline is the Lua-side half of (`test_handover_ack_timeout_exceeds_accept_window_with_margin` pins `HANDOVER_ACK_TIMEOUT_S >= FLIGHT_REQUEST_ACCEPT_WINDOW_S + 1.0 +0.2`).
 # status: judgement | range: 0.5 .. 10.0
 # source: belief/flight_authority.py:FLIGHT_REQUEST_ACCEPT_WINDOW_S
 FLIGHT_REQUEST_ACCEPT_WINDOW_S = 1.5
 
-# Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`, defect 3), **lowered 80.0 -> 25.0 on review** (review-2026-11-29.md required fix 1; user, verbatim, mid-review: "'Unable to maintain hover', Silent above 80 km/h -> make it silent above 25 km/h"): the ground speed above which `decide_pedal_binding_speech` stays silent on a `pedal_binding` rising edge -- the sortie spoke "Unable to maintain hover." twice at ~188 km/h cruise, a regime the low-speed yaw authority amendment was never meant to run in (user: "3 - nothing" when asked what Petrovich should say at the pedal stop at cruise).
+# The ground speed above which `decide_pedal_binding_speech` says the short wording rather than "Unable to maintain hover." on a `pedal_binding` rising edge (user's rule: "unable to maintain hover" only below 25 km/h).
 # status: judgement | range: 20.0 .. 150.0
 # source: belief/flight_authority.py:PEDAL_BINDING_SPEECH_MAX_KMH
 PEDAL_BINDING_SPEECH_MAX_KMH = 25.0
@@ -264,22 +264,22 @@ PEDAL_BINDING_SPEECH_MAX_KMH = 25.0
 TAKE_OVER_CAP_SAID_KMH = 5.0
 
 [belief.flight_control]
-# A9's tolerance band for the altitude channel, as a fraction of the commanded altitude -- see `ALT_BAND_MIN_M` for the floor that applies alongside it at low altitude.
+# Tolerance band for the altitude channel, as a fraction of the commanded altitude -- see `ALT_BAND_MIN_M` for the floor that applies alongside it at low altitude.
 # status: judgement
 # source: belief/flight_control.py:ALT_BAND_FRAC
 ALT_BAND_FRAC = 0.1
 
-# The floor `ALT_BAND_FRAC` is clamped above, so a low-altitude hold is not held to an unrealistically tight absolute band (the plan's own example: "so 50 m AGL is not held to ±5 m" -- 10 m clears that bar, 5 m would not).
+# The floor `ALT_BAND_FRAC` is clamped above, so a low-altitude hold is not held to an unrealistically tight absolute band (50 m AGL is not held to ±5 m -- 10 m clears that bar, 5 m would not).
 # status: judgement | range: 1.0 .. 50.0
 # source: belief/flight_control.py:ALT_BAND_MIN_M
 ALT_BAND_MIN_M = 10.0
 
-# U10's lease: Lua takes at an unpark only if body-layer has re-sent `arm` within this many seconds (a safety margin; keep it at or below 10 s, the ceiling `Export.lua` and the HTTP layer also enforce, or the whole flight-control message is rejected at the wire).
+# The lease: Lua takes at an unpark only if body-layer has re-sent `arm` within this many seconds (a safety margin; keep it at or below 10 s, the ceiling `Export.lua` and the HTTP layer also enforce, or the whole flight-control message is rejected at the wire).
 # status: judgement | range: 0.5 .. 10.0
 # source: belief/flight_control.py:ARM_LEASE_S
 ARM_LEASE_S = 3.0
 
-# The one effective floor mode 1 holds above bare ground, lowered only by an AGL height the pilot explicitly commanded (the AGL goal itself, when it is lower -- `Export.lua`'s own `flight_control.lua`) -- `plans/flight-lift-vector/plan.md`'s "M3 amendment", section A.
+# The one effective floor mode 1 holds above bare ground, lowered only by an AGL height the pilot explicitly commanded (the AGL goal itself, when it is lower -- `Export.lua`'s own `flight_control.lua`).
 # status: agreed-guess | range: 0.0 .. 500.0
 # source: belief/flight_control.py:FLOOR_AGL_M
 FLOOR_AGL_M = 50.0
@@ -289,7 +289,7 @@ FLOOR_AGL_M = 50.0
 # source: belief/flight_control.py:HANDOVER_ACK_TIMEOUT_S
 HANDOVER_ACK_TIMEOUT_S = 3.0
 
-# No natural "10%" reading for a heading (D-c) -- 5° is the plan's own recommended default.
+# No natural "10%" reading for a heading -- 5° is a judgement default.
 # status: judgement | range: 1.0 .. 30.0
 # source: belief/flight_control.py:HEADING_BAND_DEG
 HEADING_BAND_DEG = 5.0
@@ -299,42 +299,42 @@ HEADING_BAND_DEG = 5.0
 # source: belief/flight_control.py:MAX_IAS_KMH
 MAX_IAS_KMH = 280.0
 
-# M2's own bank for a commanded continuous turn ("turn left/right") and for the heading channel's own rate-limit while converging to a spoken heading -- `Export.lua`'s `law_turn_rate_at_bank(this, V_t)` is the turn rate either channel's shaper rate-limits to.
+# The bank for a commanded continuous turn ("turn left/right") and for the heading channel's own rate-limit while converging to a spoken heading -- `Export.lua`'s `law_turn_rate_at_bank(this, V_t)` is the turn rate either channel's shaper rate-limits to.
 # status: judgement | range: 5.0 .. 45.0
 # source: belief/flight_control.py:MAX_TURN_BANK_DEG
 MAX_TURN_BANK_DEG = 20.0
 
-# Decision 30 -- at or above this IAS, the same collective-rate guard caps a further increase, to stay clear of retreating blade stall.
+# At or above this IAS, the same collective-rate guard caps a further increase, to stay clear of retreating blade stall.
 # status: derived | range: 100.0 .. 400.0
 # source: belief/flight_control.py:RETREATING_BLADE_STALL_IAS_KMH
 RETREATING_BLADE_STALL_IAS_KMH = 335.0
 
-# A9's tolerance band for the speed channel: what "good enough" means as a fraction of the commanded IAS, used by `Export.lua` only for the status feed's `in_band_speed` and (M4) the settle test before a Trimmer press -- never a deadband (Decision 18).
+# Tolerance band for the speed channel: what "good enough" means as a fraction of the commanded IAS, used by `Export.lua` only for the status feed's `in_band_speed` and the settle test before a Trimmer press -- never a deadband.
 # status: judgement
 # source: belief/flight_control.py:SPEED_BAND_FRAC
 SPEED_BAND_FRAC = 0.1
 
-# "Slow down"/"speed up"'s own step size -- judgement call; mode 2's wheel step is ~50 km/h, this is the one the plan's own "Behaviour constants" table flags to revisit after Flight M-A.
+# "Slow down"/"speed up"'s own step size -- judgement call; mode 2's wheel step is ~50 km/h.
 # status: judgement | range: 1.0 .. 100.0
 # source: belief/flight_control.py:SPEED_STEP_KMH
 SPEED_STEP_KMH = 20.0
 
-# At takeover, |bank| under this holds heading; at or above it, the turn in progress continues (Decision 1 REVISED/24, user A2: "heading. Let's say <5 deg bank gets level flight").
+# At takeover, |bank| under this holds heading; at or above it, the turn in progress continues (user's rule: "<5 deg bank gets level flight").
 # status: agreed-guess | range: 0.0 .. 45.0
 # source: belief/flight_control.py:TAKEOVER_LEVEL_BANK_DEG
 TAKEOVER_LEVEL_BANK_DEG = 5.0
 
-# A9's tolerance band for the turn-rate channel, as a fraction of the commanded turn rate.
+# Tolerance band for the turn-rate channel, as a fraction of the commanded turn rate.
 # status: judgement
 # source: belief/flight_control.py:TURN_RATE_BAND_FRAC
 TURN_RATE_BAND_FRAC = 0.1
 
-# Decision 31 -- below this IAS, vortex ring state risk caps the descent rate (every mode-1 state, not only a break).
+# Below this IAS, vortex ring state risk caps the descent rate (every mode-1 state, not only a break).
 # status: agreed-guess | range: 20.0 .. 100.0
 # source: belief/flight_control.py:VRS_IAS_THRESHOLD_KMH
 VRS_IAS_THRESHOLD_KMH = 50.0
 
-# Decision 31's own descent-rate ceiling below `VRS_IAS_THRESHOLD_KMH`.
+# The descent-rate ceiling below `VRS_IAS_THRESHOLD_KMH`.
 # status: agreed-guess | range: 1.0 .. 10.0
 # source: belief/flight_control.py:VRS_MAX_DESCENT_MPS
 VRS_MAX_DESCENT_MPS = 4.0
@@ -355,7 +355,7 @@ IFF_BRIEFED_POSITION_MATCH_M = 1000.0
 # source: belief/iff.py:IFF_MOVEMENT_DEEPER_MAX_ANGLE_DEG
 IFF_MOVEMENT_DEEPER_MAX_ANGLE_DEG = 60.0
 
-# How near the front a moving armoured group must be for its direction to hint at its side -- farther than this its movement says nothing.
+# How near the front a moving armoured group must be for its direction to hint at its side -- farther than this its movement says nothing (user's rule: near the front, which way units move); 10 km is a stated first cut.
 # status: judgement | range: 2000.0 .. 30000.0
 # source: belief/iff.py:IFF_MOVEMENT_FRONT_BAND_M
 IFF_MOVEMENT_FRONT_BAND_M = 10000.0
@@ -366,43 +366,43 @@ IFF_MOVEMENT_FRONT_BAND_M = 10000.0
 IFF_MOVEMENT_MIN_HEADING_CONFIDENCE = 0.7
 
 [belief.mark_flight]
-# D8 -- the closest-point-of-approach range (metres) below which the overflight is declared even if range is technically still falling (a mark passed very close abeam) -- the other declaration condition is range starting to *increase* (the pass has already happened).
+# The closest-point-of-approach range (metres) below which the overflight is declared even if range is technically still falling (a mark passed very close abeam) -- the other declaration condition is range starting to *increase* (the pass has already happened).
 # status: agreed-guess | range: 10.0 .. 1000.0
 # source: belief/mark_flight.py:MARK_FLIGHT_CPA_THRESHOLD_M
 MARK_FLIGHT_CPA_THRESHOLD_M = 100.0
 
-# D8 -- a mark-flight heading is re-issued only once the live bearing has drifted this far past the last one actually sent, so the AI- wheel's own physical-knob convergence (mode 2) and mode 1's own axes goal are not re-targeted every poll before either has settled ("Sane values, always": a goal that never stops moving is not a sane one).
+# A mark-flight heading is re-issued only once the live bearing has drifted this far past the last one actually sent, so the AI- wheel's own physical-knob convergence (mode 2) and mode 1's own axes goal are not re-targeted every poll before either has settled ("Sane values, always": a goal that never stops moving is not a sane one).
 # status: agreed-guess | range: 1.0 .. 30.0
 # source: belief/mark_flight.py:MARK_FLIGHT_HEADING_DEADBAND_DEG
 MARK_FLIGHT_HEADING_DEADBAND_DEG = 5.0
 
 [belief.optic_policy]
-# `plans/expected-area-check/plan.md` Stage 1, "Priority 4" -- how much a binocular look must be expected to tighten the range of a contact the pilot asked to watch, in metres, before Petrovich raises binoculars just for its position.
+# How much a binocular look must be expected to tighten the range of a contact the pilot asked to watch, in metres, before Petrovich raises binoculars just for its position.
 # status: judgement | range: 5.0 .. 500.0
 # source: belief/optic_policy.py:EXACT_LOCATION_MIN_GAIN_M
 EXACT_LOCATION_MIN_GAIN_M = 25.0
 
-# `plans/expected-area-check/plan.md` (`BL-B110`) Stage 1, "Selectivity" -- `GLASSING`'s own analogue of `SIGHT_STALL_COOLDOWN_S` above, same mechanism (`is_worth_a_look`'s `stall_cooldown_s` branch), not the same number: how long binoculars leave a contact alone after a look at it taught nothing (its classification level unchanged since the last committed attempt), unless the aircraft has closed on it since (`RETRY_RANGE_FRACTION`, untouched either way).
+# `GLASSING`'s own analogue of `SIGHT_STALL_COOLDOWN_S` above, same mechanism (`is_worth_a_look`'s `stall_cooldown_s` branch), not the same number: how long binoculars leave a contact alone after a look at it taught nothing (its classification level unchanged since the last committed attempt), unless the aircraft has closed on it since (`RETRY_RANGE_FRACTION`, untouched either way).
 # status: judgement | range: 60.0 .. 600.0
 # source: belief/optic_policy.py:GLASS_STALL_COOLDOWN_S
 GLASS_STALL_COOLDOWN_S = 180.0
 
-# BL-B71's de-escalation-only hysteresis band (plan §7's "a ladder that thrashes at the boundary would be worse than one that never de-escalates at all") -- a *fraction* of the lower rung's own presence threshold, not a fixed metre band, because the ladder's rungs are 2.42x apart (`presence_range_mult`), so a fixed band would be enormous at the naked-eye rung and negligible at the sight's, and `GUIDANCE_OPTIC_MIN_INTERVAL_S` must exceed the time this band buys (~10 s of closing at 0.25) or a fly-past re-crosses it early, so the two are retuned together.
+# The guidance ladder's de-escalation-only hysteresis band (a ladder that thrashes at the boundary would be worse than one that never de-escalates at all) -- a *fraction* of the lower rung's own presence threshold, not a fixed metre band, because the ladder's rungs are 2.42x apart (`presence_range_mult`), so a fixed band would be enormous at the naked-eye rung and negligible at the sight's, and `GUIDANCE_OPTIC_MIN_INTERVAL_S` must exceed the time this band buys (~10 s of closing at 0.25) or a fly-past re-crosses it early, so the two are retuned together.
 # status: agreed-guess | range: 0.05 .. 0.9
 # source: belief/optic_policy.py:GUIDANCE_OPTIC_HYSTERESIS_FRACTION
 GUIDANCE_OPTIC_HYSTERESIS_FRACTION = 0.25
 
-# BL-B71 guard 3: the shortest time between two guidance-optic grants, clocked by `OpticState.guidance_optic_since_sim` -- must stay above `HANDS_BUSY_DURATION_S` (tuning it below that makes a grant re-chargeable before the previous charge even finishes) and must also exceed the ~4.5 s a fly-past needs to re-cross `GUIDANCE_OPTIC_HYSTERESIS_FRACTION`'s own band at the worst observed reversal rate (+130 m/s) -- 10.0 s bounds the worst case to one 1 s blind interval per 10 s (10% duty).
+# The shortest time between two guidance-optic grants, clocked by `OpticState.guidance_optic_since_sim` -- must stay above `HANDS_BUSY_DURATION_S` (tuning it below that makes a grant re-chargeable before the previous charge even finishes) and must also exceed the ~4.5 s a fly-past needs to re-cross `GUIDANCE_OPTIC_HYSTERESIS_FRACTION`'s own band at the worst observed reversal rate (+130 m/s) -- 10.0 s bounds the worst case to one 1 s blind interval per 10 s (10% duty).
 # status: agreed-guess | range: 1.0 .. 60.0
 # source: belief/optic_policy.py:GUIDANCE_OPTIC_MIN_INTERVAL_S
 GUIDANCE_OPTIC_MIN_INTERVAL_S = 10.0
 
-# How long the 1 s hand movement of switching the sight on/off, or between its settings, suppresses observation entirely -- direction §6 (`docs/acceptance/2026-10-15-9k113-sight-direction.md`), `plans/9k113-sight/plan.md` Stage 2. Any cockpit action that touches the sight sets `OpticState.hands_busy_until_sim` to `now_sim + this`; while it is set, no optic yields observations at all -- Petrovich's eyes are on the switch, not through any instrument.
+# How long the 1 s hand movement of switching the sight on/off, or between its settings, suppresses observation entirely (`docs/acceptance/2026-10-15-9k113-sight-direction.md`).
 # status: judgement | range: 0.1 .. 5.0
 # source: belief/optic_policy.py:HANDS_BUSY_DURATION_S
 HANDS_BUSY_DURATION_S = 1.0
 
-# A spoken distance narrows the bounded point search to a band this many kilometres either side of the stated range, instead of the wedge's own full near-to-far reach (`plans/9k113-scan-procedure/plan-stage2.md`, "The sweep itself", second bullet).
+# A spoken distance narrows the bounded point search to a band this many kilometres either side of the stated range, instead of the wedge's own full near-to-far reach.
 # status: judgement | range: 0.25 .. 3.0
 # source: belief/optic_policy.py:POINT_DISTANCE_BAND_HALF_KM
 POINT_DISTANCE_BAND_HALF_KM = 1.0
@@ -412,12 +412,12 @@ POINT_DISTANCE_BAND_HALF_KM = 1.0
 # source: belief/optic_policy.py:POINT_READY_TIMEOUT_S
 POINT_READY_TIMEOUT_S = 25.0
 
-# `look <o'clock>`/`look <compass>`'s own bounded search (`plans/9k113-scan-procedure/plan-stage2.md`, "The sweep itself") -- how many complete traversals of the commanded wedge's own step list before reporting "<where> clear" and resuming.
+# `look <o'clock>`/`look <compass>`'s own bounded search -- how many complete traversals of the commanded wedge's own step list before reporting "<where> clear" and resuming.
 # status: judgement | range: 1.0 .. 5.0
 # source: belief/optic_policy.py:POINT_SWEEP_COUNT
 POINT_SWEEP_COUNT = 2
 
-# How long the brief naked-eye glance away from the sight lasts, mirroring `SCAN_CYCLE_PERIOD_S`'s role as the home phase's own dwell boundary -- but here the *interruption's* duration, not the home phase's: direction §9's "inverted dwell shape" (plan §13) swaps which phase is home and which is the bounded break, so the breaks' own timescale inverts with it -- brief here, where `MAX_LOOK_S` (the old break, now unused while OBSERV is on) was the long one.
+# How long the brief naked-eye glance away from the sight lasts, mirroring `SCAN_CYCLE_PERIOD_S`'s role as the home phase's own dwell boundary -- but here the *interruption's* duration, not the home phase's: while OBSERV is on, the sight is home and the naked-eye scan is the bounded break (`OpticState.home_phase`), so the breaks' own timescale inverts with it -- brief here, where `MAX_LOOK_S` (the binocular break, unused while OBSERV is on) is the long one.
 # status: judgement | range: 1.0 .. 15.0
 # source: belief/optic_policy.py:SIGHT_GLANCE_AWAY_S
 SIGHT_GLANCE_AWAY_S = 3.0
@@ -437,12 +437,12 @@ SIGHT_LOCK_SEARCH_STEP_OVERLAP_FRACTION = 0.3
 # source: belief/optic_policy.py:SIGHT_LOCK_SEARCH_STEP_S
 SIGHT_LOCK_SEARCH_STEP_S = 1.5
 
-# The sight's own dwell ceiling, mirroring `MAX_LOOK_S`'s role but much longer -- direction §9 (*"When using 9K113 we typically use it for a longer period of time"*), plan §13. Unlike `MAX_LOOK_S` (which only fires when recognition genuinely is not happening), this is also the *scheduled* break trigger: dwelling at the sight this long, regardless of whether something is still worth looking at, forces a brief naked-eye glance away (`SIGHT_GLANCE_AWAY_S`) before resuming -- direction §9's *"Maybe take eyes off it for a quick glance around and then continue with the sight."* A project modelling choice, tuned from flying like every dwell/scan constant before it.
+# The sight's own dwell ceiling, mirroring `MAX_LOOK_S`'s role but much longer, and also the *scheduled* break trigger: dwelling at the sight this long, regardless of whether something is still worth looking at, forces a brief naked-eye glance away (`SIGHT_GLANCE_AWAY_S`) before resuming.
 # status: judgement | range: 5.0 .. 120.0
 # source: belief/optic_policy.py:SIGHT_MAX_DWELL_S
 SIGHT_MAX_DWELL_S = 30.0
 
-# The sight narrow setting's own presence reach (`2333 * 5.81`, `plans/9k113-sight/plan.md` §17) -- `narrow_far_sweep`'s own far edge, and the whole search cycle's outer limit.
+# The sight narrow setting's own presence reach (`2333 * 5.81`) -- `narrow_far_sweep`'s own far edge, and the whole search cycle's outer limit.
 # status: judgement | range: 8000.0 .. 20000.0
 # source: belief/optic_policy.py:SIGHT_SEARCH_FAR_M
 SIGHT_SEARCH_FAR_M = 13556.0
@@ -452,22 +452,22 @@ SIGHT_SEARCH_FAR_M = 13556.0
 # source: belief/optic_policy.py:SIGHT_SEARCH_NEAR_M
 SIGHT_SEARCH_NEAR_M = 1500.0
 
-# `wide_far`'s own far edge (tune alongside `SIGHT_SEARCH_NEAR_M`, the same residual coupling above), and the boundary at which `narrow_far_sweep` takes over -- "wide's far edge is wide's own useful reach; beyond that only narrow brings information" (the 2026-10-20 F4 follow-up's own principle).
+# `wide_far`'s own far edge (tune alongside `SIGHT_SEARCH_NEAR_M`, the same residual coupling above), and the boundary at which `narrow_far_sweep` takes over -- wide's far edge is wide's own useful reach; beyond that only narrow brings information.
 # status: judgement | range: 4000.0 .. 15000.0
 # source: belief/optic_policy.py:SIGHT_SEARCH_WIDE_FAR_M
 SIGHT_SEARCH_WIDE_FAR_M = 8000.0
 
-# `wide_near`/`wide_far`'s own boundary -- the mock's own placeholder (explore-notes: *"rows and time per pass were not corrected... should be tunable"*), confirmed only as a starting value, not a measurement.
+# `wide_near`/`wide_far`'s own boundary -- a starting value, not a measurement (user's rule: tunable).
 # status: judgement | range: 2000.0 .. 6000.0
 # source: belief/optic_policy.py:SIGHT_SEARCH_WIDE_MID_M
 SIGHT_SEARCH_WIDE_MID_M = 4000.0
 
-# How long a contact must wait, once a sight look at it has ended without advancing its classification tier, before the sight is willing to look at it again -- too low and a stalled contact can still nearly monopolise the sight as before, too high and one stalled for a merely transient reason is abandoned for unreasonably long; the default is about two laps of the search cycle (`BL-B85`).
+# How long a contact must wait, once a sight look at it has ended without advancing its classification tier, before the sight is willing to look at it again -- too low and a stalled contact can still nearly monopolise the sight, too high and one stalled for a merely transient reason is abandoned for unreasonably long; the default is about two laps of the search cycle.
 # status: judgement | range: 30.0 .. 400.0
 # source: belief/optic_policy.py:SIGHT_STALL_COOLDOWN_S
 SIGHT_STALL_COOLDOWN_S = 132.0
 
-# The 9K113's own manoeuvre-tolerance threshold, mirroring `STEADY_RATE_LIMIT_DEG_S`'s role but for a gyro-stabilised sight rather than a pair of hands holding binoculars steady -- direction §8 (*"Gyros are sensitive to violent manouvres and OBSERV must be swithced OFF is pilot manouvres violently"*), plan §13. **Deliberately a separate constant, not a reuse** -- a stabilised sight tolerates far more attitude-rate than an arm does, so the same number here would force OBSERV off during perfectly flyable manoeuvring.
+# The 9K113's own manoeuvre-tolerance threshold, mirroring `STEADY_RATE_LIMIT_DEG_S`'s role but for a gyro-stabilised sight rather than a pair of hands holding binoculars steady (user's rule: the gyros are sensitive to violent manoeuvres, so OBSERV must be switched off when the pilot manoeuvres violently).
 # status: judgement | range: 12.0 .. 90.0
 # source: belief/optic_policy.py:SIGHT_STEADY_RATE_LIMIT_DEG_S
 SIGHT_STEADY_RATE_LIMIT_DEG_S = 30.0
@@ -484,13 +484,13 @@ PTT_FEED_STALE_AFTER_S = 120.0
 PTT_RELEASE_DEBOUNCE_S = 0.1
 
 [belief.referent]
-# How long a mention stays resolvable by a bare/qualified pronoun (Decision 4: "time ok").
+# How long a mention stays resolvable by a bare/qualified pronoun.
 # status: judgement | range: 15.0 .. 180.0
 # source: belief/referent.py:REFERENT_WINDOW_S
 REFERENT_WINDOW_S = 60.0
 
 [belief.sight_head]
-# How long the sight keeps tracking the last *seen* direction after the target drops out of the glass (left the FOV, LOS blocked, a binocular/ unaided poll, hands busy) before falling back to belief's own desired direction -- the plan's "Aim source" selection rule, `held` row.
+# How long the sight keeps tracking the last *seen* direction after the target drops out of the glass (left the FOV, LOS blocked, a binocular/ unaided poll, hands busy) before falling back to belief's own desired direction -- the aim-source rule's `held` row.
 # status: agreed-guess | range: 0.0 .. 10.0
 # source: belief/sight_head.py:SEEN_AIM_HOLD_S
 SEEN_AIM_HOLD_S = 3.0
@@ -528,12 +528,12 @@ TEMPLATE_PICK_TIMEOUT_S = 1.5
 # source: belief/terrain_ahead.py:TERRAIN_HALF_WIDTH_M
 TERRAIN_HALF_WIDTH_M = 200.0
 
-# BL-16 M3, section B (the user's own numbers, *"a rectangular shaped grid: 1 km ahead of aircraft, 200 m to both sides"*) -- how far ahead of the nose the grid reaches.
+# The user's own numbers (a rectangular grid, 1 km ahead of the aircraft, 200 m to both sides) -- how far ahead of the nose the grid reaches.
 # status: agreed-guess | range: 0.0 .. 3000.0
 # source: belief/terrain_ahead.py:TERRAIN_LOOKAHEAD_M
 TERRAIN_LOOKAHEAD_M = 1000.0
 
-# A grid older than this (by the collector's own receive time) is not relayed -- judgement call, "~3 polls past the slowest normal route" (the plan's own reasoning; a ~1 Hz poll and a 1 Hz Hook both feed this one path).
+# A grid older than this (by the collector's own receive time) is not relayed -- judgement call, ~3 polls past the slowest normal route (a ~1 Hz poll and a 1 Hz Hook both feed this one path).
 # status: judgement | range: 1.0 .. 30.0
 # source: belief/terrain_ahead.py:TERRAIN_RELAY_MAX_AGE_S
 TERRAIN_RELAY_MAX_AGE_S = 5.0
@@ -544,7 +544,7 @@ TERRAIN_RELAY_MAX_AGE_S = 5.0
 TERRAIN_STEP_M = 200.0
 
 [belief.tool_api]
-# `plans/brain-tool-calls/plan.md` D5 -- `recall_memory`'s "near a place" filter radius.
+# `recall_memory`'s "near a place" filter radius.
 # status: agreed-guess | range: 500.0 .. 50000.0
 # source: belief/tool_api.py:RECALL_MEMORY_NEAR_RADIUS_M
 RECALL_MEMORY_NEAR_RADIUS_M = 5000.0
@@ -556,17 +556,17 @@ RECALL_MEMORY_NEAR_RADIUS_M = 5000.0
 CLARIFY_WORD_FLOOR = 0.75
 
 [belief.voice_commands]
-# STT confidence at or above which a matched command acts without asking "confirm?", kept above `CONFIRM_FLOOR` and at or below `ACT_FLOOR_CANCEL` (the loader does not check that ordering) -- lowered 0.60 -> 0.45 on 2026-10-31 because the pilot got many "confirm?" requests per mission for commands that were mostly heard right (`docs/acceptance/2026-10-31-sortie-feedback.md`).
+# STT confidence at or above which a matched command acts without asking "confirm?", kept above `CONFIRM_FLOOR` and at or below `ACT_FLOOR_CANCEL` (the loader does not check that ordering) -- below the measured 0.60 because at 0.60 the pilot got many "confirm?" requests per mission for commands that were mostly heard right (`docs/acceptance/2026-10-31-sortie-feedback.md`).
 # status: judgement | range: 0.2 .. 0.95
 # source: belief/voice_commands.py:ACT_FLOOR
 ACT_FLOOR = 0.45
 
-# STT confidence at or above which a state-destroying command (`CANCEL_TOKENS`) acts without asking "confirm?" -- lowered 0.80 -> 0.60 on 2026-10-31 with `ACT_FLOOR`, for the same reason, keeping a margin above it.
+# STT confidence at or above which a state-destroying command (`CANCEL_TOKENS`) acts without asking "confirm?" -- moves with `ACT_FLOOR`, keeping a margin above it.
 # status: judgement | range: 0.2 .. 0.99
 # source: belief/voice_commands.py:ACT_FLOOR_CANCEL
 ACT_FLOOR_CANCEL = 0.6
 
-# STT confidence below which a matched command gets "say again" instead of "confirm?" -- lowered 0.35 -> 0.30 on 2026-10-31 with `ACT_FLOOR`, so the confirm band keeps some width below the lowered act bar.
+# STT confidence below which a matched command gets "say again" instead of "confirm?" -- moves with `ACT_FLOOR`, so the confirm band keeps some width below the act bar.
 # status: judgement | range: 0.0 .. 0.9
 # source: belief/voice_commands.py:CONFIRM_FLOOR
 CONFIRM_FLOOR = 0.3
@@ -588,17 +588,17 @@ REPAIR_HOLD_S = 10.0
 REPAIR_MAX_ASKS = 2
 
 [body]
-# How long body-layer waits, once the aircraft layer's own flight- control/AI-wheel status feed has produced at least one sample this process, for its process-start reset to confirm before giving up on silence and speaking up (BL-16 fail-loud, 2026-11-20, `docs/acceptance/2026-11-20-sortie-feedback.md`): a mismatched deployed `Export.lua`/`Petrobrain/*.lua` (no `reset` op, so the epoch is never echoed) otherwise holds every flight goal/take/break forever with no trace but a DEBUG log line, while voice commands still sound acknowledged.
+# How long body-layer waits, once the aircraft layer's own flight- control/AI-wheel status feed has produced at least one sample this process, for its process-start reset to confirm before giving up on silence and speaking up: a mismatched deployed `Export.lua`/`Petrobrain/*.lua` (no `reset` op, so the epoch is never echoed) otherwise holds every flight goal/take/break forever with no trace but a DEBUG log line, while voice commands still sound acknowledged.
 # status: judgement | range: 2.0 .. 120.0
 # source: body.py:COMMAND_RESET_CONFIRM_TIMEOUT_S
 COMMAND_RESET_CONFIRM_TIMEOUT_S = 10.0
 
-# How often body-layer re-sends its own process-start reset while unconfirmed (BL-16 sortie 2026-11-20, `docs/acceptance/2026-11-20-sortie-feedback.md`) -- every seq-carrying send (mode 1's handover/goal channel, mode 2's goal/CBTM channel) is held until `Export.lua`'s own status lines echo back the epoch this process sent, so a longer interval only ever delays how soon those channels can be used after a body-layer (re)start, never changes what gets sent.
+# How often body-layer re-sends its own process-start reset while unconfirmed -- every seq-carrying send (mode 1's handover/goal channel, mode 2's goal/CBTM channel) is held until `Export.lua`'s own status lines echo back the epoch this process sent, so a longer interval only ever delays how soon those channels can be used after a body-layer (re)start, never changes what gets sent.
 # status: judgement | range: 0.5 .. 30.0
 # source: body.py:COMMAND_RESET_RESEND_INTERVAL_S
 COMMAND_RESET_RESEND_INTERVAL_S = 2.0
 
-# Bounded fallback for the mission-start resolving window: how many seconds of **wall clock** (not sim time, not a poll count -- see `ConsolePerceptionRunner.mission_start_resolving_since_wall`'s own docstring for why) `_run_crew_text_poll_loop` may wait for a fresh ownship sample before giving up on `t_sim`-based freshness and firing `MISSION_START` anyway, without `MISSION_START_IN_AIR` (`plans/effector-sequences/review-mission-start.md`'s fix re-review, 2026-10-23: the fallback cannot tell a `t_sim` coincidence apart from no fresh sample at all, and only the former is safe to classify airborne from).
+# Bounded fallback for the mission-start resolving window: how many seconds of **wall clock** (not sim time, not a poll count -- see `ConsolePerceptionRunner.mission_start_resolving_since_wall`'s own docstring for why) `_run_crew_text_poll_loop` may wait for a fresh ownship sample before giving up on `t_sim`-based freshness and firing `MISSION_START` anyway, without `MISSION_START_IN_AIR` (the fallback cannot tell a `t_sim` coincidence apart from no fresh sample at all, and only the former is safe to classify airborne from).
 # status: judgement | range: 5.0 .. 120.0
 # source: body.py:MISSION_START_RESOLVE_FALLBACK_S
 MISSION_START_RESOLVE_FALLBACK_S = 30.0
@@ -609,28 +609,28 @@ MISSION_START_RESOLVE_FALLBACK_S = 30.0
 OWNSHIP_HISTORY_DEPTH = 10
 
 [mission_memory.admission]
-# How long, in seconds, a `fired_on` entry for one shooter suppresses a second entry from the same shooter -- the user's own "~2 min" (explore notes, Decision 5), stated there as a tunable.
+# How long, in seconds, a `fired_on` entry for one shooter suppresses a second entry from the same shooter -- the user's own "~2 min", a tunable.
 # status: judgement | range: 10.0 .. 900.0
 # source: mission_memory/admission.py:FIRED_ON_FOLD_WINDOW_S
 FIRED_ON_FOLD_WINDOW_S = 120.0
 
-# Decision 3's admission floor for the `group` rule: a contact's classification confidence must be held at or above this value before its first memory entry is written, at *whatever* identification level it has (`BL-B108` Stage 4 dropped the separate `CLASS`-specificity gate this comment used to also require -- user, 2026-10-31: "keep the confidence floor" while every group is kept regardless of level).
+# The admission floor for the `group` rule: a contact's classification confidence must be held at or above this value before its first memory entry is written, at *whatever* identification level it has (user's rule: keep every group regardless of level, but keep the confidence floor).
 # status: agreed-guess
 # source: mission_memory/admission.py:GROUP_ENTRY_CONFIDENCE_FLOOR
 GROUP_ENTRY_CONFIDENCE_FLOOR = 0.5
 
-# The minimum sim-time, in seconds, between two memory entries for the same contact -- even a genuine material change (Decision 3's "material change" test) must wait this long since that contact's last entry before it is written again, so a contact oscillating right at the `RESIGHT_MOVE_M` boundary cannot flap the log every poll.
+# The minimum sim-time, in seconds, between two memory entries for the same contact -- even a genuine material change (`_material_change`) must wait this long since that contact's last entry before it is written again, so a contact oscillating right at the `RESIGHT_MOVE_M` boundary cannot flap the log every poll.
 # status: agreed-guess | range: 5.0 .. 600.0
 # source: mission_memory/admission.py:RESIGHT_MIN_INTERVAL_S
 RESIGHT_MIN_INTERVAL_S = 60.0
 
-# Minimum believed-position displacement, in metres, a re-sighting must show before a new group/air-defence memory line is written in place of the standing one -- set this too low and the log churns on ordinary position-belief jitter rather than real movement, since `belief.position_belief.PositionEstimate` is a continuously fused estimate carrying per-look noise, not the discrete ~500 m step buckets an earlier model used.
+# Minimum believed-position displacement, in metres, a re-sighting must show before a new group/air-defence memory line is written in place of the standing one -- set this too low and the log churns on ordinary position-belief jitter rather than real movement, since `belief.position_belief.PositionEstimate` is a continuously fused estimate carrying per-look noise, not discrete ~500 m step buckets.
 # status: agreed-guess | range: 50.0 .. 2000.0
 # source: mission_memory/admission.py:RESIGHT_MOVE_M
 RESIGHT_MOVE_M = 250.0
 
 [perception.domain]
-# A helicopter at or below this AGL is treated as a ground contact -- "landed or hovering a few metres up" (explore-notes Q4, user: "ground rule").
+# A helicopter at or below this AGL is treated as a ground contact -- landed or hovering a few metres up (user's rule).
 # status: judgement | range: 0.0 .. 50.0
 # source: perception/domain.py:HELI_SURFACE_AGL_MAX_M
 HELI_SURFACE_AGL_MAX_M = 10.0
@@ -647,7 +647,7 @@ FIRE_LIFE_FRACTION_MAX = 0.765
 # source: perception/estimation.py:BEARING_SIGMA_DEG
 BEARING_SIGMA_DEG = 3.0
 
-# Down-range scale for a binocular look, relative to naked eye -- `BL-B108` Q3 (user, 2026-10-31: *"With binoculars you see better and so can judge unit apparent size better. That'd give a better range estimate."*).
+# Down-range scale for a binocular look, relative to naked eye (user's rule: with binoculars you judge apparent size better, so range better).
 # status: judgement | range: 0.1 .. 1.0
 # source: perception/estimation.py:BINOCULAR_RANGE_SIGMA_SCALE
 BINOCULAR_RANGE_SIGMA_SCALE = 0.7
@@ -657,7 +657,7 @@ BINOCULAR_RANGE_SIGMA_SCALE = 0.7
 # source: perception/estimation.py:DEPRESSION_SIGMA_DEG
 DEPRESSION_SIGMA_DEG = 3.0
 
-# `BL-B108` Stage 1 -- how many degrees of line-of-sight rotation it takes for the `Z_view` field's down-range correlation to fall to about `1/e` (holding range fixed): a smaller value means ownship turning past a group updates its range estimate (via `belief.position_belief`'s correlated fusion/gate) sooner; a larger value means the estimate stays "the same look" longer, through a shallow orbit for instance.
+# How many degrees of line-of-sight rotation it takes for the `Z_view` field's down-range correlation to fall to about `1/e` (holding range fixed): a smaller value means ownship turning past a group updates its range estimate (via `belief.position_belief`'s correlated fusion/gate) sooner; a larger value means the estimate stays "the same look" longer, through a shallow orbit for instance.
 # status: judgement | range: 5.0 .. 120.0
 # source: perception/estimation.py:RANGE_DECORRELATION_BEARING_DEG
 RANGE_DECORRELATION_BEARING_DEG = 30.0
@@ -667,12 +667,12 @@ RANGE_DECORRELATION_BEARING_DEG = 30.0
 # source: perception/estimation.py:RANGE_DECORRELATION_RANGE_RATIO
 RANGE_DECORRELATION_RANGE_RATIO = 4.0
 
-# The look-to-look share `a` of the three-part down-range draw, coupled to `RANGE_RELATIVE_SHARE` below (both bounded `lo=0.0, hi=0.6` keeps `f*f + a*a <= 0.72 < 1`, so `s = sqrt(1 - f*f - a*a)` can never go imaginary from any combination of independently-valid overrides of the two -- the X-T26 cross-key trap, closed by the shared bound rather than a runtime assertion): how much a *repeat* look from the same geometry still varies, even though the scene and terrain cues are the same.
+# The look-to-look share `a` of the three-part down-range draw, coupled to `RANGE_RELATIVE_SHARE` below (both bounded `lo=0.0, hi=0.6` keeps `f*f + a*a <= 0.72 < 1`, so `s = sqrt(1 - f*f - a*a)` can never go imaginary from any combination of independently-valid overrides of the two -- a cross-key trap closed by the shared bound rather than a runtime assertion): how much a *repeat* look from the same geometry still varies, even though the scene and terrain cues are the same.
 # status: judgement | range: 0.0 .. 0.6
 # source: perception/estimation.py:RANGE_LOOK_SHARE
 RANGE_LOOK_SHARE = 0.2
 
-# The range ratio at which the `Z_near` field's correlation between two *different* things falls to about `1/e` -- deliberately much smaller than the `Z_view` field's own decorrelation range ratio (declared above this one), so two things ~200 m apart along a line at a few km (ratio close to 1.0) share nearly all of their `Z_near` term (one real group, E3) while two groups at a 1.2-1.5 ratio or more do not (E1/E2).
+# The range ratio at which the `Z_near` field's correlation between two *different* things falls to about `1/e` -- deliberately much smaller than the `Z_view` field's own decorrelation range ratio (declared above this one), so two things ~200 m apart along a line at a few km (ratio close to 1.0) share nearly all of their `Z_near` term (one real group) while two groups at a 1.2-1.5 ratio or more do not.
 # status: judgement | range: 1.02 .. 1.5
 # source: perception/estimation.py:RANGE_NEAR_DECORRELATION_RANGE_RATIO
 RANGE_NEAR_DECORRELATION_RANGE_RATIO = 1.15
@@ -687,23 +687,23 @@ RANGE_RELATIVE_SHARE = 0.2
 # source: perception/estimation.py:SIGHT_NARROW_RANGE_SIGMA_SCALE
 SIGHT_NARROW_RANGE_SIGMA_SCALE = 0.3
 
-# Down-range fractional-sigma coefficient for a 9K113 wide look -- `BL-B64` Stage 1b (`plans/9k113-sight/plan.md` §14).
+# Down-range fractional-sigma coefficient for a 9K113 wide look.
 # status: judgement | range: 0.05 .. 1.0
 # source: perception/estimation.py:SIGHT_WIDE_RANGE_SIGMA_SCALE
 SIGHT_WIDE_RANGE_SIGMA_SCALE = 0.5
 
 [perception.gaze]
-# How long the focus cone dwells on one o'clock position before stepping to the next (user decision, 2026-09-21).
+# How long the focus cone dwells on one o'clock position before stepping to the next (user's choice).
 # status: judgement | range: 0.5 .. 5.0
 # source: perception/gaze.py:FOCUS_DWELL_S
 FOCUS_DWELL_S = 2.0
 
-# The most binocular time Petrovich spends across one full scan cycle, counted over the last cycle's glass steps, so no part of the windscreen waits longer than one sweep plus this -- `plans/expected-area-check/plan.md` (`BL-B110`) Stage 1, Decision 5 (user: *"four is too short... The 12 s sounds ok"*).
+# The most binocular time Petrovich spends across one full scan cycle, counted over the last cycle's glass steps, so no part of the windscreen waits longer than one sweep plus this (user's choice: 4 s is too short, 12 s is fine).
 # status: judgement | range: 6.0 .. 30.0
 # source: perception/gaze.py:GLASS_BUDGET_PER_CYCLE_S
 GLASS_BUDGET_PER_CYCLE_S = 12.0
 
-# Free scan's ordered o'clock-cone table (hard part 8, "Adopt A") -- 12 is deliberately visited twice per cycle (the forward arc gets double the dwell of a flank o'clock), never inlined elsewhere: `gaze_at` and every derived constant below read this tuple directly, so revisiting hard part 8's plan-C alternative (`11, 12, 1` / `10, 9` / `2, 3`, 20 s) is a one-table edit plus `belief.decay.OBSERVED_WINDOW_S`, nothing else.
+# Free scan's ordered o'clock-cone table -- 12 is deliberately visited twice per cycle (the forward arc gets double the dwell of a flank o'clock), never inlined elsewhere: `gaze_at` and every derived constant below read this tuple directly, so an alternative table (such as `11, 12, 1` / `10, 9` / `2, 3`, 20 s) is a one-table edit plus `belief.decay.OBSERVED_WINDOW_S`, nothing else.
 # status: judgement
 # source: perception/gaze.py:SCAN_PLAN
 SCAN_PLAN = [12, 11, 10, 9, 12, 1, 2, 3]
@@ -719,23 +719,23 @@ SIGHT_AHEAD_WINDOW_DWELL_S = 30.0
 # source: perception/light_level.py:EYE_FULL_DAYLIGHT_SUN_ELEV_DEG
 EYE_FULL_DAYLIGHT_SUN_ELEV_DEG = 6.0
 
-# **Stage 4 -- how long `body.py` keeps extrapolating sun elevation from the last mission-clock sample the firing-events Hook actually reported before giving up and forcing full dark instead; a *smaller* value here turns an ordinary single dropped poll into spurious blindness (the sun moves ~0.004 deg/s, so extrapolating a few seconds past the last sample is still accurate to well under the curve's own measurement error), while a *larger* value risks hiding a genuinely dead Hook/collector feed for longer before the user ever hears about it** (user Q6: "mission should always have both readable. Error if not.").
+# **How long `body.py` keeps extrapolating sun elevation from the last mission-clock sample the firing-events Hook actually reported before giving up and forcing full dark instead; a *smaller* value here turns an ordinary single dropped poll into spurious blindness (the sun moves ~0.004 deg/s, so extrapolating a few seconds past the last sample is still accurate to well under the curve's own measurement error), while a *larger* value risks hiding a genuinely dead Hook/collector feed for longer before the user ever hears about it** (user's rule: the mission clock must always be readable; error if not).
 # status: judgement | range: 2.0 .. 30.0
 # source: perception/light_level.py:MISSION_CLOCK_MAX_AGE_S
 MISSION_CLOCK_MAX_AGE_S = 5.0
 
-# Below this sun elevation, every optic -- including the 9K113's orange filter -- sees nothing but light sources (plan E4: "In real darkness, cannot see anything"); a *smaller* (more negative) value here keeps the 9K113 usable deeper into the night than measured, while a *larger* (less negative) value goes fully blind earlier than measured, which is the dangerous direction for the no-omniscience goal this feature exists for -- an over-generous floor leaves Petrovich reporting a unit no real crewman could see.
+# Below this sun elevation, every optic -- including the 9K113's orange filter -- sees nothing but light sources (in real darkness nothing can be seen); a *smaller* (more negative) value here keeps the 9K113 usable deeper into the night than measured, while a *larger* (less negative) value goes fully blind earlier than measured, which is the dangerous direction for the no-omniscience goal this feature exists for -- an over-generous floor leaves Petrovich reporting a unit no real crewman could see.
 # status: judgement | range: -30.0 .. -6.0
 # source: perception/light_level.py:SIGHT_FULL_DARK_SUN_ELEV_DEG
 SIGHT_FULL_DARK_SUN_ELEV_DEG = -12.0
 
 [perception.naked_eye_source]
-# `plans/attack-run-sortie-fixes/plan.md` (BL-B70 §9) -- how stale the attack-run target's own live LOS verdict may be before `belief.attack_run._no_look_cause` treats it as no verdict at all (`"unknown"`, fail-open) rather than a real `"obstructed"` call; a *smaller* value here is the dangerous direction, since it starts discarding genuinely fresh verdicts and reporting `"unknown"` instead.
+# How stale the attack-run target's own live LOS verdict may be before `belief.attack_run._no_look_cause` treats it as no verdict at all (`"unknown"`, fail-open) rather than a real `"obstructed"` call; a *smaller* value here is the dangerous direction, since it starts discarding genuinely fresh verdicts and reporting `"unknown"` instead.
 # status: agreed-guess | range: 0.5 .. 3.0
 # source: perception/naked_eye_source.py:ATTACK_TARGET_LOS_MAX_AGE_S
 ATTACK_TARGET_LOS_MAX_AGE_S = 1.5
 
-# `plans/emitter-visibility/plan.md` Stage B (`BL-B73`) -- the maximum age, in sim seconds, a `GET /firing/latest` snapshot's own `dcs_model_time_s` may be before its join onto this poll's world-objects snapshot is discarded (same shape/reasoning as `LOS_MAX_AGE_S` above).
+# The maximum age, in sim seconds, a `GET /firing/latest` snapshot's own `dcs_model_time_s` may be before its join onto this poll's world-objects snapshot is discarded (same shape/reasoning as `LOS_MAX_AGE_S` above).
 # status: judgement | range: 1.0 .. 15.0
 # source: perception/naked_eye_source.py:FIRING_MAX_AGE_S
 FIRING_MAX_AGE_S = 3.0

@@ -1,50 +1,43 @@
 --[[
-Petrobrain / flight_desired -- BL-16 (`plans/flight-desired-state/
-plan.md`, Stage 3): one desired flight state (heading/turn, altitude+
-reference, speed), one mode authority (`fd_mode`), and (new this stage)
-the one numbered command channel every write path on this subsystem now
-shares -- `{"op":"flight","epoch","seq","until","kind",...}`. Aircraft-
-generic -- mode 2 (the AI-pilot wheel) is Mi-24 only and is read through
-`ai_pilot_wheel ~= nil`-guarded getters alone (the mode-2 seam, plan
-section 6), never required here. The mode-2 request kinds (`align`/
+Petrobrain / flight_desired -- one desired flight state (heading/turn,
+altitude+reference, speed), one mode authority (`fd_mode`), and the one
+numbered command channel every write path on this subsystem shares --
+`{"op":"flight","epoch","seq","until","kind",...}` (design:
+`plans/flight-desired-state/plan.md`; section numbers below refer to it).
+Aircraft-generic -- mode 2 (the AI-pilot wheel) is Mi-24 only and is read
+through `ai_pilot_wheel ~= nil`-guarded getters alone (the mode-2 seam),
+never required here. The mode-2 request kinds (`align`/
 `align_for_launch`/`recover`/`translate`/`hover_hold`/`hover_step`) are
-refused `wrong_mode` unconditionally in this stage -- Stage 4 wires them
-up.
+refused `wrong_mode` unconditionally on this channel.
 
-`AC-B12` (`plans/ac-b12-export-modules/plan.md`): one of the `dofile`-
-loaded module chunks `Export.lua` (the loader) composes, own 200-local
-budget. Loaded BEFORE `ai_pilot_wheel`/`flight_control` -- `M.tick` is
-only ever called once every module has loaded (from `LuaExportBefore
-NextFrame`, after `run_flight_control`), so referencing the `flight_
-control`/`ai_pilot_wheel` globals there is safe regardless of load order;
-`flight_control.lua` calls back into this module (`M.request_take`/`M.
-request_release` are called FROM here, the reverse direction) and `ai_
-pilot_wheel.lua` calls `M.write_internal` for its own align-read -- both
-read-only against this module's own state, never writing `fd_mode`
-itself (section 2: "nothing outside this module writes `fd_mode`
-directly").
+One of the `dofile`-loaded module chunks `Export.lua` (the loader)
+composes, own 200-local budget. Loaded BEFORE `ai_pilot_wheel`/
+`flight_control` -- `M.tick` is only ever called once every module has
+loaded (from `LuaExportBeforeNextFrame`, after `run_flight_control`), so
+referencing the `flight_control`/`ai_pilot_wheel` globals there is safe
+regardless of load order; `M.request_take`/`M.request_release` are called
+FROM here into `flight_control.lua`, and `ai_pilot_wheel.lua` calls
+`M.write_internal` for its own align-read -- nothing outside this module
+writes `fd_mode` directly.
 
-**Stamps are the request's own wire `seq`, not an internal counter**
-(Stage 1-2's `fd_stamp_counter` is gone) -- `desired.stamp_hdg/alt/spd`
-hold whichever numbered request (or, for a write this module makes on
-its own initiative -- a reseed, a settle writeback, an align read --
-the *current* `fd_last_seq` floor, via `write_internal`) last wrote that
-part, so "parts stamped after the take's seq" (section 2's handover
-table) is a plain integer comparison against the take's own seq, not a
-second, uncomparable numbering.
+**Stamps are the request's own wire `seq`, not an internal counter** --
+`desired.stamp_hdg/alt/spd` hold whichever numbered request (or, for a
+write this module makes on its own initiative -- a reseed, a settle
+writeback, an align read -- the *current* `fd_last_seq` floor, via
+`write_internal`) last wrote that part, so "parts stamped after the take's
+seq" (section 2's handover table) is a plain integer comparison against
+the take's own seq, not a second, uncomparable numbering.
 
-**Heading reference (section 1, "Heading reference").** `HEADING_REF`
-is the one constant deciding whether `desired.heading_deg` (and every
-number on the wire derived from it) is stored in true or magnetic
-heading -- **measured, not a placeholder**: the user's own test flight
-(`plans/flight-desired-state/explore-notes.md`, "Heading reference
-measured: true", 2026-11-20) found the AI overlay's held course and the
-HSI both read true heading (DCS status bar "356 deg magnetic, 001 deg
-true"; overlay course and HSI both ~001). `"true"` is therefore the
-correct, confirmed value, not the no-conversion default it started as.
-`M.to_true_heading`/`M.from_true_heading` below are the only two places
-the true/magnetic conversion itself would happen if a future theatre or
-aircraft ever measured differently -- nothing else would need to change.
+**Heading reference (section 1).** `HEADING_REF` is the one constant
+deciding whether `desired.heading_deg` (and every number on the wire
+derived from it) is stored in true or magnetic heading -- **measured**: a
+test flight (`plans/flight-desired-state/explore-notes.md`, "Heading
+reference measured: true", 2026-11-20) found the AI overlay's held course
+and the HSI both read true heading (DCS status bar "356 deg magnetic, 001
+deg true"; overlay course and HSI both ~001). `M.to_true_heading`/
+`M.from_true_heading` below are the only two places the true/magnetic
+conversion itself would happen if a theatre or aircraft ever measured
+differently -- nothing else would need to change.
 --]]
 
 local M = {}
@@ -57,22 +50,20 @@ local fd_mode = "off"
 local fd_mode_n = 0
 local fd_mode_cause = nil
 
--- Heading reference -- see module docstring. Reported as-is on `fd_hdg_
--- ref` from this stage on (Stage 1-2's "true"/"overlay" provenance tag
--- is gone -- the reference is a known, fixed constant now, not a thing
--- to infer from which handler wrote it).
+-- Heading reference -- see module docstring. Reported as-is on
+-- `fd_hdg_ref`: a known, fixed constant.
 local HEADING_REF = "true"
 
 local function heading_ref()
     return HEADING_REF
 end
 
--- `LoGetMagneticYaw` returns radians, not degrees (confirmed live,
--- 2026-11-20: the raw status-line value -0.06788 for a true 356 deg/mag
--- heading is -0.06788 rad, not deg). `wrap360_deg` converts and
--- normalises into [0, 360) the same way `to_true_heading`/`from_true_
--- heading` below already wrap their own result, so every reader of
--- this module's degree fields can assume the same range.
+-- `LoGetMagneticYaw` returns radians, not degrees (confirmed live: the raw
+-- status-line value -0.06788 for a true 356 deg/mag heading is -0.06788
+-- rad, not deg). `wrap360_deg` converts and normalises into [0, 360) the
+-- same way `to_true_heading`/`from_true_heading` below wrap their own
+-- result, so every reader of this module's degree fields can assume the
+-- same range.
 local function wrap360_deg(radians)
     local r = math.deg(radians) % 360.0
     if r < 0 then r = r + 360.0 end
@@ -87,13 +78,11 @@ local function magnetic_yaw_deg()
     return wrap360_deg(mag_rad)
 end
 
--- The live true<->magnetic variation, held across a bad read (section
--- 1: "the law holds its last finite variation" -- the same posture
--- applies to every conversion this module does, not only mode 1's own
--- per-frame one). Updated whenever both `LoGetMagneticYaw` and the
--- caller's own measured true heading are finite; `0.0` until the first
--- good read (an unmeasured variation is safer treated as "none" than
--- as a stale guess).
+-- The live true<->magnetic variation, held across a bad read (the last
+-- finite variation holds, for every conversion this module does).
+-- Updated whenever both `LoGetMagneticYaw` and the caller's own measured
+-- true heading are finite; `0.0` until the first good read (an unmeasured
+-- variation is safer treated as "none" than as a stale guess).
 local fd_heading_variation_deg = 0.0
 
 local function update_heading_variation(measured_true_deg)
@@ -158,8 +147,8 @@ local ACK_RING_SIZE = 8
 local fd_acks = {}
 
 local function push_ack(seq, status, detail)
-    -- Testing aid (sortie 2026-11-23): every accept/refuse, so a voice
-    -- command answered "unable" can be traced to its cause.
+    -- Testing aid: every accept/refuse, so a voice command answered
+    -- "unable" can be traced to its cause.
     debug_log("flight ack seq=" .. tostring(seq) .. " " .. tostring(status)
         .. ":" .. tostring(detail) .. " mode=" .. tostring(fd_mode))
     table.insert(fd_acks, { seq = seq, status = status, detail = detail })
@@ -192,11 +181,10 @@ local desired = {
     turn_dir = nil, -- -1 | 1 | nil
     turn_rate_deg_s = nil,
     turn_style = "normal", -- "normal" | "break" | "break_away"
-    -- LV-1 amendment (2026-11-24, fourth re-fly), section A, E11 -- the
-    -- take rule's own new field: set only by `reseed_from_measured`
-    -- below (never by a wire command -- there is no `apply_set` branch
-    -- for it), mirroring the mode-1 law's own internal state so the
-    -- status line and a later unpark both see what the law just chose.
+    -- The take rule's own field: set only by `reseed_from_measured` below
+    -- (never by a wire command -- there is no `apply_set` branch for it),
+    -- mirroring the mode-1 law's own internal state so the status line and
+    -- a later unpark both see what the law just chose.
     bank_hold_deg = nil,
     alt_m = nil,
     alt_ref = nil, -- "agl" | "baro" | nil
@@ -241,30 +229,27 @@ local function reseed_from_measured()
     end
     local agl = safe_call(LoGetAltitudeAboveGroundLevel)
     local ias_mps = safe_call(LoGetIndicatedAirSpeed)
-    -- LV-1 amendment (2026-11-24, fourth re-fly), section A, E11 -- the
-    -- take rule: a bank held at or past the takeover threshold keeps
+    -- The take rule: a bank held at or past the takeover threshold keeps
     -- turning instead of capturing heading. This is a MIRROR of what
-    -- `flight_control.lua`'s own `law_init_at_take` independently
-    -- decides for the law itself (same inputs -- the estimator's own
-    -- averaged bank, the same wire threshold -- so the two agree), kept
-    -- here only so the status line and a later unpark both see the
-    -- `hdg_mode` the law actually chose. `flight_control`/its two
-    -- getters may be nil (load failure, or this module loading before
-    -- it -- see the module docstring's own load-order note) -- falls
-    -- back to the pre-amendment "always heading" behaviour rather than
-    -- guessing.
+    -- `flight_control.lua`'s own `law_init_at_take` independently decides
+    -- for the law itself (same inputs -- the estimator's own averaged bank,
+    -- the same wire threshold -- so the two agree), kept here only so the
+    -- status line and a later unpark both see the `hdg_mode` the law
+    -- actually chose. `flight_control`/its two getters may be nil (load
+    -- failure, or this module loading before it -- see the module
+    -- docstring's own load-order note) -- falls back to "always heading"
+    -- rather than guessing.
     local phi_bar = nil
     local threshold = nil
     local lambda = nil
     if flight_control ~= nil then
         phi_bar = safe_call(flight_control.get_phi_bar)
         threshold = safe_call(flight_control.takeover_level_bank_deg)
-        -- LV-3 amendment, section F -- mirrors `law_init_at_take`'s own
-        -- hover override: at lambda = 0 a banked take holds heading,
-        -- not the bank (in a hover a bank is a sideways slide, not a
-        -- turn). `flight_control.get_lambda` may be `nil` (not primed
-        -- yet, or a load-order/failure case) -- falls back to the
-        -- pre-LV-3 "always bank at/past the threshold" reading.
+        -- Mirrors `law_init_at_take`'s own hover override: at lambda = 0 a
+        -- banked take holds heading, not the bank (in a hover a bank is a
+        -- sideways slide, not a turn). `flight_control.get_lambda` may be
+        -- `nil` (not primed yet, or a load-order/failure case) -- falls back
+        -- to "always bank at/past the threshold".
         lambda = safe_call(flight_control.get_lambda)
     end
     if type(phi_bar) ~= "number" then
@@ -295,11 +280,10 @@ local function reseed_from_measured()
     end
     desired.alt_m = agl
     desired.alt_ref = "agl"
-    -- LV-3 amendment, section B -- `V_m` (the blended measured speed)
-    -- replaces bare IAS when the getter is available and primed, so a
-    -- reseed near hover mirrors "speed 0 means stopped over the
-    -- ground" rather than reporting an IAS that may read near zero
-    -- while the aircraft is still drifting.
+    -- `V_m` (the blended measured speed) replaces bare IAS when the getter
+    -- is available and primed, so a reseed near hover mirrors "speed 0
+    -- means stopped over the ground" rather than reporting an IAS that may
+    -- read near zero while the aircraft is still drifting.
     local take_speed_kmh = nil
     if flight_control ~= nil then
         take_speed_kmh = safe_call(flight_control.get_take_speed_kmh)
@@ -318,12 +302,12 @@ local function reseed_from_measured()
     fd_stamp_spd = fd_last_seq
 end
 
--- Reseed from the AI-pilot wheel's own set values, once readable (Q12:
--- HOLD until then) -- the off/m1/taking -> m2 edge. A field the overlay
--- has not read yet (fresh mission, nothing ever read) stays nil and is
--- retried on a later tick. `held.heading_deg` is already in `HEADING_
--- REF`'s own reference by definition (U3: "whichever the AI wheel uses
--- should be used in both modes") -- no conversion here.
+-- Reseed from the AI-pilot wheel's own set values, once readable (HOLD
+-- until then) -- the off/m1/taking -> m2 edge. A field the overlay has not
+-- read yet (fresh mission, nothing ever read) stays nil and is retried on a
+-- later tick. `held.heading_deg` is already in `HEADING_REF`'s own
+-- reference by definition (whichever the AI wheel uses is used in both
+-- modes) -- no conversion here.
 local function reseed_from_overlay()
     if ai_pilot_wheel == nil then
         return
@@ -338,10 +322,9 @@ local function reseed_from_overlay()
         desired.turn_dir = nil
         desired.turn_rate_deg_s = nil
         desired.turn_style = "normal"
-        -- LV-1 amendment, Co-moving Fields -- mode 2 cannot hold a bank
-        -- (it has no such concept), so any standing `bank_hold_deg` from
-        -- a previous mode-1 activation must not leak into mode 2's own
-        -- status.
+        -- Mode 2 cannot hold a bank (it has no such concept), so any
+        -- standing `bank_hold_deg` from a previous mode-1 activation must
+        -- not leak into mode 2's own status.
         desired.bank_hold_deg = nil
         fd_stamp_hdg = fd_last_seq
     end
@@ -358,12 +341,11 @@ local function reseed_from_overlay()
     desired.manoeuvre_seq = 0
 end
 
--- m1->m2 carry (C1: a change of *how* he flies carries). Mode 2 cannot
--- fly a continuous turn (Q2) -- on the m1->m2 edge, a standing `turn`
--- converts to a `heading` at the current measured heading (the plan's
--- own stand-in for "the overlay course after takeover settles" --
--- Stage 4 builds the settled version; this keeps the turn from
--- silently reappearing at the next unpark in the meantime).
+-- m1->m2 carry (a change of *how* he flies carries). Mode 2 cannot fly a
+-- continuous turn -- on the m1->m2 edge, a standing `turn` converts to a
+-- `heading` at the current measured heading (a stand-in for "the overlay
+-- course after takeover settles"), so the turn does not silently reappear
+-- at the next unpark.
 local function convert_turn_to_heading_for_m2()
     if desired.hdg_mode ~= "turn" then
         return
@@ -378,8 +360,8 @@ local function convert_turn_to_heading_for_m2()
     desired.turn_dir = nil
     desired.turn_rate_deg_s = nil
     desired.turn_style = "normal"
-    -- LV-1 amendment, Co-moving Fields -- a standing `"bank"` take could
-    -- reach this edge directly (m1 -> m2 straight from a held bank).
+    -- A standing `"bank"` take could reach this edge directly (m1 -> m2
+    -- straight from a held bank).
     desired.bank_hold_deg = nil
     fd_stamp_hdg = fd_last_seq
 end
@@ -412,10 +394,10 @@ end
 
 -- Best-effort cause vocabulary (section 2): `take`/`release`/`park`/
 -- `unpark`/`unpark_refused`/`unpark_unarmed`/`envelope`/`nan`/`dead`/
--- `output_hold` (U44: an axis held for a non-finite target)/the one law's
--- hand-back in an abnormal state (BL-B154, U71, U73: `handback_nose`,
--- `handback_bank`, `handback_vrs`, `handback_yaw`). Any reason not passed
--- through here reads as `release`, which body-layer keeps silent.
+-- `output_hold` (an axis held for a non-finite target)/the one law's
+-- hand-back in an abnormal state (`handback_nose`, `handback_bank`,
+-- `handback_vrs`, `handback_yaw`). Any reason not passed through here
+-- reads as `release`, which body-layer keeps silent.
 local HANDBACK_REASONS = {
     handback_nose = true, handback_bank = true, handback_vrs = true, handback_yaw = true,
 }
@@ -493,11 +475,11 @@ local function tick(t)
         end
     end
 
-    -- Resolve a voice take's own deferred ack (section 3a), now that
-    -- this frame's mode has settled -- `flight_control.lua`'s own
-    -- `fc_mode` may take one extra frame past receipt ("taking" ->
-    -- "active") to resolve, so this cannot ack synchronously at
-    -- `handle_flight_command`'s own call site.
+    -- Resolve a voice take's own deferred ack (section 3a), now that this
+    -- frame's mode has settled -- `flight_control.lua`'s own `fc_mode` may
+    -- take one extra frame past receipt ("taking" -> "active") to resolve,
+    -- so this cannot ack synchronously at `handle_flight_command`'s own
+    -- call site.
     if fd_pending_take_seq ~= nil then
         if fd_mode == "m1" then
             push_ack(fd_pending_take_seq, "a", "m1")
@@ -527,12 +509,11 @@ local function write_internal(parts)
         desired.hdg_mode = "heading"
         desired.heading_deg = parts.heading_deg
         desired.turn_dir = nil
-        -- LV-3 amendment, finding 6 -- a settle write-back to heading
-        -- must also clear a standing `bank_hold_deg`, same as every
-        -- other heading-type write in this module (`apply_set`'s own
-        -- wire branches, `convert_turn_to_heading_for_m2`) already do.
-        -- Harmless before LV-3's held-bank conversion (F) existed (no
-        -- settle path ran from a held bank); live now that one does.
+        -- A settle write-back to heading must also clear a standing
+        -- `bank_hold_deg`, same as every other heading-type write in this
+        -- module (`apply_set`'s own wire branches,
+        -- `convert_turn_to_heading_for_m2`); a held bank's conversion at
+        -- lambda = 0 runs a settle path from a held bank.
         desired.bank_hold_deg = nil
         fd_stamp_hdg = fd_last_seq
     end
@@ -554,7 +535,7 @@ local function write_internal(parts)
 end
 
 -- The mode-2-only request kinds (section 4/5) -- refused `wrong_mode`
--- unconditionally this stage (Stage 4 wires each one up).
+-- unconditionally on this channel.
 local M2_ONLY_KINDS = {
     align = true,
     align_for_launch = true,
@@ -564,11 +545,10 @@ local M2_ONLY_KINDS = {
     hover_step = true,
 }
 
--- Shape/bounds re-check (section 5: "the API checks closed vocabularies
--- and `math.isfinite` first; Lua checks again", the `AC-B14`
--- posture) -- generous sanity bounds, same figures `/command/flight`'s
--- own API-layer check uses. A field absent from `data` is never
--- checked (omit = "keep yours", the existing wire convention).
+-- Shape/bounds re-check ("the API checks closed vocabularies and
+-- `math.isfinite` first; Lua checks again") -- generous sanity bounds, same
+-- figures `/command/flight`'s own API-layer check uses. A field absent
+-- from `data` is never checked (omit = "keep yours", the wire convention).
 local function validate_flight_fields(data)
     local heading_deg = extract_json_number_field(data, "heading_deg")
     if heading_deg ~= nil and (heading_deg < 0.0 or heading_deg > 360.0) then
@@ -604,9 +584,9 @@ local function validate_flight_fields(data)
 end
 
 -- `kind == "set"` (section 1/4) -- the one write every `axes_*`/mode-2
--- voice-goal/break action now sends. Writes verbatim (Q1a: the exact
--- commanded value stays desired, never shaped) and stamps every part
--- the message actually carries with this request's own `seq`.
+-- voice-goal/break action sends. Writes verbatim (the exact commanded
+-- value stays desired, never shaped) and stamps every part the message
+-- actually carries with this request's own `seq`.
 local function apply_set(data, seq)
     local heading_deg = extract_json_number_field(data, "heading_deg")
     local turn = extract_json_number_field(data, "turn")
@@ -628,8 +608,8 @@ local function apply_set(data, seq)
         else
             desired.turn_style = "normal"
         end
-        -- LV-1 amendment, Co-moving Fields -- only a heading-type
-        -- command ends a held bank (Q3); this is one of the two.
+        -- Only a heading-type command ends a held bank; this is one of the
+        -- two.
         desired.bank_hold_deg = nil
         fd_stamp_hdg = seq
     end
@@ -642,9 +622,8 @@ local function apply_set(data, seq)
         end
         desired.turn_rate_deg_s = nil
         desired.turn_style = "normal"
-        -- LV-1 amendment, Co-moving Fields -- the other heading-type
-        -- command that ends a held bank (Q3): "turn left/right" and
-        -- "stop turn" both land here.
+        -- The other heading-type command that ends a held bank: "turn
+        -- left/right" and "stop turn" both land here.
         desired.bank_hold_deg = nil
         fd_stamp_hdg = seq
     end
@@ -682,7 +661,7 @@ local function handle_flight_command(data, t)
     end
     -- "Lua applies a request only if ... seq > fd_last_seq" -- a stale/
     -- duplicate/out-of-order datagram (UDP) is silently dropped with no
-    -- ack, same dedup posture the old `flight_control` channel had.
+    -- ack.
     if seq <= fd_last_seq then
         return
     end

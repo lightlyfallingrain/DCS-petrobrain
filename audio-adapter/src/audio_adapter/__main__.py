@@ -6,10 +6,10 @@ Decision 4/5).
 directly on this machine -- `afplay` on macOS/Linux, `winsound` on Windows
 (`local_playback.make_local_sink`'s platform dispatch, Decision 2/6). This
 is both the fastest way to iterate on voice/wording quality and the
-permanent guaranteed-deliverable local-dev path body-layer's crew session
-(speech out is unconditional, `BL-B96`) needs to be testable without a
-live Windows/DCS session, per `body-layer/CLAUDE.md`'s "testable without a
-live DCS session" requirement.
+guaranteed-deliverable local-dev path body-layer's crew session (speech
+out is unconditional) needs to be testable without a live Windows/DCS
+session, per `body-layer/CLAUDE.md`'s "testable without a live DCS
+session" requirement.
 
 `--target aircraft-layer` instead POSTs the WAV to a running aircraft-layer
 collector's `POST /audio/play`, which plays it through `winsound` on the
@@ -19,29 +19,28 @@ decides which machine it plays on.
 Synthesis is always via `tts_engine.PiperEngine`, an HTTP client for
 Piper's own long-lived `piper.http_server` process (started separately by
 `run-scripts/run-piper-mac.sh`/`run-piper-windows.sh`, Decision 1/5) --
-never spawned, supervised, or health-checked by this process. `--piper-url`
-replaces nothing; `--piper-voice` replaces the old macOS-only `--voice`,
-which has no meaning for Piper's HTTP contract.
+never spawned, supervised, or health-checked by this process.
+`--piper-url` and `--piper-voice` select the server and voice.
 
-**Inbound speech** (`plans/inbound-speech/plan.md` Stage 3): passing
+**Inbound speech** (`plans/inbound-speech/plan.md`): passing
 `--whisper-model` also wires a `WhisperCliEngine` into the server, enabling
-`POST /transcribe`/`GET /transcripts/poll`. Uses Stage 1's settled
-configuration -- `--prompt` biasing (`vocabulary.to_prompt()`), never
-`--grammar` (Decision 1 REVISED/Decision 4 REVISED: a grammar cannot
-decline, so its failures are confident wrong commands rather than
-detectable misses). Without `--whisper-model`, `POST /transcribe` answers
-`503` and `GET /transcripts/poll` always drains empty -- a true no-op,
-same posture as `--target aircraft-layer` requiring `--aircraft-layer-url`.
+`POST /transcribe`/`GET /transcripts/poll`. Uses `--prompt` biasing
+(`vocabulary.to_prompt()`), never `--grammar` (a grammar cannot decline,
+so its failures are confident wrong commands rather than detectable
+misses). Without `--whisper-model`, `POST /transcribe` answers `503` and
+`GET /transcripts/poll` always drains empty -- a true no-op, same posture
+as `--target aircraft-layer` requiring `--aircraft-layer-url`.
 
-**Rules** (`plans/speech-rules/plan.md`, `[[BL-17]]`): `PUT /rules`/
+**Rules** (`plans/speech-rules/plan.md`): `PUT /rules`/
 `GET /transcripts/poll`'s `X-Rules-Version` header are always on (no
 flag) -- body-layer pushes its loaded `config/rules/*.lua` set here,
 and the whisper prompt (when `--whisper-model` is given) is rebuilt from
-the active rule set's own words on every recognition, via a *provider*
-callable rather than a fixed string computed once at startup.
+the active rule set's own words when the rules or Petrovich's modes
+change, via a *provider* callable rather than a fixed string computed
+once at startup.
 
-**Clip log** (`[[BL-B175]]` D, testing aid): with `--whisper-model`, every
-recognised clip is kept as a WAV plus a `clips.jsonl` row in
+**Clip log** (testing aid): with `--whisper-model`, every recognised clip
+is kept as a WAV plus a `clips.jsonl` row in
 `audio-adapter/logs/clips-<stamp>/` (`clip_log.py`); `--no-clip-log` turns
 it off.
 
@@ -127,8 +126,8 @@ def main() -> None:
         "--whisper-model",
         default="",
         help=(
-            "path to a whisper.cpp GGUF/GGML model file (Stage 1 settled "
-            "on ggml-small.en, research/2026-09-19-whisper-model-sweep.md) "
+            "path to a whisper.cpp GGUF/GGML model file (ggml-small.en, "
+            "research/2026-09-19-whisper-model-sweep.md) "
             "-- when given, wires POST /transcribe and GET /transcripts/"
             "poll. Omitted (default): both answer as if no recogniser is "
             "configured, a true no-op."
@@ -164,7 +163,7 @@ def main() -> None:
         type=Path,
         default=DEFAULT_CLIP_LOG_DIR,
         help=(
-            "testing aid ([[BL-B175]] D): keep every recognised clip as a WAV "
+            "testing aid: keep every recognised clip as a WAV "
             "plus a clips.jsonl row (transcript, match, the whisper prompt it "
             "was decoded with) in DIR/clips-<stamp>/, one directory per run. "
             "On by default when --whisper-model is given; default DIR is "
@@ -196,17 +195,16 @@ def main() -> None:
     else:
         sink = make_local_sink()
 
-    # `[[BL-17]]` D1/D10 -- one `RuleRegistry`, shared between the server
+    # D1/D10 -- one `RuleRegistry`, shared between the server
     # (writes it on every `PUT /rules`) and the prompt provider below
     # (reads it on every recognition). `rule_prompt_provider` closes over
     # it rather than capturing a snapshot, so a rule pushed mid-sortie
     # changes the very next `/transcribe` call's prompt.
     rule_registry = RuleRegistry()
 
-    # `[[BL-B130]]` -- the prompt is fitted inside whisper.cpp's 224-token
-    # prompt budget, counted with the model's own vocabulary (read from
-    # the same file whisper runs). `[[BL-B175]]`: out-of-mode rule words are
-    # cut first, and an overflow in any mode is reported back on
+    # The prompt is fitted inside whisper.cpp's 224-token prompt budget,
+    # counted with the model's own vocabulary (read from the same file
+    # whisper runs). Out-of-mode rule words are cut first, and an overflow in any mode is reported back on
     # `PUT /rules` rather than whisper silently cutting the front.
     fitter = (
         RulePromptFitter(WhisperTokenCounter.from_ggml(args.whisper_model))

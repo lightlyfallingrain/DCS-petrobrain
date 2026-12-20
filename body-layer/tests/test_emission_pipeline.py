@@ -1,17 +1,14 @@
-"""Stage 3 acceptance test (`plans/pb2-contact-memory/plan.md` Stage 3):
-`emit_mode="every_poll"` must keep a continuously-visible object's belief
+"""`emit_mode="every_poll"` must keep a continuously-visible object's belief
 `certainty` at `"observed"` across many consecutive polls, instead of
-letting it decay the way a source that only emits `on_change` would --
-exactly the Interface confirmation section's gap 2 ("source-level debounce
-starves the belief layer").
+letting it decay the way a source that only emits `on_change` would
+("source-level debounce starves the belief layer").
 
 Drives a real `NakedEyePerceptionSource` (monkeypatched the same way
 `test_naked_eye_source.py` does -- no live DCS/world-model needed) across a
 simulated 60 s at 1 Hz, feeding every poll's `Observation`s into a real
 `belief.contacts.ContactStore` (`ingest` + `tick`, mirroring how
-`body.py`'s poll loop drives the two together). This is the
-one test in this stage that exercises source + belief together, rather than
-either module in isolation.
+`body.py`'s poll loop drives the two together). This exercises source +
+belief together, rather than either module in isolation.
 """
 
 from __future__ import annotations
@@ -28,25 +25,21 @@ from perception.gaze import ScanPlan
 from perception.naked_eye_source import NakedEyePerceptionSource
 from perception.source import OwnshipState
 
-#: A persistent, static dead-ahead stare (`plans/detection-cones-slice2/
-#: plan.md`'s 2C) rather than the free-scan default -- this fixture's
-#: whole point is a *continuously* visible candidate, which the o'clock
-#: scan loop no longer gives for free (a dead-ahead candidate is only
-#: gazed 2 of every 16 s under free scan).
+#: A persistent, static dead-ahead stare rather than the free-scan default
+#: -- this fixture's whole point is a *continuously* visible candidate,
+#: which the o'clock scan loop does not give for free (a dead-ahead
+#: candidate is only gazed 2 of every 16 s under free scan).
 #:
-#: **Built from `commanded_legs=(12,)`, not `commanded_sector="ahead"`,
-#: since sortie 2026-10-05 debrief Item 4** (`perception.gaze._SECTOR_
-#: LEGS["ahead"]` now cycles `11, 12, 1` instead of degenerating to a
-#: static `12`). This fixture is deliberately decoupled from whatever
-#: `"ahead"` currently means as a `RelativeSector` -- its own point is a
-#: continuously-visible candidate for the belief-layer pipeline test
-#: below, not an exercise of the `ahead` sector's own scan behaviour
-#: (that is `test_gaze.py`'s/`test_naked_eye_source.py`'s job). A
-#: single-leg `commanded_legs` tuple degenerates to a static gaze by
-#: construction (`perception.gaze.gaze_at`'s own docstring, `len(legs)
-#: == 1`), exactly like the old `"ahead"` did before this item -- so this
-#: reproduces what "continuously visible" needs without depending on a
-#: sector's own table staying one-element forever.
+#: **Built from `commanded_legs=(12,)`, not `commanded_sector="ahead"`**
+#: (`perception.gaze._SECTOR_LEGS["ahead"]` cycles `11, 12, 1`). This
+#: fixture is deliberately decoupled from whatever `"ahead"` means as a
+#: `RelativeSector` -- its own point is a continuously-visible candidate
+#: for the belief-layer pipeline test below, not an exercise of the
+#: `ahead` sector's own scan behaviour (that is `test_gaze.py`'s/
+#: `test_naked_eye_source.py`'s job). A single-leg `commanded_legs` tuple
+#: degenerates to a static gaze by construction (`perception.gaze.gaze_at`'s
+#: own docstring, `len(legs) == 1`), so this reproduces what "continuously
+#: visible" needs without depending on a sector's own table.
 _PERSISTENT_AHEAD_SCAN: ScanPlan = ScanPlan(
     commanded_sector=None, command_t_sim=0.0, commanded_legs=(12,)
 )
@@ -62,10 +55,9 @@ def _ownship() -> OwnshipState:
 
 
 def _world_object(object_id: int, *, lat_deg: float, lon_deg: float) -> dict[str, Any]:
-    # `unit_name` (`plans/bl11-stage4-fail-closed/plan.md` step 4): the
-    # live-LOS join key -- gets one so `FakeAircraftClient.
-    # get_line_of_sight_latest` below can mark it clear and the
-    # fail-closed gate admits it, same as before this plan.
+    # `unit_name`: the live-LOS join key -- gets one so `FakeAircraftClient.
+    # get_line_of_sight_latest` below can mark it clear and the fail-closed
+    # gate admits it.
     return {
         "object_id": object_id,
         "object_type": "Infantry",
@@ -81,10 +73,8 @@ def _world_object(object_id: int, *, lat_deg: float, lon_deg: float) -> dict[str
 
 class FakeAircraftClient:
     """A stationary, continuously-visible object -- every poll returns the
-    same single candidate, mirroring PB-1.5's fake-client pattern.
-    `plans/bl11-stage4-fail-closed/plan.md` step 4 (`BL-11` Stage 4):
-    synthesizes a working live-LOS join by default -- see
-    `test_naked_eye_source.py`'s `FakeAircraftClient` for the full
+    same single candidate. Synthesizes a working live-LOS join by default
+    -- see `test_naked_eye_source.py`'s `FakeAircraftClient` for the full
     reasoning (duplicated here rather than shared)."""
 
     def __init__(self, world_objects: dict[str, Any]) -> None:
@@ -113,9 +103,8 @@ class FakeAircraftClient:
         }
 
     def get_firing_latest(self) -> dict[str, Any]:
-        # `plans/emitter-visibility/plan.md` Stage B -- nobody-firing
-        # default, same reasoning as `test_naked_eye_source.py`'s
-        # `FakeAircraftClient.get_firing_latest`.
+        # Nobody-firing default, same reasoning as `test_naked_eye_
+        # source.py`'s `FakeAircraftClient.get_firing_latest`.
         return {
             "dcs_model_time_s": self._world_objects.get("dcs_model_time_s", 0.0),
             "received_wall_clock_s": 0.0,
@@ -165,7 +154,7 @@ def test_every_poll_mode_keeps_a_continuously_visible_contact_observed() -> None
 
     assert len(store.contacts) == 1
     # Every poll (after the acquisition throttle admits the sole object on
-    # the first poll) re-emits -- continuity is the whole point of Stage 3.
+    # the first poll) re-emits -- continuity is the whole point.
     assert len(emitted_at) >= int(_SIMULATED_DURATION_S / _POLL_INTERVAL_S)
 
     contact = store.contacts[0]
@@ -175,7 +164,7 @@ def test_every_poll_mode_keeps_a_continuously_visible_contact_observed() -> None
 def test_on_change_mode_does_not_stay_observed_over_the_same_window() -> None:
     # Contrast case: on_change emits exactly once (the object never leaves
     # the visible set, so it debounces after acquisition) -- by 60s later,
-    # certainty has decayed past "observed", the gap Stage 3 exists to close.
+    # certainty has decayed past "observed", the gap every_poll closes.
     store, emitted_at = _run_pipeline("on_change")
 
     assert len(store.contacts) == 1

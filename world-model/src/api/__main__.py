@@ -1,8 +1,7 @@
 """Process entrypoint for `WorldModelAPIServer` -- either `python -m api
 --db <theatre>.sqlite --theatre <name>` (single-theatre mode) or
-`python -m api --world-model-dir <dir>` (BL-15 Stage 2's multi-theatre
-mode, `plans/bl15-mission-start/plan-stage2.md` Implementation Plan
-Stage 3): every request's own `theatre` query param then picks
+`python -m api --world-model-dir <dir>` (multi-theatre mode): every
+request's own `theatre` query param then picks
 `<dir>/<theatre.lower()>-full.sqlite`, opened lazily and read-only
 (`api.server`'s own module docstring has the two guards this applies).
 
@@ -10,9 +9,8 @@ Stage 3): every request's own `theatre` query param then picks
 than something read back from the store: the store itself does not
 self-report which theatre it was built for as a queryable string the same
 way `--theatre` needs to match for `describe_position`'s coordinate
-transform, so this stays explicit (see the plan's Risks & Unknowns note
-on this same risk already existing in `describe_position`'s own
-signature). Multi-theatre mode needs no such flag -- the registry check
+transform, so this stays explicit (the same risk exists in
+`describe_position`'s own signature). Multi-theatre mode needs no such flag -- the registry check
 inside `WorldModelAPIServer`/`_TheatreConnectionCache` is what each
 request's own `theatre` is checked against.
 """
@@ -84,8 +82,8 @@ def main() -> None:
     # caller may still run `serve_forever()` on a thread other than the
     # one that opened this connection (as `world-model/tests/test_api.py`
     # does).
-    # Read-only and version-checked (WM-M11 Stage 5): a mistyped `--db`
-    # used to create an empty store read-write and start cleanly.
+    # Read-only and version-checked, so a mistyped `--db` fails instead of
+    # creating an empty store read-write and starting cleanly.
     try:
         conn = open_store_read_only(args.db, check_same_thread=False)
     except (sqlite3.Error, ValueError) as exc:

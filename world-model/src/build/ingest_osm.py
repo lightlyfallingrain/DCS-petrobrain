@@ -1,51 +1,47 @@
 """Classifies parsed OSM features (nodes/lines/areas) into DCS-subordinate
 `named_place` / `water` / `coastline` / `settlement` / `landcover` features,
-clipped to a region -- `plans/osm-landcover-optimization/plan.md` Design D2.
+clipped to a region.
 
-Every vertex goes through `dcs_coords.wgs84_to_dcs` (`confidence="confirmed"`
-per M1) -- `src/raster/` is never consulted, so this layer's positional
-uncertainty is M1's ~1.0-1.3 km terrain-art residual, not M3's ~5 km figure
-(see `plans/m5-first-persistent-model/plan.md` "Explicit non-dependency").
-Every emitted feature carries `provenance={"geometry": "osm", "name": "osm"}`
-so `describe_position` can tell it apart from the DCS-sourced layers it sits
+Every vertex goes through `dcs_coords.wgs84_to_dcs` (`confidence=
+"confirmed"`) -- `src/raster/` is never consulted, so this layer's
+positional uncertainty is the projection's ~1.0-1.3 km terrain-art
+residual, not the raster chart's ~5 km figure. Every emitted feature
+carries `provenance={"geometry": "osm", "name": "osm"}` so
+`describe_position` can tell it apart from the DCS-sourced layers it sits
 beside.
 
-**Three pure classification functions, one per element shape** (D2):
+**Three pure classification functions, one per element shape**:
 `_classify_node` (place/peak/dam points), `_classify_line` (river/coastline
 LineStrings -- the `waterway=dam` line rule is handled directly in
 `_ingest_line`, since it produces a *Point*, not a LineString), and
 `_classify_area` (water/settlement/landcover polygons, evaluated in a fixed
 precedence order so conflicting tags resolve deterministically). None of the
 three ever sees a raw geometry -- they take a tag dict and return a
-classification tuple or `None`. `road` is no longer classified at all: the
-brief drops OSM roads from the store entirely (DCS's own `.routes` layer is
-authoritative for roads; see `nearest_road_osm`'s removal in `query/describe.py`).
+classification tuple or `None`. `road` is not classified at all: DCS's own
+`.routes` layer is authoritative for roads, and OSM roads (with everything
+`osmium tags-filter`/`osmium.filter.KeyFilter` exclude upstream) would be
+the single biggest OSM layer by parse volume.
 
-**The road/OSM overlap this file used to reconcile is gone.** Roads used to
-be the single biggest OSM layer by volume; dropping them (and everything
-`osmium tags-filter`/`osmium.filter.KeyFilter` now exclude upstream) is most
-of this milestone's parse-time win.
+**Multipolygon relations assemble.** `osm.pbf`'s `area()` callback
+(libosmium's two-pass multipolygon manager) and `osm.features.load_features`'s
+closed-way mirror both produce `OsmArea` objects with real ring/hole
+geometry; only a relation type libosmium's manager itself does not assemble
+(anything but `multipolygon`/`boundary`) stays a genuinely unsupported,
+explicitly counted construct (`OsmFeatureSet.relations_skipped`, `osm.pbf`'s
+`multipolygon_relations_seen` being the assembled-vs-skipped split -- see
+that module's docstring).
 
-**Multipolygon relations are no longer a silent skip -- they assemble.**
-`osm.pbf`'s `area()` callback (libosmium's two-pass multipolygon manager)
-and `osm.features.load_features`'s closed-way mirror both produce `OsmArea`
-objects with real ring/hole geometry; only a relation type libosmium's
-manager itself does not assemble (anything but `multipolygon`/`boundary`)
-stays a genuinely unsupported, explicitly counted construct
-(`OsmFeatureSet.relations_skipped`, `osm.pbf`'s `multipolygon_relations_seen`
-being the assembled-vs-skipped split -- see that module's docstring).
-
-**Per-ring geometry pipeline (Design D3)**: each `OsmArea` may carry more
-than one outer ring (a true multipolygon); each ring becomes its own stored
-`Polygon` feature (`source_ref = way/<id>` or `relation/<id>`), independently
+**Per-ring geometry pipeline**: each `OsmArea` may carry more than one outer
+ring (a true multipolygon); each ring becomes its own stored `Polygon`
+feature (`source_ref = way/<id>` or `relation/<id>`), independently
 region-clipped, min-area-filtered and simplified. A ring's kept holes (each
 independently min-area-filtered and simplified) are stored as a derived
 `tags["inner_rings"]` entry rather than a new geometry column -- see
-`store/models.py`'s docstring and the plan's mechanism-substitution note 2
-(this keeps `store.schema.SCHEMA_VERSION` unchanged, so an existing M8 probe
-store stays paired with the base store it was built against). `tags["area_m2"]`
-is the ring's unsimplified net area (outer minus kept holes) -- computed
-once, before simplification, and never recomputed afterwards.
+`store/models.py`'s docstring (this keeps `store.schema.SCHEMA_VERSION`
+unchanged, so a probe store stays paired with the base store it was built
+against). `tags["area_m2"]` is the ring's unsimplified net area (outer minus
+kept holes) -- computed once, before simplification, and never recomputed
+afterwards.
 
 `MIN_AREA_M2` (5 ha) applies to `water`/`landcover`/built-up-`settlement`
 rings and to every hole, but **not** to a named place-area settlement (a
@@ -55,39 +51,25 @@ not evidence they are noise the way a tiny mapped `landuse=grass` sliver is.
 and to every line -- see `geometry.simplify_ring`/`simplify_polyline`.
 
 **Independent per-ring simplification can strand a hole outside its outer
-ring (review finding, osm-landcover-optimization; re-review of 4b19c6d
-corrected the original fix).** `simplify_ring` is called once for the
-outer ring and once independently per kept hole; Douglas-Peucker only ever
-removes vertices (never moves or adds one), so each simplified ring stays
-close to *its own* original line, but nothing constrains the relationship
-between two independently-simplified rings afterward -- a hole whose
-boundary runs close to the outer ring can, after simplification, end up
-partly outside it. `_ingest_ring` checks this after simplifying: every
-simplified hole vertex against the *simplified* outer ring, via
-`geometry.point_in_polygon`. A hole that stays contained is kept as
-simplified. One that doesn't is dropped entirely and counted
-(`holes_dropped_not_contained_after_simplify`), per this module's own
-"never a silent drop" convention below.
+ring.** `simplify_ring` is called once for the outer ring and once
+independently per kept hole; Douglas-Peucker only ever removes vertices
+(never moves or adds one), so each simplified ring stays close to *its own*
+original line, but nothing constrains the relationship between two
+independently-simplified rings afterward -- a hole whose boundary runs close
+to the outer ring can, after simplification, end up partly outside it.
+`_ingest_ring` checks this after simplifying: every simplified hole vertex
+against the *simplified* outer ring, via `geometry.point_in_polygon`. A hole
+that stays contained is kept as simplified. One that doesn't is dropped
+entirely and counted (`holes_dropped_not_contained_after_simplify`), per
+this module's own "never a silent drop" convention below.
 
-An earlier version of this fix fell back to checking the hole's
-*unsimplified* geometry against the outer ring's *unsimplified* geometry,
-and kept the unsimplified hole (paired with the *simplified* outer ring
-that is actually written as `geometry`) if that succeeded. That fallback
-was always wrong when it fired: `simplify_ring` only ever removes
-vertices, so `simplified_hole`'s vertices are a subset of the unsimplified
-hole's -- the very vertex that failed `simplified_hole` vs `simplified_outer`
-is still present, unchanged, in the unsimplified hole, and stays outside
-`simplified_outer` regardless of which outer ring (simplified or
-unsimplified) the *hole* is checked against. The fallback's "unsimplified
-hole vs. unsimplified outer" check answered a different question ("was
-this hole ever valid before either ring was simplified?") and then stored
-its result next to the *simplified* outer ring anyway, guaranteeing an
-inner ring with a vertex outside its own paired outer ring. Since
-`store/reader.py`'s `_distance_to_feature` checks holes before ever
-checking the outer ring, this could fabricate a plausible-looking
-`nearest_feature` distance for a point that is not actually inside the
-feature. There is no legitimate "keep unsimplified" outcome once the
-simplified check fails -- dropping the hole is the only correct fallback.
+There is no "keep the unsimplified hole" fallback: the simplified hole's
+vertices are a subset of the unsimplified hole's, so the vertex that failed
+the check is still present in the unsimplified hole and still outside the
+simplified outer ring that is actually stored. Since `store/reader.py`'s
+`_distance_to_feature` checks holes before ever checking the outer ring,
+such a pairing could fabricate a plausible-looking `nearest_feature`
+distance for a point that is not actually inside the feature.
 
 A way/area whose tags match no classification rule, or whose geometry
 degenerates below the minimum vertex count (before ever reaching the store)
@@ -116,8 +98,7 @@ _CONFIDENCE = {"geometry": "medium", "name": "medium"}
 
 #: Minimum ring/hole area, in square metres (5 ha) -- applied to `water`,
 #: `landcover`, and built-up `settlement` rings and to every hole. See the
-#: module docstring's "Per-ring geometry pipeline" section and Design D3
-#: step 4.
+#: module docstring's "Per-ring geometry pipeline" section.
 MIN_AREA_M2 = 50_000.0
 
 #: Simplification tolerance, in metres, for every stored ring (outer and
@@ -126,61 +107,44 @@ SIMPLIFY_TOLERANCE_M = 30.0
 
 # Bump whenever the classification rules below, or `_ingest_node`/
 # `_ingest_line`/`_ingest_area`/`_ingest_ring`'s field-shaping logic,
-# change. `osm_cache` (`plans/osm-classified-cache/plan.md`) includes this
-# in its cache invalidation key: a cached row is this module's *output*, so
-# a rule change must force a rebuild even when the source `.osm.pbf` is
-# byte-for-byte unchanged. A change to `OsmIngestStats`' fields also
-# requires a bump, because the cache stores it (`osm_cache.writer.
-# finalize_cache`/`osm_cache.reader.load_cached_stats`).
-#
-# 3 -> 4: the re-review fix to `_ingest_ring`'s hole-containment fallback
-# (commit 638239a) changed both this module's ring geometry output and
-# `OsmIngestStats`' fields, but landed without the bump this comment
-# requires. A `CLASSIFIER_VERSION = 3` cache can therefore hold the invalid
-# hole/outer-ring pairings that fix removed, and would have been served as
-# a hit. (That specific transition happens to raise `TypeError` in
-# `load_cached_stats` instead, because the fix also *removed* a stats field
-# -- an accident of that one change, not the invalidation working.) Bumped
-# retroactively so the key reflects the code that produced the rows.
-#
-# 4 -> 5: `WM-B1` -- `_select_name` now prefers `name:en`/`int_name` over a
-# non-Latin-1 `name` tag, and every classified node/line/area with a name
-# gains a `tags["name_source"]` entry. Both change this module's output for
-# every named feature, so a `CLASSIFIER_VERSION = 4` cache would otherwise
-# keep serving the old verbatim-`name` rows (and the missing `name_source`
-# tag) forever, silently undoing this fix on any cache-hit rebuild.
+# change. `osm_cache` includes this in its cache invalidation key: a cached
+# row is this module's *output*, so a rule change must force a rebuild even
+# when the source `.osm.pbf` is byte-for-byte unchanged. A change to
+# `OsmIngestStats`' fields also requires a bump, because the cache stores it
+# (`osm_cache.writer.finalize_cache`/`osm_cache.reader.load_cached_stats`).
+# A missed bump keeps serving the old rows on every cache-hit rebuild.
 CLASSIFIER_VERSION = 5
 
 #: `place=*` values a *node* classifies as a named settlement point. Other
 #: `place` values (`hamlet`, `isolated_dwelling`, `suburb`, `neighbourhood`,
-#: `quarter`, ...) are not classified at all -- D2 "Nodes".
+#: `quarter`, ...) are not classified at all.
 _NODE_PLACE_VALUES = frozenset({"city", "town", "village"})
 
 #: `place=*` values an *area* classifies as a named place-area settlement --
 #: same vocabulary as `_NODE_PLACE_VALUES`, kept as its own constant since
-#: the two rules (D2 "Nodes" vs "Areas" rule 2) are independent and must not
+#: the node rule and `_classify_area`'s rule 2 are independent and must not
 #: silently drift together.
 _AREA_PLACE_VALUES = frozenset({"city", "town", "village"})
 
-#: `landuse=*` values an area classifies as built-up settlement (D2 "Areas"
-#: rule 3), and the `landcover_class="built_up"` tag rule 2's place-area
-#: exemption still applies (D2 "Areas" rule 2's own note).
+#: `landuse=*` values an area classifies as built-up settlement
+#: (`_classify_area` rule 3), and the `landcover_class="built_up"` tag a
+#: rule-2 place-area gets when its `landuse` is one of these.
 _BUILT_UP_LANDUSE_VALUES = frozenset(
     {"residential", "commercial", "retail", "industrial", "military", "construction"}
 )
 
 #: `natural=water`'s own `water=*` tag mapped to the stored `water` subtype
-#: (D2 "Areas" rule 1). A `natural=water` area with no `water` tag at all is
-#: also accepted, as the generic `"lake"` subtype (mechanism-substitution
-#: note 7: "the same three categories under older tagging").
+#: (`_classify_area` rule 1). A `natural=water` area with no `water` tag at
+#: all is also accepted, as the generic `"lake"` subtype (older tagging of
+#: the same categories).
 _WATER_TAG_TO_SUBTYPE = {
     "lake": "lake",
     "reservoir": "reservoir",
     "river": "river_area",
 }
 
-#: `landuse=*` values mapped to a landcover class (D2 "Areas" rule 4, first
-#: half).
+#: `landuse=*` values mapped to a landcover class (`_classify_area` rule 4,
+#: first half).
 _LANDUSE_TO_LANDCOVER_CLASS = {
     "forest": "forest",
     "orchard": "orchard",
@@ -192,8 +156,8 @@ _LANDUSE_TO_LANDCOVER_CLASS = {
     "quarry": "barren",
 }
 
-#: `natural=*` values mapped to a landcover class (D2 "Areas" rule 4, second
-#: half -- evaluated only when `landuse` did not already match).
+#: `natural=*` values mapped to a landcover class (`_classify_area` rule 4,
+#: second half -- evaluated only when `landuse` did not already match).
 _NATURAL_TO_LANDCOVER_CLASS = {
     "wood": "forest",
     "scrub": "scrub",
@@ -209,9 +173,9 @@ _NATURAL_TO_LANDCOVER_CLASS = {
 class OsmIngestStats:
     """Per-build census: per-kind feature counts, per-landcover-class
     counts, every independently-counted drop reason, and vertex totals
-    before/after simplification (Stage 6's validation tool reports the
-    single *largest* stored polygon's vertex count directly from the built
-    store; these two totals are the aggregate figures a running ingest can
+    before/after simplification (the validation tool reports the single
+    *largest* stored polygon's vertex count directly from the built store;
+    these two totals are the aggregate figures a running ingest can
     cheaply keep). Never a silent drop -- see the module docstring."""
 
     named_places: int = 0
@@ -258,8 +222,8 @@ def _within_region(
 
 
 def _classify_node(tags: dict[str, str]) -> tuple[str, str] | None:
-    """Returns `(kind, subtype)` for a node classification rule (D2
-    "Nodes"), or `None` if no rule matches. The `name` requirement is the
+    """Returns `(kind, subtype)` for a node classification rule, or `None`
+    if no rule matches. The `name` requirement is the
     caller's job (`_ingest_node`), not this function's -- classification and
     the name requirement are independent concerns (an unnamed match is a
     counted drop for `peak`/`dam`, a silent drop for `place`)."""
@@ -275,7 +239,7 @@ def _classify_node(tags: dict[str, str]) -> tuple[str, str] | None:
 
 def _classify_line(tags: dict[str, str]) -> tuple[str, str | None] | None:
     """Returns `(kind, subtype)` for a LineString-producing line
-    classification rule (D2 "Lines"): `waterway=river` or `natural=coastline`.
+    classification rule: `waterway=river` or `natural=coastline`.
     The `waterway=dam` rule is **not** covered here -- it produces a `Point`
     feature (at the polyline's half-length vertex), not a `LineString`, and
     is handled directly by `_ingest_line`."""
@@ -288,10 +252,10 @@ def _classify_line(tags: dict[str, str]) -> tuple[str, str | None] | None:
 
 def _classify_area(tags: dict[str, str]) -> tuple[str, str, str | None] | None:
     """Returns `(kind, subtype, landcover_class)` for an area classification
-    rule (D2 "Areas", precedence rules 1-4 below), or `None` if no rule
-    matches (rule 5's "anything else"). `natural=coastline`/`waterway=dam`
-    areas are the caller's job to skip *before* calling this (`_ingest_area`)
-    -- D2 rule 5's note that `way()` already handles those."""
+    rule (precedence rules 1-4 below), or `None` if no rule matches (rule
+    5, "anything else"). `natural=coastline`/`waterway=dam` areas are the
+    caller's job to skip *before* calling this (`_ingest_area`) -- `way()`
+    already handles those."""
     natural = tags.get("natural")
     landuse = tags.get("landuse")
 
@@ -333,7 +297,7 @@ def _classify_area(tags: dict[str, str]) -> tuple[str, str, str | None] | None:
 
 
 #: OSM tag keys checked, in priority order, for a feature's stored name
-#: (`WM-B1`). Named places in this theatre's merged extract often arrive in
+#: Named places in this theatre's merged extract often arrive in
 #: non-Latin script -- Arabic in Syria proper, but also Greek/Hebrew/Turkish
 #: for features elsewhere in the clipped region -- and **DCS's cockpit
 #: overlay cannot render non-Latin-1 text** (`body-layer`'s `belief.
@@ -377,9 +341,8 @@ def _select_name(tags: dict[str, str]) -> tuple[str | None, str | None]:
     `encode("latin-1")`), so this checks renderability on each candidate in
     turn rather than just preferring a tag. When **no** candidate renders,
     falls back to the raw `name` tag unrenderable or not (`name_source =
-    "name"`) -- this does not regress the pre-`WM-B1` behaviour for a
-    feature with no romanisation available; `body-layer`'s `displayable_name`
-    still degrades it to a generic label at render time. Returns `(None,
+    "name"`) for a feature with no romanisation available; `body-layer`'s
+    `displayable_name` degrades it to a generic label at render time. Returns `(None,
     None)` when no `name` tag exists at all."""
     for key in _NAME_TAG_PREFERENCE:
         value = tags.get(key)
@@ -392,7 +355,7 @@ def _select_name(tags: dict[str, str]) -> tuple[str | None, str | None]:
 
 
 def _polyline_half_length_point(points: list[Point]) -> Point:
-    """The point at half the polyline's total arc length -- D2's "half-length
+    """The point at half the polyline's total arc length -- the "half-length
     vertex" for collapsing a `waterway=dam` line into a single `named_place`
     Point. Interpolated along the segment straddling the midpoint, not
     snapped to the nearest existing vertex, so the result is stable
@@ -574,7 +537,7 @@ def _ingest_ring(
     source_id: int | None,
     stats: OsmIngestStats,
 ) -> StoredFeature | None:
-    """The Design D3 per-ring pipeline: project, region-clip, min-area
+    """The per-ring pipeline: project, region-clip, min-area
     filter (outer ring and each hole independently), simplify (outer ring
     and each kept hole), and shape the stored feature -- one ring in, one
     `StoredFeature` or `None` out."""
@@ -674,7 +637,7 @@ def _ingest_area(
     source_id: int | None,
     stats: OsmIngestStats,
 ) -> list[StoredFeature]:
-    # D2 rule 5's note: a closed `natural=coastline` way (an island) and a
+    # A closed `natural=coastline` way (an island) and a
     # `waterway=dam` area both also reach `way()` -- the line/point path
     # already handles them, so they are silently skipped here, not counted
     # as unclassified.
@@ -833,9 +796,8 @@ def ingest_osm(
 
     A thin wrapper over `ingest_osm_nodes_batch`/`ingest_osm_ways_batch`/
     `ingest_osm_areas_batch`, each called once over the feature set's full
-    node/way/area lists -- identical behaviour to before the streaming-ingest
-    fix split the node/way loop bodies out, so the Overpass (M3) path and
-    this module's own tests need no change."""
+    node/way/area lists -- the same behaviour as the streaming batches, for
+    the Overpass path and this module's own tests."""
     stats = OsmIngestStats(
         relations_skipped=feature_set.relations_skipped,
         ways_skipped_unresolved_nodes=feature_set.ways_skipped_unresolved_nodes,

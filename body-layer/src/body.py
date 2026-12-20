@@ -8,19 +8,17 @@ HybridPerceptionSource` and `perception.naked_eye_source.
 NakedEyePerceptionSource`) and drives the poll loop, kept as thin CLI
 wiring, separate from `ConsolePerceptionRunner`'s own tier-agnostic logic.
 
-**Two sources, no `CompositePerceptionSource`** (PB-1.5 plan's Affected
-Modules section, a local/reversible decision): `main()` builds a plain
+**Two sources, no `CompositePerceptionSource`**: `main()` builds a plain
 `list[PerceptionSource]`, polled every tick and concatenated before
 ingestion -- `PerceptionSource.poll()` already returns `list[Observation]`,
 so no new type is needed to combine multiple sources' output. Revisit only
-if a third source or real fusion logic (that plan's Decision #3) makes a
-composite class earn its keep.
+if a third source or real fusion logic makes a composite class earn its
+keep.
 
-**The belief-consuming poll loop (PB-2 Stage 3, extended by Stage 4)**:
-both sources are built at `emit_mode="every_poll"` (Stage 3's fix for the
-Interface confirmation section's gap 2: source-level debounce starves the
-belief layer of the continuity `belief.decay`'s certainty ladder needs) and
-drive `ConsolePerceptionRunner`, which ingests+ticks a `belief.contacts.
+**The belief-consuming poll loop**: both sources are built at
+`emit_mode="every_poll"` (source-level debounce would starve the belief
+layer of the continuity `belief.decay`'s certainty ladder needs) and drive
+`ConsolePerceptionRunner`, which ingests+ticks a `belief.contacts.
 ContactStore` each poll, printing a periodic contact/observation-count
 line.
 
@@ -31,14 +29,12 @@ filling. `ConsolePerceptionRunner.last_t_sim` is the seam between the two:
 the poll thread updates it every poll, the REPL thread reads it as
 `now_sim` for whatever command the user just typed.
 
-**Thread-affine `sqlite3.Connection` (live acceptance testing finding,
-`plans/pb2-contact-memory/implementation.md` "Stage 6 findings"; BL-5 live
-acceptance testing finding, `plans/bl5-tool-api/debug.md`)**:
-`_run_crew_text_poll_loop` opens its own `world_model_conn` (via
-`open_world_model`) and builds its own `sources` (via `_build_sources`) *on
-the poll thread itself*, since `sqlite3.Connection`s are thread-affine by
-default (`check_same_thread=True`, and `open_world_model` never overrides
-that) -- a connection opened on one thread and queried from another raises
+**Thread-affine `sqlite3.Connection`**: `_run_crew_text_poll_loop` opens
+its own `world_model_conn` (via `open_world_model`) and builds its own
+`sources` (via `_build_sources`) *on the poll thread itself*, since
+`sqlite3.Connection`s are thread-affine by default
+(`check_same_thread=True`, and `open_world_model` never overrides that) --
+a connection opened on one thread and queried from another raises
 `sqlite3.ProgrammingError` on first use. `main()` still constructs
 `ConsolePerceptionRunner` up front with an empty `sources` list -- its
 `store`/`output`/`last_t_sim` fields are safe to share across threads, only
@@ -48,70 +44,59 @@ that) -- a connection opened on one thread and queried from another raises
 thread-local `sqlite3.Connection`/`EnrichmentContext` instead of reading
 `runner.enrichment` at all.
 
-**`mission_phase_tracker` (BL-7, `plans/bl7-mission-phase-relevance/
-plan.md`, built since `BL-15` Stages 5-6, `plans/bl15-mission-start/
-plan-stage2.md`, by the per-mission route/reading path, U4)**: `belief.
-mission_phase.MissionPhaseTracker`, held alongside (not inside)
-`EnrichmentContext` -- mission phase isn't world-model/ownship-shaped
-state, it has its own lifecycle. `_advance_mission_briefing` rebuilds it
-whenever `runner.mission_reading`'s route/phases actually change (its own
-docstring has the mechanism); `main()` never builds one at startup. The
-*same* tracker instance is threaded into `ConsolePerceptionRunner`
-(`.update()`, poll thread) and into `get_situation`'s `mission_phase` fact
-(`.current_phase()`, REPL thread) -- the same write-thread/read-thread split
-`EnrichmentContext.ownship` already uses, deliberately, to avoid
-reproducing this codebase's recurring sqlite thread-affinity defect class
+**`mission_phase_tracker`**: `belief.mission_phase.MissionPhaseTracker`,
+held alongside (not inside) `EnrichmentContext` -- mission phase isn't
+world-model/ownship-shaped state, it has its own lifecycle.
+`_advance_mission_briefing` rebuilds it whenever `runner.mission_reading`'s
+route/phases actually change (its own docstring has the mechanism);
+`main()` never builds one at startup. The *same* tracker instance is
+threaded into `ConsolePerceptionRunner` (`.update()`, poll thread) and into
+`get_situation`'s `mission_phase` fact (`.current_phase()`, REPL thread) --
+the same write-thread/read-thread split `EnrichmentContext.ownship` uses,
+deliberately, to avoid reproducing the sqlite thread-affinity defect class
 in a new field. `None` until the first route/reading lands this mission: a
 true no-op, `get_situation`'s `mission_phase` fact is absent entirely.
 
-**The player-facing crew session (BL-5a,
-`plans/bl5a-text-mode-crew-interaction/plan.md`)**: runs `belief.
-crew_console.CrewConsole`. After each `runner.run_once()`, it applies
-whatever `engage`/`disengage` transition the previous poll's command
-dispatch left and calls `crew_console.drain_attack_run(...)`
-**immediately before** the next call (`plans/attack-run/plan.md` Stage 5,
-Decision 1 -- a guidance line wins the tick by being drained first), then
+**The player-facing crew session**: runs `belief.crew_console.CrewConsole`.
+After each `runner.run_once()`, it applies whatever `engage`/`disengage`
+transition the previous poll's command dispatch left and calls
+`crew_console.drain_attack_run(...)` **immediately before** the next call
+(a guidance line wins the tick by being drained first), then
 `crew_console.drain_events(runner.last_t_sim)` so newly ticked lifecycle
-events get spoken through `belief.speech.route_event`, then (`plans/
-voice-latency-instrumentation/plan.md` Stage 6) `crew_console.
-drain_pending_positional_replies(runner.last_t_sim)` so any positional
-readback deferred while the channel was modeled busy gets spoken once it
-clears, and (`plans/brain-layer/plan.md`) `crew_console.drain_brain(runner.
-last_t_sim)` right after it, so whatever the brain has decided since the
-last poll gets drained, revalidated against current belief (D4), and
-spoken. `--brain-client http|debug|null` selects which `belief.escalation.
-BrainClient` handles escalated utterances -- `http` (`plans/brain-layer/
-plan.md`, requires `--brain-url`) talks to a real `brain-layer` instance
-and speaks its replies; `debug`, the default, prints escalations to stderr
-for session visibility; `null` is silent. `debug`/`null` never produce
-spoken output.
+events get spoken through `belief.speech.route_event`, then
+`crew_console.drain_pending_positional_replies(runner.last_t_sim)` so any
+positional readback deferred while the channel was modeled busy gets
+spoken once it clears, and `crew_console.drain_brain(runner.last_t_sim)`
+right after it, so whatever the brain has decided since the last poll gets
+drained, revalidated against current belief, and spoken.
+`--brain-client http|debug|null` selects which `belief.escalation.
+BrainClient` handles escalated utterances -- `http` (requires
+`--brain-url`) talks to a real `brain-layer` instance and speaks its
+replies; `debug`, the default, prints escalations to stderr for session
+visibility; `null` is silent. `debug`/`null` never produce spoken output.
 
-**Gaze steers the naked-eye channel (slice 2B, `plans/
-detection-cones-slice2/plan.md`; the o'clock scan loop added by 2C)**:
-`ConsolePerceptionRunner.run_once` resolves whichever ownship-relative
-`scan_area` command is currently pending (`_active_gaze`) and assigns the
-resulting `perception.gaze.ScanPlan` onto whichever of `self.sources` is a
-`NakedEyePerceptionSource` (`_apply_active_gaze`), every poll, before the
-sources are polled -- this is what makes a spoken "scan left" command change
-what Petrovich can actually see, not just register a belief-level attention
-area. No command pending means `perception.gaze.FREE_SCAN_PLAN` (2C's
-default o'clock scan loop, not "no restriction" any more) -- see
-`perception.gaze`'s own module docstring for the free-scan/commanded-scan
-split this now resolves to. `ConsolePerceptionRunner.scan_plan` keeps that
-same resolved value visible after `run_once` returns.
+**Gaze steers the naked-eye channel**: `ConsolePerceptionRunner.run_once`
+resolves whichever ownship-relative `scan_area` command is currently
+pending (`_active_gaze`) and assigns the resulting `perception.gaze.
+ScanPlan` onto whichever of `self.sources` is a `NakedEyePerceptionSource`
+(`_apply_active_gaze`), every poll, before the sources are polled -- this
+is what makes a spoken "scan left" command change what Petrovich can
+actually see, not just register a belief-level attention area. No command
+pending means `perception.gaze.FREE_SCAN_PLAN` (the default o'clock scan
+loop, not "no restriction") -- see `perception.gaze`'s own module
+docstring for the free-scan/commanded-scan split. `ConsolePerceptionRunner.
+scan_plan` keeps that same resolved value visible after `run_once` returns.
 
-**Speech in and out are always on (BL-10 first slice, `plans/
-tts-voice-output/plan.md`; Stage 3, `plans/inbound-speech/plan.md`;
-unconditional as of `plans/default-crew-pipeline/plan.md`, BL-B96)**:
-`main()` builds one `belief.audio_client.AudioAdapterClient` from the now-
-required `--audio-adapter-url` and passes it as `CrewConsole.speech_client`,
-so every line `CrewConsole` speaks is synthesized and made audible via
-`audio-adapter`'s `POST /speak`. The poll loop also polls/dispatches recognised speech
-transcripts via the same client's `GET /transcripts/poll`, through
-`CrewConsole.handle_transcript`. If `audio-adapter` is unreachable, start-
-up and the poll loop continue regardless -- see `ConnectionReporter` and
-the "Audio adapter unreachable" note below; Petrovich simply stays silent
-until it answers.
+**Speech in and out are always on**: `main()` builds one
+`belief.audio_client.AudioAdapterClient` from the required
+`--audio-adapter-url` and passes it as `CrewConsole.speech_client`, so
+every line `CrewConsole` speaks is synthesized and made audible via
+`audio-adapter`'s `POST /speak`. The poll loop also polls/dispatches
+recognised speech transcripts via the same client's
+`GET /transcripts/poll`, through `CrewConsole.handle_transcript`. If
+`audio-adapter` is unreachable, start-up and the poll loop continue
+regardless -- see `ConnectionReporter` and the "Audio adapter unreachable"
+note below; Petrovich simply stays silent until it answers.
 """
 
 from __future__ import annotations
@@ -396,32 +381,30 @@ logger = logging.getLogger(__name__)
 #: `ConsolePerceptionRunner.mission_start_resolving_since_wall`'s own
 #: docstring for why) `_run_crew_text_poll_loop` may wait for a fresh
 #: ownship sample before giving up on `t_sim`-based freshness and firing
-#: `MISSION_START` anyway, without `MISSION_START_IN_AIR` (`plans/
-#: effector-sequences/review-mission-start.md`'s fix re-review, 2026-10-23:
-#: the fallback cannot tell a `t_sim` coincidence apart from no fresh
-#: sample at all, and only the former is safe to classify airborne from).
-#: Two cases reach this fallback. (1) The pathological coincidence this
-#: constant was first written for: the restart happens near `t_sim = 0`
-#: **and** the first fresh sample lands on the exact same float as the
-#: baseline -- the `!=` check this backs up is sound for the reason stated
-#: at its own call site -- the user, confirming the underlying DCS fact:
-#: "Mission restart always resets the mission elapsed timer in DCS" -- so
-#: this is rare and self-heals on the next restart. (2) The far more
-#: ordinary case: no fresh sample has arrived at all within the window --
-#: a long mission-load screen, or (common in DCS) a mission that starts
-#: paused and the pilot has not yet un-paused. Case (2) does **not**
-#: self-heal: firing `MISSION_START_IN_AIR` against `crew_console.
-#: on_ground` computed from the stale previous-mission sample would
-#: classify this mission from the wrong mission's data, uncorrected for
-#: the rest of the sortie -- so the fallback fires `MISSION_START`
-#: (a one-shot setup hook that does not depend on air state) but drops the
-#: `MISSION_START_IN_AIR` check entirely rather than guess, and ends the
-#: takeoff-suppression window the same way normal resolution does, so
-#: `on_ground`'s baseline is re-established from the next sample without
-#: firing `TAKEOFF` on it. 30 s is long enough that it is never reached by
-#: an ordinary restart (which resolves on the very next poll, typically
-#: well under a second) and short enough that case (1) still self-heals
-#: within the same sortie.
+#: `MISSION_START` anyway, without `MISSION_START_IN_AIR` (the fallback
+#: cannot tell a `t_sim` coincidence apart from no fresh sample at all,
+#: and only the former is safe to classify airborne from). Two cases
+#: reach this fallback. (1) The pathological coincidence: the restart
+#: happens near `t_sim = 0` **and** the first fresh sample lands on the
+#: exact same float as the baseline -- the `!=` check this backs up is
+#: sound for the reason stated at its own call site -- the user,
+#: confirming the underlying DCS fact: "Mission restart always resets the
+#: mission elapsed timer in DCS" -- so this is rare and self-heals on the
+#: next restart. (2) The far more ordinary case: no fresh sample has
+#: arrived at all within the window -- a long mission-load screen, or
+#: (common in DCS) a mission that starts paused and the pilot has not yet
+#: un-paused. Case (2) does **not** self-heal: firing
+#: `MISSION_START_IN_AIR` against `crew_console.on_ground` computed from
+#: the stale previous-mission sample would classify this mission from the
+#: wrong mission's data, uncorrected for the rest of the sortie -- so the
+#: fallback fires `MISSION_START` (a one-shot setup hook that does not
+#: depend on air state) but drops the `MISSION_START_IN_AIR` check
+#: entirely rather than guess, and ends the takeoff-suppression window the
+#: same way normal resolution does, so `on_ground`'s baseline is
+#: re-established from the next sample without firing `TAKEOFF` on it.
+#: 30 s is long enough that it is never reached by an ordinary restart
+#: (which resolves on the very next poll, typically well under a second)
+#: and short enough that case (1) still self-heals within the same sortie.
 MISSION_START_RESOLVE_FALLBACK_S: Final[float] = tuning.real(
     "body.MISSION_START_RESOLVE_FALLBACK_S",
     30.0,
@@ -430,36 +413,15 @@ MISSION_START_RESOLVE_FALLBACK_S: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: **Removed 2026-11-29 (sortie-3 batch, `plans/flight-lift-vector/
-#: debug-2026-11-29-s3.md`, item 4)** -- `SAU_TAKEOVER_RETRY_WINDOW_S`/
-#: `ConsolePerceptionRunner.sau_takeover_retry_until_sim` used to re-fire
-#: `EffectorTrigger.CONTROLS_TO_PETROVICH` every poll for 60 s after a
-#: takeover, as a stopgap for what looked like a readback timeout
-#: silently skipping the SAU-off presses. The real cause (found this
-#: pass) was that the four channel buttons are MOMENTARY and the engine
-#: never released them -- the held-down arg read back as "already
-#: pressed" and was skipped, not timed out. Sortie 3 then showed the
-#: cost of the retry directly: a re-fire restarts the WHOLE trigger run
-#: from row 1, re-pressing every channel again -- "once per channel per
-#: take... no repeats" (user, 2026-11-29). Now that each press is
-#: followed by an explicit release (then `controls-to-petrovich.md`/
-#: `controls-to-player.md`, `wait_s(0.5)` rows; `config/rules/
-#: switches.lua` since 2026-12-15) and `blind_write` makes
-#: the press itself independent of the readback, a single fire is
-#: reliable on its own and the retry is both unnecessary and the thing
-#: causing repeats -- removed outright, not widened.
-
 #: How often body-layer re-sends its own process-start reset while
-#: unconfirmed (BL-16 sortie 2026-11-20, `docs/acceptance/
-#: 2026-11-20-sortie-feedback.md`) -- every seq-carrying send (mode 1's
-#: handover/goal channel, mode 2's goal/CBTM channel) is held until
-#: `Export.lua`'s own status lines echo back the epoch this process
-#: sent, so a longer interval only ever delays how soon those channels
-#: can be used after a body-layer (re)start, never changes what gets
-#: sent. 2 s is short enough that an ordinary start (aircraft layer
-#: already up) confirms in one or two resends, long enough that a
-#: resend storm never floods the log while DCS/the collector is not up
-#: yet.
+#: unconfirmed -- every seq-carrying send (mode 1's handover/goal
+#: channel, mode 2's goal/CBTM channel) is held until `Export.lua`'s own
+#: status lines echo back the epoch this process sent, so a longer
+#: interval only ever delays how soon those channels can be used after a
+#: body-layer (re)start, never changes what gets sent. 2 s is short
+#: enough that an ordinary start (aircraft layer already up) confirms in
+#: one or two resends, long enough that a resend storm never floods the
+#: log while DCS/the collector is not up yet.
 COMMAND_RESET_RESEND_INTERVAL_S: Final[float] = tuning.real(
     "body.COMMAND_RESET_RESEND_INTERVAL_S",
     2.0,
@@ -471,8 +433,7 @@ COMMAND_RESET_RESEND_INTERVAL_S: Final[float] = tuning.real(
 #: How long body-layer waits, once the aircraft layer's own flight-
 #: control/AI-wheel status feed has produced at least one sample this
 #: process, for its process-start reset to confirm before giving up on
-#: silence and speaking up (BL-16 fail-loud, 2026-11-20, `docs/
-#: acceptance/2026-11-20-sortie-feedback.md`): a mismatched deployed
+#: silence and speaking up: a mismatched deployed
 #: `Export.lua`/`Petrobrain/*.lua` (no `reset` op, so the epoch is never
 #: echoed) otherwise holds every flight goal/take/break forever with no
 #: trace but a DEBUG log line, while voice commands still sound
@@ -491,33 +452,33 @@ COMMAND_RESET_CONFIRM_TIMEOUT_S: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: `plans/expected-area-look/plan.md` Stage 3a's own "Hold bound" --
-#: "the end of the glass step of B's sector plus one poll: <= 4 + 12 + 1
-#: ~ 17 s worst, ~ 5-8 s typical" -- `resolve_checks`'s own `deadline_s`:
-#: once this many real seconds have passed with the look never completing
-#: *naturally*, the hold gives up (`cannot_look`) rather than waiting
-#: forever. **A derived expression over already-tunable constants, not a
-#: second tunable** (`SCAN_CYCLE_PERIOD_S`/`GLASS_BUDGET_PER_CYCLE_S` are
-#: each already `tuning.real` in `perception.gaze`, the same posture
+#: The expected-area hold bound -- "the end of the glass step of B's
+#: sector plus one poll: <= 4 + 12 + 1 ~ 17 s worst, ~ 5-8 s typical" --
+#: `resolve_checks`'s own `deadline_s`: once this many real seconds have
+#: passed with the look never completing *naturally*, the hold gives up
+#: (`cannot_look`) rather than waiting forever. **A derived expression
+#: over already-tunable constants, not a second tunable**
+#: (`SCAN_CYCLE_PERIOD_S`/`GLASS_BUDGET_PER_CYCLE_S` are each already
+#: `tuning.real` in `perception.gaze`, the same posture
 #: `perception.gaze.WORST_REVISIT_S`/`body-layer/CLAUDE.md`'s own "I2"
-#: coupling already take for a bound built from several tunables rather
-#: than inventing a new one). The plan's own "4" is one sector's worth of
-#: the free-scan cycle under the *default* scan table; a commanded narrow
-#: sector's own period can differ, so this is a stated approximation, not
-#: an exact bound -- `resolve_checks`'s own fail-closed posture (a missed
-#: deadline only ever makes a hold give up sooner/later, never wrong)
-#: is what makes that an acceptable one.
+#: coupling take for a bound built from several tunables rather than
+#: inventing a new one). The "4" is one sector's worth of the free-scan
+#: cycle under the *default* scan table; a commanded narrow sector's own
+#: period can differ, so this is a stated approximation, not an exact
+#: bound -- `resolve_checks`'s own fail-closed posture (a missed deadline
+#: only ever makes a hold give up sooner/later, never wrong) is what
+#: makes that an acceptable one.
 _EXPECTED_AREA_HOLD_DEADLINE_S: Final[float] = (
     GLASS_BUDGET_PER_CYCLE_S + SCAN_CYCLE_PERIOD_S + 1.0
 )
 
 
-#: Mark elevation (user direction, 2026-12-13) -- how long a mark keeps
-#: asking DCS for its ground height before giving up (wall seconds). DCS
-#: answers about once a second, so this is many tries; past it the mark
-#: simply stays without a height rather than holding a terrain slot for
-#: the rest of the mission. Bookkeeping, not a behaviour tunable: it does
-#: not change what Petrovich sees, says or does.
+#: Mark elevation (user's rule) -- how long a mark keeps asking DCS for
+#: its ground height before giving up (wall seconds). DCS answers about
+#: once a second, so this is many tries; past it the mark simply stays
+#: without a height rather than holding a terrain slot for the rest of
+#: the mission. Bookkeeping, not a behaviour tunable: it does not change
+#: what Petrovich sees, says or does.
 MARK_ELEVATION_GIVE_UP_S = 30.0
 
 
@@ -534,11 +495,10 @@ class PendingMarkHeight:
 
 @dataclass(frozen=True, slots=True)
 class PendingWaypointHeight:
-    """One waypoint waiting for DCS's ground height (`plans/waypoints/
-    plan.md` Stage 1) -- same relay as `PendingMarkHeight`. `generation`
-    is the `WaypointList` generation the waypoint belongs to: a request
-    from a list that has since been cleared or replaced is dropped, never
-    written into the new one."""
+    """One waypoint waiting for DCS's ground height -- same relay as
+    `PendingMarkHeight`. `generation` is the `WaypointList` generation the
+    waypoint belongs to: a request from a list that has since been cleared
+    or replaced is dropped, never written into the new one."""
 
     generation: int
     index: int
@@ -568,34 +528,30 @@ class ConsolePerceptionRunner:
     #: `sources` explicitly, same as before.
     sources: list[PerceptionSource] = field(default_factory=list)
     store: ContactStore = field(default_factory=ContactStore)
-    #: BL-6's `belief.tasks.TaskStore` (`plans/bl6-commands-inspect-adapt/
-    #: plan.md`) -- ticked alongside `store` every poll (see `run_once`),
-    #: the same hook point `ContactStore.tick` already runs from. Shared
-    #: with whichever `Console`/`CrewConsole` instance `main()` builds on
-    #: top of this runner's `store`, since `scan-area`'s handler needs the
-    #: same `TaskStore` the poll loop is ticking.
+    #: `belief.tasks.TaskStore` -- ticked alongside `store` every poll (see
+    #: `run_once`), the same hook point `ContactStore.tick` runs from.
+    #: Shared with whichever `Console`/`CrewConsole` instance `main()`
+    #: builds on top of this runner's `store`, since `scan-area`'s handler
+    #: needs the same `TaskStore` the poll loop is ticking.
     tasks: TaskStore = field(default_factory=TaskStore)
     output: TextIO | None = None
     last_t_sim: float | None = None
-    #: `--group-trace` (`BL-12` Stage 1, amendment A4). `None` (the
-    #: default) is a true no-op -- `run_once` passes this straight through
-    #: to `ContactStore.tick`'s own `group_trace_sink` keyword, which
-    #: already defaults to `None`, so nothing changes for a run that never
-    #: sets this field.
+    #: `--group-trace`. `None` (the default) is a true no-op -- `run_once`
+    #: passes this straight through to `ContactStore.tick`'s own
+    #: `group_trace_sink` keyword, which already defaults to `None`, so
+    #: nothing changes for a run that never sets this field.
     group_trace_sink: Callable[[Mapping[str, object]], None] | None = None
-    #: `--expected-area-log` (`plans/expected-area-look/plan.md` Pass 3).
-    #: `None` (the default) is a true no-op -- `_resolve_expected_area_
-    #: checks` reads this field fresh each call, the same "plain field,
-    #: no closure capturing it by value" shape `group_trace_sink` above
-    #: already has, so a mission-restart reroll (`_reroll_run_logs`) is
-    #: simply reassigning it.
+    #: `--expected-area-log`. `None` (the default) is a true no-op --
+    #: `_resolve_expected_area_checks` reads this field fresh each call,
+    #: the same "plain field, no closure capturing it by value" shape
+    #: `group_trace_sink` above has, so a mission-restart reroll
+    #: (`_reroll_run_logs`) is simply reassigning it.
     expected_area_log_sink: Callable[[Mapping[str, object]], None] | None = None
-    #: BL-3's world-model connection/theatre (`plans/bl3-world-enrichment/
-    #: plan.md` step 6), set once by `_run_crew_text_poll_loop` at the same
-    #: point it already builds `sources` -- both need the same thread-local
-    #: `sqlite3.Connection` (see the module docstring's thread-affinity
-    #: note), so `enrichment` cannot be constructed by `main()` on the main
-    #: thread either.
+    #: The world-model connection/theatre, set once by
+    #: `_run_crew_text_poll_loop` at the same point it builds `sources` --
+    #: both need the same thread-local `sqlite3.Connection` (see the module
+    #: docstring's thread-affinity note), so `enrichment` cannot be
+    #: constructed by `main()` on the main thread either.
     world_model_conn: sqlite3.Connection | None = None
     theatre: str | None = None
     #: `(theatre, store path)` behind `world_model_conn`, as one value so
@@ -610,19 +566,16 @@ class ConsolePerceptionRunner:
     #: parity with `last_t_sim`'s "latest telemetry snapshot" role and any
     #: future non-enrichment consumer.
     last_ownship_state: OwnshipState | None = None
-    #: BL-16 mode 1 Stage M1 -- live IAS, which `OwnshipState` does not
-    #: carry. Set in `run_once` from the raw telemetry dict's own
-    #: `"ias_mps"` field, alongside `last_ownship_state` above, since no
-    #: other call site reads the raw dict at all. `None` before the
-    #: first poll, same posture as `last_ownship_state`. Read by `belief.
-    #: ai_pilot_wheel`'s own IAS-ceiling recovery check (`[[BL-16]]`
-    #: Stage P2) -- the `take_controls` `TOO_SLOW` consumer this field
-    #: was originally added for is gone (BL-16 lift-vector law, LV-1).
+    #: Live IAS, which `OwnshipState` does not carry. Set in `run_once`
+    #: from the raw telemetry dict's own `"ias_mps"` field, alongside
+    #: `last_ownship_state` above, since no other call site reads the raw
+    #: dict at all. `None` before the first poll, same posture as
+    #: `last_ownship_state`. Read by `belief.ai_pilot_wheel`'s own
+    #: IAS-ceiling recovery check.
     last_ias_kmh: float | None = None
-    #: The current telemetry sample's own `received_wall_clock_s` (review
-    #: fix 1, `plans/bl-b133-ptt-speech-hold/review.md`) -- set in
-    #: `run_once` from the same `GET /telemetry/latest` poll that already
-    #: fills `last_ownship_state`/`last_ias_kmh` above, so `PttHoldGate`'s
+    #: The current telemetry sample's own `received_wall_clock_s` -- set in
+    #: `run_once` from the same `GET /telemetry/latest` poll that fills
+    #: `last_ownship_state`/`last_ias_kmh` above, so `PttHoldGate`'s
     #: staleness check reuses this poll rather than issuing a second
     #: request. Read from `SpeechWorker`'s own background thread (via the
     #: callable `main()` wires `PttHoldGate` with) -- a simple `float`
@@ -637,49 +590,44 @@ class ConsolePerceptionRunner:
     #: `EnrichmentContext.ownship` is mutable specifically so the same
     #: `WorldEnrichmentCache` persists across polls (see that dataclass's
     #: own docstring). Poll-thread-local -- `_run_crew_text_repl` never
-    #: reads this field (BL-B96 fix: it builds its own REPL-thread-local
+    #: reads this field (it builds its own REPL-thread-local
     #: connection/cache instead, see that function's own docstring for why).
     enrichment: EnrichmentContext | None = None
-    #: `plans/expected-area-look/plan.md` Pass 2 -- `belief.expected_area.
-    #: area_visibility`'s `occluded` clause (forest *or* settlement at A's
-    #: believed point), built lazily alongside `enrichment` above from the
-    #: same `world_model_conn`/`theatre` (same lazy-build/invalidate-on-
-    #: theatre-switch lifecycle; see `run_once`'s own build site and
-    #: `_enter_refusal_mode`). Two instances of the one parameterised
-    #: `ForestOcclusion` class (`perception.forest`'s own docstring: "one
-    #: class, two instances") -- `layers=("landcover",)` default for
-    #: forest, `layers=("settlement",)`/`class_tag=None` for settlement.
+    #: `belief.expected_area.area_visibility`'s `occluded` clause (forest
+    #: *or* settlement at A's believed point), built lazily alongside
+    #: `enrichment` above from the same `world_model_conn`/`theatre` (same
+    #: lazy-build/invalidate-on-theatre-switch lifecycle; see `run_once`'s
+    #: own build site and `_enter_refusal_mode`). Two instances of the one
+    #: parameterised `ForestOcclusion` class (`perception.forest`'s own
+    #: docstring: "one class, two instances") -- `layers=("landcover",)`
+    #: default for forest, `layers=("settlement",)`/`class_tag=None` for
+    #: settlement.
     area_forest_occlusion: ForestOcclusion | None = None
     area_settlement_occlusion: ForestOcclusion | None = None
-    #: BL-7's mission-phase tracker (`plans/bl7-mission-phase-relevance/
-    #: plan.md`), rebuilt by `_advance_mission_briefing` whenever the
-    #: per-mission route/reading changes (`BL-15` Stages 5-6, U4 -- there
-    #: is no startup-time build any more), and shared as the *same*
-    #: instance across the poll thread and the REPL/crew-text thread.
-    #: `run_once` below is the only place that ever calls `.update()` on
-    #: it (poll thread, write); `_run_console_repl`/`Console` only ever
-    #: call `.current_phase()` on it (REPL thread, read) -- the same
-    #: write-thread/read-thread split `last_t_sim`/`last_ownship_state`
-    #: already use, chosen deliberately to avoid reproducing the sqlite
-    #: thread-affinity defect class this codebase has hit twice (BL-2
-    #: Stage 6, BL-5's REPL-thread enrichment fix above). `None` (the
-    #: default, before any route/reading has loaded this mission) is a
-    #: true no-op: `run_once` never touches this field, `get_situation`
-    #: reports no phase data.
+    #: The mission-phase tracker, rebuilt by `_advance_mission_briefing`
+    #: whenever the per-mission route/reading changes (there is no
+    #: startup-time build), and shared as the *same* instance across the
+    #: poll thread and the REPL/crew-text thread. `run_once` below is the
+    #: only place that ever calls `.update()` on it (poll thread, write);
+    #: `_run_console_repl`/`Console` only ever call `.current_phase()` on it
+    #: (REPL thread, read) -- the same write-thread/read-thread split
+    #: `last_t_sim`/`last_ownship_state` use, chosen deliberately to avoid
+    #: reproducing the sqlite thread-affinity defect class. `None` (the
+    #: default, before any route/reading has loaded this mission) is a true
+    #: no-op: `run_once` never touches this field, `get_situation` reports
+    #: no phase data.
     mission_phase_tracker: MissionPhaseTracker | None = None
-    #: `plans/bl15-mission-start/plan-stage2.md` Stages 5-6 -- per-mission
-    #: briefing state, advanced once per poll by `belief.briefing.
-    #: advance_briefing_state` (the one construction site besides this
-    #: default; see that module's own docstring). **Not** in `reset_for_
-    #: new_mission`'s preserved-field list below -- resets to this
-    #: declared default on every mission (re)start, like `mission_phase_
-    #: tracker` above; `_run_crew_text_poll_loop`'s poll block captures
-    #: this field's value *before* a reset fires (mirroring `_check_for_
-    #: new_mission`'s own `pre_reset_t_sim` capture) so `advance_
-    #: briefing_state` can still see what the previous mission's briefing
-    #: state was, for exactly one purpose: deciding whether an in-flight
-    #: MI run under the old key needs cancelling (plan's Co-moving row
-    #: 11).
+    #: Per-mission briefing state, advanced once per poll by
+    #: `belief.briefing.advance_briefing_state` (the one construction site
+    #: besides this default; see that module's own docstring). **Not** in
+    #: `reset_for_new_mission`'s preserved-field list below -- resets to
+    #: this declared default on every mission (re)start, like
+    #: `mission_phase_tracker` above; `_check_for_new_mission` captures this
+    #: field's value *before* a reset fires (mirroring its own
+    #: `pre_reset_t_sim` capture) so `advance_briefing_state` can still see
+    #: what the previous mission's briefing state was, for exactly one
+    #: purpose: deciding whether an in-flight MI run under the old key
+    #: needs cancelling.
     briefing_state: BriefingState = field(default_factory=BriefingState)
     #: The per-mission reading this briefing state has loaded so far --
     #: route-only once a cold/hot/air classification lands, replaced by
@@ -688,15 +636,14 @@ class ConsolePerceptionRunner:
     #: (re)start (same non-preserved shape as `briefing_state` above).
     #: `belief.mission_phase.MissionPhaseTracker` is rebuilt from this
     #: field's `route`/`phases` whenever it changes (`_advance_mission_
-    #: briefing`'s own wiring, the sole source of `mission_phase_tracker`
-    #: since U4 removed the startup-time `--mission-understanding` path).
+    #: briefing`'s own wiring, the sole source of `mission_phase_tracker`).
     mission_reading: MissionReading | None = None
-    #: `plans/waypoints/plan.md` (`[[BL-B143]]`) -- the mission waypoints
-    #: Petrovich holds as reference points. **Preserved across a mission
-    #: reset** (`reset_for_new_mission` passes it back in): the waypoint
-    #: listener holds this same object, so a fresh one would leave the
-    #: listener writing into a list nothing reads. A mission start clears
-    #: it explicitly instead (`_clear_waypoints_for_mission_start`).
+    #: The mission waypoints Petrovich holds as reference points.
+    #: **Preserved across a mission reset** (`reset_for_new_mission` passes
+    #: it back in): the waypoint listener holds this same object, so a
+    #: fresh one would leave the listener writing into a list nothing
+    #: reads. A mission start clears it explicitly instead
+    #: (`_clear_waypoints_for_mission_start`).
     waypoints: WaypointList = field(default_factory=WaypointList)
     #: Whether this mission's waypoint list has been set since the last
     #: mission start -- by the `.miz` route (`_load_route_waypoints`) or by
@@ -710,70 +657,61 @@ class ConsolePerceptionRunner:
     #: `run_once` already computes this every poll to hand it to
     #: `NakedEyePerceptionSource` (`_apply_active_gaze`); this field just
     #: keeps the same value visible to a poll loop that wants to show the
-    #: pilot where Petrovich is currently looking (cones 2C sortie finding
-    #: "show where Petrovich is looking") without recomputing it or reaching
-    #: into `self.sources` to find the naked-eye one back out.
+    #: pilot where Petrovich is currently looking without recomputing it or
+    #: reaching into `self.sources` to find the naked-eye one back out.
     scan_plan: ScanPlan = field(default_factory=lambda: FREE_SCAN_PLAN)
 
-    #: The binocular cycle's own state (`plans/binocular-optic/plan.md`
-    #: Stage 2), carried across polls because the cycle spans them -- a
-    #: glass phase begins at the end of one scan and ends several polls
-    #: later. Replaced wholesale each poll rather than mutated, so the
-    #: decision stays a pure function and a replay reproduces it exactly.
+    #: The binocular cycle's own state, carried across polls because the
+    #: cycle spans them -- a glass phase begins at the end of one scan and
+    #: ends several polls later. Replaced wholesale each poll rather than
+    #: mutated, so the decision stays a pure function and a replay
+    #: reproduces it exactly.
     optic_state: OpticState = field(default_factory=OpticState)
 
-    #: The attack run's own phase (`plans/attack-run/plan.md` Decision 2,
-    #: Stage 5's wiring), carried the same way `optic_state` is -- replaced
-    #: wholesale each poll, never mutated. `None` means "not engaged" (no
-    #: standing selection, or selected but not yet `engage`d): `drain_
-    #: attack_run` is a true no-op whenever this is `None`, and `_active_
-    #: gaze` below only claims the gaze while it is not. Set to a fresh
-    #: `AttackRunState()` by `_run_crew_text_poll_loop` the poll after
-    #: `engage` is dispatched, and back to `None` the poll after
-    #: `disengage` -- `CrewConsole` cannot replace this field directly
-    #: (it lives on this class, not that one), so it leaves a one-shot
-    #: `CrewConsole.attack_run_transition` signal for the poll loop to
-    #: apply instead; see that field's own docstring.
+    #: The attack run's own phase, carried the same way `optic_state` is --
+    #: replaced wholesale each poll, never mutated. `None` means "not
+    #: engaged" (no standing selection, or selected but not yet
+    #: `engage`d): `drain_attack_run` is a true no-op whenever this is
+    #: `None`, and `_active_gaze` below only claims the gaze while it is
+    #: not. Set to a fresh `AttackRunState()` by `_run_crew_text_poll_loop`
+    #: the poll after `engage` is dispatched, and back to `None` the poll
+    #: after `disengage` -- `CrewConsole` cannot replace this field
+    #: directly (it lives on this class, not that one), so it leaves a
+    #: one-shot `CrewConsole.attack_run_transition` signal for the poll
+    #: loop to apply instead; see that field's own docstring.
     attack_run_state: AttackRunState | None = None
 
-    #: The ATGM run's own companion state (`[[BL-B67]]`, `plans/
-    #: bl-b67-atgm-run/plan.md` Stage 1), carried the same way `attack_
-    #: run_state` is -- replaced wholesale each poll, never mutated.
-    #: `None` means "no ATGM run engaged" -- a bare `attack_run_state`
-    #: (guns/rockets), no run at all, or a mission reset. Set by the same
-    #: engage-apply block that sets `attack_run_state`
-    #: (`_run_crew_text_poll_loop`'s own ordering comment there), from
-    #: `crew_console.drain_atgm_engage`'s returned contact id; ended
-    #: together with `attack_run_state` on disengage/drop target/lost
-    #: contact/engage without `missiles` (see that method's own
-    #: docstring and the plan's Co-moving Fields table). **Never** a
-    #: field on `AttackRunState` itself -- see this module's own
-    #: docstring for why.
+    #: The ATGM run's own companion state (`[[BL-B67]]`), carried the same
+    #: way `attack_run_state` is -- replaced wholesale each poll, never
+    #: mutated. `None` means "no ATGM run engaged" -- a bare
+    #: `attack_run_state` (guns/rockets), no run at all, or a mission
+    #: reset. Set by the same engage-apply block that sets
+    #: `attack_run_state` (`_run_crew_text_poll_loop`'s own ordering
+    #: comment there), from `crew_console.drain_atgm_engage`'s returned
+    #: contact id; ended together with `attack_run_state` on
+    #: disengage/drop target/lost contact/engage without `missiles` (see
+    #: that method's own docstring). **Never** a field on `AttackRunState`
+    #: itself -- see this module's own docstring for why.
     atgm_run_state: AtgmRunState | None = None
 
-    #: The 9K113 guidance unit's own *observed* state (`BL-B66`, `plans/
-    #: 9k113-effectors/plan.md` Stages 2-4), carried the same way
-    #: `optic_state`/`attack_run_state` are -- replaced wholesale each
-    #: poll via `replace()`, never mutated. `belief.sight_effector` only
-    #: carries the readback now; the *sequencing* state that used to live
-    #: here too moved to `effector_state` below (`plans/
-    #: effector-sequences/plan.md` Stage 2).
+    #: The 9K113 guidance unit's own *observed* state, carried the same way
+    #: `optic_state`/`attack_run_state` are -- replaced wholesale each poll
+    #: via `replace()`, never mutated. `belief.sight_effector` carries only
+    #: the readback; the *sequencing* state lives in `effector_state`
+    #: below.
     guidance_unit_state: GuidanceUnitState = field(default_factory=GuidanceUnitState)
 
-    #: BL-16 mode 2 (`plans/flight-control/plan.md`, "Revised 2026-11-15",
-    #: Stage P1, extended Stage P2a/P2b "Stage P2 ready to build") --
-    #: Petrovich's belief about ED's AI-pilot wheel while the stick is
-    #: parked. Same "replace wholesale, never mutate" shape as
+    #: Mode 2 -- Petrovich's belief about ED's AI-pilot wheel while the
+    #: stick is parked. Same "replace wholesale, never mutate" shape as
     #: `guidance_unit_state` above; advanced every poll a real ownship
-    #: state exists (`advance_parked_flight_state`, `belief.ai_pilot_
-    #: wheel`). Stage P1's own activation is automatic (E-P1); Stage P2
-    #: adds the goal channel, driven by `crew_console`'s one-shot
-    #: transition fields (`ai_pilot_goal_transition`/`ai_pilot_level_
-    #: flight_transition`/`ai_pilot_hvrt_transition`/`ai_pilot_hvrt_
-    #: step_transition`).
+    #: state exists (`advance_parked_flight_state`,
+    #: `belief.ai_pilot_wheel`). Activation is automatic; the goal channel
+    #: is driven by `crew_console`'s one-shot transition fields
+    #: (`ai_pilot_goal_transition`/`ai_pilot_level_flight_transition`/
+    #: `ai_pilot_hvrt_transition`/`ai_pilot_hvrt_step_transition`).
     parked_flight_state: ParkedFlightState = field(default_factory=ParkedFlightState)
 
-    #: Stage P2a/P2b's own "send on change" cursor for the goal channel
+    #: The "send on change" cursor for the goal channel
     #: (`write_ai_pilot_goal`) -- the same `watch_args_last_sent_sim`
     #: shape just below, scoped to `ParkedFlightState.goal.goal_seq`
     #: instead of a sim-time resend timer: a message is sent only when
@@ -781,35 +719,29 @@ class ConsolePerceptionRunner:
     #: never every poll. `None` before the first send or right after a
     #: mission reset, same "ordinary init field" reasoning `watch_args_
     #: last_sent_sim`'s own docstring gives.
-    #: `[[BL-B141]]`: holds the *internal* `AiPilotWheelGoal.goal_seq`
-    #: version this process last sent for -- not the wire value, which
-    #: is now minted by `_next_command_seq` from the one shared counter
-    #: below. Written only by `_apply_ai_pilot_wheel_goal`'s "set"
-    #: branch; `hvrt_step` no longer touches it (there is nothing left
-    #: to keep in sync once the wire value is decoupled from this
-    #: internal version).
+    #: Holds the *internal* `AiPilotWheelGoal.goal_seq` version this
+    #: process last sent for -- not the wire value, which is minted by
+    #: `_next_command_seq` from the one shared counter below. Written only
+    #: by `_apply_ai_pilot_wheel_goal`'s "set" branch; `hvrt_step` does not
+    #: touch it (the wire value is decoupled from this internal version).
     ai_pilot_goal_last_sent_seq: int | None = None
 
-    #: BL-16 sortie 2026-11-20 (`docs/acceptance/
-    #: 2026-11-20-sortie-feedback.md`) -- the body-layer process-start
-    #: reset's own generation counter. A fresh value every process
-    #: start (`default_factory`, never a bare module-level constant),
-    #: deliberately **preserved** across a mission restart by `reset_
-    #: for_new_mission`'s own pass-through list below -- it names a fact
-    #: about this process, not this mission, and regenerating it on
-    #: every mission restart would force a pointless re-confirmation
-    #: round trip for no benefit (`Export.lua`'s own echoed epoch is not
-    #: reset by a mission restart either, see `flight_control.lua`'s/
-    #: `ai_pilot_wheel.lua`'s own `reset()`).
+    #: The body-layer process-start reset's own generation counter. A fresh
+    #: value every process start (`default_factory`, never a bare
+    #: module-level constant), deliberately **preserved** across a mission
+    #: restart by `reset_for_new_mission`'s own pass-through list below --
+    #: it names a fact about this process, not this mission, and
+    #: regenerating it on every mission restart would force a pointless
+    #: re-confirmation round trip for no benefit (`Export.lua`'s own echoed
+    #: epoch is not reset by a mission restart either, see
+    #: `flight_control.lua`'s/`ai_pilot_wheel.lua`'s own `reset()`).
     command_reset_epoch: int = field(default_factory=lambda: int(time.time() * 1000))
-    #: BL-16 Stage 3 (`plans/flight-desired-state/plan.md`, section 5),
-    #: widened by `[[BL-B141]]` -- the one body-layer counter minting
-    #: the wire `seq` for every seq-carrying command to the aircraft
-    #: layer: the `flight` channel's `seq`, `ai_pilot_goal`'s
-    #: `goal_seq`, and the CBTM one-shot's `cbtm_seq` alike. Never reset
-    #: across a mission restart (only a fresh process starts it at 0
-    #: again) and never reused -- `_next_command_seq` is the only
-    #: writer.
+    #: The one body-layer counter minting the wire `seq` for every
+    #: seq-carrying command to the aircraft layer: the `flight` channel's
+    #: `seq`, `ai_pilot_goal`'s `goal_seq`, and the CBTM one-shot's
+    #: `cbtm_seq` alike. Never reset across a mission restart (only a fresh
+    #: process starts it at 0 again) and never reused -- `_next_command_seq`
+    #: is the only writer.
     command_seq: int = 0
     #: Set once both mode 1's (`crew_console.flight_control_state.lua_
     #: reset_epoch`) and mode 2's (`parked_flight_state.lua_reset_
@@ -840,26 +772,18 @@ class ConsolePerceptionRunner:
     command_reset_warned: bool = False
 
     #: The effector-sequence engine's own run state (`belief.
-    #: effector_engine.EffectorRunState`, `plans/effector-sequences/
-    #: plan.md` Stage 2) -- replaces `GuidanceUnitState`'s former
-    #: `takeoff_seen`/`power_up_stage`/`next_switch_due_sim`/`observ_
-    #: commanded`/`weapon_safety_commanded` fields. Replaced wholesale
-    #: each poll via `replace()`, same discipline as every other field
-    #: here; **one construction site**, this `field(default_factory=...)`
-    #: and mission-reset's re-run `__init__`.
+    #: effector_engine.EffectorRunState`). Replaced wholesale each poll via
+    #: `replace()`, same discipline as every other field here; **one
+    #: construction site**, this `field(default_factory=...)` and
+    #: mission-reset's re-run `__init__`.
     effector_state: EffectorRunState = field(default_factory=EffectorRunState)
 
-    #: **Removed 2026-11-29 (sortie-3 batch, item 4)** -- see the
-    #: comment left in place of `SAU_TAKEOVER_RETRY_WINDOW_S` above for
-    #: why the retry this field drove is gone, not merely unused.
-
-    #: `plans/effector-sequences/plan.md` Stage 4, S4.5 -- the sim time
-    #: the continuous feed's `watch_args` install was last (re)sent, or
-    #: `None` before the first poll or right after a mission reset. An
-    #: **ordinary init field with a default**, not `field(default=...,
-    #: init=False)` -- `reset_for_new_mission`'s re-run `__init__` does
-    #: not reset the latter kind, so the first post-restart poll must
-    #: re-send regardless of the resend timer.
+    #: The sim time the continuous feed's `watch_args` install was last
+    #: (re)sent, or `None` before the first poll or right after a mission
+    #: reset. An **ordinary init field with a default**, not
+    #: `field(default=..., init=False)` -- `reset_for_new_mission`'s re-run
+    #: `__init__` does not reset the latter kind, so the first post-restart
+    #: poll must re-send regardless of the resend timer.
     watch_args_last_sent_sim: float | None = None
 
     #: One-per-mission latches for the two startup/ops WARNINGs S4.5
@@ -869,24 +793,23 @@ class ConsolePerceptionRunner:
     watched_args_unavailable_warned: bool = False
     watch_args_unconfirmed_warned: bool = False
 
-    #: Petrovich's **simulated** 9K113 sight head (`[[BL-B80]]` v2,
-    #: `plans/9k113-sight-pointing/plan.md`) -- carried the same way
-    #: `optic_state`/`guidance_unit_state` are, advanced once per poll by
-    #: `advance_sight_head` inside `run_once`. This **is** his sight for
-    #: perception; the real DCS sight is a best-effort slave of it.
+    #: Petrovich's **simulated** 9K113 sight head (`[[BL-B80]]`) -- carried
+    #: the same way `optic_state`/`guidance_unit_state` are, advanced once
+    #: per poll by `advance_sight_head` inside `run_once`. This **is** his
+    #: sight for perception; the real DCS sight is a best-effort slave of
+    #: it.
     sight_head: SightHead = field(default_factory=SightHead)
 
     #: The `t_sim` of the most recent poll whose *applied* optic was
     #: sight-tier with `sight_head.mode == "free"` -- `None` until the
     #: first such poll. The one freshness stamp `belief.sight_head.
     #: select_sight_goal`'s "seen" row compares a look's own `t_look`
-    #: against (plan's "Aim source", Co-moving Fields): a binocular/
-    #: unaided look also produces an exact seen direction, and this is
-    #: what keeps it from steering the sight. Set at the *end* of
-    #: `run_once`, once this poll's percepts have actually been ingested
-    #: -- the value `select_sight_goal` reads earlier in the *next* poll
-    #: is therefore always one poll old, the same lag `observ_observed`'s
-    #: own consumers already accept.
+    #: against: a binocular/unaided look also produces an exact seen
+    #: direction, and this is what keeps it from steering the sight. Set at
+    #: the *end* of `run_once`, once this poll's percepts have actually been
+    #: ingested -- the value `select_sight_goal` reads earlier in the *next*
+    #: poll is therefore always one poll old, the same lag
+    #: `observ_observed`'s own consumers accept.
     last_sight_look_sim: float | None = None
 
     #: Recent `(t_sim, pitch, bank, heading)` samples, oldest first -- the
@@ -897,15 +820,14 @@ class ConsolePerceptionRunner:
         default_factory=lambda: deque(maxlen=ATTITUDE_HISTORY_LEN)
     )
 
-    #: `plans/set-mark/plan.md` Stage 3 -- recent `(t_wall, x, z)` ownship
-    #: samples, oldest first, appended once per poll alongside the
-    #: existing ownship sample (same shape as `_terrain_sent`'s own ring).
-    #: `mark.here()`'s closure (Stage 5) looks up the sample at or before
-    #: a transcript's own PTT-release wall timestamp through
-    #: `ownship_at_or_before` below, rather than reading this runner's
-    #: live sample, so a mark taken during real recognition latency lands
-    #: where the pilot actually was when he let go of the button, not
-    #: where the aircraft has since moved to.
+    #: Recent `(t_wall, x, z)` ownship samples, oldest first, appended once
+    #: per poll alongside the ownship sample (same shape as
+    #: `_terrain_sent`'s own ring). `mark.here()`'s closure looks up the
+    #: sample at or before a transcript's own PTT-release wall timestamp
+    #: through `ownship_at_or_before` below, rather than reading this
+    #: runner's live sample, so a mark taken during real recognition
+    #: latency lands where the pilot actually was when he let go of the
+    #: button, not where the aircraft has since moved to.
     ownship_history: deque[tuple[float, float, float]] = field(
         default_factory=lambda: deque(maxlen=OWNSHIP_HISTORY_DEPTH)
     )
@@ -917,60 +839,57 @@ class ConsolePerceptionRunner:
     optic: Optic = UNAIDED_OPTIC
 
     #: Which crew station's cockpit mask this poll's naked-eye source
-    #: used (`[[BL-B123]]`), kept visible the same way `optic` is above --
-    #: `run_once`'s own `expected-area-look` evidence check and
-    #: `--eyesight-view`'s rear-cutoff readout both read this rather than
-    #: re-deriving it from `seat`.
+    #: used, kept visible the same way `optic` is above -- `run_once`'s own
+    #: `expected-area-look` evidence check and `--eyesight-view`'s
+    #: rear-cutoff readout both read this rather than re-deriving it from
+    #: `seat`.
     station: str = STATION_CO_PILOT
 
-    #: `plans/dcs-driven-los/plan.md` (X-B29) -- the `(hour, fov_half_deg)`
-    #: pair last actually pushed via `POST /command/look_direction`, or
-    #: `None` before the first poll. "Pushed on change" (plan SS9b) is
-    #: enforced here, one source of truth away from the Lua side's own
-    #: `lastSentHour`/`lastSentFovHalfDeg` bookkeeping -- this field is
-    #: this *process's* last push, the Hook script's is the mission-
-    #: scripting state's last applied value; the two can legitimately
-    #: differ for one push's worth of network/poll latency (plan SS9c),
+    #: The `(hour, fov_half_deg)` pair last actually pushed via
+    #: `POST /command/look_direction`, or `None` before the first poll.
+    #: "Pushed on change" is enforced here, one source of truth away from
+    #: the Lua side's own `lastSentHour`/`lastSentFovHalfDeg` bookkeeping
+    #: -- this field is this *process's* last push, the Hook script's is
+    #: the mission-scripting state's last applied value; the two can
+    #: legitimately differ for one push's worth of network/poll latency,
     #: which is why the join on the aircraft-layer side is tri-state, not
     #: an assumption that they always agree.
     _last_look_direction: tuple[int, int] | None = field(
         default=None, init=False, repr=False
     )
 
-    #: `plans/expected-area-look/plan.md` Pass 2 -- the probe-points list
-    #: last actually pushed via `POST /command/probe_points` ("on change",
-    #: same posture as `_last_look_direction` above), and the `seq` it was
-    #: pushed under (`ProbeAnswers.seq`-matched back against it). Empty
-    #: list / `0` before the first push.
+    #: The probe-points list last actually pushed via
+    #: `POST /command/probe_points` ("on change", same posture as
+    #: `_last_look_direction` above), and the `seq` it was pushed under
+    #: (`ProbeAnswers.seq`-matched back against it). Empty list / `0`
+    #: before the first push.
     _last_probe_points: tuple[tuple[int, int], ...] = field(
         default=(), init=False, repr=False
     )
     _last_probe_seq: int = field(default=0, init=False, repr=False)
 
-    #: BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) -- the
-    #: terrain grid is composed and sent EVERY poll (never "on change",
-    #: unlike the probe points above: position/heading change every
-    #: poll by construction), so this is a small ring of recent `seq ->
-    #: TerrainGrid` entries (the aircraft layer answers one poll behind
-    #: at best) rather than a single "last sent" value -- `_apply_
-    #: flight_requests` prunes it to `_TERRAIN_SENT_KEEP` entries each
-    #: poll. `_terrain_seq` is the monotonic counter the next grid is
-    #: sent under.
+    #: The terrain grid is composed and sent EVERY poll (never "on change",
+    #: unlike the probe points above: position/heading change every poll
+    #: by construction), so this is a small ring of recent `seq ->
+    #: TerrainGrid` entries (the aircraft layer answers one poll behind at
+    #: best) rather than a single "last sent" value -- `_apply_flight_
+    #: requests` prunes it to `_TERRAIN_SENT_KEEP` entries each poll.
+    #: `_terrain_seq` is the monotonic counter the next grid is sent under.
     _terrain_sent: dict[int, TerrainGrid] = field(
         default_factory=dict, init=False, repr=False
     )
     _terrain_seq: int = field(default=0, init=False, repr=False)
 
-    #: Mark elevation (user direction, 2026-12-13): marks still waiting
-    #: for DCS's own ground height, oldest first. Each poll their points
-    #: ride after the flight law's own grid on the same terrain-points
-    #: send (`_compose_and_relay_terrain`); `_terrain_mark_sent` remembers
-    #: which marks went out under which `seq` (same ring as
-    #: `_terrain_sent`), and answered heights land in
-    #: `_mark_heights_answered` until `_apply_mark_elevations` writes them
-    #: into mission memory. All three are `default_factory` fields, so a
-    #: mission reset's `__init__` re-run clears them -- a pending mark from
-    #: the previous mission must never be written into the next one.
+    #: Mark elevation (user's rule): marks still waiting for DCS's own
+    #: ground height, oldest first. Each poll their points ride after the
+    #: flight law's own grid on the same terrain-points send
+    #: (`_compose_and_relay_terrain`); `_terrain_mark_sent` remembers which
+    #: marks went out under which `seq` (same ring as `_terrain_sent`), and
+    #: answered heights land in `_mark_heights_answered` until
+    #: `_apply_mark_elevations` writes them into mission memory. All three
+    #: are `default_factory` fields, so a mission reset's `__init__` re-run
+    #: clears them -- a pending mark from the previous mission must never
+    #: be written into the next one.
     _mark_heights_pending: list[PendingHeight] = field(
         default_factory=list, init=False, repr=False
     )
@@ -988,10 +907,9 @@ class ConsolePerceptionRunner:
         default_factory=list, init=False, repr=False
     )
 
-    #: R1-b (`plans/flight-lift-vector/performance-m3.md`, finding 2) --
-    #: `GET /line_of_sight/latest` is fetched by two independent call
-    #: sites within one poll (`_resolve_expected_area_checks` and `_
-    #: compose_and_relay_terrain`, both via `_get_line_of_sight_cached`
+    #: `GET /line_of_sight/latest` is fetched by two independent call sites
+    #: within one poll (`_resolve_expected_area_checks` and
+    #: `_compose_and_relay_terrain`, both via `_get_line_of_sight_cached`
     #: below) for the identical cached collector snapshot. Keyed by the
     #: poll's own sim-time stamp (`ownship.t_sim`/`runner.last_t_sim`,
     #: the same value at both call sites this poll) rather than a
@@ -1004,10 +922,8 @@ class ConsolePerceptionRunner:
         default=None, init=False, repr=False
     )
 
-    #: `plans/expected-area-check/plan.md` Stage 1 (Co-moving Fields,
-    #: "external: scan command issued or cancelled") -- the previous
-    #: poll's `ScanPlan.command_t_sim`, compared by identity change
-    #: (`!=`) against this poll's own, never by heading-driven leg
+    #: The previous poll's `ScanPlan.command_t_sim`, compared by identity
+    #: change (`!=`) against this poll's own, never by heading-driven leg
     #: recomputation (which can change `commanded_legs`' own tuple value
     #: poll to poll for the *same* standing compass command without this
     #: changing). A genuinely new or cancelled scan command resets
@@ -1016,11 +932,10 @@ class ConsolePerceptionRunner:
     #: meaningless under the new one. `None` before the first poll.
     _last_scan_command_t_sim: float | None = field(default=None, init=False, repr=False)
 
-    #: `BL-15` Stage 1 (`plans/bl15-mission-start/plan.md`) -- the last
-    #: `MissionStartEvent.sequence` this runner has seen, or `None` before
-    #: the first poll of this process. `_check_for_new_mission` compares
-    #: each poll's value against this field to detect a genuine DCS
-    #: mission (re)start; `None` means "nothing has been checked yet",
+    #: The last `MissionStartEvent.sequence` this runner has seen, or `None`
+    #: before the first poll of this process. `_check_for_new_mission`
+    #: compares each poll's value against this field to detect a genuine
+    #: DCS mission (re)start; `None` means "nothing has been checked yet",
     #: which is deliberately distinct from "sequence 0 was seen" -- the
     #: very first poll of a process must never reset (the process just
     #: started with clean state), even if the collector already holds a
@@ -1034,28 +949,26 @@ class ConsolePerceptionRunner:
 
     #: Whether `_check_for_new_mission` has seen the collector report *no*
     #: mission-start event at all (`GET /mission_start/latest` empty) while
-    #: `last_mission_start_sequence` was still `None`. Once it has, the first
-    #: event that then appears is a mission start this process watched
-    #: arrive, not one that predates it, so it fires the mission-start
-    #: triggers instead of being taken silently as the baseline. User
-    #: decision 2026-10-28 (*"my mission-start-in-air effector sequence does
-    #: not seem to run"*): the baseline rule had swallowed the first mission
-    #: after the usual launch order (body-layer up, then the mission
-    #: started). An event already present at the first check -- body-layer
-    #: started mid-mission -- still baselines silently, so restarting
-    #: body-layer in flight never throws switches.
+    #: `last_mission_start_sequence` was still `None`. Once it has, the
+    #: first event that then appears is a mission start this process
+    #: watched arrive, not one that predates it, so it fires the
+    #: mission-start triggers instead of being taken silently as the
+    #: baseline (user: *"my mission-start-in-air effector sequence does not
+    #: seem to run"* -- in the usual launch order, body-layer up, then the
+    #: mission started, the first mission must fire too). An event already
+    #: present at the first check -- body-layer started mid-mission -- still
+    #: baselines silently, so restarting body-layer in flight never throws
+    #: switches.
     mission_start_absent_seen: bool = False
 
     #: Set together by `_check_for_new_mission` right after a genuine
-    #: reset (`plans/effector-sequences/explore-notes.md`, "Two new
-    #: triggers: mission start") -- `True` means `EffectorTrigger.
-    #: MISSION_START` has not fired yet for *this* mission (re)start.
-    #: Resets to its declared default (`False`) on the next mission
-    #: reset's re-run `__init__`, same as every other per-mission field --
-    #: a still-pending flag from a restart that is itself being
-    #: superseded by another restart is replaced by this reset's own
-    #: fresh `True`, assigned explicitly afterward, the same pattern
-    #: `last_mission_start_sequence` already uses.
+    #: reset -- `True` means `EffectorTrigger.MISSION_START` has not fired
+    #: yet for *this* mission (re)start. Resets to its declared default
+    #: (`False`) on the next mission reset's re-run `__init__`, same as
+    #: every other per-mission field -- a still-pending flag from a restart
+    #: that is itself being superseded by another restart is replaced by
+    #: this reset's own fresh `True`, assigned explicitly afterward, the
+    #: same pattern `last_mission_start_sequence` uses.
     pending_mission_start_fire: bool = False
 
     #: Companion to `pending_mission_start_fire`: `True` means the
@@ -1088,26 +1001,23 @@ class ConsolePerceptionRunner:
 
     #: `time.monotonic()` at the poll `_check_for_new_mission` armed the
     #: two pending flags above -- `MISSION_START_RESOLVE_FALLBACK_S`'s own
-    #: bounded-fallback clock (`plans/effector-sequences/
-    #: review-mission-start.md`'s optional refinement). `None` whenever
-    #: neither pending flag is set (the normal state outside a mission-
-    #: start resolving window). Deliberately **wall-clock, not a poll
-    #: count**: a poll-count bound would be relative to whatever
-    #: `--poll-interval-s` happens to be (1.0 s default, but tests run it
-    #: far faster to stay quick), so a count large enough to never
-    #: mis-fire during this codebase's own fast-interval stale-cache
-    #: tests (`test_stale_telemetry_at_mission_restart_does_not_decide_
-    #: airborne` deliberately holds the resolving window open across
-    #: several dozen such polls) would be too large to self-heal promptly
-    #: at the real 1.0 s interval, and a count small enough to self-heal
-    #: promptly there would misfire during those tests' fast polling.
-    #: Wall-clock time has neither problem.
+    #: bounded-fallback clock. `None` whenever neither pending flag is set
+    #: (the normal state outside a mission-start resolving window).
+    #: Deliberately **wall-clock, not a poll count**: a poll-count bound
+    #: would be relative to whatever `--poll-interval-s` happens to be
+    #: (1.0 s default, but tests run it far faster to stay quick), so a
+    #: count large enough to never mis-fire during this codebase's own
+    #: fast-interval stale-cache tests (`test_stale_telemetry_at_mission_
+    #: restart_does_not_decide_airborne` deliberately holds the resolving
+    #: window open across several dozen such polls) would be too large to
+    #: self-heal promptly at the real 1.0 s interval, and a count small
+    #: enough to self-heal promptly there would misfire during those tests'
+    #: fast polling. Wall-clock time has neither problem.
     mission_start_resolving_since_wall: float | None = None
 
-    #: `[[BL-B118]]` (`plans/bl16-qnh-mission-start/plan.md`) -- the
-    #: current mission's operator-altimeter QNH closed-loop run, or
-    #: `None` when there is nothing to sync (no `qnh` this mission, or
-    #: not yet armed). Set by `_maybe_start_altimeter_qnh_sync`, called
+    #: The current mission's operator-altimeter QNH closed-loop run, or
+    #: `None` when there is nothing to sync (no `qnh` this mission, or not
+    #: yet armed). Set by `_maybe_start_altimeter_qnh_sync`, called
     #: alongside `_maybe_switch_theatre` at both of `_check_for_new_
     #: mission`'s adoption sites -- QNH is the same kind of mission fact,
     #: learned at the same two moments, and (unlike `EffectorTrigger.
@@ -1119,15 +1029,14 @@ class ConsolePerceptionRunner:
     #: pattern.
     altimeter_qnh_sync: AltimeterQnhSyncState | None = None
 
-    #: `[[BL-B124]]` Stage 4 (`plans/bl-b124-light-level/plan.md`) -- the
-    #: most recent `(abs_time_s, year, month, day)` this poll's `GET
+    #: The most recent `(abs_time_s, year, month, day)` this poll's `GET
     #: /firing/latest` `mission_clock` sub-wire actually reported, or
     #: `None` before any sample has ever been read this mission.
     #: `run_once` extrapolates `abs_time_s` forward between samples via
     #: `light_level_last_clock_model_time_s` below (the ownship model
     #: time the sample was captured at) rather than re-reading one every
-    #: poll -- see `run_once`'s own "BL-B124 Stage 4" comment block for
-    #: the full staleness/error handling this feeds.
+    #: poll -- see `_resolve_sun_elevation_deg`'s own docstring for the
+    #: full staleness/error handling this feeds.
     light_level_last_clock: tuple[float, int, int, int] | None = None
     #: The ownship `t_sim` (model time) at which `light_level_last_clock`
     #: above was captured -- the anchor `run_once` advances `abs_time_s`
@@ -1139,16 +1048,13 @@ class ConsolePerceptionRunner:
     #: failed/was absent, **or** the most recent poll's read parsed fine
     #: but was byte-for-byte identical to `light_level_last_clock` -- a
     #: dead feed that keeps serving its last-ingested sample is not
-    #: evidence of a new one; review fix, `plans/bl-b124-light-level/
-    #: review-stages-4-5.md` Required Fix 1), or `None` while the most
-    #: recent poll read a genuinely new sample. Cleared the instant a
-    #: genuinely new sample arrives; **not** cleared merely because a
-    #: cached sample still exists to extrapolate from -- `run_once` reads
-    #: the elapsed time against this to decide whether extrapolation is
-    #: still trustworthy (`MISSION_CLOCK_MAX_AGE_S`) or whether to fail
-    #: loud instead (user Q6: "mission should always have both readable.
-    #: Error if not" -- `docs/acceptance/`-equivalent answer, `plans/
-    #: bl-b124-light-level/explore-notes.md`).
+    #: evidence of a new one), or `None` while the most recent poll read a
+    #: genuinely new sample. Cleared the instant a genuinely new sample
+    #: arrives; **not** cleared merely because a cached sample still exists
+    #: to extrapolate from -- `run_once` reads the elapsed time against
+    #: this to decide whether extrapolation is still trustworthy
+    #: (`MISSION_CLOCK_MAX_AGE_S`) or whether to fail loud instead (user's
+    #: rule: "mission should always have both readable. Error if not").
     light_level_unavailable_since_wall: float | None = None
     #: One-shot latch so the "mission clock unreadable" `logger.error`
     #: fires once per mission, not every poll -- same pattern as
@@ -1165,21 +1071,18 @@ class ConsolePerceptionRunner:
     light_level_sun_elevation_deg: float | None = None
 
     def reset_for_new_mission(self) -> None:
-        """Give a clean slate on a genuine DCS mission (re)start (`BL-15`
-        Stage 1). Re-invokes `__init__` on this same object, passing
-        through only the handful of fields that must survive the reset --
-        open network/sqlite handles and the shared `store`/`tasks`
-        references (see `plans/bl15-mission-start/plan.md`'s "reset
-        mechanism" section for why `store`/`tasks` are passed through
-        **unchanged as objects** rather than cleared here: their own
-        `reset_for_new_mission()` must already have run before this call,
-        via `_reset_mission_state`'s explicit ordering). Everything else
-        (`last_t_sim`, `last_ownship_state`, `enrichment`, `mission_phase_
-        tracker`, `briefing_state`, `mission_reading`, `scan_plan`,
-        `optic_state`, `attack_run_state`,
+        """Give a clean slate on a genuine DCS mission (re)start.
+        Re-invokes `__init__` on this same object, passing through only the
+        handful of fields that must survive the reset -- open
+        network/sqlite handles and the shared `store`/`tasks` references
+        (passed through **unchanged as objects** rather than cleared here:
+        their own `reset_for_new_mission()` must already have run before
+        this call, via `_reset_mission_state`'s explicit ordering).
+        Everything else (`last_t_sim`, `last_ownship_state`, `enrichment`,
+        `mission_phase_tracker`, `briefing_state`, `mission_reading`,
+        `scan_plan`, `optic_state`, `attack_run_state`,
         `atgm_run_state`,
-        `guidance_unit_state`, `effector_state`, `sau_takeover_retry_
-        until_sim`, `watch_args_last_sent_sim`,
+        `guidance_unit_state`, `effector_state`, `watch_args_last_sent_sim`,
         `watched_args_unavailable_warned`, `watch_args_unconfirmed_warned`,
         `sight_head`, `last_sight_look_sim`, `attitude_history`, `optic`,
         `_last_look_direction`, `last_mission_start_sequence`,
@@ -1189,12 +1092,11 @@ class ConsolePerceptionRunner:
         `light_level_last_clock`, `light_level_last_clock_model_time_s`,
         `light_level_unavailable_since_wall`, `light_level_error_logged`,
         `light_level_sun_elevation_deg`) resets to its
-        declared default (D11: a mission (re)start drops every
-        running/pending effector-sequence run with nothing carried over;
-        the three mission-start-trigger fields reset to `False`/`False`/
-        `None` here too -- `_check_for_new_mission` re-assigns them
-        explicitly afterward, same pattern as `last_mission_start_
-        sequence`).
+        declared default (a mission (re)start drops every running/pending
+        effector-sequence run with nothing carried over; the three
+        mission-start-trigger fields reset to `False`/`False`/`None` here
+        too -- `_check_for_new_mission` re-assigns them explicitly
+        afterward, same pattern as `last_mission_start_sequence`).
 
         **`_last_look_direction` needs an explicit line, not just the
         re-invoked `__init__`.** It is declared `field(default=None,
@@ -1203,13 +1105,13 @@ class ConsolePerceptionRunner:
         assignment inside the generated `__init__` for an `init=False`
         field when that field has a `default_factory`; a plain `default`
         on an `init=False` field is a class-level attribute, never
-        reassigned per instance. Confirmed by running it: `self.__init__()`
-        alone left a hand-poisoned `_last_look_direction` untouched, the
-        exact silent-survivor class this method exists to prevent. Every
-        other non-preserved field above is either an ordinary `init=True`
-        field (reassigned as a constructor parameter) or a `default_factory`
-        field (reassigned via a fresh factory call either way), so this is
-        the one field this pattern does not cover for this class."""
+        reassigned per instance, so `self.__init__()` alone leaves a stale
+        `_last_look_direction` untouched -- the exact silent-survivor class
+        this method exists to prevent. Every other non-preserved field
+        above is either an ordinary `init=True` field (reassigned as a
+        constructor parameter) or a `default_factory` field (reassigned via
+        a fresh factory call either way), so this is the one field this
+        pattern does not cover for this class."""
         self.__init__(  # type: ignore[misc]
             aircraft_client=self.aircraft_client,
             sources=self.sources,
@@ -1226,22 +1128,20 @@ class ConsolePerceptionRunner:
             command_reset_unconfirmed_since_wall=self.command_reset_unconfirmed_since_wall,
             command_reset_warned=self.command_reset_warned,
             command_seq=self.command_seq,
-            # `plans/waypoints/plan.md` -- the listener holds this object;
-            # the mission start clears it instead of replacing it.
+            # The listener holds this object; the mission start clears it
+            # instead of replacing it.
             waypoints=self.waypoints,
         )
         self._last_look_direction = None
         self._last_scan_command_t_sim = None
-        # `plans/expected-area-look/plan.md` Pass 2 -- same `init=False`
-        # trap `_last_look_direction` above already documents.
+        # Same `init=False` trap `_last_look_direction` above documents.
         self._last_probe_points = ()
         self._last_probe_seq = 0
-        # BL-16 M3 -- `_terrain_sent` (a `default_factory=dict` field) is
-        # already reassigned fresh by the `self.__init__()` re-invocation
-        # above; `_terrain_seq` (a plain `default=0`, same trap as `_last_
-        # probe_seq` above) needs this explicit line.
+        # `_terrain_sent` (a `default_factory=dict` field) is already
+        # reassigned fresh by the `self.__init__()` re-invocation above;
+        # `_terrain_seq` (a plain `default=0`, same trap as
+        # `_last_probe_seq` above) needs this explicit line.
         self._terrain_seq = 0
-        # R1-b (`plans/flight-lift-vector/performance-m3.md` finding 2) --
         # `_los_cache` (a plain `default=None`, same `init=False` trap as
         # `_terrain_seq`/`_last_probe_seq` above) needs this explicit line
         # too: a cached snapshot from the mission that just ended must
@@ -1251,12 +1151,12 @@ class ConsolePerceptionRunner:
         self._los_cache = None
 
     def _refresh_iff(self) -> None:
-        """BL-B12 Stage 6: every contact's IFF belief and the pilot's areas
-        onto `self.enrichment`, where every report's facts read them
+        """Every contact's IFF belief and the pilot's areas onto
+        `self.enrichment`, where every report's facts read them
         (`belief.tools._add_enrichment_facts`). Judged from belief and the
         briefing only (`belief.iff`): contacts seen since their last look
-        are judged and held (Amendment 3), then groups and the pilot's
-        sides are combined over what is held."""
+        are judged and held, then groups and the pilot's sides are combined
+        over what is held."""
         if self.enrichment is None:
             return
         reading = self.mission_reading
@@ -1306,40 +1206,36 @@ class ConsolePerceptionRunner:
         print one minimal contact/observation-count line. Returns an empty
         list (prints nothing) if the aircraft layer has no telemetry yet.
 
-        `last_t_sim` is updated on every successful poll (Stage 4) -- the
-        REPL loop in `main()` reads it as the `now_sim` for whatever command
-        the operator just typed, since the REPL has no telemetry feed of
-        its own.
+        `last_t_sim` is updated on every successful poll -- the REPL loop
+        in `main()` reads it as the `now_sim` for whatever command the
+        operator just typed, since the REPL has no telemetry feed of its
+        own.
 
-        `self.tasks.tick(self.store, ...)` (BL-6) runs immediately after
+        `self.tasks.tick(self.store, ...)` runs immediately after
         `self.store.tick(...)`, the same poll-loop hook point -- a
         `scan_area` task's success check reads `self.store`'s freshly
         ticked contacts, so it must run after that tick, not before or
         independently scheduled.
 
-        `flying` (BL-16 mode 1/2, U6 answered 2026-11-18: "no optics
-        while Petrovich flies") is `CrewConsole.current_crew_state().
-        has_controls`, read by the caller (`body.py`'s poll loop) since
-        this runner has no `CrewConsole` reference of its own. Clamps
-        `decide_optic`'s own chosen optic to `UNAIDED_OPTIC` below, the
-        same external-clamp shape the pre-existing sight-not-ready cap
-        already uses -- not a new `OpticState`/`decide_optic` parameter
-        (the plan's own instruction: "not an `OpticState` field").
-        Naked-eye scanning/contact/threat calls continue unaffected (A5,
-        settled); only binoculars/the 9K113 are denied. Defaults
-        `False`, a true no-op for every pre-existing caller (test
-        fixtures included).
+        `flying` (user's rule: "no optics while Petrovich flies", both
+        modes) is `CrewConsole.current_crew_state().has_controls`, read by
+        the caller (`body.py`'s poll loop) since this runner has no
+        `CrewConsole` reference of its own. Clamps `decide_optic`'s own
+        chosen optic to `UNAIDED_OPTIC` below, the same external-clamp
+        shape the sight-not-ready cap uses -- not a new
+        `OpticState`/`decide_optic` parameter. Naked-eye
+        scanning/contact/threat calls continue unaffected; only
+        binoculars/the 9K113 are denied. Defaults `False`, a true no-op for
+        a caller that does not pass it (test fixtures included).
 
-        `seat` (`[[BL-B123]]` Stage 3, U4 = yes) is `CrewConsole.
-        current_crew_state().seat`, read by the caller the same way
-        `flying` is. Widens the pre-existing sight-not-ready cap just
-        below (`not head_will_be_free`) to also fire whenever `seat !=
+        `seat` is `CrewConsole.current_crew_state().seat`, read by the
+        caller the same way `flying` is. Widens the sight-not-ready cap
+        just below (`not head_will_be_free`) to also fire whenever `seat !=
         "copilot"` -- caps a chosen sight tier to `BINOCULAR_OPTIC`, not
         `UNAIDED_OPTIC`, so binoculars stay available in the pilot seat
-        when not flying. The `flying` clamp above is unchanged and still
-        runs after this cap, so flying in either seat remains naked-eye
-        only. Defaults `"copilot"`, a true no-op for every pre-existing
-        caller."""
+        when not flying. The `flying` clamp above still runs after this
+        cap, so flying in either seat remains naked-eye only. Defaults
+        `"copilot"`, a true no-op for a caller that does not pass it."""
         telemetry = self.aircraft_client.get_telemetry_latest()
         if telemetry is None:
             return []
@@ -1359,9 +1255,8 @@ class ConsolePerceptionRunner:
         # Ownship-anchored attention areas track the nose, and they must be
         # re-projected *before* this tick's `ingest`/`tick` so the contacts
         # ingested below are judged against this tick's heading rather than
-        # the previous one (`plans/f10-command-vocabulary/plan.md` D2). A
-        # no-op (returns 0, touches nothing) when no relative area is
-        # registered, which is the usual case.
+        # the previous one. A no-op (returns 0, touches nothing) when no
+        # relative area is registered, which is the usual case.
         self.store.reproject_relative_areas(
             GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m),
             ownship.heading_true_deg,
@@ -1375,8 +1270,7 @@ class ConsolePerceptionRunner:
                 self.enrichment = EnrichmentContext(
                     conn=self.world_model_conn, theatre=self.theatre, ownship=ownship
                 )
-                # `plans/expected-area-look/plan.md` Pass 2 -- built
-                # alongside `enrichment` above, same lazy-build/
+                # Built alongside `enrichment` above, same lazy-build/
                 # invalidate-on-theatre-switch lifecycle (both hold a
                 # `conn` to this same connection).
                 self.area_forest_occlusion = ForestOcclusion(
@@ -1391,14 +1285,13 @@ class ConsolePerceptionRunner:
             else:
                 self.enrichment.ownship = ownship
             self._refresh_iff()
-        # 2B: resolve whatever scan sector is currently commanded and hand
-        # the naked-eye source a frozen Gaze before it polls (`_active_
-        # gaze`'s own docstring) -- a no-op for every other source, and
-        # when no scan command is pending.
-        # `plans/set-mark/plan.md` Stage 3 -- the PTT-release ring buffer's
-        # own append, wall-clock time (not `ownship.t_sim`) since the
-        # lookup key this ring is built for (a transcript's own PTT-
-        # release timestamp) is wall-clock too.
+        # Resolve whatever scan sector is currently commanded and hand the
+        # naked-eye source a frozen Gaze before it polls (`_active_gaze`'s
+        # own docstring) -- a no-op for every other source, and when no
+        # scan command is pending.
+        # The PTT-release ring buffer's own append, wall-clock time (not
+        # `ownship.t_sim`) since the lookup key this ring is built for (a
+        # transcript's own PTT-release timestamp) is wall-clock too.
         self.ownship_history.append((time.time(), ownship.x, ownship.z))
         self.attitude_history.append(
             (
@@ -1415,12 +1308,11 @@ class ConsolePerceptionRunner:
             ownship=ownship,
             attack_run_engaged=self.attack_run_state is not None,
         )
-        # `plans/expected-area-check/plan.md` Stage 1, Co-moving Fields,
-        # "external: scan command issued or cancelled" -- a genuinely new
-        # or cancelled scan command (identified by `command_t_sim`
-        # changing, never by heading-driven leg recomputation) resets the
-        # sector bookkeeping: a stale index from a different scan mode's
-        # own partition means nothing under the new one.
+        # A genuinely new or cancelled scan command (identified by
+        # `command_t_sim` changing, never by heading-driven leg
+        # recomputation) resets the sector bookkeeping: a stale index from
+        # a different scan mode's own partition means nothing under the new
+        # one.
         if commanded_scan_plan.command_t_sim != self._last_scan_command_t_sim:
             self._last_scan_command_t_sim = commanded_scan_plan.command_t_sim
             self.optic_state = replace(
@@ -1429,21 +1321,20 @@ class ConsolePerceptionRunner:
                 glass_recent_steps_s=(),
                 glass_step_started_sim=None,
             )
-        # `plans/expected-area-check/plan.md` Stage 1: one resolved plan,
-        # built once per poll from the *previous* poll's `optic_state`,
-        # and handed to every `gaze_at` consumer below *and* to `decide_
-        # optic` -- see `_resolve_sector_scan`'s own docstring (E4: where
-        # he actually looks).
+        # One resolved plan, built once per poll from the *previous* poll's
+        # `optic_state`, and handed to every `gaze_at` consumer below *and*
+        # to `decide_optic` -- see `_resolve_sector_scan`'s own docstring
+        # (where he actually looks).
         self.scan_plan, sector_period_s, sector_wedge_deg, n_sectors = (
             _resolve_sector_scan(commanded_scan_plan, self.optic_state, ownship.t_sim)
         )
-        # `plans/dcs-driven-los/plan.md` (X-B29): push the look-direction
-        # command only on change (SS9b), from the same `scan_plan` that is
-        # about to be handed to `NakedEyePerceptionSource` -- one source of
-        # truth for gaze (`perception.gaze.gaze_at`), the Lua side never
-        # re-derives it. A push failure degrades to "the Hook script keeps
-        # querying whatever wedge it last had" (or its own default), never
-        # stops the poll loop.
+        # Push the look-direction command only on change, from the same
+        # `scan_plan` that is about to be handed to
+        # `NakedEyePerceptionSource` -- one source of truth for gaze
+        # (`perception.gaze.gaze_at`), the Lua side never re-derives it. A
+        # push failure degrades to "the Hook script keeps querying whatever
+        # wedge it last had" (or its own default), never stops the poll
+        # loop.
         gaze_for_look_direction = gaze_at(ownship.t_sim, self.scan_plan)
         look_direction = (
             _hour_for_gaze(gaze_for_look_direction),
@@ -1455,8 +1346,7 @@ class ConsolePerceptionRunner:
                 self._last_look_direction = look_direction
             except AircraftLayerError:
                 logger.warning("look-direction push failed (continuing)", exc_info=True)
-        # `[[BL-B80]]` closes the carried-forward `BL-B66` gap: `home_
-        # phase` now follows the *observed* arg-886 edge rather than only
+        # `home_phase` follows the *observed* arg-886 edge rather than only
         # the pilot's own "Observ on"/"off" command -- `crew_console.
         # observ_transition`'s own drain block (`_run_crew_text_poll_
         # loop`) still drives the cockpit write and the hands-busy
@@ -1465,9 +1355,9 @@ class ConsolePerceptionRunner:
         # observ_observed` here is the *previous* poll's readback
         # (`refresh_cockpit_switch_readback` runs after `run_once` in the
         # poll loop) -- the same one-poll lag `guidance_request` above
-        # already accepts. `None` (no readback yet, or an `Export.lua`
-        # predating this field) leaves `home_phase` untouched rather than
-        # forcing a phase from an unknown state.
+        # accepts. `None` (no readback yet, or an `Export.lua` predating
+        # this field) leaves `home_phase` untouched rather than forcing a
+        # phase from an unknown state.
         observ_observed = self.guidance_unit_state.observ_observed
         if (
             observ_observed is True
@@ -1478,28 +1368,26 @@ class ConsolePerceptionRunner:
             observ_observed is False
             and self.optic_state.home_phase is not OpticPhase.SCANNING
         ):
-            # `[[BL-B98]]`, user direction 2026-10-25: OBSERV on->off,
-            # whatever the cause, resets the *believed* sight aim to
-            # boresight -- this is the one place that transition is
-            # detected from the observed switch state (pilot command, DCS
-            # AI, or a readback that simply changed), rather than only
-            # `_force_observ_off`'s own manoeuvre-triggered path inside
-            # `decide_optic` (which already nulls both fields via `_back_
-            # to_home`'s non-SIGHTING branch). Without this, OBSERV
-            # turning off while mid-glance-away (`phase is SCANNING`,
+            # User's rule: OBSERV on->off, whatever the cause, resets the
+            # *believed* sight aim to boresight -- this is the one place
+            # that transition is detected from the observed switch state
+            # (pilot command, DCS AI, or a readback that simply changed),
+            # rather than only `_force_observ_off`'s own manoeuvre-triggered
+            # path inside `decide_optic` (which already nulls both fields
+            # via `_back_to_home`'s non-SIGHTING branch). Without this,
+            # OBSERV turning off while mid-glance-away (`phase is SCANNING`,
             # `home_phase` was `SIGHTING`) would leave the pre-glance aim
             # on `self.optic_state` untouched -- `decide_optic` never
             # revisits a `SCANNING` phase that is already `SCANNING` here
             # to null it -- and a later OBSERV-on would resume there
             # instead of boresight.
             #
-            # `plans/expected-area-check/plan.md` Stage 1, Co-moving
-            # Fields, "external: OBSERV off": the free-scan sector
-            # resets to 0 with a cleared budget window, the same reset a
-            # genuinely new scan command gets above -- OBSERV was off
-            # (or this is the first time it ever was), so whatever
-            # sector index/window had accumulated belongs to a different
-            # home phase's own bookkeeping.
+            # OBSERV off also resets the free-scan sector to 0 with a
+            # cleared budget window, the same reset a genuinely new scan
+            # command gets above -- OBSERV was off (or this is the first
+            # time it ever was), so whatever sector index/window had
+            # accumulated belongs to a different home phase's own
+            # bookkeeping.
             self.optic_state = replace(
                 self.optic_state,
                 home_phase=OpticPhase.SCANNING,
@@ -1509,17 +1397,17 @@ class ConsolePerceptionRunner:
                 glass_recent_steps_s=(),
                 glass_step_started_sim=None,
             )
-        # `[[BL-B124]]` Stage 4 -- this poll's own ambient sun elevation,
-        # from the firing-events Hook's `mission_clock` sub-wire (already
-        # fetched for emitter resolution by each `NakedEyePerceptionSource`
-        # itself, but that fetch is source-internal and this runner has no
-        # access to it, so this is a second, independent `GET
-        # /firing/latest` -- negligible at 1 Hz, the same cost class as
-        # every other per-poll aircraft-layer GET in this loop). Cached on
-        # `self` so `_run_crew_text_poll_loop`'s later `drain_attack_run`
-        # call can reuse the exact value this poll used, and so a mission
-        # restart resets it like every other per-mission field (`reset_
-        # for_new_mission`'s own docstring).
+        # This poll's own ambient sun elevation, from the firing-events
+        # Hook's `mission_clock` sub-wire (already fetched for emitter
+        # resolution by each `NakedEyePerceptionSource` itself, but that
+        # fetch is source-internal and this runner has no access to it, so
+        # this is a second, independent `GET /firing/latest` -- negligible
+        # at 1 Hz, the same cost class as every other per-poll
+        # aircraft-layer GET in this loop). Cached on `self` so
+        # `_run_crew_text_poll_loop`'s later `drain_attack_run` call can
+        # reuse the exact value this poll used, and so a mission restart
+        # resets it like every other per-mission field
+        # (`reset_for_new_mission`'s own docstring).
         sun_elevation_deg: float | None = None
         if self.theatre is not None:
             # No theatre resolved means no source is polled anyway
@@ -1536,11 +1424,10 @@ class ConsolePerceptionRunner:
                 self, ownship, firing_for_light
             )
         self.light_level_sun_elevation_deg = sun_elevation_deg
-        # `plans/9k113-scan-procedure/plan.md` Stage 1 -- the sight's own
-        # search cycle legs (wide near-to-mid, wide far, narrow far) over
-        # the commanded area, or the default full-regard sector when no
-        # scan is commanded; `[[BL-B169]]` D11 -- a `scan_point` box (scan
-        # mark) is the commanded area too.
+        # The sight's own search cycle legs (wide near-to-mid, wide far,
+        # narrow far) over the commanded area, or the default full-regard
+        # sector when no scan is commanded; a `scan_point` box (scan mark)
+        # is the commanded area too.
         sight_wide_near = _sight_in_regard_sweep(
             self.scan_plan,
             ownship,
@@ -1562,18 +1449,17 @@ class ConsolePerceptionRunner:
             near_m=SIGHT_SEARCH_WIDE_FAR_M,
             far_m=SIGHT_SEARCH_FAR_M,
         )
-        # `[[BL-B80]]` v2: the head is `free` only with OBSERV on and the
+        # `[[BL-B80]]`: the head is `free` only with OBSERV on and the
         # Л5 gyro-alignment lamp (898) lit. Both are the *previous* poll's
         # readback (`refresh_cockpit_switch_readback` runs after
         # `run_once`); the head advanced below reaches the same mode from
         # the same inputs, so this prediction and that advance agree.
         align_observed = self.guidance_unit_state.align_observed is True
         head_will_be_free = observ_observed is True and align_observed
-        # `[[BL-B169]]` D10/D12: the sight serves the scan only once
-        # aligned, and -- with a scan commanded -- only if it can reach
-        # some of the commanded area ("one scan, all optics": no separate
-        # sight search elsewhere). A running bounded `look` is its own
-        # question and keeps the sight.
+        # The sight serves the scan only once aligned, and -- with a scan
+        # commanded -- only if it can reach some of the commanded area
+        # ("one scan, all optics": no separate sight search elsewhere). A
+        # running bounded `look` is its own question and keeps the sight.
         sight_usable = head_will_be_free and (
             not _scan_is_commanded(self.scan_plan)
             or bool(sight_wide_near or sight_wide_far or sight_narrow_far)
@@ -1590,26 +1476,24 @@ class ConsolePerceptionRunner:
             ),
             steady=is_steady(list(self.attitude_history)),
             search=_search_sweep(self.scan_plan, ownship),
-            # `plans/expected-area-check/plan.md` Stage 1: this poll's
-            # swept sector (`_resolve_sector_scan`, above) -- the glass
-            # step's own target filter, sector count (the rolling
+            # This poll's swept sector (`_resolve_sector_scan`, above) --
+            # the glass step's own target filter, sector count (the rolling
             # budget's own window length) and binocular-time budget.
             sector_wedge_deg=sector_wedge_deg,
             n_sectors=n_sectors,
             glass_budget_per_cycle_s=GLASS_BUDGET_PER_CYCLE_S,
-            # `BL-B64` Stage 2, direction §8 -- the sight's own, higher
-            # manoeuvre-tolerance threshold, read from the same attitude
-            # history the binocular gate above already samples. A second
-            # call, not a shared one: `is_steady` is a pure function of
-            # its own `rate_limit_deg_s`, and the two thresholds answer
-            # different questions (hands vs. gyros) over the same data.
+            # The sight's own, higher manoeuvre-tolerance threshold, read
+            # from the same attitude history the binocular gate above
+            # samples. A second call, not a shared one: `is_steady` is a
+            # pure function of its own `rate_limit_deg_s`, and the two
+            # thresholds answer different questions (hands vs. gyros) over
+            # the same data.
             sight_steady=is_steady(
                 list(self.attitude_history),
                 rate_limit_deg_s=SIGHT_STEADY_RATE_LIMIT_DEG_S,
             ),
-            # `plans/9k113-scan-procedure/plan.md` Stage 1 -- the sight's
-            # own active search cycle, computed fresh every poll the same
-            # way `search` above already is: a wide S-scan near-to-mid
+            # The sight's own active search cycle, computed fresh every poll
+            # the same way `search` above is: a wide S-scan near-to-mid
             # (close threats/targets), then wide far (points of interest),
             # then a narrow far sweep for detection, then -- once per lap,
             # from the glance-away's own resume point rather than as a
@@ -1622,94 +1506,88 @@ class ConsolePerceptionRunner:
             sight_out_of_regard_search=_sight_out_of_regard_sweep(
                 self.scan_plan, ownship
             ),
-            # `plans/9k113-scan-procedure/plan-stage2.md` -- a bounded
-            # `look <o'clock>`/`look <compass>`'s own search steps,
-            # computed fresh every poll from `self.optic_state.
+            # A bounded `look <o'clock>`/`look <compass>`'s own search
+            # steps, computed fresh every poll from `self.optic_state.
             # bounded_look` (the *previous* poll's own decision, the same
             # one-poll-behind convention every other `sight_*_search`
-            # argument here already follows), empty when none is active.
+            # argument here follows), empty when none is active.
             sight_point_search=_sight_point_sweep(
                 self.optic_state.bounded_look, ownship
             ),
-            # `BL-B71`: the attack run's own standing ladder request, from
-            # the *previous* poll -- `drain_attack_run` (which recomputes
+            # The attack run's own standing ladder request, from the
+            # *previous* poll -- `drain_attack_run` (which recomputes
             # `AttackRunState.requested_optic` for *this* poll) runs later
             # in `_run_crew_text_poll_loop`, after `run_once` (and this
             # call) has already returned, the same one-poll lag `attack_
-            # run_transition`/`observ_transition` already accept elsewhere
-            # in this file. `None` whenever no run is engaged -- a true
-            # no-op, same posture as every other optional `decide_optic`
-            # keyword.
+            # run_transition`/`observ_transition` accept elsewhere in this
+            # file. `None` whenever no run is engaged -- a true no-op, same
+            # posture as every other optional `decide_optic` keyword.
             guidance_request=(
                 self.attack_run_state.requested_optic
                 if self.attack_run_state is not None
                 else None
             ),
-            # `[[BL-B67]]` Stage 1 (`plans/bl-b67-atgm-run/plan.md`,
-            # "Keeping the look through launch") -- the ATGM run's own
-            # target, pinning the look and suppressing the dwell break
-            # while engaged. `None` whenever no ATGM run is engaged, a
+            # `[[BL-B67]]` ("keeping the look through launch") -- the ATGM
+            # run's own target, pinning the look and suppressing the dwell
+            # break while engaged. `None` whenever no ATGM run is engaged, a
             # true no-op.
             sight_lock_contact_id=(
                 self.atgm_run_state.contact_id
                 if self.atgm_run_state is not None
                 else None
             ),
-            # `plans/atgm-run-sight-tracking/plan.md` -- whether the
-            # locked contact was already resolved through the sight as of
-            # the *previous* poll (read before `advance_sight_head` below
-            # updates `self.sight_head` for this one), so `_decide_
-            # sighting_locked` knows whether to stare at the believed
-            # point (already seen) or sweep depression along the believed
-            # bearing around it (not yet re-acquired). The same one-poll
-            # lag `guidance_request`/`sight_lock_contact_id` above already
+            # Whether the locked contact was already resolved through the
+            # sight as of the *previous* poll (read before
+            # `advance_sight_head` below updates `self.sight_head` for this
+            # one), so `_decide_sighting_locked` knows whether to stare at
+            # the believed point (already seen) or sweep depression along
+            # the believed bearing around it (not yet re-acquired). The same
+            # one-poll lag `guidance_request`/`sight_lock_contact_id` above
             # accept.
             sight_lock_seen=_sight_lock_seen(self.sight_head, self.atgm_run_state),
-            # `[[BL-B124]]` Stage 4 -- this poll's own ambient sun elevation
-            # (computed just above), threaded through to every `tier_
-            # ranges()` call `decide_optic`'s own call chain makes.
+            # This poll's own ambient sun elevation (computed just above),
+            # threaded through to every `tier_ranges()` call `decide_optic`'s
+            # own call chain makes.
             sun_elevation_deg=sun_elevation_deg,
             sight_usable=sight_usable,
         )
-        # `[[BL-B80]]` v2: Petrovich must not perceive through the sight
+        # `[[BL-B80]]`: Petrovich must not perceive through the sight
         # while the simulated head is not `free` yet -- capped to
         # `BINOCULAR_OPTIC` immediately after `decide_optic` returns,
         # before anything downstream reads `optic_decision.optic`, the
-        # same cap value `_apply_guidance` already uses for "home_phase
-        # is not SIGHTING". Still needed beside `sight_usable`: an attack
-        # run's guidance request and an ATGM lock bypass that mask.
+        # same cap value `_apply_guidance` uses for "home_phase is not
+        # SIGHTING". Still needed beside `sight_usable`: an attack run's
+        # guidance request and an ATGM lock bypass that mask.
         if (
             optic_decision.optic
             in (
                 SIGHT_WIDE_OPTIC,
                 SIGHT_NARROW_OPTIC,
             )
-            # `[[BL-B123]]` Stage 3 (U4 = yes): the sight is also
-            # unreachable outside the copilot seat -- widened here, not a
-            # second clamp, so binoculars (not naked-eye) remain the cap.
+            # The sight is also unreachable outside the copilot seat --
+            # widened here, not a second clamp, so binoculars (not
+            # naked-eye) remain the cap.
             and (not head_will_be_free or seat != "copilot")
         ):
             optic_decision = replace(optic_decision, optic=BINOCULAR_OPTIC)
-        # BL-16 (U6, answered 2026-11-18: "no optics while Petrovich
-        # flies", both modes) -- the same external-clamp shape the
-        # sight-not-ready cap immediately above already uses, not an
-        # `OpticState` field: naked-eye scanning/contact/threat calls
-        # continue (A5, settled), only binoculars/the 9K113 are denied.
-        # Applied last so it overrides that cap too, regardless of
-        # which optic either decision chose.
+        # User's rule: "no optics while Petrovich flies", both modes -- the
+        # same external-clamp shape the sight-not-ready cap immediately
+        # above uses, not an `OpticState` field: naked-eye
+        # scanning/contact/threat calls continue, only binoculars/the 9K113
+        # are denied. Applied last so it overrides that cap too, regardless
+        # of which optic either decision chose.
         if flying and optic_decision.optic is not UNAIDED_OPTIC:
             optic_decision = replace(optic_decision, optic=UNAIDED_OPTIC)
         self.optic = optic_decision.optic
         self.station = STATION_PILOT if seat == "pilot" else STATION_CO_PILOT
         is_sight_tier = optic_decision.optic in (SIGHT_WIDE_OPTIC, SIGHT_NARROW_OPTIC)
-        # `plans/9k113-sight/plan.md` §15a: `last_t_sim` still holds the
-        # *previous* poll's own `t_sim` here (it is updated later in this
-        # method), so this is an ordinary poll-to-poll delta, 0.0 on the
-        # first poll.
+        # `last_t_sim` still holds the *previous* poll's own `t_sim` here
+        # (it is updated later in this method), so this is an ordinary
+        # poll-to-poll delta, 0.0 on the first poll.
         dt_s = ownship.t_sim - (
             self.last_t_sim if self.last_t_sim is not None else ownship.t_sim
         )
-        # `[[BL-B80]]` v2: the look target `decide_optic` just chose for
+        # `[[BL-B80]]`: the look target `decide_optic` just chose for
         # *this* poll (`None` while idle/searching, via `OpticState.
         # look_contact_id`) -- resolved before this poll's own `ingest`
         # below, so its `last_percept` still reflects the *previous*
@@ -1737,9 +1615,9 @@ class ConsolePerceptionRunner:
                 optic_decision.look_elevation_deg if is_sight_tier else None
             ),
             last_sight_look_sim=self.last_sight_look_sim,
-            # `[[BL-B67]]` Stage 2 (`plans/bl-b67-atgm-run/plan.md`,
-            # "Single unit, never a cluster") -- the one-member aim, not
-            # the cluster centroid, while an ATGM run is engaged.
+            # `[[BL-B67]]` ("single unit, never a cluster") -- the
+            # one-member aim, not the cluster centroid, while an ATGM run is
+            # engaged.
             single_unit=self.atgm_run_state is not None,
         )
         sight_head_body_direction = head_body_direction(self.sight_head, ownship)
@@ -1750,13 +1628,12 @@ class ConsolePerceptionRunner:
             decision=optic_decision,
             optic_state=self.optic_state,
             dt_s=dt_s,
-            # `[[BL-B80]]` v2: the sight tier's actual aim is the
-            # simulated head's own body direction, never a cockpit
-            # readback -- `None` while the head is not `free`, or for a
-            # non-sight-tier optic (`head_body_direction` already returns
-            # `None` in the first case; the second is excluded here so a
-            # `free` head does not leak into a binocular/unaided poll's
-            # own pass-through branch).
+            # `[[BL-B80]]`: the sight tier's actual aim is the simulated
+            # head's own body direction, never a cockpit readback -- `None`
+            # while the head is not `free`, or for a non-sight-tier optic
+            # (`head_body_direction` already returns `None` in the first
+            # case; the second is excluded here so a `free` head does not
+            # leak into a binocular/unaided poll's own pass-through branch).
             sight_head_body_az_deg=(
                 sight_head_body_direction[0]
                 if is_sight_tier and sight_head_body_direction is not None
@@ -1767,20 +1644,19 @@ class ConsolePerceptionRunner:
                 if is_sight_tier and sight_head_body_direction is not None
                 else None
             ),
-            # `[[BL-B124]]` Stage 4 -- resolves `source.light_factor`
-            # against *this* poll's already-decided `optic_decision.optic`.
+            # Resolves `source.light_factor` against *this* poll's
+            # already-decided `optic_decision.optic`.
             sun_elevation_deg=sun_elevation_deg,
             station=self.station,
         )
         if updated_optic_state is not None:
             self.optic_state = updated_optic_state
-        # `[[BL-B82]]`: Petrovich does not scan while on the ground --
-        # every time, not only before the first takeoff, replacing the
-        # old `CrewConsole.maybe_apply_on_ground_default` one-shot silence
-        # default. No source is polled at all this tick; `self.store.tick`
-        # (below) still runs unconditionally, so existing belief keeps
-        # decaying/aging normally -- he just stops adding anything new to
-        # it, he does not forget what he already believed.
+        # Petrovich does not scan while on the ground -- every time, not
+        # only before the first takeoff. No source is polled at all this
+        # tick; `self.store.tick` (below) still runs unconditionally, so
+        # existing belief keeps decaying/aging normally -- he just stops
+        # adding anything new to it, he does not forget what he already
+        # believed.
         observations = (
             [
                 observation
@@ -1791,21 +1667,19 @@ class ConsolePerceptionRunner:
             else []
         )
         self.store.ingest(observations, now_sim=ownship.t_sim)
-        # `[[BL-B80]]` v2: stamp the "most recent sight-tier, head-free
-        # poll" marker *after* this poll's own percepts have landed, so
-        # the *next* poll's `select_sight_goal` reads a fully-settled
-        # value -- never this poll's own. `is_sight_tier`/`self.sight_
-        # head` were both finalised earlier this same `run_once` call.
+        # `[[BL-B80]]`: stamp the "most recent sight-tier, head-free poll"
+        # marker *after* this poll's own percepts have landed, so the
+        # *next* poll's `select_sight_goal` reads a fully-settled value --
+        # never this poll's own. `is_sight_tier`/`self.sight_head` were
+        # both finalised earlier this same `run_once` call.
         if is_sight_tier and self.sight_head.mode == "free":
             self.last_sight_look_sim = ownship.t_sim
-        # `plans/watch-reporting/plan.md` Stage 2 -- `ownship` is already in
-        # hand at this call site; `ContactStore.tick`'s sixth block (range
-        # crossings) is a no-op without it. The seventh block (engagement)
-        # no longer takes a `los_clear` callable at all as of `plans/
-        # dcs-driven-los/plan.md` (X-B29): it reads `Contact.live_los_clear`,
-        # a value carried on the contact itself (set from `Percept` in
-        # `record()`/`from_percept()`), never a live callback into
-        # world-model.
+        # `ownship` is already in hand at this call site;
+        # `ContactStore.tick`'s range-crossings block is a no-op without
+        # it. The engagement block takes no `los_clear` callable: it reads
+        # `Contact.live_los_clear`, a value carried on the contact itself
+        # (set from `Percept` in `record()`/`from_percept()`), never a live
+        # callback into world-model.
         self.store.tick(
             ownship.t_sim,
             ownship=ownship,
@@ -1813,11 +1687,11 @@ class ConsolePerceptionRunner:
             group_trace_sink=self.group_trace_sink,
         )
         self.tasks.tick(self.store, ownship.t_sim)
-        # `plans/expected-area-look/plan.md` Pass 2 -- once per poll,
-        # after this poll's own `ingest`/`tick` (so a just-opened check
-        # and this poll's own area-check `LookTarget`/`decide_optic` pass
-        # are both reflected) and before `last_t_sim` below, matching
-        # every other end-of-poll hook point in this method.
+        # Once per poll, after this poll's own `ingest`/`tick` (so a
+        # just-opened check and this poll's own area-check
+        # `LookTarget`/`decide_optic` pass are both reflected) and before
+        # `last_t_sim` below, matching every other end-of-poll hook point
+        # in this method.
         _resolve_expected_area_checks(self, ownship)
         self.last_t_sim = ownship.t_sim
         if self.output is not None:
@@ -1838,12 +1712,8 @@ def _active_gaze(
     ownship: OwnshipState | None = None,
     attack_run_engaged: bool = False,
 ) -> ScanPlan:
-    """The `ScanPlan` implied by whatever scan is currently commanded
-    (`plans/detection-cones-slice2/plan.md`'s 2B, closing `todo/todo.md`'s
-    "Scan commands should drive naked-eye perception"; generalised from a
-    static `Gaze` to a `ScanPlan` by 2C, and generalised again by Stage 5
-    of `plans/voice-command-completeness/plan.md` to cover every directional
-    field `AttentionArea` can carry, not only `relative_sector`) -- or
+    """The `ScanPlan` implied by whatever scan is currently commanded --
+    covering every directional field `AttentionArea` can carry -- or
     `FREE_SCAN_PLAN` (the o'clock scan loop, `perception.gaze`'s own module
     docstring) when no such command is pending.
 
@@ -1861,35 +1731,30 @@ def _active_gaze(
     commanded scan's o'clock legs cycle from (`perception.gaze.gaze_at`'s
     own docstring).
 
-    **Stage 5's fix, in one sentence: a compass-absolute `AttentionArea.
-    sector` (`scan north`/`scan bearing 320`) now also resolves here**,
-    converted to `ScanPlan.commanded_legs` via `perception.gaze.
-    legs_within_wedge` using *this poll's* `heading_true_deg` -- before
-    this stage, a `sector`-only task (no `relative_sector`) was silently
-    skipped by this function's own filter and fell through to
-    `FREE_SCAN_PLAN`, which is the measured defect this plan's Decision 5
-    names: "scan north" registered an attention area and spoke a readback
-    while Petrovich kept free-scanning. Because `_active_gaze` runs every
-    poll (`run_once`), the conversion is naturally recomputed each tick as
-    heading changes -- `gaze_at` itself stays a pure function of `t_sim`
-    alone (`perception.gaze`'s own hard part 1), the legs it cycles are
-    just refreshed by the caller before each poll. A single o'clock hour
-    (`AttentionArea.relative_clock_hour`, Stage 5's new field for
+    **A compass-absolute `AttentionArea.sector` (`scan north`/`scan
+    bearing 320`) resolves here too**, converted to
+    `ScanPlan.commanded_legs` via `perception.gaze.legs_within_wedge` using
+    *this poll's* `heading_true_deg` -- skipping a `sector`-only task would
+    register an attention area and speak a readback while Petrovich kept
+    free-scanning. Because `_active_gaze` runs every poll (`run_once`), the
+    conversion is naturally recomputed each tick as heading changes --
+    `gaze_at` itself stays a pure function of `t_sim` alone, the legs it
+    cycles are just refreshed by the caller before each poll. A single
+    o'clock hour (`AttentionArea.relative_clock_hour`, for
     `scan_clock_1`..`scan_clock_12`) resolves to a one-leg `commanded_legs`
-    tuple the same way `ahead` already degenerates to a static gaze
+    tuple the same way `ahead` degenerates to a static gaze
     (`perception.gaze.ScanPlan`'s own docstring).
 
     The most recently created still-active `scan_area` task wins when more
     than one is active -- a later scan command is what a player issuing
     "scan left" then "scan right" would expect to take effect. A task
     carrying no directional field at all (`sector`, `relative_sector`, and
-    `relative_clock_hour` all `None`) is skipped, same as before Stage 5 --
-    it has nothing for this function to steer by.
+    `relative_clock_hour` all `None`) is skipped -- it has nothing for this
+    function to steer by.
 
-    **Unaffected by `watch_contact` tasks** (`plans/watch-as-standing-mode/
-    plan.md`) -- the loop below steers only by `scan_area` and
-    `scan_point` tasks and skips every other kind, so gaze and watch can
-    be commanded independently and coexist.
+    **Unaffected by `watch_contact` tasks** -- the loop below steers only
+    by `scan_area` and `scan_point` tasks and skips every other kind, so
+    gaze and watch can be commanded independently and coexist.
 
     **A `scan_point` task** (look at one fixed world location, `belief.
     tasks.PendingIntent.point`) resolves to a `fixed_look_at` the same way
@@ -1898,42 +1763,41 @@ def _active_gaze(
     binocular sweep. It shares the "most recently created wins" rule with
     `scan_area`, so a newer scan of either kind supersedes an older one.
 
-    **Cones 2C sortie fix: honours any status except `"cancelled"`, not
-    only `"pending"`.** `belief.tasks.TaskStore.tick` flips a `scan_area`
-    task to `"succeeded"` the instant any contact is seen inside its area
-    -- with the old `status == "pending"` check here, that meant a
-    commanded scan silently reverted to free scan on first contact, which
-    is what produced the sortie's "commanded scan left, still got reports
-    from 12 o'clock" finding (free scan revisits 12 o'clock twice per
+    **Honours any status except `"cancelled"`, not only `"pending"`.**
+    `belief.tasks.TaskStore.tick` flips a `scan_area` task to
+    `"succeeded"` the instant any contact is seen inside its area -- a
+    `status == "pending"` check here would make a commanded scan silently
+    revert to free scan on first contact ("commanded scan left, still got
+    reports from 12 o'clock": free scan revisits 12 o'clock twice per
     cycle). A `scan_area` task is a standing *mode* (`belief.tasks.
     TaskStatus`'s own docstring, `docs/concept/STATE_TRANSITIONS.md`'s
     "Modes" section): finding something, or timing out
     (`DEFAULT_SCAN_DEADLINE_S`), is an event about what the search has
     (not) confirmed, never the end of the mode. Only an explicit cancel
-    (`TaskStore.cancel`, also fixed by this same sortie finding to actually
-    reach a resolved task) or a newer scan command (via this function's own
-    "most recent" tie-break) ends it.
+    (`TaskStore.cancel`, which also reaches a resolved task) or a newer
+    scan command (via this function's own "most recent" tie-break) ends
+    it.
 
     **The attack run claims the gaze, checked before the `scan_area` loop
-    below** (Decision 9 REVISED, `plans/attack-run/plan.md` -- *"an attack
-    run fixes the look on the target. The cost is accepted: no scanning
-    elsewhere for the run's duration."*). `attack_run_engaged` is `True`
-    only while `ConsolePerceptionRunner.attack_run_state` is non-`None`,
-    i.e. the run has been `engage`d, not merely selected -- the gaze claim
-    tracks the run's *phase*, the same distinction `drain_attack_run`
-    makes. This is what closes the `scan left` + `engage` case: `
-    _SECTOR_LEGS["left"]` has no 12, so without this branch the target
-    ahead would never be looked at and guidance would run silently against
-    an ageing belief. `store`/`ownship` are optional only so every existing
-    call site that has no attack run active keeps working unchanged
-    (`attack_run_engaged` defaults `False`); `run_once` always supplies
-    both. A one-leg `fixed_look` at the target's own *believed* bearing/
-    elevation (`perception.geometry.alignment_direction`, bank removed,
-    same frame Decision 3 uses) rather than a clock-hour `commanded_legs`
+    below** (user's rule: *"an attack run fixes the look on the target.
+    The cost is accepted: no scanning elsewhere for the run's
+    duration."*). `attack_run_engaged` is `True` only while
+    `ConsolePerceptionRunner.attack_run_state` is non-`None`, i.e. the run
+    has been `engage`d, not merely selected -- the gaze claim tracks the
+    run's *phase*, the same distinction `drain_attack_run` makes. This is
+    what closes the `scan left` + `engage` case: `_SECTOR_LEGS["left"]`
+    has no 12, so without this branch the target ahead would never be
+    looked at and guidance would run silently against an ageing belief.
+    `store`/`ownship` are optional only so a call site that has no attack
+    run active keeps working (`attack_run_engaged` defaults `False`);
+    `run_once` always supplies both. A one-leg `fixed_look` at the
+    target's own *believed* bearing/elevation
+    (`perception.geometry.alignment_direction`, bank removed, the attack
+    run's own alignment frame) rather than a clock-hour `commanded_legs`
     -- continuous precision keeps the look cone tight on the target, which
-    is what keeps the relative-direction channel (Decision 16) populated
-    reliably poll after poll, rather than discretising to a 30-degree
-    bucket that might drift the target out of frame near a bucket edge."""
+    is what keeps the relative-direction channel populated reliably poll
+    after poll, rather than discretising to a 30-degree bucket that might
+    drift the target out of frame near a bucket edge."""
     if attack_run_engaged and store is not None and ownship is not None:
         target_task = next(
             (
@@ -2014,10 +1878,9 @@ def _active_gaze(
 
 #: Half the binocular field of view -- the margin the swept sector's own
 #: wedge is widened by before `optic_policy`'s glass step tests a
-#: candidate's believed azimuth against it (`plans/expected-area-check/
-#: plan.md` Stage 1, "Glass step": "widened by half a binocular field...
-#: The margin is there for body rotation"). No new constant: `Optic.
-#: fov_half_angle_deg` already exists for this exact optic.
+#: candidate's believed azimuth against it (the margin is there for body
+#: rotation). No new constant: `Optic.fov_half_angle_deg` already exists
+#: for this exact optic.
 _SECTOR_MARGIN_DEG: Final[float] = BINOCULAR_OPTIC.fov_half_angle_deg or 0.0
 
 
@@ -2025,11 +1888,11 @@ def _resolve_sector_scan(
     scan_plan: ScanPlan, optic_state: OpticState, now_sim: float
 ) -> tuple[ScanPlan, float, tuple[float, float] | None, int]:
     """This poll's `(resolved_scan_plan, sector_period_s, sector_wedge_
-    deg, n_sectors)` -- `plans/expected-area-check/plan.md` Stage 1's
-    one resolved plan, built once per poll and handed to every `gaze_at`
-    consumer (the naked-eye source, the LOS look-direction push, the
-    eyesight/POV debug views) *and* to `decide_optic`, so none of them
-    can disagree about which sector is swept this poll (E4).
+    deg, n_sectors)` -- the one resolved plan, built once per poll and
+    handed to every `gaze_at` consumer (the naked-eye source, the LOS
+    look-direction push, the eyesight/POV debug views) *and* to
+    `decide_optic`, so none of them can disagree about which sector is
+    swept this poll.
 
     - **Free scan** (`scan_plan` is `FREE_SCAN_PLAN`): partitioned into
       the active table's own sectors (`perception.geometry.sector_runs_
@@ -2043,20 +1906,16 @@ def _resolve_sector_scan(
       the past that the sweep has already reached and holds at its last
       leg: physically, the eye is not free-sweeping while binoculars (or
       the sight) are up, so this freezes it at wherever it left off
-      rather than letting it silently keep advancing by absolute time
-      the way the pre-Stage-1 stateless `FREE_SCAN_PLAN` did.
+      rather than letting it silently keep advancing by absolute time.
     - **Commanded** (a sector, a single o'clock hour, or compass-derived
       legs): treated as *one* sector spanning the whole commanded leg
-      set -- `n_sectors=1`, `sector_period_s` is that set's own length
-      (fixing the pre-Stage-1 wiring defect: a faster commanded scan now
-      genuinely brings binoculars round sooner, `plan.md` Stage 1's own
-      "what the code does today"). `resolved_scan_plan` is `scan_plan`
-      unchanged -- `gaze_at` already cycles `commanded_legs`/
-      `commanded_sector` continuously from `command_t_sim`, which needs
-      no sector anchor of its own.
+      set -- `n_sectors=1`, `sector_period_s` is that set's own length (so
+      a faster commanded scan brings binoculars round sooner).
+      `resolved_scan_plan` is `scan_plan` unchanged -- `gaze_at` already
+      cycles `commanded_legs`/`commanded_sector` continuously from
+      `command_t_sim`, which needs no sector anchor of its own.
     - **Fixed look** (an attack run's own `fixed_look_at`): passed
-      through unchanged, with no sector mechanism at all -- unaffected
-      by this stage, same as every pre-Stage-1 caller."""
+      through unchanged, with no sector mechanism at all."""
     if scan_plan.fixed_look is not None:
         box = scan_plan.search_box
         if box is not None:
@@ -2120,20 +1979,17 @@ def _resolve_sector_scan(
 
 def _look_target_position(contact: Contact) -> GeoPosition:
     """`contact.last_position`, with its altitude corrected when a better
-    one is known -- `plans/atgm-run-sight-tracking/debug.md`, narrowed by
-    `plans/bl-b104-ground-contacts-on-ground/plan.md` Decision 5.
+    one is known.
 
-    For a surface contact, `Contact.last_alt_m` is now the unit's own
-    real ground height (Stage 2), so `remembered_target_alt_m` simply
-    returns it and this function is a no-op correction. For an air
-    contact, `contact.last_position.alt_m` is still the old flat-
-    projection altitude -- *the ownship's own altitude at the contact's
-    most recent look*, not the target's -- and `remembered_target_alt_m`
-    reconstructs a better one from the last tier-1 look's `relative_
-    direction.up_m`, same as before this plan landed. `None` (no tier-1
-    look has ever succeeded for this contact) leaves `contact.
-    last_position` exactly as before -- no worse than today, never a new
-    guess."""
+    For a surface contact, `Contact.last_alt_m` is the unit's own real
+    ground height, so `remembered_target_alt_m` simply returns it and this
+    function is a no-op correction. For an air contact,
+    `contact.last_position.alt_m` is the flat-projection altitude -- *the
+    ownship's own altitude at the contact's most recent look*, not the
+    target's -- and `remembered_target_alt_m` reconstructs a better one
+    from the last tier-1 look's `relative_direction.up_m`. `None` (no
+    tier-1 look has ever succeeded for this contact) leaves
+    `contact.last_position` unchanged -- never a new guess."""
     better_alt_m = remembered_target_alt_m(contact)
     if better_alt_m is None:
         return contact.last_position
@@ -2163,15 +2019,14 @@ def _look_targets(
     have.
 
     **`target_position` is `_look_target_position`, not `contact.
-    last_position` directly** (`plans/atgm-run-sight-tracking/debug.md`) --
-    see that function's own docstring for why the altitude needs
+    last_position` directly** -- see that function's own docstring for why the altitude needs
     correcting before it reaches `body_relative_direction`'s elevation.
 
-    `believed_enemy` (BL-B12 Stage 9) is this poll's IFF verdict from
+    `believed_enemy` is this poll's IFF verdict from
     `iff_facts` (`EnrichmentContext.iff_facts`); `None` means no verdicts.
 
-    **`area_check` is set for A's own target** (`plans/expected-area-look/
-    plan.md` Stage 3a) whenever this contact's own id is the `a_id` of a
+    **`area_check` is set for A's own target** whenever this contact's own
+    id is the `a_id` of a
     currently-open `ExpectedAreaCheck` -- A stays an ordinary live contact
     in `store.contacts` throughout the hold (only B is held/founded
     separately), so this is the one place A's target needs a different
@@ -2203,17 +2058,17 @@ def _look_targets(
 
 
 def _cannot_look_cause(evidence: LookEvidence | None) -> str:
-    """`plans/expected-area-look/plan.md` Pass 3 -- a human/log-readable
-    name for *which* of `belief.expected_area.area_visibility`'s clauses
-    is why a check resolved `"cannot_look"`, for `--expected-area-log`/
-    `logger.info` only -- it never feeds back into the verdict itself,
-    which `area_visibility` already decided. Checked in the same order
-    that function checks them; the first failing clause is reported,
-    since `area_visibility` itself treats them as one conjunction and
-    does not rank which one "mattered most" when several fail at once.
-    `"none"` (every clause passed) only occurs for a `probe_clear` entry
-    of exactly `False` -- `area_visibility`'s own second `if`, checked
-    last here too."""
+    """A human/log-readable name for *which* of
+    `belief.expected_area.area_visibility`'s clauses is why a check
+    resolved `"cannot_look"`, for `--expected-area-log`/`logger.info` only
+    -- it never feeds back into the verdict itself, which
+    `area_visibility` already decided. Checked in the same order that
+    function checks them; the first failing clause is reported, since
+    `area_visibility` itself treats them as one conjunction and does not
+    rank which one "mattered most" when several fail at once. `"none"`
+    (every clause passed) only occurs for a `probe_clear` entry of exactly
+    `False` -- `area_visibility`'s own second `if`, checked last here
+    too."""
     if evidence is None:
         return "no_evidence"
     if not evidence.area_fits_one_look_now:
@@ -2240,8 +2095,7 @@ def _get_line_of_sight_cached(
     aircraft_client: AircraftLayerClient,
     poll_stamp: float,
 ) -> dict[str, object] | None:
-    """R1-b (`plans/flight-lift-vector/performance-m3.md`, finding 2) --
-    `GET /line_of_sight/latest` shared across this poll's two
+    """`GET /line_of_sight/latest` shared across this poll's two
     independent consumers (`_resolve_expected_area_checks`'s probe
     answers and `_compose_and_relay_terrain`'s terrain answer), rather
     than each issuing its own fetch of the identical cached collector
@@ -2264,14 +2118,14 @@ def _get_line_of_sight_cached(
 def _resolve_expected_area_checks(
     runner: ConsolePerceptionRunner, ownship: OwnshipState
 ) -> None:
-    """`plans/expected-area-look/plan.md` Pass 2 -- `belief.expected_area.
-    resolve_checks`'s one production caller, run once per poll from
-    `run_once` immediately after `self.store.tick()`: pushes/clears this
-    poll's probe points, reads back whatever `LineOfSightSnapshot.probes`
-    answer the aircraft layer last received, assembles every state param
-    `resolve_checks` needs from real optic/world-model state, and calls
-    it. A true no-op whenever no check is open (the trigger is off by
-    default and `MAX_OPEN_CHECKS` caps it at 2 even when it is on).
+    """`belief.expected_area.resolve_checks`'s one production caller, run
+    once per poll from `run_once` immediately after `self.store.tick()`:
+    pushes/clears this poll's probe points, reads back whatever
+    `LineOfSightSnapshot.probes` answer the aircraft layer last received,
+    assembles every state param `resolve_checks` needs from real
+    optic/world-model state, and calls it. A true no-op whenever no check
+    is open (the trigger is off by default and `MAX_OPEN_CHECKS` caps it
+    at 2 even when it is on).
 
     **Probe push/clear runs even with no checks open**, so a check that
     closed *this* poll has its own points cleared (`N = 0`) the very next
@@ -2280,7 +2134,7 @@ def _resolve_expected_area_checks(
     (mirroring `post_look_direction`), so an all-checks-closed poll sends
     the empty list exactly once.
 
-    **`a_was_announced`** (Stage 3b) is approximated as "A has ever had a
+    **`a_was_announced`** is approximated as "A has ever had a
     `CONTACT_DETECTED`/`CONTACT_REACQUIRED` event appended to its own
     log" (`Contact.last_event_emitted_sim`) -- the belief layer has no
     narrower "was this ever actually *spoken*" bookkeeping; that is
@@ -2319,19 +2173,17 @@ def _resolve_expected_area_checks(
     if not checks:
         return
 
-    # `plans/expected-area-look/plan.md` Pass 2/3 -- check open/verdict is
-    # belief-layer, has no ground truth of its own, and so does not fit
-    # `--detection-trace`'s own `DetectionTrace`/`GateOutcome` schema (no
-    # `belief/` import there, per that module's own docstring) or
-    # `--belief-truth-log`'s `BeliefTruthRow` (every row requires a
-    # matched ground-truth object). `logger.debug`/`logger.info` below
-    # are unchanged from Pass 2 (stderr, for a developer watching live);
-    # `runner.expected_area_log_sink` (Pass 3, `--expected-area-log`) is
-    # the structured, file-captured record `sortie-log-triage` reduces --
+    # Check open/verdict is belief-layer, has no ground truth of its own,
+    # and so does not fit `--detection-trace`'s own
+    # `DetectionTrace`/`GateOutcome` schema (no `belief/` import there, per
+    # that module's own docstring) or `--belief-truth-log`'s
+    # `BeliefTruthRow` (every row requires a matched ground-truth object).
+    # `logger.debug`/`logger.info` below go to stderr, for a developer
+    # watching live; `runner.expected_area_log_sink` (`--expected-area-log`)
+    # is the structured, file-captured record `sortie-log-triage` reduces --
     # see `expected_area_log.py`'s own module docstring for why neither
     # existing sortie log fits and this is the closest existing pattern
-    # instead (the seventh per-run JSONL log, same shape as `--group-
-    # trace`'s).
+    # instead (a per-run JSONL log, same shape as `--group-trace`'s).
     for check in checks:
         logger.debug(
             "expected-area check open: b=%s a=%s kind=%s age_s=%.1f released=%s",
@@ -2368,13 +2220,12 @@ def _resolve_expected_area_checks(
         if a is None or b is None:
             continue
 
-        # The vignette rule (`plans/expected-area-look/plan.md` Stage
-        # 3a): A's own `last_seen_sim` only ever advances via a percept
-        # that genuinely resolved onto A (continuity or the gate) -- B is
-        # founded fresh at trigger time and never folds into A until
-        # `resolve_checks` itself does it, so this is exactly "A recorded
-        # a percept not attributed to B since the check opened", with no
-        # extra bookkeeping needed.
+        # The vignette rule: A's own `last_seen_sim` only ever advances via
+        # a percept that genuinely resolved onto A (continuity or the gate)
+        # -- B is founded fresh at trigger time and never folds into A
+        # until `resolve_checks` itself does it, so this is exactly "A
+        # recorded a percept not attributed to B since the check opened",
+        # with no extra bookkeeping needed.
         a_observed[check.a_id] = a.last_seen_sim > check.opened_sim
 
         a_look = look_target_for(
@@ -2534,9 +2385,9 @@ def attack_run_trigger_edges(
     active_after_command: bool,
     active_after_drain: bool,
 ) -> tuple[EffectorTrigger, ...]:
-    """The attack-run effector triggers one poll fires (user, 2026-11-17),
-    from whether a run was active before this poll's command, after it,
-    and after `drain_attack_run`. `engaged_missiles` is `None` when no
+    """The attack-run effector triggers one poll fires (user's rule), from
+    whether a run was active before this poll's command, after it, and
+    after `drain_attack_run`. `engaged_missiles` is `None` when no
     `engage` was applied this poll, else whether it carried `missiles`.
 
     A start fires only when no run was active before ("re-engaging
@@ -2568,9 +2419,9 @@ def _sight_lock_seen(
     on its own, which can be `True` for an entirely different contact an
     ordinary (unlocked) `SIGHTING` look just admitted.
 
-    One function so `run_once`'s `sight_lock_seen` keyword to `decide_
-    optic` (`plans/atgm-run-sight-tracking/plan.md`, the bearing-line
-    depression search) and the poll loop's own "Tracking." edge detector
+    One function so `run_once`'s `sight_lock_seen` keyword to
+    `decide_optic` (the bearing-line depression search) and the poll
+    loop's own "Tracking." edge detector
     (`crew_console.drain_sight_lock_tracking`) never disagree about what
     "seen" means for this feature. `False` whenever no ATGM run is
     engaged."""
@@ -2595,8 +2446,7 @@ def _to_body_relative_steps(
 ) -> list[tuple[float, float]]:
     """Rotate `search_pattern`'s ground-anchored (heading-relative azimuth,
     horizon-relative depression) steps into true body-relative directions,
-    using the current pitch and bank -- F5 (`docs/acceptance/
-    2026-10-20-sortie-feedback.md`): the 9K113's mechanical limits rotate
+    using the current pitch and bank: the 9K113's mechanical limits rotate
     with the airframe, not with the ground, so a step generated from
     altitude/range alone must be rotated into the airframe frame before it
     is tested against `within_field_of_regard` or used as a look aim.
@@ -2621,34 +2471,26 @@ def _search_sweep(
 ) -> list[tuple[float, float]]:
     """The binocular sweep for the currently-commanded sector, or empty.
 
-    **Empty for a free scan, deliberately** (`plans/binocular-optic/
-    plan.md` D6): searching is something the player asks for by naming a
-    place to look. A free scan is Petrovich deciding where to look for
-    himself, and turning that into a binocular sweep would spend most of
-    every minute glassed for no one's reason.
+    **Empty for a free scan, deliberately**: searching is something the
+    player asks for by naming a place to look. A free scan is Petrovich
+    deciding where to look for himself, and turning that into a binocular
+    sweep would spend most of every minute glassed for no one's reason.
 
     The band swept starts where the naked eye runs out and ends where the
     binoculars do -- sweeping nearer than that re-covers ground the scan
     phase alternating with this one has already covered.
 
-    **Still gated on `commanded_sector` alone, not `commanded_legs`**
-    (Stage 5, `plans/voice-command-completeness/plan.md`): a bare o'clock
-    hour or a converted compass-sector scan gets no binocular search band.
-    `SECTOR_WEDGE_DEG` has no entry for either -- there is no named sector
-    to look up a half-width for -- and Stage 5's own scope is gaze, not
-    binocular search; extending this to the new commanded-legs cases is
-    left for a later stage if wanted.
+    **Gated on `commanded_sector` alone, not `commanded_legs`**: a bare
+    o'clock hour or a converted compass-sector scan gets no binocular
+    search band. `SECTOR_WEDGE_DEG` has no entry for either -- there is no
+    named sector to look up a half-width for.
 
     **Swept around the commanded sector's own centre, not dead ahead**
-    (`plans/9k113-narrow-search/plan.md` amendment 2 -- user: *"fix the
-    binocular search sector"*). Before this fix, `search_pattern` had no
-    centre parameter at all and this function discarded the centre it
-    unpacked from `SECTOR_WEDGE_DEG`, so a commanded `left`/`right`/`full`
-    scan swept around 0 deg (dead ahead) regardless of which sector was
-    actually commanded -- harmless only for `ahead`, whose own centre
-    happens to be 0.
+    (user: *"fix the binocular search sector"*): a commanded
+    `left`/`right`/`full` scan must sweep its own sector, not around 0 deg
+    -- only `ahead`'s own centre happens to be 0.
 
-    **Rotated into body-relative before being returned** (F5): `search_
+    **Rotated into body-relative before being returned**: `search_
     pattern`'s own steps are heading/horizon-relative (level-flight
     geometry), but a binocular aim is a body-relative direction like any
     other (`perception.gaze.Gaze.center_azimuth_deg`'s own convention), so
@@ -2691,9 +2533,8 @@ def _split_sector_by_regard(
     overlap at all -- never actually reached by any of the four named
     `RelativeSector` values, every one of which straddles or contains
     azimuth 0) and zero, one, or two out-of-regard sub-spans (two only
-    for `full`, whose span strictly contains the whole regard band) --
-    `plans/9k113-narrow-search/plan.md` Stage 2. Pure geometry, no
-    DCS/ownship dependency.
+    for `full`, whose span strictly contains the whole regard band). Pure
+    geometry, no DCS/ownship dependency.
 
     Worked against `SECTOR_WEDGE_DEG` and `regard_half_deg=60.0`: `ahead`
     (0,30) -> in-span (0,30), no out-spans (fully inside). `left` (-60,30)
@@ -2730,24 +2571,23 @@ def _sight_commanded_sector(
     scan_plan: ScanPlan, ownship: OwnshipState
 ) -> tuple[float, float] | None:
     """The sight's own view of a *commanded* sector, or `None` when
-    nothing is commanded (free scan) -- `plans/9k113-scan-procedure/
-    plan.md` Stage 1. Reads `SIGHT_SECTOR_WEDGE_DEG`/`SIGHT_AHEAD_LEGS`
-    (the sight's own, wider sector widths), never `SECTOR_WEDGE_DEG` (the
-    naked eye's/binoculars' own narrower convention, still read by
-    `_search_sweep` unchanged) -- "Sector widths diverge from the naked
-    eye's" is the plan's own name for why these are two tables, not one.
+    nothing is commanded (free scan). Reads `SIGHT_SECTOR_WEDGE_DEG`/
+    `SIGHT_AHEAD_LEGS` (the sight's own, wider sector widths), never
+    `SECTOR_WEDGE_DEG` (the naked eye's/binoculars' own narrower
+    convention, read by `_search_sweep`) -- the sight's sector widths
+    diverge from the naked eye's, so these are two tables, not one.
 
     `"ahead"` alternates between `SIGHT_AHEAD_LEGS`'s two windows, toggled
-    by `ownship.t_sim` on `SIGHT_AHEAD_WINDOW_DWELL_S` -- the explore
-    notes' own *"could well be alternating sequence -30 to +10 deg and
-    -10 to +30 deg"*. `left`/`right`/`full` are a plain table lookup.
+    by `ownship.t_sim` on `SIGHT_AHEAD_WINDOW_DWELL_S` -- user: *"could
+    well be alternating sequence -30 to +10 deg and -10 to +30 deg"*.
+    `left`/`right`/`full` are a plain table lookup.
 
     A commanded single o'clock hour (`ScanPlan.commanded_legs`, exactly
     one entry) resolves to its own 30 deg wedge via `_gaze_for_clock_
-    hour`'s existing azimuth formula -- *"one o'clock sector such scan is
-    comanded"* -- the same geometry a named sector already gets. A
-    multi-leg `commanded_legs` (a compass-absolute scan) spans its legs.
-    A `scan_point` box is not a sector: `_sight_in_regard_sweep` and
+    hour`'s azimuth formula -- *"one o'clock sector such scan is
+    comanded"* -- the same geometry a named sector gets. A multi-leg
+    `commanded_legs` (a compass-absolute scan) spans its legs. A
+    `scan_point` box is not a sector: `_sight_in_regard_sweep` and
     `_sight_out_of_regard_sweep` read `ScanPlan.search_box` themselves."""
     if scan_plan.commanded_sector == "ahead":
         index = int(ownship.t_sim // SIGHT_AHEAD_WINDOW_DWELL_S) % len(SIGHT_AHEAD_LEGS)
@@ -2758,10 +2598,10 @@ def _sight_commanded_sector(
         gaze = _gaze_for_clock_hour(scan_plan.commanded_legs[0])
         return gaze.center_azimuth_deg, gaze.half_width_deg
     if scan_plan.commanded_legs is not None:
-        # `[[BL-B169]]` D12: a compass-absolute scan (several o'clock
-        # legs, ordered left to right by `legs_within_wedge`) is a
-        # commanded area too -- the span from the first leg's left edge
-        # to the last leg's right edge, never the default sector.
+        # A compass-absolute scan (several o'clock legs, ordered left to
+        # right by `legs_within_wedge`) is a commanded area too -- the span
+        # from the first leg's left edge to the last leg's right edge,
+        # never the default sector.
         first = _gaze_for_clock_hour(scan_plan.commanded_legs[0])
         last = _gaze_for_clock_hour(scan_plan.commanded_legs[-1])
         left_deg = first.center_azimuth_deg - first.half_width_deg
@@ -2775,8 +2615,8 @@ def _sight_commanded_sector(
 def _scan_is_commanded(scan_plan: ScanPlan) -> bool:
     """Whether the pilot commanded a scan area (a sector, o'clock,
     compass/bearing, or a `scan_point` box such as "scan mark") rather
-    than the default full scan -- `[[BL-B169]]` D12: with one commanded,
-    the sight searches only there or is not used."""
+    than the default full scan -- with one commanded, the sight searches
+    only there or is not used."""
     return (
         scan_plan.commanded_sector is not None
         or scan_plan.commanded_legs is not None
@@ -2790,13 +2630,12 @@ def _commanded_or_default_sector(
     """The sector the sight's own search cycle should cover -- a commanded
     sector at its own commanded width if one exists (never widened: `ahead`
     stays its own 40 deg window), else the sight's full field of regard
-    centred on flight direction (`docs/acceptance/2026-10-20-sortie-
-    feedback.md`, F4/F5 "settled": "flight direction as normal default")
-    -- there is no commanded width to respect in the default case, and "a
-    genuine physical bound, not an invented UX cap" (the same reasoning
-    `MAX_SEARCH_SECTOR_HALF_WIDTH_DEG` is deliberately *not* applied here)
-    applies identically. Centre `0.0` is the same convention `_back_to_
-    home`'s own dead-ahead fallback uses."""
+    centred on flight direction (user: "flight direction as normal
+    default") -- there is no commanded width to respect in the default
+    case, and the regard is a genuine physical bound, not an invented UX
+    cap (the reason `MAX_SEARCH_SECTOR_HALF_WIDTH_DEG` is deliberately
+    *not* applied here). Centre `0.0` is the same convention
+    `_back_to_home`'s own dead-ahead fallback uses."""
     commanded = _sight_commanded_sector(scan_plan, ownship)
     if commanded is not None:
         return commanded
@@ -2813,39 +2652,34 @@ def _sight_in_regard_sweep(
 ) -> list[tuple[float, float]]:
     """One leg of the sight's own search cycle (wide, or either of
     narrow's near/far bands) over whatever sub-span of the commanded-or-
-    default sector the sight can actually reach -- `plans/
-    9k113-narrow-search/plan.md` Stage 3.
+    default sector the sight can actually reach.
 
     **Rotated into body-relative, then filtered through `within_field_of_
-    regard`** (security required fix, `plans/9k113-narrow-search/
-    security-review.md`, sharpened by F5 `docs/acceptance/
-    2026-10-20-sortie-feedback.md`). `search_pattern`'s azimuth is already
-    kept inside `regard` by construction (`max_half_width_deg=regard`
-    below), but its elevation is pure range/altitude geometry
-    (`atan2(altitude_agl_m, range_m)`, unbounded below) with no awareness
-    of pitch, bank, or this optic's own `regard_elevation_down_deg` --
-    the mount's actual limit is relative to the airframe's boresight, not
-    to the ground (*"nose low position at high altitude would allow a
-    near scan... it is not about distance, but angles relative to
-    boresight"*), so a step generated from altitude alone has to be
-    rotated into the body frame (`_to_body_relative_steps`) before the
-    regard check means anything. Rejecting (not clamping) the offending
-    steps here is the same choice `look_sweep` already makes for the
+    regard`.** `search_pattern`'s azimuth is already kept inside `regard`
+    by construction (`max_half_width_deg=regard` below), but its elevation
+    is pure range/altitude geometry (`atan2(altitude_agl_m, range_m)`,
+    unbounded below) with no awareness of pitch, bank, or this optic's own
+    `regard_elevation_down_deg` -- the mount's actual limit is relative to
+    the airframe's boresight, not to the ground (user: *"nose low position
+    at high altitude would allow a near scan... it is not about distance,
+    but angles relative to boresight"*), so a step generated from altitude
+    alone has to be rotated into the body frame (`_to_body_relative_steps`)
+    before the regard check means anything. Rejecting (not clamping) the
+    offending steps here is the same choice `look_sweep` makes for the
     sight's look-sweep path -- a step the mount cannot physically reach is
     dropped, not pointed at the envelope edge and attributed to ground
     that was never validated. A leg that filters down to empty is handled
-    by the existing leg-advance/`_idle_sight_rest` fallback, which needs
-    no change for this, and is recomputed fresh every poll from the
-    current attitude -- so a leg emptied by a transient nose-up attitude
-    is reachable again (`BL-B86.md`) the moment the nose comes back down,
-    with no extra state to reset."""
+    by the leg-advance/`_idle_sight_rest` fallback, and is recomputed
+    fresh every poll from the current attitude -- so a leg emptied by a
+    transient nose-up attitude is reachable again the moment the nose
+    comes back down, with no extra state to reset."""
     regard = SIGHT_WIDE_OPTIC.regard_azimuth_half_deg or 0.0
     box = scan_plan.search_box
     if box is not None:
-        # `[[BL-B169]]` D11: a `scan_point` box (scan mark) -- this leg
-        # covers the part of its own range band that falls inside the
-        # box, aimed at the box's ground (`height_m` is ownship height
-        # above the mark, not above the ground below ownship).
+        # A `scan_point` box (scan mark) -- this leg covers the part of its
+        # own range band that falls inside the box, aimed at the box's
+        # ground (`height_m` is ownship height above the mark, not above
+        # the ground below ownship).
         center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
         near_m, far_m = max(near_m, box.near_m), min(far_m, box.far_m)
         if near_m >= far_m:
@@ -2884,18 +2718,17 @@ def _sight_out_of_regard_sweep(
     """Binoculars, for the portion of a *commanded* sector the sight
     cannot reach -- empty when nothing is commanded (the synthesized
     default sector is exactly the regard width, by construction, so it
-    never has an out-of-regard remainder). `plans/9k113-scan-procedure/
-    plan.md` Stage 1: with the sight's own wider sector table
-    (`_sight_commanded_sector`), `left`/`right`/`full`/`ahead` are now all
-    [subset of] the regard by construction too, so this is empty for every
-    named sector -- only a commanded single o'clock hour straddling or
-    outside +-60 deg (4-8 o'clock) still produces a remainder, unchanged
-    from today's commanded-sector behaviour. `full`'s two out-spans (were
-    it ever to have any) are concatenated into one list -- `OpticPhase.
-    SEARCHING`'s own dispatch just steps through whatever sequence it is
-    given, so two remainder pieces need no new state, only a longer list.
+    never has an out-of-regard remainder). With the sight's own wider
+    sector table (`_sight_commanded_sector`), `left`/`right`/`full`/`ahead`
+    are all [subset of] the regard by construction too, so this is empty
+    for every named sector -- only a commanded single o'clock hour
+    straddling or outside +-60 deg (4-8 o'clock) produces a remainder.
+    `full`'s two out-spans (were it ever to have any) are concatenated
+    into one list -- `OpticPhase.SEARCHING`'s own dispatch just steps
+    through whatever sequence it is given, so two remainder pieces need no
+    new state, only a longer list.
 
-    **Rotated into body-relative before being returned** (F5), same as
+    **Rotated into body-relative before being returned**, same as
     `_sight_in_regard_sweep`'s own aim -- binoculars have no field of
     regard to filter against, but the binocular aim frame still has to
     agree with every other optic's, or a step generated here would point
@@ -2903,15 +2736,15 @@ def _sight_out_of_regard_sweep(
     box = scan_plan.search_box
     commanded: tuple[float, float] | None
     if box is not None:
-        # `[[BL-B169]]` D11: the part of a scan-mark box the sight cannot
-        # reach is the binoculars', at the box's own range and ground.
+        # The part of a scan-mark box the sight cannot reach is the
+        # binoculars', at the box's own range and ground.
         commanded = (box.center_azimuth_deg, box.half_width_deg)
         near_m, far_m = box.near_m, box.far_m
         height_m = max(box.height_m, 0.0)
     else:
         commanded = _sight_commanded_sector(scan_plan, ownship)
         near_m, far_m = (
-            _SEARCH_BAND_M  # unchanged binocular band -- Stage 3 only touches the sight's own
+            _SEARCH_BAND_M  # the binocular band; narrow bands are the sight's own
         )
         height_m = max(ownship.alt_agl_m, 0.0)
     if commanded is None:
@@ -2941,21 +2774,20 @@ def _sight_point_sweep(
     bounded_look: BoundedSightLook | None, ownship: OwnshipState
 ) -> list[tuple[float, float]]:
     """A `look <o'clock>`/`look <compass>`'s own search steps, or empty
-    when none is active -- `plans/9k113-scan-procedure/plan-stage2.md`'s
-    "The sweep itself". `bounded_look`'s wedge/band is fed straight to
+    when none is active. `bounded_look`'s wedge/band is fed straight to
     `search_pattern`, the sibling of `_sight_in_regard_sweep` above but
     driven directly by a given `(center_deg, half_width_deg, near_m,
     far_m)` rather than derived from a commanded sector -- a bounded look
-    is not a `ScanPlan` command (the plan's own "no exact aim line, the
-    wedge expressed exactly the way Stage 1 already expresses one, not a
-    point"), so there is no `ScanPlan` to read it from.
+    is not a `ScanPlan` command (no exact aim line, a wedge expressed the
+    same way a commanded sector is), so there is no `ScanPlan` to read it
+    from.
 
     Filtered through the same `within_field_of_regard` + body-relative
     rotation `_sight_in_regard_sweep` applies -- a wedge that straddles
     the sight's own field of regard (never reached for an o'clock hour,
     possible for a compass bearing behind the regard) yields an empty
     in-span and this returns `[]`, same defensive handling `_advance_
-    bounded_look` already gives an empty `steps` sequence."""
+    bounded_look` gives an empty `steps` sequence."""
     if bounded_look is None:
         return []
     if bounded_look.point is not None and bounded_look.radius_m is not None:
@@ -3009,8 +2841,8 @@ def _parse_mission_clock_dict(raw: object) -> tuple[float, int, int, int] | None
     `None` for anything else -- absent, not a dict, or a field missing/
     wrong-typed, **or `abs_time_s` non-finite (NaN/Infinity)** --
     defence in depth alongside `schema.firing.MissionClockSample.
-    from_wire`'s own wire-boundary guard (`[[BL-B137]]`): this dict comes
-    from `GET /firing/latest`'s JSON body, a second boundary a stale or
+    from_wire`'s own wire-boundary guard: this dict comes from
+    `GET /firing/latest`'s JSON body, a second boundary a stale or
     unpatched aircraft-layer collector could still cross. `bool` is
     explicitly excluded from the numeric checks (`isinstance(x, bool)` is
     also `isinstance(x, int)` in Python) the same way every other
@@ -3041,28 +2873,24 @@ def _resolve_sun_elevation_deg(
     ownship: OwnshipState,
     firing: dict[str, Any] | None,
 ) -> float | None:
-    """`[[BL-B124]]` Stage 4 (`plans/bl-b124-light-level/plan.md`) -- this
-    poll's own ambient sun elevation, or `None` only while no theatre is
-    resolved (the loud-refusal/not-yet-started state, `runner.sources`
-    already empty there, so nothing downstream reads this value
-    meaningfully).
+    """This poll's own ambient sun elevation, or `None` only while no
+    theatre is resolved (the loud-refusal/not-yet-started state,
+    `runner.sources` already empty there, so nothing downstream reads this
+    value meaningfully).
 
     **Once a theatre is resolved, this always returns a real `float`,
-    never `None`** -- `None` would read as the legacy "no dimming" no-op
-    through `belief.optic_policy._light_factor_for`/`perception.light_
-    level.light_factor`, i.e. full daylight, which is exactly the
-    fallback user Q6 forbids (`explore-notes.md`: *"mission should always
-    have both readable. Error if not."*). A sample counts as fresh only
-    when it **differs** from `runner.light_level_last_clock`, not merely
-    when `GET /firing/latest` parses -- `EmitterTracker.snapshot()`
-    (aircraft-layer) keeps serving its last-ingested `MissionClockSample`
-    verbatim once the Hook/collector feed dies, so a well-formed dict is
-    not on its own evidence of a new one. Review fix, `plans/
-    bl-b124-light-level/review-stages-4-5.md` Required Fix 1: before this,
-    an identical repeated dict reset the unavailable-since timer and the
-    error latch every poll, so a feed that died at noon left Petrovich
-    reasoning as if it were permanently noon -- the grace/error path below
-    was never reached. A genuinely new sample updates `runner.light_
+    never `None`** -- `None` would read as the "no dimming" no-op through
+    `belief.optic_policy._light_factor_for`/`perception.light_level.
+    light_factor`, i.e. full daylight, which is exactly the fallback the
+    user's rule forbids (*"mission should always have both readable. Error
+    if not."*). A sample counts as fresh only when it **differs** from
+    `runner.light_level_last_clock`, not merely when `GET /firing/latest`
+    parses -- `EmitterTracker.snapshot()` (aircraft-layer) keeps serving
+    its last-ingested `MissionClockSample` verbatim once the Hook/collector
+    feed dies, so a well-formed dict is not on its own evidence of a new
+    one; treating it as fresh would leave a feed that died at noon
+    reasoning as if it were permanently noon, never reaching the
+    grace/error path below. A genuinely new sample updates `runner.light_
     level_last_clock`/`_model_time_s` and clears the unavailable-since
     timer; a repeated or absent sample starts that timer (if not already
     running) and the cached sample -- if any -- is extrapolated forward
@@ -3077,7 +2905,7 @@ def _resolve_sun_elevation_deg(
     separate case), or the ownship position cannot be projected to lat/lon
     for this theatre (`dcs_to_wgs84` raising `ValueError`), or the sun-
     elevation computation itself raises `ValueError` on a non-finite
-    `abs_time_s`/intermediate (`[[BL-B137]]` -- should not happen once
+    `abs_time_s`/intermediate (should not happen once
     `_parse_mission_clock_dict` has already rejected a non-finite stored
     sample, but the `abs_time_s` passed below is extrapolated fresh every
     poll and never passes back through that guard) -- none of these
@@ -3093,9 +2921,8 @@ def _resolve_sun_elevation_deg(
     not sim-time: the Hook polls `GET /firing/latest` on its own 1 Hz
     wall-clock cadence regardless of DCS pause state, so wall time is the
     correct unit to bound *its* responsiveness against -- a paused mission
-    legitimately reporting the same sample is a known, accepted gap (same
-    review, Optional Refinement 2), to be checked live rather than guarded
-    in the unit suite."""
+    legitimately reporting the same sample is a known, accepted gap, to
+    be checked live rather than guarded in the unit suite."""
     if runner.theatre is None:
         return None
     now_wall = time.monotonic()
@@ -3137,7 +2964,7 @@ def _resolve_sun_elevation_deg(
                     lon_deg=lon_deg,
                 )
             except ValueError:
-                # Non-finite `abs_time_s`/intermediate (`[[BL-B137]]`) --
+                # Non-finite `abs_time_s`/intermediate --
                 # `_parse_mission_clock_dict` already guards the stored
                 # sample itself, but the extrapolated `abs_time_s` above
                 # is computed fresh every poll and never passes back
@@ -3157,7 +2984,7 @@ def _resolve_sun_elevation_deg(
         # Still within grace -- either the very first poll(s) of a mission
         # (no sample has ever arrived) or one/a few dropped Hook polls with
         # a cached sample still trusted above. Neither is "error if not
-        # readable" (user Q6) yet; forced dark, logged nothing.
+        # readable" yet; forced dark, logged nothing.
         return SIGHT_FULL_DARK_SUN_ELEV_DEG
 
     if not runner.light_level_error_logged:
@@ -3189,60 +3016,57 @@ def _apply_active_gaze(
     entry is a `NakedEyePerceptionSource` -- a true no-op for every other
     source, and for a `sources` list (e.g. in tests) that holds no
     naked-eye source at all. The same write-thread/single-assignment
-    pattern `last_t_sim` already uses safely (`run_once`'s only caller).
+    pattern `last_t_sim` uses safely (`run_once`'s only caller).
 
-    `sun_elevation_deg` (`BL-B124` Stage 4, default `None`, a true no-op)
-    is resolved to `(1.0, 1.0, 1.0)`, or to `optic`'s own measured factor
-    at this sun elevation, and assigned onto `source.light_factor` in the
-    same loop as `source.optic` below -- deliberately *after* `decision`
-    (this poll's already-resolved optic) is known, since `perception.
-    light_level.light_factor`'s curve is per-optic (binoculars and the
-    9K113's orange filter dim differently from the naked eye at the same
-    sun elevation): assigning it alongside the optic it was computed for,
-    rather than threading a precomputed value from further up the call
-    chain, is what keeps the two from ever disagreeing about which optic
-    a given factor belongs to.
+    `sun_elevation_deg` (default `None`, a true no-op) is resolved to
+    `(1.0, 1.0, 1.0)`, or to `optic`'s own measured factor at this sun
+    elevation, and assigned onto `source.light_factor` in the same loop as
+    `source.optic` below -- deliberately *after* `decision` (this poll's
+    already-resolved optic) is known, since `perception.light_level.
+    light_factor`'s curve is per-optic (binoculars and the 9K113's orange
+    filter dim differently from the naked eye at the same sun elevation):
+    assigning it alongside the optic it was computed for, rather than
+    threading a precomputed value from further up the call chain, is what
+    keeps the two from ever disagreeing about which optic a given factor
+    belongs to.
 
     Both are applied here rather than in two places because they are one
     act -- *where he is looking and through what* -- and splitting the
     application would let a gaze and an optic from different polls be used
     for the same evaluation.
 
-    `scan_plan`/`decision` default to `None` so the pre-binocular call
+    `scan_plan`/`decision` default to `None` so the two-argument call
     shape (`_apply_active_gaze(sources, tasks)`) still works and still
     resolves the scan plan itself: several tests construct sources and call
     this directly, and none of them care about the optic.
 
-    **A glass phase overrides the scan plan with a fixed look**
-    (`plans/binocular-optic/plan.md` Stage 2). The look is a `ScanPlan`
-    holding one direction rather than a special case in the source: the
-    source already resolves `gaze_at(now_sim, scan_plan)` every poll, so a
-    plan whose every leg is the same direction *is* a fixed stare, and no
-    branch is needed anywhere downstream.
+    **A glass phase overrides the scan plan with a fixed look.** The look
+    is a `ScanPlan` holding one direction rather than a special case in
+    the source: the source already resolves `gaze_at(now_sim, scan_plan)`
+    every poll, so a plan whose every leg is the same direction *is* a
+    fixed stare, and no branch is needed anywhere downstream.
 
-    **`[[BL-B80]]` v2 splits "actual aim" by tier.** For a sight-tier
-    optic, `sight_head_body_az_deg`/`sight_head_body_el_deg` (the
-    simulated `SightHead`'s own body direction, `None` while it is not
-    `free`) are the *only* source of `actual_aim_*` -- `advance_sight_
-    aim` is never consulted for this tier any more. For every other optic
-    (naked eye, binoculars), `advance_sight_aim`'s pass-through still
-    applies, exactly as before `[[BL-B80]]` existed. `optic_state` is
-    optional (`None` for every pre-existing caller, including the several
-    tests that call this directly with no decision) -- when given, the
-    returned `OpticState` (or `None` if nothing changed) is what the
-    caller must persist back onto its own `optic_state` field, the same
-    way `run_once` already persists `decide_optic`'s return value.
+    **`[[BL-B80]]`: "actual aim" splits by tier.** For a sight-tier optic,
+    `sight_head_body_az_deg`/`sight_head_body_el_deg` (the simulated
+    `SightHead`'s own body direction, `None` while it is not `free`) are
+    the *only* source of `actual_aim_*` -- `advance_sight_aim` is never
+    consulted for this tier. For every other optic (naked eye,
+    binoculars), `advance_sight_aim`'s pass-through applies. `optic_state`
+    is optional (`None` for a caller with no decision, including several
+    tests that call this directly) -- when given, the returned
+    `OpticState` (or `None` if nothing changed) is what the caller must
+    persist back onto its own `optic_state` field, the same way `run_once`
+    persists `decide_optic`'s return value.
 
-    Also assigns `source.gaze_centre_elevation_deg` (`[[BL-B67]]` Stage 2)
-    -- `sight_cone.azimuth_deg`'s own missing elevation sibling, from the
-    same `actual_aim_elevation_deg` read, same `sight_cone is not None`
-    guard.
+    Also assigns `source.gaze_centre_elevation_deg` --
+    `sight_cone.azimuth_deg`'s own elevation sibling, from the same
+    `actual_aim_elevation_deg` read, same `sight_cone is not None` guard.
 
-    `station` (`[[BL-B123]]`) is assigned onto `source.station` in the
-    same loop as `source.optic` below -- which crew station's cockpit
-    mask the naked-eye channel's `check_visibility` call applies this
-    poll. Defaults to `STATION_CO_PILOT`, a true no-op for every
-    pre-existing caller."""
+    `station` is assigned onto `source.station` in the same loop as
+    `source.optic` below -- which crew station's cockpit mask the
+    naked-eye channel's `check_visibility` call applies this poll.
+    Defaults to `STATION_CO_PILOT`, a true no-op for a caller that does not
+    pass one."""
     resolved_plan = scan_plan if scan_plan is not None else _active_gaze(tasks)
     optic = decision.optic if decision is not None else UNAIDED_OPTIC
     updated_state = optic_state
@@ -3315,16 +3139,16 @@ def _apply_active_gaze(
             actual_aim_azimuth_deg=None,
             actual_aim_elevation_deg=None,
         )
-    # `BL-B64` Stage 2, direction §7 -- the directional player-bubble
-    # exemption, pointed at the sight's own *actual* aim (never desired,
-    # same reasoning as the `ScanPlan` above). `optic.regard_azimuth_half_
-    # deg is not None` is the general test for "this optic can be
-    # pointed/slewed" rather than naming the two sight optics -- only they
-    # set it (`optics.py`'s own docstring) -- so a future optic with a
-    # field of regard picks this up automatically. `None` whenever no
-    # actual aim is committed this poll (idle-wide sighting, or any other
-    # optic), which is the whole of `association.filter_player_bubble`'s
-    # own "guard the whole branch" contract.
+    # The directional player-bubble exemption, pointed at the sight's own
+    # *actual* aim (never desired, same reasoning as the `ScanPlan` above).
+    # `optic.regard_azimuth_half_deg is not None` is the general test for
+    # "this optic can be pointed/slewed" rather than naming the two sight
+    # optics -- only they set it (`optics.py`'s own docstring) -- so a
+    # future optic with a field of regard picks this up automatically.
+    # `None` whenever no actual aim is committed this poll (idle-wide
+    # sighting, or any other optic), which is the whole of
+    # `association.filter_player_bubble`'s own "guard the whole branch"
+    # contract.
     sight_cone: SightCone | None = None
     if (
         optic.regard_azimuth_half_deg is not None
@@ -3340,17 +3164,15 @@ def _apply_active_gaze(
                 else PLAYER_BUBBLE_RADIUS_M
             ),
         )
-    # `BL-B64` Stage 2, direction §6 -- the 1 s hand movement. `None`
-    # (the default) on every pre-existing `OpticState`, so this is a
-    # true no-op until the pilot's "Observ on"/"Observ off" command sets
-    # it (`body.py`'s poll loop).
+    # The 1 s hand movement. `None` (the default) on an `OpticState` that
+    # never set it, so this is a true no-op until the pilot's "Observ
+    # on"/"Observ off" command sets it (`body.py`'s poll loop).
     suppressed_until_sim = (
         optic_state.hands_busy_until_sim if optic_state is not None else None
     )
-    # `[[BL-B67]]` Stage 2 (`plans/bl-b67-atgm-run/plan.md`, "Single unit,
-    # never a cluster") -- `sight_cone`'s missing elevation sibling,
-    # assigned from the same actual-aim read, same guard (`None`
-    # whenever `sight_cone` is also `None`).
+    # `[[BL-B67]]` ("single unit, never a cluster") -- `sight_cone`'s
+    # elevation sibling, assigned from the same actual-aim read, same guard
+    # (`None` whenever `sight_cone` is also `None`).
     gaze_centre_elevation_deg: float | None = None
     if sight_cone is not None and updated_state is not None:
         gaze_centre_elevation_deg = updated_state.actual_aim_elevation_deg
@@ -3374,37 +3196,31 @@ def _apply_active_gaze(
 def _warn_live_los_coverage_gap_once(
     sources: list[PerceptionSource], already_warned: bool
 ) -> bool:
-    """Reads the naked-eye source's `LiveLosCoverage` counter
-    (`plans/bl11-stage4-fail-closed/plan.md`, `BL-11` Stage 4 step 4) and
-    logs a one-time warning via the standing `logging.getLogger(__name__)`
+    """Reads the naked-eye source's `LiveLosCoverage` counter and logs a
+    one-time warning via the standing `logging.getLogger(__name__)`
     channel the first time `no_verdict` becomes nonzero -- called from
     `_run_crew_text_poll_loop`.
 
-    **Not a log-on-change shape, deliberately** -- an earlier revision of
-    this function copied that shape from a sibling overlay-pushing
-    function (since removed, `BL-B96`) and that was the bug (review
-    round 1, `plans/bl11-stage4-fail-closed/review.md`). Log-on-change
+    **An edge trigger, not log-on-change, deliberately.** Log-on-change
     works for a value that can hold steady at a repeating value, so
     "changed since last call" is a real steady-state guard there.
-    `no_verdict`
-    is cumulative for the process lifetime, so under a continuously dead
-    feed it is strictly greater than whatever was last logged on every
-    single poll -- there is no steady state for a monotonically
-    increasing counter to settle into, so a "log when it grew" guard logs
-    every poll for the rest of the sortie, which is backwards from this
-    function's whole purpose (one line, not a flood). The fix is an
-    edge-trigger instead: log once on the zero-to-nonzero transition, and
-    never again regardless of how much further `no_verdict` grows. That
-    one line carries all the actionable information ("a gap exists");
+    `no_verdict` is cumulative for the process lifetime, so under a
+    continuously dead feed it is strictly greater than whatever was last
+    logged on every single poll -- there is no steady state for a
+    monotonically increasing counter to settle into, so a "log when it
+    grew" guard would log every poll for the rest of the sortie, which is
+    backwards from this function's whole purpose (one line, not a flood).
+    So it logs once on the zero-to-nonzero transition, and never again
+    regardless of how much further `no_verdict` grows. That one line
+    carries all the actionable information ("a gap exists");
     `_log_live_los_coverage_summary` below is where the magnitude lives,
     because it is only known at the end of the run.
 
     On by default, with no `--flag` to gate it (unlike `--detection-
-    trace`) -- this is the regression guard, not an opt-in diagnostic
-    (plan Decision 2): a dead feed must be observable on an ordinary
-    sortie with no debugging flags set at all. A true no-op for a
-    `sources` list holding no naked-eye source (same guard
-    `_apply_active_gaze` uses).
+    trace`) -- this is the regression guard, not an opt-in diagnostic: a
+    dead feed must be observable on an ordinary sortie with no debugging
+    flags set at all. A true no-op for a `sources` list holding no
+    naked-eye source (same guard `_apply_active_gaze` uses).
 
     Returns `True` once the warning has fired (unchanged from
     `already_warned=True` on every later call), so the caller's local
@@ -3432,20 +3248,17 @@ def _log_live_los_coverage_summary(sources: list[PerceptionSource]) -> None:
     """Unconditional end-of-run totals for the naked-eye source's
     `LiveLosCoverage` counter -- logged exactly once, from each poll
     loop's own `finally:` block, regardless of whether
-    `_warn_live_los_coverage_gap_once` ever fired (user design call,
-    `plans/bl11-stage4-fail-closed/review.md`'s dispatching brief, not
-    the Reviewer's own required fix).
+    `_warn_live_los_coverage_gap_once` ever fired (user's rule).
 
     **Logged even when `no_verdict` is zero.** A `0/N` line is the guard
     visibly passing; without one, a silent log is indistinguishable from
     a guard that never ran at all -- the same reasoning
-    `detection_trace.py`'s `static_enum_failures` counter already applies
-    on the Hook side. The transition warning above tells the pilot *that*
-    a gap started; this tells whoever reads the log afterward *how big*
-    it ended up, which the transition warning cannot know at the moment
-    it fires -- this counter's stated purpose
-    (`body-layer/ROADMAP.md`, Stage 4) is a post-flight regression guard,
-    and the magnitude is the number that guard exists to report.
+    `detection_trace.py`'s `static_enum_failures` counter applies on the
+    Hook side. The transition warning above tells the pilot *that* a gap
+    started; this tells whoever reads the log afterward *how big* it ended
+    up, which the transition warning cannot know at the moment it fires --
+    this counter is a post-flight regression guard, and the magnitude is
+    the number that guard exists to report.
 
     Must never raise: this runs during teardown that still has to close
     `trace_writer`/`belief_truth_writer`/`world_model_conn` after it, so
@@ -3472,38 +3285,35 @@ def _log_live_los_coverage_summary(sources: list[PerceptionSource]) -> None:
 def _resolve_active_gaze(runner: ConsolePerceptionRunner) -> Gaze:
     """Where Petrovich is actually looking, and how wide, this poll -- the
     one resolved value both `--eyesight-view` and `--pov-view` must read
-    (`docs/acceptance/2026-10-26-sortie-feedback.md`: *"both should show
-    what Petrovich is really looking at and with what optic. Scan plan is
-    useless data unless he actually looks there."*).
+    (user: *"both should show what Petrovich is really looking at and with
+    what optic. Scan plan is useless data unless he actually looks
+    there."*).
 
-    **Why not just read `runner.scan_plan` directly** (the bug this
-    function fixes): `runner.scan_plan` is the *commanded* plan
-    `_active_gaze` resolves before `run_once` calls `_apply_active_gaze`,
-    which may override it with a fixed look (a glass phase, or the 9K113
-    sight) -- that override lands on the naked-eye source's own private
-    `scan_plan` copy (`_apply_active_gaze`'s `source.scan_plan =
-    resolved_plan`), never back onto `runner.scan_plan`. Reading `runner.
-    scan_plan` is therefore only ever correct while Petrovich is actually
-    free-scanning; while on a fixed look it was still showing the sector
-    that was commanded *before* the look took over -- `--eyesight-view`
-    showing `3_oclock` while the 9K113 held `az=+6` is exactly this.
+    **Why not just read `runner.scan_plan` directly**: `runner.scan_plan`
+    is the *commanded* plan `_active_gaze` resolves before `run_once` calls
+    `_apply_active_gaze`, which may override it with a fixed look (a glass
+    phase, or the 9K113 sight) -- that override lands on the naked-eye
+    source's own private `scan_plan` copy (`_apply_active_gaze`'s
+    `source.scan_plan = resolved_plan`), never back onto
+    `runner.scan_plan`. Reading `runner.scan_plan` is therefore only ever
+    correct while Petrovich is actually free-scanning; while on a fixed
+    look it still shows the sector that was commanded *before* the look
+    took over (e.g. `3_oclock` while the 9K113 holds `az=+6`).
 
-    **Per-optic resolution, mirroring `_apply_active_gaze`'s own
-    inputs rather than its output** (`plans/pov-view/plan.md`'s boresight
-    table, previously used by `_render_pov_frame` alone):
+    **Per-optic resolution, mirroring `_apply_active_gaze`'s own inputs
+    rather than its output:**
 
     - `SIGHT_WIDE_OPTIC`/`SIGHT_NARROW_OPTIC`: the simulated `SightHead`'s
       own world-true direction, converted to heading-relative azimuth --
       never `runner.scan_plan`, even after `_apply_active_gaze` resolves
       it, because that resolution uses the sight head's *body*-relative
-      direction (pitch/bank included, `head_body_direction`), which
-      `plans/pov-view/plan.md`'s own "Design" section rules out as the
-      display frame for this canvas.
+      direction (pitch/bank included, `head_body_direction`), which is not
+      the display frame for this canvas.
     - A fixed look on any other optic (binoculars, or any future optic
       that gets one): `OpticState.actual_aim_azimuth_deg/elevation_deg`,
       which is the same resolved value `_apply_active_gaze` computed for
       the naked-eye source's `scan_plan.fixed_look`, read directly rather
-      than through the field that failed to carry it.
+      than through a field that does not carry it.
     - Otherwise (free-scanning, `actual_aim_*` both `None`): `runner.
       scan_plan` is correct as-is -- `gaze_at` indexes the live scan cycle,
       `_active_gaze` already resolved it for this poll, and no override
@@ -3512,8 +3322,7 @@ def _resolve_active_gaze(runner: ConsolePerceptionRunner) -> Gaze:
     `gaze.label` is deliberately the optic's own name (`"sight_wide"`,
     `"binocular"`) while on a fixed look, not a stale scan-plan o'clock
     label -- a debug view's header must never claim a scanning direction
-    that is not what is actually happening, which was the screenshot's
-    other symptom alongside the wrong bearing."""
+    that is not what is actually happening."""
     optic = runner.optic
     if optic in (SIGHT_WIDE_OPTIC, SIGHT_NARROW_OPTIC):
         assert runner.sight_head.world_az_true_deg is not None
@@ -3550,9 +3359,9 @@ def _render_eyesight_frame(
     radius_m: float,
     max_lines: int | None = None,
 ) -> str | None:
-    """One `--eyesight-view` frame for the poll that just ran (`todo/
-    todo.md`'s "Added 2026-09-25 (user)" entry) -- `None` before the first
-    successful poll (`runner.last_ownship_state`/`last_t_sim` still unset).
+    """One `--eyesight-view` frame for the poll that just ran -- `None`
+    before the first successful poll (`runner.last_ownship_state`/
+    `last_t_sim` still unset).
 
     `trace_records` must be a snapshot taken *before* `--detection-trace`'s
     own `DetectionTraceWriter.write_poll` clears the shared
@@ -3567,15 +3376,14 @@ def _render_eyesight_frame(
 
     `max_lines` defaults to `None`, meaning "read the real terminal"
     (`_eyesight_max_lines()`) -- the poll loop passes an explicit, halved
-    budget instead when `--pov-view` is also on (`plans/pov-view/plan.md`,
-    `BL-B99`), so the two frames share one terminal's worth of lines
-    rather than each assuming it owns the whole thing.
+    budget instead when `--pov-view` is also on, so the two frames share
+    one terminal's worth of lines rather than each assuming it owns the
+    whole thing.
 
     **Gaze comes from `_resolve_active_gaze`, not `gaze_at(runner.
-    scan_plan)` directly** (`docs/acceptance/2026-10-26-sortie-feedback.
-    md`) -- see that function's own docstring for why reading `runner.
-    scan_plan` alone was wrong whenever a fixed look (glassing, or the
-    9K113 sight) was in force."""
+    scan_plan)` directly** -- see that function's own docstring for why
+    reading `runner.scan_plan` alone is wrong whenever a fixed look
+    (glassing, or the 9K113 sight) is in force."""
     if runner.last_ownship_state is None or runner.last_t_sim is None:
         return None
     ownship = runner.last_ownship_state
@@ -3605,20 +3413,14 @@ def _render_pov_frame(
     trace_records: list[DetectionTrace],
     max_lines: int | None = None,
 ) -> str | None:
-    """One `--pov-view` frame for the poll that just ran (`plans/pov-view/
-    plan.md`, `BL-B99`) -- mirrors `_render_eyesight_frame`'s own `None`
-    guard and `max_lines` posture.
+    """One `--pov-view` frame for the poll that just ran -- mirrors
+    `_render_eyesight_frame`'s own `None` guard and `max_lines` posture.
 
     **Boresight comes from `_resolve_active_gaze`**, the same resolved
-    value `_render_eyesight_frame` now reads too
-    (`docs/acceptance/2026-10-26-sortie-feedback.md`) -- previously this
-    function alone did the per-optic resolution (`plans/pov-view/plan.md`'s
-    boresight table), which is why only `--eyesight-view` showed the
-    stale commanded scan sector and `--pov-view` already read the real
-    aim for the sight tier; see that function's own docstring for the
-    full per-optic account, including why a fixed look on a non-sight
-    optic needed its own fix here too (`OpticState.actual_aim_*`, not
-    `runner.scan_plan`, which `_apply_active_gaze` never updates)."""
+    value `_render_eyesight_frame` reads; see that function's own
+    docstring for the full per-optic account, including why a fixed look
+    on a non-sight optic reads `OpticState.actual_aim_*`, not
+    `runner.scan_plan`, which `_apply_active_gaze` never updates."""
     if runner.last_ownship_state is None or runner.last_t_sim is None:
         return None
     ownship = runner.last_ownship_state
@@ -3664,9 +3466,9 @@ def _speech_log_sink(
     `kind: "speech"` row in the belief-truth log, carrying the gaze and
     optic **as they are at the moment of speech**.
 
-    That timing is the point. The defect this was added for is a callout
-    naming 10 o'clock while a commanded `scan right` is in force, and the
-    only way to see it in a log is to record where he was looking when the
+    That timing is the point. The defect this catches is a callout naming
+    10 o'clock while a commanded `scan right` is in force, and the only
+    way to see it in a log is to record where he was looking when the
     words came out, not where he was looking when the poll started.
 
     Reads `runner` live rather than capturing values, for the same reason:
@@ -3675,32 +3477,28 @@ def _speech_log_sink(
     a debug log must never be why Petrovich stops talking.
 
     `gaze_label`/`gaze_center_deg` come from `_resolve_active_gaze`, not
-    `gaze_at(now_sim, runner.scan_plan)` directly (`docs/acceptance/
-    2026-10-26-sortie-feedback.md`: "I need to know where he is looking" --
-    applies to this log the same way it applies to `--eyesight-view`/
-    `--pov-view`; see that function's own docstring for why `runner.
-    scan_plan` alone is wrong whenever a fixed look is in force).
+    `gaze_at(now_sim, runner.scan_plan)` directly (user: "I need to know
+    where he is looking" -- applies to this log the same way it applies to
+    `--eyesight-view`/`--pov-view`; see that function's own docstring for
+    why `runner.scan_plan` alone is wrong whenever a fixed look is in
+    force).
 
-    `attack_run_fields` (Stage 5, `plans/attack-run/plan.md`) is `_print`'s
-    third argument, threaded straight through to `write_speech`'s own
-    four attack-run keyword arguments -- `None` for every line but
-    `drain_attack_run`'s own, which is the only caller that ever supplies
-    it.
+    `attack_run_fields` is `_print`'s third argument, threaded straight
+    through to `write_speech`'s own four attack-run keyword arguments --
+    `None` for every line but `drain_attack_run`'s own, which is the only
+    caller that ever supplies it.
 
     Also carries `runner.last_ownship_state`'s pitch/bank/heading/altitude
-    through to `write_speech`'s own ownship fields (added for the
-    2026-10-15 attack-run sortie's open question -- see `write_speech`'s
+    through to `write_speech`'s own ownship fields (see `write_speech`'s
     own docstring). `None` for all four when no poll has completed yet
     (`last_ownship_state` still unset), the same "nothing to report yet"
-    case `_render_eyesight_frame` already guards against -- never a
-    fabricated `0.0`, which would read as "level, unbanked" rather than
-    "unknown".
+    case `_render_eyesight_frame` guards against -- never a fabricated
+    `0.0`, which would read as "level, unbanked" rather than "unknown".
 
     `correlation_id`/`push_sent_wall`/`push_acked_wall`/`push_duration_s`
-    (Stage 3, `plans/voice-latency-instrumentation/plan.md`) are `_print`'s
-    own four latest arguments, carried straight through to `write_speech`'s
-    identically-named fields -- this function only relays them, the
-    measurement happens in `_print` itself."""
+    are `_print`'s own four latest arguments, carried straight through to
+    `write_speech`'s identically-named fields -- this function only relays
+    them, the measurement happens in `_print` itself."""
 
     def sink(
         line: str,
@@ -3756,8 +3554,8 @@ def _speech_log_sink(
 def _eyesight_max_lines() -> int:
     """Lines one eyesight frame may occupy, read from the real terminal so
     the canvas is never scrolled off the top by a long beyond-radius list
-    (user, 2026-09-25 -- found in use, with a raised radius as the
-    workaround, which trades away resolution to shrink the list).
+    (raising the radius instead would trade away resolution to shrink the
+    list).
 
     Falls back to `eyesight_view.DEFAULT_MAX_LINES` when there is no tty,
     which is the redirected-output and test case."""
@@ -3773,10 +3571,9 @@ def _print_frames(frames: Sequence[str]) -> None:
     `--pov-view` touch the terminal, kept separate from
     `_render_eyesight_frame`/`_render_pov_frame`'s pure string-building so
     the geometry stays testable and this side effect needs no test of its
-    own, the same live-process-entrypoint posture `main()` itself already
-    has. Generalised from the old `_print_eyesight_frame` (`plans/
-    pov-view/plan.md`, `BL-B99`) to take any number of frames, so both
-    views share one clear-and-print cycle when both are on."""
+    own, the same live-process-entrypoint posture `main()` itself has.
+    Takes any number of frames, so both views share one clear-and-print
+    cycle when both are on."""
     sys.stdout.write("\x1b[2J\x1b[H")
     sys.stdout.write("\n\n".join(frames))
     sys.stdout.write("\n")
@@ -3797,21 +3594,19 @@ def _build_sources(
     (`"on_change"` remains a tested capability of this function, not
     currently used by any production caller).
 
-    `trace_sink` (BL-9, `--detection-trace`) is additive, defaults to
-    `None`, and is only ever wired into `NakedEyePerceptionSource` -- the
-    scope/hybrid channel has no geometric gate chain to trace (plan
-    Risks).
+    `trace_sink` (`--detection-trace`) is additive, defaults to `None`,
+    and is only ever wired into `NakedEyePerceptionSource` -- the
+    scope/hybrid channel has no geometric gate chain to trace.
 
-    `forest_occlusion` (`--forest-occlusion`, `plans/forest-occlusion/
-    plan.md` Stage 2) defaults to `False` -- a true no-op, same additive
-    posture as `trace_sink` above. When `True`, constructs one
-    `ForestOcclusion` against `world_model_conn`/`theatre` and wires it
-    into `NakedEyePerceptionSource` only, for the same reason `trace_sink`
-    is naked-eye-only: the scope/hybrid channel has no geometric gate
-    chain for a forest gate to join.
+    `forest_occlusion` (`--forest-occlusion`) defaults to `False` -- a
+    true no-op, same additive posture as `trace_sink` above. When `True`,
+    constructs one `ForestOcclusion` against `world_model_conn`/`theatre`
+    and wires it into `NakedEyePerceptionSource` only, for the same reason
+    `trace_sink` is naked-eye-only: the scope/hybrid channel has no
+    geometric gate chain for a forest gate to join.
 
-    `own_weapon_object_names` (`[[BL-B67]]` Stage 5) defaults to `frozenset()`
-    (a true no-op) and is wired into `NakedEyePerceptionSource` only, same
+    `own_weapon_object_names` (`[[BL-B67]]`) defaults to `frozenset()` (a
+    true no-op) and is wired into `NakedEyePerceptionSource` only, same
     reasoning -- own missiles are a naked-eye-channel world-object, never
     something the scope/hybrid channel's own detection feed reports."""
     forest = (
@@ -3842,12 +3637,11 @@ def _build_sources(
 ATTITUDE_HISTORY_LEN = 3
 
 #: How many `ownship_history` samples the PTT-release mark lookup keeps.
-#: `plans/set-mark/plan.md` Stage 3 -- sized from `_DEFAULT_POLL_INTERVAL_S`
-#: below (1.0 s): 10 samples is 10 s of history at the default poll rate,
-#: comfortably covering a few seconds of poll-rate samples plus a real
-#: recognition-plus-match round trip (whisper's `small.en`, the settled
-#: model, plus the rule-match pass) before the oldest sample would ever
-#: be evicted.
+#: Sized from `_DEFAULT_POLL_INTERVAL_S` below (1.0 s): 10 samples is 10 s
+#: of history at the default poll rate, comfortably covering a few seconds
+#: of poll-rate samples plus a real recognition-plus-match round trip
+#: (whisper's `small.en` plus the rule-match pass) before the oldest
+#: sample would ever be evicted.
 OWNSHIP_HISTORY_DEPTH: int = tuning.whole(
     "body.OWNSHIP_HISTORY_DEPTH", 10, lo=3, hi=60, status="agreed-guess"
 )
@@ -3858,15 +3652,15 @@ _DEFAULT_POLL_INTERVAL_S = 1.0
 def ownship_at_or_before(
     history: deque[tuple[float, float, float]], t_wall: float
 ) -> tuple[float, float] | None:
-    """`plans/set-mark/plan.md` Stage 3 -- the newest `(x, z)` in
-    `history` (a `ConsolePerceptionRunner.ownship_history` ring, `(t_wall,
-    x, z)` triples oldest first) sampled at or before `t_wall`, or the
-    *oldest* sample if every sample is newer than it (a transcript whose
+    """The newest `(x, z)` in `history` (a
+    `ConsolePerceptionRunner.ownship_history` ring, `(t_wall, x, z)`
+    triples oldest first) sampled at or before `t_wall`, or the *oldest*
+    sample if every sample is newer than it (a transcript whose
     PTT-release timestamp predates this process's own history, e.g. right
     after a mission restart cleared it) -- never fails outright for a
     short history, matching the forgiving posture other decay/staleness
-    logic in this codebase already takes. `None` only when `history` is
-    empty (no ownship sample has ever been taken)."""
+    logic in this codebase takes. `None` only when `history` is empty (no
+    ownship sample has ever been taken)."""
     if not history:
         return None
     best: tuple[float, float] | None = None
@@ -3885,17 +3679,14 @@ def ownship_at_or_before(
 def _wait_for_next_tick(
     stop_event: threading.Event, deadline: float, poll_interval_s: float
 ) -> float:
-    """Sleep until `deadline`, then return the next poll's deadline --
-    `BL-11` Stage 1.
+    """Sleep until `deadline`, then return the next poll's deadline.
 
-    **Both poll loops used to end with `stop_event.wait(poll_interval_s)`,
-    which sleeps the full interval *after* the work**, so the realised
-    period was `work + interval` and never `interval`. With work measured
-    at a median ~330 ms at sortie scale, a 1.0 s setting realised 1.33 s
-    (`body-layer/research/2026-10-05-performance-review.md`, "The headline
-    correction") -- quantitatively the whole of the sortie's observed
-    ~1.4x miss. Sleeping to a deadline instead makes the configured number
-    mean what it says.
+    **Sleeping the full interval *after* the work would make the realised
+    period `work + interval`, never `interval`.** With work measured at a
+    median ~330 ms at sortie scale, a 1.0 s setting realised 1.33 s that
+    way (`body-layer/research/2026-10-05-performance-review.md`, "The
+    headline correction"). Sleeping to a deadline makes the configured
+    number mean what it says.
 
     **Overrun policy: drop the missed ticks, do not queue them.** When the
     work takes longer than `poll_interval_s` the remaining wait clamps to
@@ -3913,16 +3704,14 @@ def _wait_for_next_tick(
     is about tick debt. While the work keeps exceeding `poll_interval_s`,
     `stop_event.wait` is never called at all and this thread runs
     back-to-back, pinning a core on a Mac that also hosts Ollama and the
-    brain layer -- the old `wait(poll_interval_s)` tail was an accidental
-    1.0 s floor that hid this. Deliberately left as a bare clamp rather
-    than floored at ~50 ms: each iteration does real interval-scale work
-    (this is not a busy-spin), shutdown stays prompt because
-    `stop_event.is_set()` is checked at the top of every iteration, and a
-    floor would silently extend every realised period in the one regime
-    where the loop is already behind -- reintroducing a smaller version of
-    the `work + interval` bug this stage exists to remove. If core pressure
-    is ever observed in flight, the fix is a longer `--poll-interval-s`,
-    which is the knob that already means this."""
+    brain layer. Deliberately left as a bare clamp rather than floored at
+    ~50 ms: each iteration does real interval-scale work (this is not a
+    busy-spin), shutdown stays prompt because `stop_event.is_set()` is
+    checked at the top of every iteration, and a floor would silently
+    extend every realised period in the one regime where the loop is
+    already behind -- a smaller version of the `work + interval` problem.
+    If core pressure is ever observed in flight, the fix is a longer
+    `--poll-interval-s`, which is the knob that already means this."""
     remaining = deadline - time.monotonic()
     if remaining > 0.0:
         stop_event.wait(remaining)
@@ -3930,14 +3719,13 @@ def _wait_for_next_tick(
     return time.monotonic() + poll_interval_s
 
 
-#: The LOS query cone body-layer pushes for an ordinary naked-eye scan --
-#: `plans/dcs-driven-los/plan.md` SS17's own settled value: three o'clock
-#: hours (the one being scanned plus one either side), wide enough that a
-#: poll straddling a dwell change still covers the gaze, so command lag
-#: never has to be reasoned about (geometry instead of timing). The Lua
-#: side's own `FOV_DEFAULT_DEG` (45) is only the fallback for "no directive
-#: has arrived yet" -- this is what gets sent once body-layer starts
-#: pushing.
+#: The LOS query cone body-layer pushes for an ordinary naked-eye scan:
+#: three o'clock hours (the one being scanned plus one either side), wide
+#: enough that a poll straddling a dwell change still covers the gaze, so
+#: command lag never has to be reasoned about (geometry instead of
+#: timing). The Lua side's own `FOV_DEFAULT_DEG` (45) is only the fallback
+#: for "no directive has arrived yet" -- this is what gets sent once
+#: body-layer starts pushing.
 LOOK_DIRECTION_FOV_HALF_DEG = 90
 
 
@@ -3946,8 +3734,8 @@ def _hour_for_gaze(gaze: Gaze) -> int:
     (body-relative, `perception.gaze`'s own convention: `12` o'clock = 0
     degrees, positive clockwise, one hour = 30 degrees) -- the inverse of
     `perception.gaze._gaze_for_clock_hour`'s own formula. Used only to pick
-    which wedge to ask the LOS Hook script to query (`plans/dcs-driven-los/
-    plan.md` SS9); it is not itself a detectability decision."""
+    which wedge to ask the LOS Hook script to query; it is not itself a
+    detectability decision."""
     return round(gaze.center_azimuth_deg / 30.0) % 12
 
 
@@ -3976,25 +3764,24 @@ def _mission_memory_step(
     fired_on_tracker: FiredOnTracker,
     lost_contact_tracker: LostContactTracker,
 ) -> None:
-    """BL-8's writer, called once per poll from the crew-session poll
-    loop, **after** `runner.run_once()` (belief is settled;
-    `ContactStore.tick()` has already materialised this poll's events)
-    and **before** `crew_console.drain_events` -- `mission_memory.
-    admission`'s module docstring states the same ordering, and this is
-    the one call site responsible for keeping it (plan Decision 3).
+    """The mission-memory writer, called once per poll from the
+    crew-session poll loop, **after** `runner.run_once()` (belief is
+    settled; `ContactStore.tick()` has already materialised this poll's
+    events) and **before** `crew_console.drain_events` --
+    `mission_memory.admission`'s module docstring states the same
+    ordering, and this is the one call site responsible for keeping it.
 
     `fired_on_tracker`/`lost_contact_tracker` are owned by the calling
-    poll loop and live for its whole run (Stage 3; `[[BL-B112]]`) --
-    `FiredOnTracker`/`LostContactTracker`'s own docstrings on why neither
-    is state on `MissionMemory` itself.
+    poll loop and live for its whole run -- `FiredOnTracker`/
+    `LostContactTracker`'s own docstrings on why neither is state on
+    `MissionMemory` itself.
 
-    **Never propagates.** Decision 8: a memory write must never kill the
-    poll loop. `admission.step` itself only ever raises from a genuine
-    programming error (a malformed `strikes`, a TOML/tuning misread would
-    already have failed at import) -- this guard exists for exactly the
-    cases nobody predicted, the same posture `run_once`'s own callers
-    already take around perception/belief failures elsewhere in these
-    loops."""
+    **Never propagates.** A memory write must never kill the poll loop.
+    `admission.step` itself only ever raises from a genuine programming
+    error (a malformed `strikes`, a TOML/tuning misread would already have
+    failed at import) -- this guard exists for exactly the cases nobody
+    predicted, the same posture `run_once`'s own callers take around
+    perception/belief failures elsewhere in these loops."""
     try:
         admission.step(
             memory,
@@ -4019,13 +3806,12 @@ def _reset_mission_state(
     speech_worker: SpeechWorker | None = None,
     own_weapon_tracker: OwnWeaponTracker | None = None,
 ) -> None:
-    """`BL-15` Stage 1 (`plans/bl15-mission-start/plan.md`) -- give every
-    piece of belief/mission-memory state a clean slate on a genuine DCS
-    mission (re)start. Theatre/world-model are **not** touched here --
-    `runner.theatre`/`runner.world_model_conn` are in `ConsolePerceptionRunner.
-    reset_for_new_mission`'s preserved-field list, so this call is a true
-    no-op for them, matching `BL-15.md`'s own staging (theatre re-resolution
-    is a separate, not-yet-implemented stage).
+    """Give every piece of belief/mission-memory state a clean slate on a
+    genuine DCS mission (re)start. Theatre/world-model are **not** touched
+    here -- `runner.theatre`/`runner.world_model_conn` are in
+    `ConsolePerceptionRunner.reset_for_new_mission`'s preserved-field list,
+    so this call is a true no-op for them; `_maybe_switch_theatre`
+    re-resolves the theatre separately.
 
     **Shared-reference ordering is the one real hazard here, not a defect
     in the pattern.** `runner.store`/`crew_console.store` are the same
@@ -4045,29 +3831,23 @@ def _reset_mission_state(
     this codebase. `main()`'s own poll loop always has a real
     `CrewConsole` and never takes this branch.
 
-    `fired_on_tracker`/`lost_contact_tracker` default to `None` so every
-    existing test calling this with the original three-argument shape is
-    unaffected (same reasoning `_check_for_new_mission`'s own
-    `world_model_dir`/`trace_sink`/`forest_occlusion` defaults give, see
-    that function's docstring) -- `None` only arises if a future caller
-    genuinely has no tracker to reset, since `body.py`'s own poll loop
-    always builds one of each. Batch 2 review follow-up (`plans/
-    bl15-mission-start/review.md`): `FiredOnTracker` predates `BL-15` and
-    was not brought under this mechanism when it was built -- see its own
-    `reset_for_new_mission` docstring for why leaving it out silently
-    stalls `fired_on` mission-memory writes after a restart.
-    `LostContactTracker` (`[[BL-B112]]`) is brought under this mechanism
-    from the day it is added, to avoid discovering the same gap a second
-    time. `speech_worker` (`[[BL-B133]]` review fix 1,
-    `plans/bl-b133-ptt-speech-hold/review.md`) is the same "optional
-    collaborator, `None` is a no-op" shape -- `CrewConsole.reset_for_new_
-    mission` preserves `speech_worker` as the same object across a
-    restart (it is not rebuilt), so this call site, not that one, is
-    where a stuck `held=True` cached PTT sample from the mission that
-    just ended gets cleared. `own_weapon_tracker` (`[[BL-B67]]` Stage 5/7)
-    is the same shape again -- `perception.own_weapons.OwnWeaponTracker`
-    is a standalone object, not a field on `runner`, same construction
-    pattern as `fired_on_tracker`/`lost_contact_tracker`."""
+    `fired_on_tracker`/`lost_contact_tracker` default to `None` so a test
+    calling this with the three-argument shape is unaffected (same
+    reasoning `_check_for_new_mission`'s own `world_model_dir`/
+    `trace_sink`/`forest_occlusion` defaults give, see that function's
+    docstring) -- `body.py`'s own poll loop always builds one of each.
+    Leaving `FiredOnTracker` out silently stalls `fired_on` mission-memory
+    writes after a restart (its own `reset_for_new_mission` docstring);
+    `LostContactTracker` needs the same reset. `speech_worker` is the same
+    "optional collaborator, `None` is a no-op" shape --
+    `CrewConsole.reset_for_new_mission` preserves `speech_worker` as the
+    same object across a restart (it is not rebuilt), so this call site,
+    not that one, is where a stuck `held=True` cached PTT sample from the
+    mission that just ended gets cleared. `own_weapon_tracker`
+    (`[[BL-B67]]`) is the same shape again --
+    `perception.own_weapons.OwnWeaponTracker` is a standalone object, not
+    a field on `runner`, same construction pattern as
+    `fired_on_tracker`/`lost_contact_tracker`."""
     runner.store.reset_for_new_mission()  # shared with crew_console.store
     runner.tasks.reset_for_new_mission()  # shared with crew_console.tasks
     for source in runner.sources:
@@ -4089,21 +3869,19 @@ def _reset_mission_state(
 def _enter_refusal_mode(
     runner: ConsolePerceptionRunner, crew_console: CrewConsole | None
 ) -> None:
-    """`BL-15` Stage 3 (`plans/bl15-mission-start/plan.md`'s Stage 3, user
-    decision 1 REVISED, 2026-10-19): *"wrong terrain model is as useless as
-    not terrain model ... On failure to load world model, log error. Have
-    Petrovich respond to every player command with 'system error, world
-    model not loaded'. On error loud refusal is better."*
+    """User's rule: *"wrong terrain model is as useless as not terrain
+    model ... On failure to load world model, log error. Have Petrovich
+    respond to every player command with 'system error, world model not
+    loaded'. On error loud refusal is better."*
 
     Drops whatever store was running -- a store for the wrong theatre is
-    not retained (the user's first answer, kept by the revision) -- and
-    stops perception entirely rather than leaving `NakedEyePerceptionSource`
-    running with no terrain line-of-sight gate at all (the revision's own
-    reasoning: rewiring the eyesight source to tolerate a missing store was
-    judged not worth the cost against a loud refusal). `runner.enrichment`
-    is also cleared: it would otherwise keep holding a `WorldEnrichmentCache`
-    built over the connection just closed, and the next successful switch
-    must rebuild it against the *new* connection, not silently keep serving
+    not retained -- and stops perception entirely rather than leaving
+    `NakedEyePerceptionSource` running with no terrain line-of-sight gate
+    at all (rewiring the eyesight source to tolerate a missing store is not
+    worth the cost against a loud refusal). `runner.enrichment` is also
+    cleared: it would otherwise keep holding a `WorldEnrichmentCache` built
+    over the connection just closed, and the next successful switch must
+    rebuild it against the *new* connection, not silently keep serving
     stale enrichment computed from a closed one.
 
     `crew_console` is `Optional`, same shape as `_reset_mission_state`'s
@@ -4115,9 +3893,8 @@ def _enter_refusal_mode(
     runner.world_model_conn = None
     runner.world_model_store = None
     runner.enrichment = None
-    # `plans/expected-area-look/plan.md` Pass 2 -- same staleness `runner.
-    # enrichment` above is cleared for: both hold a `conn` to the
-    # connection just closed.
+    # Same staleness `runner.enrichment` above is cleared for: both hold a
+    # `conn` to the connection just closed.
     runner.area_forest_occlusion = None
     runner.area_settlement_occlusion = None
     runner.sources = []
@@ -4130,12 +3907,12 @@ def _maybe_start_altimeter_qnh_sync(
     event_qnh: object,
     event_atmosphere_type: object,
 ) -> None:
-    """`[[BL-B118]]` (`plans/bl16-qnh-mission-start/plan.md`) -- called
-    alongside `_maybe_switch_theatre` at both of `_check_for_new_mission`'s
-    adoption sites (the first-event-adopted case and a genuine reset): QNH
-    is the same kind of mission fact, learned at the same two moments, and
-    (unlike `EffectorTrigger.MISSION_START`) needs no trusted ownship
-    sample to act on, so there is no reason to wait for one.
+    """Called alongside `_maybe_switch_theatre` at both of
+    `_check_for_new_mission`'s adoption sites (the first-event-adopted case
+    and a genuine reset): QNH is the same kind of mission fact, learned at
+    the same two moments, and (unlike `EffectorTrigger.MISSION_START`)
+    needs no trusted ownship sample to act on, so there is no reason to
+    wait for one.
 
     A valid numeric `qnh` arms a fresh closed-loop run
     (`start_altimeter_qnh_sync`), replacing whatever run this runner
@@ -4149,11 +3926,10 @@ def _maybe_start_altimeter_qnh_sync(
     belief state would be wrong.
 
     `event_atmosphere_type` plays no part in the loop itself -- logged
-    alongside the resolved target purely for the record (the plan's
-    "Dynamic weather" risk, handled 2026-11-16: no special-casing, the
-    static `qnh` is used either way; this log line is what a
-    dynamic-weather flight's wrong-reading report would cite as
-    evidence)."""
+    alongside the resolved target purely for the record (dynamic weather
+    is not special-cased: the static `qnh` is used either way; this log
+    line is what a dynamic-weather flight's wrong-reading report would cite
+    as evidence)."""
     if isinstance(event_qnh, bool) or not isinstance(event_qnh, (int, float)):
         runner.altimeter_qnh_sync = None
         return
@@ -4207,13 +3983,12 @@ def _maybe_start_mission_briefing(
     *,
     adopted: bool,
 ) -> None:
-    """`plans/bl15-mission-start/plan-stage2.md` Stages 5-6 -- the
-    "reset" half of `belief.briefing.advance_briefing_state` (Co-moving
-    rows 1-3 and 11-12), called from both of `_check_for_new_mission`'s
-    own adoption sites with `reset=True`. The "quiet poll" half (rows
-    4-10, the give-up timer) runs separately, every poll regardless of
-    whether a reset fired this poll -- see `_advance_mission_briefing`
-    below, called from `_run_crew_text_poll_loop`'s own poll block.
+    """The "reset" half of `belief.briefing.advance_briefing_state`, called
+    from both of `_check_for_new_mission`'s own adoption sites with
+    `reset=True`. The "quiet poll" half (the give-up timer) runs
+    separately, every poll regardless of whether a reset fired this poll --
+    see `_advance_mission_briefing` below, called from
+    `_run_crew_text_poll_loop`'s own poll block.
 
     `previous_briefing_state` is the caller's own pre-reset capture (the
     genuine-reset call site) or simply `runner.briefing_state` as it
@@ -4224,18 +3999,17 @@ def _maybe_start_mission_briefing(
     `adopted` is the *other* half of that same distinction, forwarded
     straight to `advance_briefing_state` -- `True` only from the
     first-event-adopted call site, so `belief.briefing._apply_route_
-    result`'s cold branch can suppress `request_full_key` for this key
-    (plan's Invariants, E10: an adopted mid-mission event never starts a
-    model run).
+    result`'s cold branch can suppress `request_full_key` for this key (an
+    adopted mid-mission event never starts a model run).
 
     A no-op when `mission_reading_client is None` (`--mission-
     interpreter-url` omitted) -- `runner.briefing_state`/`mission_
     reading` are left exactly as whatever already set them (`_reset_
     mission_state`'s `__init__` re-run, or the process-start default).
 
-    The waypoint list is cleared first, with or without an MI client
-    (`plans/waypoints/plan.md`): before the route fetch this call starts,
-    so the `.miz` route that fetch returns is what loads next."""
+    The waypoint list is cleared first, with or without an MI client:
+    before the route fetch this call starts, so the `.miz` route that
+    fetch returns is what loads next."""
     _clear_waypoints_for_mission_start(runner)
     if mission_reading_client is None:
         return
@@ -4245,8 +4019,8 @@ def _maybe_start_mission_briefing(
     event_theatre = event_theatre_raw if isinstance(event_theatre_raw, str) else None
     on_ground = crew_console.on_ground if crew_console is not None else False
     # One line per mission start, whichever way it goes: both the key-less
-    # failure and a successful hand-off were otherwise silent (2026-12-07,
-    # an old Windows collector sent no key and nothing said so anywhere).
+    # failure and a successful hand-off would otherwise be silent (an old
+    # collector that sends no key would go unnoticed).
     if event_key is not None:
         logger.info(
             "mission briefing: key %s (theatre %r, adopted=%s) -- asking MI service",
@@ -4291,17 +4065,16 @@ def _advance_mission_briefing(
     lifted_off: bool,
 ) -> None:
     """The per-poll, non-reset half of `belief.briefing.
-    advance_briefing_state` (Co-moving rows 4-10, the give-up timer) --
-    called unconditionally, every poll, from `_run_crew_text_poll_loop`'s
-    own poll block, after this poll's own lift-off edge is known. A
-    no-op when `mission_reading_client is None`.
+    advance_briefing_state` (the give-up timer) -- called unconditionally,
+    every poll, from `_run_crew_text_poll_loop`'s own poll block, after
+    this poll's own lift-off edge is known. A no-op when
+    `mission_reading_client is None`.
 
     Also rebuilds `runner.mission_phase_tracker` whenever the loaded
     reading's route/phases actually changed -- the sole source of a
-    `belief.mission_phase.MissionPhaseTracker` since U4 removed the
-    startup-time `--mission-understanding` path. Rebuilt wholesale
-    (cheap: at most a few dozen points/phases) rather than diffed, and
-    only on a genuine change, not every poll."""
+    `belief.mission_phase.MissionPhaseTracker`. Rebuilt wholesale (cheap:
+    at most a few dozen points/phases) rather than diffed, and only on a
+    genuine change, not every poll."""
     if mission_reading_client is None:
         return
     results = mission_reading_client.drain_results()
@@ -4348,7 +4121,7 @@ def _maybe_switch_theatre(
     forest_occlusion: bool,
     own_weapon_object_names: frozenset[str] = frozenset(),
 ) -> None:
-    """`BL-15` Stage 3 -- re-resolve `runner.theatre`/`runner.world_model_conn`/
+    """Re-resolve `runner.theatre`/`runner.world_model_conn`/
     `runner.sources` against the live mission's own theatre, called by
     `_check_for_new_mission` immediately after `_reset_mission_state`, only
     when a mission (re)start was just detected (never on an unchanged
@@ -4356,9 +4129,7 @@ def _maybe_switch_theatre(
 
     **`event_theatre is None`** (the Hook could not read `env.mission.
     theatre`) is not evidence the live theatre is wrong -- keep the current
-    store, log once, do nothing else (user decision 2026-10-19: *"I used
-    the initial silence mode as proxy..."* did not touch this point, which
-    was never revised -- a `None` theatre has always meant "unknown," not
+    store, log once, do nothing else (a `None` theatre means "unknown," not
     "mismatch").
 
     **Same theatre as `runner.theatre`**: no-op, no log line -- this is the
@@ -4366,32 +4137,29 @@ def _maybe_switch_theatre(
     theatre) and would otherwise print on every single restart.
 
     **`world_model_dir is None`**: there is nothing to resolve a new store
-    from even if the theatre did change (this stage needs `--world-model-
-    dir` regardless of whether `--theatre`/`--world-model-db` supplied the
-    *initial* theatre -- plan Stage 3) -- enters refusal mode, logging
-    that `--world-model-dir` was not given.
+    from even if the theatre did change (this needs `--world-model-dir`
+    regardless of whether `--theatre`/`--world-model-db` supplied the
+    *initial* theatre) -- enters refusal mode, logging that
+    `--world-model-dir` was not given.
 
-    **Security ordering, carried over unchanged from `main()`'s own
-    startup guard and required at Mode 2 deep analysis**
-    (`security-plan-review.md`): the `THEATRE_PROJECTIONS` membership
-    check runs *before* `world_model_dir / f"{theatre.lower()}-full.
-    sqlite"` is ever built, and before `open_world_model` is ever called
-    on it -- an externally-sourced `theatre` string (from a DCS Hook read
-    of the live mission, exactly as untrusted as the `.miz`-derived one
-    `main()` already guards) must never reach path construction or a
-    sqlite URI unvalidated.
+    **Security ordering, same as `main()`'s own startup guard**: the
+    `THEATRE_PROJECTIONS` membership check runs *before* `world_model_dir /
+    f"{theatre.lower()}-full.sqlite"` is ever built, and before
+    `open_world_model` is ever called on it -- an externally-sourced
+    `theatre` string (from a DCS Hook read of the live mission, exactly as
+    untrusted as the `.miz`-derived one `main()` guards) must never reach
+    path construction or a sqlite URI unvalidated.
 
     On any failure past that point (store not built, fails to open, or
-    fails the built-region mismatch guard): `_enter_refusal_mode` -- the
-    revised decision's "loud refusal, not a reduced crew member," not the
-    plan's original "keep the old store and log loudly" default.
+    fails the built-region mismatch guard): `_enter_refusal_mode` -- a loud
+    refusal, not a reduced crew member.
 
     On success: builds the new sources at this runner's own emit mode
     (`"every_poll"`, the only mode the poll loop builds a runner
     against), closes the *old* connection only after the new one is
     confirmed open and sources are already pointed at it, and clears
     `crew_console.refused` if it was set -- the next successful mission
-    start is this stage's only path out of refusal mode."""
+    start is the only path out of refusal mode."""
     if event_theatre is None:
         logger.info("mission-start event carries no theatre; keeping current store")
         return
@@ -4437,8 +4205,8 @@ def _maybe_switch_theatre(
         _enter_refusal_mode(runner, crew_console)
         return
     except ValueError as exc:
-        # Built at another `SCHEMA_VERSION` (world-model WM-M11 Stage 5):
-        # the store exists but cannot be read -- same refusal, own wording.
+        # Built at another `SCHEMA_VERSION`: the store exists but cannot be
+        # read -- same refusal, own wording.
         logger.error(
             "world model for %r is unusable: %s (%s); refusing player "
             "commands until the next mission (re)start",
@@ -4503,13 +4271,12 @@ def _resolve_command_reset(
     crew_console: CrewConsole,
     aircraft_client: AircraftLayerClient,
 ) -> None:
-    """BL-16 sortie 2026-11-20 (`docs/acceptance/
-    2026-11-20-sortie-feedback.md`) -- body-layer's own process-start
-    reset. Called once per poll, before `_apply_ai_pilot_wheel_goal`/
-    `_apply_flight_requests` (both gated on `runner.command_reset_
-    confirmed`, set here): while unconfirmed, this (re)sends the reset
-    itself, bounded by `COMMAND_RESET_RESEND_INTERVAL_S` so a DCS/
-    collector not yet up never spams the log.
+    """Body-layer's own process-start command reset. Called once per poll,
+    before `_apply_ai_pilot_wheel_goal`/`_apply_flight_requests` (both
+    gated on `runner.command_reset_confirmed`, set here): while
+    unconfirmed, this (re)sends the reset itself, bounded by
+    `COMMAND_RESET_RESEND_INTERVAL_S` so a DCS/collector not yet up never
+    spams the log.
 
     Reads `runner.parked_flight_state.lua_reset_epoch`/`crew_console.
     flight_control_state.lua_reset_epoch` as they stand *this* call --
@@ -4517,59 +4284,52 @@ def _resolve_command_reset(
     poll, so a confirmation landing this exact poll is only ever noticed
     one poll later, not lost.
 
-    **Debug-2026-11-23 -- re-checked every poll, not a one-shot latch.**
-    A DCS mission (re)start re-runs `Export.lua`'s module-level init
-    code (confirmed from the sortie's own debug log: "connected to
-    collector"/"command listener bound" logged again mid-sortie, the
-    exact lines `core.lua` logs on first load), which re-nils every
-    seq-carrying channel's own echoed epoch
-    (`flight_control.lua`'s/`ai_pilot_wheel.lua`'s/`flight_desired.
-    lua`'s own `local ..._reset_epoch = nil`) -- the previous version of
-    this function returned immediately once `command_reset_confirmed`
-    was `True`, so it never noticed the echo going stale and kept
-    gating `_apply_flight_requests`/`_apply_ai_pilot_wheel_goal` open:
-    every later numbered send still carried `runner.command_reset_
-    epoch`, which no longer matched Lua's own (now-nil) `fd_epoch`, so
-    `flight_desired.lua`'s `handle_flight_command` refused every one of
-    them `r:epoch` -- the sortie's "unable, not ready" on "you have
-    controls" after a mission restart. Now checked on *every* call: a
-    confirmed epoch that stops echoing flips `command_reset_confirmed`
-    back to `False` and restarts the resend/warning clocks from this
-    mismatch (not from whatever stale cursor the original startup
-    handshake left behind), so an ordinary mission restart confirms
-    again within one or two resends exactly as a fresh process start
-    does, and the slow-confirm warning does not fire merely because the
-    *first* handshake happened a long time ago.
+    **Re-checked every poll, not a one-shot latch.** A DCS mission
+    (re)start re-runs `Export.lua`'s module-level init code ("connected to
+    collector"/"command listener bound" logged again mid-sortie, the exact
+    lines `core.lua` logs on first load), which re-nils every seq-carrying
+    channel's own echoed epoch (`flight_control.lua`'s/
+    `ai_pilot_wheel.lua`'s/`flight_desired.lua`'s own
+    `local ..._reset_epoch = nil`). A one-shot latch would never notice the
+    echo going stale and would keep gating `_apply_flight_requests`/
+    `_apply_ai_pilot_wheel_goal` open: every later numbered send would
+    still carry `runner.command_reset_epoch`, which no longer matches Lua's
+    own (now-nil) `fd_epoch`, so `flight_desired.lua`'s
+    `handle_flight_command` would refuse every one of them `r:epoch` --
+    "unable, not ready" on "you have controls" after a mission restart.
+    So it is checked on *every* call: a confirmed epoch that stops echoing
+    flips `command_reset_confirmed` back to `False` and restarts the
+    resend/warning clocks from this mismatch (not from whatever stale
+    cursor the original startup handshake left behind), so an ordinary
+    mission restart confirms again within one or two resends exactly as a
+    fresh process start does, and the slow-confirm warning does not fire
+    merely because the *first* handshake happened a long time ago.
 
     **The gap before it reconfirms is not silently lost.** While
     unconfirmed, `_apply_flight_requests`/`_apply_ai_pilot_wheel_goal`
-    stay gated off (unchanged), so nothing is ever sent carrying the
-    stale epoch -- a dispatched handover/goal's one-shot transition
-    field simply waits, staged, until the next poll finds the epoch
-    reconfirmed and sends it with the *right* epoch, which is either
-    acted on or truthfully refused/timed out once Lua actually answers.
-    No readback is ever spoken for a request that was not actually
-    applied. (An unrelated command dispatched in that same narrow gap
-    still clears the one-shot field at the top of `handle_command`,
-    same as it always has while the very first startup handshake is
-    pending -- a pre-existing, narrow window this debugging pass does
-    not close; see `docs/acceptance/2026-11-23-sortie-feedback.md`'s
-    "stand by" answer, filed as `[[BL-B134]]`, for the follow-on that
-    would give the player something to hear during it.)
+    stay gated off, so nothing is ever sent carrying the stale epoch -- a
+    dispatched handover/goal's one-shot transition field simply waits,
+    staged, until the next poll finds the epoch reconfirmed and sends it
+    with the *right* epoch, which is either acted on or truthfully
+    refused/timed out once Lua actually answers. No readback is ever
+    spoken for a request that was not actually applied. (Known gap: an
+    unrelated command dispatched in that same narrow gap still clears the
+    one-shot field at the top of `handle_command`, same as while the very
+    first startup handshake is pending; `[[BL-B134]]` would give the
+    player something to hear during it.)
 
-    **Loud when it cannot confirm (BL-16 fail-loud, 2026-11-20).** Once
-    either status feed has produced at least one sample this process --
-    the aircraft layer is up -- but the epoch still has not echoed after
-    `COMMAND_RESET_CONFIRM_TIMEOUT_S` of that, this logs one `WARNING`
-    naming the likely cause and queues one spoken system-error line
-    (`CrewConsole.command_reset_slow_pending`, drained once the SPU-8
-    intercom gate opens, same shape as `drain_config_error`) -- once per
-    mismatch window, and cancelled, unspoken, if the reset confirms
-    before that drain ever runs. Stays quiet for as long as neither feed
-    has produced a sample at all: the aircraft layer simply not being up
-    yet is not an error, and starting the clock from process start
-    instead of first-sample would fire this on every ordinary slow DCS
-    launch."""
+    **Loud when it cannot confirm.** Once either status feed has produced
+    at least one sample this process -- the aircraft layer is up -- but the
+    epoch still has not echoed after `COMMAND_RESET_CONFIRM_TIMEOUT_S` of
+    that, this logs one `WARNING` naming the likely cause and queues one
+    spoken system-error line (`CrewConsole.command_reset_slow_pending`,
+    drained once the SPU-8 intercom gate opens, same shape as
+    `drain_config_error`) -- once per mismatch window, and cancelled,
+    unspoken, if the reset confirms before that drain ever runs. Stays
+    quiet for as long as neither feed has produced a sample at all: the
+    aircraft layer simply not being up yet is not an error, and starting
+    the clock from process start instead of first-sample would fire this
+    on every ordinary slow DCS launch."""
     now_wall = time.monotonic()
     if (
         runner.parked_flight_state.lua_reset_epoch == runner.command_reset_epoch
@@ -4627,48 +4387,40 @@ def _apply_ai_pilot_wheel_goal(
     aircraft_client: AircraftLayerClient,
     previous_payload_counts: Mapping[int, int] | None = None,
 ) -> None:
-    """BL-16 mode 2 Stage P2a/P2b/P3+P4 (`plans/flight-control/plan.md`,
-    "Stage P2 ready to build", "Revised 2026-11-18 -- Stages P3+P4 ready
-    to build") -- applies `crew_console`'s one-shot transition fields to
-    `runner.parked_flight_state.goal`/`align_phase`/`pre_align_snapshot`,
-    runs the rotation mechanism (`decide_ai_pilot_wheel`), and sends
-    `Export.lua` a fresh `ai_pilot_goal` message whenever the internal
-    `goal_seq` has moved since the last one actually sent for
+    """Mode 2 (AI pilot wheel): applies `crew_console`'s one-shot
+    transition fields to `runner.parked_flight_state.goal`/`align_phase`/
+    `pre_align_snapshot`, runs the rotation mechanism
+    (`decide_ai_pilot_wheel`), and sends `Export.lua` a fresh
+    `ai_pilot_goal` message whenever the internal `goal_seq` has moved
+    since the last one actually sent for
     (`runner.ai_pilot_goal_last_sent_seq`) -- the same "send on change"
-    posture `write_sight_target`'s own call site note describes. The
-    wire value sent is never this internal version directly: `[[BL-B141]]`
-    mints it fresh from `_next_command_seq` every send, on every
-    channel (the ordinary goal "set" send, `hvrt_step`, and the CBTM
-    one-shot alike). Called once per poll, right
-    after `advance_parked_flight_state` has refreshed `runner.parked_
-    flight_state` this poll, before `crew_console.drain_ai_pilot_wheel_
-    speech` (which reads the same state this leaves behind).
-    `previous_payload_counts` is the caller's own copy of `runner.
-    parked_flight_state.payload_station_counts_last_seen` taken *before*
-    that same refresh -- this function cannot recover it itself, since
-    by the time it runs the field already holds this poll's fresh read.
+    posture `write_sight_target`'s own call site note describes. The wire
+    value sent is never this internal version directly: it is minted fresh
+    from `_next_command_seq` every send, on every channel (the ordinary
+    goal "set" send, `hvrt_step`, and the CBTM one-shot alike). Called
+    once per poll, right after `advance_parked_flight_state` has refreshed
+    `runner.parked_flight_state` this poll, before
+    `crew_console.drain_ai_pilot_wheel_speech` (which reads the same state
+    this leaves behind). `previous_payload_counts` is the caller's own
+    copy of `runner.parked_flight_state.payload_station_counts_last_seen`
+    taken *before* that same refresh -- this function cannot recover it
+    itself, since by the time it runs the field already holds this poll's
+    fresh read.
 
-    **E-P10 (unpark drops everything, nothing resumes on the next
-    park)**: while not parked, `goal` is forced back to `None` and the
-    send cursors cleared, so a park that follows starts from a clean
-    goal exactly as the Lua side already does on its own unpark
-    branch. Stage P3+P4 extends this to `align_phase`/`pre_align_
-    snapshot`/`cbtm_action_sent` -- an unpark ends an alignment/break/
-    recovery exactly as it ends a goal, same reasoning. The 2026-11-20
-    rework's own `command_order_seq`/`cbtm_action_order` reset the same
-    way, same reasoning again.
+    **Unpark drops everything, nothing resumes on the next park**: while
+    not parked, `goal` is forced back to `None` and the send cursors
+    cleared, so a park that follows starts from a clean goal exactly as
+    the Lua side does on its own unpark branch. The same holds for
+    `align_phase`/`pre_align_snapshot`/`cbtm_action_sent` -- an unpark
+    ends an alignment/break/recovery exactly as it ends a goal -- and for
+    `command_order_seq`/`cbtm_action_order`.
 
-    **BL-16 mode 1 Co-moving row 11 fix**: the three `ai_pilot_*`
-    one-shot transition fields (`ai_pilot_goal_transition`/`ai_pilot_
-    level_flight_transition`/`ai_pilot_hvrt_transition`) are also
-    cleared here, in this same unparked branch -- previously they
-    persisted while unparked (this function returned before ever
-    reaching the clear further down), harmless while `CrewState.has_
-    controls == parked_active` (the gate refused every flight action
-    while unparked, so nothing could ever set one), but a latent leak
-    once mode 1 widens `has_controls` to include the axes phase: an
-    overlay command spoken just before an unpark is now a realistic way
-    to strand one, to fire on the next park."""
+    The three `ai_pilot_*` one-shot transition fields
+    (`ai_pilot_goal_transition`/`ai_pilot_level_flight_transition`/
+    `ai_pilot_hvrt_transition`) are also cleared in this same unparked
+    branch: `CrewState.has_controls` includes mode 1's axes phase, so an
+    overlay command spoken just before an unpark could otherwise strand
+    one, to fire on the next park."""
     if not runner.parked_flight_state.parked_active:
         if (
             runner.parked_flight_state.goal is not None
@@ -4708,13 +4460,12 @@ def _apply_ai_pilot_wheel_goal(
     goal = state.goal if state.goal is not None else AiPilotWheelGoal()
     align_phase = state.align_phase
     pre_align_snapshot = state.pre_align_snapshot
-    # 2026-11-20 rework (`docs/acceptance/2026-11-20-sortie-feedback.md`,
-    # "Mode 2 root cause and the 'latest wins' direction"): a local
-    # monotonic stamp, bumped once per heading request or break send, in
-    # the order this function processes them -- the body-side "command
-    # order" `decide_ai_pilot_wheel`'s F-P7 rule compares against, in
-    # place of `Export.lua`'s own running/done status. Read from state
-    # (not reset to 0 each poll) and written back once at the end.
+    # "Latest wins": a local monotonic stamp, bumped once per heading
+    # request or break send, in the order this function processes them --
+    # the body-side "command order" `decide_ai_pilot_wheel`'s own rule
+    # compares against, in place of `Export.lua`'s own running/done status.
+    # Read from state (not reset to 0 each poll) and written back once at
+    # the end.
     order_seq = state.command_order_seq
     cbtm_action_order = state.cbtm_action_order
 
@@ -4785,19 +4536,18 @@ def _apply_ai_pilot_wheel_goal(
         )
         crew_console.ai_pilot_hvrt_transition = None
 
-    # Stage P3+P4's own CBTM one-shot trigger -- `cbtm_align`/`cbtm_
-    # align_for_launch` decide `align_phase`/`pre_align_snapshot`
-    # directly here (the plan's "external (voice, ...)" writer, same
-    # division of labour `ai_pilot_level_flight_transition` above has);
-    # F-P7's own heading-drop/align-clear logic lives in `decide_ai_
-    # pilot_wheel` below, keyed off `cbtm_action_sent`, so a break's
-    # own "when" is never duplicated here. Mode-1 batch, Decision 32:
-    # the two breaks DO carry one piece of state captured here --
+    # The CBTM one-shot trigger -- `cbtm_align`/`cbtm_align_for_launch`
+    # decide `align_phase`/`pre_align_snapshot` directly here (the
+    # external voice writer, same division of labour
+    # `ai_pilot_level_flight_transition` above has); the heading-drop/
+    # align-clear logic lives in `decide_ai_pilot_wheel` below, keyed off
+    # `cbtm_action_sent`, so a break's own "when" is never duplicated here.
+    # The two breaks DO carry one piece of state captured here --
     # `state.held_heading` at this exact instant, before anything below
-    # can move it, is "the held heading at the break press" the
-    # eventual unpark-take's own heading goal seeds from
-    # (`cbtm_break_target_heading_deg`, read by `CrewConsole.drain_
-    # flight_control`).
+    # can move it, is "the held heading at the break press" the eventual
+    # unpark-take's own heading goal seeds from
+    # (`cbtm_break_target_heading_deg`, read by
+    # `CrewConsole.drain_flight_control`).
     cbtm_transition = crew_console.ai_pilot_cbtm_transition
     cbtm_break_entry_heading_deg = (
         runner.parked_flight_state.cbtm_break_entry_heading_deg
@@ -4807,7 +4557,7 @@ def _apply_ai_pilot_wheel_goal(
         # Stamped here, not inside `decide_ai_pilot_wheel`: this is the
         # "when" a break is actually commanded, which only this
         # function's caller (`crew_console`'s one-shot transition)
-        # knows -- see the 2026-11-20 rework note on `order_seq` above.
+        # knows -- see the "latest wins" note on `order_seq` above.
         order_seq += 1
         cbtm_action_order = order_seq
     if cbtm_transition is not None:
@@ -4881,10 +4631,10 @@ def _apply_ai_pilot_wheel_goal(
         ias_kmh=runner.last_ias_kmh,
     )
 
-    # BL-B139: whether Export.lua should treat this activation's
-    # altitude/speed ticks as a recovery, needing a one-step "wake" kick
-    # if the displayed value already matches the target (see `write_ai_
-    # pilot_goal`'s own docstring for why) -- read once per poll, after
+    # Whether Export.lua should treat this activation's altitude/speed
+    # ticks as a recovery, needing a one-step "wake" kick if the displayed
+    # value already matches the target (see `write_ai_pilot_goal`'s own
+    # docstring for why) -- read once per poll, after
     # `decide_ai_pilot_wheel` above has had its chance to end a finished
     # recovery this same poll, and reused by every send below.
     wake = runner.parked_flight_state.align_phase == "recovering"
@@ -4894,10 +4644,9 @@ def _apply_ai_pilot_wheel_goal(
         final_goal is not None
         and final_goal.goal_seq != runner.ai_pilot_goal_last_sent_seq
     ):
-        # `[[BL-B141]]`: the gate above still compares the *internal*
-        # version counter (unchanged), but the wire value is now minted
-        # fresh from the one shared counter every channel draws from --
-        # it is no longer `final_goal.goal_seq` itself.
+        # The gate above compares the *internal* version counter, but the
+        # wire value is minted fresh from the one shared counter every
+        # channel draws from -- it is not `final_goal.goal_seq` itself.
         wire_seq = _next_command_seq(runner)
         try:
             aircraft_client.write_ai_pilot_goal(
@@ -4913,14 +4662,10 @@ def _apply_ai_pilot_wheel_goal(
         except AircraftLayerError:
             logger.warning("ai-pilot-goal write failed (continuing)", exc_info=True)
         runner.ai_pilot_goal_last_sent_seq = final_goal.goal_seq
-        # BL-16 Stage 3 (`plans/flight-desired-state/plan.md`, Stage 3
-        # bullet "Every mode-2 voice goal also writes a set") -- the
-        # exact commanded value, dual-written onto the numbered `flight`
-        # channel alongside the still-live `ai_pilot_goal` send above, so
-        # `desired` stays accurate for a later m2->m1 carry even though
-        # mode 2 does not yet read `desired` to fly (Stage 4). Fire-and-
-        # forget, same scope cut as the axes `set` send in `_apply_
-        # flight_requests` -- no ack-matching, no readback change.
+        # Every mode-2 voice goal also writes a `set`: the exact commanded
+        # value, dual-written onto the numbered `flight` channel alongside
+        # the `ai_pilot_goal` send above, so `desired` stays accurate for a
+        # later m2->m1 carry.
         set_fields: dict[str, object] = {}
         if final_goal.heading_target_deg is not None:
             set_fields["heading_deg"] = final_goal.heading_target_deg
@@ -4946,16 +4691,14 @@ def _apply_ai_pilot_wheel_goal(
                     "flight set (mode-2 dual-write) failed (continuing)",
                     exc_info=True,
                 )
-            # BL-16 Stage 3b (section 3a, U1) -- same deferral as mode
-            # 1's own `set` send above: the ordinary mode-2 voice goal's
-            # readback (heading/altitude/speed/level-flight, staged by
-            # `handle_command`) now speaks only once `fd_acks` accepts
-            # this exact `seq`. Mode-2 HVRT/CBTM one-shots are not
-            # dual-written onto this channel this stage (deviation,
-            # `implementation.md`), so `take_pending_flight_readback_
-            # lines` returns `None` for those and they keep speaking
-            # immediately, through `rules/engine.py`'s own ordinary
-            # `_print` path, unchanged.
+            # Same deferral as mode 1's own `set` send: the ordinary mode-2
+            # voice goal's readback (heading/altitude/speed/level-flight,
+            # staged by `handle_command`) speaks only once `fd_acks`
+            # accepts this exact `seq`. Mode-2 HVRT/CBTM one-shots are not
+            # dual-written onto this channel, so
+            # `take_pending_flight_readback_lines` returns `None` for those
+            # and they keep speaking immediately, through
+            # `rules/engine.py`'s own ordinary `_print` path.
             readback_lines = crew_console.take_pending_flight_readback_lines()
             if readback_lines:
                 crew_console.pending_flight_readbacks.append(
@@ -4966,15 +4709,13 @@ def _apply_ai_pilot_wheel_goal(
                     )
                 )
 
-    # `hvrt_step` (Stage P2b's own addition to the wire, not the plan's
-    # "wire shape" section -- see `AircraftLayerClient.write_ai_pilot_
-    # goal`'s docstring) is a one-shot trigger: always its own send with
-    # a freshly-minted wire `goal_seq`, even when nothing else in the
+    # `hvrt_step` (see `AircraftLayerClient.write_ai_pilot_goal`'s
+    # docstring) is a one-shot trigger: always its own send with a
+    # freshly-minted wire `goal_seq`, even when nothing else in the
     # message changed, since `Export.lua` acts on it exactly once per
-    # distinct `goal_seq`. `[[BL-B141]]`: minted from the one shared
-    # counter, not `final_goal.goal_seq + 1` -- there is no internal
-    # version to bump or write back any more, since the wire value and
-    # the internal version counter are decoupled.
+    # distinct `goal_seq`. Minted from the one shared counter -- the wire
+    # value and the internal version counter are decoupled, so there is no
+    # internal version to bump or write back.
     step = crew_console.ai_pilot_hvrt_step_transition
     if step is not None:
         wire_seq = _next_command_seq(runner)
@@ -4996,14 +4737,11 @@ def _apply_ai_pilot_wheel_goal(
             )
         crew_console.ai_pilot_hvrt_step_transition = None
 
-    # Stage P3+P4's own CBTM wire send -- a one-shot trigger, same
-    # "always its own send with a freshly-minted seq" shape `hvrt_step`
-    # above already has. `[[BL-B141]]`: `cbtm_seq` is now minted from the
-    # one shared counter every channel draws from, not an independent
-    # per-channel `+1`-from-`None` counter -- the `goal_seq` argument
-    # just below is unrelated to this mint and is unchanged by this
-    # plan (it still just echoes the current internal goal version, or
-    # `0` with no goal yet).
+    # The CBTM wire send -- a one-shot trigger, same "always its own send
+    # with a freshly-minted seq" shape `hvrt_step` above has. `cbtm_seq` is
+    # minted from the one shared counter every channel draws from; the
+    # `goal_seq` argument just below is unrelated to this mint (it just
+    # echoes the current internal goal version, or `0` with no goal yet).
     if cbtm_transition is not None:
         wire_cbtm_seq = _next_command_seq(runner)
         try:
@@ -5027,8 +4765,7 @@ def _apply_ai_pilot_wheel_goal(
         crew_console.ai_pilot_cbtm_transition = None
 
 
-#: BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) -- how many
-#: recent `seq -> TerrainGrid` entries `ConsolePerceptionRunner.
+#: How many recent `seq -> TerrainGrid` entries `ConsolePerceptionRunner.
 #: _terrain_sent` keeps, so the aircraft layer's own answer (which lags
 #: by at least one poll) can still be joined back to the points it was
 #: computed against. Generous relative to the one-poll lag this project
@@ -5044,11 +4781,10 @@ _TERRAIN_COORD_ABS_MAX = 2_000_000
 
 
 def queue_mark_elevation(runner: ConsolePerceptionRunner, mark: Entry) -> None:
-    """Ask DCS for a just-written mark's ground height (user direction,
-    2026-12-13). The mark is already in mission memory and already read
-    back; its height is added later, when DCS answers
-    (`_apply_mark_elevations`). Does nothing for an entry without a
-    position."""
+    """Ask DCS for a just-written mark's ground height (user's rule). The
+    mark is already in mission memory and already read back; its height is
+    added later, when DCS answers (`_apply_mark_elevations`). Does nothing
+    for an entry without a position."""
     if mark.pos is None:
         return
     runner._mark_heights_incoming.append(
@@ -5062,10 +4798,10 @@ def queue_mark_elevation(runner: ConsolePerceptionRunner, mark: Entry) -> None:
 
 def queue_waypoint_elevations(runner: ConsolePerceptionRunner) -> None:
     """Ask DCS for the ground height of every waypoint in the list as it
-    now stands (`plans/waypoints/plan.md` Stage 1) -- same relay as marks,
-    tagged with the list's generation so an answer for a replaced list is
-    never written into the new one. Safe from the listener thread: it
-    only appends to `_mark_heights_incoming` (see that field)."""
+    now stands -- same relay as marks, tagged with the list's generation so
+    an answer for a replaced list is never written into the new one. Safe
+    from the listener thread: it only appends to `_mark_heights_incoming`
+    (see that field)."""
     generation, points = runner.waypoints.snapshot()
     now_wall = time.time()
     for point in points:
@@ -5080,11 +4816,10 @@ def queue_waypoint_elevations(runner: ConsolePerceptionRunner) -> None:
 
 
 def _clear_waypoints_for_mission_start(runner: ConsolePerceptionRunner) -> None:
-    """A DCS mission (re)start (`plans/waypoints/plan.md` amendment 2, Q3:
-    *"clear at restart"*): empty the list before the route fetch starts,
-    so a slow or absent MI never leaves the previous mission's waypoints
-    in place. The `.miz` route is loaded again when it arrives
-    (`_load_route_waypoints`)."""
+    """A DCS mission (re)start (user's rule: *"clear at restart"*): empty
+    the list before the route fetch starts, so a slow or absent MI never
+    leaves the previous mission's waypoints in place. The `.miz` route is
+    loaded again when it arrives (`_load_route_waypoints`)."""
     runner.waypoints.clear()
     runner.waypoints_set_this_mission = False
     logger.info("waypoints: cleared at mission start")
@@ -5094,9 +4829,9 @@ def _load_route_waypoints(
     runner: ConsolePerceptionRunner, reading: MissionReading | None
 ) -> None:
     """Load the `.miz` route as WP0..n once per mission start, when the
-    reading first carries one (amendment 3, answer 2). Never after the
-    pilot's Send has set the list, and never twice: a full reading that
-    arrives after the route must not overwrite a sent list."""
+    reading first carries one. Never after the pilot's Send has set the
+    list, and never twice: a full reading that arrives after the route must
+    not overwrite a sent list."""
     if runner.waypoints_set_this_mission or reading is None or not reading.route:
         return
     runner.waypoints.set_all(waypoints_from_route(reading.route))
@@ -5122,8 +4857,7 @@ def _on_waypoints_changed(
     mission, so the `.miz` route never overwrites it, and asks DCS for the
     new points' ground heights. After the set (the second half of a Send)
     it queues "Commander, new waypoints received." on `console`, spoken
-    by the poll thread once the intercom is open (amendment 4; this
-    replaces amendment 2's Q2 "nothing").
+    by the poll thread once the intercom is open.
 
     Only when `generation` is still the list's own: a mission start that
     cleared the list between MI's write and this callback has already
@@ -5249,14 +4983,13 @@ def _compose_and_relay_terrain(
     aircraft_client: AircraftLayerClient,
     now_sim: float,
 ) -> str:
-    """BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) --
-    composes this poll's own grid from the current ownship position/
-    heading, sends it (every poll, never "on change": position and
-    heading change every poll by construction), reads back the
-    aircraft layer's latest `terrain` answer, joins it against whichever
-    grid it was sent under, and returns the encoded relay string for
-    this poll's own `flight_lease` (`""` when there is nothing to
-    relay -- `aircraft_client.write_flight_lease`'s own default).
+    """Composes this poll's own terrain grid from the current ownship
+    position/heading, sends it (every poll, never "on change": position and
+    heading change every poll by construction), reads back the aircraft
+    layer's latest `terrain` answer, joins it against whichever grid it was
+    sent under, and returns the encoded relay string for this poll's own
+    `flight_lease` (`""` when there is nothing to relay --
+    `aircraft_client.write_flight_lease`'s own default).
 
     A dropped send/read degrades to "nothing relayed this poll" --
     `Export.lua`'s own `terrain_max_age_s` already treats a missing/
@@ -5266,11 +4999,10 @@ def _compose_and_relay_terrain(
 
     `now_sim` is this poll's own sim-time stamp (`runner.last_t_sim`,
     the caller's own `_apply_flight_requests` argument), passed through
-    to `_get_line_of_sight_cached` (R1-b, performance-m3.md finding 2)
-    so this call shares the one `GET /line_of_sight/latest` fetch with
-    `_resolve_expected_area_checks`'s own call this same poll, rather
-    than issuing a second, independent request for the identical
-    snapshot."""
+    to `_get_line_of_sight_cached` so this call shares the one
+    `GET /line_of_sight/latest` fetch with `_resolve_expected_area_checks`'s
+    own call this same poll, rather than issuing a second, independent
+    request for the identical snapshot."""
     ownship = runner.last_ownship_state
     if ownship is None:
         return ""
@@ -5283,10 +5015,10 @@ def _compose_and_relay_terrain(
     while len(runner._terrain_sent) > _TERRAIN_SENT_KEEP:
         del runner._terrain_sent[min(runner._terrain_sent)]
 
-    # Mark elevation (2026-12-13) -- pending marks ride AFTER the flight
-    # law's own points, in the slots the grid leaves free. `grid` itself
-    # keeps only the law's points, so `build_terrain_relay`'s index-wise
-    # zip stops before them and the law never reads a mark as ground ahead.
+    # Pending mark elevations ride AFTER the flight law's own points, in
+    # the slots the grid leaves free. `grid` itself keeps only the law's
+    # points, so `build_terrain_relay`'s index-wise zip stops before them
+    # and the law never reads a mark as ground ahead.
     mark_requests = _pending_mark_heights_to_send(
         runner, MAX_TERRAIN_POINTS - len(grid.points), time.time()
     )
@@ -5336,16 +5068,14 @@ def _compose_and_relay_terrain(
 
 
 def _next_command_seq(runner: ConsolePerceptionRunner) -> int:
-    """BL-16 Stage 3 (`plans/flight-desired-state/plan.md`, section 5),
-    widened by `[[BL-B141]]` (`plans/bl-b141-single-command-seq/plan.md`)
-    -- `ConsolePerceptionRunner.command_seq` is the one mission-wide
+    """`ConsolePerceptionRunner.command_seq` is the one mission-wide
     counter every seq-carrying command channel shares (the `flight`
     channel's take/release/set, `ai_pilot_goal`'s "set"/`hvrt_step`, and
     the CBTM one-shot alike), never reset across a mission restart (only
     a fresh body-layer process starts it at 0) and never reused. Each
     Lua module still dedupes only against values it has itself received
-    on its own channel (U1, settled 2026-11-27: one *source* of numbers,
-    not one shared Lua-side comparison)."""
+    on its own channel (one *source* of numbers, not one shared Lua-side
+    comparison)."""
     runner.command_seq += 1
     return runner.command_seq
 
@@ -5357,34 +5087,24 @@ def _apply_flight_requests(
     epoch: int,
     now_sim: float,
 ) -> None:
-    """BL-16 Stage 3 -- sends `crew_console.flight_control_transition`
-    (a pending "take"/"release") and `flight_control_goal_transition`
-    (a pending `FlightControlGoalRequest`) each exactly once, on the one
-    numbered `flight` channel, then clears it -- replacing `_apply_
-    flight_control`'s own `flight_control`-op send entirely. Called once
-    per poll, right after `crew_console.flight_authority_state` has been
-    refreshed this poll, before `crew_console.drain_flight_control`.
+    """Sends `crew_console.flight_control_transition` (a pending
+    "take"/"release") and `flight_control_goal_transition` (a pending
+    `FlightControlGoalRequest`) each exactly once, on the one numbered
+    `flight` channel, then clears it. Called once per poll, right after
+    `crew_console.flight_authority_state` has been refreshed this poll,
+    before `crew_console.drain_flight_control`.
 
     **A take request is also queued as a `PendingTake`** (`crew_console.
     flight_pending_take`), using `crew_console.pending_take_says` (set
     synchronously by `CrewConsole.take_controls`) as the confirmation
     text -- `drain_flight_control` resolves it against `fd_acks` on a
-    later poll.
+    later poll. A release is queued the same way.
 
-    **Known scope cut (`plans/flight-desired-state/implementation.md`)**:
-    the `set`-kind goal request below is sent fire-and-forget -- its own
-    readback is still spoken immediately by the Lua rule file
-    (`config/rules/flight.lua`'s own `say(...)` calls), not deferred
-    until `fd_acks` accepts it. The plan's own U1 ("wait for Lua") asks
-    for every readback to wait; only the handover tokens ("you/I have
-    controls") do here. Lua still receives a correctly-numbered request
-    either way, so the carry/stamp mechanics this stage is really about
-    (mode 1 flying `desired` by stamp, the heading-reference conversion,
-    the unpark seed) are unaffected -- only the speech-timing half of
-    3a is deferred to a follow-up.
+    A `set`-kind goal request's readback is staged by `handle_command`
+    and spoken only once `fd_acks` accepts its `seq` (see below).
 
-    **The lease (U10, BL-16 Stage 2)**: sent every poll this function
-    runs, regardless of either request above -- unchanged from Stage 2."""
+    **The lease**: sent every poll this function runs, regardless of
+    either request above."""
     limits = flight_control_limits(ON_GROUND_AGL_THRESHOLD_M)
 
     if crew_console.flight_mode() == "overlay":
@@ -5392,12 +5112,12 @@ def _apply_flight_requests(
         crew_console.flight_control_goal_transition = None
         crew_console.pending_take_says = None
         crew_console.pending_release_says = None
-        # BL-16 Stage 3b (section 3a) -- a mode-1 command's own readback
-        # was staged (`handle_command`) but the mode flipped to overlay
-        # before this poll's send ran, so the request above it was just
-        # dropped unsent, never queued as a `PendingFlightReadback`:
-        # speak the one fixed "not ready" line for it now rather than
-        # leaking the staged lines into a later, unrelated dispatch.
+        # A mode-1 command's own readback was staged (`handle_command`) but
+        # the mode flipped to overlay before this poll's send ran, so the
+        # request above it was just dropped unsent, never queued as a
+        # `PendingFlightReadback`: speak the one fixed "not ready" line for
+        # it now rather than leaking the staged lines into a later,
+        # unrelated dispatch.
         dropped_lines = crew_console.take_pending_flight_readback_lines()
         if dropped_lines is not None:
             crew_console.speak_flight_authority_decision(
@@ -5423,10 +5143,9 @@ def _apply_flight_requests(
                 seq=seq, says=says, sent_at_sim=now_sim
             )
         elif transition == "release":
-            # Debug-2026-11-23, problem 1 -- the exact `take` branch
-            # above, mirrored: "You have controls." waits for this
-            # release's own ack rather than being spoken the instant
-            # `release_controls` queued the request.
+            # The `take` branch above, mirrored: "You have controls." waits
+            # for this release's own ack rather than being spoken the
+            # instant `release_controls` queued the request.
             release_says = crew_console.pending_release_says or "You have controls."
             crew_console.pending_release_says = None
             crew_console.flight_pending_release = PendingTake(
@@ -5443,11 +5162,10 @@ def _apply_flight_requests(
             aircraft_client.write_flight(epoch, seq, until, "set", fields)
         except AircraftLayerError:
             logger.warning("flight set write failed (continuing)", exc_info=True)
-        # BL-16 Stage 3b (section 3a, U1: "wait for Lua") -- the rule's
-        # own readback (`config/rules/flight.lua`'s `say(...)` calls,
-        # already computed and staged by `handle_command`) now speaks
-        # only once `fd_acks` accepts this exact `seq` --
-        # `drain_flight_control`/`resolve_pending_flight_readbacks`.
+        # Wait for Lua: the rule's own readback (`config/rules/flight.lua`'s
+        # `say(...)` calls, already computed and staged by
+        # `handle_command`) speaks only once `fd_acks` accepts this exact
+        # `seq` -- `drain_flight_control`/`resolve_pending_flight_readbacks`.
         readback_lines = crew_console.take_pending_flight_readback_lines()
         if readback_lines:
             crew_console.pending_flight_readbacks.append(
@@ -5456,14 +5174,12 @@ def _apply_flight_requests(
                 )
             )
 
-    # BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) -- compose/
-    # send/relay the terrain grid before the lease it rides on. Never
-    # raises on its own (every failure degrades to `""`, "nothing to
+    # Compose/send/relay the terrain grid before the lease it rides on.
+    # Never raises on its own (every failure degrades to `""`, "nothing to
     # relay").
     terrain_relay = _compose_and_relay_terrain(runner, aircraft_client, now_sim)
 
-    # BL-16 Stage 2 (`plans/flight-desired-state/plan.md`, refinement
-    # 3) -- the lease. Sent every poll this function runs.
+    # The lease. Sent every poll this function runs.
     try:
         aircraft_client.write_flight_lease(epoch, limits, terrain_relay)
     except AircraftLayerError:
@@ -5487,13 +5203,12 @@ def _check_for_new_mission(
     own_weapon_tracker: OwnWeaponTracker | None = None,
     mission_reading_client: MissionInterpreterClient | None = None,
 ) -> bool:
-    """`BL-15` Stage 1 -- poll `GET /mission_start/latest` and, if its
-    `sequence` has moved since the last poll, reset belief/mission memory
-    via `_reset_mission_state`, then (Stage 3) re-resolve the theatre/store
-    via `_maybe_switch_theatre`. Returns whether a reset was performed this
+    """Poll `GET /mission_start/latest` and, if its `sequence` has moved
+    since the last poll, reset belief/mission memory via
+    `_reset_mission_state`, then re-resolve the theatre/store via
+    `_maybe_switch_theatre`. Returns whether a reset was performed this
     call -- callers use this to decide whether to re-roll per-run log files
-    too (`_reroll_run_logs`, decision 5), not just for a future spoken
-    acknowledgement.
+    too (`_reroll_run_logs`).
 
     `fired_on_tracker`/`lost_contact_tracker`/`speech_worker` are passed
     straight through to `_reset_mission_state` -- see that function's own
@@ -5524,12 +5239,11 @@ def _check_for_new_mission(
     `--world-model-dir` alone has no other source for one.
 
     **An event that appears after the collector reported none is a real
-    mission start, and fires** (`runner.mission_start_absent_seen`, user
-    decision 2026-10-28). Before that change the first event was always
-    taken silently as the baseline, so in the usual launch order --
-    body-layer up, then the mission started -- the first mission never
-    fired `mission-start`/`mission-start-in-air` at all; only a restart
-    did. That path resolves the theatre like any other mission start.
+    mission start, and fires** (`runner.mission_start_absent_seen`, user's
+    rule): in the usual launch order -- body-layer up, then the mission
+    started -- the first mission must fire `mission-start`/
+    `mission-start-in-air` too, not only a restart. That path resolves the
+    theatre like any other mission start.
 
     **`runner.last_mission_start_sequence` is re-assigned *after*
     `_reset_mission_state` returns, not before.** That field is not in
@@ -5539,17 +5253,16 @@ def _check_for_new_mission(
     afterward is what leaves it holding the sequence just processed rather
     than looking like "never checked" for the very next poll.
 
-    **`world_model_dir`/`trace_sink`/`forest_occlusion` default to the
-    Stage-1-and-2 no-op values** (`None`/`None`/`False`) so every existing
-    test calling this with the original four-argument shape is unaffected
-    -- `_maybe_switch_theatre` itself is the only thing that reads them,
-    and it is only ever invoked below, after a reset actually fires.
+    **`world_model_dir`/`trace_sink`/`forest_occlusion` default to no-op
+    values** (`None`/`None`/`False`) so a test calling this with the
+    four-argument shape is unaffected -- `_maybe_switch_theatre` itself is
+    the only thing that reads them, and it is only ever invoked below,
+    after a reset actually fires.
 
-    **`mission_reading_client`** (`plans/bl15-mission-start/
-    plan-stage2.md` Stages 5-6) defaults to `None`, a true no-op --
+    **`mission_reading_client`** defaults to `None`, a true no-op --
     `_maybe_start_mission_briefing` is only ever invoked below, at the
-    same two adoption points `_maybe_switch_theatre` already has, and is
-    itself a no-op when this is `None`.
+    same two adoption points `_maybe_switch_theatre` has, and is itself a
+    no-op when this is `None`.
 
     A transport failure degrades to "skip this poll, try again next
     cycle," never stops the poll loop -- same posture as every other
@@ -5558,11 +5271,11 @@ def _check_for_new_mission(
 
     **An unreachable collector is skipped silently, not logged here.**
     This is the one aircraft-layer call that runs *before* `run_once()`
-    in the poll loop, so with the collector down it used to print a
-    full traceback every poll -- the exact spew `ConnectionReporter`
-    exists to prevent. `run_once()`'s own telemetry read hits the same
-    dead host a moment later and reports the transition once ("aircraft
-    layer disconnected"), so a second message here would only repeat it.
+    in the poll loop, so with the collector down a traceback here would
+    print every poll -- the exact spew `ConnectionReporter` exists to
+    prevent. `run_once()`'s own telemetry read hits the same dead host a
+    moment later and reports the transition once ("aircraft layer
+    disconnected"), so a second message here would only repeat it.
     Anything that is *not* a connection loss (`_is_connection_loss`:
     invalid JSON, a defect of ours) keeps its traceback."""
     try:
@@ -5601,20 +5314,18 @@ def _check_for_new_mission(
             forest_occlusion=forest_occlusion,
             own_weapon_object_names=own_weapon_object_names,
         )
-        # `[[BL-B118]]` -- same reasoning as the theatre adoption just
-        # above: QNH is the live mission's own fact too, learned at this
-        # same first-event-adopted moment.
+        # Same reasoning as the theatre adoption just above: QNH is the live
+        # mission's own fact too, learned at this same first-event-adopted
+        # moment.
         _maybe_start_altimeter_qnh_sync(
             runner, event.get("qnh"), event.get("atmosphere_type")
         )
-        # `plans/bl15-mission-start/plan-stage2.md` Stages 5-6 -- same
-        # reasoning as the two calls just above: the briefing state's own
-        # "mission start, adopt this key" transition happens at this same
-        # first-event-adopted moment too. `runner.briefing_state` here is
-        # still the process-start default (nothing has reset it yet).
-        # `adopted=True` -- the required-fix distinction (plan's
-        # Invariants, E10): this is the adopted-first-event call site, so
-        # a cold classification must never request a full MI run.
+        # Same reasoning as the two calls just above: the briefing state's
+        # own "mission start, adopt this key" transition happens at this
+        # same first-event-adopted moment too. `runner.briefing_state` here
+        # is still the process-start default (nothing has reset it yet).
+        # `adopted=True` -- this is the adopted-first-event call site, so a
+        # cold classification must never request a full MI run.
         _maybe_start_mission_briefing(
             runner,
             crew_console,
@@ -5639,13 +5350,12 @@ def _check_for_new_mission(
     # fresh, not the previous mission's last cached one (explore-notes,
     # "Two new triggers: mission start").
     pre_reset_t_sim = runner.last_t_sim
-    # `plans/bl15-mission-start/plan-stage2.md` Stages 5-6 -- captured for
-    # the same reason as `pre_reset_t_sim` above: `_reset_mission_state`
-    # below wipes `runner.briefing_state` back to its declared default
-    # before `_maybe_start_mission_briefing` ever runs, so whatever key/
-    # phase was active a moment ago (needed to decide whether an
-    # in-flight MI run under the *old* key must be cancelled, Co-moving
-    # row 11) must be read now, not after.
+    # Captured for the same reason as `pre_reset_t_sim` above:
+    # `_reset_mission_state` below wipes `runner.briefing_state` back to its
+    # declared default before `_maybe_start_mission_briefing` ever runs, so
+    # whatever key/phase was active a moment ago (needed to decide whether
+    # an in-flight MI run under the *old* key must be cancelled) must be
+    # read now, not after.
     pre_reset_briefing_state = runner.briefing_state
     _reset_mission_state(
         runner,
@@ -5665,26 +5375,23 @@ def _check_for_new_mission(
         forest_occlusion=forest_occlusion,
         own_weapon_object_names=own_weapon_object_names,
     )
-    # `[[BL-B118]]` -- same reasoning as the theatre switch just above:
-    # QNH is the live mission's own fact too, learned at this same
-    # genuine-reset moment. `_reset_mission_state` has already cleared
-    # `runner.altimeter_qnh_sync` back to `None` (not in `reset_for_new_
-    # mission`'s preserved-field list); this call arms this mission's
-    # own run.
+    # Same reasoning as the theatre switch just above: QNH is the live
+    # mission's own fact too, learned at this same genuine-reset moment.
+    # `_reset_mission_state` has already cleared `runner.altimeter_qnh_sync`
+    # back to `None` (not in `reset_for_new_mission`'s preserved-field
+    # list); this call arms this mission's own run.
     _maybe_start_altimeter_qnh_sync(
         runner, event.get("qnh"), event.get("atmosphere_type")
     )
-    # `plans/bl15-mission-start/plan-stage2.md` Stages 5-6 -- same
-    # reasoning as the two calls just above: the briefing state's own
+    # Same reasoning as the two calls just above: the briefing state's own
     # "mission start, adopt this key" transition (and, if the previous
     # mission's own run was still `"running"` under a *different* key,
     # cancelling it) happens at this same genuine-reset moment.
     # `pre_reset_briefing_state`, not `runner.briefing_state` (already
     # wiped by `_reset_mission_state` above) -- see that capture's own
-    # comment. `adopted=False` -- this is a genuine mission (re)start, so
-    # a cold classification is free to request a full run (plan's
-    # Invariants, E10, applies only to the adopted-first-event case
-    # above).
+    # comment. `adopted=False` -- this is a genuine mission (re)start, so a
+    # cold classification is free to request a full run (the no-full-run
+    # rule applies only to the adopted-first-event case above).
     _maybe_start_mission_briefing(
         runner,
         crew_console,
@@ -5693,13 +5400,13 @@ def _check_for_new_mission(
         mission_reading_client,
         adopted=False,
     )
-    # `[[BL-17]]` D2/U11 -- "rule files reload at mission restart," so the
-    # pilot's edit-and-retry loop needs no body-layer restart. Reloads
-    # from disk, re-arms `action_file_error_pending` from the fresh
-    # load's own failures (D6: a reload's own failure set is what
-    # matters, not a stale one), then re-pushes to the adapter -- `_push_
-    # rules` may OR the flag true again if the adapter rejects something
-    # the reload itself did not catch (D9's collision check).
+    # Rule files reload at mission restart, so the pilot's edit-and-retry
+    # loop needs no body-layer restart. Reloads from disk, re-arms
+    # `action_file_error_pending` from the fresh load's own failures (a
+    # reload's own failure set is what matters, not a stale one), then
+    # re-pushes to the adapter -- `_push_rules` may OR the flag true again
+    # if the adapter rejects something the reload itself did not catch
+    # (its collision check).
     if rule_runtime is not None:
         rule_runtime.rule_set = _load_rules(
             rule_runtime.rules_dir, rule_runtime.sandbox, rule_runtime.ctx
@@ -5750,15 +5457,14 @@ def _reroll_run_logs(
 ) -> tuple[
     DetectionTraceWriter | None, BeliefTruthLogWriter | None, SightTraceWriter | None
 ]:
-    """`BL-15` Stage 1 user decision 5 ("per mission", not a marker line in
-    whatever log happened to be open): called once from the poll loop,
-    immediately after `_check_for_new_mission` reports it performed a
-    reset, re-stamps every per-run log that is actually enabled to a fresh
-    filename (`run_log_paths.per_run_log_path`, the same mechanism
-    `main()`'s own CLI boundary already applies once at process start --
-    `BL-11` Stage 5) and re-wires every writer this poll loop and
-    `CrewConsole`/`ConsolePerceptionRunner` hold onto, including the
-    closures that captured one by value.
+    """Logs roll per mission, not per marker line in whatever log
+    happened to be open: called once from the poll loop, immediately after
+    `_check_for_new_mission` reports it performed a reset, re-stamps every
+    per-run log that is actually enabled to a fresh filename
+    (`run_log_paths.per_run_log_path`, the same mechanism `main()`'s own CLI
+    boundary applies once at process start) and re-wires every writer this
+    poll loop and `CrewConsole`/`ConsolePerceptionRunner` hold onto,
+    including the closures that captured one by value.
 
     **The `*_base` paths are each log's pre-stamp path**, i.e. what
     `main()` resolved (default/`~`-expansion applied) *before* calling
@@ -5787,14 +5493,13 @@ def _reroll_run_logs(
       rerolling the local variable alone would leave that closure writing
       to the *old*, now-closed file forever. Re-building the closure over
       the new writer is this function's job, not an incidental extra step;
-      missed once, this would be a silent write-to-closed-file failure
-      with no exception (the `OSError` guard inside `write_speech`'s own
-      try/except would simply disable belief-truth logging for the rest
-      of the sortie the first time anything tried to speak).
-    - `runner.group_trace_sink`, `runner.expected_area_log_sink`
-      (`plans/expected-area-look/plan.md` Pass 3) and `crew_console.
-      transcript_log` are **plain fields read fresh every call** (no
-      closure capturing the writer by value anywhere else), so
+      missed, this would be a silent write-to-closed-file failure with no
+      exception (the `OSError` guard inside `write_speech`'s own try/except
+      would simply disable belief-truth logging for the rest of the sortie
+      the first time anything tried to speak).
+    - `runner.group_trace_sink`, `runner.expected_area_log_sink` and
+      `crew_console.transcript_log` are **plain fields read fresh every
+      call** (no closure capturing the writer by value anywhere else), so
       reassigning them here is the whole of the fix.
     - `mission_memory._sink` is the one case `_reset_mission_state` itself
       already touches -- `MissionMemory.reset_for_new_mission` preserves
@@ -5810,8 +5515,8 @@ def _reroll_run_logs(
     shape as `_reset_mission_state`'s own `crew_console` handling.
     `main()`'s own poll loop always has a real `CrewConsole`.
 
-    `slew_trace_writer`/`slew_trace_base` (`BL-B66` Stage 4b) are the same
-    "open file handle, close before replacing" shape `trace_writer` is.
+    `slew_trace_writer`/`slew_trace_base` are the same "open file handle,
+    close before replacing" shape `trace_writer` is.
 
     A directory that has since become unwritable degrades that one log to
     "stop writing it for the rest of this mission" with a line on stderr
@@ -5905,7 +5610,7 @@ def _mark_now_sim(runner: ConsolePerceptionRunner) -> float:
 
 def _mark_position_xz(memory: MissionMemory, index: int) -> tuple[float, float] | None:
     """Mark `index`'s position `(x, z)` -- its latest entry -- or `None`.
-    Shared by the mark actions and `[[BL-B168]]`'s "<compass> of mark N"."""
+    Shared by the mark actions and "<compass> of mark N"."""
     for entry in reversed(memory.entries):
         if entry.kind == "mark":
             assert isinstance(entry.payload, MarkPayload)
@@ -5917,12 +5622,11 @@ def _mark_position_xz(memory: MissionMemory, index: int) -> tuple[float, float] 
 def _mark_ops_fn(
     memory: MissionMemory, runner: ConsolePerceptionRunner, console: CrewConsole
 ) -> MarkActionOps:
-    """Builds `ActionContext.mark_ops` (`plans/set-mark/plan.md` Stage 5)
-    -- the six closures `rules.actions.MARK_ACTIONS` calls, over the live
-    `MissionMemory`/`ConsolePerceptionRunner` this poll thread owns, the
-    same "read live, never capture" posture `_mark_here_fn`'s own BL-8
-    Stage 3 closures always had (`runner.enrichment`/`runner.theatre` can
-    change under a mission restart/theatre switch; this console's own
+    """Builds `ActionContext.mark_ops` -- the closures
+    `rules.actions.MARK_ACTIONS` calls, over the live
+    `MissionMemory`/`ConsolePerceptionRunner` this poll thread owns, "read
+    live, never capture" (`runner.enrichment`/`runner.theatre` can change
+    under a mission restart/theatre switch; this console's own
     `ptt_release_wall` changes every dispatch)."""
 
     def here() -> dict[str, object]:
@@ -6041,8 +5745,8 @@ def _mark_ops_fn(
     def from_waypoint(
         origin_index: int, bearing_deg: int, distance_m: int
     ) -> dict[str, object]:
-        """`[[BL-B143]]` -- "set mark from waypoint N, bearing B, D": the
-        same offset as `from_mark`, from the waypoint's `x`/`z`."""
+        """The "set mark from waypoint N, bearing B, D" closure: the same
+        offset as `from_mark`, from the waypoint's `x`/`z`."""
         waypoint = runner.waypoints.get(origin_index)
         if waypoint is None:
             return {"ok": False, "reason": "NO_SUCH_WAYPOINT"}
@@ -6088,12 +5792,12 @@ def _mark_ops_fn(
         return {"ok": True, "index": entry.payload.index}
 
     def fly_to(index: int) -> dict[str, object]:
-        """`[[BL-20]]` Stage 6's `mark.fly_to` closure -- resolves the
-        mark's own position (the one thing only `body.py` has, per the
-        import-direction wall) and hands it, with this poll's live
-        ownship, to `CrewConsole.fly_to_mark`. Has-controls is already
-        checked by the rule's own `"flight_control"` category gate
-        before this is ever reached."""
+        """The `mark.fly_to` closure -- resolves the mark's own position
+        (the one thing only `body.py` has, per the import-direction wall)
+        and hands it, with this poll's live ownship, to
+        `CrewConsole.fly_to_mark`. Has-controls is already checked by the
+        rule's own `"flight_control"` category gate before this is ever
+        reached."""
         if runner.enrichment is None:
             return {"ok": False, "reason": "NOT_READY"}
         position = _origin_position(index)
@@ -6174,11 +5878,10 @@ def _mark_ops_fn(
 def _waypoint_ops_fn(
     runner: ConsolePerceptionRunner, console: CrewConsole
 ) -> WaypointActionOps:
-    """Builds `ActionContext.waypoint_ops` (`plans/waypoints/plan.md`
-    Stage 3, `[[BL-B143]]`) -- read-only closures over `runner.waypoints`,
-    read live on every call (the list is replaced by MI's Send and cleared
-    at every mission start). No write closure exists: only MI sets
-    waypoints."""
+    """Builds `ActionContext.waypoint_ops` -- read-only closures over
+    `runner.waypoints`, read live on every call (the list is replaced by
+    MI's Send and cleared at every mission start). No write closure exists:
+    only MI sets waypoints."""
 
     def get(index: int) -> dict[str, object]:
         waypoint = runner.waypoints.get(index)
@@ -6206,10 +5909,10 @@ def _waypoint_ops_fn(
         return {"ok": True, "count": runner.waypoints.count()}
 
     def fly_to(index: int) -> dict[str, object]:
-        """Heading only, no auto-advance (`[[BL-B143]]`: next-waypoint
-        tracking is the pilot's job). The goal keeps this point even if
-        the list changes while it runs. Has-controls is the rule's own
-        `"flight_control"` gate."""
+        """Heading only, no auto-advance (next-waypoint tracking is the
+        pilot's job). The goal keeps this point even if the list changes
+        while it runs. Has-controls is the rule's own `"flight_control"`
+        gate."""
         if runner.enrichment is None:
             return {"ok": False, "reason": "NOT_READY"}
         waypoint = runner.waypoints.get(index)
@@ -6229,22 +5932,17 @@ def _waypoint_ops_fn(
 def _run_brain_tool_fn(
     memory: MissionMemory, runner: ConsolePerceptionRunner
 ) -> Callable[[str, dict[str, object], float], ToolObservation]:
-    """Builds `CrewConsole.run_brain_tool` -- `plans/brain-tool-calls/
-    plan.md` D2's one entry point `_handle_brain_tool_call` calls to
-    execute an already-D3-validated tool call. `belief.tool_api.
-    ToolContext` is built fresh **every call**, reading `runner.store`/
-    `runner.enrichment` live (`_mark_here_fn`'s own reasoning: a captured
-    reference would go stale the first time `run_once` rebuilds
-    `enrichment`) -- `place_positions` therefore also starts empty every
-    call, which is correct within one round but means a place handle a
-    `find_place` call minted in an *earlier* round of the same turn would
-    not resolve in `recall_memory`'s `near` argument should this function
-    be called again for a later round. Flagged rather than fixed: no
-    acceptance case in Stage 2's own set chains `find_place` into
-    `recall_memory`'s `near` within one turn, and body.py has no other
-    place to persist a per-*turn* cache without `CrewConsole` itself
-    owning one -- a real gap if Stage 4's landmark `report` work finds it
-    matters."""
+    """Builds `CrewConsole.run_brain_tool` -- the one entry point
+    `_handle_brain_tool_call` calls to execute an already-validated tool
+    call. `belief.tool_api.ToolContext` is built fresh **every call**,
+    reading `runner.store`/`runner.enrichment` live (a captured reference
+    would go stale the first time `run_once` rebuilds `enrichment`) --
+    `place_positions` therefore also starts empty every call, which is
+    correct within one round but means a place handle a `find_place` call
+    minted in an *earlier* round of the same turn would not resolve in
+    `recall_memory`'s `near` argument should this function be called again
+    for a later round. Known gap: body.py has no other place to persist a
+    per-*turn* cache without `CrewConsole` itself owning one."""
 
     def run_brain_tool(
         tool_name: str, args: dict[str, object], now_sim: float
@@ -6266,7 +5964,7 @@ def _run_brain_tool_fn(
 def _lookup_memory_entry_fn(
     memory: MissionMemory,
 ) -> Callable[[str], dict[str, object] | None]:
-    """Builds `CrewConsole.lookup_memory_entry_fn` -- D7's `memory(refs)`
+    """Builds `CrewConsole.lookup_memory_entry_fn` -- the `memory(refs)`
     answer final needs the entry's own raw position to re-render
     bearing/range against *current* ownship, which `belief.tool_api`'s
     compact `ToolObservation` text (cached from the tool-call round) does
@@ -6309,23 +6007,22 @@ def _lookup_memory_entry_fn(
 #: A union slot's own tagged-table value (`speed_target`'s `{"kind":
 #: "max"}` / `{"kind": "number", "value": N}`, `audio-adapter`'s
 #: `rule_patterns._consume_speed_target`) never carries more than two
-#: keys today; this is generous headroom over that, not a tight fit --
-#: bounding an external process's own wire shape, never Petrovich's
-#: behaviour, so a plain literal rather than a `tuning.*` declaration.
-#: `plans/speech-rules/security-stage3-4.md` Required Fix 1.
+#: keys; this is generous headroom over that, not a tight fit -- bounding
+#: an external process's own wire shape, never Petrovich's behaviour, so
+#: a plain literal rather than a `tuning.*` declaration.
 _MAX_SLOT_DICT_KEYS: Final[int] = 4
 
 
 def _is_bounded_slot_dict(value: object) -> bool:
     """One level deep, `str` keys, `int`/`str` (`bool` excluded) values,
     at most `_MAX_SLOT_DICT_KEYS` keys -- exactly the tagged-table shape
-    a union slot (`speed_target`, and D7's own planned `direction`/
-    `origin`) resolves to, never an arbitrary dict wholesale.
-    `audio-adapter` is a separate process over this project's own named
-    threat surfaces (a compromised dependency, or a malfunctioning
-    process); bounding depth/shape at this validation boundary, rather
-    than trusting the sender to keep producing only the tagged-table
-    shape, is the cheaper place to hold the invariant."""
+    a union slot (`speed_target`, and the planned `direction`/`origin`)
+    resolves to, never an arbitrary dict wholesale. `audio-adapter` is a
+    separate process over this project's own named threat surfaces (a
+    compromised dependency, or a malfunctioning process); bounding
+    depth/shape at this validation boundary, rather than trusting the
+    sender to keep producing only the tagged-table shape, is the cheaper
+    place to hold the invariant."""
     if not isinstance(value, dict) or len(value) > _MAX_SLOT_DICT_KEYS:
         return False
     for key, inner in value.items():
@@ -6348,8 +6045,8 @@ def _is_valid_slot_value(value: object) -> bool:
     return _is_bounded_slot_dict(value)
 
 
-#: `[[BL-B166]]` wire bounds for `partial`/`continuations` -- far above
-#: what a real command produces; a row past them is treated as malformed.
+#: Wire bounds for `partial`/`continuations` -- far above what a real
+#: command produces; a row past them is treated as malformed.
 _REPAIR_MAX_ITEMS = 64
 _REPAIR_MAX_TEXT = 64
 
@@ -6389,8 +6086,8 @@ def _scalar_slots(value: object) -> dict[str, int | str] | None:
 
 
 def _parse_partial(raw: object) -> voice_repair.Partial | None:
-    """`[[BL-B166]]` -- a malformed `partial` is dropped (the transcript is
-    still handled as if none came), never trusted in part."""
+    """A malformed `partial` is dropped (the transcript is still handled as
+    if none came), never trusted in part."""
     if not isinstance(raw, dict):
         return None
     rule = _short_str(raw.get("rule"))
@@ -6438,8 +6135,8 @@ def _parse_partial(raw: object) -> voice_repair.Partial | None:
 
 
 def _parse_continuations(raw: object) -> tuple[voice_repair.Continuation, ...]:
-    """`[[BL-B166]]` -- malformed entries are skipped one by one; `ratio`
-    must be finite and in 0..1 (the boundary-float rule)."""
+    """Malformed entries are skipped one by one; `ratio` must be finite and
+    in 0..1 (the boundary-float rule)."""
     if not isinstance(raw, list):
         return ()
     found: list[voice_repair.Continuation] = []
@@ -6469,8 +6166,8 @@ def _parse_continuations(raw: object) -> tuple[voice_repair.Continuation, ...]:
 
 
 def _parse_alternatives(raw: object) -> tuple[voice_clarify.Alternative, ...]:
-    """`[[BL-B171]]` -- all or nothing: a "which one?" over a partly
-    malformed list could offer a command that was never tied."""
+    """All or nothing: a "which one?" over a partly malformed list could
+    offer a command that was never tied."""
     if not isinstance(raw, list) or not 2 <= len(raw) <= voice_clarify.MAX_ALTERNATIVES:
         return ()
     found: list[voice_clarify.Alternative] = []
@@ -6487,21 +6184,21 @@ def _parse_alternatives(raw: object) -> tuple[voice_clarify.Alternative, ...]:
 
 
 def _warm_brain_on_takeoff(crew_console: CrewConsole) -> None:
-    """`[[BL-B174]]`: load the brain's pick model at take-off, not before --
-    on the ground the larger mission-interpreter model may need the memory
-    (user, 2026-12-18: *"Load small model on take off. MI is not needed
-    after that. For air-start missions, no special rules."*). An air start
-    never reaches here (the take-off edge is suppressed for it). Only the
-    HTTP client has a model behind it; the stand-ins have nothing to load."""
+    """Load the brain's pick model at take-off, not before -- on the ground
+    the larger mission-interpreter model may need the memory (user: *"Load
+    small model on take off. MI is not needed after that. For air-start
+    missions, no special rules."*). An air start never reaches here (the
+    take-off edge is suppressed for it). Only the HTTP client has a model
+    behind it; the stand-ins have nothing to load."""
     if isinstance(crew_console.brain_client, BrainLayerClient):
         crew_console.brain_client.warm_up()
 
 
 def _parse_pick_candidates(raw: object) -> tuple[template_pick.PickCandidate, ...]:
-    """`[[BL-B174]]` -- all or nothing: a pick over a partly malformed list
-    could act on a line nobody offered. A candidate's `partial` must parse
-    too, or the whole list is dropped (an unheard value would otherwise read
-    as heard)."""
+    """All or nothing: a pick over a partly malformed list could act on a
+    line nobody offered. A candidate's `partial` must parse too, or the
+    whole list is dropped (an unheard value would otherwise read as
+    heard)."""
     if (
         not isinstance(raw, list)
         or not 1 <= len(raw) <= template_pick.MAX_PICK_CANDIDATES
@@ -6544,7 +6241,7 @@ def _parse_pick_candidates(raw: object) -> tuple[template_pick.PickCandidate, ..
 
 
 def _repair_kwargs(item: dict[str, Any]) -> dict[str, Any]:
-    """`[[BL-B166]]`'s and `[[BL-B171]]`'s optional `handle_transcript`
+    """The voice-repair and tie-question optional `handle_transcript`
     arguments, passed only when the row carries them -- the same "only when
     present" the adapter applies on the wire."""
     kwargs: dict[str, Any] = {}
@@ -6569,47 +6266,41 @@ def _repair_kwargs(item: dict[str, Any]) -> dict[str, Any]:
 def _poll_transcripts(
     audio_client: AudioAdapterClient, crew_console: CrewConsole, now_sim: float
 ) -> str | None:
-    """Drains pending recognised-speech transcripts (`plans/inbound-speech/
-    plan.md` Stage 3) and dispatches each through `CrewConsole.
-    handle_transcript`. Wrapped in
-    its own `try`/`except AudioAdapterError` (log-and-continue), so one
-    failed poll never stops the loop.
+    """Drains pending recognised-speech transcripts and dispatches each
+    through `CrewConsole.handle_transcript`. Wrapped in its own
+    `try`/`except AudioAdapterError` (log-and-continue), so one failed
+    poll never stops the loop.
 
     Each item is validated field-by-field against `transcript_queue.
-    TranscriptEvent.to_dict`'s eight-field shape before dispatch -- a
-    malformed/partial item (a schema mismatch, not an expected runtime
-    state) is skipped rather than raising. `t_wall` (wall-clock time the adapter recognised the
-    clip) is intentionally not threaded into `handle_transcript` --
+    TranscriptEvent.to_dict`'s shape before dispatch -- a malformed/partial
+    item (a schema mismatch, not an expected runtime state) is skipped
+    rather than raising. `t_wall` (wall-clock time the adapter recognised
+    the clip) is intentionally not threaded into `handle_transcript` --
     `now_sim` is this poll's own DCS sim time, the same clock every other
-    dispatch path in this loop already uses. `slots` (`plans/
-    watch-reporting/plan.md` Decision 2b-i, replacing the earlier
-    single-purpose `bearing_degrees` field) is threaded straight through,
+    dispatch path in this loop uses. `slots` is threaded straight through,
     `None` allowed -- populated only for tokens that take a parsed slot.
     A slot value is either a scalar or a union slot's own bounded tagged
     table (`_is_valid_slot_value`); anything else drops the whole item.
 
-    `correlation_id` (`plans/voice-latency-instrumentation/plan.md` Stage 3)
-    is the ninth field `TranscriptEvent.to_dict` now carries -- threaded
-    through the same way, `None` allowed (an older capture process, or a
-    direct `curl`, never supplied one).
+    `correlation_id` is threaded through the same way, `None` allowed (an
+    older capture process, or a direct `curl`, never supplied one).
 
-    `addressed` (`plans/brain-tool-calls/plan.md` D4's wire note) is the
-    tenth field, additive -- a missing key (an older `audio-adapter`)
+    `addressed` is additive -- a missing key (an older `audio-adapter`)
     reads as `False` via `item.get("addressed", False)`, same posture as
     `correlation_id`'s own `None` default, not a schema-mismatch skip.
 
-    **BL-B96 Stage 4**: a failed/successful poll reports through
+    A failed/successful poll reports through
     `crew_console.audio_adapter_reporter` (the same instance `CrewConsole.
     _print`'s push path reports through) instead of logging a full
-    traceback every failed poll -- `audio-adapter` unreachable is now the
+    traceback every failed poll -- `audio-adapter` unreachable is the
     default-path case (speech is unconditional), not a rare opt-in
-    failure, so the old `exc_info=True` posture would flood the log the
-    moment a sortie starts before `audio-adapter` does. `None` (every
-    test that doesn't wire one) falls back to the old noisy behaviour.
+    failure, so an `exc_info=True` posture would flood the log the moment
+    a sortie starts before `audio-adapter` does. `None` (every test that
+    doesn't wire one) falls back to logging a traceback.
 
-    **Returns the poll's own `X-Rules-Version` header** (`[[BL-17]]` D2),
-    or `None` on a failed poll (the caller may retry a push either way --
-    see `audio_client.get_transcripts`'s own docstring on the header's
+    **Returns the poll's own `X-Rules-Version` header**, or `None` on a
+    failed poll (the caller may retry a push either way -- see
+    `audio_client.get_transcripts`'s own docstring on the header's
     meaning) -- the caller compares it against `RuleRuntime.adapter_
     accepted_version` to decide whether to re-push the current rule set.
 
@@ -6638,10 +6329,9 @@ def _poll_transcripts(
         slots_raw = item.get("slots")
         correlation_id_raw = item.get("correlation_id")
         addressed_raw = item.get("addressed", False)
-        # `plans/set-mark/plan.md` Stage 3 -- the eleventh field,
-        # additive: an older `audio-adapter` (or a clip posted with no
-        # release timestamp) is simply absent, same `None`-allowed
-        # posture as `correlation_id` above.
+        # Additive: an older `audio-adapter` (or a clip posted with no
+        # release timestamp) simply omits it, same `None`-allowed posture
+        # as `correlation_id` above.
         ptt_release_wall_raw = item.get("t_ptt_release_wall")
         if not isinstance(transcript, str):
             continue
@@ -6665,16 +6355,15 @@ def _poll_transcripts(
             or not math.isfinite(ptt_release_wall_raw)
         ):
             continue
-        # User direction, 2026-12-11 (BL-19 Stage 3/R1): *"use 'close
-        # enough'. Timestamp of the transmission, etc. If it's a few
-        # seconds off, that's ok."* The exact PTT-release timestamp
-        # (`t_ptt_release_wall`) is used when the capture process
+        # User: *"use 'close enough'. Timestamp of the transmission, etc. If
+        # it's a few seconds off, that's ok."* The exact PTT-release
+        # timestamp (`t_ptt_release_wall`) is used when the capture process
         # supplied one; otherwise this falls back to `t_wall` --
-        # recognition-receipt time, the closest thing to "the
-        # transmission" every real transcript always carries -- rather
-        # than skipping the ring-buffer lookup entirely. A few seconds'
-        # difference between release and recognition-receipt is the
-        # accepted error this direction names, not a defect.
+        # recognition-receipt time, the closest thing to "the transmission"
+        # every real transcript always carries -- rather than skipping the
+        # ring-buffer lookup entirely. A few seconds' difference between
+        # release and recognition-receipt is the accepted error, not a
+        # defect.
         t_wall_raw = item.get("t_wall")
         t_wall_fallback = (
             float(t_wall_raw)
@@ -6690,14 +6379,12 @@ def _poll_transcripts(
         )
         slots: dict[str, int | str] | None = None
         if slots_raw is not None:
-            # `plans/speech-rules/security-stage3-4.md` Required Fix 1 --
-            # widened from `isinstance(value, (int, str))` alone, which
-            # silently dropped the whole transcript for any union slot
-            # (`set_speed`'s `speed_target`): "speed max"/"speed two
-            # hundred" did nothing and said nothing. A dict value is now
-            # admitted, but only in `_is_bounded_slot_dict`'s own narrow
-            # shape -- an unbounded/nested dict is rejected exactly like
-            # any other malformed value, not passed through wholesale.
+            # A dict value is admitted, but only in `_is_bounded_slot_dict`'s
+            # own narrow shape -- an unbounded/nested dict is rejected exactly
+            # like any other malformed value, not passed through wholesale.
+            # Without it every union slot (`set_speed`'s `speed_target`)
+            # would drop the whole transcript: "speed max" would do nothing
+            # and say nothing.
             if not isinstance(slots_raw, dict) or not all(
                 _is_valid_slot_value(value) for value in slots_raw.values()
             ):
@@ -6726,27 +6413,27 @@ def _poll_transcripts(
     return rules_version
 
 
-#: How often an unconfirmed `watch_args` install is re-sent (`plans/
-#: effector-sequences/plan.md` S4.4) -- a transport retry, not Petrovich
-#: behaviour, so a plain literal rather than a tunable. Chosen so a lost
-#: first datagram recovers well inside `belief.effector_engine.
-#: EFFECTOR_CONDITION_READBACK_WAIT_S` (5.0 s default) -- see that
-#: tunable's own "cross-key coupling" comment if lowering it.
+#: How often an unconfirmed `watch_args` install is re-sent -- a transport
+#: retry, not Petrovich behaviour, so a plain literal rather than a
+#: tunable. Chosen so a lost first datagram recovers well inside
+#: `belief.effector_engine.EFFECTOR_CONDITION_READBACK_WAIT_S` (5.0 s
+#: default) -- see that tunable's own "cross-key coupling" comment if
+#: lowering it.
 WATCH_ARGS_RESEND_S: Final[float] = 2.0
 
 #: How long the continuous feed may go unconfirmed before the one-per-
-#: mission "is Export.lua current?" WARNING fires (plan S4.5/§4.5).
+#: mission "is Export.lua current?" WARNING fires.
 WATCH_ARGS_UNCONFIRMED_WARN_S: Final[float] = 10.0
 
 
 def watch_id_for(args: Sequence[int]) -> str:
-    """Content-derived id for a watched-arg set (plan §4.2) -- the first
-    12 hex digits of `sha1` over the sorted, comma-joined arg list. Not a
-    counter: a restarted body-layer sending id 1 again could name a
-    *different* set than the one `Export.lua` still has installed under
-    that id if a sequence/`polled.toml` edit happened in between; a
-    content hash means the same set always gets the same id, which is
-    the property the confirmation check (`watch_args_due`) needs."""
+    """Content-derived id for a watched-arg set -- the first 12 hex digits
+    of `sha1` over the sorted, comma-joined arg list. Not a counter: a
+    restarted body-layer sending id 1 again could name a *different* set
+    than the one `Export.lua` still has installed under that id if a
+    sequence/`polled.toml` edit happened in between; a content hash means
+    the same set always gets the same id, which is the property the
+    confirmation check (`watch_args_due`) needs."""
     text = ",".join(str(a) for a in sorted(args))
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
 
@@ -6758,11 +6445,11 @@ def watch_args_due(
     now_sim: float,
 ) -> bool:
     """`True` when the continuous feed's own install should be (re)sent
-    this poll (plan §4.5): due when not confirmed (`latest` is `None`, or
-    its own `"watch_id"` does not match `desired_id`) **and**
-    (`last_sent_sim` is `None` -- never sent yet -- **or** at least
-    `WATCH_ARGS_RESEND_S` sim-seconds have passed since the last send).
-    A matching `watch_id` is never due, regardless of `last_sent_sim`."""
+    this poll: due when not confirmed (`latest` is `None`, or its own
+    `"watch_id"` does not match `desired_id`) **and** (`last_sent_sim` is
+    `None` -- never sent yet -- **or** at least `WATCH_ARGS_RESEND_S`
+    sim-seconds have passed since the last send). A matching `watch_id` is
+    never due, regardless of `last_sent_sim`."""
     confirmed = latest is not None and latest.get("watch_id") == desired_id
     if confirmed:
         return False
@@ -6778,27 +6465,25 @@ def _load_effector_config(
     PolledSet,
 ]:
     """Loads the effector registry/sequence files for this runtime's own
-    aircraft (`belief.effector_engine.AIRCRAFT`), `plans/
-    effector-sequences/plan.md` D5. Called once at `main()` startup,
-    before `_run_crew_text_poll_loop` ever runs.
+    aircraft (`belief.effector_engine.AIRCRAFT`). Called once at `main()`
+    startup, before `_run_crew_text_poll_loop` ever runs.
 
     Every loader underneath is itself non-fatal on bad content (`belief.
     effector_registry.load_registry`/`belief.effector_sequences.
     load_sequences` both collect errors rather than raise); this
     function's own job is only to aggregate **both** loaders' error lists
-    (D5: "pulling from BOTH load_registry's and load_sequences' error
-    lists so the root cause is visible") into one unmissable console
-    banner plus a `logger.error` per finding, and tell the caller whether
+    (so the root cause is visible) into one unmissable console banner plus
+    a `logger.error` per finding, and tell the caller whether
     `CrewConsole.config_error_pending` should be set.
 
     `load_registries_by_aircraft` loads every aircraft directory under
-    `config/sequences/` (R13), not only this runtime's own -- a stray
-    second aircraft directory's bad registry cannot affect this one
-    (each is loaded fully independently), but its errors are still
-    surfaced here for visibility rather than silently dropped. The
-    registry this function *returns*, however, is only this runtime's
-    own aircraft's (`"mi-24p"`) -- a missing directory for it is its own
-    synthetic error, the same severity as an unreadable file.
+    `config/sequences/`, not only this runtime's own -- a stray second
+    aircraft directory's bad registry cannot affect this one (each is
+    loaded fully independently), but its errors are still surfaced here
+    for visibility rather than silently dropped. The registry this function
+    *returns*, however, is only this runtime's own aircraft's (`"mi-24p"`)
+    -- a missing directory for it is its own synthetic error, the same
+    severity as an unreadable file.
 
     `sequences_dir` is only ever overridden by tests, which load a frozen
     copy so that editing the shipped sequences cannot break them."""
@@ -6826,12 +6511,11 @@ def _load_effector_config(
         banner_lines.append(f"sequence[{seq_err.file}{where}]: {seq_err.reason}")
 
     own_registry, _ = registries_by_aircraft.get(own_dir, ({}, []))
-    # `plans/effector-sequences/plan.md` S4.4a: the continuous feed's own
-    # arg set, required-args-union-`polled.toml`. A bad `polled.toml`
-    # entry joins the same banner/`config_error_pending` posture as a bad
-    # registry/sequence file (D5), so it is folded into `banner_lines`
-    # before the one banner below is built. `polled_warnings` (an
-    # omitted-required-arg) do **not** join the banner -- the behaviour
+    # The continuous feed's own arg set, required-args-union-`polled.toml`.
+    # A bad `polled.toml` entry joins the same banner/`config_error_pending`
+    # posture as a bad registry/sequence file, so it is folded into
+    # `banner_lines` before the one banner below is built. `polled_warnings`
+    # (an omitted-required-arg) do **not** join the banner -- the behaviour
     # is already correct, so that one is logged separately, below.
     polled, polled_errors, polled_warnings = load_polled_config(
         sequences_dir / own_dir / "polled.toml",
@@ -6859,10 +6543,9 @@ def _load_effector_config(
         for line in banner_lines:
             logger.error("effector config: %s", line)
 
-    # Stage 1 review follow-up: `EffectorDef.unverified` had no consumer
-    # at all -- surfaced here, once, at startup, so "this write is not
-    # confirmed against a live sortie" (e.g. `cplr_distr`) is visible
-    # without reading the curated TOML.
+    # `EffectorDef.unverified`, surfaced here, once, at startup, so "this
+    # write is not confirmed against a live sortie" (e.g. `cplr_distr`) is
+    # visible without reading the curated TOML.
     unverified_names = sorted(
         name for name, entry in own_registry.items() if entry.unverified
     )
@@ -6885,17 +6568,16 @@ def _load_effector_config(
 
 @dataclass
 class RuleRuntime:
-    """`[[BL-17]]` (`plans/speech-rules/plan.md`) -- bundles what `main()`
-    builds once and the poll loop reaches on every mission (re)start/
-    version-mismatch re-push: the one shared `RuleSandbox`, the `Action
-    Context` every action wrapper closed over at rule-load time, the
-    directory rules load from, and the current `RuleSet`. `rule_set` is
-    reassigned (never mutated in place) on every reload -- `_load_rules`
-    always returns a fresh one.
+    """Bundles what `main()` builds once and the poll loop reaches on every
+    mission (re)start/version-mismatch re-push: the one shared
+    `RuleSandbox`, the `ActionContext` every action wrapper closed over at
+    rule-load time, the directory rules load from, and the current
+    `RuleSet`. `rule_set` is reassigned (never mutated in place) on every
+    reload -- `_load_rules` always returns a fresh one.
 
     `adapter_accepted_version` is `None` until the first successful
     `_push_rules` call; compared against each poll's own `X-Rules-Version`
-    header (D2) to detect an adapter restart or a prior failed push."""
+    header to detect an adapter restart or a prior failed push."""
 
     sandbox: RuleSandbox
     ctx: ActionContext
@@ -6929,8 +6611,8 @@ def _print_rule_banner(heading: str, lines: list[str]) -> None:
 def _load_rules(rules_dir: Path, sandbox: RuleSandbox, ctx: ActionContext) -> RuleSet:
     """Loads/reloads `rules_dir` (`RuleSet.load`), printing the same
     banner shape as every other config loader in this file for each
-    `RuleLoadError` found (D6) -- a file-level failure (`rule_id is None`)
-    or a duplicate-id failure alike."""
+    `RuleLoadError` found -- a file-level failure (`rule_id is None`) or a
+    duplicate-id failure alike."""
     rule_set = RuleSet.load(rules_dir, sandbox, ACTION_NAMESPACES, ctx)
     lines = [
         f"{failure.file}"
@@ -6943,8 +6625,8 @@ def _load_rules(rules_dir: Path, sandbox: RuleSandbox, ctx: ActionContext) -> Ru
 
 
 def _rule_categories(rule_set: RuleSet) -> dict[str, str]:
-    """`rule_id -> category` for every rule this load accepted (`[[BL-17]]`
-    D16) -- the one place that reads `CompiledLuaRule.category`, so both
+    """`rule_id -> category` for every rule this load accepted -- the one
+    place that reads `CompiledLuaRule.category`, so both
     `set_enabled_rule_ids` call sites below pass the same map on every
     call this reload makes, never a half-updated one."""
     return {rule.id: rule.category for rule in rule_set.rules.values()}
@@ -6955,18 +6637,16 @@ def _push_rules(
     audio_client: AudioAdapterClient,
     crew_console: CrewConsole,
 ) -> None:
-    """`PUT /rules` (D1/D2) -- pushes `rule_runtime.rule_set`'s full
-    `(id, patterns, category)` set (`category` added D16, for Stage 3c's
-    benefit -- the gate check itself never reads it back off the wire;
-    `patterns` D21/D25, `[[BL-17]]` multi-pattern stage), updates
-    `rule_runtime.adapter_accepted_version` and `crew_console.
-    enabled_rule_ids`/`rule_categories` (loaded cleanly **and** accepted,
-    D4) from the response, and -- if the adapter rejected anything (a
-    collision, bad grammar, an unknown slot type, D9) -- prints the same
-    banner shape `_load_rules` does and sets `crew_console.action_file_
-    error_pending` (D6: an adapter-side rejection is still one of this
-    plan's "rule-file failures," even though it is caught a step later
-    than a Lua-level one).
+    """`PUT /rules` -- pushes `rule_runtime.rule_set`'s full `(id,
+    patterns, category)` set (the gate check itself never reads `category`
+    back off the wire), updates `rule_runtime.adapter_accepted_version` and
+    `crew_console.enabled_rule_ids`/`rule_categories` (loaded cleanly
+    **and** accepted) from the response, and -- if the adapter rejected
+    anything (a collision, bad grammar, an unknown slot type) -- prints the
+    same banner shape `_load_rules` does and sets
+    `crew_console.action_file_error_pending` (an adapter-side rejection is
+    still a rule-file failure, even though it is caught a step later than a
+    Lua-level one).
 
     A transport failure (`AudioAdapterError`) is logged and left for the
     next poll's version-mismatch check to retry -- same "warn and keep
@@ -6992,10 +6672,10 @@ def _push_rules(
     if result.warnings:
         _print_rule_banner("RULE DIGIT HAZARD (loaded)", list(result.warnings))
     if result.prompt_truncated:
-        # `[[BL-B130]]` -- the loaded rules' words overflow whisper's prompt
-        # budget even after the adapter left out the IRSA alphabet, so
-        # whisper silently loses these words' bias. Same loud posture as a
-        # rejected rule: banner plus the spoken action-file error.
+        # The loaded rules' words overflow whisper's prompt budget even
+        # after the adapter left out the IRSA alphabet, so whisper silently
+        # loses these words' bias. Same loud posture as a rejected rule:
+        # banner plus the spoken action-file error.
         _print_rule_banner(
             "WHISPER PROMPT OVER BUDGET -- whisper drops these words",
             [" ".join(result.prompt_truncated)],
@@ -7007,9 +6687,9 @@ def _apply_point_request_transition(
     optic_state: OpticState,
     transition: Literal["clear"] | BoundedSightLook,
 ) -> OpticState:
-    """Apply `CrewConsole.point_request_transition` (`plans/
-    9k113-scan-procedure/plan-stage2.md`'s "Supersession") to `optic_state.
-    bounded_look`, the one field `CrewConsole` cannot reach directly.
+    """Apply `CrewConsole.point_request_transition` (supersession) to
+    `optic_state.bounded_look`, the one field `CrewConsole` cannot reach
+    directly.
 
     `look_started_sim` is reset only when the transition actually concerns
     the bounded-look clock -- a bounded look was running before this change
@@ -7021,10 +6701,10 @@ def _apply_point_request_transition(
     own per-target look clock (`optic_policy._decide_sighting`'s mid-look
     continuation check) and the idle 3-leg search cycle's per-leg clock
     (`optic_policy._idle_sight_search`'s own docstring). Resetting it
-    unconditionally silently abandoned an unrelated, in-progress contact
-    look -- its `pending_attempted_at_range_m` entry was then never
-    committed or cleared, locking that contact out of every future look
-    until the next OBSERV off->on cycle (review-stage2.md Required Fix 1)."""
+    unconditionally would silently abandon an unrelated, in-progress
+    contact look -- its `pending_attempted_at_range_m` entry would then
+    never be committed or cleared, locking that contact out of every future
+    look until the next OBSERV off->on cycle."""
     new_bounded_look = None if transition == "clear" else transition
     reset_clock = optic_state.bounded_look is not None or new_bounded_look is not None
     return replace(
@@ -7072,70 +6752,65 @@ def _run_crew_text_poll_loop(
     then keeps calling `runner.run_once()` (which fills `runner.store` and
     updates `runner.last_t_sim`) until `stop_event` is set, plus one extra
     call per poll: `crew_console.drain_events` speaks whatever lifecycle
-    events this poll's `tick()` newly surfaced. `speech_input_enabled` (BL-B96: always
-    `True` in `main()`'s own wiring; the parameter stays for tests that
-    want it off) polls `speech_client.get_transcripts()` via `_poll_
-    transcripts` -- `speech_client` is non-`None` whenever `main()` builds
-    this loop, but both are still checked so this function has no implicit
-    dependency on how its caller constructs them. `detection_trace_path`
-    (BL-9, `--detection-trace`), `eyesight_view`/`eyesight_view_radius_m`
-    (`--eyesight-view`), `pov_view` (`--pov-view`, `plans/pov-view/
-    plan.md`, `BL-B99`), `belief_truth_log_path` (`--belief-truth-log`),
-    and `forest_occlusion` (`--forest-occlusion`) are each additive and
-    default to a true no-op when unset. When both `eyesight_view` and
-    `pov_view` are on, the poll block below splits one terminal's line
-    budget between the two frames and prints them together in one
-    clear-and-print cycle; either one alone gets the full budget, the
-    same posture `eyesight_view` had on its own before this flag existed.
+    events this poll's `tick()` newly surfaced. `speech_input_enabled`
+    (always `True` in `main()`'s own wiring; the parameter stays for tests
+    that want it off) polls `speech_client.get_transcripts()` via
+    `_poll_transcripts` -- `speech_client` is non-`None` whenever `main()`
+    builds this loop, but both are still checked so this function has no
+    implicit dependency on how its caller constructs them.
+    `detection_trace_path` (`--detection-trace`), `eyesight_view`/
+    `eyesight_view_radius_m` (`--eyesight-view`), `pov_view`
+    (`--pov-view`), `belief_truth_log_path` (`--belief-truth-log`), and
+    `forest_occlusion` (`--forest-occlusion`) are each additive and default
+    to a true no-op when unset. When both `eyesight_view` and `pov_view`
+    are on, the poll block below splits one terminal's line budget between
+    the two frames and prints them together in one clear-and-print cycle;
+    either one alone gets the full budget.
 
     `world_model_dir`/`detection_trace_base`/`belief_truth_log_base`/
-    `group_trace_base`/`mission_memory_base` (`BL-15` Stage 3/Decision 5)
-    are each log's pre-stamp path, threaded through so a mission (re)start
-    can re-roll them to a fresh per-mission filename (`_reroll_run_logs`)
-    -- `None` for a log that was never enabled. `speech_log_base` is the
-    pre-stamp path for `--speech-log`, so a mission (re)start also
-    re-rolls `crew_console.transcript_log` to a fresh per-mission speech
-    log. `slew_trace_path`/`slew_trace_base` (`--slew-trace`, `BL-B66`
-    Stage 4b) are the same shape, for the takeoff/power-up/OBSERV wiring
-    this writer reads, which only runs on this loop. `expected_area_log_
-    base` (`--expected-area-log`, `plans/expected-area-look/plan.md`
-    Pass 3) is the same "pre-stamp path, threaded through for a mission-
-    restart reroll" shape as `group_trace_base` -- its *initial* sink is
-    set once at `main()`'s `ConsolePerceptionRunner` construction, not
-    inside this function, the same split `group_trace_sink` already has.
+    `group_trace_base`/`mission_memory_base` are each log's pre-stamp
+    path, threaded through so a mission (re)start can re-roll them to a
+    fresh per-mission filename (`_reroll_run_logs`) -- `None` for a log
+    that was never enabled. `speech_log_base` is the pre-stamp path for
+    `--speech-log`, so a mission (re)start also re-rolls
+    `crew_console.transcript_log` to a fresh per-mission speech log.
+    `slew_trace_path`/`slew_trace_base` (`--slew-trace`) are the same
+    shape, for the takeoff/power-up/OBSERV wiring this writer reads, which
+    only runs on this loop. `expected_area_log_base` (`--expected-area-log`)
+    is the same "pre-stamp path, threaded through for a mission-restart
+    reroll" shape as `group_trace_base` -- its *initial* sink is set once at
+    `main()`'s `ConsolePerceptionRunner` construction, not inside this
+    function, the same split `group_trace_sink` has.
 
-    `effector_sequences`/`effector_registry` (`plans/effector-sequences/
-    plan.md` Stage 2) are `main()`'s own `_load_effector_config()` result
-    -- loaded once at startup, before this thread exists, and passed in
-    read-only rather than reloaded per poll or per mission (nothing about
-    them is per-mission state; D11's mission-reset is `effector_state`'s
-    own job). `None` (every existing call site that predates the engine,
-    and this function's own tests that do not exercise effector triggers)
-    is treated as "nothing loaded" -- every trigger fires into nothing,
-    same as a genuinely empty sequence directory.
+    `effector_sequences`/`effector_registry` are `main()`'s own
+    `_load_effector_config()` result -- loaded once at startup, before this
+    thread exists, and passed in read-only rather than reloaded per poll or
+    per mission (nothing about them is per-mission state; the mission
+    reset is `effector_state`'s own job). `None` (a test that does not
+    exercise effector triggers) is treated as "nothing loaded" -- every
+    trigger fires into nothing, same as a genuinely empty sequence
+    directory.
 
-    `polled_args` (`plans/effector-sequences/plan.md` Stage 4, S4.4a) is
-    `main()`'s own `_load_effector_config()` result's `PolledSet.args` --
-    the continuous feed's resolved set, computed once at startup next to
-    `effector_sequences`/`effector_registry` above and passed in the same
-    read-only way. `None`/empty is treated as "nothing to watch" (the
-    poll block below never sends an install, and `refresh_cockpit_switch_
-    readback` always sees `None`), same degenerate-but-safe posture as
-    `effector_sequences`/`effector_registry`'s own `None` case.
+    `polled_args` is `main()`'s own `_load_effector_config()` result's
+    `PolledSet.args` -- the continuous feed's resolved set, computed once at
+    startup next to `effector_sequences`/`effector_registry` above and
+    passed in the same read-only way. `None`/empty is treated as "nothing
+    to watch" (the poll block below never sends an install, and
+    `refresh_cockpit_switch_readback` always sees `None`), same
+    degenerate-but-safe posture as `effector_sequences`/
+    `effector_registry`'s own `None` case.
 
-    `rule_runtime` (`[[BL-17]]`, `plans/speech-rules/plan.md` D2/U11) is
-    `main()`'s own `RuleRuntime`, threaded through to `_check_for_new_
-    mission` so a genuine mission (re)start reloads `config/rules/*.lua`
-    and re-pushes to the adapter. `None` (every existing test, and a call
-    site built before this plan) means no rule engine is wired --
-    `crew_console.enabled_rule_ids` then stays whatever `main()` set it
-    to (empty, if `main()` never built one either).
+    `rule_runtime` is `main()`'s own `RuleRuntime`, threaded through to
+    `_check_for_new_mission` so a genuine mission (re)start reloads
+    `config/rules/*.lua` and re-pushes to the adapter. `None` (a test
+    harness) means no rule engine is wired -- `crew_console.
+    enabled_rule_ids` then stays whatever `main()` set it to (empty, if
+    `main()` never built one either).
 
-    `mission_reading_client` (`plans/bl15-mission-start/plan-stage2.md`
-    Stages 5-6) is `None` unless `--mission-interpreter-url` was given --
-    a true no-op then, same posture as every other optional collaborator
-    here: the poll block's own `advance_briefing_state` call is skipped
-    entirely."""
+    `mission_reading_client` is `None` unless `--mission-interpreter-url`
+    was given -- a true no-op then, same posture as every other optional
+    collaborator here: the poll block's own `advance_briefing_state` call
+    is skipped entirely."""
     effector_sequences_by_key: Mapping[tuple[str, str, str], SequenceFile] = (
         effector_sequences if effector_sequences is not None else {}
     )
@@ -7176,39 +6851,35 @@ def _run_crew_text_poll_loop(
     mission_memory = MissionMemory()
     if mission_memory_path is not None:
         mission_memory.set_sink(MissionMemoryLogWriter(mission_memory_path).write)
-    # `plans/set-mark/plan.md` Stage 5 -- the commanded-mark path's own
-    # `mark.*` actions reach `crew_console`/`rule_runtime.ctx` on the
-    # REPL/brain/voice-dispatch thread, not this poll thread -- both must
-    # write into the same `MissionMemory` instance this poll thread
-    # builds, so `ActionContext.mark_ops` is set here, once this
-    # function's own `mission_memory`/`runner`/`crew_console` all exist,
-    # rather than at `main()`'s own earlier `ActionContext` construction
-    # time (which runs before this function, and therefore before this
-    # `mission_memory` exists at all) -- the exact "assign the field
-    # late, read it live" shape BL-8 Stage 3's own `mark_here_fn`/
-    # `mark_target_fn` fields used before `[[BL-19]]` ported them onto
-    # Lua rules + actions. `belief/crew_console.py` never imports
-    # `mission_memory` itself (Decision 1) -- `_mark_ops_fn`'s six
-    # closures are the entire seam. `rule_runtime is None` only in a test
-    # harness that never wires rules at all -- a true no-op then, same
-    # posture every other `rule_runtime`-gated line in this function
-    # already has.
-    # `[[BL-B168]]` -- "<compass> of mark N" reads mark positions directly.
+    # The commanded-mark path's own `mark.*` actions reach
+    # `crew_console`/`rule_runtime.ctx` on the REPL/brain/voice-dispatch
+    # thread, not this poll thread -- both must write into the same
+    # `MissionMemory` instance this poll thread builds, so
+    # `ActionContext.mark_ops` is set here, once this function's own
+    # `mission_memory`/`runner`/`crew_console` all exist, rather than at
+    # `main()`'s own earlier `ActionContext` construction time (which runs
+    # before this function, and therefore before this `mission_memory`
+    # exists at all) -- "assign the field late, read it live".
+    # `belief/crew_console.py` never imports `mission_memory` itself --
+    # `_mark_ops_fn`'s closures are the entire seam. `rule_runtime is None`
+    # only in a test harness that never wires rules at all -- a true no-op
+    # then, same posture every other `rule_runtime`-gated line in this
+    # function has.
+    # "<compass> of mark N" reads mark positions directly.
     crew_console.mark_position = functools.partial(_mark_position_xz, mission_memory)
     if rule_runtime is not None:
         rule_runtime.ctx.mark_ops = _mark_ops_fn(mission_memory, runner, crew_console)
         rule_runtime.ctx.waypoint_ops = _waypoint_ops_fn(runner, crew_console)
-    # `plans/brain-tool-calls/plan.md` D2 -- same seam, same reason: the
-    # brain's tool loop reaches `crew_console` on the REPL/brain thread,
-    # and `belief.tool_api.ToolContext` needs a live `MissionMemory` for
-    # `recall_memory` without `crew_console.py` importing `mission_memory`
-    # itself.
+    # Same seam, same reason: the brain's tool loop reaches `crew_console`
+    # on the REPL/brain thread, and `belief.tool_api.ToolContext` needs a
+    # live `MissionMemory` for `recall_memory` without `crew_console.py`
+    # importing `mission_memory` itself.
     crew_console.run_brain_tool = _run_brain_tool_fn(mission_memory, runner)
     crew_console.lookup_memory_entry_fn = _lookup_memory_entry_fn(mission_memory)
     fired_on_tracker = FiredOnTracker()
     lost_contact_tracker = LostContactTracker()
-    # `[[BL-B67]]` Stage 5/6/7 -- loaded once at startup, next to every
-    # other per-aircraft config this loop already loads read-only
+    # `[[BL-B67]]` -- loaded once at startup, next to every other
+    # per-aircraft config this loop loads read-only
     # (`effector_sequences`/`effector_registry`/`polled_args`, all
     # `main()`'s own doing). A bad/missing `atgm.toml` is never fatal
     # (`load_atgm_config`'s own docstring) -- `atgm_config` is always a
@@ -7249,8 +6920,8 @@ def _run_crew_text_poll_loop(
             crew_console.refused = True
         live_los_warned = False
         connection = ConnectionReporter(logger)
-        # BL-11 Stage 1: sleep to a deadline, not for a fixed interval after
-        # the work -- see `_wait_for_next_tick`.
+        # Sleep to a deadline, not for a fixed interval after the work --
+        # see `_wait_for_next_tick`.
         next_tick = time.monotonic() + poll_interval_s
         while not stop_event.is_set():
             # One log-and-continue guard around the whole poll body, not
@@ -7266,30 +6937,16 @@ def _run_crew_text_poll_loop(
             # that moment on, with a stderr traceback as the only symptom.
             # Nothing in the cockpit says so. A skipped poll, by contrast,
             # costs one cycle at the configured poll rate
-            # (`_DEFAULT_POLL_INTERVAL_S`, 1.0 s since `abf49cd`) and the
-            # next one recovers.
-            #
-            # (This comment used to name a five-hertz rate, and so did two
-            # docstrings in `belief/brain_client.py`. All three were wrong
-            # and load-bearing: nothing in body-layer's configuration has
-            # ever been five hertz -- that is `Export.lua`'s *producer*
-            # rate, not this consumer's -- and they are what produced
-            # `BL-B30`'s wrong premise that every decay half-life and
-            # cadence constant had been tuned against a tick the runtime
-            # never ran. `BL-11` Stage 1; the rate is spelled out in words
-            # here so `test_no_stale_five_hertz_claims_remain_in_src` can
-            # hold the correction mechanically.)
-            #
-            # Found by the security pass on `plans/watch-reporting/`
-            # (`security-review.md`), pre-existing rather than introduced
-            # by that branch.
+            # (`_DEFAULT_POLL_INTERVAL_S`, 1.0 s) and the next one recovers.
+            # That is this consumer's rate, not `Export.lua`'s five-hertz
+            # producer rate; decay half-lives and cadence constants are
+            # tuned against this one.
             try:
-                # `BL-15` Stage 1: detect a genuine DCS mission (re)start
-                # and reset belief/mission memory before this poll's
-                # `run_once()` ingests anything against stale state,
-                # including the real `CrewConsole`.
-                # Stage 3/Decision 5: re-resolve theatre and re-roll the
-                # per-run logs only when a reset actually fired.
+                # Detect a genuine DCS mission (re)start and reset
+                # belief/mission memory before this poll's `run_once()`
+                # ingests anything against stale state, including the real
+                # `CrewConsole`. Re-resolve theatre and re-roll the per-run
+                # logs only when a reset actually fired.
                 if _check_for_new_mission(
                     runner,
                     crew_console,
@@ -7324,16 +6981,15 @@ def _run_crew_text_poll_loop(
                             expected_area_log_base=expected_area_log_base,
                         )
                     )
-                # `[[BL-B118]]` -- one call per poll, unconditional on
-                # whether a mission (re)start fired this poll (the common
-                # case is "no," every poll of an already-running
-                # mission). A true no-op while no run is armed (`runner.
-                # altimeter_qnh_sync is None`) or the armed run has
-                # already reached a terminal phase (`advance_altimeter_
-                # qnh_sync`'s own inert-once-terminal contract). No
-                # ownship sample is needed, so this runs regardless of
-                # whether `runner.last_ownship_state` exists yet --
-                # unlike `EffectorTrigger.MISSION_START`, there is no
+                # One call per poll, unconditional on whether a mission
+                # (re)start fired this poll (the common case is "no," every
+                # poll of an already-running mission). A true no-op while
+                # no run is armed (`runner.altimeter_qnh_sync is None`) or
+                # the armed run has already reached a terminal phase
+                # (`advance_altimeter_qnh_sync`'s own inert-once-terminal
+                # contract). No ownship sample is needed, so this runs
+                # regardless of whether `runner.last_ownship_state` exists
+                # yet -- unlike `EffectorTrigger.MISSION_START`, there is no
                 # reason to wait for one.
                 if runner.altimeter_qnh_sync is not None:
                     previous_qnh_sync_phase = runner.altimeter_qnh_sync.phase
@@ -7346,9 +7002,8 @@ def _run_crew_text_poll_loop(
                         in ("failed_no_response", "failed_timeout")
                     ):
                         crew_console.altimeter_qnh_failed_pending = True
-                # `plans/atgm-run-sight-tracking/plan.md` -- captured
-                # *before* `run_once` advances `runner.sight_head` for
-                # this poll, the same "diff across `run_once`" shape
+                # Captured *before* `run_once` advances `runner.sight_head`
+                # for this poll, the same "diff across `run_once`" shape
                 # `was_on_ground` below uses for the takeoff edge. The
                 # "Tracking." callout (after `drain_attack_run` below has
                 # settled this poll's `atgm_run_state`) compares this
@@ -7356,24 +7011,23 @@ def _run_crew_text_poll_loop(
                 sight_lock_seen_before_poll = _sight_lock_seen(
                     runner.sight_head, runner.atgm_run_state
                 )
-                # BL-16 (U6, answered 2026-11-18) -- the *previous* poll's
-                # own `CrewState.has_controls`, the same one-poll lag
-                # `sight_lock_seen_before_poll` above already accepts:
-                # this poll's own flight-control dispatch (which could
-                # change it) has not run yet.
+                # The *previous* poll's own `CrewState.has_controls` (no
+                # optics while Petrovich flies), the same one-poll lag
+                # `sight_lock_seen_before_poll` above accepts: this poll's
+                # own flight-control dispatch (which could change it) has
+                # not run yet.
                 _crew_state_before_poll = crew_console.current_crew_state()
                 runner.run_once(
                     flying=_crew_state_before_poll.has_controls,
                     seat=_crew_state_before_poll.seat,
                 )
                 if runner.optic_state.point_clear_label is not None:
-                    # `plans/9k113-scan-procedure/plan-stage2.md` -- a
-                    # bounded `look <o'clock>`/`look <compass>` just
-                    # completed `POINT_SWEEP_COUNT` traversals with
-                    # nothing found. One-shot, cleared the same poll it is
-                    # read (`OpticState.point_clear_label`'s own
-                    # docstring), so `crew_console.pending_point_clear`
-                    # never sees the same label twice.
+                    # A bounded `look <o'clock>`/`look <compass>` just
+                    # completed `POINT_SWEEP_COUNT` traversals with nothing
+                    # found. One-shot, cleared the same poll it is read
+                    # (`OpticState.point_clear_label`'s own docstring), so
+                    # `crew_console.pending_point_clear` never sees the same
+                    # label twice.
                     crew_console.pending_point_clear = (
                         runner.optic_state.point_clear_label
                     )
@@ -7435,44 +7089,37 @@ def _run_crew_text_poll_loop(
                 )
                 if runner.last_t_sim is not None:
                     crew_console.enrichment = runner.enrichment
-                    # `[[BL-B82]]`, replacing `plans/spu8-intercom/
-                    # plan.md` Stage 5's one-shot silence default: refresh
-                    # `on_ground` every poll a real ownship state is
+                    # Refresh `on_ground` every poll a real ownship state is
                     # available, same as `enrichment` above, so a look
                     # command dispatched this same poll (below) sees the
-                    # current ground/air state rather than a one-shot
-                    # latch from mission start.
+                    # current ground/air state rather than a one-shot latch
+                    # from mission start.
                     if runner.last_ownship_state is not None:
-                        # `BL-B66` Stage 2 (`plans/9k113-effectors/
-                        # plan.md` §2): captured *before* `on_ground` is
-                        # reassigned below, so the comparison just after
-                        # sees the transition rather than the new value
-                        # twice.
+                        # Captured *before* `on_ground` is reassigned below,
+                        # so the comparison just after sees the transition
+                        # rather than the new value twice.
                         was_on_ground = crew_console.on_ground
                         crew_console.on_ground = (
                             runner.last_ownship_state.alt_agl_m
                             <= ON_GROUND_AGL_THRESHOLD_M
                         )
-                        # `plans/9k113-scan-procedure/plan-stage2.md`,
-                        # "Attack-run interaction" -- refreshed every poll,
-                        # same as `on_ground` above, so a `look <where>`
-                        # dispatched this same poll (below) sees whether a
-                        # run is currently *engaged* (`runner.
-                        # attack_run_state is not None`, the same test
-                        # `_active_gaze`'s own `attack_run_engaged`
-                        # parameter already uses), not merely selected.
+                        # Refreshed every poll, same as `on_ground` above,
+                        # so a `look <where>` dispatched this same poll
+                        # (below) sees whether a run is currently *engaged*
+                        # (`runner.attack_run_state is not None`, the same
+                        # test `_active_gaze`'s own `attack_run_engaged`
+                        # parameter uses), not merely selected.
                         crew_console.attack_run_engaged = (
                             runner.attack_run_state is not None
                         )
-                        # BL-16 mode 1 Stage M1 -- refreshed every poll,
-                        # same as `on_ground`/`attack_run_engaged` above:
-                        # the ack-timeout clock a synchronous Lua-action
+                        # Refreshed every poll, same as
+                        # `on_ground`/`attack_run_engaged` above: the
+                        # ack-timeout clock a synchronous Lua-action
                         # dispatch needs has no other way to reach a
                         # sim-time reading (`CrewConsole.poll_now_sim`'s
                         # own field docstring on why).
                         crew_console.poll_now_sim = runner.last_t_sim
-                        # `plans/9k113-scan-procedure/plan-stage2.md`,
-                        # "What 'ready' means" -- refreshed every poll, so
+                        # Refreshed every poll, so
                         # `drain_pending_point_request` can wait for the
                         # phase cycle actually reaching `SIGHTING` (not
                         # merely the power-up lamp, already checked
@@ -7481,18 +7128,17 @@ def _run_crew_text_poll_loop(
                         crew_console.sight_phase_is_sighting = (
                             runner.optic_state.home_phase is OpticPhase.SIGHTING
                         )
-                        # `[[BL-B169]]` D3 -- gyros aligned, so a deferred
-                        # look can start its sweeps.
+                        # Gyros aligned, so a deferred look can start its
+                        # sweeps.
                         crew_console.sight_aligned = runner.sight_head.mode == "free"
-                        # `plans/effector-sequences/plan.md` Stage 2's own
-                        # poll-block ordering: refresh readback -> takeoff
+                        # Poll-block ordering: refresh readback -> takeoff
                         # edge fires -> transitions fire -> advance ->
-                        # ready edge -> drain_config_error. Stage 4 narrows
-                        # what "refresh readback" fetches: only the
-                        # continuous feed (polled.toml ∪ REQUIRED_POLLED_
-                        # ARGS) -- the engine's own one-shot reads
-                        # (`advance_effectors` -> `client.read_args`) are
-                        # no longer sourced from here at all.
+                        # ready edge -> drain_config_error. "Refresh
+                        # readback" fetches only the continuous feed
+                        # (polled.toml ∪ REQUIRED_POLLED_ARGS) -- the
+                        # engine's own one-shot reads (`advance_effectors`
+                        # -> `client.read_args`) are not sourced from here
+                        # at all.
                         try:
                             watched_args_latest = (
                                 aircraft_client.get_watched_args_latest()
@@ -7556,18 +7202,18 @@ def _run_crew_text_poll_loop(
                             readback_args,
                         )
                         _resolve_command_reset(runner, crew_console, aircraft_client)
-                        # BL-16 fail-loud (2026-11-20) -- `rules.gates`'
-                        # own flight-category check reads this fresh
-                        # every poll (`CrewConsole.current_crew_state`),
-                        # never cached, same shape `parked_flight_state`/
-                        # `flight_control_state` below already have.
+                        # `rules.gates`' own flight-category check reads
+                        # this fresh every poll (`CrewConsole.
+                        # current_crew_state`), never cached, same shape
+                        # `parked_flight_state`/`flight_control_state`
+                        # below have.
                         crew_console.commands_ready = runner.command_reset_confirmed
-                        # `plans/flight-control/plan.md`, BL-16 mode 2,
-                        # Stage P1 -- same "every poll a real ownship
-                        # state exists" placement as `guidance_unit_state`
-                        # immediately above; a separate aircraft-layer
-                        # read (`GET /ai_pilot_wheel/latest`), not derived
-                        # from `readback_args`.
+                        # Mode 2 (AI pilot wheel) -- same "every poll a
+                        # real ownship state exists" placement as
+                        # `guidance_unit_state` immediately above; a
+                        # separate aircraft-layer read
+                        # (`GET /ai_pilot_wheel/latest`), not derived from
+                        # `readback_args`.
                         previous_seat = runner.parked_flight_state.player_seat
                         # Stage P3+P4's own launch-detection input --
                         # captured before this poll's refresh overwrites
@@ -7598,9 +7244,9 @@ def _run_crew_text_poll_loop(
                                 previous_payload_counts,
                             )
                             crew_console.drain_ai_pilot_wheel_speech(runner.last_t_sim)
-                        # BL-16 mode 1 Stage M1 -- same "refresh, apply
-                        # pending transitions, speak" shape as mode 2's
-                        # three calls immediately above, operating on
+                        # Mode 1 -- same "refresh, apply pending
+                        # transitions, speak" shape as mode 2's three
+                        # calls immediately above, operating on
                         # `crew_console.flight_control_state` directly
                         # (that class's own authoritative copy, unlike
                         # `parked_flight_state`'s mirror-of-`runner`
@@ -7608,13 +7254,13 @@ def _run_crew_text_poll_loop(
                         # why). `decide_flight_control` reads mode 2's
                         # freshly-refreshed `parked_active` from the
                         # call just above.
-                        # Low-speed yaw authority amendment (2026-11-28),
-                        # section E -- captured before this poll's own
-                        # refresh overwrites it, same "capture previous,
-                        # then compare" idiom as `previous_flight_
-                        # authority` below, so `decide_pedal_binding_
-                        # speech` sees this poll's own rising edge
-                        # rather than one already overwritten.
+                        # Low-speed yaw authority: captured before this
+                        # poll's own refresh overwrites it, same "capture
+                        # previous, then compare" idiom as
+                        # `previous_flight_authority` below, so
+                        # `decide_pedal_binding_speech` sees this poll's
+                        # own rising edge rather than one already
+                        # overwritten.
                         previous_flight_control_state = (
                             crew_console.flight_control_state
                         )
@@ -7629,17 +7275,14 @@ def _run_crew_text_poll_loop(
                             logger.debug(
                                 "flight-control readback failed", exc_info=True
                             )
-                        # BL-16 (`plans/flight-desired-state/plan.md`,
-                        # Stages 1-2) -- the one mode-authority/desired-
-                        # state mirror, refreshed every poll regardless
-                        # of the reset gate below (it carries no `seq`
-                        # yet in Stages 1-2). `previous_flight_
-                        # authority` is captured first, same "capture
-                        # previous, then compare" idiom as `previous_
-                        # seat`/`previous_payload_counts` above, so
-                        # `decide_flight_speech` and the Decision-32
-                        # break-seed check below both see this poll's
-                        # own edge rather than one already overwritten.
+                        # The one mode-authority/desired-state mirror,
+                        # refreshed every poll regardless of the reset gate
+                        # below. `previous_flight_authority` is captured
+                        # first, same "capture previous, then compare"
+                        # idiom as `previous_seat`/`previous_payload_
+                        # counts` above, so `decide_flight_speech` below
+                        # sees this poll's own edge rather than one already
+                        # overwritten.
                         previous_flight_authority = crew_console.flight_authority_state
                         try:
                             crew_console.flight_authority_state = (
@@ -7654,8 +7297,8 @@ def _run_crew_text_poll_loop(
                             )
                         # The pedal-binding line reads the speed goal the
                         # one law's speed-up just set, so it waits for this
-                        # poll's desired state (BL-B154 amendment 14); still
-                        # spoken before the mode-change lines.
+                        # poll's desired state; still spoken before the
+                        # mode-change lines.
                         pedal_binding_decision = decide_pedal_binding_speech(
                             previous_flight_control_state,
                             crew_console.flight_control_state,
@@ -7673,22 +7316,21 @@ def _run_crew_text_poll_loop(
                             crew_console.speak_flight_authority_decision(
                                 authority_decision, runner.last_t_sim
                             )
-                        # `plans/flight-lift-vector/explore-notes.md`,
-                        # "SAU in mode 1" -- the controls going to the
-                        # player, for *any* cause (unlike `authority_
-                        # decision` above, which only speaks on the
-                        # causes that are not in `_SILENT_OFF_CAUSES`):
+                        # SAU in mode 1 -- the controls going to the
+                        # player, for *any* cause (unlike
+                        # `authority_decision` above, which only speaks on
+                        # the causes that are not in `_SILENT_OFF_CAUSES`):
                         # sets the SAU pitch/bank/heading channels on,
                         # silently.
                         if controls_to_player_edge(
                             previous_flight_authority,
                             crew_console.flight_authority_state,
                         ):
-                            # `[[BL-20]]` D8 Co-moving Fields -- any
-                            # forced loss of the controls (an unpark mode
-                            # 1 physically cannot fly, Lua's own envelope
-                            # self-release) ends "fly to mark N" exactly
-                            # like "I have controls" does, same reasoning.
+                            # Any forced loss of the controls (an unpark
+                            # mode 1 physically cannot fly, Lua's own
+                            # envelope self-release) ends "fly to mark N"
+                            # exactly like "I have controls" does, same
+                            # reasoning.
                             crew_console.mark_flight_goal = None
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
@@ -7709,23 +7351,19 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.CONTROLS_TO_PETROVICH,
                                 runner.last_t_sim,
                             )
-                            # Debug fix, 2026-11-28, RETRACTED 2026-11-29
-                            # (sortie-3 batch, item 4) -- this edge used
-                            # to also open a 60 s re-fire window
-                            # (`SAU_TAKEOVER_RETRY_WINDOW_S`). With each
-                            # channel press now followed by an explicit
+                            # A single fire, no re-fire window: each
+                            # channel press is followed by an explicit
                             # release (`config/rules/switches.lua`'s
-                            # `t.wait(0.5)` rows) and `blind_write` making
-                            # the press independent of the readback, this
-                            # single fire is reliable on its own -- a
-                            # re-fire would now only ever re-press every
-                            # channel again, the "repeat" the user's own
-                            # direction rules out.
-                        # U2's carried-value lines (section 3a's own
-                        # speech order: mode-change lines first, then
-                        # these) -- the m2->m1 unpark carry, first
-                        # needed this stage; speaks once, not urgent,
-                        # per part mode 1 cannot fly exactly.
+                            # `t.wait(0.5)` rows) and `blind_write` makes
+                            # the press independent of the readback, so
+                            # this is reliable on its own -- a re-fire
+                            # would only ever re-press every channel again,
+                            # the "repeat" the user's own direction rules
+                            # out.
+                        # Carried-value lines (speech order: mode-change
+                        # lines first, then these) -- the m2->m1 unpark
+                        # carry; speaks once, not urgent, per part mode 1
+                        # cannot fly exactly.
                         for carried_decision in decide_carried_value_speech(
                             previous_flight_authority,
                             crew_console.flight_authority_state,
@@ -7745,15 +7383,14 @@ def _run_crew_text_poll_loop(
                                 runner.command_reset_epoch,
                                 runner.last_t_sim,
                             )
-                            # Mark elevation (2026-12-13) -- DCS heights the
-                            # terrain answer just carried for pending marks.
+                            # Mark elevation -- DCS heights the terrain
+                            # answer just carried for pending marks.
                             _apply_mark_elevations(runner, mission_memory)
-                            # BL-16 Stage 3b (section 3a) -- "a change
-                            # into off in the same read" suppresses only
-                            # the *accepted* half of this read's own
-                            # flight-channel readbacks; the urgent line
-                            # `authority_decision` just spoke above is
-                            # the truth instead.
+                            # "A change into off in the same read"
+                            # suppresses only the *accepted* half of this
+                            # read's own flight-channel readbacks; the
+                            # urgent line `authority_decision` just spoke
+                            # above is the truth instead.
                             crew_console.drain_flight_control(
                                 runner.last_t_sim,
                                 suppress_accepted_readbacks=(
@@ -7761,20 +7398,19 @@ def _run_crew_text_poll_loop(
                                     and authority_decision.urgent
                                 ),
                             )
-                        # `[[BL-17]]` D16 -- same spot, after `parked_
-                        # flight_state` has been refreshed this poll
-                        # (just above), so `current_crew_state()` inside
-                        # this call sees this poll's own state.
+                        # Same spot, after `parked_flight_state` has been
+                        # refreshed this poll (just above), so
+                        # `current_crew_state()` inside this call sees this
+                        # poll's own state.
                         crew_console.drain_pending_rule_dispatch(runner.last_t_sim)
                         is_sight_ready = guidance_unit_sight_ready(
                             runner.guidance_unit_state
                         )
                         # Refreshed every poll, same as `on_ground` --
                         # `_handle_observ_on` reads this to gate the
-                        # command (plan §3).
+                        # command.
                         crew_console.sight_ready = is_sight_ready
-                        # Mission-start triggers (explore-notes, "Two new
-                        # triggers: mission start"), and the one reason
+                        # Mission-start triggers, and the one reason
                         # `TAKEOFF`'s own edge check below is skipped
                         # entirely while either flag is still pending.
                         #
@@ -7903,15 +7539,14 @@ def _run_crew_text_poll_loop(
                             # on_ground`'s own new-mission baseline
                             # without treating it as a transition (an air
                             # start must never also read as a takeoff).
-                        # D2/D4 (`plans/effector-sequences/plan.md`):
-                        # fires on **every** real ground->air transition,
+                        # Fires on **every** real ground->air transition,
                         # no `takeoff_seen` latch -- the takeoff sequence
-                        # file's own row conditions (R12's implicit
-                        # self-check) make a repeat takeoff a no-op. Never
-                        # reached on an air start: that case is handled
-                        # entirely by the `mission_start_resolving` branch
-                        # above, which suppresses this `elif` for the
-                        # whole resolving window.
+                        # file's own row conditions make a repeat takeoff
+                        # a no-op. Never reached on an air start: that
+                        # case is handled entirely by the
+                        # `mission_start_resolving` branch above, which
+                        # suppresses this `elif` for the whole resolving
+                        # window.
                         elif was_on_ground and not crew_console.on_ground:
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
@@ -7919,11 +7554,10 @@ def _run_crew_text_poll_loop(
                                 runner.last_t_sim,
                             )
                             _warm_brain_on_takeoff(crew_console)
-                        # `plans/bl15-mission-start/plan-stage2.md` Stage 6
-                        # (Co-moving row 10) -- the per-poll briefing
-                        # advance, run every poll regardless of whether
-                        # this poll's own mission-start resolution/takeoff
-                        # branches above fired. Same ground->air edge as
+                        # The per-poll briefing advance, run every poll
+                        # regardless of whether this poll's own
+                        # mission-start resolution/takeoff branches above
+                        # fired. Same ground->air edge as
                         # `EffectorTrigger.TAKEOFF` just above, suppressed
                         # the same way during `mission_start_resolving` --
                         # `belief.briefing.advance_briefing_state`'s own
@@ -7943,7 +7577,7 @@ def _run_crew_text_poll_loop(
                                 and not crew_console.on_ground
                             ),
                         )
-                        # Seat-change triggers (user, 2026-11-16). Same
+                        # Seat-change triggers (user's rule). Same
                         # suppression as `TAKEOFF`: while a mission
                         # (re)start resolves, the AI-wheel feed may still
                         # hold the previous mission's seat, so a change
@@ -7961,25 +7595,23 @@ def _run_crew_text_poll_loop(
                                 else EffectorTrigger.SEAT_COPILOT,
                                 runner.last_t_sim,
                             )
-                        # `plans/attack-run/plan.md` Stage 5 -- apply
-                        # whatever `engage`/`disengage` the previous
+                        # Apply whatever `engage`/`disengage` the previous
                         # poll's command dispatch left as a one-shot
                         # signal (`CrewConsole.attack_run_transition`'s
                         # own docstring on why this class cannot replace
                         # `runner.attack_run_state` directly), then drain
                         # one tick of guidance **immediately before**
-                        # `drain_events` -- Decision 1's ordering: a
-                        # guidance line wins the tick by being drained
-                        # first, deferring (never dropping) the
-                        # scheduler's own candidates.
-                        # Attack-run effector triggers (user, 2026-11-17):
-                        # the run's state is sampled here, after the
-                        # command, and after `drain_attack_run` below;
+                        # `drain_events` -- a guidance line wins the tick
+                        # by being drained first, deferring (never
+                        # dropping) the scheduler's own candidates.
+                        # Attack-run effector triggers (user's rule): the
+                        # run's state is sampled here, after the command,
+                        # and after `drain_attack_run` below;
                         # `attack_run_trigger_edges` turns the three into
                         # start/stop edges.
                         run_active_before = runner.attack_run_state is not None
-                        # `[[BL-B67]]` Stage 7 -- captured before this
-                        # poll's engage/disengage apply block, so the
+                        # `[[BL-B67]]` -- captured before this poll's
+                        # engage/disengage apply block, so the
                         # `atgm-run-end` trigger below can detect every
                         # way the ATGM run ends this poll, including an
                         # `engage <target>` that drops the `missiles`
@@ -7993,37 +7625,31 @@ def _run_crew_text_poll_loop(
                         if crew_console.attack_run_transition == "engage":
                             runner.attack_run_state = AttackRunState()
                             crew_console.attack_run_transition = None
-                            # `[[BL-B67]]` Stage 1 -- `drain_atgm_engage`
-                            # reads `attack_run_weapon` (consuming it) and
-                            # the just-registered attack-target task, and
+                            # `[[BL-B67]]` -- `drain_atgm_engage` reads
+                            # `attack_run_weapon` (consuming it) and the
+                            # just-registered attack-target task, and
                             # returns the contact id to run on, or `None`
                             # when this engage carried no `missiles`
-                            # weapon slot. Co-moving Fields: an engage
-                            # without `missiles` while an ATGM run was
-                            # active ends it here, same poll as `attack_
-                            # run_state`'s own fresh re-point above.
+                            # weapon slot. An engage without `missiles`
+                            # while an ATGM run was active ends it here,
+                            # same poll as `attack_run_state`'s own fresh
+                            # re-point above.
                             atgm_contact_id = crew_console.drain_atgm_engage(
                                 runner.last_t_sim,
                                 observ_is_on=(
                                     runner.optic_state.home_phase is OpticPhase.SIGHTING
                                 ),
                             )
-                            # `[[BL-B67]]` batch B hard precondition
-                            # (`body-layer/ROADMAP/BL-B67.md`'s own
-                            # "carried forward as a hard precondition on
-                            # Stage 7's dispatch"): a re-point while the
-                            # ATGM run is already active must `replace()`
-                            # the standing `AtgmRunState`, not rebuild a
-                            # fresh one -- the plan's own Co-moving Fields
-                            # table, "engage missiles, ATGM run active,
-                            # new target": `phase`/in-flight/`selected_
-                            # step` all survive; only `contact_id` and the
+                            # `[[BL-B67]]` -- a re-point while the ATGM run
+                            # is already active must `replace()` the
+                            # standing `AtgmRunState`, not rebuild a fresh
+                            # one: `phase`/in-flight/`selected_step` all
+                            # survive; only `contact_id` and the
                             # range-call latches reset. Building a fresh
-                            # `AtgmRunState()` here (every poll before this
-                            # fix did) would silently forget a missile is
-                            # in flight the moment a re-point lands mid-run
-                            # -- the recurring stale-state-on-transition
-                            # defect shape.
+                            # `AtgmRunState()` here would silently forget a
+                            # missile is in flight the moment a re-point
+                            # lands mid-run -- the recurring
+                            # stale-state-on-transition defect shape.
                             if atgm_contact_id is not None:
                                 if runner.atgm_run_state is not None:
                                     runner.atgm_run_state = replace(
@@ -8045,31 +7671,28 @@ def _run_crew_text_poll_loop(
                             runner.atgm_run_state = None
                             crew_console.attack_run_transition = None
                         run_active_after_command = runner.attack_run_state is not None
-                        # `BL-B64` Stage 2, direction §6 -- the same
-                        # one-shot-signal shape `attack_run_transition`
-                        # just used: `_handle_observ_on`/`_handle_observ_
-                        # off` leave this for the poll loop rather than
-                        # mutating `runner.optic_state` directly (`belief`
-                        # has no reference to it -- the same division
+                        # The same one-shot-signal shape
+                        # `attack_run_transition` just used:
+                        # `_handle_observ_on`/`_handle_observ_off` leave
+                        # this for the poll loop rather than mutating
+                        # `runner.optic_state` directly (`belief` has no
+                        # reference to it -- the same division
                         # `drain_attack_run`'s own docstring states for
                         # `attack_run_state`). Entering OBSERV also starts
-                        # the 1 s hand-movement suppression (direction §6);
-                        # leaving it does too -- the pilot's hand is on the
-                        # switch either way.
+                        # the 1 s hand-movement suppression; leaving it
+                        # does too -- the pilot's hand is on the switch
+                        # either way.
                         #
-                        # **`home_phase` itself no longer changes here**
-                        # (`[[BL-B80]]`, closing the carried-forward
-                        # `BL-B66` gap) -- `run_once` derives it every poll
-                        # from the *observed* arg-886 edge instead, so it
-                        # also follows DCS's own automatic OBSERV-off (a
-                        # hard manoeuvre) and not only this command. This
-                        # block still drives the hands-busy suppression,
-                        # which is about the pilot's hand moving to the
-                        # switch, not the observed edge -- the cockpit
-                        # write itself is now the engine's job
-                        # (`plans/effector-sequences/plan.md` Stage 2),
-                        # fired here and performed by `advance_effectors`
-                        # below.
+                        # **`home_phase` itself does not change here** --
+                        # `run_once` derives it every poll from the
+                        # *observed* arg-886 edge instead, so it also
+                        # follows DCS's own automatic OBSERV-off (a hard
+                        # manoeuvre) and not only this command. This block
+                        # still drives the hands-busy suppression, which is
+                        # about the pilot's hand moving to the switch, not
+                        # the observed edge -- the cockpit write itself is
+                        # the engine's job, fired here and performed by
+                        # `advance_effectors` below.
                         if crew_console.observ_transition == "on":
                             runner.optic_state = replace(
                                 runner.optic_state,
@@ -8078,9 +7701,8 @@ def _run_crew_text_poll_loop(
                                 ),
                             )
                             # `_handle_observ_on` has already gated this
-                            # on `sight_ready` at command time (plan §3),
-                            # so reaching here means the request was
-                            # accepted.
+                            # on `sight_ready` at command time, so reaching
+                            # here means the request was accepted.
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.OBSERV_ON,
@@ -8100,12 +7722,11 @@ def _run_crew_text_poll_loop(
                                 runner.last_t_sim,
                             )
                             crew_console.observ_transition = None
-                        # `BL-B66` Stage 4 (plan §4/Co-moving Fields) --
-                        # the weapons safety bar (arg 673), same one-shot-
-                        # signal shape as `observ_transition` above. Set by
-                        # `_handle_weapons_armed`/`_handle_weapons_safe`
-                        # or by `_handle_engage`'s own existing "any
-                        # attack run start" trigger.
+                        # The weapons safety bar (arg 673), same
+                        # one-shot-signal shape as `observ_transition`
+                        # above. Set by `_handle_weapons_armed`/
+                        # `_handle_weapons_safe` or by `_handle_engage`'s
+                        # own "any attack run start" trigger.
                         if crew_console.weapon_safety_transition == "armed":
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
@@ -8120,9 +7741,7 @@ def _run_crew_text_poll_loop(
                                 runner.last_t_sim,
                             )
                             crew_console.weapon_safety_transition = None
-                        # `[[BL-17]]` D20 Stage 3d review, Required Fix 1
-                        # (`plans/speech-rules/review-stage3d.md`) --
-                        # every `effector.write` request queued since the
+                        # Every `effector.write` request queued since the
                         # last poll (`crew_console.pending_effector_
                         # writes`, appended to by `_request_effector_
                         # write`'s closure above, possibly from the REPL
@@ -8137,13 +7756,12 @@ def _run_crew_text_poll_loop(
                         # request appended during this exact swap lands
                         # in the next poll's batch instead of being lost
                         # to an unconditional `= []` after the loop.
-                        # `plans/lua-trigger-rules/plan.md`: the rules
-                        # bound to every trigger fired since the last
-                        # poll, once per firing (E1), role read fresh so
-                        # a seat change is already seen (E2) -- before
-                        # the drain below, so a table they execute
-                        # starts this same poll. A trigger fired after
-                        # this point (ATGM actions) runs next poll.
+                        # The rules bound to every trigger fired since the
+                        # last poll run here, once per firing, role read
+                        # fresh so a seat change is already seen -- before
+                        # the drain below, so a table they execute starts
+                        # this same poll. A trigger fired after this point
+                        # (ATGM actions) runs next poll.
                         runner.effector_state, fired_triggers = (
                             drain_fired_effector_triggers(runner.effector_state)
                         )
@@ -8181,11 +7799,10 @@ def _run_crew_text_poll_loop(
                                 runner.last_t_sim,
                             )
                         # Advances every currently-running trigger by at
-                        # most one write each, in fire order (D9) --
-                        # takeoff, any of the four transitions fired
-                        # above, and any ad hoc write just registered
-                        # all progress in this one call. No `readback`
-                        # argument any more (Stage 4) -- each running
+                        # most one write each, in fire order -- takeoff,
+                        # any of the four transitions fired above, and any
+                        # ad hoc write just registered all progress in this
+                        # one call. No `readback` argument -- each running
                         # trigger makes its own one-shot `client.read_
                         # args(...)` call internally.
                         runner.effector_state = advance_effectors(
@@ -8194,39 +7811,38 @@ def _run_crew_text_poll_loop(
                             aircraft_client,
                             effector_sequences_by_key,
                             effector_registry_entries,
-                            # `[[BL-B123]]` Stage 5 -- a *fresh* read, not
-                            # `_crew_state_before_poll` above: that one is
-                            # deliberately the previous poll's seat (the
-                            # `flying` clamp's own lag), but the
-                            # `SEAT_PILOT`/`SEAT_COPILOT` triggers just
-                            # fired a few lines up already reflect *this*
-                            # poll's own `parked_flight_state` update, and
-                            # the role lookup must agree with them or a
-                            # seat-change trigger fires the same poll its
-                            # own sequence file's role would not yet match.
+                            # A *fresh* read, not `_crew_state_before_poll`
+                            # above: that one is deliberately the previous
+                            # poll's seat (the `flying` clamp's own lag),
+                            # but the `SEAT_PILOT`/`SEAT_COPILOT` triggers
+                            # just fired a few lines up already reflect
+                            # *this* poll's own `parked_flight_state`
+                            # update, and the role lookup must agree with
+                            # them or a seat-change trigger fires the same
+                            # poll its own sequence file's role would not
+                            # yet match.
                             role=crew_console.current_crew_state().seat,
                         )
-                        # `[[BL-B119]]`: whatever `advance_effectors` just
-                        # reported as completed this poll (own rows
-                        # written, or found already in position) -- the
-                        # engine itself never speaks, this is the drain.
+                        # Whatever `advance_effectors` just reported as
+                        # completed this poll (own rows written, or found
+                        # already in position) -- the engine itself never
+                        # speaks, this is the drain.
                         crew_console.drain_effector_speech(
                             runner.last_t_sim, runner.effector_state.spoken
                         )
-                        # The "Guidance unit ready" edge, after the
-                        # engine has had a chance to run this poll (plan's
-                        # own poll-block ordering) -- unaffected either
-                        # way, since `ready_observed` is a readback field
-                        # the engine never writes, but kept in the stated
-                        # order rather than silently reordered. Called
-                        # every poll, unconditionally -- not only while
+                        # The "Guidance unit ready" edge, after the engine
+                        # has had a chance to run this poll (the stated
+                        # poll-block ordering) -- unaffected either way,
+                        # since `ready_observed` is a readback field the
+                        # engine never writes, but kept in the stated order
+                        # rather than silently reordered. Called every
+                        # poll, unconditionally -- not only while
                         # `is_sight_ready` -- so an observed unlit poll
                         # (power-down, or no lamp reading yet) is tracked
-                        # too; otherwise a power cycle's falling edge
-                        # would never update `guidance_unit_ready_prev_
-                        # observed`, and the later rising edge would not
-                        # be recognised as one (bug fix, `plans/
-                        # 9k113-sight-pointing/plan.md` decision 2).
+                        # too; otherwise a power cycle's falling edge would
+                        # never update `guidance_unit_ready_prev_observed`,
+                        # and the later rising edge would not be recognised
+                        # as one.
                         runner.guidance_unit_state = replace(
                             runner.guidance_unit_state,
                             guidance_unit_ready_prev_observed=(
@@ -8241,32 +7857,28 @@ def _run_crew_text_poll_loop(
                                 )
                             ),
                         )
-                        # D5/D6 (`plans/effector-sequences/plan.md`): the
-                        # one-shot "bad sequence file" line, held until
+                        # The one-shot "bad sequence file" line, held until
                         # the SPU-8 intercom gate reads open. Only fetch
-                        # `/spu8/state` while the flag it serves is still
+                        # `/spu8/state` while a flag it serves is still
                         # pending -- `drain_config_error` clears it after
                         # one successful speak, so this GET fires at most
-                        # once per process lifetime in the common case
-                        # (no bad file), not on every poll of every sortie
-                        # (performance review, `plans/effector-sequences/
-                        # performance-stage1-2.md`). `[[BL-B118]]` shares
-                        # this same fetch for `altimeter_qnh_failed_
-                        # pending` -- one `GET /spu8/state` serves both
-                        # one-shot flags rather than each fetching its own.
-                        # BL-16 fail-loud (2026-11-20) shares it a third
-                        # time for `command_reset_slow_pending`.
+                        # once per process lifetime in the common case (no
+                        # bad file), not on every poll of every sortie. One
+                        # `GET /spu8/state` serves every one-shot flag
+                        # (`config_error_pending`, `altimeter_qnh_failed_
+                        # pending`, `command_reset_slow_pending`, the
+                        # action-file error and the briefing lines) rather
+                        # than each fetching its own.
                         intercom_open = False
                         if (
                             crew_console.config_error_pending
                             or crew_console.altimeter_qnh_failed_pending
-                            # `[[BL-17]]` D6 -- shares this same one-shot-
-                            # flag `/spu8/state` fetch, same reasoning.
+                            # Shares this same one-shot-flag `/spu8/state`
+                            # fetch, same reasoning.
                             or crew_console.action_file_error_pending
                             or crew_console.command_reset_slow_pending
-                            # `plans/bl15-mission-start/plan-stage2.md`
-                            # Stage 6 -- same reasoning, a third set of
-                            # one-shot flags sharing this same fetch.
+                            # Same reasoning, a further set of one-shot
+                            # flags sharing this same fetch.
                             or crew_console.briefing_ready_pending
                             or crew_console.briefing_unable_pending
                         ):
@@ -8306,10 +7918,9 @@ def _run_crew_text_poll_loop(
                             runner.attack_run_state,
                             runner.last_t_sim,
                             runner.last_ownship_state,
-                            # Review's required fix (`BL-B71`), corrected
-                            # 2026-10-16 (user direction: "actual behavior
-                            # must measure by used optic"): `runner.optic`,
-                            # not `runner.optic_state.guidance_optic`. The
+                            # `runner.optic`, not `runner.optic_state.
+                            # guidance_optic` (user's rule: "actual
+                            # behavior must measure by used optic"). The
                             # latter is the ladder's own standing *grant*
                             # and is `None` through ordinary glassing
                             # (`OpticPhase.GLASSING` with no guidance
@@ -8328,39 +7939,36 @@ def _run_crew_text_poll_loop(
                             # optic` (read the other direction, into
                             # `decide_optic` above) deliberately is.
                             resolving_optic=runner.optic,
-                            # `[[BL-B67]]` Stage 1 -- azimuth-only
-                            # guidance for the ATGM run (the 9K113's own
-                            # guidance has no elevation axis); unaffected
-                            # when no ATGM run is engaged.
+                            # `[[BL-B67]]` -- azimuth-only guidance for the
+                            # ATGM run (the 9K113's own guidance has no
+                            # elevation axis); unaffected when no ATGM run
+                            # is engaged.
                             vertical=runner.atgm_run_state is None,
-                            # `[[BL-B67]]` Stage 3 -- settles Stage 1/2's
-                            # own flagged deferral ("Keeping the look
-                            # through launch"): the guidance ladder's
-                            # floor is sight tier for the whole ATGM run,
-                            # never naked-eye/binoculars, since the
-                            # 9K113's guidance is sight-only. Same
-                            # granularity as `vertical` above, not
-                            # narrowed to `home_phase is SIGHTING` -- see
-                            # `attack_run.decide`'s own docstring.
+                            # `[[BL-B67]]` -- the guidance ladder's floor
+                            # is sight tier for the whole ATGM run, never
+                            # naked-eye/binoculars, since the 9K113's
+                            # guidance is sight-only. Same granularity as
+                            # `vertical` above, not narrowed to `home_phase
+                            # is SIGHTING` -- see `attack_run.decide`'s own
+                            # docstring.
                             guidance_floor=(
                                 SIGHT_WIDE_OPTIC
                                 if runner.atgm_run_state is not None
                                 else UNAIDED_OPTIC
                             ),
-                            # `BL-B124` Stage 4 -- the same sun elevation
-                            # `run_once` computed and used for this poll's
-                            # own `decide_optic`/naked-eye assignment,
-                            # cached on `runner` since this call happens
-                            # later in the poll loop, after `run_once` has
-                            # already returned.
+                            # The same sun elevation `run_once` computed
+                            # and used for this poll's own `decide_optic`/
+                            # naked-eye assignment, cached on `runner`
+                            # since this call happens later in the poll
+                            # loop, after `run_once` has already returned.
                             sun_elevation_deg=runner.light_level_sun_elevation_deg,
                         )
-                        # `[[BL-B67]]` Stage 1 -- "run ends with attack_
-                        # run_state" (drop target/cancel/lost contact, all
+                        # `[[BL-B67]]` -- the ATGM run ends with the
+                        # attack run (drop target/cancel/lost contact, all
                         # of which `drain_attack_run` itself folds into
-                        # returning `None`): the ATGM run has nothing left
-                        # to guide on either, the moment the standing
-                        # attack run ends this way.
+                        # returning `None`): it has nothing left to guide
+                        # on either, the moment the standing attack run
+                        # ends this way.
                         if runner.attack_run_state is None:
                             runner.atgm_run_state = None
                         for attack_run_trigger in attack_run_trigger_edges(
@@ -8374,9 +7982,8 @@ def _run_crew_text_poll_loop(
                                 attack_run_trigger,
                                 runner.last_t_sim,
                             )
-                        # `[[BL-B67]]` Stage 6/7 -- "every exit except
-                        # mission restart fires atgm-run-end" (plan's own
-                        # stateDiagram note). Edge-detected against the
+                        # `[[BL-B67]]` -- every exit except mission restart
+                        # fires atgm-run-end. Edge-detected against the
                         # `atgm_active_before_poll` snapshot taken before
                         # this poll's engage/disengage apply block, so it
                         # catches every way `runner.atgm_run_state` just
@@ -8392,8 +7999,8 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.ATGM_RUN_END,
                                 runner.last_t_sim,
                             )
-                        # `[[BL-B67]]` Stage 5/7 -- the own-weapon
-                        # channel's own per-poll tick: diffed against
+                        # `[[BL-B67]]` -- the own-weapon channel's own
+                        # per-poll tick: diffed against
                         # `GET /firing/latest`'s own `"own_weapons"` key
                         # unconditionally (not gated on an ATGM run being
                         # active), so the tracker's seen-set baseline is
@@ -8532,17 +8139,16 @@ def _run_crew_text_poll_loop(
                                         None,
                                         runner.last_t_sim,
                                     )
-                        # `plans/atgm-run-sight-tracking/plan.md` -- "say
-                        # 'Tracking.' when on target": fires exactly on
-                        # the False->True edge of `_sight_lock_seen`
-                        # across this one poll (not every poll the
-                        # contact stays seen), and again after a later
-                        # loss once it is re-acquired -- `drain_sight_
-                        # lock_tracking`'s own edge check, mirroring
-                        # `drain_guidance_unit_ready`'s shape. Placed after
-                        # the run-ends fold-in above so a run that just
-                        # ended this same poll reads as "not seen" rather
-                        # than racing its own teardown.
+                        # "Say 'Tracking.' when on target": fires exactly on
+                        # the False->True edge of `_sight_lock_seen` across
+                        # this one poll (not every poll the contact stays
+                        # seen), and again after a later loss once it is
+                        # re-acquired -- `drain_sight_lock_tracking`'s own
+                        # edge check, mirroring `drain_guidance_unit_
+                        # ready`'s shape. Placed after the run-ends fold-in
+                        # above so a run that just ended this same poll
+                        # reads as "not seen" rather than racing its own
+                        # teardown.
                         crew_console.drain_sight_lock_tracking(
                             runner.last_t_sim,
                             previously_seen=sight_lock_seen_before_poll,
@@ -8550,15 +8156,14 @@ def _run_crew_text_poll_loop(
                                 runner.sight_head, runner.atgm_run_state
                             ),
                         )
-                        # `plans/attack-run-los/plan.md` F3 -- "where is
-                        # it?"'s one-shot signal, consumed right beside
-                        # `drain_attack_run` above with the same inputs
-                        # (`runner.attack_run_state`/`runner.
-                        # last_ownship_state`/`runner.optic`): a true
-                        # no-op whenever `crew_console.where_is_it_
-                        # requested` is `False`, since `drain_where_is_it`
-                        # itself clears the flag inline (`_handle_where_
-                        # is_it`'s own one-shot-signal shape).
+                        # "Where is it?"'s one-shot signal, consumed right
+                        # beside `drain_attack_run` above with the same
+                        # inputs (`runner.attack_run_state`/`runner.
+                        # last_ownship_state`/`runner.optic`): a true no-op
+                        # whenever `crew_console.where_is_it_requested` is
+                        # `False`, since `drain_where_is_it` itself clears
+                        # the flag inline (`_handle_where_is_it`'s own
+                        # one-shot-signal shape).
                         if crew_console.where_is_it_requested:
                             crew_console.drain_where_is_it(
                                 runner.attack_run_state,
@@ -8567,28 +8172,25 @@ def _run_crew_text_poll_loop(
                                 resolving_optic=runner.optic,
                             )
                             crew_console.where_is_it_requested = False
-                            # `[[BL-B102]]`'s co-moving field, cleared
-                            # alongside the flag above -- never left
-                            # holding an already-answered request's slots.
+                            # The co-moving field, cleared alongside the
+                            # flag above -- never left holding an
+                            # already-answered request's slots.
                             crew_console.where_is_it_slots = None
-                        # `[[BL-B80]]` v2: send the head's current world
-                        # goal every poll while `sight_head.mode ==
-                        # "free"` -- idle included, since the idle sight
-                        # always carries a real in-regard aim, so there is
-                        # always something valid to send (no special case
+                        # `[[BL-B80]]`: send the head's current world goal
+                        # every poll while `sight_head.mode == "free"` --
+                        # idle included, since the idle sight always
+                        # carries a real in-regard aim, so there is always
+                        # something valid to send (no special case
                         # needed). `t_sim` is the telemetry the decision
                         # used -- the look's own `last_seen_t_look` for a
                         # `seen`/`held` goal, this poll's own `t_sim`
-                        # otherwise (the plan's "Wire (sight_target)"
-                        # section). A dropped write degrades to
+                        # otherwise. A dropped write degrades to
                         # "Export.lua keeps re-asserting whatever goal it
                         # last received" -- never stops the poll loop.
-                        # BL-16 (U6, answered 2026-11-18: "no optics
-                        # while Petrovich flies") -- the plan's own
-                        # explicit instruction, named separately from
-                        # the `decide_optic`-output clamp above: skip
-                        # the write outright rather than relying on
-                        # `sight_head.mode` happening to follow from it.
+                        # No optics while Petrovich flies (user's rule):
+                        # skip the write outright rather than relying on
+                        # `sight_head.mode` happening to follow from the
+                        # `decide_optic`-output clamp above.
                         if runner.sight_head.mode == "free" and not (
                             crew_console.current_crew_state().has_controls
                         ):
@@ -8615,7 +8217,7 @@ def _run_crew_text_poll_loop(
                                         "sight-target write failed (continuing)",
                                         exc_info=True,
                                     )
-                        # `BL-B66` Stage 4b: every poll a real ownship
+                        # The slew-trace row: every poll a real ownship
                         # state exists (the same guard the guidance-unit/
                         # OBSERV block above this is nested under), after
                         # that block has had its turn to update `optic_
@@ -8639,17 +8241,17 @@ def _run_crew_text_poll_loop(
                                 ownship=runner.last_ownship_state,
                                 detection_records=poll_detection_records,
                             )
-                    # BL-8: after `run_once()` has settled this poll's
-                    # belief, before `drain_events` -- Decision 3's
-                    # ordering (a mark's seq exists before anything that
-                    # might want to name it is drained).
+                    # `[[BL-8]]`: after `run_once()` has settled this poll's
+                    # belief, before `drain_events` -- a mark's seq exists
+                    # before anything that might want to name it is
+                    # drained.
                     phase = (
                         runner.mission_phase_tracker.current_phase()
                         if runner.mission_phase_tracker is not None
                         else None
                     )
-                    # `BL-15` Stage 3: `runner.theatre`, not the closed-over
-                    # `theatre` parameter -- a successful theatre switch
+                    # `runner.theatre`, not the closed-over `theatre`
+                    # parameter -- a successful theatre switch
                     # (`_maybe_switch_theatre`) updates `runner.theatre` in
                     # place, and the local parameter above is only this
                     # poll loop's *initial* value, never reassigned.
@@ -8667,71 +8269,63 @@ def _run_crew_text_poll_loop(
                             lost_contact_tracker,
                         )
                     crew_console.drain_events(runner.last_t_sim)
-                    # `plans/voice-latency-instrumentation/plan.md` Stage 6
-                    # -- speaks any positional readback deferred because the
+                    # Speaks any positional readback deferred because the
                     # channel was modeled busy at command time, once it has
                     # cleared. Same per-poll hook point as `drain_events`/
                     # `drain_brain`.
                     crew_console.drain_pending_positional_replies(runner.last_t_sim)
-                    # `plans/9k113-scan-procedure/plan-stage2.md` -- speaks
-                    # a bounded `look`'s "<where> clear." once set (above),
-                    # same per-poll hook point as `drain_events`/
+                    # Speaks a bounded `look`'s "<where> clear." once set
+                    # (above), same per-poll hook point as `drain_events`/
                     # `drain_pending_positional_replies`/`drain_brain`.
                     crew_console.drain_pending_point_clear(runner.last_t_sim)
-                    # `plans/9k113-scan-procedure/plan-stage2.md` -- drains
-                    # a deferred `look <where>` queued while OBSERV was off
-                    # and now confirmed on, once the sight phase actually
-                    # reaches `SIGHTING`.
+                    # Drains a deferred `look <where>` queued while OBSERV
+                    # was off and now confirmed on, once the sight phase
+                    # actually reaches `SIGHTING`.
                     crew_console.drain_pending_point_request(runner.last_t_sim)
-                    # `[[BL-20]]` D8 -- advances "fly to mark N", same
-                    # per-poll hook point.
+                    # Advances "fly to mark N", same per-poll hook point.
                     crew_console.drain_mark_flight(runner.last_t_sim)
-                    # `plans/brain-layer/plan.md` D2 -- drains whatever
-                    # `brain_client.poll_replies()` has decided since the
-                    # last poll. A true no-op for NullBrainClient and
-                    # DebugPrintBrainClient, both of which return [].
+                    # Drains whatever `brain_client.poll_replies()` has
+                    # decided since the last poll. A true no-op for
+                    # NullBrainClient and DebugPrintBrainClient, both of
+                    # which return [].
                     crew_console.drain_brain(runner.last_t_sim)
-                    # `[[BL-B106]]` (`plans/async-speech/plan.md` Decision
-                    # 2) -- drains whatever `speech_worker` has finished
-                    # pushing since the last poll and calls
-                    # `speech_log_sink` for each, on this thread. Same
-                    # per-poll hook point as `drain_events`/`drain_brain`;
-                    # a true no-op when `speech_worker` is unset.
+                    # Drains whatever `speech_worker` has finished pushing
+                    # since the last poll and calls `speech_log_sink` for
+                    # each, on this thread. Same per-poll hook point as
+                    # `drain_events`/`drain_brain`; a true no-op when
+                    # `speech_worker` is unset.
                     crew_console.drain_speech_results(runner.last_t_sim)
                     commands_before = crew_console.commands_handled
                     if speech_input_enabled and speech_client is not None:
                         rules_version = _poll_transcripts(
                             speech_client, crew_console, runner.last_t_sim
                         )
-                        # `[[BL-17]]` D2 -- a differing (including absent)
-                        # header means an adapter restart or a prior
-                        # failed push; re-push on this same poll rather
-                        # than waiting for the next mission (re)start.
+                        # A differing (including absent) header means an
+                        # adapter restart or a prior failed push; re-push on
+                        # this same poll rather than waiting for the next
+                        # mission (re)start.
                         if (
                             rule_runtime is not None
                             and rules_version != rule_runtime.adapter_accepted_version
                         ):
                             _push_rules(rule_runtime, speech_client, crew_console)
                     if crew_console.commands_handled != commands_before:
-                        # Any command lowers the binoculars (`plans/
-                        # binocular-optic/plan.md` D4) -- not per command
-                        # kind: the pilot asking for something is itself
-                        # evidence that what Petrovich is doing matters
-                        # less than what was just asked for. Counted rather
-                        # than inspected so this stays true for a command
-                        # surface added later.
+                        # Any command lowers the binoculars -- not per
+                        # command kind: the pilot asking for something is
+                        # itself evidence that what Petrovich is doing
+                        # matters less than what was just asked for.
+                        # Counted rather than inspected so this stays true
+                        # for a command surface added later.
                         #
                         # (Reads "kind" rather than "type" because a
                         # comment line starting `# type:` is a *type
-                        # comment* to mypy, not prose -- re-indenting this
-                        # block under the new guard reflowed the word to
-                        # the line start and mypy reported a syntax error
-                        # CPython's own parser accepts happily.)
+                        # comment* to mypy, not prose -- mypy reports a
+                        # syntax error CPython's own parser accepts
+                        # happily.)
                         #
-                        # `plans/sortie-2026-09-26-fixes/decisions.md`
-                        # Decision 2's one carve-out: `follow <target>`
-                        # naming the contact already being glassed is a
-                        # request to continue, not to stop -- lowering and
+                        # The one carve-out: `follow <target>` naming the
+                        # contact already being glassed is a request to
+                        # continue, not to stop -- lowering and
                         # immediately re-pointing at the same target would
                         # be strictly worse than doing nothing. Every other
                         # dispatched command keeps the unconditional-lower
@@ -8746,17 +8340,15 @@ def _run_crew_text_poll_loop(
                             runner.optic_state = lower_binoculars(
                                 runner.optic_state, runner.last_t_sim
                             )
-                    # `plans/9k113-scan-procedure/plan-stage2.md`'s
-                    # "Supersession" -- a one-shot signal `crew_console`
-                    # sets (a new `look`/`scan`/cancel/task-changing
-                    # command dispatched this poll, or `drain_pending_
-                    # point_request` finally starting a deferred look),
-                    # applied here to `runner.optic_state.bounded_look`,
-                    # the one field `CrewConsole` cannot reach directly.
-                    # `None` (the common case: nothing to apply) is a true
-                    # no-op. See `_apply_point_request_transition`'s own
-                    # docstring for what it does to `look_started_sim` and
-                    # why.
+                    # Supersession -- a one-shot signal `crew_console` sets
+                    # (a new `look`/`scan`/cancel/task-changing command
+                    # dispatched this poll, or `drain_pending_point_request`
+                    # finally starting a deferred look), applied here to
+                    # `runner.optic_state.bounded_look`, the one field
+                    # `CrewConsole` cannot reach directly. `None` (the
+                    # common case: nothing to apply) is a true no-op. See
+                    # `_apply_point_request_transition`'s own docstring for
+                    # what it does to `look_started_sim` and why.
                     if crew_console.point_request_transition is not None:
                         runner.optic_state = _apply_point_request_transition(
                             runner.optic_state,
@@ -8795,28 +8387,16 @@ def _run_crew_text_repl(
     """The crew session's foreground REPL: reads one line at a time from
     stdin and dispatches it into `CrewConsole.handle_line`.
 
-    **BL-B96 fix (found while porting a `--console`-path regression test
-    rather than discarding it, confirmed by grep: `_run_crew_text_repl` had
-    zero direct tests before)**: this used to copy `crew_console.enrichment`
-    straight from `runner.enrichment` -- `ConsolePerceptionRunner.
+    **Never copies `runner.enrichment`**: `ConsolePerceptionRunner.
     enrichment` is built by the poll thread (a separate real thread from
     this REPL loop) and holds *that thread's* `sqlite3.Connection`, which is
-    thread-affine. Any enrichment-aware command run from this thread then
-    queried that connection and raised `sqlite3.ProgrammingError` -- exactly
-    the same bug class the old `--console` REPL was fixed for (BL-5,
-    `plans/bl5-tool-api/debug.md`), just never ported to this twin. BL-B96
-    makes this the *only* REPL, and `--crew-text` unconditional, so this
-    bug's blast radius goes from "only when `--console` was used" to
-    "every player-issued report command touching terrain" -- worth fixing
-    now rather than carrying forward.
-
-    Mirrors the old `--console` REPL's own fix exactly: build a REPL-
-    thread-local `sqlite3.Connection`/`EnrichmentContext`, lazily, the first
-    time `runner.last_ownship_state` is available, and refresh its
-    `ownship` from that field before every command rather than reading
-    `runner.enrichment` at all. Two separate connections/caches (poll
-    thread's and REPL thread's) rather than one shared one -- the same
-    accepted cost the old fix took, for the same reason.
+    thread-affine. Any enrichment-aware command run from this thread would
+    then query that connection and raise `sqlite3.ProgrammingError`.
+    Instead this builds a REPL-thread-local `sqlite3.Connection`/
+    `EnrichmentContext`, lazily, the first time `runner.last_ownship_state`
+    is available, and refreshes its `ownship` from that field before every
+    command. Two separate connections/caches (poll thread's and REPL
+    thread's) rather than one shared one -- an accepted cost.
 
     **The store follows `runner.world_model_store`**, read before every
     command, rather than a theatre/path bound at startup: the poll thread
@@ -8872,29 +8452,20 @@ def _resolve_speech_log_path(
     gets `DEFAULT_SPEECH_LOG_PATH` without the user having to remember a
     flag -- that is precisely when the garbled-transcript data this file
     exists for gets produced. `--no-speech-log` opts back out; an explicit
-    `--speech-log` always wins. (BL-B96: the crew session and speech
-    input are both unconditional now, so this no longer gates on a
-    `--crew-text`/`--speech-input` pair -- every run is "an ordinary
-    sortie" in that sense.)
+    `--speech-log` always wins. The crew session and speech input are both
+    unconditional, so every run is "an ordinary sortie" in that sense.
 
     Directory creation happens at startup, once, rather than per write --
     so an unwritable location degrades to no log (reported on stderr)
-    instead of crashing a sortie over a debug artifact. **The `mkdir` below
+    instead of crashing a sortie over a debug artifact. The `mkdir` below
     covers only the default path; `_per_run_log_paths` does the same for
-    all three resolved logs, including an explicit `--speech-log`, so an
-    explicit path is no longer the exception it was when this paragraph
-    was first written.** So the policy now is uniform: a missing parent is
-    created wherever the path came from, and a parent that cannot be
-    created costs that one log, reported once on stderr by
-    `_per_run_log_paths`, not per write and not silently.
-
-    That is a change in behaviour and an improvement -- an explicit
-    `--speech-log` under a missing directory previously failed *every*
-    write via `SpeechLogWriter.write`'s own per-call try/except
-    (`CrewConsole._log_transcript`), with no startup line saying so. That
-    per-call guard still exists and still catches a path that goes bad
-    mid-sortie; it is simply no longer the first thing a missing parent
-    hits.
+    all three resolved logs, including an explicit `--speech-log`. So the
+    policy is uniform: a missing parent is created wherever the path came
+    from, and a parent that cannot be created costs that one log, reported
+    once on stderr by `_per_run_log_paths`, not per write and not silently.
+    `SpeechLogWriter.write`'s own per-call try/except
+    (`CrewConsole._log_transcript`) still catches a path that goes bad
+    mid-sortie; it is simply not the first thing a missing parent hits.
 
     The `mkdir` here is therefore a strictly earlier report of a condition
     `_per_run_log_paths` would also catch, and what it buys is cosmetic
@@ -8903,9 +8474,9 @@ def _resolve_speech_log_path(
     startup line honest -- `per_run_log_path` uses `Path.with_name`, so the
     parent is identical and `_per_run_log_paths`' own `resolve` mkdirs the
     same directory and returns `None` on any of `_RESOLVE_FAILURES`,
-    `OSError` among them. Verified by execution
-    2026-10-06: with `logs` occupied by a regular file, `_per_run_log_paths`
-    alone reports the failure and returns `(None, None, None)`.
+    `OSError` among them: with `logs` occupied by a regular file,
+    `_per_run_log_paths` alone reports the failure and returns `(None,
+    None, None)`.
     """
     if speech_log is not None:
         return speech_log
@@ -8929,10 +8500,8 @@ def _resolve_speech_log_path(
 #: The tuple is named and sits here so that adding a fourth `pathlib`
 #: call to that closure means extending a list that is visibly incomplete,
 #: instead of adding a silent fourth way for `main()` to die before the
-#: crew starts. That is not hypothetical: `BL-11` rounds 3, 4 and 5 each
-#: found one statement's exception type missing from a guard that already
-#: caught the others, and round 4's own fix introduced the one round 5
-#: removed.
+#: crew starts -- a guard that catches most statements' exception types
+#: but misses one is exactly the failure this list exists to prevent.
 #:
 #: * `Path.expanduser()` -- `RuntimeError`, when the first component is
 #:   `~<user>` and that user has no resolvable home (a mistyped `~sgotz`
@@ -8961,9 +8530,9 @@ def _per_run_log_paths(
     speech_log: Path | None,
     when: float | None = None,
 ) -> tuple[Path | None, Path | None, Path | None]:
-    """Give each of the three JSONL logs this run's own filename -- `BL-11`
-    Stage 5, see `run_log_paths.per_run_log_path` for why timestamping
-    rather than truncating.
+    """Give each of the three JSONL logs this run's own filename -- see
+    `run_log_paths.per_run_log_path` for why timestamping rather than
+    truncating.
 
     **One stamp for all three**, taken once here rather than per writer, so
     a sortie's detection trace, belief-truth log and speech log carry the
@@ -9003,13 +8572,11 @@ def _per_run_log_paths(
     *that can fail* is inside the one guard -- the assignments are not, and
     `reported_parent = path.parent` is deliberately outside it (it is pure:
     no syscall, and it does not raise for `.`, `/`, `''`, `//`, an embedded
-    null byte or `~nosuchuser/x`, all probed 2026-10-06) -- because a
-    `--detection-trace .` or
+    null byte or `~nosuchuser/x`) -- because a `--detection-trace .` or
     `'~nosuchuser/trace.jsonl'` that killed `main()` with a traceback
-    would escape this policy rather than apply it. Each of the three
-    rounds that widened this guard found exactly one type missing, which
-    is why the enumeration is written down next to the guard rather than
-    rediscovered."""
+    would escape this policy rather than apply it. The enumeration is
+    written down next to the guard so a missing type is not rediscovered
+    one round at a time."""
     stamp_at = time.time() if when is None else when
 
     def resolve(path: Path | None, flag: str) -> Path | None:
@@ -9052,17 +8619,15 @@ def _resolve_group_trace_log_path(
     """Apply `_per_run_log_paths`'s own policy (stamp, expand `~`, create
     the parent directory, degrade to `None` on any of `_RESOLVE_FAILURES`
     rather than crash the sortie) to `--group-trace`, the fourth per-run
-    JSONL log (`BL-12` amendment A4).
+    JSONL log.
 
     **A sibling function, not a fifth parameter on `_per_run_log_paths`
     itself.** That function's four-exception guard and "one stamp for all
-    three" framing are exercised by nine existing tests
+    three" framing are exercised by existing tests
     (`tests/test_run_log_paths.py`) written against a three-log arity;
     widening its signature and return tuple would require rewriting every
     one of those call sites' unpacking for a mechanical reason that has
-    nothing to do with what they test, which `body-layer/CLAUDE.md`'s
-    "Mechanism and calibration never share a commit" spirit argues against
-    doing inside a Stage-1-review fix. The policy itself -- the thing worth
+    nothing to do with what they test. The policy itself -- the thing worth
     not duplicating by hand -- is the `resolve` closure's logic, reproduced
     here verbatim rather than factored out, since factoring it out from
     inside `_per_run_log_paths` would touch that function's body for the
@@ -9099,10 +8664,10 @@ def _resolve_mission_memory_log_path(
     mission_memory_path: Path | None, when: float | None = None
 ) -> Path | None:
     """`_resolve_group_trace_log_path`'s own sibling for `--mission-memory`
-    (BL-8) -- same reasoning, same reproduced-rather-than-shared policy
-    body, same "its own `time.time()` call" divergence. See that
-    function's docstring for why this is a sibling rather than a fifth/
-    sixth parameter on `_per_run_log_paths`."""
+    -- same reasoning, same reproduced-rather-than-shared policy body, same
+    "its own `time.time()` call" divergence. See that function's docstring
+    for why this is a sibling rather than a fifth/sixth parameter on
+    `_per_run_log_paths`."""
     if mission_memory_path is None:
         return None
     stamp_at = time.time() if when is None else when
@@ -9125,11 +8690,11 @@ def _resolve_mission_memory_log_path(
 def _resolve_slew_trace_log_path(
     slew_trace_path: Path | None, when: float | None = None
 ) -> Path | None:
-    """`_resolve_group_trace_log_path`'s own sibling for `--slew-trace`
-    (`BL-B66` Stage 4b) -- same reasoning, same reproduced-rather-than-
-    shared policy body, same "its own `time.time()` call" divergence. See
-    that function's docstring for why this is a sibling rather than a
-    parameter on `_per_run_log_paths`."""
+    """`_resolve_group_trace_log_path`'s own sibling for `--slew-trace` --
+    same reasoning, same reproduced-rather-than-shared policy body, same
+    "its own `time.time()` call" divergence. See that function's docstring
+    for why this is a sibling rather than a parameter on
+    `_per_run_log_paths`."""
     if slew_trace_path is None:
         return None
     stamp_at = time.time() if when is None else when
@@ -9152,12 +8717,11 @@ def _resolve_slew_trace_log_path(
 def _resolve_expected_area_log_path(
     expected_area_log_path: Path | None, when: float | None = None
 ) -> Path | None:
-    """`_resolve_group_trace_log_path`'s own sibling for `--expected-
-    area-log` (`plans/expected-area-look/plan.md` Pass 3) -- the seventh
-    per-run JSONL log, same reasoning, same reproduced-rather-than-shared
-    policy body, same "its own `time.time()` call" divergence. See that
-    function's docstring for why this is a sibling rather than a
-    parameter on `_per_run_log_paths`."""
+    """`_resolve_group_trace_log_path`'s own sibling for
+    `--expected-area-log` -- the seventh per-run JSONL log, same reasoning,
+    same reproduced-rather-than-shared policy body, same "its own
+    `time.time()` call" divergence. See that function's docstring for why
+    this is a sibling rather than a parameter on `_per_run_log_paths`."""
     if expected_area_log_path is None:
         return None
     stamp_at = time.time() if when is None else when
@@ -9181,36 +8745,32 @@ def _configure_logger_for_main() -> None:
     """Give this module's own `logger` (`logging.getLogger(__name__)`,
     above) a level and a handler, so `_log_live_los_coverage_summary`'s
     end-of-run line and `_warn_live_los_coverage_gap_once`'s transition
-    warning are actually visible on a real run (`plans/
-    bl11-stage4-fail-closed/dod-check.md`'s required fix).
+    warning are actually visible on a real run.
 
-    **Why this was needed at all**: nothing in this codebase configured
-    logging anywhere, so with no handler attached anywhere in the
-    hierarchy, Python falls back to `logging.lastResort`, whose threshold
-    is `WARNING` (30) -- `logger.warning(...)` calls printed by accident
-    of that fallback, but every `logger.info(...)` call, including the
-    coverage summary's unconditional `0/N` line, was silently dropped on
-    every real sortie. `_configure_logger_for_main()` runs once,
-    unconditionally, at the top of `main()`, before any flag is read, so
-    this covers the one remaining entry point regardless of which flags
-    are given.
+    **Why this is needed at all**: nothing else in this codebase configures
+    logging, so with no handler attached anywhere in the hierarchy, Python
+    falls back to `logging.lastResort`, whose threshold is `WARNING` (30)
+    -- `logger.warning(...)` calls would print by accident of that
+    fallback, but every `logger.info(...)` call, including the coverage
+    summary's unconditional `0/N` line, would be silently dropped on every
+    real sortie. `_configure_logger_for_main()` runs once, unconditionally,
+    at the top of `main()`, before any flag is read, so this covers the one
+    entry point regardless of which flags are given.
 
     **Deliberately scoped to this module's own logger instance, never
     `logging.basicConfig`/the root logger.** `main()` is this subproject's
     own standalone entrypoint (`python -m body ...`), so touching
     logging configuration here is defensible -- but a global
-    `basicConfig` call would do two things this fix does not want: clobber
+    `basicConfig` call would do two things this does not want: clobber
     a host application's own logging setup if this module were ever
     imported into a larger process instead of run standalone, and raise
     *every other module's* logger to `INFO` as a side effect, which would
     turn on `perception.hybrid_source`'s per-dropped-detection `INFO` line
-    globally -- a flood, and a second regression of the exact kind this
-    fix exists to close in the opposite direction. Named loggers
-    (`logging.getLogger(__name__)`) are independent of each other unless
-    one's name is a dotted child of another's; `"logger"` (this module's
-    `__name__` when run via `python -m body`) is not a parent of
-    `"perception.hybrid_source"` or `"belief.crew_console"`, so this call
-    cannot reach them.
+    globally -- a flood. Named loggers (`logging.getLogger(__name__)`) are
+    independent of each other unless one's name is a dotted child of
+    another's; `"logger"` (this module's `__name__` when run via `python
+    -m body`) is not a parent of `"perception.hybrid_source"` or
+    `"belief.crew_console"`, so this call cannot reach them.
 
     Clears and re-adds this logger's own handler on every call rather than
     checking `if not logger.handlers:` first -- idempotent in production
@@ -9578,21 +9138,21 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    # plans/configurable-constants/plan.md Stage 2: validate the override
-    # file against the full config/defaults.toml registry (independent of
-    # import order) and render the result -- before any other validation,
-    # since --print-tuning must work standalone. This call also builds the
-    # live registry's final classification: every tunable module above
-    # has already been imported by the time this line runs.
+    # Validate the override file against the full config/defaults.toml
+    # registry (independent of import order) and render the result --
+    # before any other validation, since --print-tuning must work
+    # standalone. This call also builds the live registry's final
+    # classification: every tunable module above has already been imported
+    # by the time this line runs.
     tuning_resolution = validate_against_defaults()
     if args.print_tuning:
         print(render_print_tuning(tuning_resolution))
         return
     if args.print_rules:
-        # D11 -- standalone, like --print-tuning: no --aircraft-layer-url
-        # needed. A throwaway `CrewConsole` is built only so the action
-        # registry has something to close over (`ActionContext.console`);
-        # nothing is ever dispatched through it here.
+        # Standalone, like --print-tuning: no --aircraft-layer-url needed. A
+        # throwaway `CrewConsole` is built only so the action registry has
+        # something to close over (`ActionContext.console`); nothing is ever
+        # dispatched through it here.
         rules_sandbox = RuleSandbox()
         rules_ctx = ActionContext(console=CrewConsole(store=ContactStore()))
         rule_set = _load_rules(args.rules_dir, rules_sandbox, rules_ctx)
@@ -9639,17 +9199,13 @@ def main() -> None:
     if args.brain_client == "http" and args.brain_url is None:
         parser.error("--brain-client http requires --brain-url")
 
-    # Stage 5 (multi-theatre-afghanistan plan), U4 (`plans/
-    # bl15-mission-start/plan-stage2.md`, "recommendations accepted ...
-    # ok to proceed") removed the third form this used to have
-    # (deriving theatre from a startup-loaded --mission-understanding
-    # artifact): that path left a window from process start until the
+    # Two forms only. The theatre is never derived from a startup-loaded
+    # artifact: that would leave a window from process start until the
     # first mission-start event in which `_maybe_switch_theatre`'s own
     # theatre-match check (body.py's own security ordering, below) was
-    # bypassed entirely, since the startup-time check lived here instead.
-    # Only two forms remain. `theatre`/`world_model_db` stay `None` for
-    # the second, `--world-model-dir` alone: the theatre is not known
-    # until the poll loop reads it from DCS's own mission-start event
+    # bypassed entirely. `theatre`/`world_model_db` stay `None` for the
+    # second, `--world-model-dir` alone: the theatre is not known until the
+    # poll loop reads it from DCS's own mission-start event
     # (`_check_for_new_mission`), and the store is resolved from it then,
     # by the same `_maybe_switch_theatre` that handles a live theatre
     # change.
@@ -9701,19 +9257,19 @@ def main() -> None:
         no_speech_log=args.no_speech_log,
     )
 
-    # `BL-15` Stage 1 decision 5 ("per mission", not a marker line):
-    # capture each per-run log's pre-stamp path now, before the stamping
-    # calls below overwrite `args.*` with this run's own stamped filename.
-    # A later in-process mission (re)start re-stamps from these, via
-    # `_reroll_run_logs`, rather than double-stamping an already-stamped
-    # name -- see that function's own docstring for why the pre-stamp path
-    # has to be threaded through separately. `expanduser()` can raise
-    # `RuntimeError` (no such user); degrading to `None` here is harmless,
-    # since the same call inside `_per_run_log_paths`/`_resolve_group_
-    # trace_log_path`/`_resolve_mission_memory_log_path` immediately below
-    # fails identically and already reports it on stderr for the initial
-    # stamp -- a `None` base below then simply means this log gets no
-    # Stage-1-decision-5 reroll, not a second, silent failure.
+    # Logs roll per mission, not per marker line: capture each per-run
+    # log's pre-stamp path now, before the stamping calls below overwrite
+    # `args.*` with this run's own stamped filename. A later in-process
+    # mission (re)start re-stamps from these, via `_reroll_run_logs`,
+    # rather than double-stamping an already-stamped name -- see that
+    # function's own docstring for why the pre-stamp path has to be
+    # threaded through separately. `expanduser()` can raise `RuntimeError`
+    # (no such user); degrading to `None` here is harmless, since the same
+    # call inside `_per_run_log_paths`/`_resolve_group_trace_log_path`/
+    # `_resolve_mission_memory_log_path` immediately below fails
+    # identically and already reports it on stderr for the initial stamp --
+    # a `None` base below then simply means this log gets no per-mission
+    # reroll, not a second, silent failure.
     def _expand_log_base(path: Path | None) -> Path | None:
         if path is None:
             return None
@@ -9730,26 +9286,25 @@ def main() -> None:
     slew_trace_base = _expand_log_base(args.slew_trace)
     expected_area_log_base = _expand_log_base(args.expected_area_log)
 
-    # BL-11 Stage 5: each run writes its own files rather than appending to
-    # one that grows across sorties. Applied after the default resolution
-    # above, so `--speech-log`'s default and an explicit path roll alike.
+    # Each run writes its own files rather than appending to one that grows
+    # across sorties. Applied after the default resolution above, so
+    # `--speech-log`'s default and an explicit path roll alike.
     args.detection_trace, args.belief_truth_log, args.speech_log = _per_run_log_paths(
         detection_trace=args.detection_trace,
         belief_truth_log=args.belief_truth_log,
         speech_log=args.speech_log,
     )
-    # BL-12 amendment A4: a fourth per-run log, resolved by its own sibling
-    # function rather than a fifth `_per_run_log_paths` parameter -- see
+    # A fourth per-run log, resolved by its own sibling function rather
+    # than a fifth `_per_run_log_paths` parameter -- see
     # `_resolve_group_trace_log_path`'s own docstring for why.
     args.group_trace = _resolve_group_trace_log_path(args.group_trace)
-    # BL-8: a fifth per-run log, resolved by its own sibling function for
-    # the same reason `--group-trace` has one -- see
+    # A fifth per-run log, resolved by its own sibling function for the
+    # same reason `--group-trace` has one -- see
     # `_resolve_mission_memory_log_path`'s own docstring.
     args.mission_memory = _resolve_mission_memory_log_path(args.mission_memory)
-    # BL-B66 Stage 4b: a sixth per-run log, same sibling-function shape.
+    # A sixth per-run log, same sibling-function shape.
     args.slew_trace = _resolve_slew_trace_log_path(args.slew_trace)
-    # `plans/expected-area-look/plan.md` Pass 3: a seventh per-run log,
-    # same sibling-function shape.
+    # A seventh per-run log, same sibling-function shape.
     args.expected_area_log = _resolve_expected_area_log_path(args.expected_area_log)
     for label, rolled in (
         ("detection-trace", args.detection_trace),
@@ -9765,20 +9320,18 @@ def main() -> None:
 
     aircraft_client = AircraftLayerClient(base_url=args.aircraft_layer_url)
 
-    # `plans/bl15-mission-start/plan-stage2.md` Stages 5-6 -- `None`
-    # (the default, `--mission-interpreter-url` omitted) is a true
-    # no-op: `_run_crew_text_poll_loop`'s own poll block below never
-    # calls `advance_briefing_state` at all when this is `None`, so
-    # body-layer behaves exactly as it did before this milestone.
+    # `None` (the default, `--mission-interpreter-url` omitted) is a true
+    # no-op: `_run_crew_text_poll_loop`'s own poll block below never calls
+    # `advance_briefing_state` at all when this is `None`.
     mission_reading_client: MissionInterpreterClient | None = None
     if args.mission_interpreter_url is not None:
         mission_reading_client = MissionInterpreterClient(
             base_url=args.mission_interpreter_url, aircraft_client=aircraft_client
         )
 
-    # BL-7/U4: no startup-time build any more -- `_advance_mission_
-    # briefing` is the sole source of `mission_phase_tracker`, rebuilt
-    # from the per-mission route/reading the first time one loads (see
+    # No startup-time build: `_advance_mission_briefing` is the sole source
+    # of `mission_phase_tracker`, rebuilt from the per-mission
+    # route/reading the first time one loads (see
     # `ConsolePerceptionRunner.mission_phase_tracker`'s own docstring for
     # the write-thread/read-thread split that instance then relies on).
     mission_phase_tracker: MissionPhaseTracker | None = None
@@ -9804,47 +9357,40 @@ def main() -> None:
             if args.expected_area_log is not None
             else None
         ),
-        # `plans/expected-area-look/plan.md` -- the one production call
-        # site. `ContactStore`'s own default (`expected_area_checks=
-        # False`) stays off for every other construction site (tests,
-        # and `ConsolePerceptionRunner`'s own dataclass default), per
-        # that constructor argument's own docstring on why: object-
-        # permanence continuity across an optic change is real here and
-        # never in a hand-built test fixture.
+        # The one production call site. `ContactStore`'s own default
+        # (`expected_area_checks=False`) stays off for every other
+        # construction site (tests, and `ConsolePerceptionRunner`'s own
+        # dataclass default), per that constructor argument's own docstring
+        # on why: object-permanence continuity across an optic change is
+        # real here and never in a hand-built test fixture.
         store=ContactStore(expected_area_checks=True),
     )
-    # BL-B96: speech in (`get_transcripts`) and out (`push_speech`) are
-    # both always on now, so exactly one `AudioAdapterClient` is always
-    # built -- no more "only if --speech-audio/--speech-input" branching.
+    # Speech in (`get_transcripts`) and out (`push_speech`) are both always
+    # on, so exactly one `AudioAdapterClient` is always built.
     audio_adapter_client = AudioAdapterClient(base_url=args.audio_adapter_url)
-    # BL-B96 Stage 4 (user direction: "warn and keep trying ... as with a
-    # bad config file"): one shared ConnectionReporter for the audio
-    # adapter, covering both CrewConsole._print's push path and
-    # _poll_transcripts' poll path -- see CrewConsole.audio_adapter_
-    # reporter's own docstring for why this must be the *same* instance,
-    # not one per path.
+    # Warn and keep trying, as with a bad config file (user's rule): one
+    # shared ConnectionReporter for the audio adapter, covering both
+    # CrewConsole._print's push path and _poll_transcripts' poll path --
+    # see CrewConsole.audio_adapter_reporter's own docstring for why this
+    # must be the *same* instance, not one per path.
     audio_adapter_reporter = ConnectionReporter(logger, label="audio adapter")
-    # `[[BL-B106]]` (`plans/async-speech/plan.md`) -- always built and
-    # opened now that speech is unconditional (`BL-B96`), no
-    # `--speech-audio`-style flag branch. Shares `audio_adapter_reporter`
-    # with `_poll_transcripts`' own poll-path reporting, same reasoning
-    # as the comment above: the push-failure/push-success calls that used
-    # to happen inside `CrewConsole._print` now happen on this worker's
-    # own background thread instead (Decision 2), but through the same
-    # reporter instance.
-    # `[[BL-B133]]` -- its own `ConnectionReporter` instance, not `audio_
-    # adapter_reporter`: the aircraft-layer `/ptt/state` seam and the
-    # audio-adapter `/speak` seam are two independent dependencies, and
-    # sharing one reporter would mean an audio-adapter outage logging as
-    # an aircraft-layer one (or vice versa).
+    # Always built and opened, since speech is unconditional. Shares
+    # `audio_adapter_reporter` with `_poll_transcripts`' own poll-path
+    # reporting, same reasoning as the comment above: the
+    # push-failure/push-success calls happen on this worker's own
+    # background thread, but through the same reporter instance.
+    # The PTT hold gate gets its own `ConnectionReporter` instance, not
+    # `audio_adapter_reporter`: the aircraft-layer `/ptt/state` seam and
+    # the audio-adapter `/speak` seam are two independent dependencies, and
+    # sharing one reporter would mean an audio-adapter outage logging as an
+    # aircraft-layer one (or vice versa).
     ptt_gate = PttHoldGate(
         aircraft_client,
-        # Review fix 1 (`plans/bl-b133-ptt-speech-hold/review.md`):
-        # reuses `crew_runner`'s own telemetry poll (`run_once` sets this
-        # every poll) rather than issuing a second request -- staleness
-        # is keyed to the telemetry feed's own freshness, not the PTT
-        # sample's, since `Export.lua` sends `ptt` only on change but
-        # telemetry every tick.
+        # Reuses `crew_runner`'s own telemetry poll (`run_once` sets this
+        # every poll) rather than issuing a second request -- staleness is
+        # keyed to the telemetry feed's own freshness, not the PTT sample's,
+        # since `Export.lua` sends `ptt` only on change but telemetry every
+        # tick.
         telemetry_received_wall_clock_s=lambda: (
             crew_runner.last_telemetry_received_wall_clock_s
         ),
@@ -9854,11 +9400,10 @@ def main() -> None:
         audio_adapter_client, reporter=audio_adapter_reporter, ptt_gate=ptt_gate
     )
     speech_worker.open()
-    # `plans/effector-sequences/plan.md` D5/D6, BL-B90 Stage 2 --
-    # loaded once here, before `CrewConsole` exists, so a bad
+    # Loaded once here, before `CrewConsole` exists, so a bad
     # registry/sequence file can set `config_error_pending` at
-    # construction time rather than needing a second mutation after
-    # the fact.
+    # construction time rather than needing a second mutation after the
+    # fact.
     (
         effector_sequences_by_key,
         effector_registry_entries,
@@ -9886,36 +9431,30 @@ def main() -> None:
         ),
         config_error_pending=had_config_errors,
     )
-    # `[[BL-17]]` D20 (`plans/speech-rules/plan.md` Stage 3d) --
-    # `ActionContext.request_effector_write`'s own closure, built here
-    # (not in `rules.actions`, same reasoning D4/D5 already give for
-    # `rule_runner`: keeps `rules.*` from importing `belief.effector_
-    # engine`/`belief.effector_registry` directly). Validates `name`/
-    # `value` against this runtime's own loaded registry and queues the
-    # request on success (Stage 3d review Required Fix 1) -- it no
-    # longer mutates `crew_runner.effector_state` itself: `handle_command`
-    # is reachable from both the poll thread (voice) and the REPL thread
-    # (typed input), so a direct read-modify-write here could race the
-    # poll loop's own `effector_state` assignments below. The actual
-    # `effector_engine.request_write` call happens only on the poll
-    # thread, once per poll, draining `crew_console.pending_effector_
+    # `ActionContext.request_effector_write`'s own closure, built here (not
+    # in `rules.actions`: keeps `rules.*` from importing
+    # `belief.effector_engine`/`belief.effector_registry` directly, the
+    # same reason `rule_runner` is built here). Validates `name`/`value`
+    # against this runtime's own loaded registry and queues the request on
+    # success -- it never mutates `crew_runner.effector_state` itself:
+    # `handle_command` is reachable from both the poll thread (voice) and
+    # the REPL thread (typed input), so a direct read-modify-write here
+    # could race the poll loop's own `effector_state` assignments below.
+    # The actual `effector_engine.request_write` call happens only on the
+    # poll thread, once per poll, draining `crew_console.pending_effector_
     # writes` (see that field's own docstring) immediately before
     # `advance_effectors` runs.
-    # `crew_runner.last_t_sim` is `None` only before the poll loop's
-    # first successful poll -- a request that arrives that early (the
-    # REPL thread, in principle, before telemetry exists) degrades to
-    # the same generic `reason=None` every other precondition-not-yet-
-    # met failure already uses, rather than inventing a new reason for
-    # an edge no shipped rule can reach yet (no rule calls `effector.
-    # write` in this stage).
-    # Queues via `crew_console.queue_effector_write` -- not by building
-    # the queued-write dataclass here directly -- so the entry is
-    # stamped with this dispatch's own token: Stage 3d re-review
-    # Required Fix 4's own rollback has nothing to find otherwise. That
-    # was exactly this closure's own gap, caught only because a test
-    # built its own separate closure that happened to stamp the token by
-    # hand (`test_body_py_never_constructs_pending_effector_write_
-    # directly` now pins this).
+    # `crew_runner.last_t_sim` is `None` only before the poll loop's first
+    # successful poll -- a request that arrives that early (the REPL
+    # thread, in principle, before telemetry exists) degrades to the same
+    # generic `reason=None` every other precondition-not-yet-met failure
+    # uses, rather than inventing a new reason for an edge no shipped rule
+    # can reach.
+    # Queues via `crew_console.queue_effector_write` -- never by building
+    # the queued-write dataclass here directly -- so the entry lands in the
+    # in-flight dispatch's own buffer and is committed or discarded with it
+    # (`test_body_py_never_constructs_pending_effector_write_directly` pins
+    # this).
     _next_ad_hoc_request_id = itertools.count()
 
     def _request_effector_write(
@@ -9930,20 +9469,18 @@ def main() -> None:
         crew_console.queue_effector_write(request_id, name, value_name, says)
         return {"ok": True, "reason": None}
 
-    # `[[BL-17]]` (`plans/speech-rules/plan.md`) -- loaded/pushed once
-    # here, after `crew_console` exists (the action registry's `Action
-    # Context` needs a live reference to close over, D5) but before the
-    # poll thread starts, so the first poll already has a real `enabled_
-    # rule_ids`/`rule_runner` rather than racing the loop's own first
-    # iteration. `action_file_error_pending`/`enabled_rule_ids` are set
-    # directly on `crew_console` here, not passed as constructor kwargs
+    # Loaded/pushed once here, after `crew_console` exists (the action
+    # registry's `ActionContext` needs a live reference to close over) but
+    # before the poll thread starts, so the first poll already has a real
+    # `enabled_rule_ids`/`rule_runner` rather than racing the loop's own
+    # first iteration. `action_file_error_pending`/`enabled_rule_ids` are
+    # set directly on `crew_console` here, not passed as constructor kwargs
     # above, for exactly this ordering reason.
-    # `plans/lua-trigger-rules/plan.md` Stage 3 -- `t.row`'s registry
-    # check and `effector.execute(t)`'s hand-off, built here beside
-    # `_request_effector_write` for the same reason (the registry lives
-    # here; `rules.*` never imports the engine). The table is queued
-    # through `crew_console` (buffer-then-commit), not enqueued here, so
-    # only the poll thread touches `effector_state`.
+    # `t.row`'s registry check and `effector.execute(t)`'s hand-off, built
+    # here beside `_request_effector_write` for the same reason (the
+    # registry lives here; `rules.*` never imports the engine). The table is
+    # queued through `crew_console` (buffer-then-commit), not enqueued here,
+    # so only the poll thread touches `effector_state`.
     def _validate_effector_row(name: str, value_name: str) -> str | None:
         effector_def = effector_registry_entries.get(name)
         if effector_def is None:
@@ -10024,7 +9561,7 @@ def main() -> None:
             args.poll_interval_s,
             stop_event,
             audio_adapter_client,
-            True,  # speech_input_enabled -- BL-B96: always on
+            True,  # speech_input_enabled -- always on
             args.detection_trace,
             args.eyesight_view,
             args.eyesight_view_radius_m,
@@ -10049,9 +9586,9 @@ def main() -> None:
         ),
         daemon=True,
     )
-    # `plans/waypoints/plan.md` Stage 1 -- MI's Send writes the waypoint
-    # list here. Opened before the poll thread so a bind failure stops
-    # start-up with its own error rather than leaving a half-started crew.
+    # MI's Send writes the waypoint list here. Opened before the poll thread
+    # so a bind failure stops start-up with its own error rather than
+    # leaving a half-started crew.
     if args.waypoint_api_host is not None:
         WaypointApiServer(
             crew_runner.waypoints,

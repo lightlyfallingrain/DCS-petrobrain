@@ -1,5 +1,5 @@
 """World-model-specific coordinate checks: `dcs_to_wgs84` (the `dcs_coords`
-library, Stage 1 of `plans/hq-chart-layers/plan.md`) against the real-world
+library) against the real-world
 ARP control points this subproject's many other tests also share
 (`control_points.py`). The transform's own behaviour (round-trip, unknown
 theatre, beacon self-consistency, live `coord.LOtoLL` points) moved to

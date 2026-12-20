@@ -1,5 +1,5 @@
 """Tests for `belief.sight_head` -- `[[BL-B80]]`'s simulated 9K113 sight
-head (`plans/9k113-sight-pointing/plan.md`, re-plan v2, Stages 3/3b).
+head.
 
 Covers the mode transitions (`off`/`caged`/`free`), world-direction hold
 through a turn, per-axis rate limits, gimbal clamping, the "Aim source"
@@ -72,8 +72,7 @@ def _contact_seen(
         relative_direction=RelativeDirection(
             forward_m=forward_m, right_m=right_m, up_m=up_m
         ),
-        # `[[BL-B67]]` Stage 2 -- `None` (the default) is every
-        # pre-existing caller's unchanged behaviour.
+        # `[[BL-B67]]` -- `None` (the default) leaves aiming unchanged.
         aim_unit_direction=aim_unit_direction,
     )
     return Contact.from_percept(contact_id, percept)
@@ -273,9 +272,9 @@ def test_seen_row_selected_when_look_matches_last_sight_look() -> None:
 
 
 def test_single_unit_prefers_aim_unit_direction_over_the_centroid() -> None:
-    """`[[BL-B67]]` Stage 2, "Single unit, never a cluster" --
-    `single_unit=True` steers the sight at `aim_unit_direction` rather
-    than `relative_direction`, when both are set and differ."""
+    """`[[BL-B67]]`, "Single unit, never a cluster" -- `single_unit=True`
+    steers the sight at `aim_unit_direction` rather than
+    `relative_direction`, when both are set and differ."""
     contact = _contact_seen(
         t_sim=5.0,
         forward_m=1000.0,

@@ -1,5 +1,4 @@
-"""Whose side a contact is on -- `plans/bl-b12-iff/plan.md` Stage 5 (BL-B12).
-DCS World video game add-on; friend and foe are simulated mission units,
+"""Whose side a contact is on. DCS World video game add-on; friend and foe are simulated mission units,
 nothing here touches real hardware.
 
 **Inferred, never read from DCS.** Every cue is something Petrovich holds:
@@ -13,43 +12,36 @@ are state params (`_cue_*`, pure queries over belief); the order they are
 weighed in -- the "when" -- is `evaluate_iff`, in one place; speech is a
 separate action (`belief.speech`). Nothing here speaks or decides when to.
 
-Cue order, strongest first (user, explore round 1, Q5/Q6, U8):
+Cue order, strongest first (user's rules):
 
 1. firing at us -> enemy;
 2. inside a known enemy location -> enemy;
 3. inside a briefed friendly circle -> friendly, unless an enemy cue
    (an enemy-only class, or movement deeper into the friendly area) says
-   otherwise -> "suspected enemy, friendly position" (Q5);
+   otherwise -> "suspected enemy, friendly position";
 4. a class only one side fields -> that side;
 5. armour near the front moving deeper into one area -> "suspected": into
    the friendly area, suspected enemy; into the enemy area, suspected
-   friendly (U8);
-6. otherwise no verdict -- the area alone is not a verdict (round 2, C).
+   friendly;
+6. otherwise no verdict -- the area alone is not a verdict.
 
 A group whose members' verdicts disagree, or that straddles a border, gets
-no verdict (Q2): *"a contact that may hold both sides gets the area only"*.
+no verdict: a contact that may hold both sides gets the area only.
 
-**Perceived and held** (Amendment 3; user, round 10: *"Petrovich needs to
-*look at* a unit to IFF it"*). A contact is judged only when a new percept
-of it arrives (`judge_seen`), and the result is held until the next one.
+**Perceived and held**: Petrovich must *look at* a unit to IFF it (user's
+rule). A contact is judged only when a new percept of it arrives
+(`judge_seen`), and the result is held until the next one.
 
 **Hostile** is a flag on an enemy verdict, not a fourth verdict: perceived
 firing only -- at us, or seen firing by a unit already believed enemy
-(round 10, 2: *"`enemy` is "passive" enemy unit. `hostile` is enemy
-actively shooting at us or other friendly units"*). It sticks for the
-contact's life and is never spoken (round 11, 3: *"firing report only"*).
-"At friendlies" and "tracking us" are not observable yet (`[[BL-B165]]`);
-fighters wait for an aircraft class (`[[BL-B163]]`). Its changes are never
-announced (Q4: *"say nothing on enemy/hostile transitions"*).
+(`enemy` is a passive enemy unit; `hostile` is an enemy actively shooting
+at us or other friendly units). It sticks for the contact's life and is
+never spoken (the firing report says it). "At friendlies" and "tracking
+us" are not observable yet (`[[BL-B165]]`); fighters wait for an aircraft
+class (`[[BL-B163]]`). Enemy/hostile changes are never announced.
 
-Superseded by the above (2026-12-16, rounds 10-11), kept for the record:
-round 1, Q3 defined hostile as *"something that is an active danger, not
-just enemy unit. Air defense within range, fighters, ground units firing at
-us/friendly"*; Stage 7 built "air defence within reach of ownship now" from
-it, and Amendment 3 removed that cue.
-
-"Unknown" is never a value (round 1, Q2): `None` means no verdict, and
-nothing is said about it.
+"Unknown" is never a value: `None` means no verdict, and nothing is said
+about it.
 """
 
 from __future__ import annotations
@@ -77,9 +69,9 @@ Strength = Literal["plain", "suspected"]
 
 #: How close to a briefed friendly ground position a contact must be for
 #: Petrovich to call it friendly, in metres -- larger risks calling an enemy
-#: next to a friendly position friendly, the costly mistake. User,
-#: 2026-12-16 (U4): the 1 km circle the pilot is shown on the map
-#: (mission-interpreter `ALLIED_GROUND_RADIUS_M`).
+#: next to a friendly position friendly, the costly mistake. User's choice:
+#: the 1 km circle the pilot is shown on the map (mission-interpreter
+#: `ALLIED_GROUND_RADIUS_M`).
 IFF_BRIEFED_POSITION_MATCH_M: float = tuning.real(
     "belief.iff.IFF_BRIEFED_POSITION_MATCH_M",
     1000.0,
@@ -89,9 +81,8 @@ IFF_BRIEFED_POSITION_MATCH_M: float = tuning.real(
 )
 
 #: How near the front a moving armoured group must be for its direction to
-#: hint at its side -- farther than this its movement says nothing. User,
-#: round 1: *"near frontline: which way units are facing/moving"*; 10 km is
-#: a stated first cut.
+#: hint at its side -- farther than this its movement says nothing (user's
+#: rule: near the front, which way units move); 10 km is a stated first cut.
 IFF_MOVEMENT_FRONT_BAND_M: float = tuning.real(
     "belief.iff.IFF_MOVEMENT_FRONT_BAND_M",
     10_000.0,
@@ -146,11 +137,11 @@ class IffBelief:
     #: An enemy seen firing (module docstring, "Hostile"); only ever `True`
     #: with `verdict == "enemy"`.
     hostile: bool = False
-    #: Stage 8: the pilot set this side by voice; it stands until the pilot
-    #: changes it (Q3).
+    #: The pilot set this side by voice; it stands until the pilot
+    #: changes it.
     pilot_set: bool = False
-    #: Stage 8: what Petrovich's own cues say when they disagree with the
-    #: pilot's side -- spoken once, the verdict unchanged (Q3).
+    #: What Petrovich's own cues say when they disagree with the
+    #: pilot's side -- spoken once, the verdict unchanged.
     contradicted_by: Verdict | None = None
 
 
@@ -306,8 +297,8 @@ def _evaluate_side(
         return IffBelief("enemy", "plain", "known_enemy_location")
     type_side = _cue_type(context, contact)
     # The movement cue is a property of the group, so it is worked out
-    # once per group per evaluation (the border search is the costly part,
-    # `plans/bl-b12-iff/performance.md`); armour only, as `_cue_movement`.
+    # once per group per evaluation (the border search is the costly
+    # part); armour only, as `_cue_movement`.
     movement: Side | None
     if group is None or _op_class(contact) != _ARMOURED:
         movement = None
@@ -338,7 +329,7 @@ def _judge(
     held: IffBelief | None,
     believed_enemy: Strength | None,
 ) -> IffBelief | None:
-    """One look at `contact` (Amendment 3, "When a contact is seen"):
+    """One look at `contact`:
     firing at us -> enemy, hostile; a held hostile is kept; seen firing
     makes a believed enemy hostile -- believed by its own cues, its held
     verdict, or its group (`believed_enemy`, the strength the pilot last
@@ -366,8 +357,7 @@ def judge_seen(
     judged_at: dict[str, float],
     believed_enemy: Mapping[str, Strength] | None = None,
 ) -> None:
-    """Amendment 3 (user, round 10: *"Petrovich needs to *look at* a unit
-    to IFF it"*): judges only the contacts with a percept newer than their
+    """Petrovich must *look at* a unit to IFF it: judges only the contacts with a percept newer than their
     last judgement, and holds the result (a judged "no verdict" too) in
     `held`. A contact not seen since keeps what was held -- a cue that
     changes while he is not looking (an area revision, a unit driving
@@ -395,7 +385,7 @@ def judge_seen(
 
 
 def _with_pilot(own: IffBelief | None, pilot_side: str | None) -> IffBelief | None:
-    """Stage 8: the pilot's side wins (Q3, U17); Petrovich's own differing
+    """The pilot's side wins (user's rule); Petrovich's own differing
     verdict stays underneath as `contradicted_by` (spoken once). Hostile
     shows only under a pilot "enemy"."""
     if pilot_side not in ("friendly", "enemy", "neutral"):
@@ -435,11 +425,11 @@ def evaluate_iff(
     the group's (they belong together), and the strongest member belief
     stands for all; two members with *different* verdicts, or a group
     whose members lie on different sides of a border, give the whole
-    group no verdict (Q2). One hostile member makes an enemy group
+    group no verdict. One hostile member makes an enemy group
     hostile. A mate takes the group's verdict, never another member's
     pilot mark or contradiction.
 
-    `pilot_set` (Stage 8) is the side the pilot gave by voice, by contact
+    `pilot_set` is the side the pilot gave by voice, by contact
     id: it is that contact's verdict whatever its cues or its group say."""
     by_id = {c.id: c for c in contacts}
     group_of: dict[str, Group] = {}
@@ -458,8 +448,8 @@ def evaluate_iff(
     result: dict[str, IffBelief] = {}
     # A group's verdict is the same for every member that is not pilot-set,
     # so it is worked out once per group (its border test is one point-in-
-    # shapes test per member; per member per member it was the poll's
-    # largest IFF cost -- performance.md, Amendment 3 re-run).
+    # shapes test per member; per member per member it would be the
+    # poll's largest IFF cost).
     # Keyed on the object, not `Group.id`: callers' groups need not have
     # distinct ids (the tests' `_group` names every group "G1").
     group_verdict: dict[int, IffBelief | None] = {}

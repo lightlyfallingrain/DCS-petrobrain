@@ -1,8 +1,7 @@
-"""`[[BL-B169]]` Stage 2 -- a `look <where>` queued behind "need observ,
-confirm" waits for the gyros to align before sweeping (U1, plan D3), lapses
-with "unable, guidance unit not ready." after `POINT_READY_TIMEOUT_S` (D4), and is
-dropped silently by a superseding command, the pilot's "observ off" or an
-attack run (D5).
+"""A `look <where>` queued behind "need observ, confirm" waits for the gyros
+to align before sweeping, lapses with "unable, guidance unit not ready."
+after `POINT_READY_TIMEOUT_S`, and is dropped silently by a superseding
+command, the pilot's "observ off" or an attack run.
 
 Video game add-on context: Petrobrain is a hobby add-on for the DCS World
 flight-simulation video game; the 9K113 is a simulated sight.

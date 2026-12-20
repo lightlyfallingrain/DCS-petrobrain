@@ -1,7 +1,6 @@
 """Vendored Lua table parse/serialize subpackage from pydcs (LGPL-3.0).
 
-See `plans/mission-interpreter/plan.md` Decision 1: mission-interpreter needs
-a DCS-`.miz`-Lua-table parser but not the rest of pydcs (its generated
+mission-interpreter needs a DCS-`.miz`-Lua-table parser but not the rest of pydcs (its generated
 `weapons_data.py`/`countries.py` catalogs are ~1.7MB combined and unneeded --
 Mission Interpreter's own semantic layer is bespoke). `dcs/lua/parse.py` and
 `dcs/lua/serialize.py` have no imports beyond `typing`, so they vendor
@@ -24,8 +23,8 @@ unless the fix is trivial and DCS-specific enough that upstreaming doesn't
 make sense.
 
 Public API: `loads(tablestr, ...)` (parse.py) and `dumps(value, ...)`
-(serialize.py) -- only `loads` is used by `mission-interpreter/src/miz/`
-today; `dumps` is exported for completeness (round-tripping is not this
+(serialize.py) -- only `loads` is used by `mission-interpreter/src/miz/`;
+`dumps` is exported for completeness (round-tripping is not this
 subproject's job) since both come from the same subpackage.
 """
 

@@ -49,8 +49,8 @@ def running_server(tmp_path: Path) -> Iterator[RasterChartViewerServer]:
 
 def _write_syria_32m_fit(fits_dir: Path) -> None:
     """A synthetic fit, 1 chart px per DCS metre over a 100 km box --
-    plan Stage 3 tests against a synthetic `ChartFit`, never waiting on
-    the real one (Stage 2, not yet built)."""
+    the server is tested against a synthetic `ChartFit`, never a real
+    one."""
     fits_dir.mkdir(parents=True, exist_ok=True)
     (fits_dir / "Syria-32m.json").write_text(
         json.dumps(
@@ -85,7 +85,7 @@ def _write_syria_32m_fit(fits_dir: Path) -> None:
 @pytest.fixture
 def hq_server(tmp_path: Path) -> Iterator[RasterChartViewerServer]:
     """Like `running_server`, plus a fitted `Syria`/`32m` so the HQ
-    chart layers routes (plan Stage 3) answer instead of 409. Also
+    chart layers routes answer instead of 409. Also
     discovers a second, genuinely known tier (`16m`, no fit loaded for
     it) so a `PUT /api/v1/fits` test can exercise a real terrain/tier
     mismatch between two *known* tiers, distinct from an unknown-tier
@@ -147,8 +147,8 @@ def _request(
     raw_body: bytes | None = None,
     headers: dict[str, str] | None = None,
 ) -> tuple[int, dict[str, Any]]:
-    """A JSON POST/DELETE helper for the HQ chart layers routes (plan
-    Stage 3). `raw_body`/`headers` let a test send a malformed body or
+    """A JSON POST/DELETE helper for the HQ chart layers routes.
+    `raw_body`/`headers` let a test send a malformed body or
     a bad `Content-Length` directly, bypassing `json.dumps`."""
     url = f"http://127.0.0.1:{server.port}{path}"
     if raw_body is not None:
@@ -280,12 +280,11 @@ def test_unknown_path_returns_404(running_server: RasterChartViewerServer) -> No
     assert status == 404
 
 
-# --- HQ chart layers (plan Stage 3/4) -------------------------------------
+# --- HQ chart layers ---------------------------------------------------------
 
 #: Mission short key used by every HQ-sheet test below -- any
-#: 12-lowercase-hex string is valid (RC-5: sheets are now keyed by
-#: mission, not terrain; `terrain` moves into the create request's
-#: own body, plan "Affected Modules", `server.py`).
+#: 12-lowercase-hex string is valid (sheets are keyed by mission, not
+#: terrain; `terrain` is in the create request's own body).
 _KEY = "aaaaaaaaaaaa"
 
 
@@ -678,7 +677,7 @@ def test_persistence_across_server_restart(tmp_path: Path) -> None:
 def test_create_sheet_second_create_ignores_a_different_terrain_field(
     hq_server: RasterChartViewerServer,
 ) -> None:
-    """RC-5 Decision: a mission is always exactly one terrain, set the
+    """A mission is always exactly one terrain, set the
     first time a sheet is created for that key -- a later create
     request naming a different (even unknown) terrain still succeeds
     and uses the store's own, already-fixed terrain/fit."""
@@ -700,8 +699,7 @@ def test_create_sheet_second_create_ignores_a_different_terrain_field(
 
 
 def test_list_sheets_invalid_key_is_400(hq_server: RasterChartViewerServer) -> None:
-    """Optional refinement, RC-5 review round 1: parity with the
-    already-tested mission-layers routes' own malformed-key check --
+    """Parity with the mission-layers routes' own malformed-key check --
     `_handle_list_sheets` runs the same `is_valid_mission_key` guard."""
     status, _body = _get_json(hq_server, "/api/v1/missions/not-hex/sheets")
     assert status == 400
@@ -719,7 +717,7 @@ def test_create_sheet_invalid_key_is_400(hq_server: RasterChartViewerServer) -> 
     assert status == 400
 
 
-# --- Kneeboard sync: mission chart layers (plan Stage 2) -------------------
+# --- Kneeboard sync: mission chart layers ------------------------------------
 
 _LAYERS_KEY = "bbbbbbbbbbbb"
 
@@ -904,7 +902,7 @@ def test_mission_layers_persist_across_server_restart(tmp_path: Path) -> None:
         thread2.join(timeout=5)
 
 
-# --- the runtime fit itself (Stage 2.5, U20): `PUT /api/v1/fits/<t>/<tier>` --
+# --- the runtime fit itself: `PUT /api/v1/fits/<t>/<tier>` -------------------
 
 
 def _fit_body(**overrides: Any) -> dict[str, Any]:
@@ -956,7 +954,7 @@ def test_put_fit_gate_not_passed_is_409_and_not_written(
     # own naming, same as every committed fit). A refused PUT must leave
     # it untouched and add no other file. One name for both, rather than
     # a lowercase fixture name, keeps the check meaningful on
-    # case-insensitive filesystems (macOS, Windows), RC-B15.
+    # case-insensitive filesystems (macOS, Windows).
     status, body = _request(
         hq_server,
         "PUT",
@@ -1005,9 +1003,8 @@ def test_put_fit_unknown_tier_is_404(
     hq_server: RasterChartViewerServer, tmp_path: Path
 ) -> None:
     """A `tier` that is not one of Syria's discovered tiers (`16m`,
-    `32m`) must 404 before anything is written -- `review-stage2-4-6.md`'s
-    required fix: the old code only checked `terrain`, so this alone
-    used to reach `parse_fit`/the gate check/the write."""
+    `32m`) must 404 before anything is written -- checking `terrain`
+    alone would let this reach `parse_fit`/the gate check/the write."""
     status, _body = _request(
         hq_server,
         "PUT",
@@ -1022,7 +1019,7 @@ def test_put_fit_backslash_traversal_tier_raw_is_404(
     hq_server: RasterChartViewerServer, tmp_path: Path
 ) -> None:
     """A literal Windows backslash in the URL's `tier` segment -- the
-    path-traversal primitive `review-stage2-4-6.md` found, since
+    path-traversal primitive, since
     `_API_FITS_RE`'s `[^/]+` excludes `/` but not `\\`, and
     `_write_json_atomic` would `mkdir(parents=True)` along whatever
     `fits_dir / f"{terrain}-{tier}.json"` resolves to. Confirmed to
@@ -1072,8 +1069,7 @@ def test_put_fit_nan_accept_median_m_is_400(
     threshold with a bare `>` (`_handle_put_fit`); `nan > threshold` is
     `False`, so a NaN here must never reach that comparison looking like
     a passing value. `chartfit.parse_fit`'s own `_is_finite_number`
-    check is what actually closes this -- already in place, not part of
-    this batch's fix -- and `_read_json_body`'s `_reject_json_constants`
+    check is what actually closes this -- and `_read_json_body`'s `_reject_json_constants`
     closes it a layer earlier still, before `parse_fit` ever runs."""
     status, _body = _request(
         hq_server,

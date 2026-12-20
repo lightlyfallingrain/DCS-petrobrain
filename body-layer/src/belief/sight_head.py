@@ -1,17 +1,16 @@
-"""`SightHead` -- Petrovich's **simulated** 9K113 sight (`[[BL-B80]]`,
-`plans/9k113-sight-pointing/plan.md`, re-plan v2). Gyro world-stabilised,
+"""`SightHead` -- Petrovich's **simulated** 9K113 sight. Gyro world-stabilised,
 gimbal-limited, slew-rate-limited -- this **is** his sight for perception;
 the real DCS sight is a best-effort slave of it (`Export.lua`'s
 `run_sight_servo`, outside this process entirely).
 
-**One construction site besides the runner's `default_factory`**, the
-same `MissionMemory.append` precedent `plan.md`'s "Co-moving Fields" names
--- `advance_sight_head` is the only function that builds a new `SightHead`
+**One construction site besides the runner's `default_factory`** (the
+`MissionMemory.append` precedent) -- `advance_sight_head` is the only
+function that builds a new `SightHead`
 other than the zero-argument default. Frozen and replaced, never mutated,
 same replay-determinism reasoning `OpticState` already follows.
 
 **`select_sight_goal` is `seen_world_direction`'s one caller** (fence F3,
-`test_sight_head.py`) -- the "Aim source" rule from the plan: while
+`test_sight_head.py`) -- the aim-source rule: while
 Petrovich has the target resolved in the sight, the sight aims at the
 target's own true direction (through the already-sanctioned ownship-
 relative channel), not at belief's imprecise world location."""
@@ -63,11 +62,11 @@ SLEW_EL_DPS: float = tuning.real(
 #: How long the sight keeps tracking the last *seen* direction after the
 #: target drops out of the glass (left the FOV, LOS blocked, a binocular/
 #: unaided poll, hands busy) before falling back to belief's own desired
-#: direction -- the plan's "Aim source" selection rule, `held` row. A
+#: direction -- the aim-source rule's `held` row. A
 #: different value changes how long Petrovich keeps the mark on a
 #: momentarily-obscured target before it jumps back to belief's coarser
 #: estimate, so this is tunable. Not yet flown -- an agreed guess pending
-#: Flight B's masking rows.
+#: a masking flight.
 SEEN_AIM_HOLD_S: float = tuning.real(
     "belief.sight_head.SEEN_AIM_HOLD_S",
     3.0,
@@ -77,8 +76,7 @@ SEEN_AIM_HOLD_S: float = tuning.real(
 )
 
 #: Gimbal limits are **not** new constants here -- read from `SIGHT_WIDE_
-#: OPTIC.regard_*` (one source of truth, the plan's own Affected Files
-#: note), not re-declared.
+#: OPTIC.regard_*` (one source of truth), not re-declared.
 _GIMBAL_AZ_HALF_DEG = SIGHT_WIDE_OPTIC.regard_azimuth_half_deg
 _GIMBAL_EL_UP_DEG = SIGHT_WIDE_OPTIC.regard_elevation_up_deg
 _GIMBAL_EL_DOWN_DEG = SIGHT_WIDE_OPTIC.regard_elevation_down_deg
@@ -93,8 +91,8 @@ AimSource = Literal["seen", "held", "belief"]
 @dataclass(frozen=True, slots=True)
 class SightHead:
     """The simulated head's own state, carried across polls by the
-    runner. See the plan's "Design detail" section for the full
-    transition table (`off`/`caged`/`free`, the 886/898 lamps).
+    runner. Modes `off`/`caged`/`free` follow the 886/898 lamps (see
+    `advance_sight_head`).
 
     `world_az_true_deg`/`world_el_deg` are the head's **current** body
     direction expressed in the world frame -- `None` unless `mode is
@@ -102,8 +100,7 @@ class SightHead:
     `Export.lua`'s `sight_target` op (the wire's own goal/rate pair).
 
     *Seen aim* fields (`aim_source`, `seen_contact_id`, `last_seen_*`) are
-    `select_sight_goal`'s own bookkeeping -- see the plan's "Aim source"
-    Co-moving Fields rows."""
+    `select_sight_goal`'s own bookkeeping; they change together."""
 
     mode: SightHeadMode = "off"
     world_az_true_deg: float | None = None
@@ -125,7 +122,7 @@ class SightHead:
 def _clamp_gimbal(az_deg: float, el_deg: float) -> tuple[float, float]:
     """Clamps a body-relative direction into the sight's field of regard
     -- "a held direction that leaves the gimbal envelope is dragged at the
-    stop, as the real head is" (plan's "Simulated head" paragraph)."""
+    stop, as the real head is"."""
     assert _GIMBAL_AZ_HALF_DEG is not None
     assert _GIMBAL_EL_UP_DEG is not None
     assert _GIMBAL_EL_DOWN_DEG is not None
@@ -205,26 +202,26 @@ def select_sight_goal(
     now_sim: float,
     single_unit: bool = False,
 ) -> tuple[AimSource, float, float, float, float, str | None, float | None]:
-    """The plan's "Aim source" selection rule, per poll. `look_contact` is
+    """The aim-source selection rule, per poll. `look_contact` is
     the contact belief's `decide_optic` chose to look at this poll (`None`
     when idle/searching); `desired_world_*` is belief's own desired world
-    direction/rate for that choice (today's design, used for the
-    `belief` row and as `held`'s own fallback when nothing was ever seen).
+    direction/rate for that choice (used for the `belief` row and as
+    `held`'s own fallback when nothing was ever seen).
 
-    `single_unit` (`[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md` Stage 2,
-    "Single unit, never a cluster") is passed straight through to
+    `single_unit` (`[[BL-B67]]`: single unit, never a cluster) is passed
+    straight through to
     `seen_world_direction`'s own keyword of the same name -- an ATGM run
     needs the one member nearest the gaze centre, not the cluster
     centroid an ordinary sight look is content with. `False` (the
-    default) is every pre-existing caller's unchanged behaviour.
+    default) is the ordinary sight look.
 
     Returns `(aim_source, goal_az_deg, goal_el_deg, rate_az_deg_s,
     rate_el_deg_s, seen_contact_id, last_seen_t_look)` -- the caller
     (`advance_sight_head`) folds these into the next `SightHead`.
 
     **`seen_world_direction` is called here, and only here**, under
-    `belief/` (fence F2/F3, `test_sight_head.py`) -- the plan's "no new
-    exception module" preference: this is the second consumer of the
+    `belief/` (fence F2/F3, `test_sight_head.py`) -- no new exception
+    module: this is the second consumer of the
     already-sanctioned ownship-relative perception channel, reached
     through `attack_run.py`'s existing fenced reader."""
     seen: SeenDirection | None = None
@@ -267,7 +264,7 @@ def select_sight_goal(
 
     # `held` row: was `seen`, now isn't, but the hold window has not
     # expired -- keep tracking the last seen goal/rate unchanged. "Not
-    # refreshed from belief" (plan): `last_seen_*` fields pass through as
+    # refreshed from belief": `last_seen_*` fields pass through as
     # they were.
     if (
         head.aim_source in ("seen", "held")
@@ -288,9 +285,8 @@ def select_sight_goal(
         )
 
     # `belief` row: no look, the look contact changed, the hold expired,
-    # or never seen -- today's design. `seen_contact_id`/`last_seen_*` are
-    # cleared, per the plan's Co-moving Fields table ("a re-alignment
-    # never resumes an old seen track").
+    # or never seen. `seen_contact_id`/`last_seen_*` are cleared together
+    # (a re-alignment never resumes an old seen track).
     return (
         "belief",
         desired_world_az_deg if desired_world_az_deg is not None else 0.0,
@@ -317,8 +313,7 @@ def advance_sight_head(
     last_sight_look_sim: float | None = None,
     single_unit: bool = False,
 ) -> SightHead:
-    """Advances the simulated head one poll -- the plan's "Simulated
-    head" design-detail paragraph, mode-by-mode:
+    """Advances the simulated head one poll, mode-by-mode:
 
     - `886` off (`observ_observed` false): `off`. Every direction/goal/
       rate `None`/zero; nothing sent.
@@ -334,13 +329,12 @@ def advance_sight_head(
     look (`OpticState.look_azimuth_deg`/`look_elevation_deg`), body-
     relative, or `None` when nothing sight-tier is desired this poll (a
     glance away, binocular, capped) -- in that case the head holds its
-    own current direction rather than snapping back (plan: "it holds, it
-    does not snap back").
+    own current direction rather than snapping back.
 
-    `single_unit` (`[[BL-B67]]` Stage 2) is `select_sight_goal`'s own
+    `single_unit` (`[[BL-B67]]`) is `select_sight_goal`'s own
     keyword of the same name, passed straight through -- `body.py`'s
     poll loop sets it from `runner.atgm_run_state is not None`. `False`
-    (the default) is every pre-existing caller's unchanged behaviour."""
+    (the default) is the ordinary sight look."""
     if not observ_observed:
         return SightHead()
 
@@ -431,9 +425,8 @@ def advance_sight_head(
 
     # `last_seen_*` fields: updated on `seen`, held unchanged on `held`
     # (`select_sight_goal` already returned the unchanged `seen_contact_
-    # id`/`last_seen_t_look` for that row), cleared on `belief` -- the
-    # plan's Co-moving Fields table, "a re-alignment never resumes an old
-    # seen track".
+    # id`/`last_seen_t_look` for that row), cleared on `belief` -- a
+    # re-alignment never resumes an old seen track.
     last_seen_goal_az: float | None
     last_seen_goal_el: float | None
     if aim_source == "seen":

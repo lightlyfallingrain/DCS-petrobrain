@@ -1,10 +1,10 @@
-"""Tests for `belief.speech_worker.SpeechWorker` (`[[BL-B106]]`,
-`plans/async-speech/plan.md`). Exercises the class directly against a
-fake `SpeechClient` double (and, for the non-blocking-enqueue test, a
-real `AudioAdapterClient` against a genuinely wedged socket) -- never
-through `CrewConsole`, which has its own tests in `test_crew_console.py`
-for the wiring (worker-vs-fallback split, `drain_speech_results`,
-`reset_for_new_mission`/`stop_talking` routing)."""
+"""Tests for `belief.speech_worker.SpeechWorker`. Exercises the class
+directly against a fake `SpeechClient` double (and, for the
+non-blocking-enqueue test, a real `AudioAdapterClient` against a genuinely
+wedged socket) -- never through `CrewConsole`, which has its own tests in
+`test_crew_console.py` for the wiring (worker-vs-fallback split,
+`drain_speech_results`, `reset_for_new_mission`/`stop_talking`
+routing)."""
 
 from __future__ import annotations
 
@@ -180,7 +180,7 @@ def test_drain_results_records_a_failed_push_too() -> None:
     assert results[0].push_duration_s is not None
 
 
-# -- overflow (mirrors BL-B87's one-time-warned shape) -------------------
+# -- overflow (one-time-warned) --------------------------------------------------
 
 
 def test_overflow_drops_oldest_with_exactly_one_warning(
@@ -292,12 +292,11 @@ def test_close_joins_the_worker_thread_cleanly() -> None:
 
 
 def test_reporter_is_told_about_push_failure_and_success() -> None:
-    """The connection-reporter calls `_print` used to make directly
-    (BL-B96 Stage 4) now happen on the worker thread instead -- see
+    """The connection-reporter calls happen on the worker thread -- see
     `_process`'s own call sites. By the time a result is drained, the
-    reporter transition it caused has already happened on the same
-    thread (sequential within `_process`), so draining is a safe
-    synchronization point for this assertion."""
+    reporter transition it caused has already happened on the same thread
+    (sequential within `_process`), so draining is a safe synchronization
+    point for this assertion."""
     client = _FakeSpeechClient(fail_on=frozenset({"bad"}))
     reporter = ConnectionReporter(logging.getLogger("test"), label="test")
     worker = SpeechWorker(client, reporter=reporter)
@@ -397,19 +396,17 @@ def test_enqueue_never_blocks_caller_even_with_a_wedged_client() -> None:
 def test_interrupt_wall_time_is_bounded_well_under_push_speechs_timeout_against_a_wedged_client() -> (
     None
 ):
-    """`[[BL-B106]]` performance-review NOW finding
-    (`plans/async-speech/performance-review.md`): `interrupt()` calls
-    `client.stop()` synchronously, on whichever thread calls it
-    (`SpeechWorker.interrupt`'s own docstring) -- reached from the poll
-    thread itself via `stop_talking`/mission-restart detection, not just
-    from a background worker. Before the fix, `stop()` shared `push_
-    speech`'s 5.0s `_DEFAULT_TIMEOUT_S`, so a wedged (not merely down)
-    audio-adapter stalled the poll thread for the full 5s on `interrupt()`.
-    `AudioAdapterClient.stop_timeout_s` now bounds `/stop` separately and
-    short -- this measures `interrupt()`'s real wall time against the
-    same genuinely-wedged-socket technique as the enqueue test above, and
-    asserts it stays well under `push_speech`'s own 5.0s default, not
-    merely under some arbitrary larger number."""
+    """`interrupt()` calls `client.stop()` synchronously, on whichever
+    thread calls it (`SpeechWorker.interrupt`'s own docstring) -- reached
+    from the poll thread itself via `stop_talking`/mission-restart
+    detection, not just from a background worker. If `stop()` shared
+    `push_speech`'s 5.0s `_DEFAULT_TIMEOUT_S`, a wedged (not merely down)
+    audio-adapter would stall the poll thread for the full 5s on
+    `interrupt()`. `AudioAdapterClient.stop_timeout_s` bounds `/stop`
+    separately and short -- this measures `interrupt()`'s real wall time
+    against the same genuinely-wedged-socket technique as the enqueue
+    test above, and asserts it stays well under `push_speech`'s own 5.0s
+    default, not merely under some arbitrary larger number."""
     with _WedgedSpeechServer() as server:
         client = AudioAdapterClient(base_url=server.base_url)
         worker = SpeechWorker(client)
@@ -426,7 +423,7 @@ def test_interrupt_wall_time_is_bounded_well_under_push_speechs_timeout_against_
             worker.close()
 
 
-# -- PTT hold (`[[BL-B133]]`) -----------------------------------------------
+# -- PTT hold --------------------------------------------------------------------
 
 
 def test_routine_line_waits_for_ptt_release_then_speaks_in_order() -> None:
@@ -485,8 +482,8 @@ def test_radio_held_blocks_a_routine_line_same_as_intercom() -> None:
 
 def test_already_playing_line_is_not_interrupted_when_ptt_goes_down() -> None:
     """A line already *playing* when the trigger goes down plays to the
-    end (U1's "2 - let it play") -- the gate is only consulted before a
-    new item starts, never while `_process` is already running one."""
+    end (user's choice: "let it play") -- the gate is only consulted before
+    a new item starts, never while `_process` is already running one."""
     blocker = threading.Event()
     client = _FakeSpeechClient(blocker=blocker)
     gate = _FakePttGate(held=False)
@@ -527,23 +524,20 @@ def test_held_routine_line_is_dropped_by_an_urgent_arrival_while_waiting() -> No
 
 
 def test_interrupt_racing_between_dequeue_and_wait_start_is_not_lost() -> None:
-    """Required Fix 2 (`plans/bl-b133-ptt-speech-hold/review.md`): an
-    `interrupt()` landing in the narrow window between `_run` dequeuing a
-    routine item and `_wait_for_ptt_release` actually starting to wait
-    must not be silently lost -- the bug the review confirmed directly:
-    a bare `Event` cleared unconditionally at the top of `_wait_for_ptt_
-    release` discarded a `set()` that raced in just before it, leaving
-    the wait blocked on `is_held()` alone until the trigger physically
-    released.
+    """An `interrupt()` landing in the narrow window between `_run`
+    dequeuing a routine item and `_wait_for_ptt_release` actually starting
+    to wait must not be silently lost: a bare `Event` cleared
+    unconditionally at the top of `_wait_for_ptt_release` would discard a
+    `set()` that raced in just before it, leaving the wait blocked on
+    `is_held()` alone until the trigger physically released.
 
     Deterministic repro of exactly that window, no real threading/timing
     involved: `_gate_wait_active` is set the same way `_run` sets it
     immediately after dequeuing an item meant to wait on the gate, then
     `interrupt()` is called -- simulating an urgent arrival landing in
-    that exact gap -- *before* `_wait_for_ptt_release` is ever entered.
-    On the pre-fix code this would block until the gate released (the
-    review's own repro: still blocked a full second later); with the fix
-    it returns `False` immediately."""
+    that exact gap -- *before* `_wait_for_ptt_release` is ever entered. The
+    wait must return `False` immediately, not block until the gate
+    releases."""
     client = _FakeSpeechClient()
     gate = _FakePttGate(held=True)
     worker = SpeechWorker(client, ptt_gate=gate)
@@ -557,14 +551,14 @@ def test_interrupt_racing_between_dequeue_and_wait_start_is_not_lost() -> None:
 
 
 def test_an_earlier_supersession_does_not_leak_into_a_later_waits_abort() -> None:
-    """The fix must not reopen the bug its own docstring names: once an
-    earlier routine item has actually been superseded (`_gate_wait_
-    superseded` left `True` after that wait returns `False`), an urgent
-    item's own processing never clears it back (`bypass_gate` skips the
-    gate branch entirely) -- `_run` resetting `_gate_wait_superseded =
-    False` fresh at the *start* of every new gated item (not just after
-    a fresh `interrupt()`) is what keeps that stale `True` from wrongly
-    aborting a later, unrelated routine line's wait."""
+    """Once an earlier routine item has actually been superseded
+    (`_gate_wait_superseded` left `True` after that wait returns `False`),
+    an urgent item's own processing never clears it back (`bypass_gate`
+    skips the gate branch entirely) -- `_run` resetting
+    `_gate_wait_superseded = False` fresh at the *start* of every new
+    gated item (not just after a fresh `interrupt()`) is what keeps that
+    stale `True` from wrongly aborting a later, unrelated routine line's
+    wait."""
     client = _FakeSpeechClient()
     gate = _FakePttGate(held=True)
     worker = SpeechWorker(client, ptt_gate=gate)

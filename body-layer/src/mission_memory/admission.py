@@ -1,22 +1,21 @@
-"""The worth-remembering admission rules -- plan Decision 3.
+"""The worth-remembering admission rules.
 
-Imports `belief` (the one direction Decision 1 allows); reads a settled
-`ContactStore`; calls `store.MissionMemory.append` to write entries, never
-constructing `Entry` itself (`tests/test_mission_memory_store.py`'s
+Imports `belief` (the one allowed direction: mission memory depends on
+belief, never the reverse); reads a settled `ContactStore`; calls
+`store.MissionMemory.append` to write entries, never constructing `Entry`
+itself (`tests/test_mission_memory_store.py`'s
 `test_admission_and_marks_never_construct_entry_directly` enforces this).
-Holds every tuning constant Stage 2/3 introduce.
+Holds every admission tuning constant.
 
-**Stage 2 added the `group` and `air_defence` rules. Stage 3 adds
-`fired_on`** -- a `CONTACT_FIRING_SEEN` event is itself a belief-state
+**Rules here: `group`, `air_defence`, `fired_on`, and the lost-contact
+note** -- a `CONTACT_FIRING_SEEN` event is itself a belief-state
 transition `ContactStore.tick()` already materialises, so it belongs here
-alongside the other two rather than in `marks.py` (the commanded-mark
-path, which has no belief-state transition to react to at all -- a mark
-is synchronous on a pilot command, Decision 3's own `mark` row). `mark` is
-Stage 3's other addition, in `marks.py`. `attack_run` is deferred (plan's
-effort/value flag).
+rather than in `marks.py` (the commanded-mark path, which has no
+belief-state transition to react to at all -- a mark is synchronous on a
+pilot command). An `attack_run` entry is not written.
 
 **Writer is driven by belief-state transitions, not by percepts or
-callouts** (Decision 3): `step` is called once per poll, from
+callouts**: `step` is called once per poll, from
 `_mission_memory_step` in `body.py`, after `ContactStore.tick()` has
 settled this poll's belief and before any speech is drained.
 
@@ -61,19 +60,14 @@ from mission_memory.entries import (
 from mission_memory.store import MissionMemory
 from perception import object_model
 
-#: Decision 3's admission floor for the `group` rule: a contact's
-#: classification confidence must be held at or above this value before
-#: its first memory entry is written, at *whatever* identification level
-#: it has (`BL-B108` Stage 4 dropped the separate `CLASS`-specificity
-#: gate this comment used to also require -- user, 2026-10-31: "keep the
-#: confidence floor" while every group is kept regardless of level).
-#: **Reuse-before-declaring per the plan** -- searched for an existing
-#: "is this nameable yet" threshold on the describe/callout path
-#: (`grep -rn "confidence >=\|CONFIDENCE_FLOOR" src/belief/`, 2026-10-17)
-#: and found none: `classification.py`'s per-level confidences
-#: (`_DEFAULT_CONFIDENCE_BY_LEVEL`) are starting values for a fold, not a
-#: gate anything already checks before speaking or describing a class.
-#: So this is a new key, not a second copy of an existing one.
+#: The admission floor for the `group` rule: a contact's classification
+#: confidence must be held at or above this value before its first memory
+#: entry is written, at *whatever* identification level it has (user's
+#: rule: keep every group regardless of level, but keep the confidence
+#: floor). Not a copy of an existing threshold: `classification.py`'s
+#: per-level confidences (`_DEFAULT_CONFIDENCE_BY_LEVEL`) are starting
+#: values for a fold, not a gate anything checks before speaking or
+#: describing a class.
 GROUP_ENTRY_CONFIDENCE_FLOOR: Final[float] = tuning.fraction(
     "mission_memory.admission.GROUP_ENTRY_CONFIDENCE_FLOOR",
     0.5,
@@ -85,9 +79,8 @@ GROUP_ENTRY_CONFIDENCE_FLOOR: Final[float] = tuning.fraction(
 #: the standing one -- set this too low and the log churns on ordinary
 #: position-belief jitter rather than real movement, since `belief.
 #: position_belief.PositionEstimate` is a continuously fused estimate
-#: carrying per-look noise, not the discrete ~500 m step buckets an
-#: earlier model used. Unmeasured; Sortie A (plan's Implementation Plan)
-#: is what actually calibrates this.
+#: carrying per-look noise, not discrete ~500 m step buckets. Unmeasured;
+#: calibrate from a sortie.
 RESIGHT_MOVE_M: Final[float] = tuning.real(
     "mission_memory.admission.RESIGHT_MOVE_M",
     250.0,
@@ -97,8 +90,8 @@ RESIGHT_MOVE_M: Final[float] = tuning.real(
 )
 
 #: The minimum sim-time, in seconds, between two memory entries for the
-#: same contact -- even a genuine material change (Decision 3's "material
-#: change" test) must wait this long since that contact's last entry
+#: same contact -- even a genuine material change (`_material_change`)
+#: must wait this long since that contact's last entry
 #: before it is written again, so a contact oscillating right at the
 #: `RESIGHT_MOVE_M` boundary cannot flap the log every poll.
 RESIGHT_MIN_INTERVAL_S: Final[float] = tuning.real(
@@ -110,8 +103,8 @@ RESIGHT_MIN_INTERVAL_S: Final[float] = tuning.real(
 )
 
 #: How long, in seconds, a `fired_on` entry for one shooter suppresses a
-#: second entry from the same shooter -- the user's own "~2 min" (explore
-#: notes, Decision 5), stated there as a tunable. Two shots inside this
+#: second entry from the same shooter -- the user's own "~2 min", a
+#: tunable. Two shots inside this
 #: window from one shooter fold into the one standing entry; past it, a
 #: new one is written.
 FIRED_ON_FOLD_WINDOW_S: Final[float] = tuning.real(
@@ -124,7 +117,7 @@ FIRED_ON_FOLD_WINDOW_S: Final[float] = tuning.real(
 
 
 def to_phase_info(phase: MissionPhaseInfo | None) -> PhaseInfo | None:
-    """Public since Stage 5: `mission_memory.tools.remember_location` (the
+    """Public: `mission_memory.tools.remember_location` (the
     brain-facing mark tool) needs the same `belief.mission_phase.
     MissionPhaseInfo` -> `mission_memory.entries.PhaseInfo` conversion this
     module already does for observed entries, and duplicating a
@@ -143,7 +136,7 @@ def _composition_for(contact: Contact) -> tuple[CompositionItem, ...]:
     reach this once a class-level-or-above check has already passed, but
     it stays total rather than assuming that.
 
-    `immobile` (`[[BL-B112]]`) is resolved via `object_model.profile_for`
+    `immobile` is resolved via `object_model.profile_for`
     on `contact.last_class_raw` -- the same resolution `belief.
     association_over_time.contact_growth_rate_mps` already applies for the
     growth rate itself, so a contact's immobility is read through one
@@ -168,8 +161,7 @@ def _composition_for(contact: Contact) -> tuple[CompositionItem, ...]:
 
 def _motion_info(contact: Contact) -> MotionInfo:
     state = contact.motion.state if contact.motion is not None else None
-    # `dir` stays `None` through Stage 2/3 -- no direction belief exists
-    # yet (plan Decision 2, point 1; explore-notes.md's two gaps).
+    # `dir` stays `None` -- no direction belief exists.
     return MotionInfo(state=state, dir=None)
 
 
@@ -196,7 +188,7 @@ def _build_entry_position(
     theatre: str | None,
     enrichment: EnrichmentContext | None,
 ) -> EntryPosition:
-    """Decision 8: every position comes from the *believed* `x`/`z`, never
+    """Every position comes from the *believed* `x`/`z`, never
     a DCS ground-truth position. `lat`/`lon` -- `dcs_to_wgs84` on the
     believed `x`/`z` -- are `None` for an unregistered theatre (caught,
     never raised past here: a memory write must never kill the poll
@@ -204,7 +196,7 @@ def _build_entry_position(
     own near-fact radius (via `EnrichmentContext.cache.get_or_compute`,
     reusing its per-contact cache rather than recomputing) -- `None`,
     the common case, when no `EnrichmentContext` is wired or no fact is
-    in range (Decision 9)."""
+    in range."""
     position = contact.position
     lat: float | None = None
     lon: float | None = None
@@ -241,8 +233,8 @@ def _group_link_for(
     `contact`'s `belief.groups.Group`, if it belongs to one with more than
     one member and that other member already has a written entry.
 
-    **One-directional at write time, by design.** Decision 4 forbids
-    mutating a past entry, so a group-mate written *before* `contact`
+    **One-directional at write time, by design.** A past entry is never
+    mutated (append-only), so a group-mate written *before* `contact`
     cannot be retroactively linked -- it only gains the link the next time
     *it itself* is re-written (a resight or material change). Both
     `group`/`air_defence` entries call this the same way, which is what
@@ -280,7 +272,7 @@ def _material_change(
     composition: tuple[CompositionItem, ...],
     motion: MotionInfo,
 ) -> bool:
-    """Decision 3's "material change" test: believed position moved at
+    """The "material change" test: believed position moved at
     least `RESIGHT_MOVE_M`, **or** composition changed class or
     cardinality bucket, **or** motion state changed. Does not itself
     check `RESIGHT_MIN_INTERVAL_S` -- callers gate on that separately,
@@ -311,14 +303,11 @@ def _maybe_write_entry_for_contact(
     phase: PhaseInfo | None,
     enrichment: EnrichmentContext | None,
 ) -> None:
-    """`BL-B108` Stage 4 (Q4, E7; user, 2026-10-31: "keep them too in
-    mission memory... regardless of identification level"): the
-    `nameable` (identification-level) gate is gone -- a presence-only
-    "group, something" contact is admitted on exactly the same footing
-    as a class-level one, once `GROUP_ENTRY_CONFIDENCE_FLOOR` is cleared.
-    `GROUP_ENTRY_CONFIDENCE_FLOOR` itself **stays** (the user's plan-
-    escalation answer, "keep the confidence floor") -- a single glimpse
-    still gets no entry; `_composition_for` already writes an empty
+    """User's rule: every group goes to mission memory regardless of
+    identification level -- a presence-only "group, something" contact is
+    admitted on exactly the same footing as a class-level one, once
+    `GROUP_ENTRY_CONFIDENCE_FLOOR` is cleared. The confidence floor
+    **stays** (user's rule) -- a single glimpse gets no entry; `_composition_for` already writes an empty
     composition for an `UNKNOWN`-level contact (its own docstring's
     "stays total"), so there is nothing further to special-case here for
     the lowest level."""
@@ -342,8 +331,7 @@ def _maybe_write_entry_for_contact(
             return
         # Already has a standing entry from when confidence was at or
         # above the floor (e.g. a contradiction knocked it back down
-        # since) -- Stage 2 does not retract a standing entry on a
-        # confidence dip, it only stops offering new material-change
+        # since) -- a standing entry is not retracted on a confidence dip, it only stops offering new material-change
         # writes until confidence recovers. Falling through to the
         # material-change check below with the current (sub-floor)
         # confidence is deliberate: a real position/class/motion change
@@ -400,7 +388,7 @@ def _maybe_write_air_defence(
     phase: PhaseInfo | None,
     enrichment: EnrichmentContext | None,
 ) -> None:
-    """Decision 3's `air_defence` rule: always its own entry, independent
+    """The `air_defence` rule: always its own entry, independent
     of `GROUP_ENTRY_CONFIDENCE_FLOOR` (the table's "always" -- air-defence
     identification is treated as worth recording the moment the class
     resolves, not gated on the same nameability floor as an ordinary
@@ -446,8 +434,8 @@ def _maybe_write_air_defence(
 
 @dataclass
 class FiredOnTracker:
-    """Per-shooter suppression state for the `fired_on` rule (Decision 3,
-    Stage 3). Owned by the poll loop -- one instance per run, passed into
+    """Per-shooter suppression state for the `fired_on` rule. Owned by the
+    poll loop -- one instance per run, passed into
     every `step` call, the same lifetime `MissionMemory` itself has in
     `body.py`'s two poll loops. Deliberately **not** state on
     `MissionMemory`: it is this one admission rule's own bookkeeping,
@@ -463,11 +451,9 @@ class FiredOnTracker:
     _last_write_sim: dict[str, float] = field(default_factory=dict)
 
     def reset_for_new_mission(self) -> None:
-        """Give a clean slate on a genuine DCS mission (re)start (`BL-15`,
-        Batch 2 review follow-up -- this tracker predates `BL-15` and was
-        not brought under its reset mechanism when `ContactStore.
-        reset_for_new_mission`/`TaskStore.reset_for_new_mission` were
-        added). Without this, `_scanned_event_count` keeps indexing into
+        """Give a clean slate on a genuine DCS mission (re)start, alongside
+        `ContactStore.reset_for_new_mission`/`TaskStore.reset_for_new_mission`.
+        Without this, `_scanned_event_count` keeps indexing into
         `ContactStore.events` by the *old* mission's length after
         `_reset_mission_state` has reset that list back to empty --
         `events[_scanned_event_count:]` then silently returns nothing
@@ -489,7 +475,7 @@ def _write_fired_on_entries(
     now_sim: float,
     phase: PhaseInfo | None,
 ) -> None:
-    """Decision 3's `fired_on` rule: one entry per `CONTACT_FIRING_SEEN`
+    """The `fired_on` rule: one entry per `CONTACT_FIRING_SEEN`
     event, suppressed per shooter for `FIRED_ON_FOLD_WINDOW_S` -- two
     shots from one shooter inside the window fold into the one standing
     entry (no strike/replace; the suppressed shot simply writes nothing),
@@ -525,9 +511,9 @@ def _write_fired_on_entries(
 
 @dataclass
 class LostContactTracker:
-    """Per-run scan-cursor state for the `[[BL-B112]]` lost-contact
-    write (explore-notes.md, user: *"'lost' contacts need to go to
-    mission memory"*) -- `FiredOnTracker`'s direct sibling, same shape and
+    """Per-run scan-cursor state for the lost-contact write (user's rule:
+    lost contacts go to mission memory) -- `FiredOnTracker`'s direct
+    sibling, same shape and
     same reasoning for existing: owned by the poll loop, lives for its
     whole run, and is not state on `MissionMemory` itself."""
 
@@ -547,10 +533,9 @@ def _iff_info(
     contacts: ContactStore, contact: Contact, enrichment: EnrichmentContext | None
 ) -> IffInfo | None:
     """What the pilot last heard of `contact`'s side (`EnrichmentContext.
-    iff_facts`, after group combination and the pilot's side -- BL-B12 plan
-    check fixes), with the hostile Petrovich saw kept even under a pilot
-    side that hides it (U17), and a hostile his group's disagreement left
-    unsaid. `None` when there was no verdict."""
+    iff_facts`, after group combination and the pilot's side), with the
+    hostile Petrovich saw kept even under a pilot side that hides it
+    (user's rule), and a hostile his group's disagreement left unsaid. `None` when there was no verdict."""
     facts = enrichment.iff_facts.get(contact.id) if enrichment is not None else None
     held = contacts.held_iff.get(contact.id)
     if facts is None:
@@ -583,7 +568,7 @@ def _write_lost_entry(
 ) -> None:
     """One terminal snapshot of `contact`'s last real look, written when it
     goes `CONTACT_LOST` -- the write half of the working-memory ->
-    kneeboard hand-off (explore-notes.md). **Bypasses
+    kneeboard hand-off. **Bypasses
     `RESIGHT_MIN_INTERVAL_S`/`_material_change` entirely**: this is a
     forced terminal snapshot, not an ordinary resight, so the usual
     "has it actually changed enough, and not too recently" gates do not
@@ -592,7 +577,7 @@ def _write_lost_entry(
     **Air defence: always, mirroring `_maybe_write_air_defence`'s own
     "always, no floor" rule. Otherwise: only if `memory.latest_entry
     (contact.id) is not None`** -- it already cleared `GROUP_ENTRY_
-    CONFIDENCE_FLOOR` at some point (Decision 3's own floor, applied once
+    CONFIDENCE_FLOOR` at some point (the admission floor, applied once
     more on the way out: a contact that never got a first entry on the
     way in -- "a single glimpse" -- gets no lost note either).
 
@@ -604,8 +589,8 @@ def _write_lost_entry(
     exists for that contact this poll) -- so for a contact that has gone
     `CONTACT_LOST`, `position.as_of_sim` is already frozen at the last
     genuine look, not bumped by this write's own `now_sim`. This write
-    therefore records the **last seen** place and time, exactly as the
-    scope requires, not the moment the note was written."""
+    therefore records the **last seen** place and time, not the moment
+    the note was written."""
     classification = contact.classification
     is_air_defence = (
         classification.value is not None
@@ -613,10 +598,9 @@ def _write_lost_entry(
     )
     iff = _iff_info(contacts, contact, enrichment)
     last_entry = memory.latest_entry(contact.id)
-    # A hostile contact is always written, like air defence (BL-B12 plan
-    # check fixes): one known only by its fire never cleared the first-
-    # entry floor, and the user wants it remembered (round 11, 4: *"it
-    # should go to mission memory and stay as hostile"*).
+    # A hostile contact is always written, like air defence: one known
+    # only by its fire never cleared the first-entry floor, and it goes to
+    # mission memory and stays hostile (user's rule).
     hostile = iff is not None and iff.hostile
     if not is_air_defence and not hostile and last_entry is None:
         return
@@ -723,8 +707,7 @@ def step(
     phase_info = to_phase_info(phase)
     for contact in contacts.contacts:
         if contacts.has_open_check(contact.id):
-            # `plans/expected-area-look/plan.md` Stage 3a's own "while
-            # held" bullet -- a held contact's identity is not yet
+            # While held -- a held contact's identity is not yet
             # settled (it may still turn out to be the very group `A` it
             # was held against), so it is excluded from mission-memory
             # admission the same way `belief.groups.GroupStore.reconcile`

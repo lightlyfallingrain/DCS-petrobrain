@@ -1,14 +1,12 @@
-"""`[[BL-B168]]` -- which unit a target command selects (`plans/
-bl-b168-target-selection/plan.md`, "Ranking key", Amendment 1). Pure: state
-params over contact facts, no console state, no speech.
+"""Which unit a target command selects. Pure: state params over contact
+facts, no console state, no speech.
 
 Video game add-on context: Petrobrain is a hobby add-on for the DCS World
 flight-simulation video game; targets are simulated mission units.
 
-**Group first, then the unit inside it** (user, 2026-12-17: *"By defaulting
-to most dangerous target in the group, by what player specified, it's most
-probably the correct one."*). Groups and units are ranked by one key, in the
-user's order (Q2, and *"put unknown above neutral"*):
+**Group first, then the unit inside it** -- the most dangerous unit in the
+group the pilot specified is most probably the right one (user's rule).
+Groups and units are ranked by one key, in the user's order:
 
 1. **IFF** -- hostile, enemy, no verdict, neutral, friendly;
 2. **danger** -- the widest engagement envelope Petrovich *believes* the unit
@@ -19,9 +17,9 @@ user's order (Q2, and *"put unknown above neutral"*):
 
 A group takes its best member's IFF and danger and its nearest member's
 distance. **When the top group is not also the nearest within the same IFF
-rank, the pilot is asked** (Q6, user: *"which one? group 1, trucks, near.
-group 2, ZSU, mid distance."*): at most three groups, most dangerous first,
-the nearest always among them (Amendment 1, item 2 REVISED)."""
+rank, the pilot is asked** (*"which one? group 1, trucks, near. group 2,
+ZSU, mid distance."*): at most three groups, most dangerous first, the
+nearest always among them."""
 
 from __future__ import annotations
 
@@ -31,8 +29,8 @@ from dataclasses import dataclass
 import tuning
 
 #: How far from a mark a group may lie and still count for "<compass> of
-#: mark N" -- larger reaches groups well past the mark. User, 2026-12-17:
-#: *"up to 5 km (configurable)"*.
+#: mark N" -- larger reaches groups well past the mark. User's choice:
+#: 5 km.
 TARGET_MARK_RADIUS_M: float = tuning.real(
     "belief.target_choice.TARGET_MARK_RADIUS_M",
     5000.0,
@@ -43,7 +41,7 @@ TARGET_MARK_RADIUS_M: float = tuning.real(
 
 #: How far off the pilot's spoken range ("2 km") a unit may be, as a
 #: fraction of it -- 0.5 accepts 1-3 km for "2 km"; smaller answers "no
-#: contact" more often. User, 2026-12-17 (U2): yes to +/-50 %.
+#: contact" more often. User's choice: +/-50 %.
 TARGET_RANGE_TOLERANCE_FRAC: float = tuning.real(
     "belief.target_choice.TARGET_RANGE_TOLERANCE_FRAC",
     0.5,
@@ -62,8 +60,7 @@ _IFF_ORDER: dict[str | None, int] = {
     "friendly": 4,
 }
 
-#: The question offers at most this many groups (user: *"limit to three
-#: options"*).
+#: The question offers at most this many groups (user's choice).
 MAX_OPTIONS = 3
 
 
@@ -103,8 +100,8 @@ class PendingTargetChoice:
     descriptor: str | None
     question_text: str
     #: When the question was raised -- `handle_command`'s tail attaches it
-    #: to the spoken message only on that same dispatch (the confirm
-    #: precedent, `[[BL-B157]]` D3).
+    #: to the spoken message only on that same dispatch (as a confirm
+    #: question does).
     asked_sim: float
     expires_sim: float
 

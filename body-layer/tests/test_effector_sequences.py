@@ -1,9 +1,8 @@
-"""`belief.effector_sequences` -- `plans/effector-sequences/plan.md`
-Stage 1, D5. One dedicated test per validation rule the plan's Stage 1
-item lists: unknown effector, unknown value, unknown trigger, malformed
-row, say-only row (reserved), duplicate (aircraft, role, trigger) --
-both files rejected, unreadable file, plus a round-trip of each shipped
-sequence file against the real registry."""
+"""`belief.effector_sequences`. One dedicated test per validation rule:
+unknown effector, unknown value, unknown trigger, malformed row, say-only
+row (reserved), duplicate (aircraft, role, trigger) -- both files
+rejected, unreadable file, plus a round-trip of each shipped sequence file
+against the real registry."""
 
 from __future__ import annotations
 
@@ -24,11 +23,10 @@ from belief.effector_sequences import (
     load_sequences,
 )
 
-#: Frozen copy of `config/sequences/` (2026-10-30). Tests that pin the
-#: shipped effector names, sequences or rows read this, not the real
-#: files, so editing the shipped sequences cannot break them (user
-#: direction, 2026-10-30). The raw dump stays the real one: it is
-#: generated from DCS, not hand-edited.
+#: Frozen copy of `config/sequences/`. Tests that pin the shipped effector
+#: names, sequences or rows read this, not the real files, so editing the
+#: shipped sequences cannot break them (user's rule). The raw dump stays
+#: the real one: it is generated from DCS, not hand-edited.
 _FIXTURE_SEQUENCES_DIR = Path(__file__).parent / "fixtures" / "effector_config"
 _DEFAULT_CURATED_PATH = _FIXTURE_SEQUENCES_DIR / "mi-24p" / "effectors.toml"
 _DEFAULT_RAW_DUMP_PATH = DEFAULT_RAW_DUMP_DIR / "mi-24p.toml"
@@ -110,17 +108,17 @@ def test_good_file_loads(tmp_path: Path) -> None:
             comment="OBSERV",
         ),
     )
-    # plan S4.3: read_args is every switch row's own effector arg, union
-    # every explicit condition's effector arg -- here the condition and
-    # the row both name `missile_power` (773), so the set is just the
-    # two distinct args, not three.
+    # read_args is every switch row's own effector arg, union every
+    # explicit condition's effector arg -- here the condition and the row
+    # both name `missile_power` (773), so the set is just the two distinct
+    # args, not three.
     assert seq.read_args == frozenset({773, 886})
 
 
 def test_petrovich_says_quotes_are_stripped(tmp_path: Path) -> None:
-    """`[[BL-B119]]`: a quoted `petrovich-says` cell loses its quotes
-    (and any surrounding whitespace); the raw unquoted text is left
-    exactly as the pilot wrote it -- case/punctuation normalisation is
+    """A quoted `petrovich-says` cell loses its quotes (and any
+    surrounding whitespace); the raw unquoted text is left exactly as the
+    pilot wrote it -- case/punctuation normalisation is
     `belief.effector_engine`'s job, not this parser's."""
     _write(
         tmp_path / "mi-24p" / "t.md",
@@ -217,7 +215,7 @@ def test_unknown_effector_in_condition_drops_the_file(tmp_path: Path) -> None:
 def test_read_args_condition_naming_a_different_effector_is_included(
     tmp_path: Path,
 ) -> None:
-    """plan S4.3: "a condition that names another switch is included"."""
+    """A condition that names another switch is included."""
     _write(
         tmp_path / "mi-24p" / "t.md",
         _TAKEOFF_HEADER
@@ -234,7 +232,7 @@ def test_read_args_condition_naming_a_different_effector_is_included(
 
 
 def test_read_args_over_64_distinct_args_is_a_file_error(tmp_path: Path) -> None:
-    """plan S4.3: "a file whose set exceeds 64 is a D5 file error"."""
+    """A file whose set exceeds 64 is a file error."""
     registry = {
         f"sw{n}": EffectorDef(
             name=f"sw{n}",
@@ -287,9 +285,8 @@ def test_read_args_exactly_64_distinct_args_loads(tmp_path: Path) -> None:
 
 
 def test_file_without_step_delay_s_header_defaults_to_none(tmp_path: Path) -> None:
-    """Every pre-existing file omits `step-delay-s` -- `SequenceFile.
-    step_delay_s` stays `None`, meaning "use the engine's own default,"
-    unaffected by `[[BL-16]]` M4's new optional header param."""
+    """A file that omits `step-delay-s` leaves `SequenceFile.step_delay_s`
+    `None`, meaning "use the engine's own default"."""
     _write(
         tmp_path / "mi-24p" / "t.md",
         _TAKEOFF_HEADER + "\n" + _DATA_HEADER + "| | observ | on | | OBSERV |\n",
@@ -303,9 +300,9 @@ def test_file_without_step_delay_s_header_defaults_to_none(tmp_path: Path) -> No
 
 
 def test_step_delay_s_header_is_parsed_and_applied(tmp_path: Path) -> None:
-    """`[[BL-16]]` M4, user direction 2026-11-28: a file may set
-    `step-delay-s` in its header to override `belief.effector_engine.
-    EFFECTOR_SEQUENCE_STEP_DELAY_S` for every write it makes."""
+    """User's rule: a file may set `step-delay-s` in its header to
+    override `belief.effector_engine.EFFECTOR_SEQUENCE_STEP_DELAY_S` for
+    every write it makes."""
     _write(
         tmp_path / "mi-24p" / "t.md",
         _TAKEOFF_HEADER.replace(
@@ -384,10 +381,8 @@ def test_unknown_header_key_other_than_step_delay_s_still_rejected(
 
 
 def test_unknown_trigger_drops_the_file(tmp_path: Path) -> None:
-    # `bogus-trigger` -- not `mission-start`, which `EffectorTrigger` now
-    # knows (`plans/effector-sequences/explore-notes.md`, "Two new
-    # triggers: mission start") and would therefore no longer exercise
-    # this "genuinely unknown" case.
+    # `bogus-trigger` -- not `mission-start`, which `EffectorTrigger` knows
+    # and would therefore not exercise this "genuinely unknown" case.
     _write(
         tmp_path / "mi-24p" / "t.md",
         _TAKEOFF_HEADER.replace("takeoff", "bogus-trigger") + "\n" + _DATA_HEADER,
@@ -513,7 +508,7 @@ def test_bad_registry_in_one_aircraft_directory_does_not_affect_another(
     )
 
     # No registry at all loaded for "mi-8" -- as if its own registry had
-    # failed to load entirely (D5's cascade).
+    # failed to load entirely (the cascade).
     sequences, errors = load_sequences(tmp_path, {"mi-24p": _REGISTRY_FIXTURE})
 
     assert set(sequences) == {("Mi-24P", "copilot", "takeoff")}
@@ -555,10 +550,10 @@ def test_every_fixture_sequence_file_round_trips(
 def test_takeoff_file_reproduces_todays_switch_order(
     fixture_registries: dict[str, dict[str, object]],
 ) -> None:
-    """R12 (2026-10-23 user correction): the shipped takeoff file no
-    longer carries an explicit `!= on` self-condition on any row -- the
-    engine's own implicit self-check (Stage 2) is what makes a re-run or
-    a warm start a no-op now, not a `condition` cell this loader parses."""
+    """User's rule: the shipped takeoff file carries no explicit `!= on`
+    self-condition on any row -- the engine's own implicit self-check is
+    what makes a re-run or a warm start a no-op, not a `condition` cell
+    this loader parses."""
     sequences, errors = load_sequences(_SEQUENCES_PARENT_DIR, fixture_registries)
     assert errors == []
     rows = sequences[("Mi-24P", "copilot", "takeoff")].rows

@@ -1,18 +1,16 @@
-"""Tests for `belief.voice_commands` -- Stage 2 of `plans/inbound-speech/
-plan.md`: the act/confirm/say-again band decision and the affirm/negative
-answer classifier. `belief.crew_console.CrewConsole.handle_transcript`'s
-own tests (`test_crew_console.py`) cover the pending-confirmation state
-machine built on top of these; this module tests the pure decision logic
-in isolation.
+"""Tests for `belief.voice_commands`: the act/confirm/say-again band
+decision and the affirm/negative answer classifier.
+`belief.crew_console.CrewConsole.handle_transcript`'s own tests
+(`test_crew_console.py`) cover the pending-confirmation state machine
+built on top of these; this module tests the pure decision logic in
+isolation.
 
 **Bands are gated on `confidence` alone, not `confidence * match_ratio`**
-(Decision 4 REVISED AGAIN, `plans/inbound-speech/plan.md`, user
-2026-09-20) -- every test below that exercises the act/confirm/say-again
-floors sets `match_ratio` to a fixed, clearly-irrelevant value (1.0, or
-something obviously above `MATCH_FLOOR`) and varies `confidence` instead
-of a `confidence * match_ratio` product, asserting the new contract
-directly rather than adjusting the old product-based numbers until they
-happened to pass again."""
+(user's choice) -- every test below that exercises the
+act/confirm/say-again floors sets `match_ratio` to a fixed,
+clearly-irrelevant value (1.0, or something obviously above
+`MATCH_FLOOR`) and varies `confidence` instead of a `confidence *
+match_ratio` product."""
 
 from __future__ import annotations
 
@@ -119,9 +117,9 @@ def test_say_again_below_confirm_floor() -> None:
 
 
 def test_cancel_task_uses_the_higher_floor() -> None:
-    """Decision 5: `cancel_task` destroys state, so a confidence that
-    would `act` for any other token must instead land in the confirm band
-    for `cancel_task` specifically."""
+    """`cancel_task` destroys state, so a confidence that would `act` for
+    any other token must instead land in the confirm band for
+    `cancel_task` specifically."""
     confidence = (ACT_FLOOR + ACT_FLOOR_CANCEL) / 2
     ordinary = classify_response(
         token="scan_left",
@@ -159,9 +157,8 @@ def test_classify_yes_no_affirm_words() -> None:
 
 def test_classify_yes_no_accepts_the_word_the_question_itself_asks_for() -> None:
     """`speech.render_confirm_request` renders "<X>, confirm?", so echoing
-    "confirm" back is the most natural answer there is -- and it was not an
-    affirmative until the 2026-09-26 sortie found it (pilot: *"yes"/
-    "confirm"* -> *"no such command"*)."""
+    "confirm" back is the most natural answer there is (sortie finding:
+    *"yes"/"confirm"* -> *"no such command"*)."""
     for word in ("confirm", "Confirm", "confirmed", "correct"):
         assert classify_yes_no(word) == "affirm", word
 
@@ -196,8 +193,8 @@ def test_classify_yes_no_defers_to_a_resolved_command_token() -> None:
 
     **A resolved token, not `verb_anchored`** -- the anchor is computed
     from the first word alone, so "roger wilco" anchors on "roger" while
-    resolving nothing, and gating on it rejected a perfectly ordinary
-    answer (review round 4)."""
+    resolving nothing, and gating on it would reject a perfectly ordinary
+    answer."""
     # Both `matched_command=True` cases below are phrases the real matcher
     # really does resolve a token for ("okay scan left" -> `scan_left`,
     # "roger scan left" -> `scan_left`); the `False` one it really does
@@ -209,12 +206,12 @@ def test_classify_yes_no_defers_to_a_resolved_command_token() -> None:
 
 
 def test_classify_yes_no_never_lets_the_anchor_overrule_a_bare_answer() -> None:
-    """The ordering that review round 3 forced. Every one of these words
-    anchors a verb in the real `audio_adapter.command_matcher` -- "roger"
-    scores 0.55 against "report", "disregard" *is* the `cancel_nevermind`
-    phrasing at 1.00 -- so consulting the anchor first broke bare "roger"
-    and "negative", which had answered correctly before this branch
-    existed. A bare answer word is an answer, full stop.
+    """A bare answer word is an answer, full stop -- checked before the
+    anchor. Every one of these words anchors a verb in the real
+    `audio_adapter.command_matcher` -- "roger" scores 0.55 against
+    "report", "disregard" *is* the `cancel_nevermind` phrasing at 1.00 --
+    so consulting the anchor first would break bare "roger" and
+    "negative".
 
     `audio-adapter/tests/test_command_matcher.py` holds the other half of
     this coupling (that these words do in fact anchor); body-layer cannot
@@ -266,10 +263,10 @@ def test_classify_yes_no_other() -> None:
 def test_measured_constants_have_documented_grounding() -> None:
     """Guards the specific figures the module's comments claim -- a
     silent drift here means the comment beside the constant no longer
-    describes what is actually shipped. All three were lowered as judgement
-    values on 2026-10-31 (too many "confirm?" requests in flight,
-    `docs/acceptance/2026-10-31-sortie-feedback.md`); asserted here only so
-    a future edit is deliberate, not accidental."""
+    describes what is actually shipped. All three are judgement values
+    set low to avoid too many "confirm?" requests in flight
+    (`docs/acceptance/2026-10-31-sortie-feedback.md`); asserted here only
+    so a future edit is deliberate, not accidental."""
     assert ACT_FLOOR == 0.45
     assert ACT_FLOOR_CANCEL == 0.60
     assert CONFIRM_FLOOR == 0.30
@@ -277,12 +274,12 @@ def test_measured_constants_have_documented_grounding() -> None:
 
 
 def test_every_cancel_token_is_held_to_the_higher_floor() -> None:
-    """The narrow cancels (2026-09-23) must not inherit the ordinary act
-    floor. A mis-heard "stop watch" destroys standing state exactly as a
-    mis-heard "cancel task" does, and the reason the higher floor exists
-    does not care which mode is being ended -- this asserts the property
-    rather than the list, so a fourth cancel added later fails here if it
-    is forgotten."""
+    """The narrow cancels must not inherit the ordinary act floor. A
+    mis-heard "stop watch" destroys standing state exactly as a mis-heard
+    "cancel task" does, and the reason the higher floor exists does not
+    care which mode is being ended -- this asserts the property rather
+    than the list, so a cancel added later fails here if it is
+    forgotten."""
     just_under = (ACT_FLOOR_CANCEL + ACT_FLOOR) / 2
     assert ACT_FLOOR < just_under < ACT_FLOOR_CANCEL
 
@@ -316,21 +313,20 @@ def test_the_narrow_cancels_are_in_the_cancel_set() -> None:
 
 
 def test_attack_run_destroying_tokens_are_in_the_cancel_set() -> None:
-    """`plans/attack-run/plan.md`'s Affected Modules -- `drop_target`
-    destroys the standing selection, `disengage` destroys the run's own
-    phase; both are a mishearing away from ending state a misfire cannot
-    cheaply undo, the identical reasoning every other member of this set
-    already carries (`test_every_cancel_token_is_held_to_the_higher_
-    floor` above already asserts the *behaviour* for every member of
-    this set generically; this pins the *membership*)."""
+    """`drop_target` destroys the standing selection, `disengage` destroys
+    the run's own phase; both are a mishearing away from ending state a
+    misfire cannot cheaply undo, the identical reasoning every other
+    member of this set already carries (`test_every_cancel_token_is_held_
+    to_the_higher_floor` above already asserts the *behaviour* for every
+    member of this set generically; this pins the *membership*)."""
     assert {"drop_target", "disengage"} <= CANCEL_TOKENS
 
 
 def test_i_have_controls_acts_at_every_confidence() -> None:
-    """BL-16 mode 1 Decision 13: `i_have_controls` acts unconditionally --
-    unlike every other token, it never checks `confidence` against any
-    floor and never lands in "confirm"/"say_again", at any confidence
-    from the lowest possible value up to certainty."""
+    """`i_have_controls` acts unconditionally -- unlike every other token,
+    it never checks `confidence` against any floor and never lands in
+    "confirm"/"say_again", at any confidence from the lowest possible
+    value up to certainty."""
     for confidence in (0.0, CONFIRM_FLOOR / 2, CONFIRM_FLOOR, 0.99, 1.0):
         decision = classify_response(
             token="i_have_controls",
@@ -345,11 +341,11 @@ def test_i_have_controls_acts_at_every_confidence() -> None:
 
 
 def test_you_have_controls_acts_from_confirm_floor_up() -> None:
-    """Decision 13: `you_have_controls` acts once `confidence >=
-    CONFIRM_FLOOR` -- unlike an ordinary token, it never has a "confirm"
-    band of its own (there is no floor above `CONFIRM_FLOOR` that would
-    route it to "confirm" instead), so everything from the floor up to
-    certainty acts and everything below it says again."""
+    """`you_have_controls` acts once `confidence >= CONFIRM_FLOOR` --
+    unlike an ordinary token, it never has a "confirm" band of its own
+    (there is no floor above `CONFIRM_FLOOR` that would route it to
+    "confirm" instead), so everything from the floor up to certainty acts
+    and everything below it says again."""
     for confidence in (CONFIRM_FLOOR, (CONFIRM_FLOOR + 1.0) / 2, 1.0):
         decision = classify_response(
             token="you_have_controls",
@@ -364,10 +360,9 @@ def test_you_have_controls_acts_from_confirm_floor_up() -> None:
 
 
 def test_you_have_controls_says_again_below_confirm_floor_never_confirms() -> None:
-    """The floor's other side, and the "never answers confirm?" half of
-    Decision 13: below `CONFIRM_FLOOR`, `you_have_controls` says again --
-    it does not fall into "confirm" the way an ordinary sub-`ACT_FLOOR`
-    token would."""
+    """The floor's other side, and the "never answers confirm?" half:
+    below `CONFIRM_FLOOR`, `you_have_controls` says again -- it does not
+    fall into "confirm" the way an ordinary sub-`ACT_FLOOR` token would."""
     for confidence in (0.0, CONFIRM_FLOOR / 2):
         decision = classify_response(
             token="you_have_controls",
@@ -380,11 +375,11 @@ def test_you_have_controls_says_again_below_confirm_floor_never_confirms() -> No
 
 
 def test_ambiguous_handover_pair_releases_while_flying_at_every_confidence() -> None:
-    """Decision 13's ambiguous-pair branch: when the best candidate is
-    one of `HANDOVER_TOKENS` and the match is ambiguous, `has_controls`
-    (not confidence) decides -- `has_controls=True` always resolves to
-    an `i_have_controls` act (the release), at every confidence, never
-    the ordinary ambiguous-always-confirms behaviour other tokens get."""
+    """The ambiguous-pair branch: when the best candidate is one of
+    `HANDOVER_TOKENS` and the match is ambiguous, `has_controls` (not
+    confidence) decides -- `has_controls=True` always resolves to an
+    `i_have_controls` act (the release), at every confidence, never the
+    ordinary ambiguous-always-confirms behaviour other tokens get."""
     for confidence in (0.0, 0.5, 1.0):
         decision = classify_response(
             token="you_have_controls",

@@ -1,18 +1,14 @@
-"""`SightTraceWriter` -- `--slew-trace` (`BL-B66` Stage 4b, extended by
-`[[BL-B80]]` v2, `plans/9k113-sight-pointing/plan.md`).
+"""`SightTraceWriter` -- `--slew-trace`.
 
 A per-poll JSONL trace of the 9K113 sight's desired-vs-actual aim, so the
-rate loop can be tuned from real data instead of guessing: user
-direction, 2026-10-21, *"Put logging in so that the slew loop can be
-adjusted based on data from logs. Actual vs desired angles especially,
-slew command values, etc."*
+rate loop can be tuned from real data instead of guessing: actual vs
+desired angles, slew command values and the rest (user's requirement).
 
-**v2 columns** (replacing v1's 874/876-as-"readback" shape, since those
-args echo the demand rather than a position -- see `belief.sight_head`'s
-own docstring): "desired" is still `OpticState.look_azimuth_deg`/
+**Columns.** Args 874/876 echo the demand rather than a position (see
+`belief.sight_head`'s own docstring), so "desired" is `OpticState.look_azimuth_deg`/
 `look_elevation_deg` (belief's own commanded aim, body-relative);
 "actual" is `OpticState.actual_aim_azimuth_deg`/`actual_aim_elevation_
-deg`, which for a sight-tier optic is now the simulated `SightHead`'s own
+deg`, which for a sight-tier optic is the simulated `SightHead`'s own
 body direction (set by `body._apply_active_gaze`, never a cockpit
 readback). The head's own world-frame state (`mode`, `world_az_true_deg`/
 `world_el_deg`, `goal_world_az_deg`/`goal_world_el_deg`, `aim_source`) is
@@ -20,12 +16,10 @@ carried separately, and the DCS-slave servo's own status (`sight_servo_
 latest`, `GET /sight_servo/latest`) when available -- mode, the mark-
 derived body direction, error, and the stall flag.
 
-**v4 columns** (2026-10-28, user direction after a sortie where the
-simulated and DCS sight disagreed: *"9K113 pointing and/or sync between
-simulated and DCS sight is incorrect"*): the servo's own setpoint, the
+So the simulated head and the DCS sight can be compared row by row: the
+servo's own setpoint, the
 ASP-17 mark (crosshair-derived body direction) with its edge-park fields
-and its DCS model time, so the simulated head and the real crosshair can
-be compared row by row; ownship attitude (`pitch_deg`/`bank_deg`/heading/
+and its DCS model time; ownship attitude (`pitch_deg`/`bank_deg`/heading/
 position), since the head stabilises a *world* direction and every
 body/world conversion depends on them; and `sight_fov`, the objects this
 poll's perception evaluated through a sight optic and found inside its
@@ -118,16 +112,11 @@ class SightTraceWriter:
         either way, so "every poll" here is for continuity of the belief-
         side record, not resolution). `sight_servo_latest` is the raw
         `GET /sight_servo/latest` dict (`None` before the first sample, or
-        for a caller that does not poll it) -- optional so every existing
-        construction/call site keeps working.
+        for a caller that does not poll it) -- optional.
 
         `commanded_values` is `belief.effector_engine.EffectorRunState.
-        commanded_values` (`plans/effector-sequences/plan.md`, "What moves,
-        what stays" -- `observ_commanded` moved off `GuidanceUnitState` to
-        here, Stage 2). `None` -- the default, for every existing call site
-        that predates the engine -- reads as "no successful write yet",
-        the same `False` default `observ_commanded` already had on
-        `GuidanceUnitState` before the move.
+        commanded_values` (where `observ_commanded` lives). `None` -- the
+        default -- reads as "no successful write yet".
 
         `ownship` is this poll's telemetry (`None` writes null attitude
         columns). `detection_records` is this poll's detection-trace

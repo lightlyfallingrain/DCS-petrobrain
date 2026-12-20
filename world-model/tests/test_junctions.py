@@ -1,7 +1,7 @@
 """Tests for `roadnet.junctions`: grid-bucketed union-find clustering of
 road endpoints/interior vertices and the arm-counting degree rule.
 
-Synthetic fixtures per `plans/m10-road-junctions/plan.md`'s Stage 1 list: a
+Synthetic fixtures: a
 4-way endpoint cluster (kept), a 3-way endpoint cluster (kept), a plain
 2-road endpoint coincidence (dropped -- route continuation), a T-junction
 (endpoint-on-interior, kept), and a near-miss pair just outside tolerance
@@ -297,10 +297,8 @@ def test_source_id_and_default_position_uncertainty_are_plumbed() -> None:
     "established here.",
 )
 def test_latakia_20km_regression_baseline() -> None:
-    """Real-data regression baseline established in Stage 2 against the
-    actual `latakia-20km` store's `road` layer -- see
-    `plans/m10-road-junctions/implementation.md` for the measurement run
-    this asserts against."""
+    """Real-data regression baseline against the actual `latakia-20km`
+    store's `road` layer (values below, from one measurement run)."""
     from store.reader import all_features
 
     conn = sqlite3.connect(f"file:{_LATAKIA_STORE_PATH}?mode=ro", uri=True)
@@ -401,10 +399,9 @@ def test_latakia_20km_chunked_streaming_matches_bulk() -> None:
     assert stats.junctions_kept == _LATAKIA_JUNCTION_COUNT
 
 
-# Filled in by Stage 2's real measurement run against `latakia-20km`'s 3,266
-# real `road` features (6,496 endpoints, 155,900 interior vertices) at the
-# default tolerance/min-degree -- see
-# `plans/m10-road-junctions/implementation.md`. 346 clusters are degree-2
+# Measured against `latakia-20km`'s 3,266 real `road` features (6,496
+# endpoints, 155,900 interior vertices) at the default tolerance/min-degree.
+# 346 clusters are degree-2
 # (dropped as route continuation); 3,905 of 3,980 clusters are bit-exact
 # (max intra-cluster distance < 1e-6 m).
 _LATAKIA_CLUSTER_COUNT = 3980

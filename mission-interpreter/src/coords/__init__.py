@@ -1,8 +1,6 @@
 """Mission Interpreter's coordinate conversions -- DCS x/z <-> MGRS --
 done in-process with the shared `dcs_coords` library, never by asking
-world-model (user direction, 2026-12-11: "change existing MI code so that
-it no longer uses world model for coordinate transforms, but the tool
-library"). World-model is still asked for what is world *data* -- place
+world-model (user direction). World-model is still asked for what is world *data* -- place
 names, settlements -- just not for coordinate math.
 
 `dcs_coords` is the one deliberate shared library beside the body-layer
@@ -11,9 +9,8 @@ path (`../dcs-coords/src` on `PYTHONPATH`/`mypy_path`/pytest
 `pythonpath`), the same way world-model and body-layer do.
 
 No region-bounds refusal here: a position is converted wherever the
-theatre's projection puts it (user decision D1 "c", 2026-12-11, dropping
-MI-9's U2 "20 km outside the built region" check along with the
-world-model call that applied it).
+theatre's projection puts it (user decision; no "outside the built
+region" check).
 """
 
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
@@ -26,10 +23,8 @@ from dcs_coords.snail import (
     snail_to_dcs,
 )
 
-#: Snail depth MI shows (user, 2026-12-11: "snail values, show with depth
-#: up to 4. Allow more precise input and representation internally, but 4
-#: is about the max level that I can reference an map"): depth 4 is a
-#: 1.23 km cell. Positions stay DCS x/z internally; a typed reference may be
+#: Snail depth MI shows -- about the finest level the pilot can reference
+#: on a map (user's choice): depth 4 is a 1.23 km cell. Positions stay DCS x/z internally; a typed reference may be
 #: deeper and places the waypoint at its own depth -- only display stops at
 #: 4 (`static/index.html` cuts a deeper typed reference to 4 for display).
 SNAIL_DEPTH = 4
@@ -80,7 +75,7 @@ def snail_to_position(theatre: str, ref: str) -> tuple[float, float]:
 def snail_cell_outline(theatre: str, ref: str) -> tuple[tuple[float, float], ...]:
     """DCS `(x, z)` of a full snail reference's cell corners, in order
     (south-west, south-east, north-east, north-west) -- a snail square as
-    an area (`plans/bl-b12-iff/plan.md`, entry syntax). Each corner is
+    an area. Each corner is
     converted on its own, so the outline follows the grid as printed. A
     corner on the 100 km square's far edge is taken 1 m inside it (the
     5-digit MGRS of the square stops at 99999). Raises `ValueError` on a

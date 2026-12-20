@@ -5,8 +5,7 @@ Caucasus's zip-per-sheet layout) matches one regex -- see
 `raster-chart-viewer/research/2026-11-16-rastercharts-all-terrains-recon.md`
 section B, which measured this against all five installed terrains
 (100% match, case-insensitive). `scale` is the only optional group: 62 of
-Mariana Islands' entries carry no scale prefix at all (U2, answered
-2026-11-16) and are grouped into their own "unscaled" tier rather than
+Mariana Islands' entries carry no scale prefix at all and are grouped into their own "unscaled" tier rather than
 dropped (`mosaic.py`/`discovery.py` both treat a `None` scale as a tier key
 on equal footing with a real one).
 """
@@ -32,7 +31,7 @@ _TILE_NAME_RE = re.compile(
 class TileKey:
     """One RasterCharts tile entry, fully identified.
 
-    `scale_m` is `None` for Mariana's 62 unscaled entries (U2) -- its
+    `scale_m` is `None` for Mariana's 62 unscaled entries -- its
     absence is a real, structural tier distinction, not a parse failure.
     `sheet` is lowercased at parse time (`AA00` and `aa00` are the same
     sheet on every terrain measured); `level`/`x`/`z` are the raw

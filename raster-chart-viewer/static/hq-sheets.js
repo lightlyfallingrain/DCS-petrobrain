@@ -1,7 +1,7 @@
 "use strict";
 
-// HQ chart layers (plan Stage 4, [[RC-4]]). Video game add-on context -- this lays a transparent
-// sheet from the (future) Mission Interpreter over DCS World's own RasterCharts in the browser;
+// HQ chart layers. Video game add-on context -- this lays a transparent sheet from the Mission
+// Interpreter over DCS World's own RasterCharts in the browser;
 // nothing here touches real hardware.
 //
 // Two layers, same split as drawing.js/wheel-pan.js:
@@ -35,8 +35,8 @@
   // why duplicated rather than required.
   var ALLOWED_COLORS = ["red", "blue", "black"];
   var HQ_MARK_KINDS = ["circle", "polyline", "text"];
-  // Named fills under a closed polyline (MI-B12, 2026-12-16: "dark grey transparent bg to those
-  // boxes so that they are easier to read"); mirrors `sheets.ALLOWED_FILLS`. An unknown name
+  // Named fills under a closed polyline (a translucent backdrop behind a label box, for
+  // readability); mirrors `sheets.ALLOWED_FILLS`. An unknown name
   // drops the whole mark, like an unknown colour.
   var HQ_FILLS = ["backdrop"];
 
@@ -150,10 +150,10 @@
     return "L" + (maxN + 1);
   }
 
-  // Merges newly-published sheets from the server into `store`, mutating it in place. U2 (user
-  // decision, 2026-12-10): each arriving sheet goes to the *bottom* of the layer stack (index 0 --
-  // L6's own paint order is bottom-first), starts visible, and never becomes the active/pen
-  // layer, so it never steals where the next stroke lands. U4: a sheet already in `store.hqSeen`
+  // Merges newly-published sheets from the server into `store`, mutating it in place. Each
+  // arriving sheet goes to the *bottom* of the layer stack (user's choice; index 0 -- paint order
+  // is bottom-first), starts visible, and never becomes the active/pen
+  // layer, so it never steals where the next stroke lands. A sheet already in `store.hqSeen`
   // (because this tab merged it before, however it was later binned) never reappears here --
   // binning stops *delivery*, never what a tab already drew.
   //
@@ -204,10 +204,10 @@
     // Wires the HQ-sheet poll loop onto an already-built drawingController. `options`:
     //   drawingController -- for hqMergeTarget()/finishHqMerge()/hasActiveStroke() (drawing.js's
     //                        own narrow door onto the store, see that module's comment).
-    //   missionKey        -- RC-5 Stage 4: the validated 12-hex mission key (index.html's own
-    //                        MISSION_KEY), or null/absent in standalone mode. HQ sheets are kept
-    //                        per mission now, not per terrain -- with no key, the poll never runs
-    //                        at all (there is nowhere to poll), same as before any terrain opened.
+    //   missionKey        -- the validated 12-hex mission key (index.html's own MISSION_KEY), or
+    //                        null/absent in standalone mode. HQ sheets are kept per mission, not
+    //                        per terrain -- with no key, the poll never runs at all (there is
+    //                        nowhere to poll), same as before any terrain opened.
     //   onLayersAdded     -- optional; called after a merge that added at least one layer.
     //   baseUrl           -- optional; defaults to the page's own origin (a bare path).
     // Returns a controller with `onTierOpened(terrainKey, tier)`, the same convention every other
@@ -230,7 +230,7 @@
           sinceRevision = data.revision; // unchanged since last poll -- nothing to merge
           return;
         }
-        // Plan Stage 4: defer while a stroke is in progress, so a new layer is never inserted
+        // Defer while a stroke is in progress, so a new layer is never inserted
         // mid-draw. `since` is left unchanged, so the next tick re-fetches the same full list.
         if (!drawingController || drawingController.hasActiveStroke()) {
           return;
@@ -276,8 +276,8 @@
 
       return {
         // Call on every terrain/tier open, the same convention drawingController/ruler/harppi/
-        // rose already use. `terrainKey` is no longer part of the poll URL (RC-5: sheets are kept
-        // per mission, and the mission key is fixed for the page's whole lifetime, read once by
+        // rose already use. `terrainKey` is not part of the poll URL (sheets are kept per
+        // mission, and the mission key is fixed for the page's whole lifetime, read once by
         // index.html) -- only `tier` still matters here.
         onTierOpened: function (terrainKey, tier) {
           enabled = tier === "32m" && missionKey !== null;

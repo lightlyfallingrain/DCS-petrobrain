@@ -1,45 +1,38 @@
-"""The per-mission-key readings store (`plans/bl15-mission-start/
-plan-stage2.md` Implementation Plan Stage 1) -- one directory per mission
-key under a `--readings-dir` the service owns, **outside the repo**
+"""The per-mission-key readings store -- one directory per mission key under a `--readings-dir` the service owns, **outside the repo**
 (`run-mission-interpreter.sh`'s default is beside world-model's own
 theatre-stores directory, third-party mission content never near version
 control, same posture as `world-model/data/`).
 
 Each key's directory holds the received `.miz` (`mission.miz`),
-`route.json` (Stage 1's model-free route read), `reading.json` (the
+`route.json` (the model-free route read), `reading.json` (the
 compact `RuntimeMissionUnderstanding`) + `understanding.json` (the full
 `MissionUnderstanding`, kept opaque for the later walk-through -- nothing
 in this service reads it back as anything but bytes), and `meta.json`
 (key, source path, size, received wall time, this build's
-`schema.understanding.SCHEMA_VERSION`, the Ollama model used, and whether
-MI-5's questions were answered or skipped). Every write is atomic
+`schema.understanding.SCHEMA_VERSION`, the Ollama model used, and a
+`questions` outcome kept for shape). Every write is atomic
 (temp file + `os.replace`, same directory so the rename is same-filesystem)
 -- a reader never observes a half-written file.
 
 **Loads return plain JSON-shaped dicts, never reconstructed dataclasses.**
-Nothing in this service (Stage 2's `GET /readings/{key}`) needs anything
+Nothing in this service (`GET /readings/{key}`) needs anything
 more than what it already wrote and can forward verbatim -- re-typing a
 `MissionUnderstanding`/`RuntimeMissionUnderstanding` back out of its own
 `dataclasses.asdict()` JSON would be a second, parallel deserializer this
 module has no reader that needs. `service.briefing_text.render_pilot_
-briefing` (Stage 7, `plans/mi-briefing-reading/plan.md`) is one exception:
-it reads `understanding.json`'s `briefing_facts`/`narrative` keys back as
-plain dicts (still not reconstructed dataclasses) to print the reused-
-reading brief -- the rest of `understanding.json` stays opaque to every
-reader in this service, as before.
+briefing` and `schema.pilot_brief_page` read `understanding.json`'s keys
+back as plain dicts (still not reconstructed dataclasses).
 
 **A stored reading whose own `schema_version` differs from this build's
-`schema.understanding.SCHEMA_VERSION` is not current** (plan Stage 1) --
+`schema.understanding.SCHEMA_VERSION` is not current** --
 `load_reading` returns `None` for it, the same signal as "nothing stored
-at all"; the caller (Stage 2's service) treats that as "run again," never
-as a parse failure. `has_reading` shares this guarantee (it is defined in
-terms of `load_reading`, review fix, `plans/mi-briefing-reading/
-review-stages5-7.md`) -- a bare `Path.exists()` check here would have let
+at all"; the caller treats that as "run again," never as a parse failure.
+`has_reading` shares this guarantee (it is defined in terms of
+`load_reading`) -- a bare `Path.exists()` check here would let
 `RunManager.state_of`/`request_full` report a stale reading as "done"
 forever.
 
-**The pilot's brief and Navigation-plan edits live here too** (MI-10,
-`plans/kneeboard-sync/plan.md` Stage 5 and its amendments U1/U3/A1/A2/A7):
+**The pilot's brief and Navigation-plan edits live here too**:
 `brief-edits.json` and `nav-edits.json`, one each per mission key (not per
 run), each `{"revision": n, "edits": ...}`. Every device showing the
 mission's brief reads and writes them, so a change made on the desktop
@@ -83,8 +76,7 @@ _ROUTE_FILE = "route.json"
 _READING_FILE = "reading.json"
 _UNDERSTANDING_FILE = "understanding.json"
 _META_FILE = "meta.json"
-#: `plans/mi-brief-prose/plan.md` Stage 6 -- the own side's briefing-
-#: image filenames (`runtime.route_read.read_briefing_images`), written
+#: The own side's briefing-image filenames (`runtime.route_read.read_briefing_images`), written
 #: once per key at `PUT /missions/{key}` time, same as `route.json`.
 #: Images are not FACT data the model touches, so they are never added
 #: to `BriefingFacts`/`understanding.json` -- this is their one home.
@@ -92,8 +84,8 @@ _IMAGES_FILE = "images.json"
 
 QuestionsOutcome = Literal["answered", "skipped", "none"]
 
-#: MI-10: the shared edit documents and their files (module docstring).
-#: `areas` is BL-B12's questions box (`service.areas`): the pilot's typed
+#: The shared edit documents and their files (module docstring).
+#: `areas` is the questions box (`service.areas`): the pilot's typed
 #: front and areas as sent, with what they compiled to.
 EditDoc = Literal["brief", "nav", "areas"]
 _EDIT_FILES: dict[str, str] = {
@@ -138,8 +130,8 @@ class ReadingStore:
         self._root = root
         # Keys already warned about an old-schema reading. `load_reading`
         # runs twice per status poll, so without this one stale reading
-        # flooded the console at 1 line/s and buried the run's own
-        # output (2026-12-07, live).
+        # would flood the console at 1 line/s and bury the run's own
+        # output.
         self._stale_warned: set[str] = set()
         # Guards each edit document's read-bump-write of `revision`: the
         # service is a `ThreadingHTTPServer`, and two devices' writes must
@@ -169,7 +161,7 @@ class ReadingStore:
     def clear(self, key: str) -> bool:
         """Deletes everything stored for `key` -- `.miz`, route, images,
         reading, understanding, meta -- so the next `PUT /missions/{key}`
-        starts from nothing (`--rebuild`, user 2026-12-09). The pilot's
+        starts from nothing (`--rebuild`). The pilot's
         edit documents stay (module docstring). `True` if there was
         anything to delete."""
         key_dir = self._key_dir(key)
@@ -190,7 +182,7 @@ class ReadingStore:
             key_dir.rmdir()
         return cleared
 
-    # -- shared edit documents (MI-10) ----------------------------------
+    # -- shared edit documents ------------------------------------------
 
     def load_edits(self, key: str, doc: EditDoc) -> tuple[int, Any]:
         """`(revision, edits)`; `(0, None)` when nothing was ever written
@@ -207,7 +199,7 @@ class ReadingStore:
 
     def save_brief_section(self, key: str, section_id: str, value: Any) -> int:
         """Sets one brief section's edit (`None` removes it), leaving every
-        other section as stored -- per-section last-writer-wins (U3), so a
+        other section as stored -- per-section last-writer-wins, so a
         device that has not seen another's newer edit to a different
         section cannot undo it. Returns the new revision. `ValueError` on a
         malformed id, or a new section past `MAX_BRIEF_SECTIONS`."""
@@ -260,9 +252,9 @@ class ReadingStore:
         """Stores the received `.miz` bytes and the first half of
         `meta.json` (route/reading-independent fields) -- `save_reading`
         fills in the rest once a full run completes. `source_path` is
-        `None` when the caller genuinely has no path to report -- Stage 2's
+        `None` when the caller genuinely has no path to report --
         `PUT /missions/{key}` receives only bytes over HTTP, never a
-        Windows-side path (that is the collector's own, Stage 4 concern)."""
+        Windows-side path (that is the collector's own concern)."""
         key_dir = self._key_dir(key)
         _atomic_write_bytes(key_dir / _MISSION_FILE, data)
         meta = _read_json(key_dir / _META_FILE) or {}
@@ -289,8 +281,8 @@ class ReadingStore:
             return None
 
     def miz_path(self, key: str) -> Path:
-        """The on-disk path of the stored `.miz`, for a caller (Stage 2's
-        `RunManager`) that needs a real filesystem path rather than bytes
+        """The on-disk path of the stored `.miz`, for a caller
+        (`RunManager`) that needs a real filesystem path rather than bytes
         in memory (`miz.reader.read_miz` takes a path). Does not check
         that anything has actually been saved there yet -- `has_route`'s
         own file-existence check (via `save_miz` always preceding a full
@@ -298,7 +290,7 @@ class ReadingStore:
         this module relies on for that."""
         return self._key_dir(key) / _MISSION_FILE
 
-    # -- briefing images (Stage 6 of `plans/mi-brief-prose/plan.md`) --
+    # -- briefing images ------------------------------------------------
 
     def save_images(self, key: str, images: tuple[str, ...]) -> None:
         _atomic_write_json(self._key_dir(key) / _IMAGES_FILE, {"images": list(images)})
@@ -313,7 +305,7 @@ class ReadingStore:
             return ()
         return tuple(name for name in images if isinstance(name, str))
 
-    # -- route (Stage 1's model-free read) -----------------------------
+    # -- route (model-free read) ---------------------------------------
 
     def save_route(self, key: str, route: RouteRead) -> None:
         _atomic_write_json(self._key_dir(key) / _ROUTE_FILE, dataclasses.asdict(route))
@@ -321,7 +313,7 @@ class ReadingStore:
     def load_route(self, key: str) -> dict[str, Any] | None:
         return _read_json(self._key_dir(key) / _ROUTE_FILE)
 
-    # -- full reading (Stage 2's full run) -----------------------------
+    # -- full reading --------------------------------------------------
 
     def save_reading(
         self,
@@ -402,7 +394,7 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
 
 
 def _atomic_write_json(path: Path, obj: Any) -> None:
-    # `allow_nan=False` (BL-15 Stage 2 review fix): a backstop, not the
+    # `allow_nan=False`: a backstop, not the
     # primary guard -- `runtime.route_read.read_route` already rejects a
     # non-finite route point before it reaches here, so this only fires if
     # some future caller writes a non-finite float through this function

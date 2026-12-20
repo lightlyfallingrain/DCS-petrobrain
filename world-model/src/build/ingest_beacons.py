@@ -2,8 +2,7 @@
 region.
 
 This is the only ingest module allowed to *derive* geometry (the runway
-segment and the airfield reference point) -- see
-`plans/m5-first-persistent-model/plan.md` "Airfield layer". Everything it
+segment and the airfield reference point). Everything it
 derives carries `provenance["geometry"] == "derived_from_dcs_beacons"` and a
 non-zero `position_uncertainty_m`; everything it merely transcribes
 (`navaid`) carries `"dcs"` and `0.0`. That split is a scope guard as much as
@@ -51,8 +50,8 @@ class BeaconIngestStats:
     """Census counters for the beacon-derived layer -- how many airfield
     groups produced a runway vs. only a centroid point, and how many
     localizer/glideslope beacons were skipped for lacking a same-system
-    partner. Reported in the research note, not asserted as a pass/fail
-    threshold (per the plan, beacon coverage is expected to vary by field)."""
+    partner. Reported, not asserted as a pass/fail threshold (beacon
+    coverage is expected to vary by field)."""
 
     airfield_groups: int = 0
     runway_features: int = 0
@@ -134,8 +133,7 @@ def _derive_airfield_point(
     runway_features: list[StoredFeature],
 ) -> tuple[tuple[float, float], float, str]:
     """Returns `(point, position_uncertainty_m, derivation)`. Prefers the
-    ILS-pair runway axis midpoint (matching the Latakia worked example in
-    the plan); falls back to the PRMG-pair axis if only that was derived;
+    ILS-pair runway axis midpoint; falls back to the PRMG-pair axis if only that was derived;
     falls back to the centroid of every beacon in the group if no runway
     was derived at all."""
     for system in ("ILS", "PRMG"):

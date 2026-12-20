@@ -1,13 +1,11 @@
-"""Tests for `perception.light_level` -- `BL-B124` Stage 2,
-`plans/bl-b124-light-level/plan.md`.
+"""Tests for `perception.light_level`.
 
-`sun_elevation_deg`'s accuracy is checked against the plan's own anchor
-table (`docs/concept/detection-in-non-perfect-conditions.md`'s
-2020-06-01 Syria test mission) within a generous tolerance -- the
-explore-notes themselves note the formula puts sunrise ~4 minutes off
-DCS's own reported sunrise, "likely refraction/model difference", so this
-is a sanity check on the formula's shape and order of magnitude, not a
-byte-exact oracle."""
+`sun_elevation_deg`'s accuracy is checked against an anchor table
+(`docs/concept/detection-in-non-perfect-conditions.md`'s 2020-06-01 Syria
+test mission) within a generous tolerance -- the formula puts sunrise ~4
+minutes off DCS's own reported sunrise, "likely refraction/model
+difference", so this is a sanity check on the formula's shape and order of
+magnitude, not a byte-exact oracle."""
 
 from __future__ import annotations
 
@@ -100,16 +98,16 @@ class TestSunElevationDeg:
 
     @pytest.mark.parametrize("abs_time_s", [float("nan"), float("inf"), float("-inf")])
     def test_non_finite_abs_time_s_raises(self, abs_time_s: float) -> None:
-        """`[[BL-B137]]` -- defence in depth alongside `schema.firing.
-        MissionClockSample.from_wire`'s own wire-boundary guard, since
-        this function is also reachable with a locally-extrapolated
-        `abs_time_s` that never passes back through that parser
-        (`body._resolve_sun_elevation_deg`). Mutation proof this guard
-        is load-bearing: removing it lets a NaN `abs_time_s` reach the
-        final clamp and silently resolve to 90.0 deg (full daylight) --
-        see `test_without_the_guard_nan_silently_resolves_to_full_
-        daylight` below, which demonstrates that exact failure mode
-        directly against the clamp the guard exists to pre-empt."""
+        """Defence in depth alongside `schema.firing.MissionClockSample.
+        from_wire`'s own wire-boundary guard, since this function is also
+        reachable with a locally-extrapolated `abs_time_s` that never
+        passes back through that parser (`body._resolve_sun_elevation_deg`).
+        Mutation proof this guard is load-bearing: removing it lets a NaN
+        `abs_time_s` reach the final clamp and silently resolve to 90.0 deg
+        (full daylight) -- see `test_without_the_guard_nan_silently_
+        resolves_to_full_daylight` below, which demonstrates that exact
+        failure mode directly against the clamp the guard exists to
+        pre-empt."""
         with pytest.raises(ValueError):
             sun_elevation_deg(
                 year=_YEAR,
@@ -123,13 +121,12 @@ class TestSunElevationDeg:
     def test_without_the_guard_nan_silently_resolves_to_full_daylight(self) -> None:
         """Not a test of this module's own code -- a demonstration, run
         directly against the bare clamp `sun_elevation_deg` guards
-        ahead of, that the finding this guard exists for is real: a NaN
+        ahead of, that the failure this guard exists for is real: a NaN
         `sin_altitude` is **not** held clean by `max(-1.0, min(1.0,
         nan))` the way an ordinary out-of-range value would be. `min`/
         `max` keep their first argument whenever a NaN comparison makes
-        it `False`, so this is exactly `90.0`, not merely "wrong" --
-        the one outcome `[[BL-B137]]`'s finding, and this feature's own
-        design (user Q6), both call out as the forbidden fallback."""
+        it `False`, so this is exactly `90.0`, not merely "wrong" -- the
+        forbidden fallback (user's rule)."""
         import math
 
         sin_altitude = float("nan")

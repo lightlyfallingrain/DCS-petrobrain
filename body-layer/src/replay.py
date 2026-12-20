@@ -1,13 +1,9 @@
-"""BL-0 replay harness.
+"""Replay harness.
 
 Feeds a recorded (or synthetic) sequence of ownship telemetry frames through
 any `PerceptionSource` implementation's `poll()`, in `t_sim` order, with no
-live DCS/aircraft-layer connection required. This is what makes every later
-body-layer milestone testable offline (`plans/body-layer/plan.md` §2's
-"hard design requirement" that everything be replayable from a recorded
-observation stream) and is `plans/pb1-perception-logger/plan.md` stage 6's
-planned venue for the interface-swap smoke test (not built by this plan --
-that needs a second concrete `PerceptionSource` to swap in).
+live DCS/aircraft-layer connection required. This keeps body-layer testable
+offline: everything must be replayable from a recorded observation stream.
 
 `PerceptionSource.poll()` only takes `(now_sim, ownship_state)` -- a
 concrete source fetches whatever tier-specific data it needs (a Petrovich

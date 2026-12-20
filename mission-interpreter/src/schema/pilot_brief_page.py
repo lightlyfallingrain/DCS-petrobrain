@@ -1,28 +1,24 @@
-"""Builds the pilot brief page's JSON payload (`plans/mi-brief-prose/
-plan.md` Stage 6) from a stored `MissionUnderstanding` -- plain JSON
-dict, same convention `service.briefing_text` already established (that
-module's own docstring: reconstructing real dataclass instances from
-the stored JSON would be a second, parallel deserializer no other
-reader needs). `service.server`'s `GET /brief/current` handler is the
-one caller; it fills in `"images"` from the separately-stored
-`images.json` afterwards (`build_pilot_brief_json` always returns `[]`
-for that key -- images are never part of `understanding.json`, see
-`service.store`'s own module docstring).
+"""Builds the pilot brief page's JSON payload from a stored
+`MissionUnderstanding` -- plain JSON dict, same convention
+`service.briefing_text` uses (that module's own docstring: reconstructing
+real dataclass instances from the stored JSON would be a second, parallel
+deserializer no other reader needs). `service.server`'s
+`GET /brief/current` handler is the one caller; it fills in `"images"`
+from the separately-stored `images.json` afterwards
+(`build_pilot_brief_json` always returns `[]` for that key -- images are
+never part of `understanding.json`, see `service.store`'s own module
+docstring).
 
 **Code owns facts; the page filters, the data doesn't** -- every known
 own-side `FriendlyFlight`/`FriendlyGround` stays in `understanding.json`
 regardless of `relevant`; this is the *one* place that drops the
-non-relevant ones, and only for this page (plan Invariants, alignment
-Finding 2, carried forward from Stage 3/4).
+non-relevant ones, and only for this page.
 
-Section order follows the explore notes' own accepted layout (mock 9,
-2026-12-08), amended by the first real-flight feedback the same day
-(`docs/acceptance/2026-12-08-brief-page-feedback.md`): Mission, Flight,
-Loadout, Threat, Allied operations (renamed from "Allied flights",
-including Friendly ground), Comms, Navigation plan (own frame), Navaids
-(renamed from "NDBs"), Weather, Take off and departure, Radio presets --
-reflected in this dict's own key order, which `static/index.html` walks
-directly rather than re-deciding."""
+Section order: Mission, Flight, Loadout, Threat, Allied operations
+(including Friendly ground), Comms, Navigation plan (own frame), Navaids,
+Weather, Take off and departure, Radio presets -- reflected in this dict's
+own key order, which `static/index.html` walks directly rather than
+re-deciding."""
 
 from __future__ import annotations
 
@@ -44,29 +40,23 @@ from schema.tags import strip_epistemic_tag
 from schema.threat_line import build_threat_line
 
 #: A frequency is a number immediately followed by "MHz" -- with or
-#: without a decimal part (2026-12-08 brief-comms feedback: a
-#: whole-number frequency written as "124 MHz" was never read, only
-#: "124.550" matched, because this used to require a decimal point).
-#: The `(?=...MHz\b)` lookahead is what still keeps a bare channel
-#: number ("channel 9") or a callsign/waypoint token ("38th", "WP2")
-#: from ever matching as if it were a frequency -- those are never
-#: followed by "MHz", so the lookahead alone is the guard, not the
-#: presence of a decimal point. This still carries the required fix,
-#: `plans/mi-brief-prose/plan.md`'s review-stages4-6.md: "channel
-#: numbers on the page come from code, not the model" -- the frequency
-#: is matched here only to look a channel up against the mission
-#: file's own presets (`_resolved_channels`/`_split_comms_line`), never
-#: to let the model's own prose claim the channel number.
+#: without a decimal part ("124 MHz" and "124.550 MHz" both match).
+#: The `(?=...MHz\b)` lookahead is what keeps a bare channel number
+#: ("channel 9") or a callsign/waypoint token ("38th", "WP2") from ever
+#: matching as if it were a frequency -- those are never followed by
+#: "MHz", so the lookahead alone is the guard. Channel numbers on the page
+#: come from code, not the model: the frequency is matched here only to
+#: look a channel up against the mission file's own presets
+#: (`_resolved_channels`/`_split_comms_line`), never to let the model's
+#: own prose claim the channel number.
 _FREQUENCY_RE = re.compile(r"\b\d+(?:\.\d+)?(?=\s*MHz\b)", re.IGNORECASE)
 
-#: The model's own band word, dropped from a cleanly-split comms line
-#: once a radio is shown in its place (2026-12-08 brief-comms feedback,
-#: item 2: "Drop the model's band word (VHF/UHF/FM/AM) when a radio is
-#: shown").
+#: The model's own band word (VHF/UHF/FM/AM), dropped from a cleanly-split
+#: comms line once a radio is shown in its place.
 _BAND_WORDS: frozenset[str] = frozenset({"VHF", "UHF", "FM", "AM"})
 
 #: `_split_comms_line`'s frequency anchor -- the one "<n> MHz" a comms
-#: line names (2026-12-09: split on this, not on separators).
+#: line names (split on this, not on separators).
 _COMMS_FREQ_ANCHOR_RE = re.compile(r"(\d+(?:\.\d+)?)\s*MHz\b", re.IGNORECASE)
 
 #: Strong separators on a comms line's name side (" - ", " — ", ": ",
@@ -96,18 +86,17 @@ _COMMS_RADIO_CLAIM_PIECE_RE = re.compile(
 )
 
 #: A purpose segment's own leading "for " -- always stripped, since the
-#: Comms table's own column is "What for" (main loop, 2026-12-09, after
-#: the Springfield replay showed "for ground contact" beside "Rayak control
-#: contact" in one table). With several candidate segments, the one that
-#: starts with "for " is the purpose (2026-12-08 late follow-up: "Rayak-
-#: Control - call sign Almakfir - 124.500 MHz - for Rayak control contact
-#: (R-863 Channel 6)." -> purpose "Rayak control contact").
+#: Comms table's own column is "What for" ("for ground contact" would
+#: otherwise sit beside "Rayak control contact" in one table). With several
+#: candidate segments, the one that starts with "for " is the purpose
+#: ("Rayak-Control - call sign Almakfir - 124.500 MHz - for Rayak control
+#: contact (R-863 Channel 6)." -> purpose "Rayak control contact").
 _COMMS_PURPOSE_FOR_RE = re.compile(r"^for\s+", re.IGNORECASE)
 
 #: The model's own parenthetical remark about a radio -- "(R-863 channel
-#: not named here)" (same reading). Stripped, like
-#: `_MODEL_RADIO_CHANNEL_RE`, only when code resolved a channel for the
-#: line: code's own fact then replaces whatever the model said about it.
+#: not named here)". Stripped, like `_MODEL_RADIO_CHANNEL_RE`, only when
+#: code resolved a channel for the line: code's own fact then replaces
+#: whatever the model said about it.
 _MODEL_RADIO_PAREN_RE = re.compile(
     r"\s*\(\s*(?:"
     + "|".join(re.escape(name) for name in sorted(ZERO_BASED_RADIOS))
@@ -117,10 +106,9 @@ _MODEL_RADIO_PAREN_RE = re.compile(
 
 #: The model's own note about what it left out -- "(name only; channel
 #: omitted)", "(name only; frequency value given, radio name/channel
-#: omitted)" (2026-12-09 reading) -- never briefing content, so removed
-#: from every narrative line. Also "(purpose not stated in text)", "(R-863
-#: CHANNEL 16; radio name/channel number not to be included)" (same day,
-#: other readings).
+#: omitted)", "(purpose not stated in text)", "(R-863 CHANNEL 16; radio
+#: name/channel number not to be included)" -- never briefing content, so
+#: removed from every narrative line.
 _MODEL_META_NOTE_RE = re.compile(
     r"\s*\([^()]*\b(?:omitted|name only|not named|not given|excluded|not stated"
     r"|not to be included|not included|no purpose stated)\b[^()]*\)",
@@ -155,24 +143,20 @@ _FILLER_WORDS: frozenset[str] = frozenset(
 #: A kHz frequency -- a comms line naming one and no MHz is a navaid.
 _KHZ_RE = re.compile(r"\b\d+(?:\.\d+)?\s*kHz\b", re.IGNORECASE)
 
-#: A navaid line's own frequency -- "NDB Al Hanadi - 414 kHz"
-#: (2026-12-09, user: "format navaids into table | name (wrapped) |
-#: frequency | MGRS |").
+#: A navaid line's own frequency -- "NDB Al Hanadi - 414 kHz" -- for the
+#: Navaids table's frequency column.
 _NAVAID_FREQ_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(kHz|MHz)\b", re.IGNORECASE)
 
 #: The model's own radio/channel wording, written right beside a
-#: frequency the model was given -- two forms seen in real missions so
-#: far: "R-863 radio, ch 0" (review follow-up, 2026-12-08: the Skala
-#: comms line showed this from the model's own text *and* the code-
-#: appended "[R-863 ch0]" tag -- the same fact twice) and "(R-863
-#: Channel 6)" (2026-12-08 late follow-up, the Springfield mission's own
-#: Rayak-Control line). Stripped from the line, together with a leading
-#: comma/opening-paren, only when code actually resolved a channel for
-#: that line's own frequency ("file over prose": the model's wording is
-#: removed because code's own fact replaces it, never because the
-#: model's wording looks wrong on its own). Radio names come from
-#: `miz.radio_presets.ZERO_BASED_RADIOS` -- the closed set of radios
-#: this project models -- rather than a second hand list.
+#: frequency the model was given -- two forms seen in real missions:
+#: "R-863 radio, ch 0" (which, next to code's appended "[R-863 ch0]" tag,
+#: would show the same fact twice) and "(R-863 Channel 6)". Stripped from
+#: the line, together with a leading comma/opening-paren, only when code
+#: actually resolved a channel for that line's own frequency ("file over
+#: prose": the model's wording is removed because code's own fact replaces
+#: it, never because the model's wording looks wrong on its own). Radio
+#: names come from `miz.radio_presets.ZERO_BASED_RADIOS` -- the closed set
+#: of radios this project models -- rather than a second hand list.
 _MODEL_RADIO_CHANNEL_RE = re.compile(
     r"\(?,?\s*(?:"
     + "|".join(re.escape(name) for name in sorted(ZERO_BASED_RADIOS))
@@ -181,10 +165,9 @@ _MODEL_RADIO_CHANNEL_RE = re.compile(
     re.IGNORECASE,
 )
 
-#: A text-named contact's own "callsign <token>" mention (2026-12-08
-#: brief-page feedback, item 7's amendment: "match the text line to its
-#: table row ... callsign first"). The real CSAR mission's own comms
-#: text writes it both bare (`"callsign 803"`) and quoted
+#: A text-named contact's own "callsign <token>" mention -- the text line
+#: is matched to its table row callsign first. The real CSAR mission's own
+#: comms text writes it both bare (`"callsign 803"`) and quoted
 #: (`"callsign 'Skala'"`); this module only ever matches the bare form
 #: against a `FriendlyFlight.callsign`, since a quoted callsign never
 #: belongs to a tracked flight (it is a person/FARP contact, handled by
@@ -193,18 +176,16 @@ _CALLSIGN_RE = re.compile(r"callsign\s+'?([\w-]+)'?", re.IGNORECASE)
 
 #: The player's own flight describing itself (e.g. "Second pair of
 #: Mi-24P (lead 218, player 220) - own flight.") -- belongs with the
-#: Flight line, not the Allied operations table (amendment, 2026-12-08:
-#: "drop it or attach its role to the Flight line if it says something
-#: more than 'own flight'").
+#: Flight line, not the Allied operations table, and is dropped if it says
+#: nothing more than "own flight".
 _OWN_FLIGHT_RE = re.compile(r"\bown flight\b", re.IGNORECASE)
 
 #: A count word in a text-named contact's own description -- the
 #: fallback match when no `callsign` token is given or it names no known
-#: row (the real mission's own "First pair of Mi-24P (callsign 255)"
-#: text names a callsign ("255") that matches no table row at all; the
-#: DCS editor's own callsign for that pair is "111" -- amendment's own
-#: words: "the text's callsign can differ from the editor's"). Used only
-#: to disambiguate when more than one unmatched row shares a type.
+#: row (the text's callsign can differ from the editor's: a real mission's
+#: "First pair of Mi-24P (callsign 255)" matches no table row; the DCS
+#: editor's own callsign for that pair is "111"). Used only to
+#: disambiguate when more than one unmatched row shares a type.
 _COUNT_WORDS: dict[str, int] = {"pair": 2, "pairs": 2, "single": 1, "lone": 1}
 
 
@@ -235,8 +216,7 @@ def build_pilot_brief_json(understanding: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "mission_name": facts.get("mission_name"),
         # The DCS terrain the mission is on (`mission.theatre`), for the
-        # Map tab's chart viewer `?terrain=` (2026-12-11, user: "set
-        # mission terrain").
+        # Map tab's chart viewer `?terrain=`.
         "theatre": theatre_value if isinstance(theatre_value, str) else None,
         "mission_summary": (
             strip_epistemic_tag(summary)
@@ -296,8 +276,7 @@ def _string_list(raw: Any) -> list[str]:
 
 def _unbracket(line: str) -> str:
     """`line` without template angle brackets the model copied from its
-    prompt (2026-12-09, user: "`<middle zone controller>; follow
-    commands` -> the '<' and '>' should not be there"). A bare
+    prompt (`<middle zone controller>; follow commands`). A bare
     placeholder word ("<name>") carries no content and is dropped."""
     line = _PLACEHOLDER_RE.sub("", line)
     return _ANGLE_BRACKETS_RE.sub(r"\1", line)
@@ -305,9 +284,8 @@ def _unbracket(line: str) -> str:
 
 def _navaids(ndb_lines: list[str], from_comms: list[str]) -> list[dict[str, Any]]:
     """Navaids rows: the narrative's own `ndbs`, then any kHz-only line
-    the model put under comms instead (2026-12-09, user: "These are in
-    allied operation section, though they belong to navaids"), skipping a
-    line already listed (same name and frequency)."""
+    the model put under comms instead, skipping a line already listed
+    (same name and frequency)."""
     rows: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     for line in [*ndb_lines, *from_comms]:
@@ -324,24 +302,19 @@ def _comms_item(
     line: str, presets: Mapping[str, Any] | None, unit_type: str | None
 ) -> dict[str, Any]:
     """One `narrative.comms` line, as a `{"name", "radio_channel",
-    "purpose", "frequency"}` row for the Comms table (2026-12-08
-    brief-comms feedback round 3: "format comms list into table as
-    well ... put the split pieces into the page JSON as fields rather
-    than re-parsing text in the browser"). The model's own radio/channel
-    wording (either form `_MODEL_RADIO_CHANNEL_RE` matches) is stripped
-    first, same as the fallback path always did, so a line like the real
-    CSAR mission's own "... 127.5 MHz, R-863 radio, ch 0 - FARP contact."
-    cleanly splits too (review follow-up, 2026-12-08: stripping only
-    *after* trying the split left that line stuck on the fallback path,
-    since the model's own wording broke the frequency segment's clean
-    "<number> MHz" shape). Tries
-    the clean "<name> | <radio> <channel(s)> | <what for> | <frequency>"
-    rebuild on the stripped line next (`_split_comms_line`, brief-comms
-    feedback item 2 -- "the R-863/828 channel is more important than
-    frequency"); a line that still cannot be split that way falls back
-    to `_comms_item_fallback`, which puts the whole line in the row's
-    own `name` field (per the task's own "(or sits in the name
-    column)") rather than losing text or mis-splitting it."""
+    "purpose", "frequency"}` row for the Comms table -- split here into
+    page-JSON fields rather than re-parsed as text in the browser. The
+    model's own radio/channel wording (either form
+    `_MODEL_RADIO_CHANNEL_RE` matches) is stripped *first*, so a line like
+    the real CSAR mission's own "... 127.5 MHz, R-863 radio, ch 0 - FARP
+    contact." cleanly splits too (the model's wording would otherwise
+    break the frequency segment's clean "<number> MHz" shape). Tries the
+    clean "<name> | <radio> <channel(s)> | <what for> | <frequency>"
+    rebuild on the stripped line next (`_split_comms_line` -- the
+    R-863/828 channel matters more than the frequency); a line that still
+    cannot be split that way falls back to `_comms_item_fallback`, which
+    puts the whole line in the row's own `name` field rather than losing
+    text or mis-splitting it."""
     channels = _resolved_channels(line, presets, unit_type)
     stripped = (
         _MODEL_RADIO_PAREN_RE.sub("", _MODEL_RADIO_CHANNEL_RE.sub("", line))
@@ -405,8 +378,8 @@ def _comms_name_side(text: str) -> tuple[str, list[str]] | None:
     """The comms line's description and its call sign(s). The description
     is the first name-side piece with every other non-call-sign piece
     (anything after a dash) folded in, in parentheses, in order; a "call
-    sign X" piece is returned separately as "X" (2026-12-09, user: the
-    call sign is the contact's name)."""
+    sign X" piece is returned separately as "X" (the call sign is the
+    contact's name)."""
     pieces: list[str] = []
     callsigns: list[str] = []
     for start, end in _top_level_spans(text, _COMMS_DASH_SEP_RE):
@@ -430,7 +403,7 @@ def _comms_name_side(text: str) -> tuple[str, list[str]] | None:
         if kept:
             pieces.append(", ".join(kept))
     # The model sometimes names the call sign twice: "Leader (call sign
-    # 63) - call sign 63" (2026-12-09 prompt check).
+    # 63) - call sign 63".
     callsigns = list(dict.fromkeys(callsigns))
     if not pieces and not callsigns:
         return None
@@ -448,12 +421,11 @@ def _content_words(text: str) -> set[str]:
 
 
 def _what_for(description: str, purpose: str) -> str:
-    """ "What for" when the call sign took the name column (2026-12-09,
-    user: `Volga` -> "middle-zone controller up to 75 km from the
-    airbase", `Rubin` -> "ATC Kuznetsov aircraft carrier"). The model's
-    description and its purpose often say the same thing; then the
-    shorter one (both of the user's examples). One adding to the other:
-    the fuller one. Different: both, description first."""
+    """ "What for" when the call sign took the name column (`Volga` ->
+    "middle-zone controller up to 75 km from the airbase", `Rubin` -> "ATC
+    Kuznetsov aircraft carrier"). The model's description and its purpose
+    often say the same thing; then the shorter one. One adding to the
+    other: the fuller one. Different: both, description first."""
     if not purpose:
         return description
     if not description:
@@ -513,28 +485,26 @@ def _split_comms_line(
 ) -> dict[str, Any] | None:
     """Splits `line` into the Comms table's own `{"name",
     "radio_channel", "purpose", "frequency"}` row -- `radio_channel`
-    empty when nothing in `presets` resolves (2026-12-08 brief-comms
-    feedback round 3: "radio/channel column empty when no preset
-    matches"); `None` when the line does not name exactly one "<n> MHz",
-    so the caller falls back rather than guesses.
+    empty when nothing in `presets` resolves; `None` when the line does
+    not name exactly one "<n> MHz", so the caller falls back rather than
+    guesses.
 
-    Anchored on the frequency, not on separators (2026-12-09: each model
-    run punctuates differently -- " - ", ": ", ", " and " — " have all
-    been seen, and every separator-based split broke on the next run).
-    Text before the frequency is the name side: split on top-level
-    separators (`_comms_name_side`: `_COMMS_DASH_SEP_RE`, then
-    `_COMMS_COMMA_SEP_RE`, outside parentheses), a bare band
-    word dropped; the first piece is the description, later pieces fold
-    into it in parentheses, and "call sign X" pieces (or "(call sign X)"
-    inside the name) are collected as call signs. Text after the
-    frequency is the purpose, leading separators, a "purpose:" label and
-    "for " stripped (the column already says "What for").
+    Anchored on the frequency, not on separators: model runs punctuate
+    differently -- " - ", ": ", ", " and " — " have all been seen, and
+    every separator-based split broke on the next run. Text before the
+    frequency is the name side: split on top-level separators
+    (`_comms_name_side`: `_COMMS_DASH_SEP_RE`, then `_COMMS_COMMA_SEP_RE`,
+    outside parentheses), a bare band word dropped; the first piece is the
+    description, later pieces fold into it in parentheses, and "call sign
+    X" pieces (or "(call sign X)" inside the name) are collected as call
+    signs. Text after the frequency is the purpose, leading separators, a
+    "purpose:" label and "for " stripped (the column already says "What
+    for").
 
     With a call sign, Name is the call sign and What for merges the
-    description and purpose (`_what_for`; 2026-12-09, user: "Volga" /
-    "Rubin"). Without one, Name is the description, its band word dropped
-    once a radio is shown (`_BAND_WORDS`; code facts win over the model's
-    own band word)."""
+    description and purpose (`_what_for`). Without one, Name is the
+    description, its band word dropped once a radio is shown
+    (`_BAND_WORDS`; code facts win over the model's own band word)."""
     freq_matches = list(_COMMS_FREQ_ANCHOR_RE.finditer(line))
     if len(freq_matches) != 1:
         return None
@@ -550,9 +520,8 @@ def _split_comms_line(
         presets, unit_type, float(freq_text)
     ):
         grouped.setdefault(radio_name, []).append(channel)
-    # Radio on one line, channel(s) on the next (2026-12-09, user: "easy
-    # to read when it's "R-862\nch 2" style, so two lines"); the page
-    # renders the newline (`white-space: pre-line`).
+    # Radio on one line, channel(s) on the next ("R-862\nch 2" reads
+    # easily); the page renders the newline (`white-space: pre-line`).
     radio_channel = "\n".join(
         f"{radio_name}\nch " + ", ".join(str(channel) for channel in channels)
         for radio_name, channels in grouped.items()
@@ -563,9 +532,9 @@ def _split_comms_line(
     )
 
     if callsigns:
-        # The call sign is the name; the description moves to "What for"
-        # (2026-12-09), its band word dropped -- the frequency column
-        # already says which band.
+        # The call sign is the name; the description moves to "What for",
+        # its band word dropped -- the frequency column already says which
+        # band.
         first, _, rest = description.partition(" ")
         if rest and first.upper() in _BAND_WORDS:
             description = rest
@@ -587,13 +556,11 @@ def _split_comms_line(
 
 
 def _navaid_item(line: str) -> dict[str, Any]:
-    """One `narrative.ndbs` line as a `{"name", "frequency", "mgrs"}` row
-    (2026-12-09, user: "format navaids into table | name (wrapped) |
-    frequency | MGRS |"). The frequency is split out only when the line
-    names exactly one; otherwise the whole line stays in `name`. `mgrs`
-    is always `None` for now: designer-added beacons have no readable
-    position, and matching theatre beacons by frequency is MI-B8 (user
-    chose "Table now, MGRS later")."""
+    """One `narrative.ndbs` line as a `{"name", "frequency", "mgrs"}` row.
+    The frequency is split out only when the line names exactly one;
+    otherwise the whole line stays in `name`. `mgrs` is always `None`:
+    designer-added beacons have no readable position, and matching theatre
+    beacons by frequency is not built (MI-B8)."""
     text = line.strip().rstrip(".").strip()
     matches = list(_NAVAID_FREQ_RE.finditer(text))
     if len(matches) != 1:
@@ -611,14 +578,11 @@ def _comms_item_fallback(line: str, channels: list[str]) -> dict[str, Any]:
     (already verbatim-number checked by `synth.synthesize` -- see that
     module's docstring). The whole line -- with the model's own "<radio>
     radio, ch <n>" wording stripped and a resolved "[<radio> ch<n>]" tag
-    appended when a channel was found, same as this project's prior
-    display -- sits in the row's own `name` field, per 2026-12-08
-    brief-comms feedback round 3's own "(or sits in the name column)":
-    the `radio_channel`/`purpose`/`frequency` columns are left empty
-    rather than guessed at from text that didn't cleanly split. The
+    appended when a channel was found -- sits in the row's own `name`
+    field: the `radio_channel`/`purpose`/`frequency` columns are left
+    empty rather than guessed at from text that didn't cleanly split. The
     channel number is always code's, never the model's own prose claim
-    about it ("file over prose" -- explore notes, 2026-12-07; required
-    fix, `plans/mi-brief-prose/plan.md`'s review-stages4-6.md)."""
+    about it ("file over prose")."""
     text = _MODEL_RADIO_CHANNEL_RE.sub("", line) if channels else line
     if channels:
         text += " [" + ", ".join(channels) + "]"
@@ -663,8 +627,7 @@ def _match_flight_line(
     `None` if it names none -- callsign first (`_CALLSIGN_RE`), falling
     back to an unambiguous type+count match among rows not already
     matched by an earlier line. Never guesses when more than one
-    unmatched row shares a type (amendment, 2026-12-08: "if still
-    ambiguous, keep the line under the table rather than guessing")."""
+    unmatched row shares a type: the line stays under the table."""
     candidates = [
         c for c in (_flight_candidate(f, matched_ids) for f in flights) if c is not None
     ]
@@ -704,10 +667,9 @@ def _split_comms(
     text-named contacts matched to an Allied-operations table row (their
     "what they do" phrase becomes that row's own `role`, keyed by
     `group_id`); the ones matched to no row (returned as plain notes
-    under the Allied operations table); and the player's own "own
-    flight" self-description, if it says more than that (amendment,
-    2026-12-08, item 7/3); and kHz-only lines, which are navaids the
-    model filed under comms (2026-12-09)."""
+    under the Allied operations table); the player's own "own flight"
+    self-description, if it says more than that; and kHz-only lines,
+    which are navaids the model filed under comms."""
     presets = radio_presets if isinstance(radio_presets, Mapping) else None
     unit_type = ownship_unit_type if isinstance(ownship_unit_type, str) else None
     flights = friendly_flights if isinstance(friendly_flights, Sequence) else ()
@@ -795,10 +757,9 @@ def _loadout(loadout: Any, ownship_unit_type: Any) -> dict[str, Any] | None:
         # `miz.weapon_short_names.loadout_display_items` -- the one
         # shared formatter `service.briefing_text` also uses, totals the
         # per-launcher count across every pylon carrying it rather than
-        # printing the launcher's own bare count (2026-12-08 brief-page
-        # feedback, item 2), and renders Mi-24 missile-station numbers
-        # for an ATGM launcher when `unit_type` is a Mi-24 ("Hardpoints,
-        # pylons, stations", same feedback doc).
+        # printing the launcher's own bare count, and renders Mi-24
+        # missile-station numbers for an ATGM launcher when `unit_type` is
+        # a Mi-24.
         "items": loadout_display_items(
             [str(clsid) for clsid in (pylons if isinstance(pylons, Sequence) else ())],
             [
@@ -819,8 +780,7 @@ def _allied_flights(raw: Any, roles: Mapping[object, str]) -> list[dict[str, Any
     keyed by `group_id`) overrides a matched row's own editor task label
     with the comms text's own "what they do" phrase, which is usually
     far more informative than the bare editor task (e.g. "Nothing" vs.
-    "prior-strike pair") -- amendment, 2026-12-08: "the *what they do*
-    part is important, do bring that into the table"."""
+    "prior-strike pair")."""
     if not isinstance(raw, Sequence):
         return []
     flights: list[dict[str, Any]] = []
@@ -843,15 +803,13 @@ def _allied_flights(raw: Any, roles: Mapping[object, str]) -> list[dict[str, Any
 
 
 def _friendly_ground_sort_key(ground: Mapping[str, Any]) -> tuple[int, str]:
-    """Sorts by route progression (2026-12-08 brief-page feedback, item
-    5) -- the nearest own-route waypoint number, a group with none
-    (off-route or no route at all) sorted last; ties broken by name for
-    a deterministic order. `BriefingFacts.friendly_ground` carries no
-    along-route distance field (the page layer has no waypoint
-    coordinates to compute one from -- only `nav_table`'s bearings/
-    distances), so the waypoint number alone is this sort's "other
-    location param", per the feedback's own "(or other location
-    param)"."""
+    """Sorts by route progression -- the nearest own-route waypoint
+    number, a group with none (off-route or no route at all) sorted last;
+    ties broken by name for a deterministic order.
+    `BriefingFacts.friendly_ground` carries no along-route distance field
+    (the page layer has no waypoint coordinates to compute one from --
+    only `nav_table`'s bearings/distances), so the waypoint number alone
+    is the location key."""
     index = ground.get("nearest_waypoint_index")
     name = ground.get("name")
     return (
@@ -863,8 +821,7 @@ def _friendly_ground_sort_key(ground: Mapping[str, Any]) -> tuple[int, str]:
 def _friendly_ground(raw: Any) -> list[dict[str, Any]]:
     """Only `relevant == True` groups, sorted by route progression. The
     group's own editor name (the quoted `"B1"`/`"PAN"` id) is dropped
-    from the page -- amendment, 2026-12-08: "drop the 'ID's" / "drop the
-    quoted group name" -- it stays in the data (`BriefingFacts.
+    from the page -- it stays in the data (`BriefingFacts.
     friendly_ground[].name`), just never reaches this page."""
     if not isinstance(raw, Sequence):
         return []
@@ -886,10 +843,9 @@ def _friendly_ground(raw: Any) -> list[dict[str, Any]]:
 
 def _nav_table(raw: Any) -> list[dict[str, Any]]:
     """One row per waypoint, WP0 through the route's own last waypoint
-    (2026-12-08 late follow-up: "must include WP 0 ... since there's
-    column WP, we don't need WP<N> in the From column. We don't need To
-    column either, since that is the next waypoint on next line"). `raw`
-    is `BriefingFacts.nav_table`'s own per-leg shape (`from_index`/
+    (the WP column already numbers each row, and the next row is the next
+    waypoint, so there are no From/To columns). `raw` is
+    `BriefingFacts.nav_table`'s own per-leg shape (`from_index`/
     `to_index`/`from_place_name`/.../`to_mgrs`/`from_mgrs`) -- unchanged,
     `service.briefing_text`'s console route lines still read it that
     way; this is the one place that re-keys it by waypoint instead.
@@ -898,11 +854,10 @@ def _nav_table(raw: Any) -> list[dict[str, Any]]:
     never a `"WP<n>"` string (`NavLeg`'s own docstring: that field is
     always a place to *append* to the `WP<n>` label `static/index.html`
     builds, never a replacement for it). `true_bearing_deg`/`distance_m`
-    are the leg arriving *at* that waypoint from the one before (2026-12-09,
-    user: "each line has course and distance to *that* waypoint ... WP0
-    will always have empty course and distance since it is the starting
-    point"). `mgrs` is the waypoint's own position: WP0 takes the first
-    leg's `from_mgrs`, every later row its arriving leg's `to_mgrs`."""
+    are the leg arriving *at* that waypoint from the one before; WP0, the
+    starting point, has none. `mgrs` is the waypoint's own position: WP0
+    takes the first leg's `from_mgrs`, every later row its arriving leg's
+    `to_mgrs`."""
     if not isinstance(raw, Sequence):
         return []
     legs = [leg for leg in raw if isinstance(leg, Mapping)]
@@ -934,9 +889,9 @@ def _nav_table(raw: Any) -> list[dict[str, Any]]:
 
 
 def _snail_of(mgrs: Any) -> str | None:
-    """The waypoint's snail reference (user, 2026-12-11), for the page's
-    MGRS/snail toggle -- from the stored MGRS, so readings stored before
-    snail existed show it too; same position to within the MGRS's 1 m."""
+    """The waypoint's snail reference, for the page's MGRS/snail toggle --
+    from the stored MGRS, so readings stored before snail existed show it
+    too; same position to within the MGRS's 1 m."""
     return mgrs_text_to_snail(mgrs) if isinstance(mgrs, str) else None
 
 
@@ -963,8 +918,8 @@ def _radio_presets_cockpit(
     -- the same table `service.briefing_text`'s console renderer and
     this page's `comms` channel resolution both already use), keyed by
     cockpit radio name (`"R-863"`/`"R-828"`) rather than the file's own
-    numeric radio id -- 2026-12-08 brief-page feedback, item 9: two
-    tables, channel then frequency, channels numbered from 0."""
+    numeric radio id: two tables, channel then frequency, channels
+    numbered from 0."""
     if not isinstance(raw, Mapping):
         return {}
     unit_type = ownship_unit_type if isinstance(ownship_unit_type, str) else None
@@ -980,8 +935,7 @@ def _radio_presets_cockpit(
             frequency = channels[channel_id]
             # "Sane values, always" -- `frequency` is raw `.miz`-file
             # content; `math.isfinite` rejects a NaN/Infinity the same
-            # way every other float parse in this module tree does
-            # (review follow-up, 2026-12-08).
+            # way every other float parse in this module tree does.
             if (
                 not isinstance(frequency, (int, float))
                 or isinstance(frequency, bool)

@@ -1,5 +1,4 @@
-"""`DetectionTraceWriter` -- BL-9's belief join (`plans/
-bl9-debug-visualization/plan.md`).
+"""`DetectionTraceWriter` -- the detection trace joined to belief.
 
 **This is the one module in the codebase deliberately allowed to hold both
 ground truth and belief at once.** `perception.detection_trace.
@@ -10,25 +9,23 @@ is real, but it is **read-only and one-directional**: this module reads
 `ContactStore.contacts` (already a public property, the same read
 `belief.tools.get_contacts` already performs) to resolve which `Contact`
 an admitted object's `Observation.id` ended up in, via `Contact.
-contributing_observation_ids` (already public, already exists for BL-2's
-own history tooling) -- it never writes anything back. No ground-truth
+contributing_observation_ids` (public, used by the history tooling) -- it
+never writes anything back. No ground-truth
 field is ever passed into `ContactStore.ingest`, `Percept`, or any
 `Contact` field; the structural boundary `belief/percept.py` already
 enforces is untouched.
 
-`perception/` gains no import of `belief/` from this change (this module
-sits beside `body.py`, not inside either package); `belief/` gains no
-import of this module or of `detection_trace.py` -- the no-omniscience
-invariant holds for Petrovich exactly as before. Deliberately kept a
+`perception/` has no import of `belief/` (this module sits beside
+`body.py`, not inside either package); `belief/` has no import of this
+module or of `detection_trace.py` -- the no-omniscience invariant holds
+for Petrovich. Deliberately kept a
 single, narrow, read-only file, since it is the one place this permission
 exists at all.
 
-`observation_id_to_contact_id` (public, `todo/todo.md`'s "belief vs ground
-truth" logging addition) is this module's own contact-id resolution,
-shared rather than duplicated: `belief_truth_log.py` needs the exact same
-observation-id -> contact-id join `write_poll` below already performs, and
-the user's own direction was "reuse rather than duplicate ... that pairing
-belongs in one place that both read.\"
+`observation_id_to_contact_id` (public) is this module's own contact-id
+resolution, shared rather than duplicated: `belief_truth_log.py` needs the
+exact same observation-id -> contact-id join `write_poll` below performs,
+and that pairing belongs in one place that both read.
 """
 
 from __future__ import annotations
@@ -44,11 +41,9 @@ from belief.contacts import ContactStore
 from perception.detection_trace import DetectionTrace, DetectionTraceCollector
 
 #: How many polls' worth of records to buffer before flushing to disk --
-#: favors "a few polls" over "as rarely as possible" (plan Risks &
-#: Unknowns: an unclean exit loses at most this many polls' data). Not a
-#: user-facing setting; see `plans/bl9-debug-visualization/
-#: implementation.md` for this being one of the plan's two flagged-open
-#: decisions, picked rather than confirmed.
+#: favors "a few polls" over "as rarely as possible" (an unclean exit
+#: loses at most this many polls' data). Not a user-facing setting; a
+#: picked value, not a confirmed one.
 DEFAULT_FLUSH_EVERY_N_POLLS = 5
 
 
@@ -113,13 +108,13 @@ class DetectionTraceWriter:
         self._polls_since_flush = 0
 
     def close(self) -> None:
-        """Flush and close, never raising -- `BL-11` Stage 5.
+        """Flush and close, never raising.
 
         `flush` above early-returns once the writer is disabled, so buffered
         data that cannot be written surfaces from `close()` instead. The
         poll loop calls this from its `finally:` block (`body.py`), so an
         unguarded `OSError` here is a traceback on shutdown in exactly the
-        full-disk scenario this stage exists to make legible -- and the
+        full-disk scenario this writer's failure policy makes legible -- and the
         `_fail` line has already said what went wrong."""
         self.flush()
         with contextlib.suppress(OSError):
@@ -127,13 +122,13 @@ class DetectionTraceWriter:
 
     def _fail(self, exc: OSError) -> None:
         """Report one write failure, then stop writing for the rest of the
-        run -- `BL-11` Stage 5.
+        run.
 
-        **A full disk mid-flight used to be invisible.** The poll loop's own
-        broad `except Exception` caught the `OSError`, logged a traceback
-        per poll, and carried on calling this writer, so the sortie
-        continued with a truncated log and nothing said so until the file
-        was read afterwards. Saying it once and disabling the writer makes
+        **A full disk mid-flight would otherwise be invisible.** The poll
+        loop's own broad `except Exception` would catch the `OSError`, log
+        a traceback per poll, and carry on calling this writer, so the
+        sortie would continue with a truncated log and nothing saying so
+        until the file was read afterwards. Saying it once and disabling the writer makes
         the symptom legible without turning a debug artifact into a
         per-poll traceback storm.
 
@@ -152,7 +147,7 @@ def observation_id_to_contact_id(store: ContactStore) -> dict[str, str]:
     """Every observation id any current contact has ever contributed,
     mapped to that contact's id -- rebuilt fresh from `store.contacts` on
     every call (an accepted cost for a single-sortie debug artifact, not a
-    standing index; see the plan's Risks & Unknowns on volume)."""
+    standing index)."""
     mapping: dict[str, str] = {}
     for contact in store.contacts:
         for observation_id in contact.contributing_observation_ids:
@@ -164,12 +159,12 @@ def _entry_to_dict(
     entry: DetectionTrace, contact_id: str | None
 ) -> dict[str, object | None]:
     """One row's JSON payload, **with `None`-valued annotation fields
-    omitted** -- `BL-11` Stage 5.
+    omitted**.
 
     `DetectionTrace` has 27 fields and most are the optional annotations
     (motion gate, live LOS, achieved tier, cluster membership) that stay
-    `None` on any candidate those stages never reached. `asdict` emitted all
-    of them, which is roughly half the bytes of a 290 KB/poll artifact
+    `None` on any candidate those stages never reached. Emitting all of
+    them (`asdict`) is roughly half the bytes of a 290 KB/poll artifact
     (`body-layer/research/2026-10-05-performance-review.md` finding 6).
 
     **An absent key means `None`** -- the same absent-not-null convention

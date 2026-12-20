@@ -23,7 +23,7 @@ this fixture is its only test coverage), a circle and a polygon trigger
 zone (the polygon using the real, misspelled `"verticies"` key), one
 `trigrules` rule, and a kneeboard image path.
 
-The visible group's unit carries `skill = "Player"` (MI-3's ownship happy
+The visible group's unit carries `skill = "Player"` (the ownship happy
 path) and its route has three waypoints with real-bytes-confirmed `type`
 values (`"TakeOffGround"`, `"Turning Point"`, `"Land"`) at distinct `x`/`y`
 so `mission_phases` mapping tests aren't coincidental (see
@@ -233,7 +233,7 @@ dictionary =
 """
 
 
-#: `plans/mi-brief-prose/plan.md` Stage 1 -- the `ResKey`/filename pair
+#: The `ResKey`/filename pair
 #: `include_briefing_images=True` adds, for the test exercising a
 #: non-empty `pictureFileNameR`/`mapResource` pair without depending on
 #: the gitignored real sample. Not added to `_MISSION_LUA`/the archive by
@@ -254,18 +254,16 @@ def write_synthetic_miz(
     """Write the synthetic fixture as a real `.miz` (zip) file at `path`
     and return it, so tests can pass it straight to `miz.reader.read_miz`.
 
-    `first_point_type` (BL-15 Stage 1, `plans/bl15-mission-start/
-    plan-stage2.md`) overrides the ownship route's first waypoint `type` --
-    the field `runtime.route_read._classify_start` reads to tell cold/hot/
-    air starts apart (U2). Defaults to the original fixture's own
-    `"TakeOffGround"` so every existing call site is unaffected.
+    `first_point_type` overrides the ownship route's first waypoint `type`
+    -- the field `runtime.route_read._classify_start` reads to tell
+    cold/hot/air starts apart. Defaults to `"TakeOffGround"`.
 
-    `include_briefing_images` (Stage 1 above) adds a red-side
+    `include_briefing_images` adds a red-side
     `pictureFileNameR` entry plus the matching `l10n/DEFAULT/mapResource`
     zip member -- defaults to `False` so `test_miz_mission_key.py`'s
     pinned hash (computed over the default output) is unaffected.
 
-    `theatre` (BL-B12) names a theatre `dcs_coords` registers, for tests
+    `theatre` names a theatre `dcs_coords` registers, for tests
     that convert grid references; the default keeps the pinned hash."""
     mission_lua = _MISSION_LUA.replace('"TakeOffGround"', f'"{first_point_type}"', 1)
     mission_lua = mission_lua.replace(f'"{THEATRE_NAME}"', f'"{theatre}"', 1)
@@ -291,8 +289,8 @@ def write_synthetic_miz(
                 + BRIEFING_IMAGE_FILENAME
                 + '" }',
             )
-            # The resolved image file itself -- `plans/mi-brief-prose/
-            # plan.md` Stage 6's `GET /brief/{key}/images/{n}.png` opens
+            # The resolved image file itself -- `GET
+            # /brief/{key}/images/{n}.png` opens
             # this zip member on demand; a fake PNG byte string is
             # enough (never decoded by this subproject, see `miz/
             # reader.py`'s own docstring on kneeboard images).

@@ -9,9 +9,8 @@ claims to be. The lat/lon envelope used for the Overpass fetch is always a
 *derived* padded box around the four corners, computed by
 `to_wgs84_envelope`.
 
-**Rectangular, not square, half-extents** (M7 Stage 0 generalization): a
-square region -- every M1-M6 region so far -- is the trivial case where
-`half_extent_x_m == half_extent_z_m`. The generalization exists because
+**Rectangular, not square, half-extents**: a square region is the trivial
+case where `half_extent_x_m == half_extent_z_m`. Rectangles exist because
 theatre map-footprint elongation is real and varies per theatre (confirmed
 for Kola, see `world-model/research/2026-09-05-m7-kola-square-vs-rectangle-
 stress-test.md`) -- a square-only model would force an oversized region to
@@ -51,8 +50,7 @@ class RegionDefinition:
         centre_z: float,
         half_extent_m: float,
     ) -> "RegionDefinition":
-        """Convenience constructor for the equal-extents (square) case --
-        every region before M7's `syria-full`."""
+        """Convenience constructor for the equal-extents (square) case."""
         return cls(
             theatre=theatre,
             name=name,
@@ -98,7 +96,7 @@ REGIONS: dict[str, RegionDefinition] = {
         theatre="Syria",
         name="latakia-20km",
         # OSLK ARP centre (x=41934.892, z=5685.076) plus the +3,000 m
-        # eastward offset Stage 0 chose to trade sea coverage for land
+        # eastward offset chosen to trade sea coverage for land
         # coverage -- see world-model/research/2026-09-04-m5-stage0-census.md
         # "Offset" section. The offset is baked into this stored centre, not
         # applied at query time.
@@ -109,10 +107,9 @@ REGIONS: dict[str, RegionDefinition] = {
     "gemerek-20km": RegionDefinition.square(
         theatre="Syria",
         name="gemerek-20km",
-        # Kept registered for M1-M4 continuity/comparison, per
-        # plans/m5-first-persistent-model/plan.md "Region — DECIDED:
-        # Latakia" -- this region is empty of towns.lua entries and OSM
-        # waterways (Finding B), which is exactly why M5 moved to Latakia.
+        # Kept registered for comparison; this region is empty of towns.lua
+        # entries and OSM waterways, which is why Latakia is the working
+        # small region.
         centre_x=461319.5,
         centre_z=29815.4,
         half_extent_m=10000.0,
@@ -120,9 +117,8 @@ REGIONS: dict[str, RegionDefinition] = {
     "baalbek-20km": RegionDefinition.square(
         theatre="Syria",
         name="baalbek-20km",
-        # terrain-feature-probing Stage 1's Bekaa-equivalent test region:
-        # the width gate's falsifiable test is that this basin produces no
-        # `valley` row (see plans/terrain-feature-probing/plan.md). Centred
+        # Bekaa-equivalent test region: a broad flat basin must produce no
+        # `valley` row. Centred
         # on the `named_place` "Baalbek" row already in `syria-full.sqlite`
         # (centroid of its stored vertices), same half-extent convention as
         # `latakia-20km`.
@@ -133,10 +129,8 @@ REGIONS: dict[str, RegionDefinition] = {
     "palmyra-20km": RegionDefinition.square(
         theatre="Syria",
         name="palmyra-20km",
-        # terrain-feature-probing Stage 1's regression check for the one
-        # thing the old per-cell detector got right: flat desert with
-        # isolated ridge chains, "located correctly, shaped badly" per
-        # `research/2026-10-01-terrain-features-full-build-inspection.md`.
+        # Regression region: flat desert with isolated ridge chains
+        # (`research/2026-10-01-terrain-features-full-build-inspection.md`).
         # Centred on the `named_place` "Palmyra" row in `syria-full.sqlite`.
         centre_x=-54775.02454323182,
         centre_z=217141.70638191345,
@@ -165,18 +159,16 @@ REGIONS: dict[str, RegionDefinition] = {
         # Padded (+30 km/side) DCS-space bbox from the **union** of
         # towns.lua (n=1225, projected via the provisional Afghanistan
         # tmerc fit) and beacons.lua (n=49, native x/z) -- not beacons
-        # alone (main-loop amendment 2026-10-05, see
-        # plans/multi-theatre-afghanistan/plan.md Stage 2: Afghanistan's
-        # 49 beacons are all airfield-tied, and the investigator found
-        # towns.lua the safer lower-bound source). Derived by
-        # tools/derive_afghanistan_full_region.py (this session's run):
+        # alone: Afghanistan's 49 beacons are all airfield-tied, and
+        # towns.lua is the safer lower-bound source. Derived by
+        # tools/derive_afghanistan_full_region.py:
         #   raw union x: [-498,489.9, 525,448.8] -> padded [-528,489.9, 555,448.8]
         #   raw union z: [-513,487.2, 745,003.2] -> padded [-543,487.2, 775,003.2]
         # giving a padded footprint of ~1,083.9 x 1,318.5 km (aspect ratio
         # ~0.82) -- this is a point-cloud lower bound, not a
         # corner-verified terrain edge; see
         # world-model/research/2026-10-04-multi-theatre-afghanistan-
-        # caucasus-recon.md Q1 and this plan's "Risks & Unknowns".
+        # caucasus-recon.md Q1.
         centre_x=13479.5,
         centre_z=115758.0,
         half_extent_x_m=541969.3,

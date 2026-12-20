@@ -1,4 +1,4 @@
-"""Tests for `service.store.ReadingStore` (BL-15 Stage 1): store
+"""Tests for `service.store.ReadingStore`: store
 round-trip, bad key rejection, atomicity, and the "another SCHEMA_VERSION
 is not current" rule."""
 
@@ -175,8 +175,9 @@ def test_stale_schema_version_reading_is_not_current(tmp_path: Path) -> None:
 def test_stale_schema_warning_logged_once_per_key(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """2026-12-07, live: every status poll reads the reading twice, so
-    one stale reading flooded the console and buried the run's output."""
+    """Every status poll reads the reading twice, so a stale reading must
+    not log on every read (seen live: it flooded the console and buried
+    the run's output)."""
     key_dir = tmp_path / _VALID_KEY
     key_dir.mkdir()
     (key_dir / "reading.json").write_text('{"schema_version": -1}')

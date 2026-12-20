@@ -1,23 +1,19 @@
-"""Builds the Ollama request for MI-4's capable-model synthesis stage:
-system + user messages, and the structured-output JSON schema
-(`plans/mi4-capable-model-synthesis/plan.md`).
+"""Builds the Ollama request for the model synthesis stage: system + user
+messages, and the structured-output JSON schema.
 
-**Narrowed to the own side's situation + task text only** (`plans/
-mi-briefing-reading/plan.md` Stage 5, closes alignment Finding 1): the
-only task text in `_build_user_text` is the one matching `own_side`
-(`schema.build.find_ownship_side`'s result) -- `description_blue_task`/
-`description_red_task`/`description_neutrals_task` are never all three
-read unconditionally the way this prompt used to; the other sides' task
-text never reaches the model, matching what the DCS briefing screen
-itself shows the pilot.
+**Own side's situation + task text only**: the only task text in
+`_build_user_text` is the one matching `own_side`
+(`schema.build.find_ownship_side`'s result) -- of
+`description_blue_task`/`description_red_task`/
+`description_neutrals_task`, the other sides' task text never reaches the
+model, matching what the DCS briefing screen itself shows the pilot.
 
 **Structural prevention of overclaiming**: `RESPONSE_SCHEMA`'s
 `epistemic_status` enum is restricted to `["INFERENCE", "ASSUMPTION"]`
 only -- `FACT`/`OBSERVATION`/`UNKNOWN` are not valid values the schema
 itself will accept, so the model is structurally prevented from
-self-tagging as `FACT`, not merely instructed not to (the same class of
-hard-boundary-over-convention as PB-6's grounding check, per the plan's
-Decision 3 cross-reference). `synth/synthesize.py` re-validates this as
+self-tagging as `FACT`, not merely instructed not to (a hard boundary
+over convention). `synth/synthesize.py` re-validates this as
 defense in depth, since Ollama's structured-output enforcement is not
 confirmed live against the installed daemon/model (see
 `ollama_client.py`'s docstring).
@@ -26,13 +22,10 @@ confirmed live against the installed daemon/model (see
 only mission facts that make it into `_build_user_text` are already-
 established `MissionUnderstanding` fields (theatre, ownship, route
 length -- all FACT/OBSERVATION, never touching a hidden/lateActivation
-group) and the own-side briefing prose. The threat-signal channel this
-prompt used to also carry was removed by Stage 1 (the
-own-side-hidden-units-as-threats defect, E3) -- see `filter.type_prior`
-for the replacement identification mechanism, which never reaches this
-prompt at all. `bullseye_name` is code-read, world-model-named, on
-`schema.briefing_facts.BriefingFacts` -- it never crosses into this
-prompt or `BriefingNarrative` (amended 2026-12-07, moved from here)."""
+group) and the own-side briefing prose. The identification prior
+(`filter.type_prior`) never reaches this prompt at all. `bullseye_name`
+is code-read, world-model-named, on `schema.briefing_facts.BriefingFacts`
+-- it never crosses into this prompt or `BriefingNarrative`."""
 
 from __future__ import annotations
 
@@ -94,8 +87,7 @@ def _narrative_value_schema() -> dict[str, Any]:
             "threat": {"type": "string"},
             "support": string_list,
             "friendly_operations": string_list,
-            # `plans/mi-brief-prose/plan.md` Stage 6 -- not in `required`:
-            # the model is invited, not forced, to produce these (see
+            # Not in `required`: the model is invited, not forced, to produce these (see
             # `schema.briefing_narrative`'s own module docstring).
             "comms": string_list,
             "ndbs": string_list,

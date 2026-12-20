@@ -1,34 +1,25 @@
-"""BL-16 (`plans/flight-desired-state/plan.md`, Stages 1-2) -- `Export.
-lua`'s `flight_desired.push_flight_desired_state` status, pushed at 5 Hz
-(same cadence as the telemetry/flight-control/AI-pilot-wheel lines).
-Wire key `"fd_mode"` doubles as the collector's route key, same pattern
-as `"fc_mode"`/`"apw_parked_active"`.
+"""`Export.lua`'s `flight_desired.push_flight_desired_state` status,
+pushed at 5 Hz (same cadence as the telemetry/flight-control/AI-pilot-wheel
+lines). Wire key `"fd_mode"` doubles as the collector's route key, same
+pattern as `"fc_mode"`/`"apw_parked_active"`.
 
-**Stage 3** (`plans/flight-desired-state/plan.md`) adds the one numbered
-command channel: `fd_epoch`/`fd_last_seq` are `Export.lua`'s own
-acceptance epoch and staleness floor for the new `flight` op
-(`POST /command/flight`, replacing the retired `flight_control` op
-entirely), and `fd_acks` is the last-8 ack ring (`"N:a:m1;N+1:r:
-wrong_mode;..."`, section 5) -- a semicolon-joined string rather than a
-JSON array, since `Export.lua`'s own hand-rolled encoder has no array
-support and this layer does not interpret the string, only carries it.
-`fd_stamp_hdg`/`fd_stamp_alt`/`fd_stamp_spd` are now the wire `seq` of
-whichever numbered request (or, for an internal write such as a settle
-writeback, `Export.lua`'s own current `fd_last_seq` floor) last wrote
-that part of the desired state -- no longer Stages 1-2's own internal
-write counter.
+`fd_epoch`/`fd_last_seq` are `Export.lua`'s own acceptance epoch and
+staleness floor for the numbered `flight` op (`POST /command/flight`),
+and `fd_acks` is the last-8 ack ring (`"N:a:m1;N+1:r:wrong_mode;..."`) --
+a semicolon-joined string rather than a JSON array, since `Export.lua`'s
+own hand-rolled encoder has no array support and this layer does not
+interpret the string, only carries it. `fd_stamp_hdg`/`fd_stamp_alt`/
+`fd_stamp_spd` are the wire `seq` of whichever numbered request (or, for
+an internal write such as a settle writeback, `Export.lua`'s own current
+`fd_last_seq` floor) last wrote that part of the desired state.
 
-**`fd_hdg_true_deg`/`fd_hdg_mag_deg`** (main-loop amendment, 2026-11-20,
-applied on top of the architect's plan) carry the measured heading both
-ways, both in degrees -- `LoGetSelfData().Heading` and
-`LoGetMagneticYaw()` -- so the Stage 1/2 acceptance card can read both
-against the cockpit HSI without flying twice. **`LoGetMagneticYaw`
-itself returns radians, not degrees** (confirmed live, 2026-11-20 --
-`Export.lua`'s own `flight_desired.lua` converts via `math.deg` and
-wraps into `[0, 360)` before this field ever reaches the wire). The
-user's test flight the same day settled **`fd_hdg_ref`**'s own open
-question: the AI overlay's held course and the HSI both read true
-heading, so `HEADING_REF = "true"` is measured, not a placeholder.
+**`fd_hdg_true_deg`/`fd_hdg_mag_deg`** carry the measured heading both
+ways, in degrees -- `LoGetSelfData().Heading` and `LoGetMagneticYaw()`.
+**`LoGetMagneticYaw` itself returns radians, not degrees** (confirmed
+live; `flight_desired.lua` converts via `math.deg` and wraps into
+`[0, 360)` before this field reaches the wire). **`fd_hdg_ref`**: the AI
+overlay's held course and the HSI both read true heading (measured in
+flight), so `HEADING_REF = "true"`.
 
 This layer carries the raw status and decides nothing, same rule every
 other schema here follows."""

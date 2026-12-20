@@ -1,6 +1,5 @@
-"""The collector's `/debug/*` endpoints -- testing aid, user direction
-2026-12-04 (DCS World video game add-on; nothing here controls real
-hardware). Served only when the collector runs with `--debug-api`;
+"""The collector's `/debug/*` endpoints -- testing aid (DCS World video
+game add-on; nothing here controls real hardware). Served only when the collector runs with `--debug-api`;
 otherwise every `/debug/*` path answers 404 like any unknown path.
 
 - `GET /debug/trace?since=<t>&fields=a,b&limit=<n>&every=<k>` -- the

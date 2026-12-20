@@ -1,5 +1,4 @@
-"""`service.waypoint_sender` (`plans/waypoints/plan.md` Stage 2) -- DCS World
-video game add-on. `rows_to_wire` mapping, and `send_waypoints` against a
+"""`service.waypoint_sender` -- DCS World video game add-on. `rows_to_wire` mapping, and `send_waypoints` against a
 recording loopback server on port 0 standing in for body-layer."""
 
 from __future__ import annotations

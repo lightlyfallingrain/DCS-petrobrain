@@ -1,5 +1,5 @@
-"""Live mission-phase sequencing -- `plans/bl7-mission-phase-relevance/
-plan.md`. Consumes MI-6's `--emit-compact` JSON artifact
+"""Live mission-phase sequencing. Consumes mission-interpreter's
+`--emit-compact` JSON artifact
 (`mission-interpreter/src/runtime/compact.py`'s `RuntimeMissionUnderstanding`,
 written via `dataclasses.asdict`) as a plain file read + JSON parse, never a
 Python import of mission-interpreter's own code -- mission-interpreter is
@@ -8,8 +8,8 @@ section carves out, so the subproject boundary here is the same
 HTTP/JSON-or-file-read discipline every other cross-subproject seam in this
 codebase uses.
 
-This module hand-parses the compact artifact's two fields BL-7 needs
-(`phases`, `route`) rather than importing `schema.tags.Tagged`/
+This module hand-parses the compact artifact's fields it needs
+(`phases`, `route`, `theatre`) rather than importing `schema.tags.Tagged`/
 `schema.understanding.MissionPhase`/`runtime.compact.CompactRoutePoint` --
 `CompactRoutePoint`/`MissionPhaseInfo` below are small local mirrors of
 those shapes, each still carrying `epistemic_status`/`basis` alongside the
@@ -17,8 +17,7 @@ value (root `CLAUDE.md`: "preserve provenance... on every feature derived
 from mixing DCS + external sources"), not collapsed to a bare value.
 `key_locations` is deliberately not parsed here -- `CompactLocation` (that
 artifact's shape) carries no position field, so relevance can only be
-scored against route waypoints this milestone (see the plan's Risks
-section).
+scored against route waypoints.
 
 `MissionPhaseTracker` is the live state engine: it walks ownship position
 against the loaded route's waypoints and reports which mission phase is
@@ -84,7 +83,7 @@ class MissionPhaseInfo:
 @dataclass(frozen=True, slots=True)
 class TaggedTheatre:
     """Local mirror of `runtime.compact.RuntimeMissionUnderstanding.theatre`'s
-    `Tagged[str]` envelope (multi-theatre-afghanistan plan, Stage 5) --
+    `Tagged[str]` envelope --
     `value` is the plain DCS theatre name (e.g. `"Afghanistan"`), matched
     exactly against `body.py`'s derived store path and
     `dcs_coords.projections.THEATRE_PROJECTIONS`'s registry keys."""
@@ -97,14 +96,14 @@ class TaggedTheatre:
 @dataclass(frozen=True, slots=True)
 class MissionUnderstandingData:
     """Immutable, loaded once by `load_mission_understanding`. `phases` is
-    defensively re-sorted ascending by `waypoint_index` even though MI-3/
-    MI-6 already guarantee that order -- cheap, and this is the one place a
+    defensively re-sorted ascending by `waypoint_index` even though
+    mission-interpreter already guarantees that order -- cheap, and this is the one place a
     violated upstream guarantee would silently break phase sequencing.
 
-    `theatre` defaults to `None` so the many existing tests that construct
-    this dataclass directly (not through `load_mission_understanding`) for
-    phase/route-tracking logic unrelated to theatre selection keep working
-    unchanged -- `load_mission_understanding` itself always populates it
+    `theatre` defaults to `None` so tests that construct this dataclass
+    directly (not through `load_mission_understanding`) for phase/route
+    logic need not supply it -- `load_mission_understanding` itself always
+    populates it
     (required, fail-loud, same posture as `phases`/`route`) from a real
     compact artifact, which always carries the field."""
 
@@ -126,8 +125,7 @@ def _unwrap_tagged(
     item: object, field_name: str
 ) -> tuple[dict[str, object], str, tuple[str, ...]]:
     """Unwraps one `Tagged`-shaped JSON object (`{value, epistemic_status,
-    basis, confidence}`) -- `confidence` is not read, BL-7 has no use for
-    it. Raises `ValueError` with a clear message on any missing/malformed
+    basis, confidence}`) -- `confidence` is not read. Raises `ValueError` with a clear message on any missing/malformed
     field, per this module's "fail loudly at startup" posture (this is a
     one-time load, not a per-poll hot path)."""
     if not isinstance(item, dict):
@@ -192,11 +190,9 @@ def _parse_route_point(item: object) -> CompactRoutePoint:
         or not isinstance(y, (int, float))
     ):
         raise ValueError(f"malformed route point value: {value!r}")  # noqa: TRY004
-    # `plans/bl15-mission-start/plan-stage2.md` "Boundary values" --
     # `json.loads` accepts the non-standard `NaN`/`Infinity` tokens, so a
-    # route point crossing this wire boundary (whether from a file read or,
-    # once `load_mission_understanding_data` below is used over HTTP, a
-    # live MI service response) is checked here, the one place every route
+    # route point crossing this wire boundary (a file read or a live MI
+    # service response) is checked here, the one place every route
     # point funnels through regardless of caller -- a bad value rejects the
     # whole artifact, never a plausible-looking point (root CLAUDE.md,
     # "Sane values, always").
@@ -215,17 +211,16 @@ def _parse_route_point(item: object) -> CompactRoutePoint:
 
 
 def load_mission_understanding(path: Path) -> MissionUnderstandingData:
-    """Reads MI-6's `--emit-compact` JSON output (a file on disk), unwraps
+    """Reads mission-interpreter's `--emit-compact` JSON output (a file on
+    disk), unwraps
     each `Tagged` envelope, and builds `MissionUnderstandingData`. Raises a
     plain `ValueError` with a clear message on any missing/malformed field
     -- this is a one-time startup load, not a per-poll hot path, so failing
     loudly here (rather than degrading silently) is the right posture,
     mirroring `aircraft_client`'s raise-on-write-failure precedent.
 
-    Thin wrapper over `load_mission_understanding_data` (`plans/
-    bl15-mission-start/plan-stage2.md`, "a `load_mission_understanding_
-    data(obj)` entry beside the path loader (same parser)") -- the only
-    thing this function does that the other doesn't is the file
+    Thin wrapper over `load_mission_understanding_data` (same parser) --
+    the only thing this function does that the other doesn't is the file
     read + JSON parse."""
     raw = json.loads(path.read_text())
     return load_mission_understanding_data(raw)
@@ -236,14 +231,14 @@ def load_mission_understanding_data(raw: object) -> MissionUnderstandingData:
     already-parsed JSON object rather than a file path -- `belief.
     mission_reading_client.MissionInterpreterClient` is the one caller
     that needs this form: the MI service's `GET /readings/{key}` response
-    (`plans/bl15-mission-start/plan-stage2.md` Stage 6) is a live-received
+    is a live-received
     HTTP body, already `json.loads`-parsed by that client, carrying the
     same compact-artifact shape this module has always read from disk.
 
     Empty `phases`/`route` lists are valid (not an error) -- they degrade
     to `MissionPhaseTracker.current_phase() is None` rather than raising;
     only a missing or malformed field is treated as a schema violation.
-    `theatre` (Stage 5, multi-theatre-afghanistan plan) is required here
+    `theatre` is required here
     -- every real compact artifact carries it (`schema/build.py`'s
     `Tagged[str]` field) -- and raises `ValueError` if missing or
     malformed, same fail-loud posture as `phases`/`route`.
@@ -267,7 +262,7 @@ def _route_point_distance_m(position: GeoPosition, point: CompactRoutePoint) -> 
     """Straight-line distance from `position` to `point`, via `perception.
     geometry.range_m` -- coordinate math stays in the dedicated coordinate
     subsystem, never reimplemented inline here. `point` carries no altitude
-    (MI-6's compact artifact doesn't have one), so the target is placed at
+    (the compact artifact doesn't have one), so the target is placed at
     `position`'s own altitude, collapsing the vertical component -- adequate
     for a capture-radius/relevance check, not a claim of true slant range."""
     target = GeoPosition(x=point.x, z=point.y, alt_m=position.alt_m)

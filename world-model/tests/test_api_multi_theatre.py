@@ -1,9 +1,7 @@
-"""Tests for `api.server.WorldModelAPIServer`'s `world_model_dir` mode
-(BL-15 Stage 2, `plans/bl15-mission-start/plan-stage2.md` Implementation
-Plan Stage 3): a per-request theatre swap over two small fixture regions,
-an unknown theatre, a registered-but-unbuilt theatre, a built-region
-mismatch, and the path-injection class from the security memory
-`project_mission_theatre_field_unsanitized_into_path_and_sqlite_uri` --
+"""Tests for `api.server.WorldModelAPIServer`'s `world_model_dir` mode: a
+per-request theatre swap over two small fixture regions, an unknown
+theatre, a registered-but-unbuilt theatre, a built-region mismatch, and
+path injection through the mission's theatre field -- the theatre is
 checked against the real `dcs_coords.projections.THEATRE_PROJECTIONS`
 registry, before any path or SQLite URI is ever built.
 

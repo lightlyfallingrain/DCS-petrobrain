@@ -1,8 +1,7 @@
-"""Staleness guard for `config/defaults.toml` -- `plans/configurable-
-constants/plan.md`, "Where provenance lives": "A test fails if the
-generated file is stale." Regenerates in memory from the current source
-and compares against the committed file; a calibration commit that
-forgets to regenerate fails this, rather than drifting silently."""
+"""Staleness guard for `config/defaults.toml`: a test fails if the generated
+file is stale. Regenerates in memory from the current source and compares
+against the committed file; a calibration commit that forgets to
+regenerate fails this, rather than drifting silently."""
 
 from __future__ import annotations
 

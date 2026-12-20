@@ -1,7 +1,6 @@
-"""`config/rules/waypoints.lua` (`plans/waypoints/plan.md` Stage 3,
-`[[BL-B143]]`) and `marks.lua`'s `set_mark_from` waypoint branch,
-through the real sandbox and the shipped rule files, with fake
-mark/waypoint ops (the real closures come in S3-P3)."""
+"""`config/rules/waypoints.lua` and `marks.lua`'s `set_mark_from` waypoint
+branch, through the real sandbox and the shipped rule files, with fake
+mark/waypoint ops."""
 
 from __future__ import annotations
 

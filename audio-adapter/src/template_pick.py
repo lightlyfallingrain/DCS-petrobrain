@@ -1,4 +1,4 @@
-"""Step 4 candidates (`[[BL-B174]]`, `plans/bl-b174-brain-template-pick/plan.md`).
+"""Step 4 candidates (`plans/bl-b174-brain-template-pick/plan.md`).
 
 When steps 1-3 leave a clip unplaced, this module offers a short list of
 command templates for the brain's small model to choose from. Each
@@ -6,7 +6,7 @@ candidate is one line of text for the model plus the token, the values
 step 1 already read, and -- when a value was not heard -- the same
 partial payload a step-3 partial carries, so body-layer can ask "say again
 <part>" instead of acting on a value nobody said (plan D3/D8, user answer
-2 on 2026-12-18).
+2).
 
 Two sources, one list: every enabled rule pattern laid over the transcript
 (`rule_patterns.align_pattern` with every fixed word allowed to miss), and
@@ -71,7 +71,7 @@ ONE_WORD_PHRASE_FLOOR: Final[float] = 0.6
 #: long, and alignment cost grows with every word.
 MAX_WORDS: Final[int] = 12
 
-#: Handing the aircraft over is never a guess (user answer 3, 2026-12-18:
+#: Handing the aircraft over is never a guess (user answer 3:
 #: a lone "you" or "have controls" without I/you is "say again").
 EXCLUDED_TOKENS: Final[frozenset[str]] = frozenset(
     {"you_have_controls", "i_have_controls"}

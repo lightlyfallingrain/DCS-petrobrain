@@ -1,6 +1,5 @@
-"""Tests for `belief.decay` -- the `certainty` ladder (`plans/pb2-contact-
-memory/plan.md` Stage 2). Each level/boundary gets its own test, per the
-plan's acceptance criteria ("each `certainty` row is pinned by a test")."""
+"""Tests for `belief.decay` -- the `certainty` ladder. Each level/boundary
+gets its own test ("each `certainty` row is pinned by a test")."""
 
 from __future__ import annotations
 
@@ -34,14 +33,13 @@ def _contact(
     classification_established_sim: float | None = None,
     last_class_raw: str = "OP_TRUCK",
 ) -> Contact:
-    """`last_class_raw` defaults to the plain `"OP_TRUCK"` class string
-    every pre-`[[BL-B112]]` test here already used -- `profile_for` matches
-    it via the generic `"truck"` keyword (`OP_TRUCK`, 15.0 m/s,
-    `immobile=False`). A handful of `certainty_of` tests below instead pass
-    a real DCS `object_type` keyword (`"5p73 s-125 ln"`, SA-3) to get an
-    `immobile=True` profile -- see `association_over_time.contact_growth_
-    rate_mps`'s own docstring for why the growth rate, not the class
-    string, is what `certainty_of`'s tracked/estimated boundary now
+    """`last_class_raw` defaults to the plain `"OP_TRUCK"` class string --
+    `profile_for` matches it via the generic `"truck"` keyword (`OP_TRUCK`,
+    15.0 m/s, `immobile=False`). A handful of `certainty_of` tests below
+    instead pass a real DCS `object_type` keyword (`"5p73 s-125 ln"`, SA-3)
+    to get an `immobile=True` profile -- see `association_over_time.
+    contact_growth_rate_mps`'s own docstring for why the growth rate, not
+    the class string, is what `certainty_of`'s tracked/estimated boundary
     reads."""
     return Contact(
         id="CONTACT_1",
@@ -69,9 +67,8 @@ def _contact(
     )
 
 
-# -- OBSERVED_WINDOW_S's two bounds (2C, plans/detection-cones-slice2/
-# plan.md hard part 8) -- each pins a real failure mode, not the current
-# value. --------------------------------------------------------------------
+# -- OBSERVED_WINDOW_S's two bounds -- each pins a real failure mode, not the
+# current value. ---------------------------------------------------------------
 
 
 def test_observed_window_is_derived_from_the_scan_cycle_period() -> None:
@@ -91,9 +88,9 @@ def test_observed_window_clears_the_worst_case_flank_gap() -> None:
 
 
 def test_observed_window_stays_below_the_position_half_life() -> None:
-    # `position_confidence`'s own concern now (`[[BL-B112]]`, decay.py's
-    # own comment above the assertion this mirrors) -- not `certainty_of`'s
-    # tracked band, which no longer reads `POSITION_HALF_LIFE_S` at all.
+    # `position_confidence`'s own concern (decay.py's own comment above the
+    # assertion this mirrors) -- not `certainty_of`'s tracked band, which
+    # does not read `POSITION_HALF_LIFE_S` at all.
     assert OBSERVED_WINDOW_S < POSITION_HALF_LIFE_S
 
 
@@ -112,10 +109,9 @@ def test_certainty_is_tracked_just_past_the_observed_window() -> None:
     assert certainty_of(contact, now_sim=OBSERVED_WINDOW_S + 0.1) == "tracked"
 
 
-# -- `[[BL-B112]]`: tracked/estimated is growth-distance-based, not a bare
-# POSITION_HALF_LIFE_S elapsed-time boundary (explore-notes.md, user,
-# 2026-11-12: "use 'last I saw' if it is a mobile unit. Use when location
-# inaccuracy grows to >= 0.5 km."). -----------------------------------------
+# -- Tracked/estimated is growth-distance-based, not a bare
+# POSITION_HALF_LIFE_S elapsed-time boundary (user's rule: "use 'last I saw'
+# if it is a mobile unit. Use when location inaccuracy grows to >= 0.5 km.").
 
 
 def test_distance_since_last_seen_grows_with_the_class_rate() -> None:
@@ -292,8 +288,8 @@ def test_motion_confidence_requires_motion_to_be_set() -> None:
 
 
 def test_object_id_continuity_is_valid_at_exactly_the_memory_window_boundary() -> None:
-    """Boundary inclusive, matching `certainty_of`'s own `<=` convention --
-    `plans/contact-duplication-ambiguity-runaway/plan.md`'s Decay section."""
+    """Boundary inclusive, matching `certainty_of`'s own `<=`
+    convention."""
     contact = _contact(last_seen_sim=0.0)
     assert object_id_continuity_valid(contact, now_sim=OBJECT_ID_MEMORY_S) is True
 
@@ -321,10 +317,9 @@ def test_object_id_continuity_is_valid_between_lost_threshold_and_memory_window(
 
 
 def test_group_reidentify_window_is_twice_the_position_half_life() -> None:
-    """`GROUP_REIDENTIFY_WINDOW_S` (`plans/group-contact-identity/plan.md`
-    Stage 1) is derived, not independently chosen -- see its own
-    docstring. Pinned here, not re-derived, so a future retuning of
-    `POSITION_HALF_LIFE_S` moves this with it rather than silently
-    decoupling the two."""
+    """`GROUP_REIDENTIFY_WINDOW_S` is derived, not independently chosen --
+    see its own docstring. Pinned here, not re-derived, so a future
+    retuning of `POSITION_HALF_LIFE_S` moves this with it rather than
+    silently decoupling the two."""
     assert GROUP_REIDENTIFY_WINDOW_S == 2.0 * POSITION_HALF_LIFE_S
     assert GROUP_REIDENTIFY_WINDOW_S == 60.0

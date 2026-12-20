@@ -3,9 +3,9 @@
 # files. Used by the commit gate (commit-quality-gate.sh) and by implementer/reviewer runs.
 # The FULL suite is the Definition of Done's job (and a merge whose tree DoD did not test).
 #
-# User direction, 2026-11-16: "not every commit needs a test run, definetely not a complete test
-# suite. Smoke test yes. Test on the files that were cahnged, yes." and "since DoD runs the full
-# suite, and usually merges right after, the merge does not need another full suite".
+# User's rule: "not every commit needs a test run, definetely not a complete test suite. Smoke
+# test yes. Test on the files that were cahnged, yes." and "since DoD runs the full suite, and
+# usually merges right after, the merge does not need another full suite".
 #
 # Usage:
 #   .claude/scripts/fast-tests.sh <subproject> [changed-path ...]
@@ -39,8 +39,8 @@ fi
 shift
 
 # Absolute path, always. A worktree has no .venv (git-ignored), so fall back to the main checkout's
-# (via --git-common-dir, no absolute path written here), then PATH. Before 2026-12-12 the PATH
-# fallback was prefixed with $ROOT below, which made every worktree run fail at the smoke step.
+# (via --git-common-dir, no absolute path written here), then PATH. The PATH fallback stays a bare
+# name; prefixing it with $ROOT would break every worktree run at the smoke step.
 MAIN=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)
 PYTEST=""
 for cand in "$ROOT/$SUB/.venv/bin/pytest" "$MAIN/$SUB/.venv/bin/pytest"; do
@@ -54,8 +54,7 @@ fi
 PY="$(dirname "$PYTEST")/python"
 
 # body-layer imports world-model in-process; world-model and body-layer both import the shared
-# dcs-coords library (plans/hq-chart-layers/plan.md Stage 1); every other subproject needs only
-# its own src.
+# dcs-coords library; every other subproject needs only its own src.
 PP="src"
 [ "$SUB" = "world-model" ] && PP="src:../dcs-coords/src"
 [ "$SUB" = "body-layer" ] && PP="src:../world-model/src:../dcs-coords/src"

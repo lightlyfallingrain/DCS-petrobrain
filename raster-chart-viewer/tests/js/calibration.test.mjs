@@ -1,11 +1,9 @@
-// Paper-sheet calibration overlay (plan `plans/hq-chart-layers/plan.md`, "Stage 2, revised
-// (U10/U11)", Stage 2.2/2.3, and the crossing-dot rework that followed user feedback 2026-12-11):
-// unit tests for calibration.js's pure core -- parsing the server's
-// `GET /api/v1/calibration/<terrain>/<tier>` body (including the clicks list), the edge and sheet
-// styling, projecting a trace through an injected viewport transform, and the flag/place/cancel
-// tap decision. No DOM; `createController` is DOM-gated and untested here, the same convention as
-// the rest of this suite. Video game add-on context -- an overlay on DCS World's own RasterCharts,
-// nothing here touches real hardware.
+// Paper-sheet calibration overlay: unit tests for calibration.js's pure core -- parsing the
+// server's `GET /api/v1/calibration/<terrain>/<tier>` body (including the clicks list), the edge
+// and sheet styling, projecting a trace through an injected viewport transform, and the
+// flag/place/cancel tap decision. No DOM; `createController` is DOM-gated and untested here, the
+// same convention as the rest of this suite. Video game add-on context -- an overlay on DCS World's
+// own RasterCharts, nothing here touches real hardware.
 //
 // Run with: node --test raster-chart-viewer/tests/js/*.test.mjs
 import { test } from "node:test";
@@ -167,7 +165,7 @@ test("parseResults drops a crossing with a fractional lat/lon or a non-finite px
   assert.equal(parsed.crossings.length, 1);
 });
 
-// --- Stage 2.4: requested clicks ---------------------------------------------------------
+// --- requested clicks --------------------------------------------------------------------
 
 function requestedClick(overrides) {
   var base = { kind: "anchor", lat: 35, lon: 37, px: [200, 300], cell: [35, 37], label: "click 35N 37E" };
@@ -202,7 +200,7 @@ test("parseResults keeps a valid requested click and drops a malformed one, leav
   assert.deepEqual(parsed.requestedClicks[0], requestedClick());
 });
 
-// --- Stage 2.4b (U20): cell verdicts and the cell-quad lookup ---------------------------------
+// --- cell verdicts and the cell-quad lookup ---------------------------------------------
 
 // The raw server shape (`chartlines.build_results`'s own field names).
 function rawCellFit(overrides) {
@@ -286,7 +284,7 @@ test("parseResults defaults requestedClicks to an empty list when the field is a
   assert.deepEqual(parsed.requestedClicks, []);
 });
 
-// --- Stage 2.3: tap vs drag, and nearest-target hit-testing ---------------------------------
+// --- tap vs drag, and nearest-target hit-testing --------------------------------------------
 
 test("isTap: within the slop is a tap, past it is a drag", function () {
   assert.equal(Calibration.isTap(0, 0), true);
@@ -359,7 +357,7 @@ test("parseResults keeps a well-formed click of every kind, drops a malformed on
         click({ id: "b", kind: "seam_toggle", lat: undefined, lon: undefined }),
         click({ id: "c", kind: "seed" }),
         click({ id: "d", kind: "check" }),
-        // Stage 2.5 (U20 adaptation): a navaid click is identified by `navaid_id`, not
+        // A navaid click is identified by `navaid_id`, not
         // `lat`/`lon` -- it is almost never exactly on a whole-degree crossing.
         click({ id: "e", kind: "navaid", lat: undefined, lon: undefined, navaid_id: "ADA" }),
         click({ id: "f", kind: "anchor", px: [NaN, 1] }), // non-finite px
@@ -458,7 +456,7 @@ test("anchorClickIds: only the anchor clicks, seam toggles and other kinds left 
   assert.deepEqual(Calibration.anchorClickIds(clicks), ["a", "d"]);
 });
 
-// --- Stage 2.5 (U15): the navaid gate --------------------------------------------------------
+// --- the navaid gate -------------------------------------------------------------------
 
 function navaidClick(overrides) {
   return Object.assign({ id: "n1", kind: "navaid", navaid_id: "ADA", px: [500, 600] }, overrides || {});

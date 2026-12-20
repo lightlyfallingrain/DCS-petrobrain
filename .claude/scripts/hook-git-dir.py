@@ -3,13 +3,12 @@
 
 Reads a PreToolUse hook payload (JSON) on stdin and prints one directory path.
 
-Why this exists (2026-11-16): the repo-inspecting git hooks (commit-quality-gate.sh,
-push-roadmap-gate.sh, accepted-items-ledger.sh, branch-delete-guard.sh) resolved the repository
-from the payload's ``cwd`` alone. That is the *session's* directory. A command such as
+Why this exists: the repo-inspecting git hooks (commit-quality-gate.sh, push-roadmap-gate.sh,
+accepted-items-ledger.sh, branch-delete-guard.sh) must inspect the repository git actually runs
+in. The payload's ``cwd`` is the *session's* directory; a command such as
 ``cd ../<worktree> && git commit ...`` -- the main loop's normal way of committing on a feature
-branch -- runs git somewhere else, so the commit gate inspected the root's (empty) index and
-passed every such commit unchecked. A lint error reached ``main`` that way and was found by a
-later Reviewer.
+branch -- runs git somewhere else, and checking the session directory's index would pass such a
+commit unchecked.
 
 Resolution, in order, against the first ``git ... commit|push|branch|merge|tag`` in the command:
   1. start from the payload's ``cwd`` (else the process cwd);
@@ -17,7 +16,7 @@ Resolution, in order, against the first ``git ... commit|push|branch|merge|tag``
      directory reached so far;
   3. apply that git command's own ``-C <dir>``, if any.
 Any step whose directory does not exist is ignored. With no git command found, the payload's cwd
-is printed unchanged, so the hooks behave exactly as before for everything else. Never raises:
+is printed unchanged. Never raises:
 any parse failure falls back to the payload's cwd (hooks must stay fail-open on internal errors).
 """
 

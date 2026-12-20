@@ -61,8 +61,8 @@ _AMBIGUOUS_PROBE = "scan est"
 def test_verb_floor_and_match_floor_are_the_measured_bench_cutoff() -> None:
     """`MATCH_FLOOR` must stay the exact figure `tools/stt_bench.py`'s own
     `_MATCH_CUTOFF` uses -- that bench run is what produced Stage 1's
-    99.2% result, so a silent drift here would mean Stage 2 is no longer
-    matching what was actually measured. `VERB_FLOOR` is deliberately
+    99.2% result, so a silent drift here would mean the matcher no longer
+    matches what was actually measured. `VERB_FLOOR` is deliberately
     *lower* than `MATCH_FLOOR` (0.5 vs 0.6, not the same figure) -- see
     `command_matcher.py`'s own comment on `VERB_FLOOR` for the asymmetry:
     a false anchor costs one phrase-scoring pass that almost always
@@ -78,18 +78,17 @@ def test_exact_phrase_hits_every_token_family() -> None:
     plain command, a compass scan, a watch/cancel legacy token, a bare
     report -- all resolve at `match_ratio=1.0`, verb-anchored, unambiguous.
 
-    **`"report east"` and `"report three o'clock"` used to be two of these
-    cases and are deliberately gone** (`plans/crew-query-path/plan.md`
-    Decision A, Stage 1): the slotted report branch now sits in front of
-    the phrase table, so both resolve to the `report` token carrying a
-    parsed slot instead of to `report_bearing_e`/`report_clock_3`. That is
-    the whole point of the change rather than a regression -- the legacy
-    tokens stay in `vocabulary.TOKENS` for the F10 path, the bench corpus
-    and body-layer's dispatch, but voice no longer reaches them. Their new
-    outcome is pinned by `TestSlottedReport.test_legacy_report_forms_now_
-    resolve_to_the_slotted_token` below, so the move cannot go unnoticed.
-    Bare `"report"` keeps this test's report-family coverage, and is the
-    one report form that must still resolve to a legacy token."""
+    **`"report east"` and `"report three o'clock"` are deliberately not
+    among these cases** (`plans/crew-query-path/plan.md` Decision A): the
+    slotted report branch sits in front of the phrase table, so both
+    resolve to the `report` token carrying a parsed slot, not to
+    `report_bearing_e`/`report_clock_3`. The legacy tokens stay in
+    `vocabulary.TOKENS` for the F10 path, the bench corpus and body-layer's
+    dispatch, but voice does not reach them -- pinned by
+    `TestSlottedReport.test_legacy_report_forms_now_resolve_to_the_slotted_
+    token` below. Bare `"report"` keeps this test's report-family coverage,
+    and is the one report form that must still resolve to a legacy
+    token."""
     cases = {
         "scan left": "scan_left",
         "watch nearest": "watch_nearest",
@@ -893,7 +892,7 @@ class TestObservOnOff:
     def test_survives_trailing_punctuation_and_casing(self) -> None:
         """Realistic STT output -- trailing punctuation, a leading filler
         word, and mixed case all survive to the same token (the shapes
-        observed in today's speech log: `"scan north,"`, `"Describe at
+        observed in a speech log: `"scan north,"`, `"Describe at
         eleven o'clock."`)."""
         for transcript, token in (
             ("Observe on.", "observ_on"),
@@ -975,13 +974,12 @@ class TestWeaponsArmedSafe:
 
 class TestMarkHereMarkTarget:
     """`mark_here`/`mark_target`'s own literal phrasings moved onto Lua
-    rules (`config/rules/marks.lua`) by `plans/set-mark/plan.md` Stage 5
-    -- the rule-matched resolution now lives in `test_command_matcher_
-    rules.py` (mirroring `turn_heading_relative`'s own precedent), not
-    here. What stays here is the no-rules baseline this class's own
-    docstring used to assert directly: with no rules pushed, "mark"/
-    "remember" no longer anchor at all (Stage 1b's "behaves exactly as
-    today with no rules" invariant, from this side)."""
+    rules (`config/rules/marks.lua`, `plans/set-mark/plan.md`) -- the
+    rule-matched resolution is tested in `test_command_matcher_rules.py`
+    (like `turn_heading_relative`), not here. What stays here is the
+    no-rules baseline: with no rules pushed, "mark"/"remember" do not
+    anchor at all (the "no rules, no change" invariant, from this
+    side)."""
 
     def test_mark_phrases_do_not_resolve_with_no_rules_pushed(self) -> None:
         for phrase in (
@@ -1181,12 +1179,11 @@ class TestSlottedReport:
             assert result.slots is None, text
 
     def test_legacy_report_forms_now_resolve_to_the_slotted_token(self) -> None:
-        """The behaviour change `test_exact_phrase_hits_every_token_family`
-        used to pin the other way (see that test's docstring). This is not
-        purely additive: `"report east"`/`"report three o'clock"` are
-        shipped forms whose resolved token changes. The legacy tokens stay
-        reachable from the F10 path and body-layer's dispatch; voice now
-        routes them through the slot."""
+        """`"report east"`/`"report three o'clock"` resolve to the slotted
+        `report` token, not their legacy tokens (see
+        `test_exact_phrase_hits_every_token_family`'s docstring). The
+        legacy tokens stay reachable from the F10 path and body-layer's
+        dispatch; voice routes them through the slot."""
         east = match_transcript("report east")
         assert east.token == "report"
         assert east.slots == {"sector": "east"}
@@ -1391,9 +1388,9 @@ class TestPointSlots:
         assert result.slots is None
 
     def test_look_left_right_ahead_resolve_to_point_relative(self) -> None:
-        """`"look"` is no longer an alias of `scan` -- these three now
-        carry the `relative` slot instead of resolving to `scan_left`/
-        `scan_right`/`scan_ahead`."""
+        """`"look"` is not an alias of `scan` -- these three carry the
+        `relative` slot instead of resolving to `scan_left`/`scan_right`/
+        `scan_ahead`."""
         for text, relative in (
             ("look left", "left"),
             ("look right", "right"),
@@ -1429,7 +1426,7 @@ class TestPointSlots:
         """`[[BL-B129]]` D5 -- evidence: `research/2026-11-18-whisper-
         model-sweep-flight-corpus.md`. Whisper dropping "turn" from
         "turn right forty five" leaves "right forty five"/"right 45",
-        which used to resolve to `point` on the `relative` slot alone,
+        which must not resolve to `point` on the `relative` slot alone,
         silently ignoring the trailing number as leftover. The correct
         outcome is a miss ("say again"), not a silently invented
         `turn_heading_relative` -- that rule needs the literal "turn",
@@ -1478,9 +1475,9 @@ class TestReferentSlots:
         assert result.slots == {"descriptor": "group", "referent": True}
 
     def test_target_it_and_target_that_resolve_to_select_target(self) -> None:
-        """The user's own verb in his worked examples -- `"target"` was
-        not previously a legal first word of `select_target` at all
-        (only its noun); `_SELECT_TARGET_VERBS` now admits it."""
+        """The user's own verb in their worked examples -- `"target"` is a
+        legal first word of `select_target` (`_SELECT_TARGET_VERBS`), not
+        only its noun."""
         for word in ("it", "that"):
             result = match_transcript(f"target {word}")
             assert result.token == "select_target", word
@@ -1627,13 +1624,9 @@ class TestHvrtBareWordShortcut:
     """`_HVRT_BARE_WORD_TOKENS` -- checked as an exact, whole-transcript
     match before any fuzzy branch, legacy phrase table or rule matching
     (that constant's own comment on the measured `"right"`/`"sight"`
-    collision this sidesteps). Unaffected by `[[BL-17]]` Stage 4 moving
-    `hvrt_translate_*`/`hvrt_hold`/`hvrt_step_*` off the legacy `PHRASES`
-    table onto rule ids -- these tests used to live in
-    `test_bl16_stage_p2_vocabulary.py` (removed in that stage, since
-    every other test there pinned a slotted branch this stage deleted);
-    moved here because this is the real, unchanged mechanism they
-    exercise, with no `rules=` argument needed at all."""
+    collision this sidesteps). Independent of `hvrt_translate_*`/
+    `hvrt_hold`/`hvrt_step_*` being rule ids rather than `PHRASES`
+    entries: no `rules=` argument is needed at all."""
 
     def test_bare_direction_words_each_resolve_to_their_own_token(self) -> None:
         assert match_transcript("left").token == "hvrt_translate_left"

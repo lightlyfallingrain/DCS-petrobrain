@@ -1,10 +1,9 @@
 #!/bin/bash
 # Post-commit: refresh the knowledge graph's structural spine from changed code.
 #
-# Cheap enough to run every commit. Measured 2026-09-20: AST extraction over all
-# 141 Python files in this repo took 1.56s on the slow path (the parallel pool
-# fell back to sequential). A commit touches a handful of files, so this is
-# well under a second in practice.
+# Cheap enough to run every commit: AST extraction over every Python file in
+# the repo takes under two seconds even on the sequential path, and a commit
+# touches a handful of files, so this is well under a second in practice.
 #
 # **It captures docstrings, which is why it is worth running at all.** graphify's
 # AST extractor emits nodes for module and function docstrings, not just symbols
@@ -36,28 +35,18 @@ PY=$(cat graphify-out/.graphify_python 2>/dev/null) || exit 0
 [ -x "$PY" ] || exit 0
 
 changed=$(git diff-tree --no-commit-id --name-only -r HEAD 2>/dev/null) || exit 0
-# .py and .lua. Lua added 2026-09-27.
-#
-# Why it was missing and what that cost: the full rebuild's AST pass already
-# covers .lua (and .sh and .toml), so nothing was ever lost from graph.json --
-# this hook's job is only to keep the spine current *between* rebuilds. With
-# .py alone, editing Export.lua or a mission hook left the graph describing the
-# previous structure until the next full rebuild, which on this project can be
-# a week apart. That is the whole defect: a lag, not a loss.
-#
-# It is worth closing because Lua is where the DCS-side behaviour lives --
-# Export.lua, nine probe variants, five mission hooks, the world-model mission
-# probes, 22 files and 233 nodes -- and it is the code least reconstructable
-# from memory, which is exactly what the investigator role goes to the graph
-# for.
+# .py and .lua. The full rebuild's AST pass also covers .lua; this hook keeps
+# the spine current *between* rebuilds, which can be a week apart. Lua is where
+# the DCS-side behaviour lives (Export.lua, probes, mission hooks) and it is the
+# code least reconstructable from memory -- exactly what the investigator role
+# goes to the graph for.
 #
 # .sh and .toml stay out of *this* hook but remain in the full rebuild's spine,
 # because graphify's code discovery has no extension-exclude knob and
-# post-filtering would have to be redone after every rebuild. They are 99 nodes
-# of glue out of 8405 (1.2%) -- .claude/scripts/ gates, run-scripts/ launchers,
-# WSL probe wrappers, pyproject manifests. Not worth a fragile filter to remove
-# (user direction, 2026-09-27: "those need not be indexed" -- they need not, and
-# they also do no harm at this share).
+# post-filtering would have to be redone after every rebuild. They are ~1% of
+# nodes (gates, launchers, probe wrappers, pyproject manifests) -- not worth a
+# fragile filter (user: "those need not be indexed" -- they need not, and they
+# also do no harm at this share).
 code=$(printf '%s\n' "$changed" | grep -E '\.(py|lua)$' | grep -vE '^(\.claude/worktrees/|graphify-corpus/)') || true
 [ -z "$code" ] && exit 0
 
@@ -76,7 +65,7 @@ files = [Path(p) for p in sys.argv[1].split() if p]
 if not files:
     raise SystemExit(0)
 # parallel=False: the pool needs a __main__ guard the stdin entrypoint cannot
-# provide, and 141 files run in 1.56s sequentially anyway.
+# provide, and the sequential path is fast enough.
 result = extract(files, cache_root=Path('.'), parallel=False)
 Path('graphify-out/.graphify_ast_incremental.json').write_text(
     json.dumps(result, ensure_ascii=False), encoding='utf-8')

@@ -1,7 +1,6 @@
-"""Tests for `miz.weapon_short_names.short_weapon_name` --
-`plans/mi-brief-prose/plan.md` Stage 5. Every assertion reproduces one
-of the explore notes' own confirmed worked examples (2026-12-08) or the
-documented fallback behaviour -- no invented expected values."""
+"""Tests for `miz.weapon_short_names.short_weapon_name`. Every assertion
+reproduces a confirmed real worked example or the documented fallback
+behaviour -- no invented expected values."""
 
 from __future__ import annotations
 
@@ -39,19 +38,17 @@ def test_atgm_missile_pod_drops_nato_name_and_guidance() -> None:
 
 
 def test_pod_prefixed_missile_pod_drops_the_pod_name_too() -> None:
-    """2026-12-08 brief-route-loadout feedback: the Ka-50's APU-6 Vikhr
-    launcher names its own pod before the count
-    (`"APU-6 - 6 x 9M127 Vikhr - ATGM, LOSBR, Tandem HEAT/Frag"`), the
-    one shape `_MISSILE_POD_RE` could not match before it was
-    generalised -- it used to fall through to the long name verbatim."""
+    """The Ka-50's APU-6 Vikhr launcher names its own pod before the
+    count (`"APU-6 - 6 x 9M127 Vikhr - ATGM, LOSBR, Tandem HEAT/Frag"`);
+    `_MISSILE_POD_RE` must still match it, not fall through to the long
+    name verbatim."""
     assert (
         short_weapon_name("{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}") == "6 x 9M127 Vikhr"
     )
 
 
 def test_pod_prefixed_missile_without_role_tag_drops_the_pod_name() -> None:
-    """2026-12-09, user: `"9S846 Strelets - 2 x 9M39 Igla"` -> `"2 x 9M39
-    Igla"`. The long name has no trailing `- AAM` tag; the same shape
+    """`"9S846 Strelets - 2 x 9M39 Igla"` -> `"2 x 9M39 Igla"`. The long name has no trailing `- AAM` tag; the same shape
     covers the Apache's M299 Hellfire racks and the Gazelle's Mistral."""
     assert short_weapon_name("{9S846_2xIGLA}") == "2 x 9M39 Igla"
     assert short_weapon_name("{M299_4xAGM_114L}") == "4 x AGM-114L Hellfire"
@@ -87,9 +84,7 @@ def test_unparseable_known_long_name_falls_back_verbatim() -> None:
 
 
 def test_total_round_count_mi24p_atgm_no_halving_csar() -> None:
-    """2026-12-08 brief-route-loadout feedback, "Hardpoints, pylons,
-    stations" (the final word, superseding every earlier halving
-    reading): the real CSAR mission's own loadout, `{B919B0F4...}`
+    """No halving, for any aircraft: the real CSAR mission's own loadout, `{B919B0F4...}`
     ("2 x 9M114 Shturm") on 4 hardpoints (1, 2, 5, 6), is 8 missiles
     total -- no halving, for any aircraft."""
     assert total_round_count("{B919B0F4-7C25-455E-9A02-CEA51DB895E3}", 4) == 8
@@ -112,14 +107,13 @@ def test_total_round_count_rocket_pods_scale_with_every_pylon() -> None:
 
 
 def test_total_round_count_ka50_vikhr() -> None:
-    """2026-12-08 brief-route-loadout feedback: the Ka-50's APU-6 Vikhr
-    pod on 2 pylons (1, 4) is `6 * 2 == 12` -- the Ka-50 never had a
-    halving special case to begin with."""
+    """The Ka-50's APU-6 Vikhr pod on 2 pylons (1, 4) is `6 * 2 == 12`
+    -- no halving."""
     assert total_round_count("{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}", 2) == 12
 
 
 def test_total_round_count_ub32_and_b8v20_examples() -> None:
-    """The feedback doc's own worked examples: UB-32 (32 x S-5KO) on 2
+    """Real worked examples: UB-32 (32 x S-5KO) on 2
     hardpoints is 64; B-8V20 (20 x S-8OFP2) on 2 hardpoints is 40."""
     assert total_round_count("{UB-32A-24}", 2) == 64
     assert total_round_count("B_8V20A_OFP2", 2) == 40
@@ -156,8 +150,7 @@ def test_loadout_display_items_prints_the_total_not_the_bare_launcher_count() ->
 
 
 def test_loadout_display_items_mi24_atgm_prints_missile_stations_csar() -> None:
-    """2026-12-08 brief-route-loadout feedback, "Hardpoints, pylons,
-    stations": gated on `ownship_unit_type` being a Mi-24, an ATGM
+    """Gated on `ownship_unit_type` being a Mi-24, an ATGM
     launcher prints missile-station numbers, not editor pylon numbers.
     The real CSAR mission's own loadout, `{B919B0F4...}` ("2 x 9M114
     Shturm") on editor hardpoints 1, 2, 5, 6, covers every missile
@@ -210,9 +203,8 @@ def test_loadout_display_items_mi24_clean_wingtip_has_no_rack_number() -> None:
 
 def test_loadout_display_items_mi24_wingtip_only_non_atgm_has_no_suffix() -> None:
     """A non-ATGM store carried **only** on wingtip hardpoints (1 and/or
-    6) maps to an empty rack-number set -- review-round4.md's required
-    fix: print the item with no pylon/station suffix at all, not a
-    dangling '(pylons )'."""
+    6) maps to an empty rack-number set -- the item prints with no
+    pylon/station suffix at all, not a dangling '(pylons )'."""
     assert loadout_display_items(["<CLEAN>"], [1], "Mi-24P") == ["<CLEAN>"]
     assert loadout_display_items(["<CLEAN>"], [6], "Mi-24P") == ["<CLEAN>"]
     assert loadout_display_items(["<CLEAN>", "<CLEAN>"], [1, 6], "Mi-24P") == [
@@ -221,8 +213,7 @@ def test_loadout_display_items_mi24_wingtip_only_non_atgm_has_no_suffix() -> Non
 
 
 def test_loadout_display_items_non_mi24_keeps_editor_pylon_numbers() -> None:
-    """2026-12-08 brief-route-loadout feedback's own example: the Ka-50
-    is never renumbered, Mi-24 numbering or not -- "12 x 9M127 Vikhr
+    """The Ka-50 is never renumbered, Mi-24 numbering or not -- "12 x 9M127 Vikhr
     (pylons 1, 4)", using the editor's own numbers verbatim."""
     pylons = ["{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}"] * 2
     stations = [1, 4]
@@ -234,8 +225,7 @@ def test_loadout_display_items_non_mi24_keeps_editor_pylon_numbers() -> None:
 
 def test_loadout_display_items_defaults_to_non_mi24_rendering() -> None:
     """`ownship_unit_type` omitted entirely (`None`) behaves like any
-    other non-Mi-24 aircraft -- the existing callers that have not yet
-    threaded it through keep today's output."""
+    other non-Mi-24 aircraft -- pylon numbers print unchanged."""
     pylons = ["{B919B0F4-7C25-455E-9A02-CEA51DB895E3}"] * 2
     stations = [1, 2]
 
@@ -245,9 +235,9 @@ def test_loadout_display_items_defaults_to_non_mi24_rendering() -> None:
 
 
 def test_mi24_ataka_9m120f_and_9m220_use_missile_stations() -> None:
-    """2026-12-09, user: "for ATGM (in Mi-24 *only*) list the missile
-    stations, not pylons" -- a real Mi-24P loadout with 9M120F Ataka on
-    editor hardpoints 1, 2, 5, 6 printed "(pylons 1, 4)". Every Ataka
+    """For an ATGM on a Mi-24 *only*, list the missile stations, not
+    pylons -- a real Mi-24P loadout with 9M120F Ataka on editor
+    hardpoints 1, 2, 5, 6 must not print "(pylons 1, 4)". Every Ataka
     twin launcher fills the missile tubes, so it gets station numbers."""
     items = loadout_display_items(
         (

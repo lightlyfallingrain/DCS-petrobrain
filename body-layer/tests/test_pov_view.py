@@ -1,7 +1,7 @@
-"""Tests for `pov_view` -- the real-time ASCII Petrovich-POV debug view
-(`plans/pov-view/plan.md`, `BL-B99`). Covers the testable geometry/
-draw-order/player-bubble/off-canvas logic; the frame's actual look is for
-a human, same split `test_eyesight_view.py` already establishes."""
+"""Tests for `pov_view` -- the real-time ASCII Petrovich-POV debug view.
+Covers the testable geometry/draw-order/player-bubble/off-canvas logic; the
+frame's actual look is for a human, same split `test_eyesight_view.py`
+already establishes."""
 
 from __future__ import annotations
 
@@ -108,7 +108,7 @@ def test_ground_truth_marker_not_visible_for_rejected_gate() -> None:
 
 
 def test_player_bubble_rows_are_dropped() -> None:
-    # User, 2026-10-25: "Ignore all units outside player bubble" -- a
+    # User's rule: "Ignore all units outside player bubble" -- a
     # PLAYER_BUBBLE row never reached check_visibility at all, so it must
     # not appear on this canvas as a "not seen" marker either.
     entry = _trace_entry(
@@ -273,9 +273,9 @@ def test_binocular_optic_draws_a_filled_disc() -> None:
 
 
 def test_sight_narrow_uses_the_brown_background_tint_with_colour_on() -> None:
-    # User amendment, 2026-10-25: "the optics FOV highlight could use
-    # background color instead" -- with colour on, the FOV is a
-    # background tint (BG_BROWN), not a foreground dot colour.
+    # User's choice: "the optics FOV highlight could use background color
+    # instead" -- with colour on, the FOV is a background tint (BG_BROWN),
+    # not a foreground dot colour.
     frame = render_frame(
         optic_name="sight_narrow",
         boresight_azimuth_deg=0.0,
@@ -376,11 +376,9 @@ def test_frame_respects_a_tight_max_lines_budget() -> None:
 
 
 def test_ground_truth_glyphs_are_the_shared_top_down_pair_not_ascii() -> None:
-    # Required Fix 1 (review.md): the top-down view's own "." (seen) was
-    # rejected by the user's explicit instruction ("use the existing
-    # symbols from the top-down graph") -- pin the real characters, and
-    # pin them against the shared constant so the two views cannot drift
-    # apart independently.
+    # User's rule: "use the existing symbols from the top-down graph" --
+    # pin the real characters, and pin them against the shared constant so
+    # the two views cannot drift apart independently.
     assert GROUND_TRUTH_SEEN_GLYPH == "·"
     assert GROUND_TRUTH_NOT_SEEN_GLYPH == "×"
     seen = [PovGroundTruthMarker(azimuth_deg=0.0, elevation_deg=0.0, visible=True)]
@@ -419,10 +417,9 @@ def test_ground_truth_not_seen_glyph_is_pinned_too() -> None:
 
 
 def test_optic_fov_disc_still_draws_as_a_plain_dot() -> None:
-    # The user's own instruction: "draw the current optic's FOV with dots
-    # '.'" -- the disc glyph must stay plain ASCII "." and must not be
-    # confused with either ground-truth glyph (review's Required Fix 1
-    # caution: "." vs "·" must differ).
+    # User's rule: "draw the current optic's FOV with dots '.'" -- the disc
+    # glyph must stay plain ASCII "." and must not be confused with either
+    # ground-truth glyph ("." vs "·" must differ).
     frame = render_frame(
         optic_name="binocular",
         boresight_azimuth_deg=0.0,
@@ -437,8 +434,8 @@ def test_optic_fov_disc_still_draws_as_a_plain_dot() -> None:
 
 
 def test_top_and_bottom_border_rows_are_full_dash_lines() -> None:
-    # Required Fix 2: the user's mock shows a complete "-" border row at
-    # both elevation extremes, not just a labelled top edge.
+    # The user's mock shows a complete "-" border row at both elevation
+    # extremes, not just a labelled top edge.
     frame = render_frame(
         optic_name="binocular",
         boresight_azimuth_deg=0.0,
@@ -488,7 +485,7 @@ def test_gridlines_and_border_are_drawn_before_the_optic_disc() -> None:
     assert "." in center_row
 
 
-# --- User amendment (2026-10-25): optic-FOV highlight as a bg tint -------
+# --- Optic-FOV highlight as a bg tint (user's choice) -------------------------
 
 
 def test_disc_is_a_background_tint_not_a_dot_with_colour_on() -> None:
@@ -505,9 +502,9 @@ def test_disc_is_a_background_tint_not_a_dot_with_colour_on() -> None:
 
 
 def test_disc_falls_back_to_dots_with_colour_off() -> None:
-    # Unchanged from the user's original instruction ("draw the current
-    # optic's FOV with dots '.'") -- there is no way to show a background
-    # tint in plain text, so colour off keeps the old dot rendering.
+    # User's rule ("draw the current optic's FOV with dots '.'") -- there is
+    # no way to show a background tint in plain text, so colour off keeps
+    # the dot rendering.
     frame = render_frame(
         optic_name="binocular",
         boresight_azimuth_deg=0.0,
@@ -521,10 +518,9 @@ def test_disc_falls_back_to_dots_with_colour_off() -> None:
 
 
 def test_marker_inside_the_disc_keeps_its_own_glyph_and_gains_the_tint() -> None:
-    # The whole point of the amendment: a background tint must never hide
-    # a marker (or anything else) inside the FOV -- the marker's own
-    # glyph/foreground survive, and the cell additionally carries the
-    # disc's background code.
+    # A background tint must never hide a marker (or anything else) inside
+    # the FOV -- the marker's own glyph/foreground survive, and the cell
+    # additionally carries the disc's background code.
     believed = [PovBeliefMarker(label="AR", azimuth_deg=0.0, elevation_deg=0.0)]
     frame = render_frame(
         optic_name="binocular",

@@ -186,16 +186,14 @@ def _write_fake_hgt_tile(path: Path, value: int) -> None:
 def test_build_region_srtm_tile_paths_becomes_the_primary_elevation_grid(
     tmp_path: Path,
 ) -> None:
-    """M7 Stage 2's wiring: `srtm_tile_paths` ingests SRTM as the region's
-    primary `elevation` grid, provenance-tagged `"srtm"` -- independent of
-    `probe_output_path` (absent here, so the DCS-probe path stays skipped,
-    same as before this parameter existed).
+    """`srtm_tile_paths` ingests SRTM as the region's primary `elevation`
+    grid, provenance-tagged `"srtm"` -- independent of `probe_output_path`
+    (absent here, so the DCS-probe path stays skipped).
 
-    Per `plans/terrain-feature-probing/plan.md` Stage 1, the
-    terrain-semantics stage is no longer nested inside the probe branch --
-    it now runs over this SRTM grid too. The fixture tile is a flat,
-    uniform-value grid (see `_write_fake_hgt_tile`), so curvature
-    classification correctly finds nothing to extract: the stage runs
+    The terrain-semantics stage runs from the SRTM tiles, not inside the
+    probe branch. The fixture tile is a flat, uniform-value grid (see
+    `_write_fake_hgt_tile`), so terrain classification correctly finds
+    nothing to extract: the stage runs
     (`terrain_skipped is False`) but emits zero ridge/valley features,
     which is the honest result for genuinely flat terrain, not a sign the
     stage didn't run."""
@@ -244,10 +242,9 @@ def test_build_region_srtm_tile_loading_logs_progress_inside_its_stage(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """SRTM tile loading used to run before Stage 6 announced itself, so a
-    slow disk went silent with no stage named. It now logs through
-    `progress.ThrottledProgress`, after the stage's "starting" line (see
-    `plans/osm-landcover-optimization/progress-logging.md`)."""
+    """SRTM tile loading logs through `progress.ThrottledProgress`, after
+    Stage 6's "starting" line, so a slow disk never goes silent with no
+    stage named."""
     tile_path = tmp_path / "N36E037.hgt"
     _write_fake_hgt_tile(tile_path, value=250)
 

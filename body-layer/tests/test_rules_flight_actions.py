@@ -1,31 +1,21 @@
-"""`config/rules/flight.lua` -- Stage 2's `turn_heading_relative` plus
-Stage 4's full flight-control port (`plans/speech-rules/plan.md`
-D18/D16, `[[BL-17]]`). Loads the **real**, shipped rule file (not a
-fixture copy), and differentially pins every ported command's readback/
-transition against the pre-rules handler it replaced (deleted in the
-same stage) for every case that handler's own tests covered -- left/
-right, a wrap past 0 and 360, `NOT_READY`/`NOT_FLYING`, the speed-max
-sentinel, the altitude reference-resolution cases, and the HVRT hover
-precondition.
+"""`config/rules/flight.lua` (`[[BL-17]]`). Loads the **real**, shipped rule
+file (not a fixture copy), and differentially pins every ported command's
+readback/transition against the pre-rules handler it replaced for every
+case that handler's own tests covered -- left/right, a wrap past 0 and
+360, `NOT_READY`/`NOT_FLYING`, the speed-max sentinel, the altitude
+reference-resolution cases, and the HVRT hover precondition. Those
+handlers' tests (`TestLevelFlight`/`TestTurnHeading`/`TestSetSpeed`/
+`TestSpeedStep`/`TestSetAltitude`/`TestAltitudeStep`/`TestHoldAltitude`/
+`TestLevelOff`/`TestHvrtTranslate`/`TestHvrtHold`/`TestHvrtStep` in
+`tests/test_crew_console_ai_pilot_wheel.py`) survive only in Git history.
 
-Recorded **before** the old handlers were deleted (`git show` on the
-commits that removed `tests/test_crew_console_ai_pilot_wheel.py`'s own
-`TestLevelFlight`/`TestTurnHeading`/`TestSetSpeed`/`TestSpeedStep`/
-`TestSetAltitude`/`TestAltitudeStep`/`TestHoldAltitude`/`TestLevelOff`/
-`TestHvrtTranslate`/`TestHvrtHold`/`TestHvrtStep` classes has the exact
-pre-rules assertions this file reproduces) -- see `plans/speech-rules/
-implementation.md` for the pointer, since those classes no longer exist
-in the working tree to diff against directly.
-
-**Stage 4's own gate split** (review-stage3b.md Required Fix 1,
-`rules.gates`): the single `"flight_control"` category from Stage 3b
-split into `"flight_control"` (has-controls only) plus
-`"flight_control_heading"`/`"_speed"`/`"_altitude"`/`"_any"` (also
-holding for their own particular `held_*` value) -- every dispatch test
-below sets exactly the held fields its own rule's category needs, not a
-blanket "flying and settled" fixture, so a wrong category assignment
-would show up as a spurious hold/unable rather than passing by
-coincidence."""
+**Per-parameter gate split** (`rules.gates`): `"flight_control"`
+(has-controls only) plus `"flight_control_heading"`/`"_speed"`/
+`"_altitude"`/`"_any"` (also holding for their own particular `held_*`
+value) -- every dispatch test below sets exactly the held fields its own
+rule's category needs, not a blanket "flying and settled" fixture, so a
+wrong category assignment would show up as a spurious hold/unable rather
+than passing by coincidence."""
 
 from __future__ import annotations
 
@@ -56,11 +46,10 @@ from rules.sandbox import RuleSandbox
 def _console(**state_fields: object) -> CrewConsole:
     console = CrewConsole(store=ContactStore())
     console.parked_flight_state = replace(ParkedFlightState(), **state_fields)
-    # BL-16 Stage 2 (`plans/flight-desired-state/plan.md`): `flight_
-    # mode()`/`current_crew_state()` read `flight_authority_state` now,
-    # not `parked_flight_state` -- mirror `parked_active`/`held_*` onto
-    # it too, so every existing `parked_active=True` fixture here still
-    # reads as "flying through the overlay" to the gate/dispatch path.
+    # `flight_mode()`/`current_crew_state()` read `flight_authority_state`,
+    # not `parked_flight_state` -- mirror `parked_active`/`held_*` onto it
+    # too, so every `parked_active=True` fixture here reads as "flying
+    # through the overlay" to the gate/dispatch path.
     if state_fields.get("parked_active"):
         held_heading = state_fields.get("held_heading")
         console.flight_authority_state = replace(
@@ -82,7 +71,7 @@ def _set_mode1_active(
     mode-1 call sites below that need `flight_mode()` to read `"axes"` --
     `flight_mode()`/`current_crew_state()` need `flight_authority_
     state.fd_mode == "m1"`; `FlightControlState` carries no mode of its
-    own since BL-16 Stage 3."""
+    own."""
     console.flight_authority_state = replace(
         console.flight_authority_state,
         fd_mode="m1",
@@ -97,12 +86,12 @@ def _dispatching_console(
     """Like `_console`, but wired for the **real** dispatch path
     (`handle_command` -> `_handle_rule`/`drain_pending_rule_dispatch` ->
     the category gate -> `_dispatch_rule` -> the real `run_rule` against
-    the real shipped `flight.lua`) -- every Stage 4 gate/differential
-    test below goes through this, not a direct `run_rule` call, so the
-    category gate is genuinely exercised rather than bypassed.
+    the real shipped `flight.lua`) -- every gate/differential test below
+    goes through this, not a direct `run_rule` call, so the category gate
+    is genuinely exercised rather than bypassed.
 
-    `speech_client` (D19/U22's own tests, below) is optional and `None`
-    by default -- every pre-existing call site is unaffected."""
+    `speech_client` (the urgent-readback tests, below) is optional and
+    `None` by default."""
     console = _console(**state_fields)
     sandbox = RuleSandbox()
     ctx = ActionContext(console=console)
@@ -125,8 +114,8 @@ def _dispatching_console(
 
 
 class _RecordingSpeechClient:
-    """A minimal `push_speech`-only double for D19/U22's own tests below
-    -- this file's own copy of `test_crew_console.py`'s
+    """A minimal `push_speech`-only double for the urgent-readback tests
+    below -- this file's own copy of `test_crew_console.py`'s
     `FakeSpeechClient`, kept local rather than imported across test
     files (no existing precedent for that in this subproject). Records
     `(text, urgent)` pairs so a test can assert `bypass_gate` reached
@@ -146,23 +135,16 @@ class _RecordingSpeechClient:
 
 def test_shipped_rule_files_load_with_zero_failures() -> None:
     """Body-layer's own loader never runs the adapter's collision check
-    (D1: that is audio-adapter's job, over `PUT /rules`) -- every one of
-    the 23 rules `flight.lua` declares loads cleanly here regardless of
-    which ones the real adapter would later reject for a wording
-    collision (two, after the 2026-11-17 recalibration -- see
-    `plans/speech-rules/implementation.md`'s "Stage 4 follow-ups" section
-    for the full account). The four `cbtm_*` rules are BL-16 mode 2
-    Stage P3+P4's own addition (`plans/flight-control/plan.md`, "Revised
-    2026-11-18 -- Stages P3+P4 ready to build"). `briefing` is `briefing.
-    lua`'s own single rule (`plans/bl15-mission-start/plan-stage2.md`
-    U6) -- `DEFAULT_RULES_DIR` loads every file in the directory, not
-    just `flight.lua`, so a later file's rule shows up here too.
-    `fence_in`/`fence_out` are `fence.lua`'s stubs (user, 2026-12-05).
-    `mark_here`/`mark_target`/`set_mark_from`/`set_mark_snail` are
-    `marks.lua`'s four rules (`plans/set-mark/plan.md` Stage 5);
-    `fly_to_mark` is that same file's `[[BL-20]]` Stage 6 addition, and
-    `scan_mark` its 2026-12-13 one ("scan mark N [radius <distance>]").
-    `scan_waypoint`/`fly_to_waypoint` are `waypoints.lua`'s two rules (`plans/waypoints/plan.md` Stage 3, `[[BL-B143]]`)."""
+    (that is audio-adapter's job, over `PUT /rules`) -- every rule loads
+    cleanly here regardless of which ones the real adapter would later
+    reject for a wording collision. `DEFAULT_RULES_DIR` loads every file in
+    the directory, not just `flight.lua`, so every shipped file's rules
+    show up here: `flight.lua`'s own (including the four `cbtm_*` rules),
+    `briefing.lua`'s single `briefing` rule, `fence.lua`'s
+    `fence_in`/`fence_out` stubs, `marks.lua`'s `mark_here`/`mark_target`/
+    `set_mark_from`/`set_mark_snail`/`fly_to_mark`/`scan_mark` ("scan mark
+    N [radius <distance>]"), and `waypoints.lua`'s `scan_waypoint`/
+    `fly_to_waypoint`."""
     sandbox = RuleSandbox()
     ctx = ActionContext(console=CrewConsole(store=ContactStore()))
     rule_set = RuleSet.load(DEFAULT_RULES_DIR, sandbox, ACTION_NAMESPACES, ctx)
@@ -274,14 +256,11 @@ def test_wraps_past_0() -> None:
 
 
 def test_gate_refuses_not_flying_before_the_action_ever_runs() -> None:
-    """`[[BL-17]]` Stage 3b (D16) supersedes the old direct-`run_rule`
-    "unable without a known current heading" case above: `increment_ai_
-    heading`'s own `current is None` check is gone (dead code once the
-    `flight_control` gate owns the precondition), so the only way to see
-    "unable" for this rule now is through the real dispatch path
-    (`CrewConsole._handle_rule`/`handle_command`), which the gate refuses
-    *before* the action is ever called -- `parked_active=False` here, so
-    `held_heading` never even matters."""
+    """The only way to see "unable" for this rule is through the real
+    dispatch path (`CrewConsole._handle_rule`/`handle_command`): the
+    `flight_control` gate owns the "known current heading" precondition
+    and refuses *before* the action is ever called -- `parked_active=False`
+    here, so `held_heading` never even matters."""
     console = _console(parked_active=False)
     sandbox = RuleSandbox()
     ctx = ActionContext(console=console)
@@ -340,8 +319,8 @@ def test_gate_holds_then_flies_once_settling_resolves() -> None:
     console.parked_flight_state = replace(
         console.parked_flight_state, held_heading=10.0
     )
-    # BL-16 Stage 2: `current_crew_state()` reads `flight_authority_
-    # state` now, not `parked_flight_state` -- mirror the same settle.
+    # `current_crew_state()` reads `flight_authority_state`, not
+    # `parked_flight_state` -- mirror the same settle.
     console.flight_authority_state = replace(
         console.flight_authority_state, hdg_mode="heading", heading_deg=10.0
     )
@@ -401,10 +380,9 @@ class TestTurnHeadingAbsolute:
         )
 
     def test_not_flying_answers_unable_not_flying(self) -> None:
-        """Today's defect, fixed by the gate (BL-17.md Finding 2/E13):
-        before this stage the old handler had *no* precondition check at
-        all, so issuing this command while unparked silently set a
-        transition `body.py` would later drop with no spoken feedback."""
+        """The gate refuses this command while unparked -- without it, the
+        command would silently set a transition `body.py` later drops with
+        no spoken feedback."""
         console = _dispatching_console(parked_active=False)
         lines = console.handle_command(
             "turn_heading", now_sim=0.0, slots={"heading_deg": 315}
@@ -413,10 +391,10 @@ class TestTurnHeadingAbsolute:
         assert console.ai_pilot_goal_transition is None
 
     def test_a_mode_1_command_s_readback_is_also_deferred(self) -> None:
-        """BL-16 Stage 3b (section 3a, U1) -- the deferral is not scoped
-        to mode 2: a mode-1 `axes_*` command queues `flight_control_
-        goal_transition`, which `_flight_control_transition_queued`
-        covers, so its own readback stages exactly the same way."""
+        """The deferral is not scoped to mode 2: a mode-1 `axes_*` command
+        queues `flight_control_goal_transition`, which
+        `_flight_control_transition_queued` covers, so its own readback
+        stages exactly the same way."""
         console = _dispatching_console(parked_active=False)
         _set_mode1_active(console, measured_heading=10.0)
         lines = console.handle_command(
@@ -527,8 +505,8 @@ class TestSpeedStep:
         console.parked_flight_state = replace(
             console.parked_flight_state, held_speed=120.0
         )
-        # BL-16 Stage 2: `current_crew_state()` reads `flight_authority_
-        # state` now, not `parked_flight_state` -- mirror the same settle.
+        # `current_crew_state()` reads `flight_authority_state`, not
+        # `parked_flight_state` -- mirror the same settle.
         console.flight_authority_state = replace(
             console.flight_authority_state, ias_kmh=120.0
         )
@@ -536,8 +514,8 @@ class TestSpeedStep:
         assert lines == ["Speed 1 5 0."]
 
     def test_slows_down_from_max_to_the_top_step(self) -> None:
-        """2026-11-28 sortie: "speed 250", "speed up" (MAX), "slow down"
-        spoke "Action file error." -- from MAX it steps to 250."""
+        """Sortie finding: "speed 250", "speed up" (MAX), "slow down" spoke
+        "Action file error." -- from MAX it steps to 250."""
         console = _dispatching_console(
             parked_active=True, held_speed=AI_PILOT_SPEED_MAX_SENTINEL_KMH
         )
@@ -564,11 +542,10 @@ class TestSetAltitude:
     """Differential pin against the deleted `TestSetAltitude`. Category
     `"flight_control"` -- no held value needed for the absolute form.
 
-    `slots` below carries no `"verb"` key, matching `[[BL-B129]]` D1:
-    `set_altitude`'s own `<verb:alt|altitude>` word-set is now the plain
-    literal "altitude", so the real matcher never produces a `"verb"`
-    slot for this rule any more (neither handler ever read it before D1
-    either, which is why D1 could drop "alt" as a pure pattern edit)."""
+    `slots` below carries no `"verb"` key: `set_altitude`'s own
+    `<verb:alt|altitude>` word-set is the plain literal "altitude", so the
+    real matcher never produces a `"verb"` slot for this rule (no handler
+    ever read it either)."""
 
     def test_a_reachable_radar_request_is_honoured(self) -> None:
         console = _dispatching_console(parked_active=True, held_altitude_ref="B")
@@ -643,9 +620,9 @@ class TestHoldAltitude:
     """Differential pin against the deleted `TestHoldAltitude`. Category
     `"flight_control_altitude"`.
 
-    `slots={}` below (`[[BL-B129]]` D1): `hold_altitude`'s pattern is
-    now a plain two-literal phrase with no slot at all, so the real
-    matcher never produces a `"verb"` key for this rule any more."""
+    `slots={}` below: `hold_altitude`'s pattern is a plain two-literal
+    phrase with no slot at all, so the real matcher never produces a
+    `"verb"` key for this rule."""
 
     def test_freezes_at_the_held_value_and_reference(self) -> None:
         console = _dispatching_console(
@@ -661,8 +638,8 @@ class TestHoldAltitude:
 class TestLevelOff:
     """Differential pin against the deleted `TestLevelOff`. Category
     `"flight_control_heading"`. The legacy synonym "straight" was dropped
-    by the user (2026-11-17, "Drop "straight"") -- its near-miss "right"
-    is the HVRT bare word."""
+    by the user ("Drop "straight"") -- its near-miss "right" is the HVRT
+    bare word."""
 
     def test_level_off_holds_the_current_heading(self) -> None:
         console = _dispatching_console(parked_active=True, held_heading=120.0)
@@ -680,22 +657,18 @@ class TestLevelOff:
 
 
 class TestCbtmActions:
-    """Review fix (`plans/flight-control/review-p3p4.md` Required Fix
-    2): the four `cbtm_*` rules dispatched through the real `handle_
+    """The four `cbtm_*` rules dispatched through the real `handle_
     command` -> gate -> `run_rule` path against the real shipped
     `flight.lua`, mirroring `TestHandoverActions`/`TestSeatNeverGates
     Mode1`'s own shape -- the overlay-mode readback/transition for each
-    (category `"flight_control"`, has-controls only, U1: "no refusal
+    (category `"flight_control"`, has-controls only; user: "no refusal
     branch -- CBTM is always reachable by one left press"), plus the
     permanently-gated mode-1 "unable" for align/align-for-launch
-    (`_axes_cbtm_align_unready`'s `AI_OVERLAY`, E-P20). Mode-1 batch
-    (`plans/flight-control/plan.md`, "Revised 2026-11-19"): `cbtm_
-    break`/`cbtm_break_away`'s own mode-1 `NOT_READY` stub is gone --
-    they now fly the real mode-1 break (`_axes_break_turn`/`_axes_
-    break_away`), covered below. `test_shipped_rule_files_load_with_
-    zero_failures` above only confirms the four rule ids exist in the
-    loaded set; nothing else in this file previously called `handle_
-    command` for any of them."""
+    (`_axes_cbtm_align_unready`'s `AI_OVERLAY`). In mode 1,
+    `cbtm_break`/`cbtm_break_away` fly the real mode-1 break
+    (`_axes_break_turn`/`_axes_break_away`), covered below.
+    `test_shipped_rule_files_load_with_zero_failures` above only confirms
+    the four rule ids exist in the loaded set."""
 
     def test_align_speaks_aligning_and_sets_the_cbtm_transition(self) -> None:
         console = _dispatching_console(parked_active=True)
@@ -704,13 +677,11 @@ class TestCbtmActions:
         assert console.ai_pilot_cbtm_transition == "align"
 
     def test_align_s_readback_is_not_deferred(self) -> None:
-        """BL-16 Stage 3b (section 3a) -- CBTM is not dual-written onto
-        the numbered `flight` channel this stage (`implementation.md`'s
-        own deviation), so `_flight_control_transition_queued` excludes
-        `ai_pilot_cbtm_transition`: the readback above speaks
-        immediately, through the ordinary path, exactly as before this
-        stage -- nothing is left staged for a `fd_acks` entry that will
-        never arrive for it."""
+        """CBTM is not dual-written onto the numbered `flight` channel, so
+        `_flight_control_transition_queued` excludes
+        `ai_pilot_cbtm_transition`: the readback above speaks immediately,
+        through the ordinary path -- nothing is left staged for a `fd_acks`
+        entry that will never arrive for it."""
         console = _dispatching_console(parked_active=True)
         console.handle_command("cbtm_align", now_sim=0.0)
         assert console.pending_flight_readback_lines is None
@@ -757,10 +728,9 @@ class TestCbtmActions:
         assert console.ai_pilot_cbtm_transition is None
 
     def test_mode_1_align_is_permanently_unable_ai_overlay(self) -> None:
-        """`_axes_cbtm_align_unready` -- E-P20, the user's own answer:
-        "align"/"align for launch" are mode-2-only, permanently, since
-        the 9K113 is gated behind the CPG view which is gated behind
-        mode 2."""
+        """`_axes_cbtm_align_unready` -- user's rule: "align"/"align for
+        launch" are mode-2-only, permanently, since the 9K113 is gated
+        behind the CPG view which is gated behind mode 2."""
         console = _dispatching_console(parked_active=False)
         _set_mode1_active(console)
         lines = console.handle_command("cbtm_align", now_sim=0.0)
@@ -797,10 +767,10 @@ class TestCbtmActions:
         assert console.flight_control_goal_transition is None
 
     def test_mode_1_break_left_flies_the_real_break(self) -> None:
-        """Mode-1 batch, Decision 27 -- "break turn left" flies the
-        real mode-1 break: current heading - 90, with the rule's own
-        `BREAK_TURN_RATE_DEG_S` (`config/rules/flight.lua`, 40) as the
-        signed rate override. No `NOT_READY` stub left to answer."""
+        """The spoken "break turn left" flies the real mode-1 break: current heading -
+        90, with the rule's own `BREAK_TURN_RATE_DEG_S`
+        (`config/rules/flight.lua`, 40) as the signed rate override. No
+        `NOT_READY` stub left to answer."""
         console = _dispatching_console(parked_active=False)
         _set_mode1_active(console, measured_heading=100.0)
         lines = console.handle_command(
@@ -840,7 +810,7 @@ class TestCbtmActions:
 class TestHvrtTranslate:
     """Differential pin against the deleted `TestHvrtTranslate`. Category
     `"flight_control"` -- has-controls only; `_ai_pilot_hvrt_ready`'s own
-    hover-mode check stays the action's own finer precondition (D16/D18),
+    hover-mode check stays the action's own finer precondition,
     unaffected by the gate."""
 
     def test_dispatches_from_hover(self) -> None:
@@ -850,9 +820,9 @@ class TestHvrtTranslate:
         assert console.ai_pilot_hvrt_transition == "left"
 
     def test_the_readback_is_not_deferred(self) -> None:
-        """BL-16 Stage 3b (section 3a) -- same exclusion as CBTM's own:
-        HVRT is not dual-written onto the numbered `flight` channel this
-        stage, so nothing is staged for an ack that will never come."""
+        """Same exclusion as CBTM's own: HVRT is not dual-written onto the
+        numbered `flight` channel, so nothing is staged for an ack that will
+        never come."""
         console = _dispatching_console(parked_active=True, ai_mode="HVR")
         console.handle_command("hvrt_translate_left", now_sim=0.0)
         assert console.pending_flight_readback_lines is None
@@ -901,11 +871,11 @@ class TestHvrtHold:
     def test_cancels_unconditionally_when_a_translate_is_already_outstanding(
         self,
     ) -> None:
-        """Review fix (BL-16 Stage P2): "Hold" must cancel an outstanding
-        translate even when the aircraft has left hover -- `parked_active`
-        must still be `True` for the gate to pass at all (physically, HVRT
-        cannot be active while unparked), unlike the pre-rules unit test
-        this pins, which never had to satisfy a gate."""
+        """The "Hold" command must cancel an outstanding translate even when the
+        aircraft has left hover -- `parked_active` must still be `True` for
+        the gate to pass at all (physically, HVRT cannot be active while
+        unparked), unlike the pre-rules unit test this pins, which never
+        had to satisfy a gate."""
         console = _dispatching_console(
             parked_active=True,
             ai_mode="FLT",
@@ -945,29 +915,24 @@ class TestHvrtStep:
 
 
 class TestHandoverActions:
-    """BL-16 mode 1 Decision 22 (`plans/flight-control/plan.md`,
-    "Revised 2026-11-18") -- replaces the old `TestHaveControlsNoOp`:
-    "you/i have controls" now really hand the controls over on the
-    axes, category `"flight_handover"`. The *readback* text ("I have
+    """The "you/I have controls" commands really hand the controls over on the axes,
+    category `"flight_handover"`. The *readback* text ("I have
     controls."/"You have controls.") is deferred for both a successful
     take and a successful release (spoken only once `Export.lua`
     confirms, via `drain_flight_control` -- neither rule body calls
-    `say()` at all, debug-2026-11-23 problem 1), so `handle_command`'s
-    own immediate return stays `[]` even when either acts; the
-    belief-state side effect is immediate and asserted here instead.
+    `say()` at all), so `handle_command`'s own immediate return stays
+    `[]` even when either acts; the belief-state side effect is immediate
+    and asserted here instead.
 
     `_dispatching_console`'s `**state_fields` only ever sets `Parked
     FlightState` fields (its own docstring) -- `on_ground`/
     `attack_run_engaged`/`flight_control_state` are set directly on the
-    returned console in the tests below that need them. (`ias_kmh` was
-    `CrewConsole`'s own IAS mirror for `take_controls`'s now-removed
-    `TOO_SLOW` check, BL-16 lift-vector law Stage LV-1 -- the field
-    itself is gone.)"""
+    returned console in the tests below that need them."""
 
     def test_you_have_controls_is_silent_while_overlay_flying(self) -> None:
-        """The 2026-11-17 no-op: Petrovich already has the controls
-        through the AI overlay, so nothing happens and nothing is
-        said -- `acted=False`, not a refusal."""
+        """Petrovich already has the controls through the AI overlay, so
+        nothing happens and nothing is said -- `acted=False`, not a
+        refusal."""
         console = _dispatching_console(parked_active=True)
         lines = console.handle_command("you_have_controls", now_sim=0.0)
         assert lines == []
@@ -990,9 +955,8 @@ class TestHandoverActions:
         assert console.flight_control_transition is None
 
     def test_you_have_controls_accepted_below_80_kmh_no_hand_back(self) -> None:
-        """BL-16 lift-vector law, Stage LV-1 (U1/U8): the 80 km/h
-        takeover refusal is gone entirely -- there is no IAS reading
-        left on `CrewConsole` for this action to even read."""
+        """No takeover speed floor: there is no IAS reading on
+        `CrewConsole` for this action to even read."""
         console = _dispatching_console(parked_active=False)
         console.on_ground = False
         lines = console.handle_command("you_have_controls", now_sim=0.0)
@@ -1000,16 +964,16 @@ class TestHandoverActions:
         assert console.flight_control_transition == "take"
 
     def test_i_have_controls_is_unable_while_overlay_flying(self) -> None:
-        """U9, answered 2026-11-18: "unable", not remembered -- the
-        player's escape is to unpark, then say it again."""
+        """User's choice: "unable", not remembered -- the player's escape is
+        to unpark, then say it again."""
         console = _dispatching_console(parked_active=True, held_heading=10.0)
         lines = console.handle_command("i_have_controls", now_sim=0.0)
         assert lines == [render_unable("AI_OVERLAY").text]
 
     def test_i_have_controls_releases_while_flying_on_the_axes(self) -> None:
-        """Debug-2026-11-23, problem 1 -- the readback is deferred the
-        same way `you_have_controls`'s "I have controls." is: nothing
-        is spoken until `Export.lua` acks the release."""
+        """The readback is deferred the same way `you_have_controls`'s "I
+        have controls." is: nothing is spoken until `Export.lua` acks the
+        release."""
         console = _dispatching_console(parked_active=False)
         _set_mode1_active(console)
         lines = console.handle_command("i_have_controls", now_sim=0.0)
@@ -1081,7 +1045,7 @@ class TestDrainFlightControlReleaseAck:
 
 
 class TestSeatNeverGatesMode1:
-    """BL-16 mode 1 Decision 25 -- "mode 1 is never gated on seat":
+    """User's rule: "mode 1 is never gated on seat" --
     `flight_mode()`/`take_controls`'s own result must be identical
     whether `player_seat` reads `"pilot"`, `"operator"`, or `None`
     (unknown) -- both read `parked_active`/`on_ground`/
@@ -1132,28 +1096,25 @@ class TestTransitionsResetEachDispatch:
 
 
 class TestFlightReadbackUrgency:
-    """`[[BL-17]]` D19/U22 -- a flight-category rule's own readback may
-    cut off an in-flight routine callout (`CalloutScheduler.note_urgent`,
-    reused rather than a new mechanism), scoped to flight-category rules
-    while he actually has controls. `busy_until_sim` is pre-set to a
-    value far in the future to stand in for "a routine callout believed
-    still playing": `note_urgent` *resets* it down (the cutoff);
-    `note_reply` only ever *extends* it (`max`), so a dispatch that must
-    stay on the ordinary path leaves the pre-set value exactly as high,
-    never lower -- the negative-space half of each test below, proving
-    the mechanism can tell the two paths apart rather than merely not
-    crashing."""
+    """`[[BL-17]]`: a flight-category rule's own readback may cut off an
+    in-flight routine callout (`CalloutScheduler.note_urgent`, reused
+    rather than a new mechanism), scoped to flight-category rules while he
+    actually has controls. `busy_until_sim` is pre-set to a value far in
+    the future to stand in for "a routine callout believed still playing":
+    `note_urgent` *resets* it down (the cutoff); `note_reply` only ever
+    *extends* it (`max`), so a dispatch that must stay on the ordinary path
+    leaves the pre-set value exactly as high, never lower -- the
+    negative-space half of each test below, proving the mechanism can tell
+    the two paths apart rather than merely not crashing."""
 
     _FAR_FUTURE_BUSY_UNTIL = 1000.0
 
     def test_a_flight_rule_readback_cuts_off_the_callout_while_flying(self) -> None:
-        """BL-16 Stage 3b (section 3a, U1) -- the dispatch itself no
-        longer speaks the readback (it queued a numbered-channel
-        transition, so `handle_command` stages the line rather than
-        printing it); the cutoff only happens once the staged line is
-        actually spoken, on the later poll `fd_acks` accepts it
-        (`drain_flight_control`'s own `has_controls`-gated bypass,
-        D19/U22 unchanged by the deferral)."""
+        """The dispatch itself does not speak the readback (it queued a
+        numbered-channel transition, so `handle_command` stages the line
+        rather than printing it); the cutoff only happens once the staged
+        line is actually spoken, on the later poll `fd_acks` accepts it
+        (`drain_flight_control`'s own `has_controls`-gated bypass)."""
         speech_client = _RecordingSpeechClient()
         console = _dispatching_console(
             speech_client=speech_client, parked_active=True, held_heading=10.0

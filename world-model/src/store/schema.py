@@ -6,21 +6,18 @@ incompatible way. Because the database is always rebuilt from `data/raw/`
 a signal that the `.sqlite` file on disk predates the code reading it and
 must be rebuilt.
 
-Version 3 (M7 Stage 2): `grid.provenance` records which source a grid's
-cells came from (`"srtm"` vs `"dcs_probe"`) -- SRTM becomes the primary
-full-theatre elevation source in M7 Stage 2, alongside the pre-existing
-DCS-live-probe grid path, so a `grid` row's own `kind` ("elevation" /
-"surface_type") is no longer enough to say which of the two produced it.
-See `store/models.py`'s `ElevationGrid`/`SurfaceGrid` docstrings and
+`grid.provenance` records which source a grid's cells came from
+(`"srtm"` vs `"dcs_probe"`) -- an `"elevation"` grid can come from either,
+so a `grid` row's own `kind` ("elevation" / "surface_type") is not enough
+to say which produced it. See `store/models.py`'s
+`ElevationGrid`/`SurfaceGrid` docstrings and
 `build/ingest_srtm.py`/`build/ingest_probe.py`.
 
-Version 4 (WM-M11 Stage 3): `idx_feature_kind` indexes `feature(kind, id)`.
-Despite this index's original rationale, `EXPLAIN QUERY PLAN` on the real
-store (`plans/wm-m11-stage3/performance.md`) shows `nearest_feature`/
-`features_in_bbox`'s per-poll query leads with the R*Tree candidate id
-list (`id IN (...)`), never touching this index; its confirmed
-beneficiary is `all_features`/`count_features` (build-time only, e.g.
-`build/ingest_junctions.py`).
+`idx_feature_kind` indexes `feature(kind, id)`. `EXPLAIN QUERY PLAN` on a
+real store shows `nearest_feature`/`features_in_bbox`'s per-poll query
+leads with the R*Tree candidate id list (`id IN (...)`), never touching
+this index; its confirmed beneficiary is `all_features`/`count_features`
+(build-time only, e.g. `build/ingest_junctions.py`).
 `feature.name_ascii` is a derived, casefolded/diacritic-folded copy of
 `name` (`text_fold.fold_name`), with its own `idx_feature_kind_name_ascii`
 covering index, so `query.search.find_place_by_name` can prefilter in SQL
@@ -143,7 +140,7 @@ def open_store_read_only(
     db_path: Path, *, check_same_thread: bool = True
 ) -> sqlite3.Connection:
     """Open an already-built world-model store read-only and refuse one
-    whose `schema_version` is not this code's (WM-M11 Stage 5).
+    whose `schema_version` is not this code's.
 
     Every runtime read path opens its store through here, so a stale store
     fails at open with `check_schema_version`'s "rebuild the database"

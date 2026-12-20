@@ -1,12 +1,10 @@
-"""`Contact`, `SightingSpan`, `ContactStore` -- `plans/pb2-contact-memory/
-plan.md` Stage 1's persistent belief record and its append-only observation
-log, extended by Stage 2 with decay-driven certainty and lifecycle events
-(`CONTACT_DETECTED`/`CONTACT_LOST`/`CONTACT_REACQUIRED`). BL-4 (`plans/
-bl4-attention-events/plan.md`) adds `ContactStore`'s `AttentionArea`
-registry and unacknowledged-event queue, and extends `tick` with a third
-event kind (`CONTACT_ATTENTION_CHANGED`) plus a per-contact-per-kind
-emission cooldown applied to all three kinds -- see `tick`'s own docstring
-and `belief.events`'s module docstring for the cooldown's full rationale.
+"""`Contact`, `SightingSpan`, `ContactStore` -- the persistent belief
+record and its append-only observation log, with decay-driven certainty
+and lifecycle events (`CONTACT_DETECTED`/`CONTACT_LOST`/
+`CONTACT_REACQUIRED`), an `AttentionArea` registry and an
+unacknowledged-event queue. `tick` applies a per-contact-per-kind emission
+cooldown to every event kind -- see `tick`'s own docstring and
+`belief.events`'s module docstring for the cooldown's full rationale.
 
 Everything a `Contact` knows comes from a `belief.percept.Percept` --
 `ContactStore.ingest` never reads `perception.source.Observation`'s DCS
@@ -15,23 +13,21 @@ docstring for why that boundary is structural, not a convention to
 remember).
 
 `ingest`'s primary contact-identity mechanism, for any re-observation of a
-previously-seen object on either perception channel, is now object-
-permanence correlation via `Percept.continues_observation_id`
-(`plans/contact-duplication-ambiguity-runaway/plan.md`) -- the
-spatial/class gate in `belief.association_over_time` is the *exception*
-path: founding observations, and reacquisitions where correlation didn't
-resolve or has expired (`belief.decay.object_id_continuity_valid`), not the
-common case. See `ingest`'s own docstring for the exact decision order.
+previously-seen object on either perception channel, is object-permanence
+correlation via `Percept.continues_observation_id` -- the spatial/class
+gate in `belief.association_over_time` is the *exception* path: founding
+observations, and reacquisitions where correlation didn't resolve or has
+expired (`belief.decay.object_id_continuity_valid`), not the common case.
+See `ingest`'s own docstring for the exact decision order.
 
-`ContactStore.tick` is Stage 2's addition: it materialises lifecycle events
-purely from `now_sim` (never wall clock, preserving BL-0's replay
-determinism) by comparing each contact's freshly computed `belief.decay.
-Certainty` against its `last_emitted_certainty`, via `belief.events.
-lifecycle_event_kind`. `tick` owns event-id minting and the
-`last_emitted_certainty` update; the comparison logic itself lives in
-`events.py`, kept pure and store-agnostic -- the same split Stage 1 drew
-between `association_over_time.passes_gate` (pure decision) and `ingest`
-(bookkeeping).
+`ContactStore.tick` materialises lifecycle events purely from `now_sim`
+(never wall clock, preserving replay determinism) by comparing each
+contact's freshly computed `belief.decay.Certainty` against its
+`last_emitted_certainty`, via `belief.events.lifecycle_event_kind`. `tick`
+owns event-id minting and the `last_emitted_certainty` update; the
+comparison logic itself lives in `events.py`, kept pure and store-agnostic
+-- the same split as `association_over_time.passes_gate` (pure decision)
+and `ingest` (bookkeeping).
 """
 
 from __future__ import annotations
@@ -143,8 +139,7 @@ from perception.source import (
 )
 from perception.visibility import NAKED_EYE_RANGE_CAP_M as _NAKED_EYE_RANGE_CAP_M
 
-#: `plans/position-belief-runaway/debug.md` -- the physical detection-range
-#: cap `clamp_to_detection_envelope` checks a fused position against,
+#: The physical detection-range cap `clamp_to_detection_envelope` checks a fused position against,
 #: keyed by `Percept.source`. Each concrete channel already enforces its
 #: own cap when *admitting* a look (`perception.visibility.check_visibility`
 #: for naked-eye, `perception.association.associate` for the scope/hybrid
@@ -166,24 +161,22 @@ def _max_detection_range_m(source: str) -> float:
     return _MAX_DETECTION_RANGE_M.get(source, _FALLBACK_MAX_DETECTION_RANGE_M)
 
 
-#: `plans/watch-reporting/plan.md` Decision 5's 5 km cap on whole-kilometre
-#: crossings (`WATCH_RANGE_REPORT_MAX_KM`) went with the kilometres
-#: (2026-12-06): with range bands the last crossing is into "far" at 5 km,
-#: and nothing past it changes band.
+#: No range cap on crossings: with range bands the last crossing is into
+#: "far" at 5 km, and nothing past it changes band.
 
-#: Decision 5a-i's floor on the uncertainty-derived deadband -- a Schmitt
-#: gap around the whole-kilometre boundary, sized so a very tight position
-#: estimate still gets a minimal gap (a zero deadband would silently
-#: reintroduce the jitter bug this amendment exists to fix).
+#: Floor on the uncertainty-derived deadband -- a Schmitt gap around the
+#: band boundary, sized so a very tight position estimate still gets a
+#: minimal gap (a zero deadband would let a contact sitting on the boundary
+#: jitter across it).
 RANGE_CROSS_MIN_DEADBAND_M: Final[float] = 50.0
 
-#: Decision 5a-i's ceiling -- half a kilometre band. Past this down-range
+#: The deadband's ceiling -- half a kilometre band. Past this down-range
 #: sigma (`belief.position_belief.PositionEstimate.range_uncertainty_m`),
 #: the estimate cannot resolve *which* kilometre it is in, so a crossing is
 #: suppressed entirely rather than announced on a coin flip.
 RANGE_CROSS_MAX_SIGMA_M: Final[float] = 500.0
 
-#: Decision 4e's Schmitt trigger -- enter an envelope at `1.0 x` its max
+#: Schmitt trigger -- enter an envelope at `1.0 x` its max
 #: range, leave at `1.5 x`. Without the gap, a contact sitting near the
 #: boundary flaps between "danger" and "safe from" every few seconds and
 #: burns the `EVENT_COOLDOWN_S` budget doing it.
@@ -201,7 +194,7 @@ _CONTACT_ID_PREFIX = "CONTACT"
 _EVENT_ID_PREFIX = "EVENT"
 
 #: `ContactStore`-minted `AttentionArea.id` prefix, distinct in shape from
-#: every id space above for the same reason (BL-4).
+#: every id space above for the same reason.
 _AREA_ID_PREFIX = "AREA"
 
 
@@ -211,29 +204,28 @@ def _callout_may_speak(
     now_sim: float,
     station: str = STATION_CO_PILOT,
 ) -> bool:
-    """`plans/sortie-2026-09-26-fixes/plan.md` Stage 1 (Fix A). Updates
-    `contact.last_observable_sim`'s bookkeeping against the contact's
-    *current true* bearing (the same primitive `perception.visibility`
-    already uses at detection time -- `perception.cockpit_mask.is_visible`
-    against `perception.geometry.body_relative_direction`, not the
-    narrower gaze cone: Decision 1 is explicit that a contact merely out of
-    current gaze must still get its tracking update, only a *physically
-    unseeable from any gaze direction* one may not) and returns whether a
+    """Updates `contact.last_observable_sim`'s bookkeeping against the
+    contact's *current true* bearing (the same primitive
+    `perception.visibility` uses at detection time --
+    `perception.cockpit_mask.is_visible` against
+    `perception.geometry.body_relative_direction`, not the narrower gaze
+    cone: a contact merely out of current gaze must still get its tracking
+    update, only a *physically unseeable from any gaze direction* one may
+    not) and returns whether a
     spontaneous callout (`ContactStore.tick`'s fifth and sixth blocks) may
     still speak about it right now.
 
     **Requires having been genuinely observable at least once, not merely
     "not yet unobservable for too long."** The grace window (`belief.decay.
-    CALLOUT_OBSERVABILITY_GRACE_S`) is Decision 1's memory of a *recent*
-    sighting -- "a contact sliding behind the doorframe for a few seconds
+    CALLOUT_OBSERVABILITY_GRACE_S`) is the memory of a *recent* sighting -- "a contact sliding behind the doorframe for a few seconds
     is still tracked" -- which presupposes there was something to remember.
     A contact whose bearing has been behind the cockpit mask continuously
     since it was founded (e.g. a percept from a non-naked-eye channel that
     was never actually glimpsed) has no such memory to draw on: granting it
     a fresh `CALLOUT_OBSERVABILITY_GRACE_S` window on its very first
     evaluated tick would let a permanently astern contact speak for the
-    whole grace period regardless, which is exactly the "outside FOV/
-    cockpit-masked" defect this fix exists to close. So the gate is "is it
+    whole grace period regardless -- speaking about something outside
+    FOV/cockpit-masked. So the gate is "is it
     observable now, or was it observable within the last `CALLOUT_
     OBSERVABILITY_GRACE_S` seconds" -- never "how long has it merely been
     failing," which trivially starts at zero on a contact's first failing
@@ -243,8 +235,8 @@ def _callout_may_speak(
     Only ever called with `ownship` non-`None` -- `tick`'s two calling
     blocks are both already gated on that.
 
-    `station` (`[[BL-B123]]`) selects `COCKPIT_MASKS[station]` -- defaults
-    to `STATION_CO_PILOT`, a true no-op for every pre-existing caller."""
+    `station` selects `COCKPIT_MASKS[station]` -- defaults to
+    `STATION_CO_PILOT`."""
     observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
     body_direction = body_relative_direction(
         observer,
@@ -270,10 +262,9 @@ def _callout_may_speak(
 class SightingSpan:
     """A contiguous span of sim-time during which one source continuously
     contributed observations to a contact. Not merged across a source
-    change or a gap -- Stage 1 does not define what counts as a "gap" (that
-    is a decay/lifecycle question, Stage 2); this stage only extends the
-    current span when the *same source* observes again, and opens a new span
-    otherwise."""
+    change -- what counts as a "gap" is a decay/lifecycle question, not
+    this record's; a span only extends when the *same source* observes
+    again, and a new span opens otherwise."""
 
     start_sim: float
     end_sim: float
@@ -287,35 +278,29 @@ class Contact:
     earlier one -- there is no fusion or averaging of classification claims
     (that is `classification`'s job, a separate fold, see below).
 
-    **`last_position` and `last_position_uncertainty_m` are no longer a raw
-    percept's own numbers -- `plans/precise-position-belief/plan.md` Stage
-    4.** The real state is `position: PositionEstimate`
+    **`last_position` and `last_position_uncertainty_m` are not a raw
+    percept's own numbers.** The real state is `position: PositionEstimate`
     (`belief.position_belief`) -- a fused mean (x, z) plus its own 2x2
     covariance, refined by `belief.position_belief.fold_position` on every
     `record()` call (real covariance fusion/triangulation, not a running
     average or a last-writer-wins overwrite -- see that module's docstring).
     `last_position`/`last_position_uncertainty_m` are read-only properties
     derived from `position` (`GeoPosition(x=position.x, z=position.z,
-    alt_m=last_alt_m)`, `position.radius_m()` respectively) kept for every
-    pre-Stage-4 reader that wants those exact names/shapes -- assigning to
+    alt_m=last_alt_m)`, `position.radius_m()` respectively) for readers
+    that want those exact names/shapes -- assigning to
     either raises `AttributeError`, only `record()`/`from_percept()` ever
     change the underlying `position`/`last_alt_m` fields, via `fold_
     position`, never a direct field write. `last_alt_m` is *not* fused (no
     altitude uncertainty model exists) -- it is simply the most recent
-    look's own flat-projection altitude (`perception.geometry.
-    project_from_bearing_range`'s "target at observer's own altitude"
-    convention), same placeholder status it always had.
+    look's own altitude (see `last_alt_m`'s field comment).
 
-    `association_over_time.passes_gate`'s 2D gate (Stage 3) budgets `position
+    `association_over_time.passes_gate`'s 2D gate budgets `position
     .covariance` (inflated for elapsed motion) against the *incoming*
-    percept's own ellipse; gating on the incoming side alone silently
-    treated `last_position` as exact, which it is not -- see that module's
-    docstring for the live duplication bug this fixes (2026-09-09) and for
-    the gate's own anisotropy, now drawn from this real fused covariance
-    rather than an isotropic proxy.
+    percept's own ellipse -- gating on the incoming side alone would treat
+    `last_position` as exact, which it is not; see that module's docstring
+    for the gate's own anisotropy, drawn from this real fused covariance.
 
-    `classification` is `plans/classification-refinement/plan.md` Stage 2's
-    addition: the contact's *folded* best classification claim (`belief.
+    `classification` is the contact's *folded* best classification claim (`belief.
     classification.ClassificationBelief`), monotone non-decreasing in
     specificity except on contradiction -- see that module's docstring for
     the fold rule. Unlike `last_position`/`last_class_raw`, `record` does
@@ -338,11 +323,10 @@ class Contact:
     read back on every subsequent fold to enforce `belief.classification.
     CLASSIFICATION_CONTRADICTION_LOCKOUT_S`.
 
-    `cardinality` is `plans/group-contact-model/plan.md` Stage 1's addition:
-    the contact's folded best cardinality claim (`belief.cardinality.
+    `cardinality` is the contact's folded best cardinality claim (`belief.cardinality.
     CardinalityBelief`, via `fold_cardinality`) -- `classification`'s direct
     sibling, same fold-instead-of-overwrite posture. Seeded from the founding
-    percept's own `count_bucket` when it carries one (Stage 2: naked-eye's
+    percept's own `count_bucket` when it carries one (naked-eye's
     cluster-derived count), or `OP_1UNIT` when it does not (the scope/hybrid
     channel, which supplies no count evidence at all -- `record` leaves
     `cardinality` untouched, a hold, whenever a later percept's `count_
@@ -351,8 +335,7 @@ class Contact:
     of per-contact state, mirroring `classification_lockout_until_sim`
     exactly.
 
-    `last_emitted_certainty` is Stage 2 (of `plans/pb2-contact-memory/
-    plan.md`)'s addition: the `belief.decay.Certainty` this contact held the
+    `last_emitted_certainty` is the `belief.decay.Certainty` this contact held the
     last time `ContactStore.tick` computed one for it, `None` until the
     first `tick()` call after creation. It is written only by `ContactStore.
     tick` (never by `record`/`ingest`) -- `record` updates *what* is known
@@ -362,9 +345,8 @@ class Contact:
     "last-emitted state" `events.lifecycle_event_kind` needs compared
     against, per contact.
 
-    `last_emitted_attention` is BL-4's twin of `last_emitted_certainty`/
-    `last_emitted_classification` (`plans/bl4-attention-events/plan.md`):
-    the *effective* attention (`belief.attention.effective_attention`'s
+    `last_emitted_attention` is the twin of `last_emitted_certainty`/
+    `last_emitted_classification`: the *effective* attention (`belief.attention.effective_attention`'s
     result -- direct mark folded with area membership) this contact held
     the last time `tick` computed one, `None` until the first `tick()`
     call. Storing the effective value (not just the direct mark) means a
@@ -372,8 +354,7 @@ class Contact:
     own direct mark, is exactly the kind of transition this comparison
     catches.
 
-    `motion` is `plans/movement-detection/plan.md` Stage 3's addition:
-    the contact's folded motion belief (`belief.motion.MotionBelief`, via
+    `motion` is the contact's folded motion belief (`belief.motion.MotionBelief`, via
     `fold_motion`) -- unlike `classification`/`cardinality`, this is
     `None`-able for the contact's whole life, not just before founding: only
     the naked-eye channel supplies motion evidence at all, so a contact seen
@@ -387,11 +368,10 @@ class Contact:
     events.motion_event_kind`'s comparison -- written only by `ContactStore.
     tick`, never by `record`.
 
-    `is_burning` is `plans/emitter-visibility/plan.md`'s addition (`BL-B72`
-    Stage A): whether the most recent percept folded into this contact
-    carried `EmitterKind.BURNING` -- written directly by `record` from
-    `percept.emitter_kind` (the closed signal the plan's review narrowed
-    this to -- `belief.percept.Percept.emitter_kind`'s own docstring), the
+    `is_burning` is whether the most recent percept folded into this
+    contact carried `EmitterKind.BURNING` -- written directly by `record`
+    from `percept.emitter_kind` (a closed signal --
+    `belief.percept.Percept.emitter_kind`'s own docstring), the
     same "most recent look's own claim, overwritten, not fused" posture
     `last_class_raw` already has (not a
     fold: there is no partial-evidence combination to perform for a flat
@@ -404,9 +384,7 @@ class Contact:
     `ContactStore.tick`, never by `record`.
 
     `is_firing`/`firing_targets_ownship`/`firing_visible`/
-    `last_emitted_firing` (`plans/emitter-visibility/plan.md` Stage B,
-    `BL-B73`, `firing_visible` added by `plans/taking-fire-visible-shooter/
-    plan.md`'s second half) are `is_burning`/`last_emitted_burning`'s direct
+    `last_emitted_firing` are `is_burning`/`last_emitted_burning`'s direct
     siblings: `is_firing` is written directly by `record`/`from_percept`
     from `percept.emitter_kind == EmitterKind.FIRING.value`, the same
     overwritten-not-folded posture; `firing_targets_ownship`/`firing_
@@ -417,7 +395,7 @@ class Contact:
     comment); `last_emitted_firing` is `last_emitted_burning`'s twin, for
     `belief.events.firing_event_kind`'s comparison.
 
-    `last_event_emitted_sim` is BL-4's per-contact-per-kind emission
+    `last_event_emitted_sim` is the per-contact-per-kind emission
     cooldown state (`belief.events.EVENT_COOLDOWN_S`): the `t_sim` at which
     an event of each `EventKind` was last actually appended to the log for
     this contact. Deliberately separate from the three `last_emitted_*`
@@ -430,14 +408,13 @@ class Contact:
     id: str
     #: The fused believed position -- `belief.position_belief.
     #: PositionEstimate` (mean x/z + 2x2 covariance + `as_of_sim`). Read via
-    #: `last_position`/`last_position_uncertainty_m` below, not directly, by
-    #: every caller that predates Stage 4.
+    #: `last_position`/`last_position_uncertainty_m` below by callers that
+    #: want those shapes.
     position: PositionEstimate
     #: The most recent look's own altitude -- not fused (no altitude
     #: uncertainty model exists). For a surface contact (`on_surface`),
-    #: this is the unit's own real ground height (`Percept.surface_alt_m`,
-    #: `plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 2); for an
-    #: air contact it stays the old flat-projection convention (the
+    #: this is the unit's own real ground height (`Percept.surface_alt_m`);
+    #: for an air contact it is the flat-projection convention (the
     #: observer's own altitude at the look, `perception.geometry.
     #: project_from_bearing_range`). See `last_position`'s own docstring
     #: paragraph above.
@@ -445,10 +422,8 @@ class Contact:
     last_class_raw: str
     classification: ClassificationBelief
     #: Defaults to a freshly-seeded `OP_1UNIT` claim (rather than being a
-    #: required constructor argument) so every existing direct `Contact(...)`
-    #: call site -- test helpers included -- keeps compiling and behaving
-    #: exactly as before (`plans/group-contact-model/plan.md` Stage 1's
-    #: merge criterion: the existing suite passes untouched).
+    #: required constructor argument) so a direct `Contact(...)` call site
+    #: -- test helpers included -- need not supply one.
     #: `established_sim=0.0` here is a construction-time placeholder only;
     #: `from_percept` immediately re-seeds it at the founding percept's own
     #: `t_sim` for every contact actually created through `ContactStore`.
@@ -462,37 +437,32 @@ class Contact:
     classification_lockout_until_sim: float | None = None
     cardinality_lockout_until_sim: float | None = None
     last_emitted_certainty: Certainty | None = None
-    #: Stage 3's twin of `last_emitted_certainty`, for `belief.events.
+    #: Twin of `last_emitted_certainty`, for `belief.events.
     #: classification_event`'s comparison -- written only by `ContactStore.
     #: tick`, never by `record`.
     last_emitted_classification: ClassificationBelief | None = None
     attention: Attention = "normal"
     attention_source: str | None = None
     last_emitted_attention: Attention | None = None
-    #: `plans/group-contact-model/plan.md` Stage 4b's twin of
-    #: `last_emitted_classification`, for `belief.events.cardinality_event`'s
+    #: Twin of `last_emitted_classification`, for `belief.events.cardinality_event`'s
     #: comparison -- written only by `ContactStore.tick`, never by `record`.
     last_emitted_cardinality: tuple[int, float] | None = None
     motion: MotionBelief | None = None
     motion_pending_stop_since_sim: float | None = None
     last_emitted_motion: MotionState | None = None
-    #: `plans/emitter-visibility/plan.md`, `BL-B72` Stage A -- see the
-    #: class docstring's paragraph on `is_burning`/`last_emitted_burning`.
+    #: See the class docstring's paragraph on `is_burning`/`last_emitted_burning`.
     is_burning: bool = False
     last_emitted_burning: bool | None = None
-    #: `plans/emitter-visibility/plan.md`, `BL-B73` Stage B -- see the
-    #: class docstring's paragraph on `is_firing`/`firing_targets_ownship`/
+    #: See the class docstring's paragraph on `is_firing`/`firing_targets_ownship`/
     #: `last_emitted_firing`.
     is_firing: bool = False
     firing_targets_ownship: bool = False
-    #: `plans/taking-fire-visible-shooter/debug.md` (second half) -- see the
-    #: class docstring's paragraph on `is_firing`/`firing_targets_ownship`/
+    #: See the class docstring's paragraph on `is_firing`/`firing_targets_ownship`/
     #: `firing_visible`/`last_emitted_firing`.
     firing_visible: bool = False
     last_emitted_firing: bool | None = None
     last_event_emitted_sim: dict[EventKind, float] = field(default_factory=dict)
-    #: `plans/watch-reporting/plan.md` Decision 5's kilometre-crossing
-    #: bookkeeping -- the whole-kilometre band this contact was last
+    #: Range-crossing bookkeeping -- the range band this contact was last
     #: *announced* at, `None` whenever it is not currently watched or has
     #: never been announced since it started being watched (both the
     #: "never watched yet" and "just re-watched" cases -- see `ContactStore.
@@ -501,7 +471,7 @@ class Contact:
     #: `record` -- this is a speech-adjacent bookkeeping field, not a belief
     #: fold.
     last_announced_range_band: int | None = None
-    #: `plans/watch-reporting/plan.md` Stage 4's engagement bookkeeping --
+    #: Engagement bookkeeping --
     #: the believed engaged/not-engaged state this contact was last
     #: *evaluated* at, `None` whenever it is not currently watched or has
     #: no resolvable envelope (`ContactStore.tick`'s seventh block clears
@@ -509,17 +479,15 @@ class Contact:
     #: follows). Unlike that field, there is no silent seed -- the first
     #: evaluation after `None` compares against an implicit `False`
     #: ("outside"), so a contact already inside its envelope the moment it
-    #: is recognised *does* fire (Decision 1's "seed as outside" rule).
+    #: is recognised *does* fire ("seed as outside").
     #: Written only by `tick`, never by `record`.
     last_emitted_engagement: bool | None = None
     #: `fold_motion`'s `motion_pending_stop_since_sim` twin for the LOS
-    #: term's asymmetric dwell (`belief.decay.LOS_MASK_CONFIRM_S`,
-    #: Decision 5a-ii): the sim-time a **masked** LOS sample first started
+    #: term's asymmetric dwell (`belief.decay.LOS_MASK_CONFIRM_S`): the sim-time a **masked** LOS sample first started
     #: holding continuously, reset to `None` the instant any sample comes
     #: back clear. `None` means "not currently in a masked run."
     los_masked_since_sim: float | None = None
-    #: `plans/sortie-2026-09-26-fixes/plan.md` Stage 1 (Fix A) -- the sim
-    #: time this contact's current true bearing was last confirmed to clear
+    #: The sim time this contact's current true bearing was last confirmed to clear
     #: `perception.cockpit_mask.is_visible`, updated every tick it does.
     #: `None` means "never confirmed observable" -- a contact founded from a
     #: non-naked-eye percept that has been behind the mask since it came
@@ -532,8 +500,7 @@ class Contact:
     #: may_speak` -- see that function's own docstring for why this is "last
     #: confirmed observable" rather than "how long has it been failing."
     last_observable_sim: float | None = None
-    #: `plans/dcs-driven-los/plan.md` (X-B29) -- the most recent look's own
-    #: DCS-driven LOS fact (`building_clear and terrain_clear`), set
+    #: The most recent look's own DCS-driven LOS fact (`building_clear and terrain_clear`), set
     #: unconditionally from `Percept.live_los_clear` in `record()`/
     #: `from_percept()`. An overwrite, not a fold -- the same semantics as
     #: `last_class_raw` (a raw most-recent-look value), since there is no
@@ -545,9 +512,8 @@ class Contact:
     #: unknown (fail-open) otherwise -- see that block's own comments.
     live_los_clear: bool | None = None
     #: The most recent `Percept` folded into this contact, kept whole
-    #: (`plans/attack-run/plan.md` Decision 16's "`ContactStore` already
-    #: keeps the latest percept per contact, so no new store") rather than
-    #: pulling one more field out of it the way `last_class_raw`/
+    #: (so no second per-contact store) rather than pulling one more field
+    #: out of it the way `last_class_raw`/
     #: `live_los_clear` above do. An overwrite, not a fold, same posture
     #: as those two -- there is no ordering/specificity relation between
     #: two percepts to fold over. Exists so `belief.attack_run` (its one
@@ -560,9 +526,8 @@ class Contact:
     #: a general escape hatch around the fields this class already
     #: exposes.
     last_percept: Percept | None = None
-    #: `plans/group-cohesion-admission-gate/plan.md` (`BL-B58`) -- metres of
-    #: this contact's fused-position displacement attributable to a Stage 3
-    #: within-group ambiguity fold (`ContactStore._fold_target_for_ambiguous_
+    #: Metres of this contact's fused-position displacement attributable to
+    #: a within-group ambiguity fold (`ContactStore._fold_target_for_ambiguous_
     #: candidates` resolving `ingest`'s `len(passing) >= 2` branch) since this
     #: contact was last recorded from an *unambiguous* percept. Written only
     #: by `ContactStore.ingest`, at the one call site that folds, and reset
@@ -575,40 +540,33 @@ class Contact:
     #: this contact's own (possibly fold-corrupted) position admit a new
     #: group member; never read as a position correction itself.
     #:
-    #: **`plans/bounded-fold-displacement/plan.md` (`BL-B58` option 2,
-    #: closing `BL-B59` too): this now measures the *clamped* displacement,
-    #: never the raw fuse's, and tracks the worst single unretired fold
-    #: (`max()`), never an accumulated sum (`+=`, this field's own
-    #: pre-this-plan behaviour).** `ContactStore.ingest`'s fold branch calls
+    #: **This measures the *clamped* displacement, never the raw fuse's, and
+    #: tracks the worst single unretired fold (`max()`), never an
+    #: accumulated sum.** `ContactStore.ingest`'s fold branch calls
     #: `Contact.record(percept, ambiguous_fold=True)`, which bounds the
     #: fuse's own mean-displacement at `position_belief.
     #: clamp_fold_displacement` before `record` returns, so the value
     #: compared here is `contact.position` *after* that bound: a fold that
     #: would have moved the mean farther than the contact's own believed
     #: class could plausibly have travelled is recorded at the bound, not
-    #: at the uncapped distance. The `+=` → `max()` change is Stage 3, its
-    #: own commit: accumulate-not-replace was a stated assumption
-    #: (previously here, unmeasured), and under repeat folds with no
-    #: intervening clean look it never retired at all -- every
-    #: re-observation in a dense scene is itself ambiguous, so the
-    #: unambiguous branches above that reset this field to `0.0` never
-    #: arrive. `max()` -- "the worst single unretired fold" -- bounds the
-    #: budget without a new constant, where accumulation grew it without
-    #: limit (measured: 40.0 → 160.0 m over 60 ticks under `+=`, zero
-    #: resets, same incident).
+    #: at the uncapped distance. Not a sum: under repeat folds with no
+    #: intervening clean look a sum never retires -- every re-observation
+    #: in a dense scene is itself ambiguous, so the unambiguous branches
+    #: above that reset this field to `0.0` never arrive. `max()` bounds the
+    #: budget without a new constant, where accumulation grows it without
+    #: limit (measured: 40.0 → 160.0 m over 60 ticks, zero resets).
     fold_displacement_m: float = 0.0
-    #: `plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 2 -- whether
-    #: the most recent percept folded into this contact was a surface one
+    #: Whether the most recent percept folded into this contact was a surface one
     #: (`Percept.surface_alt_m is not None`). Written beside `last_alt_m`
     #: at the same two sites (`record`, `from_percept`): an overwrite, not
     #: a fold, same most-recent-look posture as `last_class_raw`/
-    #: `live_los_clear`. `False` is the default -- every pre-existing
-    #: construction site (test fixtures included, and `speech.py`'s
-    #: placeholder `Contact`) keeps the old air-model behaviour unchanged.
-    #: Consumed by `attack_run.remembered_target_alt_m` (a surface
-    #: contact's height is `last_alt_m`, not the ownship-at-look stopgap)
-    #: and by the cockpit-mask checks, which now see the contact's real
-    #: depression instead of the old flat-altitude convention.
+    #: `live_los_clear`. `False` is the default -- the air model, for every
+    #: construction site that does not say otherwise (test fixtures, and
+    #: `speech.py`'s placeholder `Contact`). Consumed by
+    #: `attack_run.remembered_target_alt_m` (a surface contact's height is
+    #: `last_alt_m`, not the ownship-at-look stopgap) and by the
+    #: cockpit-mask checks, which see the contact's real depression rather
+    #: than the flat-altitude convention.
     on_surface: bool = False
 
     @property
@@ -635,13 +593,12 @@ class Contact:
 
         `position` is *fused* here (`belief.position_belief.fold_position`),
         not overwritten -- unlike `last_class_raw`/`classification`'s split,
-        there is no separate "most recent raw position" field any more: the
+        there is no separate "most recent raw position" field: the
         percept-gate (`association_over_time.passes_gate`) reads `position.
         covariance` directly (see that module's docstring), so there is
         nothing left that needs the pre-fusion number.
 
-        `growth_rate_mps` (`plans/group-contact-identity/plan.md` Stage 2a)
-        is resolved from *this contact's own current* `last_class_raw` --
+        `growth_rate_mps` is resolved from *this contact's own current* `last_class_raw` --
         i.e. before the assignment below overwrites it with the incoming
         percept's claim -- via `association_over_time.
         contact_growth_rate_mps`, the one place that resolution happens
@@ -649,8 +606,7 @@ class Contact:
         `position_belief`, is the caller: `PositionEstimate` must not know
         its own classification).
 
-        `ambiguous_fold` (`plans/bounded-fold-displacement/plan.md`,
-        `BL-B58`/`BL-B59`) is keyword-only and set `True` by exactly one
+        `ambiguous_fold` is keyword-only and set `True` by exactly one
         caller -- `ContactStore.ingest`'s within-group fold branch
         (`_fold_target_for_ambiguous_candidates` resolving `len(passing) >=
         2`). When `True`, the bound passed to `position_belief.
@@ -658,9 +614,9 @@ class Contact:
         elapsed sim-time since `prior_position`'s own last genuine fuse
         (`percept.t_sim - prior_position.fused_at_sim`, floored at `0.0` --
         a same-tick fold therefore has a bound of `0.0`, moving the mean
-        not at all, the plan's §2c decision: no elapsed time, no plausible
-        travel). `False` (every pre-`BL-B58` call site, and `ingest`'s two
-        unambiguous branches) makes the bound `None`, `clamp_fold_
+        not at all: no elapsed time, no plausible travel). `False` (every
+        other call site, and `ingest`'s two unambiguous branches) makes the
+        bound `None`, `clamp_fold_
         displacement`'s own identity case -- so this contact's believed
         position is never second-guessed outside the one call site that
         actually folds an ambiguous percept onto it."""
@@ -744,12 +700,11 @@ class Contact:
         self.contributing_observation_ids.append(percept.observation_id)
         self.last_seen_sim = percept.t_sim
         self.live_los_clear = percept.live_los_clear
-        # `plans/emitter-visibility/plan.md`, `BL-B72` Stage A -- the most
-        # recent look's own claim, overwritten like `last_class_raw`, not
+        # The most recent look's own claim, overwritten like `last_class_raw`, not
         # folded (class docstring's own paragraph on why there is nothing
         # to fold for a flat boolean).
         self.is_burning = percept.emitter_kind == EmitterKind.BURNING.value
-        # `BL-B73` Stage B -- same overwrite posture. `firing_targets_
+        # Same overwrite posture. `firing_targets_
         # ownship` is written in the same statement as `is_firing`, both
         # from this percept alone: if this look is not a firing look at
         # all, `percept.targets_ownship` is always `False` anyway
@@ -791,14 +746,13 @@ class Contact:
             z=percept.ownship_at_observation.z,
             alt_m=percept.ownship_at_observation.alt_m,
         )
-        # `[[BL-B112]]`: called once here (not inline at the `motion=`
-        # field below) so its `pending_stop_since_sim` can also be
-        # persisted -- a founding `False` reading no longer adopts
-        # "stopped" outright, it starts (or continues) the same
-        # `MOTION_STOP_CONFIRM_S` watch `record` already threads through
-        # `self.motion_pending_stop_since_sim`. Discarding this outcome's
-        # countdown, as the old single-field read below used to, would
-        # silently drop that watch for every founding contact.
+        # Called once here (not inline at the `motion=` field below) so its
+        # `pending_stop_since_sim` can also be persisted -- a founding
+        # `False` reading does not adopt "stopped" outright, it starts (or
+        # continues) the same `MOTION_STOP_CONFIRM_S` watch `record` threads
+        # through `self.motion_pending_stop_since_sim`. Discarding this
+        # outcome's countdown would silently drop that watch for every
+        # founding contact.
         founding_motion_outcome = fold_motion(
             None, percept.apparent_motion, percept.t_sim, None
         )
@@ -837,21 +791,20 @@ class Contact:
                 else new_cardinality_belief(OP_1UNIT, percept.t_sim)
             ),
             # `held=None` -- stays `None` when the founding percept carries
-            # no motion evidence at all, or (`[[BL-B112]]`) while a
-            # founding `False` reading's own watch has not yet completed
+            # no motion evidence at all, or while a founding `False`
+            # reading's own watch has not yet completed
             # (`belief.motion`'s module docstring).
             motion=founding_motion_outcome.motion,
             motion_pending_stop_since_sim=founding_motion_outcome.pending_stop_since_sim,
             first_seen_sim=percept.t_sim,
             last_seen_sim=percept.t_sim,
             live_los_clear=percept.live_los_clear,
-            # `plans/emitter-visibility/plan.md`, `BL-B72` Stage A -- a
-            # contact founded already burning is real information (see
+            # A contact founded already burning is real information (see
             # `burning_event_kind`'s own docstring, mirroring `motion_
             # event_kind`'s "contact, and it's moving" reasoning), not
             # suppressed as a same-tick redundant pair.
             is_burning=percept.emitter_kind == EmitterKind.BURNING.value,
-            # `BL-B73` Stage B -- a contact founded already firing is real
+            # A contact founded already firing is real
             # information, the same "contact, and it's moving" reasoning
             # `motion_event_kind`'s own docstring already gives for
             # founding-tick evidence, mirrored by `burning_event_kind`'s
@@ -861,7 +814,6 @@ class Contact:
                 percept.emitter_kind == EmitterKind.FIRING.value
                 and percept.targets_ownship
             ),
-            # `plans/taking-fire-visible-shooter/debug.md` (second half) --
             # `firing_targets_ownship`'s direct sibling, same founding-tick
             # reasoning.
             firing_visible=(
@@ -882,12 +834,10 @@ class Contact:
 class ContactStore:
     """Holds all known contacts plus an append-only observation log keyed by
     `Observation.id`. `ingest` is the only way a `Contact` is created or
-    updated; `tick` is Stage 1's placeholder for Stage 2's decay/lifecycle
-    ticker."""
+    updated; `tick` is the decay/lifecycle ticker."""
 
     def __init__(self, expected_area_checks: bool = False) -> None:
-        #: `plans/expected-area-look/plan.md` -- the trigger below is OFF by
-        #: default. `eligible_trigger_target`'s "out of view" precondition
+        #: The expected-area trigger below is OFF by default. `eligible_trigger_target`'s "out of view" precondition
         #: (`a_out_of_view`, `now_sim - last_seen_sim > FOCUS_DWELL_S`) is
         #: tautologically true for a gate-path match whenever object-
         #: permanence continuity does not carry across an optic change --
@@ -900,26 +850,24 @@ class ContactStore:
         #: fixture that hand-builds an `Observation` via the test suite's
         #: own `_observation()`-style helpers, which default
         #: `continues_observation_id=None` and never go through that map.
-        #: Ten pre-existing tests across `test_expected_area_trigger.py`/
+        #: Tests across `test_expected_area_trigger.py`/
         #: `test_relative_distance_scenarios.py`/
         #: `test_relative_distance_sweep.py` characterise the spatial gate
         #: itself using exactly that kind of fixture (same-group, cross-
         #: optic, 4-6s apart, continuity deliberately absent) -- wiring the
-        #: trigger unconditionally breaks all ten for a reason that cannot
+        #: trigger unconditionally would break them for a reason that cannot
         #: occur in flight. Gating it behind this constructor flag (default
-        #: `False`, matching every pre-existing `ContactStore()` call site
-        #: including those ten tests) keeps the trigger's own tests, which
-        #: pass it explicitly, isolated from the gate-characterisation
-        #: tests, which do not. `body.py` passes `True` (Pass 2) -- the one
-        #: call site where continuity is real.
+        #: `False`) keeps the trigger's own tests, which pass it explicitly,
+        #: isolated from the gate-characterisation tests, which do not.
+        #: `body.py` passes `True` -- the one call site where continuity is
+        #: real.
         self._expected_area_checks = expected_area_checks
         self._contacts: dict[str, Contact] = {}
         self._observations: dict[str, Observation] = {}
         self._events: list[Event] = []
         self._areas: dict[str, AttentionArea] = {}
         self._acknowledged_event_ids: set[str] = set()
-        #: `plans/contact-duplication-ambiguity-runaway/plan.md`'s
-        #: object-permanence index: every `Observation.id` ever ingested,
+        #: The object-permanence index: every `Observation.id` ever ingested,
         #: mapped to the contact it was folded into. Populated for *every*
         #: observation regardless of which path (continuity, gate merge, or
         #: founding) produced that contact -- a later percept's
@@ -933,15 +881,13 @@ class ContactStore:
         self._next_contact_number = 0
         self._next_event_number = 0
         self._next_area_number = 0
-        #: `plans/group-reporting/plan.md` Stage 2 -- the associative
-        #: group-membership belief, reconciled once per `tick()` call from
+        #: The associative group-membership belief, reconciled once per `tick()` call from
         #: the current `Contact` set (a cross-contact pass, so it cannot
         #: live inside the per-contact loop above). See `belief.groups`'
         #: module docstring for the cohesion rule and the split/merge
         #: reconciliation it performs against its own prior state.
         self._groups = GroupStore()
-        #: `plans/callout-observability-gate/debug.md` -- has `tick` ever
-        #: run with an `ownship`, i.e. is `Contact.last_observable_sim`'s
+        #: Has `tick` ever run with an `ownship`, i.e. is `Contact.last_observable_sim`'s
         #: bookkeeping actually being maintained? `callout_observable`
         #: below reads that bookkeeping rather than recomputing the mask,
         #: so it needs to distinguish "confirmed unobservable" from "never
@@ -951,49 +897,44 @@ class ContactStore:
         #: true no-op for them -- the same shape `tick`'s own `ownship is
         #: None` branch already uses at emission.
         self._observability_tracked = False
-        #: `plans/expected-area-look/plan.md` (`BL-B111`) -- open expected-
-        #: area checks, keyed by the held contact's own `b_id`. At most
+        #: Open expected-area checks, keyed by the held contact's own `b_id`. At most
         #: `belief.expected_area.MAX_OPEN_CHECKS` entries at once; see
         #: `open_check`/`has_open_check`/`callout_held`.
         self._checks: dict[str, ExpectedAreaCheck] = {}
-        #: `plans/expected-area-look/plan.md` Stage 3a -- contact-id pairs
-        #: a check has resolved "different" for (`resolve_checks`'s own
+        #: Contact-id pairs a check has resolved "different" for (`resolve_checks`'s own
         #: `record_believed_distinct` action). Unordered: `frozenset({a,
         #: b})`. Read by `belief.callouts`' merge-echo skip -- a pair this
         #: store has already told apart must never be silenced as an echo
         #: of each other again.
         self._believed_distinct: set[frozenset[str]] = set()
-        #: BL-B12 Stage 8 (`plans/bl-b12-iff/plan.md`) -- the side the pilot
-        #: set by voice ("set identification ..."), by contact id. It
-        #: sticks until the pilot changes it (Q3); `belief.iff.
+        #: The side the pilot set by voice ("set identification ..."), by
+        #: contact id. It sticks until the pilot changes it; `belief.iff.
         #: evaluate_iff` reads it. Mission-scoped like everything here.
         self.pilot_iff: dict[str, str] = {}
-        #: BL-B12 Amendment 3 -- what Petrovich judged on his last look at
+        #: What Petrovich judged on his last look at
         #: each contact (`None`: looked, no verdict), and that look's
         #: `last_seen_sim`. Written only by `belief.iff.judge_seen`.
         self.held_iff: dict[str, IffBelief | None] = {}
         self.iff_judged_at: dict[str, float] = {}
 
     def reset_for_new_mission(self) -> None:
-        """Give a clean slate on a genuine DCS mission (re)start (`BL-15`
-        Stage 1, `BL-B68`'s diagnosed gap). Re-invokes `__init__` on this
-        same object -- every field above is mission-scoped, nothing to
-        preserve -- so any field added later resets to the constructor's
-        own default automatically rather than needing a second,
-        hand-maintained reset list (see `plans/bl15-mission-start/plan.md`'s
-        "reset mechanism" section). Object identity is unchanged, so
+        """Give a clean slate on a genuine DCS mission (re)start. Re-invokes
+        `__init__` on this same object -- every field above is
+        mission-scoped, nothing to preserve -- so any field added later
+        resets to the constructor's own default automatically rather than
+        needing a second, hand-maintained reset list. Object identity is
+        unchanged, so
         `logger.ConsolePerceptionRunner.store`/`belief.crew_console.
         CrewConsole.store` (the same instance, by design) see the reset
         with no further wiring.
 
         **`expected_area_checks` is the one constructor argument, not a
         mission-scoped field** -- it is `body.py`'s own standing choice of
-        mechanism (Pass 2: always `True` in production), not belief state
-        to clear, so it must be threaded back through here rather than
-        silently reverting to the constructor's `False` default on every
-        mission restart (found while wiring `body.py`'s own `ContactStore`
-        construction -- a bare `self.__init__()` would have turned the
-        trigger off again at the second mission of every sortie)."""
+        mechanism (always `True` in production), not belief state to clear,
+        so it must be threaded back through here rather than silently
+        reverting to the constructor's `False` default on every mission
+        restart (a bare `self.__init__()` would turn the trigger off again
+        at the second mission of every sortie)."""
         self.__init__(expected_area_checks=self._expected_area_checks)  # type: ignore[misc]
 
     def callout_observable(self, contact: Contact, now_sim: float) -> bool:
@@ -1013,21 +954,15 @@ class ContactStore:
         computed for this `now_sim`. Recomputing it here would duplicate
         the mask geometry in a second place and let the two drift.
 
-        **Why the speech layer needs this at all, when emission is already
-        gated.** `plans/sortie-2026-09-26-fixes/plan.md` Stage 1 wired the
-        observability gate into `tick`'s fifth and sixth blocks
-        (`CONTACT_MOTION_CHANGED`, `CONTACT_RANGE_CROSSED`) only. The
-        2026-10-05 sortie then spoke 17 *unprompted* lines about clock
-        hours this very mask declares unviewable -- 5, 6 and 7 o'clock, at
-        body azimuths 150/180/150 degrees against a 130-degree
-        `rear_cutoff_deg` -- all of them `CONTACT_CLASSIFICATION_CHANGED`
-        lines or group-disclosure lines, neither of which passes through
-        either gated block. (20 masked-hour lines in all; the other 3 were
-        `CrewConsole._handle_report` answering a `report` command, which is
-        a documented decision and deliberately not gated -- see
-        `belief.callouts`' module docstring and `plans/post-review-fixes/
-        explore-notes.md` §9.) See
-        `plans/callout-observability-gate/debug.md`.
+        **Why the speech layer needs this at all, when some emission is
+        gated.** `tick` gates only its fifth and sixth blocks
+        (`CONTACT_MOTION_CHANGED`, `CONTACT_RANGE_CROSSED`);
+        `CONTACT_CLASSIFICATION_CHANGED` lines and group-disclosure lines
+        pass through neither, and would otherwise speak unprompted about
+        clock hours this very mask declares unviewable (5, 6 and 7 o'clock,
+        body azimuths past the 130-degree `rear_cutoff_deg`).
+        `CrewConsole._handle_report` answering a `report` command is
+        deliberately not gated -- see `belief.callouts`' module docstring.
 
         Returns `True` when the bookkeeping has never run (see
         `_observability_tracked`), and `False` for a contact that has never
@@ -1041,8 +976,7 @@ class ContactStore:
             return False
         return now_sim - contact.last_observable_sim < CALLOUT_OBSERVABILITY_GRACE_S
 
-    # --- Expected-area checks (`plans/expected-area-look/plan.md`, -----
-    # --- `BL-B111`) -----------------------------------------------------
+    # --- Expected-area checks -------------------------------------------
 
     @property
     def checks(self) -> list[ExpectedAreaCheck]:
@@ -1056,8 +990,8 @@ class ContactStore:
     def has_open_check(self, contact_id: str) -> bool:
         """Whether `contact_id` is the *held* side of an open check --
         read by `belief.groups.GroupStore.reconcile` and `mission_memory.
-        admission.step` to skip a held contact entirely (plan: "it is
-        still glassed for classification" but excluded from both). True
+        admission.step` to skip a held contact entirely (it is still
+        glassed for classification, but excluded from both). True
         regardless of `ExpectedAreaCheck.released` -- release only ever
         changes whether B's *callout* is held (`callout_held` below), not
         whether group/mission-memory admission should wait for the
@@ -1067,9 +1001,8 @@ class ContactStore:
     def callout_held(self, contact_id: str) -> bool:
         """Whether `contact_id`'s own callout is currently held -- an open,
         not-yet-`released` check. `belief.callouts.CalloutScheduler.tick`
-        reads this before its `CALLOUT_MAX_AGE_S` check (plan 3a: "the
-        hold check sits before `CALLOUT_MAX_AGE_S` and defers without
-        consuming")."""
+        reads this before its `CALLOUT_MAX_AGE_S` check (the hold check
+        sits before `CALLOUT_MAX_AGE_S` and defers without consuming)."""
         check = self._checks.get(contact_id)
         return check is not None and not check.released
 
@@ -1112,8 +1045,8 @@ class ContactStore:
         """The "same" verdict's own action: fold every percept `source`
         (B) has ever contributed into `into` (A), through the existing
         `Contact.record` -- in the order `source` received them -- then
-        remove `source` entirely. **No fresh `Contact(...)` for A** (the
-        plan's own Co-moving Fields requirement): `into`'s own identity,
+        remove `source` entirely. **No fresh `Contact(...)` for A**:
+        `into`'s own identity,
         `id`, and every belief field not touched by this fold (e.g. its
         `classification_lockout_until_sim`) survive unchanged.
 
@@ -1142,8 +1075,7 @@ class ContactStore:
             a.record(percept_of(observation))
             self._observation_id_to_contact_id[observation_id] = into
         del self._contacts[source]
-        # The plan's Co-moving Fields: a pilot-set side survives a merge
-        # only if both sides agree; set on one side only, it carries over;
+        # A pilot-set side survives a merge only if both sides agree; set on one side only, it carries over;
         # two different sides -> neither (nothing spoken).
         source_side = self.pilot_iff.pop(source, None)
         into_side = self.pilot_iff.get(into)
@@ -1152,8 +1084,7 @@ class ContactStore:
                 self.pilot_iff[into] = source_side
             elif into_side != source_side:
                 del self.pilot_iff[into]
-        # Amendment 3's Co-moving Fields: the held judgement merges the same
-        # way, except that hostile, once seen on either side, is kept.
+        # The held judgement merges the same way, except that hostile, once seen on either side, is kept.
         source_held = self.held_iff.pop(source, None)
         into_held = self.held_iff.get(into)
         self.iff_judged_at.pop(source, None)
@@ -1193,8 +1124,7 @@ class ContactStore:
 
     def record_relocation(self, contact_id: str, now_sim: float) -> None:
         """Mints a `CONTACT_RELOCATED` event for `contact_id` -- the
-        "same" verdict's own action when Decision 3's relocation rule
-        fires (`belief.expected_area.resolve_checks`'s own caller is the
+        "same" verdict's own action when the relocation rule fires (`belief.expected_area.resolve_checks`'s own caller is the
         only one that knows whether it fired; this method only appends
         the event). Deliberately separate from `tick`'s own lifecycle
         derivation: `CONTACT_RELOCATED` is not a before/after comparison
@@ -1218,8 +1148,8 @@ class ContactStore:
     def record_absence(self, contact_id: str, now_sim: float) -> None:
         """Mints a `CONTACT_ABSENT` event for `contact_id` -- the
         "absent" verdict's own action, called by `resolve_checks` only
-        when A had previously been announced (plan: *"spoken only if A
-        was announced before"*). Separate from `mark_lost_now`, which
+        when A had previously been announced (spoken only if A was
+        announced before). Separate from `mark_lost_now`, which
         does the state rewind that makes the *lifecycle* read lost; this
         method only appends the event, same posture as `record_relocation`
         above. A no-op if `contact_id` is unknown."""
@@ -1256,18 +1186,16 @@ class ContactStore:
 
     @property
     def areas(self) -> list[AttentionArea]:
-        """Every registered `AttentionArea`, insertion order (BL-4). A
+        """Every registered `AttentionArea`, insertion order. A
         read-only view -- callers must not mutate the returned list."""
         return list(self._areas.values())
 
     @property
     def groups(self) -> list[Group]:
-        """Every *currently observed* associative group (`plans/
-        group-reporting/plan.md` Stage 2), insertion order. A read-only
-        view -- callers must not mutate the returned list.
+        """Every *currently observed* associative group, insertion order. A
+        read-only view -- callers must not mutate the returned list.
 
-        **Unchanged meaning since before BL-12 Stage 1** (`plans/
-        group-contact-identity/plan.md`): a group this store merely
+        A group this store merely
         *remembers*, not matched by a cluster on the most recent `tick`,
         is deliberately excluded -- see `remembered_groups` and `belief.
         groups.GroupStore`'s own class docstring on why the two must not
@@ -1277,7 +1205,7 @@ class ContactStore:
     @property
     def remembered_groups(self) -> list[Group]:
         """Every group this store still remembers, observed on the most
-        recent `tick` or not (BL-12 Stage 1) -- delegates to `belief.
+        recent `tick` or not -- delegates to `belief.
         groups.GroupStore.remembered_groups`. Not for pilot-facing use;
         see `groups`."""
         return self._groups.remembered_groups
@@ -1289,12 +1217,9 @@ class ContactStore:
 
     def contact(self, contact_id: str) -> Contact | None:
         """Named lookup of one `Contact` by id, or `None` if it does not
-        exist -- `plans/contact-report-flood/plan.md` Stage 1. Nothing
-        outside `ingest`/`_resolve_continuity` could resolve an id back to
-        a `Contact` from outside this module before this; added for
-        `belief.callouts.CalloutScheduler`'s merge-echo suppression check,
-        which needs to look up *other* contacts than the one an event
-        already names."""
+        exist -- for `belief.callouts.CalloutScheduler`'s merge-echo
+        suppression check, which needs to look up *other* contacts than the
+        one an event already names."""
         return self._contacts.get(contact_id)
 
     def mark_group_spoken(
@@ -1321,11 +1246,9 @@ class ContactStore:
     @property
     def unacknowledged_events(self) -> list[Event]:
         """Every materialised event whose `id` has not been passed to
-        `acknowledge_event` yet, in emission order (BL-4's event queue).
-        Acknowledged ids are tracked in a plain `set[str]`, not a mutable
-        field on the frozen `Event` dataclass -- keeps every existing
-        `Event` construction site and test untouched (`plans/
-        bl4-attention-events/plan.md`'s explicit design choice)."""
+        `acknowledge_event` yet, in emission order. Acknowledged ids are
+        tracked in a plain `set[str]`, not a mutable field on the frozen
+        `Event` dataclass."""
         return [
             event
             for event in self._events
@@ -1358,8 +1281,7 @@ class ContactStore:
         `AttentionArea` (with its minted `id`) so a caller (`tools.
         watch_area`) can report it back.
 
-        Passing `relative_sector` or `relative_clock_hour` (Stage 5,
-        `plans/voice-command-completeness/plan.md` Decision 5) makes this
+        Passing `relative_sector` or `relative_clock_hour` makes this
         an ownship-anchored area (`belief.attention`'s module docstring,
         second kind): `center` is then only its initial projection,
         replaced on every `reproject_relative_areas` call. `sector`,
@@ -1406,8 +1328,8 @@ class ContactStore:
 
         Called once per telemetry tick from `body.py`'s `Runner.run_once`,
         *before* `ingest`/`tick`, so the same tick's contacts are judged
-        against a fresh projection rather than the previous tick's
-        (`plans/f10-command-vocabulary/plan.md` D2). Fixed ground areas are
+        against a fresh projection rather than the previous tick's. Fixed
+        ground areas are
         returned unchanged by `project_relative_area`, so this is safe to
         call with any mix of the two kinds."""
         updated = 0
@@ -1442,8 +1364,7 @@ class ContactStore:
         """Run each of `observations` through the percept->contact gate
         against every existing contact and create/update accordingly.
 
-        **Object-permanence shortcut, checked first**
-        (`plans/contact-duplication-ambiguity-runaway/plan.md`): if the
+        **Object-permanence shortcut, checked first**: if the
         percept's `continues_observation_id` resolves (via
         `_observation_id_to_contact_id`) to a contact, and `belief.decay.
         object_id_continuity_valid` still trusts that contact's identity as
@@ -1452,33 +1373,28 @@ class ContactStore:
         check (`belief.classification.class_compatibility`) is still applied
         as defense-in-depth against the one residual risk this shortcut
         cannot rule out (DCS reusing an `object_id` across a real
-        kill/respawn boundary, see the plan's Risks section): an
+        kill/respawn boundary): an
         incompatible class falls through to the gate identically to an
         unresolved or expired match, never a forced merge. There is no third
         code path -- only "continuity trusted" vs. "continuity not
         available, use the gate."
 
-        **Gate/ambiguity decision rule** (`plans/pb2-contact-memory/plan.md`
-        Stage 1, narrowed within a group by `plans/
-        group-contact-identity/plan.md` Stage 3), reached whenever
+        **Gate/ambiguity decision rule**, reached whenever
         continuity does not apply -- a founding observation, a
         non-correlating reacquisition, or an expired/incompatible
         continuity match: exactly one existing contact passes both gates ->
-        merge into it; zero -> create a new contact. Two-or-more is no
-        longer an unconditional new contact -- see
+        merge into it; zero -> create a new contact. Two-or-more is not an
+        unconditional new contact -- see
         `_fold_target_for_ambiguous_candidates`'s own docstring for the
-        narrowed rule (air-defence carve-out, then within-group fold, else
-        the original new-contact rule) and `association_over_time`'s module
-        docstring for why the gate itself still never ranks candidates by a
-        best-match score -- that stays the gate's own posture; only what
-        `ingest` does with *two or more* passing candidates changed.
+        narrowed rule (air-defence carve-out, then within-group fold, else a
+        new contact) and `association_over_time`'s module docstring for why
+        the gate itself never ranks candidates by a best-match score.
 
-        **Same-source, same-poll exclusion** (`plans/group-contact-model/
-        plan.md` Stage 3a): two observations sharing both `source` and
+        **Same-source, same-poll exclusion**: two observations sharing both `source` and
         `t_sim` may never resolve to the same contact via the gate branch
         above. This rests on a precondition about both current sources that
         must hold for this rule to be sound, and is not re-checked here --
-        post-Stage-2 naked-eye emits one `Observation` per resolution
+        naked-eye emits one `Observation` per resolution
         cluster (two clusters are separable by construction) and the
         scope/hybrid channel emits one `Observation` per DCS `object_id`
         (two object ids are two real objects), so **neither source can ever
@@ -1510,7 +1426,7 @@ class ContactStore:
         than the third silently merging into the second's brand-new one.
 
         The gate's own formula (`association_over_time.passes_gate`) is
-        untouched by this rule -- it is association bookkeeping, the same
+        not part of this rule -- it is association bookkeeping, the same
         category as `_resolve_continuity`, not a change to the gate's
         geometry.
 
@@ -1539,8 +1455,7 @@ class ContactStore:
             contact = continuity_by_observation_id[observation.id]
             if contact is not None:
                 # Object-permanence continuity is an unambiguous resolution
-                # (`plans/group-cohesion-admission-gate/plan.md` §4) -- an
-                # independent look confirming identity retires any
+                # -- an independent look confirming identity retires any
                 # outstanding fold-displacement budget.
                 contact.record(percept)
                 contact.fold_displacement_m = 0.0
@@ -1570,28 +1485,20 @@ class ContactStore:
                     alt_m=percept.ownship_at_observation.alt_m,
                 )
 
-                # `plans/expected-area-look/plan.md` Stage 3a's trigger,
-                # "amended 2026-11-11" (`belief.expected_area.
+                # The expected-area trigger (`belief.expected_area.
                 # eligible_trigger_target`/`a_out_of_view` -- see that
-                # module for why the literal "A was not seen this poll"
-                # reading was wrong and what replaces it,
-                # `.claude/agent-memory/implementer/
-                # feedback_tautological_trigger_precondition.md`): a
-                # gate-path fold against an eligible, out-of-view A never
-                # folds -- B is founded fresh and held instead, so a
-                # check can decide whether B really is a second group.
-                # The "Third concurrent check" cap (plan, main loop's
-                # call 2026-11-11): at `MAX_OPEN_CHECKS` already open,
-                # this path falls through to today's fold unchanged --
-                # "B called new" is not possible here (fold_target, if
-                # any, is a real candidate), so the cap is honoured by
-                # simply not opening a third check.
-                # `self._expected_area_checks` (main loop's call,
-                # 2026-11-11, `__init__`'s own docstring): off by default,
-                # so every pre-existing `ContactStore()` call site -- in
-                # particular the gate-characterisation tests that hand-
-                # build an `Observation` with no continuity -- is
-                # unaffected until a caller opts in.
+                # module for why "A was not seen this poll" is the wrong
+                # reading): a gate-path fold against an eligible,
+                # out-of-view A never folds -- B is founded fresh and held
+                # instead, so a check can decide whether B really is a
+                # second group. At `MAX_OPEN_CHECKS` already open, this
+                # path falls through to the ordinary fold -- "B called new"
+                # is not possible here (fold_target, if any, is a real
+                # candidate), so the cap is honoured by simply not opening
+                # another check. `self._expected_area_checks` (`__init__`'s
+                # own comment): off by default, so the gate-characterisation
+                # tests that hand-build an `Observation` with no continuity
+                # are unaffected until a caller opts in.
                 if (
                     self._expected_area_checks
                     and fold_target is not None
@@ -1617,14 +1524,10 @@ class ContactStore:
                         # The one call site that folds ambiguously:
                         # `ambiguous_fold=True` is what tells
                         # `Contact.record` to bound this fuse's own
-                        # displacement (`plans/
-                        # bounded-fold-displacement/plan.md`, `BL-B58`/
-                        # `BL-B59`) -- the budget tracks the *worst
+                        # displacement -- the budget tracks the *worst
                         # single unretired fold* (`max()`, never
                         # accumulated), never reset here
-                        # (`Contact.fold_displacement_m`'s own
-                        # docstring; `plans/
-                        # group-cohesion-admission-gate/plan.md` §4).
+                        # (`Contact.fold_displacement_m`'s own comment).
                         contact = fold_target
                         position_before = contact.position
                         contact.record(percept, ambiguous_fold=True)
@@ -1646,14 +1549,14 @@ class ContactStore:
                     contact = Contact.from_percept(self._new_contact_id(), percept)
                     self._contacts[contact.id] = contact
 
-                    # Stage 3a's trigger, third case: B founded fresh
+                    # The trigger's third case: B founded fresh
                     # (no gate match at all) -- is there an earlier,
                     # eligible A it could plausibly be an echo of, or
                     # sit beside? At the cap, both outcomes
                     # (`merge_echo_or_beside_lost_target` returning
                     # "echo" or "beside_lost") already equal "leave B
-                    # as founded" -- Decision 2's "silent" for echo
-                    # and "B called new" for beside-lost are both
+                    # as founded" -- "silent" for echo and "B called
+                    # new" for beside-lost are both
                     # exactly what not opening a check already does
                     # here -- so the cap is honoured by skipping the
                     # scan entirely.
@@ -1696,41 +1599,37 @@ class ContactStore:
     def _fold_target_for_ambiguous_candidates(
         self, passing: list[Contact], percept: Percept
     ) -> Contact | None:
-        """`ingest`'s resolution for `len(passing) >= 2` (`plans/
-        group-contact-identity/plan.md` Stage 3, "Within-group ambiguity
-        resolution") -- the contact to fold `percept` onto, or `None` to
-        found a new contact (the pre-Stage-3 rule, kept as the fallback in
-        every case this method does not narrow).
+        """`ingest`'s resolution for `len(passing) >= 2` -- the contact to
+        fold `percept` onto, or `None` to found a new contact (the fallback
+        in every case this method does not narrow).
 
-        1. **Air-defence carve-out, D6.** If *any* passing candidate's
+        1. **Air-defence carve-out.** If *any* passing candidate's
            believed classification resolves to an `op_class` in
            `AIR_DEFENSE_OP_CLASSES`, returns `None` unconditionally -- a
            visible duplicate is the safe direction for a possible threat;
            a wrong fold is not. Resolved via `belief.classification.
            parent_class_of`, **never** `perception.object_model.
-           profile_for` (amendment A3 to the plan, correcting its own body
-           text): `profile_for` keyword-matches DCS type designations, so a
+           profile_for`: `profile_for` keyword-matches DCS type designations, so a
            *class*-level belief -- which carries the bare `OP_*` string
            itself, and is what a contact holds before it is identified to
            type, i.e. most of the time at range -- matches no keyword and
            falls into the default bucket. `parent_class_of` is the
-           resolver this project settled on for exactly this gap
-           (`BL-B47`), and it is the one this method must use or the
-           carve-out silently fails to fire for most real SAM contacts.
-        2. **Within-group fold, D5 at contact grain.** Otherwise, if every
+           resolver for exactly this gap, and it is the one this method
+           must use or the carve-out silently fails to fire for most real
+           SAM contacts.
+        2. **Within-group fold, at contact grain.** Otherwise, if every
            passing candidate is currently a member of one and the same
            `Group` (`GroupStore.group_for_contact` -- the pilot-facing
            *currently observed* view; a candidate this returns `None` for
            fails the "one and the same" test exactly like a candidate in a
            different group would), fold onto whichever candidate is
            nearest `percept`'s implied position, ties broken by lowest
-           contact id -- the same "nearest, then lowest id" shape Stage 1
-           test 6 already applies one level up (clusters choosing among
+           contact id -- the same "nearest, then lowest id" shape group
+           reconciliation applies one level up (clusters choosing among
            ambiguous *groups*; this is candidates choosing among ambiguous
            *contacts* inside one already-believed group).
-        3. **Otherwise `None`** -- found a new contact. This is the
-           original Stage 1 rule, preserved exactly where it still earns
-           its place: candidates in different groups, or not grouped at
+        3. **Otherwise `None`** -- found a new contact, where that still
+           earns its place: candidates in different groups, or not grouped at
            all, where the choice carries real information. See `ingest`'s
            own docstring and this module's own docstring for why narrowing
            it only here (not the gate itself) is sound.
@@ -1739,7 +1638,7 @@ class ContactStore:
         (believed classification, resolved through the lattice) and
         `GroupStore.group_for_contact`/`Contact.position` (believed group
         membership and fused position) -- never a DCS `object_type` or
-        `object_id`. Unchanged boundary."""
+        `object_id`."""
         for candidate in passing:
             op_class = parent_class_of(candidate.last_class_raw)
             if op_class is not None and op_class in AIR_DEFENSE_OP_CLASSES:
@@ -1804,7 +1703,7 @@ class ContactStore:
         kind: compute its current state, compare against the contact's own
         last-emitted snapshot of that state, append the resulting `Event`
         (if any, and if `belief.events.EVENT_COOLDOWN_S` has elapsed since
-        this contact last actually emitted that kind -- BL-4's chatter
+        this contact last actually emitted that kind -- chatter
         suppression) to the log, then update the snapshot regardless of
         whether an event fired or was suppressed by cooldown -- the
         comparison on the *next* `tick()` call must be against this call's
@@ -1814,11 +1713,7 @@ class ContactStore:
 
         **Ordering, per contact: lifecycle event first, then classification,
         then cardinality, then motion, then attention, then range-crossing**
-        (`plans/classification-refinement/plan.md` Stage 3, extended by
-        `plans/bl4-attention-events/plan.md`, then `plans/
-        group-contact-model/plan.md` Stage 4b, then `plans/
-        movement-detection/plan.md` Stage 3, then `plans/watch-reporting/
-        plan.md` Stage 2) -- a `CONTACT_DETECTED` must precede that same
+        -- a `CONTACT_DETECTED` must precede that same
         contact's first classification refinement, cardinality/motion
         change, or attention change, never follow it. Cardinality and
         motion both sit ahead of attention since all three are
@@ -1829,42 +1724,35 @@ class ContactStore:
         recomputing `belief.attention.effective_attention` a second time --
         it needs to already know whether this contact is watched.
 
-        **`ownship` (`plans/watch-reporting/plan.md` Stage 2) drives the
-        sixth block alone** -- every existing caller passes only `now_sim`,
-        which leaves `ownship` at its `None` default and makes the
-        range-crossing block a no-op (see that block's own docstring). Not
-        threaded into any of the five pre-existing blocks above, which have
-        no use for ownship position.
+        **`ownship` drives the observability gate and the range-crossing
+        and engagement blocks** -- a caller that passes only `now_sim`
+        leaves `ownship` at its `None` default, which makes those a no-op
+        (see each block's own comment). The lifecycle, classification,
+        cardinality and attention blocks have no use for ownship position.
 
-        `station` (`[[BL-B123]]`) is passed straight through to
-        `_callout_may_speak`'s own `COCKPIT_MASKS[station]` lookup --
-        defaults to `STATION_CO_PILOT`, a true no-op for every
-        pre-existing caller.
+        `station` is passed straight through to `_callout_may_speak`'s own
+        `COCKPIT_MASKS[station]` lookup -- defaults to `STATION_CO_PILOT`.
 
-        **`group_trace_sink` (BL-12 Stage 1, amendment A4) drives the
-        eighth block alone** -- passed straight to `belief.groups.
+        **`group_trace_sink` drives the eighth block alone** -- passed straight to `belief.groups.
         GroupStore.reconcile`'s own `trace_sink` parameter, keyword-only
         and `None` by default, a true no-op when absent. See that method's
         docstring for what gets passed to it and when.
 
         **An eighth, cross-contact block runs once per `tick()` call, after
-        every contact's per-contact blocks above** (`plans/
-        group-reporting/plan.md` Stage 2): associative group-membership
+        every contact's per-contact blocks above**: associative group-membership
         reconciliation (`belief.groups.GroupStore.reconcile`), placed after
         attention/engagement rather than inside the per-contact loop, since
         it is not a per-contact computation and a group's own disclosure
-        (Stage 3) needs each member's already-current attention/threat
-        state to render from.
+        needs each member's already-current attention/threat state to
+        render from.
 
-        **`reconcile`'s input is filtered to not-`lost` contacts** (`BL-B23`,
-        `body-layer/BACKLOG.md`, found by the Performance Reviewer during
-        `plans/group-cohesion-redesign/performance.md`): `_cluster_contacts`
-        is O(n^2) in whatever it is handed, and `self._contacts` has no
+        **`reconcile`'s input is filtered to not-`lost` contacts**:
+        `_cluster_contacts` is O(n^2) in whatever it is handed, and `self._contacts` has no
         delete path at all, so passing it the full historical set makes
         clustering cost scale with **total objects ever folded over the
         sortie**, not with how many are actually out there right now --
-        measured there at 70-180 ms/tick for the 500-800-contact band a
-        long mission plausibly accumulates. The fix is **not** to prune
+        measured at 70-180 ms/tick for the 500-800-contact band a long
+        mission plausibly accumulates. The answer is **not** to prune
         `_contacts` (a `lost` contact is still memory Petrovich should
         have -- `describe_contact`/`get_contact_history` must keep
         answering for it); it is to keep a `lost` contact out of
@@ -1888,7 +1776,7 @@ class ContactStore:
         Driven purely by `now_sim`, never wall clock -- calling `tick`
         repeatedly with the same `now_sim` is idempotent after the first
         call (no repeated events), since both snapshots are already up to
-        date by then. This is what preserves BL-0's replay determinism: the
+        date by then. This is what preserves replay determinism: the
         same recorded stream, ticked at the same sim-times, always produces
         the same event log."""
         if ownship is not None:
@@ -1962,16 +1850,12 @@ class ContactStore:
                 contact.last_event_emitted_sim[CONTACT_CARDINALITY_CHANGED] = now_sim
             contact.last_emitted_cardinality = current_cardinality
 
-            # `plans/sortie-2026-09-26-fixes/plan.md` Stage 1 (Fix A):
-            # computed once per contact per tick (when `ownship` is given)
+            # Computed once per contact per tick (when `ownship` is given)
             # and reused by both this block and the sixth block below --
-            # both are spontaneous-callout paths with the identical
-            # structural gap (no visibility check of any kind), per
-            # Decision 4.2's choice to fix `CONTACT_MOTION_CHANGED`
-            # alongside `CONTACT_RANGE_CROSSED`. `ownship is None` (every
-            # pre-existing caller that omits it) leaves this `True` -- a
-            # true no-op, matching this block's pre-fix behaviour exactly,
-            # since there is no bearing to check without ownship.
+            # both are spontaneous-callout paths that otherwise have no
+            # visibility check of any kind. `ownship is None` (a caller that
+            # omits it) leaves this `True` -- a true no-op, since there is
+            # no bearing to check without ownship.
             observable_or_grace = (
                 _callout_may_speak(contact, ownship, now_sim, station)
                 if ownship is not None
@@ -2001,17 +1885,14 @@ class ContactStore:
                 contact.last_event_emitted_sim[CONTACT_MOTION_CHANGED] = now_sim
             contact.last_emitted_motion = current_motion
 
-            # `plans/emitter-visibility/plan.md`, `BL-B72` Stage A.
             # Deliberately no `observable_or_grace` check here, unlike the
             # `CONTACT_MOTION_CHANGED` block immediately above -- that
-            # check is a historical, pre-`plans/callout-observability-
-            # gate/debug.md` emission-time gate, kept there only because it
-            # predates the comprehensive fix; the comprehensive fix
-            # (`belief.callouts.CalloutScheduler.tick`'s own gate) already
+            # emission-time gate is redundant with
+            # `belief.callouts.CalloutScheduler.tick`'s own gate, which
             # covers every member of `_TEMPLATED_KINDS` uniformly at
-            # speak-time, `CONTACT_BURNING_SEEN` included once it joins
-            # that set, so a second gate here would be the redundancy that
-            # module's docstring warns against inventing per-kind.
+            # speak-time, `CONTACT_BURNING_SEEN` included, so a second gate
+            # here would be the per-kind redundancy that module's docstring
+            # warns against.
             burning_kind = burning_event_kind(
                 contact.last_emitted_burning, contact.is_burning
             )
@@ -2030,7 +1911,6 @@ class ContactStore:
                 contact.last_event_emitted_sim[CONTACT_BURNING_SEEN] = now_sim
             contact.last_emitted_burning = contact.is_burning
 
-            # `plans/emitter-visibility/plan.md`, `BL-B73` Stage B --
             # `is_firing`'s direct sibling block, same no-`observable_or_
             # grace`-check reasoning as `CONTACT_BURNING_SEEN` just above
             # (`CalloutScheduler.tick`'s own gate already covers every
@@ -2084,8 +1964,7 @@ class ContactStore:
                 contact.last_event_emitted_sim[CONTACT_ATTENTION_CHANGED] = now_sim
             contact.last_emitted_attention = current_attention
 
-            # Sixth block: whole-kilometre range crossings for a watched
-            # contact (`plans/watch-reporting/plan.md` Decisions 1/5/5a).
+            # Sixth block: range-band crossings for a watched contact.
             # **Gated (and its own bookkeeping kept) at emission, not via a
             # pure comparison function in `events.py`** -- unlike every
             # block above, `last_announced_range_band` is only meaningful for
@@ -2095,11 +1974,11 @@ class ContactStore:
             if ownship is not None:
                 is_watched = current_attention in ("watch", "priority")
                 if not is_watched:
-                    # Decision 1: clear on un-watch so a re-watched contact
+                    # Clear on un-watch so a re-watched contact
                     # re-seeds rather than comparing against a stale mark.
                     contact.last_announced_range_band = None
                 elif contact.last_announced_range_band is None:
-                    # Decision 1: silent seed -- the first tick this
+                    # Silent seed -- the first tick this
                     # contact is watched (or the first tick after being
                     # re-watched), emit nothing.
                     observer = GeoPosition(
@@ -2113,14 +1992,14 @@ class ContactStore:
                         x=ownship.x, z=ownship.z, alt_m=ownship.alt_m
                     )
                     range_m_value = range_m(observer, contact.last_position)
-                    # Range bands, not whole kilometres (user, 2026-12-06:
-                    # "yes, do it" to firing only when the spoken band
-                    # changes). The band edges (`belief.range_bands`) are
+                    # Range bands, not whole kilometres (user's rule: fire
+                    # only when the spoken band changes). The band edges
+                    # (`belief.range_bands`) are
                     # the same ones the report says, so the line is news
                     # exactly when its words change.
                     current_band = band_index(range_m_value)
                     if current_band != contact.last_announced_range_band:
-                        # Decision 5a-i: the deadband is the belief's own
+                        # The deadband is the belief's own
                         # down-range uncertainty, floored/ceilinged rather
                         # than a bare tuned constant.
                         sigma_m = contact.position.range_uncertainty_m(observer)
@@ -2138,7 +2017,7 @@ class ContactStore:
                             past_deadband = (
                                 abs(range_m_value - boundary_m) >= deadband_m
                             )
-                            # Decision 5: gate on freshness, not just the
+                            # Gate on freshness, not just the
                             # arithmetic -- a decayed position must never
                             # manufacture a crossing nobody observed. An
                             # `"estimated"` contact keeps its own last-
@@ -2150,7 +2029,7 @@ class ContactStore:
                                 "observed",
                                 "tracked",
                             )
-                            # Fix A (Stage 1): the observability gate
+                            # The observability gate
                             # governs both the event and the `last_
                             # announced_range_band` update, matching `fresh`'s
                             # own shape immediately above -- a contact that
@@ -2179,7 +2058,7 @@ class ContactStore:
                                 contact.last_announced_range_band = current_band
 
             # Seventh block: believed engagement state for a watched
-            # contact (`plans/watch-reporting/plan.md` Decision 4).
+            # contact.
             # Reuses `is_watched` from the sixth block above -- both are
             # only meaningful for a watched contact, and both are gated
             # (and their own bookkeeping kept) at emission, not via a pure
@@ -2203,7 +2082,7 @@ class ContactStore:
                     prior_engaged = (
                         contact.last_emitted_engagement
                         if contact.last_emitted_engagement is not None
-                        else False  # Decision 1: seed as outside
+                        else False  # seed as outside
                     )
                     max_range_m = envelope.range_max_m * (
                         ENGAGEMENT_LEAVING_HYSTERESIS if prior_engaged else 1.0
@@ -2235,15 +2114,13 @@ class ContactStore:
                         contact.live_los_clear is None
                         or (now_sim - contact.last_seen_sim) > OBSERVED_WINDOW_S
                     ):
-                        # `plans/dcs-driven-los/plan.md` (X-B29): no fresh
-                        # live verdict -- either the naked-eye channel has
+                        # No fresh live verdict -- either the naked-eye channel has
                         # never carried one for this contact this poll, or
                         # it is stale relative to the last time Petrovich
                         # actually looked at it. Correct degradation is
-                        # fail-open, the same posture as "no world-model
-                        # connection" under the pre-X-B29 design: a watch is
-                        # a standing instruction to keep looking, not a
-                        # subscription to continuous truth (plan SS11a) --
+                        # fail-open: a watch is a standing instruction to
+                        # keep looking, not a subscription to continuous
+                        # truth --
                         # with no fresh look, there is nothing to clear a
                         # danger state on.
                         los_ok = True
@@ -2255,7 +2132,7 @@ class ContactStore:
                         if contact.los_masked_since_sim is None:
                             contact.los_masked_since_sim = now_sim
                         masked_for_s = now_sim - contact.los_masked_since_sim
-                        # Decision 5a-ii: a masked verdict may only
+                        # A masked verdict may only
                         # clear a danger state after holding
                         # continuously for LOS_MASK_CONFIRM_S -- until
                         # then, still treated as having LOS (fail-open,
@@ -2283,20 +2160,19 @@ class ContactStore:
                         )
                     contact.last_emitted_engagement = current_engaged
 
-        # Eighth block, cross-contact: associative group reconciliation
-        # (`plans/group-reporting/plan.md` Stage 2). Unlike the seven
+        # Eighth block, cross-contact: associative group reconciliation.
+        # Unlike the seven
         # blocks above, this is not a per-contact computation and cannot
         # live inside the loop -- it runs once per `tick()` call, after
         # every contact's attention (and this call's engagement) state is
-        # already current, since a group's own rendering (Stage 3) needs
+        # already current, since a group's own rendering needs
         # each member's up-to-date attention/threat to lead the line with.
         #
-        # `BL-B23`: filtered to not-`lost` contacts -- see this method's
-        # own docstring above for why this is the right exclusion
-        # (clustering input only) rather than pruning `_contacts` itself.
-        # `plans/expected-area-look/plan.md` Stage 3a's own "while held"
-        # bullet ("excluded from `GroupStore.reconcile` ... still glassed
-        # for classification") -- a held B's own identity is not yet
+        # Filtered to not-`lost` contacts -- see this method's own
+        # docstring above for why this is the right exclusion (clustering
+        # input only) rather than pruning `_contacts` itself. A held B
+        # (excluded from `GroupStore.reconcile`, still glassed for
+        # classification) -- its own identity is not yet
         # settled, so it must not be clustered as a group member (or
         # counted toward one) until the check resolves. `has_open_check`,
         # not `callout_held`: this exclusion applies for the whole hold,

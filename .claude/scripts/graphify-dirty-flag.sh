@@ -15,9 +15,8 @@
 # knowledge graph honest".
 #
 # Code is the opposite case and gets its own hook: AST extraction is
-# deterministic, needs no API key, and measured 1.56s across all 141 files in
-# this repo. See graphify-ast-refresh.sh -- structure per commit, meaning per
-# merge.
+# deterministic, needs no API key, and takes seconds. See
+# graphify-ast-refresh.sh -- structure per commit, meaning per merge.
 #
 # Fails open, always. A stale graph is an inconvenience; a hook that blocks a
 # commit is a broken repository.

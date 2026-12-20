@@ -2535,7 +2535,7 @@ print(show(w), show(n), show(w14), show(n14), show(P.speed_accel_cap_mps2), show
     want, nose, want14, nose14, today, own = _nums(out)
     assert want >= -10.0 and nose >= -10.0
     assert want14 < -10.0 and nose14 < -10.0
-    assert today == 1.4  # today's law keeps its own (U71)
+    assert today == 1.4  # the profile's top-level cap, separate from the one law's own
     assert own < today
 
 
@@ -2836,8 +2836,7 @@ def test_am_with_no_floor_a_descent_is_bounded_by_its_goal(
 def test_am_the_one_law_does_not_read_routine_collective_min() -> None:
     """(am): `routine_collective_min` set to -0.2 changes no write of the one law, step for step,
     over a 100 m descent at 200 km/h whose collective goes below -0.2 (so a floor read anywhere
-    would have bound). The shipped -0.5 was today's law's (U71) and left the profile with it at
-    Stage 8 (plan 1.28)."""
+    would have bound). The profile ships no `routine_collective_min`."""
     out = _run(
         """
 local function fly(profile)
@@ -5747,8 +5746,8 @@ print(show(L.climb_open(135, CFG)), show(L.climb_open(135, P140.one_law)),
 
 
 def test_bx_no_other_copy_of_the_best_climb_speed() -> None:
-    """(bx): the one law's block holds the best-climb speed once: no `speed_give_floor_kmh` (it left
-    the block, and today's law's own top-level one left with that law at Stage 8), no other
+    """(bx): the one law's block holds the best-climb speed once: no `speed_give_floor_kmh` (in
+    the block or at the profile's top level), no other
     `one_law` value equal to 135, and no 135 or `speed_give_floor_kmh` written in the law's
     source."""
     out = _run(
@@ -6575,7 +6574,7 @@ print(L.trace_fields(L.update(st, 0.038, m, LIMITS, P)))
 
 
 # ---------------------------------------------------------------------------------------------
-# Amendment 14 (plan 1.25, Stage 7): slow flight and hover, today's law's content behind λ.
+# Slow flight and hover (plan 1.25): the content behind λ.
 
 _S7 = """
 -- A hover on the slow-flight toy (`T.new`'s `slow`): 0 km/h at 500 m, collective 0.4, right

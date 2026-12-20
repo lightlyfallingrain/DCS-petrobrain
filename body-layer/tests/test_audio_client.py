@@ -124,7 +124,7 @@ def test_push_speech_urgent_true(
 def test_push_speech_speaks_tilde_as_about(
     server_and_received: tuple[HTTPServer, list[dict[str, object]]],
 ) -> None:
-    """Piper reads "~800" as "tilde 800" (2026-10-20 sortie)."""
+    """Piper reads "~800" as "tilde 800"."""
     httpd, received = server_and_received
     client = AudioAdapterClient(base_url=f"http://127.0.0.1:{httpd.server_port}")
     client.push_speech("Fuel for ~ 20 minutes, road ~800 metres.", urgent=False)
@@ -134,7 +134,7 @@ def test_push_speech_speaks_tilde_as_about(
 def test_push_speech_includes_correlation_id_when_given(
     server_and_received: tuple[HTTPServer, list[dict[str, object]]],
 ) -> None:
-    """`plans/voice-latency-instrumentation/plan.md` Stage 3."""
+    """The voice-latency correlation id rides the push."""
     httpd, received = server_and_received
     client = AudioAdapterClient(f"http://127.0.0.1:{httpd.server_port}")
     client.push_speech("Contact.", urgent=False, correlation_id="corr-bl-1")
@@ -233,7 +233,7 @@ def test_get_transcripts_unreachable_host_raises() -> None:
 
 
 def test_get_transcripts_returns_the_rules_version_header() -> None:
-    """`[[BL-17]]` D2 -- absent until the first successful `put_rules`;
+    """`[[BL-17]]` -- absent until the first successful `put_rules`;
     present (and read back verbatim) once the adapter has one."""
     with _start_server(transcripts=[], rules_version="abc123") as httpd:
         client = AudioAdapterClient(f"http://127.0.0.1:{httpd.server_port}")
@@ -271,8 +271,8 @@ def test_put_rules_posts_version_and_rules() -> None:
 
 
 def test_put_rules_posts_every_pattern_in_a_multi_pattern_rule() -> None:
-    """D21/D25 -- a rule with several patterns sends them all, in
-    declaration order, under the `patterns` key."""
+    """A rule with several patterns sends them all, in declaration order,
+    under the `patterns` key."""
     received: list[dict[str, object]] = []
     with _start_server(received=received) as httpd:
         client = AudioAdapterClient(f"http://127.0.0.1:{httpd.server_port}")
@@ -321,7 +321,7 @@ def test_put_rules_parses_accepted_and_rejected() -> None:
 
 
 def test_put_rules_parses_prompt_truncated() -> None:
-    """`[[BL-B130]]` -- the words whisper will still drop from its prompt."""
+    """The words whisper will still drop from its prompt."""
     with _start_server(
         put_rules_response={
             "version": "v1",

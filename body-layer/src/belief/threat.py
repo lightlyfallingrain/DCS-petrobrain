@@ -1,5 +1,4 @@
-"""Believed engagement envelopes, keyed strictly on belief -- `plans/
-watch-reporting/plan.md` Stage 4. The only new module in this plan.
+"""Believed engagement envelopes, keyed strictly on belief.
 
 **Source and provenance.** `body-layer/data/threat_envelopes.json` (28
 entries, extracted from `https://wiki.hoggitworld.com/view/Threat_Database`,
@@ -22,7 +21,7 @@ The signature *is* the guard -- this module cannot be handed ground truth
 because it does not accept the type that carries it. It imports nothing
 from `perception.source`.
 
-**Null handling is per-field, not uniform (4f-i) -- the payload's own
+**Null handling is per-field, not uniform -- the payload's own
 "a null MUST degrade to no warning" rule is correct for `range_max_m` and
 backwards for the other three:**
 
@@ -31,9 +30,9 @@ backwards for the other three:**
 | `range_max_m` | entry dropped entirely -- no envelope at all | nothing to test with no reach |
 | `range_min_m` | `0.0` -- no inner hole | assume it can shoot you close in |
 | `alt_min_m` | `0.0` -- no floor | assume flying low does not help |
-| `alt_max_m` | kept `None` (unbounded) | carried for a future consumer; nothing here reads it (see 4f's own note: the lowest ceiling in the table, 1,372m, is not a combat-profile altitude for this aircraft) |
+| `alt_max_m` | kept `None` (unbounded) | carried for a future consumer; nothing here reads it (the lowest ceiling in the table, 1,372m, is not a combat-profile altitude for this aircraft) |
 
-**Class-level rollup (Decision 4c) is derived at import time, not
+**Class-level rollup is derived at import time, not
 hand-written.** For each row, `perception.object_model.profile_for(row.
 threat)` resolves the same `op_class` the naked-eye channel would assign to
 that type; the class's envelope is the *worst case* among its members --
@@ -50,8 +49,7 @@ worst case automatically.
 
 **A finding this rollup exposes, recorded rather than patched here:** the
 `OP_SRSAM` bucket spans SA-3 (~18 km per this table's own 25.0 km S-125
-entry, or ~35.6 km if 2K12/SA-6 is folded in -- see the worked table in
-the plan) down to SA-13 (~5.2 km), a roughly 4x-7x spread. The class-level
+entry, or ~35.6 km if 2K12/SA-6 is folded in) down to SA-13 (~5.2 km), a roughly 4x-7x spread. The class-level
 warning is therefore very early and often badly wrong in magnitude until
 type-level recognition narrows it. That is a property of this project's
 own `op_class` buckets, not a defect in this lookup.
@@ -63,11 +61,11 @@ name/type string) and each row's `threat` name, case-insensitive --
 the other direction since there is no shared keyword table between the two
 sources. Ties (more than one row matching) prefer the longer `threat`
 string as the more specific name. **No fallback to the class-level rollup
-when no type row matches** -- Decision 4c names only two lookup paths
-(class rollup at `CLASS`, the per-type row at `TYPE`), and this module
-does not invent a third; a specifically-identified threat absent from the
-extracted table produces no warning, the same "no fallback, ever" rule
-4a states for the missing-row case generally.
+when no type row matches** -- there are only two lookup paths (class
+rollup at `CLASS`, the per-type row at `TYPE`), and this module does not
+invent a third; a specifically-identified threat absent from the extracted
+table produces no warning, the same "no fallback, ever" rule as for a
+missing row generally.
 """
 
 from __future__ import annotations
@@ -157,7 +155,7 @@ def _row_envelope(row: _ThreatRow) -> EngagementEnvelope:
 
 
 def _derive_class_envelopes() -> dict[str, EngagementEnvelope]:
-    """Decision 4c's rollup -- see module docstring. Computed once at
+    """The class-level rollup -- see module docstring. Computed once at
     import, joining `_ROWS` through `object_model.profile_for` rather than
     a hand-written per-class table."""
     class_max_range_m: dict[str, float] = {}

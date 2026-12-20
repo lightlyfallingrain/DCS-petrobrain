@@ -1,5 +1,5 @@
-"""The graticule localiser on synthetic charts drawn with Pillow (plan
-"Stage 2, revised (U10/U11)", Stage 2.1): line position to half a pixel,
+"""The graticule localiser on synthetic charts drawn with Pillow: line
+position to half a pixel,
 a jog injected at a crossing found, no seam reported on a continuous line,
 the doubled-line and tint signs, and the seed file's validation. No DCS
 data: this is a DCS World video game add-on's chart calibration, tested on
@@ -248,7 +248,7 @@ def test_parse_seed_refuses_bad_shapes() -> None:
         cl.parse_seed({"crossings": _seed_json()["crossings"][:2]})  # type: ignore[index]
 
 
-# --- the seed's optional survey area (RC-B5) -------------------------------
+# --- the seed's optional survey area -----------------------------------------
 
 
 def test_seed_without_area_surveys_the_whole_picture_from_syrias_model() -> None:
@@ -284,7 +284,7 @@ def test_seed_area_refuses_bad_values(area: dict[str, object]) -> None:
         cl.parse_seed_area({**_seed_json(), "area": area})
 
 
-# --- a chart printing its graticule wider (RC-B7, Kola 32m) ------------------
+# --- a chart printing its graticule wider (Kola 32m) -------------------------
 
 
 def test_seed_area_line_width_defaults_to_syrias_and_parses() -> None:
@@ -406,8 +406,7 @@ def test_survey_from_json_refuses_a_non_finite_cut_score(bad: float) -> None:
 
 @pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
 def test_survey_from_json_refuses_a_non_finite_px(bad: float) -> None:
-    """Reviewer optional refinement (Stage 2.1/2.2 review): every other
-    parse boundary in this module already rejects non-finite values at
+    """Every other parse boundary in this module already rejects non-finite values at
     the parse (`parse_seed`, `calibration.parse_results`); this is the
     cache's own, matching those."""
     survey = _synthetic_survey(_graticule())
@@ -469,8 +468,7 @@ def test_build_results_applies_an_override() -> None:
 
 
 def test_build_results_override_beats_automation_on_every_repeated_call() -> None:
-    """The exact guarantee `calibrate --watch` relies on (plan "Stage
-    2.3: clicks"): the automation alone calls every edge here
+    """The exact guarantee `calibrate --watch` relies on: the automation alone calls every edge here
     `not_seam` (continuous lines, one paper -- `test_build_results_is_a_
     valid_results_document` confirms this), yet an override forcing
     `p36:35` to `seam` wins every one of several repeated calls with the
@@ -494,7 +492,7 @@ def test_build_results_override_beats_automation_on_every_repeated_call() -> Non
 
 
 # --------------------------------------------------------------------------
-# Image cuts (U20 correction 5).
+# Image cuts.
 # --------------------------------------------------------------------------
 
 
@@ -534,7 +532,7 @@ def test_detect_cuts_reports_nothing_on_a_continuous_chart() -> None:
 
 
 def test_data_cells_stay_inside_the_surveyed_range() -> None:
-    """RC-B5: an edge on the range's border also borders a cell outside
+    """An edge on the range's border also borders a cell outside
     it; that cell has one side only and must not be listed."""
     import dataclasses
 

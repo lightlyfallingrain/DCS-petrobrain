@@ -4,29 +4,25 @@
 #
 # WHY A SCRIPT AND NOT MORE DENY PATTERNS. The deny list matches literal command
 # prefixes (`Bash(rm -rf*)`, `Bash(git reset --hard*)`,
-# `Bash(git worktree remove --force*)`). The 2026-09-27 security audit
-# demonstrated three same-effect spellings that sail straight past all three:
+# `Bash(git worktree remove --force*)`), and same-effect spellings sail straight
+# past them:
 #
 #   rm -fr <path>              flags reordered
 #   git worktree remove -f     short alias for --force
 #   git -C <dir> reset --hard  global flag inserted before the subcommand
 #
-# The third one actually destroyed an uncommitted change in the audit's scratch
-# repo -- i.e. it reproduced the exact 2026-09-20 incident the rule exists to
-# prevent, with a one-flag rewrite and no prompt. The realistic actor here is not
-# an attacker but an agent reaching for an ordinary alternate flag order; the
-# 2026-09-20 incident was itself accidental. A glob list will always be one
-# rewrite behind, so this walks the argv instead: flags are parsed as flags,
-# `-rf` and `-fr` and `-r -f` are the same thing, and git's global options are
-# skipped to find the real subcommand.
+# The realistic actor here is not an attacker but an agent reaching for an
+# ordinary alternate flag order. A glob list will always be one rewrite behind,
+# so this walks the argv instead: flags are parsed as flags, `-rf` and `-fr` and
+# `-r -f` are the same thing, and git's global options are skipped to find the
+# real subcommand.
 #
 # The deny-list entries stay in place as cheap defense-in-depth; this is the
 # layer that is actually expected to hold.
 #
-# Chaining is NOT handled here on purpose: the audit confirmed Claude Code's own
-# matcher already parses compound/multi-line commands structurally. We still
-# split on shell separators so a destructive command in the second half of a
-# `&&` chain is seen.
+# Chaining is NOT handled here on purpose: Claude Code's own matcher already
+# parses compound/multi-line commands structurally. We still split on shell
+# separators so a destructive command in the second half of a `&&` chain is seen.
 set -uo pipefail
 
 input=$(cat)
@@ -41,15 +37,15 @@ deny() {
     exit 0
 }
 
-RESET_MSG='git reset --hard is blocked: it reverts tracked files AND deletes staged new files. On 2026-09-20 it destroyed a pre-commit script, a .gitignore edit and a whole docs/PROCESS.md section during hook test cleanup. Use instead: git revert <sha> to undo a commit, git restore <path> for one file, git reset --soft HEAD~1 to keep the work, or git stash. If you genuinely need --hard, ask the user.
+RESET_MSG='git reset --hard is blocked: it reverts tracked files AND deletes staged new files, with no undo. Use instead: git revert <sha> to undo a commit, git restore <path> for one file, git reset --soft HEAD~1 to keep the work, or git stash. If you genuinely need --hard, ask the user.
 
 (Detected by argv-aware parsing, so alternate spellings such as `git -C <dir> reset --hard` are caught too.)'
 
-WORKTREE_MSG='git worktree remove --force is blocked (AGENTS.md, "Where work happens"). --force is not needed: a plain `git worktree remove` succeeds on a clean worktree and when the only leftovers are gitignored build artifacts. It refuses ONLY when genuinely untracked files are present -- and that refusal is the safety check, firing in exactly the case where unharvested agent work would be destroyed. Read what it names and fix that instead: it is telling you about work you have not cherry-picked, or an artifact that needs a .gitignore entry. A worktree whose directory was deleted externally needs `git worktree prune`, not force.
+WORKTREE_MSG='git worktree remove --force is blocked: it destroys unharvested work. --force is not needed: a plain `git worktree remove` succeeds on a clean worktree and when the only leftovers are gitignored build artifacts. It refuses ONLY when genuinely untracked files are present -- and that refusal is the safety check, firing in exactly the case where unharvested agent work would be destroyed. Read what it names and fix that instead: it is telling you about work you have not cherry-picked, or an artifact that needs a .gitignore entry. A worktree whose directory was deleted externally needs `git worktree prune`, not force.
 
 (Detected by argv-aware parsing, so `-f` is caught as well as `--force`.)'
 
-DISCARD_MSG='git checkout -- <path> / git checkout <path> / git restore <path> is blocked here because that path has uncommitted changes in the working tree, and the command would discard them with no undo. Retro 2026-11-13: this exact command wiped in-progress work twice in one window, each time by someone meaning to "reset one file" while the check that the file was clean lived only in their head. Bind the check to the action: first `git commit -m "WIP: <what>"` (preferred -- reachable by sha forever) or `git stash push -u -m "<unique-tag>"` (AGENTS.md: the stash stack is shared across worktrees, so tag it and re-find by tag), THEN discard. If the change really is garbage, say so in one line and ask the user. A clean path is not blocked; `git restore --staged` (unstage only) is not blocked; `git checkout <branch>` is not blocked.
+DISCARD_MSG='git checkout -- <path> / git checkout <path> / git restore <path> is blocked here because that path has uncommitted changes in the working tree, and the command would discard them with no undo. "Reset one file" is easy to run on a file you forgot was modified, so bind the check to the action: first `git commit -m "WIP: <what>"` (preferred -- reachable by sha forever) or `git stash push -u -m "<unique-tag>"` (the stash stack is shared across worktrees, so tag it and re-find by tag), THEN discard. If the change really is garbage, say so in one line and ask the user. A clean path is not blocked; `git restore --staged` (unstage only) is not blocked; `git checkout <branch>` is not blocked.
 
 (Detected by argv-aware parsing plus `git status --porcelain` on the named paths, so `git -C <dir> checkout -- f` and `git checkout HEAD -- f` are caught too.)'
 
@@ -83,10 +79,8 @@ while IFS= read -r seg; do
     case "$prog" in
         cd)
             # Track `cd` across the segments of one command, so a later bare `git` resolves
-            # its paths where it will actually run. Retro 2026-12-01: an implementer ran
-            # `cd <subdir> && git checkout -- flight_control.lua`; this gate checked the
-            # path against the session cwd, found nothing dirty there, and let it through --
-            # ~2 hours of uncommitted work lost, the second such loss despite this gate.
+            # its paths where it will actually run: `cd <subdir> && git checkout -- f.lua`
+            # must check f.lua in <subdir>, not in the session cwd.
             target="${1:-$HOME}"
             case "$target" in
                 /*) cwd="$target" ;;
