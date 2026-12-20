@@ -612,12 +612,9 @@ def test_lowres_range_candidate_reaches_presence_level() -> None:
 
 
 def test_no_visible_candidates_returns_empty() -> None:
-    # At M=8.0 a 6 m truck's lowres threshold computes 16000 m, capped by
-    # `NAKED_EYE_RANGE_CAP_M` (10000 m) -- 8500 m is comfortably inside it
-    # (see `test_ural_truck_gate_is_now_bound_by_the_range_cap_again` in
-    # `test_visibility.py` for the same finding at the gate level). 10500 m
-    # clears the hard range cap regardless of object size or
-    # magnification, so it is a reliable "gates out" candidate.
+    # 10500 m is past `NAKED_EYE_RANGE_CAP_M` (10000 m), which rejects
+    # regardless of object size or magnification, so it is a reliable
+    # "gates out" candidate.
     world_objects = {
         "objects": [_world_object(1, "Ural-4320", lat_deg=10_500.0, lon_deg=0.0)]
     }

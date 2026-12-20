@@ -1,7 +1,6 @@
-"""`[[BL-B171]]` Amendment 1, item 4 (`plans/bl-b171-short-fuzzy/plan.md`):
-a step-3 tie between different commands asks "which one?" instead of a
-yes/no confirm; an I/you tie is a plain "say again"; every arrow of the
-plan's Co-moving Fields table for `_pending_clarification`.
+"""A step-3 tie between different commands asks "which one?" instead of a
+yes/no confirm; an I/you tie is a plain "say again"; every co-moving
+field of `_pending_clarification`.
 
 Video game add-on context: Petrobrain is a hobby add-on for the DCS World
 flight-simulation video game; Petrovich is a simulated crew member.

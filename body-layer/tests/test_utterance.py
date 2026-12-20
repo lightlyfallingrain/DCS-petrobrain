@@ -1,8 +1,7 @@
-"""Tests for `belief.utterance` -- `plans/bl5a-text-mode-crew-interaction/
-plan.md` Stage 1's deterministic intent parser: the pattern table's coverage
-of each verb, reference resolution (literal id / description / ambiguous /
-unmatched), and the adversarial "watch out for" case the plan's Risks
-section calls out explicitly."""
+"""Tests for `belief.utterance` -- the deterministic intent parser: the
+pattern table's coverage of each verb, reference resolution (literal id /
+description / ambiguous / unmatched), and the adversarial "watch out for"
+case."""
 
 from __future__ import annotations
 
@@ -96,7 +95,7 @@ def test_watch_intent_resolves_by_description_with_filler_stripped() -> None:
 
 
 def test_watch_out_for_does_not_match_the_watch_intent() -> None:
-    """The plan's required adversarial case: a warning, not a command."""
+    """The adversarial case: a warning, not a command."""
     store, _ = _store_with_one_contact()
     parse = parse_utterance(store, "watch out for that BMP", now_sim=0.0)
     assert parse.matched_intent is None
@@ -148,8 +147,8 @@ def test_where_is_intent_matches_describe_contact_and_strips_question_mark() -> 
 
 
 def test_leading_wake_word_is_not_part_of_the_question() -> None:
-    """`[[BL-B100]]`: since `[[AA-B7]]`, "[hey] Petrovich, ..." is what
-    routes a transmission here, so the patterns must see past it."""
+    """The "[hey] Petrovich, ..." prefix is what routes a transmission here,
+    so the patterns must see past it."""
     store, contact_id = _store_with_one_contact()
     for phrase in (
         f"Petrovich, where is {contact_id}?",
