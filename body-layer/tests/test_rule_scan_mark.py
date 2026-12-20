@@ -1,5 +1,5 @@
-"""`config/rules/marks.lua`'s "scan mark N [radius <distance>]" rule
-(user, 2026-12-13), through the real sandbox and the shipped rule file."""
+"""`config/rules/marks.lua`'s "scan mark N [radius <distance>]" rule,
+through the real sandbox and the shipped rule file."""
 
 from __future__ import annotations
 
@@ -130,7 +130,7 @@ def test_scan_mark_radius_out_of_range(radius: int) -> None:
     assert console.scans == []
 
 
-# -- `[[BL-B169]]`: "Recommend observ on." with OBSERV off --------------------
+# -- "Recommend observ on." with OBSERV off ------------------------------------
 
 
 def _observ_off(console: CrewConsole) -> None:

@@ -1,14 +1,8 @@
 """Tests for `belief.position_belief` -- the 2x2 covariance primitives and
-fused position estimate `plans/precise-position-belief/plan.md` Stages 3-4
-consume.
-
-**Gap found while verifying this plan's own test-impact list**: this
-module was fully written (and used, from Stage 3 onward) with no dedicated
-test file of its own -- see `tests/test_estimation.py`'s own docstring for
-the sibling gap. Added here since Stage 4's convergence claims (`Contact.
-position` strictly tightens across looks, floors at the systematic-bias
-fraction, never converges exactly on truth) rest on this module's own
-arithmetic being right."""
+fused position estimate. `Contact.position`'s convergence claims (strictly
+tightens across looks, floors at the systematic-bias fraction, never
+converges exactly on truth) rest on this module's own arithmetic being
+right."""
 
 from __future__ import annotations
 
@@ -108,29 +102,25 @@ def test_covariance2d_inflated_defaults_to_module_growth_rate() -> None:
     assert default_growth == explicit_growth
 
 
-# --- BL-12 Stage 2b: `plausible_speed_mps`'s real, calibrated table ------
-# (`plans/group-contact-identity/plan.md` Stage 2b). Replaces Stage 2a's
-# `test_plausible_speed_mps_stage_2a_is_flat_for_every_class` -- that test
-# pinned down the pre-calibration mechanism and is deleted, not extended,
-# because this commit's entire purpose is to make the function it pinned
-# stop being flat.
+# --- `plausible_speed_mps`'s calibrated table ---------------------------------
 
 
 def test_plausible_speed_mps_installation_component_overrides_every_class() -> None:
-    """D8: "~0 for entrenched" -- `installation_component=True` returns
-    `0.0` regardless of `op_class`, including classes that otherwise carry
-    a real, non-default rate (an entrenched `OP_ARMORED`/`OP_TRUCK` makes
-    little sense in practice, but the override is structural per-profile,
-    not an op_class allowlist, and must hold for every class uniformly)."""
+    """User's rule: "~0 for entrenched" -- `installation_component=True`
+    returns `0.0` regardless of `op_class`, including classes that otherwise
+    carry a real, non-default rate (an entrenched `OP_ARMORED`/`OP_TRUCK`
+    makes little sense in practice, but the override is structural
+    per-profile, not an op_class allowlist, and must hold for every class
+    uniformly)."""
     for op_class in ("OP_ARMORED", "OP_TRUCK", "OP_SRSAM", "OP_GROUPSOMETHING"):
         assert plausible_speed_mps(op_class, installation_component=True) == 0.0
 
 
 def test_plausible_speed_mps_calibrated_table_matches_the_plan() -> None:
-    """`plans/group-contact-identity/plan.md` Stage 2b's table, verbatim --
-    every row a stated assumption, scaled by user direction (D8), none
-    measured. `installation_component` left at its default (`False`) for
-    every row here; the override is covered separately above."""
+    """The table, verbatim -- every row a stated assumption, scaled by user
+    direction, none measured. `installation_component` left at its default
+    (`False`) for every row here; the override is covered separately
+    above."""
     expected = {
         "OP_INFANTRY": 2.0,
         "OP_ARMORED": 8.0,
@@ -149,9 +139,8 @@ def test_plausible_speed_mps_calibrated_table_matches_the_plan() -> None:
 def test_plausible_speed_mps_default_is_eight_not_the_old_flat_twenty() -> None:
     """The default row (`object_model.DEFAULT_OP_CLASS`, i.e.
     `"OP_GROUPSOMETHING"`, plus any `op_class` the table does not name) is
-    `8.0`, **deliberately not `GATE_GROWTH_RATE_MPS` (20.0)** -- the plan's
-    own words: the old flat value modelled the worst case for everything,
-    which is exactly the behaviour D8 overturns."""
+    `8.0`, **deliberately not `GATE_GROWTH_RATE_MPS` (20.0)**: a flat
+    worst-case value for everything is the behaviour the user rejected."""
     assert plausible_speed_mps("OP_GROUPSOMETHING") == 8.0
     assert plausible_speed_mps("OP_SOMETHING_NOT_IN_ANY_TABLE") == 8.0
     assert plausible_speed_mps("OP_GROUPSOMETHING") != GATE_GROWTH_RATE_MPS
@@ -216,8 +205,8 @@ def test_fold_position_from_two_crossing_looks_triangulates_tighter_than_either(
     """Two looks at the same true position from two different, roughly
     perpendicular bearings must fuse to an estimate whose own uncertainty
     (`radius_m`) is strictly smaller than either look's own -- real
-    triangulation, the plan's central claim about why fusion is covariance
-    fusion and not a running mean."""
+    triangulation, the central claim about why fusion is covariance fusion
+    and not a running mean."""
     uncertainty = PositionUncertainty(sigma_cross_m=50.0, sigma_down_m=500.0)
 
     first = fold_position(
@@ -282,17 +271,14 @@ def test_fold_position_converges_toward_truth_plus_systematic_bias_not_truth() -
 
 def test_fold_position_never_claims_more_precision_than_the_floor() -> None:
     """However many looks are fused, `radius_m()` must never drop below
-    the declared floor -- `plans/relative-distance-grouping/plan.md`
-    Stage 2's revised floor (cross: `SYSTEMATIC_BIAS_FRACTION *
-    sigma_cross_m`, unchanged; down: `rho_view * stable_share() *
-    sigma_down_m`, geometry-dependent). **Rewritten, not merely signature-
-    patched (`BL-B108` escalation item 1)**: the old test cycled `bearing
-    = i % 360` across 200 folds and compared against the flat pre-stage
-    floor (`0.4 * sigma`, both axes) -- with each poll only 1 degree from
-    the last, `rho_view` stays near 1.0 throughout this run, so the actual
-    floor here is the *higher* `stable_share() * sigma_down_m` one, not
-    the old flat fraction; asserting against the old, lower value would
-    pass trivially without exercising the real floor at all."""
+    the declared floor (cross: `SYSTEMATIC_BIAS_FRACTION * sigma_cross_m`;
+    down: `rho_view * stable_share() * sigma_down_m`, geometry-dependent).
+    Cycling `bearing = i % 360` across 200 folds keeps each poll only 1
+    degree from the last, so `rho_view` stays near 1.0 throughout this run
+    and the actual floor here is the *higher* `stable_share() *
+    sigma_down_m` one, not a flat `0.4 * sigma` fraction; asserting against
+    that lower value would pass trivially without exercising the real
+    floor at all."""
     uncertainty = PositionUncertainty(sigma_cross_m=50.0, sigma_down_m=500.0)
     cross_floor = 0.4 * 50.0
     down_floor = stable_share() * 500.0
@@ -319,11 +305,11 @@ def test_fold_position_never_claims_more_precision_than_the_floor() -> None:
 
 def test_bearing_uncertainty_deg_reads_only_the_cross_range_component() -> None:
     """`bearing_uncertainty_deg` is what `optic_policy.look_target_for`
-    (Stage 5) needs: how wide a sweep must be to cover the belief's own
-    *cross-range* uncertainty, not the down-range component. A highly
-    elongated estimate (wide down-range, tight cross-range) observed from
-    directly down its own down-range axis must therefore report a small
-    bearing uncertainty."""
+    needs: how wide a sweep must be to cover the belief's own *cross-range*
+    uncertainty, not the down-range component. A highly elongated estimate
+    (wide down-range, tight cross-range) observed from directly down its
+    own down-range axis must therefore report a small bearing
+    uncertainty."""
     from perception.geometry import GeoPosition
 
     estimate = estimate_from_look(
@@ -364,11 +350,10 @@ def test_bearing_uncertainty_deg_at_zero_range_is_zero() -> None:
 
 
 def test_range_uncertainty_m_reads_only_the_down_range_component() -> None:
-    """`range_uncertainty_m` (`plans/watch-reporting/plan.md` Decision
-    5a-i) is `bearing_uncertainty_deg`'s exact mirror: a highly elongated
-    estimate (wide down-range, tight cross-range) observed from directly
-    down its own down-range axis must report a *large* range uncertainty --
-    the opposite of the cross-range test above."""
+    """`range_uncertainty_m` is `bearing_uncertainty_deg`'s exact mirror: a
+    highly elongated estimate (wide down-range, tight cross-range) observed
+    from directly down its own down-range axis must report a *large* range
+    uncertainty -- the opposite of the cross-range test above."""
     from perception.geometry import GeoPosition
 
     estimate = estimate_from_look(
@@ -423,7 +408,7 @@ def test_radius_m_is_sqrt_of_trace() -> None:
     assert estimate.radius_m() == pytest.approx(math.sqrt(30.0**2 + 40.0**2))
 
 
-# --- position-belief runaway (plans/position-belief-runaway/debug.md) -----
+# --- position-belief runaway -----------------------------------------------
 
 
 def test_fold_position_near_parallel_disagreeing_looks_holds_prior_not_runaway() -> (
@@ -505,21 +490,17 @@ def test_fold_position_perpendicular_looks_still_triangulate_unchanged() -> None
 
 
 def test_fold_position_repeated_identical_look_does_not_keep_tightening() -> None:
-    """**Rewritten, not merely signature-patched (`BL-B108` escalation
-    item 1) -- this test used to be named `..._still_tightens` and assert
-    the opposite of what follows.** Pre-`BL-B108`, every look's down-range
-    error was redrawn independently, so fusing the *same* look repeatedly
-    was ordinary repeated-measurement averaging and kept tightening. Under
-    the correlated model, a look from the *same* bearing and range through
-    the *same* optic is **maximally correlated** with the anchor
+    """Under the correlated model, a look from the *same* bearing and range
+    through the *same* optic is **maximally correlated** with the anchor
     (`rho_view == rho_near == 1.0`) -- physically, restating the identical
     sighting again gives no new information about the stable part of the
     error, which is most of it (module docstring of `perception.
     estimation`: `s`, the `Z_view` share, dominates at the defaults). So
-    the estimate must **not** keep shrinking fold after fold the way it
-    did before this plan -- it settles near the single-look radius, not
-    below it, which is exactly `test_fold_position_never_claims_more_
-    precision_than_the_floor`'s revised floor in miniature."""
+    the estimate must **not** keep shrinking fold after fold the way
+    independent repeated-measurement averaging would -- it settles near the
+    single-look radius, not below it, which is exactly
+    `test_fold_position_never_claims_more_precision_than_the_floor`'s floor
+    in miniature."""
     uncertainty = PositionUncertainty(sigma_cross_m=60.0, sigma_down_m=800.0)
 
     single_look_radius = estimate_from_look(
@@ -589,27 +570,25 @@ def test_fold_position_moderate_near_parallel_residual_still_fuses() -> None:
 
 
 def test_hold_recovery_time_is_bounded_independent_of_poll_interval() -> None:
-    """`plans/position-belief-runaway/security-review.md`, 2026-09-25: the
-    ill-conditioning guard's hold branch used to reset `as_of_sim` to the
-    current poll's `t_sim` on every hold, so the *next* poll's elapsed-time
-    inflation was computed against that reset timestamp rather than the
-    time since real evidence last changed the estimate. Under continuous
-    polling that composes `(GATE_GROWTH_RATE_MPS * dt) ** 2` once per poll
+    """The ill-conditioning guard's hold branch must not reset `as_of_sim`
+    to the current poll's `t_sim` on every hold: the *next* poll's
+    elapsed-time inflation must be computed against the time since real
+    evidence last changed the estimate. Resetting it under continuous
+    polling composes `(GATE_GROWTH_RATE_MPS * dt) ** 2` once per poll
     instead of `(rate * T) ** 2` once per `T`-second gap -- summing `n`
     squared pieces of a fixed budget is always less than squaring the whole
-    budget -- so recovery time scaled as roughly `1 / poll_interval_s` and
-    grew without bound as poll rate increased: measured (pre-fix, direct
-    execution) ~47s at `body._DEFAULT_POLL_INTERVAL_S = 1.0`, ~934s at
-    0.05s, against the single-gap ~20s the merged review's approval rested
-    on. This test fails against that code: it reproduces the same
-    near-parallel disagreeing-looks scenario `test_fold_position_near_
-    parallel_disagreeing_looks_holds_prior_not_runaway` pins, but polls it
+    budget -- so recovery time scales as roughly `1 / poll_interval_s` and
+    grows without bound as poll rate increases (measured ~47s at
+    `body._DEFAULT_POLL_INTERVAL_S = 1.0`, ~934s at 0.05s, against a
+    single-gap ~20s). This test reproduces the same near-parallel
+    disagreeing-looks scenario `test_fold_position_near_parallel_
+    disagreeing_looks_holds_prior_not_runaway` pins, but polls it
     continuously (chaining each hold's own output into the next poll's
     prior, exactly what `Contact.record` does) at two very different poll
     intervals, and asserts recovery time is bounded by one shared ceiling
     regardless -- the direct expression of "must not scale with poll
-    interval." Fixed, both recover in ~7s, close to each other and well
-    under the ceiling; pre-fix numbers above are far outside it."""
+    interval." Both recover in ~7s, close to each other and well under the
+    ceiling."""
     uncertainty = PositionUncertainty(sigma_cross_m=60.0, sigma_down_m=800.0)
 
     def recovery_time(poll_interval_s: float, max_polls: int) -> float:
@@ -737,16 +716,14 @@ def test_clamp_to_detection_envelope_founding_look_passes_through_unchanged() ->
 
 
 def test_clamp_fold_displacement_holds_prior_on_nan_mean() -> None:
-    """Security finding, `plans/bounded-fold-displacement/security-review.md`:
-    without an explicit finiteness guard, a NaN `fused.x` falls into the
+    """Without an explicit finiteness guard, a NaN `fused.x` falls into the
     ordinary clamp branch (`displacement_m <= max_displacement_m` is
     `False` for NaN, so is `displacement_m > 0.0`, giving `scale = 0.0`)
     and `dx * scale == NaN * 0.0 == NaN` writes NaN into the adopted mean
-    permanently. The guard must hold `prior`'s mean/covariance -- but,
-    per the module's "Hold-recovery timing" invariant, must still bump
+    permanently. The guard must hold `prior`'s mean/covariance -- but, per
+    the module's "Hold-recovery timing" invariant, must still bump
     `as_of_sim` to the current poll's `fused.as_of_sim` rather than
-    returning `prior` by bare identity (review follow-up round,
-    `plans/bounded-fold-displacement/review.md`)."""
+    returning `prior` by bare identity."""
     covariance = covariance_from_uncertainty(
         PositionUncertainty(sigma_cross_m=60.0, sigma_down_m=800.0), 0.0
     )
@@ -824,19 +801,17 @@ def test_fusion_sanity_sigma_is_positive_and_generous() -> None:
 def test_fold_position_repeated_identical_look_is_exact_at_floor_triggering_sigma() -> (
     None
 ):
-    """`plans/position-belief-runaway/debug.md`'s 2026-09-25 addendum: with
-    the old absolute `_MIN_DETERMINANT = 1e-9` floor, this exact sigma pair
-    -- `look_sigma_m(3000.0, UNAIDED_OPTIC)`, an entirely ordinary 3km naked-eye look,
-    and the same pair `test_optic_policy.py`'s own ten-fold calibration
-    test uses -- pushed every `info_sum.inverse()` call below the floor
-    from the very first fold, corrupting the fused *mean*: a repeated,
-    *identical* look at (3000, 0), which must stay exactly put and only
-    tighten, instead wandered 3000 -> 1853.5 -> 2125.3 -> 2293.7 -> 2408.6
+    """With an absolute `_MIN_DETERMINANT = 1e-9` floor, this exact sigma
+    pair -- `look_sigma_m(3000.0, UNAIDED_OPTIC)`, an entirely ordinary 3km
+    naked-eye look, and the same pair `test_optic_policy.py`'s own ten-fold
+    calibration test uses -- pushes every `info_sum.inverse()` call below
+    the floor from the very first fold, corrupting the fused *mean*: a
+    repeated, *identical* look at (3000, 0), which must stay exactly put
+    and only tighten, wanders 3000 -> 1853.5 -> 2125.3 -> 2293.7 -> 2408.6
     -> 2492.0 across five folds. The strong, readable invariant this pins:
     fusing the same look with itself must never move the mean at all, not
-    just "eventually reconverge." Fails against the pre-fix absolute
-    floor; passes now that the floor is relative to each matrix's own
-    trace."""
+    just "eventually reconverge." The floor is relative to each matrix's
+    own trace."""
     uncertainty = PositionUncertainty(sigma_cross_m=157.08, sigma_down_m=510.0)
 
     estimate = None
@@ -896,13 +871,12 @@ def test_fold_position_moderate_near_parallel_residual_still_fuses_at_floor_trig
     assert (fused.x, fused.z) != (prior.x, prior.z)
 
 
-# --- BL-B110 Stage 0a: a new look never leaves the belief less certain
-# than just before it (Decision 7, ANSWERED (a)). `_apply_floor`'s floor is
-# now additionally capped at the prior's own elapsed-motion-inflated
-# covariance -- see that function's own docstring. All four tests below
-# hold ownship fixed at the origin and the group fixed at (3000, 0) (bearing
-# 0 the whole time), so every look shares one geometry and `kappa_view`
-# stays at or near 1.0 throughout -- the case the plan measured.
+# --- A new look never leaves the belief less certain than just before it
+# (user's choice). `_apply_floor`'s floor is additionally capped at the
+# prior's own elapsed-motion-inflated covariance -- see that function's own
+# docstring. All four tests below hold ownship fixed at the origin and the
+# group fixed at (3000, 0) (bearing 0 the whole time), so every look shares
+# one geometry and `kappa_view` stays at or near 1.0 throughout.
 
 
 def _optic_uncertainty(range_m: float, optic: object) -> PositionUncertainty:
@@ -921,9 +895,9 @@ def test_stage0a_growth_zero_binocular_fix_never_loosens_under_later_naked_fuses
     """A fixed (growth-0, i.e. an installation component) target, fixed by
     binoculars, then re-seen by naked eye six times at 16s spacing: the
     belief's own 1-sigma radius must never rise above the value the
-    binocular fix itself established -- the plan's own measured claim
-    (Stage 0a). `radius_m()` is the exact scalar `_apply_floor` caps
-    (`sqrt(trace)`), not the down-range-only projection."""
+    binocular fix itself established. `radius_m()` is the exact scalar
+    `_apply_floor` caps (`sqrt(trace)`), not the down-range-only
+    projection."""
     binocular_uncertainty = _optic_uncertainty(3000.0, BINOCULAR_OPTIC)
     naked_uncertainty = _optic_uncertainty(3000.0, UNAIDED_OPTIC)
 
@@ -1043,11 +1017,11 @@ def test_stage0a_armour_growth_bounded_by_prior_inflation_and_reaches_naked_grad
 
 
 def test_stage0a_naked_only_dwell_cap_never_binds() -> None:
-    """A naked-only dwell (no prior binocular fix) converges exactly as it
-    did before Stage 0a -- the cap only ever compares against the prior's
-    own trace, and a naked-eye fuse chain's own floor is never looser than
-    its own immediately-preceding step, so the cap never actually binds
-    here. Re-runs `test_fold_position_never_claims_more_precision_than_the_
+    """A naked-only dwell (no prior binocular fix) converges to the plain
+    floor -- the cap only ever compares against the prior's own trace, and
+    a naked-eye fuse chain's own floor is never looser than its own
+    immediately-preceding step, so the cap never actually binds here.
+    Re-runs `test_fold_position_never_claims_more_precision_than_the_
     floor`'s own scenario and must land at the identical floor."""
     uncertainty = PositionUncertainty(sigma_cross_m=50.0, sigma_down_m=500.0)
     cross_floor = 0.4 * 50.0
@@ -1103,17 +1077,15 @@ def _restore_field_salt_for_psd_test() -> None:
 
 
 def test_correlated_innovation_s_stays_psd_over_a_same_optic_ensemble() -> None:
-    """`plans/same-optic-gate-indefinite/debug.md` -- regression for the
-    bug this entry fixes: `correlated_innovation`'s `S = (P_est + P_look)
-    - (C + C^T)` went indefinite (negative determinant) on ~7% of
-    same-optic (`u_u`) gate evaluations, because `c_down` was uncapped
-    for the gate (`for_fusion=False` never capped before this fix).
-    Sweeps an ensemble of same-optic reacquisitions -- the regime the
-    measurement found it in -- over `perception.estimation.
-    perturbed_bearing_range`'s own noise draw (unique `observation_id`
-    per trial, the harness-resampling recipe) and asserts `S` is
-    positive semi-definite (within float tolerance) every time, for both
-    optics in the ladder."""
+    """`correlated_innovation`'s `S = (P_est + P_look) - (C + C^T)` must
+    stay positive semi-definite for same-optic (`u_u`) gate evaluations:
+    with `c_down` uncapped for the gate (`for_fusion=False`) it went
+    indefinite (negative determinant) on ~7% of them. Sweeps an ensemble
+    of same-optic reacquisitions -- the regime where that was measured --
+    over `perception.estimation.perturbed_bearing_range`'s own noise draw
+    (unique `observation_id` per trial, the harness-resampling recipe) and
+    asserts `S` is positive semi-definite (within float tolerance) every
+    time, for both optics in the ladder."""
     try:
         for optic in (UNAIDED_OPTIC, BINOCULAR_OPTIC):
             for range_m in (1000.0, 2000.0, 3000.0, 4500.0):

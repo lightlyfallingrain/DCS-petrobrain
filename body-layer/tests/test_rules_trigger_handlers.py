@@ -1,6 +1,6 @@
 """`when.trigger`, `effector.sequence`/`effector.execute` and `param.*`
-through the real sandbox -- `plans/lua-trigger-rules/plan.md` Stage 2.
-Synthetic rule files in `tmp_path`; `config/rules/` is not read."""
+through the real sandbox. Synthetic rule files in `tmp_path`;
+`config/rules/` is not read."""
 
 from __future__ import annotations
 
@@ -383,8 +383,8 @@ def test_param_with_an_argument_is_an_error(tmp_path: Path) -> None:
 
 
 def test_speech_rule_table_commits_only_when_the_rule_succeeds(tmp_path: Path) -> None:
-    # Same buffer-then-commit path as `effector.write` (Stage 3d re-review
-    # Fix 4): a speech rule that errors after `execute` queues nothing.
+    # Same buffer-then-commit path as `effector.write`: a speech rule that
+    # errors after `execute` queues nothing.
     for name, text in {
         "a.lua": (
             'when.speech("good", "good", "always", function(s)\n'

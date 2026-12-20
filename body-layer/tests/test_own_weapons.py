@@ -1,12 +1,11 @@
-"""Tests for `perception.own_weapons.OwnWeaponTracker` -- `[[BL-B67]]`
-Stage 5, `plans/bl-b67-atgm-run/plan.md`. Synthetic `GET /firing/latest`
-dicts only, no aircraft-layer, mirroring `test_atgm_run.py`'s own
-table-driven-against-synthetic-inputs posture. Per the plan's own test
-list: a new guided `seq` gives a launch; `exists=0` gives a failed
-launch; an unguided `seq` gives nothing; a baseline `seq` gives nothing;
-a gone report on the tracked `seq` gives `missile_gone`; a gone report
-on an older `seq` gives nothing; a stale snapshot gives
-`own_feed_fresh=False`, never an impact."""
+"""Tests for `perception.own_weapons.OwnWeaponTracker` (`[[BL-B67]]`).
+Synthetic `GET /firing/latest` dicts only, no aircraft-layer, mirroring
+`test_atgm_run.py`'s own table-driven-against-synthetic-inputs posture: a
+new guided `seq` gives a launch; `exists=0` gives a failed launch; an
+unguided `seq` gives nothing; a baseline `seq` gives nothing; a gone report
+on the tracked `seq` gives `missile_gone`; a gone report on an older `seq`
+gives nothing; a stale snapshot gives `own_feed_fresh=False`, never an
+impact."""
 
 from __future__ import annotations
 

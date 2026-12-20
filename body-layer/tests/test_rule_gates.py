@@ -1,9 +1,8 @@
-"""`rules.gates` -- the category dispatch gates themselves (`plans/
-speech-rules/plan.md` D16, Stage 3b; split into per-parameter categories
-in Stage 4, review-stage3b.md Required Fix 1). Ordinary Python logic, no
-Lua involved: `CrewConsole`'s own wiring (`_handle_rule`/`drain_pending_rule_
-dispatch`) is tested in `test_crew_console_rules.py` and the real-shipped-
-rule integration is in `test_rules_flight_actions.py`."""
+"""`rules.gates` -- the per-parameter category dispatch gates themselves.
+Ordinary Python logic, no Lua involved: `CrewConsole`'s own wiring
+(`_handle_rule`/`drain_pending_rule_dispatch`) is tested in
+`test_crew_console_rules.py` and the real-shipped-rule integration is in
+`test_rules_flight_actions.py`."""
 
 from __future__ import annotations
 
@@ -114,13 +113,12 @@ def test_flight_control_any_holds_only_while_nothing_is_known() -> None:
 
 
 def test_flight_control_is_unable_not_ready_while_commands_not_ready() -> None:
-    """BL-16 fail-loud (2026-11-20, `docs/acceptance/
-    2026-11-20-sortie-feedback.md`) -- `commands_ready=False` (body-
-    layer's own process-start reset still unconfirmed) answers `unable,
-    not ready` immediately rather than being accepted and held forever
-    with no feedback. Checked after `has_controls`, so this only ever
-    fires for a mid-flight body-layer restart against an already-flying
-    AI wheel -- the live-sortie case this closes."""
+    """Fail-loud (`docs/acceptance/2026-11-20-sortie-feedback.md`) --
+    `commands_ready=False` (body-layer's own process-start reset still
+    unconfirmed) answers `unable, not ready` immediately rather than being
+    accepted and held forever with no feedback. Checked after
+    `has_controls`, so this only ever fires for a mid-flight body-layer
+    restart against an already-flying AI wheel."""
     outcome = check_gate(
         "flight_control",
         replace(_BASE_STATE, has_controls=True, commands_ready=False),
@@ -158,12 +156,11 @@ def test_flight_control_heading_is_unable_not_ready_while_commands_not_ready() -
 
 
 def test_flight_handover_is_unchanged_by_commands_ready() -> None:
-    """Decision (BL-16 fail-loud, 2026-11-20): the handover category is
-    deliberately left ungated. "You have controls" already resolves to
-    "Unable, not ready." on its own within `HANDOVER_ACK_TIMEOUT_S` if
-    the wire `take` never lands (`belief.flight_control`'s own ack-
-    timeout), and "I have controls" must never be refused -- it is the
-    always-acts recovery phrase (Decision 13)."""
+    """The handover category is deliberately left ungated. "You have
+    controls" already resolves to "Unable, not ready." on its own within
+    `HANDOVER_ACK_TIMEOUT_S` if the wire `take` never lands
+    (`belief.flight_control`'s own ack-timeout), and "I have controls"
+    must never be refused -- it is the always-acts recovery phrase."""
     outcome = check_gate("flight_handover", replace(_BASE_STATE, commands_ready=False))
     assert outcome.verdict == "pass"
 
@@ -176,9 +173,9 @@ def test_an_unregistered_category_degrades_to_unable_no_such_command() -> None:
 
 
 def test_registry_has_exactly_the_categories_this_batch_declares() -> None:
-    """A closed registry -- a later stage adds an entry here deliberately,
-    never by accident. BL-16 mode 1 Stage M1 (Decision 22) adds
-    `flight_handover`, the two handover rules' own category."""
+    """A closed registry -- a new entry is added here deliberately, never
+    by accident. `flight_handover` is the two handover rules' own
+    category."""
     assert set(GATE_REGISTRY) == {
         "always",
         "flight_control",

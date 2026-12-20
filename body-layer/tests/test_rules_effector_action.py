@@ -1,7 +1,6 @@
-"""The whole `[[BL-17]]` D20 chain, end to end, through the real sandbox
-(`plans/speech-rules/plan.md` Stage 3d's own test item 4's last
-sentence): a Lua call to `effector.write` -> the validated `rules.
-actions` wrapper -> `ActionContext.request_effector_write`'s closure ->
+"""The whole `[[BL-17]]` effector-write chain, end to end, through the real
+sandbox: a Lua call to `effector.write` -> the validated `rules.actions`
+wrapper -> `ActionContext.request_effector_write`'s closure ->
 `belief.effector_engine.request_write` -> an `EffectorRunState.ad_hoc_
 runs` entry -> `advance` -> `EffectorRunState.spoken` -> `CrewConsole.
 drain_effector_speech`. No sequence file, no shipped rule, no real
@@ -72,8 +71,8 @@ def test_effector_write_rule_runs_end_to_end_through_the_real_sandbox(
 
     # `body.py`'s own closure shape, but against a plain local variable
     # rather than a `ConsolePerceptionRunner`'s field -- the whole point
-    # of injecting the closure (D4/D5) is that `rules.actions`/`rules.
-    # engine` never need to know what holds the real state.
+    # of injecting the closure is that `rules.actions`/`rules.engine`
+    # never need to know what holds the real state.
     engine_state = EffectorRunState()
 
     def request_effector_write(
@@ -94,7 +93,7 @@ def test_effector_write_rule_runs_end_to_end_through_the_real_sandbox(
     assert rule_set.failures == ()
 
     # 1. The Lua call -> the validated action -> the ad hoc run is
-    # enqueued. Silent on dispatch (D20's own "queued" convention).
+    # enqueued. Silent on dispatch (the "queued" convention).
     outcome = run_rule(rule_set, "probe_observ_on", None, sandbox)
     assert outcome.lines == []
     assert outcome.error is False
@@ -175,8 +174,8 @@ def test_effector_write_rule_illegal_value_never_reaches_the_engine(
 
 
 def test_effector_write_says_is_optional(tmp_path: Path) -> None:
-    """Lua may omit the trailing `says` argument entirely (D20: it is
-    optional, free-text) -- the action still validates and enqueues."""
+    """Lua may omit the trailing `says` argument entirely (it is optional,
+    free-text) -- the action still validates and enqueues."""
     (tmp_path / "r.lua").write_text(
         'when.speech("probe_no_says", "x", "always", function(s)\n'
         '  effector.write("observ", "on")\n'
@@ -234,16 +233,15 @@ def test_effector_write_says_explicit_nil_is_also_optional(tmp_path: Path) -> No
 def test_effector_write_queued_from_background_thread_is_applied_on_next_poll_drain(
     tmp_path: Path,
 ) -> None:
-    """Stage 3d review fix 1 (`plans/speech-rules/review-stage3d.md`
-    Required Fix 1) -- `body.py`'s real closure only validates and
-    appends a `PendingEffectorWrite` to `CrewConsole.pending_effector_
-    writes`; it never touches an `EffectorRunState` itself. Dispatching
-    the rule from a background thread (standing in for the REPL thread
-    `handle_command` is also reachable from, concurrently with the poll
-    thread's own voice dispatch) proves the enqueue step cannot race the
-    poll thread's `EffectorRunState` reads/writes, because it never
-    reaches one -- only the simulated poll-loop drain below, run on
-    *this* thread, ever calls `request_write`."""
+    """`body.py`'s real closure only validates and appends a
+    `PendingEffectorWrite` to `CrewConsole.pending_effector_writes`; it
+    never touches an `EffectorRunState` itself. Dispatching the rule from a
+    background thread (standing in for the REPL thread `handle_command` is
+    also reachable from, concurrently with the poll thread's own voice
+    dispatch) proves the enqueue step cannot race the poll thread's
+    `EffectorRunState` reads/writes, because it never reaches one -- only
+    the simulated poll-loop drain below, run on *this* thread, ever calls
+    `request_write`."""
     (tmp_path / "r.lua").write_text(
         'when.speech("probe_observ_on", "x", "always", function(s)\n'
         '  effector.write("observ", "on", "Observ on.")\n'
@@ -304,10 +302,10 @@ def test_effector_write_queued_from_background_thread_is_applied_on_next_poll_dr
 def test_a_write_that_never_gets_a_readback_is_silently_retried(
     tmp_path: Path,
 ) -> None:
-    """D20/U24's own inherited posture, exercised end to end: a write
-    that keeps failing (here, `write_cockpit_switch` always raising)
-    never speaks and is retried indefinitely -- never "Action file
-    error.", since the dispatch itself already returned cleanly."""
+    """Inherited posture, exercised end to end: a write that keeps failing
+    (here, `write_cockpit_switch` always raising) never speaks and is
+    retried indefinitely -- never "Action file error.", since the dispatch
+    itself already returned cleanly."""
     (tmp_path / "r.lua").write_text(
         'when.speech("probe_observ_on", "x", "always", function(s)\n'
         '  effector.write("observ", "on", "Observ on.")\n'
@@ -347,19 +345,18 @@ def test_a_write_that_never_gets_a_readback_is_silently_retried(
 def test_a_write_then_a_later_error_in_the_same_dispatch_is_rolled_back(
     tmp_path: Path,
 ) -> None:
-    """Stage 3d re-review Required Fix 4 (`plans/speech-rules/
-    review-stage3d.md`), test (1), the basic case: a rule that calls
-    `effector.write` and then raises later in the *same* dispatch must
-    never have that write reach `pending_effector_writes` at all -- the
-    switch must never move, and no confirmation must ever be spoken, for
-    an action whose own dispatch just reported "Action file error."
-    Round 2 (buffer-then-commit) makes this a non-event rather than a
-    rollback: the write sits in `_dispatch_rule`'s own thread-local
-    buffer the whole time and the buffer is simply discarded on error,
-    so the shared list this test checks was never touched in the first
-    place. Dispatched through the real `handle_command`/`_dispatch_rule`
-    path, not `run_rule` directly, since the gate/category/buffer
-    plumbing this is testing only exists on that path."""
+    """A rule that calls `effector.write` and then raises later in the
+    *same* dispatch must never have that write reach
+    `pending_effector_writes` at all -- the switch must never move, and no
+    confirmation must ever be spoken, for an action whose own dispatch
+    just reported "Action file error." Buffer-then-commit makes this a
+    non-event rather than a rollback: the write sits in `_dispatch_rule`'s
+    own thread-local buffer the whole time and the buffer is simply
+    discarded on error, so the shared list this test checks was never
+    touched in the first place. Dispatched through the real
+    `handle_command`/`_dispatch_rule` path, not `run_rule` directly, since
+    the gate/category/buffer plumbing this is testing only exists on that
+    path."""
     (tmp_path / "r.lua").write_text(
         'when.speech("probe_write_then_error", "x", "always", function(s)\n'
         '  effector.write("observ", "on", "Observ on.")\n'
@@ -398,20 +395,14 @@ def test_a_write_then_a_later_error_in_the_same_dispatch_is_rolled_back(
 def test_concurrent_dispatches_do_not_lose_each_others_queued_writes(
     tmp_path: Path,
 ) -> None:
-    """Stage 3d re-review Required Fix 4, round 2, test (2): two
-    dispatches running concurrently on independent threads must not
+    """Two dispatches running concurrently on independent threads must not
     interfere with each other's writes, in either direction -- rule A's
     own write must stay invisible to the shared list while A is still
-    open (nothing for a concurrent drain to see), and rule B's own
-    write, committed while A is still paused, must survive untouched
-    once A later errors and discards its own buffer. Round 1's version
-    of this test asserted both entries were visible on the shared list
-    *while A was still open* (the point being that a length-based
-    truncate would wrongly discard B's entry too); round 2's buffer-
-    then-commit shape makes that assertion false for a different, better
-    reason -- A's own write was never on the shared list to begin with,
-    so there is nothing for any truncate, length-based or otherwise, to
-    get wrong.
+    open (nothing for a concurrent drain to see), and rule B's own write,
+    committed while A is still paused, must survive untouched once A later
+    errors and discards its own buffer. A's own write is never on the
+    shared list to begin with, so there is nothing for any truncate,
+    length-based or otherwise, to get wrong.
 
     Uses two independent `RuleSandbox`es (two separate `LuaRuntime`s),
     one per dispatch, rather than sharing one sandbox between the two
@@ -520,22 +511,19 @@ def test_concurrent_dispatches_do_not_lose_each_others_queued_writes(
 def test_poll_thread_drain_during_an_open_dispatch_window_gets_nothing_from_it(
     tmp_path: Path,
 ) -> None:
-    """The new finding from the Stage 3d re-review's "Re-review (Fix 4)"
-    section: round 1's identity-stamped rollback could be defeated by
-    the poll thread's own unconditional per-poll drain (`body.py`'s
+    """The poll thread's own unconditional per-poll drain (`body.py`'s
     `pending_writes, crew_console.pending_effector_writes = crew_console.
-    pending_effector_writes, []`) landing *inside* an open dispatch's
-    window -- after its own `effector.write` call, before its own
-    error -- because that drain read the shared list before the
-    rollback ever ran to remove the entry. Reproduces that exact
-    interleaving against the real `_dispatch_rule`/`handle_command`
-    path, with the drain run from the test itself (standing in for the
-    poll thread) while the REPL-style dispatch is still paused mid-
-    handler, then lets the dispatch error -- and asserts the drain saw
-    *nothing* (not just that `pending_effector_writes` ends up empty,
-    which would also be true if the entry had been drained away and
-    then fed into a real `EffectorRunState`, the actual bug this guards
-    against)."""
+    pending_effector_writes, []`) can land *inside* an open dispatch's
+    window -- after its own `effector.write` call, before its own error.
+    An after-the-fact rollback would lose that race, because the drain
+    reads the shared list first. Reproduces that exact interleaving
+    against the real `_dispatch_rule`/`handle_command` path, with the
+    drain run from the test itself (standing in for the poll thread) while
+    the REPL-style dispatch is still paused mid-handler, then lets the
+    dispatch error -- and asserts the drain saw *nothing* (not just that
+    `pending_effector_writes` ends up empty, which would also be true if
+    the entry had been drained away and then fed into a real
+    `EffectorRunState`, the actual hazard this guards against)."""
     (tmp_path / "r.lua").write_text(
         'when.speech("probe_write_then_error", "x", "always", function(s)\n'
         '  effector.write("observ", "on", "Observ on.")\n'
@@ -660,8 +648,8 @@ def test_a_successful_dispatchs_write_commits_to_the_shared_list(
 
 
 def test_a_write_before_a_failed_action_still_commits(tmp_path: Path) -> None:
-    """User, 2026-11-18: a failed action ends the handler with "unable",
-    and nothing it already did is undone. `run_rule` reports that as a
+    """User's rule: a failed action ends the handler with "unable", and
+    nothing it already did is undone. `run_rule` reports that as a
     non-error outcome, so `_dispatch_rule` commits the buffered write
     rather than discarding it as it does on a Lua error (the test above
     this one's error twin). Pins that two-file interaction through the
@@ -755,10 +743,10 @@ def test_queue_effector_write_buffers_inside_a_dispatch_and_appends_directly_out
 def test_pending_effector_write_is_constructed_in_exactly_one_place_in_crew_console_py() -> (
     None
 ):
-    """`queue_effector_write` is the plan's named single construction
-    site for a live `PendingEffectorWrite` -- grepped, not counted by
-    eye, mirroring `test_mission_memory_store.py`'s own `test_entry_is_
-    constructed_in_exactly_one_place_in_store_py`."""
+    """`queue_effector_write` is the single construction site for a live
+    `PendingEffectorWrite` -- grepped, not counted by eye, mirroring
+    `test_mission_memory_store.py`'s own `test_entry_is_constructed_in_
+    exactly_one_place_in_store_py`."""
     text = (_SRC / "belief" / "crew_console.py").read_text(encoding="utf-8")
     hits = re.findall(r"\bPendingEffectorWrite\(", text)
     assert len(hits) == 1, (
@@ -770,11 +758,10 @@ def test_pending_effector_write_is_constructed_in_exactly_one_place_in_crew_cons
 def test_body_py_never_constructs_pending_effector_write_directly() -> None:
     """`body.py`'s real `_request_effector_write` closure must call
     `crew_console.queue_effector_write(...)`, never build a
-    `PendingEffectorWrite` by hand -- the exact gap this follow-up
-    closes (the closure originally appended one with no `dispatch_
-    token`, so the rollback had nothing to find in production).
-    Checked against the live module's own source file, not a copy, so a
-    future edit cannot silently reintroduce this without failing here."""
+    `PendingEffectorWrite` by hand -- a hand-built entry would bypass the
+    per-dispatch buffering in production. Checked against the live
+    module's own source file, not a copy, so a future edit cannot silently
+    reintroduce this without failing here."""
     text = Path(body_module.__file__).read_text(encoding="utf-8")
     assert "PendingEffectorWrite(" not in text, (
         "body.py constructs PendingEffectorWrite() directly -- it should "
