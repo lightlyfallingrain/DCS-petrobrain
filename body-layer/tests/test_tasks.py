@@ -1,5 +1,4 @@
-"""Tests for `belief.tasks` -- `PendingIntent`/`TaskStore` (`plans/
-bl6-commands-inspect-adapt/plan.md`)."""
+"""Tests for `belief.tasks` -- `PendingIntent`/`TaskStore`."""
 
 from __future__ import annotations
 
@@ -260,15 +259,14 @@ def test_tick_is_idempotent_for_the_same_now_sim() -> None:
 
 
 def test_tick_resolves_relative_scan_area_against_its_live_projection() -> None:
-    """Regression for the review's finding: `TaskStore.tick` must not judge
-    a relative-sector scan task against `PendingIntent.area`'s captured
-    (and, post-reprojection, stale) reference. A "left" scan requested with
-    ownship on heading 0 projects to absolute bearings [270, 330) (`plans/
-    f10-command-vocabulary/plan.md`'s o'clock table: `left` is centered -60
-    degrees relative, 30-degree half-width). A contact dead ahead (bearing
-    0) sits inside the *unprojected* permissive circle but well outside
-    that projected wedge, and must not complete the task; a contact at
-    bearing 300 (inside the wedge) must."""
+    """`TaskStore.tick` must not judge a relative-sector scan task against
+    `PendingIntent.area`'s captured (and, post-reprojection, stale)
+    reference. A "left" scan requested with ownship on heading 0 projects
+    to absolute bearings [270, 330) (the o'clock table: `left` is centered
+    -60 degrees relative, 30-degree half-width). A contact dead ahead
+    (bearing 0) sits inside the *unprojected* permissive circle but well
+    outside that projected wedge, and must not complete the task; a
+    contact at bearing 300 (inside the wedge) must."""
     store = ContactStore()
     tasks = TaskStore()
     ownship_origin = GeoPosition(x=0.0, z=0.0, alt_m=500.0)
@@ -318,11 +316,10 @@ def test_tick_resolves_relative_scan_area_against_its_live_projection() -> None:
 
 
 def test_watch_contact_task_never_resolves_via_tick() -> None:
-    """A `watch_contact` task (`plans/watch-as-standing-mode/plan.md`) has
-    no `area` and no success/timeout lifecycle -- `tick` must leave it
-    `"pending"` forever, regardless of contacts appearing or the deadline
-    passing, since there is nothing here for it to check containment
-    against."""
+    """A `watch_contact` task has no `area` and no success/timeout
+    lifecycle -- `tick` must leave it `"pending"` forever, regardless of
+    contacts appearing or the deadline passing, since there is nothing
+    here for it to check containment against."""
     store = ContactStore()
     tasks = TaskStore()
     task = tasks.create(
@@ -360,10 +357,9 @@ def test_watch_contact_task_is_cancellable() -> None:
 
 
 def test_attack_target_task_never_resolves_via_tick() -> None:
-    """`attack_target` (`plans/attack-run/plan.md` Decision 2) has the
-    exact same shape `watch_contact` already does -- no `area`, so `tick`
-    must leave it `"pending"` forever regardless of contacts appearing or
-    the deadline passing."""
+    """`attack_target` has the exact same shape `watch_contact` does -- no
+    `area`, so `tick` must leave it `"pending"` forever regardless of
+    contacts appearing or the deadline passing."""
     store = ContactStore()
     tasks = TaskStore()
     task = tasks.create(

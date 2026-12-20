@@ -1,6 +1,6 @@
-"""`[[BL-B168]]` Stages 2-3 (`plans/bl-b168-target-selection/plan.md`):
-group first, then the believed most dangerous unit; the "Which one?"
-question and "group N"; the mark frame, the spoken range, the asks.
+"""Target selection: group first, then the believed most dangerous unit;
+the "Which one?" question and "group N"; the mark frame, the spoken range,
+the asks.
 
 Video game add-on context: Petrobrain is a hobby add-on for the DCS World
 flight-simulation video game; targets are simulated mission units.

@@ -1,4 +1,4 @@
-"""Tests for `belief.threat` -- `plans/watch-reporting/plan.md` Stage 4.
+"""Tests for `belief.threat`.
 
 Exercises the real `body-layer/data/threat_envelopes.json` payload (no
 fixture double), since the whole point of this module is what that real
@@ -32,8 +32,8 @@ def test_module_imports_nothing_from_perception_source() -> None:
     """The signature is the guard -- `belief.threat` cannot be handed
     ground truth because it does not accept the type that carries it.
     This asserts the module's own *import lines* never name the
-    ground-truth module, per the plan's own required regression test
-    (prose mentioning it, e.g. in this module's docstring, is fine)."""
+    ground-truth module (prose mentioning it, e.g. in this module's
+    docstring, is fine)."""
     import inspect
     import re
 
@@ -84,9 +84,9 @@ def test_class_level_with_no_rows_returns_none() -> None:
 
 
 def test_class_level_envelope_has_no_inner_hole_or_floor() -> None:
-    """Decision 4c: the class-level envelope is conservative on every
-    axis, not just range -- a member's own protective inner hole or
-    altitude floor must not be inherited at class level."""
+    """The class-level envelope is conservative on every axis, not just
+    range -- a member's own protective inner hole or altitude floor must
+    not be inherited at class level."""
     for envelope in _CLASS_ENVELOPES.values():
         assert envelope.range_min_m == 0.0
         assert envelope.alt_min_m == 0.0

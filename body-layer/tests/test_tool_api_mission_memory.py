@@ -1,8 +1,8 @@
 """`belief.tool_api.get_contact_history_with_memory` -- the `get_contact_
-history` fold, Stage 5 (`plans/bl8-mission-memory/plan.md` Decision 5).
-Reuses `test_tools.py`'s own `_store_with_one_contact`/`_observation`
-construction route for the belief-side half, since that is the real
-`get_contact_history` behaviour this fold must not disturb."""
+history` fold with mission memory. Reuses `test_tools.py`'s own
+`_store_with_one_contact`/`_observation` construction route for the
+belief-side half, since that is the real `get_contact_history` behaviour
+this fold must not disturb."""
 
 from __future__ import annotations
 
