@@ -73,7 +73,6 @@
 - [[BL-B165]] — "Hostile" spoken for a unit firing at friendlies; "tracking us"
 - [[BL-B167]] — "Set mark, bearing …, distance …" from own position
 - [[BL-B170]] — "look <where>" said while the gyros are still aligning sweeps blind
-- [[BL-B172]] — "Scan / target / engage boresight": the pilot points Petrovich with the nose
 - [[BL-B173]] — One ordered voice-command pipeline for every command, ending in a brain template pick
 - [[BL-B175]] — Whisper vocabulary that keeps fitting: channel profiles, tiers, a targeted second pass, measured from flights
 - [[BL-B158]] — "Say again": know which message the pilot heard in full
@@ -104,12 +103,4 @@
 [[BL-B97]], [[BL-B98]], [[BL-B99]], [[BL-B100]], [[BL-B101]], [[BL-B102]], [[BL-B104]], [[BL-B106]], [[BL-B108]], [[BL-B110]], [[BL-B111]], [[BL-B112]]
 [[BL-B117]], [[BL-B118]], [[BL-B119]], [[BL-B123]], [[BL-B124]], [[BL-B129]], [[BL-B130]], [[BL-B133]], [[BL-B137]], [[BL-B141]], [[BL-B142]], [[BL-B143]]
 [[BL-B145]], [[BL-B146]], [[BL-B147]], [[BL-B148]], [[BL-B153]], [[BL-B154]], [[BL-B166]], [[BL-B168]], [[BL-B171]], [[BL-B174]], [[BL-B156]], [[BL-B157]]
-[[BL-B161]]
-## Current scope
-
-The pilot points with the nose. The HUD field filters believed contacts.
-BL-B168 ranks the candidates within it. Angular distance from the nose
-does not determine priority.
-
-See the [accepted decisions](../../plans/bl-b172-boresight/plan.md)
-and [optional flight card](../../docs/acceptance/2026-12-18-bl-b172-boresight-card.md).
+[[BL-B161]], [[BL-B172]]

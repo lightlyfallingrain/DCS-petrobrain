@@ -39,8 +39,8 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-17. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
-  <p><span class="badge">new</span> <b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”.</p>
+  <p>Every deterministic voice command on <code>experiment/codex</code>, updated 2026-12-20. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
+  <p><b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”.</p>
 </header>
 
 <div class="legend">
@@ -86,6 +86,7 @@ flowchart LR
   <p class="note">Points Petrovich's search; every optic works the commanded area — eyes, binoculars, and the 9K113 when OBSERV is on, its gyros have aligned and it can reach (otherwise it is not used). Clock and bearing are relative to the nose and to north respectively. “Look” is no longer a scan word — see card 7.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
+  SB(["scan boresight ⟵ new"]) --> HUD["Search the HUD field as the nose moves"]
   S(["scan"]) --> A["ahead · left · right"]
   S --> F["full · all around"]
   FS(["full scan"])
@@ -136,6 +137,9 @@ flowchart LR
   <p class="note">Select a target, step the selection if he picked the wrong one, then engage. Guidance is o'clock and “come left/higher”; silence means lined up. “Where is target” repeats the guidance on demand. “Where is it” now means the last thing he talked about — usually the target during a run, since steering keeps mentioning it. “Target it” selects what he just called out. He picks the group first, then its most dangerous unit; a range (“2 km”) or a compass from a mark (“north east of mark 3”) narrows it. If the nearest group is not the most dangerous he asks “Which one? Group 1, …” — answer “group one/two/three”. A part he missed gets “Say again where / class.”</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
+  TB(["target boresight ⟵ new"]) --> FIND["Select in the HUD field or scan for up to 15 seconds by default"]
+  EB(["engage boresight ⟵ new"]) -.-> WP
+  EB --> NOW["Known contact in the field or immediate refusal"]
   ST(["select target / set target / target"]) --> WHAT{{"what"}}
   ST --> REF{{"it / that / them"}}
   ST --> WHERE{{"where"}}
@@ -253,12 +257,13 @@ flowchart LR
 <footer>Source: <code>audio-adapter/src/vocabulary.py</code> (PHRASES and the slot word lists) and, for card 9, <code>body-layer/config/rules/flight.lua</code> (flying commands are Lua rules since BL-17) and, for “briefing” and “fence in / out” on card 8, <code>body-layer/config/rules/briefing.lua</code> and <code>fence.lua</code>, and for the marks, <code>marks.lua</code>. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
 <script type="application/json" id="command-map-manifest">
 {
- "vocabulary_sha256": "321f0b1896e186d1721adebbe9a20e4ca91477fa885001ae788c0506c173779a",
+ "vocabulary_sha256": "697fec5c7495199e95d4177f2f24f402a02591cc88b44435b643946c365ec527",
  "cards": {
   "set_identification": 5,
   "point": 7,
   "wake_petrovich": 1,
   "cancel_nevermind": 1,
+  "scan_boresight": 3,
   "scan_ahead": 3,
   "scan_left": 3,
   "scan_right": 3,
