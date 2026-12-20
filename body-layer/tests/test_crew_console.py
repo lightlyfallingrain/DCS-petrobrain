@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Self, cast
 
 import pytest
+from shipped_rules import install_rules
 
 from aircraft_client import AircraftLayerError
 from belief import enrichment as enrichment_module
@@ -31,7 +32,6 @@ from belief.brain_client import BrainLayerClient
 from belief.classification import AIR_DEFENSE_OP_CLASSES, PRESENCE_CLASS
 from belief.contacts import Contact, ContactStore
 from belief.crew_console import (
-    _GREETING_TIMES_OF_DAY,
     _MAX_PENDING_POSITIONAL_REPLIES,
     _NOTHING_TO_STOP,
     ALTIMETER_QNH_NO_RESPONSE_LINE,
@@ -1129,6 +1129,7 @@ def test_speech_push_failure_reports_through_the_shared_reporter_and_recovers(
     with caplog.at_level(logging.INFO, logger="body"):
         console.drain_events(now_sim=0.0)  # the failing push
         speech_client._fail_on = frozenset()  # adapter recovers
+        install_rules(console)
         console.handle_line("radio check", now_sim=0.0)  # any later push
 
     messages = [r.getMessage() for r in caplog.records if r.name == "body"]
@@ -1152,6 +1153,7 @@ def test_handle_command_unrecognized_token_returns_empty_list() -> None:
 
 def test_stop_talking_speaks_nothing() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     lines = console.handle_command("stop_talking", now_sim=0.0)
     assert lines == []
 
@@ -1163,6 +1165,7 @@ def test_stop_talking_calls_speech_client_stop_not_push_speech() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     lines = console.handle_command("stop_talking", now_sim=0.0)
 
     assert lines == []
@@ -1177,6 +1180,7 @@ def test_stop_talking_interrupt_failure_does_not_raise() -> None:
     speech_client = FakeSpeechClient(fail_on=frozenset({"Copy."}))
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     lines = console.handle_command("stop_talking", now_sim=0.0)
 
     assert lines == []
@@ -1194,6 +1198,7 @@ def test_stop_talking_routes_through_speech_worker_interrupt_when_configured() -
         speech_worker=speech_worker,  # type: ignore[arg-type]
     )
 
+    install_rules(console)
     lines = console.handle_command("stop_talking", now_sim=0.0)
 
     assert lines == []
@@ -1218,6 +1223,7 @@ def test_print_enqueues_to_speech_worker_instead_of_pushing_directly() -> None:
         speech_worker=speech_worker,  # type: ignore[arg-type]
     )
 
+    install_rules(console)
     console.handle_line("radio check", now_sim=0.0)
 
     assert speech_client.pushed == []
@@ -1239,6 +1245,7 @@ def test_print_with_worker_does_not_call_speech_log_sink_synchronously() -> None
         speech_log_sink=lambda *args: logged.append(args),
     )
 
+    install_rules(console)
     console.handle_line("radio check", now_sim=0.0)
 
     assert len(speech_worker.enqueued) == 1
@@ -1377,6 +1384,7 @@ def test_silence_speaks_one_word_acknowledgement_then_goes_quiet() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     lines = console.handle_command("silence", now_sim=0.0)
 
     # Nothing comes back through handle_command's own return value (same
@@ -1393,6 +1401,7 @@ def test_silence_does_not_call_speech_client_stop() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
 
     assert speech_client.stop_calls == 0
@@ -1405,6 +1414,7 @@ def test_silence_suppresses_a_drained_callout_that_would_otherwise_be_spoken() -
         store=store,
         speech_client=speech_client,  # type: ignore[arg-type]
     )
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     speech_client.pushed.clear()
 
@@ -1431,6 +1441,7 @@ def test_silence_suppresses_an_injected_urgent_call_too() -> None:
     a Shilka opens up and says nothing) and chose absolute anyway."""
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     speech_client.pushed.clear()
 
@@ -1452,6 +1463,7 @@ def test_silence_twice_is_a_no_op_not_a_toggle() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     first = console.handle_command("silence", now_sim=0.0)
     second = console.handle_command("silence", now_sim=1.0)
 
@@ -1465,6 +1477,7 @@ def test_silence_twice_is_a_no_op_not_a_toggle() -> None:
 def test_a_subsequent_command_ends_silence_and_is_itself_heard() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     speech_client.pushed.clear()
 
@@ -1479,6 +1492,7 @@ def test_silence_ends_and_the_next_drained_callout_is_heard() -> None:
     store = ContactStore()
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=store, speech_client=speech_client)  # type: ignore[arg-type]
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     console.handle_command("watch_nearest", now_sim=1.0)  # any command ends it
     speech_client.pushed.clear()
@@ -1500,6 +1514,7 @@ def test_unrecognised_free_text_does_not_end_silence() -> None:
     picked up while silenced) must not break silence -- only a real
     command does."""
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
 
     console.handle_line("should we go north of the ridge?", now_sim=1.0)
@@ -1519,6 +1534,7 @@ def test_recognised_free_text_command_ends_silence() -> None:
     store.tick(now_sim=0.0)
     contact_id = store.contacts[0].id
     console = CrewConsole(store=store)
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
 
     console.handle_line(f"watch {contact_id}", now_sim=1.0)
@@ -1534,6 +1550,7 @@ def test_recognised_free_text_command_ends_silence() -> None:
 def test_radio_check_token_answers_loud_and_clear() -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_command("radio_check", now_sim=0.0) == ["Loud and clear."]
 
 
@@ -1541,11 +1558,13 @@ def test_radio_check_works_on_the_ground() -> None:
     console = CrewConsole(store=ContactStore())
     console.on_ground = True
 
+    install_rules(console)
     assert console.handle_command("radio_check", now_sim=0.0) == ["Loud and clear."]
 
 
 def test_radio_check_ends_an_explicit_silence() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
 
     console.handle_command("radio_check", now_sim=1.0)
@@ -1559,6 +1578,7 @@ def test_radio_check_in_refusal_mode_gets_the_refusal_line() -> None:
     console = CrewConsole(store=ContactStore())
     console.refused = True
 
+    install_rules(console)
     assert console.handle_command("radio_check", now_sim=0.0) == [
         WORLD_MODEL_NOT_LOADED_REFUSAL
     ]
@@ -1578,24 +1598,16 @@ def test_greeting_token_echoes_the_pilots_own_word(
 ) -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_command(
         "greeting", now_sim=0.0, slots={"time_of_day": time_of_day}
     ) == [expected]
 
 
-def test_greeting_times_of_day_are_exactly_the_four_greetings() -> None:
-    """This side of the `_GREETING_TIMES_OF_DAY` <-> audio-adapter's own
-    `vocabulary.TIME_OF_DAY_WORDS` hand-synced mirror --
-    `test_time_of_day_words_are_exactly_the_four_greetings` in
-    `audio-adapter/tests/test_vocabulary.py` asserts the same membership
-    against its own set; a drift then fails a test on whichever side
-    changed, rather than during a sortie."""
-    assert _GREETING_TIMES_OF_DAY == frozenset({"morning", "day", "evening", "night"})
-
-
 def test_greeting_with_missing_slot_degrades_to_say_again() -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_command("greeting", now_sim=0.0) == [
         "say again -- no greeting heard"
     ]
@@ -1604,6 +1616,7 @@ def test_greeting_with_missing_slot_degrades_to_say_again() -> None:
 def test_typed_radio_check_dispatches_through_handle_line() -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_line("radio check", now_sim=0.0) == ["Loud and clear."]
 
 
@@ -1620,6 +1633,7 @@ def test_typed_greeting_dispatches_through_handle_line(
 ) -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_line(phrase, now_sim=0.0) == [expected]
 
 
@@ -1629,6 +1643,7 @@ def test_typed_radio_check_in_refusal_mode_gets_the_refusal_line() -> None:
     console = CrewConsole(store=ContactStore())
     console.refused = True
 
+    install_rules(console)
     assert console.handle_line("radio check", now_sim=0.0) == [
         WORLD_MODEL_NOT_LOADED_REFUSAL
     ]
@@ -1701,6 +1716,7 @@ def test_refused_does_not_end_silence_or_increment_commands_handled() -> None:
     and does set `silenced`; the refused call that follows must change
     neither."""
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     commands_handled_before_refusal = console.commands_handled
     console.refused = True
@@ -1848,24 +1864,6 @@ def test_look_command_airborne_dispatches_normally() -> None:
     ]
 
 
-def _install_scans(console: CrewConsole) -> None:
-    from rules.actions import ACTION_NAMESPACES, ActionContext
-    from rules.engine import RuleSet, run_rule
-    from rules.loader import DEFAULT_RULES_DIR
-    from rules.sandbox import RuleSandbox
-
-    sandbox = RuleSandbox()
-    ctx = ActionContext(console=console, now_sim=lambda: 0.0)
-    rules = RuleSet.load(DEFAULT_RULES_DIR, sandbox, ACTION_NAMESPACES, ctx)
-
-    def run(token: str, slots: dict[str, int | str] | None) -> tuple[list[str], bool]:
-        outcome = run_rule(rules, token, slots, sandbox)
-        return outcome.lines, outcome.error
-
-    console.rule_runner = run
-    console.set_enabled_rule_ids(frozenset(rules.rules))
-
-
 def test_trigger_can_scan_without_speaking(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1898,7 +1896,7 @@ def test_invalid_relative_direction_has_no_effect() -> None:
 
 def test_scan_command_on_ground_answers_unable() -> None:
     console = CrewConsole(store=ContactStore())
-    _install_scans(console)
+    install_rules(console)
     from belief.boresight import PendingBoresightTarget
 
     console.on_ground = True
@@ -1943,6 +1941,7 @@ def test_non_look_command_on_ground_dispatches_normally() -> None:
     console.on_ground = True
     console.sight_ready = True
 
+    install_rules(console)
     assert console.handle_command("observ_on", now_sim=0.0) == []
 
 
@@ -2226,7 +2225,7 @@ def test_a_unit_that_joins_the_group_later_is_not_retroactively_watched(
 
 def test_scan_ahead_without_enrichment_reports_not_configured() -> None:
     console = CrewConsole(store=ContactStore())
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
     assert console.handle_command("scan_ahead", now_sim=0.0) == [
         "no world-model connection configured"
@@ -2239,7 +2238,7 @@ def test_scan_ahead_without_tasks_reports_not_configured(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
     assert console.handle_command("scan_ahead", now_sim=0.0) == [
         "no task store configured"
@@ -2263,7 +2262,7 @@ def test_scan_ahead_registers_a_task_and_fires_no_dcs_effector(
         enrichment=_enrichment_context(monkeypatch),
         aircraft_client=client,  # type: ignore[arg-type]
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_ahead", now_sim=0.0)
@@ -2308,7 +2307,7 @@ def test_scan_clock_1_registers_a_task_with_the_relative_clock_hour(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_clock_1", now_sim=0.0)
@@ -2693,7 +2692,7 @@ def test_scan_never_calls_the_aircraft_layer_even_if_it_would_fail() -> None:
         ),
         aircraft_client=client,  # type: ignore[arg-type]
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_full", now_sim=0.0)
@@ -2716,7 +2715,7 @@ def test_scan_then_cancel_task_actually_cancels_it() -> None:
             conn=_FAKE_CONN, theatre="Syria", ownship=_ownship(x=0.0, z=0.0)
         ),
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -2748,7 +2747,7 @@ def test_cancel_task_reaches_an_already_succeeded_scan() -> None:
             conn=_FAKE_CONN, theatre="Syria", ownship=_ownship(x=0.0, z=0.0)
         ),
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -3154,7 +3153,7 @@ def test_scan_and_watch_coexist_and_cancel_task_stops_both(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -3197,7 +3196,7 @@ def test_cancel_task_cancels_superseded_tasks_too_so_none_resurrect(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -3368,7 +3367,7 @@ def test_handle_transcript_acts_above_act_floor(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_transcript(
@@ -3394,7 +3393,7 @@ def test_handle_transcript_confirm_band_asks_and_holds_pending(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
-    _install_scans(console)
+    install_rules(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
 
     lines = console.handle_transcript(
@@ -3475,7 +3474,7 @@ def test_handle_transcript_confirm_then_affirm_commits(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -3513,7 +3512,7 @@ def test_handle_transcript_confirm_then_negative_discards_silently(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
-    _install_scans(console)
+    install_rules(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
         "scan ahead",
@@ -3551,7 +3550,7 @@ def test_handle_transcript_confirm_then_unrelated_answer_discards_and_processes_
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -3589,7 +3588,7 @@ def test_handle_transcript_confirm_expires_after_window(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
-    _install_scans(console)
+    install_rules(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
         "scan ahead",
@@ -3636,7 +3635,7 @@ def test_handle_transcript_late_answer_beyond_the_grace_falls_through(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
-    _install_scans(console)
+    install_rules(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
         "scan ahead",
@@ -3675,7 +3674,7 @@ def test_handle_transcript_grace_window_does_not_swallow_a_real_utterance(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -3717,7 +3716,7 @@ def test_handle_transcript_confirm_commits_on_the_questions_own_word(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     asked = console.handle_transcript(
@@ -3753,7 +3752,7 @@ def test_handle_transcript_cancel_task_needs_the_higher_floor(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     assert len(tasks.tasks) == 1
@@ -3785,7 +3784,7 @@ def test_voice_repl_harness_drives_the_same_pipeline(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_line("!voice scan_ahead 1.0 1.0 1 0 scan ahead", now_sim=0.0)
@@ -3824,7 +3823,7 @@ def test_cancel_scan_leaves_the_watch_running(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     console.handle_command("watch_nearest", now_sim=0.0)
@@ -3856,7 +3855,7 @@ def test_cancel_watch_leaves_the_scan_running(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     console.handle_command("watch_nearest", now_sim=0.0)
@@ -3901,7 +3900,7 @@ def test_every_transcript_is_logged_with_what_was_done_about_it() -> None:
     the most useful case for debugging recognition left no trace at all."""
     rows: list[dict[str, object]] = []
     console = CrewConsole(store=ContactStore(), transcript_log=rows.append)
-    _install_scans(console)
+    install_rules(console)
 
     console.handle_transcript(
         transcript="scan left",
@@ -3948,7 +3947,7 @@ def test_a_failing_log_sink_never_costs_the_player_a_command() -> None:
         raise OSError("disk full")
 
     console = CrewConsole(store=ContactStore(), transcript_log=explode)
-    _install_scans(console)
+    install_rules(console)
 
     lines = console.handle_transcript(
         transcript="scan left",
@@ -4109,7 +4108,7 @@ def test_say_again_does_not_touch_task_or_flight_state(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     assert len(tasks.tasks) == 1
@@ -4168,7 +4167,7 @@ def test_say_again_reopens_pending_confirmation_from_band(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     lines = console.handle_transcript(
@@ -4214,6 +4213,7 @@ def test_say_again_reopens_observ_off_confirm() -> None:
     `last_message.confirm` through `handle_command`'s shared tail call,
     not `_act_on_voice_decision`'s confirm branch."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     console.on_ground = False
     console.sight_ready = True
 
@@ -4252,7 +4252,7 @@ def test_say_again_after_committed_confirm_has_no_confirm_to_reopen(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -6843,6 +6843,7 @@ def test_observ_on_signals_the_poll_loop() -> None:
     completes, not by this handler."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.sight_ready = True
+    install_rules(console)
     lines = console.handle_command("observ_on", now_sim=0.0)
     assert lines == []
     assert console.observ_transition == "on"
@@ -6854,6 +6855,7 @@ def test_observ_on_refused_when_guidance_unit_not_ready() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     assert console.sight_ready is False  # the safe default
 
+    install_rules(console)
     lines = console.handle_command("observ_on", now_sim=0.0)
 
     assert lines == ["Unable, guidance unit not ready."]
@@ -6867,6 +6869,7 @@ def test_observ_off_needs_no_readiness() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     assert console.sight_ready is False
 
+    install_rules(console)
     lines = console.handle_command("observ_off", now_sim=0.0)
 
     assert lines == []
@@ -6881,6 +6884,7 @@ def test_observ_on_refused_from_the_pilot_seat() -> None:
     console.sight_ready = True
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
+    install_rules(console)
     lines = console.handle_command("observ_on", now_sim=0.0)
 
     assert lines == ["Unable."]
@@ -6893,6 +6897,7 @@ def test_observ_off_refused_from_the_pilot_seat() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
+    install_rules(console)
     lines = console.handle_command("observ_off", now_sim=0.0)
 
     assert lines == ["Unable."]
@@ -6901,6 +6906,7 @@ def test_observ_off_refused_from_the_pilot_seat() -> None:
 
 def test_observ_off_signals_the_poll_loop() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     lines = console.handle_command("observ_off", now_sim=0.0)
     assert lines == []
     assert console.observ_transition == "off"
@@ -6913,6 +6919,7 @@ def test_observ_transition_is_reset_at_the_top_of_every_dispatch() -> None:
     evaluation."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.sight_ready = True
+    install_rules(console)
     console.handle_command("observ_on", now_sim=0.0)
     assert console.observ_transition == "on"
 
@@ -7041,6 +7048,7 @@ def test_point_observ_off_asks_then_yes_queues_the_deferred_look() -> None:
     console.sight_ready = True
     assert console.sight_phase_is_sighting is False
 
+    install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     assert lines == ["Need observ, confirm?"]
     assert console._pending_confirmation is not None
@@ -7065,6 +7073,7 @@ def test_point_observ_off_asks_then_yes_queues_the_deferred_look() -> None:
 def test_point_observ_off_no_cancels_silently() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     assert console._pending_confirmation is not None
 
@@ -7091,6 +7100,7 @@ def test_point_observ_off_saying_observ_on_also_counts_as_yes() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_ready = True
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     assert console._pending_confirmation is not None
 
@@ -7114,6 +7124,7 @@ def test_point_observ_off_guidance_not_ready_drops_no_pending_request() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     assert console.sight_ready is False
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
 
     lines = console.handle_transcript(
@@ -7163,7 +7174,7 @@ def test_a_new_scan_command_supersedes_a_running_point_request() -> None:
     `point_request_transition`, applied by `body.py` to
     `OpticState.bounded_look`."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
-    _install_scans(console)
+    install_rules(console)
     console.on_ground = False
     console.sight_phase_is_sighting = True
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
@@ -7187,6 +7198,7 @@ def test_silence_does_not_cancel_a_running_point_request() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     started = console.point_request_transition
     assert isinstance(started, BoundedSightLook)
@@ -9464,3 +9476,26 @@ def test_scan_point_stops_a_running_sight_look_and_sight_after_scan_wins() -> No
 
     console.look_at_point(point, 500.0)
     assert isinstance(console.point_request_transition, BoundedSightLook)
+
+
+def test_removed_crew_rules_have_no_static_fallback() -> None:
+    console = CrewConsole(store=ContactStore())
+    install_rules(console)
+    console.set_enabled_rule_ids(frozenset())
+    console.sight_ready = True
+    for token in (
+        "radio_check",
+        "greeting",
+        "stop_talking",
+        "silence",
+        "observ_on",
+        "observ_off",
+        "weapons_armed",
+        "weapons_safe",
+    ):
+        assert console.handle_command(token, now_sim=0.0) == [
+            "Unable, no such command."
+        ]
+        assert console.observ_transition is None
+        assert console.weapon_safety_transition is None
+        assert not console.silenced

@@ -9,6 +9,8 @@ flight-simulation video game; the 9K113 is a simulated sight.
 
 from __future__ import annotations
 
+from shipped_rules import install_rules
+
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole, PendingPointRequest
 from belief.optic_policy import POINT_READY_TIMEOUT_S, BoundedSightLook
@@ -78,6 +80,7 @@ def test_point_scan_rule_action_drops_it() -> None:
 
 def test_observ_off_drops_it_silently() -> None:
     console = _console_waiting()
+    install_rules(console)
     console.handle_command("observ_off", now_sim=1.0)
     assert console.pending_point_request is None
 

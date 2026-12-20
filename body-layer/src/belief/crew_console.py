@@ -179,7 +179,6 @@ from belief.speech import (
     render_contact_report,
     render_disambiguation,
     render_engage_readback,
-    render_greeting,
     render_group_full_disclosure,
     render_group_report,
     render_iff_readback,
@@ -192,7 +191,6 @@ from belief.speech import (
     render_observ_on_wait,
     render_our_position_answer,
     render_point_readback,
-    render_radio_check,
     render_readback,
     render_report,
     render_report_summary,
@@ -361,12 +359,6 @@ _UTTERANCE_ID_PREFIX = "UTTERANCE"
 _RADIO_CHECK_PATTERN = re.compile(r"^radio\s+check\.?$", re.IGNORECASE)
 _GREETING_PATTERN = re.compile(
     r"^good\s+(morning|day|evening|night)\s+petrovich\.?$", re.IGNORECASE
-)
-
-#: `greeting`'s closed slot vocabulary -- `_handle_greeting`'s valid-value
-#: check and `handle_line`'s own match both key off this one set.
-_GREETING_TIMES_OF_DAY: frozenset[str] = frozenset(
-    {"morning", "day", "evening", "night"}
 )
 
 
@@ -1170,13 +1162,7 @@ _LAUNCH_DEVICE: Final = 6
 _LAUNCH_CMD: Final = 3036
 _LAUNCH_PRESS_S: Final = 0.5
 
-#: The canonical "what has real dispatch behaviour in `handle_command`" set
-#: -- every token this method actually branches on, `stop_talking`/
-#: `silence` included (each a documented, deliberate
-#: no-readback-via-return-value no-op, not a gap -- both speak by calling
-#: `_print` themselves, inside their own handler, rather than through
-#: `handle_command`'s shared tail call; see `_handle_stop_talking`'s and
-#: `_handle_silence`'s own docstrings). Excludes
+#: Static commands only. Lua commands come from enabled_rule_ids. Excludes
 #: `wake_petrovich`/`cancel_nevermind` (handled above `handle_command`
 #: entirely, per the module docstring -- this method never even sees those
 #: two tokens). `say_again` **is** a member -- it has real dispatch
@@ -1239,29 +1225,9 @@ DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
         # (`AttackRunState`/`OwnshipState`/the resolving optic) this class
         # cannot reach synchronously.
         "where_is_it",
-        # "Observ on"/"Observ off" and "weapons armed"/"weapons safe". All
-        # four are dispatched (every token here is), but each one's own
-        # accepted-path line is spoken by the effector engine when its
-        # sequence row completes, not returned here -- all four are in
-        # `NO_RETURN_VALUE_COMMAND_TOKENS` below. `_handle_observ_on` is
-        # the one case with a second, non-`[]` path: "Unable, guidance unit
-        # not ready." on refusal.
-        "observ_on",
-        "observ_off",
-        "weapons_armed",
-        "weapons_safe",
         "cancel_task",
         "cancel_scan",
         "cancel_watch",
-        "stop_talking",
-        "silence",
-        # The radio check / greeting, an ordinary command like any other:
-        # `_handle_radio_check` always returns one fixed line,
-        # `_handle_greeting` a readback or a "say again" line for a
-        # missing/unrecognised `time_of_day` slot. Neither needs the
-        # no-return-value exemption.
-        "radio_check",
-        "greeting",
         # "launch" presses the operator's Fire Shturm button (WEAP_SYS 6 /
         # Operator_LAUNCH_URS 3036) for `_LAUNCH_PRESS_S`. Always returns a
         # line.
@@ -1286,21 +1252,7 @@ DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
 #: something`'s own exemption list, pulled out as a named constant so the
 #: test and `handle_command`'s early-return branches read the same
 #: definition rather than two independently-maintained lists.
-#: `observ_on`/`observ_off`/`weapons_armed`/`weapons_safe` are here on
-#: their accepted path only -- `_handle_observ_on`'s own readiness refusal
-#: still returns a real line, so the regression test this set feeds must
-#: call it with `sight_ready` already `True`.
-NO_RETURN_VALUE_COMMAND_TOKENS: frozenset[str] = frozenset(
-    {
-        "stop_talking",
-        "silence",
-        "where_is_it",
-        "observ_on",
-        "observ_off",
-        "weapons_armed",
-        "weapons_safe",
-    }
-)
+NO_RETURN_VALUE_COMMAND_TOKENS: frozenset[str] = frozenset({"where_is_it"})
 
 
 def _active_tasks_by_kind(tasks: list[PendingIntent]) -> list[PendingIntent]:
@@ -3911,19 +3863,9 @@ class CrewConsole:
         # `mark.here()`'s closure is the one reader (`ptt_release_wall`'s
         # own field docstring).
         self.ptt_release_wall = ptt_release_wall
-        if token == "silence":
-            # Checked *before* the general `self.silenced = False` reset
-            # below, and dispatched before it -- `_handle_silence` is the
-            # one place that needs to see whether silence was already in
-            # effect (its own no-op-when-already-silent rule).
-            self._handle_silence(now_sim)
-            return []
-        # Any other recognised command ends silence -- including a token
-        # this method has no dispatch behaviour for (the `else` branch
-        # below): the player still issued *something* command-shaped,
-        # which is the distinction that matters here, not whether this
-        # class happens to act on it.
-        self.silenced = False
+        # A repeated silence command must see the previous silence state.
+        if token != "silence":
+            self.silenced = False
         # a newer scan/target/engage (or a
         # cancel) supersedes a scan-first "target boresight" still
         # waiting for something to appear in the box. A boresight
@@ -4031,14 +3973,6 @@ class CrewConsole:
             lines = self._handle_point(now_sim, slots, correlation_id=correlation_id)
         elif token == "where_is_it":
             lines = self._handle_where_is_it(slots)
-        elif token == "observ_on":
-            lines = self._handle_observ_on()
-        elif token == "observ_off":
-            lines = self._handle_observ_off()
-        elif token == "weapons_armed":
-            lines = self._handle_weapons_armed()
-        elif token == "weapons_safe":
-            lines = self._handle_weapons_safe()
         elif token == "cancel_task":
             lines = self._handle_cancel_task()
         elif token == "cancel_scan":
@@ -4046,12 +3980,6 @@ class CrewConsole:
             lines = self._handle_cancel_task(kinds=("scan_area", "scan_point"))
         elif token == "cancel_watch":
             lines = self._handle_cancel_task(kinds=("watch_contact",))
-        elif token == "stop_talking":
-            # No readback, no `_print` call at all -- `stop_talking` is a
-            # stated exception to every other token's "dispatch, then
-            # readback" shape (see `_handle_stop_talking`'s own docstring).
-            self._handle_stop_talking()
-            return []
         elif token == "report_all":
             lines = self._handle_report(now_sim, correlation_id=correlation_id)
         elif token in _CLOCK_REPORT_TOKENS:
@@ -4079,12 +4007,8 @@ class CrewConsole:
             lines = self._handle_slotted_report(
                 now_sim, slots, correlation_id=correlation_id
             )
-        elif token == "radio_check":
-            lines = self._handle_radio_check()
         elif token == "launch":
             lines = self._handle_launch()
-        elif token == "greeting":
-            lines = self._handle_greeting(slots)
         elif token in self.enabled_rule_ids:
             # Checked last, after every static token, so a rule id can
             # never shadow one of this table's own branches (ported rules
@@ -4137,7 +4061,9 @@ class CrewConsole:
         else:
             logger.warning("no dispatch behaviour for command token %r", token)
             return []
-        if not deferred_flight_readback:
+        if not deferred_flight_readback and (
+            lines or token not in {"silence", "stop_talking"}
+        ):
             # Scoped to this one call site: nothing else can run between a
             # handler creating a fresh `PendingConfirmation` (the OBSERV-off
             # confirm flow, via `_handle_point`) and this same tail call
@@ -5717,8 +5643,7 @@ class CrewConsole:
         loop) consumes, the same shape `_handle_engage`/`_handle_disengage`
         use for a runner-level effect, except here the signal gates the
         *entire* readback, not a side effect alongside an immediate one.
-        Always `[]` -- one of `NO_RETURN_VALUE_COMMAND_TOKENS`' two
-        documented exceptions.
+        Always returns `[]`, as documented by `NO_RETURN_VALUE_COMMAND_TOKENS`.
 
         `slots` is carried alongside the flag, not just the flag alone --
         `command_matcher._parse_where_is_it_slots`' explicit-"target"-anchor
@@ -5732,7 +5657,7 @@ class CrewConsole:
         self.where_is_it_slots = slots
         return []
 
-    def _handle_observ_on(self) -> list[str]:
+    def _handle_observ_on(self) -> dict[str, object]:
         """ "Observ on" -- OBSERV on only on pilot command (user's rule).
         Leaves `observ_transition` for the poll loop (`body.py`, which owns
         `OpticState.home_phase`) rather than mutating state this class
@@ -5748,7 +5673,7 @@ class CrewConsole:
         accepted and silently never engaging -- the command is the moment
         to gate it, not a new branch inside `decide()`.
 
-        **Returns `[]` on acceptance** -- "Observ on." is the `observ-on`
+        **Returns success on acceptance** -- "Observ on." is the `observ-on`
         sequence file's own `petrovich-says` cell, spoken by
         `belief.effector_engine.advance` when its row completes, drained by
         `body.py`'s `CrewConsole.drain_effector_speech` call, not this
@@ -5758,19 +5683,19 @@ class CrewConsole:
         checked before the readiness gate above, same bare "Unable." every
         other 9K113-family command answers from the pilot seat."""
         if self.current_crew_state().seat != "copilot":
-            return [render_unable("PILOT_SEAT").text]
+            return {"ok": False, "reason": "PILOT_SEAT"}
         if not self.sight_ready:
-            return [render_unable("GUIDANCE_NOT_READY").text]
+            return {"ok": False, "reason": "GUIDANCE_NOT_READY"}
         self.observ_transition = "on"
-        return []
+        return {"ok": True}
 
-    def _handle_observ_off(self) -> list[str]:
+    def _handle_observ_off(self) -> dict[str, object]:
         """ "Observ off" -- the pilot's own command to end OBSERV, and also
         what a violent manoeuvre does automatically
         (`belief.optic_policy._force_observ_off`) -- this handler is the
         pilot-commanded path only; the manoeuvre path never calls it. **No
         readiness gate** (OBSERV OFF needs no gating and no sequence).
-        **Returns `[]`**, same shape as `_handle_observ_on` -- "Observ
+        **Returns success**, same shape as `_handle_observ_on` -- "Observ
         off." is the `observ-off` sequence file's own `petrovich-says`
         cell.
 
@@ -5778,14 +5703,14 @@ class CrewConsole:
         copilot seat, so OBSERV is under the player's own hand -- no
         stuck-on carve-out is needed."""
         if self.current_crew_state().seat != "copilot":
-            return [render_unable("PILOT_SEAT").text]
+            return {"ok": False, "reason": "PILOT_SEAT"}
         self.observ_transition = "off"
         # The pilot's own "observ off" drops a look still waiting for the
         # sight, silently.
         self.pending_point_request = None
-        return []
+        return {"ok": True}
 
-    def _handle_weapons_armed(self) -> list[str]:
+    def _handle_weapons_armed(self) -> dict[str, object]:
         """ "weapons armed" -- leaves `weapon_safety_transition` for the
         poll loop (`body.py`, which owns the real cockpit write), the same
         one-shot-signal shape `observ_transition` has. Converges on the
@@ -5798,17 +5723,17 @@ class CrewConsole:
         **Deliberately "weapons armed", never "weapons on"** (user's rule:
         "weapons armed/safe")."""
         self.weapon_safety_transition = "armed"
-        return []
+        return {"ok": True}
 
-    def _handle_weapons_safe(self) -> list[str]:
+    def _handle_weapons_safe(self) -> dict[str, object]:
         """ "weapons safe" -- the pilot's own command to safe the weapons
         safety bar (user's rule: set SAFE on pilot command). Nothing arms or
         safes itself on a timer or on egress -- this handler is the only
         path that sets `weapon_safety_transition = "safe"`. **Returns
-        `[]`**, same shape as `_handle_weapons_armed` -- "Weapons safe." is
+        success**, same shape as `_handle_weapons_armed` -- "Weapons safe." is
         the `weapons-safe` sequence file's own `petrovich-says` cell."""
         self.weapon_safety_transition = "safe"
-        return []
+        return {"ok": True}
 
     @staticmethod
     def _digit_readback(value: int) -> str:
@@ -7471,33 +7396,6 @@ class CrewConsole:
         threading.Thread(target=press, name="launch-press", daemon=True).start()
         return ["Launching."]
 
-    def _handle_radio_check(self) -> list[str]:
-        """Answers "radio check" with "Loud and clear." Reads nothing, touches no
-        belief: this is a liveness check ("intercom is on, Petrobrain is
-        up"), not a query, so it has no on-the-ground or no-belief failure
-        mode -- it always answers the same fixed line (unless
-        `handle_command`'s own refusal/on-ground checks, which run before
-        any token-specific dispatch, already returned first)."""
-        return [render_radio_check().text]
-
-    def _handle_greeting(self, slots: dict[str, int | str] | None) -> list[str]:
-        """Answers "good morning/day/evening/night Petrovich" with "Good
-        morning/day/evening/night, commander.", echoing the pilot's own
-        word rather than reading the sim clock (user's rule). The word is
-        carried as `slots["time_of_day"]` by whichever surface recognised
-        the phrase (`handle_line`'s own literal match for typed crew-text;
-        audio-adapter's `command_matcher` for voice) -- this method only
-        renders it. A missing or unrecognised value is the harness/caller's
-        bug, not the pilot's mistake, but the graceful-degradation posture
-        every other slot-reading branch in this class takes
-        (`scan_bearing_deg`'s missing-bearing case, directly above) is to
-        degrade rather than raise, so this does too."""
-        time_of_day = slots.get("time_of_day") if slots is not None else None
-        if time_of_day not in _GREETING_TIMES_OF_DAY:
-            return ["say again -- no greeting heard"]
-        assert isinstance(time_of_day, str)
-        return [render_greeting(time_of_day).text]
-
     def _handle_report(
         self,
         now_sim: float,
@@ -8071,8 +7969,7 @@ class CrewConsole:
         `self._print(lines, now_sim)` tail call -- the acknowledgement
         has already gone out, from here, before `self.silenced` flips.
         `stop_talking` is this class's only other token with that
-        shape, for an unrelated reason (see its own docstring); the two
-        are tracked together as `NO_RETURN_VALUE_COMMAND_TOKENS`.
+        shape, for an unrelated reason (see its own docstring).
 
         **Does not touch `speech_client.stop()`.** `silence` and
         `stop_talking` answer different questions -- "stop talking right
@@ -8190,7 +8087,7 @@ class CrewConsole:
                     lines = self.handle_command(
                         "observ_on", now_sim, correlation_id=correlation_id
                     )
-                    if self.sight_ready:
+                    if self.observ_transition == "on":
                         # `_handle_observ_on` (via `handle_command` above)
                         # did not itself refuse (`GUIDANCE_NOT_READY`) --
                         # queue the deferred look to start once the phase

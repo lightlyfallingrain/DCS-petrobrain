@@ -328,38 +328,6 @@ def render_silence_ack() -> OutgoingSpeech:
     return OutgoingSpeech(text="Quiet.", template="readback")
 
 
-#: The greeting echo -- the pilot's own word, not the sim clock (user's
-#: rule). Keys match `crew_console._GREETING_TIMES_OF_DAY` exactly; that
-#: set is this dict's own validity check on the caller side.
-_GREETING_TEMPLATES: dict[str, str] = {
-    "morning": "Good morning, commander.",
-    "day": "Good day, commander.",
-    "evening": "Good evening, commander.",
-    "night": "Good night, commander.",
-}
-
-
-def render_radio_check() -> OutgoingSpeech:
-    """The reply to "radio check": "Loud and clear." Fixed phrasing, no
-    caller-supplied description: unlike `render_unable`'s closed-reason
-    set, there is exactly one thing this command ever means."""
-    return OutgoingSpeech(text="Loud and clear.", template="readback")
-
-
-def render_greeting(time_of_day: str) -> OutgoingSpeech:
-    """The reply to "good morning/day/evening/night Petrovich": "Good
-    morning/day/evening/night, commander." `time_of_day` is expected to be
-    one of `_GREETING_TEMPLATES`'s four keys (the caller,
-    `crew_console.CrewConsole._handle_greeting`, validates it first); an
-    unrecognised value degrades to a plain "Good day, commander." rather
-    than raising, the same defensive posture `render_unable` already takes
-    for an unrecognised reason."""
-    return OutgoingSpeech(
-        text=_GREETING_TEMPLATES.get(time_of_day, _GREETING_TEMPLATES["day"]),
-        template="readback",
-    )
-
-
 def render_confirm_request(description: str) -> OutgoingSpeech:
     """The confirm-band interrogative readback:
     `render_confirm_request("scan left")` -> `"Scan left, confirm?"`.

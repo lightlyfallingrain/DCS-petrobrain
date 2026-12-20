@@ -1,0 +1,37 @@
+when.speech("radio_check", "radio check", "always", function()
+  say("Loud and clear.")
+end)
+
+when.speech("greeting", "good <time_of_day:morning|day|evening|night> [petrovich]", "always", function(s)
+  local word = s.time_of_day
+  if word == "morning" or word == "day" or word == "evening" or word == "night" then
+    say("Good " .. word .. ", commander.")
+  else
+    say("say again -- no greeting heard")
+  end
+end)
+
+when.speech("stop_talking", "stop", "always", function()
+  crew.stop_talking()
+end)
+
+when.speech("silence", {"silence", "be quiet", "shut up"}, "always", function()
+  crew.silence()
+end)
+
+-- Equipment sequences speak when the switch actually moves.
+when.speech("observ_on", "<verb:observ|observe> on", "always", function()
+  crew.observ_on()
+end)
+
+when.speech("observ_off", "<verb:observ|observe> off", "always", function()
+  crew.observ_off()
+end)
+
+when.speech("weapons_armed", "weapons armed", "always", function()
+  crew.weapons_armed()
+end)
+
+when.speech("weapons_safe", "weapons safe", "always", function()
+  crew.weapons_safe()
+end)

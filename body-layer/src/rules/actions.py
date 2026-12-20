@@ -957,6 +957,19 @@ def _point_args(args: dict[str, object]) -> tuple[GeoPosition, float]:
     return point, float(_int_arg(args, "radius_m"))
 
 
+def _stop_talking(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    ctx.console._handle_stop_talking()
+    return {"ok": True}
+
+
+def _silence(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    now = ctx.now_sim() if ctx.now_sim is not None else None
+    if now is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    ctx.console._handle_silence(now)
+    return {"ok": True}
+
+
 def _scan_relative(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     now = ctx.now_sim() if ctx.now_sim is not None else None
     if now is None:
@@ -1216,6 +1229,30 @@ ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
     "effector": EFFECTOR_ACTIONS,
     "mark": MARK_ACTIONS,
     "waypoint": WAYPOINT_ACTIONS,
+    "crew": (
+        Action(name="stop_talking", params=(), invoke=_stop_talking),
+        Action(name="silence", params=(), invoke=_silence),
+        Action(
+            name="observ_on",
+            params=(),
+            invoke=lambda ctx, args: ctx.console._handle_observ_on(),
+        ),
+        Action(
+            name="observ_off",
+            params=(),
+            invoke=lambda ctx, args: ctx.console._handle_observ_off(),
+        ),
+        Action(
+            name="weapons_armed",
+            params=(),
+            invoke=lambda ctx, args: ctx.console._handle_weapons_armed(),
+        ),
+        Action(
+            name="weapons_safe",
+            params=(),
+            invoke=lambda ctx, args: ctx.console._handle_weapons_safe(),
+        ),
+    ),
     "scan": (
         Action(
             name="relative",

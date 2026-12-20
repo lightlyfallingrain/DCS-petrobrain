@@ -8,6 +8,12 @@ full design; this page is the one-page reference for writing/editing a rule.
 
 Speech and trigger handlers can call `scan.relative("left")` with `"left"`, `"right"`, `"ahead"` or `"full"`. The action registers a scan without speaking. Call `say(...)` after success for a readback. A ground refusal ends the handler.
 
+## Crew actions
+
+`crew.stop_talking()` interrupts the current speech. `crew.silence()` acknowledges once and suppresses further speech until the next command.
+
+`crew.observ_on()` and `crew.observ_off()` require the copilot seat. Turning OBSERV on also requires guidance readiness. `crew.weapons_armed()` and `crew.weapons_safe()` request the safety switch transition. The equipment sequences speak on success, so omit a second readback.
+
 ## Reloading
 
 Rule files reload at every **mission (re)start** — restart the DCS mission to pick up an edit,

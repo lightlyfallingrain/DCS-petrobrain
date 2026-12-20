@@ -186,6 +186,14 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
         "scan_right",
         "scan_full",
         "scan_ahead",
+        "stop_talking",
+        "silence",
+        "observ_on",
+        "observ_off",
+        "weapons_armed",
+        "weapons_safe",
+        "radio_check",
+        "greeting",
         "fly_to_waypoint",
     }
 
