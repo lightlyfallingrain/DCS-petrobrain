@@ -1758,3 +1758,21 @@ class TestHvrtBareWordShortcut:
         rules = (_rule("hold_altitude", "hold altitude"),)
         assert match_transcript("hold altitude", rules=rules).token == "hold_altitude"
         assert match_transcript("hold", rules=rules).token == "hvrt_hold"
+
+
+def test_boresight_errors_are_terminal() -> None:
+    for phrase in (
+        "scan boresite",
+        "scan boresight north",
+        "engage boresight cancel",
+        "engage boresight two o'clock",
+        "engage boresight tanks",
+        "engage not boresight",
+        "engaje boresight",
+        "engage boresite",
+        "target boresight three kilometers",
+        "target tanks boresight",
+    ):
+        result = match_transcript(phrase)
+        assert result.token is None and result.verb_anchored, phrase
+        assert not result.pick_candidates and not result.partial, phrase

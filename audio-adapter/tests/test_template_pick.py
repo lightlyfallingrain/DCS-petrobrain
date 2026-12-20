@@ -116,7 +116,7 @@ class TestNeverOffered:
         the brain pick must not offer "engage boresight" even for a
         clip that sounds like it."""
         found = build_candidates("engaje boresight", ())
-        assert all(c.line != "engage boresight" for c in found)
+        assert found == ()
 
     def test_over_long_clip_offers_nothing(self) -> None:
         text = "altitude " + " ".join(f"w{k}" for k in range(MAX_WORDS))

@@ -28,6 +28,7 @@ from typing import Final
 from command_matcher import (
     _HOUR,
     SlotValue,
+    _boresight_word_heard,
     _sound_templates,
     _sound_words,
     rank_sound_candidates,
@@ -292,12 +293,6 @@ def _phrase_candidates(words: list[str]) -> list[PickCandidate]:
             hour_text = _HOUR_WORDS.get(hour, "") if hour is not None else ""
         if token in EXCLUDED_TOKENS or token in seen:
             continue
-        # "engage boresight" is exact-verb-only and
-        # never a guess -- the brain pick must not offer it even when
-        # the clip sounds like it (the token itself stays offerable
-        # for ordinary engage phrasings).
-        if ranked.template == ("engage", "boresight"):
-            continue
         seen.add(token)
         line = " ".join(hour_text if w == _HOUR else w for w in ranked.template)
         out.append(
@@ -319,7 +314,7 @@ def build_candidates(
     """Up to `MAX_CANDIDATES`, best first: half from each source, then the
     rest by score. Empty for an empty or over-long clip."""
     words = _sound_words(text)
-    if not words or len(words) > MAX_WORDS:
+    if not words or len(words) > MAX_WORDS or _boresight_word_heard(words):
         return ()
     by_rule = sorted(_rule_candidates(rules, words), key=lambda c: -c.score)
     by_phrase = _phrase_candidates(words)
