@@ -1,3 +1,9 @@
+### Relative scans
+
+U4/U6/U8 first resumed slice. Lua owns six phrases, four IDs and readbacks. Python registers sector tasks through the same action for speech and triggers. U3 and Stage 1a stay rejected. Existing effector sequences including BL-B160 stay unchanged. Remaining command families and legacy removal follow the plan.
+
+Disabled phrases need a temporary negative guard until legacy retirement because fuzzy matching otherwise turns “scan left” into east and “scan full” into cancel watch. Coverage includes alias matching, BL-B174 candidate generation, trigger reuse, cancellation and ground refusal. Full revision verification belongs to DoD.
+
 ### Implementation Summary
 
 Stage 0 only (`plans/speech-rules/plan.md`, "Stage 0 — lupa spike"): verified every sandboxing

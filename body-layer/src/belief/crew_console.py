@@ -606,8 +606,7 @@ BORESIGHT_SCAN_REASON = "scan boresight command"
 #: new look, and already degrade sensibly ("no such contact") when belief
 #: is thin from not having scanned, so they need no special-casing here.
 _LOOK_COMMAND_TOKENS: frozenset[str] = frozenset(
-    set(_RELATIVE_SCAN_TOKENS)
-    | set(_BEARING_SCAN_TOKENS)
+    set(_BEARING_SCAN_TOKENS)
     | set(_CLOCK_SCAN_TOKENS)
     | {
         "scan_bearing_deg",
@@ -652,8 +651,7 @@ _LOOK_COMMAND_TOKENS: frozenset[str] = frozenset(
 #: command token. A rule wanting both calls `point.scan` before
 #: `point.sight`, so the sight's own start lands after the clear.
 _POINT_LOOK_SUPERSEDING_TOKENS: frozenset[str] = frozenset(
-    set(_RELATIVE_SCAN_TOKENS)
-    | set(_BEARING_SCAN_TOKENS)
+    set(_BEARING_SCAN_TOKENS)
     | set(_CLOCK_SCAN_TOKENS)
     | {
         "scan_bearing_deg",
@@ -1190,8 +1188,7 @@ _LAUNCH_PRESS_S: Final = 0.5
 #: asserts every member of this set either returns a non-empty result from
 #: `handle_command`, or is one of the documented no-return exceptions.
 DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
-    set(_RELATIVE_SCAN_TOKENS)
-    | set(_BEARING_SCAN_TOKENS)
+    set(_BEARING_SCAN_TOKENS)
     | set(_CLOCK_REPORT_TOKENS)
     | set(_CLOCK_SCAN_TOKENS)
     | set(_BEARING_REPORT_TOKENS)
@@ -3934,8 +3931,7 @@ class CrewConsole:
         # the on-ground gate below so even a refused look command
         # supersedes.
         if (
-            token in _RELATIVE_SCAN_TOKENS
-            or token in _BEARING_SCAN_TOKENS
+            token in _BEARING_SCAN_TOKENS
             or token in _CLOCK_SCAN_TOKENS
             or token
             in {
@@ -3985,14 +3981,7 @@ class CrewConsole:
         # `elif token in self.enabled_rule_ids` branch below) -- wait for
         # Lua.
         deferred_flight_readback = False
-        if token in _RELATIVE_SCAN_TOKENS:
-            relative_sector = _RELATIVE_SCAN_TOKENS[token]
-            lines = self._handle_scan(
-                now_sim,
-                relative_sector=relative_sector,
-                sector_label=_RELATIVE_SCAN_LABELS[relative_sector],
-            )
-        elif token in _BEARING_SCAN_TOKENS:
+        if token in _BEARING_SCAN_TOKENS:
             sector = _BEARING_SCAN_TOKENS[token]
             lines = self._handle_scan(
                 now_sim, sector=sector, sector_label=_SECTOR_SCAN_LABELS[sector]
@@ -7075,6 +7064,27 @@ class CrewConsole:
         )
         self._confirmation_expired_sim = None
         return [render_confirm_request("need observ").text]
+
+    def scan_relative(self, direction: str, now_sim: float) -> dict[str, object]:
+        """Start a sector scan from speech or a trigger, without speaking."""
+        if direction not in _RELATIVE_SCAN_LABELS:
+            raise ValueError("invalid scan direction")
+        self._pending_boresight_target = None
+        if self.on_ground:
+            return {"ok": False, "reason": "ON_GROUND"}
+        self.point_request_transition = "clear"
+        self.pending_point_request = None
+        if self.enrichment is None:
+            return {"ok": False, "reason": "NO_WORLD_MODEL"}
+        if self.tasks is None:
+            return {"ok": False, "reason": "NO_TASK_STORE"}
+        self._handle_scan(
+            now_sim,
+            relative_sector=direction,
+            sector_label=direction,
+            readback_text="",
+        )
+        return {"ok": True}
 
     def scan_point(
         self, point: GeoPosition, radius_m: float, now_sim: float

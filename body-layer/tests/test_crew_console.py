@@ -16,6 +16,7 @@ import sqlite3
 import threading
 import time
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Self, cast
 
 import pytest
@@ -1847,13 +1848,66 @@ def test_look_command_airborne_dispatches_normally() -> None:
     ]
 
 
+def _install_scans(console: CrewConsole) -> None:
+    from rules.actions import ACTION_NAMESPACES, ActionContext
+    from rules.engine import RuleSet, run_rule
+    from rules.loader import DEFAULT_RULES_DIR
+    from rules.sandbox import RuleSandbox
+
+    sandbox = RuleSandbox()
+    ctx = ActionContext(console=console, now_sim=lambda: 0.0)
+    rules = RuleSet.load(DEFAULT_RULES_DIR, sandbox, ACTION_NAMESPACES, ctx)
+
+    def run(token: str, slots: dict[str, int | str] | None) -> tuple[list[str], bool]:
+        outcome = run_rule(rules, token, slots, sandbox)
+        return outcome.lines, outcome.error
+
+    console.rule_runner = run
+    console.set_enabled_rule_ids(frozenset(rules.rules))
+
+
+def test_trigger_can_scan_without_speaking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rules.actions import ACTION_NAMESPACES, ActionContext
+    from rules.engine import RuleSet, run_trigger_handlers
+    from rules.sandbox import RuleSandbox
+
+    (tmp_path / "custom.lua").write_text(
+        'when.trigger("seat-pilot", "any", function() scan.relative("right") end)'
+    )
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(), tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+    sandbox = RuleSandbox()
+    ctx = ActionContext(console=console, now_sim=lambda: 4.0)
+    rules = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
+    outcome = run_trigger_handlers(rules, "seat-pilot", "copilot", sandbox)
+    assert not outcome.error and not outcome.lines
+    assert tasks.tasks[0].area.relative_sector == "right"
+
+
+def test_invalid_relative_direction_has_no_effect() -> None:
+    console = CrewConsole(store=ContactStore())
+    with pytest.raises(ValueError):
+        console.scan_relative("up", 0.0)
+    assert console.point_request_transition is None
+
+
 def test_scan_command_on_ground_answers_unable() -> None:
     console = CrewConsole(store=ContactStore())
-    console.on_ground = True
+    _install_scans(console)
+    from belief.boresight import PendingBoresightTarget
 
+    console.on_ground = True
+    console._pending_boresight_target = PendingBoresightTarget(0.0, 3.0)
     assert console.handle_command("scan_ahead", now_sim=0.0) == [
         "Unable, on the ground."
     ]
+    assert console._pending_boresight_target is None
+    assert console.point_request_transition is None
 
 
 def test_follow_on_ground_answers_unable() -> None:
@@ -2172,6 +2226,7 @@ def test_a_unit_that_joins_the_group_later_is_not_retroactively_watched(
 
 def test_scan_ahead_without_enrichment_reports_not_configured() -> None:
     console = CrewConsole(store=ContactStore())
+    _install_scans(console)
     console.on_ground = False
     assert console.handle_command("scan_ahead", now_sim=0.0) == [
         "no world-model connection configured"
@@ -2184,6 +2239,7 @@ def test_scan_ahead_without_tasks_reports_not_configured(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    _install_scans(console)
     console.on_ground = False
     assert console.handle_command("scan_ahead", now_sim=0.0) == [
         "no task store configured"
@@ -2207,6 +2263,7 @@ def test_scan_ahead_registers_a_task_and_fires_no_dcs_effector(
         enrichment=_enrichment_context(monkeypatch),
         aircraft_client=client,  # type: ignore[arg-type]
     )
+    _install_scans(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_ahead", now_sim=0.0)
@@ -2251,6 +2308,7 @@ def test_scan_clock_1_registers_a_task_with_the_relative_clock_hour(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    _install_scans(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_clock_1", now_sim=0.0)
@@ -2635,6 +2693,7 @@ def test_scan_never_calls_the_aircraft_layer_even_if_it_would_fail() -> None:
         ),
         aircraft_client=client,  # type: ignore[arg-type]
     )
+    _install_scans(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_full", now_sim=0.0)
@@ -2657,6 +2716,7 @@ def test_scan_then_cancel_task_actually_cancels_it() -> None:
             conn=_FAKE_CONN, theatre="Syria", ownship=_ownship(x=0.0, z=0.0)
         ),
     )
+    _install_scans(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -2688,6 +2748,7 @@ def test_cancel_task_reaches_an_already_succeeded_scan() -> None:
             conn=_FAKE_CONN, theatre="Syria", ownship=_ownship(x=0.0, z=0.0)
         ),
     )
+    _install_scans(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -3093,6 +3154,7 @@ def test_scan_and_watch_coexist_and_cancel_task_stops_both(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    _install_scans(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -3135,6 +3197,7 @@ def test_cancel_task_cancels_superseded_tasks_too_so_none_resurrect(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    _install_scans(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -3305,6 +3368,7 @@ def test_handle_transcript_acts_above_act_floor(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    _install_scans(console)
     console.on_ground = False
 
     lines = console.handle_transcript(
@@ -3330,6 +3394,7 @@ def test_handle_transcript_confirm_band_asks_and_holds_pending(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    _install_scans(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
 
     lines = console.handle_transcript(
@@ -3410,6 +3475,7 @@ def test_handle_transcript_confirm_then_affirm_commits(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    _install_scans(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -3447,6 +3513,7 @@ def test_handle_transcript_confirm_then_negative_discards_silently(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    _install_scans(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
         "scan ahead",
@@ -3484,6 +3551,7 @@ def test_handle_transcript_confirm_then_unrelated_answer_discards_and_processes_
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    _install_scans(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -3521,6 +3589,7 @@ def test_handle_transcript_confirm_expires_after_window(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    _install_scans(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
         "scan ahead",
@@ -3567,6 +3636,7 @@ def test_handle_transcript_late_answer_beyond_the_grace_falls_through(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    _install_scans(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
         "scan ahead",
@@ -3605,6 +3675,7 @@ def test_handle_transcript_grace_window_does_not_swallow_a_real_utterance(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    _install_scans(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -3646,6 +3717,7 @@ def test_handle_transcript_confirm_commits_on_the_questions_own_word(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    _install_scans(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     asked = console.handle_transcript(
@@ -3681,6 +3753,7 @@ def test_handle_transcript_cancel_task_needs_the_higher_floor(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    _install_scans(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     assert len(tasks.tasks) == 1
@@ -3712,6 +3785,7 @@ def test_voice_repl_harness_drives_the_same_pipeline(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    _install_scans(console)
     console.on_ground = False
 
     lines = console.handle_line("!voice scan_ahead 1.0 1.0 1 0 scan ahead", now_sim=0.0)
@@ -3750,6 +3824,7 @@ def test_cancel_scan_leaves_the_watch_running(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    _install_scans(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     console.handle_command("watch_nearest", now_sim=0.0)
@@ -3781,6 +3856,7 @@ def test_cancel_watch_leaves_the_scan_running(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    _install_scans(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     console.handle_command("watch_nearest", now_sim=0.0)
@@ -3825,6 +3901,7 @@ def test_every_transcript_is_logged_with_what_was_done_about_it() -> None:
     the most useful case for debugging recognition left no trace at all."""
     rows: list[dict[str, object]] = []
     console = CrewConsole(store=ContactStore(), transcript_log=rows.append)
+    _install_scans(console)
 
     console.handle_transcript(
         transcript="scan left",
@@ -3871,6 +3948,7 @@ def test_a_failing_log_sink_never_costs_the_player_a_command() -> None:
         raise OSError("disk full")
 
     console = CrewConsole(store=ContactStore(), transcript_log=explode)
+    _install_scans(console)
 
     lines = console.handle_transcript(
         transcript="scan left",
@@ -4031,6 +4109,7 @@ def test_say_again_does_not_touch_task_or_flight_state(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    _install_scans(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     assert len(tasks.tasks) == 1
@@ -4089,6 +4168,7 @@ def test_say_again_reopens_pending_confirmation_from_band(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    _install_scans(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     lines = console.handle_transcript(
@@ -4172,6 +4252,7 @@ def test_say_again_after_committed_confirm_has_no_confirm_to_reopen(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    _install_scans(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -7082,6 +7163,7 @@ def test_a_new_scan_command_supersedes_a_running_point_request() -> None:
     `point_request_transition`, applied by `body.py` to
     `OpticState.bounded_look`."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    _install_scans(console)
     console.on_ground = False
     console.sight_phase_is_sighting = True
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})

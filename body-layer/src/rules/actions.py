@@ -957,6 +957,15 @@ def _point_args(args: dict[str, object]) -> tuple[GeoPosition, float]:
     return point, float(_int_arg(args, "radius_m"))
 
 
+def _scan_relative(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    now = ctx.now_sim() if ctx.now_sim is not None else None
+    if now is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    direction = args["direction"]
+    assert isinstance(direction, str)
+    return ctx.console.scan_relative(direction, now)
+
+
 def _point_scan(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     """`point.scan(x, z, alt_m, radius_m)` -- naked eye and binoculars on
     a ground point (`CrewConsole.scan_point`): eyes stare at the point,
@@ -1207,5 +1216,12 @@ ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
     "effector": EFFECTOR_ACTIONS,
     "mark": MARK_ACTIONS,
     "waypoint": WAYPOINT_ACTIONS,
+    "scan": (
+        Action(
+            name="relative",
+            params=(ActionParam(name="direction", kind="str"),),
+            invoke=_scan_relative,
+        ),
+    ),
     "point": POINT_ACTIONS,
 }

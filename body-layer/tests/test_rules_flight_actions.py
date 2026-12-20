@@ -182,6 +182,10 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
         "fly_to_mark",
         "scan_mark",
         "scan_waypoint",
+        "scan_left",
+        "scan_right",
+        "scan_full",
+        "scan_ahead",
         "fly_to_waypoint",
     }
 

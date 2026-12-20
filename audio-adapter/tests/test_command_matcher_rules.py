@@ -71,8 +71,8 @@ def test_two_colliding_rules_are_ambiguous() -> None:
 
 
 def test_an_unrelated_rule_does_not_change_an_existing_legacy_match() -> None:
-    result = match_transcript("scan left", rules=(_TURN_RULE,))
-    assert result.token == "scan_left"
+    result = match_transcript("scan north", rules=(_TURN_RULE,))
+    assert result.token == "scan_bearing_n"
     assert result.ambiguous is False
 
 
@@ -144,15 +144,15 @@ def test_legacy_wins_outright_over_a_weaker_rule_match() -> None:
 
 def test_rule_and_legacy_near_tie_is_ambiguous() -> None:
     """`[[BL-17]]` D13's own widened tie-break: a rule whose exact
-    wording duplicates an existing legacy phrase ("scan left") now ties
+    wording duplicates an existing legacy phrase ("scan north") now ties
     with it at `match_ratio=1.0` each, and the cross-pipeline check
     applies `SEPARATION_MIN` exactly as it already does between two
     legacy phrases (E3) -- not silently preferring one pipeline over the
     other."""
-    colliding_rule = _rule("new_scan_rule", "scan left")
-    result = match_transcript("scan left", rules=(colliding_rule,))
+    colliding_rule = _rule("new_scan_rule", "scan north")
+    result = match_transcript("scan north", rules=(colliding_rule,))
     assert result.ambiguous is True
-    assert result.token in ("scan_left", "new_scan_rule")
+    assert result.token in ("scan_bearing_n", "new_scan_rule")
 
 
 def test_rule_wins_outright_when_no_legacy_phrase_resolves() -> None:
@@ -224,7 +224,7 @@ class TestDigitHomophoneFillerConflict:
     """`[[BL-B129]]` D3's own "to" vs. `FILLER_WORDS` conflict
     (`command_matcher._RULE_FILLER_PRESERVE`'s own docstring): "to" is
     both a digit homophone (resolves to "two" inside a numeric slot) and
-    this module's own filler word (dropped so "scan to the right"
+    this module's own filler word (dropped so "scan to the north"
     resolves to `scan_right`). Found by running the real pipeline end to
     end, not assumed safe from the grammar alone -- the naive
     implementation silently dropped "to" before `_consume_digit_run`
@@ -255,14 +255,14 @@ class TestDigitHomophoneFillerConflict:
         assert result.token == "set_altitude"
         assert result.slots == {"altitude_m": 320, "reference": "radar"}
 
-    def test_legacy_scan_to_the_right_is_unaffected(self) -> None:
+    def test_legacy_scan_to_the_north_is_unaffected(self) -> None:
         """The pinned legacy case (`test_command_matcher.py::
-        test_filler_words_do_not_cost_a_match`'s own "scan to the right"
+        test_filler_words_do_not_cost_a_match`'s own "scan to the north"
         assertion, repeated here with a rule active) -- the legacy
         pipeline keeps using the fully filler-stripped word list
         regardless of what rule-matching's own preserved list does."""
-        result = match_transcript("scan to the right", rules=(self._HEADING_RULE,))
-        assert result.token == "scan_right"
+        result = match_transcript("scan to the north", rules=(self._HEADING_RULE,))
+        assert result.token == "scan_bearing_n"
 
 
 class TestMarkRules:

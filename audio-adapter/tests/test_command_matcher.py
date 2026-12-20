@@ -90,7 +90,6 @@ def test_exact_phrase_hits_every_token_family() -> None:
     and is the one report form that must still resolve to a legacy
     token."""
     cases = {
-        "scan left": "scan_left",
         "watch nearest": "watch_nearest",
         "watch nearest air defence": "watch_nearest_air_defence",
         "cancel task": "cancel_task",
@@ -157,10 +156,37 @@ def test_close_but_separated_candidates_are_not_ambiguous() -> None:
     )
 
 
+_SCANS = tuple(_rule("scan_" + d, "scan " + d) for d in ("left", "right", "ahead")) + (
+    CompiledRule(
+        id="scan_full",
+        patterns=tuple(
+            CompiledPattern(p, parse_pattern(p))
+            for p in ("scan full", "full scan", "scan all around")
+        ),
+    ),
+)
+
+
+def test_relative_scans_require_active_rules() -> None:
+    from rule_patterns import compile_rules
+    from server import _legacy_probe
+    from template_pick import build_candidates
+    from vocabulary import FREE_SPEECH_GUARD
+
+    raw = [(r.id, tuple(p.pattern for p in r.patterns)) for r in _SCANS]
+    accepted, rejected = compile_rules(raw, _legacy_probe, FREE_SPEECH_GUARD)
+    assert not rejected
+    assert build_candidates("skan lift", tuple(accepted))[0].token == "scan_left"
+    for rule in _SCANS:
+        for pattern in rule.patterns:
+            assert match_transcript(pattern.pattern).token is None
+            assert match_transcript(pattern.pattern, rules=_SCANS).token == rule.id
+
+
 def test_fuzzy_repair_below_exact_match() -> None:
     """A one-character-off phrase ("scan lft") still resolves via fuzzy
     matching, with a ratio below 1.0 reflecting the imperfect match."""
-    result = match_transcript("scan lft")
+    result = match_transcript("scan lft", rules=_SCANS)
     assert result.token == "scan_left"
     assert result.verb_anchored is True
     assert MATCH_FLOOR <= result.match_ratio < 1.0
@@ -269,7 +295,7 @@ def test_opening_wake_word_is_free_speech_for_the_brain(text: str) -> None:
     ],
 )
 def test_wake_word_only_counts_at_the_start(text: str, token: str) -> None:
-    assert match_transcript(text).token == token
+    assert match_transcript(text, rules=_SCANS).token == token
 
 
 def test_wake_floor_rejects_words_that_only_begin_like_the_name() -> None:
@@ -367,7 +393,7 @@ def test_phrase_match_ratio_finds_real_mishearings_above_floor() -> None:
     )
     assert best_walk_ahead >= MATCH_FLOOR
 
-    assert match_transcript("scan lft").token == "scan_left"
+    assert match_transcript("scan lft", rules=_SCANS).token == "scan_left"
 
 
 def test_skin_bearing_315_matches_end_to_end() -> None:
@@ -466,8 +492,8 @@ def test_filler_words_do_not_cost_a_match() -> None:
     unnecessary word a player says counts against them. These three all
     scored 0.500 -- rejections -- before filler was stripped.
     """
-    assert match_transcript("um scan the left").token == "scan_left"
-    assert match_transcript("scan to the right").token == "scan_right"
+    assert match_transcript("um scan the left", rules=_SCANS).token == "scan_left"
+    assert match_transcript("scan to the right", rules=_SCANS).token == "scan_right"
     assert match_transcript("cancel the task").token == "cancel_task"
     assert match_transcript("watch the nearest contact").token == "watch_nearest"
 
@@ -569,7 +595,7 @@ class TestNarrowCancels:
     def test_a_scan_command_is_not_a_cancel(self) -> None:
         """ "scan left" and "cancel scan" share a word; confusing them
         would start a scan when the pilot asked to end one."""
-        assert match_transcript("scan left").token == "scan_left"
+        assert match_transcript("scan left", rules=_SCANS).token == "scan_left"
 
 
 class TestSilence:
@@ -1478,9 +1504,9 @@ class TestPointSlots:
     def test_scan_left_is_unaffected(self) -> None:
         """`scan <direction>` keeps its own dispatch unchanged -- `look`'s
         new vocabulary surface must not collide with it."""
-        result = match_transcript("scan left")
+        result = match_transcript("scan left", rules=_SCANS)
         assert result.token == "scan_left"
-        assert result.slots is None
+        assert not result.slots
 
     def test_two_where_slots_is_a_detected_error(self) -> None:
         """`"look left two o'clock"` names the direction twice in

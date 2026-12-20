@@ -1,12 +1,17 @@
 # BL-17 — Spoken commands as Lua rules: current state
 
-**Replan remaining scope.** Reconcile all accepted U-IDs against current implementation before review.
+Lua chooses **what** happens on speech and triggers, including action order and readbacks. Python implements **how**, including target selection, matching and validation. Leave existing effector sequences unchanged, including BL-B160 pending separate follow-up.
 
-- Priority: X-T33 after X-T32; BL-17 includes BL-B160 and precedes BR-2.
+1. Relative scans (four IDs, six phrases). Verify reuse from triggers, cancellation, refusals and recognition.
+2. Crew, dialogue and weapons commands.
+3. Bearing, clock and boresight scans and reports.
+4. Watch, follow, targeting, identification and engagement.
+5. Audit routing and cancellation, retire remaining legacy matching and verify recognition including BL-B174 before BR-2.
+
 - Goal: move remaining existing deterministic commands to Lua rules; code retains parsing, matching and exposed actions. Preserve existing behaviour and wording unless explicitly changed.
-- Existing rule interfaces and conventions: `body-layer/config/rules/README.md`, current code/tests. Review BL-B174 integration before resuming; user deferred that consideration for now.
+- Existing rule interfaces and conventions: `body-layer/config/rules/README.md`, current code/tests. Check BL-B174 recovery per family.
 - Stages 0/1b/2, 3a/3b/3d and 4 are merged. Stage 1a rename and Stage 3c are deferred; don't silently revive them. Multiple patterns per rule have their own sibling plan.
-- Next: inventory unported commands, align remaining scope, identify necessary interfaces and regression tests, then implement agreed slices. BR-2 uses rule IDs only after this work.
+- Initial inventory in audio-adapter vocabulary spans 70 tokens including routing, compass and clock variants. BR-2 uses rule IDs only after this work.
 - Authoritative latest decisions: BL-17, X-T33, BL-B160, relevant code and user feedback. Earlier accepted decisions below are retained for traceability; later user decisions override them.
 - Complete earlier design and rationale: `git show 93de149e0dbeea7d79f38ba998471a27d32f588c:plans/speech-rules/plan.md`. Do not copy its completed stages into the new plan.
 

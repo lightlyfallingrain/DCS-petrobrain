@@ -1618,6 +1618,8 @@ def match_transcript(
         or result.partial is not None
     ):
         return result
+    if _retired_scan(words):
+        return result
     sound = _sound_phrase_match(text)
     if sound is not None:
         return replace(sound, continuations=result.continuations)
@@ -1732,8 +1734,7 @@ def _match_transcript_core(
     # one digit homophone that doubles as a filler word) so a rule's
     # numeric slot can still fuzzy-resolve it to "two" ("heading **to**
     # seven zero" -> 270, bench-measured). The legacy pipeline keeps the ordinary
-    # fully-stripped `words` unchanged -- its own pinned "scan to the
-    # right" -> `scan_right` case depends on "to" staying gone there.
+    # fully-stripped `words` unchanged for phrases such as "scan to the north".
     rule_words = (
         strip_filler(normalize_for_match(text), preserve=_RULE_FILLER_PRESERVE).split()
         if active_rules
@@ -1751,6 +1752,17 @@ def _match_transcript_core(
         if active_rules
         else VERB_ANCHOR_WORDS
     )
+    # Relative scans historically permit fillers and a trailing address.
+    # Only an installed pattern can resolve the command.
+    scan_words = words[:-1] if words[-1] == "petrovich" else words
+    if _retired_scan(scan_words):
+        if rule_match is None and scan_words != rule_words:
+            rule_match = (
+                _match_rules(active_rules, scan_words) if active_rules else None
+            )
+        return rule_match or MatchResult(
+            token=None, match_ratio=0.0, verb_anchored=True
+        )
     legacy_match = _match_legacy(text, words, widened_anchor_words)
 
     if rule_match is None:
@@ -1767,6 +1779,19 @@ def _match_transcript_core(
     if (best.match_ratio - second.match_ratio) < SEPARATION_MIN:
         return replace(best, ambiguous=True)
     return best
+
+
+def _retired_scan(words: list[str]) -> bool:
+    # Remove with legacy matching. Fuzzy legacy scoring otherwise turns
+    # disabled relative scans into compass scans or even "cancel watch".
+    return " ".join(words) in {
+        "scan left",
+        "scan right",
+        "scan ahead",
+        "scan full",
+        "scan all around",
+        "full scan",
+    }
 
 
 def _match_legacy(

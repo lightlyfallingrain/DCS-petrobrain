@@ -3,7 +3,7 @@
 **This file is the primary command vocabulary.** Voice is the only
 command transport; *"Voice is primary"*.
 
-`LEGACY_F10_TOKENS` are the 15 tokens that coincided with the removed F10
+`LEGACY_F10_TOKENS` are the remaining tokens that coincided with the removed F10
 radio menu, and `VOICE_ONLY_TOKENS` are the rest. The split is pure
 naming/classification, not a transport dependency, and **divergence
 between the two is expected and is not a bug**. `audio-adapter` must
@@ -31,14 +31,10 @@ import re
 import unicodedata
 from collections.abc import Iterable
 
-#: The 15 tokens that also existed in the removed F10 radio menu, in that
+#: The remaining tokens that also existed in the removed F10 radio menu, in that
 #: menu's own order. A named group for traceability only -- it carries no
 #: obligation to match (see this module's docstring).
 LEGACY_F10_TOKENS: tuple[str, ...] = (
-    "scan_ahead",
-    "scan_left",
-    "scan_right",
-    "scan_full",
     "scan_bearing_n",
     "scan_bearing_ne",
     "scan_bearing_e",
@@ -382,13 +378,9 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # (`command_matcher.py`'s point-slot branch), which sets
     # `ScanPlan.commanded_sector` through the same mechanism these three
     # tokens drive, under a distinct, 9K113-only vocabulary surface.
-    "scan_ahead": ("scan ahead",),
     # Bias hints only; the slot branch in
     # `command_matcher.py` parses the exact word "boresight".
     "scan_boresight": ("scan boresight",),
-    "scan_left": ("scan left",),
-    "scan_right": ("scan right",),
-    "scan_full": ("scan full", "full scan", "scan all around"),
     "scan_bearing_n": ("scan north",),
     "scan_bearing_ne": ("scan northeast",),
     "scan_bearing_e": ("scan east",),

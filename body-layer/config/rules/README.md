@@ -4,6 +4,10 @@ Every spoken command is a Lua rule: a fixed-wording pattern with typed slots, pl
 that calls exposed actions and writes its own readback. `plans/speech-rules/plan.md` has the
 full design; this page is the one-page reference for writing/editing a rule.
 
+## Relative scans
+
+Speech and trigger handlers can call `scan.relative("left")` with `"left"`, `"right"`, `"ahead"` or `"full"`. The action registers a scan without speaking. Call `say(...)` after success for a readback. A ground refusal ends the handler.
+
 ## Reloading
 
 Rule files reload at every **mission (re)start** — restart the DCS mission to pick up an edit,

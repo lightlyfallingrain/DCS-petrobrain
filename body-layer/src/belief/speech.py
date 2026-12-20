@@ -424,6 +424,8 @@ _UNABLE_TEMPLATES: dict[str, str] = {
     # Pilot's own words: the exhausted mode-cycle bound ("mode_blocked",
     # heading/altitude/speed) and the HVRT-translate hover precondition
     # both answer this exact phrase.
+    "NO_WORLD_MODEL": "no world-model connection configured",
+    "NO_TASK_STORE": "no task store configured",
     "NOT_READY": "Unable, not ready.",
     # `[[BL-17]]` -- every `"flight_control*"` category gate's own `UNABLE`
     # reason (`not state.has_controls`).

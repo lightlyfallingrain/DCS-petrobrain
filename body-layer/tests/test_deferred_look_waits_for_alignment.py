@@ -65,7 +65,7 @@ def test_cancel_scan_drops_it_silently() -> None:
 
 def test_a_newer_scan_command_drops_it() -> None:
     console = _console_waiting()
-    console.handle_command("scan_left", now_sim=1.0)
+    console.scan_relative("left", now_sim=1.0)
     assert console.pending_point_request is None
 
 
