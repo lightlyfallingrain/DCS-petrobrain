@@ -1,13 +1,12 @@
 """Synthetic world-model store for the mock-flight chain tests, built
 directly via world-model's `store.writer` -- the same "wiring test, not a
 terrain-accuracy claim" precedent `world-model/tests/test_describe_position.py`
-already establishes for a synthetic fixture store, applied here so
-`NakedEyePerceptionSource`'s real terrain line-of-sight gate
-(`perception.geometry.line_of_sight_clear`) actually runs against real
-elevation-grid data instead of being monkeypatched to always pass (the
-per-file convention `test_emission_pipeline.py`/`test_naked_eye_source.py`
-use, deliberately not reused here -- see `plans/mock-flight-fixture/plan.md`'s
-"Decisions made" section).
+already establishes for a synthetic fixture store. It gives
+`NakedEyePerceptionSource` a real read-only `.sqlite` for its
+`world_model_conn`, and `test_mock_flight_chain.py` checks
+`perception.geometry.line_of_sight_clear` against its real elevation-grid
+data. The live visibility gate itself is fail-closed on the live LOS
+verdict and does not read this store.
 
 Coverage is a flat, low (50m) elevation plane over the small rectangle the
 canonical fixture's ownship track and world objects actually occupy (DCS x
@@ -15,10 +14,10 @@ in roughly [-500, 2000], z in [-500, 500] -- see
 `tests/fixtures/mock_flight_canonical.json`'s own positions). Flat and low
 relative to every ownship/object altitude in that fixture (500-700m) is a
 deliberate choice: it makes every line-of-sight check in the fixture clear
-by construction, so this store's only job is to prove the LOS *wiring*
-works, exactly as `test_describe_position.py`'s own docstring frames it --
-real-terrain LOS correctness stays the World Model Builder's own
-control-point tests' job, never this fixture's."""
+by construction, so this store only proves the LOS *wiring* works, exactly
+as `test_describe_position.py`'s own docstring frames it -- real-terrain
+LOS correctness stays the World Model Builder's own control-point tests'
+job, never this fixture's."""
 
 from __future__ import annotations
 
@@ -54,9 +53,7 @@ def build_mock_world_model(db_path: Path) -> None:
     geometry. Callers open the result read-only via
     `perception.geometry.open_world_model`, mirroring how a real built
     region is consumed everywhere else in this project. A thin wrapper
-    over `build_flat_world_model` (BL-B104 Stage 7) with this file's
-    original fixed bounds -- unchanged behaviour for every existing
-    caller of this name."""
+    over `build_flat_world_model` with this file's fixed bounds."""
     build_flat_world_model(
         db_path,
         region_name=REGION_NAME,
@@ -89,12 +86,11 @@ def build_flat_world_model(
     n_cols: int,
     elevation_m: float = FLAT_ELEVATION_M,
 ) -> None:
-    """`build_mock_world_model`'s general form (BL-B104 Stage 7,
-    `plans/bl-b104-ground-contacts-on-ground/plan.md`): a flat elevation
-    plane over a caller-sized rectangle, for scenarios whose ownship
-    track/placed units range further than the canonical fixture's small
-    bounding box (e.g. a 5 km closing run). Deletes any existing file at
-    `db_path` first, per `store.writer.open_for_build`'s own contract."""
+    """`build_mock_world_model`'s general form: a flat elevation plane over
+    a caller-sized rectangle, for scenarios whose ownship track/placed
+    units range further than the canonical fixture's small bounding box
+    (e.g. a 5 km closing run). Deletes any existing file at `db_path`
+    first, per `store.writer.open_for_build`'s own contract."""
     conn = open_for_build(db_path)
     try:
         insert_region(

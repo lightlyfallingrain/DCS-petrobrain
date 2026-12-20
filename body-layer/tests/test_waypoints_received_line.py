@@ -1,7 +1,6 @@
-"""`[[BL-B143]]` (`plans/waypoints/plan.md`, amendment 4) -- after the brief
-page's "Send to Petrovich" replaces his waypoints, Petrovich says
-"Commander, new waypoints received." once, held until the intercom (ICS) is
-open. DCS World video game add-on."""
+"""After the brief page's "Send to Petrovich" replaces his waypoints,
+Petrovich says "Commander, new waypoints received." once, held
+until the intercom (ICS) is open. DCS World video game add-on."""
 
 from __future__ import annotations
 

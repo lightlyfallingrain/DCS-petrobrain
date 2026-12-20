@@ -907,7 +907,7 @@ def test_decide_lined_up_tier2_unknown_cause_collapses_the_transition() -> None:
     assert state.last_spoken_text == "Lined up."
 
 
-# -- decide(): the cause taxonomy (§2 masked, §8 obstructed/too_far/unknown) -
+# -- decide(): the cause taxonomy (masked, obstructed/too_far/unknown) -------
 
 
 def _contact_at(
@@ -948,7 +948,7 @@ def _move_contact_to(contact: Contact, *, x: float, z: float, now_sim: float) ->
 
 
 def test_no_look_cause_masked_behind_the_cockpit_mask() -> None:
-    """§2: a target dead astern (`rear_cutoff_deg=130`) is `"masked"`
+    """A target dead astern (`rear_cutoff_deg=130`) is `"masked"`
     regardless of range or LOS -- `cockpit_mask.is_visible` short-circuits
     before either of the other two gates is even consulted, matching
     `check_visibility`'s own gate order."""
@@ -980,7 +980,7 @@ def test_no_look_cause_station_selects_which_mask_applies(
 
 
 def test_no_look_cause_obstructed_only_on_a_fresh_false_verdict() -> None:
-    """§8/F2: `"obstructed"` fires only on `live_los_clear is False` with
+    """`"obstructed"` fires only on `live_los_clear is False` with
     a verdict fresher than `ATTACK_TARGET_LOS_MAX_AGE_S` -- `None` (no
     verdict) and a stale `False` both fall through to `"unknown"`,
     fail-open."""
@@ -1035,7 +1035,7 @@ def test_no_look_cause_too_far_wins_over_a_fresh_obstructed_verdict() -> None:
 
 
 def test_decide_masked_tick_is_silent_and_run_stays_engaged() -> None:
-    """§2: `speech` is `None`, and the run does not end -- `decide` simply
+    """When masked, `speech` is `None`, and the run does not end -- `decide` simply
     returns a state, never a sentinel meaning "stop.\""""
     contact = _contact_at(bearing_deg=180.0, range_m=1000.0)
     state = AttackRunState()
@@ -1048,7 +1048,7 @@ def test_decide_masked_tick_is_silent_and_run_stays_engaged() -> None:
 
 
 def test_decide_masked_tick_never_moves_the_cadence_or_unresolved_baseline() -> None:
-    """§2's own co-moving-fields rule: a suppressed-for-masking tick must
+    """Co-moving fields: a suppressed-for-masking tick must
     not look like a spoken one to the next tick's comparison -- pinned by
     first speaking something, then masking, then confirming both
     `last_spoken_text` and `last_spoken_unresolved` are exactly what they
@@ -1205,15 +1205,15 @@ def test_decide_retarget_resets_last_spoken_unresolved() -> None:
     assert new_state.last_spoken_unresolved is False
 
 
-# -- decide(): §4 the twelve o'clock marker ------------------------------
+# -- decide(): the twelve o'clock marker ---------------------------------
 
 
 def test_decide_announces_twelve_oclock_entering_from_the_oclock_register() -> None:
-    """§4: on the sector-entry transition the announcement prefixes the
+    """On the sector-entry transition the announcement prefixes the
     same utterance -- `"Twelve o'clock, come left."` -- rather than a
     second one, and it fires on *any* entry into the sector from the
-    o'clock register, not only a literal 1->12/11->12 step (direction,
-    resolved decision 1: a hard turn can skip the adjacent sector)."""
+    o'clock register, not only a literal 1->12/11->12 step (a hard turn
+    can skip the adjacent sector)."""
     contact = _contact_at(bearing_deg=40.0, range_m=1000.0)  # outside the sector
     state = AttackRunState()
     state, speech1 = decide(state, now_sim=0.0, ownship=_ownship(), contact=contact)
@@ -1666,9 +1666,9 @@ class TestRequestedOptic:
         assert state.requested_optic is BINOCULAR_OPTIC
 
     def test_a_masked_tick_freezes_the_request_guard_1(self) -> None:
-        """§7 guard 1: `requested_optic` must not re-evaluate while
+        """Guard 1: `requested_optic` must not re-evaluate while
         `cause == "masked"`, even though the range changed underneath it
-        -- this is what "falls out of §2" means (`AttackRunState.
+        -- it falls out of the masked early return (`AttackRunState.
         requested_optic`'s own docstring): the field is only ever updated
         after the `cause == "masked"` early return, so a masked tick
         leaves it exactly as it was."""

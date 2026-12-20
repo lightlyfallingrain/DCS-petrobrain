@@ -2049,9 +2049,9 @@ def test_group_priority_uses_the_highest_attention_rank_and_nearest_range() -> N
 def test_fresh_cohering_trio_speaks_one_group_line_and_acknowledges_all_members() -> (
     None
 ):
-    """§4's test list, first bullet: a fresh cluster's first tick speaks
-    one group line, not three detections; all three members' `CONTACT_
-    DETECTED` events end up acknowledged afterward."""
+    """A fresh cluster's first tick speaks one group line, not three
+    detections; all three members' `CONTACT_DETECTED` events end up
+    acknowledged afterward."""
     store = ContactStore()
     _cohering_group(store)
     scheduler = CalloutScheduler()
@@ -2063,7 +2063,7 @@ def test_fresh_cohering_trio_speaks_one_group_line_and_acknowledges_all_members(
 
 
 def test_grouped_contacts_own_classification_changed_still_speaks_on_its_own() -> None:
-    """§1's "deliberately untouched" carve-out: a grouped contact's
+    """The "deliberately untouched" carve-out: a grouped contact's
     `CONTACT_CLASSIFICATION_CHANGED` still fires and speaks on its own tick,
     even while grouped -- only `CONTACT_DETECTED`/`CONTACT_REACQUIRED` are
     gated on group membership.
@@ -2115,8 +2115,8 @@ def test_grouped_contacts_own_classification_changed_still_speaks_on_its_own() -
 
 
 def test_progressive_disclosure_silent_until_composition_changes() -> None:
-    """§4's fifth bullet: after a group's line is spoken once, an
-    unchanged tick stays silent; a composition change re-triggers it."""
+    """After a group's line is spoken once, an unchanged tick stays silent;
+    a composition change re-triggers it."""
     store = ContactStore()
     _cohering_group(store)
     scheduler = CalloutScheduler()
@@ -2193,9 +2193,9 @@ def test_opening_range_alone_does_not_re_speak_the_group(
 
 
 def test_two_groups_changed_in_the_same_tick_one_speaks_the_other_stays_live() -> None:
-    """§4's sixth bullet: two groups changed in the same tick -- exactly
-    one speaks; the other is still a live candidate next tick (not lost,
-    no expiry -- `belief.groups`' own "groups need no expiry" note)."""
+    """Two groups changed in the same tick -- exactly one speaks; the
+    other is still a live candidate next tick (not lost, no expiry --
+    `belief.groups`' own "groups need no expiry" note)."""
     store = ContactStore()
     _cohering_group(store, n=3, classification_raw="Ural truck")
     _cohering_group(

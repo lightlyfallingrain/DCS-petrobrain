@@ -444,10 +444,10 @@ _DERIVED_POSITION_METHOD: Final[str] = "visibility_filter"
 @dataclass
 class NakedEyePerceptionSource:
     """See module docstring. `world_model_conn` is a read-only world-model
-    `.sqlite` connection (`perception.geometry.open_world_model`), needed
-    for `visibility.py`'s terrain-LOS gate -- the first concrete consumer of
-    `geometry.line_of_sight_clear`, which `HybridPerceptionSource` never
-    exercised."""
+    `.sqlite` connection (`perception.geometry.open_world_model`), passed
+    through to `check_visibility`; no gate reads it (terrain LOS is
+    fail-closed on the live verdict, and the forest gate uses
+    `forest.conn`)."""
 
     aircraft_client: AircraftLayerClient
     theatre: str

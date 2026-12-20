@@ -99,7 +99,7 @@ def test_sight_optics_get_a_smaller_down_range_sigma_than_the_naked_eye() -> Non
 
 
 def test_sight_cross_range_sigma_is_derived_from_the_fov_ratio() -> None:
-    """Direction §11: "a narrower field is a tighter bearing read" -- the
+    """User's rule: "a narrower field is a tighter bearing read" -- the
     cross-range scale is the active optic's own `fov_half_angle_deg`
     divided by `BINOCULAR_OPTIC`'s (the regime `BEARING_SIGMA_DEG` is
     already calibrated against), not an independent judgement constant.

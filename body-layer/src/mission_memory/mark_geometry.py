@@ -83,8 +83,8 @@ def offset_from_mark(
     distance offset in UTM metres, convert back. `None` if the origin
     does not resolve on `theatre`'s own projection (defensive -- every
     real caller already has a registered theatre by the time a mark
-    exists), the UTM round-trip produces a non-finite intermediate (
-    `[[BL-B156]]` -- `utm_to_wgs84` degrades to `(inf, inf)` rather than
+    exists), the UTM round-trip produces a non-finite intermediate
+    (`utm_to_wgs84` degrades to `(inf, inf)` rather than
     raising for an extreme-enough offset, confirmed empirically against a
     real `pyproj` install; checked explicitly here rather than relying on
     `point_in_built_region`'s `<=` comparisons happening to reject NaN/Inf

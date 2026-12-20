@@ -272,7 +272,7 @@ def test_render_engage_readback_includes_range_and_clock() -> None:
 
 
 def test_render_engage_readback_appends_terrain_qualifier() -> None:
-    """Acquisition-only terrain fragment (§8) -- appended once, exactly
+    """Acquisition-only terrain fragment -- appended once, exactly
     as `_contact_report_text`'s own does for the push-path report."""
     facts: dict[str, object] = {
         "classification": {"value": "OP_ARMORED", "level": "class"},
