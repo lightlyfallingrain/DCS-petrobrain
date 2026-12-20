@@ -68,6 +68,21 @@ PHRASE_FLOOR: Final[float] = 0.34
 #: First cut, same corpus.
 ONE_WORD_PHRASE_FLOOR: Final[float] = 0.6
 
+#: Preserve the legacy phrase floor for these migrated commands without
+#: changing one-word recovery for other rules (including flight commands).
+_MIGRATED_CREW_PHRASES: Final = frozenset(
+    {
+        "radio_check",
+        "greeting",
+        "stop_talking",
+        "silence",
+        "observ_on",
+        "observ_off",
+        "weapons_armed",
+        "weapons_safe",
+    }
+)
+
 #: Clips longer than this are not offered to the model: no command is this
 #: long, and alignment cost grows with every word.
 MAX_WORDS: Final[int] = 12
@@ -214,8 +229,8 @@ def _rule_candidates(
             # available when the pilot has only supplied the command.
             if (
                 len(words) == 1
-                and not found.missing
-                and not any(isinstance(e, SlotElement) for e in found.elements)
+                and rule.id in _MIGRATED_CREW_PHRASES
+                and (not found.missing or _opening_missing(found))
                 and score < ONE_WORD_PHRASE_FLOOR
             ):
                 continue

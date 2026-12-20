@@ -972,7 +972,7 @@ def test_disengage_matches_its_phrasings() -> None:
 
 
 class TestObservOnOff:
-    """`observ_on`/`observ_off` -- plain, slot-free phrases, both spoken
+    """`observ_on`/`observ_off` -- both spoken
     forms admitted ("OBSERV" is not an
     English word, so a recognizer may decode the sound as the real word
     "observe" instead of the cockpit abbreviation, and nothing here bets
@@ -985,14 +985,14 @@ class TestObservOnOff:
             assert result.match_ratio == 1.0, phrase
             assert result.verb_anchored is True, phrase
             assert result.ambiguous is False, phrase
-            assert result.slots is None, phrase
+            assert result.slots == {"verb": phrase.split()[0]}, phrase
         for phrase in ("observ off", "observe off"):
             result = match_transcript(phrase, rules=_CREW)
             assert result.token == "observ_off", phrase
             assert result.match_ratio == 1.0, phrase
             assert result.verb_anchored is True, phrase
             assert result.ambiguous is False, phrase
-            assert result.slots is None, phrase
+            assert result.slots == {"verb": phrase.split()[0]}, phrase
 
     def test_survives_trailing_punctuation_and_casing(self) -> None:
         """Realistic STT output -- trailing punctuation, a leading filler
@@ -1802,8 +1802,8 @@ _CREW_PATTERNS = {
     "greeting": ("good <time_of_day:morning|day|evening|night> [petrovich]",),
     "stop_talking": ("stop",),
     "silence": ("silence", "be quiet", "shut up"),
-    "observ_on": ("observ on", "observe on"),
-    "observ_off": ("observ off", "observe off"),
+    "observ_on": ("<verb:observ|observe> on",),
+    "observ_off": ("<verb:observ|observe> off",),
     "weapons_armed": ("weapons armed",),
     "weapons_safe": ("weapons safe",),
 }
@@ -1821,11 +1821,19 @@ def test_crew_commands_require_installed_rules() -> None:
     from vocabulary import FREE_SPEECH_GUARD
 
     accepted, rejected = compile_rules(
-        list(_CREW_PATTERNS.items()), _legacy_probe, FREE_SPEECH_GUARD
+        [
+            *_CREW_PATTERNS.items(),
+            ("speed_step", ("<verb:slow|speed> <direction:down|up>",)),
+        ],
+        _legacy_probe,
+        FREE_SPEECH_GUARD,
     )
     assert not rejected
     for name, patterns in _CREW_PATTERNS.items():
         others = tuple(r for r in accepted if r.id != name)
+        if name in {"observ_on", "observ_off"}:
+            state = name.removeprefix("observ_")
+            patterns = (f"observ {state}", f"observe {state}")
         if name == "greeting":
             patterns = tuple(
                 "good " + word for word in ("morning", "day", "evening", "night")
