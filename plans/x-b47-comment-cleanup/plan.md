@@ -29,6 +29,12 @@ Comments and docstrings state current truth only. History stays in Git.
 
 One commit per subproject: dcs-coords, launcher, brain-layer, run-scripts, raster-chart-viewer, world-model, mission-interpreter, audio-adapter, aircraft-layer, body-layer, .claude.
 
+## Status
+
+- Done: dcs-coords, launcher, aircraft-layer, brain-layer, audio-adapter, world-model, mission-interpreter, raster-chart-viewer, body-layer (src, tools, tests; full suite 4620 passed, 4 xfailed; zero code changes vs baseline).
+- Open: run-scripts, `.claude`; D8 follow-up pass for dcs-coords, launcher, aircraft-layer, brain-layer, audio-adapter.
+- Left by rule (runtime strings with plan/ID text): body-layer argparse help, generated-file headers (`generate_defaults.py`, `render_triggers.py`), log/assert/xfail-reason strings.
+
 ## Verification
 
 - Per file: Python AST equal with docstrings removed; Lua `luac -s` bytecode equal; shell diffs read by hand.
