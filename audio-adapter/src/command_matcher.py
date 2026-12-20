@@ -79,6 +79,7 @@ from __future__ import annotations
 import difflib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
 from typing import Final
 
 from rule_patterns import (
@@ -335,7 +336,9 @@ _PHRASE_INDEX: dict[str, str] = normalized_phrase_index()
 #: but there is no reason to redo it on every phrase for every incoming
 #: transcript when the phrase table itself is static.
 _PHRASE_WORDS: dict[str, tuple[str, ...]] = {
-    phrase: tuple(phrase.split()) for phrase in _PHRASE_INDEX
+    phrase: tuple(phrase.split())
+    for phrase in _PHRASE_INDEX
+    if "boresight" not in phrase.split()
 }
 
 #: The two tokens that take a numeric-bearing slot (`vocabulary.py`'s
@@ -398,6 +401,43 @@ _STEP_VERB = "step"
 #: admitted** -- see `vocabulary.PHRASES["engage"]`'s own comment for why
 #: (a measured verb-anchor collision with a pinned adversarial test).
 _ENGAGE_VERBS: tuple[str, ...] = ("engage",)
+
+#: the boresight slot word and `scan`'s verb. The slot
+#: is recognised only on the exact normalised word.
+#: `_boresight_word_heard` only detects a
+#: boresight attempt fuzzy enough to be refused rather than fall
+#: through to a bare `engage`.
+_BORESIGHT_WORD = "boresight"
+_SCAN_VERB = "scan"
+
+
+def _boresight_word_heard(words: list[str]) -> bool:
+    """True when the transcript audibly attempts "boresight": the exact
+    word, split as "bore sight"/"bore site", or a word within 0.75
+    sequence ratio of it. Detection only -- recognition (the slot, the
+    engage) still requires the exact word."""
+    if _BORESIGHT_WORD in words:
+        return True
+    # A truncated or split "bore" must not leave a bare engage or a
+    # direction such as "right" for the ordinary slot parser.
+    if (
+        "bore" in words
+        and _verb_anchor_ratio(words[0], frozenset(_ENGAGE_VERBS)) >= VERB_FLOOR
+    ):
+        return True
+    for first, second in pairwise(words):
+        if first == "bore" and second in ("sight", "site"):
+            return True
+    # Length-guarded: a word shorter
+    # than 6 or longer than 15 chars cannot reach 0.75 against the
+    # 9-char target, so skipping it is exact-preserving -- and it
+    # bounds difflib work on hostile/absurd transcript words.
+    return any(
+        6 <= len(word) <= 15
+        and difflib.SequenceMatcher(None, word, _BORESIGHT_WORD).ratio() >= 0.75
+        for word in words
+    )
+
 
 #: `greeting`'s own verb, fuzzy-matched for the same reason
 #: every other slotted token's verb is -- `verb` here is already a
@@ -893,7 +933,18 @@ def _parse_select_slots(text: str) -> dict[str, int | str] | None:
 #: Words a target command may contain that are not themselves a slot
 #: value: the verbs, glue around a mark, filler.
 _SELECT_GLUE_WORDS: frozenset[str] = frozenset(
-    {"select", "set", "target", "of", "from", "mark", "o'clock", "at", "on", "in"}
+    {
+        "select",
+        "set",
+        "target",
+        "of",
+        "from",
+        "mark",
+        "o'clock",
+        "at",
+        "on",
+        "in",
+    }
 )
 
 
@@ -926,7 +977,14 @@ def _select_unheard(text: str, slots: Mapping[str, object]) -> str | None:
         return None
     where = any(
         name in slots
-        for name in ("clock", "sector", "relative", "band", "mark", "range_km")
+        for name in (
+            "clock",
+            "sector",
+            "relative",
+            "band",
+            "mark",
+            "range_km",
+        )
     )
     if not where:
         return "where"
@@ -1496,6 +1554,50 @@ def _sound_phrase_match(text: str) -> MatchResult | None:
     )
 
 
+def _match_boresight(words: list[str]) -> MatchResult:
+    """Consume the entire command before repair, sound or template fallback."""
+    verb, *tail = words
+    slots: dict[str, int | str] = {"boresight": True}
+    token = None
+    if verb == "engage":
+        weapon = parse_weapon(" ".join(tail))
+        if tail == [_BORESIGHT_WORD]:
+            token = "engage"
+        elif weapon and tail in (
+            [_BORESIGHT_WORD, weapon],
+            [_BORESIGHT_WORD, "with", weapon],
+        ):
+            token = "engage"
+            slots["weapon"] = weapon
+    elif tail in ([_BORESIGHT_WORD], ["target", _BORESIGHT_WORD]):
+        # A fuzzy engage must never become a selection or scan.
+        scan = difflib.SequenceMatcher(None, verb, _SCAN_VERB).ratio()
+        select_verbs = ("target",) if len(tail) == 1 else ("select", "set")
+        select = _verb_anchor_ratio(verb, frozenset(select_verbs))
+        engage = difflib.SequenceMatcher(None, verb, "engage").ratio()
+        if scan >= VERB_FLOOR and scan > max(select, engage) and len(tail) == 1:
+            token = "scan_boresight"
+        elif (
+            select >= VERB_FLOOR
+            and select > max(scan, engage)
+            and (verb not in _SELECT_TARGET_VERBS or verb in select_verbs)
+        ):
+            token = "select_target"
+    if token is None:
+        return MatchResult(
+            token=None,
+            match_ratio=0.0,
+            verb_anchored=_verb_anchor_ratio(verb) >= VERB_FLOOR,
+        )
+    return MatchResult(
+        token=token,
+        match_ratio=1.0,
+        verb_anchored=True,
+        slots=slots,
+        match_step="exact",
+    )
+
+
 def match_transcript(
     text: str,
     rules: tuple[CompiledRule, ...] | None = None,
@@ -1505,6 +1607,9 @@ def match_transcript(
     resolved, no rule partial was found, and the clip is not addressed to
     Petrovich by name; when that finds nothing either, the step-4
     template-pick candidates."""
+    words = strip_filler(normalize_for_match(text)).split()
+    if _boresight_word_heard(words) and not opens_with_wake_word(words):
+        return _match_boresight(words)
     result = _with_repair_fields(text, rules, anchor_words)
     if (
         result.addressed

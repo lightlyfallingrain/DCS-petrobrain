@@ -2262,6 +2262,362 @@ def test_scan_clock_1_registers_a_task_with_the_relative_clock_hour(
     assert task.area.sector is None
 
 
+def test_scan_boresight_registers_a_task_with_the_boresight_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Scan boresight registers the 12 o'clock leg
+    under `BORESIGHT_SCAN_REASON` (the marker `body._active_gaze` keys
+    the HUD search box off), with the plain scan readback."""
+    from belief.crew_console import BORESIGHT_SCAN_REASON
+
+    store = ContactStore()
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+
+    lines = console.handle_command("scan_boresight", now_sim=0.0)
+
+    assert lines == ["Scanning boresight."]
+    task = tasks.tasks[0]
+    assert task.kind == "scan_area"
+    assert task.reason == BORESIGHT_SCAN_REASON
+    assert task.area is not None
+    assert task.area.relative_clock_hour == 12
+
+    # Standing until cancelled, like every commanded scan: "cancel
+    # scan" ends it through the existing scan_area cancel path.
+    console.handle_command("cancel_scan", now_sim=1.0)
+    assert task.status == "cancelled"
+
+
+def test_scan_boresight_on_the_ground_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = ContactStore()
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = True
+
+    assert console.handle_command("scan_boresight", now_sim=0.0) == [
+        "Unable, on the ground."
+    ]
+    assert tasks.tasks == []
+
+
+def _boresight_console(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[ContactStore, TaskStore, CrewConsole]:
+    store = ContactStore()
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+    return store, tasks, console
+
+
+def _ingest_clock_contact(
+    store: ContactStore, *, obs_id: str, t_sim: float, clock: int, range_m: float
+) -> None:
+    store.ingest(
+        [
+            _observation_for_follow(
+                obs_id=obs_id,
+                t_sim=t_sim,
+                classification_raw="BMP-2",
+                classification_level=3,
+                clock=clock,
+                range_m=range_m,
+            )
+        ],
+        now_sim=t_sim,
+    )
+    store.tick(now_sim=t_sim)
+
+
+def test_target_boresight_with_a_known_contact_in_the_box_selects_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Known in the HUD box (12 o'clock): select
+    at once through the ordinary `_select_contact` path, no scan
+    started, no pending intent left armed."""
+    store, tasks, console = _boresight_console(monkeypatch)
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
+
+    lines = console.handle_command(
+        "select_target", now_sim=0.0, slots={"boresight": True}
+    )
+
+    assert lines  # the ordinary target readback
+    assert store.contacts[0].attention == "priority"
+    assert [t for t in tasks.tasks if t.kind == "scan_area"] == []
+    assert console._pending_boresight_target is None
+
+
+def test_target_boresight_ignores_a_contact_outside_the_box(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A contact at 1 o'clock (30 deg off the nose) is not in the
+    +/-4.3 deg box, so the command takes the scan-first path instead
+    of selecting it."""
+    store, _tasks, console = _boresight_console(monkeypatch)
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=1, range_m=2000.0)
+
+    lines = console.handle_command(
+        "select_target", now_sim=0.0, slots={"boresight": True}
+    )
+
+    assert lines == ["Scanning boresight."]
+    assert store.contacts[0].attention != "priority"
+    assert console._pending_boresight_target is not None
+
+
+def test_target_boresight_scans_first_then_targets_what_appears(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Blank box -> scan + pending intent; a contact appearing in
+    the box on a later poll is targeted by the drain."""
+    store, _tasks, console = _boresight_console(monkeypatch)
+
+    lines = console.handle_command(
+        "select_target", now_sim=0.0, slots={"boresight": True}
+    )
+    assert lines == ["Scanning boresight."]
+
+    # While the box is still blank the drain is a cheap no-op and
+    # the intent stays armed.
+    assert console.drain_boresight_target(now_sim=1.0) == []
+    assert console._pending_boresight_target is not None
+
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=2.0, clock=12, range_m=2000.0)
+    # Drain at t=5, not t=2: the "Scanning boresight." readback at t=0
+    # keeps the modeled speech channel busy past t=2, which would
+    # defer this readback instead of returning it.
+    drained = console.drain_boresight_target(now_sim=5.0)
+
+    assert drained  # the deferred target readback, spoken by the drain
+    assert store.contacts[0].attention == "priority"
+    assert console._pending_boresight_target is None
+
+
+def test_target_boresight_scan_first_expiry_says_nothing_on_the_nose(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The scan-first window expiring with nothing found speaks
+    the unable line once, then the intent is gone."""
+    _store, _tasks, console = _boresight_console(monkeypatch)
+    console.handle_command("select_target", now_sim=0.0, slots={"boresight": True})
+
+    lines = console.drain_boresight_target(now_sim=16.0)
+
+    assert lines == ["Unable, nothing on the nose."]
+    assert console._pending_boresight_target is None
+    assert console.drain_boresight_target(now_sim=17.0) == []
+
+
+def test_target_boresight_pending_is_superseded_by_cancel_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancel scan drops the pending intent -- a
+    contact appearing in the box afterwards is not targeted."""
+    store, _tasks, console = _boresight_console(monkeypatch)
+    console.handle_command("select_target", now_sim=0.0, slots={"boresight": True})
+    console.handle_command("cancel_scan", now_sim=1.0)
+
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=2.0, clock=12, range_m=2000.0)
+    assert console.drain_boresight_target(now_sim=2.0) == []
+    assert store.contacts[0].attention != "priority"
+
+
+def test_target_boresight_pending_drops_silently_when_an_attack_run_engages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Once a run is engaged the intent is dropped with
+    no speech -- the run owns the target."""
+    store, _tasks, console = _boresight_console(monkeypatch)
+    console.handle_command("select_target", now_sim=0.0, slots={"boresight": True})
+    console.attack_run_engaged = True
+
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=2.0, clock=12, range_m=2000.0)
+    assert console.drain_boresight_target(now_sim=2.0) == []
+    assert console._pending_boresight_target is None
+
+
+def test_engage_boresight_with_a_known_contact_in_the_box_engages_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Known in the box: engage exactly as
+    `engage <what> <where>` would (task, priority, transition)."""
+    store, _tasks, console = _boresight_console(monkeypatch)
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
+
+    lines = console.handle_command("engage", now_sim=0.0, slots={"boresight": True})
+
+    assert lines
+    assert console.attack_run_transition == "engage"
+    assert store.contacts[0].attention == "priority"
+
+
+def test_engage_boresight_with_nothing_known_there_is_unable_and_never_scans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Engage does **not** scan first --
+    nothing known in the box is the unable line, no transition, no
+    scan task, no pending intent. An out-of-box contact (1 o'clock)
+    does not count."""
+    store, tasks, console = _boresight_console(monkeypatch)
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=1, range_m=2000.0)
+
+    lines = console.handle_command("engage", now_sim=0.0, slots={"boresight": True})
+
+    assert lines == ["Unable, nothing on the nose."]
+    assert console.attack_run_transition is None
+    assert [t for t in tasks.tasks if t.kind in ("scan_area", "attack_target")] == []
+    assert console._pending_boresight_target is None
+    assert console.drain_boresight_target(now_sim=1.0) == []
+
+
+def test_engage_boresight_takes_the_bl168_top_unit_over_the_nearest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Inside the box the target ranking is unchanged -- a far
+    dangerous unit beats a near truck, and engage never asks."""
+    store = ContactStore()
+    store.ingest(
+        [
+            _observation_for_follow(
+                obs_id="OBS_TRUCK",
+                t_sim=0.0,
+                classification_raw="Ural-4320",
+                classification_level=3,
+                clock=12,
+                range_m=1500.0,
+            ),
+            _observation_for_follow(
+                obs_id="OBS_SAM",
+                t_sim=0.0,
+                classification_raw="ZSU-23-4 Shilka",
+                classification_level=3,
+                clock=12,
+                range_m=4000.0,
+            ),
+        ],
+        now_sim=0.0,
+    )
+    store.tick(now_sim=0.0)
+    console = CrewConsole(
+        store=store, tasks=TaskStore(), enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+
+    console.handle_command("engage", now_sim=0.0, slots={"boresight": True})
+    sam = next(c for c in store.contacts if c.last_class_raw == "ZSU-23-4 Shilka")
+    assert sam.attention == "priority"
+    assert console.attack_run_transition == "engage"
+
+
+def test_engage_boresight_keeps_the_weapon_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The existing weapon tail is shared: `engage boresight rockets`
+    carries the weapon slot through exactly like ordinary engage."""
+    store, _tasks, console = _boresight_console(monkeypatch)
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
+
+    console.handle_command(
+        "engage", now_sim=0.0, slots={"boresight": True, "weapon": "rockets"}
+    )
+
+    assert console.attack_run_weapon == "rockets"
+    assert console.attack_run_transition == "engage"
+
+
+def test_target_boresight_blank_box_on_the_ground_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The scan-first half cannot run on the
+    ground (perception is not running), so a blank-box "target
+    boresight" answers the same ON_GROUND refusal a scan command
+    gets -- no scan task registered, no pending intent armed. A
+    contact already known in the box still selects on the ground,
+    matching every other select_target form."""
+    store, tasks, console = _boresight_console(monkeypatch)
+    console.on_ground = True
+
+    lines = console.handle_command(
+        "select_target", now_sim=0.0, slots={"boresight": True}
+    )
+
+    assert lines == ["Unable, on the ground."]
+    assert [t for t in tasks.tasks if t.kind == "scan_area"] == []
+    assert console._pending_boresight_target is None
+
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
+    console.handle_command("select_target", now_sim=0.0, slots={"boresight": True})
+    assert store.contacts[0].attention == "priority"
+
+
+def test_target_boresight_drain_asks_the_bl168_question_on_a_choice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The drain's Choice branch -- a scan-first
+    intent that finds a most-dangerous-vs-nearest conflict asks the
+    "Which one?" question with a live expiry window, exactly
+    as an immediate "target boresight" would. `_choose_attack_target`
+    is stubbed to force the Choice (the ranking itself is pinned by
+    test_target_choice.py and the engage test above); the drain's
+    ask/print/expiry wiring is what is under test here."""
+    from belief.target_choice import Choice
+
+    store, _tasks, console = _boresight_console(monkeypatch)
+    console.handle_command("select_target", now_sim=0.0, slots={"boresight": True})
+    assert console._pending_boresight_target is not None
+
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=2.0, clock=12, range_m=1500.0)
+    _ingest_clock_contact(store, obs_id="OBS_2", t_sim=2.0, clock=12, range_m=4000.0)
+    ids = tuple(c.id for c in store.contacts)
+    assert len(ids) == 2
+    monkeypatch.setattr(
+        console,
+        "_choose_attack_target",
+        lambda *args, **kwargs: (Choice(ids), []),
+    )
+
+    lines = console.drain_boresight_target(now_sim=5.0)
+
+    assert lines and lines[0].startswith("Which one? Group 1, ")
+    assert console._pending_boresight_target is None
+    pending_choice = console._pending_target_choice
+    assert pending_choice is not None
+    assert pending_choice.expires_sim > 5.0
+
+
+def test_engage_boresight_missiles_keeps_the_seat_gate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The missiles seat/readiness gates run
+    ahead of the boresight branch, exactly as for ordinary engage --
+    in the pilot seat a ready guidance unit still refuses, and
+    neither the transition nor the weapon slot is set."""
+    store, tasks, console = _boresight_console(monkeypatch)
+    _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
+    console.sight_ready = True
+    console.parked_flight_state = ParkedFlightState(player_seat="operator")
+
+    lines = console.handle_command(
+        "engage", now_sim=0.0, slots={"boresight": True, "weapon": "missiles"}
+    )
+
+    assert lines == ["Unable."]
+    assert console.attack_run_transition is None
+    assert console.attack_run_weapon is None
+    assert [t for t in tasks.tasks if t.kind == "attack_target"] == []
+
+
 def test_scan_never_calls_the_aircraft_layer_even_if_it_would_fail() -> None:
     """There is no trigger on this path; the property worth pinning is that
     the aircraft layer is not called at all. The double is armed to raise,

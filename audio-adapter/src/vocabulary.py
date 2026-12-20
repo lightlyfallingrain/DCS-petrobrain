@@ -112,6 +112,9 @@ VOICE_ONLY_TOKENS: tuple[str, ...] = (
         # `watch_nearest`-style synonym pairing: this is its own command,
         # not an alternate verb for an existing one.
         "silence",
+        # "scan boresight": a standing scan of the pilot's
+        # HUD box (body-layer's own dispatch; no F10 equivalent).
+        "scan_boresight",
         "scan_bearing_deg",
         "report_bearing_deg",
         # `follow [<descriptor>] [<clock> o'clock] [<n> km]` -- a best-match
@@ -380,6 +383,9 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # `ScanPlan.commanded_sector` through the same mechanism these three
     # tokens drive, under a distinct, 9K113-only vocabulary surface.
     "scan_ahead": ("scan ahead",),
+    # Bias hints only; the slot branch in
+    # `command_matcher.py` parses the exact word "boresight".
+    "scan_boresight": ("scan boresight",),
     "scan_left": ("scan left",),
     "scan_right": ("scan right",),
     "scan_full": ("scan full", "full scan", "scan all around"),
@@ -541,9 +547,15 @@ PHRASES: dict[str, tuple[str, ...]] = {
     ),
     # `select target`/`set target` (`plans/attack-run/plan.md` Decision
     # 14) -- like `report`, the slots are parsed (`command_matcher.py`'s
-    # select-slot branch), never enumerated here; these two phrasings are
-    # recogniser bias hints only, one per verb synonym.
-    "select_target": ("select target armor north", "set target two o'clock"),
+    # select-slot branch), never enumerated here; these phrases are
+    # recogniser bias hints only.
+    "select_target": (
+        "select target armor north",
+        "set target two o'clock",
+        # The boresight slot parses the exact word.
+        "target boresight",
+        "set target boresight",
+    ),
     # `drop target` (Decision 2) -- a plain, slot-free phrase, one exact
     # wording, matching `cancel_watch`'s own posture for a short command
     # with no recorded ambiguity to hedge against.
@@ -569,7 +581,7 @@ PHRASES: dict[str, tuple[str, ...]] = {
     # `verb_anchored=True, token=None` ("say again") -- a real behaviour
     # change for an ordinary descriptive remark. `engage`/`engage target`
     # cover the dispatched token.
-    "engage": ("engage", "engage target"),
+    "engage": ("engage", "engage target", "engage boresight"),
     # Recogniser bias hints only, one per verdict word.
     "set_identification": (
         "set identification armor two o'clock is enemy",

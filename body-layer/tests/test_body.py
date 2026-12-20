@@ -1933,6 +1933,74 @@ def test_active_gaze_resolves_a_pending_relative_sector_task() -> None:
     assert plan == ScanPlan(commanded_sector="left", command_t_sim=3.0)
 
 
+def test_active_gaze_boresight_scan_gets_the_hud_search_box() -> None:
+    """A `scan_boresight` task resolves to the eye
+    staring down the nose (fixed look azimuth/elevation 0) plus the
+    HUD search box the binocular and sight sweeps consume."""
+    from belief.crew_console import BORESIGHT_SCAN_REASON
+
+    tasks = TaskStore()
+    tasks.create(
+        "scan_area",
+        _relative_area("AREA_1", "ahead"),
+        created_sim=3.0,
+        deadline_sim=60.0,
+        reason=BORESIGHT_SCAN_REASON,
+    )
+    ownship = OwnshipState(t_sim=3.0, x=0.0, z=0.0, alt_m=500.0, heading_true_deg=0.0)
+
+    plan = _active_gaze(tasks, 0.0, ownship=ownship)
+
+    assert plan.fixed_look is not None
+    assert plan.fixed_look.center_azimuth_deg == 0.0
+    assert plan.boresight_scan
+    assert plan.search_box is None
+
+
+@pytest.mark.parametrize(("pitch", "bank"), [(0.0, 0.0), (23.0, -37.0)])
+def test_boresight_sweeps_cover_hud_in_body_frame(pitch: float, bank: float) -> None:
+    from belief.boresight import (
+        BORESIGHT_AZ_HALF_DEG,
+        BORESIGHT_EL_DOWN_DEG,
+        BORESIGHT_EL_UP_DEG,
+    )
+    from belief.crew_console import BORESIGHT_SCAN_REASON
+    from perception.optics import (
+        BINOCULAR_OPTIC,
+        within_field_of_regard,
+        within_optic_fov,
+    )
+
+    tasks = TaskStore()
+    tasks.create(
+        "scan_area",
+        _relative_area("AREA_1", "ahead"),
+        created_sim=3.0,
+        deadline_sim=60.0,
+        reason=BORESIGHT_SCAN_REASON,
+    )
+    ownship = _ownship_for_search(alt_agl_m=500.0, pitch_deg=pitch, bank_deg=bank)
+    plan = _active_gaze(tasks, 0.0, ownship=ownship)
+
+    assert not _sight_out_of_regard_sweep(plan, ownship)
+    for optic in (BINOCULAR_OPTIC, SIGHT_WIDE_OPTIC, SIGHT_NARROW_OPTIC):
+        steps = (
+            _search_sweep(plan, ownship)
+            if optic is BINOCULAR_OPTIC
+            else _sight_in_regard_sweep(
+                plan, ownship, optic=optic, near_m=2333.0, far_m=5647.0
+            )
+        )
+        assert steps
+        for az, el in steps:
+            assert abs(az) <= BORESIGHT_AZ_HALF_DEG
+            assert BORESIGHT_EL_DOWN_DEG <= el <= BORESIGHT_EL_UP_DEG
+            assert within_field_of_regard(optic, az, el)
+        for x in (-BORESIGHT_AZ_HALF_DEG, 0.0, BORESIGHT_AZ_HALF_DEG):
+            for y in (BORESIGHT_EL_DOWN_DEG, 0.0, BORESIGHT_EL_UP_DEG):
+                assert any(within_optic_fov(optic, az, x, y, el) for az, el in steps)
+
+
 def test_active_gaze_ignores_a_cancelled_task() -> None:
     tasks = TaskStore()
     task = tasks.create(

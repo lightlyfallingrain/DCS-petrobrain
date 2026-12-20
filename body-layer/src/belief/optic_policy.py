@@ -37,6 +37,11 @@ from itertools import pairwise
 from typing import Final, Literal
 
 import tuning
+from belief.boresight import (
+    BORESIGHT_AZ_HALF_DEG,
+    BORESIGHT_EL_DOWN_DEG,
+    BORESIGHT_EL_UP_DEG,
+)
 from belief.enrichment import CLOCK_BUCKET_DEG
 from belief.position_belief import PositionEstimate
 from perception.estimation import look_sigma_m
@@ -1032,6 +1037,28 @@ def _step_centres_deg(half_width_deg: float, fov_full_width_deg: float) -> list[
         return [0.0]
     stride = (2.0 * half_width_deg) / steps_across
     return [-half_width_deg + stride * (index + 0.5) for index in range(steps_across)]
+
+
+def boresight_sweep(optic: Optic) -> list[tuple[float, float]]:
+    """Sweep the HUD in body angles. Each cell fits the circular eyepiece."""
+    radius = optic.fov_half_angle_deg
+    if radius is None or radius <= 0.0:
+        return []
+    # The cell diagonal must fit the field diameter to cover the corners.
+    width = math.sqrt(2.0) * radius
+    azimuths = _step_centres_deg(BORESIGHT_AZ_HALF_DEG, width)
+    mid = (BORESIGHT_EL_UP_DEG + BORESIGHT_EL_DOWN_DEG) / 2.0
+    elevations = _step_centres_deg(BORESIGHT_EL_UP_DEG - mid, width)
+    steps: list[tuple[float, float]] = []
+    for offset in elevations:
+        elevation = mid + offset
+        steps.extend(
+            (azimuth, elevation)
+            for azimuth in azimuths
+            if within_field_of_regard(optic, azimuth, elevation)
+        )
+        azimuths.reverse()
+    return steps
 
 
 def search_pattern(

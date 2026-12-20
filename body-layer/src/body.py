@@ -159,6 +159,7 @@ from belief.attention import (
     effective_attention,
 )
 from belief.audio_client import AudioAdapterClient, AudioAdapterError
+from belief.boresight import BORESIGHT_AZ_HALF_DEG
 from belief.brain_client import BrainLayerClient
 from belief.briefing import (
     BriefingState,
@@ -166,8 +167,12 @@ from belief.briefing import (
     advance_briefing_state,
 )
 from belief.contacts import Contact, ContactStore
+from belief.crew_console import (
+    BORESIGHT_SCAN_REASON,
+    ON_GROUND_AGL_THRESHOLD_M,
+    CrewConsole,
+)
 from belief.crew_console import HELP_TEXT as CREW_TEXT_HELP_TEXT
-from belief.crew_console import ON_GROUND_AGL_THRESHOLD_M, CrewConsole
 from belief.effector_engine import AIRCRAFT as EFFECTOR_AIRCRAFT
 from belief.effector_engine import EffectorRunState, EffectorTrigger
 from belief.effector_engine import advance as advance_effectors
@@ -241,6 +246,7 @@ from belief.optic_policy import (
     OpticState,
     advance_sight_aim,
     area_look_covers,
+    boresight_sweep,
     is_steady,
     look_target_for,
     lower_binoculars,
@@ -1850,6 +1856,11 @@ def _active_gaze(
             return replace(look, search_box=box)
         if task.kind != "scan_area" or task.area is None:
             continue
+        if task.reason == BORESIGHT_SCAN_REASON:
+            return replace(
+                ScanPlan.fixed_look_at(azimuth_deg=0.0, elevation_deg=0.0),
+                boresight_scan=True,
+            )
         area = task.area
         if area.relative_sector is not None:
             return ScanPlan(
@@ -1917,6 +1928,9 @@ def _resolve_sector_scan(
     - **Fixed look** (an attack run's own `fixed_look_at`): passed
       through unchanged, with no sector mechanism at all."""
     if scan_plan.fixed_look is not None:
+        if scan_plan.boresight_scan:
+            half = BORESIGHT_AZ_HALF_DEG + _SECTOR_MARGIN_DEG
+            return scan_plan, SCAN_CYCLE_PERIOD_S, (-half, half), 1
         box = scan_plan.search_box
         if box is not None:
             # `scan_point`: only contacts inside the box (plus the usual
@@ -2504,6 +2518,8 @@ def _search_sweep(
     fov_full_width_deg = (BINOCULAR_OPTIC.fov_half_angle_deg or 0.0) * 2.0
     if fov_full_width_deg <= 0.0:
         return []
+    if scan_plan.boresight_scan:
+        return boresight_sweep(BINOCULAR_OPTIC)
     box = scan_plan.search_box
     if box is not None:
         center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
@@ -2621,6 +2637,7 @@ def _scan_is_commanded(scan_plan: ScanPlan) -> bool:
         scan_plan.commanded_sector is not None
         or scan_plan.commanded_legs is not None
         or scan_plan.search_box is not None
+        or scan_plan.boresight_scan
     )
 
 
@@ -2674,6 +2691,8 @@ def _sight_in_regard_sweep(
     transient nose-up attitude is reachable again the moment the nose
     comes back down, with no extra state to reset."""
     regard = SIGHT_WIDE_OPTIC.regard_azimuth_half_deg or 0.0
+    if scan_plan.boresight_scan:
+        return boresight_sweep(optic)
     box = scan_plan.search_box
     if box is not None:
         # A `scan_point` box (scan mark) -- this leg covers the part of its
@@ -8282,6 +8301,9 @@ def _run_crew_text_poll_loop(
                     # was off and now confirmed on, once the sight phase
                     # actually reaches `SIGHTING`.
                     crew_console.drain_pending_point_request(runner.last_t_sim)
+                    # completes a scan-first "target
+                    # boresight" once a contact is known in the HUD box.
+                    crew_console.drain_boresight_target(runner.last_t_sim)
                     # Advances "fly to mark N", same per-poll hook point.
                     crew_console.drain_mark_flight(runner.last_t_sim)
                     # Drains whatever `brain_client.poll_replies()` has

@@ -28,6 +28,7 @@ from typing import Final
 from command_matcher import (
     _HOUR,
     SlotValue,
+    _boresight_word_heard,
     _sound_templates,
     _sound_words,
     rank_sound_candidates,
@@ -313,7 +314,7 @@ def build_candidates(
     """Up to `MAX_CANDIDATES`, best first: half from each source, then the
     rest by score. Empty for an empty or over-long clip."""
     words = _sound_words(text)
-    if not words or len(words) > MAX_WORDS:
+    if not words or len(words) > MAX_WORDS or _boresight_word_heard(words):
         return ()
     by_rule = sorted(_rule_candidates(rules, words), key=lambda c: -c.score)
     by_phrase = _phrase_candidates(words)
