@@ -1,3 +1,11 @@
+### Crew, dialogue and equipment
+
+Eight commands now use `body-layer/config/rules/crew.lua`. Radio check and greeting speak in Lua. Greeting takes a time word and optional address. Stop interrupts playback, while silence persists until another command. The equipment actions retain the existing seat and readiness checks and leave success readbacks to effector sequences.
+
+OBSERV uses a word set for the two spellings. Separate literal patterns caused the collision probe to disable both OBSERV on and speed step on the synthetic phrase “speed on”. The word set preserves both spoken forms and the existing speed handler rejects the invalid speed/down combination. The pre-existing fuzzy match from “speed off” to OBSERV off remains.
+
+The temporary legacy guard covers the migrated phrases until legacy retirement. BL-B174 recovery must not offer equipment commands from fragments such as “armed” or “off”. Repeat, wake, cancellation and target-choice routing remain outside this batch.
+
 ### Relative scans
 
 U4/U6/U8 first resumed slice. Lua owns six phrases, four IDs and readbacks. Python registers sector tasks through the same action for speech and triggers. U3 and Stage 1a stay rejected. Existing effector sequences including BL-B160 stay unchanged. Remaining command families and legacy removal follow the plan.
