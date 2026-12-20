@@ -23,15 +23,13 @@ from perception.object_model import (
 
 _FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
-#: Known L/W/H triple with `L != W` -- `plans/aspect-aware-profiles/plan.md`'s
-#: own mandated test rule: `apparent_extent_m` must be exercised at a
-#: non-axis-aligned angle (45 deg), not just 0/90, since those two are
-#: exactly the fixed points of `sin`/`cos` that hid the original
-#: cubic-fallback bug (see that plan's "Correction, coordinator review"
-#: section). `length_m=10` (long axis), `width_m=4` (narrow axis),
-#: `height_m=6` (taller than the narrow axis, shorter than the long one),
-#: so the `max(projected_width, height)` branch is exercised meaningfully
-#: at more than one angle.
+#: Known L/W/H triple with `L != W` -- `apparent_extent_m` must be exercised
+#: at a non-axis-aligned angle (45 deg), not just 0/90, since those two are
+#: exactly the fixed points of `sin`/`cos` that would hide a wrong
+#: (cubic-fallback) formula. `length_m=10` (long axis), `width_m=4` (narrow
+#: axis), `height_m=6` (taller than the narrow axis, shorter than the long
+#: one), so the `max(projected_width, height)` branch is exercised
+#: meaningfully at more than one angle.
 _DIMENSIONED_PROFILE = ObjectTypeProfile(
     size_m=10.0, op_class="OP_TEST", length_m=10.0, width_m=4.0, height_m=6.0
 )
@@ -78,12 +76,11 @@ def test_apparent_extent_at_135_degrees_mirrors_45() -> None:
 def test_apparent_extent_without_dimensions_returns_size_m_unchanged(
     aspect_deg: float,
 ) -> None:
-    # Regression guard for the original cubic-fallback defect: a profile
-    # with no measured dimensions must return plain size_m at EVERY aspect
-    # tested, including 45 deg -- 0/90 alone would have hidden the bug (see
-    # the plan's "Correction, coordinator review" section: the cube formula
-    # agreed with size_m only at those two fixed points and diverged by up
-    # to 41% everywhere else).
+    # Regression guard against a cubic fallback: a profile with no measured
+    # dimensions must return plain size_m at EVERY aspect tested, including
+    # 45 deg -- 0/90 alone would hide the bug (the cube formula agrees with
+    # size_m only at those two fixed points and diverges by up to 41%
+    # everywhere else).
     assert apparent_extent_m(_UNDIMENSIONED_PROFILE, aspect_deg) == pytest.approx(5.5)
 
 
@@ -115,7 +112,7 @@ def test_every_unmigrated_table_row_is_unaffected_by_aspect(aspect_deg: float) -
 
 
 def test_s300_40b6m_tr_has_real_dimensions_and_op_lrsam() -> None:
-    # The tall-mast row this pass migrated -- see body-layer/research/
+    # The tall-mast row -- see body-layer/research/
     # 2026-09-21-s300-radar-dimensions.md for sourcing.
     profile = profile_for("S-300PS 40B6M tr")
 
@@ -126,7 +123,7 @@ def test_s300_40b6m_tr_has_real_dimensions_and_op_lrsam() -> None:
 
 
 def test_s300_64h6e_sr_has_real_dimensions_and_op_lrsam() -> None:
-    # The low-trailer row this pass migrated -- see body-layer/research/
+    # The low-trailer row -- see body-layer/research/
     # 2026-09-21-s300-radar-dimensions.md for sourcing.
     profile = profile_for("S-300PS 64H6E sr")
 
@@ -140,33 +137,27 @@ def test_s300_64h6e_sr_has_real_dimensions_and_op_lrsam() -> None:
 # `dcs_object_type` in the 595-row catalogue that is neither a ship, a WWII
 # unit, nor an aircraft (see the fixture's own `_comment` for exactly how
 # that categorization is done, independent of what perception.object_model
-# currently classifies -- the thing the previous version of this fixture got
-# wrong). Measured against that full 316-type population when this floor was
-# set: 190 classified (~60.1%, see test_coverage_floor_against_real_type_
-# sample below). The floor is set well below that measured rate -- a
-# *regression guard*, not a target -- so it has room to move (a future
-# keyword edit shifting handful matches, or DCS adding/renaming a few
-# types on a future TSV refresh) without failing on noise, while still
-# catching a real regression (e.g. the reporting-name table being silently
-# reverted, broken, or its data file emptied -- which would drop coverage
-# by tens of points, not a couple).
+# currently classifies). Measured against that full 316-type population
+# when this floor was set: 190 classified (~60.1%, see
+# test_coverage_floor_against_real_type_sample below). The floor is set
+# well below that measured rate -- a *regression guard*, not a target -- so
+# it has room to move (a future keyword edit shifting handful matches, or
+# DCS adding/renaming a few types on a future TSV refresh) without failing
+# on noise, while still catching a real regression (e.g. the
+# reporting-name table being silently reverted, broken, or its data file
+# emptied -- which would drop coverage by tens of points, not a couple).
 #
 # Deliberately scoped to the "ground" bucket only, not a blended percentage
-# across every bucket in the fixture -- a blended number is exactly the
-# metric that hid this module's original ground-unit coverage gap (measured
-# ~21% against the full real catalogue) behind a healthier-looking overall
+# across every bucket in the fixture -- a blended number hides a
+# ground-unit coverage gap (measured ~21% against the full real catalogue
+# before the reporting-name table) behind a healthier-looking overall
 # number, since aircraft/WWII/deliberately-out-of-scope types this module
-# never targets dominated the denominator. See
+# never targets dominate the denominator. See
 # aircraft-layer/research/2026-09-09-object-model-keyword-coverage.md's
-# Addendum for that history. The 60.1% figure above is this session's own
-# independently-recomputed measurement (a full-enumeration script against
-# the same 595-row catalogue, not a curated sample) -- close to but not
-# bit-identical to the research doc's previously-recorded 64.5%, expected
-# for the same reason that doc's own two prior estimates (21% vs 24%)
-# didn't match exactly either: both are honest, independently-derived
-# ground/air/wwii categorizations of the same underlying data, not the same
-# script. `perception.object_model` and `perception.reporting_names`
-# themselves were not touched to produce this number.
+# Addendum. The 60.1% figure is an independent full-enumeration
+# measurement against the same 595-row catalogue -- close to but not
+# bit-identical to the research doc's 64.5%, as expected for two honest,
+# independently-derived ground/air/wwii categorizations of the same data.
 _MIN_GROUND_COVERAGE_FRACTION = 0.5
 
 
@@ -178,8 +169,7 @@ def test_unmatched_object_type_falls_back_to_default_profile() -> None:
 
 
 def test_truck_keyword_matches_ural() -> None:
-    # Worked example table in plans/pb1.5-naked-eye-detection/plan.md's
-    # Proposed Defaults section: Ural truck -> 6 m / OP_TRUCK.
+    # Worked example: Ural truck -> 6 m / OP_TRUCK.
     profile = profile_for("Ural-4320")
 
     assert profile.size_m == 6.0
@@ -203,10 +193,9 @@ def test_infantry_keyword() -> None:
 
 
 def test_sa3_keyword() -> None:
-    # Worked example table: SA-3 launcher -> 9 m. "SA-3 Launcher" is not a
-    # real DCS object_type (that was the bug this test used to mask, see
-    # test_ship_keyword below) -- "5p73 s-125 ln" is the real SA-3 launcher
-    # type name from ED's own type list (aircraft-layer/research/
+    # Worked example: SA-3 launcher -> 9 m. "SA-3 Launcher" is not a real
+    # DCS object_type -- "5p73 s-125 ln" is the real SA-3 launcher type name
+    # from ED's own type list (aircraft-layer/research/
     # 2026-09-09-object-model-keyword-coverage.md).
     profile = profile_for("5p73 s-125 ln")
 
@@ -256,17 +245,14 @@ def test_shilka_keyword_takes_precedence_over_generic_class() -> None:
 
 
 def test_ship_keyword() -> None:
-    # "Grisha corvette" (the string this test used to assert against) is not
-    # a real DCS object_type -- it's Petrovich's *reporting name* for the
-    # real type "ALBATROS" (aircraft-layer/research/
-    # 2026-09-09-object-model-keyword-coverage.md). It matched the old
-    # keyword table ("corvette" was one of six English hull-class words) by
-    # construction, which is exactly why the table's real defect --
-    # `object_type` never carries an English hull-class word, so OP_SHIP was
-    # unreachable against real data -- went undetected. "MOSCOW" (the real
-    # DCS type for the Slava-class cruiser) is used here instead so this
-    # test would actually fail if OP_SHIP regresses to keying on
-    # reporting-name-shaped words again.
+    # "MOSCOW" is the real DCS type for the Slava-class cruiser. A
+    # reporting name such as "Grisha corvette" is not a real DCS
+    # object_type -- it is Petrovich's *reporting name* for the real type
+    # "ALBATROS" (aircraft-layer/research/
+    # 2026-09-09-object-model-keyword-coverage.md) -- and `object_type`
+    # never carries an English hull-class word, so a test keyed on one
+    # would pass while OP_SHIP was unreachable against real data. This test
+    # fails if OP_SHIP regresses to keying on reporting-name-shaped words.
     profile = profile_for("MOSCOW")
 
     assert profile.size_m == 100.0
@@ -348,18 +334,16 @@ def test_coverage_floor_against_real_type_sample() -> None:
     against `tests/fixtures/object_type_coverage_sample.json`'s committed
     sample of real DCS `object_type` strings (see that file's `_comment` and
     `aircraft-layer/research/2026-09-09-object-model-keyword-coverage.md`
-    for provenance). This is the test the review required: a measurement
-    against real data, not a fabricated string that would pass even if the
-    underlying keyword table stopped matching anything real (exactly how
-    the old `test_ship_keyword` masked the OP_SHIP domain-mismatch bug that
-    fix addressed).
+    for provenance). A measurement against real data, not a fabricated
+    string that would pass even if the underlying keyword table stopped
+    matching anything real.
 
-    Bucketed rather than one blended percentage, because a blended number is
-    exactly what hid this module's original ground-unit coverage gap: the
-    "78% fallback" headline looked like it meant "mostly unclassified junk",
-    when the residual was actually 132 aircraft (never targeted) + 56 WWII
-    units (deliberately excluded) + 276 modern ground units (thinly covered,
-    ~21% -- the real gap). See the research doc's Addendum.
+    Bucketed rather than one blended percentage, because a blended number
+    hides a ground-unit coverage gap: a "78% fallback" headline looks like
+    "mostly unclassified junk", when the residual was actually 132 aircraft
+    (never targeted) + 56 WWII units (deliberately excluded) + 276 modern
+    ground units (thinly covered, ~21% -- the real gap). See the research
+    doc's Addendum.
 
     - `"ground"` (every real `dcs_object_type` that is neither a ship, a
       WWII unit, nor an aircraft -- combat vehicles/systems this module
@@ -371,11 +355,9 @@ def test_coverage_floor_against_real_type_sample() -> None:
       `_comment`), not a curated sample -- every currently-unclassified real
       ground type carries `expected_op_class: null` here, so the coverage
       number below is an actual measurement, not a value pinned at 1.0 by
-      construction (the defect this fixture used to have, and the reason it
-      was rebuilt -- there used to be a separate `"ground_deferred"` bucket
-      for the deliberately-uncovered types, excluded from this floor's
-      denominator; folded into `"ground"` because "a real ground type we
-      haven't classified yet" is exactly what this metric measures).
+      construction ("a real ground type we haven't classified yet" is
+      exactly what this metric measures, so such types are in the
+      denominator).
     - `"ship"`: already its own fully-covered category (not a "ground
       unit"), asserted at 100% as a plain regression guard, not the metric
       under test.
@@ -463,8 +445,7 @@ def test_bare_tank_keyword_is_not_reintroduced() -> None:
         assert profile_for(object_type).op_class != "OP_ARMORED", object_type
 
 
-# --- Distinctiveness (slice 2A, `plans/detection-cones-slice2/plan.md`
-# decision 3) --------------------------------------------------------------
+# --- Distinctiveness ---------------------------------------------------------
 
 
 def test_ordinary_class_defaults_to_1() -> None:
