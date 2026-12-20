@@ -418,6 +418,13 @@ def _boresight_word_heard(words: list[str]) -> bool:
     engage) still requires the exact word."""
     if _BORESIGHT_WORD in words:
         return True
+    # A truncated or split "bore" must not leave a bare engage or a
+    # direction such as "right" for the ordinary slot parser.
+    if (
+        "bore" in words
+        and _verb_anchor_ratio(words[0], frozenset(_ENGAGE_VERBS)) >= VERB_FLOOR
+    ):
+        return True
     for first, second in pairwise(words):
         if first == "bore" and second in ("sight", "site"):
             return True
