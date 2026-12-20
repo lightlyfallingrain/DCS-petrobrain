@@ -1,7 +1,7 @@
-"""Tests for `belief.cardinality` -- `plans/group-contact-model/plan.md`
-Stage 1. Each of `fold_cardinality`'s four outcomes gets its own test, plus
-the contradiction lockout -- mirroring `test_classification.py`'s own
-per-outcome coverage of `fold_classification`."""
+"""Tests for `belief.cardinality`. Each of `fold_cardinality`'s four
+outcomes gets its own test, plus the contradiction lockout -- mirroring
+`test_classification.py`'s own per-outcome coverage of
+`fold_classification`."""
 
 from __future__ import annotations
 
@@ -138,7 +138,7 @@ def test_disjoint_intervals_contradict_and_collapse_to_the_hull() -> None:
 
 def test_partial_overlap_neither_containing_refines_to_the_intersection() -> None:
     # OP_TO5UNITS (4,5) and OP_5TO7UNITS (5,7) overlap at 5 without either
-    # containing the other -- the plan's own stated boundaries, not a
+    # containing the other -- the stated bucket boundaries, not a
     # constructed edge case. See module docstring for why this collapses to
     # the intersection rather than the hull.
     held = new_cardinality_belief(OP_TO5UNITS, established_sim=0.0)
@@ -220,10 +220,9 @@ def test_cardinality_confidence_halves_at_the_identity_half_life() -> None:
 
 
 def test_founding_percept_seeds_cardinality_at_op_1unit() -> None:
-    """`plans/group-contact-model/plan.md` Stage 1: a contact's founding
-    percept always seeds `cardinality` at `OP_1UNIT`, regardless of the
-    percept's own classification -- no percept carries count evidence yet at
-    this stage."""
+    """A contact's founding percept always seeds `cardinality` at
+    `OP_1UNIT`, regardless of the percept's own classification -- the
+    founding percept carries no count evidence."""
     store = ContactStore()
 
     store.ingest([_observation(obs_id="OBS_1", t_sim=0.0)], now_sim=0.0)

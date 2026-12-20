@@ -65,8 +65,7 @@ def test_each_kind_of_mistake_is_reported(tmp_path: Path) -> None:
 
 
 def test_trigger_rule_mistakes_are_reported(tmp_path: Path) -> None:
-    # `plans/lua-trigger-rules/plan.md` Stage 3: a bad binding, a bad row,
-    # and a branch that only fails in mode 2 (plan check finding 1).
+    # A bad binding, a bad row, and a branch that only fails in mode 2.
     (tmp_path / "triggers.lua").write_text(
         'when.trigger("no-such-trigger", "any", function() end)\n'
         'when.trigger("seat-pilot", "any", function()\n'

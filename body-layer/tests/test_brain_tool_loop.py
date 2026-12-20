@@ -1,10 +1,10 @@
-"""Tests for BR-2 Stage 2/3's tool loop (`plans/brain-tool-calls/plan.md`)
--- the part of `belief.crew_console.CrewConsole.drain_brain` that
-executes a validated `tool_call`, drives continuation rounds, and
-renders the eventual `answer`/`ask`/`unable`/`command` final. A scripted
-fake `BrainClient` plus a scripted fake `run_brain_tool` closure drive
-exact step sequences through the real `CrewConsole`/`belief.brain_reply`
-code -- nothing here talks to brain-layer or Ollama."""
+"""Tests for the BR-2 tool loop -- the part of
+`belief.crew_console.CrewConsole.drain_brain` that executes a validated
+`tool_call`, drives continuation rounds, and renders the eventual
+`answer`/`ask`/`unable`/`command` final. A scripted fake `BrainClient` plus
+a scripted fake `run_brain_tool` closure drive exact step sequences through
+the real `CrewConsole`/`belief.brain_reply` code -- nothing here talks to
+brain-layer or Ollama."""
 
 from __future__ import annotations
 
@@ -151,9 +151,9 @@ def _start_turn(console: CrewConsole, brain_client: _ScriptedBrainClient) -> str
 
 
 def test_scripted_tool_call_then_final_answer_drives_the_whole_turn() -> None:
-    """The plan's own worked case: `find_contact` -> one contact -> a
-    `contacts` answer naming it. Two polls: round 0 (tool_call) executes
-    the tool and posts the continuation; round 1 (answer) speaks."""
+    """The worked case: `find_contact` -> one contact -> a `contacts`
+    answer naming it. Two polls: round 0 (tool_call) executes the tool and
+    posts the continuation; round 1 (answer) speaks."""
     store = _store_with_one_contact()
     contact_id = store.contacts[0].id
     brain_client = _ScriptedBrainClient()
@@ -207,10 +207,9 @@ def test_scripted_tool_call_then_final_answer_drives_the_whole_turn() -> None:
 
 
 def test_unoffered_ref_is_rejected_and_costs_a_round() -> None:
-    """D3: a final `answer` naming a ref never offered this turn (no
-    tool call ever returned it) degrades rather than being spoken --
-    here, with no candidate set recorded, it degrades to `unable
-    CANNOT_ANSWER`."""
+    """A final `answer` naming a ref never offered this turn (no tool call
+    ever returned it) degrades rather than being spoken -- here, with no
+    candidate set recorded, it degrades to `unable CANNOT_ANSWER`."""
     store = _store_with_one_contact()
     brain_client = _ScriptedBrainClient()
     console = CrewConsole(store=store, brain_client=brain_client)
@@ -232,10 +231,10 @@ def test_unoffered_ref_is_rejected_and_costs_a_round() -> None:
 
 
 def test_unoffered_tool_call_arg_is_rejected_as_invalid_and_continues() -> None:
-    """D3: a `contact_ref` argument naming a handle not offered this
-    turn is rejected by `validate_tool_call` before `run_brain_tool` is
-    ever called -- the round still advances (an `invalid: ...`
-    observation), it does not crash or silently execute."""
+    """A `contact_ref` argument naming a handle not offered this turn is
+    rejected by `validate_tool_call` before `run_brain_tool` is ever
+    called -- the round still advances (an `invalid: ...` observation), it
+    does not crash or silently execute."""
     store = _store_with_one_contact()
     brain_client = _ScriptedBrainClient()
     tool_runner = _ScriptedToolRunner()
@@ -261,10 +260,10 @@ def test_unoffered_tool_call_arg_is_rejected_as_invalid_and_continues() -> None:
 
 
 def test_ambiguous_answer_without_evidence_becomes_which_one() -> None:
-    """D3's ambiguity-evidence rule: a `find_contact` call that returned
-    two candidates, followed by an `answer(contacts, [one of them])`
-    with no (or ungrounded) `because`, degrades to "which one?" over the
-    two -- never a silent pick."""
+    """The ambiguity-evidence rule: a `find_contact` call that returned two
+    candidates, followed by an `answer(contacts, [one of them])` with no
+    (or ungrounded) `because`, degrades to "which one?" over the two --
+    never a silent pick."""
     store2 = _store_with_two_far_apart_contacts()
     ids = [contact.id for contact in store2.contacts]
 
@@ -364,10 +363,9 @@ def test_evidence_grounded_in_transcript_and_candidate_passes() -> None:
 
 
 def test_contact_lost_between_call_and_speech_says_lost_him() -> None:
-    """D4 revalidation applies to the Stage 2 `contacts` answer form:
-    the contact named existed when offered, but is gone from the store
-    by the time the final reply lands -> "lost him," not a stale
-    readback."""
+    """Revalidation applies to the `contacts` answer form: the contact
+    named existed when offered, but is gone from the store by the time the
+    final reply lands -> "lost him," not a stale readback."""
     store = _store_with_one_contact()
     contact_id = store.contacts[0].id
     brain_client = _ScriptedBrainClient()
@@ -409,9 +407,9 @@ def test_contact_lost_between_call_and_speech_says_lost_him() -> None:
 
 
 def test_superseded_turn_never_speaks() -> None:
-    """D3: a new addressed utterance supersedes the outstanding turn
-    silently -- a reply for the old `utterance_id` that lands afterwards
-    is simply untracked and produces no speech at all."""
+    """A new addressed utterance supersedes the outstanding turn silently
+    -- a reply for the old `utterance_id` that lands afterwards is simply
+    untracked and produces no speech at all."""
     store = _store_with_one_contact()
     brain_client = _ScriptedBrainClient()
     console = CrewConsole(store=store, brain_client=brain_client)
@@ -437,8 +435,8 @@ def test_superseded_turn_never_speaks() -> None:
 
 
 def test_at_most_one_tool_execution_per_poll() -> None:
-    """D6: even if more than one `tool_call` reply were to arrive in a
-    single `drain_brain` batch, only the first is executed this poll."""
+    """Even if more than one `tool_call` reply were to arrive in a single
+    `drain_brain` batch, only the first is executed this poll."""
     store = _store_with_one_contact()
     brain_client = _ScriptedBrainClient()
     tool_runner = _ScriptedToolRunner()
@@ -503,8 +501,8 @@ def test_repeated_identical_tool_call_is_rejected() -> None:
 
 
 def test_round_cap_exceeded_degrades_the_turn() -> None:
-    """D9: exceeding `BRAIN_MAX_TOOL_ROUNDS` ends the turn in a degraded
-    reply rather than looping forever."""
+    """Exceeding `BRAIN_MAX_TOOL_ROUNDS` ends the turn in a degraded reply
+    rather than looping forever."""
     store = _store_with_one_contact()
     brain_client = _ScriptedBrainClient()
     tool_runner = _ScriptedToolRunner()
@@ -537,8 +535,7 @@ def test_round_cap_exceeded_degrades_the_turn() -> None:
 def test_run_brain_tool_raising_ends_the_turn_and_logs_rather_than_propagating(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Security review (`plans/brain-tool-calls/security-review.md`): a
-    `BrainTool.invoke`/`run_brain_tool` exception must not propagate
+    """A `BrainTool.invoke`/`run_brain_tool` exception must not propagate
     through `drain_brain` -- that would kill body.py's poll thread,
     taking perception/belief/speech down with it. The turn degrades to
     `unable NO_ANSWER` (the existing degrade, not a new reason), the
@@ -592,10 +589,10 @@ def test_run_brain_tool_raising_ends_the_turn_and_logs_rather_than_propagating(
 
 
 def test_serialised_tool_call_payload_carries_no_raw_coordinates() -> None:
-    """D2's "no raw x/z" -- a grep-style check over the actual JSON this
-    class would send on the continuation POST: `EscalationPayload.
-    steps`/`.tools` never carries an `"x"`/`"z"` key anywhere, even
-    though the contact involved has a real position in the store."""
+    """Rule "no raw x/z" -- a grep-style check over the actual JSON this class
+    would send on the continuation POST: `EscalationPayload.steps`/`.tools`
+    never carries an `"x"`/`"z"` key anywhere, even though the contact
+    involved has a real position in the store."""
     store = _store_with_one_contact()
     contact_id = store.contacts[0].id
     brain_client = _ScriptedBrainClient()
@@ -651,8 +648,7 @@ def test_describe_our_position_observation_has_no_x_or_z(
 
 
 # ---------------------------------------------------------------------------
-# BR-2 Stage 3 (`plans/brain-tool-calls/plan.md` D5) -- commands through
-# `handle_command`.
+# Brain commands through `handle_command`.
 # ---------------------------------------------------------------------------
 
 
@@ -689,12 +685,11 @@ def _dispatch_command_final(
 
 
 def test_brain_command_mark_target_matches_phrasebook_dispatch() -> None:
-    """E3 differential test: `mark_target` with a tool-resolved `target`
-    (the brain path) and a bare "mark target" referent dispatch (the
-    phrasebook path, `[[BL-B102]]`'s "mark it" shape) produce identical
-    readback text from identical belief state -- `_handle_brain_
-    command`'s own docstring: both ultimately call the same
-    `handle_command`.
+    """Differential test: `mark_target` with a tool-resolved `target` (the
+    brain path) and a bare "mark target" referent dispatch (the phrasebook
+    path, the "mark it" shape) produce identical readback text from
+    identical belief state -- `_handle_brain_command`'s own docstring:
+    both ultimately call the same `handle_command`.
 
     This and `test_brain_command_cancel_task_matches_phrasebook_dispatch`
     below deliberately cover only 2 of `BRAIN_COMMANDS`' 30 tokens --
@@ -707,15 +702,13 @@ def test_brain_command_mark_target_matches_phrasebook_dispatch() -> None:
     def _rule_runner(
         console: CrewConsole,
     ) -> object:
-        # `plans/set-mark/plan.md` Stage 5 -- `mark_target` is now a Lua
-        # rule id, dispatched through `enabled_rule_ids`/`rule_runner`
-        # (`turn_heading_relative`'s own precedent), not a
-        # `mark_target_fn` closure. The real referent resolution this
+        # `mark_target` is a Lua rule id, dispatched through
+        # `enabled_rule_ids`/`rule_runner` (`turn_heading_relative`'s own
+        # precedent), not a closure. The real referent resolution this
         # test's own subject is (`console.mark_referent_target_id`,
-        # wrapping `_resolve_referent_target`) is unchanged by the port
-        # -- faking only the rule-dispatch layer, mirroring `test_crew_
-        # console_rules.py`'s own fakes, keeps this test about the
-        # thing it actually checks.
+        # wrapping `_resolve_referent_target`) is not faked -- faking only
+        # the rule-dispatch layer, mirroring `test_crew_console_rules.py`'s
+        # own fakes, keeps this test about the thing it actually checks.
         def rule_runner(
             token: str, slots: dict[str, int | str] | None
         ) -> tuple[list[str], bool]:
@@ -812,8 +805,8 @@ def test_brain_command_cancel_task_matches_phrasebook_dispatch() -> None:
 
 
 def test_excluded_token_gets_fixed_command_only() -> None:
-    """U2: a token the brain is not allowed to dispatch (`engage`, one
-    of the weapons/sight tokens excluded by policy) degrades to `unable
+    """A token the brain is not allowed to dispatch (`engage`, one of the
+    weapons/sight tokens excluded by policy) degrades to `unable
     FIXED_COMMAND_ONLY`, never dispatched."""
     store = _store_with_one_contact()
     brain_client = _ScriptedBrainClient()
@@ -824,9 +817,9 @@ def test_excluded_token_gets_fixed_command_only() -> None:
 
 
 def test_unknown_token_also_gets_fixed_command_only() -> None:
-    """D5's own instruction: a token that is not a real command at all
-    (not merely excluded by policy) degrades identically -- there is no
-    second reason to distinguish "excluded" from "not a command"."""
+    """A token that is not a real command at all (not merely excluded by
+    policy) degrades identically -- there is no second reason to
+    distinguish "excluded" from "not a command"."""
     store = _store_with_one_contact()
     brain_client = _ScriptedBrainClient()
     console = CrewConsole(store=store, brain_client=brain_client)
@@ -838,9 +831,9 @@ def test_unknown_token_also_gets_fixed_command_only() -> None:
 
 
 def test_command_target_not_offered_is_rejected() -> None:
-    """D3: a `command` final naming a `target` never offered this turn
-    (no tool call ever returned it, no header mention) degrades -- here,
-    with no candidate set recorded, to `unable CANNOT_ANSWER`."""
+    """A `command` final naming a `target` never offered this turn (no tool
+    call ever returned it, no header mention) degrades -- here, with no
+    candidate set recorded, to `unable CANNOT_ANSWER`."""
     store = _store_with_one_contact()
     brain_client = _ScriptedBrainClient()
     console = CrewConsole(store=store, brain_client=brain_client)
@@ -852,11 +845,11 @@ def test_command_target_not_offered_is_rejected() -> None:
 
 
 def test_ambiguous_command_target_without_because_becomes_which_one() -> None:
-    """D3's ambiguity-evidence rule, extended to a command's own
-    `target` (plan D3): a `find_contact` call that returned two
-    candidates, followed by `command where_is_it target=<one of them>`
-    with no `because`, degrades to "which one?" over the two -- the
-    target is never silently dispatched on a guess."""
+    """The ambiguity-evidence rule, extended to a command's own `target`:
+    a `find_contact` call that returned two candidates, followed by
+    `command where_is_it target=<one of them>` with no `because`, degrades
+    to "which one?" over the two -- the target is never silently
+    dispatched on a guess."""
     store2 = _store_with_two_far_apart_contacts()
     ids = [contact.id for contact in store2.contacts]
     brain_client = _ScriptedBrainClient()
@@ -992,15 +985,14 @@ def test_r1_brain_command_signal_survives_an_unrelated_command_same_poll() -> No
 
 
 def test_header_refs_offered_without_a_tool_call() -> None:
-    """D4's header refs: a contact already in `_referent_memory`'s short
-    window (`[[BL-B102]]`'s "recently mentioned") is offered from the
-    *first* round, with no tool call needed. A single header-offered
-    contact (this test's shape) is not pushed into `candidate_sets`, so
-    no `because` is demanded of it -- the bare-pronoun trust
-    `CrewConsole._start_brain_turn`'s own docstring describes. See
-    `test_header_ref_ambiguity_without_because_becomes_which_one`/
-    `test_header_ref_ambiguity_with_because_dispatches` below for the
-    >=2-candidate header shape, which is pushed and does demand
+    """Header refs: a contact already in `_referent_memory`'s short window
+    ("recently mentioned") is offered from the *first* round, with no tool
+    call needed. A single header-offered contact (this test's shape) is
+    not pushed into `candidate_sets`, so no `because` is demanded of it --
+    the bare-pronoun trust `CrewConsole._start_brain_turn`'s own docstring
+    describes. See `test_header_ref_ambiguity_without_because_becomes_
+    which_one`/`test_header_ref_ambiguity_with_because_dispatches` below
+    for the >=2-candidate header shape, which is pushed and does demand
     evidence."""
     store = _store_with_two_far_apart_contacts()
     ids = [contact.id for contact in store.contacts]
@@ -1019,9 +1011,9 @@ def test_header_refs_offered_without_a_tool_call() -> None:
     recent = header.get("recent_contacts")
     assert isinstance(recent, list)
     assert [entry["id"] for entry in recent] == [ids[0]]
-    # D2's "no raw x/z" -- the header's own recent-contact summaries
-    # never carry a raw coordinate, even though the contact has a real
-    # position in the store.
+    # "No raw x/z" -- the header's own recent-contact summaries never carry
+    # a raw coordinate, even though the contact has a real position in the
+    # store.
     serialised = json.dumps(header)
     assert '"x"' not in serialised
     assert '"z"' not in serialised
@@ -1037,9 +1029,8 @@ def test_header_refs_offered_without_a_tool_call() -> None:
 def _store_with_two_far_apart_differently_classed_contacts() -> ContactStore:
     """Like `_store_with_two_far_apart_contacts`, but one T-72 and one
     BMP -- so `tools.describe_contact`'s own summary text (what
-    `CrewConsole._header_contact_refs` offers) differs between them,
-    the same shape `plans/brain-tool-calls/plan.md`'s named acceptance
-    case `A4_which_ones_the_bmp` fixture uses."""
+    `CrewConsole._header_contact_refs` offers) differs between them, the
+    same shape the `A4_which_ones_the_bmp` acceptance case uses."""
     store = ContactStore()
     t72 = _observation("OBS_1", "T-72")
     bmp = Observation(
@@ -1063,13 +1054,11 @@ def _store_with_two_far_apart_differently_classed_contacts() -> ContactStore:
 
 
 def test_header_ref_ambiguity_without_because_becomes_which_one() -> None:
-    """Reviewer fix (`plans/brain-tool-calls/review.md`): a header
-    offering two or more recently-mentioned contacts is pushed into
-    `turn.candidate_sets`, so D3's ambiguity-evidence rule applies to a
-    header-seeded final exactly as it already does to a tool-returned
-    one. A final naming one of the two header contacts with no
-    `because` degrades to "which one?" over the survivors -- before the
-    fix, this was accepted unconditionally."""
+    """A header offering two or more recently-mentioned contacts is pushed
+    into `turn.candidate_sets`, so the ambiguity-evidence rule applies to
+    a header-seeded final exactly as it does to a tool-returned one. A
+    final naming one of the two header contacts with no `because`
+    degrades to "which one?" over the survivors."""
     store = _store_with_two_far_apart_differently_classed_contacts()
     ids = [contact.id for contact in store.contacts]
     bmp_id = next(c.id for c in store.contacts if c.classification.value == "BMP")
@@ -1143,8 +1132,7 @@ def test_header_ref_ambiguity_with_because_dispatches() -> None:
 
 
 # ---------------------------------------------------------------------------
-# `plans/brain-tool-calls/performance-review.md`'s required fix: the real
-# registered `find_contact`/`get_contacts` `BrainTool`s
+# The real registered `find_contact`/`get_contacts` `BrainTool`s
 # (`belief.tool_api._find_contact_adapter`/`_list_contacts_adapter`) must
 # enrich only the `BRAIN_TOOL_LIST_CAP` contacts they display, not every
 # admitted contact before discarding the enrichment past the cap.

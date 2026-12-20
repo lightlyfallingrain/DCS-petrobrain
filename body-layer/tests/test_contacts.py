@@ -1,5 +1,5 @@
-"""Tests for `belief.contacts` -- `Contact`, `SightingSpan`, `ContactStore`
-(`plans/pb2-contact-memory/plan.md` Stages 1 and 2)."""
+"""Tests for `belief.contacts` -- `Contact`, `SightingSpan`,
+`ContactStore`."""
 
 from __future__ import annotations
 
