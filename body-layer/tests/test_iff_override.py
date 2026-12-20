@@ -1,7 +1,7 @@
-"""BL-B12 Stage 8 -- the pilot sets a side by voice (`plans/bl-b12-iff/
-plan.md`; DCS World video game add-on, simulated units). "set
-identification <what> <where> is friendly|enemy|neutral" -> readback; the
-side sticks (Q3); contrary evidence is told once, the side unchanged."""
+"""The pilot sets a side by voice (DCS World video game add-on, simulated
+units). "set identification <what> <where> is friendly|enemy|neutral" ->
+readback; the side sticks; contrary evidence is told once, the side
+unchanged."""
 
 from __future__ import annotations
 
@@ -40,8 +40,8 @@ def test_a_pilot_enemy_can_still_be_hostile() -> None:
 
 
 def test_the_pilots_friendly_wins_over_hostile_and_is_contradicted() -> None:
-    # U16/U17: the pilot's side wins; hostile stays underneath, and his own
-    # "enemy" is the contradiction told once.
+    # The pilot's side wins; hostile stays underneath, and his own "enemy"
+    # is the contradiction told once.
     shooter = _contact("C1", 5000, -3000)
     shooter.firing_targets_ownship = True
     result = evaluate_iff(_context(), [shooter], [], pilot_set={"C1": "friendly"})
@@ -239,7 +239,7 @@ def _facts() -> dict[str, object]:
 
 
 def test_readback_and_contradiction_wording() -> None:
-    # U7: "Copy, <what> <clock> <IFF>".
+    # Readback: "Copy, <what> <clock> <IFF>".
     assert render_iff_readback(_facts(), "neutral").text == (
         "Copy, truck 2 o'clock neutral."
     )

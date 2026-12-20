@@ -1,5 +1,4 @@
-"""Tests for `perception.group_salience.group_salient_ids` --
-`plans/group-detectability/plan.md` Stage 2.
+"""Tests for `perception.group_salience.group_salient_ids`.
 
 All candidates below are `T-72B` (`OP_ARMORED`, `size_m=7.0`, the same
 "ordinary" object `test_visibility.py`/`test_clustering.py` already use
@@ -90,8 +89,8 @@ def test_group_of_three_cohesive_resolvable_members_is_salient() -> None:
 
 def test_pair_below_group_min_members_is_not_salient() -> None:
     """Two cohesive candidates never form a group -- `GROUP_MIN_MEMBERS`
-    is 3 (stated assumption, plan's "Decisions Requiring User Input"): a
-    pair reads as a pair, not a formation."""
+    is 3 (a stated assumption): a pair reads as a pair, not a
+    formation."""
     assert GROUP_MIN_MEMBERS == 3
     candidates = [
         _candidate(1, 0.0),
@@ -139,20 +138,19 @@ def test_empty_candidate_list_yields_no_salient_ids() -> None:
     assert group_salient_ids([], _OBSERVER, UNAIDED_OPTIC) == frozenset()
 
 
-# --- BL-B108 Stage 3: the along-line cohesion check ---------------------
+# --- the along-line cohesion check -------------------------------------------
 
 
 def test_units_1km_apart_along_the_los_are_no_longer_mutually_salient() -> None:
     """At 4 km / 200 m AGL, two units a kilometre apart *along the line of
-    sight* used to count as cohesive by the pre-`BL-B108` angular-only
-    test (zero cross-range offset means zero angular separation,
-    regardless of range) -- `alignment.md`'s "which mechanisms" finding.
-    The along-line check this stage adds rejects that pair outright: a
-    group of two cohesive-by-range near members plus one far member 1 km
-    further down the same bearing must come out with **no** salient
-    group at all (the near pair alone is only 2, below `GROUP_MIN_
-    MEMBERS`; the far member alone is 1) -- not three units correctly
-    read as one massed formation."""
+    sight* would count as cohesive by an angular-only test (zero
+    cross-range offset means zero angular separation, regardless of
+    range). The along-line check rejects that pair outright: a group of
+    two cohesive-by-range near members plus one far member 1 km further
+    down the same bearing must come out with **no** salient group at all
+    (the near pair alone is only 2, below `GROUP_MIN_MEMBERS`; the far
+    member alone is 1) -- not three units wrongly read as one massed
+    formation."""
     observer = GeoPosition(x=0.0, z=0.0, alt_m=200.0)
     bearing_rad = math.radians(45.0)
     cos_b, sin_b = math.cos(bearing_rad), math.sin(bearing_rad)

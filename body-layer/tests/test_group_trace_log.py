@@ -1,7 +1,7 @@
 """Tests for `group_trace_log.GroupTraceLogWriter` -- the `--group-trace`
-writer (`BL-12` amendment A4). Mirrors `test_body.py`'s own
-`SpeechLogWriter` tests (same unbuffered-write/disable-after-first-failure
-shape) rather than `DetectionTraceWriter`'s, which buffers."""
+writer. Mirrors `test_body.py`'s own `SpeechLogWriter` tests (same
+unbuffered-write/disable-after-first-failure shape) rather than
+`DetectionTraceWriter`'s, which buffers."""
 
 from __future__ import annotations
 
