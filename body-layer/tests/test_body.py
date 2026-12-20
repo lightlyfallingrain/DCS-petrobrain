@@ -136,13 +136,12 @@ def _telemetry_dict() -> dict[str, Any]:
 class FakeAircraftClient:
     def __init__(self, telemetry: dict[str, Any] | None) -> None:
         self._telemetry = telemetry
-        #: `plans/dcs-driven-los/plan.md` (X-B29) -- every `hour,
-        #: fov_half_deg` pair `ConsolePerceptionRunner.run_once` has
-        #: pushed, in order, for tests that want to assert on it.
+        #: Every `hour, fov_half_deg` pair `ConsolePerceptionRunner.run_once`
+        #: has pushed, in order, for tests that want to assert on it.
         self.look_direction_pushes: list[tuple[int, int]] = []
-        #: `plans/expected-area-look/plan.md` Pass 2 -- every `(seq,
-        #: points)` pair `_resolve_expected_area_checks` has pushed, in
-        #: order; `None` means "no probe points command pushed yet".
+        #: Every `(seq, points)` pair `_resolve_expected_area_checks` has
+        #: pushed, in order; `None` means "no probe points command pushed
+        #: yet".
         self.probe_points_pushes: list[tuple[int, list[list[int]]]] = []
         #: What `get_line_of_sight_latest` answers -- `None` (the
         #: default) until a test sets it directly.
@@ -183,12 +182,11 @@ def _make_observation(
     range_m: float = 3100.0,
     relative_direction: RelativeDirection | None = None,
 ) -> Observation:
-    """`bearing_deg`/`range_m` default to every pre-existing caller's
-    implied shared position -- added (BL-12 Stage 3) so a caller that
-    needs a spatially *distinct* percept (not ambiguous against an
-    existing contact's gate) can say so explicitly, rather than relying
-    on every other observation in a test happening to share this
-    fixture's one default position."""
+    """`bearing_deg`/`range_m` default to one shared position -- a caller
+    that needs a spatially *distinct* percept (not ambiguous against an
+    existing contact's gate) can say so explicitly, rather than relying on
+    every other observation in a test happening to share this fixture's
+    one default position."""
     return Observation(
         id=id,
         contact_id=None,
@@ -233,8 +231,8 @@ def test_console_runner_ingests_observations_into_its_store() -> None:
 
 
 def test_console_runner_ingests_nothing_while_on_the_ground() -> None:
-    """`[[BL-B82]]`: no source is polled this tick, so nothing is ingested
-    -- a source producing an observation this poll is simply never asked."""
+    """No source is polled this tick, so nothing is ingested -- a source
+    producing an observation this poll is simply never asked."""
     telemetry = {**_telemetry_dict(), "altitude_agl_m": 5.0}
     ownship = OwnshipState.from_telemetry_dict(telemetry)
     observations = [_make_observation(ownship)]
@@ -315,9 +313,9 @@ def test_console_runner_reuses_a_store_across_calls() -> None:
 
 
 def test_console_runner_tracks_last_t_sim_for_the_repl() -> None:
-    # PB-2 Stage 4: main()'s REPL thread reads `last_t_sim` as `now_sim` for
-    # whatever console command the operator just typed -- unset until the
-    # first successful poll, then updated every poll after.
+    # main()'s REPL thread reads `last_t_sim` as `now_sim` for whatever
+    # console command the operator just typed -- unset until the first
+    # successful poll, then updated every poll after.
     telemetry = _telemetry_dict()
     ownship = OwnshipState.from_telemetry_dict(telemetry)
 
@@ -334,8 +332,8 @@ def test_console_runner_tracks_last_t_sim_for_the_repl() -> None:
 
 
 def test_console_runner_group_trace_sink_defaults_to_none_and_is_a_true_noop() -> None:
-    """`--group-trace` (`BL-12` amendment A4): `group_trace_sink` defaults
-    to `None`, and `run_once` must not fail passing it straight through to
+    """`--group-trace`: `group_trace_sink` defaults to `None`, and
+    `run_once` must not fail passing it straight through to
     `ContactStore.tick`."""
     telemetry = _telemetry_dict()
     ownship = OwnshipState.from_telemetry_dict(telemetry)
@@ -431,15 +429,14 @@ def test_console_runner_prints_a_periodic_contact_count_line() -> None:
     assert "observations=1" in output.getvalue()
 
 
-# --- BL-7: mission_phase_tracker threading through run_once -----------------
+# --- mission_phase_tracker threading through run_once ------------------------
 
 
 def test_console_runner_updates_mission_phase_tracker_on_the_poll_thread() -> None:
-    """BL-7: `run_once` calls `mission_phase_tracker.update()` with
-    ownship's position on every poll, when a tracker is configured -- the
-    only place this field is ever mutated. (However the tracker got there
-    -- since `BL-15` Stages 5-6/U4, only the per-mission route/reading
-    path ever builds one; this test constructs it directly.)"""
+    """`run_once` calls `mission_phase_tracker.update()` with ownship's
+    position on every poll, when a tracker is configured -- the only place
+    this field is ever mutated. (Only the per-mission route/reading path
+    builds one in production; this test constructs it directly.)"""
     telemetry = _telemetry_dict()  # position_x_m=5000.0, position_z_m=8000.0
     data = MissionUnderstandingData(
         phases=(),
@@ -477,25 +474,21 @@ def test_console_runner_without_mission_phase_tracker_is_a_no_op() -> None:
     assert runner.mission_phase_tracker is None
 
 
-# --- Stage 6 regression: real sqlite3.Connection across the crew-text poll
-# thread boundary -----------------------------------------------------------
+# --- Real sqlite3.Connection across the crew-text poll thread boundary ------
 #
 # Every other test in this module (and in test_naked_eye_source.py /
 # test_visibility.py) monkeypatches `visibility.line_of_sight_clear`, so
 # `store.reader.sample_grid` is never actually called against a real
-# connection -- exactly why the live thread-affinity bug
-# (`sqlite3.ProgrammingError: SQLite objects created in a thread can only be
-# used in that same thread`) was never caught by the suite. This section
-# builds a real (empty-grid) world-model `.sqlite` with world-model's own
-# `store.writer.open_for_build`, drives it through the actual
-# `_run_crew_text_poll_loop` `main()` uses on a real background
-# thread, and lets `NakedEyePerceptionSource` genuinely reach
+# connection -- so a thread-affinity bug (`sqlite3.ProgrammingError: SQLite
+# objects created in a thread can only be used in that same thread`) would
+# go uncaught. This section builds a real (empty-grid) world-model
+# `.sqlite` with world-model's own `store.writer.open_for_build`, drives it
+# through the actual `_run_crew_text_poll_loop` `main()` uses on a real
+# background thread, and lets `NakedEyePerceptionSource` genuinely reach
 # `line_of_sight_clear` -> `sample_grid` -> a real sqlite query on that
-# thread -- the exact call chain from the traceback. (The console-path
-# version of this section's own direct thread-local-connection test was
-# deleted by BL-B96 as a duplicate of `test_crew_text_poll_loop_logs_the_
-# coverage_summary_in_its_finally_block` below, which already drives the
-# same real sqlite3.Connection/thread combination to completion.)
+# thread. (`test_crew_text_poll_loop_logs_the_coverage_summary_in_its_
+# finally_block` below drives the same real sqlite3.Connection/thread
+# combination to completion.)
 
 
 def _console_telemetry_dict() -> dict[str, Any]:
@@ -517,11 +510,9 @@ def _t72_world_object() -> dict[str, Any]:
     # lat_deg/lon_deg pass straight through as x/z (mirrors
     # test_naked_eye_source.py's own fixture posture) -- 500 m dead ahead of
     # the ownship above, well within a T-72's naked-eye range threshold
-    # (~3500 m) and FOV. `unit_name` (`plans/bl11-stage4-fail-closed/
-    # plan.md` step 4, `BL-11` Stage 4): the live-LOS join key -- gets one
-    # so `FakeConsoleAircraftClient.get_line_of_sight_latest` below can
-    # mark it clear and the fail-closed gate admits it, same as before
-    # this plan.
+    # (~3500 m) and FOV. `unit_name` is the live-LOS join key -- it lets
+    # `FakeConsoleAircraftClient.get_line_of_sight_latest` below mark it
+    # clear so the fail-closed gate admits it.
     return {
         "object_id": 1,
         "object_type": "t-72",
@@ -552,84 +543,77 @@ class FakeConsoleAircraftClient:
     tiers), and Petrovich's HelperAI indication (Hybrid only -- returning
     `None` here means Hybrid stays silent, only NakedEye is exercised).
 
-    `plans/bl11-stage4-fail-closed/plan.md` step 4 (`BL-11` Stage 4):
     `get_line_of_sight_latest` synthesizes a working live-LOS join by
-    default -- see `test_naked_eye_source.py`'s `FakeAircraftClient` for
-    the full reasoning (duplicated here rather than shared)."""
+    default (fail-closed LOS gate) -- see `test_naked_eye_source.py`'s
+    `FakeAircraftClient` for the full reasoning (duplicated here rather
+    than shared)."""
 
     def __init__(
         self, telemetry: dict[str, Any], world_objects: dict[str, Any]
     ) -> None:
         self._telemetry = telemetry
         self._world_objects = world_objects
-        #: `BL-15` Stage 1 -- `None` (the default) means no `onSimulationStart`
-        #: has fired, same "not an error" empty-cache posture as a real
+        #: `None` (the default) means no `onSimulationStart` has fired, same
+        #: "not an error" empty-cache posture as a real
         #: `MissionStartCache`. Tests that exercise `_check_for_new_mission`'s
         #: wiring mutate this directly between/before driving the poll loop.
         self.mission_start_sequence: int | None = None
-        #: `BL-15` Stage 3 -- the `theatre` field of the next `get_mission_
-        #: start_latest` event, `None` by default (matching every existing
-        #: Stage 1/2 test, which never cared about theatre switching).
+        #: The `theatre` field of the next `get_mission_start_latest` event,
+        #: `None` by default (for tests that do not care about theatre
+        #: switching).
         self.mission_start_theatre: str | None = None
-        #: `BL-B66` (`plans/9k113-effectors/plan.md`) -- every
-        #: `write_cockpit_switch` call this fake has recorded, oldest
+        #: Every `write_cockpit_switch` call this fake has recorded, oldest
         #: first.
         self.cockpit_switch_writes: list[tuple[int, int, float]] = []
-        #: `plans/effector-sequences/plan.md` Stage 4 -- the single
-        #: ground-truth store both new read paths serve from, string-arg-
-        #: keyed exactly as the real wire carries it (`{"960": 1.0}`, not
-        #: a named `{"ready_lamp": True}`). `read_args` (the engine's
-        #: one-shot read) filters this down to the requested args;
-        #: `get_watched_args_latest` (the continuous feed) serves it
-        #: whole, once `set_watch_args` has installed a `watch_id`.
-        #: Starts empty -- the ordinary pre-first-sample state, same
-        #: posture the old `get_cockpit_switch_state_latest`'s `None`
-        #: default had (an empty map and a `None` sample both mean "every
-        #: arg unknown" to every consumer here).
+        #: The single ground-truth store both read paths serve from,
+        #: string-arg-keyed exactly as the real wire carries it
+        #: (`{"960": 1.0}`, not a named `{"ready_lamp": True}`). `read_args`
+        #: (the engine's one-shot read) filters this down to the requested
+        #: args; `get_watched_args_latest` (the continuous feed) serves it
+        #: whole, once `set_watch_args` has installed a `watch_id`. Starts
+        #: empty -- the ordinary pre-first-sample state (an empty map means
+        #: "every arg unknown" to every consumer here).
         self.raw_args: dict[str, float] = {}
-        #: Stage 4 -- every `set_watch_args` call's `(watch_id, args)`,
-        #: oldest first; `_watch_id_installed` is the latest one, which
+        #: Every `set_watch_args` call's `(watch_id, args)`, oldest first;
+        #: `_watch_id_installed` is the latest one, which
         #: `get_watched_args_latest` echoes back as confirmation.
         self.watch_args_calls: list[tuple[str, list[int]]] = []
         self._watch_id_installed: str | None = None
-        #: Stage 4 -- every `read_args` request's own `args` list, oldest
-        #: first; `fail_read_args` makes the next (and every subsequent,
-        #: until cleared) call raise `AircraftLayerError`, simulating a
-        #: down aircraft layer for the engine's one-shot read.
+        #: Every `read_args` request's own `args` list, oldest first;
+        #: `fail_read_args` makes the next (and every subsequent, until
+        #: cleared) call raise `AircraftLayerError`, simulating a down
+        #: aircraft layer for the engine's one-shot read.
         self.read_args_calls: list[list[int]] = []
         self.fail_read_args = False
-        #: `[[BL-B80]]` (`plans/9k113-sight-pointing/plan.md`) -- every
-        #: `write_sight_target` call this fake has recorded, oldest first.
+        #: `[[BL-B80]]` -- every `write_sight_target` call this fake has
+        #: recorded, oldest first.
         self.sight_target_writes: list[tuple[float, float, float, float, float]] = []
-        #: `[[BL-B80]]` v2 -- `None` (the default) means no `GET /
+        #: `[[BL-B80]]` -- `None` (the default) means no `GET /
         #: sight_servo/latest` sample has arrived yet.
         self.sight_servo_state: dict[str, Any] | None = None
-        #: `plans/effector-sequences/plan.md` D6 -- `None` (the default)
-        #: means no `GET /spu8/state` sample has arrived yet, same "not
-        #: an error" posture as every other `get_*` default on this fake.
-        #: A test exercising `drain_config_error`'s intercom gate drives
-        #: this directly, the same way `raw_args` is driven.
+        #: `None` (the default) means no `GET /spu8/state` sample has
+        #: arrived yet, same "not an error" posture as every other `get_*`
+        #: default on this fake. A test exercising `drain_config_error`'s
+        #: intercom gate drives this directly, the same way `raw_args` is
+        #: driven.
         self.spu8_state: dict[str, Any] | None = None
-        #: `plans/flight-control/plan.md`, BL-16 mode 2, Stage P1 --
-        #: `None` (the default) means no `GET /ai_pilot_wheel/latest`
-        #: sample has arrived yet, same "not an error" posture as
-        #: `sight_servo_state` above.
+        #: Mode 2 -- `None` (the default) means no `GET
+        #: /ai_pilot_wheel/latest` sample has arrived yet, same "not an
+        #: error" posture as `sight_servo_state` above.
         self.ai_pilot_wheel_state: dict[str, Any] | None = None
-        #: Performance review (`plans/effector-sequences/
-        #: performance-stage1-2.md`) -- counts every `get_spu8_state_
-        #: latest` call, so a test can assert the per-poll GET only fires
-        #: while `config_error_pending` is actually set.
+        #: Counts every `get_spu8_state_latest` call, so a test can assert
+        #: the per-poll GET only fires while `config_error_pending` is
+        #: actually set.
         self.spu8_state_requests = 0
-        #: BL-16 mode 1 Stage M1 -- `None` (the default) means no `GET /
+        #: Mode 1 -- `None` (the default) means no `GET /
         #: flight_control/latest` sample has arrived yet, same "not an
         #: error" posture as `ai_pilot_wheel_state` above.
         self.flight_control_state: dict[str, Any] | None = None
-        #: Stage M1 -- every `write_flight_control` call this fake has
-        #: recorded, oldest first, same shape as `sight_target_writes`.
+        #: Every `write_flight_control` call this fake has recorded, oldest
+        #: first, same shape as `sight_target_writes`.
         self.flight_control_writes: list[
             tuple[int, str, dict[str, float], dict[str, object] | None]
         ] = []
-        #: BL-16 (`plans/flight-desired-state/plan.md`, Stages 1-2) --
         #: `None` (the default) means no `GET /flight_desired/latest`
         #: sample has arrived yet, same "not an error" posture as
         #: `flight_control_state` above. `flight_lease_writes` is every
@@ -637,19 +621,16 @@ class FakeConsoleAircraftClient:
         #: first, same shape as `flight_control_writes`.
         self.flight_desired_state: dict[str, Any] | None = None
         self.flight_lease_writes: list[tuple[int, dict[str, float]]] = []
-        #: BL-16 sortie 2026-11-20 (`docs/acceptance/
-        #: 2026-11-20-sortie-feedback.md`) -- every `write_reset` call
-        #: this fake has recorded, oldest first. No test here exercises
-        #: the reset-confirmation gate itself (that is `test_body_
-        #: command_reset.py`'s own job) -- this fake's own `flight_
-        #: control_state`/`ai_pilot_wheel_state` defaults mean `_resolve_
-        #: command_reset` never confirms for any test that does not set
-        #: either one, which is harmless here: no test in this file
-        #: asserts on `flight_control_writes`/an AI-pilot-goal send
-        #: having actually occurred through the real poll loop. Without
-        #: this method, the real poll loop's own unconditional `_resolve_
-        #: command_reset` call raised `AttributeError` against this fake
-        #: (no such method existed before this), silently killing the
+        #: Every `write_reset` call this fake has recorded, oldest first.
+        #: No test here exercises the reset-confirmation gate itself (that
+        #: is `test_body_command_reset.py`'s own job) -- this fake's own
+        #: `flight_control_state`/`ai_pilot_wheel_state` defaults mean
+        #: `_resolve_command_reset` never confirms for any test that does
+        #: not set either one, which is harmless here: no test in this file
+        #: asserts on `flight_control_writes`/an AI-pilot-goal send having
+        #: actually occurred through the real poll loop. The method must
+        #: exist: the real poll loop calls `_resolve_command_reset`
+        #: unconditionally, and an `AttributeError` would silently kill the
         #: poll-loop thread every test here drives.
         self.reset_writes: list[int] = []
 
@@ -679,19 +660,16 @@ class FakeConsoleAircraftClient:
         }
 
     def get_firing_latest(self) -> dict[str, Any]:
-        # `plans/emitter-visibility/plan.md` Stage B -- nobody-firing
-        # default, same reasoning as `test_naked_eye_source.py`'s
-        # `FakeAircraftClient.get_firing_latest`.
+        # Nobody-firing default, same reasoning as
+        # `test_naked_eye_source.py`'s `FakeAircraftClient.get_firing_latest`.
         #
-        # `[[BL-B124]]` Stage 4 -- `mission_clock` is a fixed, comfortably
-        # daylight local-noon sample (the plan's own 2020-06-01 test
-        # mission date, at `abs_time_s=43200.0`, noon) rather than absent:
-        # an absent/unreadable mission clock now forces every optic's
-        # light factor to full dark (`body._resolve_sun_elevation_deg`),
-        # which would silently blind every naked-eye test driven through
-        # the real poll loop in this file -- none of them are about light
-        # level, so they get the un-dimmed, pre-`BL-B124` behaviour by
-        # always reporting a readable, bright mission clock.
+        # `mission_clock` is a fixed, comfortably daylight local-noon sample
+        # (2020-06-01, at `abs_time_s=43200.0`, noon) rather than absent: an
+        # absent/unreadable mission clock forces every optic's light factor
+        # to full dark (`body._resolve_sun_elevation_deg`), which would
+        # silently blind every naked-eye test driven through the real poll
+        # loop in this file -- none of them are about light level, so they
+        # always get a readable, bright mission clock.
         return {
             "dcs_model_time_s": self._world_objects.get("dcs_model_time_s", 0.0),
             "received_wall_clock_s": 0.0,
@@ -723,10 +701,10 @@ class FakeConsoleAircraftClient:
         return None
 
     def get_watched_args_latest(self) -> dict[str, Any] | None:
-        # Stage 4 -- `None` until this fake's `set_watch_args` has been
-        # called at least once (the real poll loop calls it on its own
-        # first poll, same as production), same "not an error" startup
-        # posture as every other `get_*` default on this fake.
+        # `None` until this fake's `set_watch_args` has been called at
+        # least once (the real poll loop calls it on its own first poll,
+        # same as production), same "not an error" startup posture as every
+        # other `get_*` default on this fake.
         if self._watch_id_installed is None:
             return None
         return {
@@ -751,8 +729,8 @@ class FakeConsoleAircraftClient:
         }
 
     def write_cockpit_switch(self, device: int, cmd: int, value: float) -> None:
-        # `BL-B66` -- recorded rather than a true no-op, so a test can
-        # assert on the guidance-unit power-up sequence's actual writes.
+        # Recorded rather than a true no-op, so a test can assert on the
+        # guidance-unit power-up sequence's actual writes.
         self.cockpit_switch_writes.append((device, cmd, value))
 
     def write_sight_target(
@@ -783,7 +761,6 @@ class FakeConsoleAircraftClient:
         return self.flight_control_state
 
     def get_flight_desired_latest(self) -> dict[str, Any] | None:
-        # BL-16 (`plans/flight-desired-state/plan.md`, Stages 1-2) --
         # `None` (the default) means no `GET /flight_desired/latest`
         # sample has arrived yet, same "not an error" posture as
         # `flight_control_state` above. No test in this file sets this
@@ -791,10 +768,9 @@ class FakeConsoleAircraftClient:
         return self.flight_desired_state
 
     def get_payload_latest(self) -> dict[str, Any] | None:
-        # `plans/flight-control/plan.md`, BL-16 mode 2, P3+P4 -- `None`
-        # (the default) means no `GET /payload/latest` sample has
-        # arrived yet, same "not an error" posture as `ai_pilot_wheel_
-        # state`/`flight_control_state` above.
+        # Mode 2 -- `None` (the default) means no `GET /payload/latest`
+        # sample has arrived yet, same "not an error" posture as
+        # `ai_pilot_wheel_state`/`flight_control_state` above.
         return None
 
     def write_flight_control(
@@ -813,12 +789,12 @@ class FakeConsoleAircraftClient:
         self.reset_writes.append(epoch)
 
 
-#: A frozen copy of `config/sequences/` (one `mi-24p/` subdirectory),
-#: taken 2026-10-30. Tests that pin which switches a sequence writes use
-#: this rather than the shipped files, so the user can keep editing the
-#: shipped sequences and effectors without breaking them -- user
-#: direction, 2026-10-30: "My sequence edits must not break tests." Only
-#: `test_shipped_effector_config_loads_without_errors` reads the real files.
+#: A frozen copy of `config/sequences/` (one `mi-24p/` subdirectory).
+#: Tests that pin which switches a sequence writes use this rather than the
+#: shipped files, so the user can keep editing the shipped sequences and
+#: effectors without breaking them -- user's rule: "My sequence edits must
+#: not break tests." Only `test_shipped_effector_config_loads_without_errors`
+#: reads the real files.
 _FIXTURE_SEQUENCES_DIR = Path(__file__).parent / "fixtures" / "effector_config"
 
 _fixture_effector_config_cache: (
@@ -830,14 +806,13 @@ def _fixture_effector_config() -> tuple[
     dict[tuple[str, str, str], Any], dict[str, Any]
 ]:
     """The frozen fixture copy of the `config/sequences/mi-24p/`
-    sequences + registry (`plans/effector-sequences/plan.md` Stage 2) --
-    loaded once and cached (module-level, not an `lru_cache`, so it stays a plain dict a
-    test can pass straight into `_run_crew_text_poll_loop`'s own
-    `effector_sequences`/`effector_registry` kwargs). Every poll-loop
-    test that exercises a real effector write needs this -- passing
-    neither leaves the engine with nothing loaded, so every trigger fires
-    into nothing and a test asserting "zero writes" would pass for the
-    wrong reason."""
+    sequences + registry -- loaded once and cached (module-level, not an
+    `lru_cache`, so it stays a plain dict a test can pass straight into
+    `_run_crew_text_poll_loop`'s own `effector_sequences`/
+    `effector_registry` kwargs). Every poll-loop test that exercises a real
+    effector write needs this -- passing neither leaves the engine with
+    nothing loaded, so every trigger fires into nothing and a test
+    asserting "zero writes" would pass for the wrong reason."""
     global _fixture_effector_config_cache
     if _fixture_effector_config_cache is None:
         sequences, registry, had_errors, _polled = body_module._load_effector_config(
@@ -856,11 +831,11 @@ def _identity_wgs84_to_dcs(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_build_sources_wires_a_forest_occlusion_when_requested() -> None:
-    """`plans/forest-occlusion/plan.md` Stage 2: `forest_occlusion=True`
-    constructs one `ForestOcclusion` against the same `world_model_conn`/
-    `theatre` `_build_sources` already received, and wires it into
-    `NakedEyePerceptionSource` only (the scope/hybrid channel has no
-    geometric gate chain for it to join, same reasoning as `trace_sink`)."""
+    """`forest_occlusion=True` constructs one `ForestOcclusion` against the
+    same `world_model_conn`/`theatre` `_build_sources` already received,
+    and wires it into `NakedEyePerceptionSource` only (the scope/hybrid
+    channel has no geometric gate chain for it to join, same reasoning as
+    `trace_sink`)."""
     aircraft_client = FakeConsoleAircraftClient({}, {})
     conn = sqlite3.connect(":memory:")
 
@@ -890,25 +865,15 @@ def test_build_sources_forest_defaults_off() -> None:
     assert naked_eye.forest is None
 
 
-# --- BL-5 live acceptance regression: the REPL thread must not read
-# enrichment through the poll thread's `sqlite3.Connection` -----------------
+# --- The REPL thread must not read enrichment through the poll thread's
+# `sqlite3.Connection` -------------------------------------------------------
 #
-# `ConsolePerceptionRunner.enrichment` (BL-3) is built on the poll thread and
-# holds that thread's `world_model_conn`. Before the fix, the old `--console`
-# REPL copied it straight into its own `enrichment` field, so any
-# enrichment-aware command run from the REPL thread queried the poll
-# thread's connection and raised `sqlite3.ProgrammingError` -- the exact
-# live-sortie crash (`plans/bl5-tool-api/debug.md`).
-#
-# BL-B96 removed `--console`, leaving `_run_crew_text_repl` as the only
-# surviving REPL driver -- and, until this test was ported from the
-# deleted console-path version rather than simply dropped (confirmed by
-# grep: `_run_crew_text_repl` had zero direct tests before), it did the
-# exact same `crew_console.enrichment = runner.enrichment` assignment the
-# pre-fix `--console` REPL did, and failed this test with the exact same
-# `sqlite3.ProgrammingError` the moment it was run for real. `body.py`'s
-# `_run_crew_text_repl` now carries the same thread-local-connection fix
-# the old `--console` REPL had -- see its own docstring.
+# `ConsolePerceptionRunner.enrichment` is built on the poll thread and holds
+# that thread's `world_model_conn`. A REPL that copied it straight into its
+# own `enrichment` field would make any enrichment-aware command run from
+# the REPL thread query the poll thread's connection and raise
+# `sqlite3.ProgrammingError`. `_run_crew_text_repl` builds its own
+# thread-local connection instead -- see its own docstring.
 
 
 def test_crew_text_repl_thread_reading_enrichment_does_not_crash(
@@ -968,10 +933,9 @@ def test_crew_text_repl_thread_reading_enrichment_does_not_crash(
 
 
 def test_console_runner_reprojects_relative_areas_before_ingest() -> None:
-    # `plans/f10-command-vocabulary/plan.md` D2/D3: `run_once` must
-    # re-project every ownship-anchored area onto *this* tick's telemetry
-    # before ingesting/ticking contacts, so a scan area actually tracks the
-    # nose rather than lagging one poll behind.
+    # `run_once` must re-project every ownship-anchored area onto *this*
+    # tick's telemetry before ingesting/ticking contacts, so a scan area
+    # actually tracks the nose rather than lagging one poll behind.
     telemetry = _telemetry_dict()  # heading_true_rad=0.0, x=5000.0, z=8000.0
     ownship = OwnshipState.from_telemetry_dict(telemetry)
     store = ContactStore()
@@ -998,8 +962,7 @@ def test_console_runner_reprojects_relative_areas_before_ingest() -> None:
 
 
 # -- _search_sweep / _split_sector_by_regard / _commanded_or_default_sector
-# / _sight_in_regard_sweep / _sight_out_of_regard_sweep
-# (plans/9k113-narrow-search/plan.md) ---------------------------------------
+# / _sight_in_regard_sweep / _sight_out_of_regard_sweep ---------------------
 
 
 def _ownship_for_search(
@@ -1026,11 +989,9 @@ def test_search_sweep_is_empty_for_a_free_scan() -> None:
 
 
 def test_search_sweep_is_centred_on_the_commanded_sectors_own_centre() -> None:
-    """Amendment 2 -- the pre-existing defect this fixes: before it,
-    `search_pattern` had no centre parameter at all and this function
-    discarded the centre it unpacked, so `left`/`right`/`full` all swept
-    around 0 deg (dead ahead) regardless of which sector was commanded.
-    `left`'s own centre is -60 deg (`SECTOR_WEDGE_DEG`)."""
+    """Each sector sweeps around its own centre, not 0 deg (dead ahead):
+    `search_pattern` takes the centre this function unpacks. `left`'s own
+    centre is -60 deg (`SECTOR_WEDGE_DEG`)."""
     plan = ScanPlan(commanded_sector="left", command_t_sim=0.0)
     pattern = _search_sweep(plan, _ownship_for_search())
     azimuths = [azimuth for azimuth, _ in pattern]
@@ -1051,9 +1012,8 @@ def test_search_sweep_ahead_is_unchanged_by_the_centre_fix() -> None:
 
 
 class TestSplitSectorByRegard:
-    """Pure geometry -- `plans/9k113-narrow-search/plan.md` Stage 2.
-    Worked against `SECTOR_WEDGE_DEG` and `regard_half_deg=60.0`, exactly
-    the plan's own worked example."""
+    """Pure geometry, worked against `SECTOR_WEDGE_DEG` and
+    `regard_half_deg=60.0`."""
 
     def test_ahead_is_fully_inside_regard(self) -> None:
         in_span, out_spans = _split_sector_by_regard(0.0, 30.0, 60.0)
@@ -1100,10 +1060,10 @@ class TestCommandedOrDefaultSector:
     def test_a_commanded_single_oclock_hour_resolves_to_its_own_30deg_wedge(
         self,
     ) -> None:
-        """Explore notes, verbatim: *"one o'clock sector such scan is
-        comanded"* -- `ScanPlan.commanded_legs` with exactly one hour
-        resolves via `_gaze_for_clock_hour`'s own formula, same as a named
-        sector would."""
+        """User: *"one o'clock sector such scan is comanded"* --
+        `ScanPlan.commanded_legs` with exactly one hour resolves via
+        `_gaze_for_clock_hour`'s own formula, same as a named sector
+        would."""
         plan = ScanPlan(commanded_sector=None, commanded_legs=(2,), command_t_sim=0.0)
         assert _commanded_or_default_sector(plan, _ownship_for_search(), 60.0) == (
             60.0,
@@ -1112,9 +1072,8 @@ class TestCommandedOrDefaultSector:
 
 
 class TestSightSectorWedge:
-    """`SIGHT_SECTOR_WEDGE_DEG`/`SIGHT_AHEAD_LEGS` -- `plans/
-    9k113-scan-procedure/plan.md` Stage 1's own worked spans, explore
-    notes: *"left scan -60 to 0 deg. right scan 0 to +60 deg"*."""
+    """`SIGHT_SECTOR_WEDGE_DEG`/`SIGHT_AHEAD_LEGS` -- the user's spans:
+    *"left scan -60 to 0 deg. right scan 0 to +60 deg"*."""
 
     def test_left_right_full_match_the_worked_spans(self) -> None:
         assert SIGHT_SECTOR_WEDGE_DEG["left"] == (-30.0, 30.0)  # [-60, 0]
@@ -1122,11 +1081,10 @@ class TestSightSectorWedge:
         assert SIGHT_SECTOR_WEDGE_DEG["full"] == (0.0, 60.0)  # [-60, 60]
 
     def test_ahead_alternates_between_the_two_windows_over_time(self) -> None:
-        """Explore notes, verbatim: *"alternating sequence -30 to +10 deg
-        and -10 to +30 deg"* -- toggled by `ownship.t_sim` on
-        `SIGHT_AHEAD_WINDOW_DWELL_S`, so two `t_sim` values a dwell apart
-        land on the two different windows ("across two laps", the plan's
-        own test description)."""
+        """User: *"alternating sequence -30 to +10 deg and -10 to +30 deg"*
+        -- toggled by `ownship.t_sim` on `SIGHT_AHEAD_WINDOW_DWELL_S`, so
+        two `t_sim` values a dwell apart land on the two different windows
+        ("across two laps")."""
         plan = ScanPlan(commanded_sector="ahead", command_t_sim=0.0)
         first = _commanded_or_default_sector(plan, _ownship_for_search(t_sim=0.0), 60.0)
         second = _commanded_or_default_sector(
@@ -1158,9 +1116,8 @@ class TestSightSectorWedge:
 class TestSightInRegardSweep:
     def test_default_sector_wide_sweep_spans_the_full_regard(self) -> None:
         """With nothing commanded, the wide leg's own sweep reaches out to
-        the full +-60 deg regard -- requirement 2's "flight direction as
-        normal default", amendment 2's "default search width ... is the
-        full ±60° regard"."""
+        the full +-60 deg regard -- "flight direction as normal default",
+        "default search width ... is the full ±60° regard"."""
         pattern = _sight_in_regard_sweep(
             FREE_SCAN_PLAN,
             _ownship_for_search(),
@@ -1178,8 +1135,7 @@ class TestSightInRegardSweep:
         """`left`'s own sector (`SIGHT_SECTOR_WEDGE_DEG["left"]`, the
         sight's own table) is `(-30, 30)`, i.e. the span `[-60, 0]` --
         exactly the regard's own left half, so it is fully in-regard by
-        construction (`plans/9k113-scan-procedure/plan.md` Stage 1) and
-        every step stays inside it."""
+        construction and every step stays inside it."""
         plan = ScanPlan(commanded_sector="left", command_t_sim=0.0)
         pattern = _sight_in_regard_sweep(
             plan,
@@ -1194,9 +1150,9 @@ class TestSightInRegardSweep:
 
 
 class TestSightPointSweep:
-    """`_sight_point_sweep` -- `plans/9k113-scan-procedure/plan-stage2.md`'s
-    "The sweep itself", `_sight_in_regard_sweep`'s sibling driven directly
-    by a `BoundedSightLook` wedge/band rather than a commanded sector."""
+    """`_sight_point_sweep` -- `_sight_in_regard_sweep`'s sibling driven
+    directly by a `BoundedSightLook` wedge/band rather than a commanded
+    sector."""
 
     def test_none_is_empty(self) -> None:
         assert _sight_point_sweep(None, _ownship_for_search()) == []
@@ -1229,19 +1185,17 @@ class TestSightPointSweep:
 
 
 class TestSightInRegardSweepElevation:
-    """Security required fix (`plans/9k113-narrow-search/security-review.md`):
-    `search_pattern`'s elevation is pure range/altitude geometry
+    """`search_pattern`'s elevation is pure range/altitude geometry
     (`atan2(altitude_agl_m, range_m)`) with no awareness of the sight's own
-    `regard_elevation_down_deg=-15.0`. At this feature's own shared near
-    edge (`SIGHT_SEARCH_NEAR_M`) that geometry reaches -23.2 deg at 1000 m
-    AGL -- 8.2 deg past the limit, and an ordinary cruise/orbit altitude,
-    not a stress case (the review's own table). The pre-existing `within_
-    field_of_regard` invariant tests (`TestSightingDwellCycle`'s idle-aim
-    test, `TestIdleAimInvariant`) never caught this because they pass no
-    `sight_*_search` sequences at all, which falls straight through to
-    `_idle_sight_rest` and never calls `search_pattern` -- these drive the
-    real, production near/far-edge wiring instead, at an altitude the
-    review's table names as the one that fails unfiltered."""
+    `regard_elevation_down_deg=-15.0`. At a near edge of 2333 m that
+    geometry reaches -23.2 deg at 1000 m AGL -- 8.2 deg past the limit,
+    and an ordinary cruise/orbit altitude, not a stress case. The
+    `within_field_of_regard` invariant tests (`TestSightingDwellCycle`'s
+    idle-aim test, `TestIdleAimInvariant`) cannot catch this because they
+    pass no `sight_*_search` sequences at all, which falls straight through
+    to `_idle_sight_rest` and never calls `search_pattern` -- these drive
+    the real, production near/far-edge wiring instead, at an altitude
+    that fails unfiltered."""
 
     _ALT_AGL_M = 1000.0  # 8.2 deg past -15 deg down-regard at the near edge, unfiltered
 
@@ -1389,14 +1343,13 @@ class TestSightInRegardSweepElevation:
 
 
 class TestSightInRegardSweepBoresightRelative:
-    """F5 (`docs/acceptance/2026-10-20-sortie-feedback.md`): the 9K113's
-    `regard_*` limits are relative to the airframe's own boresight, not to
-    the ground -- *"nose low position at high altitude would allow a near
-    scan... it is not about distance, but angles relative to boresight."*
-    `TestSightInRegardSweepElevation` above pins the *level-flight* case
-    (an altitude threshold); these pin that the same geometry is actually
-    pitch/bank-dependent, not altitude-dependent, which is the defect F5
-    reports against `bb6364b0`'s elevation fix."""
+    """The 9K113's `regard_*` limits are relative to the airframe's own
+    boresight, not to the ground -- user: *"nose low position at high
+    altitude would allow a near scan... it is not about distance, but
+    angles relative to boresight."* `TestSightInRegardSweepElevation`
+    above pins the *level-flight* case (an altitude threshold); these pin
+    that the same geometry is actually pitch/bank-dependent, not
+    altitude-dependent."""
 
     def test_nose_down_brings_the_1000m_near_band_back_into_regard(self) -> None:
         """The exact case `TestSightInRegardSweepElevation` pins as
@@ -1404,14 +1357,12 @@ class TestSightInRegardSweepBoresightRelative:
         down limit) -- 10 deg of nose-down pitch is enough to bring it back
         inside, the user's own worked example.
 
-        **Synthetic `near_m`, not `SIGHT_SEARCH_NEAR_M`** -- `plans/
-        9k113-scan-procedure/plan.md` Stage 1 lowered that constant to
-        1500 m, which alone already sits past the down limit at 1000 m
-        AGL (-33.7 deg) and no longer recovers with only 10 deg of
-        nose-down. `2_333.0` (the pre-Stage-1 value) is kept here only to
-        land the level-flight depression at the same clean -23.2 deg this
-        test was written to demonstrate, same treatment as the nose-up
-        case below's own synthetic `near_m`."""
+        **Synthetic `near_m`, not `SIGHT_SEARCH_NEAR_M`** -- that constant
+        (1500 m) alone already sits past the down limit at 1000 m AGL
+        (-33.7 deg) and does not recover with only 10 deg of nose-down.
+        `2_333.0` lands the level-flight depression at the clean -23.2 deg
+        this test demonstrates, same treatment as the nose-up case below's
+        own synthetic `near_m`."""
         from belief.optic_policy import search_pattern
         from perception.optics import within_field_of_regard
 
@@ -1571,12 +1522,11 @@ class TestSightInRegardSweepBoresightRelative:
         """Same claim as `_search_sweep` above, for the commanded-sector
         remainder a narrow sight can't reach (`_sight_out_of_regard_sweep`).
 
-        **A commanded clock hour, not `"full"`** -- `plans/
-        9k113-scan-procedure/plan.md` Stage 1 makes every named sector
-        fit inside the regard by construction, so `"full"` no longer has
-        an out-of-regard remainder to rotate at all; a straddling single
-        o'clock hour (5 o'clock, 150 deg) is the one case that still
-        does (`TestSightOutOfRegardSweep`)."""
+        **A commanded clock hour, not `"full"`** -- every named sector fits
+        inside the regard by construction, so `"full"` has no out-of-regard
+        remainder to rotate at all; a straddling single o'clock hour
+        (5 o'clock, 150 deg) is the one case that does
+        (`TestSightOutOfRegardSweep`)."""
         plan = ScanPlan(commanded_sector=None, commanded_legs=(5,), command_t_sim=0.0)
         level = _sight_out_of_regard_sweep(plan, _ownship_for_search())
         banked = _sight_out_of_regard_sweep(plan, _ownship_for_search(bank_deg=30.0))
@@ -1588,22 +1538,19 @@ class TestSightInRegardSweepBoresightRelative:
     ) -> None:
         """Nose-up *raises* the depression needed for a given range --
         the direction most likely to empty `wide_near`'s own near edge,
-        the F5 fix's pitch range read in reverse (the nose-down case
-        above is the only direction a pre-Stage-1 test exercised).
-        `plans/9k113-scan-procedure/plan.md` Stage 1's own required
+        the boresight-relative pitch correction read in reverse. Required
         coverage: nose-up, 50-800 m AGL.
 
         **Measured, not assumed.** The near edge stays reachable at
         100/300 m AGL (both pitches) and at 800 m with 5 deg, but
         genuinely empties at 800 m with 10 deg: `SIGHT_SEARCH_NEAR_M`'s
-        own 1.5 km near edge (lowered this stage from 2333 m) needs
-        -28.1 deg of depression there, which the +10 deg pitch
-        correction only brings to -18.1 deg -- still past the mount's
-        -15 deg down-regard limit. Not a defect in this stage's own
-        fix: `_idle_sight_search`'s existing leg-skip fallback (`first_
-        nonempty_leg`) already handles an emptied leg without stalling
-        (next test), and the geometry recovers the moment the nose comes
-        back down, with no extra state to reset."""
+        own 1.5 km near edge needs -28.1 deg of depression there, which the
+        +10 deg pitch correction only brings to -18.1 deg -- still past the
+        mount's -15 deg down-regard limit. Not a defect:
+        `_idle_sight_search`'s leg-skip fallback (`first_nonempty_leg`)
+        handles an emptied leg without stalling (next test), and the
+        geometry recovers the moment the nose comes back down, with no
+        extra state to reset."""
         from belief.optic_policy import SIGHT_SEARCH_NEAR_M, SIGHT_SEARCH_WIDE_MID_M
 
         expect_nonempty = {
@@ -1699,20 +1646,17 @@ class TestSightInRegardSweepBoresightRelative:
     def test_the_1_to_2km_agl_band_is_rare_but_must_not_silently_empty(
         self, pitch_deg: float
     ) -> None:
-        """1-2 km AGL is rare but must still work (user, 2026-10-25:
-        *"1000 - 2000 m AGL being possible but rare"*) -- "work" means
-        the mechanism keeps producing a valid aim, not that every leg
-        individually has steps.
+        """1-2 km AGL is rare but must still work (user: *"1000 - 2000 m
+        AGL being possible but rare"*) -- "work" means the mechanism keeps
+        producing a valid aim, not that every leg individually has steps.
 
         **Measured, not assumed.** At 1500 m AGL dead level,
         `wide_near`/`wide_far` both empty -- the wide optic's -15 deg
         down-regard limit genuinely cannot reach a near-band target from
-        that altitude without nose-down pitch -- and only `narrow_far_
-        sweep` reaches. -8 deg of nose-down recovers all three legs.
-        Neither is a defect: `plans/9k113-scan-procedure/explore-notes.md`'s
-        own residue (*"the altitude at which a band empties moves with
-        pitch, and nose-up lowers it"*) names exactly this, the other
-        direction."""
+        that altitude without nose-down pitch -- and only
+        `narrow_far_sweep` reaches. -8 deg of nose-down recovers all three
+        legs. Neither is a defect: the altitude at which a band empties
+        moves with pitch, and nose-up lowers it."""
         from belief.optic_policy import (
             SIGHT_SEARCH_FAR_M,
             SIGHT_SEARCH_NEAR_M,
@@ -1750,11 +1694,10 @@ class TestSightInRegardSweepBoresightRelative:
 
 
 class TestRunOncePassesTheThreeLegsOwnBandEdges:
-    """`plans/9k113-scan-procedure/plan.md` Stage 1's own band table --
-    pins the call-site wiring itself, since `SIGHT_SEARCH_WIDE_MID_M`/
-    `SIGHT_SEARCH_WIDE_FAR_M` replace the old derived `_SIGHT_WIDE_SEARCH_
-    FAR_M` and a reviewer should be able to check the wiring without
-    reading `optic_policy.py`'s own tunable declarations."""
+    """The sight's band table -- pins the call-site wiring itself
+    (`SIGHT_SEARCH_WIDE_MID_M`/`SIGHT_SEARCH_WIDE_FAR_M`), so a reviewer
+    can check the wiring without reading `optic_policy.py`'s own tunable
+    declarations."""
 
     def test_run_once_passes_the_three_legs_own_near_far_pairs(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1797,14 +1740,11 @@ class TestRunOncePassesTheThreeLegsOwnBandEdges:
 
 
 class TestSightOutOfRegardSweep:
-    """`plans/9k113-scan-procedure/plan.md` Stage 1: with the sight's own
-    sector table (`SIGHT_SECTOR_WEDGE_DEG`/`SIGHT_AHEAD_LEGS`), every
-    named sector is now [subset of] the regard by construction -- the
-    out-of-regard binocular excursion becomes reachable only via a
-    straddling single commanded o'clock hour (the narrow-search plan's
-    own `left`/`full` remainders are gone, not a regression; flagged in
-    the plan's own "Affected Modules" so a reviewer does not read it as
-    one)."""
+    """With the sight's own sector table
+    (`SIGHT_SECTOR_WEDGE_DEG`/`SIGHT_AHEAD_LEGS`), every named sector is
+    [subset of] the regard by construction -- the out-of-regard binocular
+    excursion is reachable only via a straddling single commanded o'clock
+    hour (named sectors have no `left`/`full` remainder)."""
 
     def test_no_commanded_sector_never_has_an_out_of_regard_remainder(self) -> None:
         """The synthesized default sector is exactly the regard width, by
@@ -1827,9 +1767,9 @@ class TestSightOutOfRegardSweep:
         assert all(azimuth > 60.0 for azimuth in azimuths)
 
     def test_the_same_clock_hour_yields_an_empty_in_regard_sweep(self) -> None:
-        """The in-regard counterpart to the test above -- the plan's own
-        Tests section: "an hour fully outside ±60° yields an empty
-        in-regard sweep and a non-empty out-of-regard one"."""
+        """The in-regard counterpart to the test above: "an hour fully
+        outside ±60° yields an empty in-regard sweep and a non-empty
+        out-of-regard one"."""
         plan = ScanPlan(commanded_sector=None, commanded_legs=(5,), command_t_sim=0.0)
         pattern = _sight_in_regard_sweep(
             plan,
@@ -1841,8 +1781,7 @@ class TestSightOutOfRegardSweep:
         assert pattern == []
 
 
-# -- _active_gaze / _apply_active_gaze (slice 2B; ScanPlan generalisation
-# by 2C, plans/detection-cones-slice2/plan.md) ------------------------------
+# -- _active_gaze / _apply_active_gaze ---------------------------------------
 
 
 def _relative_area(area_id: str, relative_sector: str) -> AttentionArea:
@@ -1876,32 +1815,28 @@ def _naked_eye_source() -> NakedEyePerceptionSource:
 def test_resolve_sector_scan_busy_multi_group_approach_stays_within_worst_revisit() -> (
     None
 ):
-    """`plans/expected-area-check/plan.md` Stage 1's own scenario gate:
-    "the scenario test must show no new-object churn on a flank object
-    across a busy cycle before Stage 1 merges." Drives the real `body.
-    _resolve_sector_scan` + `belief.optic_policy.decide` (not a
-    reimplementation) over a straight approach at 28 m/s, 1 s polls, with
-    a busy, multi-group scene matching the user's own stated design case
-    (*"a handful of groups a few km apart"*): three groups first seen at
-    3.4-4.8 km, two of them on the flank (perpendicular offsets 1.2-1.3
-    km, so each enters its own naked-eye/binocular classification window
-    at closest approach), one dead ahead.
+    """Scenario gate: no new-object churn on a flank object across a busy
+    cycle. Drives the real `body._resolve_sector_scan` +
+    `belief.optic_policy.decide` (not a reimplementation) over a straight
+    approach at 28 m/s, 1 s polls, with a busy, multi-group scene matching
+    the user's own stated design case (*"a handful of groups a few km
+    apart"*): three groups first seen at 3.4-4.8 km, two of them on the
+    flank (perpendicular offsets 1.2-1.3 km, so each enters its own
+    naked-eye/binocular classification window at closest approach), one
+    dead ahead.
 
     **What this measures, and what it does not.** The naked-eye
-    acquisition debounce itself (`perception.naked_eye_source.
-    _ACQUISITION_RETENTION_WINDOW_S`, now `perception.gaze.WORST_
-    REVISIT_S`) is unit-tested directly against the new window in
-    `test_naked_eye_source.py` (two tests moved from 16.1/16.3 s gaps to
-    32.1/32.3 s) -- that is the actual mechanism "no new-object churn"
-    is about. This test instead exercises the *sector/budget* mechanism
-    those acquisition semantics depend on: that a busy, multi-group
-    scene run through the real production wiring never leaves any one
-    sector waiting longer than `WORST_REVISIT_S` (plus the poll-slack
-    this test's own 1 s polling can add), and that every group worth a
-    look actually gets one before the run ends (nothing silently
-    starved). Measured, not guessed: the exact numbers below are this
-    run's own output, printed via the assertion message if they ever
-    change."""
+    acquisition debounce itself (`perception.gaze.WORST_REVISIT_S`) is
+    unit-tested directly in `test_naked_eye_source.py` (32.1/32.3 s gaps)
+    -- that is the actual mechanism "no new-object churn" is about. This
+    test instead exercises the *sector/budget* mechanism those acquisition
+    semantics depend on: that a busy, multi-group scene run through the
+    real production wiring never leaves any one sector waiting longer than
+    `WORST_REVISIT_S` (plus the poll-slack this test's own 1 s polling can
+    add), and that every group worth a look actually gets one before the
+    run ends (nothing silently starved). Measured, not guessed: the exact
+    numbers below are this run's own output, printed via the assertion
+    message if they ever change."""
     from belief.optic_policy import (
         OpticState,
         decide,
@@ -1968,10 +1903,9 @@ def test_resolve_sector_scan_busy_multi_group_approach_stays_within_worst_revisi
             worst_sector_revisit = max(worst_sector_revisit, t - last_visit[idx])
         last_visit[idx] = t
 
-    # Measured (this committed code, this exact scenario): 25.0 s, against
-    # WORST_REVISIT_S = 32.0 s at defaults. Fenced with 2 s of poll-slack
-    # headroom, matching the plan's own "up to one 1 s poll per glass step"
-    # accounting (Stage 1, "Revisit arithmetic").
+    # Measured (this exact scenario): 25.0 s, against WORST_REVISIT_S =
+    # 32.0 s at defaults. Fenced with 2 s of poll-slack headroom (up to one
+    # 1 s poll per glass step).
     assert worst_sector_revisit <= 34.0, (
         f"worst sector revisit {worst_sector_revisit:.1f}s exceeds "
         "WORST_REVISIT_S (32.0s) plus poll-slack headroom -- the busy "
@@ -2078,8 +2012,7 @@ def test_active_gaze_picks_the_most_recently_created_pending_task() -> None:
     assert plan == ScanPlan(commanded_sector="right", command_t_sim=1.0)
 
 
-# -- Stage 5 (plans/voice-command-completeness/plan.md Decision 5):
-# compass-sector and relative_clock_hour tasks, and the absolute->relative
+# -- Compass-sector and relative_clock_hour tasks, and the absolute->relative
 # heading conversion. --------------------------------------------------------
 
 
@@ -2123,11 +2056,10 @@ def test_active_gaze_resolves_a_relative_clock_hour_task() -> None:
 
 
 def test_active_gaze_was_previously_silently_skipping_a_compass_only_task() -> None:
-    # The measured pre-existing defect this stage fixes: before Stage 5,
-    # `_active_gaze` only ever read `task.area.relative_sector`, so a
-    # compass-only task (`scan north`) fell through this filter entirely
-    # and the function returned `FREE_SCAN_PLAN` even though a scan was
-    # commanded and still active.
+    # `_active_gaze` must read compass sectors too, not only
+    # `task.area.relative_sector`: a compass-only task (`scan north`) must
+    # not fall through this filter and return `FREE_SCAN_PLAN` while a scan
+    # is commanded and still active.
     tasks = TaskStore()
     tasks.create(
         "scan_area",
@@ -2165,8 +2097,8 @@ def test_active_gaze_converts_a_compass_sector_to_relative_legs_using_heading() 
 def test_active_gaze_compass_conversion_tracks_current_heading() -> None:
     # Same commanded "scan north" task, but the nose is now pointed east
     # (heading 90) -- north is 90 degrees to the left of the nose, so the
-    # resolved legs must shift accordingly (this is the "per tick, using
-    # current heading" half of Decision 5).
+    # resolved legs must shift accordingly (resolved per tick, using the
+    # current heading).
     tasks = TaskStore()
     tasks.create(
         "scan_area",
@@ -2187,14 +2119,11 @@ def test_active_gaze_compass_conversion_tracks_current_heading() -> None:
 
 
 def test_active_gaze_compass_conversion_handles_the_360_0_wrap() -> None:
-    # Optional refinement, `plans/voice-command-completeness/review.md`:
-    # Decision 2's own risk note named the 350/0/10 heading wrap as
-    # unguarded -- the reviewer hand-verified `legs_within_wedge` directly
-    # rather than through `_active_gaze`, and this file's existing compass
-    # tests only cover heading 0 and heading 90, neither of which crosses
-    # the 360/0 boundary the modulo arithmetic exists to handle. A
-    # commanded "scan north" task must resolve to the same (11, 12, 1) legs
-    # regardless of which side of the wrap the nose sits on.
+    # The 350/0/10 heading wrap: the compass tests above only cover heading
+    # 0 and heading 90, neither of which crosses the 360/0 boundary the
+    # modulo arithmetic exists to handle. A commanded "scan north" task
+    # must resolve to the same (11, 12, 1) legs regardless of which side of
+    # the wrap the nose sits on.
     tasks = TaskStore()
     tasks.create(
         "scan_area",
@@ -2214,8 +2143,7 @@ def test_active_gaze_compass_conversion_handles_the_360_0_wrap() -> None:
     assert plan_350 == plan_0 == plan_10
 
 
-# --- attack run claims the gaze (plans/attack-run/plan.md Decision 9
-# REVISED, Stage 5) -------------------------------------------------
+# --- attack run claims the gaze --------------------------------------------
 
 
 def _contact_at_bearing_range(
@@ -2255,10 +2183,9 @@ def _contact_at_bearing_range(
 
 
 def test_active_gaze_claims_a_fixed_look_at_the_engaged_attack_run_target() -> None:
-    """Decision 9 REVISED -- *"an attack run fixes the look on the
-    target"*, checked **before** the `scan_area` loop: a standing `scan
-    left` command (registered here specifically because `_SECTOR_LEGS
-    ["left"]` has no 12 -- the case that settled this decision) must be
+    """*"An attack run fixes the look on the target"*, checked **before**
+    the `scan_area` loop: a standing `scan left` command (registered here
+    specifically because `_SECTOR_LEGS["left"]` has no 12) must be
     overridden while the run is engaged."""
     store = ContactStore()
     contact_id = _contact_at_bearing_range(store, bearing_deg=0.0, range_m=1000.0)
@@ -2409,10 +2336,9 @@ def test_speech_log_sink_omits_attack_run_fields_for_an_ordinary_line() -> None:
 
 
 def test_speech_log_sink_forwards_ownship_attitude() -> None:
-    """Added for the 2026-10-15 attack-run sortie's open question -- see
-    `_speech_log_sink`'s own docstring. `runner.last_ownship_state` must
-    be read at the moment of the call, the same live-read reasoning the
-    gaze/optic fields already follow."""
+    """See `_speech_log_sink`'s own docstring. `runner.last_ownship_state`
+    must be read at the moment of the call, the same live-read reasoning
+    the gaze/optic fields already follow."""
     writer = _RecordingSpeechWriter()
     runner = ConsolePerceptionRunner(aircraft_client=None)  # type: ignore[arg-type]
     runner.last_t_sim = 5.0
@@ -2459,8 +2385,8 @@ def test_speech_log_sink_omits_ownship_attitude_before_first_poll() -> None:
 
 
 def test_speech_log_sink_forwards_correlation_and_push_timing() -> None:
-    """`plans/voice-latency-instrumentation/plan.md` Stage 3 -- `_print`'s
-    own four latest arguments relayed straight through to `write_speech`."""
+    """`_print`'s own four latest arguments relayed straight through to
+    `write_speech`."""
     writer = _RecordingSpeechWriter()
     runner = ConsolePerceptionRunner(aircraft_client=None)  # type: ignore[arg-type]
     runner.last_t_sim = 5.0
@@ -2512,8 +2438,8 @@ def test_apply_active_gaze_sets_scan_plan_only_on_naked_eye_sources() -> None:
 
 
 def test_apply_active_gaze_sets_station_default_copilot() -> None:
-    """`[[BL-B123]]` -- `station` defaults to `STATION_CO_PILOT`, a true
-    no-op for every pre-existing caller that passes no opinion."""
+    """`station` defaults to `STATION_CO_PILOT`, a true no-op for every
+    caller that passes no opinion."""
     from perception.cockpit_mask import STATION_CO_PILOT
 
     naked_eye = _naked_eye_source()
@@ -2524,8 +2450,8 @@ def test_apply_active_gaze_sets_station_default_copilot() -> None:
 
 
 def test_apply_active_gaze_sets_station_from_argument() -> None:
-    """`[[BL-B123]]` -- passing `station=STATION_PILOT` reaches the
-    naked-eye source's own `station` field."""
+    """Passing `station=STATION_PILOT` reaches the naked-eye source's own
+    `station` field."""
     from perception.cockpit_mask import STATION_PILOT
 
     naked_eye = _naked_eye_source()
@@ -2544,15 +2470,14 @@ def test_apply_active_gaze_resets_to_free_scan_when_nothing_is_pending() -> None
     assert naked_eye.scan_plan == FREE_SCAN_PLAN
 
 
-# -- _apply_active_gaze's desired/actual aim split (plans/9k113-sight/
-# plan.md section 15a) -----------------------------------------------------
+# -- _apply_active_gaze's desired/actual aim split ----------------------------
 
 
 def test_apply_active_gaze_builds_the_scan_plan_from_actual_aim() -> None:
     """With no prior `optic_state`, `advance_sight_aim`'s pass-through
     body makes actual equal desired instantly -- the `ScanPlan` the naked
-    eye source receives must still come from the decision's own azimuth/
-    elevation, same as before this field split existed."""
+    eye source receives must still come from the decision's own
+    azimuth/elevation."""
     from belief.optic_policy import OpticDecision
     from perception.optics import BINOCULAR_OPTIC
 
@@ -2620,12 +2545,11 @@ def test_apply_active_gaze_returns_none_when_optic_state_was_never_given() -> No
     assert updated_state is None
 
 
-# -- `_apply_active_gaze`'s `sight_cone`/`suppressed_until_sim` build
-# (`plans/9k113-sight/plan.md` §12/§12a, direction §6/§7) -------------------
+# -- `_apply_active_gaze`'s `sight_cone`/`suppressed_until_sim` build -------
 
 
 def test_apply_active_gaze_builds_a_sight_cone_from_the_heads_body_direction() -> None:
-    """`[[BL-B80]]` v2: a sight-tier optic's actual aim comes only from
+    """`[[BL-B80]]`: a sight-tier optic's actual aim comes only from
     `sight_head_body_az_deg`/`sight_head_body_el_deg` (the simulated
     head's own body direction) -- never from `decision.look_azimuth_deg`
     directly, which is belief's *desired* aim."""
@@ -2690,10 +2614,10 @@ def test_apply_active_gaze_builds_no_cone_for_a_non_sight_optic() -> None:
 
 
 def test_apply_active_gaze_builds_no_cone_while_sighting_is_idle() -> None:
-    """No fixed look commanded (idle-wide sighting, `decision.look_azimuth_
-    deg is None`) -- actual aim is cleared, so there is no committed
-    direction to point a cone at. The cone only follows a *committed* aim,
-    never a teleporting one (plan §15a/§15b point 3)."""
+    """No fixed look commanded (idle-wide sighting,
+    `decision.look_azimuth_deg is None`) -- actual aim is cleared, so there
+    is no committed direction to point a cone at. The cone only follows a
+    *committed* aim, never a teleporting one."""
     from belief.optic_policy import OpticDecision, OpticState
     from perception.optics import SIGHT_WIDE_OPTIC
 
@@ -2759,12 +2683,11 @@ def test_run_once_wires_the_active_gaze_onto_a_naked_eye_source() -> None:
 
 
 def test_run_once_compass_scan_actually_changes_naked_eye_gaze() -> None:
-    # The test that would have failed before Stage 5: a compass scan
-    # ("scan north") used to register a real `AttentionArea`/`PendingIntent`
-    # and speak a readback while `NakedEyePerceptionSource.scan_plan` stayed
-    # `FREE_SCAN_PLAN` -- the pilot heard "Scanning north" and Petrovich kept
-    # free-scanning regardless. This asserts the gaze the naked-eye source is
-    # actually handed changes, not merely that a task was registered.
+    # A compass scan ("scan north") must change the gaze the naked-eye
+    # source is actually handed, not merely register an
+    # `AttentionArea`/`PendingIntent` and speak a readback while
+    # `NakedEyePerceptionSource.scan_plan` stays `FREE_SCAN_PLAN` (the pilot
+    # hearing "Scanning north" while Petrovich keeps free-scanning).
     telemetry = _telemetry_dict()  # heading_true_rad=0.0 -- nose points north
     store = ContactStore()
     tasks = TaskStore()
@@ -2801,10 +2724,9 @@ def test_run_once_compass_scan_actually_changes_naked_eye_gaze() -> None:
 
 
 def test_run_once_pushes_look_direction_on_change_only() -> None:
-    """`plans/dcs-driven-los/plan.md` (X-B29): the look-direction command
-    is pushed from the same `scan_plan` the naked-eye source is handed
-    (one source of truth), and only when it changes -- a second poll with
-    an unchanged gaze must not re-push."""
+    """The look-direction command is pushed from the same `scan_plan` the
+    naked-eye source is handed (one source of truth), and only when it
+    changes -- a second poll with an unchanged gaze must not re-push."""
     telemetry = _telemetry_dict()
     store = ContactStore()
     tasks = TaskStore()
@@ -2830,7 +2752,7 @@ def test_run_once_pushes_look_direction_on_change_only() -> None:
     assert len(client.look_direction_pushes) == 1
 
 
-# -- _poll_transcripts (plans/inbound-speech/plan.md Stage 3) ---------------
+# -- _poll_transcripts --------------------------------------------------------
 
 
 class FakeSpeechInputClient:
@@ -2928,11 +2850,10 @@ def test_poll_transcripts_logs_each_utterance_to_the_normal_log(
 def test_poll_transcripts_addressed_no_match_falls_through_to_the_brain() -> None:
     """A `token=None, verb_anchored=False` transcript (not a command
     attempt at all) must reach the ordinary typed-text path, exactly like
-    Stage 2's `handle_transcript` fallthrough test -- and the wire's own
-    `"addressed": True` field (`plans/brain-tool-calls/plan.md` D4) is
-    what still routes it on to the brain from there, through `_poll_
-    transcripts`' real field-by-field parse, not just at `CrewConsole`'s
-    own level."""
+    `handle_transcript`'s fallthrough test -- and the wire's own
+    `"addressed": True` field is what still routes it on to the brain from
+    there, through `_poll_transcripts`' real field-by-field parse, not
+    just at `CrewConsole`'s own level."""
     escalated: list[str] = []
 
     class _RecordingBrainClient:
@@ -2968,12 +2889,11 @@ def test_poll_transcripts_addressed_no_match_falls_through_to_the_brain() -> Non
 
 
 def test_poll_transcripts_unaddressed_no_match_never_reaches_the_brain() -> None:
-    """U1 (`plans/brain-tool-calls/plan.md`): the same transcript with no
-    wake word -- and an item carrying no `"addressed"` key at all, the
-    shape an older `audio-adapter` sends -- is answered deterministically
-    and never escalated. The absent-key case is this test's own point:
-    additive means an old adapter's silence on the field must read as
-    `False`, not get skipped as a malformed row."""
+    """The same transcript with no wake word -- and an item carrying no
+    `"addressed"` key at all, the shape an older `audio-adapter` sends --
+    is answered deterministically and never escalated. The absent-key case
+    is this test's own point: additive means an old adapter's silence on
+    the field must read as `False`, not get skipped as a malformed row."""
     escalated: list[str] = []
 
     class _RecordingBrainClient:
@@ -3023,10 +2943,10 @@ def test_poll_transcripts_failed_poll_degrades_without_raising() -> None:
 def test_poll_transcripts_reports_failure_and_recovery_through_the_shared_reporter(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """BL-B96 Stage 4: with a real `ConnectionReporter` wired (`main()`'s
-    own posture, not the `None`-fallback the test above exercises), a
-    failed poll reports through it -- once, on the transition -- instead
-    of a full traceback, and a later successful poll announces recovery."""
+    """With a real `ConnectionReporter` wired (`main()`'s own posture, not
+    the `None`-fallback the test above exercises), a failed poll reports
+    through it -- once, on the transition -- instead of a full traceback,
+    and a later successful poll announces recovery."""
     console = CrewConsole(store=ContactStore())
     console.audio_adapter_reporter = body_module.ConnectionReporter(
         body_module.logger, label="audio adapter"
@@ -3082,12 +3002,11 @@ class _RecordingCrewConsole:
         #: `calls` so every existing assertion on that tuple (transcript/
         #: token/slots only) keeps working unchanged.
         self.correlation_ids: list[str | None] = []
-        #: `plans/set-mark/plan.md` Stage 3/U28 -- the resolved
-        #: `ptt_release_wall` for every call, in order.
+        #: The resolved `ptt_release_wall` for every call, in order.
         self.ptt_release_walls: list[float | None] = []
-        #: BL-B96 Stage 4: `_poll_transcripts` reads this field on both its
-        #: success and failure paths -- `None` is the true-no-op fallback
-        #: every test not exercising the reporter itself expects.
+        #: `_poll_transcripts` reads this field on both its success and
+        #: failure paths -- `None` is the true-no-op fallback every test not
+        #: exercising the reporter itself expects.
         self.audio_adapter_reporter: body_module.ConnectionReporter | None = None
 
     def current_crew_state(self) -> CrewState:
@@ -3115,11 +3034,8 @@ class _RecordingCrewConsole:
 
 
 def test_poll_transcripts_threads_slots_into_handle_transcript() -> None:
-    """`plans/voice-command-completeness/plan.md` Stage 3's own regression
-    guard, extended by `plans/watch-reporting/plan.md` Decision 2b-i's
-    `bearing_degrees` -> `slots` migration: a parsed slot used to be
-    dropped at the `TranscriptEvent` wire and never reached
-    `handle_transcript` at all."""
+    """A parsed slot (including `bearing_degrees`, carried in `slots`) must
+    survive the `TranscriptEvent` wire and reach `handle_transcript`."""
     console = _RecordingCrewConsole()
     client = FakeSpeechInputClient(
         transcripts=[
@@ -3143,7 +3059,7 @@ def test_poll_transcripts_threads_slots_into_handle_transcript() -> None:
 
 
 def test_poll_transcripts_threads_correlation_id_into_handle_transcript() -> None:
-    """`plans/voice-latency-instrumentation/plan.md` Stage 3."""
+    """The voice-latency correlation id is threaded through."""
     console = _RecordingCrewConsole()
     client = FakeSpeechInputClient(
         transcripts=[
@@ -3164,8 +3080,8 @@ def test_poll_transcripts_threads_correlation_id_into_handle_transcript() -> Non
 
 
 def test_poll_transcripts_uses_the_real_ptt_release_wall_when_carried() -> None:
-    """`plans/set-mark/plan.md` U28 -- the capture side's own
-    `t_ptt_release_wall` wins when the clip carried one."""
+    """The capture side's own `t_ptt_release_wall` wins when the clip
+    carried one."""
     console = _RecordingCrewConsole()
     client = FakeSpeechInputClient(
         transcripts=[
@@ -3186,10 +3102,10 @@ def test_poll_transcripts_uses_the_real_ptt_release_wall_when_carried() -> None:
 
 
 def test_poll_transcripts_falls_back_to_t_wall_when_no_release_timestamp() -> None:
-    """U28's "close enough" chain: no `t_ptt_release_wall` (an older
-    capture process, or a direct `curl`) falls back to `t_wall`
-    (recognition-receipt time), never straight to `None`/the live
-    sample, for a real transcript."""
+    """The "close enough" chain: no `t_ptt_release_wall` (an older capture
+    process, or a direct `curl`) falls back to `t_wall`
+    (recognition-receipt time), never straight to `None`/the live sample,
+    for a real transcript."""
     console = _RecordingCrewConsole()
     client = FakeSpeechInputClient(
         transcripts=[
@@ -3294,12 +3210,11 @@ def test_poll_transcripts_skips_items_with_a_malformed_slot_value() -> None:
 
 
 def test_poll_transcripts_threads_a_dict_valued_slot_into_handle_transcript() -> None:
-    """`plans/speech-rules/security-stage3-4.md` Required Fix 1's own
-    regression guard -- the mirror of `test_poll_transcripts_threads_
-    slots_into_handle_transcript` above, for a union slot's own tagged
-    table (`set_speed`'s `speed_target`) rather than a plain scalar. Before
-    this fix, the whole item was silently dropped (`console.calls == []`)
-    -- "speed two hundred" did nothing and said nothing."""
+    """The mirror of `test_poll_transcripts_threads_slots_into_handle_
+    transcript` above, for a union slot's own tagged table (`set_speed`'s
+    `speed_target`) rather than a plain scalar. The whole item must not be
+    silently dropped (`console.calls == []`) -- "speed two hundred" would
+    then do nothing and say nothing."""
     console = _RecordingCrewConsole()
     client = FakeSpeechInputClient(
         transcripts=[
@@ -3388,8 +3303,7 @@ def test_poll_transcripts_drives_a_real_speed_two_hundred_wire_item_to_set_speed
     precedent for that in this subproject)."""
     console = CrewConsole(store=ContactStore())
     console.parked_flight_state = replace(ParkedFlightState(), parked_active=True)
-    # BL-16 Stage 2 (`plans/flight-desired-state/plan.md`): `flight_
-    # mode()`/`current_crew_state()` read `flight_authority_state` now.
+    # `flight_mode()`/`current_crew_state()` read `flight_authority_state`.
     console.flight_authority_state = replace(
         console.flight_authority_state, fd_mode="m2"
     )
@@ -3429,23 +3343,20 @@ def test_poll_transcripts_drives_a_real_speed_two_hundred_wire_item_to_set_speed
 
 
 def test_a_player_command_lowers_the_binoculars() -> None:
-    """`plans/binocular-optic/plan.md` D4 ("not a special case per
-    command... the pilot asking for something is itself evidence") wired
-    through a counter rather than a callback -- `_run_crew_text_poll_loop`
-    asks "did the player ask for anything just now" by comparing
-    `CrewConsole.commands_handled` across one poll iteration, then lowers
-    the binoculars if it changed. Reproduces that exact conditional (see
-    `body._run_crew_text_poll_loop`) rather than checking the counter and
-    `lower_binoculars` as two unrelated facts, which is what let the real
-    D4 gap (only `handle_command` incremented the counter -- a typed or
-    voice-fallthrough free-form request did not) go uncaught: a resolvable
-    F10 token always passed this test, whichever surface actually carried
-    D4's rule.
+    """User's rule: "not a special case per command... the pilot asking for
+    something is itself evidence" -- wired through a counter rather than a callback:
+    `_run_crew_text_poll_loop` asks "did the player ask for anything just
+    now" by comparing `CrewConsole.commands_handled` across one poll
+    iteration, then lowers the binoculars if it changed. Reproduces that
+    exact conditional (see `body._run_crew_text_poll_loop`) rather than
+    checking the counter and `lower_binoculars` as two unrelated facts:
+    a resolvable F10 token would pass such a test whichever surface
+    actually incremented the counter, hiding a free-form request that did
+    not.
 
     **Drives the free-form typed path** (`handle_line`, not
-    `handle_command`) -- the surface the review found broken -- and
-    asserts the binoculars actually come down as a consequence, not merely
-    that the counter moved."""
+    `handle_command`) and asserts the binoculars actually come down as a
+    consequence, not merely that the counter moved."""
     from belief.crew_console import CrewConsole
     from belief.optic_policy import OpticPhase, OpticState, lower_binoculars
 
@@ -3496,15 +3407,15 @@ def test_a_player_command_lowers_the_binoculars() -> None:
 
 
 def test_follow_already_on_target_does_not_lower_the_binoculars() -> None:
-    """`plans/sortie-2026-09-26-fixes/decisions.md` Decision 2's one
-    carve-out to the rule above: `follow <target>` naming the contact
-    already being glassed is a request to continue, not to stop --
+    """The one carve-out to the rule above: `follow <target>` naming the
+    contact already being glassed is a request to continue, not to stop --
     lowering and immediately re-pointing at the same target would be
-    strictly worse than doing nothing. Reproduces `_run_crew_text_poll_
-    loop`'s exact conditional (mirroring `test_a_player_command_lowers_
-    the_binoculars`'s own reproduction above), extended with the carve-out
-    this fix adds, rather than checking `already_on_target`'s arithmetic
-    and `lower_binoculars` as two unrelated facts."""
+    strictly worse than doing nothing. Reproduces
+    `_run_crew_text_poll_loop`'s exact conditional (mirroring
+    `test_a_player_command_lowers_the_binoculars`'s own reproduction
+    above), extended with the carve-out, rather than checking
+    `already_on_target`'s arithmetic and `lower_binoculars` as two
+    unrelated facts."""
     from belief.optic_policy import OpticPhase, OpticState, lower_binoculars
 
     console = CrewConsole(store=ContactStore())
@@ -3534,11 +3445,11 @@ def test_follow_already_on_target_does_not_lower_the_binoculars() -> None:
 
 
 def test_follow_off_target_still_lowers_the_binoculars() -> None:
-    """The other half of Decision 2's `follow` spec: naming a contact
-    *other* than the one currently being glassed lowers the binoculars (so
-    the scan can re-point at the named target), just like every other
-    dispatched command -- the carve-out is narrow, not a blanket exemption
-    for `follow`."""
+    """The other half of the `follow` rule: naming a contact *other* than
+    the one currently being glassed lowers the binoculars (so the scan can
+    re-point at the named target), just like every other dispatched
+    command -- the carve-out is narrow, not a blanket exemption for
+    `follow`."""
     from belief.optic_policy import OpticPhase, OpticState, lower_binoculars
 
     console = CrewConsole(store=ContactStore())
@@ -3585,19 +3496,17 @@ def test_an_unknown_contact_sizes_its_window_from_a_default_profile() -> None:
 
 
 def test_observ_off_command_stops_the_sight_through_the_real_poll_loop() -> None:
-    """`BL-B64` Stage 2 review, Pass 2 required fix, exercised through the
-    actual command -> drain -> decide sequence, not just `optic_policy`'s
-    own unit tests (same pattern `test_a_player_command_lowers_the_
-    binoculars` already uses for the binocular case) -- the gap the review
-    found was invisible precisely because no existing test drove this path
+    """Exercised through the actual command -> drain -> decide sequence,
+    not just `optic_policy`'s own unit tests (same pattern
+    `test_a_player_command_lowers_the_binoculars` uses for the binocular
+    case) -- a gap here is invisible to tests that do not drive this path
     end to end.
 
     **Scope note (`[[BL-B80]]`):** the local snippet below reproduces only
-    the hands-busy-suppression/cockpit-write half of the old `observ_
-    transition == "off"` drain block, which is still what production code
-    does on that command. It does **not** cover `home_phase`, which
-    `[[BL-B80]]` moved out of this drain block entirely -- `home_phase` is
-    now derived every poll from the *observed* arg-886 edge in `run_once`,
+    the hands-busy-suppression/cockpit-write half of the
+    `observ_transition == "off"` drain block, which is what production
+    code does on that command. It does **not** cover `home_phase`, which
+    is derived every poll from the *observed* arg-886 edge in `run_once`,
     not from this command. `optic_state.home_phase` is set directly below
     rather than through any reproduced drain logic, purely so `decide`'s
     phase dispatch has a starting state to suppress from."""
@@ -3621,9 +3530,8 @@ def test_observ_off_command_stops_the_sight_through_the_real_poll_loop() -> None
     )
 
     # The real command surface: "Observ off" sets the transition
-    # immediately -- the line itself is now spoken by the engine when
-    # the `observ-off` sequence row completes (`[[BL-B119]]`), not
-    # returned here.
+    # immediately -- the line itself is spoken by the engine when the
+    # `observ-off` sequence row completes, not returned here.
     lines = console.handle_command("observ_off", now_sim=1.0)
     assert lines == []
     assert console.observ_transition == "off"
@@ -3738,14 +3646,13 @@ def test_an_unrelated_superseding_command_does_not_abandon_a_running_look() -> N
 def test_run_once_caps_a_sight_tier_optic_until_the_head_is_free(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B80]]` v2's own replacement for the v1 gyro-alignment-timer
-    test: a `run_once`-level test that OBSERV on with the Л5 gyro-
-    alignment lamp (898, `align_observed`) still off never yields
+    """`[[BL-B80]]`: a `run_once`-level test that OBSERV on with the Л5
+    gyro-alignment lamp (898, `align_observed`) still off never yields
     `SIGHT_WIDE_OPTIC`/`SIGHT_NARROW_OPTIC`, even when `decide_optic`
-    would otherwise choose one -- and that the cap lifts the poll the
-    lamp lights, with no special-casing needed (the cap and `SightHead.
-    mode` are derived from the identical `align_observed`/`observ_
-    observed` inputs, so they can never disagree)."""
+    would otherwise choose one -- and that the cap lifts the poll the lamp
+    lights, with no special-casing needed (the cap and `SightHead.mode`
+    are derived from the identical `align_observed`/`observ_observed`
+    inputs, so they can never disagree)."""
     import body as body_module
     from belief.optic_policy import OpticDecision, OpticState
     from perception.optics import BINOCULAR_OPTIC
@@ -3803,13 +3710,12 @@ def test_run_once_caps_a_sight_tier_optic_until_the_head_is_free(
 def test_run_once_flying_clamps_the_optic_to_naked_eye(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """BL-16 (U6, answered 2026-11-18: "no optics while Petrovich
-    flies", both modes) -- `run_once(flying=True)` must clamp whatever
-    `decide_optic` chose down to `UNAIDED_OPTIC`, the same external-
-    clamp shape the sight-not-ready test above pins for a different
-    cap. `flying=False` (the default) must not clamp anything -- the
-    companion negative case, so this is not a tautology (root
-    `CLAUDE.md`, "Show the red when your assertion is that nothing
+    """User's rule: "no optics while Petrovich flies", both modes --
+    `run_once(flying=True)` must clamp whatever `decide_optic` chose down
+    to `UNAIDED_OPTIC`, the same external-clamp shape the sight-not-ready
+    test above pins for a different cap. `flying=False` (the default) must
+    not clamp anything -- the companion negative case, so this is not a
+    tautology ("show the red when your assertion is that nothing
     happens")."""
     import body as body_module
     from belief.optic_policy import OpticDecision, OpticState
@@ -3838,11 +3744,10 @@ def test_run_once_flying_clamps_the_optic_to_naked_eye(
 def test_run_once_pilot_seat_caps_sight_to_binoculars_not_flying(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B123]]` Stage 3 (U4 = yes) -- `run_once(flying=False,
-    seat="pilot")` must cap a chosen sight-tier optic to
-    `BINOCULAR_OPTIC`, the same cap value the sight-not-ready test above
-    pins, never all the way down to `UNAIDED_OPTIC` -- binoculars stay
-    available in the pilot seat while not flying."""
+    """`run_once(flying=False, seat="pilot")` must cap a chosen sight-tier
+    optic to `BINOCULAR_OPTIC`, the same cap value the sight-not-ready test
+    above pins, never all the way down to `UNAIDED_OPTIC` -- binoculars
+    stay available in the pilot seat while not flying."""
     import body as body_module
     from belief.optic_policy import OpticDecision, OpticState
     from perception.optics import BINOCULAR_OPTIC
@@ -3870,9 +3775,8 @@ def test_run_once_pilot_seat_caps_sight_to_binoculars_not_flying(
 def test_run_once_pilot_seat_flying_still_caps_to_naked_eye(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B123]]` Stage 3 -- the pre-existing BL-16 flying clamp is
-    unchanged and still runs after the seat cap: pilot seat AND flying
-    together yield `UNAIDED_OPTIC`, never binoculars."""
+    """The flying clamp still runs after the seat cap: pilot seat AND
+    flying together yield `UNAIDED_OPTIC`, never binoculars."""
     import body as body_module
     from belief.optic_policy import OpticDecision, OpticState
     from perception.optics import UNAIDED_OPTIC
@@ -3900,9 +3804,8 @@ def test_run_once_pilot_seat_flying_still_caps_to_naked_eye(
 def test_run_once_copilot_seat_default_sight_unaffected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B123]]` Stage 3 -- `seat` defaults to `"copilot"`, a true
-    no-op: a ready head still reaches the sight tier exactly as before
-    this parameter existed."""
+    """`seat` defaults to `"copilot"`, a true no-op: a ready head still
+    reaches the sight tier."""
     import body as body_module
     from belief.optic_policy import OpticDecision, OpticState
 
@@ -3929,17 +3832,17 @@ def test_run_once_copilot_seat_default_sight_unaffected(
 def test_run_once_resets_the_believed_sight_aim_to_boresight_on_observed_observ_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B98]]`, user direction 2026-10-25: OBSERV on->off, whatever
-    the cause, must reset the believed sight aim to boresight `(0, 0)`.
-    `run_once` derives `home_phase` from the *observed* arg-886 edge
-    (`[[BL-B80]]`), not only the pilot's own command, so this drives that
-    observed edge directly -- `guidance_unit_state.observ_observed`
-    going `False` while `optic_state.home_phase` still reads `SIGHTING`
-    from a prior poll -- rather than going through `CrewConsole.
-    handle_command`. `decide_optic` is faked to echo its input state
-    unchanged, so any reset observed here is attributable to `run_once`'s
-    own pre-`decide_optic` home_phase-transition handling, not to
-    `decide_optic` happening to null it."""
+    """User's rule: OBSERV on->off, whatever the cause, must reset the
+    believed sight aim to boresight `(0, 0)`. `run_once` derives
+    `home_phase` from the *observed* arg-886 edge (`[[BL-B80]]`), not only
+    the pilot's own command, so this drives that observed edge directly --
+    `guidance_unit_state.observ_observed` going `False` while
+    `optic_state.home_phase` still reads `SIGHTING` from a prior poll --
+    rather than going through `CrewConsole.handle_command`. `decide_optic`
+    is faked to echo its input state unchanged, so any reset observed here
+    is attributable to `run_once`'s own pre-`decide_optic`
+    home_phase-transition handling, not to `decide_optic` happening to
+    null it."""
     import body as body_module
     from belief.optic_policy import OpticDecision, OpticPhase, OpticState
 
@@ -3987,14 +3890,14 @@ def test_run_once_resets_the_believed_sight_aim_to_boresight_on_observed_observ_
 def test_run_once_perceives_through_the_world_stabilised_head_not_the_desired_aim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B80]]` Stage 3's `run_once` wiring test: a sight-tier poll's
-    actual aim -- what perception looks through -- is the simulated head's
-    own body direction, so it lags `decide_optic`'s desired direction by
-    the slew rate and holds its world direction through a turn. Desired
-    stays 50 deg right of the nose throughout; the head starts at the
-    boresight. Polls at 1 s: the first has no elapsed time, the second
-    slews 20 deg, the third (ownship now heading 030) slews another 20 deg
-    in world, which is only 10 deg right of the new nose."""
+    """`[[BL-B80]]` `run_once` wiring: a sight-tier poll's actual aim --
+    what perception looks through -- is the simulated head's own body
+    direction, so it lags `decide_optic`'s desired direction by the slew
+    rate and holds its world direction through a turn. Desired stays
+    50 deg right of the nose throughout; the head starts at the boresight.
+    Polls at 1 s: the first has no elapsed time, the second slews 20 deg,
+    the third (ownship now heading 030) slews another 20 deg in world,
+    which is only 10 deg right of the new nose."""
     from belief.optic_policy import OpticDecision, OpticState
     from belief.sight_head import SLEW_AZ_DPS, SightHead
 
@@ -4039,12 +3942,12 @@ def test_run_once_perceives_through_the_world_stabilised_head_not_the_desired_ai
 def test_run_once_seen_look_moves_the_next_goal_onto_the_true_direction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B80]]` Stage 3b's `run_once` wiring test: a contact admitted
-    through the sight with an exact `relative_direction` (dead ahead,
-    1000 m, level) on poll 1 moves poll 2's sight goal -- the value the
-    crew-text loop writes to the wire as `sight_target` -- onto that true
-    direction, away from belief's desired one (12 deg right, 3 deg down),
-    while the contact's believed position is untouched by it."""
+    """`[[BL-B80]]` `run_once` wiring: a contact admitted through the sight
+    with an exact `relative_direction` (dead ahead, 1000 m, level) on
+    poll 1 moves poll 2's sight goal -- the value the crew-text loop writes
+    to the wire as `sight_target` -- onto that true direction, away from
+    belief's desired one (12 deg right, 3 deg down), while the contact's
+    believed position is untouched by it."""
     from belief.attack_run import SEEN_AIM_HEIGHT_OFFSET_M
     from belief.optic_policy import OpticDecision, OpticState
     from belief.sight_head import SightHead
@@ -4219,18 +4122,17 @@ def _f4_tool_results(
 def _f4_scenario(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, leak_seen_aim: bool
 ) -> _F4Run:
-    """Shared scenario for the F4 differential no-leak test below: a
-    contact is admitted with an exact `relative_direction` on poll 1
-    (sight-tier, head free throughout), then looked at again on poll 2 --
-    `aim_source` resolves to `seen` on poll 2 unless `leak_seen_aim` is
-    `False`, in which case `belief.sight_head.seen_world_direction` is
-    monkeypatched to always return `None` (the plan's own differential
-    construction). Polls 3-4 carry the head through `held` while the
-    pilot's `mark_target`/`engage` commands give memory and speech
-    something to say about the contact. `decide_optic`'s desired body
-    direction (12.0, -3.0 deg) is deliberately offset from the seen
-    direction (the contact sits dead ahead, 0/0) -- belief's own
-    systematic bias, per the plan's F4 spec."""
+    """Shared scenario for the differential no-leak test below: a contact
+    is admitted with an exact `relative_direction` on poll 1 (sight-tier,
+    head free throughout), then looked at again on poll 2 -- `aim_source`
+    resolves to `seen` on poll 2 unless `leak_seen_aim` is `False`, in
+    which case `belief.sight_head.seen_world_direction` is monkeypatched
+    to always return `None` (the differential construction). Polls 3-4
+    carry the head through `held` while the pilot's `mark_target`/`engage`
+    commands give memory and speech something to say about the contact.
+    `decide_optic`'s desired body direction (12.0, -3.0 deg) is
+    deliberately offset from the seen direction (the contact sits dead
+    ahead, 0/0) -- belief's own systematic bias."""
     from belief.optic_policy import OpticDecision, OpticState
     from belief.sight_head import SightHead
 
@@ -4344,13 +4246,13 @@ def _f4_scenario(
 
 
 class TestF4DifferentialNoLeak:
-    """`[[BL-B80]]` v2's F4 fence (plan's "Where the true direction may
-    go, and where it may not" table): the same scenario run twice, once
-    with `belief.sight_head.seen_world_direction` monkeypatched to `None`.
-    `ContactStore` positions, `MissionMemory` entries, every utterance and
-    every `TOOL_SET` result must be identical; only the head's own aim
-    source and goal may differ. A behavioural check of the value's reach,
-    independent of who imports what."""
+    """`[[BL-B80]]` fence on where the true direction may go: the same
+    scenario run twice, once with `belief.sight_head.seen_world_direction`
+    monkeypatched to `None`. `ContactStore` positions, `MissionMemory`
+    entries, every utterance and every `TOOL_SET` result must be
+    identical; only the head's own aim source and goal may differ. A
+    behavioural check of the value's reach, independent of who imports
+    what."""
 
     def test_contact_positions_are_identical_with_and_without_the_seen_aim(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -4409,19 +4311,17 @@ class TestF4DifferentialNoLeak:
         assert leaking_az != pytest.approx(not_leaking_az)
 
 
-# -- speech-log defaulting (plans/binocular-optic/plan.md's speech-log side
-# feature: "every not recognised command is appended to a log file, with
-# timestamp" should not require the pilot to remember a flag) ------------
+# -- speech-log defaulting ("every not recognised command is appended to a
+# log file, with timestamp" should not require the pilot to remember a
+# flag) ----------------------------------------------------------------------
 
 
 def test_speech_log_defaults_on_an_ordinary_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """BL-B96: the crew session and speech input are both unconditional
-    now, so an ordinary run (no explicit `--speech-log`, no
-    `--no-speech-log`) always gets the default -- no flag pair to gate on
-    any more (the old 'without --crew-text --speech-input' negative test
-    has nothing left to exercise and is dropped, not ported)."""
+    """The crew session and speech input are both unconditional, so an
+    ordinary run (no explicit `--speech-log`, no `--no-speech-log`) always
+    gets the default."""
     monkeypatch.chdir(tmp_path)
     resolved = _resolve_speech_log_path(speech_log=None, no_speech_log=False)
     assert resolved == DEFAULT_SPEECH_LOG_PATH
@@ -4501,11 +4401,10 @@ def test_speech_log_cli_validation_rejects_speech_log_with_no_speech_log(
 def test_main_print_tuning_works_without_aircraft_layer_url(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """`--print-tuning` is the one flag that must work standalone --
-    plans/configurable-constants/plan.md's 'Verifying a changed value
-    took effect'. `main()` must not reject it for lacking
-    `--aircraft-layer-url`, and must exit cleanly (no `SystemExit`) after
-    printing."""
+    """`--print-tuning` is the one flag that must work standalone -- it is
+    how a changed value is verified to have taken effect. `main()` must not
+    reject it for lacking `--aircraft-layer-url`, and must exit cleanly (no
+    `SystemExit`) after printing."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("PETROBRAIN_TUNING", raising=False)
     monkeypatch.setattr(sys, "argv", ["logger", "--print-tuning"])
@@ -4531,9 +4430,9 @@ def test_main_rejects_missing_aircraft_layer_url_without_print_tuning(
 def test_main_rejects_neither_theatre_pair_nor_world_model_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Stage 5 (multi-theatre-afghanistan plan): with neither
-    `--theatre`/`--world-model-db` nor `--world-model-dir` given, `main()`
-    must reject rather than silently falling back to a default theatre."""
+    """With neither `--theatre`/`--world-model-db` nor
+    `--world-model-dir` given, `main()` must reject rather than silently
+    falling back to a default theatre."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         sys,
@@ -4580,10 +4479,10 @@ def test_main_rejects_world_model_dir_that_is_not_a_directory(
 def test_main_rejects_world_model_db_theatre_mismatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Stage 5's mismatch guard: a `--world-model-db` built for a
-    different theatre than the resolved `--theatre` must be rejected
-    before the first poll, rather than silently applying the wrong
-    projection to every contact."""
+    """The mismatch guard: a `--world-model-db` built for a different
+    theatre than the resolved `--theatre` must be rejected before the
+    first poll, rather than silently applying the wrong projection to
+    every contact."""
     from store.models import Region
     from store.writer import insert_region
 
@@ -4628,14 +4527,12 @@ def test_main_rejects_world_model_db_theatre_mismatch(
 def test_main_gives_clean_error_for_unbuilt_theatre_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Security (multi-theatre-afghanistan plan, optional item): a
-    validated, known theatre whose store has not been built yet must give
-    a clean `parser.error` naming the expected path, not a raw `sqlite3`
-    traceback -- the mismatch guard's `open_world_model`/`load_only_region`
-    call is wrapped in `try/except (sqlite3.Error, OSError)`. (U4 removed
-    the `--mission-understanding`-derived form this used to reach the
-    guard through; `--theatre`/`--world-model-db` is the only remaining
-    way to give a theatre whose store does not exist on disk.)"""
+    """A validated, known theatre whose store has not been built yet must
+    give a clean `parser.error` naming the expected path, not a raw
+    `sqlite3` traceback -- the mismatch guard's
+    `open_world_model`/`load_only_region` call is wrapped in
+    `try/except (sqlite3.Error, OSError)`. `--theatre`/`--world-model-db`
+    is the way to give a theatre whose store does not exist on disk."""
     monkeypatch.chdir(tmp_path)
     expected_store = tmp_path / "no-such-store.sqlite"
     assert not expected_store.exists()
@@ -4702,11 +4599,11 @@ def test_say_again_disposition_reaches_the_speech_log_file_end_to_end(
 def test_an_unwritable_speech_log_says_so_once_and_keeps_the_command_working(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """`BL-11` Stage 5. `CrewConsole._log_transcript` swallows every
-    exception so a logging failure never costs the player the command they
-    just spoke -- which is right, and also meant an unwritable path
-    produced no symptom anywhere at all. Both halves are asserted: one
-    report, and the dispatch still returns a spoken line."""
+    """`CrewConsole._log_transcript` swallows every exception so a logging
+    failure never costs the player the command they just spoke -- which is
+    right, but an unwritable path must still produce a symptom somewhere.
+    Both halves are asserted: one report, and the dispatch still returns a
+    spoken line."""
     from speech_log import SpeechLogWriter
 
     # A directory where the file should be: every `open("a")` raises.
@@ -4744,16 +4641,10 @@ def test_crew_text_poll_loop_survives_a_raising_poll_and_keeps_going(
 
     That cost -- a whole flight, silently -- is why the guard catches
     everything rather than an enumerated set. A skipped poll costs one
-    cycle at 5 Hz and the next one recovers.
+    cycle and the next one recovers.
 
-    Found by the security pass on `plans/watch-reporting/`
-    (`security-review.md`); pre-existing rather than introduced there, and
-    unreachable through today's narrow wire path, which is exactly why no
-    existing test covered it. Ported from the deleted `--console`-path
-    version of this test (BL-B96 removed `--console`) -- no crew-text
-    equivalent of this guard existed before, confirmed by grep, even
-    though `_run_crew_text_poll_loop` has its own identical `except
-    Exception` guard.
+    Unreachable through today's narrow wire path, which is exactly why it
+    needs its own test.
 
     Drives the real `_run_crew_text_poll_loop` on a real thread, with a
     `run_once` that raises on its first call and succeeds afterwards, and
@@ -4835,14 +4726,9 @@ def test_all_three_trace_consumers_see_one_polls_records(
     every poll for a whole sortie while nobody could see it.
 
     The module-level tests cover each consumer against fakes. This drives
-    the real `_run_crew_text_poll_loop` (ported from the deleted
-    `--console`-path version of this test -- BL-B96 removed `--console`,
-    and no crew-text equivalent of this real-thread ordering proof existed
-    before, confirmed by grep; `_run_crew_text_poll_loop`'s own body has
-    the identical collector-clear ordering, so the risk this test guards
-    is equally live there) on a real thread with all three enabled at once
-    and asserts each one actually received the poll — the only
-    arrangement that fails if the branches are reordered."""
+    the real `_run_crew_text_poll_loop` on a real thread with all three
+    enabled at once and asserts each one actually received the poll — the
+    only arrangement that fails if the branches are reordered."""
     db_path = tmp_path / "region.sqlite"
     conn = open_for_build(db_path)
     conn.close()
@@ -4905,9 +4791,7 @@ def test_all_three_trace_consumers_see_one_polls_records(
     )
 
 
-# -- Live LOS coverage logging (`plans/bl11-stage4-fail-closed/plan.md`
-# review round 1's required fix, plus the user's own end-of-run-summary
-# design call) ---------------------------------------------------------------
+# -- Live LOS coverage logging (with the user's end-of-run-summary design) ---
 
 
 def _naked_eye_source_stub() -> NakedEyePerceptionSource:
@@ -4926,12 +4810,10 @@ def _naked_eye_source_stub() -> NakedEyePerceptionSource:
 def test_warn_live_los_coverage_gap_once_fires_exactly_once_under_continuous_growth(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """This is the review's own reproduction of the defect, run against
-    the fix: `no_verdict` growing every poll (a continuously dead feed)
-    used to log on every one of these polls -- the exact flood the
-    docstring claimed not to produce. Driven over 10 polls, the same
-    count the Reviewer used. Asserts the record count is exactly 1, not
-    `>= 1` -- `>= 1` is what the pre-fix flood already satisfies."""
+    """`no_verdict` growing every poll (a continuously dead feed) must not
+    log on every one of these polls -- no flood. Driven over 10 polls.
+    Asserts the record count is exactly 1, not `>= 1` -- `>= 1` is what a
+    flood would also satisfy."""
     source = _naked_eye_source_stub()
     warned = False
     with caplog.at_level(logging.WARNING, logger=body_module.__name__):
@@ -4987,12 +4869,7 @@ def test_crew_text_poll_loop_logs_the_coverage_summary_in_its_finally_block(
     key), so gate 4 rejects it fail-closed and `no_verdict` becomes 1,
     then stops the loop and asserts the summary line landed with the real
     totals, proving it runs from `finally:` and not just when called
-    directly. (This loop's own `--console` twin, which shared no code
-    path for this and wired the summary call independently, was deleted
-    by BL-B96 -- the review's blast-radius lesson, `plans/
-    bl11-stage4-fail-closed/review.md`, is exactly that a fix applied to
-    one loop and not its twin goes unnoticed, which is why this test
-    exists in its own right rather than as a lone proof.)"""
+    directly."""
     db_path = tmp_path / "region.sqlite"
     conn = open_for_build(db_path)
     conn.close()
@@ -5035,12 +4912,11 @@ def test_crew_text_poll_loop_logs_the_coverage_summary_in_its_finally_block(
     ], summaries
 
 
-# -- `BL-B71`'s review fix round, corrected 2026-10-16 (user direction:
-# "actual behavior must measure by used optic") -- `_run_crew_text_poll_
-# loop` must pass `drain_attack_run` the optic that actually resolved
-# this poll's look (`runner.optic`), not the guidance ladder's own grant
-# (`runner.optic_state.guidance_optic`), which is `None` through ordinary
-# glassing with no standing guidance request at all. -------------------
+# -- User's rule: "actual behavior must measure by used optic" --
+# `_run_crew_text_poll_loop` must pass `drain_attack_run` the optic that
+# actually resolved this poll's look (`runner.optic`), not the guidance
+# ladder's own grant (`runner.optic_state.guidance_optic`), which is `None`
+# through ordinary glassing with no standing guidance request at all. -----
 
 
 def test_crew_text_poll_loop_passes_the_used_optic_not_the_guidance_grant(
@@ -5147,7 +5023,7 @@ def test_crew_text_poll_loop_passes_the_used_optic_not_the_guidance_grant(
     assert captured["resolving_optic"] is not runner.optic_state.guidance_optic
 
 
-# -- `[[BL-B67]]` Stage 1, Co-moving Fields: the real engage-apply block's
+# -- `[[BL-B67]]` co-moving fields: the real engage-apply block's
 # `atgm_run_state` lifecycle, driven through the real `_run_crew_text_
 # poll_loop` (the same pattern the optic-divergence test above uses) --
 # the state lives on `body.ConsolePerceptionRunner`, so only the real
@@ -5255,8 +5131,8 @@ def test_engage_missiles_constructs_atgm_run_state_same_poll_as_attack_run_state
 def test_engage_without_missiles_ends_a_standing_atgm_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Co-moving Fields: "engage without `missiles` while ATGM active" --
-    `atgm_run_state is None`; `attack_run_state` fresh (BL-14)."""
+    """Co-moving fields: "engage without `missiles` while ATGM active" --
+    `atgm_run_state is None`; `attack_run_state` fresh."""
     runner, crew_console, aircraft_client, db_path = _atgm_poll_loop_fixture(tmp_path)
     runner.atgm_run_state = AtgmRunState(contact_id="CONTACT_1")
     crew_console.attack_run_transition = "engage"
@@ -5368,10 +5244,10 @@ def test_lost_contact_ends_the_atgm_run_alongside_the_attack_run(
     assert runner.atgm_run_state is None
 
 
-# -- `plans/attack-run-los/plan.md` F3 -- "where is it?"'s poll-loop
-# wiring: `drain_where_is_it` is called right beside `drain_attack_run`,
-# consuming and clearing `crew_console.where_is_it_requested` so it does
-# not re-fire on the next poll. ------------------------------------------
+# -- "where is it?"'s poll-loop wiring: `drain_where_is_it` is called right
+# beside `drain_attack_run`, consuming and clearing
+# `crew_console.where_is_it_requested` so it does not re-fire on the next
+# poll. ---------------------------------------------------------------------
 
 
 def _where_is_it_wiring_runner_and_console(
@@ -5480,12 +5356,12 @@ def test_crew_text_poll_loop_drains_where_is_it_with_no_engaged_run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 1: `runner.attack_run_state is None` (disengaged, or
-    never engaged) must not stop the poll loop from calling `drain_
-    where_is_it` at all -- the gate is "is a target selected," which
-    `drain_where_is_it` itself decides, not "is a run engaged." The loop
-    always calls it whenever the flag is set, passing through whatever
-    `runner.attack_run_state` happens to be, `None` included."""
+    """`runner.attack_run_state is None` (disengaged, or never engaged)
+    must not stop the poll loop from calling `drain_where_is_it` at all --
+    the gate is "is a target selected," which `drain_where_is_it` itself
+    decides, not "is a run engaged." The loop always calls it whenever the
+    flag is set, passing through whatever `runner.attack_run_state` happens
+    to be, `None` included."""
     aircraft_client = FakeConsoleAircraftClient(
         _console_telemetry_dict(), {"objects": []}
     )
@@ -5501,13 +5377,12 @@ def test_crew_text_poll_loop_drains_where_is_it_with_no_engaged_run(
     assert crew_console.where_is_it_requested is False
 
 
-# -- `BL-15` Stage 1 (`plans/bl15-mission-start/plan.md`) -- the real poll
-# loop detects a genuine mission (re)start and resets belief/mission
-# memory. The per-class completeness guarantee (every field not in a
-# documented preserve-set resets to its constructor default) lives in
-# `test_mission_start_reset.py`; this is the wiring-level proof that
-# `_check_for_new_mission` is actually reached from `_run_crew_text_poll_
-# loop`, once per poll, before `run_once()`. -------------------------
+# -- `BL-15`: the real poll loop detects a genuine mission (re)start and
+# resets belief/mission memory. The per-class completeness guarantee (every
+# field not in a documented preserve-set resets to its constructor default)
+# lives in `test_mission_start_reset.py`; this is the wiring-level proof
+# that `_check_for_new_mission` is actually reached from
+# `_run_crew_text_poll_loop`, once per poll, before `run_once()`. ---------
 
 
 def test_crew_text_poll_loop_resets_belief_on_mission_restart(
@@ -5584,12 +5459,13 @@ def test_crew_text_poll_loop_resets_belief_on_mission_restart(
 def test_crew_text_poll_loop_switches_theatre_on_mission_restart(
     tmp_path: Path,
 ) -> None:
-    """`BL-15` Stage 3, wiring-level proof: the real `_run_crew_text_poll_
-    loop` passes `world_model_dir`/`trace_sink`/`forest_occlusion` through
-    to `_check_for_new_mission` correctly, and an event naming a new
-    theatre actually switches `runner.theatre`/`runner.world_model_conn`
-    rather than the unit-level `_maybe_switch_theatre` tests (`test_
-    mission_start_reset.py`) merely exercising the function in isolation."""
+    """`BL-15` wiring-level proof: the real `_run_crew_text_poll_loop`
+    passes `world_model_dir`/`trace_sink`/`forest_occlusion` through to
+    `_check_for_new_mission` correctly, and an event naming a new theatre
+    actually switches `runner.theatre`/`runner.world_model_conn` rather
+    than the unit-level `_maybe_switch_theatre` tests
+    (`test_mission_start_reset.py`) merely exercising the function in
+    isolation."""
     from store.models import Region
     from store.writer import insert_region
 
@@ -5767,31 +5643,28 @@ def test_connection_reporter_says_disconnected_once_then_connected_once(
     """One line when the collector goes away, one when it returns, and
     nothing for the retries in between.
 
-    The poll loop retries every `poll_interval_s`, so before this an
-    unreachable aircraft layer printed a fresh traceback every second for
-    as long as it stayed down. The pilot needs the state change, not the
-    same fact once a second (user direction, 2026-10-02).
+    The poll loop retries every `poll_interval_s`; a fresh traceback every
+    second for as long as an aircraft layer stays down is noise. The pilot
+    needs the state change, not the same fact once a second (user's rule).
 
     Asserts the actual emitted messages rather than call counts -- these
     are lines a person reads on a terminal while flying, so the test pins
     what they say.
 
-    Filters `caplog.records` down to this module's own logger
-    (`BL-B92`) -- `caplog.at_level(level, logger=name)` only scopes the
-    *level* of the named logger; it does not limit which records land in
+    Filters `caplog.records` down to this module's own logger --
+    `caplog.at_level(level, logger=name)` only scopes the *level* of the
+    named logger; it does not limit which records land in
     `caplog.records`, since pytest's log-capture handler is attached to
     the *root* logger for every test regardless of the `logger=` passed
     to `at_level`. A `belief.brain_client.BrainLayerClient` pointed at an
     unreachable URL elsewhere in this suite starts a daemon `_poll_loop`
-    thread that is never stopped (nothing stops a `daemon=True` thread --
-    see `_run_plain_logger_main_for_n_polls`'s own docstring) and retries
-    forever, logging "background brain reply poll failed (retrying)" via
-    its own `belief.brain_client` logger every ~1.0 s for the rest of the
-    pytest session. That record propagates to root like any other and
-    landed in this test's `caplog.records` whenever its brief assertion
-    window happened to coincide with one of those retries -- a timing
-    coincidence, not something `--randomly-seed` alone pins, which is why
-    reruns of the same seed did not reproduce it deterministically.
+    thread that is never stopped (nothing stops a `daemon=True` thread)
+    and retries forever, logging "background brain reply poll failed
+    (retrying)" via its own `belief.brain_client` logger every ~1.0 s for
+    the rest of the pytest session. That record propagates to root like
+    any other and would land in this test's `caplog.records` whenever its
+    brief assertion window coincides with one of those retries -- a timing
+    coincidence `--randomly-seed` alone does not pin.
     """
     reporter = body_module.ConnectionReporter(body_module.logger)
     dead = AircraftLayerError("request to http://host/x failed: refused")
@@ -5824,7 +5697,7 @@ def test_connection_reporter_announces_the_first_connection(
     it the pilot cannot tell a healthy run from one that has not reached
     the collector yet.
 
-    Filters to this module's own logger -- `BL-B92`, see the sibling
+    Filters to this module's own logger -- see the sibling
     `test_connection_reporter_says_disconnected_once_then_connected_once`'s
     docstring for why an unfiltered `caplog.records` is order-dependent
     (a leaked `BrainLayerClient` daemon thread elsewhere in the suite
@@ -5847,7 +5720,7 @@ def test_connection_reporter_reannounces_after_a_recovery_and_a_second_drop(
     """Each real transition gets its own line -- the suppression is of
     repeats, not of subsequent events.
 
-    Filters to this module's own logger -- `BL-B92`, see
+    Filters to this module's own logger -- see
     `test_connection_reporter_says_disconnected_once_then_connected_once`'s
     docstring for why an unfiltered `caplog.records` is order-dependent."""
     reporter = body_module.ConnectionReporter(body_module.logger)
@@ -5892,7 +5765,7 @@ def test_only_a_dead_socket_counts_as_connection_loss() -> None:
     assert body_module._is_connection_loss(ValueError("something else")) is False
 
 
-# --- _wait_for_next_tick (BL-11 Stage 1) ---------------------------------
+# --- _wait_for_next_tick ---------------------------------------------------
 
 
 def test_wait_for_next_tick_sleeps_only_the_remainder_of_the_interval(
@@ -5964,14 +5837,14 @@ def test_wait_for_next_tick_returns_immediately_when_stopping() -> None:
 
 
 def test_no_stale_five_hertz_claims_remain_in_src() -> None:
-    """`BL-11` Stage 1/6: body-layer's poll interval has been 1.0 s since
-    `abf49cd` and has never been 5 Hz -- that is `Export.lua`'s producer
-    rate. Three docstrings claiming otherwise produced `BL-B30`'s wrong
-    premise, so a reappearance is worth failing a build over.
+    """Body-layer's poll interval is 1.0 s, never five hertz -- that is
+    `Export.lua`'s producer rate. A docstring claiming otherwise misleads
+    every reader about this loop's cadence, so a reappearance is worth
+    failing a build over.
 
-    `perception/motion.py` is deliberately exempt: its 5 Hz claim is a
-    *behavioural* assumption about object arrival rate, tracked as
-    `BL-B34`, not a statement about this loop's own rate."""
+    `perception/motion.py` is deliberately exempt: its five-hertz claim is
+    a *behavioural* assumption about object arrival rate, not a statement
+    about this loop's own rate."""
     src = Path(body_module.__file__).parent
     offenders = sorted(
         str(path.relative_to(src))
@@ -5983,18 +5856,10 @@ def test_no_stale_five_hertz_claims_remain_in_src() -> None:
     assert offenders == []
 
 
-# -- Live LOS coverage logging, real crew-text poll loop
-# (`plans/bl11-stage4-fail-closed/implementation.md` round 3, Security's
-# advisory finding) -----------------------------------------------------
-#
-# This section used to drive `main()`'s plain-logger `else:` branch
-# (neither `--console` nor `--crew-text`), which had no extracted
-# `_run_*_poll_loop` function of its own, via a `sys.argv`-monkeypatched
-# `main()` call. BL-B96 removed that branch entirely; `_run_crew_text_
-# poll_loop`'s own finally-block proof already exists above
-# (`test_crew_text_poll_loop_logs_the_coverage_summary_in_its_finally_
-# block`), so only the WARNING-transition half is ported here, directly
-# against the real poll loop rather than through `main()`.
+# -- Live LOS coverage logging, real crew-text poll loop: the
+# WARNING-transition half, driven directly against the real poll loop
+# (`test_crew_text_poll_loop_logs_the_coverage_summary_in_its_finally_block`
+# above covers the finally-block summary). ---------------------------------
 
 
 def test_crew_text_poll_loop_warns_on_the_live_los_coverage_gap_once(
@@ -6064,36 +5929,29 @@ def test_crew_text_poll_loop_warns_on_the_live_los_coverage_gap_once(
     assert len(warnings) == 1, warnings
 
 
-# -- Logging visibility under the real, unconfigured default (`plans/
-# bl11-stage4-fail-closed/dod-check.md`'s required fix): every test above
-# this point proves the call fires, using `caplog.at_level(...)`, which
-# forcibly lowers the effective level for its block -- exactly the thing
-# that hid this defect from four review rounds. These two prove the two
-# log lines are visible with *no* level override at all, i.e. under
-# whatever `main()` itself configures (`_configure_logger_for_main`), the
-# same way a real operator running `python -m body ...` would see
-# them. ------------------------------------------------------------------
+# -- Logging visibility under the real, unconfigured default: every test
+# above this point proves the call fires, using `caplog.at_level(...)`,
+# which forcibly lowers the effective level for its block -- and so can
+# hide a line that is invisible in a real run. These two prove the two log
+# lines are visible with *no* level override at all, i.e. under whatever
+# `main()` itself configures (`_configure_logger_for_main`), the same way a
+# real operator running `python -m body ...` would see them. ---------------
 
 
 def test_log_live_los_coverage_summary_is_visible_under_default_logging_config(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """No `caplog.at_level` anywhere in this test -- `capsys` captures
-    whatever actually lands on the real `sys.stderr` stream, which is
-    exactly what the DoD's repro ran against directly
-    (`PYTHONPATH=... python -c "logger.logger.info(...)"`).
+    whatever actually lands on the real `sys.stderr` stream.
 
     `_configure_logger_for_main()` runs unconditionally at the top of
     `main()`, before `main()` builds anything else, so this calls it
     directly and then the real logging function, rather than driving a
-    full `main()` CLI invocation (BL-B96 removed the plain-logger `else:`
-    branch this test used to drive via `_run_plain_logger_main_for_n_
-    polls`; the surviving crew-session path blocks on real `sys.stdin`
-    inside `_run_crew_text_repl`, which that helper's `KeyboardInterrupt`-
-    from-`time.sleep` trick -- raised on the *background* poll thread --
-    cannot unblock, so porting this to drive through `main()` again is not
-    a like-for-like substitution; testing the two real functions this
-    config call is actually for proves the same property)."""
+    full `main()` CLI invocation: the crew-session path blocks on real
+    `sys.stdin` inside `_run_crew_text_repl`, which a
+    `KeyboardInterrupt` raised on the *background* poll thread cannot
+    unblock; testing the two real functions this config call is actually
+    for proves the same property."""
     source = _naked_eye_source_stub()
     source.live_los_coverage.evaluated = 2
     source.live_los_coverage.no_verdict = 2
@@ -6111,14 +5969,13 @@ def test_log_live_los_coverage_summary_is_visible_under_default_logging_config(
 def test_live_los_coverage_gap_warning_is_visible_under_default_logging_config(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The transition warning's half of the same proof. This one worked
-    even before the fix, by accident of `logging.lastResort`'s own
-    `WARNING` threshold -- nothing pinned that it stays visible once
-    `_configure_logger_for_main` starts managing this logger's level and
-    handler explicitly, so this is a regression guard for the fix itself,
-    not only a test of pre-existing behaviour. See the test above for why
-    this calls `_configure_logger_for_main()` directly rather than driving
-    a full `main()` CLI invocation, post-BL-B96."""
+    """The transition warning's half of the same proof. `logging.
+    lastResort`'s own `WARNING` threshold would show it without any
+    configuration; this pins that it stays visible once
+    `_configure_logger_for_main` manages this logger's level and handler
+    explicitly. See the test above for why this calls
+    `_configure_logger_for_main()` directly rather than driving a full
+    `main()` CLI invocation."""
     source = _naked_eye_source_stub()
     source.live_los_coverage.no_verdict = 1  # 0 -> nonzero fires the warning
 
@@ -6129,39 +5986,37 @@ def test_live_los_coverage_gap_warning_is_visible_under_default_logging_config(
     assert "live LOS coverage gap" in stderr, stderr
 
 
-# -- `BL-B66` review required fix (`plans/9k113-effectors/review.md`) -- the
-# `_run_crew_text_poll_loop` wiring for the guidance-unit power-up (takeoff
-# detection -> sequencer advance -> `sight_ready` -> "Guidance unit ready"
-# spoken exactly once) and the OBSERV/weapons-safety cockpit write-through
-# had no test driving the *real* poll loop, only `belief.sight_effector`'s
-# own pure-function tests in isolation. Confirmed by the reviewer via
-# mutation: forcing the takeoff rising-edge `if` to `False`, and separately
+# -- The `_run_crew_text_poll_loop` wiring for the guidance-unit power-up
+# (takeoff detection -> sequencer advance -> `sight_ready` -> "Guidance
+# unit ready" spoken exactly once) and the OBSERV/weapons-safety cockpit
+# write-through, driven through the *real* poll loop -- `belief.
+# sight_effector`'s own pure-function tests cannot catch a broken wiring
+# (mutations such as forcing the takeoff rising-edge `if` to `False`, or
 # removing the `announced` guard in `CrewConsole.drain_guidance_unit_ready`,
-# both left the full suite green. These tests drive `_run_crew_text_poll_
-# loop` on a real thread, same technique as `test_crew_text_poll_loop_
-# resets_belief_on_mission_restart` above, mutating the fake client's
-# telemetry between polls the way a real sortie's clock would. --------------
+# leave them green). These tests drive `_run_crew_text_poll_loop` on a real
+# thread, same technique as `test_crew_text_poll_loop_resets_belief_on_
+# mission_restart` above, mutating the fake client's telemetry between
+# polls the way a real sortie's clock would. --------------------------------
 
 
 def test_takeoff_runs_the_guidance_unit_power_up_sequence_through_the_real_poll_loop(
     tmp_path: Path,
 ) -> None:
-    """The full Stage 2 sequence, through the real loop: no write while
+    """The full power-up sequence, through the real loop: no write while
     still on the ground; the four switches written in order on the
-    takeoff rising edge. `[[BL-B80]]` v2: the sequence completing no
-    longer *declares* readiness itself -- `sight_ready` stays `False`
-    until the real 960 lamp is observed lit, simulated here via the
-    fake's `raw_args`; "Guidance unit ready."
+    takeoff rising edge. `[[BL-B80]]`: the sequence completing does not
+    *declare* readiness itself -- `sight_ready` stays `False` until the
+    real 960 lamp is observed lit, simulated here via the fake's
+    `raw_args`; "Guidance unit ready."
     then speaks exactly once across several subsequent polls, not once
     per poll.
 
     A genuine cold start: the lamp is observed explicitly *unlit*
     (`ready_lamp: False`) for at least one poll before it lights, so the
-    rise is a real observed off->on edge (`plans/9k113-sight-pointing/
-    plan.md` decision 2, "only on change") -- not merely the lamp's
-    first-ever sample, which `test_guidance_unit_ready_is_silent_on_a_
-    warm_air_start_through_the_real_poll_loop` below covers and which
-    must *not* speak."""
+    rise is a real observed off->on edge ("only on change") -- not merely
+    the lamp's first-ever sample, which `test_guidance_unit_ready_is_
+    silent_on_a_warm_air_start_through_the_real_poll_loop` below covers
+    and which must *not* speak."""
     db_path = tmp_path / "region.sqlite"
     conn = open_for_build(db_path)
     conn.close()
@@ -6249,7 +6104,7 @@ def test_takeoff_runs_the_guidance_unit_power_up_sequence_through_the_real_poll_
         ], aircraft_client.cockpit_switch_writes
 
         # The sequence has completed but the real 960 lamp has not been
-        # observed yet -- `[[BL-B80]]` v2's own readiness source.
+        # observed yet -- `[[BL-B80]]`'s own readiness source.
         assert crew_console.sight_ready is False
 
         # The lamp is observed explicitly unlit first -- a real cold
@@ -6292,13 +6147,11 @@ def test_takeoff_runs_the_guidance_unit_power_up_sequence_through_the_real_poll_
 def test_guidance_unit_ready_is_silent_on_a_warm_air_start_through_the_real_poll_loop(
     tmp_path: Path,
 ) -> None:
-    """Bug fix, `plans/9k113-sight-pointing/plan.md` decision 2 ("only on
-    change"): a warm air start (Flight A's own shape -- already airborne,
-    guidance unit already powered up before the first poll) has the 960
-    lamp reading lit on the very first cockpit-switch sample, with no
-    prior `False` observation to rise from. That must stay silent --
-    before this fix, the one-shot `announced` latch spoke on any
-    first-ever lit reading, including this one."""
+    """Rule "only on change": a warm air start (already airborne, guidance unit
+    already powered up before the first poll) has the 960 lamp reading lit
+    on the very first cockpit-switch sample, with no prior `False`
+    observation to rise from. That must stay silent -- a one-shot latch
+    that spoke on any first-ever lit reading would wrongly speak here."""
     db_path = tmp_path / "region.sqlite"
     conn = open_for_build(db_path)
     conn.close()
@@ -6312,10 +6165,10 @@ def test_guidance_unit_ready_is_silent_on_a_warm_air_start_through_the_real_poll
     # The lamp already reads lit on the very first poll -- no prior
     # `False` sample exists anywhere, matching a real warm air start.
     # The first airborne sample is still a takeoff edge (`on_ground`
-    # defaults `True` -- `plans/effector-sequences/plan.md` Risks), but
-    # every switch already reads *on* (R12's implicit self-check), so it
-    # collapses to zero writes in one poll -- a warm start finishing the
-    # power-up "on its own" by simply having nothing left to do.
+    # defaults `True`), but every switch already reads *on* (the row's
+    # implicit self-check), so it collapses to zero writes in one poll -- a
+    # warm start finishing the power-up "on its own" by simply having
+    # nothing left to do.
     aircraft_client.raw_args = {
         "960": 1.0,
         "773": 1.0,
@@ -6484,13 +6337,13 @@ def test_guidance_unit_ready_speaks_again_after_a_power_cycle_through_the_real_p
 def test_second_takeoff_in_the_same_mission_does_not_rerun_the_power_up(
     tmp_path: Path,
 ) -> None:
-    """D2/D4/R12 (`plans/effector-sequences/plan.md`): the takeoff
-    trigger fires on **every** takeoff, no `takeoff_seen` latch -- it is
-    the row-level implicit self-check (every switch already reads *on*)
-    that makes a repeat takeoff a no-op, not a guard around firing the
-    trigger at all. This test drives two takeoff edges (the first from
-    the airborne first sample, `on_ground` defaulting `True`; the second
-    a real landing-then-takeoff) and asserts zero writes across both."""
+    """The takeoff trigger fires on **every** takeoff, no `takeoff_seen`
+    latch -- it is the row-level implicit self-check (every switch already
+    reads *on*) that makes a repeat takeoff a no-op, not a guard around
+    firing the trigger at all. This test drives two takeoff edges (the
+    first from the airborne first sample, `on_ground` defaulting `True`;
+    the second a real landing-then-takeoff) and asserts zero writes across
+    both."""
     db_path = tmp_path / "region.sqlite"
     conn = open_for_build(db_path)
     conn.close()
@@ -6579,21 +6432,21 @@ def test_second_takeoff_in_the_same_mission_does_not_rerun_the_power_up(
 def test_observ_and_weapons_safety_write_through_the_real_poll_loop(
     tmp_path: Path,
 ) -> None:
-    """Stage 3/4: once `sight_ready`, "Observ on" writes arg 886 (device
-    7, cmd 3002, value 1.0); "weapons armed"/"weapons safe" write arg 673
-    (device 6, cmd 3020) -- all through the real `handle_command` ->
+    """Once `sight_ready`, "Observ on" writes arg 886 (device 7, cmd 3002,
+    value 1.0); "weapons armed"/"weapons safe" write arg 673 (device 6,
+    cmd 3020) -- all through the real `handle_command` ->
     `_run_crew_text_poll_loop` drain path, not just the handler setting
     the one-shot transition field. Also: "Observ on" *before* ready writes
     nothing and is refused (the gate is synchronous in `_handle_observ_on`,
     unit-tested in `test_crew_console.py`, but reproduced here against the
     real loop so a future change to the gate's wiring is caught here too).
 
-    `handle_command` itself returns `[]` for every one of these three
-    (`[[BL-B119]]`) -- `_fixture_effector_config`'s frozen fixture rows
-    carry no `petrovich-says` text, so there is nothing for the engine to
-    speak either; `test_weapons_armed_sequence_row_speaks_through_the_
-    real_poll_loop` below is what exercises the engine's own spoken line
-    with a sequence that does carry one."""
+    `handle_command` itself returns `[]` for every one of these three --
+    `_fixture_effector_config`'s frozen fixture rows carry no
+    `petrovich-says` text, so there is nothing for the engine to speak
+    either; `test_weapons_armed_sequence_row_speaks_through_the_real_poll_
+    loop` below is what exercises the engine's own spoken line with a
+    sequence that does carry one."""
     db_path = tmp_path / "region.sqlite"
     conn = open_for_build(db_path)
     conn.close()
@@ -6712,10 +6565,10 @@ def _effector_config_with_speaking_weapons_arm() -> tuple[
     dict[tuple[str, str, str], Any], dict[str, Any]
 ]:
     """The real committed registry/sequences, plus a `weapons-arm` row
-    that carries a `petrovich-says` cell (`[[BL-B119]]`) -- unlike
-    `_fixture_effector_config`'s own frozen copy, whose rows predate the
-    pilot's commit `80a134c1` and so carry none. A fresh dict copy, same
-    shape as `_effector_config_with_mission_start_sequences`."""
+    that carries a `petrovich-says` cell -- unlike
+    `_fixture_effector_config`'s own frozen copy, whose rows carry none. A
+    fresh dict copy, same shape as
+    `_effector_config_with_mission_start_sequences`."""
     sequences, registry = _fixture_effector_config()
     merged = dict(sequences)
     merged[(AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.WEAPONS_ARM.value)] = (
@@ -6742,17 +6595,16 @@ def _effector_config_with_speaking_weapons_arm() -> tuple[
 def test_weapons_armed_sequence_row_speaks_through_the_real_poll_loop(
     tmp_path: Path,
 ) -> None:
-    """`[[BL-B119]]`: the "weapons armed" command drives the real
-    `handle_command` -> poll loop -> `advance_effectors` ->
-    `drain_effector_speech` path end to end, with a sequence row that
-    actually carries a `petrovich-says` cell -- `handle_command` itself
-    returns `[]` (checked by `test_observ_and_weapons_safety_write_
-    through_the_real_poll_loop` above), the line now comes from the
-    engine. Spoken exactly once even after several more polls once the
-    row has already completed -- the command fires the trigger once, the
-    completed run leaves `EffectorTrigger.WEAPONS_ARM` out of `state.
-    runs`, and `advance` never re-reports a line for a trigger that is
-    not currently running."""
+    """The "weapons armed" command drives the real `handle_command` ->
+    poll loop -> `advance_effectors` -> `drain_effector_speech` path end
+    to end, with a sequence row that actually carries a `petrovich-says`
+    cell -- `handle_command` itself returns `[]` (checked by
+    `test_observ_and_weapons_safety_write_through_the_real_poll_loop`
+    above), the line comes from the engine. Spoken exactly once even after
+    several more polls once the row has already completed -- the command
+    fires the trigger once, the completed run leaves
+    `EffectorTrigger.WEAPONS_ARM` out of `state.runs`, and `advance` never
+    re-reports a line for a trigger that is not currently running."""
     db_path = tmp_path / "region.sqlite"
     conn = open_for_build(db_path)
     conn.close()
@@ -6824,24 +6676,22 @@ def test_weapons_armed_sequence_row_speaks_through_the_real_poll_loop(
     assert spoken.count("Weapons armed.") == 1, spoken
 
 
-# -- Mission-start triggers (`plans/effector-sequences/explore-notes.md`,
-# "Two new triggers: mission start") -- `MISSION_START`/`MISSION_START_
-# IN_AIR`, through the real poll loop, same technique as the takeoff tests
-# above. No production sequence file ships for either trigger (the plan's
-# own item 6: "the user writes those"), so each test here supplies its own
-# tiny synthetic one -- `MISSION_START` writes `observ` (arg 886),
-# `MISSION_START_IN_AIR` writes `weapon_safety` (arg 673), deliberately
-# *not* any of `takeoff`'s own four switches (`missile_power`/`cplr_distr`/
-# `sight_power`/`scho_pwr_b1`), so a write observed in `cockpit_switch_
-# writes` unambiguously identifies which trigger produced it, including
-# against a takeoff that fires for an unrelated, pre-existing reason (the
-# airborne-first-sample edge every takeoff test already exercises). Every
-# test below settles on the ground first for exactly that reason: a
-# process's very first ownship sample being airborne is *itself* a
-# takeoff edge under `on_ground`'s `True` default, same as `test_second_
-# takeoff_in_the_same_mission_does_not_rerun_the_power_up` relies on
-# deliberately -- settling grounded keeps that pre-existing behaviour from
-# ever entering the picture here. ------------------------------------------
+# -- Mission-start triggers -- `MISSION_START`/`MISSION_START_IN_AIR`,
+# through the real poll loop, same technique as the takeoff tests above.
+# No production sequence file ships for either trigger ("the user writes
+# those"), so each test here supplies its own tiny synthetic one --
+# `MISSION_START` writes `observ` (arg 886), `MISSION_START_IN_AIR` writes
+# `weapon_safety` (arg 673), deliberately *not* any of `takeoff`'s own four
+# switches (`missile_power`/`cplr_distr`/`sight_power`/`scho_pwr_b1`), so a
+# write observed in `cockpit_switch_writes` unambiguously identifies which
+# trigger produced it, including against a takeoff that fires for an
+# unrelated reason (the airborne-first-sample edge every takeoff test
+# exercises). Every test below settles on the ground first for exactly
+# that reason: a process's very first ownship sample being airborne is
+# *itself* a takeoff edge under `on_ground`'s `True` default, same as
+# `test_second_takeoff_in_the_same_mission_does_not_rerun_the_power_up`
+# relies on deliberately -- settling grounded keeps that behaviour from
+# ever entering the picture here. -----------------------------------------
 
 
 def _effector_config_with_mission_start_sequences() -> tuple[
@@ -7193,9 +7043,9 @@ def test_air_start_then_land_then_takeoff_fires_takeoff_once(tmp_path: Path) -> 
 
 
 def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -> None:
-    """`[[BL-B174]]` (user, 2026-12-18): *"Load small model on take off. ...
-    For air-start missions, no special rules."* An air start asks nothing;
-    a real ground->air transition afterwards asks the brain once."""
+    """User's rule: *"Load small model on take off. ... For air-start
+    missions, no special rules."* An air start asks nothing; a real
+    ground->air transition afterwards asks the brain once."""
     db_path = tmp_path / "region.sqlite"
     conn = open_for_build(db_path)
     conn.close()
@@ -7356,10 +7206,9 @@ def test_body_layer_start_mid_mission_fires_neither_mission_start_trigger(
 
 
 def test_second_mission_restart_fires_both_triggers_again(tmp_path: Path) -> None:
-    """D1/D11-style "every mission (re)start gets its own run": a second
-    restart within the same process fires `MISSION_START`/`MISSION_START_
-    IN_AIR` a second time, for the new mission -- no latch surviving from
-    the first."""
+    """Rule "every mission (re)start gets its own run": a second restart within
+    the same process fires `MISSION_START`/`MISSION_START_IN_AIR` a second
+    time, for the new mission -- no latch surviving from the first."""
     db_path = tmp_path / "region.sqlite"
     conn = open_for_build(db_path)
     conn.close()
@@ -7959,7 +7808,7 @@ def test_takeoff_suppression_ends_cleanly_after_no_fresh_sample_fallback(
         )
 
 
-# --- _load_effector_config (D5/D6) ------------------------------------------
+# --- _load_effector_config ---------------------------------------------------
 
 
 def test_shipped_effector_config_loads_without_errors() -> None:
@@ -7974,18 +7823,16 @@ def test_shipped_effector_config_loads_without_errors() -> None:
 
 
 # The shipped content checks for `controls-to-petrovich`/`controls-to-player`
-# moved to `test_shipped_switch_rules.py` with the tables themselves
-# (`plans/lua-trigger-rules/plan.md` Stage 4).
+# live in `test_shipped_switch_rules.py` with the tables themselves.
 
 
 def test_shipped_sau_channel_on_registry_entries_carry_blind_write() -> None:
-    """Fix round 2026-11-29 (user direction, "yes") -- the real shipped
-    `effectors.toml`: H/K/T channel-on (the hand-back momentary presses)
-    carry `blind_write = true`, the same fix the channel-off presses got
-    for defect 4. `p_spuu_power` (the adjustable-stops toggle) is
-    explicitly out of scope -- it stays a plain toggle, not `blind_
-    write`, since blind-writing a 2-position switch could land it the
-    wrong way, a risk a momentary press does not carry."""
+    """The real shipped `effectors.toml`: H/K/T channel-on (the hand-back
+    momentary presses) carry `blind_write = true`, like the channel-off
+    presses. `p_spuu_power` (the adjustable-stops toggle) stays a plain
+    toggle, not `blind_write`, since blind-writing a 2-position switch
+    could land it the wrong way, a risk a momentary press does not
+    carry."""
     _sequences, registry, had_errors, _polled = body_module._load_effector_config()
     assert had_errors is False
 
@@ -7993,8 +7840,7 @@ def test_shipped_sau_channel_on_registry_entries_carry_blind_write() -> None:
     assert registry["p_sau_k_channel_on"].blind_write is True
     assert registry["p_sau_t_channel_on"].blind_write is True
     assert registry["p_spuu_power"].blind_write is False
-    # The take-side channel-off presses (defect 4, 2026-11-28) keep their
-    # own `blind_write`, unaffected by this fix.
+    # The take-side channel-off presses keep their own `blind_write`.
     assert registry["p_sau_h_channel_off"].blind_write is True
     assert registry["p_sau_k_channel_off"].blind_write is True
     assert registry["p_sau_t_channel_off"].blind_write is True
@@ -8036,8 +7882,8 @@ def test_load_effector_config_round_trips_the_fixture_files() -> None:
 def test_load_effector_config_logs_the_unverified_effector(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Stage 1 review follow-up: `EffectorDef.unverified` (`cplr_distr`)
-    had no consumer at all -- surfaced as one startup `INFO` line."""
+    """`EffectorDef.unverified` (`cplr_distr`) is surfaced as one startup
+    `INFO` line."""
     with caplog.at_level(logging.INFO, logger="body"):
         _sequences, registry, _had_errors, _polled = body_module._load_effector_config(
             _FIXTURE_SEQUENCES_DIR
@@ -8053,10 +7899,10 @@ def test_load_effector_config_logs_the_unverified_effector(
 def test_load_effector_config_aggregates_errors_from_both_loaders(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """D5: "pulling from BOTH load_registry's and load_sequences' error
-    lists so the root cause is visible" -- a registry-level error and a
-    sequence-level error, from two unrelated loaders, both land in the
-    one console banner and both produce a `logger.error` line."""
+    """Rule "pulling from BOTH load_registry's and load_sequences' error lists so
+    the root cause is visible" -- a registry-level error and a
+    sequence-level error, from two unrelated loaders, both land in the one
+    console banner and both produce a `logger.error` line."""
     fake_registry = {
         "observ": EffectorDef(
             name="observ",
@@ -8116,7 +7962,7 @@ def test_load_effector_config_missing_own_aircraft_directory_is_an_error(
     assert "no config/sequences/mi-24p/ directory found" in captured.err
 
 
-# --- config_error_pending / drain_config_error (D5/D6) ----------------------
+# --- config_error_pending / drain_config_error ------------------------------
 
 
 def test_config_error_held_while_silenced_and_intercom_closed_then_speaks_once(
@@ -8201,11 +8047,10 @@ def test_config_error_held_while_silenced_and_intercom_closed_then_speaks_once(
 
 
 def test_no_spu8_poll_when_config_error_not_pending(tmp_path: Path) -> None:
-    """Performance review (`plans/effector-sequences/
-    performance-stage1-2.md`): `GET /spu8/state` must not be requested on
-    every poll -- only while `config_error_pending` is actually set. The
-    ordinary sortie (no bad sequence/registry file) never sets the flag,
-    so the fix is that this fake never sees the call at all."""
+    """`GET /spu8/state` must not be requested on every poll -- only while
+    `config_error_pending` is actually set. The ordinary sortie (no bad
+    sequence/registry file) never sets the flag, so this fake never sees
+    the call at all."""
     db_path = tmp_path / "region.sqlite"
     conn = open_for_build(db_path)
     conn.close()
@@ -8256,10 +8101,10 @@ def test_no_spu8_poll_when_config_error_not_pending(tmp_path: Path) -> None:
 
 
 def test_config_error_pending_survives_a_mission_restart() -> None:
-    """D6: "a mission restart does not clear it" -- it describes this
-    process's own startup state, not per-mission state (unit-level check;
-    the generic preserve-set test in `test_mission_start_reset.py` also
-    covers this field, this is the behaviour-specific companion)."""
+    """Rule "a mission restart does not clear it" -- it describes this process's
+    own startup state, not per-mission state (unit-level check; the
+    generic preserve-set test in `test_mission_start_reset.py` also covers
+    this field, this is the behaviour-specific companion)."""
     crew_console = CrewConsole(store=ContactStore(), config_error_pending=True)
 
     crew_console.reset_for_new_mission()
@@ -8268,14 +8113,12 @@ def test_config_error_pending_survives_a_mission_restart() -> None:
 
 
 def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
-    """`BL-B66` Stage 4b, updated for `[[BL-B80]]` v2 -- `--slew-trace` is
-    wired through a real `_run_crew_text_poll_loop` run, not only
-    exercised against `SightTraceWriter`/`sight_effector` in isolation
-    (the wiring-gap lesson from this branch's own review: a module's unit
-    tests passing does not mean the poll loop actually calls it). Drives
-    OBSERV on, the Л5 gyro-alignment lamp (898) arriving via the fake's
-    `raw_args`, and OBSERV off again -- then asserts on the
-    rows actually written to disk, in order."""
+    """`--slew-trace` is wired through a real `_run_crew_text_poll_loop`
+    run, not only exercised against `SightTraceWriter`/`sight_effector` in
+    isolation (a module's unit tests passing does not mean the poll loop
+    actually calls it). Drives OBSERV on, the Л5 gyro-alignment lamp (898)
+    arriving via the fake's `raw_args`, and OBSERV off again -- then
+    asserts on the rows actually written to disk, in order."""
     db_path = tmp_path / "region.sqlite"
     conn = open_for_build(db_path)
     conn.close()
@@ -8324,9 +8167,9 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
         while runner.last_t_sim is None and time.monotonic() < deadline:
             time.sleep(0.01)
         assert runner.last_t_sim is not None
-        # At least one row before OBSERV is ever touched -- Stage 4b's own
-        # "every poll, unconditionally" contract (unlike the Lua-side
-        # per-frame log, which is OBSERV-gated).
+        # At least one row before OBSERV is ever touched -- the "every
+        # poll, unconditionally" contract (unlike the Lua-side per-frame
+        # log, which is OBSERV-gated).
         deadline = time.monotonic() + 5.0
         while not slew_trace_path.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -8389,7 +8232,7 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
     assert free_rows[-1]["head_world_azimuth_deg"] is not None
 
 
-# --- _render_pov_frame (`plans/pov-view/plan.md`, `BL-B99`) ----------------
+# --- _render_pov_frame -------------------------------------------------------
 
 
 def test_render_pov_frame_none_before_first_poll() -> None:
@@ -8438,8 +8281,7 @@ def test_render_pov_frame_binocular_optic_uses_fixed_look_boresight() -> None:
 def test_render_pov_frame_sight_tier_uses_sight_head_world_direction() -> None:
     """The sight optics read the simulated head's own world-frame
     direction, converted to heading-relative azimuth -- never the gaze/
-    `OpticState` fields the other two optics use (plan's own boresight
-    table)."""
+    `OpticState` fields the other two optics use."""
     from belief.sight_head import SightHead
     from perception.optics import SIGHT_WIDE_OPTIC
 
@@ -8475,9 +8317,8 @@ def test_render_pov_frame_respects_max_lines() -> None:
     assert len(frame.splitlines()) <= 5
 
 
-# --- _resolve_active_gaze / --eyesight-view and --pov-view agreement
-# (`docs/acceptance/2026-10-26-sortie-feedback.md`: the two debug views
-# disagreed on where Petrovich was looking) -------------------------------
+# --- _resolve_active_gaze / --eyesight-view and --pov-view agreement (the
+# two debug views must agree on where Petrovich is looking) -----------------
 
 
 def test_resolve_active_gaze_binocular_fixed_look_uses_actual_aim_not_stale_scan_plan() -> (
@@ -8519,8 +8360,8 @@ def test_resolve_active_gaze_sight_tier_uses_sight_head_not_scan_plan() -> None:
     """Same reproduction for the 9K113 -- `runner.scan_plan` is left at
     whatever sector was last commanded before the sight took over; the
     resolved gaze must come from the simulated `SightHead`'s own
-    world-true direction instead (`plans/pov-view/plan.md`'s boresight
-    table), converted to heading-relative azimuth."""
+    world-true direction instead, converted to heading-relative
+    azimuth."""
     from belief.sight_head import SightHead
     from perception.optics import SIGHT_WIDE_OPTIC
 
@@ -8545,8 +8386,7 @@ def test_resolve_active_gaze_sight_tier_uses_sight_head_not_scan_plan() -> None:
 
 def test_resolve_active_gaze_free_scan_still_reads_scan_plan() -> None:
     """No override in force (`OpticState.actual_aim_*` both `None`,
-    `UNAIDED_OPTIC`) -- the commanded scan plan is still the right
-    answer, unchanged from before this fix."""
+    `UNAIDED_OPTIC`) -- the commanded scan plan is the right answer."""
     runner = ConsolePerceptionRunner(aircraft_client=None)  # type: ignore[arg-type]
     runner.last_t_sim = 0.0
     runner.last_ownship_state = OwnshipState(
@@ -8562,9 +8402,9 @@ def test_resolve_active_gaze_free_scan_still_reads_scan_plan() -> None:
 def test_render_eyesight_frame_sight_tier_shows_sight_head_direction_not_scan_plan_label() -> (
     None
 ):
-    """The defect itself: `--eyesight-view` while on the 9K113 must show
-    the sight's real aim and label, not a stale naked-eye o'clock scan
-    label left over from before the sight took over
+    """`--eyesight-view` while on the 9K113 must show the sight's real aim
+    and label, not a stale naked-eye o'clock scan label left over from
+    before the sight took over
     (`docs/acceptance/2026-10-26-sortie-feedback.md`'s screenshot --
     `gaze: 3_oclock centre=+90` while the POV view already read `az=+6`
     off the sight)."""
@@ -8651,9 +8491,8 @@ def test_speech_log_sink_sight_tier_uses_sight_head_not_stale_scan_plan() -> Non
     direction_not_scan_plan_label` for `_speech_log_sink` -- the belief-
     truth log's own `gaze_label`/`gaze_center_deg` must come from the
     same `_resolve_active_gaze` the two debug views read, not from
-    `gaze_at(now_sim, runner.scan_plan)`'s stale commanded sector
-    (`docs/acceptance/2026-10-26-sortie-feedback.md`: "I need to know
-    where he is looking" -- the user direction that named this log too)."""
+    `gaze_at(now_sim, runner.scan_plan)`'s stale commanded sector (user:
+    "I need to know where he is looking")."""
     from belief.sight_head import SightHead
     from perception.optics import SIGHT_WIDE_OPTIC
 
@@ -8709,8 +8548,7 @@ def test_speech_log_sink_binocular_fixed_look_uses_actual_aim_not_stale_scan_pla
     assert call["gaze_center_deg"] == 12.0
 
 
-# --- `_look_target_position`/`_look_targets`: sight-pointing altitude
-# (`plans/atgm-run-sight-tracking/debug.md`) --------------------------------
+# --- `_look_target_position`/`_look_targets`: sight-pointing altitude -------
 
 
 def _contact_with_one_tier_1_look(
@@ -8763,12 +8601,12 @@ def _contact_with_one_tier_1_look(
 def test_look_target_position_uses_remembered_altitude_not_ownship_altitude_at_look() -> (
     None
 ):
-    """The bug (`plans/atgm-run-sight-tracking/debug.md`): a contact seen
-    once while the aircraft was at 1500 m, never re-observed, must not be
-    aimed at as if it sat at 1500 m once the aircraft has since descended
-    to 1200 m -- `Contact.last_alt_m` is exactly that stale, flat-projection
-    number (`contact.last_position.alt_m`), while the real target (200 m
-    below the look-time ownship, i.e. MSL 1300 m) stays where it was.
+    """A contact seen once while the aircraft was at 1500 m, never
+    re-observed, must not be aimed at as if it sat at 1500 m once the
+    aircraft has since descended to 1200 m -- `Contact.last_alt_m` is
+    exactly that stale, flat-projection number
+    (`contact.last_position.alt_m`), while the real target (200 m below the
+    look-time ownship, i.e. MSL 1300 m) stays where it was.
     `_look_target_position` must resolve to the remembered MSL altitude
     (1300 m), not the flat one (1500 m)."""
     store, contact_id = _contact_with_one_tier_1_look(
@@ -8867,11 +8705,10 @@ def test_look_targets_elevation_does_not_run_away_after_the_aircraft_descends() 
 
 
 class TestSightLockSeen:
-    """`body._sight_lock_seen` (`plans/atgm-run-sight-tracking/plan.md`)
-    -- the one boolean `run_once`'s `sight_lock_seen` keyword to `decide_
-    optic` and the poll loop's own "Tracking." edge detector both read,
-    so the two can never disagree about what "seen" means for this
-    feature."""
+    """`body._sight_lock_seen` -- the one boolean `run_once`'s
+    `sight_lock_seen` keyword to `decide_optic` and the poll loop's own
+    "Tracking." edge detector both read, so the two can never disagree
+    about what "seen" means."""
 
     def test_false_when_no_atgm_run_is_engaged(self) -> None:
         from belief.sight_head import SightHead
@@ -8904,8 +8741,7 @@ class TestSightLockSeen:
 
 
 class TestResolveExpectedAreaChecks:
-    """`plans/expected-area-look/plan.md` Pass 2 --
-    `body._resolve_expected_area_checks`'s own probe push/clear and
+    """`body._resolve_expected_area_checks`'s own probe push/clear and
     pilot-command pause, driven against a hand-opened `ExpectedAreaCheck`
     rather than the full trigger/`ingest` path (`test_contacts.py`'s own
     scope)."""
@@ -8964,11 +8800,11 @@ class TestResolveExpectedAreaChecks:
     def test_an_engaged_attack_run_resolves_every_open_check_as_cannot_look(
         self,
     ) -> None:
-        """The plan's own Q5 row: "every open check resolves 'cannot
-        look' at once" while an ATGM run or attack-run grant stands --
-        the diverged-state case: evidence never assembled (no world
-        model, no probe answer), yet the pilot command alone is enough
-        to close the hold rather than leave it `still_open` forever."""
+        """Rule "every open check resolves 'cannot look' at once" while an ATGM
+        run or attack-run grant stands -- the diverged-state case: evidence
+        never assembled (no world model, no probe answer), yet the pilot
+        command alone is enough to close the hold rather than leave it
+        `still_open` forever."""
         runner, ownship, _a_id, b_id = self._runner_with_open_check()
         runner.attack_run_state = AttackRunState()
 
@@ -8978,10 +8814,9 @@ class TestResolveExpectedAreaChecks:
         assert not runner.store.callout_held(b_id)
 
     def test_expected_area_log_sink_receives_an_open_row(self) -> None:
-        """`plans/expected-area-look/plan.md` Pass 3 --
-        `runner.expected_area_log_sink`, read fresh each poll (same
-        plain-field shape as `group_trace_sink`), gets one `"open"` row
-        per poll a check stays open."""
+        """`runner.expected_area_log_sink`, read fresh each poll (same
+        plain-field shape as `group_trace_sink`), gets one `"open"` row per
+        poll a check stays open."""
         runner, ownship, a_id, b_id = self._runner_with_open_check()
         rows: list[dict[str, object]] = []
         runner.expected_area_log_sink = rows.append
@@ -9022,21 +8857,21 @@ class TestResolveExpectedAreaChecks:
         body_module._resolve_expected_area_checks(runner, ownship)  # does not raise
 
 
-# -- Seat-change triggers (user, 2026-11-16: "Add effector sequence
-# triggers for when Player changes to pilot seat / copilot seat") --
-# through the real poll loop. Synthetic one-row sequences, same two
-# switches as the mission-start section above: `SEAT_COPILOT` writes
-# `observ`, `SEAT_PILOT` writes `weapon_safety`.
+# -- Seat-change triggers (user: "Add effector sequence triggers for when
+# Player changes to pilot seat / copilot seat") -- through the real poll
+# loop. Synthetic one-row sequences, same two switches as the mission-start
+# section above: `SEAT_COPILOT` writes `observ`, `SEAT_PILOT` writes
+# `weapon_safety`.
 #
-# `[[BL-B123]]` Stage 5 -- each fixture file's own `petrovich_role` now
-# matches the role Petrovich actually has when its trigger fires:
-# `SEAT_PILOT` (player moves into the rear/pilot seat) means Petrovich
-# becomes copilot, so that file is role `"copilot"` (matching every real
-# shipped `seat-pilot.md`); `SEAT_COPILOT` (player moves to the front
-# seat) means Petrovich becomes pilot, so that file is role `"pilot"` --
-# unlike every real shipped file (no `seat-copilot.md` exists yet), but
-# this fixture's whole point is proving the trigger-dispatch mechanism
-# works for *some* role, not standing in for production content. -------
+# Each fixture file's own `petrovich_role` matches the role Petrovich
+# actually has when its trigger fires: `SEAT_PILOT` (player moves into the
+# rear/pilot seat) means Petrovich becomes copilot, so that file is role
+# `"copilot"` (matching every real shipped `seat-pilot.md`);
+# `SEAT_COPILOT` (player moves to the front seat) means Petrovich becomes
+# pilot, so that file is role `"pilot"` -- unlike every real shipped file
+# (no `seat-copilot.md` exists yet), but this fixture's whole point is
+# proving the trigger-dispatch mechanism works for *some* role, not
+# standing in for production content. --------------------------------------
 
 
 def _effector_config_with_seat_sequences() -> tuple[
@@ -9198,11 +9033,10 @@ def test_a_seat_read_across_a_mission_restart_fires_nothing(tmp_path: Path) -> N
     assert aircraft_client.cockpit_switch_writes == writes_before
 
 
-# -- Controls-to-player trigger (`plans/flight-lift-vector/
-# explore-notes.md`, "SAU in mode 1") -- through the real poll loop.
-# `controls_to_player_edge` itself is a pure function, tested directly
-# in `test_flight_authority.py`; this just confirms `body.py` actually
-# fires `EffectorTrigger.CONTROLS_TO_PLAYER` off it, for a cause
+# -- Controls-to-player trigger (SAU in mode 1) -- through the real poll
+# loop. `controls_to_player_edge` itself is a pure function, tested
+# directly in `test_flight_authority.py`; this just confirms `body.py`
+# actually fires `EffectorTrigger.CONTROLS_TO_PLAYER` off it, for a cause
 # `decide_flight_speech` would stay silent on (the urgent line is a
 # separate, independently-tested concern). Synthetic one-row sequence,
 # same pattern as the seat triggers above. --------------------------------
@@ -9291,19 +9125,18 @@ def test_a_take_edge_does_not_fire_the_sau_handover(tmp_path: Path) -> None:
     assert aircraft_client.cockpit_switch_writes == []
 
 
-# -- Fix round 2026-11-29 (user direction, "yes"): the hand-back channel-ON
-# presses (`controls-to-player.md`'s H/K/T) now carry `blind_write = true`,
-# the same fix the channel-OFF presses got for defect 4 -- a stale/unknown
-# readback must never leave a channel off at hand-back. `p_spuu_power`
-# (the adjustable-stops toggle) is explicitly out of this fix's scope: it
-# stays a plain 2-position toggle (`absolute_write` shape), not `blind_
-# write` -- a toggle still self-checks, since blind-writing it could land it
-# the wrong way, unlike a momentary press which has no "lands the wrong
-# way" risk to protect against. Real device/cmd/arg values below are
-# copied from the shipped raw dump (`config/effectors-raw/mi-24p.toml`,
+# -- The hand-back channel-ON presses (`controls-to-player.md`'s H/K/T)
+# carry `blind_write = true`, like the channel-OFF presses -- a
+# stale/unknown readback must never leave a channel off at hand-back.
+# `p_spuu_power` (the adjustable-stops toggle) stays a plain 2-position
+# toggle (`absolute_write` shape), not `blind_write` -- a toggle still
+# self-checks, since blind-writing it could land it the wrong way, unlike
+# a momentary press which has no "lands the wrong way" risk to protect
+# against. Real device/cmd/arg values below are copied from the shipped
+# raw dump (`config/effectors-raw/mi-24p.toml`,
 # `SAU-H-ON-PTR`/`SAU-K-ON-PTR`/`SAU-T-ON-PTR`), same technique
-# `_effector_config_with_momentary_controls_to_petrovich_sequence` already
-# uses for the channel-off side. ------------------------------------------
+# `_effector_config_with_momentary_controls_to_petrovich_sequence` uses
+# for the channel-off side. ------------------------------------------------
 
 
 def _effector_config_with_controls_to_player_sau_on_sequence() -> tuple[
@@ -9387,16 +9220,13 @@ def test_hand_back_presses_sau_on_through_a_readback_timeout(tmp_path: Path) -> 
     """A persistently-failing `read_args` must never skip any of the three
     hand-back SAU-on presses now that they carry `blind_write`.
 
-    Debug 2026-11-30 (`plans/flight-lift-vector/
-    debug-2026-11-30-sau-restart.md`) -- a `blind_write` row with no
-    `condition` no longer waits on `read_args` *at all* (the engine fix
-    for the sortie-7 SAU-after-mission-restart stall: the old
-    behaviour's give-up clock was sim time, which froze right along
-    with telemetry during exactly the connectivity gap this test's
-    `fail_read_args` stands in for). So this test no longer needs to
-    advance sim time past `EFFECTOR_CONDITION_READBACK_WAIT_S` to see
-    the writes land -- it pins that they land with zero `read_args`
-    calls ever made, which is the stronger, now-correct claim."""
+    A `blind_write` row with no `condition` does not wait on `read_args`
+    *at all*: a sim-time give-up clock would freeze right along with
+    telemetry during exactly the connectivity gap this test's
+    `fail_read_args` stands in for (SAU stalled after a mission restart).
+    So this test pins that the writes land with zero `read_args` calls
+    ever made, without advancing sim time past
+    `EFFECTOR_CONDITION_READBACK_WAIT_S`."""
     aircraft_client, _runner, console, stop_event, poll_thread = (
         _start_effector_poll_loop(
             tmp_path, _effector_config_with_controls_to_player_sau_on_sequence()
@@ -9431,12 +9261,11 @@ def test_hand_back_presses_sau_on_through_a_readback_timeout(tmp_path: Path) -> 
     assert aircraft_client.read_args_calls == []
 
 
-# -- Controls-to-petrovich trigger (`plans/flight-lift-vector/
-# explore-notes.md`, "M4 SAU explore (2026-11-28)") -- the twin of the
-# controls-to-player trigger above, through the real poll loop.
-# `controls_to_petrovich_edge` itself is tested directly in
-# `test_flight_authority.py`; this just confirms `body.py` fires
-# `EffectorTrigger.CONTROLS_TO_PETROVICH` off it. ---------------------------
+# -- Controls-to-petrovich trigger -- the twin of the controls-to-player
+# trigger above, through the real poll loop. `controls_to_petrovich_edge`
+# itself is tested directly in `test_flight_authority.py`; this just
+# confirms `body.py` fires `EffectorTrigger.CONTROLS_TO_PETROVICH` off
+# it. --------------------------------------------------------------------
 
 
 def _effector_config_with_controls_to_petrovich_sequence() -> tuple[
@@ -9476,15 +9305,11 @@ def _effector_config_with_momentary_controls_to_petrovich_sequence() -> tuple[
     (`default_square_button`, `blind_write=True`) matching the real SAU
     OFF buttons (`effectors.toml`'s `p_sau_h_channel_off` etc.).
 
-    **Debug 2026-11-29 (sortie-3 batch, item 4)**: now a press row, a
-    `wait_s(0.5)` row and a release row -- the same shape the shipped
-    `controls-to-petrovich.md` carries after this pass's fix (the
-    engine never released the button before; `test_body.py`'s own
-    retry-window tests that used to stand in for this were removed
-    along with the retry mechanism they tested, see `body.py`'s
-    `SAU_TAKEOVER_RETRY_WINDOW_S` comment). `blind_write=True` so a
-    failed/stale readback never blocks either the press or the
-    release, same reasoning as the real entries."""
+    A press row, a `wait_s(0.5)` row and a release row -- the same shape
+    the shipped `controls-to-petrovich.md` carries, so the engine releases
+    the button. `blind_write=True` so a failed/stale readback never blocks
+    either the press or the release, same reasoning as the real
+    entries."""
     sequences, registry = _fixture_effector_config()
     merged_registry = dict(registry)
     merged_registry["sau_off_momentary"] = EffectorDef(
@@ -9535,12 +9360,11 @@ _MOMENTARY_SAU_RELEASE = (10, 3007, 0.0)  # sau_off_momentary "off" (release)
 def test_momentary_sau_button_is_pressed_then_released_once_no_repeats(
     tmp_path: Path,
 ) -> None:
-    """Debug 2026-11-29 (sortie-3 batch, item 4): a take fires the
-    press immediately, the release only after the `wait_s(0.5)` row's
-    own hold has elapsed (sim time, not wall time -- `WaitRow` gates on
-    `now_sim`), and never repeats either write on later polls once the
-    run has completed -- the mechanism the 60 s retry window used to
-    violate (a re-fire would restart the whole run and press again)."""
+    """A take fires the press immediately, the release only after the
+    `wait_s(0.5)` row's own hold has elapsed (sim time, not wall time --
+    `WaitRow` gates on `now_sim`), and never repeats either write on later
+    polls once the run has completed (a re-fire would restart the whole
+    run and press again)."""
     aircraft_client, runner, console, stop_event, poll_thread = (
         _start_effector_poll_loop(
             tmp_path, _effector_config_with_momentary_controls_to_petrovich_sequence()
@@ -9648,9 +9472,8 @@ def test_an_unpark_into_m2_does_not_fire_controls_to_petrovich(
     assert aircraft_client.cockpit_switch_writes == []
 
 
-# -- Attack-run triggers (user, 2026-11-17: "add the attack-run-*
-# triggers"). The edge logic is a pure function; one test runs it through
-# the real poll loop. ------------------------------------------------------
+# -- Attack-run triggers (user: "add the attack-run-* triggers"). The edge
+# logic is a pure function; one test runs it through the real poll loop. --
 
 
 def test_engage_with_no_run_active_fires_attack_run_start() -> None:
@@ -9791,7 +9614,7 @@ def test_engage_with_no_target_fires_start_then_stop_through_the_poll_loop(
     ]
 
 
-# --- BL-B124 Stage 4: `_resolve_sun_elevation_deg` -------------------------
+# --- `_resolve_sun_elevation_deg` -------------------------------------------
 
 
 def _light_level_runner(theatre: str | None) -> ConsolePerceptionRunner:
@@ -9831,9 +9654,9 @@ class TestResolveSunElevationDeg:
     def test_fresh_clock_matches_a_direct_sun_elevation_deg_call(self) -> None:
         """A fresh, readable `mission_clock` resolves to the *same* value
         `perception.light_level.sun_elevation_deg` would compute directly
-        from it and the ownship position -- proving the Stage 4 plumbing
-        (parse -> cache -> `dcs_to_wgs84` -> `sun_elevation_deg`) does not
-        corrupt the inputs along the way."""
+        from it and the ownship position -- proving the plumbing (parse ->
+        cache -> `dcs_to_wgs84` -> `sun_elevation_deg`) does not corrupt
+        the inputs along the way."""
         runner = _light_level_runner("Syria")
         ownship = _ownship_at(0.0)
         resolved = _resolve_sun_elevation_deg(
@@ -9885,9 +9708,9 @@ class TestResolveSunElevationDeg:
     ) -> None:
         """The first poll(s) of a mission, before the firing-events Hook's
         own 1 Hz poll has ever landed a `mission_clock` sample -- the
-        plan's own "first second after load" question. Forced full dark
-        (never the daylight no-op -- user Q6), but **not yet** logged as
-        an error: the unavailable timer only just started."""
+        "first second after load" case. Forced full dark (never the
+        daylight no-op -- user's rule), but **not yet** logged as an error:
+        the unavailable timer only just started."""
         runner = _light_level_runner("Syria")
         with caplog.at_level("ERROR"):
             resolved = _resolve_sun_elevation_deg(runner, _ownship_at(0.0), None)
@@ -9901,7 +9724,7 @@ class TestResolveSunElevationDeg:
     ) -> None:
         """Once the clock has been unreadable for longer than
         `MISSION_CLOCK_MAX_AGE_S` -- a genuinely dead Hook/collector feed,
-        not an ordinary single dropped poll -- this is user Q6's "error if
+        not an ordinary single dropped poll -- this is the user's "error if
         not": one `ERROR` log line, and the light factor stays forced to
         full dark (not daylight)."""
         runner = _light_level_runner("Syria")
@@ -9949,16 +9772,14 @@ class TestResolveSunElevationDeg:
     def test_a_frozen_feed_serving_the_same_dict_forces_dark_and_logs(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """Review fix (`plans/bl-b124-light-level/review-stages-4-5.md`
-        Required Fix 1): a collector/Hook feed that dies but keeps
-        serving the exact same cached `mission_clock` dict every poll
-        must not read as fresh forever. Feeding the *same* dict
-        repeatedly across ownship samples spanning ~57 minutes of
-        advancing `t_sim` (mirroring the review's own reproduction) must
-        still end in forced full dark and a logged error once the
-        wall-clock grace window has elapsed -- the same outcome an
-        absent sample produces -- not a frozen sun elevation with
-        `light_level_error_logged` staying `False` forever."""
+        """A collector/Hook feed that dies but keeps serving the exact same
+        cached `mission_clock` dict every poll must not read as fresh
+        forever. Feeding the *same* dict repeatedly across ownship samples
+        spanning ~57 minutes of advancing `t_sim` must still end in forced
+        full dark and a logged error once the wall-clock grace window has
+        elapsed -- the same outcome an absent sample produces -- not a
+        frozen sun elevation with `light_level_error_logged` staying
+        `False` forever."""
         runner = _light_level_runner("Syria")
         # First poll: a genuinely new sample -- establishes the baseline,
         # clears both timers, exactly like any other fresh read.
@@ -10064,11 +9885,10 @@ class TestResolveSunElevationDeg:
     def test_non_finite_mission_clock_never_resolves_to_daylight(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """`[[BL-B137]]` end to end: a NaN/Infinity `abs_time_s` on the
-        wire must never force full daylight (the user Q6-forbidden
-        fallback) -- `_parse_mission_clock_dict` rejects it, so this
-        reads exactly like "never had a sample", not like a fresh
-        reading of noon."""
+        """End to end: a NaN/Infinity `abs_time_s` on the wire must never
+        force full daylight (the forbidden fallback) --
+        `_parse_mission_clock_dict` rejects it, so this reads exactly like
+        "never had a sample", not like a fresh reading of noon."""
         runner = _light_level_runner("Syria")
         bad_clock: dict[str, Any] = dict(_MISSION_CLOCK_NOON, abs_time_s=float("nan"))
         with caplog.at_level("ERROR"):
@@ -10131,13 +9951,12 @@ class TestParseMissionClockDict:
 
     @pytest.mark.parametrize("abs_time_s", [float("nan"), float("inf"), float("-inf")])
     def test_non_finite_abs_time_s_is_rejected(self, abs_time_s: float) -> None:
-        """`[[BL-B137]]` -- a second, independent guard against the same
-        gap `schema.firing.MissionClockSample.from_wire` now closes at
-        the wire: this dict comes from `GET /firing/latest`'s JSON body,
-        a boundary a stale/unpatched aircraft-layer collector could
-        still cross. Passes the `isinstance(x, (int, float))` check
-        either way -- the point of this test is that it must not stop
-        there."""
+        """A second, independent guard against the same gap
+        `schema.firing.MissionClockSample.from_wire` closes at the wire:
+        this dict comes from `GET /firing/latest`'s JSON body, a boundary a
+        stale/unpatched aircraft-layer collector could still cross. Passes
+        the `isinstance(x, (int, float))` check either way -- the point of
+        this test is that it must not stop there."""
         bad = dict(_MISSION_CLOCK_NOON, abs_time_s=abs_time_s)
         assert _parse_mission_clock_dict(bad) is None
 
