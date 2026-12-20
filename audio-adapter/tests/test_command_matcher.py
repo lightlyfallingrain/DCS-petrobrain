@@ -1860,3 +1860,19 @@ def test_greeting_recovery_and_rule_prompt() -> None:
         "radio",
     ):
         assert word in prompt.split()
+
+
+def test_crew_fragments_do_not_offer_complete_commands() -> None:
+    for word in [
+        "quiet",
+        "be",
+        "armed",
+        "safe",
+        "on",
+        "off",
+        "radio",
+        "check",
+        "morning",
+    ]:
+        result = match_transcript(word, rules=_CREW)
+        assert result.token is None and not result.pick_candidates, word

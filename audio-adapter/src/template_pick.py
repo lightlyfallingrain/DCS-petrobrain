@@ -209,6 +209,16 @@ def _rule_candidates(
             if not _in_window(_expected_words(found.elements), len(words)):
                 continue
             score = _rule_score(found)
+            # A complete literal or closed-word phrase needs the same
+            # one-word protection after migration. Keep slot questions
+            # available when the pilot has only supplied the command.
+            if (
+                len(words) == 1
+                and not found.missing
+                and not any(isinstance(e, SlotElement) for e in found.elements)
+                and score < ONE_WORD_PHRASE_FLOOR
+            ):
+                continue
             if best is None or score > best[0]:
                 best = (score, found)
         if best is None or best[0] < RULE_FLOOR:
