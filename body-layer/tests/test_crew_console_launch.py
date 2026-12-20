@@ -1,7 +1,7 @@
 """ "launch" presses Fire Shturm (6/3036) then releases it, on a
 background thread, and always releases even when the press write fails
--- required (`[[BL-B153]]`, see `test_launch_refused_from_the_pilot_seat`
-below), not a testing aid."""
+-- required (only the copilot launches the ATGM; see
+`test_launch_refused_from_the_pilot_seat` below), not a testing aid."""
 
 from __future__ import annotations
 
@@ -70,9 +70,9 @@ def test_launch_without_aircraft_link_is_unable() -> None:
 
 
 def test_launch_refused_from_the_pilot_seat() -> None:
-    """`[[BL-B123]]` Stage 4 (U3, `[[BL-B153]]`) -- seat-gated ahead of
-    everything else this handler does, including the aircraft-link
-    check above: bare "Unable.", no cockpit write at all."""
+    """Seat-gated ahead of everything else this handler does, including
+    the aircraft-link check above: bare "Unable.", no cockpit write at
+    all."""
     client = _FakeClient()
     console = _console(client)
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
