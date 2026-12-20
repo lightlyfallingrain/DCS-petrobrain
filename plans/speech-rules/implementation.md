@@ -1,3 +1,11 @@
+### Directional scans and reports
+
+Batch 3 adds 22 speech rules. The eight compass scans, nine forward clock scans, numeric scan and boresight scan use the existing scan tasks. Only the boresight scan requests the HUD search box. Target and engage boresight remain with the targeting batch.
+
+The three report rules cover general reports, qualified reports and numeric bearings. “Report north” uses the same filter path as “describe armor north”. Typed commands and brain replies can still send the older compass and clock report IDs. A busy channel defers the belief query until speech is possible, with the original correlation ID.
+
+Stage 1a remains rejected. Numeric bearings use compass sectors and clock positions are relative to the nose. Speech uses the existing bearing parser with its five-degree check. Flight headings keep their separate grammar. The report filter parser sends the existing flat fields across the audio interface.
+
 ### Crew, dialogue and equipment
 
 Eight commands now use `body-layer/config/rules/crew.lua`. Radio check and greeting speak in Lua. Greeting takes a time word and optional address. Stop interrupts playback, while silence persists until another command. The equipment actions retain the existing seat and readiness checks and leave success readbacks to effector sequences.
