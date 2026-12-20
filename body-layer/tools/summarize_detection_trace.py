@@ -1,5 +1,4 @@
-"""Post-flight reducer for `--detection-trace` JSONL output (BL-9, `plans/
-bl9-debug-visualization/plan.md`).
+"""Post-flight reducer for `--detection-trace` JSONL output.
 
 Not a test -- a dev/pilot acceptance aid, mirroring `speak_samples.py`'s own
 "dev acceptance aid, not a test" posture. Reads a raw per-poll JSONL trace
@@ -95,12 +94,12 @@ def summarize(records: list[dict[str, Any]]) -> dict[int, _ObjectSummary]:
 
 def outcome_histogram(records: list[dict[str, Any]]) -> Counter[str]:
     """Count every row's `outcome` -- every `GateOutcome` value appears
-    here, including `"forest"` (`plans/forest-occlusion/plan.md` Stage 2):
-    the debrief question this feature exists to raise is "lost in forest"
-    vs. "lost to terrain LOS" vs. everything else, and a histogram over
-    every candidate-poll row is the cheapest answer that distinguishes
-    them, without inventing a second per-object classification alongside
-    `_ObjectSummary`'s existing first-admitted-range table."""
+    here, including `"forest"`: the debrief question this exists to raise
+    is "lost in forest" vs. "lost to terrain LOS" vs. everything else, and
+    a histogram over every candidate-poll row is the cheapest answer that
+    distinguishes them, without inventing a second per-object
+    classification alongside `_ObjectSummary`'s first-admitted-range
+    table."""
     return Counter(str(record["outcome"]) for record in records)
 
 

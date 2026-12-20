@@ -1,8 +1,8 @@
 """Renders `body-layer/config/sequences/triggers.md`, the list of every
 effector-sequence trigger a `*.md` sequence file's `run-on-trigger`
-header cell may name -- user request, 2026-10-23: *"add a file which
-lists (and short description) of the available triggers. It must be
-kept up to date as triggers are added (or removed)."*
+header cell may name -- user: *"add a file which lists (and short
+description) of the available triggers. It must be kept up to date as
+triggers are added (or removed)."*
 
 Triggers are a code enumeration, not a per-aircraft thing (every
 aircraft's sequence files draw from the same `EffectorTrigger`), so this
@@ -10,9 +10,7 @@ file sits at `config/sequences/` root, one level above the per-aircraft
 directories `render_switch_reference.py` writes into.
 
 **Single source of truth**: `belief.effector_sequences.EffectorTrigger`
-and `TRIGGER_INFO` (that module's own docstring explains why
-`effector_engine.py`'s former second copy of the enum was merged into
-this one, 2026-10-23). This tool imports them directly rather than
+and `TRIGGER_INFO`. This tool imports them directly rather than
 re-deriving anything -- unlike `generate_defaults.py`, which reads
 `tuning.*` declarations via AST specifically to avoid importing modules
 that pull in the world-model seam, `effector_sequences.py` and its own
