@@ -1618,7 +1618,7 @@ def match_transcript(
         or result.partial is not None
     ):
         return result
-    if _retired_scan(words):
+    if _retired_scan(words) is not None:
         return result
     sound = _sound_phrase_match(text)
     if sound is not None:
@@ -1754,8 +1754,8 @@ def _match_transcript_core(
     )
     # Relative scans historically permit fillers and a trailing address.
     # Only an installed pattern can resolve the command.
-    scan_words = words[:-1] if words[-1] == "petrovich" else words
-    if _retired_scan(scan_words):
+    scan_words = _retired_scan(words)
+    if scan_words is not None:
         if rule_match is None and scan_words != rule_words:
             rule_match = (
                 _match_rules(active_rules, scan_words) if active_rules else None
@@ -1781,17 +1781,22 @@ def _match_transcript_core(
     return best
 
 
-def _retired_scan(words: list[str]) -> bool:
+def _retired_scan(words: list[str]) -> list[str] | None:
+    """Return the retired phrase without a trailing address, if present."""
+    if words and words[-1] == "petrovich":
+        words = words[:-1]
     # Remove with legacy matching. Fuzzy legacy scoring otherwise turns
     # disabled relative scans into compass scans or even "cancel watch".
-    return " ".join(words) in {
+    if " ".join(words) in {
         "scan left",
         "scan right",
         "scan ahead",
         "scan full",
         "scan all around",
         "full scan",
-    }
+    }:
+        return words
+    return None
 
 
 def _match_legacy(

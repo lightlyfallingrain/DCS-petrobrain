@@ -179,8 +179,13 @@ def test_relative_scans_require_active_rules() -> None:
     assert build_candidates("skan lift", tuple(accepted))[0].token == "scan_left"
     for rule in _SCANS:
         for pattern in rule.patterns:
-            assert match_transcript(pattern.pattern).token is None
-            assert match_transcript(pattern.pattern, rules=_SCANS).token == rule.id
+            others = tuple(r for r in _SCANS if r.id != rule.id)
+            for phrase in (pattern.pattern, pattern.pattern + ", Petrovich"):
+                for rules in ((), others):
+                    disabled = match_transcript(phrase, rules=rules)
+                    assert disabled.token is None
+                    assert not disabled.pick_candidates
+                assert match_transcript(phrase, rules=_SCANS).token == rule.id
 
 
 def test_fuzzy_repair_below_exact_match() -> None:
