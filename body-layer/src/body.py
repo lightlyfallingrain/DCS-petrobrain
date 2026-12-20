@@ -246,6 +246,7 @@ from belief.optic_policy import (
     OpticState,
     advance_sight_aim,
     area_look_covers,
+    boresight_sweep,
     is_steady,
     look_target_for,
     lower_binoculars,
@@ -321,7 +322,6 @@ from perception.gaze import (
     SIGHT_SECTOR_WEDGE_DEG,
     Gaze,
     ScanPlan,
-    SearchBox,
     _gaze_for_clock_hour,
     gaze_at,
     legs_within_wedge,
@@ -1856,29 +1856,10 @@ def _active_gaze(
             return replace(look, search_box=box)
         if task.kind != "scan_area" or task.area is None:
             continue
-        if task.reason == BORESIGHT_SCAN_REASON and ownship is not None:
-            # "scan boresight": the eye stares down the
-            # nose line and the binocular/sight sweeps take the HUD
-            # box (`SearchBox` centred on azimuth 0 -- both sweeps
-            # already consume a `search_box` this way for
-            # `scan_point`, and the sight's half joins only where
-            # OBSERV is already on, never turning it on). Rebuilt
-            # every poll from the live pose; the near/far band is the
-            # player bubble (the sight half intersects it with its own
-            # search bands and regard-filters the result; the
-            # binocular half sweeps the same geometric bands a
-            # `scan_point` box does, steep close-range ones included
-            # -- pinned by test_body's boresight sweep test), and
-            # `height_m` is ownship's AGL.
+        if task.reason == BORESIGHT_SCAN_REASON:
             return replace(
                 ScanPlan.fixed_look_at(azimuth_deg=0.0, elevation_deg=0.0),
-                search_box=SearchBox(
-                    center_azimuth_deg=0.0,
-                    half_width_deg=BORESIGHT_AZ_HALF_DEG,
-                    near_m=0.0,
-                    far_m=PLAYER_BUBBLE_RADIUS_M,
-                    height_m=max(ownship.alt_agl_m, 0.0),
-                ),
+                boresight_scan=True,
             )
         area = task.area
         if area.relative_sector is not None:
@@ -1947,6 +1928,9 @@ def _resolve_sector_scan(
     - **Fixed look** (an attack run's own `fixed_look_at`): passed
       through unchanged, with no sector mechanism at all."""
     if scan_plan.fixed_look is not None:
+        if scan_plan.boresight_scan:
+            half = BORESIGHT_AZ_HALF_DEG + _SECTOR_MARGIN_DEG
+            return scan_plan, SCAN_CYCLE_PERIOD_S, (-half, half), 1
         box = scan_plan.search_box
         if box is not None:
             # `scan_point`: only contacts inside the box (plus the usual
@@ -2534,6 +2518,8 @@ def _search_sweep(
     fov_full_width_deg = (BINOCULAR_OPTIC.fov_half_angle_deg or 0.0) * 2.0
     if fov_full_width_deg <= 0.0:
         return []
+    if scan_plan.boresight_scan:
+        return boresight_sweep(BINOCULAR_OPTIC)
     box = scan_plan.search_box
     if box is not None:
         center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
@@ -2651,6 +2637,7 @@ def _scan_is_commanded(scan_plan: ScanPlan) -> bool:
         scan_plan.commanded_sector is not None
         or scan_plan.commanded_legs is not None
         or scan_plan.search_box is not None
+        or scan_plan.boresight_scan
     )
 
 
@@ -2704,6 +2691,8 @@ def _sight_in_regard_sweep(
     transient nose-up attitude is reachable again the moment the nose
     comes back down, with no extra state to reset."""
     regard = SIGHT_WIDE_OPTIC.regard_azimuth_half_deg or 0.0
+    if scan_plan.boresight_scan:
+        return boresight_sweep(optic)
     box = scan_plan.search_box
     if box is not None:
         # A `scan_point` box (scan mark) -- this leg covers the part of its

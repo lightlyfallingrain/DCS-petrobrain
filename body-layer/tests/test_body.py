@@ -1937,7 +1937,6 @@ def test_active_gaze_boresight_scan_gets_the_hud_search_box() -> None:
     """A `scan_boresight` task resolves to the eye
     staring down the nose (fixed look azimuth/elevation 0) plus the
     HUD search box the binocular and sight sweeps consume."""
-    from belief.boresight import BORESIGHT_AZ_HALF_DEG
     from belief.crew_console import BORESIGHT_SCAN_REASON
 
     tasks = TaskStore()
@@ -1954,26 +1953,23 @@ def test_active_gaze_boresight_scan_gets_the_hud_search_box() -> None:
 
     assert plan.fixed_look is not None
     assert plan.fixed_look.center_azimuth_deg == 0.0
-    assert plan.search_box is not None
-    assert plan.search_box.center_azimuth_deg == 0.0
-    assert plan.search_box.half_width_deg == BORESIGHT_AZ_HALF_DEG
-    assert plan.search_box.far_m > plan.search_box.near_m
+    assert plan.boresight_scan
+    assert plan.search_box is None
 
 
-def test_boresight_box_binocular_and_sight_sweeps_cover_the_box() -> None:
-    """The binocular sweep over the
-    boresight box stays inside the azimuth bound and its elevation
-    bands reach into the HUD elevation band at battle ranges; the
-    sight sweep (which joins only when already sighting -- the
-    `decide` gate's own business, covered elsewhere) consumes the
-    same box and stays inside its field of regard."""
+@pytest.mark.parametrize(("pitch", "bank"), [(0.0, 0.0), (23.0, -37.0)])
+def test_boresight_sweeps_cover_hud_in_body_frame(pitch: float, bank: float) -> None:
     from belief.boresight import (
         BORESIGHT_AZ_HALF_DEG,
         BORESIGHT_EL_DOWN_DEG,
         BORESIGHT_EL_UP_DEG,
     )
     from belief.crew_console import BORESIGHT_SCAN_REASON
-    from perception.optics import within_field_of_regard
+    from perception.optics import (
+        BINOCULAR_OPTIC,
+        within_field_of_regard,
+        within_optic_fov,
+    )
 
     tasks = TaskStore()
     tasks.create(
@@ -1983,30 +1979,26 @@ def test_boresight_box_binocular_and_sight_sweeps_cover_the_box() -> None:
         deadline_sim=60.0,
         reason=BORESIGHT_SCAN_REASON,
     )
-    ownship = _ownship_for_search(alt_agl_m=500.0)
+    ownship = _ownship_for_search(alt_agl_m=500.0, pitch_deg=pitch, bank_deg=bank)
     plan = _active_gaze(tasks, 0.0, ownship=ownship)
 
-    binocular_steps = _search_sweep(plan, ownship)
-    assert binocular_steps
-    assert all(
-        abs(azimuth) <= BORESIGHT_AZ_HALF_DEG + 1e-9 for azimuth, _ in binocular_steps
-    )
-    assert any(
-        BORESIGHT_EL_DOWN_DEG <= elevation <= BORESIGHT_EL_UP_DEG
-        for _, elevation in binocular_steps
-    )
-
-    sight_steps = _sight_in_regard_sweep(
-        plan, ownship, optic=SIGHT_WIDE_OPTIC, near_m=2_333.0, far_m=5_647.0
-    )
-    assert sight_steps
-    assert all(
-        within_field_of_regard(SIGHT_WIDE_OPTIC, azimuth, elevation)
-        for azimuth, elevation in sight_steps
-    )
-    assert all(
-        abs(azimuth) <= BORESIGHT_AZ_HALF_DEG + 1e-9 for azimuth, _ in sight_steps
-    )
+    assert not _sight_out_of_regard_sweep(plan, ownship)
+    for optic in (BINOCULAR_OPTIC, SIGHT_WIDE_OPTIC, SIGHT_NARROW_OPTIC):
+        steps = (
+            _search_sweep(plan, ownship)
+            if optic is BINOCULAR_OPTIC
+            else _sight_in_regard_sweep(
+                plan, ownship, optic=optic, near_m=2333.0, far_m=5647.0
+            )
+        )
+        assert steps
+        for az, el in steps:
+            assert abs(az) <= BORESIGHT_AZ_HALF_DEG
+            assert BORESIGHT_EL_DOWN_DEG <= el <= BORESIGHT_EL_UP_DEG
+            assert within_field_of_regard(optic, az, el)
+        for x in (-BORESIGHT_AZ_HALF_DEG, 0.0, BORESIGHT_AZ_HALF_DEG):
+            for y in (BORESIGHT_EL_DOWN_DEG, 0.0, BORESIGHT_EL_UP_DEG):
+                assert any(within_optic_fov(optic, az, x, y, el) for az, el in steps)
 
 
 def test_active_gaze_ignores_a_cancelled_task() -> None:

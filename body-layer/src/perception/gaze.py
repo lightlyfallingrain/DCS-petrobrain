@@ -453,6 +453,8 @@ class ScanPlan:
     #: _search_sweep`), set alongside `fixed_look` (the naked eye stares at
     #: the point, binoculars sweep the box around it). `None` otherwise.
     search_box: SearchBox | None = None
+    #: HUD scan angles are already body-relative, independent of ground range.
+    boresight_scan: bool = False
 
     #: **`__post_init__` deliberately does not forbid `fixed_look`
     #: co-existing with `commanded_sector`/`commanded_legs`.** No
