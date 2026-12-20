@@ -1,6 +1,5 @@
 """Tests for `belief_truth_log` -- the ground-truth/belief consistency log
-(`--belief-truth-log`, `todo/todo.md`'s 2026-09-26 follow-up to the
-eyesight-view work). Covers `evaluate_pair`'s pure comparison logic and
+(`--belief-truth-log`). Covers `evaluate_pair`'s pure comparison logic and
 `BeliefTruthLogWriter.write_poll`'s join/output behaviour end to end."""
 
 from __future__ import annotations
@@ -97,12 +96,11 @@ def test_position_error_zero_when_believed_matches_truth() -> None:
 
 
 def test_position_error_is_horizontal_not_slant() -> None:
-    """`plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 2: a
-    surface contact's believed altitude is now real (not the flat
-    model's observer-altitude placeholder `project_from_bearing_range`
-    gives `true_position`), so the comparison must ignore altitude
-    entirely -- a 3D comparison would charge this contact for an
-    altitude difference the two positions were never meant to agree on."""
+    """A surface contact's believed altitude is real (not the flat model's
+    observer-altitude placeholder `project_from_bearing_range` gives
+    `true_position`), so the comparison must ignore altitude entirely -- a
+    3D comparison would charge this contact for an altitude difference the
+    two positions were never meant to agree on."""
     contact = _contact(x=0.0, z=1000.0, last_alt_m=120.0, on_surface=True)
     row = evaluate_pair(
         t_sim=0.0,
@@ -137,8 +135,8 @@ def test_row_carries_believed_alt_m_and_on_surface() -> None:
 
 
 def test_range_cap_tripwire_fires_beyond_naked_eye_cap() -> None:
-    # The 2026-09-24 defect's own shape: a believed range far past what
-    # the channel could ever have detected.
+    # A runaway-belief shape: a believed range far past what the channel
+    # could ever have detected.
     contact = _contact(x=NAKED_EYE_RANGE_CAP_M * 9, z=0.0)
     row = evaluate_pair(
         t_sim=0.0,
@@ -377,11 +375,10 @@ def test_write_poll_no_tripwire_line_for_ordinary_row(tmp_path: Path) -> None:
 
 
 def test_write_poll_attack_run_tripwire_present_in_snapshot(tmp_path: Path) -> None:
-    """`plans/attack-run-sortie-fixes/plan.md` BL-B70 §9: when the caller
-    names an attack-run target contact, one extra `kind:
-    "attack_run_los_tripwire"` row is written per poll, carrying whether
-    this poll's snapshot actually joined the target's `unit_name` and the
-    join's own skew."""
+    """When the caller names an attack-run target contact, one extra
+    `kind: "attack_run_los_tripwire"` row is written per poll, carrying
+    whether this poll's snapshot actually joined the target's `unit_name`
+    and the join's own skew."""
     path = Path(str(tmp_path)) / "belief_truth.jsonl"
     contact = _contact(
         contact_id="CONTACT_1", x=1000.0, z=0.0, contributing_observation_ids=["OBS_1"]
@@ -449,14 +446,14 @@ def test_write_poll_attack_run_tripwire_absent_from_snapshot(tmp_path: Path) -> 
 def test_write_poll_attack_run_tripwire_rejected_terrain_los_blocked(
     tmp_path: Path,
 ) -> None:
-    """`BL-B76` Step 1: a target rejected at gate 4 (`TERRAIN_LOS`) with a
-    genuinely blocked live verdict (`live_los_clear=False`) must be
-    recorded as `outcome="rejected"`, `gate_outcome="terrain_los"` --
-    distinguishable from both the admitted case and the no-fresh-verdict
-    case below. The join needs a prior poll's admission to seed the
-    object_id -> contact_id cache (`Contact` itself retains no ground-truth
-    object id), so this test writes two polls: the first admits object_id 1
-    into CONTACT_1, the second rejects that same object_id at gate 4."""
+    """A target rejected at gate 4 (`TERRAIN_LOS`) with a genuinely blocked
+    live verdict (`live_los_clear=False`) must be recorded as
+    `outcome="rejected"`, `gate_outcome="terrain_los"` -- distinguishable
+    from both the admitted case and the no-fresh-verdict case below. The
+    join needs a prior poll's admission to seed the object_id -> contact_id
+    cache (`Contact` itself retains no ground-truth object id), so this
+    test writes two polls: the first admits object_id 1 into CONTACT_1, the
+    second rejects that same object_id at gate 4."""
     path = Path(str(tmp_path)) / "belief_truth.jsonl"
     contact = _contact(
         contact_id="CONTACT_1", x=1000.0, z=0.0, contributing_observation_ids=["OBS_1"]
@@ -633,8 +630,7 @@ def test_write_poll_attack_run_tripwire_cache_warm_before_run_active(
 def test_write_poll_attack_run_tripwire_three_states_are_distinguishable(
     tmp_path: Path,
 ) -> None:
-    """The defect `BL-B76` Step 1 fixes, pinned directly: a rejected
-    target and an absent target used to both write
+    """A rejected target and an absent target must not both write
     `present_in_snapshot=False` with no way to tell them apart. Build one
     poll with a rejected candidate for the target and confirm it is not
     the same row shape the honest-absent case writes."""
@@ -713,14 +709,14 @@ def test_write_speech_rows_carry_gaze_at_the_moment_of_speech(
     tmp_path: Path,
 ) -> None:
     """What Petrovich says lands on the same timeline as the
-    belief-versus-truth rows (user, 2026-09-25: "then all the information
-    would be in one log file").
+    belief-versus-truth rows (user: "then all the information would be in
+    one log file").
 
-    The gaze fields are the point, not decoration. The defect this was
-    added for is a callout naming 10 o'clock while a commanded `scan
-    right` is in force — two observations a human otherwise has to
-    correlate across two files and two clocks. Recorded together, the
-    contradiction is visible on one line."""
+    The gaze fields are the point, not decoration. The defect this
+    catches is a callout naming 10 o'clock while a commanded `scan right`
+    is in force — two observations a human otherwise has to correlate
+    across two files and two clocks. Recorded together, the contradiction
+    is visible on one line."""
     path = tmp_path / "belief_truth.jsonl"
     writer = BeliefTruthLogWriter(path)
 
@@ -746,12 +742,10 @@ def test_write_speech_rows_carry_gaze_at_the_moment_of_speech(
 
 
 def test_write_speech_carries_ownship_attitude(tmp_path: Path) -> None:
-    """Added for the 2026-10-15 attack-run sortie's open question
-    (`docs/acceptance/2026-10-15-attack-run-sortie-feedback.md` S3): an
-    ", obstructed" qualifier firing with the target in plain sight. The
-    speech rows previously carried gaze/optic but no ownship attitude, so
-    the cockpit-mask verdict at the moment of the utterance could not be
-    reconstructed after the fact — these four fields close that gap."""
+    """Ownship attitude on speech rows: an ", obstructed" qualifier firing
+    with the target in plain sight needs the cockpit-mask verdict at the
+    moment of the utterance, which gaze/optic alone cannot reconstruct
+    after the fact — these four fields close that gap."""
     path = tmp_path / "belief_truth.jsonl"
     writer = BeliefTruthLogWriter(path)
 
@@ -795,9 +789,9 @@ def test_write_speech_omits_ownship_attitude_when_unknown(tmp_path: Path) -> Non
 
 
 def test_write_speech_carries_attack_run_fields(tmp_path: Path) -> None:
-    """`plans/attack-run/plan.md` Stage 5 -- the attack-run target, tier,
-    and current azimuth/elevation error, so a sortie's guidance lines can
-    be triaged from this log instead of recalled."""
+    """The attack-run target, tier, and current azimuth/elevation error, so
+    a sortie's guidance lines can be triaged from this log instead of
+    recalled."""
     path = tmp_path / "belief_truth.jsonl"
     writer = BeliefTruthLogWriter(path)
 
@@ -866,7 +860,7 @@ def test_write_speech_omits_gaze_fields_when_unknown(tmp_path: Path) -> None:
     assert row == {"kind": "speech", "t_sim": 1.0, "text": "Copy.", "urgent": True}
 
 
-# --- BL-11 Stage 5: write-failure policy ---------------------------------
+# --- write-failure policy -------------------------------------------------
 
 
 class _FullDiskFile:
@@ -890,9 +884,9 @@ class _FullDiskFile:
 def test_a_speech_write_failure_is_reported_once_then_abandoned(
     tmp_path: Path,
 ) -> None:
-    """`BL-11` Stage 5, the same policy as `DetectionTraceWriter`: say it
-    once, stop trying. Reported on this writer's own `stderr` sink, so it
-    lands wherever the tripwire lines already do."""
+    """The same policy as `DetectionTraceWriter`: say it once, stop trying.
+    Reported on this writer's own `stderr` sink, so it lands wherever the
+    tripwire lines already do."""
     stderr = io.StringIO()
     writer = BeliefTruthLogWriter(tmp_path / "belief_truth.jsonl", stderr=stderr)
     full_disk = _FullDiskFile()
@@ -918,7 +912,7 @@ class _CloseFailsFile(_FullDiskFile):
 def test_close_does_not_raise_when_the_disk_is_full(tmp_path: Path) -> None:
     """The poll loop calls `close()` from a `finally:` block, so an
     `OSError` escaping it is a shutdown traceback in exactly the full-disk
-    scenario `BL-11` Stage 5 exists to make legible."""
+    scenario the write-failure policy exists to make legible."""
     stderr = io.StringIO()
     writer = BeliefTruthLogWriter(tmp_path / "belief_truth.jsonl", stderr=stderr)
     writer._file = _CloseFailsFile()  # type: ignore[assignment]

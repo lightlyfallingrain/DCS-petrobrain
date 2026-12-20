@@ -230,9 +230,8 @@ def server_url_with_reset_calls() -> Iterator[tuple[str, list[int]]]:
 def test_write_reset_posts_to_command_endpoint(
     server_url_with_reset_calls: tuple[str, list[int]],
 ) -> None:
-    """BL-16 sortie 2026-11-20 (`docs/acceptance/
-    2026-11-20-sortie-feedback.md`) -- `write_reset`'s own pure-pass-
-    through posture, mirroring `write_ai_pilot_goal`'s own test."""
+    """`write_reset`'s own pure-pass-through posture, mirroring
+    `write_ai_pilot_goal`'s own test."""
     url, reset_calls = server_url_with_reset_calls
     client = AircraftLayerClient(base_url=url)
     client.write_reset(1234)
@@ -476,9 +475,9 @@ def test_write_ai_pilot_goal_with_hvrt_step_posts_it(
 def test_write_ai_pilot_goal_wake_true_posts_it(
     server_url_with_ai_pilot_goal_calls: tuple[str, list[dict[str, object]]],
 ) -> None:
-    """`[[BL-B139]]` -- the recovery-only wake flag rides the same
-    message, defaulting to `False` (asserted above) and posting `True`
-    only when the caller passes it."""
+    """The recovery-only wake flag rides the same message, defaulting to
+    `False` (asserted above) and posting `True` only when the caller
+    passes it."""
     url, calls = server_url_with_ai_pilot_goal_calls
     client = AircraftLayerClient(base_url=url)
 
@@ -539,10 +538,9 @@ def test_read_args_raises_on_unreachable_host() -> None:
     ],
 )
 def test_read_args_rejects_a_malformed_response(bad_values: dict[str, object]) -> None:
-    """*Mutation* (security plan review, E9): drop `math.isfinite` and a
-    NaN value would reach the caller rather than raising -- `belief.
-    effector_engine`'s own `_matches` would then read a NaN as "differs"
-    and write on it."""
+    """*Mutation*: drop `math.isfinite` and a NaN value would reach the
+    caller rather than raising -- `belief.effector_engine`'s own `_matches`
+    would then read a NaN as "differs" and write on it."""
     with _read_args_server({"t": 1.0, "values": bad_values}) as url:
         client = AircraftLayerClient(base_url=url)
         with pytest.raises(AircraftLayerError):
@@ -571,8 +569,7 @@ def test_read_args_504_raises() -> None:
             client.read_args([886])
 
 
-# --- post_probe_points (`plans/expected-area-look/plan.md`, BL-B111, ---
-# --- Stage 1) ---
+# --- post_probe_points ------------------------------------------------
 
 
 def test_post_probe_points_posts_to_command_endpoint() -> None:
@@ -615,7 +612,7 @@ def test_post_probe_points_raises_on_unreachable_host() -> None:
         client.post_probe_points(1, [(0, 0)])
 
 
-# --- get_mission_file (plans/bl15-mission-start/plan-stage2.md Stage 4) ---
+# --- get_mission_file -------------------------------------------------
 
 _MIZ_BYTES = b"PK\x03\x04-fake-zip-bytes-for-testing"
 

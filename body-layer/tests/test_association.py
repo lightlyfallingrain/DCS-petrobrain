@@ -1,11 +1,10 @@
 """Tests for `perception.association.associate`.
 
 Fixtures below are hand-authored, not captured from a real DCS session --
-per `plans/pb1-perception-logger/plan.md`'s own note that a live ambiguous
-multi-object scene is harder to stage deliberately than to construct by
-hand, and per the plan's requirement that `association.py` be testable
-against fixtures with no live aircraft-layer connection. `WorldObjectCandidate`
-instances are built directly with DCS-native x/z (bypassing
+a live ambiguous multi-object scene is harder to stage deliberately than to
+construct by hand, and `association.py` must be testable against fixtures
+with no live aircraft-layer connection. `WorldObjectCandidate` instances
+are built directly with DCS-native x/z (bypassing
 `WorldObjectCandidate.from_dict`'s lat/lon conversion, which is a thin,
 separately-verifiable wrapper around the shared `dcs_coords.wgs84_to_dcs`)
 so these tests exercise `associate()`'s pure decision logic in isolation.
@@ -124,8 +123,7 @@ def test_only_the_forward_candidate_survives_when_one_is_behind() -> None:
 
 def test_ambiguous_multi_candidate_scene_picks_nearest_tied_candidate() -> None:
     # Two same-type objects, both ahead and in range, both matching
-    # "Ural truck" equally well -- a genuinely ambiguous scene per the
-    # plan's Association design section.
+    # "Ural truck" equally well -- a genuinely ambiguous scene.
     ownship = _ownship(heading_true_deg=0.0)
     nearer = _candidate(1, "Ural-4320", x=1000.0, z=0.0)
     farther = _candidate(2, "Ural-4320", x=2000.0, z=0.0)
@@ -352,7 +350,7 @@ def test_filter_ownship_keeps_a_candidate_with_unknown_ownship_status() -> None:
 
 
 def test_filter_ownship_keeps_a_candidate_even_when_co_located_with_ownship() -> None:
-    # Proximity alone no longer matters -- a real object a few metres from
+    # Proximity alone does not matter -- a real object a few metres from
     # ownship (troop insertion/close formation) must survive as long as it
     # isn't flagged is_ownship=True.
     close_but_real = _candidate(2, "Ural-4320", x=3.0, z=-2.0, is_ownship=False)
@@ -360,9 +358,9 @@ def test_filter_ownship_keeps_a_candidate_even_when_co_located_with_ownship() ->
     assert filter_ownship([close_but_real]) == [close_but_real]
 
 
-# --- Player bubble (`todo/todo.md`, "Player bubble: 10 km, settled
-# 2026-09-28") -- `filter_player_bubble` is the computation-scope limit both
-# concrete `PerceptionSource` tiers call immediately after `filter_ownship`.
+# --- Player bubble (10 km) -- `filter_player_bubble` is the
+# computation-scope limit both concrete `PerceptionSource` tiers call
+# immediately after `filter_ownship`.
 
 
 def test_filter_player_bubble_keeps_a_candidate_just_inside_the_radius() -> None:
@@ -416,10 +414,10 @@ def test_naked_eye_range_cap_is_not_imported_from_association() -> None:
     assert "PLAYER_BUBBLE_RADIUS_M" not in dir(visibility)
 
 
-# --- `SightCone` -- `BL-B64` Stage 2, direction §7's directional
-# exemption. Candidates are built at a known *true* bearing (ownship's own
-# heading is 0 in every test below, so true == body-relative) rather than
-# by azimuth directly, matching how `association.py`'s own geometry works.
+# --- `SightCone` -- the directional player-bubble exemption. Candidates are
+# built at a known *true* bearing (ownship's own heading is 0 in every test
+# below, so true == body-relative) rather than by azimuth directly, matching
+# how `association.py`'s own geometry works.
 
 
 def test_sight_cone_is_a_true_no_op_when_none() -> None:
@@ -489,14 +487,14 @@ def test_sight_cone_azimuth_is_body_relative_to_ownship_heading() -> None:
     ]
 
 
-# --- PB-2 Stage 0a: `_type_match_score` against real DCS type/reporting-name
-# tuples (`aircraft-layer/research/2026-09-08-pb1-5-worldobjects-filter-and-
-# ambient-detection.md` Finding 6). Before the reporting-name resolution fix,
-# every one of these scored 0 against the raw `object_type` -- only the
-# Ural-truck coincidence (already covered above) scored nonzero. Direct
-# `_type_match_score` tests (private function) are used here rather than
-# routing through `associate()`, since the point is the score itself, not
-# the surrounding decision logic already covered by the tests above.
+# --- `_type_match_score` against real DCS type/reporting-name tuples
+# (`aircraft-layer/research/2026-09-08-pb1-5-worldobjects-filter-and-
+# ambient-detection.md` Finding 6). Scored against the raw `object_type`
+# alone, every one of these would be 0 -- only the Ural-truck coincidence
+# (covered above) would score nonzero. Direct `_type_match_score` tests
+# (private function) are used here rather than routing through
+# `associate()`, since the point is the score itself, not the surrounding
+# decision logic covered by the tests above.
 
 
 @pytest.mark.parametrize(
@@ -511,9 +509,8 @@ def test_sight_cone_azimuth_is_body_relative_to_ownship_heading() -> None:
 def test_type_match_score_is_nonzero_for_real_reporting_name_tuples(
     classification_raw: str, object_type: str
 ) -> None:
-    # Before the reporting-name resolution fix, raw-type-only keyword
-    # overlap scored 0 for all four of these -- see the before/after table
-    # in plans/pb2-contact-memory/implementation.md.
+    # Raw-type-only keyword overlap scores 0 for all four of these; the
+    # reporting-name resolution is what makes them match.
     assert association._type_match_score(classification_raw, object_type) > 0
 
 

@@ -1,10 +1,8 @@
-"""Tests for `belief.attack_run` -- `plans/attack-run/plan.md` Stages 3/6/7's
-pure alignment derivation (tier 1, the live look; tier 2, the degraded
-fallback with Decision 10's projection), `plans/attack-run-sortie-fixes/
-plan.md` BL-B70's cause taxonomy and §1/§2/§4/§8/§9/§10/§11 fixes, plus
-`belief.speech.render_alignment`'s word-table rendering, and the grep
-fence that keeps `Percept.relative_direction` to its two sanctioned
-readers."""
+"""Tests for `belief.attack_run` -- the pure alignment derivation (tier 1,
+the live look; tier 2, the degraded fallback with its movement
+projection), the no-look cause taxonomy and its spoken registers, plus
+`belief.speech.render_alignment`'s word-table rendering, and the grep fence
+that keeps `Percept.relative_direction` to its two sanctioned readers."""
 
 from __future__ import annotations
 
@@ -90,9 +88,8 @@ def _contact_with_relative_direction(
 
 
 def test_remembered_target_alt_m_for_a_surface_contact_reads_last_alt_m() -> None:
-    """`plans/bl-b104-ground-contacts-on-ground/plan.md` Decision 5 --
-    for a surface contact, `Contact.last_alt_m` is already the unit's own
-    real ground height (Stage 2), so this reads it directly rather than
+    """For a surface contact, `Contact.last_alt_m` is already the unit's
+    own real ground height, so this reads it directly rather than
     reconstructing from the ownship-relative channel."""
     percept = Percept(
         t_sim=0.0,
@@ -130,8 +127,8 @@ def test_remembered_target_alt_m_for_a_surface_contact_without_a_tier1_look() ->
 
 
 def test_remembered_target_alt_m_for_an_air_contact_unchanged() -> None:
-    """Decision 5: the stopgap stays for air contacts -- reconstructed
-    from the ownship-relative channel, unchanged by this plan."""
+    """Air contacts: the altitude is reconstructed from the
+    ownship-relative channel."""
     contact = _contact_with_relative_direction(
         ownship_at_observation=_ownship(alt_m=1500.0),
         relative=RelativeDirection(forward_m=1000.0, right_m=0.0, up_m=-50.0),
@@ -165,7 +162,7 @@ def _group(
     heading_deg: float | None = None,
     contact_id: str = "CONTACT_1",
 ) -> Group:
-    """A minimal `belief.groups.Group` fixture -- Stage 7/Decision 10's own
+    """A minimal `belief.groups.Group` fixture -- the projection's own
     inputs (`movement_state`/`heading_deg`), nothing else populated."""
     return Group(
         id="GROUP_1",
@@ -182,15 +179,14 @@ def _group(
 
 
 def test_belief_never_references_relative_direction_except_sanctioned_readers() -> None:
-    """`plans/attack-run/plan.md` Decision 16 item 4: no file under
-    `belief/` may mention `relative_direction`/`RelativeDirection` except
-    `percept.py` (the projection) and `attack_run.py` (the one consumer).
-    `aim_unit_direction` (`plans/bl-b67-atgm-run/plan.md` Stage 2) joins
-    the same fence, under the same two files -- it is the same ownship-
-    relative boundary's second field, not a second exception. Word-
-    boundary-aware so it does not false-positive on `body_relative_
-    direction`/`alignment_direction`, which legitimately appear
-    throughout `belief/contacts.py` and elsewhere."""
+    """No file under `belief/` may mention
+    `relative_direction`/`RelativeDirection` except `percept.py` (the
+    projection) and `attack_run.py` (the one consumer).
+    `aim_unit_direction` joins the same fence, under the same two files --
+    it is the same ownship-relative boundary's second field, not a second
+    exception. Word-boundary-aware so it does not false-positive on
+    `body_relative_direction`/`alignment_direction`, which legitimately
+    appear throughout `belief/contacts.py` and elsewhere."""
     belief_dir = pathlib.Path(inspect.getfile(attack_run_module)).parent
     assert belief_dir.name == "belief"
 
@@ -215,20 +211,19 @@ def test_belief_never_references_relative_direction_except_sanctioned_readers() 
 
 
 def test_decide_falls_through_to_tier_2_when_the_contact_has_no_percept() -> None:
-    """Stage 6: `Contact.position` always exists (founding requires it),
-    so there is no longer a "nothing to guide on" silence once a target is
-    selected -- `decide` falls straight to tier 2. Elevation is the one
-    thing genuinely absent here (`contact.last_percept.relative_direction`
-    is `None`, so no tier-1 look has ever supplied a remembered height,
-    Decision 4 REVISED's fail-open case): the contact sits dead ahead at
-    the founding bearing/range (0 deg, 1000 m), so tier 2's azimuth is
-    "lined up" and the elevation axis never fires at all.
+    """`Contact.position` always exists (founding requires it), so there is
+    no "nothing to guide on" silence once a target is selected -- `decide`
+    falls straight to tier 2. Elevation is the one thing genuinely absent
+    here (`contact.last_percept.relative_direction` is `None`, so no
+    tier-1 look has ever supplied a remembered height, the fail-open
+    case): the contact sits dead ahead at the founding bearing/range
+    (0 deg, 1000 m), so tier 2's azimuth is "lined up" and the elevation
+    axis never fires at all.
 
-    **No qualifier** -- `BL-B70`'s cause taxonomy (`plans/
-    attack-run-sortie-fixes/plan.md` §8): this contact carries no live LOS
-    verdict at all (`live_los_clear` defaults `None`), which is the
-    `"unknown"` cause, fail-open, no qualifier -- not `", obstructed"`,
-    which now fires only on a fresh `live_los_clear is False`."""
+    **No qualifier** -- this contact carries no live LOS verdict at all
+    (`live_los_clear` defaults `None`), which is the `"unknown"` cause,
+    fail-open, no qualifier -- not `", obstructed"`, which fires only on a
+    fresh `live_los_clear is False`."""
     contact = Contact.from_percept(
         "CONTACT_1",
         Percept(
@@ -254,9 +249,9 @@ def test_decide_falls_through_to_tier_2_when_the_contact_has_no_percept() -> Non
 def test_decide_falls_through_to_tier_2_once_the_relative_observation_goes_stale() -> (
     None
 ):
-    """Stage 6/Decision 4 REVISED's memory mechanism, pinned numerically:
-    the first (tier-1) call sees the target 300 m *below* ownship
-    (`up_m=-300.0`) and must remember that reconstructed altitude
+    """The remembered-height mechanism, pinned numerically: the first
+    (tier-1) call sees the target 300 m *below* ownship (`up_m=-300.0`)
+    and must remember that reconstructed altitude
     (`ownship_at_observation.alt_m + up_m` = 500 - 300 = 200) rather than
     falling back to `ownship.alt_m` once sight is lost. If tier 2 wrongly
     used `ownship.alt_m` as the target's altitude, the elevation axis
@@ -275,12 +270,11 @@ def test_decide_falls_through_to_tier_2_once_the_relative_observation_goes_stale
     assert state.last_known_target_alt_m == pytest.approx(200.0)
 
     # A fresh, genuine DCS LOS block, so the tier-1 -> tier-2 edge below
-    # has a distinguishing cause (`plans/attack-run-los/plan.md` F2/
-    # Decision 2: this is the losing-sight edge, not a steady tick, so it
-    # speaks `"Behind the ridge, ..."` once rather than the ordinary
-    # qualified phrase -- see `test_decide_tier_transition_speaks_the_
-    # qualifier_without_flipping_direction`'s own fuller account of this
-    # edge). The memory this test actually cares about (tier 2's
+    # has a distinguishing cause (this is the losing-sight edge, not a
+    # steady tick, so it speaks `"Behind the ridge, ..."` once rather than
+    # the ordinary qualified phrase -- see `test_decide_tier_transition_
+    # speaks_the_qualifier_without_flipping_direction`'s own fuller account
+    # of this edge). The memory this test actually cares about (tier 2's
     # elevation reading the *remembered* altitude, not `ownship.alt_m`)
     # is still visible in the elevation word, `"a little lower,"` common
     # to both sentence shapes.
@@ -332,10 +326,10 @@ def test_decide_outside_the_sector_speaks_the_clock_hour() -> None:
 
 
 def test_decide_re_rotates_against_current_heading_not_the_observed_one() -> None:
-    """Decision 16's own pinned case: the same `RelativeDirection` against
-    two headings 9 degrees apart must yield azimuths 9 degrees apart --
-    the carried offset is re-derived against *current* attitude, never
-    frozen at the observing poll's own heading."""
+    """The same `RelativeDirection` against two headings 9 degrees apart
+    must yield azimuths 9 degrees apart -- the carried offset is
+    re-derived against *current* attitude, never frozen at the observing
+    poll's own heading."""
     relative = RelativeDirection(forward_m=1000.0, right_m=50.0, up_m=0.0)
     observed_ownship = _ownship(heading_true_deg=0.0)
     contact = _contact_with_relative_direction(
@@ -373,9 +367,9 @@ def test_decide_re_rotates_against_current_heading_not_the_observed_one() -> Non
 
 def test_decide_oblique_heading_and_banked_ownship_does_not_mix_axes() -> None:
     """The bank-stabilisation claim is a trig no-regression claim and
-    axis-aligned angles cannot prove it (plan Stage 3) -- a heavily banked
-    *current* ownship attitude must not change the result, since `decide`
-    goes through `geometry.alignment_direction`, which never reads bank."""
+    axis-aligned angles cannot prove it -- a heavily banked *current*
+    ownship attitude must not change the result, since `decide` goes
+    through `geometry.alignment_direction`, which never reads bank."""
     relative = RelativeDirection(forward_m=1200.0, right_m=300.0, up_m=-150.0)
     contact = _contact_with_relative_direction(
         ownship_at_observation=_ownship(heading_true_deg=37.0, pitch_deg=-8.0),
@@ -400,13 +394,12 @@ def test_decide_oblique_heading_and_banked_ownship_does_not_mix_axes() -> None:
 
 
 def test_decide_vertical_false_drops_the_elevation_word() -> None:
-    """`[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md` Stage 1: `vertical=
-    False` is a flagged departure scoped to the ATGM run -- the same
-    geometry that speaks an azimuth-plus-elevation conjunction with
-    `vertical=True` (the default) speaks the azimuth word alone with it
-    `False`. Both axes are clearly off their own gate here (azimuth
-    ~11.3 deg > 5.0, elevation ~-11.3 deg beyond the 10.0 deg gate) so
-    the comparison is unambiguous."""
+    """`[[BL-B67]]`: `vertical=False` is a flagged departure scoped to the
+    ATGM run -- the same geometry that speaks an azimuth-plus-elevation
+    conjunction with `vertical=True` (the default) speaks the azimuth word
+    alone with it `False`. Both axes are clearly off their own gate here
+    (azimuth ~11.3 deg > 5.0, elevation ~-11.3 deg beyond the 10.0 deg
+    gate) so the comparison is unambiguous."""
     relative = RelativeDirection(forward_m=1000.0, right_m=200.0, up_m=-200.0)
     contact = _contact_with_relative_direction(
         ownship_at_observation=_ownship(), relative=relative
@@ -450,10 +443,9 @@ def test_decide_vertical_false_still_speaks_lined_up() -> None:
 
 
 def test_decide_change_driven_cadence_resuppresses_unchanged_errors() -> None:
-    """`plans/attack-run-sortie-fixes/plan.md` BL-B70 §1: emit if and only
-    if the rendered text differs from the last *spoken* one -- text
-    equality is a veto, the angular change-driven clause (`ATTACK_RUN_
-    CHANGE_THRESHOLD_DEG`, since removed) is gone entirely."""
+    """Emit if and only if the rendered text differs from the last *spoken*
+    one -- text equality is a veto; there is no angular change-driven
+    clause."""
     # 20 degrees right -- outside the sector, "two" o'clock-ish register.
     contact = _contact_with_relative_direction(
         ownship_at_observation=_ownship(),
@@ -504,9 +496,9 @@ def test_seen_world_direction_elevation_from_up_m() -> None:
 
 
 def test_seen_world_direction_raises_elevation_by_the_height_offset() -> None:
-    """Plan Decision 6 (pilot, 2026-10-22): the reported position is
-    ground-level, so the aim point is raised toward the hull centre by
-    the angle `SEEN_AIM_HEIGHT_OFFSET_M` subtends at the look's range."""
+    """The reported position is ground-level (pilot's rule), so the aim
+    point is raised toward the hull centre by the angle
+    `SEEN_AIM_HEIGHT_OFFSET_M` subtends at the look's range."""
     contact = _contact_with_relative_direction(
         ownship_at_observation=_ownship(),
         relative=RelativeDirection(forward_m=2000.0, right_m=0.0, up_m=0.0),
@@ -530,10 +522,10 @@ def test_seen_world_direction_carries_the_look_time() -> None:
 
 
 def test_seen_world_direction_single_unit_prefers_aim_unit_direction() -> None:
-    """`[[BL-B67]]` Stage 2, "Single unit, never a cluster": `single_unit=
-    True` reads `percept.aim_unit_direction` over `percept.relative_
-    direction` when both are set -- here they point in different
-    directions, so the choice is unambiguous."""
+    """`[[BL-B67]]`, "single unit, never a cluster": `single_unit=True`
+    reads `percept.aim_unit_direction` over `percept.relative_direction`
+    when both are set -- here they point in different directions, so the
+    choice is unambiguous."""
     percept = Percept(
         t_sim=0.0,
         source="naked_eye_visual_filtered",
@@ -603,10 +595,10 @@ def test_seen_world_direction_none_without_any_percept() -> None:
 
 
 def test_seen_world_direction_unaffected_by_re_rotation_current_heading() -> None:
-    """Unlike `_tier1_alignment` (Decision 16's own pinned case), the seen
-    direction does not change with the *current* ownship heading -- it is
-    fixed at the look's own observing attitude, since it carries no
-    attitude re-rotation at all (`_seen_world_offset`'s own docstring)."""
+    """Unlike `_tier1_alignment`, the seen direction does not change with
+    the *current* ownship heading -- it is fixed at the look's own
+    observing attitude, since it carries no attitude re-rotation at all
+    (`_seen_world_offset`'s own docstring)."""
     relative = RelativeDirection(forward_m=1000.0, right_m=50.0, up_m=0.0)
     contact = _contact_with_relative_direction(
         ownship_at_observation=_ownship(heading_true_deg=0.0), relative=relative
@@ -636,26 +628,25 @@ def test_decide_tier_transition_speaks_the_qualifier_without_flipping_direction(
     azimuth error is unaffected because tier 2's world-anchored position
     is set to agree with tier 1's relative observation here.
 
-    **`plans/attack-run-sortie-fixes/plan.md` BL-B70 §8: the qualifier is
-    cause-keyed, not tier-keyed.** `contact.live_los_clear` is set `False`
-    with a fresh `last_seen_sim` (within `ATTACK_TARGET_LOS_MAX_AGE_S`)
-    specifically so the tier-2 ticks below have the `"obstructed"` cause
-    -- without that, the qualifier would not appear at all (a contact
-    with no live LOS verdict is the `"unknown"` cause, fail-open, see
+    **The qualifier is cause-keyed, not tier-keyed.**
+    `contact.live_los_clear` is set `False` with a fresh `last_seen_sim`
+    (within `ATTACK_TARGET_LOS_MAX_AGE_S`) specifically so the tier-2
+    ticks below have the `"obstructed"` cause -- without that, the
+    qualifier would not appear at all (a contact with no live LOS verdict
+    is the `"unknown"` cause, fail-open, see
     `test_decide_falls_through_to_tier_2_when_the_contact_has_no_percept`).
 
-    **Revised for `plans/attack-run-los/plan.md` F2/Decision 2.** The
-    tier-1 -> tier-2 edge with a fresh `"obstructed"` cause is now the
-    losing-sight register's own `"Behind the ridge, ..."` line (once),
-    not an ordinary qualified phrase -- the qualified phrase still
-    appears, one tick later, because that sentence's text differs from
-    the transition line's, so `_should_emit`'s text-equality veto treats
-    it as a fresh utterance (the same "one extra utterance after a
-    transition" behaviour `test_decide_losing_and_regaining_sight_keys_
-    on_resolvability_not_masking` already has for the `"too_far"` case).
-    Regaining sight (tier 2 -> tier 1 again) now speaks `"Eyes on, ..."`
-    rather than the bare phrase, since F2 redefines the register on
-    `tier`, not on `cause == "too_far"`."""
+    The tier-1 -> tier-2 edge with a fresh `"obstructed"` cause is the
+    losing-sight register's own `"Behind the ridge, ..."` line (once), not
+    an ordinary qualified phrase -- the qualified phrase still appears,
+    one tick later, because that sentence's text differs from the
+    transition line's, so `_should_emit`'s text-equality veto treats it as
+    a fresh utterance (the same "one extra utterance after a transition"
+    behaviour `test_decide_losing_and_regaining_sight_keys_on_
+    resolvability_not_masking` has for the `"too_far"` case). Regaining
+    sight (tier 2 -> tier 1 again) speaks `"Eyes on, ..."` rather than the
+    bare phrase, since the register keys on `tier`, not on
+    `cause == "too_far"`."""
     relative = RelativeDirection(forward_m=1000.0, right_m=100.0, up_m=0.0)
     contact = _contact_with_relative_direction(
         ownship_at_observation=_ownship(), relative=relative, t_sim=0.0
@@ -692,9 +683,9 @@ def test_decide_tier_transition_speaks_the_qualifier_without_flipping_direction(
         ownship=_ownship(),
         contact=contact,
     )
-    # F2/Decision 2: the losing-sight edge with a fresh `"obstructed"`
-    # cause speaks the terrain-blocked line, once -- not the ordinary
-    # qualified phrase (that comes one tick later, below).
+    # The losing-sight edge with a fresh `"obstructed"` cause speaks the
+    # terrain-blocked line, once -- not the ordinary qualified phrase (that
+    # comes one tick later, below).
     assert speech2 is not None
     assert speech2.text == "Behind the ridge, right."
     assert state.last_spoken_tier == 2
@@ -756,28 +747,25 @@ def test_decide_tier_transition_speaks_the_qualifier_without_flipping_direction(
 
 
 def test_decide_lined_up_tier_transition_speaks_once_each_way() -> None:
-    """The user's own words (2026-10-14, second direction pass):
-    `"lined up, obstructed"` composes exactly like the directional words,
-    spoken once on entering it and once on leaving it -- `"lined up"` and
-    `"lined up, obstructed"` are each spoken exactly once, never repeated
-    while the state holds, mirroring tier 1's own `"Lined up."`-then-
-    silence (§4).
+    """User's rule: `"lined up, obstructed"` composes exactly like the
+    directional words, spoken once on entering it and once on leaving it
+    -- `"lined up"` and `"lined up, obstructed"` are each spoken exactly
+    once, never repeated while the state holds, mirroring tier 1's own
+    `"Lined up."`-then-silence.
 
     **`contact.live_los_clear = False` + fresh `last_seen_sim`, same
-    reasoning as the directional test above** -- BL-B70 §8 makes the
-    qualifier cause-keyed, so without a genuine fresh DCS LOS block the
-    tier-2 tick below would be the `"unknown"` cause (no qualifier, and
-    `"Lined up."` both tiers, which is `test_decide_lined_up_
-    tier2_unknown_cause_collapses_the_transition`'s own, deliberately
-    different, point).
+    reasoning as the directional test above** -- the qualifier is
+    cause-keyed, so without a genuine fresh DCS LOS block the tier-2 tick
+    below would be the `"unknown"` cause (no qualifier, and `"Lined up."`
+    both tiers, which is `test_decide_lined_up_tier2_unknown_cause_
+    collapses_the_transition`'s own, deliberately different, point).
 
-    **Revised for `plans/attack-run-los/plan.md` F2/Decision 2** -- same
-    revision as `test_decide_tier_transition_speaks_the_qualifier_
-    without_flipping_direction`'s own docstring: the tier-1 -> tier-2
-    edge with a fresh `"obstructed"` cause speaks `"Behind the ridge,
-    ..."` once, the ordinary qualified phrase follows one tick later
-    (its text differs from the transition line), and regaining sight
-    speaks `"Eyes on, ..."`."""
+    Same as `test_decide_tier_transition_speaks_the_qualifier_without_
+    flipping_direction`: the tier-1 -> tier-2 edge with a fresh
+    `"obstructed"` cause speaks `"Behind the ridge, ..."` once, the
+    ordinary qualified phrase follows one tick later (its text differs
+    from the transition line), and regaining sight speaks
+    `"Eyes on, ..."`."""
     relative = RelativeDirection(forward_m=1000.0, right_m=0.0, up_m=0.0)
     contact = _contact_with_relative_direction(
         ownship_at_observation=_ownship(), relative=relative, t_sim=0.0
@@ -871,19 +859,18 @@ def test_decide_lined_up_tier_transition_speaks_once_each_way() -> None:
 
 
 def test_decide_lined_up_tier2_unknown_cause_collapses_the_transition() -> None:
-    """The plan's own flagged Risk (`plans/attack-run-sortie-fixes/
-    plan.md` BL-B70, "UNKNOWN speaks tier-2 guidance with no qualifier at
+    """A known limit ("UNKNOWN speaks tier-2 guidance with no qualifier at
     all. Honest... but the pilot cannot distinguish it from a live
     look."), pinned as a structural property rather than left implicit:
     when tier 1 goes stale with **no** live LOS verdict at all (the
-    `"unknown"` cause -- the ordinary case for a contact `BL-B71`'s optic
-    ladder has not reached for yet), both tiers render the identical bare
+    `"unknown"` cause -- the ordinary case for a contact the optic ladder
+    has not reached for yet), both tiers render the identical bare
     `"Lined up."`, so `_should_emit`'s text-equality veto suppresses the
-    tier-1 -> tier-2 transition entirely. This is the accepted
-    consequence of making the qualifier cause-keyed (§8) rather than
-    tier-keyed -- contrast with `test_decide_lined_up_tier_transition_
-    speaks_once_each_way` immediately above, where a genuine fresh
-    `"obstructed"` cause *does* re-speak."""
+    tier-1 -> tier-2 transition entirely. This is the accepted consequence
+    of making the qualifier cause-keyed rather than tier-keyed -- contrast
+    with `test_decide_lined_up_tier_transition_speaks_once_each_way`
+    immediately above, where a genuine fresh `"obstructed"` cause *does*
+    re-speak."""
     relative = RelativeDirection(forward_m=1000.0, right_m=0.0, up_m=0.0)
     contact = _contact_with_relative_direction(
         ownship_at_observation=_ownship(), relative=relative, t_sim=0.0
@@ -972,12 +959,11 @@ def test_no_look_cause_masked_behind_the_cockpit_mask() -> None:
 def test_no_look_cause_station_selects_which_mask_applies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B123]]` -- `station` (default `STATION_CO_PILOT`, a true
-    no-op) reaches `COCKPIT_MASKS[station]`. A permissive synthetic mask
-    swapped in for `STATION_PILOT` turns the same dead-astern geometry
-    the test above pins as `"masked"` under the default into a live
-    look -- the selection happens, not merely that some mask is
-    consulted."""
+    """`station` (default `STATION_CO_PILOT`, a true no-op) reaches
+    `COCKPIT_MASKS[station]`. A permissive synthetic mask swapped in for
+    `STATION_PILOT` turns the same dead-astern geometry the test above
+    pins as `"masked"` under the default into a live look -- the selection
+    happens, not merely that some mask is consulted."""
     import belief.attack_run as attack_run_module
     from perception.cockpit_mask import STATION_PILOT, OcclusionMask
 
@@ -1020,11 +1006,10 @@ def test_no_look_cause_obstructed_only_on_a_fresh_false_verdict() -> None:
 
 
 def test_no_look_cause_too_far_beyond_naked_eye_presence_range() -> None:
-    """§5/§6: beyond the naked eye's own presence threshold for this
-    object's profile (`UNAIDED_OPTIC`, `BL-B71`'s ladder out of scope),
-    the cause is `"too_far"` -- checked after masking but *before* LOS,
-    matching `check_visibility`'s own gate order (range/size is gate 3,
-    terrain LOS is gate 4)."""
+    """Beyond the naked eye's own presence threshold for this object's
+    profile (`UNAIDED_OPTIC`), the cause is `"too_far"` -- checked after
+    masking but *before* LOS, matching `check_visibility`'s own gate order
+    (range/size is gate 3, terrain LOS is gate 4)."""
     near = _contact_at(bearing_deg=0.0, range_m=1000.0)
     assert _no_look_cause(_ownship(), near, now_sim=0.0) == "unknown"
 
@@ -1033,14 +1018,12 @@ def test_no_look_cause_too_far_beyond_naked_eye_presence_range() -> None:
 
 
 def test_no_look_cause_too_far_wins_over_a_fresh_obstructed_verdict() -> None:
-    """The reviewer's own mutation proof (`plans/attack-run-sortie-fixes/
-    review.md`): a contact that is simultaneously (fresh
-    `live_los_clear=False`, beyond the naked eye's presence range) must
-    report `"too_far"`, not `"obstructed"` -- `check_visibility` itself
-    would have rejected it on range (gate 3) before ever reaching terrain
-    LOS (gate 4), so `"obstructed"` would be a misattribution. Before the
-    fix this asserted `"obstructed"` and passed; swapping the two checks
-    in `_no_look_cause` back to the wrong order makes this fail."""
+    """A contact that is simultaneously (fresh `live_los_clear=False`,
+    beyond the naked eye's presence range) must report `"too_far"`, not
+    `"obstructed"` -- `check_visibility` itself would have rejected it on
+    range (gate 3) before ever reaching terrain LOS (gate 4), so
+    `"obstructed"` would be a misattribution. Mutation: swapping the two
+    checks in `_no_look_cause` makes this fail."""
     far = _contact_at(bearing_deg=0.0, range_m=2000.0)
     far.live_los_clear = False
     far.last_seen_sim = 0.0
@@ -1087,27 +1070,22 @@ def test_decide_masked_tick_never_moves_the_cadence_or_unresolved_baseline() -> 
 
 
 def test_decide_losing_and_regaining_sight_keys_on_resolvability_not_masking() -> None:
-    """`docs/acceptance/2026-10-15-attack-run-sortie-feedback.md` §10/§11
-    (direction §11, the user's own words: *"losing sight is expected in a
-    break after a gun/rocket run... the important question is whether
-    Petrovich sees the target when we turn to see what is happening"*):
-    a break that masks the target between two `"too_far"` ticks must not
-    re-announce the loss, and must not announce "eyes on" just because
-    the target came back from behind the mask -- only the resolvable ->
-    unresolvable edge (and back) does that, never a masked tick in
-    between.
+    """User's rule: *"losing sight is expected in a break after a
+    gun/rocket run... the important question is whether Petrovich sees the
+    target when we turn to see what is happening"*: a break that masks the
+    target between two `"too_far"` ticks must not re-announce the loss,
+    and must not announce "eyes on" just because the target came back from
+    behind the mask -- only the resolvable -> unresolvable edge (and back)
+    does that, never a masked tick in between.
 
-    **Revised for `plans/attack-run-los/plan.md` F2.** The register now
-    keys on `tier`, not `cause == "too_far"` -- "regaining sight"
-    requires a genuine tier-1 look, not merely the target coming back
-    within naked-eye presence range while still carrying no relative-
+    The register keys on `tier`, not `cause == "too_far"` -- "regaining
+    sight" requires a genuine tier-1 look, not merely the target coming
+    back within naked-eye presence range while still carrying no relative-
     direction percept at all (`_contact_at`'s own docstring: it is built
     to force tier 2 regardless of range). The masked-break portion below
     (losing sight once, no re-announcement across a break or while still
-    too far) never reaches tier 1 and is unaffected by that redefinition;
-    only the final "regain" step is changed here to use a genuine look
-    -- this is the exact mechanism that used to wrongly fire "eyes on"
-    from range alone, which F2 fixes."""
+    too far) never reaches tier 1; the final "regain" step uses a genuine
+    look -- "eyes on" from range alone would be wrong."""
     contact = _contact_at(bearing_deg=0.0, range_m=2000.0)  # too far
     state = AttackRunState()
 
@@ -1164,11 +1142,10 @@ def test_decide_losing_and_regaining_sight_keys_on_resolvability_not_masking() -
 
 
 def test_decide_losing_sight_where_suppressed_when_it_restates_the_clock_hour() -> None:
-    """Review's required fix 2 (`plans/attack-run-sortie-fixes/review.md`):
-    outside the 12 o'clock sector, `phrase` is itself a worded clock-hour
-    phrase (`"Three o'clock"`), so the `<where>` clause is suppressed
-    rather than restating the same position as a bare digit (the old,
-    defective `"Three o'clock armor 3 o'clock, last seen..."`)."""
+    """Outside the 12 o'clock sector, `phrase` is itself a worded
+    clock-hour phrase (`"Three o'clock"`), so the `<where>` clause is
+    suppressed rather than restating the same position as a bare digit
+    (never `"Three o'clock armor 3 o'clock, last seen..."`)."""
     contact = _contact_at(bearing_deg=90.0, range_m=2000.0)  # 3 o'clock, too far
     state = AttackRunState()
 
@@ -1194,20 +1171,18 @@ def test_decide_losing_sight_where_phrase_kept_in_the_qualitative_register() -> 
 
 
 def test_decide_retarget_resets_last_spoken_unresolved() -> None:
-    """§10's own co-moving-fields rule: a new target's first callout must
-    never open with `"Eyes on, ..."` or inherit a last-seen clause from
-    the previous target -- the re-point reset (security-fix review
-    finding 5) already resets the whole state to fresh, and `last_spoken_
-    unresolved` must be one of the fields that resets with it.
+    """A new target's first callout must never open with `"Eyes on, ..."`
+    or inherit a last-seen clause from the previous target -- the
+    re-point reset resets the whole state to fresh, and
+    `last_spoken_unresolved` must be one of the fields that resets with
+    it.
 
-    **Revised for `plans/attack-run-los/plan.md` F2.** `contact_b` must
-    carry a genuine tier-1 look, not merely be "within range" with no
-    percept at all (`_contact_at`'s own docstring: it forces tier 2
-    regardless of range) -- under F2's `tier`-keyed redefinition, a
-    tier-2-only contact is *never* "resolved," so a within-range-but-
+    `contact_b` must carry a genuine tier-1 look, not merely be "within
+    range" with no percept at all (`_contact_at`'s own docstring: it
+    forces tier 2 regardless of range) -- under the `tier`-keyed register,
+    a tier-2-only contact is *never* "resolved," so a within-range-but-
     tier-2 `contact_b` would read `last_spoken_unresolved is True`
-    regardless of the reset, which this test's old form did not
-    distinguish from a reset defect."""
+    regardless of the reset, which would not distinguish a reset defect."""
     contact_a = _contact_at(bearing_deg=0.0, range_m=2000.0)  # too far
     state = AttackRunState()
     state, speech_a = decide(state, now_sim=0.0, ownship=_ownship(), contact=contact_a)
@@ -1281,7 +1256,7 @@ def test_decide_does_not_re_announce_twelve_oclock_while_steady_in_the_sector() 
 
 
 def test_tier2_projects_a_moving_target_forward_but_holds_a_stopped_one() -> None:
-    """Decision 10/Stage 7: projection is a tier-2-only concern, gated on
+    """Projection is a tier-2-only concern, gated on
     `contact.motion.state == "moving"`, direction from `Group.heading_deg`.
     `contact.motion is None` ("never observed for movement") must be
     treated exactly like `"stopped"` -- held, never projected, never
@@ -1329,10 +1304,10 @@ def test_tier2_projects_a_moving_target_forward_but_holds_a_stopped_one() -> Non
 
 
 def test_tier2_azimuth_never_speaks_tier_1s_fine_grained_words() -> None:
-    """Decision 17 REVISED: `TIER2_AZIMUTH_WORD_TABLE` has one row, at the
-    same gate tier 1's own last row uses, with bare direction words --
-    `"come right"`/`"a bit right"` are structurally unreachable through
-    it, not merely withheld by a rule."""
+    """`TIER2_AZIMUTH_WORD_TABLE` has one row, at the same gate tier 1's
+    own last row uses, with bare direction words -- `"come right"`/
+    `"a bit right"` are structurally unreachable through it, not merely
+    withheld by a rule."""
     for threshold_deg, positive, negative in TIER2_AZIMUTH_WORD_TABLE:
         assert threshold_deg == ATTACK_RUN_LINED_UP_AZIMUTH_DEG
         assert positive == "right"
@@ -1355,14 +1330,12 @@ def test_tier2_azimuth_never_speaks_tier_1s_fine_grained_words() -> None:
 
 # -- decide(): mid-run reselection resets the per-contact state --------
 #
-# BL-14 security-fix review, finding 5 (`plans/attack-run/review.md`): the
-# security fix made mid-run reselection a sanctioned re-point (confirmed
-# standing, user direction 2026-10-14) rather than a refusal, which means
-# `decide` can be called with a state carried forward from the *previous*
-# target. Every field on `AttackRunState` describes that previous target's
-# last look -- these tests call `decide` directly, not through `drain_
-# attack_run`, per the review's own note that the wrapper's occupancy gate
-# can mask the exact tick a staleness bug would show.
+# Mid-run reselection is a sanctioned re-point (user's rule) rather than a
+# refusal, which means `decide` can be called with a state carried forward
+# from the *previous* target. Every field on `AttackRunState` describes
+# that previous target's last look -- these tests call `decide` directly,
+# not through `drain_attack_run`, since the wrapper's occupancy gate can
+# mask the exact tick a staleness bug would show.
 
 
 def test_decide_does_not_derive_the_new_targets_elevation_from_the_old_targets_altitude() -> (
@@ -1466,17 +1439,11 @@ def test_decide_speaks_the_first_callout_about_a_retargeted_contact_even_if_the_
     assert new_state.last_spoken_tier == 1
 
 
-# The pre-BL-B70 version of this module had a mechanical test here
-# (`test_last_spoken_tier_cannot_silently_carry_a_wrong_value_across_a_
-# retarget`) asserting that a tier-1 render and a tier-2 render of the
-# same angle can never collide as strings -- true when `render_alignment`
-# unconditionally appended tier 2's `", obstructed"` qualifier. BL-B70 §8
-# makes the qualifier cause-keyed instead, so the two registers *can* now
-# collide (the `"unknown"`-cause, no-qualifier case) -- the property is
-# gone, not merely re-pinned, and `test_decide_lined_up_tier2_unknown_
-# cause_collapses_the_transition` above documents the replacement fact:
-# `last_spoken_tier` can go stale in that case, harmlessly, because
-# nothing emits when it does.
+# A tier-1 render and a tier-2 render of the same angle *can* collide as
+# strings (the `"unknown"`-cause, no-qualifier case), since the qualifier
+# is cause-keyed -- `test_decide_lined_up_tier2_unknown_cause_collapses_
+# the_transition` above documents the consequence: `last_spoken_tier` can
+# go stale in that case, harmlessly, because nothing emits when it does.
 
 
 # -- render_alignment: the register switch and the two-gate evaluation ---
@@ -1534,7 +1501,7 @@ def test_render_alignment_elevation_combines_with_azimuth_when_both_fire() -> No
 
 def test_render_alignment_elevation_only_fires_without_azimuth_word() -> None:
     # Inside the azimuth band but outside the elevation gate -- the
-    # conjunction (Decision 9) means this is not yet "lined up".
+    # conjunction means this is not yet "lined up".
     speech = render_alignment(
         0.0,
         -15.0,
@@ -1555,9 +1522,8 @@ def test_render_alignment_both_gates_satisfied_is_lined_up() -> None:
 
 
 def test_render_alignment_qualifier_appends_outside_the_sector() -> None:
-    """`plans/attack-run-sortie-fixes/plan.md` BL-B70 §8: `qualifier` is
-    caller-supplied, not tier-driven -- `render_alignment` itself no
-    longer knows about tiers at all."""
+    """`qualifier` is caller-supplied, not tier-driven -- `render_alignment`
+    itself knows nothing about tiers."""
     speech = render_alignment(
         90.0,
         0.0,
@@ -1614,9 +1580,8 @@ def test_render_alignment_qualifier_combines_with_both_axes() -> None:
 
 
 def test_render_alignment_lined_up_speaks_the_qualifier_too() -> None:
-    """The user's own words (2026-10-14, second direction pass):
-    `"lined up, obstructed"` composes exactly like the directional words
-    -- no silence, no alternative phrasing."""
+    """User's rule: `"lined up, obstructed"` composes exactly like the
+    directional words -- no silence, no alternative phrasing."""
     speech = render_alignment(
         1.0,
         1.0,
@@ -1630,9 +1595,8 @@ def test_render_alignment_lined_up_speaks_the_qualifier_too() -> None:
 def test_render_alignment_announce_twelve_prefixes_without_capitalizing_the_rest() -> (
     None
 ):
-    """`plans/attack-run-sortie-fixes/plan.md` BL-B70 §4: `"Twelve
-    o'clock, come left."`, not two sentences, and the guidance clause
-    stays lowercase after the prefix's own comma."""
+    """`"Twelve o'clock, come left."`, not two sentences, and the guidance
+    clause stays lowercase after the prefix's own comma."""
     speech = render_alignment(
         -10.0,
         0.0,
@@ -1644,12 +1608,12 @@ def test_render_alignment_announce_twelve_prefixes_without_capitalizing_the_rest
 
 
 def test_both_axes_share_one_table_lookup_helper() -> None:
-    """Decision 11 REVISED, rule 3's own test: nothing in the renderer may
-    branch on "the vertical axis is coarse" -- both axes must go through
-    the same helper. Checked by constructing a one-row elevation table
-    with the same shape as the azimuth table and confirming it is read
-    the same way (a smaller threshold fires a different phrase, exactly
-    like azimuth's second row does)."""
+    """Nothing in the renderer may branch on "the vertical axis is
+    coarse" -- both axes must go through the same helper. Checked by
+    constructing a one-row elevation table with the same shape as the
+    azimuth table and confirming it is read the same way (a smaller
+    threshold fires a different phrase, exactly like azimuth's second row
+    does)."""
     finer_elevation_table = (
         (ATTACK_RUN_ELEVATION_GATE_DEG, "higher", "a little lower"),
         (2.0, "a touch higher", "a touch lower"),
@@ -1667,14 +1631,14 @@ def test_both_axes_share_one_table_lookup_helper() -> None:
 
 
 def test_the_two_constants_are_unchanged_assumptions() -> None:
-    """`ATTACK_RUN_CHANGE_THRESHOLD_DEG` is removed entirely by BL-B70 §1
-    (F1: no threshold could fix a comparison finer-grained than the
-    vocabulary it guards) -- the other two assumptions stand."""
+    """There is no change threshold (no threshold could fix a comparison
+    finer-grained than the vocabulary it guards) -- the other two
+    assumptions stand."""
     assert ATTACK_RUN_LINED_UP_AZIMUTH_DEG == 5.0
     assert ATTACK_RUN_ELEVATION_GATE_DEG == 10.0
 
 
-# -- `BL-B71`: `AttackRunState.requested_optic` --------------------------
+# -- `AttackRunState.requested_optic` --------------------------------------
 
 # Presence thresholds for "OP_ARMORED" (`_contact_at`'s own default
 # classification), from the same `tier_ranges` formula the module itself
@@ -1784,11 +1748,10 @@ class TestRequestedOptic:
     def test_guidance_floor_raises_the_request_even_for_a_near_target(
         self,
     ) -> None:
-        """`[[BL-B67]]` Stage 3 settles Stage 1/2's own flagged deferral:
-        `guidance_floor=SIGHT_WIDE_OPTIC` must request at least sight
-        tier even for a target well within naked-eye range, where the
-        default floor (`UNAIDED_OPTIC`) would otherwise request the
-        naked eye -- `guidance_request_for`'s own "never hold a request
+        """`[[BL-B67]]`: `guidance_floor=SIGHT_WIDE_OPTIC` must request at
+        least sight tier even for a target well within naked-eye range,
+        where the default floor (`UNAIDED_OPTIC`) would otherwise request
+        the naked eye -- `guidance_request_for`'s own "never hold a request
         below the current floor" clause, exercised through `decide`."""
         near = _contact_at(bearing_deg=0.0, range_m=1000.0)
         state, _speech = decide(
@@ -1818,9 +1781,8 @@ class TestRequestedOptic:
         assert with_default.requested_optic is explicit.requested_optic
 
 
-# -- `BL-B71` review's required fix: `_no_look_cause` must test range   -
-# -- against the optic that actually resolved the look, not a fixed    -
-# -- `UNAIDED_OPTIC` --------------------------------------------------- -
+# -- `_no_look_cause` must test range against the optic that actually    -
+# -- resolved the look, not a fixed `UNAIDED_OPTIC` ----------------------
 
 
 def test_no_look_cause_optic_param_lowers_the_too_far_threshold() -> None:
@@ -1842,24 +1804,23 @@ def test_no_look_cause_optic_param_lowers_the_too_far_threshold() -> None:
 def test_decide_with_granted_binoculars_resolves_tier_1_instead_of_losing_sight() -> (
     None
 ):
-    """The review's required fix, exercised through the full `decide()`
-    path with a contact `_contact_at` cannot build (it is deliberately
-    tier-2-only): a **fresh tier-1 percept** -- `relative_direction` set,
-    so `_tier1_alignment` resolves -- at a range beyond the naked eye's
-    own presence threshold but within the granted binoculars'. This is
-    the steady-state case `BL-B71`'s optic ladder exists to cover: once
-    the ladder grants binoculars, a live look through them must speak
-    the ordinary alignment, not misattribute `"too_far"` (tested against
-    the wrong, narrower optic) and announce "last I saw ..." about a
-    target Petrovich is actively tracking.
+    """Exercised through the full `decide()` path with a contact
+    `_contact_at` cannot build (it is deliberately tier-2-only): a
+    **fresh tier-1 percept** -- `relative_direction` set, so
+    `_tier1_alignment` resolves -- at a range beyond the naked eye's own
+    presence threshold but within the granted binoculars'. This is the
+    steady-state case the optic ladder exists to cover: once the ladder
+    grants binoculars, a live look through them must speak the ordinary
+    alignment, not misattribute `"too_far"` (tested against the wrong,
+    narrower optic) and announce "last I saw ..." about a target
+    Petrovich is actively tracking.
 
-    Confirmed to fail for the stated reason before the fix (manual
-    counterfactual, not asserted here): reverting `_no_look_cause`'s
-    `optic` parameter to a hardcoded `UNAIDED_OPTIC` makes this test fail
-    with `speech.text` carrying the `render_attack_run_lost_sight`
-    "last I saw ..." phrasing instead of "Lined up.", because `cause`
-    reads `"too_far"` against the naked eye's own (narrower) threshold
-    even though tier 1 has a fresh, live look."""
+    Mutation (manual, not asserted here): hardcoding `_no_look_cause`'s
+    `optic` parameter to `UNAIDED_OPTIC` makes this test fail with
+    `speech.text` carrying the `render_attack_run_lost_sight` "last I saw
+    ..." phrasing instead of "Lined up.", because `cause` reads
+    `"too_far"` against the naked eye's own (narrower) threshold even
+    though tier 1 has a fresh, live look."""
     range_m_value = _ARMORED_UNAIDED_M + 1.0  # beyond naked eye, inside binoculars
     assert range_m_value < _ARMORED_BINOCULAR_M
     contact = Contact.from_percept(
@@ -1896,21 +1857,21 @@ def test_decide_with_granted_binoculars_resolves_tier_1_instead_of_losing_sight(
     assert new_state.last_spoken_unresolved is False
 
 
-# -- decide(): `plans/attack-run-los/plan.md` F2/Decision 2 -------------
+# -- decide(): the tier-keyed losing/regaining-sight register -------------
 
 
 def test_decide_f2_repro_no_eyes_on_after_a_long_unresolved_occlusion() -> None:
-    """The exact F2 reproduction -- the user's own account: *"had visual,
-    lost when I turned away and flew behind ridge, a minute or so"*.
-    Under the old `cause`-keyed register, a `"too_far"` episode set
-    `last_spoken_unresolved = True`; once the target's stale LOS verdict
-    aged past `ATTACK_TARGET_LOS_MAX_AGE_S` and fell through to
-    `"unknown"`, `now_unresolved_OLD = cause == "too_far"` read `False`
-    again -- `True -> False` wrongly read as "regained sight," with no
-    fresh look at all. Under F2's `tier`-keyed register, tier stays 2
-    throughout (the percept never refreshes), so `now_unresolved` stays
-    `True` the whole time and the edge never fires. Mutation: reverting
-    `now_unresolved` to `cause == "too_far"` makes this fail."""
+    """User's account: *"had visual, lost when I turned away and flew
+    behind ridge, a minute or so"*. With a `cause`-keyed register, a
+    `"too_far"` episode would set `last_spoken_unresolved = True`; once
+    the target's stale LOS verdict aged past
+    `ATTACK_TARGET_LOS_MAX_AGE_S` and fell through to `"unknown"`,
+    `cause == "too_far"` would read `False` again -- `True -> False`
+    wrongly read as "regained sight," with no fresh look at all. With the
+    `tier`-keyed register, tier stays 2 throughout (the percept never
+    refreshes), so `now_unresolved` stays `True` the whole time and the
+    edge never fires. Mutation: changing `now_unresolved` to
+    `cause == "too_far"` makes this fail."""
     relative = RelativeDirection(forward_m=1000.0, right_m=0.0, up_m=0.0)
     contact = _contact_with_relative_direction(
         ownship_at_observation=_ownship(t_sim=0.0), relative=relative, t_sim=0.0
@@ -1950,10 +1911,9 @@ def test_decide_f2_repro_no_eyes_on_after_a_long_unresolved_occlusion() -> None:
 
 
 def test_decide_masked_then_obstructed_on_unmask_speaks_behind_the_ridge_once() -> None:
-    """F2 option C / Decision 2: a genuine tier-1 sighting, a masked
-    occlusion, then unmask with a fresh, genuine DCS LOS block --
-    `"Behind the ridge, <phrase>."` fires once, and `terrain_blocked_
-    held` is `True` afterward."""
+    """A genuine tier-1 sighting, a masked occlusion, then unmask with a
+    fresh, genuine DCS LOS block -- `"Behind the ridge, <phrase>."` fires
+    once, and `terrain_blocked_held` is `True` afterward."""
     relative = RelativeDirection(forward_m=1000.0, right_m=0.0, up_m=0.0)
     contact = _contact_with_relative_direction(
         ownship_at_observation=_ownship(t_sim=0.0), relative=relative, t_sim=0.0
@@ -2012,12 +1972,12 @@ def test_decide_sighted_then_too_far_still_speaks_the_full_remembered_claim() ->
 def test_decide_terrain_blocked_held_survives_the_obstructed_verdicts_own_staleness() -> (
     None
 ):
-    """Decision 2's own case: a fresh `"obstructed"` verdict, observed
-    once, keeps the `", obstructed"` qualifier alive through later ticks
-    whose own `cause` has decayed to `"unknown"` (the verdict's own
-    freshness window, `ATTACK_TARGET_LOS_MAX_AGE_S`, has elapsed).
-    Mutation: dropping the `effective_cause` substitution (reverting to
-    raw `cause` in the qualifier/table lookup) must fail this test."""
+    """A fresh `"obstructed"` verdict, observed once, keeps the
+    `", obstructed"` qualifier alive through later ticks whose own `cause`
+    has decayed to `"unknown"` (the verdict's own freshness window,
+    `ATTACK_TARGET_LOS_MAX_AGE_S`, has elapsed). Mutation: dropping the
+    `effective_cause` substitution (using raw `cause` in the
+    qualifier/table lookup) must fail this test."""
     relative = RelativeDirection(forward_m=1000.0, right_m=0.0, up_m=0.0)
     contact = _contact_with_relative_direction(
         ownship_at_observation=_ownship(t_sim=0.0), relative=relative, t_sim=0.0
@@ -2054,11 +2014,10 @@ def test_decide_terrain_blocked_held_survives_the_obstructed_verdicts_own_stalen
 
 
 def test_decide_terrain_blocked_held_clears_on_a_live_look() -> None:
-    """Decision 2: a tier-1 tick clears the hold unconditionally -- a
-    subsequent `"unknown"` tick (losing tier 1 again, no fresh
-    `"obstructed"` verdict since) then gets bare guidance, not the
-    `", obstructed"` qualifier, proving the hold does not survive a live
-    look."""
+    """A tier-1 tick clears the hold unconditionally -- a subsequent
+    `"unknown"` tick (losing tier 1 again, no fresh `"obstructed"` verdict
+    since) then gets bare guidance, not the `", obstructed"` qualifier,
+    proving the hold does not survive a live look."""
     relative = RelativeDirection(forward_m=1000.0, right_m=0.0, up_m=0.0)
     contact = _contact_with_relative_direction(
         ownship_at_observation=_ownship(t_sim=0.0), relative=relative, t_sim=0.0
@@ -2100,9 +2059,9 @@ def test_decide_terrain_blocked_held_clears_on_a_live_look() -> None:
 
 
 def test_decide_terrain_blocked_held_resets_on_retarget() -> None:
-    """Decision 2 / the module docstring's re-point reset: a new target's
-    `terrain_blocked_held` starts `False` even though the old target's
-    was `True`."""
+    """The module docstring's re-point reset: a new target's
+    `terrain_blocked_held` starts `False` even though the old target's was
+    `True`."""
     relative = RelativeDirection(forward_m=1000.0, right_m=0.0, up_m=0.0)
     contact_a = _contact_with_relative_direction(
         ownship_at_observation=_ownship(t_sim=0.0), relative=relative, t_sim=0.0
@@ -2124,7 +2083,7 @@ def test_decide_terrain_blocked_held_resets_on_retarget() -> None:
     assert new_state.terrain_blocked_held is False
 
 
-# -- query(): `plans/attack-run-los/plan.md` F3 --------------------------
+# -- query() ---------------------------------------------------------------
 
 
 def test_query_never_mutates_the_state_it_is_given() -> None:
@@ -2144,11 +2103,11 @@ def test_query_never_mutates_the_state_it_is_given() -> None:
 
 
 def test_query_renders_the_steady_state_phrase_for_each_effective_cause() -> None:
-    """F3: the four effective causes render exactly what `decide`'s own
+    """The four effective causes render exactly what `decide`'s own
     steady-state branch would -- bare for `"too_far"`/`"unknown"`/
     `"masked"`, qualified for `"obstructed"` and for a held `"unknown"`
-    (Decision 2) -- and never the transition wording (`"Eyes on"`/`"last
-    seen"`/`"Behind the ridge"`), since a query is point-in-time, not a
+    -- and never the transition wording (`"Eyes on"`/`"last seen"`/
+    `"Behind the ridge"`), since a query is point-in-time, not a
     transition."""
     contact_far = _contact_at(bearing_deg=0.0, range_m=2000.0)  # too_far
     speech_far = query(

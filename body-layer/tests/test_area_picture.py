@@ -1,5 +1,5 @@
-"""`belief.area_picture` -- the pilot's front and areas (BL-B12; DCS World
-video game add-on). DCS `x` north, `z` east."""
+"""`belief.area_picture` -- the pilot's front and areas (DCS World video
+game add-on). DCS `x` north, `z` east."""
 
 from __future__ import annotations
 

@@ -1,14 +1,13 @@
-"""Tests for `belief.atgm_run` -- `[[BL-B67]]` Stage 3, `plans/
-bl-b67-atgm-run/plan.md`. Table-driven over the plan's own state diagram,
-against synthetic `AtgmInputs` -- no DCS, no aircraft-layer, no effector
-engine. See that module's own docstring for why `decide` is pure and why
-`actions` never carries `say`.
+"""Tests for `belief.atgm_run` (`[[BL-B67]]`). Table-driven over the ATGM
+run's state diagram, against synthetic `AtgmInputs` -- no DCS, no
+aircraft-layer, no effector engine. See that module's own docstring for
+why `decide` is pure and why `actions` never carries `say`.
 
-Sections mirror the plan's own Stage 3 test list: range calls, launch/
-impact, failure paths (`FailedLaunch`/count-drop), selection (Preparing's
-first pick and Resetting's post-impact resolution), the backstop (N1),
-and `family_of`/the launch-line rendering. `hold_routine`'s own tests
-(the in-flight silence mechanism) live in `test_callouts.py`, where the
+Sections: range calls, launch/impact, failure paths
+(`FailedLaunch`/count-drop), selection (Preparing's first pick and
+Resetting's post-impact resolution), the backstop, and
+`family_of`/the launch-line rendering. `hold_routine`'s own tests (the
+in-flight silence mechanism) live in `test_callouts.py`, where the
 mechanism itself lives."""
 
 from __future__ import annotations
@@ -156,11 +155,11 @@ def test_run_starting_in_range_says_neither() -> None:
 def test_pending_run_jumping_straight_to_inside_min_range_says_neither() -> None:
     """A pending run (already said "Out of range.") whose `belief_range_m`
     jumps, in a single poll, from beyond max range straight to below
-    `ATGM_MIN_RANGE_M` -- the edge case the plan's own "Inside 400 m says
-    nothing" (round 3, "just track") covers even though the max-bound
-    latch alone would otherwise speak "In range." as a side effect of
-    crossing it on the way through. The run still settles
-    (`range_calls_done`), it just says nothing on the settling poll."""
+    `ATGM_MIN_RANGE_M` -- inside 400 m says nothing ("just track"), even
+    though the max-bound latch alone would otherwise speak "In range." as
+    a side effect of crossing it on the way through. The run still
+    settles (`range_calls_done`), it just says nothing on the settling
+    poll."""
     state = _tracking_state(range_out_called=True, in_range_call_pending=True)
     state, speech, _actions = decide(
         state,
@@ -198,14 +197,11 @@ def test_second_missile_in_the_same_run_says_neither_range_call() -> None:
 
 
 def test_a_fresh_atgm_run_state_has_untouched_range_latches() -> None:
-    """The re-point reset itself is `body.py`'s job (a fresh
-    `AtgmRunState(contact_id=...)` construction, same as Stage 1's
-    existing engage-apply block) -- `decide` never mutates `contact_id`
-    and has nothing of its own to reset. This pins the one thing `decide`
-    *can* promise: a freshly-constructed state's latches are all at their
-    dataclass defaults, so a caller that does construct fresh on re-point
-    gets "resets the latches" for free, with no extra code in this
-    module."""
+    """The re-point reset itself is `body.py`'s job (its engage-apply block
+    resets `contact_id` and the range-call latches) -- `decide` never
+    mutates `contact_id` and has nothing of its own to reset. This pins
+    the one thing `decide` *can* promise: a freshly-constructed state's
+    latches are all at their dataclass defaults."""
     fresh = AtgmRunState(contact_id="CONTACT_2")
     assert fresh.range_out_called is False
     assert fresh.in_range_call_pending is False

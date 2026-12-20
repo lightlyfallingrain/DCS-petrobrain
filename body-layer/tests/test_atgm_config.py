@@ -1,7 +1,5 @@
-"""Tests for `belief.atgm_config` -- `[[BL-B67]]` Stage 5/6, `plans/
-bl-b67-atgm-run/plan.md`. A bad/missing file is never fatal (module
-docstring's D5 posture, restated for this file); `load_atgm_config`
-always returns a usable `AtgmConfig`."""
+"""Tests for `belief.atgm_config` (`[[BL-B67]]`). A bad/missing file is
+never fatal; `load_atgm_config` always returns a usable `AtgmConfig`."""
 
 from __future__ import annotations
 
@@ -111,8 +109,8 @@ def test_default_atgm_config_path_is_per_aircraft(tmp_path: Path) -> None:
 
 
 def test_real_shipped_atgm_toml_loads_cleanly() -> None:
-    """The real `config/sequences/mi-24p/atgm.toml` this plan ships --
-    confirms the committed file and this loader agree."""
+    """The real `config/sequences/mi-24p/atgm.toml` -- confirms the
+    committed file and this loader agree."""
     path = default_atgm_config_path("mi-24p")
     config, errors = load_atgm_config(path)
     assert errors == []
