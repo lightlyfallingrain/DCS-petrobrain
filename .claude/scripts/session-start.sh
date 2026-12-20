@@ -18,4 +18,4 @@ find "$STATE_DIR" -type f -mmin +720 -delete 2>/dev/null || true
 [ -f "$SESSION_MARKER" ] && exit 0   # already greeted this context, stay silent
 
 touch "$SESSION_MARKER"
-jq -n '{hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:"Check current roadmap priorities, existing branches/worktrees and relevant plans before starting. Follow AGENTS.md. Experimental integration baseline: experiment/lean-agents."}}'
+jq -n '{hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:"Check current roadmap priorities, existing branches/worktrees and relevant plans before starting. Follow AGENTS.md. Experimental integration baseline: experiment/codex."}}'

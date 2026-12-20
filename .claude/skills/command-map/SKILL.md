@@ -39,7 +39,7 @@ itself broke — say so, do not treat it as current.
    are hexagons on card 2; dashed arrows optional. Keep the design as it is — do not restyle.
 3. Mark new commands with the `new` badge / `⟵ new`, and **clear the previous update's markers** —
    the legend says "added since the previous update", so stale badges lie.
-4. Update the header date. Experimental baseline only: the map shows what is on `experiment/lean-agents`, never a feature branch.
+4. Update the header date. Experimental baseline only: the map shows what is on `experiment/codex`, never a feature branch.
 5. Update the manifest's `cards` (token → card number) so every token in `TOKENS` has exactly one
    card, then stamp:
 

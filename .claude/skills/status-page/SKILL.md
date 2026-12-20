@@ -52,7 +52,7 @@ three graphs" is state and does not.
 ## Before touching anything
 
 1. **Is a feature branch mid-flight, or is an agent running in the working directory?** If so, do
-   this in a disposable worktree on `experiment/lean-agents` (see `merge.md`'s worktree pattern) — the status page is
+   this in a disposable worktree on `experiment/codex` (see `merge.md`'s worktree pattern) — the status page is
    bookkeeping and must not land in a feature branch's history, and editing in a shared checkout
    races any background agent.
 2. **Read the roadmaps before the HTML.** The page's job is to reflect them; reading the page first
@@ -279,7 +279,7 @@ allows republishing the artifact to its existing URL at all. Recorded so the ana
 
 ## Finishing
 
-1. Commit the regenerated `docs/status/petrobrain-status.html` on `experiment/lean-agents`, with a commit message
+1. Commit the regenerated `docs/status/petrobrain-status.html` on `experiment/codex`, with a commit message
    saying what changed in the *project*, not that the page was regenerated.
 2. If a worktree was used, remove it and prune.
 3. Give the user the URL.

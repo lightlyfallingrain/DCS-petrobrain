@@ -1,6 +1,6 @@
 #!/bin/bash
 # Hook script: PreToolUse gate on `git push`. Mechanical backstop for the rule in
-# .claude/skills/merge/SKILL.md and .claude/agents/dod.md: a feature merge into experiment/lean-agents must update the
+# .claude/skills/merge/SKILL.md and .claude/agents/dod.md: a feature merge into experiment/codex must update the
 # relevant roadmap ENTRY FILE (<subproject>/ROADMAP/<ID>.md, or root ROADMAP.md) in the same push
 # -- not the subproject ROADMAP.md pointer, see "A roadmap update counts only if" below. A skipped
 # roadmap step otherwise drifts stale silently across merges. Fails open on any error or
@@ -22,11 +22,11 @@ REPO=$(git -C "$_cwd" rev-parse --show-toplevel 2>/dev/null)
 [ -n "$REPO" ] && cd "$REPO" 2>/dev/null || exit 0
 
 branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) || exit 0
-[ "$branch" != "experiment/lean-agents" ] && exit 0
+[ "$branch" != "experiment/codex" ] && exit 0
 
 range=""
-if git rev-parse origin/experiment/lean-agents >/dev/null 2>&1; then
-    range="origin/experiment/lean-agents..HEAD"
+if git rev-parse origin/experiment/codex >/dev/null 2>&1; then
+    range="origin/experiment/codex..HEAD"
 else
     exit 0
 fi

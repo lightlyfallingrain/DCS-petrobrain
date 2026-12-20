@@ -1,0 +1,19 @@
+#!/bin/bash
+# Keep experiment hooks out of the user's normal Codex home.
+set -eu
+cd "$(dirname "$0")/.."
+root=$(pwd -P)
+export CODEX_HOME="$HOME/.codex-petrobrain"
+umask 077
+mkdir -p "$CODEX_HOME"
+for entry in hooks.json agents; do
+    dest="$CODEX_HOME/$entry"
+    source_path="$root/.codex/$entry"
+    if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
+        ln -s "$source_path" "$dest"
+    elif [ "$(readlink "$dest" || true)" != "$source_path" ]; then
+        echo "Existing $dest belongs to another setup. Start from the original integration checkout." >&2
+        exit 1
+    fi
+done
+exec codex "$@"

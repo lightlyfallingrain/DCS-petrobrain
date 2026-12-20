@@ -1,5 +1,7 @@
 # Agent workflow
 
+Codex must first read CLAUDE.md and .codex/workflow.md. Ignore recursive @AGENTS.md imports.
+
 ## Responsibilities
 
 For behavioural work: Explore (orchestrator with user) → Goal Aligner → Architect (Investigator as needed) → Implementer ↔ Reviewer → Performance & Security → DoD.

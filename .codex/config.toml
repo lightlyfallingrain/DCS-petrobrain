@@ -1,0 +1,4 @@
+project_doc_fallback_filenames = ["CLAUDE.md"]
+
+[agents]
+max_depth = 1

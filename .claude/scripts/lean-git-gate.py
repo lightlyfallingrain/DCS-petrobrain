@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-BASE = "experiment/lean-agents"
+BASE = "experiment/codex"
 MEMORY = ".claude/agent-memory/"
 MEMORY_MAX_FILES = 8
 MEMORY_MAX_WORDS = 500
@@ -146,7 +146,7 @@ def check(payload):
                 return f"Experimental profile: only git push origin {BASE} from that branch is allowed."
         if op in ("commit", "merge", "rebase", "cherry-pick", "reset", "revert"):
             branch = git(here, "branch", "--show-current")
-            if branch in ("main", "master") or not branch and op in ("merge", "commit", "reset", "rebase", "cherry-pick", "revert"):
+            if branch in ("main", "master", "experiment/lean-agents") or not branch and op in ("merge", "commit", "reset", "rebase", "cherry-pick", "revert"):
                 return f"Cannot {op} on {branch or 'detached HEAD'} in the experimental profile."
             if op == "commit":
                 reason = check_commit(here, rest)
@@ -159,9 +159,9 @@ def check(payload):
                 return f"New manual feature worktrees must start from {BASE}."
         if op in ("switch", "checkout") and any(a in ("-b", "-B", "-c", "-C", "--create", "--force-create") for a in rest):
             return "Create feature branches using git worktree add -b from the experimental baseline."
-        if op in ("update-ref", "branch") and any(a in ("main", "master", "refs/heads/main", "refs/heads/master") for a in rest):
+        if op in ("update-ref", "branch") and any(a in ("main", "master", "refs/heads/main", "refs/heads/master", "experiment/lean-agents", "refs/heads/experiment/lean-agents") for a in rest):
             if op == "update-ref" or any(a.startswith("-") and any(c in a for c in ("f", "D", "d", "m", "M")) for a in rest):
-                return "Do not modify main/master refs from the experimental profile."
+                return "Do not modify protected refs from the experimental profile."
     return None
 
 

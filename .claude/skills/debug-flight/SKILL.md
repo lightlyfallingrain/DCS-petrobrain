@@ -19,7 +19,7 @@ Every rule below comes from that flight.
 Ask the user for nothing they have already said; check the state instead.
 
 1. **Branch.** The user flies whatever the root has checked out; name it. Test-flying a feature branch:
-   `experiment/lean-agents` must be merged into it first so the debug API is on it.
+   `experiment/codex` must be merged into it first so the debug API is on it.
 2. **Switches** (`aircraft-layer/WORKFLOW.md`, "Debug API"): `Saved Games\DCS\Scripts\
    aircraft_layer_debug_api.flag` before the mission starts (keep `aircraft_layer_flight_debug.flag` for
    the Windows trace too); collector, body-layer and audio-adapter each with `--debug-api`. A tuning

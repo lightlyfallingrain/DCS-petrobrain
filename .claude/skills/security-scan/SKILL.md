@@ -22,7 +22,7 @@ echo "runs inside DCS, and states which categories have expected steady-state hi
 echo ""
 echo "## Step 2 — changed code only"
 echo ""
-echo "Run \`/extract-feature-diff\`. Scopes review to \`*.py\` and \`*.lua\` changed against \`experiment/lean-agents\`."
+echo "Run \`/extract-feature-diff\`. Scopes review to \`*.py\` and \`*.lua\` changed against \`experiment/codex\`."
 echo ""
 echo "## Step 3 — dependency posture"
 echo ""
