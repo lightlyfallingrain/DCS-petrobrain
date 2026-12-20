@@ -368,7 +368,7 @@ def collect_ids_in_blocks(text: str) -> list[str]:
 def plan(root: Path) -> int:
     target_map, log = build_target_map(root)
     approved_tags = load_approved_topic_tags(root)
-    print(f"doc-provenance: {len(log)} citation(s) found across audio-adapter/ROADMAP/*.md")
+    print(f"doc-provenance: {len(log)} citation(s) found across the split roadmap entries")
     print(f"doc-provenance: {len(target_map)} distinct document unit(s) (cited documents + entries)")
     print(f"doc-provenance: {len(approved_tags)} approved topic tag(s)")
     known_ids = {entry_id for entry_id, _ in find_entries(root)}

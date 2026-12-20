@@ -90,10 +90,9 @@ done
 reason="BRANCH DELETE BLOCKED -- these commits would become unreferenced:
 
 ${unsafe}
-No other local branch contains that tip, so deleting the ref orphans the work. This
-is the exact failure that happened twice on 2026-10-15, both times from a compound
-command where \`git merge --ff-only ... && ...\` failed and a following \`;\` let the
-delete run anyway.
+No other local branch contains that tip, so deleting the ref orphans the work. The
+usual cause is a compound command where \`git merge --ff-only ... && ...\` failed and a
+following \`;\` let the delete run anyway.
 
 What to do:
 

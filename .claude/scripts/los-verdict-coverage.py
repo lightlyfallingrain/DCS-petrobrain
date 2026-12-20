@@ -167,15 +167,15 @@ def main() -> int:
         print("READ: nothing was evaluated this flight -- the pilot never looked at")
         print("anything in the bubble, or the gaze command never took effect.")
     elif pct_eval >= 99.0:
-        print("READ: the join reaches everything it can. BL-11 Stage 4 step 3")
-        print("('fail closed') is safe on this evidence.")
+        print("READ: the join reaches everything it can. Failing closed on a")
+        print("missing live verdict is safe on this evidence.")
     elif pct_eval >= 60.0:
         print("READ: better than the baseline but not clean. Ask WHICH evaluated")
         print("objects still have none -- a residue concentrated in one kind is a")
         print("different bug from a flat share.")
     else:
         print("READ: a large share of EVALUATED objects still have no verdict. The")
-        print("join is broken downstream of the wire. Do not take step 3 on this.")
+        print("join is broken downstream of the wire; failing closed drops real objects.")
     return 0
 
 

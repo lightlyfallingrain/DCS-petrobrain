@@ -569,7 +569,7 @@ def propose(root: Path) -> int:
 
     print(
         f"doc-tags-propose: {len(units)} document units measured repo-wide "
-        f"({len(in_scope_paths)} in Stage A's scope)"
+        f"({len(in_scope_paths)} in the tagging scope)"
     )
     print(f"doc-tags-propose: {len(occurrences)} candidate(s) harvested, {len(in_band)} in band\n")
 
@@ -643,7 +643,7 @@ def write_proposals_file(root: Path, batch: list[Measurement]) -> None:
         lines.append(f"- **Matches:** `{m.pattern}`")
         lines.append(
             f"- **Measured:** {m.repo_total} units, repo-wide ({by_kind_str(m.repo_by_kind)}); "
-            f"{m.in_scope_total} in Stage A's scope"
+            f"{m.in_scope_total} in the tagging scope"
         )
         lines.append("- (one-line description of what this topic covers -- fill in by hand)")
         lines.append("")

@@ -461,14 +461,13 @@ def main() -> int:
     ap.add_argument("--speech", type=Path, default=DEFAULT_SPEECH)
     ap.add_argument("--slew", type=Path, default=DEFAULT_SLEW,
                     help="the aircraft-layer per-frame slew log "
-                         "(aircraft_layer_slew_trace.log, BL-B66 Stage 4b) -- "
+                         "(aircraft_layer_slew_trace.log) -- "
                          "copied over from the Windows box's Saved Games\\DCS\\Logs\\")
     ap.add_argument("--body-slew", type=Path, default=DEFAULT_BODY_SLEW,
                     help="the body-layer per-poll --slew-trace file, a coarser "
                          "cross-check -- no default path, since the flag has none")
     ap.add_argument("--expected-area", type=Path, default=DEFAULT_EXPECTED_AREA,
-                    help="the body-layer --expected-area-log file (plans/"
-                         "expected-area-look/plan.md Pass 3) -- no default path, "
+                    help="the body-layer --expected-area-log file -- no default path, "
                          "since the flag has none; point this at the stamped file "
                          "the sortie's own stderr line named")
     ap.add_argument("--no-snapshot", action="store_true",

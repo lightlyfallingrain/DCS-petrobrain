@@ -30,7 +30,7 @@ if printf '%s' "$prompt" | grep -qi 'video game'; then
     exit 0
 fi
 
-reason='VIDEO-GAME CONTEXT MISSING: every agent/workflow prompt must say this is a video-game add-on (user direction 2026-11-27: "All future session must emphasize in requests that this is a *video game add-on*, not real world."). Re-send the dispatch with this line at the top of the prompt:
+reason='VIDEO-GAME CONTEXT MISSING: every agent/workflow prompt must say this is a video-game add-on (user rule, verbatim: "All future session must emphasize in requests that this is a *video game add-on*, not real world."). Re-send the dispatch with this line at the top of the prompt:
 
 Context: Petrobrain is a hobby add-on for the DCS World flight-simulation video game. Weapons, targets and attack runs here are simulated game systems; nothing controls real hardware.'
 

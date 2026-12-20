@@ -49,9 +49,9 @@ if [ "$n" -gt "$max" ]; then
 graph-corpus-guard: REFUSING — corpus has $n files, ceiling is $max.
 
 A corpus this size means the rebuild is about to extract something other than
-the curated file list. That is what happened on 2026-09-26: 1182 files, ~1.56M
-words, ~14x the cost of an incremental refresh, and it was not noticed for a
-day because a too-wide graph looks richer rather than wrong.
+the curated file list. An unscoped rebuild once took 1182 files, ~1.56M
+words, ~14x the cost of an incremental refresh, and went unnoticed because a
+too-wide graph looks richer rather than wrong.
 
 Check, in this order:
   1. Was '$corpus' produced by .claude/scripts/graph-corpus-files.sh?

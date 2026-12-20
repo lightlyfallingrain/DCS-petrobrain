@@ -72,8 +72,8 @@ cat >&2 <<'EOF'
 
 An agent given a sha that does not exist either stops (wasting the run) or --
 worse -- works on whatever its worktree happened to check out and reports a
-plausible result against the wrong code. That has happened three times on this
-project; see AGENTS.md "Where work happens", rule 4.
+plausible result against the wrong code. AGENTS.md: briefs name the expected
+HEAD, and agents verify it before work.
 
 Fix it at the source rather than removing the sha:
 
