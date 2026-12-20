@@ -1049,7 +1049,7 @@ def boresight_sweep(optic: Optic) -> list[tuple[float, float]]:
     azimuths = _step_centres_deg(BORESIGHT_AZ_HALF_DEG, width)
     mid = (BORESIGHT_EL_UP_DEG + BORESIGHT_EL_DOWN_DEG) / 2.0
     elevations = _step_centres_deg(BORESIGHT_EL_UP_DEG - mid, width)
-    steps = []
+    steps: list[tuple[float, float]] = []
     for offset in elevations:
         elevation = mid + offset
         steps.extend(
