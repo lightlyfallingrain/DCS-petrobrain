@@ -5718,7 +5718,7 @@ class CrewConsole:
         already armed is a harmless re-write, never a conflicting state
         (and therefore "weapons armed" is spoken on that path too: the
         engine does not care which caller fired the trigger). **Returns
-        `[]`** -- "Weapons armed." is the `weapons-arm` sequence file's own
+        success** -- "Weapons armed." is the `weapons-arm` sequence file's own
         `petrovich-says` cell, not a fixed string returned here.
         **Deliberately "weapons armed", never "weapons on"** (user's rule:
         "weapons armed/safe")."""
