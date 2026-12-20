@@ -1,6 +1,6 @@
-"""`mission_memory.admission` -- Stage 2's `group`/`air_defence` rules,
-against a `ContactStore` built the same way `tests/test_belief_truth_log.
-py`'s `_contact` fixture does: a real `ContactStore` with contacts injected
+"""`mission_memory.admission` -- the `group`/`air_defence` rules, against a
+`ContactStore` built the same way `tests/test_belief_truth_log.py`'s
+`_contact` fixture does: a real `ContactStore` with contacts injected
 directly into its private dict, which is this codebase's own established
 "fake store" pattern for these tests."""
 
@@ -178,20 +178,19 @@ def test_below_confidence_floor_writes_nothing() -> None:
     assert memory.entries == []
 
 
-# --- BL-B108 Stage 4 (Q4, E7; user, 2026-10-31: "keep them too in mission
-# memory... regardless of identification level") -- the `nameable`
-# (identification-level) gate is gone; `GROUP_ENTRY_CONFIDENCE_FLOOR`
-# stays as the first-entry gate at *every* level.
+# --- User's rule: "keep them too in mission memory... regardless of
+# identification level" -- there is no identification-level gate;
+# `GROUP_ENTRY_CONFIDENCE_FLOOR` is the first-entry gate at *every* level.
 
 
 def test_class_level_contact_gets_an_entry_on_founding() -> None:
-    """The unchanged case, restated explicitly for `BL-B108`: a class-level
-    claim starts at `_DEFAULT_CONFIDENCE_BY_LEVEL[CLASS]` (0.6), already
-    above the floor (0.5), so it is admitted the first time `step` sees
-    it -- no reinforcement needed. (`test_group_entry_written_once_
-    crossing_the_confidence_floor` above already pins this exact
-    behaviour via an explicit confidence; this test pins the *default*
-    class-level confidence crossing the floor on its own.)"""
+    """A class-level claim starts at `_DEFAULT_CONFIDENCE_BY_LEVEL[CLASS]`
+    (0.6), already above the floor (0.5), so it is admitted the first time
+    `step` sees it -- no reinforcement needed.
+    (`test_group_entry_written_once_crossing_the_confidence_floor` above
+    already pins this exact behaviour via an explicit confidence; this
+    test pins the *default* class-level confidence crossing the floor on
+    its own.)"""
     contact = _contact(level=SpecificityLevel.CLASS, confidence=0.6)
     store = _store_with(contact)
     memory = MissionMemory()
@@ -203,11 +202,10 @@ def test_class_level_contact_gets_an_entry_on_founding() -> None:
 
 
 def test_held_contact_gets_no_entry_even_above_the_confidence_floor() -> None:
-    """`plans/expected-area-look/plan.md` Stage 3a's own "while held"
-    bullet -- a held contact (an open `ExpectedAreaCheck`'s `b_id`) is
-    excluded from admission entirely, regardless of confidence, because
-    its own identity is not yet settled: it may still turn out to be the
-    very group A it is held against."""
+    """A held contact (an open `ExpectedAreaCheck`'s `b_id`) is excluded
+    from admission entirely, regardless of confidence, because its own
+    identity is not yet settled: it may still turn out to be the very
+    group A it is held against."""
     contact = _contact(confidence=GROUP_ENTRY_CONFIDENCE_FLOOR + 0.1)
     store = _store_with(contact)
     store.open_check(
@@ -231,8 +229,7 @@ def test_single_glimpse_presence_only_contact_gets_no_entry() -> None:
     PRESENCE]` (0.3), well under `GROUP_ENTRY_CONFIDENCE_FLOOR` (0.5) --
     a single glimpse of "something out there" is not remembered, exactly
     as `GROUP_ENTRY_CONFIDENCE_FLOOR`'s own confidence test already
-    enforces for any level; this pins it for the specific presence-only
-    case `explore-notes.md`'s plan-escalation answer describes."""
+    enforces for any level; this pins it for the presence-only case."""
     contact = _contact(
         level=SpecificityLevel.PRESENCE, confidence=0.3, class_value="OP_GROUPSOMETHING"
     )
@@ -247,11 +244,10 @@ def test_single_glimpse_presence_only_contact_gets_no_entry() -> None:
 def test_presence_only_contact_gets_an_entry_once_reinforcement_lifts_confidence() -> (
     None
 ):
-    """`BL-B108` Stage 4's whole point: a presence-only contact ("group,
-    something") that is never classified further still earns a memory
-    entry, once enough reinforcing looks lift its confidence to the
-    floor -- the `nameable` gate that used to require `CLASS` specificity
-    first is gone. `_composition_for` writes this contact's own
+    """A presence-only contact ("group, something") that is never
+    classified further still earns a memory entry, once enough reinforcing
+    looks lift its confidence to the floor -- no `CLASS` specificity is
+    required first. `_composition_for` writes this contact's own
     presence-level value/confidence into the entry (its own docstring:
     "stays total"), not an empty composition -- empty is only for a
     contact with no classification value at all (`UNKNOWN`)."""
@@ -369,10 +365,10 @@ def test_air_defence_class_always_writes_its_own_entry() -> None:
 
 def test_air_defence_and_group_entries_link_both_ways_eventually() -> None:
     """Two contacts in one `belief.groups.Group`: a non-AD contact and an
-    AD contact. Linking is one-directional at write time (Decision 4), so
-    the AD entry links to the group entry immediately (written second),
-    and the group entry only gains its own link back once it is re-written
-    (module docstring's own explanation)."""
+    AD contact. Linking is one-directional at write time, so the AD entry
+    links to the group entry immediately (written second), and the group
+    entry only gains its own link back once it is re-written (module
+    docstring's own explanation)."""
     group_contact = _contact(contact_id="CONTACT_GROUP", class_value="OP_BTR")
     ad_contact = _contact(contact_id="CONTACT_AD", class_value="OP_SRSAM")
     store = _store_with(group_contact, ad_contact)
@@ -456,14 +452,14 @@ def test_nullable_everything_contact_still_produces_a_valid_entry() -> None:
     assert entry.payload.ad_link is None
 
 
-# --- Decision 8: lat/lon from believed x/z, via a registered theatre -----
+# --- lat/lon from believed x/z, via a registered theatre ----------------------
 
 
 def test_registered_theatre_populates_lat_lon_from_believed_position() -> None:
-    """Decision 8's first claim: `lat`/`lon` are `dcs_to_wgs84` applied to
-    the believed `x`/`z` -- exercised here against "Syria", a theatre
-    actually registered in `dcs_coords.projections.THEATRE_PROJECTIONS`,
-    which every other admission test skips by passing `theatre=None`."""
+    """`lat`/`lon` are `dcs_to_wgs84` applied to the believed `x`/`z` --
+    exercised here against "Syria", a theatre actually registered in
+    `dcs_coords.projections.THEATRE_PROJECTIONS`, which every other
+    admission test skips by passing `theatre=None`."""
     from dcs_coords import dcs_to_wgs84
 
     contact = _contact(confidence=GROUP_ENTRY_CONFIDENCE_FLOOR + 0.1, x=1000.0, z=500.0)
@@ -481,9 +477,7 @@ def test_registered_theatre_populates_lat_lon_from_believed_position() -> None:
 
 
 def test_unregistered_theatre_yields_null_lat_lon_and_never_raises() -> None:
-    """Decision 8's second claim, and the one place in this batch a
-    regression could silently reintroduce a crash on the poll thread: an
-    unregistered theatre string must not propagate the `ValueError`
+    """An unregistered theatre string must not propagate the `ValueError`
     `dcs_to_wgs84` raises for it (`coordinates/__init__.py`) past
     `admission.step` -- a memory write must never kill the poll loop."""
     contact = _contact(confidence=GROUP_ENTRY_CONFIDENCE_FLOOR + 0.1)
@@ -499,7 +493,7 @@ def test_unregistered_theatre_yields_null_lat_lon_and_never_raises() -> None:
     assert pos.lon is None
 
 
-# --- fired_on rule (Stage 3) -------------------------------------------
+# --- fired_on rule -------------------------------------------------------------
 
 
 def _firing_event(contact_id: str, event_id: str, t_sim: float) -> Event:
@@ -580,8 +574,8 @@ def test_fired_on_tracker_never_rescans_already_seen_events() -> None:
     assert len([e for e in memory.entries if e.kind == "fired_on"]) == 2
 
 
-# --- lost-contact write (`[[BL-B112]]`, the working-memory -> kneeboard
-# hand-off's write half) -----------------------------------------------
+# --- lost-contact write (the working-memory -> kneeboard hand-off's write
+# half) ---------------------------------------------------------------------
 
 
 def _lost_event(contact_id: str, event_id: str, t_sim: float) -> Event:
@@ -656,7 +650,7 @@ def test_lost_group_contact_never_entered_writes_nothing() -> None:
     assert len(memory.entries) == 0
 
 
-# BL-B12 Amendment 3 / plan check fixes: the lost entry carries the side.
+# The lost entry carries the side.
 
 
 def test_lost_hostile_contact_always_writes_and_stays_hostile() -> None:
@@ -686,9 +680,9 @@ def test_lost_entry_without_a_verdict_carries_no_side() -> None:
 
 
 def test_lost_side_is_what_the_pilot_heard_with_hostile_kept_underneath() -> None:
-    """Plan check finding 1: the combined belief (a mate's group verdict, the
-    pilot's side), not the contact's own held judgement; U17: hostile kept
-    under the pilot's side."""
+    """The combined belief (a mate's group verdict, the pilot's side), not
+    the contact's own held judgement; hostile is kept under the pilot's
+    side."""
     contact = _contact()
     store = _store_with(contact)
     mate_view = cast(

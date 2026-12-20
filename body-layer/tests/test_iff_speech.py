@@ -1,7 +1,6 @@
-"""BL-B12 Stage 6 -- the verdict word, the area word and the update line
-(DCS World video game add-on). Renderers are fed facts dicts; the update
-line runs through the real `CalloutScheduler` (`test_callouts.py`'s
-fixtures)."""
+"""The verdict word, the area word and the update line (DCS World video
+game add-on). Renderers are fed facts dicts; the update line runs through
+the real `CalloutScheduler` (`test_callouts.py`'s fixtures)."""
 
 from __future__ import annotations
 
@@ -95,7 +94,7 @@ def test_group_report_shares_one_verdict_or_says_none() -> None:
 
 
 def test_update_wording() -> None:
-    # U6: "update, <what> <where> is <IFF>".
+    # "update, <what> <where> is <IFF>".
     iff = {"verdict": "enemy", "strength": "plain", "friendly_position": False}
     speech = render_iff_update(_facts(iff=iff))
     assert speech is not None and speech.text == "Update, armor 2 o'clock is enemy."
@@ -163,7 +162,7 @@ def test_group_lead_keeps_an_acronym_capitalised() -> None:
     assert _with_group_iff("Pair of trucks", [{"iff": iff}]) == "Enemy, pair of trucks"
 
 
-# -- hostile: never said (Amendment 3; round 11, 3: "firing report only") ------
+# -- hostile: never said (user's rule: "firing report only") -------------------
 
 
 def test_hostile_is_said_enemy() -> None:

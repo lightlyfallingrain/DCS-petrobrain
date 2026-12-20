@@ -1,11 +1,9 @@
 """`body._mark_ops_fn`'s `here`/`target` closures read `runner.theatre`
-live -- `BL-15` Stage 3's own fix to a stale-closure bug these two
-closures would otherwise have (the same trap `_speech_log_sink`'s own
-docstring describes for `belief_truth_writer`, here for `theatre`
-instead), carried forward unchanged when `plans/set-mark/plan.md` Stage 5
-ported `_mark_here_fn`/`_mark_target_fn` onto `MarkActionOps`.
+live -- a closure capturing it at construction time would go stale (the
+same trap `_speech_log_sink`'s own docstring describes for
+`belief_truth_writer`, here for `theatre` instead).
 
-Confirms the fix the direct way: build the ops once, call `here`/`target`
+Confirms it the direct way: build the ops once, call `here`/`target`
 twice with `runner.theatre` changed in between, and check the recorded
 mark's `lat`/`lon` (derived from `theatre` via `dcs_coords.dcs_to_wgs84`)
 changed with it -- proof the closure reads `runner.theatre` at call time,

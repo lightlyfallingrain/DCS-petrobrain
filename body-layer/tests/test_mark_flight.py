@@ -1,5 +1,4 @@
-"""`[[BL-20]]`, `plans/use-marks/plan.md` D6/D8 -- `belief.mark_flight.
-decide_mark_flight`.
+"""`belief.mark_flight.decide_mark_flight`.
 
 Video game add-on context: Petrobrain is a hobby add-on for the DCS
 World flight-simulation video game; a mark is an in-game map position,
@@ -72,7 +71,7 @@ class TestDecideMarkFlight:
 
     def test_says_over_mark_once_range_starts_increasing(self) -> None:
         """Passed abeam at a range above the CPA threshold -- declared
-        once range stops decreasing, per D8."""
+        once range stops decreasing."""
         goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0), min_range_m=500.0)
         ownship = _ownship(0.0, 600.0)
         new_goal, heading, says = decide_mark_flight(ownship, goal, 10.0)

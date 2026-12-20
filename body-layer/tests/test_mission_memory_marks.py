@@ -1,5 +1,5 @@
 """`mission_memory.marks` -- `mark_here`/`mark_target`/`mark_offset`/
-`mark_snail`, Stage 3/`plans/set-mark/plan.md` Stage 4."""
+`mark_snail`."""
 
 from __future__ import annotations
 
@@ -37,9 +37,9 @@ def _contact(
 
 
 def test_mark_here_writes_an_ownship_anchored_entry_with_no_altitude() -> None:
-    """D1: every mark is `(x, z)` only -- `y` is always `None`, even for
-    "mark current position" (not "on the ground"/terrain elevation, and
-    not ownship's own altitude)."""
+    """Every mark is `(x, z)` only -- `y` is always `None`, even for "mark
+    current position" (not "on the ground"/terrain elevation, and not
+    ownship's own altitude)."""
     memory = MissionMemory()
     entry = mark_here(memory, 500.0, 1500.0, now_sim=0.0)
 
@@ -55,7 +55,7 @@ def test_mark_here_writes_an_ownship_anchored_entry_with_no_altitude() -> None:
 def test_mark_here_indices_are_minted_through_append_and_never_reused() -> None:
     """The index comes from `store.MissionMemory.append`, the single
     construction site -- `marks.py` never mints its own, and a struck
-    mark's number is retired with it (Co-moving Fields table)."""
+    mark's number is retired with it."""
     memory = MissionMemory()
     first = mark_here(memory, 0.0, 0.0, now_sim=0.0, label="LZ")
     second = mark_here(memory, 0.0, 0.0, now_sim=1.0, label="FARP")
@@ -65,9 +65,9 @@ def test_mark_here_indices_are_minted_through_append_and_never_reused() -> None:
     assert first.payload.index == 1
     assert second.payload.index == 2
 
-    # Strike the first mark (an "update mark 1" path this plan does not
-    # build yet, but the store must still honour the invariant if one
-    # ever did): a replacement never reuses the struck mark's own number.
+    # Strike the first mark (no "update mark 1" path exists, but the store
+    # must still honour the invariant if one ever did): a replacement never
+    # reuses the struck mark's own number.
     third = memory.append(
         kind="mark",
         provenance="commanded",
@@ -85,8 +85,8 @@ def test_mark_here_indices_are_minted_through_append_and_never_reused() -> None:
 
 
 def test_mark_target_writes_the_targets_believed_position_with_no_altitude() -> None:
-    """D1: `mark_target` never reads `contact.last_alt_m` any more --
-    `y` is `None`, same as every other mark kind."""
+    """`mark_target` never reads `contact.last_alt_m` -- `y` is `None`,
+    same as every other mark kind."""
     contacts = ContactStore()
     contact = _contact(x=2000.0, z=500.0)
     contacts._contacts[contact.id] = contact
@@ -95,7 +95,7 @@ def test_mark_target_writes_the_targets_believed_position_with_no_altitude() -> 
     entry = mark_target(memory, contacts, contact.id, now_sim=0.0)
 
     assert entry is not None
-    # A mark is not a contact (2026-12-13): position only, no reference.
+    # A mark is not a contact: position only, no reference.
     assert entry.belief_ref is None
     assert isinstance(entry.payload, MarkPayload)
     assert entry.payload.anchor == "target"
@@ -111,9 +111,9 @@ def test_mark_target_unknown_contact_returns_none() -> None:
 
 
 def test_mark_here_registered_theatre_populates_lat_lon() -> None:
-    """Decision 8's first claim, on `marks.py`'s own `_mark_position` --
-    every other test in this file passes `theatre=None` (the default),
-    which skips the `if theatre is not None:` branch entirely."""
+    """`lat`/`lon` on `marks.py`'s own `_mark_position` -- every other
+    test in this file passes `theatre=None` (the default), which skips the
+    `if theatre is not None:` branch entirely."""
     from dcs_coords import dcs_to_wgs84
 
     memory = MissionMemory()
@@ -126,9 +126,9 @@ def test_mark_here_registered_theatre_populates_lat_lon() -> None:
 
 
 def test_mark_here_unregistered_theatre_yields_null_lat_lon_and_never_raises() -> None:
-    """Decision 8's second claim on `marks.py`: an unregistered theatre
-    must not propagate `dcs_to_wgs84`'s `ValueError` past `mark_here` --
-    a memory write must never kill the poll loop."""
+    """An unregistered theatre must not propagate `dcs_to_wgs84`'s
+    `ValueError` past `mark_here` -- a memory write must never kill the
+    poll loop."""
     memory = MissionMemory()
     entry = mark_here(memory, 0.0, 0.0, now_sim=0.0, theatre="Not_A_Registered_Theatre")
 
@@ -162,7 +162,7 @@ def test_mark_snail_writes_a_snail_anchored_entry_with_no_altitude() -> None:
 
 
 def test_a_target_mark_is_not_part_of_the_contacts_chain() -> None:
-    """A mark is not a contact (user, 2026-12-13): the contact's own
+    """A mark is not a contact (user's rule): the contact's own
     mission-memory chain never names the target mark, so a later sighting
     entry for the contact neither compares against nor strikes it -- and
     the mark can still gain its DCS height afterwards."""
