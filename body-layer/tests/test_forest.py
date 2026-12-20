@@ -1,5 +1,4 @@
-"""Tests for `perception.forest.ForestOcclusion` -- `plans/
-forest-occlusion/plan.md` Stage 1.
+"""Tests for `perception.forest.ForestOcclusion`.
 
 A small, synthetic world-model store built directly via world-model's
 `store.writer`, mirroring `world-model/tests/test_describe_position.py`'s
@@ -131,9 +130,8 @@ def test_occluded_false_outside_any_polygon(forest_conn: object) -> None:
 def test_occluded_false_for_non_forest_landcover(forest_conn: object) -> None:
     occlusion = ForestOcclusion(conn=forest_conn, theatre=_THEATRE)  # type: ignore[arg-type]
 
-    # Inside the "fields" polygon, which is mapped but not forest --
-    # Decision 2's "None is not forest" plus "mapped-but-not-forest is
-    # also not forest."
+    # Inside the "fields" polygon, which is mapped but not forest -- "None
+    # is not forest" plus "mapped-but-not-forest is also not forest."
     assert occlusion.occluded(x=1020.0, z=1020.0) is False
 
 
@@ -198,8 +196,7 @@ def test_cache_hit_within_same_cell(
 def test_occluded_false_for_non_finite_position_and_does_not_raise(
     forest_conn: object, monkeypatch: pytest.MonkeyPatch, x: float, z: float
 ) -> None:
-    """Security deep analysis, `plans/forest-occlusion/security-review.md`:
-    `math.floor(nan)` raises `ValueError`, `math.floor(inf)` raises
+    """`math.floor(nan)` raises `ValueError`, `math.floor(inf)` raises
     `OverflowError` -- `_cache_cell_key` must never be reached with a
     non-finite operand. `(20.0, 20.0)` (the finite partner value used
     above) sits inside the fixture's forest polygon, so if the guard were

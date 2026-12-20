@@ -1,8 +1,8 @@
-"""`tools/generate_effector_registry.py` -- `plans/effector-sequences/
-plan.md` Stage 0b, the offline switch-list generator.
+"""`tools/generate_effector_registry.py` -- the offline switch-list
+generator.
 
 Parses the Lua forms confirmed live against the installed Mi-24P module
-(build 2.9.30.28738, 2026-10-23 -- see `aircraft-layer/research/
+(build 2.9.30.28738 -- see `aircraft-layer/research/
 2026-10-23-mi24p-clickabledata-forms.md`), never the module's own
 forms (never committed here -- see `body-layer/CLAUDE.md`'s DCS-native
 posture). `tests/fixtures/effector_registry/{clean,dirty,bad_loop}/`
@@ -78,8 +78,7 @@ def test_parse_devices_duplicate_name_raises_not_silently_reassigns(
     gen: ModuleType,
 ) -> None:
     """A repeated `devices["X"] = counter()` must never silently restart
-    the sequence and reassign the id -- found by mutation review,
-    2026-10-23 (`plans/effector-sequences/review-stage0.md`)."""
+    the sequence and reassign the id (found by mutation review)."""
     text = (
         'devices["A"] = counter()\ndevices["B"] = counter()\ndevices["A"] = counter()\n'
     )
@@ -111,10 +110,10 @@ def test_parse_command_defs_header_trailing_comment_and_blank_line(
     gen: ModuleType,
 ) -> None:
     """`spu8_commands = --radio stuff` and a blank line between the
-    reset and the header (`timers_commands`, 2026-10-23 recon) must
-    both still resolve -- comments are stripped before this parse ever
-    runs, so a trailing comment collapses to nothing and a blank line
-    is just more whitespace."""
+    reset and the header (`timers_commands`, seen in recon) must both
+    still resolve -- comments are stripped before this parse ever runs,
+    so a trailing comment collapses to nothing and a blank line is just
+    more whitespace."""
     text = gen._strip_lua_comments(
         "start_command = 3000\n"
         "count = start_command\n"
@@ -186,8 +185,7 @@ def test_parse_command_defs_duplicate_table_name_raises_not_silently_restarts(
 ) -> None:
     """A second `count = start_command` / `foo_commands` reset must never
     silently restart that table's counter at 3001 and reassign a
-    duplicate id -- found by mutation review, 2026-10-23
-    (`plans/effector-sequences/review-stage0.md`)."""
+    duplicate id (found by mutation review)."""
     text = gen._strip_lua_comments(
         "start_command = 3000\n"
         "count = start_command\n"
@@ -295,10 +293,8 @@ def test_two_command_helper_records_both_commands(gen: ModuleType) -> None:
 # entry in the shipped table (a typo'd `crew_idx`, a dropped/added
 # command slot) disagrees with this dict and fails the test below, rather
 # than the test trivially re-confirming whatever the code already says.
-# Found by mutation review (2026-10-23, `plans/effector-sequences/
-# review-stage0.md`): only 3 of the 22 entries were exercised by any test
-# before this one; mutating an untested entry's `crew_idx` left the whole
-# suite green.
+# Without it, mutating an untested entry's `crew_idx` would leave the
+# whole suite green.
 _EXPECTED_HELPER_SIGNATURES: dict[str, tuple[int, int | None]] = {
     "default_button": (1, 5),
     "default_spring_button": (1, 7),
@@ -424,8 +420,7 @@ def test_hint_containing_a_literal_double_dash_is_kept_verbatim(
     `"broken -- no action field"` happens to touch this too, but for an
     unrelated reason: that element is unhandled anyway because it is
     missing `action`, so a comment-stripping regression there would not
-    be caught -- plan.md's own Tests paragraph calls this gap out by
-    name.)"""
+    be caught.)"""
     text = (
         'elements["X"] = default_button(_("Fuel Pump -- Main Tank"), '
         "devices.ASP_17V, asp_commands.Power, 1, nil)\n"
@@ -459,12 +454,12 @@ def test_block_comment_hides_a_fake_elements_line(gen: ModuleType) -> None:
 
 def test_crlf_line_endings_parse_identically_to_lf(gen: ModuleType) -> None:
     """All four real Mi-24P cockpit script files are CRLF on every line
-    (2026-10-23 recon, Q0). `Path.read_text()`'s universal-newline
-    translation makes this a non-issue for the file-reading CLI path,
-    but `scan_clickabledata` itself must also parse a CRLF string
-    correctly for any caller that does not go through `Path.read_text()`
-    -- written with explicit `\\r\\n` from this test, not relying on
-    git's own line-ending handling of a committed fixture."""
+    (recon, Q0). `Path.read_text()`'s universal-newline translation makes
+    this a non-issue for the file-reading CLI path, but
+    `scan_clickabledata` itself must also parse a CRLF string correctly
+    for any caller that does not go through `Path.read_text()` -- written
+    with explicit `\\r\\n` from this test, not relying on git's own
+    line-ending handling of a committed fixture."""
     text = (
         'elements["X"] = default_button(_("Hint"), devices.ASP_17V, '
         "asp_commands.Power, 1, nil)\r\n"
@@ -507,10 +502,9 @@ def test_raw_table_literal_uses_hint_device_action_arg_fields(gen: ModuleType) -
 
 
 def test_raw_table_literal_old_schema_fields_are_not_accepted(gen: ModuleType) -> None:
-    """The plan's first-pass guess (`cockpit_device_id`, `name`) is the
-    wrong schema -- confirmed 2026-10-23 real field names are `device`/
-    `hint`/`action`. A literal using the old names must be unhandled,
-    not silently misparsed."""
+    """`cockpit_device_id`/`name` is the wrong schema -- the confirmed real
+    field names are `device`/`hint`/`action`. A literal using the wrong
+    names must be unhandled, not silently misparsed."""
     text = (
         'elements["X"] = {\n'
         "\tcockpit_device_id = devices.SPU_8,\n"
@@ -622,8 +616,7 @@ def test_completeness_invariant_heads_equals_emitted_plus_unhandled_plus_patches
 
 def test_dynamic_elements_key_is_unhandled_not_invisible(gen: ModuleType) -> None:
     """`elements[key..i] = ...` -- a computed key, not a literal string --
-    must never silently fall through the scanner uncounted. `plan.md`
-    point 6 and the Stage 0 review both call this out by name: the
+    must never silently fall through the scanner uncounted: the
     quoted-literal regex alone would never even see this head at all."""
     text = (
         "for gen_i = 1, 2 do\n"
@@ -649,10 +642,9 @@ def test_statements_ignored_counts_top_level_non_element_lines(
     gen: ModuleType,
 ) -> None:
     """The file's own preamble (`dofile`/`local`/plain-assignment lines,
-    confirmed by the 2026-10-23 recon's Q4 to precede every real
-    `elements[...]` assignment) is counted as "statements ignored" --
-    present in the report and the completeness arithmetic untouched by
-    it."""
+    confirmed by recon (Q4) to precede every real `elements[...]`
+    assignment) is counted as "statements ignored" -- present in the
+    report and the completeness arithmetic untouched by it."""
     text = (
         'dofile(LockOn_Options.script_path.."clickable_defs.lua")\n'
         'local gettext = require("i_18n")\n'
@@ -942,7 +934,7 @@ def test_dcs_install_path_resolves_scripts_dir_and_reads_autoupdate_cfg(
     assert "DCS 2.9.30.28738" in rendered
 
 
-# --- value ranges (2026-10-23 follow-up) -----------------------------------
+# --- value ranges ------------------------------------------------------------
 #
 # Source of truth for every expected number below:
 # `aircraft-layer/research/2026-10-23-mi24p-clickable-value-ranges.md`.
@@ -1026,8 +1018,8 @@ def test_multiposition_switch_missing_count_is_unknown(gen: ModuleType) -> None:
 
 def test_multiposition_switch_fractional_delta_is_evaluated(gen: ModuleType) -> None:
     """`AC-TEMP-KNOB-PTR`'s real shape -- `delta_` is `1/9`, not a bare
-    literal (first real Windows run, 2026-10-23 follow-up). The research
-    note's earlier "every real call uses d = 0.1" was wrong."""
+    literal (seen on the first real Windows run; not every real call uses
+    d = 0.1)."""
     text = (
         'elements["X"] = multiposition_switch(_("Hint"), devices.ASP_17V, '
         "asp_commands.Power, 146, 11, 1/9, false, 0.0, anim_speed_default, false)\n"
@@ -1082,9 +1074,9 @@ def test_default_axis_arithmetic_gain_is_evaluated_and_rounded(
     gen: ModuleType,
 ) -> None:
     """`GREBEN-SET-LATITUDE-PTR`'s real shape -- `gain_` is `-2/3`, a
-    constant-arithmetic expression (first real Windows run, 2026-10-23
-    follow-up). The computed value is also rounded, so float division
-    noise (`0.2 * 5 / 6` style) is never re-emitted verbatim."""
+    constant-arithmetic expression (seen on the first real Windows run).
+    The computed value is also rounded, so float division noise
+    (`0.2 * 5 / 6` style) is never re-emitted verbatim."""
     text = (
         'elements["X"] = default_axis(_("Hint"), devices.ASP_17V, asp_commands.Power, '
         "1, 0, -2/3, true, true, true)\n"
@@ -1145,11 +1137,10 @@ def test_default_1_position_tumb_default_arg_lim_is_0_to_1(gen: ModuleType) -> N
 def test_default_1_position_tumb_default_arg_lim_uses_custom_arg_val(
     gen: ModuleType,
 ) -> None:
-    """Required fix (review `plans/effector-sequences/review-switch-
-    values.md`): this helper's own documented default is `arg_lim_ or
-    {0, arg_val_}`, distinct from the other two helpers in its group,
-    whose default is the fixed `{0,1}` regardless of `arg_val_`. A
-    custom `arg_val_` with no `arg_lim_` must change the upper bound."""
+    """This helper's own documented default is `arg_lim_ or {0,
+    arg_val_}`, distinct from the other two helpers in its group, whose
+    default is the fixed `{0,1}` regardless of `arg_val_`. A custom
+    `arg_val_` with no `arg_lim_` must change the upper bound."""
     text = (
         'elements["X"] = default_1_position_tumb(_("Hint"), devices.ASP_17V, '
         "asp_commands.Power, 500, anim_speed_default, 2, nil, nil)\n"
@@ -1173,8 +1164,8 @@ def test_default_1_position_tumb_unresolvable_arg_val_is_unknown(
 
 def test_radio_wheel_1_is_relative_discrete_not_continuous(gen: ModuleType) -> None:
     """`JADRO-01-PTR`'s real shape: TUMB, `relative=true`, stepped 0.1
-    over `arg_lim_` -- not a continuous axis (first real Windows run,
-    2026-10-23 follow-up)."""
+    over `arg_lim_` -- not a continuous axis (seen on the first real
+    Windows run)."""
     text = (
         'elements["X"] = radio_wheel_1(_("Hint"), devices.ASP_17V, '
         "asp_commands.Power, 436, {-0.1, 0.1}, {0,1}, nil)\n"
@@ -1200,14 +1191,13 @@ def test_radio_wheel_1_default_step_and_limit(gen: ModuleType) -> None:
 #: from a *minimal* call (only hint/device/command(s)/draw-argument --
 #: `_build_helper_call_text(..., crew_idx=None)` -- every other
 #: positional parameter therefore `nil`, i.e. "use the helper's own
-#: documented default"). Covers all 22 helpers in one test, closing the
-#: mutation-coverage gap the review found (`plans/effector-sequences/
-#: review-switch-values.md`): removing any single helper from its
-#: `if helper in (...)` group in `_value_range_for_helper` silently
-#: downgrades it to `"unknown"`, and only a dedicated expectation per
-#: helper -- not just the ones already covered by another test -- can
-#: catch that. Transcribed from the research note's Helpers table, not
-#: read off the generator's own grouping.
+#: documented default"). Covers all 22 helpers in one test: removing any
+#: single helper from its `if helper in (...)` group in
+#: `_value_range_for_helper` silently downgrades it to `"unknown"`, and
+#: only a dedicated expectation per helper -- not just the ones already
+#: covered by another test -- can catch that. Transcribed from the
+#: research note's Helpers table, not read off the generator's own
+#: grouping.
 _EXPECTED_DEFAULT_VALUE_RANGES: dict[str, dict[str, object]] = {
     "default_button": {"kind": "discrete", "values": (0.0, 1.0), "momentary": True},
     "default_square_button": {
@@ -1411,7 +1401,7 @@ def test_raw_table_literal_null_class_action_is_none_not_unknown(
     """`BRAKE-LEVEL-OP-PTR`'s own shape: a bare `0` (`class_type.NULL`)
     third action -- a placeholder action with no settable value at all,
     not a parser failure, so it is `"none"`, distinct from `"unknown"`
-    (2026-10-23 follow-up, after the first real Windows run)."""
+    (seen on the first real Windows run)."""
     text = (
         'elements["BRAKE-LEVEL-OP-PTR"] = {\n'
         "\tclass = {class_type.TUMB, class_type.LEV, 0},\n"
