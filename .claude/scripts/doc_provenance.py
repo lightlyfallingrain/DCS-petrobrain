@@ -2,10 +2,10 @@
 """Shared logic for doc-provenance-refresh.sh and doc-provenance-gate.sh.
 
 Stage A0 of plans/obsidian-links-and-tags/plan-document-graph.md: lift the document citations
-that already exist in prose inside audio-adapter/ROADMAP/AA-*.md into a generated, delimited
-block on the *cited* document (never on the entry) -- a research note, an acceptance card, or a
-plan's plan.md. Cite what is there; infer nothing. No typed dependency edges, no git-history
-inference -- those are later stages, out of scope here.
+that already exist in prose inside the split roadmap entries (every */ROADMAP/ and todo/ entry
+directory) into a generated, delimited block on the *cited* document (never on the entry) -- a
+research note, an acceptance card, or a plan's plan.md. Cite what is there; infer nothing. No
+typed dependency edges, no git-history inference.
 
 Stage A/B (plan-document-graph.md Sec.1/Sec.3) extends the same block with a **Topics:** line,
 on every document unit including the roadmap entries themselves -- the one document kind that
@@ -39,10 +39,8 @@ END = "<!-- doc-provenance:end -->"
 
 ENTRY_ID_RE = re.compile(r"^[A-Z]+-[A-Za-z0-9.]+$")
 
-# Citation shapes already present in audio-adapter/ROADMAP/AA-*.md prose (see
-# plans/obsidian-links-and-tags/plan-document-graph.md Stage A0, and the implementer's own
-# measurement over the 22 entries). Order of alternatives does not matter -- each is matched
-# independently against the full entry text.
+# Citation shapes present in roadmap entry prose. Order of alternatives does not matter -- each
+# is matched independently against the full entry text.
 RESEARCH_RE = re.compile(r"(?:([A-Za-z0-9_-]+)/)?research/([A-Za-z0-9._-]+\.md)")
 ACCEPTANCE_RE = re.compile(r"docs/acceptance/[A-Za-z0-9._-]+\.md")
 PLAN_DIR_RE = re.compile(r"plans/([A-Za-z0-9_-]+)/")
@@ -80,14 +78,10 @@ def id_sort_key(entry_id: str) -> list:
     of filesystem listing order -- entry ids are not purely numeric (AA-B1 mixes a letter in).
 
     Each dotted part becomes a uniform (leading letters, digits, trailing letters) triple. The
+    Each dotted part becomes a uniform (leading letters, digits, trailing letters) triple. The
     trailing group exists because a suffixed id is digits-then-letter, not letters-then-digits:
-    `BL-5a` and `MI-5b` are both real on disk, and `^([A-Za-z]*)(\\d*)$` does not match either.
-    That was an `assert m is not None` with no message, so the whole gate died on an
-    AssertionError naming nothing -- harmless while this function only ever saw
-    `audio-adapter/ROADMAP/`, which has no suffixed id, and immediately fatal once discovery was
-    widened to all seven directories (review round 4, RF4-9). The regex below is total: every
-    part matches, so no filename can crash a gate whose job is to report problems rather than
-    become one.
+    `BL-5a` and `MI-5b` are both real on disk. The regex below is total: every part matches, so
+    no filename can crash a gate whose job is to report problems rather than become one.
     """
     prefix, _, rest = entry_id.partition("-")
     key: list = [prefix]
@@ -106,13 +100,9 @@ def split_entry_dirs(root: Path) -> list[Path]:
     under todo/, which has no pyproject.toml and so cannot be found by the glob.
 
     DISCOVERED, NOT ENUMERATED, and this is the mechanical copy of
-    roadmap-entry-consistency-gate.sh's own loop rather than a second spelling of it. find_entries
-    hardcoded `audio-adapter/ROADMAP` -- correct when audio-adapter was the only converted
-    subproject in Stage 1, never generalised through Stages 2-5. Measured 2026-10-09: it returned
-    22 entries, prefix AA only, against 253 across seven directories, so six of the seven were
-    invisible and the gate's own "a generated [[ID]] that does not resolve to a real entry file"
-    check would have REJECTED a correct [[BL-11]], [[WM-M5]] or [[X-B29]] citation. Latent only
-    because no provenance block exists yet; it fires on the first one written.
+    roadmap-entry-consistency-gate.sh's own loop rather than a second spelling of it. A
+    hardcoded list would make the gate's "a generated [[ID]] that does not resolve to a real
+    entry file" check REJECT a correct citation of an entry in an unlisted directory.
     """
     dirs = [
         root / sub / "ROADMAP"
@@ -163,10 +153,9 @@ def _strip_fenced_code(text: str) -> str:
 def load_approved_topic_tags(root: Path) -> list[tuple[str, re.Pattern[str]]]:
     """Every approved `### \\`#tag\\`` section in docs/TAGS.md, in declaration order -- order
     matters here, since it is what makes a document's **Topics:** line byte-stable across runs
-    rather than depending on dict/set iteration order. Empty today: Stage A ends at a candidate
-    list (docs/TAGS.proposals.md), nothing is approved yet, so this always returns [] until the
-    user promotes a row -- which is what makes "nothing is tagged this round" true by
-    construction rather than by a special case in the generator."""
+    rather than depending on dict/set iteration order. With none approved this returns [], which
+    makes "nothing is tagged" true by construction rather than by a special case in the
+    generator."""
     tags_path = root / "docs" / "TAGS.md"
     try:
         text = _strip_fenced_code(tags_path.read_text(encoding="utf-8"))
@@ -234,7 +223,7 @@ def build_target_map(
     Every converted roadmap entry is ALSO added as its own unit, kind="entry", ids=[] -- the one
     document kind whose block never carries a citation line (Stage A/B's per-kind table: a
     roadmap entry gets Topics, never Roadmap, "it IS one"). No citation pattern in
-    `extract_citations` can ever target a path under audio-adapter/ROADMAP/, so an entry can
+    `extract_citations` can ever target a path under a ROADMAP/ directory, so an entry can
     never collide with a cited target here.
     """
     target_map: dict[str, tuple[str, list[str]]] = {}
@@ -315,9 +304,8 @@ def strip_existing_block(lines: list[str]) -> list[str]:
     if s == 0:
         # No H1, no head: the block is the first thing in the file, so the inserted
         # separator blank is the one immediately AFTER the end delimiter. Strip every
-        # consecutive blank there, not just one -- a file regenerated by an earlier, buggy
-        # version of this function could have left more than one, and a strip that only
-        # ever removes exactly one is not actually idempotent against that leftover state.
+        # consecutive blank there, not just one, so the strip stays idempotent against a
+        # file that already has more than one.
         remove_to = e + 1
         while remove_to < len(lines) and lines[remove_to] == "":
             remove_to += 1

@@ -2,17 +2,16 @@
 # PreToolUse on Agent (and Workflow): refuse a dispatch whose prompt does not
 # say, in words, that Petrobrain is a video-game add-on.
 #
-# User direction, 2026-11-27, verbatim: "All future session must emphasize in
-# requests that this is a *video game add-on*, not real world."
+# User's rule, verbatim: "All future session must emphasize in requests that
+# this is a *video game add-on*, not real world."
 #
-# Why a gate and not a reminder: on 2026-11-27 two subagents doing ordinary
-# work (the BL-B67 ATGM-run build and a BL-16 security-fix review) were stopped
-# mid-task by Anthropic's safety checks. Their role files already carry a
-# "Context: ... video game" line, but the dispatch prompt itself -- missile
-# names, targets, attack runs, "security", "exploit-shaped" wording -- did not.
-# The prompt is the part of the request this session writes, so it is the
-# part that must say it. A reminder fires after the prompt is already sent;
-# a deny makes the dispatch be re-sent with the line in it.
+# Why a gate and not a reminder: ordinary work (an ATGM-run build, a security
+# review) gets stopped mid-task by Anthropic's safety checks when the dispatch
+# prompt -- missile names, targets, attack runs, "security", "exploit-shaped"
+# wording -- lacks the context, even though role files carry it. The prompt is
+# the part of the request this session writes, so it is the part that must say
+# it. A reminder fires after the prompt is already sent; a deny makes the
+# dispatch be re-sent with the line in it.
 #
 # The check is deliberately crude: the prompt must contain "video game"
 # (any case). Put the standard line at the top of every brief:

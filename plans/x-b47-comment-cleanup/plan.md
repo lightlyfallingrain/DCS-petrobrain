@@ -32,7 +32,8 @@ One commit per subproject: dcs-coords, launcher, brain-layer, run-scripts, raste
 ## Status
 
 - Done: dcs-coords, launcher, aircraft-layer, brain-layer, audio-adapter, world-model, mission-interpreter, raster-chart-viewer, body-layer (src, tools, tests; full suite 4620 passed, 4 xfailed; zero code changes vs baseline).
-- Open: run-scripts, `.claude`; D8 follow-up pass for dcs-coords, launcher, aircraft-layer, brain-layer, audio-adapter.
+- Done: `.claude` scripts and skill scripts (shell: comment-stripped lines equal + `bash -n`; Python: AST equal).
+- Open: run-scripts; D8 follow-up pass for dcs-coords, launcher, aircraft-layer, brain-layer, audio-adapter.
 - Left by rule (runtime strings with plan/ID text): body-layer argparse help, generated-file headers (`generate_defaults.py`, `render_triggers.py`), log/assert/xfail-reason strings.
 
 ## Verification

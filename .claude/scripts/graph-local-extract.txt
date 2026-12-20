@@ -1,19 +1,18 @@
 # Files that are in the knowledge-graph corpus but are NEVER sent to Claude for extraction.
-# A local model (Ollama, qwen3.6:27b) extracts them at night instead: graph-local-extract.py,
+# A local model (Ollama) extracts them at night instead: graph-local-extract.py,
 # scheduled 02:00-09:00 by install-graph-local-extract.sh. One repo-relative path per line;
 # blank lines and lines starting with '#' are ignored.
 #
 # Read by: /graph-refresh (subtracts these from what its Claude subagents extract, and appends
 # the files of any chunk the safety filter stops) and graph-local-extract.py (extracts the
 # listed files whose current content is not in graphify's cache yet).
-# Until 2026-12-02 this was graph-corpus-exclude.txt and the files were left out of the graph
-# entirely (X-B45). User, 2026-12-02: "If the local model does this at night time, that'd be
-# okay. We only really need to do it for the files/batches Claude refuses."
+# User's rule: "If the local model does this at night time, that'd be okay. We only really need
+# to do it for the files/batches Claude refuses."
 # Deleting a line hands that file back to Claude's extraction -- which re-sends it to the
 # filter that stopped it, so don't, unless the file has been rewritten.
 #
-# 2026-12-01, post-BL-16-merge rebuild (user direction: "Is it possible to determine what
-# parts caused the API errors and mark them so that they are not attempted again?").
+# Why these files: user's direction, "Is it possible to determine what parts caused the API
+# errors and mark them so that they are not attempted again?".
 # Two extraction subagents were stopped by the model's safety filter
 # ("safeguards flagged this message", [general_harms]; request ids
 # req_011ChbbQp6VTTkhZ6kiCn9LH and req_011ChbbRsj3QTiTr8gKUJvqX). The filter names the
@@ -62,7 +61,7 @@ wingbrain/ROADMAP/WB-B1.md
 wingbrain/ROADMAP/WB-B2.md
 wingbrain/ROADMAP/wingbrain-roadmap.md
 
-# Re-extraction of the thin files, same day: two more agents stopped by the filter
+# Re-extraction of the thin files: two more agents stopped by the filter
 # (req_011ChbbqtJggaaGF5cvD121D, req_011Chbbr3aJZTLgVShG415oc). The first held one
 # file only, so that one is identified exactly. The second held 14; these same files
 # had passed an earlier skim-only extraction, so the trigger is deep inside one or more

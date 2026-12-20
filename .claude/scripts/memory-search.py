@@ -1,41 +1,29 @@
 #!/usr/bin/env python3
 """Search or list agent memory, building the index on the fly.
 
-Replaces the hand-maintained `MEMORY.md` index in each
-`.claude/agent-memory/<role>/`. Every memory file already carries a
-`description:` in its frontmatter -- measured 2026-10-12, 556 of 556 files
-across all eight roles -- so the index was a second copy of data the files
-already held, kept in step by hand.
+Every memory file under `.claude/agent-memory/<dir>/` (curated memory lives in
+`shared/`) carries a `description:` in its frontmatter, so an index would be a
+second copy of data the files already hold, kept in step by hand.
 
-**Why a tool instead of a file.** The index was loaded on *every* agent
-dispatch (all eight role files carry `memory: project`, which is a Claude Code
-feature, not a repo convention) and no role file ever told an agent to read it.
-So its ~6k tokens were an unconditional cost against a benefit that required an
-agent to spontaneously decide to look. A search is the other way round: it costs
-nothing until something asks a question, and it answers the question that was
-actually asked instead of handing over 97 lines to scan.
-
-It also removes a whole class of maintenance failure. The index drifted, grew
-past its read limit, and a `PostToolUse` hook asked six separate agents in one
-session to compact it -- each correctly refusing, because the ask was impossible
-as phrased (fixed cost is ~86 bytes per entry, so a byte target is an
-entry-count target, and no amount of prose trimming reaches it). A derived index
-cannot drift and cannot be asked to shrink.
+**Why a tool instead of a file.** An index loaded on every dispatch is an
+unconditional cost against a benefit that requires an agent to spontaneously
+decide to look. A search costs nothing until something asks a question, and it
+answers the question that was actually asked. A derived index also cannot
+drift, and cannot be asked to shrink.
 
 Usage:
 
-    memory-search.py                      # every role, newest first
-    memory-search.py fixture degenerate   # search all roles
-    memory-search.py --role reviewer      # list one role
-    memory-search.py -r implementer mypy  # search one role
+    memory-search.py                      # every directory, newest first
+    memory-search.py fixture degenerate   # search everything
+    memory-search.py --role shared        # list one directory
+    memory-search.py -r shared mypy       # search one directory
     memory-search.py --body counterfactual  # also show matching body lines
 
 Matching is case-insensitive over the filename, the description and the body.
 Ranking puts a filename/description hit above a body-only hit, because the
 filenames here are written as whole lessons and a body hit is often incidental.
 Exit status is 1 when a query matched nothing, so a caller can tell "no memory
-about this" from "memory says nothing useful" -- a distinction the index could
-not express at all.
+about this" from "memory says nothing useful".
 """
 
 from __future__ import annotations
@@ -47,7 +35,7 @@ from pathlib import Path
 
 MEMORY_ROOT = Path(".claude/agent-memory")
 
-#: Frontmatter key that stands in for the index's old hook text.
+#: Frontmatter key holding each memory's one-line summary.
 DESCRIPTION_RE = re.compile(r"^description:\s*(.*)$", re.IGNORECASE)
 
 #: Weight on a filename/description hit relative to a body hit. A filename
@@ -154,9 +142,7 @@ def main() -> int:
             )
 
     # Query: best match first. No query: newest first, which is what someone
-    # listing a memory directory almost always wants -- the index was in
-    # append order, so its tail was the newest and also the part a read limit
-    # truncated first.
+    # listing a memory directory almost always wants.
     rows.sort(key=lambda r: (-r[0], -r[1]) if terms else (-r[1],))
     if args.limit > 0:
         rows = rows[: args.limit]

@@ -2,25 +2,14 @@
 # PreToolUse on Agent: remind the three recon-shaped roles to query the
 # knowledge graph before concluding that something is undocumented.
 #
-# Why a hook and not a sentence in CLAUDE.md: the sentence already exists
-# ("Query it before concluding something is undocumented") and was followed
-# zero times across 2026-09-26/27 -- two whole-subproject audits, a
-# four-finding sortie diagnosis, an architect pass, two review rounds, DoD and
-# a performance pass, with a last-query timestamp 22 seconds after the previous
-# rebuild, i.e. the build's own verification query.
-#
-# The defect was the trigger, not the emphasis. "Before concluding" names an
-# internal state nothing can observe, so nothing catches it failing. AGENTS.md
-# already reached this conclusion about the worktree rule: "A rule that must be
-# remembered at the exact moment attention is elsewhere will keep being broken.
-# This one is structural instead."
+# Why a hook and not a sentence in CLAUDE.md: "before concluding" names an
+# internal state nothing can observe, so a written rule is never caught
+# failing, and in practice it is not followed. A rule that must be remembered
+# at the exact moment attention is elsewhere will keep being broken.
 #
 # Dispatching one of these three roles IS observable, and it is the moment
-# prior documentation matters most. Concrete case: on 2026-09-26 a debugger was
-# dispatched onto the crossing-callout defect and found
-# plans/callout-outside-gaze/debug.md -- an earlier pass on the identical
-# mechanism, with a shipped partial fix -- by reading plans. That is one graph
-# query.
+# prior documentation matters most -- e.g. an earlier debug pass on the
+# identical mechanism, with a shipped partial fix, is one graph query away.
 #
 # Advisory only: it injects context and always exits 0. It must never block a
 # dispatch, because the graph being stale or absent is not a reason to stop work.

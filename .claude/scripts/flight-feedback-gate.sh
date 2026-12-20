@@ -2,7 +2,7 @@
 # UserPromptSubmit: catch flight feedback arriving, and make the capture-then-
 # explore step structural instead of remembered.
 #
-# WHY THIS EXISTS (user direction, 2026-10-05):
+# WHY THIS EXISTS (user's rule):
 #
 #   "Often when I provide feedback or observations from flight, we jump straight
 #    into fixing them. That's actually not a very good strategy. Instead, write
@@ -11,16 +11,10 @@
 #    would not be dependent on us remembering to do it, can we add a hook or
 #    something?"
 #
-# It had just happened, in the conversation that produced this file: the user
-# gave five observations from a sortie and the main loop dispatched an Architect
-# on all five within one turn. Nothing was lost that time -- but only because
-# the user asked, later and separately, for the feedback to be written down.
-#
-# AGENTS.md already settled the general form of this problem for the worktree
-# rule: "A rule that must be remembered at the exact moment attention is
-# elsewhere will keep being broken. This one is structural instead." Flight
-# feedback is exactly that moment -- it arrives mid-flow, it reads as a task
-# list, and acting on it immediately feels like responsiveness.
+# A rule that must be remembered at the exact moment attention is elsewhere
+# will keep being broken. Flight feedback is exactly that moment -- it arrives
+# mid-flow, it reads as a task list, and acting on it immediately feels like
+# responsiveness.
 #
 # WHAT IT DOES
 #

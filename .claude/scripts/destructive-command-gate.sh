@@ -4,29 +4,25 @@
 #
 # WHY A SCRIPT AND NOT MORE DENY PATTERNS. The deny list matches literal command
 # prefixes (`Bash(rm -rf*)`, `Bash(git reset --hard*)`,
-# `Bash(git worktree remove --force*)`). The 2026-09-27 security audit
-# demonstrated three same-effect spellings that sail straight past all three:
+# `Bash(git worktree remove --force*)`), and same-effect spellings sail straight
+# past them:
 #
 #   rm -fr <path>              flags reordered
 #   git worktree remove -f     short alias for --force
 #   git -C <dir> reset --hard  global flag inserted before the subcommand
 #
-# The third one actually destroyed an uncommitted change in the audit's scratch
-# repo -- i.e. it reproduced the exact 2026-09-20 incident the rule exists to
-# prevent, with a one-flag rewrite and no prompt. The realistic actor here is not
-# an attacker but an agent reaching for an ordinary alternate flag order; the
-# 2026-09-20 incident was itself accidental. A glob list will always be one
-# rewrite behind, so this walks the argv instead: flags are parsed as flags,
-# `-rf` and `-fr` and `-r -f` are the same thing, and git's global options are
-# skipped to find the real subcommand.
+# The realistic actor here is not an attacker but an agent reaching for an
+# ordinary alternate flag order. A glob list will always be one rewrite behind,
+# so this walks the argv instead: flags are parsed as flags, `-rf` and `-fr` and
+# `-r -f` are the same thing, and git's global options are skipped to find the
+# real subcommand.
 #
 # The deny-list entries stay in place as cheap defense-in-depth; this is the
 # layer that is actually expected to hold.
 #
-# Chaining is NOT handled here on purpose: the audit confirmed Claude Code's own
-# matcher already parses compound/multi-line commands structurally. We still
-# split on shell separators so a destructive command in the second half of a
-# `&&` chain is seen.
+# Chaining is NOT handled here on purpose: Claude Code's own matcher already
+# parses compound/multi-line commands structurally. We still split on shell
+# separators so a destructive command in the second half of a `&&` chain is seen.
 set -uo pipefail
 
 input=$(cat)
@@ -83,10 +79,8 @@ while IFS= read -r seg; do
     case "$prog" in
         cd)
             # Track `cd` across the segments of one command, so a later bare `git` resolves
-            # its paths where it will actually run. Retro 2026-12-01: an implementer ran
-            # `cd <subdir> && git checkout -- flight_control.lua`; this gate checked the
-            # path against the session cwd, found nothing dirty there, and let it through --
-            # ~2 hours of uncommitted work lost, the second such loss despite this gate.
+            # its paths where it will actually run: `cd <subdir> && git checkout -- f.lua`
+            # must check f.lua in <subdir>, not in the session cwd.
             target="${1:-$HOME}"
             case "$target" in
                 /*) cwd="$target" ;;

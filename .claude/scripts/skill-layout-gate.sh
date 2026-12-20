@@ -5,12 +5,9 @@
 # .claude/skills/<name>.md is an ordinary file -- invisible to /skills, not
 # invokable by the user, and not loadable through the Skill tool.
 #
-# This is not hypothetical. 24 of this project's 30 skills were written flat
-# and none of them was ever discoverable (2026-09-21). They appeared to work
-# only because the main loop read them as documents when a situation happened
-# to recall one, which depends on memory and left the user unable to see or
-# invoke any of them. Six written in directory form worked correctly the whole
-# time, which is exactly what made the breakage invisible.
+# The failure is silent: a flat skill still appears to work whenever the main
+# loop happens to read it as a document, while the user cannot see or invoke
+# it.
 #
 # Fails open: a hook that blocks a write on its own bug is worse than the bug.
 

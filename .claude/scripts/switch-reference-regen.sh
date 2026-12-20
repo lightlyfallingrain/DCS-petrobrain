@@ -4,9 +4,8 @@
 # change to what it is generated from -- a curated effectors.toml or a raw
 # effector dump -- and stage the regenerated file into the same commit.
 #
-# Replaces a staleness test that failed every time the user edited
-# effectors.toml. User direction, 2026-10-30: "My sequence edits must not break
-# tests." A generated file should follow its source, not fail a build.
+# A generated file should follow its source, not fail a build (user: "My
+# sequence edits must not break tests.").
 #
 # Fails open, always: a stale reference page is an inconvenience; a hook that
 # blocks a commit is a broken repository.

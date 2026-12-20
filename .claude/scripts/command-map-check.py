@@ -3,8 +3,7 @@
 
 The map (`docs/status/petrovich-commands.html`, published as an artifact) is a
 hand-drawn view of `audio-adapter/src/vocabulary.py` and of the spoken rules in
-`body-layer/config/rules/*.lua` (`when.speech("<id>", ...)`, BL-17; flying since
-BL-16, "briefing" since BL-15). Drawing it needs
+`body-layer/config/rules/*.lua` (`when.speech("<id>", ...)`). Drawing it needs
 judgement -- grouping, slots, which parts are optional -- so it is regenerated
 by the main loop (`/command-map`), not by a script. What a script *can* do is
 say, mechanically, when it has fallen behind. That is this file.
@@ -26,9 +25,9 @@ spoken rule's token is `rule:<id>`. Stale means any of:
   3. a token in `cards` is no longer in `TOKENS` or the rules (the map shows a
      dead command).
 
-Why the rules are read (2026-12-05): BL-15's `briefing.lua` added a spoken
-command the check could not see, and it reported "current" while the map
-lacked it.
+The rules are read because a spoken command can be added in a rule file
+without touching vocabulary.py; a vocabulary-only check would report
+"current" while the map lacked it.
 
 Exit 0 current, 1 stale (reasons printed), 2 the check itself could not run.
 

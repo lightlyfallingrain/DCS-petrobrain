@@ -10,7 +10,7 @@
 # `<sub>/.venv/bin/...` and every run-script fails there.
 #
 # Default is a SYMLINK to the main checkout's venv. That is correct here, not a shortcut: no
-# subproject is pip-installed into its venv (no editable .pth, checked 2026-12-12); code is loaded
+# subproject is pip-installed into its venv (no editable .pth); code is loaded
 # by `PYTHONPATH=src` relative to the CWD, so a linked venv runs the WORKTREE's code. What it shares
 # is the installed dependencies -- a `pip install` through the link changes the main checkout's venv
 # too. If the branch needs different dependencies, use --fresh for that subproject.

@@ -2,19 +2,15 @@
 # PreToolUse(Write|Edit) on the repo-root CLAUDE.md / AGENTS.md: report what
 # the always-loaded set currently costs, and where new prose should go.
 #
-# Why a hook and not a sentence in those files: the compaction has already been
-# done once. plans/always-loaded-compaction/plan.md recovered 475 words from
-# CLAUDE.md on 2026-10-09 against a ~900-word estimate, and nine days later the
-# file had grown by 2,202 -- +52%, ~245 words/day, against a one-off saving of
-# 475. Two new headings in that window, so the growth was prose accreting
-# INSIDE existing sections: each retro appending its evidence to a rule that
-# already existed. A trim pass is erased in two days; only something firing at
-# the moment of accretion changes the slope.
+# Why a hook and not a sentence in those files: instruction files grow by prose
+# accreting INSIDE existing sections -- evidence appended to a rule that already
+# exists -- and a one-off trim pass is erased within days. Only something firing
+# at the moment of accretion changes the slope.
 #
-# Guideline, not ceiling (user direction, 2026-10-18): the numbers are the
-# measured post-compaction state, not an invented target, and this hook never
-# blocks. Over the line is information, not a refusal -- some rules are worth
-# their words, and the user sets that call, not a word count.
+# Guideline, not ceiling: the numbers are a measured post-compaction state, not
+# an invented target, and this hook never blocks. Over the line is information,
+# not a refusal -- some rules are worth their words, and the user sets that
+# call, not a word count.
 #
 # The routing below separates three kinds of "why", because they have different
 # economics and conflating them is what the accretion feeds on:
@@ -26,36 +22,25 @@
 #   reinforcement  proof it matters. A list of incidents establishing one
 #                  point. A COUNT does the same work -- this is the fat.
 #
-# The repo ran its own A/B on this. The graph-query rule's evidence was a
-# 60-word enumeration of eight passes; the 2026-10-09 pass cut it to nine
-# ("followed zero times across eight separate passes on 2026-09-26/27") and
-# that rule is still followed, because what fixed it was a hook, not words. The
-# record does show rules stated briefly, ignored, and rewritten at length -- but
-# in every such case the remedy that worked was a trigger at the point of use,
-# and the words were the half that did not.
+# Where a briefly stated rule was ignored, the remedy that worked was a
+# trigger at the point of use, not more words.
 #
 # Scope: the repo-root CLAUDE.md and AGENTS.md, which every session and every
 # agent dispatch pays unconditionally, plus .claude/agents/*.md, which a
 # dispatch of that role pays.
 #
 # A role file is measured on its OWN size, not the roster's total. Only one
-# role file loads per dispatch, so the 8-file total (20,887 words when this was
-# measured) is not a per-dispatch cost and the boilerplate repeated across the
-# files is not a token cost at all -- it is a drift risk, which is a different
-# problem with a different fix. This session's first framing got that wrong and
-# quoted the total; the number that matters is 1,426-3,414 words, one file.
+# role file loads per dispatch, so the roster total is not a per-dispatch cost
+# and boilerplate repeated across the files is a drift risk, not a token cost.
 #
 # The role-file guideline is one generous ceiling rather than a per-file number,
-# deliberately: a stored table of eight numbers is a written list, it would go
-# stale the moment a ninth role is added, and this repo has had a list in an
-# instruction file go stale four times. A single threshold covers a new role
-# with no edit, and at 3,500 it is above every current file, so it fires on a
-# genuine outlier instead of adding permanent noise to the three largest.
+# deliberately: a stored table of numbers goes stale the moment a role is
+# added. A single threshold covers a new role with no edit, and at 3,500 it is
+# above every current file, so it fires on a genuine outlier instead of adding
+# permanent noise.
 #
 # Nested <subproject>/CLAUDE.md files load only when work happens in that
-# directory and are deliberately out of scope (plans/always-loaded-compaction/
-# plan.md, risk 3: audio-adapter's is 78% dated prose, which on the tense
-# finding is the durable kind).
+# directory and are deliberately out of scope.
 #
 # Fails open and never blocks: a hook that refuses an instruction-file edit on
 # its own bug is worse than the bug.
@@ -88,7 +73,7 @@ if [ -z "$kind" ]; then
     [ -d "$dir/.claude" ] || exit 0
     [ -f "$dir/AGENTS.md" ] || exit 0
     kind=always
-    # Measured post-compaction actuals, 2026-10-09 (that plan's result table).
+    # Measured post-compaction sizes.
     case "$base" in
         CLAUDE.md) guideline=4201 ;;
         AGENTS.md) guideline=3194 ;;

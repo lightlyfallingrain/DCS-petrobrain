@@ -3,15 +3,13 @@
 # whose tip is not reachable from any other ref -- i.e. one whose commits would
 # become unreferenced the moment the branch ref disappears.
 #
-# **Why this exists, and it is not hypothetical.** Twice on 2026-10-15 a harvest
-# ran as a single compound command of the shape:
+# **Why this exists.** A harvest written as one compound command of the shape
 #
 #     git merge --ff-only <branch> && ... ; git branch -D <branch>
 #
-# The `&&` chain short-circuits on a failed merge, but the `;` does not -- so the
-# merge aborted ("Not possible to fast-forward") and the delete ran anyway. Both
-# times the agent's work survived only because the sha was still in the transcript
-# and `gc` had not run. That is luck, not a property.
+# deletes the branch even when the merge fails: the `&&` chain short-circuits,
+# but the `;` does not. The work then survives only while its sha is still known
+# and `gc` has not run.
 #
 # `git branch -d` already refuses an unmerged branch; `-D` is precisely the flag
 # that overrides that check, and a compound command can reach it without any human
@@ -23,10 +21,10 @@
 # only one is the branch being deleted, the commits are about to become
 # unreferenced. If any other branch contains it, the work is safe and the delete is
 # ordinary cleanup -- which is exactly the state a successful `--ff-only` harvest
-# leaves behind, so the normal protocol in AGENTS.md rule 1 passes silently.
+# leaves behind, so the normal harvest passes silently.
 #
-# **The cherry-pick case is the known false positive.** `AGENTS.md` prefers
-# fast-forward precisely so branches register as merged, but allows cherry-pick as a
+# **The cherry-pick case is the known false positive.** Fast-forward is preferred
+# precisely so branches register as merged, but cherry-pick is allowed as a
 # fallback when the feature branch has diverged. A cherry-pick rewrites shas, so the
 # original tip is contained nowhere and this gate fires even though the content was
 # harvested. That is why the escape hatch below exists rather than the gate simply
@@ -36,7 +34,7 @@
 # **Escape hatch:** include the literal string ALLOW-UNMERGED anywhere in the
 # command (a trailing `# ALLOW-UNMERGED` comment is the intended form). Deliberate,
 # visible in the transcript, and impossible to trip over accidentally -- unlike a
-# flag, which is what got us here.
+# flag.
 #
 # Fails open on any error or uncertainty. A script bug must never block legitimate
 # git work.
@@ -54,15 +52,9 @@ printf '%s' "$command" | grep -Eq 'git[[:space:]]+branch[[:space:]]+(-[a-zA-Z]*D
 # Explicit, deliberate override.
 printf '%s' "$command" | grep -q 'ALLOW-UNMERGED' && exit 0
 
-# Resolve the repository from the hook payload's `cwd`, which follows the session, NOT from
-# $CLAUDE_PROJECT_DIR, which is root-fixed (AGENTS.md rule 4). Every commit has happened in a
-# worktree since 2026-10-09, so the old form ran `git diff --cached` against the root's index,
-# i.e. main's clean tree, and passed silently on every worktree commit. Found by the 2026-11-14
-# integrity audit (Tier 1 #1), reproduced with the real payload. $CLAUDE_PROJECT_DIR is still
-# the right thing for locating sibling scripts.
-# The payload's cwd is the SESSION's directory; `cd <worktree> && git commit` runs git elsewhere.
-# hook-git-dir.py applies the command's own `cd`/`git -C` (2026-11-16: the main loop's worktree
-# commits were passing this gate unchecked). Falls back to the payload cwd, then pwd.
+# Resolve the repository git will actually run in: hook-git-dir.py applies the command's own
+# `cd`/`git -C`, falling back to the payload's `cwd` (the session's directory), then pwd. Never
+# $CLAUDE_PROJECT_DIR: it is fixed to the root while work runs in worktrees.
 _cwd=$(printf '%s' "$input" | python3 "$(dirname "$0")/hook-git-dir.py" 2>/dev/null); [ -n "$_cwd" ] || _cwd=$(pwd)
 REPO=$(git -C "$_cwd" rev-parse --show-toplevel 2>/dev/null)
 [ -n "$REPO" ] && cd "$REPO" 2>/dev/null || exit 0

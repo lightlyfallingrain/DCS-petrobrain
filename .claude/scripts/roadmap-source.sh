@@ -2,20 +2,15 @@
 # Resolve a possibly-pointer roadmap/backlog/todo path to the file(s) that actually hold its
 # content (docs/DOC_CONVENTIONS.md, "Split entry documents").
 #
-# Eight documents in this repo were split into one file per entry and left behind as four-line
-# pointers whose first line is the sentinel `<!-- split-roadmap: see ROADMAP/ -->`. Reading a
-# pointer yields a redirection notice and zero entries, which is the dangerous part: a consumer
-# that counts checkboxes, greps for a tag, or diffs an index against a source gets a well-formed
-# empty answer and reports success. A consumer told to *write* into one is worse still -- the
-# write lands where nothing reads it, while every gate stays green because a `ROADMAP.md` was
-# touched.
+# Split documents are left behind as four-line pointers whose first line is the sentinel
+# `<!-- split-roadmap: see ROADMAP/ -->`. Reading a pointer yields a redirection notice and zero
+# entries, which is the dangerous part: a consumer that counts checkboxes, greps for a tag, or
+# diffs an index against a source gets a well-formed empty answer and reports success. A
+# consumer told to *write* into one is worse still -- the write lands where nothing reads it,
+# while every gate stays green because a `ROADMAP.md` was touched.
 #
-# This script exists so that fact lives in one place. Before it, four files in the repo knew the
-# sentinel existed and eleven more carried a prose caveat about it, each drifting independently;
-# review round 4 of plans/obsidian-links-and-tags/ found roughly half of every such pair had been
-# missed. A prose caveat has to be remembered by whoever edits the consumer next; a resolver does
-# not (root CLAUDE.md, "Direction before speed", and AGENTS.md's argument for structural
-# enforcement over a remembered rule).
+# This script exists so that fact lives in one place. A prose caveat has to be remembered by
+# whoever edits the consumer next, and copies of it drift independently; a resolver does not.
 #
 # Usage:
 #   roadmap-source.sh <path>              the index file(s) that replaced <path>
@@ -60,10 +55,10 @@ if [ ! -f "$TARGET" ]; then
     exit 1
 fi
 
-# The sentinel is matched as a fixed string on the first line only. It is byte-identical in all
-# eight pointers -- including the two under todo/, where `see ROADMAP/` is literally correct and
-# must not be "adapted" to `see todo/` (docs/DOC_CONVENTIONS.md says so explicitly; adapting it
-# would break every fixed-string check at once, this one included).
+# The sentinel is matched as a fixed string on the first line only. It is byte-identical in every
+# pointer -- including the two under todo/, where `see ROADMAP/` is literally correct and must not
+# be "adapted" to `see todo/` (docs/DOC_CONVENTIONS.md says so explicitly; adapting it would break
+# every fixed-string check at once, this one included).
 if ! head -1 "$TARGET" | grep -qxF "$SENTINEL"; then
     [ "$MODE" = is_pointer ] && exit 1
     printf '%s\n' "$TARGET"
@@ -71,7 +66,7 @@ if ! head -1 "$TARGET" | grep -qxF "$SENTINEL"; then
 fi
 [ "$MODE" = is_pointer ] && exit 0
 
-# Destination directory. Two families, and both are derived rather than listed, so a ninth split
+# Destination directory. Two families, and both are derived rather than listed, so a new split
 # document needs no edit here:
 #
 #   <sub>/ROADMAP.md and <sub>/BACKLOG.md  ->  <sub>/ROADMAP/   (the sibling split directory;
