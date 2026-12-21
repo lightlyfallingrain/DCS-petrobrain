@@ -1,3 +1,9 @@
+### Watch and targeting
+
+Ten existing commands now use `body-layer/config/rules/targeting.lua`. Python retains target selection, group disambiguation, identification, and engagement state. The rules speak immediate lines in order. Deferred positional replies retain the original dispatch context. The fixed command actions require the corresponding speech rule context so calls pass through the existing console guards.
+
+The audio adapter requires the declared command wording for direct matching. Recovery can ask for confirmation of a garbled command. Parsed qualifiers use the existing flat payload, including boresight, group number and target referents. A bare “step”, an invalid group number and the ambiguous “engage target Petrovich” prompt clarification.
+
 ### Directional scans and reports
 
 Batch 3 adds 22 speech rules. The eight compass scans, nine forward clock scans, numeric scan and boresight scan use the existing scan tasks. Only the boresight scan requests the HUD search box. Target and engage boresight remain with the targeting batch.
