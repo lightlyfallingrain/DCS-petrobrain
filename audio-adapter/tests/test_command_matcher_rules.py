@@ -8,7 +8,7 @@ the widened verb-anchor set."""
 from __future__ import annotations
 
 import pytest
-from direction_rules import DIRECTIONS
+from shipped_rules import DIRECTIONS
 
 import command_matcher
 from command_matcher import match_transcript
@@ -127,18 +127,16 @@ def test_turn_left_three_fifteen_does_not_resolve() -> None:
 
 
 def test_legacy_wins_outright_over_a_weaker_rule_match() -> None:
-    result = match_transcript(
-        "cancel watch", rules=(_rule("new_rule", "cancel batch"),)
-    )
-    assert result.token == "cancel_watch"
+    result = match_transcript("say again", rules=(_rule("new_rule", "say a game"),))
+    assert result.token == "say_again"
     assert result.ambiguous is False
 
 
 def test_rule_and_legacy_near_tie_is_ambiguous() -> None:
-    colliding_rule = _rule("new_scan_rule", "cancel watch")
-    result = match_transcript("cancel watch", rules=(colliding_rule,))
+    colliding_rule = _rule("new_scan_rule", "say again")
+    result = match_transcript("say again", rules=(colliding_rule,))
     assert result.ambiguous is True
-    assert result.token in ("cancel_watch", "new_scan_rule")
+    assert result.token in ("say_again", "new_scan_rule")
 
 
 def test_rule_wins_outright_when_no_legacy_phrase_resolves() -> None:

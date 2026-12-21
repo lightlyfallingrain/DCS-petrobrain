@@ -16,6 +16,8 @@ Speech and trigger handlers can call `scan.relative("left")` with `"left"`, `"ri
 
 `crew.stop_talking()` interrupts the current speech. `crew.silence()` acknowledges once and suppresses further speech until the next command.
 
+`crew.launch()` presses the operator's Fire Shturm button and returns its lines like the `target.*` actions below.
+
 `crew.observ_on()` and `crew.observ_off()` require the copilot seat. Turning OBSERV on also requires guidance readiness. `crew.weapons_armed()` and `crew.weapons_safe()` request the safety switch transition. The equipment sequences speak on success, so omit a second readback.
 
 ## Watch and targeting actions
@@ -25,6 +27,14 @@ stepping and engagement handlers. Each action runs under its matching speech-com
 crew and task guards before invoking Lua. Responses
 carry a count and numbered text keys so Lua can speak each line in order.
 Deferred positional replies still use the console scheduler.
+`target.where_is_it(descriptor, clock, referent)` returns no lines; the
+answer is spoken once the poll loop has the run state.
+
+`task.cancel_task()`, `task.cancel_scan()` and `task.cancel_watch()` end
+every standing mode, scans only, or watches only. `point.look(relative,
+clock, sector, distance_km)` is the explicit 9K113 look. Both follow the
+`target.*` shape: each runs only under its own command id (`point` for
+`point.look`) and returns numbered lines.
 
 ## Reloading
 

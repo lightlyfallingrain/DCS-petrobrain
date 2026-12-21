@@ -15,7 +15,7 @@ from command_matcher import match_transcript
 from rule_patterns import (
     CompiledPattern,
     CompiledRule,
-    LegacyProbeResult,
+    RoutingProbeResult,
     compile_rules,
     parse_pattern,
     rule_words,
@@ -72,12 +72,12 @@ _FLIGHT_RULES: tuple[CompiledRule, ...] = tuple(
 )
 
 
-def _real_legacy_probe(text: str) -> LegacyProbeResult:
-    """Mirrors `server.py`'s own `_legacy_probe` exactly -- the real
+def _real_routing_probe(text: str) -> RoutingProbeResult:
+    """Mirrors `server.py`'s own `_routing_probe` exactly -- the real
     legacy matcher, no `rules=` argument, so it is unaffected by
     whatever candidate rule is being checked."""
     result = match_transcript(text)
-    return LegacyProbeResult(
+    return RoutingProbeResult(
         token=result.token,
         verb_anchored=result.verb_anchored,
         match_ratio=result.match_ratio,
@@ -134,7 +134,7 @@ def test_the_real_shipped_pattern_set_rejects_exactly_the_known_collisions() -> 
     absorbed by a looser assertion."""
     accepted, rejected = compile_rules(
         [(rid, (pattern,)) for rid, pattern in _FLIGHT_RULE_PATTERNS],
-        _real_legacy_probe,
+        _real_routing_probe,
         FREE_SPEECH_GUARD,
     )
     assert {r.id for r in rejected} == _EXPECTED_REJECTED_IDS

@@ -5,10 +5,10 @@ friend and foe are simulated mission units)."""
 from __future__ import annotations
 
 import pytest
-from targeting_rules import TARGETING
+from shipped_rules import SHIPPED_PATTERNS, TARGETING
 
 from command_matcher import match_transcript
-from vocabulary import PHRASES, TOKENS, parse_identification
+from vocabulary import parse_identification
 
 
 @pytest.mark.parametrize(
@@ -62,9 +62,13 @@ def test_set_target_and_set_speed_are_untouched() -> None:
     )
 
 
-def test_the_token_is_in_the_vocabulary_with_hints() -> None:
-    assert "set_identification" in TOKENS
-    for phrase in PHRASES["set_identification"]:
+def test_the_shipped_rule_takes_the_spoken_forms() -> None:
+    assert "set_identification" in SHIPPED_PATTERNS
+    for phrase in (
+        "set identification armor two o'clock is enemy",
+        "set identification that is friendly",
+        "set identification truck ten o'clock is neutral",
+    ):
         assert match_transcript(phrase, rules=TARGETING).token == "set_identification"
 
 

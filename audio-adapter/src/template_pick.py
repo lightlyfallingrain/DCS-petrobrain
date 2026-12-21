@@ -10,7 +10,7 @@ partial payload a step-3 partial carries, so body-layer can ask "say again
 
 Two sources, one list: every enabled rule pattern laid over the transcript
 (`rule_patterns.align_pattern` with every fixed word allowed to miss), and
-the phrase-table sound templates (`command_matcher.rank_sound_candidates`
+the sound templates built from the rules (`command_matcher.rank_sound_candidates`
 without its anchor requirement). The two scores are not comparable, so
 each source fills up to half the list before the rest is filled by score
 (D4).
@@ -29,7 +29,6 @@ from command_matcher import (
     _HOUR,
     SlotValue,
     _boresight_word_heard,
-    _sound_enabled,
     _sound_templates,
     _sound_words,
     rank_sound_candidates,
@@ -73,9 +72,10 @@ PHRASE_FLOOR: Final[float] = 0.34
 #: First cut, same corpus.
 ONE_WORD_PHRASE_FLOOR: Final[float] = 0.6
 
-#: Preserve the legacy phrase floor for these migrated commands without
-#: changing one-word recovery for other rules (including flight commands).
-_MIGRATED_CREW_PHRASES: Final = frozenset(
+#: Short crew commands a one-word clip offers only at the one-word phrase
+#: floor, without changing one-word recovery for other rules (including
+#: flight commands).
+_SHORT_CREW_RULES: Final = frozenset(
     {
         "radio_check",
         "greeting",
@@ -275,7 +275,7 @@ def _rule_candidates(
             # available when the pilot has only supplied the command.
             if (
                 len(words) == 1
-                and rule.id in _MIGRATED_CREW_PHRASES
+                and rule.id in _SHORT_CREW_RULES
                 and (not found.missing or _opening_missing(found))
                 and score < ONE_WORD_PHRASE_FLOOR
             ):
@@ -332,12 +332,14 @@ def _opening_variants(found: Alignment) -> list[Alignment]:
     return variants
 
 
-def _phrase_candidates(words: list[str]) -> list[PickCandidate]:
+def _phrase_candidates(
+    words: list[str], rules: Sequence[CompiledRule]
+) -> list[PickCandidate]:
     out: list[PickCandidate] = []
     seen: set[str] = set()
-    templates = _sound_templates()
+    templates = _sound_templates(rules)
     floor = ONE_WORD_PHRASE_FLOOR if len(words) == 1 else PHRASE_FLOOR
-    for ranked in rank_sound_candidates(words, require_anchor=False):
+    for ranked in rank_sound_candidates(words, rules, require_anchor=False):
         if ranked.score < floor:
             break
         if not _in_window(len(ranked.template), len(words)):
@@ -388,11 +390,7 @@ def build_candidates(
     if not words or len(words) > MAX_WORDS or _boresight_word_heard(words):
         return ()
     by_rule = sorted(_rule_candidates(rules, words), key=lambda c: -c.score)
-    by_phrase = [
-        c
-        for c in _phrase_candidates(words)
-        if c.token not in TARGETING_RULE_IDS and _sound_enabled(c.token, rules)
-    ]
+    by_phrase = _phrase_candidates(words, tuple(rules))
     half = MAX_CANDIDATES // 2
     chosen = by_rule[:half] + by_phrase[:half]
     rest = sorted(by_rule[half:] + by_phrase[half:], key=lambda c: -c.score)

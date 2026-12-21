@@ -78,7 +78,7 @@ from __future__ import annotations
 
 import difflib
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -87,13 +87,18 @@ from vocabulary import (
     _WORD_REPAIR_FLOOR,
     DIGIT_SOUND_ALIKES,
     SEPARATION_MIN,
+    _has_unaccounted_number,
     _parse_choose_group,
     _parse_engage_slots,
     _parse_follow_slots,
     _parse_identification_slots,
+    _parse_point_slots,
+    _parse_referent_slots,
     _parse_select_slots,
     _parse_step_slots,
     _parse_watch_slots,
+    _where_slot_count,
+    consonant_skeleton,
     parse_bearing,
     parse_report_slots,
     resolve_digit_word,
@@ -109,11 +114,11 @@ __all__ = [
     "CompiledPattern",
     "CompiledRule",
     "Element",
-    "LegacyProbe",
-    "LegacyProbeResult",
     "LiteralElement",
     "OptionalElement",
     "PatternError",
+    "RoutingProbe",
+    "RoutingProbeResult",
     "RuleRegistry",
     "RuleRejection",
     "SlotElement",
@@ -750,6 +755,18 @@ def _consume_group_option(
     return (option, idx + 1) if option is not None else None
 
 
+def _parse_look_slots(text: str) -> dict[str, int | str] | None:
+    """`point`'s where/distance slots. Two directions, or a number with no
+    unit or "o'clock" ("right forty five" from a dropped "turn"), are a
+    detected error, not a look."""
+    slots = _parse_point_slots(text)
+    if slots is None:
+        return None
+    if _where_slot_count(slots) > 1 or _has_unaccounted_number(text.split()):
+        return None
+    return slots
+
+
 TARGETING_TAIL_SLOTS: dict[str, SlotType] = {
     "follow_filters": SlotType(
         "follow_filters",
@@ -778,6 +795,12 @@ TARGETING_TAIL_SLOTS: dict[str, SlotType] = {
         "engage_filters",
         _consume_targeting_tail(_parse_engage_slots, exclusive_frames=True),
         lambda: "armor north rockets",
+    ),
+    "point_filters": SlotType(
+        "point_filters", _consume_targeting_tail(_parse_look_slots), lambda: "left"
+    ),
+    "referent_filters": SlotType(
+        "referent_filters", _consume_targeting_tail(_parse_referent_slots), lambda: "it"
     ),
 }
 FLAT_TAIL_SLOT_TYPES = frozenset({"report_filters", *TARGETING_TAIL_SLOTS})
@@ -1383,6 +1406,15 @@ LIKELY_MIN_LITERALS_HEARD: Final[int] = 2
 #: 0.50) below. A matching constant: no tuning loader in this subproject.
 LIKELY_SHORT_FLOOR: Final[float] = 0.6
 
+#: A repaired command (likely or sound step) acts only if one of the first
+#: two heard words sounds at least this much like its command word -- the
+#: pattern's leading fixed word -- by spelling or consonant skeleton.
+#: Otherwise a command missing its command word would act on its other
+#: words alone. User bar (2026-12-21): "tank", "range", "change" pass for
+#: "scan" (0.50, 0.44, 0.60); "trucks" (0.29) does not; "said" passes for
+#: "set" (skeleton 1.0). A tie still asks. First cut.
+LIKELY_COMMAND_WORD_FLOOR: Final[float] = 0.4
+
 #: A rule is "holdable" -- long enough to repair rather than repeat -- when
 #: one of its patterns carries this many values (slots or word-sets).
 #: Derived from the pattern, never a per-rule flag (U3).
@@ -1663,6 +1695,13 @@ def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
     min_ratio = 0.0 if holdable else LIKELY_SHORT_FLOOR
     best: Alignment | None = None
     for pattern in rule.patterns:
+        # A one-word command is that word alone: with a miss allowed it
+        # would act on any sentence holding a sound-alike ("be careful"
+        # as "cancel", a `FREE_SPEECH_GUARD` sentence).
+        if len(pattern.elements) == 1 and isinstance(
+            pattern.elements[0], LiteralElement
+        ):
+            continue
         found = align_pattern(
             pattern.elements,
             words,
@@ -1674,6 +1713,28 @@ def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
         if best is None or found.ratio > best.ratio:
             best = found
     return best
+
+
+def command_word_heard(command_word: str, words: Sequence[str]) -> bool:
+    """`LIKELY_COMMAND_WORD_FLOOR`: `command_word` sounds like one of the
+    first two words heard (one may be an extra word in front)."""
+    skeleton = consonant_skeleton(command_word)
+    return any(
+        max(
+            _char_ratio(word, command_word),
+            _char_ratio(consonant_skeleton(word), skeleton),
+        )
+        >= LIKELY_COMMAND_WORD_FLOOR
+        for word in words[:2]
+    )
+
+
+def leading_word_heard(elements: tuple[Element, ...], words: Sequence[str]) -> bool:
+    """`command_word_heard` for a pattern; one opening with a value has no
+    command word to check."""
+    if not elements or not isinstance(elements[0], LiteralElement):
+        return True
+    return command_word_heard(elements[0].word, words)
 
 
 #: In a partial or a reply span, every fixed word and word-set value must
@@ -2064,16 +2125,16 @@ def rule_anchor_words(rules: tuple[CompiledRule, ...]) -> frozenset[str]:
 
 
 @dataclass(frozen=True)
-class LegacyProbeResult:
-    """What the legacy matcher says about one collision-check probe
+class RoutingProbeResult:
+    """What the routing-word matcher says about one collision-check probe
     sentence -- `command_matcher`'s own `MatchResult` narrowed to the
     three fields D9 needs, so this module never imports `command_matcher`
     (which imports *this* module for its own D8 rule-matching branch --
     importing it back here would be a real import cycle, not a style
-    preference). `legacy_probe`, injected by the caller, is what actually
-    runs the real legacy pipeline. `match_ratio` (see
-    `_collides_with_legacy`'s own docstring) is the legacy
-    pipeline's own confidence in `token`, needed to compare against the
+    preference). `routing_probe`, injected by the caller, is what actually
+    runs the matcher without rules. `match_ratio` (see
+    `_collides_with_routing`'s own docstring) is that
+    matcher's own confidence in `token`, needed to compare against the
     probed rule's own ratio on the same sample."""
 
     token: str | None
@@ -2081,7 +2142,7 @@ class LegacyProbeResult:
     match_ratio: float
 
 
-LegacyProbe = Callable[[str], LegacyProbeResult]
+RoutingProbe = Callable[[str], RoutingProbeResult]
 
 
 def _samples_with_perturbation(rule: CompiledRule) -> list[str]:
@@ -2217,8 +2278,8 @@ def _rules_collide(
     return False
 
 
-def _collides_with_legacy(
-    rule: CompiledRule, samples: list[str], legacy_probe: LegacyProbe
+def _collides_with_routing(
+    rule: CompiledRule, samples: list[str], routing_probe: RoutingProbe
 ) -> bool:
     """A hit counts only when the legacy probe resolves to a **different**
     token than `rule`'s own id -- without this,
@@ -2226,7 +2287,7 @@ def _collides_with_legacy(
     always "collides" with itself: `command_matcher.match_transcript`'s
     own `_HVRT_BARE_WORD_TOKENS` shortcut resolves a bare "left"/"hold"/
     etc. to that exact same token id regardless of whether any rule is
-    pushed at all, so `legacy_probe` reports a non-`None` token for every
+    pushed at all, so `routing_probe` reports a non-`None` token for every
     one of these samples even when there is no genuine ambiguity -- the
     legacy pipeline and the rule agree on what the command *is*, which is
     the opposite of a collision.
@@ -2242,7 +2303,7 @@ def _collides_with_legacy(
     so the precomputation saves nothing here beyond letting `compile_
     rules` compute every rule's samples in one place)."""
     for sample in samples:
-        probe = legacy_probe(sample)
+        probe = routing_probe(sample)
         if probe.token is None or probe.token == rule.id:
             continue
         own_ratio = _own_ratio(rule, sample)
@@ -2370,19 +2431,19 @@ class RuleRegistry:
 
 def compile_rules(
     raw: list[tuple[str, tuple[str, ...]]],
-    legacy_probe: LegacyProbe,
+    routing_probe: RoutingProbe,
     free_speech_guard: tuple[str, ...],
 ) -> tuple[list[CompiledRule], list[RuleRejection]]:
     """Parses every `(id, patterns)` pair (`patterns` widened from a
     single string D21/D25), then runs the three collision checks in
-    order (D9): rule x rule, rule x legacy, the free-speech guard. A hit
+    order (D9): rule x rule, rule x routing word, the free-speech guard. A hit
     in any of the three disables every rule it names -- checked against
     the still-standing candidate set as each pass narrows it, so a rule
     already disabled by an earlier pass is not re-reported in a later
     one.
 
-    `legacy_probe`/`free_speech_guard` are injected (not imported) --
-    see `LegacyProbeResult`'s own docstring for why.
+    `routing_probe`/`free_speech_guard` are injected (not imported) --
+    see `RoutingProbeResult`'s own docstring for why.
 
     A duplicate id within `raw` is rejected defensively here too, even
     though body-layer's own loader should already have deduped it
@@ -2451,8 +2512,8 @@ def compile_rules(
     for rule_id in ids:
         if rule_id in disabled:
             continue
-        if _collides_with_legacy(
-            accepted[rule_id], samples_by_id[rule_id], legacy_probe
+        if _collides_with_routing(
+            accepted[rule_id], samples_by_id[rule_id], routing_probe
         ):
             disabled.add(rule_id)
 

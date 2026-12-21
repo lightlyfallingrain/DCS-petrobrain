@@ -164,7 +164,7 @@ def test_over_budget_not_flying_cuts_only_the_flight_only_words() -> None:
     assert fit.truncated == ()
     words = _words(fit.prompt)
     assert "quuxion" not in words
-    for kept in ("zorblax", "climb", "you", "have", "controls", "scan"):
+    for kept in ("zorblax", "climb", "you", "have", "controls", "armor"):
         assert kept in words
 
 

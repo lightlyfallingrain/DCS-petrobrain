@@ -36,6 +36,39 @@ def test_the_shipped_rules_check_clean() -> None:
     assert "wording not checked" in result.stderr
 
 
+def test_the_adapter_rules_fixture_is_current(tmp_path: Path) -> None:
+    """audio-adapter's tests and tools read the shipped rules from its
+    fixture; a rule edit must refresh it (the command in the message)."""
+    fixture = (
+        _BODY_LAYER_ROOT.parent
+        / "audio-adapter"
+        / "tests"
+        / "fixtures"
+        / "shipped_rules.json"
+    )
+    dumped = tmp_path / "rules.json"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(_TOOL),
+            "--adapter-python",
+            str(tmp_path / "no-such-python"),
+            "--dump-rules",
+            str(dumped),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        cwd=_BODY_LAYER_ROOT,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert dumped.read_text() == fixture.read_text(), (
+        "stale fixture: run `.venv/bin/python tools/check_rules.py --dump-rules "
+        "../audio-adapter/tests/fixtures/shipped_rules.json` in body-layer"
+    )
+
+
 def test_each_kind_of_mistake_is_reported(tmp_path: Path) -> None:
     (tmp_path / "bad.lua").write_text(
         'when.speech("typo", "zap", "flight_control", function(s)\n'

@@ -9,6 +9,7 @@ import threading
 from typing import cast
 
 import pytest
+from shipped_rules import install_rules
 
 import belief.crew_console as crew_console_module
 from aircraft_client import AircraftLayerClient, AircraftLayerError
@@ -32,9 +33,11 @@ class _FakeClient:
 
 
 def _console(client: _FakeClient) -> CrewConsole:
-    return CrewConsole(
+    console = CrewConsole(
         store=ContactStore(), aircraft_client=cast(AircraftLayerClient, client)
     )
+    install_rules(console)
+    return console
 
 
 def test_launch_presses_then_releases_fire_shturm(
@@ -63,6 +66,7 @@ def test_launch_releases_even_when_the_press_fails(
 
 def test_launch_without_aircraft_link_is_unable() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
 
     assert console.handle_command("launch", now_sim=0.0) == [
         "Unable, no aircraft link."

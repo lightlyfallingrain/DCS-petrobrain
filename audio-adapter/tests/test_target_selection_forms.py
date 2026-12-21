@@ -8,7 +8,7 @@ flight-simulation video game; targets are simulated mission units."""
 from __future__ import annotations
 
 import pytest
-from targeting_rules import TARGETING
+from shipped_rules import TARGETING
 
 from command_matcher import match_transcript
 from vocabulary import parse_descriptor, parse_mark_origin, recognised_words

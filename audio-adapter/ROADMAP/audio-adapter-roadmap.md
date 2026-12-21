@@ -7,6 +7,7 @@
 - [[AA-B3]] — `POST /audio/play` has no request-size cap
 - [[AA-B5]] — The inter-utterance gap belongs in the audio path, and playback should report when it stops
 - [[AA-B8]] — `PUT /rules` has no bound on patterns-per-rule or rules-per-push
+- [[AA-B11]] — Sound comparison replaces similar-word lists (accent-tolerant); queued next
 - [[AA-B9]] — matcher accepts "right flight" as `point` right and "silence golden" as `hvrt_hold`
 
 ## Deferred

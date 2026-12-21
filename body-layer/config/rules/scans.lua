@@ -65,3 +65,12 @@ when.speech("scan_bearing_deg", "scan bearing <bearing_degrees:bearing>", "alway
   local result = scan.bearing(s.bearing_degrees)
   say("Scanning " .. result.direction .. ".")
 end)
+
+-- The explicit 9K113 look. A bare "look"/"sight" names no place, so it
+-- is a partial command (repair), not a pattern.
+when.speech("point", {
+  "look <where:point_filters>", "sight <where:point_filters>", "what <where:point_filters>"
+}, "always", function(s)
+  local r = point.look(s.relative, s.clock, s.sector, s.distance_km)
+  for i = 1, r.count do say(r[tostring(i)]) end
+end)

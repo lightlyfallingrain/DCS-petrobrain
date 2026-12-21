@@ -1,22 +1,17 @@
-"""Tests for `vocabulary.py`'s internal consistency.
-
-This module cannot assert equality against `aircraft-layer`'s
-`ALLOWED_COMMANDS` or `body-layer`'s token tables directly -- `audio-adapter`
-must stand alone (root `CLAUDE.md` module-independence rule), which is
-exactly why `vocabulary.py` is a hand-synced duplicate rather than a
-shared import. What *is* testable here is that this file's own two tables
-(`TOKENS`, `PHRASES`) stay internally consistent, and that its helpers
-behave as `stt_engine.py`/`tools/stt_bench.py` need them to.
-"""
+"""Tests for `vocabulary.py`: the routing tables (`TOKENS`, `PHRASES`)
+stay consistent and apart from the shipped rule ids, and the slot word
+tables, parsers, normalisation and prompt behave as the matcher and
+`stt_engine.py` need them to."""
 
 from __future__ import annotations
 
 import re
 
+from shipped_rules import SHIPPED_PATTERNS
+
 from vocabulary import (
     BAND_WORDS,
     DESCRIPTOR_WORDS,
-    LEGACY_F10_TOKENS,
     LEGAL_BEARINGS_DEG,
     PHRASES,
     REFERENT_WORDS,
@@ -25,10 +20,7 @@ from vocabulary import (
     SECTOR_WORDS,
     STEP_DIRECTION_WORDS,
     TOKENS,
-    VOICE_ONLY_TOKENS,
     WEAPON_WORDS,
-    bearing_digits,
-    bearing_phrase,
     normalize_for_match,
     normalized_phrase_index,
     parse_band,
@@ -43,40 +35,14 @@ from vocabulary import (
     parse_step_direction,
     parse_weapon,
     report_verbs,
-    spoken_phrases,
-    to_gbnf,
     to_prompt,
-    token_for_phrase,
 )
 
 
-def test_tokens_is_the_groups_with_no_overlap() -> None:
-    """No assertion on how many tokens exist, deliberately.
-
-    An earlier version pinned the count at 15 to guard a mirror of the
-    F10 menu. That obligation is gone -- voice is the primary command
-    surface and the F10 path is being retired, so this vocabulary is
-    expected to grow past it and diverge from it. A count assertion here
-    would now be a counter someone bumps on every addition, which tests
-    nothing. What still matters is structural: the groups are disjoint
-    and nothing is duplicated.
-    """
-    assert TOKENS == LEGACY_F10_TOKENS + VOICE_ONLY_TOKENS + ROUTING_TOKENS
-    assert not set(LEGACY_F10_TOKENS) & set(VOICE_ONLY_TOKENS)
+def test_tokens_are_the_routing_tokens() -> None:
+    """Every command is a rule id; this module matches only routing words."""
+    assert TOKENS == ROUTING_TOKENS
     assert len(set(TOKENS)) == len(TOKENS), "TOKENS must not contain duplicates"
-
-
-def test_report_and_scan_share_bearings_under_different_verbs() -> None:
-    """The scan/report bearing pair is the confusion the bench must expose.
-
-    These eight pairs differ by one word, and mishearing that word swaps
-    one action for a different one rather than garbling a phrase. Pinning
-    the pairing here means a later edit cannot quietly drop one side and
-    leave the bench unable to measure it.
-    """
-    for suffix in ("n", "ne", "e", "se", "s", "sw", "w", "nw"):
-        assert f"scan_bearing_{suffix}" in LEGACY_F10_TOKENS
-        assert f"report_bearing_{suffix}" in VOICE_ONLY_TOKENS
 
 
 def test_every_token_has_phrases() -> None:
@@ -93,30 +59,6 @@ def test_no_phrase_belongs_to_two_tokens() -> None:
                 f"phrase {phrase!r} claimed by both {seen.get(phrase)!r} and {token!r}"
             )
             seen[phrase] = token
-
-
-def test_spoken_phrases_covers_every_phrase() -> None:
-    all_phrases = spoken_phrases()
-    for phrasings in PHRASES.values():
-        for phrase in phrasings:
-            assert phrase in all_phrases
-
-
-def test_token_for_phrase_round_trips() -> None:
-    for token, phrasings in PHRASES.items():
-        for phrase in phrasings:
-            assert token_for_phrase(phrase) == token
-
-
-def test_token_for_phrase_unknown_returns_none() -> None:
-    assert token_for_phrase("this is not a command") is None
-
-
-def test_to_gbnf_contains_every_phrase() -> None:
-    grammar = to_gbnf()
-    assert grammar.startswith("root ::=")
-    for phrase in spoken_phrases():
-        assert f'"{phrase}"' in grammar
 
 
 def test_normalization_bridges_digits_and_number_words() -> None:
@@ -158,25 +100,18 @@ def test_normalization_does_not_repair_a_wrong_verb() -> None:
 
 def test_every_phrase_normalizes_to_a_unique_token() -> None:
     index = normalized_phrase_index()
-    assert len(index) == len(spoken_phrases())
+    assert len(index) == sum(len(p) for p in PHRASES.values())
     for token in TOKENS:
         for phrase in PHRASES[token]:
             assert index[normalize_for_match(phrase)] == token
 
 
 def test_routing_tokens_are_not_commands() -> None:
-    """Routing tokens must stay separable from dispatchable commands.
-
-    `wake_petrovich` and `cancel_nevermind` are recognised and measured
-    like any other token, but dispatching either as a command would be a
-    bug -- one selects which interpreter handles the transmission, the
-    other retracts it. Keeping them in their own tuple is what lets a
-    consumer tell the two kinds apart without a name-prefix convention.
-    """
-    assert set(ROUTING_TOKENS).isdisjoint(LEGACY_F10_TOKENS)
-    assert set(ROUTING_TOKENS).isdisjoint(VOICE_ONLY_TOKENS)
+    """Routing tokens must stay separable from dispatchable commands: one
+    selects which interpreter handles the transmission, one retracts it,
+    one asks for a repeat. No shipped rule may carry their ids."""
+    assert set(ROUTING_TOKENS).isdisjoint(SHIPPED_PATTERNS)
     for token in ROUTING_TOKENS:
-        assert token in TOKENS
         assert PHRASES[token]
 
 
@@ -200,12 +135,6 @@ def test_stop_and_nevermind_are_distinct_tokens() -> None:
     index = normalized_phrase_index()
     assert "stop" not in index
     assert index[normalize_for_match("nevermind")] == "cancel_nevermind"
-
-
-def test_bearing_digits_are_always_three() -> None:
-    assert bearing_digits(320) == "three two zero"
-    assert bearing_digits(5) == "zero zero five"
-    assert bearing_digits(0) == "zero zero zero"
 
 
 def test_parse_bearing_accepts_digits_and_words_interchangeably() -> None:
@@ -236,57 +165,34 @@ def test_bearing_resolution_rejects_impossible_values() -> None:
 
 
 def test_every_legal_bearing_round_trips() -> None:
+    names = ("zero", "one", "two", "three", "four", "five", "six", "seven")
+    names += ("eight", "nine")
     for degrees in LEGAL_BEARINGS_DEG:
-        assert parse_bearing(bearing_phrase("scan", degrees)).degrees == degrees
-
-
-def test_sampled_bearings_cover_every_digit() -> None:
-    """The sample exists to measure per-digit reliability, not per-bearing.
-
-    Numbers are the accent-fragile part of this vocabulary, so a sample
-    that never says "six" would leave a gap the bench cannot see.
-    """
-    spoken = "".join(
-        p for p in PHRASES["scan_bearing_deg"] + PHRASES["report_bearing_deg"]
-    )
-    for digit_name in (
-        "zero",
-        "one",
-        "two",
-        "three",
-        "four",
-        "five",
-        "six",
-        "seven",
-        "eight",
-        "nine",
-    ):
-        assert digit_name in spoken, f"no sampled bearing says {digit_name!r}"
+        spoken = " ".join(names[int(d)] for d in f"{degrees:03d}")
+        assert parse_bearing(f"scan bearing {spoken}").degrees == degrees
 
 
 def test_bearing_compass_phrasings_are_gone() -> None:
     """The user does not say "scan bearing north" -- only "scan north".
 
-    Kept as a test because the phrasing looks natural in a table and
+    Kept as a test because the wording looks natural in a rule file and
     could easily be reinstated by someone tidying up.
     """
-    for phrase in spoken_phrases():
-        if "bearing" in phrase:
-            assert any(
-                word in phrase
-                for word in ("zero", "one", "two", "three", "four", "five")
-            ), f"{phrase!r} pairs 'bearing' with a compass word"
+    for patterns in SHIPPED_PATTERNS.values():
+        for pattern in patterns:
+            words = pattern.split()
+            if "bearing" in words:
+                assert not set(words) & set(SECTOR_WORDS), pattern
 
 
 def test_no_phrasing_carries_a_filler_article() -> None:
-    """Phrasings are what this speaker says, not idiomatic English.
+    """Wordings are what this speaker says, not idiomatic English.
 
     "watch the nearest" and "scan to the right" were both dropped on
     direction. Each costs clips to record and gives a mishearing one more
-    way to resolve to something legal, while adding no coverage, since
-    the bench can only measure what actually gets uttered. Pinned as a
-    test because articles read as natural and would slip back in the next
-    time somebody extends this table.
+    way to resolve to something legal. Pinned because articles read as
+    natural and would slip back in. Rule wordings are the user's own
+    (`fly to mark`), so this covers the routing phrases.
     """
     for token, phrasings in PHRASES.items():
         for phrase in phrasings:
@@ -332,13 +238,6 @@ def test_whisper_repetition_loops_collapse() -> None:
     assert (
         normalize_for_match("clock left, clock left, clock left, clock") == "clock left"
     )
-
-
-def test_collapsing_leaves_genuine_phrases_alone() -> None:
-    """A real phrase must survive, including incidental word repeats."""
-    for phrase in spoken_phrases():
-        assert normalize_for_match(phrase) == normalize_for_match(phrase)
-        assert len(normalize_for_match(phrase).split()) == len(phrase.split())
 
 
 # --- follow's slot parsers (plans/watch-reporting/plan.md Decision 2b-i) ---
@@ -406,50 +305,11 @@ def test_referent_words_is_exactly_it_that_and_them() -> None:
 # (plans/crew-query-path/plan.md Decision A / Decision E) ---
 
 
-def test_report_token_exists_and_is_voice_only() -> None:
-    """`PHRASES`/`TOKENS` parity for the new token is already covered
-    structurally (`test_every_token_has_phrases`, plus `vocabulary.py`'s
-    own import-time assertion). What this adds is that it landed in the
-    right group: it has no F10 button, so it must not be in
-    `LEGACY_F10_TOKENS`."""
-    assert "report" in VOICE_ONLY_TOKENS
-    assert "report" not in LEGACY_F10_TOKENS
-    assert "report" in TOKENS
-    assert PHRASES["report"]
-
-
-def test_bare_report_phrasings_stay_with_report_all() -> None:
-    """A zero-slot query must keep resolving to the flat legacy command,
-    so neither bare verb may appear among the slotted token's phrasings --
-    and `normalized_phrase_index` raises rather than letting one shadow
-    the other, which this exercises by calling it."""
-    assert "report" not in PHRASES["report"]
-    assert "describe" not in PHRASES["report"]
-    index = normalized_phrase_index()
-    assert index["report"] == "report_all"
-    assert index["describe"] == "report_all"
-
-
 def test_report_verbs_are_report_and_describe() -> None:
     """Both verbs, in this one table, is what makes `"describe"` a
     substitutable verb rather than merely an anchorable one -- the gap
     `0caa39e` left (`plans/crew-query-path/plan.md`, measured finding 2)."""
     assert report_verbs() == ("report", "describe")
-
-
-def test_report_phrasings_cover_both_verbs_and_every_slot_shape() -> None:
-    """The phrasings are recogniser bias hints, so what matters is
-    coverage of the *shapes* the bench should measure, not exhaustiveness:
-    both verbs, and at least one example each of relative, clock, cardinal,
-    descriptor and band."""
-    phrasings = PHRASES["report"]
-    assert any(p.startswith("report ") for p in phrasings)
-    assert any(p.startswith("describe ") for p in phrasings)
-    assert any(any(w in p.split() for w in RELATIVE_WORDS) for p in phrasings)
-    assert any("o'clock" in p for p in phrasings)
-    assert any(any(w in p.split() for w in SECTOR_WORDS) for p in phrasings)
-    assert any(any(w in p.split() for w in DESCRIPTOR_WORDS) for p in phrasings)
-    assert any(any(w in p.split() for w in BAND_WORDS) for p in phrasings)
 
 
 def test_sector_words_are_exactly_the_eight_compass_directions() -> None:

@@ -1,0 +1,625 @@
+[
+ {
+  "id": "altitude_step",
+  "patterns": [
+   "<direction:climb|descend> <amount_m:quantity>"
+  ],
+  "category": "flight_control_altitude"
+ },
+ {
+  "id": "briefing",
+  "patterns": [
+   "[do] [ready for] briefing"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "cancel_scan",
+  "patterns": [
+   "cancel scan",
+   "stop scan",
+   "stop scanning"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "cancel_task",
+  "patterns": [
+   "cancel task",
+   "cancel"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "cancel_watch",
+  "patterns": [
+   "cancel watch",
+   "stop watch",
+   "stop watching",
+   "cancel follow",
+   "stop following"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "cbtm_align",
+  "patterns": [
+   "align"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "cbtm_align_for_launch",
+  "patterns": [
+   "align for launch"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "cbtm_break",
+  "patterns": [
+   "break turn <direction:left|right>"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "cbtm_break_away",
+  "patterns": [
+   "break away"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "choose_group",
+  "patterns": [
+   "group <option:group_option>"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "disengage",
+  "patterns": [
+   "disengage",
+   "stop attack",
+   "abort"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "drop_target",
+  "patterns": [
+   "drop target"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "engage",
+  "patterns": [
+   "engage",
+   "engage target",
+   "engage <filters:engage_filters>",
+   "engage boresight",
+   "engage boresight [with] <weapon:guns|rockets|missiles>"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "fence_in",
+  "patterns": [
+   "fence in"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "fence_out",
+  "patterns": [
+   "fence out"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "fly_to_mark",
+  "patterns": [
+   "fly to mark <index:quantity>"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "fly_to_waypoint",
+  "patterns": [
+   "fly to waypoint <index:quantity>"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "follow",
+  "patterns": [
+   "follow",
+   "follow <filters:follow_filters>",
+   "watch <filters:watch_filters>"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "greeting",
+  "patterns": [
+   "good <time_of_day:morning|day|evening|night> [petrovich]"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "hold_altitude",
+  "patterns": [
+   "hold altitude"
+  ],
+  "category": "flight_control_altitude"
+ },
+ {
+  "id": "hvrt_hold",
+  "patterns": [
+   "hold"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "hvrt_step_down",
+  "patterns": [
+   "move down"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "hvrt_step_up",
+  "patterns": [
+   "move up"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "hvrt_translate_back",
+  "patterns": [
+   "move back"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "hvrt_translate_forward",
+  "patterns": [
+   "move forward"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "hvrt_translate_left",
+  "patterns": [
+   "move left"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "hvrt_translate_right",
+  "patterns": [
+   "move right"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "i_have_controls",
+  "patterns": [
+   "i have controls"
+  ],
+  "category": "flight_handover"
+ },
+ {
+  "id": "launch",
+  "patterns": [
+   "launch"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "level_flight",
+  "patterns": [
+   "level <form:flight|off>"
+  ],
+  "category": "flight_control_any"
+ },
+ {
+  "id": "level_off",
+  "patterns": [
+   "stop turn"
+  ],
+  "category": "flight_control_heading"
+ },
+ {
+  "id": "mark_here",
+  "patterns": [
+   "mark here",
+   "mark this position",
+   "remember this location",
+   "mark current position"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "mark_target",
+  "patterns": [
+   "mark target",
+   "remember target",
+   "mark <filters:referent_filters>"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "observ_off",
+  "patterns": [
+   "<verb:observ|observe> off"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "observ_on",
+  "patterns": [
+   "<verb:observ|observe> on"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "point",
+  "patterns": [
+   "look <where:point_filters>",
+   "sight <where:point_filters>",
+   "what <where:point_filters>"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "radio_check",
+  "patterns": [
+   "radio check"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "report",
+  "patterns": [
+   "report <filters:report_filters>",
+   "describe <filters:report_filters>"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "report_all",
+  "patterns": [
+   "report",
+   "report contacts",
+   "what do you see",
+   "describe",
+   "describe contacts"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "report_bearing_deg",
+  "patterns": [
+   "report bearing <bearing_degrees:bearing>"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_ahead",
+  "patterns": [
+   "scan ahead"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_bearing_deg",
+  "patterns": [
+   "scan bearing <bearing_degrees:bearing>"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_bearing_e",
+  "patterns": [
+   "scan east"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_bearing_n",
+  "patterns": [
+   "scan north"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_bearing_ne",
+  "patterns": [
+   "scan northeast"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_bearing_nw",
+  "patterns": [
+   "scan northwest"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_bearing_s",
+  "patterns": [
+   "scan south"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_bearing_se",
+  "patterns": [
+   "scan southeast"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_bearing_sw",
+  "patterns": [
+   "scan southwest"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_bearing_w",
+  "patterns": [
+   "scan west"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_boresight",
+  "patterns": [
+   "scan boresight"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_clock_1",
+  "patterns": [
+   "scan one o'clock"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_clock_10",
+  "patterns": [
+   "scan ten o'clock"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_clock_11",
+  "patterns": [
+   "scan eleven o'clock"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_clock_12",
+  "patterns": [
+   "scan twelve o'clock"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_clock_2",
+  "patterns": [
+   "scan two o'clock"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_clock_3",
+  "patterns": [
+   "scan three o'clock"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_clock_4",
+  "patterns": [
+   "scan four o'clock"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_clock_8",
+  "patterns": [
+   "scan eight o'clock"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_clock_9",
+  "patterns": [
+   "scan nine o'clock"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_full",
+  "patterns": [
+   "scan full",
+   "full scan",
+   "scan all around"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_left",
+  "patterns": [
+   "scan left"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_mark",
+  "patterns": [
+   "scan mark <index:quantity> [radius <radius:distance>]"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_right",
+  "patterns": [
+   "scan right"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_waypoint",
+  "patterns": [
+   "scan waypoint <index:quantity> [radius <radius:distance>]"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "select_target",
+  "patterns": [
+   "select target <filters:target_filters>",
+   "set target <filters:target_filters>",
+   "target <filters:target_filters>",
+   "target boresight",
+   "set target boresight",
+   "select target boresight"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "set_altitude",
+  "patterns": [
+   "altitude <altitude_m:quantity> [<reference:radar|barometric>]"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "set_identification",
+  "patterns": [
+   "set <filters:identification_filters>"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "set_mark_from",
+  "patterns": [
+   "set mark from <origin_kind:mark|waypoint> <origin_index:quantity> <anchor:heading|bearing> <bearing_deg:heading> distance <distance:distance>",
+   "set mark from <origin_kind:mark|waypoint> <origin_index:quantity> <anchor:heading|bearing> <bearing_deg:heading> <distance:distance>"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "set_mark_snail",
+  "patterns": [
+   "set mark snail <letter1:IRSA> <letter2:IRSA> <digits:snail_digits>"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "set_speed",
+  "patterns": [
+   "speed <speed_target:speed_target>"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "silence",
+  "patterns": [
+   "silence",
+   "be quiet",
+   "shut up"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "speed_step",
+  "patterns": [
+   "<verb:slow|speed> <direction:down|up>"
+  ],
+  "category": "flight_control_speed"
+ },
+ {
+  "id": "step",
+  "patterns": [
+   "step <filters:step_filters>"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "stop_talking",
+  "patterns": [
+   "stop"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "turn_heading",
+  "patterns": [
+   "<verb:turn|fly> heading <heading_deg:heading>"
+  ],
+  "category": "flight_control"
+ },
+ {
+  "id": "turn_heading_relative",
+  "patterns": [
+   "turn <direction:left|right> [<degrees:angle>]"
+  ],
+  "category": "flight_control_heading"
+ },
+ {
+  "id": "watch_nearest",
+  "patterns": [
+   "watch nearest",
+   "follow nearest"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "watch_nearest_air_defence",
+  "patterns": [
+   "watch nearest air defence",
+   "watch nearest air defense",
+   "follow nearest air defence",
+   "follow nearest air defense"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "weapons_armed",
+  "patterns": [
+   "weapons armed"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "weapons_safe",
+  "patterns": [
+   "weapons safe"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "where_is_it",
+  "patterns": [
+   "where is target",
+   "where is <filters:referent_filters>"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "you_have_controls",
+  "patterns": [
+   "you have controls"
+  ],
+  "category": "flight_handover"
+ }
+]

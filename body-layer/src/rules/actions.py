@@ -1009,12 +1009,17 @@ def _command_action(
         [CrewConsole, float, dict[str, int | str], str | None], list[str]
     ],
     *params: ActionParam,
+    token: str | None = None,
 ) -> Action:
-    """Expose an existing command mechanism after its console dispatch gates."""
+    """Expose an existing command mechanism after its console dispatch gates.
+
+    Runs only inside the speech rule whose id is `token` (default `name`):
+    `handle_command` applies that token's gates before Lua runs."""
+    token = name if token is None else token
 
     def invoke(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
         speech = ctx.console.rule_speech_context
-        if speech is None or speech[2] != name:
+        if speech is None or speech[2] != token:
             return {"ok": False, "reason": "NOT_READY"}
         now, correlation_id, _ = speech
         slots = {
@@ -1125,6 +1130,49 @@ _TARGET_ACTIONS = (
         "disengage",
         lambda console, now, slots, correlation: console._handle_disengage(),
     ),
+    # Always empty: the answer is spoken later by `drain_where_is_it`.
+    _command_action(
+        "where_is_it",
+        lambda console, now, slots, correlation: console._handle_where_is_it(slots),
+        _optional_text("descriptor"),
+        _optional_integer("clock"),
+        ActionParam(name="referent", lo=0, hi=1, optional=True),
+    ),
+)
+
+#: `task.*` -- end standing scan/watch/attack modes (`_handle_cancel_task`).
+_TASK_ACTIONS = (
+    _command_action(
+        "cancel_task",
+        lambda console, now, slots, correlation: console._handle_cancel_task(),
+    ),
+    _command_action(
+        "cancel_scan",
+        # A point scan is a scan too.
+        lambda console, now, slots, correlation: console._handle_cancel_task(
+            kinds=("scan_area", "scan_point")
+        ),
+    ),
+    _command_action(
+        "cancel_watch",
+        lambda console, now, slots, correlation: console._handle_cancel_task(
+            kinds=("watch_contact",)
+        ),
+    ),
+)
+
+#: `point.look` -- the explicit 9K113 request (`_handle_point`). A
+#: dispatch naming no place (typed or brain) still answers "say again".
+_POINT_LOOK = _command_action(
+    "look",
+    lambda console, now, slots, correlation: console._handle_point(
+        now, slots or None, correlation_id=correlation
+    ),
+    _optional_text("relative"),
+    _optional_integer("clock"),
+    _optional_text("sector"),
+    _optional_integer("distance_km"),
+    token="point",
 )
 
 
@@ -1401,6 +1449,9 @@ ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
             params=(),
             invoke=lambda ctx, args: ctx.console._handle_weapons_safe(),
         ),
+        _command_action(
+            "launch", lambda console, now, slots, correlation: console._handle_launch()
+        ),
     ),
     "scan": (
         _look_action("relative", ActionParam(name="direction", kind="str")),
@@ -1427,6 +1478,7 @@ ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
             invoke=_report_contacts,
         ),
     ),
-    "point": POINT_ACTIONS,
+    "point": (*POINT_ACTIONS, _POINT_LOOK),
     "target": _TARGET_ACTIONS,
+    "task": _TASK_ACTIONS,
 }

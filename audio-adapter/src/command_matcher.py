@@ -77,7 +77,7 @@ transcript and never as a coincidental fuzzy hit on an unrelated phrase.
 from __future__ import annotations
 
 import difflib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from typing import Final
@@ -86,8 +86,12 @@ from rule_patterns import (
     _DIGIT_WORD_HOMOPHONES,
     TARGETING_RULE_IDS,
     CompiledRule,
+    Element,
     LiteralElement,
+    _expansions,
+    command_word_heard,
     continuation_matches,
+    leading_word_heard,
     likely_match,
     match_rule_with_ratio,
     partial_match,
@@ -96,8 +100,6 @@ from rule_patterns import (
 from vocabulary import (
     _CLOCK_WORD_TO_HOUR,
     _NUMBER_WORDS_NOT_DIGITS,
-    _RANGE_NUMBER_WORDS,
-    _RANGE_UNIT_WORDS,
     _WORD_REPAIR_FLOOR,
     FILLER_WORDS,
     IDENTIFICATION_NOUNS,
@@ -108,43 +110,23 @@ from vocabulary import (
     TOKENS,
     _parse_engage_slots,
     _parse_select_slots,
+    _where_slot_count,
     consonant_skeleton,
     normalize_for_match,
     normalized_phrase_index,
     parse_bearing,
     parse_clock,
-    parse_descriptor,
-    parse_range_km,
     parse_referent,
-    parse_relative_word,
     parse_report_slots,
-    parse_sector_word,
     parse_weapon,
     report_verbs,
     resolve_digit_word,
     sound_key,
 )
 
-#: `point`'s own verbs (`plans/9k113-scan-procedure/plan-stage2.md`,
-#: "Vocabulary design") -- `"look"`/`"sight"`, fuzzy-matched for the same
-#: reason every other slotted token's verb is: `verb` here is already a
-#: possibly-misheard first word. `"what"` is handled separately (`_WHAT_
-#: VERB` below) rather than added here, since it is not one of `look`/
-#: `sight`'s own synonyms -- it anchors `"what is at <where>"` and must
-#: fall through unchanged to `"what do you see"` (`report_all`) when no
-#: `where` slot fires, which a shared verb list would not distinguish.
-_POINT_VERBS: tuple[str, ...] = ("look", "sight")
-
-#: `"what [is at] <where>"`'s own anchor word -- deliberately not folded
-#: into `_POINT_VERBS` (that tuple's own comment). Ordered after every
-#: other slotted branch so `"what do you see"`'s own zero-slot fall-
-#: through to the phrase table (where it already resolves to `report_all`)
-#: is reached exactly as it was before this branch existed.
-_WHAT_VERB = "what"
-
 #: The floor `_phrase_match_ratio`'s word-sequence score must clear for a
-#: phrase to be a candidate at all. This is the figure `tools/stt_bench.py`'s
-#: own `_MATCH_CUTOFF` uses, and that bench run produced 99.2% top-1
+#: phrase to be a candidate at all. This is the cutoff the Stage 1 bench used,
+#: and that bench run produced 99.2% top-1
 #: accuracy with zero unsafe errors on `small.en` + `--prompt`
 #: (`research/2026-09-19-corpus-bench-results.md`). **The bench's own
 #: matcher scored whole character strings**, not word sequences, so this
@@ -287,13 +269,6 @@ VERB_ANCHOR_WORDS: frozenset[str] = _derive_verb_anchor_words()
 #: for the same collision check) every time for no benefit.
 _PHRASE_INDEX: dict[str, str] = normalized_phrase_index()
 
-# Corpus phrases remain available for recording and sound recovery only.
-_DIRECTION_IDS = frozenset(
-    t for t in TOKENS if t.startswith(("scan_", "report_")) or t == "report"
-)
-
-_MIGRATED_IDS = _DIRECTION_IDS | TARGETING_RULE_IDS
-
 #: `_PHRASE_INDEX`'s keys, pre-split into word tuples once -- what
 #: `_phrase_match_ratio` actually compares against. Splitting is cheap,
 #: but there is no reason to redo it on every phrase for every incoming
@@ -314,25 +289,16 @@ _BEARING_TOKEN_VERBS: dict[str, str] = {
     "report_bearing_deg": "report",
 }
 
-#: `follow`'s own canonical verb, for the same fuzzy-match reasoning
-#: `_bearing_verb_token` uses -- `verb` is already a possibly-misheard
-#: first word, so an exact `"follow"` equality check would reject the
-#: mishearings the whole point of `VERB_FLOOR` is to admit.
-_FOLLOW_VERB = "follow"
 
 #: The slotted `report` token's two verbs (`vocabulary.report_verbs`),
-#: fuzzy-matched for the same reason `_FOLLOW_VERB` is: `verb` here is
+#: fuzzy-matched because `verb` here is
 #: already a possibly-misheard first word.
 _REPORT_VERBS: tuple[str, ...] = report_verbs()
 
-#: The three slots that all answer *where* (`plans/crew-query-path/plan.md`
-#: Decision A). A transcript carrying two of them is a recognition
-#: failure, not a conjunction -- see `_where_slot_count`.
-_WHERE_SLOT_NAMES: tuple[str, ...] = ("clock", "sector", "relative")
 
 #: `select_target`'s legal verbs (`plans/attack-run/plan.md` Decision
 #: 14, "`set|select target <what> <where>`"), fuzzy-matched for the same
-#: reason `_FOLLOW_VERB`/`_REPORT_VERBS` are: `verb` here is already a
+#: reason `_REPORT_VERBS` are: `verb` here is already a
 #: possibly-misheard first word.
 #:
 #: **`"target"` itself** -- the user's own verb in his worked examples
@@ -350,14 +316,6 @@ _WHERE_SLOT_NAMES: tuple[str, ...] = ("clock", "sector", "relative")
 #: the thing just described, not yet attacked).
 _SELECT_TARGET_VERBS: tuple[str, ...] = ("select", "set", "target")
 
-#: `set identification`'s verb, fuzzy-matched like the
-#: others; the branch also needs an `IDENTIFICATION_NOUNS` word, which is
-#: what keeps "set target ..." and "set speed ..." out of it.
-_SET_IDENTIFICATION_VERB = "set"
-
-#: `step`'s own verb (`plans/attack-run/plan.md` Decision 6), fuzzy-
-#: matched for the same reason every other slotted token's verb is.
-_STEP_VERB = "step"
 
 #: `engage`'s own verb (Decision 15), fuzzy-matched for the same reason.
 #: **The spec's `attack`/`attack-run` synonym is deliberately not
@@ -407,22 +365,9 @@ def _boresight_word_heard(words: list[str]) -> bool:
 #: (`config/rules/flight.lua`), not a slotted branch here.
 
 #: HVRT's own bare single-word commands -> token, checked as an **exact,
-#: whole-transcript** match before any fuzzy verb-anchor branch runs --
-#: not folded into the ordinary phrase table/verb-anchor pipeline like
-#: every other token, because a real, measured collision exists there:
-#: `difflib.SequenceMatcher(None, "right", "sight").ratio() == 0.8`, well
-#: above `VERB_FLOOR`, so a bare "right" fuzzy-anchors onto `_POINT_
-#: VERBS` and `_parse_point_slots` then resolves it as `point`'s own
-#: `relative` slot (`RELATIVE_WORDS` already contains "left"/"right")
-#: before the generic phrase table -- where this module's own
-#: `hvrt_translate_right` entry lives -- is ever reached. Checking these
-#: seven words first, as an exact match, sidesteps that fuzzy collision
-#: entirely rather than attempting to narrow `_POINT_VERBS`' own
-#: tolerance (which risks regressing its calibrated "look"/"sight"
-#: matching for an unrelated reason). A transcript longer than one word
-#: (e.g. "the tanks are on the right") never reaches this check at all --
-#: `len(words) == 1` guards it -- so `point`'s own fuzzy behaviour for
-#: an actual sentence is unchanged.
+#: whole-transcript** match before any fuzzy step, so a bare direction word
+#: never fuzzes onto another command ("right" ~ "sight" is 0.8). Only a
+#: one-word transcript reaches it ("the tanks are on the right" does not).
 #: Alternate bare-word spellings of one of `_HVRT_BARE_WORD_TOKENS`'s own
 #: exact keys (user: *"'alright' is not a word we use -> map to
 #: 'right'"*). Keyed by the *whole* transcript's own word tuple, not a
@@ -603,6 +548,7 @@ def _match_rules(
             slots, ratio, word_set_ambiguous = result
             matches.append((rule, slots, ratio, word_set_ambiguous))
     step = "exact"
+    likely_elements: dict[str, tuple[Element, ...]] = {}
     if not matches:
         step = "likely"
         # No rule matched as heard, so try each rule as its *likely*
@@ -612,6 +558,7 @@ def _match_rules(
             likely = likely_match(rule, words)
             if likely is not None:
                 matches.append((rule, likely.slots, likely.ratio, likely.ambiguous))
+                likely_elements[rule.id] = likely.elements
     if not matches:
         return None
     matches.sort(key=lambda m: (-m[2], m[0].id))
@@ -625,6 +572,12 @@ def _match_rules(
                 alternatives = _rule_alternatives(
                     [(m[0], m[1]) for m in matches if ratio - m[2] < SEPARATION_MIN]
                 )
+    if (
+        step == "likely"
+        and not ambiguous
+        and not leading_word_heard(likely_elements[rule.id], words)
+    ):
+        return None
     # `isinstance(value, (int, str, dict))` -- a union slot's own tagged
     # table (`speed_target`'s `{"kind": ..., ...}`, `SlotValue`'s own
     # comment) must pass, not be silently dropped: every `SLOT_TYPES`
@@ -763,151 +716,6 @@ def _phrase_match_ratio(
     return score / max(len(heard_words), len(phrase_words))
 
 
-def _parse_point_slots(text: str) -> dict[str, int | str] | None:
-    """`look|sight [<o'clock>|<compass>|<relative>] [<n> km]` / `what is
-    [at] <where>`'s four slots (`plans/9k113-scan-procedure/plan-stage2.md`,
-    "Vocabulary design") -- the same four `where`/`distance_km` slot
-    parsers `follow`/`report`/`select_target`/`engage` already use,
-    reused verbatim for the identical combinatorial reason. `None` when
-    none of the four resolves -- a bare `"look"`/`"sight"` with no slot at
-    all falls through to the ordinary phrase table, the same shape every
-    other slotted token's unresolved form takes."""
-    slots: dict[str, int | str] = {}
-    relative = parse_relative_word(text)
-    if relative is not None:
-        slots["relative"] = relative
-    clock = parse_clock(text)
-    if clock is not None:
-        slots["clock"] = clock
-    sector = parse_sector_word(text)
-    if sector is not None:
-        slots["sector"] = sector
-    distance_km = parse_range_km(text)
-    if distance_km is not None:
-        slots["distance_km"] = distance_km
-    return slots if slots else None
-
-
-#: The referent verbs -- `where_is_it`'s "where" and `mark_target`'s
-#: "mark", fuzzy-matched for the same reason every other slotted token's
-#: verb is: `verb` here is already a possibly-misheard first word. Both
-#: are already anchorable (`VERB_ANCHOR_WORDS` is derived from `PHRASES`,
-#: and "where is it"/"mark target" are recorded phrasings starting with
-#: each).
-_WHERE_IS_IT_VERB = "where"
-_MARK_TARGET_VERB = "mark"
-
-#: The `watch` family's own verb ("watch nearest"/"watch nearest air
-#: defence") -- deliberately a *separate* branch from `follow`'s, not a
-#: widened `_FOLLOW_VERB` set, because `"watch"` is not `follow`'s own
-#: verb and conflating the two parsers would misstate which verb anchors
-#: which branch (Design, `plans/that-it-referent/plan.md`). Dispatches
-#: the same `"follow"` token/handler either way -- see `_parse_watch_
-#: slots`' own docstring.
-_WATCH_VERB = "watch"
-
-
-def _parse_where_is_it_slots(text: str) -> dict[str, int | str] | None:
-    """The "where is it"/"where is that [AAA]"'s referent
-    form. **Checks for the literal word `"target"` first**: "where is
-    target" stays hard-bound to the attack target (Design) and must keep
-    falling through unchanged to the ordinary phrase table, where that
-    exact phrasing (and "where is it now", which *does* carry the
-    pronoun "it" and so resolves here instead) is already recorded.
-    `None` (falls through) when no referent word is heard at all --
-    unreachable in practice, since every recorded `where_is_it`
-    phrasing besides "where is target" contains "it", but kept as the
-    same defensive shape every other slotted parser here has."""
-    words = normalize_for_match(text).split()
-    if "target" in words:
-        return None
-    if not parse_referent(text):
-        return None
-    slots: dict[str, int | str] = {"referent": True}
-    descriptor = parse_descriptor(text)
-    if descriptor is not None:
-        slots["descriptor"] = descriptor
-    clock = parse_clock(text)
-    if clock is not None:
-        slots["clock"] = clock
-    return slots
-
-
-def _parse_mark_slots(text: str) -> dict[str, int | str] | None:
-    """The "mark it"/"mark that"'s referent form, the same
-    explicit-"target"-anchor split `_parse_where_is_it_slots` uses: "mark
-    target"/"remember target" (both recorded phrasings carry the literal
-    word) keep falling through to the existing hard binding to the attack
-    target; only a bare/qualified pronoun reaches here."""
-    words = normalize_for_match(text).split()
-    if "target" in words:
-        return None
-    if not parse_referent(text):
-        return None
-    slots: dict[str, int | str] = {"referent": True}
-    descriptor = parse_descriptor(text)
-    if descriptor is not None:
-        slots["descriptor"] = descriptor
-    clock = parse_clock(text)
-    if clock is not None:
-        slots["clock"] = clock
-    return slots
-
-
-#: Tens words `_RANGE_NUMBER_WORDS` does not carry (that table tops out
-#: at "twenty", the range slot's own 1-20 bound) -- widened here only
-#: for D5's own "is this word a number at all" check below, never for
-#: parsing a value out of it.
-_TENS_WORDS_FOR_NUMBER_DETECTION: frozenset[str] = frozenset(
-    {"thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"}
-)
-
-
-def _has_unaccounted_number(words: list[str]) -> bool:
-    """`True` if any word is a digit or a recognised
-    number word that is not immediately followed by a distance unit
-    (`_RANGE_UNIT_WORDS`) or by `"o'clock"`.
-
-    Every legitimate numeric word in a `point` phrase pairs with one of
-    those two markers (`"two o'clock"`, `"three kilometres"`) --
-    `_parse_point_slots`'s own four parsers each scan the whole
-    transcript independently rather than requiring full consumption
-    (unlike `rule_patterns`'s grammar), so a direction word plus a bare,
-    unmarked number ("right 45", "right forty five" -- whisper dropping
-    "turn" from "turn right forty five") would resolve to `point` on the
-    `relative` slot alone, silently ignoring the number as leftover
-    (`research/2026-11-18-whisper-model-sweep-flight-corpus.md`: base.en
-    and medium.en both produce this drop).
-
-    Deliberately checked only here, at the two `point`/`"what"` call
-    sites, not folded into `_parse_point_slots` itself -- that function
-    is a pure "did any of the four slots fire" parser reused nowhere
-    else that has this failure mode, and this is a matching decision
-    (what to do about an unaccounted number), not a parsing one."""
-    for index, word in enumerate(words):
-        is_number = (
-            word.isdigit()
-            or word in _RANGE_NUMBER_WORDS
-            or (word in _TENS_WORDS_FOR_NUMBER_DETECTION)
-        )
-        if not is_number:
-            continue
-        next_word = words[index + 1] if index + 1 < len(words) else None
-        if next_word in _RANGE_UNIT_WORDS or next_word == "o'clock":
-            continue
-        return True
-    return False
-
-
-def _where_slot_count(slots: dict[str, int | str]) -> int:
-    """How many of `_WHERE_SLOT_NAMES` are present. Two or more means the
-    transcript named the direction twice in incompatible frames
-    ("report left north"), which `match_transcript` turns into the
-    *detected* error shape (`token=None, verb_anchored=True`) rather than
-    guessing which one was meant."""
-    return sum(1 for name in _WHERE_SLOT_NAMES if name in slots)
-
-
 # ---------------------------------------------------------------------------
 # Step 3b -- a phrase-table command by sound, for a short command STT
 # garbled past the word-sequence score ("and develop a clock" for "scan
@@ -931,10 +739,6 @@ SOUND_PHRASE_FLOOR: Final[float] = 0.6
 HOUR_GUESS_MARGIN: Final[float] = 0.1
 
 #: Families whose numbers are values read by step 1 (U3): never by sound.
-_SOUND_EXCLUDED_TOKENS: frozenset[str] = frozenset(
-    {"scan_bearing_deg", "report_bearing_deg"}
-)
-
 _HOUR = "<hour>"
 _OCLOCK = "o'clock"
 
@@ -966,46 +770,52 @@ def _is_number(word: str) -> bool:
     )
 
 
-def _build_sound_templates() -> dict[tuple[str, ...], dict[int | None, str]]:
-    """Phrase-table phrases as templates: a clock hour before "o'clock"
-    becomes `_HOUR` (one template per family, hour -> token); a phrase with
-    any other number word is left out (step 1 owns numbers), and so is one
-    whose own exact parse carries slots ("report right" is `report` with a
-    relative slot -- a sound match would act on the bare token)."""
-    templates: dict[tuple[str, ...], dict[int | None, str]] = {}
+SoundTemplates = dict[tuple[str, ...], dict[int | None, str]]
+
+
+def _add_template(templates: SoundTemplates, words: list[str], token: str) -> None:
+    """A clock hour before "o'clock" becomes `_HOUR` (one template per
+    family, hour -> token); a wording with any other number word is left
+    out (step 1 owns numbers)."""
+    hour: int | None = None
+    if _OCLOCK in words:
+        k = words.index(_OCLOCK)
+        if k > 0 and words[k - 1] in _CLOCK_WORD_TO_HOUR:
+            hour = _CLOCK_WORD_TO_HOUR[words[k - 1]]
+            words = [*words[: k - 1], _HOUR, *words[k:]]
+    if any(_is_number(w) for w in words if w != _HOUR):
+        return
+    templates.setdefault(tuple(words), {}).setdefault(hour, token)
+
+
+def _build_sound_templates(rules: Sequence[CompiledRule]) -> SoundTemplates:
+    """The routing phrases and every all-fixed-word wording of an installed
+    rule (optionals expanded). A wording with a value is never one: a sound
+    match would act on the bare token. Targeting rules are exact-only."""
+    templates: SoundTemplates = {}
     for phrase, phrase_words in _PHRASE_WORDS.items():
-        token = _PHRASE_INDEX[phrase]
-        if (
-            token in _SOUND_EXCLUDED_TOKENS
-            or token == "report"
-            or token.startswith(("report_clock_", "report_bearing_"))
-        ):
+        _add_template(templates, list(phrase_words), _PHRASE_INDEX[phrase])
+    for rule in rules:
+        if rule.id in TARGETING_RULE_IDS:
             continue
-        if _match_transcript_core(phrase).slots:
-            continue
-        words = list(phrase_words)
-        hour: int | None = None
-        if _OCLOCK in words:
-            k = words.index(_OCLOCK)
-            if k > 0 and words[k - 1] in _CLOCK_WORD_TO_HOUR:
-                hour = _CLOCK_WORD_TO_HOUR[words[k - 1]]
-                words[k - 1] = _HOUR
-        if any(_is_number(w) for w in words if w != _HOUR):
-            continue
-        templates.setdefault(tuple(words), {}).setdefault(hour, token)
+        for pattern in rule.patterns:
+            for flat in _expansions(pattern.elements):
+                if flat and all(isinstance(e, LiteralElement) for e in flat):
+                    words = [e.word for e in flat if isinstance(e, LiteralElement)]
+                    _add_template(templates, words, rule.id)
     return templates
 
 
-_sound_templates_cache: dict[tuple[str, ...], dict[int | None, str]] | None = None
+_sound_templates_cache: tuple[Sequence[CompiledRule], SoundTemplates] | None = None
 
 
-def _sound_templates() -> dict[tuple[str, ...], dict[int | None, str]]:
-    """The build runs the matcher over every phrase, defined further down
-    this module; called once at the end of it."""
+def _sound_templates(rules: Sequence[CompiledRule]) -> SoundTemplates:
+    """Built once per installed rule set: the server replaces the whole
+    rules tuple on `PUT /rules`, so identity is the version."""
     global _sound_templates_cache
-    if _sound_templates_cache is None:
-        _sound_templates_cache = _build_sound_templates()
-    return _sound_templates_cache
+    if _sound_templates_cache is None or _sound_templates_cache[0] is not rules:
+        _sound_templates_cache = (rules, _build_sound_templates(rules))
+    return _sound_templates_cache[1]
 
 
 def _sound_words(text: str) -> list[str]:
@@ -1096,12 +906,14 @@ class SoundCandidate:
 
 
 def rank_sound_candidates(
-    words: Sequence[str], require_anchor: bool = True
+    words: Sequence[str],
+    rules: Sequence[CompiledRule],
+    require_anchor: bool = True,
 ) -> list[SoundCandidate]:
     """Every template, best first, with its score over `words`."""
     ranked: list[SoundCandidate] = []
     oclock_at = words.index(_OCLOCK) if _OCLOCK in words else None
-    for template, by_hour in _sound_templates().items():
+    for template, by_hour in _sound_templates(rules).items():
         if _HOUR in template:
             if oclock_at is None:
                 continue
@@ -1123,7 +935,7 @@ def rank_sound_candidates(
     return ranked
 
 
-def _sound_phrase_match(text: str) -> MatchResult | None:
+def _sound_phrase_match(text: str, rules: Sequence[CompiledRule]) -> MatchResult | None:
     """Step 3b. `None` when nothing clears `SOUND_PHRASE_FLOOR`. A rival
     with a *different first word* within `SEPARATION_MIN` makes the result
     ambiguous with `alternatives` (U2); a same-first-word rival never
@@ -1132,7 +944,7 @@ def _sound_phrase_match(text: str) -> MatchResult | None:
     words = _sound_words(text)
     if not words:
         return None
-    ranked = rank_sound_candidates(words)
+    ranked = rank_sound_candidates(words, rules)
     if not ranked or ranked[0].score < SOUND_PHRASE_FLOOR:
         return None
     best = ranked[0]
@@ -1156,7 +968,7 @@ def _sound_phrase_match(text: str) -> MatchResult | None:
             match_ratio=0.0,
             verb_anchored=True,
             partial={
-                "rule": next(iter(_sound_templates()[best.template].values())),
+                "rule": next(iter(_sound_templates(rules)[best.template].values())),
                 "holdable": False,
                 "missing": ["clock"],
                 "held": {},
@@ -1182,6 +994,8 @@ def _sound_phrase_match(text: str) -> MatchResult | None:
                 for c, w in zip((best, rival), words_each, strict=True)
             ),
         )
+    if not command_word_heard(best.template[0], words):
+        return None
     return MatchResult(
         token=best.token,
         match_ratio=best.score,
@@ -1212,7 +1026,7 @@ def _match_boresight(words: list[str], rules: tuple[CompiledRule, ...]) -> Match
         select = _verb_anchor_ratio(verb, frozenset(select_verbs))
         engage = difflib.SequenceMatcher(None, verb, "engage").ratio()
         if scan >= VERB_FLOOR and scan > max(select, engage) and len(tail) == 1:
-            if _installed(rules, "scan_boresight", "scan boresight"):
+            if _exact_rule_id(rules, ["scan", "boresight"], "scan_boresight".__eq__):
                 token = "scan_boresight"
         elif (
             select >= VERB_FLOOR
@@ -1235,7 +1049,10 @@ def _match_boresight(words: list[str], rules: tuple[CompiledRule, ...]) -> Match
         return MatchResult(
             token=None,
             match_ratio=0.0,
-            verb_anchored=_verb_anchor_ratio(verb) >= VERB_FLOOR,
+            verb_anchored=_verb_anchor_ratio(
+                verb, VERB_ANCHOR_WORDS | rule_anchor_words(rules)
+            )
+            >= VERB_FLOOR,
         )
     return MatchResult(
         token=token,
@@ -1243,23 +1060,6 @@ def _match_boresight(words: list[str], rules: tuple[CompiledRule, ...]) -> Match
         verb_anchored=True,
         slots=slots,
         match_step="exact",
-    )
-
-
-def _installed(rules: tuple[CompiledRule, ...], token: str, phrase: str) -> bool:
-    return any(
-        r.id == token and any(p.pattern == phrase for p in r.patterns) for r in rules
-    )
-
-
-def _sound_enabled(token: str | None, rules: Sequence[CompiledRule]) -> bool:
-    return (
-        token is None
-        or token not in _MIGRATED_IDS
-        or any(
-            r.id == token and any(p.pattern in PHRASES[token] for p in r.patterns)
-            for r in rules
-        )
     )
 
 
@@ -1318,7 +1118,7 @@ def _direction_match(
         and _where_slot_count(parse_report_slots(text) or {}) > 1
     ):
         return rejected
-    elif not _direction_phrase(clean):
+    elif not _direction_phrase(clean, rules):
         return None
     result = _match_rules(rules, clean) if rules else None
     return result if result and result.match_ratio == 1 else rejected
@@ -1334,9 +1134,8 @@ def _targeting_match(
     # The watch phrase historically treats a trailing "contact" as filler.
     if clean in (["watch", "nearest", "contact"], ["follow", "nearest", "contact"]):
         clean = clean[:-1]
-    phrase_token = _PHRASE_INDEX.get(" ".join(clean))
     verb = clean[0]
-    token = phrase_token if phrase_token in TARGETING_RULE_IDS else None
+    token = _exact_rule_id(rules, clean, TARGETING_RULE_IDS.__contains__)
     if token is None:
         if verb == "follow" or (verb == "watch" and parse_referent(text)):
             token = "follow"
@@ -1397,17 +1196,10 @@ def match_transcript(
         or result.partial is not None
     ):
         return result
-    if _retired_phrase(words) is not None or _direction_phrase(words):
+    if _direction_phrase(words, rules or ()):
         return result
-    sound = _sound_phrase_match(text)
-    if sound is not None and all(
-        token not in TARGETING_RULE_IDS and _sound_enabled(token, rules or ())
-        for token in [
-            sound.token,
-            *[str(a["token"]) for a in sound.alternatives],
-            str(sound.partial["rule"]) if sound.partial else None,
-        ]
-    ):
+    sound = _sound_phrase_match(text, rules or ())
+    if sound is not None:
         return replace(sound, continuations=result.continuations)
     # Imported here: `template_pick` builds on this module's sound ranking.
     from template_pick import build_candidates, to_wire
@@ -1451,13 +1243,13 @@ def _match_transcript_core(
     rules: tuple[CompiledRule, ...] | None = None,
     anchor_words: frozenset[str] | None = None,
 ) -> MatchResult:
-    """Normalise -> wake word / HVRT bare word -> (rule match | legacy
-    match) -> cross-pipeline separation check. See module and
+    """Normalise -> wake word / HVRT bare word -> (rule match | routing
+    word match) -> separation check. See module and
     `MatchResult` docstrings for the full outcome shape.
 
     `rules` (D1/D8) is the adapter's currently-accepted, immutable rule
     set -- `None`/`()` (no rules, and `server.py`'s own state before the
-    first successful `PUT /rules`) runs the legacy matcher alone.
+    first successful `PUT /rules`) matches the routing words alone.
 
     `anchor_words` (D15) is the caller's own precomputed
     `rule_patterns.rule_anchor_words(rules)` -- `server.py` computes this
@@ -1466,13 +1258,12 @@ def _match_transcript_core(
     rebuilding it from `rules` on every transcript. `None` (and every test
     that passes a bare `rules` tuple) falls back to computing it here.
 
-    **D13's tie-break**: a rule and a legacy phrase can both resolve the
-    same transcript (the rule engine's own literal fuzz and the legacy
-    matcher's `_phrase_match_ratio` repair overlap). When both resolve,
-    the higher-ratio one wins outright unless the two ratios are within
-    `SEPARATION_MIN`, in which case the result is `ambiguous=True` --
-    the disposition two legacy phrases at a near-tie get (E3), one level
-    up."""
+    **D13's tie-break**: a rule and a routing phrase (say again, never
+    mind, the wake word) can both resolve the same transcript (the rule
+    engine's literal fuzz and `_phrase_match_ratio` overlap). When both
+    resolve, the higher-ratio one wins outright unless the two ratios are
+    within `SEPARATION_MIN`, in which case the result is
+    `ambiguous=True`."""
     normalized = strip_filler(normalize_for_match(text))
     words = normalized.split()
     if not words:
@@ -1490,9 +1281,8 @@ def _match_transcript_core(
         )
 
     # HVRT's own bare single-word commands -- checked before any fuzzy
-    # branch, including the verb-anchor early-out just below. See
-    # `_HVRT_BARE_WORD_TOKENS`'s own comment for the measured collision
-    # this sidesteps ("right" fuzzy-anchoring onto `_POINT_VERBS`).
+    # branch, including the verb-anchor early-out just below
+    # (`_HVRT_BARE_WORD_TOKENS`).
     # `_BARE_WORD_ALIASES` (D4) resolves an "alright"/"all right"
     # whole-transcript spelling onto its own canonical key first; a
     # plain `len(words) == 1` transcript falls back to its own one word.
@@ -1538,38 +1328,48 @@ def _match_transcript_core(
         if active_rules
         else VERB_ANCHOR_WORDS
     )
-    # Migrated commands historically permit fillers and a trailing address.
-    # Only an installed pattern can resolve the command.
-    phrase_words = _retired_phrase(words)
-    if phrase_words is not None:
-        if (
-            rule_match is None or rule_match.match_ratio < 1
-        ) and phrase_words != rule_words:
-            rule_match = (
-                _match_rules(active_rules, phrase_words) if active_rules else None
-            )
-        if rule_match is not None and rule_match.match_ratio == 1:
-            return rule_match
-        return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
-    legacy_match = _match_legacy(text, words, widened_anchor_words)
+    # A trailing address ("scan left, Petrovich") is not part of the command.
+    if active_rules and len(rule_words) > 1 and rule_words[-1] == "petrovich":
+        addressed = _match_rules(active_rules, rule_words[:-1])
+        if addressed is not None and addressed.match_ratio == 1:
+            return addressed
+    routing_match = _match_routing(text, words, widened_anchor_words)
 
     if rule_match is None:
-        return legacy_match
-    if legacy_match.token is None:
+        return routing_match
+    if routing_match.token is None:
         # Nothing in the legacy pipeline resolved (including "never even
         # verb-anchored") -- the rule stands on its own.
         return rule_match
     best, second = (
-        (rule_match, legacy_match)
-        if rule_match.match_ratio >= legacy_match.match_ratio
-        else (legacy_match, rule_match)
+        (rule_match, routing_match)
+        if rule_match.match_ratio >= routing_match.match_ratio
+        else (routing_match, rule_match)
     )
     if (best.match_ratio - second.match_ratio) < SEPARATION_MIN:
         return replace(best, ambiguous=True)
     return best
 
 
-def _direction_phrase(words: list[str]) -> bool:
+def _is_direction_rule(rule_id: str) -> bool:
+    return rule_id.startswith(("scan_", "report_")) or rule_id == "report"
+
+
+def _exact_rule_id(
+    rules: Sequence[CompiledRule], words: list[str], wanted: Callable[[str], bool]
+) -> str | None:
+    """The first rule `wanted` admits that `words` match exactly."""
+    for rule in rules:
+        if wanted(rule.id):
+            found = match_rule_with_ratio(rule, words)
+            if found is not None and found[1] == 1:
+                return rule.id
+    return None
+
+
+def _direction_phrase(words: list[str], rules: Sequence[CompiledRule]) -> bool:
+    """A scan or report said in full: an installed direction rule's exact
+    wording, a report with its filters, or a bearing."""
     if not words:
         return False
     if words[-1] == "petrovich":
@@ -1578,50 +1378,17 @@ def _direction_phrase(words: list[str]) -> bool:
         return False
     text = " ".join(words)
     return (
-        _PHRASE_INDEX.get(text) in _DIRECTION_IDS
+        _exact_rule_id(rules, words, _is_direction_rule) is not None
         or (words[0] in _REPORT_VERBS and parse_report_slots(text) is not None)
         or (words[0] in {"scan", "report"} and "bearing" in words)
     )
 
 
-def _retired_phrase(words: list[str]) -> list[str] | None:
-    """Return the retired phrase without a trailing address, if present."""
-    if words and words[-1] == "petrovich":
-        words = words[:-1]
-    # Remove with legacy matching. Fuzzy legacy scoring otherwise turns
-    # disabled relative scans into compass scans or even "cancel watch".
-    if " ".join(words) in {
-        "scan left",
-        "scan right",
-        "scan ahead",
-        "scan full",
-        "scan all around",
-        "full scan",
-        "stop",
-        "silence",
-        "be quiet",
-        "shut up",
-        "observ on",
-        "observe on",
-        "observ off",
-        "observe off",
-        "weapons armed",
-        "weapons safe",
-        "radio check",
-        "good morning",
-        "good day",
-        "good evening",
-        "good night",
-    }:
-        return words
-    return None
-
-
-def _match_legacy(
+def _match_routing(
     text: str, words: list[str], anchor_words: frozenset[str]
 ) -> MatchResult:
-    """The legacy matching pipeline: verb anchor -> (bearing slot |
-    phrase match) -> separation check. `match_transcript` runs it
+    """The routing words (`vocabulary.PHRASES`): verb anchor -> (bearing
+    slot | phrase match) -> separation check. `match_transcript` runs it
     unconditionally and compares its outcome against a rule match (D13)."""
     verb = words[0]
     if _verb_anchor_ratio(verb, anchor_words) < VERB_FLOOR:
@@ -1633,88 +1400,12 @@ def _match_legacy(
     if "bearing" in words and parse_bearing(text).heard is not None:
         return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
 
-    # `look`/`sight` (`plans/9k113-scan-procedure/plan-stage2.md`), tried
-    # before the generic phrase table for the identical reason the
-    # slotted branches above are -- a clock-only "look two o'clock" would
-    # otherwise collide with "report two o'clock"/"scan two o'clock"
-    # under the word-sequence score. No other verb here overlaps `look`/
-    # `sight`, so there is no collision to order against, but the
-    # ordering is kept consistent with the others. A bare `"look"`/
-    # `"sight"` with no recognised `where`/`distance_km` word parses to
-    # no slots here (`_parse_point_slots` returns `None`) and falls
-    # through to the phrase table, where it resolves to nothing (neither
-    # is a recorded bare phrasing of any other token) -- the "say again"
-    # shape every other slotted token's unresolved form takes.
-    if any(
-        difflib.SequenceMatcher(None, verb, point_verb).ratio() >= VERB_FLOOR
-        for point_verb in _POINT_VERBS
-    ):
-        point_slots = _parse_point_slots(text)
-        if point_slots is not None:
-            if _where_slot_count(point_slots) > 1 or _has_unaccounted_number(words):
-                return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
-            return MatchResult(
-                token="point", match_ratio=1.0, verb_anchored=True, slots=point_slots
-            )
-
-    # `"what [is at] <where>"` (`plans/9k113-scan-procedure/plan-stage2.md`)
-    # -- a second, `"what"`-anchored entry point into the same point-slot
-    # parser, deliberately not merged into `_POINT_VERBS` (that tuple's
-    # own comment). A `where` slot resolves to `point`; none resolves
-    # ("what do you see") falls through unchanged to the ordinary phrase
-    # table, where it lands on `report_all`.
-    if difflib.SequenceMatcher(None, verb, _WHAT_VERB).ratio() >= VERB_FLOOR:
-        what_slots = _parse_point_slots(text)
-        if what_slots is not None:
-            if _where_slot_count(what_slots) > 1 or _has_unaccounted_number(words):
-                return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
-            return MatchResult(
-                token="point", match_ratio=1.0, verb_anchored=True, slots=what_slots
-            )
-
-    # The flight-goal commands (`turn_heading`/`set_speed`/`speed_step`/
-    # `set_altitude`/`altitude_step`) are rules (`config/rules/
-    # flight.lua`), matched by `_match_rules` above.
-
-    # "where is it"/"where is that [AAA]", tried before
-    # the generic phrase table for the identical reason the slotted
-    # branches above are. "where is target" (no pronoun) parses to no
-    # slots here (`_parse_where_is_it_slots` returns `None`) and falls
-    # through to the phrase table, where it already resolves to
-    # `where_is_it` with `slots=None`.
-    if difflib.SequenceMatcher(None, verb, _WHERE_IS_IT_VERB).ratio() >= VERB_FLOOR:
-        where_is_it_slots = _parse_where_is_it_slots(text)
-        if where_is_it_slots is not None:
-            return MatchResult(
-                token="where_is_it",
-                match_ratio=1.0,
-                verb_anchored=True,
-                slots=where_is_it_slots,
-            )
-
-    # "mark it"/"mark that", tried before the generic
-    # phrase table for the identical reason. "mark target"/"remember
-    # target" parse to no slots here and fall through unchanged to the
-    # phrase table, where they already resolve to `mark_target` with
-    # `slots=None`.
-    if difflib.SequenceMatcher(None, verb, _MARK_TARGET_VERB).ratio() >= VERB_FLOOR:
-        mark_slots = _parse_mark_slots(text)
-        if mark_slots is not None:
-            return MatchResult(
-                token="mark_target",
-                match_ratio=1.0,
-                verb_anchored=True,
-                slots=mark_slots,
-            )
-
     heard_words = tuple(words)
     best_phrase: str | None = None
     best_ratio = 0.0
     second_phrase: str | None = None
     second_ratio = 0.0
     for phrase, phrase_words in _PHRASE_WORDS.items():
-        if _PHRASE_INDEX[phrase] in _MIGRATED_IDS:
-            continue
         ratio = _phrase_match_ratio(heard_words, phrase_words)
         if ratio > best_ratio:
             second_phrase, second_ratio = best_phrase, best_ratio
@@ -1738,8 +1429,3 @@ def _match_legacy(
             )
 
     return MatchResult(token=best_token, match_ratio=best_ratio, verb_anchored=True)
-
-
-# Built here, once the matcher it runs over every phrase exists, so the first
-# missed transcript in flight does not pay for it (~80 ms measured).
-_sound_templates()
