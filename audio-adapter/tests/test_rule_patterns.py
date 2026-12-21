@@ -620,7 +620,7 @@ class TestCompileRules:
         assert accepted == []
         assert rejected[0].id == "new_rule"
 
-    def test_a_legacy_probe_resolving_to_the_rules_own_id_is_not_a_collision(
+    def test_a_routing_probe_resolving_to_the_rules_own_id_is_not_a_collision(
         self,
     ) -> None:
         """`[[BL-17]]` Stage 4's own fix -- a rule whose sample the legacy
@@ -642,7 +642,7 @@ class TestCompileRules:
         assert [r.id for r in accepted] == ["hvrt_translate_left"]
         assert rejected == []
 
-    def test_legacy_probe_resolving_with_a_fuzzy_near_tie_is_not_a_collision(
+    def test_routing_probe_resolving_with_a_fuzzy_near_tie_is_not_a_collision(
         self,
     ) -> None:
         """`[[BL-17]]` Stage 4 recalibration -- a legacy resolution that
@@ -681,7 +681,7 @@ class TestCompileRules:
         assert [r.id for r in accepted] == ["scan_rule"]
         assert rejected == []
 
-    def test_legacy_probe_confidently_beating_a_perturbed_sample_keeps_the_rule(
+    def test_routing_probe_confidently_beating_a_perturbed_sample_keeps_the_rule(
         self,
     ) -> None:
         """A legacy resolution beating the rule's own *perturbed* ratio by

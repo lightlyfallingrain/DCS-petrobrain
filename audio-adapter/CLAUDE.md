@@ -20,4 +20,4 @@ From repository root:
 Use loopback doubles for normal tests and explicit opt-in live Piper/Whisper checks. Measure recognition quality on representative speech, not just aggregate accuracy.
 
 ## References
-`RUN.md`, `src/vocabulary.py`, `src/command_matcher.py`, `src/rule_patterns.py`, `src/whisper_prompt.py`, `src/second_pass.py`, `src/template_pick.py`, `tools/stt_bench.py`, tests and research.
+`RUN.md`, `src/vocabulary.py`, `src/command_matcher.py`, `src/rule_patterns.py`, `src/whisper_prompt.py`, `src/second_pass.py`, `src/template_pick.py`, `tools/phrase_bench.py`, tests and research.
