@@ -24,6 +24,10 @@ the aircraft layer's own `POST /audio/stop`; for `--target local`,
 killing whatever `afplay` process is in flight) without ever synthesizing
 or delivering anything.
 
+`POST /playback/events` is the collector's report that one spoken line
+ended (`plans/ac-b6-playback-stopped/plan.md`); it is validated and handed to
+`playback_event_sink`, which relays it to body-layer (`body_events.py`).
+
 This server is target-agnostic: it always synthesizes via a `TTSEngine`
 (`tts_engine.py`) and then calls one `AudioSink.deliver`, without knowing
 whether that sink plays the WAV locally (`--target local`, `afplay`) or
@@ -60,6 +64,7 @@ from typing import Any, Protocol, Self
 from urllib.parse import parse_qs, urlparse
 
 import vocabulary
+from body_events import validate_playback_event
 from clip_log import ClipLogWriter
 from command_matcher import MatchResult, match_transcript
 from latency_log import LatencyLogWriter
@@ -88,6 +93,11 @@ _TRANSCRIBE_PATH = "/transcribe"
 _TRANSCRIPTS_POLL_PATH = "/transcripts/poll"
 _STOP_PATH = "/stop"
 _RULES_PATH = "/rules"
+#: The collector's report that one spoken line ended
+#: (`plans/ac-b6-playback-stopped/plan.md`), relayed to body-layer.
+_PLAYBACK_EVENTS_PATH = "/playback/events"
+#: One small JSON object; anything larger is refused unread.
+_MAX_PLAYBACK_EVENT_BYTES = 4096
 #: Testing aid (debug API): typed text through
 #: the same matcher and queue as a spoken command. Only with `--debug-api`.
 _DEBUG_SAY_PATH = "/debug/say"
@@ -235,6 +245,7 @@ def _make_handler(
     prompt_truncation: Callable[[], tuple[str, ...]] | None = None,
     clip_log: ClipLogWriter | None = None,
     prompt_info: Callable[[], dict[str, Any]] | None = None,
+    playback_event_sink: Callable[[str, str, str], None] | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     rule_state = rule_registry if rule_registry is not None else RuleRegistry()
     unknown_modes_seen: set[str] = set()
@@ -279,6 +290,9 @@ def _make_handler(
             if path == _STOP_PATH:
                 self._handle_stop()
                 return
+            if path == _PLAYBACK_EVENTS_PATH:
+                self._handle_playback_event()
+                return
             if debug_api and path == _DEBUG_SAY_PATH:
                 self._handle_debug_say()
                 return
@@ -312,6 +326,37 @@ def _make_handler(
                 )
                 return None
             return self.rfile.read(length) if length > 0 else b""
+
+        def _handle_playback_event(self) -> None:
+            """`POST /playback/events` -- validate one playback-ended event
+            and hand it to `playback_event_sink` (body-layer relay). With no
+            sink configured it is accepted and discarded: the collector
+            need not know whether body-layer listens."""
+            raw_header = self.headers.get("Content-Length", "0") or "0"
+            try:
+                length = int(raw_header)
+            except ValueError:
+                length = -1
+            if length < 0 or length > _MAX_PLAYBACK_EVENT_BYTES:
+                self._respond_json(
+                    400, {"error": f"invalid Content-Length: {raw_header!r}"}
+                )
+                return
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            try:
+                data = json.loads(raw_body.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._respond_json(400, {"error": "body must be valid JSON"})
+                return
+            event, error = validate_playback_event(data)
+            if event is None:
+                self._respond_json(400, {"error": error})
+                return
+            if playback_event_sink is not None:
+                playback_event_sink(
+                    event["correlation_id"], event["outcome"], event["reason"]
+                )
+            self._respond_json(200, {"ok": True})
 
         def _handle_speak(self) -> None:
             raw_body = self._read_body()
@@ -872,8 +917,12 @@ class TTSAdapterServer:
         prompt_truncation: Callable[[], tuple[str, ...]] | None = None,
         clip_log: ClipLogWriter | None = None,
         prompt_info: Callable[[], dict[str, Any]] | None = None,
+        playback_event_sink: Callable[[str, str, str], None] | None = None,
     ) -> None:
         self._engine = engine
+        #: Where `POST /playback/events` goes (`BodyEventPusher.
+        #: push_playback`); `None` accepts and discards.
+        self._playback_event_sink = playback_event_sink
         #: `--clip-log` (testing aid): every `/transcribe`
         #: clip and what was heard, with the prompt from `prompt_info`.
         #: `None` is a true no-op.
@@ -934,6 +983,7 @@ class TTSAdapterServer:
                 self._prompt_truncation,
                 self._clip_log,
                 self._prompt_info,
+                self._playback_event_sink,
             ),
         )
         logger.info("audio-adapter listening on %s:%d", self._host, self.port)

@@ -442,3 +442,70 @@ def test_make_local_sink_returns_local_playback_sink_off_windows(
     sink = make_local_sink()
 
     assert isinstance(sink, LocalPlaybackSink)
+
+
+# -- playback-ended events (plans/ac-b6-playback-stopped/plan.md) -----------
+
+
+class _Events:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str, str]] = []
+
+    def __call__(self, correlation_id: str, outcome: str, reason: str) -> None:
+        self.events.append((correlation_id, outcome, reason))
+
+
+def test_local_finished_line_reports_finished() -> None:
+    process = _FakeProcess()
+    process.finish(0)
+    events = _Events()
+    sink = LocalPlaybackSink(spawn=lambda _path: process, on_event=events)
+    sink.deliver(b"WAV", urgent=False, correlation_id="a")
+    assert events.events == [("a", "finished", "played")]
+
+
+def test_local_failed_line_reports_dropped_and_still_raises() -> None:
+    process = _FakeProcess()
+    process.finish(1, stderr=b"boom")
+    events = _Events()
+    sink = LocalPlaybackSink(spawn=lambda _path: process, on_event=events)
+    with pytest.raises(AudioDeliveryError):
+        sink.deliver(b"WAV", urgent=False, correlation_id="a")
+    assert events.events == [("a", "dropped", "play_failed")]
+
+
+def test_local_interrupted_line_reports_cut() -> None:
+    process = _FakeProcess()
+    events = _Events()
+    sink = LocalPlaybackSink(spawn=lambda _path: process, on_event=events)
+    thread = threading.Thread(
+        target=lambda: sink.deliver(b"WAV", urgent=False, correlation_id="a")
+    )
+    thread.start()
+    time.sleep(0.1)
+    sink.interrupt()
+    thread.join(timeout=5)
+    assert events.events == [("a", "interrupted", "cut")]
+
+
+def test_local_line_without_an_id_reports_nothing() -> None:
+    process = _FakeProcess()
+    process.finish(0)
+    events = _Events()
+    sink = LocalPlaybackSink(spawn=lambda _path: process, on_event=events)
+    sink.deliver(b"WAV", urgent=False)
+    assert events.events == []
+
+
+def test_winsound_finished_and_cut_lines_report() -> None:
+    events = _Events()
+    sink = _WinsoundLocalSink(winsound_api=_FakeWinsound(), on_event=events)
+    sink.deliver(_make_wav_bytes(), urgent=False, correlation_id="a")
+    thread = threading.Thread(
+        target=lambda: sink.deliver(b"not-a-wav", urgent=False, correlation_id="b")
+    )
+    thread.start()
+    time.sleep(0.1)
+    sink.interrupt()
+    thread.join(timeout=5)
+    assert events.events == [("a", "finished", "played"), ("b", "interrupted", "cut")]

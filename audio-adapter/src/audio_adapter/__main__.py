@@ -57,6 +57,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from body_events import BodyEventPusher
 from clip_log import ClipLogWriter
 from latency_log import LatencyLogWriter
 from local_playback import make_local_sink
@@ -171,6 +172,14 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--body-layer-url",
+        default=None,
+        help=(
+            "body-layer's event listener, e.g. http://127.0.0.1:7806; push "
+            "each spoken line's end there (off when absent)"
+        ),
+    )
+    parser.add_argument(
         "--no-clip-log",
         action="store_true",
         help="do not keep recognised clips (turns --clip-log off)",
@@ -187,13 +196,21 @@ def main() -> None:
 
     engine = PiperEngine(base_url=args.piper_url, voice=args.piper_voice)
 
+    # Each spoken line's end, relayed to body-layer
+    # (`plans/ac-b6-playback-stopped/plan.md`); off without --body-layer-url.
+    body_events: BodyEventPusher | None = None
+    if args.body_layer_url is not None:
+        body_events = BodyEventPusher(args.body_layer_url)
+        body_events.open()
+    playback_event_sink = body_events.push_playback if body_events is not None else None
+
     sink: AudioSink
     if args.target == "aircraft-layer":
         from aircraft_client import AircraftLayerAudioSink
 
         sink = AircraftLayerAudioSink(base_url=args.aircraft_layer_url)
     else:
-        sink = make_local_sink()
+        sink = make_local_sink(on_event=playback_event_sink)
 
     # D1/D10 -- one `RuleRegistry`, shared between the server
     # (writes it on every `PUT /rules`) and the prompt provider below
@@ -269,6 +286,7 @@ def main() -> None:
         prompt_truncation=_prompt_truncation if fitter is not None else None,
         clip_log=clip_log,
         prompt_info=_prompt_info,
+        playback_event_sink=playback_event_sink,
     )
     server.open()
     logger.info(
@@ -282,6 +300,8 @@ def main() -> None:
         pass
     finally:
         server.close()
+        if body_events is not None:
+            body_events.close()
 
 
 if __name__ == "__main__":
