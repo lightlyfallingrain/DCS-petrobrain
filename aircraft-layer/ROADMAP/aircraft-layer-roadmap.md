@@ -4,7 +4,6 @@
 
 - [[AC-B3]] — Split the export throttle
 - [[AC-B4]] — Measure `LoGetWorldObjects` FPS cost live
-- [[AC-B6]] — Report when audio playback has actually stopped
 - [[AC-B10]] — A dead Hook and an empty scene are indistinguishable downstream
 - [[AC-B11]] — Unbounded `Content-Length` read on every `TelemetryAPIServer` POST handler
 - [[AC-B14]] — `handle_ai_pilot_goal_command` skips the Lua-side enum/bound check its siblings have
@@ -20,5 +19,5 @@ None.
 
 ## Closed IDs
 
-[[AC-1]], [[AC-2]], [[AC-3]], [[AC-4]], [[AC-5]], [[AC-6]], [[AC-7]], [[AC-8]], [[AC-B1]], [[AC-B2]], [[AC-B5]], [[AC-B7]]
+[[AC-1]], [[AC-2]], [[AC-3]], [[AC-4]], [[AC-5]], [[AC-6]], [[AC-7]], [[AC-8]], [[AC-B1]], [[AC-B2]], [[AC-B5]], [[AC-B6]], [[AC-B7]]
 [[AC-B8]], [[AC-B9]], [[AC-B12]], [[AC-B13]], [[AC-B15]], [[AC-B16]], [[AC-B19]], [[AC-B22]], [[AC-B23]]
