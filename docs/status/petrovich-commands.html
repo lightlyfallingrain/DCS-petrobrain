@@ -41,7 +41,8 @@ footer{color:var(--muted);font-size:.8rem}
 <header>
   <h1>Petrovich Command Map</h1>
   <p>Every deterministic voice command on <code>experiment/codex</code>, updated 2026-12-21. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
-  <p><b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”. <span class="badge">new</span> Watch, follow, target, group, step and engage are no longer matched loosely: half-heard, the brain picks the command and his readback says which (up to 1.5 s; with the brain off, “Say again”).</p>
+  <p><b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”. Watch, follow, target, group, step and engage are no longer matched loosely: half-heard, the brain picks the command and his readback says which (up to 1.5 s; with the brain off, “Say again”).</p>
+  <p><span class="badge">new</span> A half-heard command still needs its first word to sound right: “candle task” cancels the task, “be careful” does nothing. Every command's wording now comes from the rule files: reword a command in <code>body-layer/config/rules/</code>, restart, and he hears and matches the new wording; the old one stops working.</p>
 </header>
 
 <div class="legend">
@@ -54,7 +55,7 @@ footer{color:var(--muted);font-size:.8rem}
 
 <section>
   <h2><span class="n">1</span> Every transmission</h2>
-  <p class="note">Nothing happens until you release PTT. Starting with “Petrovich” makes it free speech for the brain instead of a command. Ending with “nevermind” throws the whole transmission away.</p>
+  <p class="note">Nothing happens until you release PTT. Starting with “Petrovich” makes it free speech for the brain instead of a command. Ending with “nevermind” throws the whole transmission away. <span class="badge">new</span> Ending any command with “Petrovich” is fine (“scan left, Petrovich”).</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   PTT(["press PTT"]) --> Q{"first word<br/>Petrovich?"}
@@ -194,7 +195,7 @@ flowchart LR
   T3(["say again / repeat / repeat that"])
   T4(["cancel / cancel task"]) --> T4a["drop current task"]
   RC(["radio check"])
-  GM(["good"]) --> TOD["morning · day · evening · night"] -.-> PV(["petrovich ⟵ new: optional"])
+  GM(["good"]) --> TOD["morning · day · evening · night"] -.-> PV(["petrovich"])
   MK(["mark"]) --> MH["here / this position / current position"]
   MK --> MT["target"]
   MK --> MI["it / that / them"]
@@ -255,69 +256,14 @@ flowchart LR
 </section>
 </div>
 
-<footer>Source: <code>audio-adapter/src/vocabulary.py</code> (PHRASES and the slot word lists) and, for card 9, <code>body-layer/config/rules/flight.lua</code> (flying commands are Lua rules since BL-17) and, for “briefing” and “fence in / out” on card 8, <code>body-layer/config/rules/briefing.lua</code> and <code>fence.lua</code>, and for the marks, <code>marks.lua</code>; crew talk, OBSERV and weapons in <code>crew.lua</code>, scans in <code>scans.lua</code>, reports in <code>reports.lua</code>, and watch, follow and the attack run in <code>targeting.lua</code>. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
+<footer>Source: every command is a rule in <code>body-layer/config/rules/</code> — flying in <code>flight.lua</code>, briefing and fence calls in <code>briefing.lua</code> and <code>fence.lua</code>, marks in <code>marks.lua</code>, crew talk, OBSERV, weapons and launch in <code>crew.lua</code>, scans and look in <code>scans.lua</code>, reports in <code>reports.lua</code>, watch, follow and the attack run in <code>targeting.lua</code>, cancel in <code>tasks.lua</code>. <code>audio-adapter/src/vocabulary.py</code> keeps only the wake word, say again, never mind and the slot word lists. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
 <script type="application/json" id="command-map-manifest">
 {
- "vocabulary_sha256": "30f7a689237932588c67a94470f9c0e401a2ca9bd2a6daaf74d6f2dc1867f2fa",
+ "vocabulary_sha256": "31614ed7c2ded5bfcf8a456c2c49fa9afdc3327cf70cc0c62d67c2d737f97638",
  "cards": {
-  "set_identification": 5,
-  "point": 7,
   "wake_petrovich": 1,
   "cancel_nevermind": 1,
-  "scan_boresight": 3,
-  "scan_bearing_n": 3,
-  "scan_bearing_ne": 3,
-  "scan_bearing_e": 3,
-  "scan_bearing_se": 3,
-  "scan_bearing_s": 3,
-  "scan_bearing_sw": 3,
-  "scan_bearing_w": 3,
-  "scan_bearing_nw": 3,
-  "scan_bearing_deg": 3,
-  "scan_clock_8": 3,
-  "scan_clock_9": 3,
-  "scan_clock_10": 3,
-  "scan_clock_11": 3,
-  "scan_clock_12": 3,
-  "scan_clock_1": 3,
-  "scan_clock_2": 3,
-  "scan_clock_3": 3,
-  "scan_clock_4": 3,
-  "cancel_scan": 3,
-  "watch_nearest": 4,
-  "watch_nearest_air_defence": 4,
-  "follow": 4,
-  "cancel_watch": 4,
-  "report_all": 5,
-  "report": 5,
-  "report_bearing_deg": 5,
-  "report_bearing_n": 5,
-  "report_bearing_ne": 5,
-  "report_bearing_e": 5,
-  "report_bearing_se": 5,
-  "report_bearing_s": 5,
-  "report_bearing_sw": 5,
-  "report_bearing_w": 5,
-  "report_bearing_nw": 5,
-  "report_clock_8": 5,
-  "report_clock_9": 5,
-  "report_clock_10": 5,
-  "report_clock_11": 5,
-  "report_clock_12": 5,
-  "report_clock_1": 5,
-  "report_clock_2": 5,
-  "report_clock_3": 5,
-  "report_clock_4": 5,
-  "select_target": 6,
-  "choose_group": 6,
-  "drop_target": 6,
-  "step": 6,
-  "engage": 6,
-  "disengage": 6,
-  "where_is_it": 6,
   "say_again": 8,
-  "cancel_task": 8,
-  "launch": 7,
   "rule:briefing": 8,
   "rule:fence_in": 8,
   "rule:fence_out": 8,
@@ -377,9 +323,15 @@ flowchart LR
   "rule:drop_target": 6,
   "rule:step": 6,
   "rule:engage": 6,
-  "rule:disengage": 6
+  "rule:disengage": 6,
+  "rule:launch": 7,
+  "rule:point": 7,
+  "rule:where_is_it": 6,
+  "rule:cancel_task": 8,
+  "rule:cancel_scan": 3,
+  "rule:cancel_watch": 4
  },
- "rules_sha256": "4a60a12742c674becba8d7bb817205578794d7ddb981610c5f861db03fd6f566"
+ "rules_sha256": "321a14ec2993ecf64f778b51cff6ed466d41dc2e44020ed838ca7bc4ec39480b"
 }
 </script>
 </div>
