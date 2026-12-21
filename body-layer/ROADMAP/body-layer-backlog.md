@@ -95,6 +95,7 @@
 - [[BL-B127]] — `effector.write` has no coupling to the calling rule's category/seat
 - [[BL-B150]] — Mode 1 breaks at fast speed fail: pitch-up to ~45° on roll-out, then a dive
 - [[BL-B176]] — Give the brain's template pick the last few commands as context (only if picks still miss)
+- [[BL-B179]] — The pilot may name a target sub-class (tanks, trucks, artillery) and it filters tighter than "armor"
 
 ## Closed IDs
 
