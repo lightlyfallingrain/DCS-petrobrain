@@ -3,6 +3,9 @@ source ./petrobrain.env
 # (plans/waypoints/plan.md, amendment 2, Q5) -- mission-interpreter's Send
 # reaches it at $BODY_LAYER_IP. Same 0.0.0.0 choice run-mission-interpreter.sh
 # makes: nothing ties the two services to one machine.
+# --audio-events-host 0.0.0.0: audio-adapter reports when each spoken line
+# ends (port 7806) from $AUDIO_ADAPTER_IP, the same LAN choice
+# (plans/ac-b6-playback-stopped/plan.md).
 pushd ../body-layer/
 PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python -m body \
     --aircraft-layer-url http://$DCS_COLLECTOR_IP:7791 \
@@ -11,5 +14,6 @@ PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python -m body \
     --mission-interpreter-url http://$MISSION_INTERPRETER_IP:7802 \
     --world-model-dir ~/dcs-petrobrain-world-models/ \
     --waypoint-api-host 0.0.0.0 \
+    --audio-events-host 0.0.0.0 \
     $@
 popd

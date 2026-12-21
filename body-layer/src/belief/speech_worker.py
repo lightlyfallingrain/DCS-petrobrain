@@ -187,6 +187,13 @@ class SpeechWorker:
             maxsize=_MAX_QUEUE_LEN
         )
         self._results: list[_SpeechResult] = []
+        #: `correlation_id`s of lines this worker discarded without
+        #: delivering them -- cleared by `interrupt`, dropped on overflow,
+        #: superseded while held for PTT, or refused by audio-adapter. No
+        #: playback event will ever name them, so `CrewConsole.
+        #: drain_speech_results` resolves them in the playback tracker.
+        #: Guarded by `_results_lock`.
+        self._dropped: list[str] = []
         self._results_lock = threading.Lock()
         self._worker: threading.Thread | None = None
         #: Set once the first overflow drop has been logged -- see module
@@ -262,9 +269,10 @@ class SpeechWorker:
                 return
             except queue.Full:
                 try:
-                    self._queue.get_nowait()
+                    stale = self._queue.get_nowait()
                 except queue.Empty:
                     continue
+                self._note_dropped(stale)
                 if not self._overflow_warned:
                     self._overflow_warned = True
                     logger.warning(
@@ -291,9 +299,23 @@ class SpeechWorker:
     def _clear_queue(self) -> None:
         while True:
             try:
-                self._queue.get_nowait()
+                stale = self._queue.get_nowait()
             except queue.Empty:
                 break
+            self._note_dropped(stale)
+
+    def _note_dropped(self, item: _SpeechItem | None) -> None:
+        if item is None or item.correlation_id is None:
+            return
+        with self._results_lock:
+            self._dropped.append(item.correlation_id)
+
+    def drain_dropped(self) -> list[str]:
+        """Pops the ids of lines discarded undelivered since the last
+        drain, oldest first (`_dropped`)."""
+        with self._results_lock:
+            drained, self._dropped = self._dropped, []
+            return drained
 
     def drain_results(self) -> list[_SpeechResult]:
         """Pops and returns every result deposited since the last drain,
@@ -322,6 +344,7 @@ class SpeechWorker:
                     # docstring's "Review fix 2") -- dropped, same policy
                     # as any other item `interrupt()` already clears from
                     # the queue itself.
+                    self._note_dropped(item)
                     continue
             try:
                 self._process(item)
@@ -384,6 +407,7 @@ class SpeechWorker:
                 item.line, urgent=item.bypass_gate, correlation_id=item.correlation_id
             )
         except AudioAdapterError as exc:
+            self._note_dropped(item)
             if self._reporter is not None:
                 self._reporter.report_failure(exc)
             else:

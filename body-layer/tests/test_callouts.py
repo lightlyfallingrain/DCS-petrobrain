@@ -451,7 +451,8 @@ def test_nothing_spoken_while_busy_until_sim_is_ahead() -> None:
         now_sim=0.0,
     )
     store.tick(now_sim=0.0)
-    scheduler = CalloutScheduler(busy_until_sim=100.0)
+    scheduler = CalloutScheduler()
+    scheduler.busy_until_sim = 100.0
 
     assert scheduler.tick(store, now_sim=1.0) == []
     # Nothing was consumed or acknowledged -- the candidate is still there,

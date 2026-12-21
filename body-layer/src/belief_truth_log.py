@@ -434,6 +434,30 @@ class BeliefTruthLogWriter:
         except OSError as exc:
             self._fail(exc)
 
+    def write_playback(
+        self, t_sim: float, correlation_id: str, outcome: str, reason: str
+    ) -> None:
+        """Write one `kind: "playback"` row -- the audio path's report that
+        the spoken line `correlation_id` (the same id its `speech` row
+        carries) ended: `finished`, `interrupted` or `dropped`, with why.
+        `t_sim` is the receipt mapped onto sim time
+        (`plans/ac-b6-playback-stopped/plan.md`). Flushed at once, like
+        speech rows."""
+        if self._disabled:
+            return
+        row = {
+            "kind": "playback",
+            "t_sim": t_sim,
+            "correlation_id": correlation_id,
+            "outcome": outcome,
+            "reason": reason,
+        }
+        try:
+            self._file.write(json.dumps(row) + "\n")
+            self._file.flush()
+        except OSError as exc:
+            self._fail(exc)
+
     def write_poll(
         self,
         collector: DetectionTraceCollector,

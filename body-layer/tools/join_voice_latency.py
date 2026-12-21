@@ -182,10 +182,12 @@ def load_belief_truth_log(path: Path) -> list[_Row]:
 
 
 def group_by_correlation_id(rows: list[_Row]) -> dict[str, list[_Row]]:
-    """Rows with no `correlation_id` (an older process, a direct `curl`, or
-    a push-lane line with no voice origin -- callouts, attack-run guidance)
+    """Rows with no `correlation_id` (an older process or a direct `curl`)
     cannot be joined to anything and are silently excluded here; `main`
-    reports their count separately so they are not simply lost from view."""
+    reports their count separately so they are not simply lost from view.
+    Push-lane lines (callouts, attack-run guidance) carry an id minted by
+    body-layer for playback tracking (`AC-B6`); they show as timelines that
+    never reached capture/transcribe/transcript, which is expected."""
     groups: dict[str, list[_Row]] = defaultdict(list)
     for row in rows:
         correlation_id = row.fields.get("correlation_id")

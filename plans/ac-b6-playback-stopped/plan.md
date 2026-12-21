@@ -82,8 +82,13 @@ line that carried a `correlation_id`. Reasons: `played`, `cut` (playing line sto
 - Replay never opens the receiver, so it stays estimate-only and byte-identical (E7).
 - Events are logged to the speech log: `{correlation_id, outcome, reason, t_sim}`.
 
-New tunables, through `tuning.py`, with defaults regenerated: `PLAYBACK_EVENT_TIMEOUT_S` 8 s (2–30),
-`PLAYBACK_EVENT_MISSES` 3 (1–10).
+New tunable, through `tuning.py`, with defaults regenerated: `PLAYBACK_EVENT_TIMEOUT_S` 8 s (2–30).
+`PLAYBACK_EVENT_MISSES` = 3 is a module literal: it is a fallback rule, not crew behaviour, and
+`tuning` has no integer accessor.
+- `stop_talking` clears the tracker, so a stop frees Petrovich at once.
+- Callouts now carry minted ids. `join_voice_latency.py` lists them as timelines that never reached
+  capture (its docstring says so). They are not filtered out, because that would also hide voice
+  turns whose capture log is missing.
 
 ## Non-scope
 

@@ -86,12 +86,14 @@ import math
 import re
 import threading
 import time
+import uuid
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Final, Literal, TextIO, cast
 
 import tuning
 from aircraft_client import AircraftLayerClient
+from audio_events_api import AudioEventInbox
 from belief.ai_pilot_wheel import (
     AI_PILOT_SPEED_MAX_SENTINEL_KMH,
     AiPilotAltitudeRef,
@@ -122,7 +124,9 @@ from belief.brain_reply import (
 )
 from belief.callouts import (
     CALLOUT_GROUP_CLOCK_SPAN_HOURS,
+    INTER_UTTERANCE_GAP_S,
     CalloutScheduler,
+    estimate_speech_duration_s,
     group_facts,
     report_priority,
 )
@@ -1918,6 +1922,16 @@ class CrewConsole:
         ]
         | None
     ) = None
+    #: Playback-ended events from the audio path (`audio_events_api.py`,
+    #: `plans/ac-b6-playback-stopped/plan.md`), drained into `scheduler.
+    #: playback` once per poll by `drain_speech_results`. `None`: no
+    #: listener, so busy stays on the estimate.
+    audio_events: AudioEventInbox | None = None
+    #: Called with `(t_sim, correlation_id, outcome, reason)` for every
+    #: playback event drained -- `body` wires it to `BeliefTruthLogWriter.
+    #: write_playback`, next to the speech rows. A callback for the same
+    #: reason `speech_log_sink` is one.
+    playback_log_sink: Callable[[float, str, str, str], None] | None = None
     #: The speech-time scheduler `drain_events` delegates to. One scheduler
     #: per `CrewConsole` (per-session occupancy state), mirroring every
     #: other optional-sink field above in spirit though it is never
@@ -2392,6 +2406,8 @@ class CrewConsole:
             speech_client=self.speech_client,
             speech_log_sink=self.speech_log_sink,
             speech_worker=self.speech_worker,
+            audio_events=self.audio_events,
+            playback_log_sink=self.playback_log_sink,
             audio_adapter_reporter=self.audio_adapter_reporter,
             silenced=self.silenced,
             config_error_pending=self.config_error_pending,
@@ -3088,10 +3104,15 @@ class CrewConsole:
         result already carries its own real `push_sent_wall`/
         `push_acked_wall`/`push_duration_s`, measured by the worker at the
         moment the push actually happened, not derived from this call's
-        own timing. A true no-op when `speech_worker` is unset (the
-        fallback path's lines are logged synchronously by `_print` itself,
-        and never reach a worker's results list at all)."""
-        del now_sim  # unused -- see docstring
+        own timing. Speech logging is a true no-op when `speech_worker` is
+        unset (the fallback path's lines are logged synchronously by
+        `_print` itself, and never reach a worker's results list at all).
+
+        **Also where playback ends reach the scheduler** (`AC-B6`): lines
+        the worker discarded undelivered, then relayed playback events,
+        each mapped onto sim time by how long ago it arrived, then timeouts
+        (`PlaybackTracker.advance`). `now_sim` is used for this."""
+        self._drain_playback(now_sim)
         if self.speech_worker is None:
             return
         for result in self.speech_worker.drain_results():
@@ -3115,6 +3136,34 @@ class CrewConsole:
                     "speech log sink failed for a deferred speech result (continuing)",
                     exc_info=True,
                 )
+
+    def _drain_playback(self, now_sim: float) -> None:
+        tracker = self.scheduler.playback
+        if self.speech_worker is not None:
+            for correlation_id in self.speech_worker.drain_dropped():
+                tracker.ended(correlation_id, "dropped", now_sim, remote=False)
+        if self.audio_events is not None:
+            now_mono = time.monotonic()
+            for event in self.audio_events.drain():
+                at_sim = now_sim - max(0.0, now_mono - event.received_mono)
+                outcome = cast(
+                    Literal["finished", "interrupted", "dropped"], event.outcome
+                )
+                tracker.ended(event.correlation_id, outcome, at_sim, remote=True)
+                if self.playback_log_sink is not None:
+                    try:
+                        self.playback_log_sink(
+                            at_sim, event.correlation_id, event.outcome, event.reason
+                        )
+                    except Exception:
+                        logger.warning(
+                            "playback log sink failed (continuing)", exc_info=True
+                        )
+        for correlation_id in tracker.advance(now_sim):
+            logger.info(
+                "no playback end reported for line %s; freed by timeout",
+                correlation_id,
+            )
 
     def _speak_stand_by_if_due(self, now_sim: float) -> None:
         """Speak "stand by" **once** for any brain turn that has been
@@ -7924,6 +7973,7 @@ class CrewConsole:
         branch. Without `speech_client` configured (a test built
         `CrewConsole` without wiring one -- `main()` always does), there is
         nothing to interrupt and this is a true no-op."""
+        self.scheduler.playback.clear()
         if self.speech_worker is not None:
             self.speech_worker.interrupt()
             return
@@ -9205,7 +9255,10 @@ class CrewConsole:
         `correlation_id` identifies which command/transcript produced this
         line -- `None` for F10/typed dispatch and every push-lane line
         (callouts, attack-run guidance), which have no voice origin to
-        correlate against. The push is timed with `time.monotonic()`
+        correlate against. A voiced line without one gets a minted id, so
+        its playback end can be matched (`AC-B6`, `scheduler.playback`):
+        every voiced line is registered there, every unvoiced one holds
+        for its estimate. The push is timed with `time.monotonic()`
         regardless of whether `correlation_id` is set; `push_sent_wall`/
         `push_acked_wall` are ordinary wall-clock, kept for
         ordering/context only (this process and audio-adapter are not
@@ -9283,22 +9336,43 @@ class CrewConsole:
             push_acked_wall: float | None = None
             push_duration_s: float | None = None
             deferred_to_worker = False
+            voiced = (
+                self.speech_worker is not None or self.speech_client is not None
+            ) and (not self.silenced or override_silence)
+            # Every voiced line carries an id, so its playback end can be
+            # matched (`AC-B6`); minted in capture's own format.
+            line_correlation_id = (
+                correlation_id
+                if correlation_id is not None or not voiced
+                else uuid.uuid4().hex[:12]
+            )
+            estimate_s = estimate_speech_duration_s(line)
+            playback = self.scheduler.playback
+            if bypass_gate:
+                playback.clear()
+            if voiced:
+                assert line_correlation_id is not None
+                playback.register(line_correlation_id, now_sim, estimate_s)
+            else:
+                playback.hold(now_sim + estimate_s + INTER_UTTERANCE_GAP_S)
             if self.speech_worker is not None:
-                if not self.silenced or override_silence:
+                if voiced:
                     self.speech_worker.enqueue(
-                        line, bypass_gate, correlation_id, attack_run_fields
+                        line, bypass_gate, line_correlation_id, attack_run_fields
                     )
                     deferred_to_worker = True
-            elif self.speech_client is not None and (
-                not self.silenced or override_silence
-            ):
+            elif self.speech_client is not None and voiced:
+                assert line_correlation_id is not None
                 push_sent_wall = time.time()
                 t0 = time.monotonic()
                 try:
                     self.speech_client.push_speech(
-                        line, urgent=bypass_gate, correlation_id=correlation_id
+                        line, urgent=bypass_gate, correlation_id=line_correlation_id
                     )
                 except AudioAdapterError as exc:
+                    playback.ended(
+                        line_correlation_id, "dropped", now_sim, remote=False
+                    )
                     # Audio-adapter unreachable is the default-path case
                     # (speech is unconditional), not a rare opt-in failure --
                     # report through the shared reporter (warn-once-on-
@@ -9323,7 +9397,7 @@ class CrewConsole:
                         line,
                         bypass_gate,
                         attack_run_fields,
-                        correlation_id,
+                        line_correlation_id,
                         push_sent_wall,
                         push_acked_wall,
                         push_duration_s,

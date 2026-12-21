@@ -493,6 +493,12 @@ SIGHT_STALL_COOLDOWN_S = 132.0
 # source: belief/optic_policy.py:SIGHT_STEADY_RATE_LIMIT_DEG_S
 SIGHT_STEADY_RATE_LIMIT_DEG_S = 30.0
 
+[belief.playback_tracker]
+# How long past a line's own estimate to wait for its end before giving up on the event and freeing Petrovich anyway.
+# status: judgement | range: 2.0 .. 30.0
+# source: belief/playback_tracker.py:PLAYBACK_EVENT_TIMEOUT_S
+PLAYBACK_EVENT_TIMEOUT_S = 8.0
+
 [belief.ptt_hold]
 # Above this age, the *telemetry* feed (not the PTT sample itself -- see module docstring's "Stale" paragraph) is considered dead, and a cached `held=True` PTT sample is no longer trusted: `is_held()` reports released instead.
 # status: agreed-guess | range: 10.0 .. 600.0
