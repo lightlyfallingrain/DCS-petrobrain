@@ -14,7 +14,7 @@ Merged, DoD-complete scope is closed. Routine flight/use feedback is collected i
 
 | Subproject | Phase | Last milestone done | Next | Roadmap |
 |---|---|---|---|---|
-| World Model | Theatre query service | WM-M10 (2026-09-13) | WM-M11 Stage 5 items 1 and 4 | [`world-model/ROADMAP/`](world-model/ROADMAP/world-model-roadmap.md) |
+| World Model | Theatre query service | WM-M11 (2026-12-21) | Backlog | [`world-model/ROADMAP/`](world-model/ROADMAP/world-model-roadmap.md) |
 | Aircraft Layer | DCS I/O | AC-8 (2026-10-16) | Backlog | [`aircraft-layer/ROADMAP/`](aircraft-layer/ROADMAP/aircraft-layer-roadmap.md) |
 | Body Layer | Active crew runtime | BL-B172 (2026-12-20) | X-T32 → BL-17 → BR-2 → X-T29; BL-15 and BL-18 remain open, BL-8 deferred; BL-B162 queued | [`body-layer/ROADMAP/`](body-layer/ROADMAP/body-layer-roadmap.md) |
 | Brain Layer | Async model peer | BR-1.2 (2026-09-25) | BR-2 after BL-17 | [`brain-layer/ROADMAP/`](brain-layer/ROADMAP/brain-layer-roadmap.md) |

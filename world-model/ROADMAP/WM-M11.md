@@ -1,8 +1,12 @@
-# WM-M11 — Provenance out of the LOS primitive
+# WM-M11 — Provenance out of the LOS primitive — CLOSED
 
-- [ ] **WM-M11 — RESCOPED 2026-10-16 and 2026-12-03: Stages 1 (the LOS primitive's provenance), 2
+**Closed 2026-12-21 by user direction** (*"Close WM-M11 and move items 1 and 4 out of it to their
+own deferred low-priority items"*). Stage 3 and Stage 5 items 2+3 shipped; Stage 5 item 1 is now
+[[WM-B19]], item 4 is [[WM-B20]], both deferred, low priority.
+
+- [x] **WM-M11 — RESCOPED 2026-10-16 and 2026-12-03: Stages 1 (the LOS primitive's provenance), 2
   (the stored vertical error) and 4 (build time) are REJECTED; Stages 3 and 5 stand. Filed 2026-10-05,
-  Stage 3 done 2026-12-08 (`feature/wm-m11-stage3`, merged as `d817ec45`), Stage 5 items 2+3 done 2026-12-16 (`feature/wm-m11-stage5-read-guards`, merged as `ad4a1cd2`); items 1 and 4 not started.** #status/open · **queued after `[[BL-B150]]`, ahead of `[[BL-B144]]`** (user, 2026-12-03)
+  Stage 3 done 2026-12-08 (`feature/wm-m11-stage3`, merged as `d817ec45`), Stage 5 items 2+3 done 2026-12-16 (`feature/wm-m11-stage5-read-guards`, merged as `ad4a1cd2`); items 1 and 4 moved to [[WM-B19]] / [[WM-B20]].** #status/done
 
   **Stage 3 done 2026-12-08.** Both standing items shipped: `idx_feature_kind` + `feature.name_ascii`
   (`SCHEMA_VERSION` 3 → 4) and `find_place_by_name`'s SQL-side `instr()` prefilter with
