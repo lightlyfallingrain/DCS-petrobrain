@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from direction_rules import DIRECTIONS
+from targeting_rules import TARGETING
 
 import command_matcher
 from command_matcher import (
@@ -103,7 +104,7 @@ def test_exact_phrase_hits_every_token_family() -> None:
         "say again": "say_again",
     }
     for text, expected_token in cases.items():
-        result = match_transcript(text, rules=DIRECTIONS)
+        result = match_transcript(text, rules=DIRECTIONS + TARGETING)
         assert result == MatchResult(
             token=expected_token, match_ratio=1.0, verb_anchored=True
         ), text
@@ -497,10 +498,19 @@ def test_filler_words_do_not_cost_a_match() -> None:
     unnecessary word a player says counts against them. These three all
     scored 0.500 -- rejections -- before filler was stripped.
     """
-    assert match_transcript("um scan the left", rules=_SCANS).token == "scan_left"
-    assert match_transcript("scan to the right", rules=_SCANS).token == "scan_right"
-    assert match_transcript("cancel the task").token == "cancel_task"
-    assert match_transcript("watch the nearest contact").token == "watch_nearest"
+    assert (
+        match_transcript("um scan the left", rules=_SCANS + TARGETING).token
+        == "scan_left"
+    )
+    assert (
+        match_transcript("scan to the right", rules=_SCANS + TARGETING).token
+        == "scan_right"
+    )
+    assert match_transcript("cancel the task", rules=TARGETING).token == "cancel_task"
+    assert (
+        match_transcript("watch the nearest contact", rules=TARGETING).token
+        == "watch_nearest"
+    )
 
 
 def test_filler_stripping_does_not_reopen_the_false_positives() -> None:
@@ -662,14 +672,14 @@ class TestSilence:
 
 
 def test_follow_nearest_is_a_synonym_for_watch_nearest() -> None:
-    result = match_transcript("follow nearest")
+    result = match_transcript("follow nearest", rules=TARGETING)
     assert result.token == "watch_nearest"
     assert result.match_ratio == 1.0
     assert result.ambiguous is False
 
 
 def test_follow_nearest_air_defence_is_a_synonym() -> None:
-    result = match_transcript("follow nearest air defence")
+    result = match_transcript("follow nearest air defence", rules=TARGETING)
     assert result.token == "watch_nearest_air_defence"
     assert result.ambiguous is False
 
@@ -689,7 +699,7 @@ def test_follow_is_derived_into_the_verb_anchor_words() -> None:
 
 
 def test_follow_with_all_three_slots_resolves_to_the_follow_token() -> None:
-    result = match_transcript("follow armor two o'clock three km")
+    result = match_transcript("follow armor two o'clock three km", rules=TARGETING)
     assert result.token == "follow"
     assert result.verb_anchored is True
     assert result.ambiguous is False
@@ -697,19 +707,19 @@ def test_follow_with_all_three_slots_resolves_to_the_follow_token() -> None:
 
 
 def test_follow_with_only_a_descriptor() -> None:
-    result = match_transcript("follow the sam")
+    result = match_transcript("follow the sam", rules=TARGETING)
     assert result.token == "follow"
     assert result.slots == {"descriptor": "sam"}
 
 
 def test_follow_with_only_a_clock() -> None:
-    result = match_transcript("follow two o'clock")
+    result = match_transcript("follow two o'clock", rules=TARGETING)
     assert result.token == "follow"
     assert result.slots == {"clock": 2}
 
 
 def test_follow_with_only_a_range() -> None:
-    result = match_transcript("follow three km")
+    result = match_transcript("follow three km", rules=TARGETING)
     assert result.token == "follow"
     assert result.slots == {"range_km": 3}
 
@@ -719,7 +729,7 @@ def test_bare_follow_alone_has_no_slots() -> None:
     table (Decision 2b-i's own `PHRASES["follow"] = ("follow",)` entry),
     not the slot fallback -- `slots` stays `None`, which is what tells the
     body-layer resolver there is nothing to match against."""
-    result = match_transcript("follow")
+    result = match_transcript("follow", rules=TARGETING)
     assert result.token == "follow"
     assert result.slots is None
 
@@ -729,7 +739,7 @@ def test_follow_nearest_is_still_the_watch_nearest_synonym_not_the_follow_token(
 ):
     """The phrase table must win over the slot fallback for the exact
     synonym phrasings -- `_parse_follow_slots` is never even consulted."""
-    result = match_transcript("follow nearest")
+    result = match_transcript("follow nearest", rules=TARGETING)
     assert result.token == "watch_nearest"
     assert result.slots is None
 
@@ -747,7 +757,7 @@ def test_follow_with_no_recognisable_slots_says_again() -> None:
 
 
 def test_select_target_with_descriptor_and_clock_resolves() -> None:
-    result = match_transcript("select target armor two o'clock")
+    result = match_transcript("select target armor two o'clock", rules=TARGETING)
     assert result.token == "select_target"
     assert result.verb_anchored is True
     assert result.ambiguous is False
@@ -755,13 +765,13 @@ def test_select_target_with_descriptor_and_clock_resolves() -> None:
 
 
 def test_set_target_is_the_second_legal_verb() -> None:
-    result = match_transcript("set target north")
+    result = match_transcript("set target north", rules=TARGETING)
     assert result.token == "select_target"
     assert result.slots == {"sector": "north"}
 
 
 def test_select_target_with_only_a_descriptor() -> None:
-    result = match_transcript("select target the sam")
+    result = match_transcript("select target the sam", rules=TARGETING)
     assert result.token == "select_target"
     assert result.slots == {"descriptor": "sam"}
 
@@ -783,7 +793,7 @@ def test_set_the_throttle_does_not_false_fire() -> None:
 
 
 def test_drop_target_matches_the_exact_phrase() -> None:
-    result = match_transcript("drop target")
+    result = match_transcript("drop target", rules=TARGETING)
     assert result.token == "drop_target"
     assert result.slots is None
 
@@ -818,7 +828,7 @@ def test_several_confirm_band_answer_words_do_anchor_a_verb() -> None:
 
 
 def test_step_right_resolves_with_direction_slot() -> None:
-    result = match_transcript("step right")
+    result = match_transcript("step right", rules=TARGETING)
     assert result.token == "step"
     assert result.verb_anchored is True
     assert result.ambiguous is False
@@ -826,14 +836,18 @@ def test_step_right_resolves_with_direction_slot() -> None:
 
 
 def test_step_with_a_count_resolves_both_slots() -> None:
-    result = match_transcript("step two left")
+    result = match_transcript("step two left", rules=TARGETING)
     assert result.token == "step"
     assert result.slots == {"direction": "left", "count": 2}
 
 
 def test_step_near_and_far_resolve_via_synonyms() -> None:
-    assert match_transcript("step closer").slots == {"direction": "near"}
-    assert match_transcript("step further").slots == {"direction": "far"}
+    assert match_transcript("step closer", rules=TARGETING).slots == {
+        "direction": "near"
+    }
+    assert match_transcript("step further", rules=TARGETING).slots == {
+        "direction": "far"
+    }
 
 
 def test_step_with_no_direction_never_reaches_a_command() -> None:
@@ -848,7 +862,7 @@ def test_step_with_no_direction_never_reaches_a_command() -> None:
 
 
 def test_engage_with_slots_resolves_what_and_where() -> None:
-    result = match_transcript("engage armor north")
+    result = match_transcript("engage armor north", rules=TARGETING)
     assert result.token == "engage"
     assert result.verb_anchored is True
     assert result.ambiguous is False
@@ -856,7 +870,7 @@ def test_engage_with_slots_resolves_what_and_where() -> None:
 
 
 def test_engage_accepts_the_weapon_slot() -> None:
-    result = match_transcript("engage armor rockets")
+    result = match_transcript("engage armor rockets", rules=TARGETING)
     assert result.token == "engage"
     assert result.slots == {"descriptor": "armor", "weapon": "rockets"}
 
@@ -868,11 +882,11 @@ def test_engage_bare_falls_through_to_the_phrase_table_with_no_slots() -> None:
     `select_target`'s own bare-form tests do not need, since `select
     target` always requires at least one slot to mean anything, but
     `engage` does not."""
-    result = match_transcript("engage")
+    result = match_transcript("engage", rules=TARGETING)
     assert result.token == "engage"
     assert result.slots is None
 
-    result = match_transcript("engage target")
+    result = match_transcript("engage target", rules=TARGETING)
     assert result.token == "engage"
     assert result.slots is None
 
@@ -903,7 +917,7 @@ def test_target_boresight_forms_resolve_as_select_target() -> None:
         "set target boresight",
         "select target boresight",
     ):
-        result = match_transcript(phrase)
+        result = match_transcript(phrase, rules=TARGETING)
         assert result.token == "select_target", phrase
         assert result.slots.get("boresight") is True, phrase
 
@@ -915,11 +929,11 @@ def test_target_boresight_with_a_second_where_is_a_detected_error() -> None:
 
 
 def test_engage_boresight_exact_verb_and_word_resolves() -> None:
-    result = match_transcript("engage boresight", rules=DIRECTIONS)
+    result = match_transcript("engage boresight", rules=DIRECTIONS + TARGETING)
     assert result.token == "engage"
     assert result.slots == {"boresight": True}
 
-    result = match_transcript("engage boresight missiles", rules=DIRECTIONS)
+    result = match_transcript("engage boresight missiles", rules=DIRECTIONS + TARGETING)
     assert result.token == "engage"
     assert result.slots == {"boresight": True, "weapon": "missiles"}
 
@@ -944,7 +958,7 @@ def test_engage_boresight_garbled_boresight_word_never_engages() -> None:
 def test_ordinary_engage_still_fuzzy_matches_its_verb() -> None:
     """The exactness is scoped to the boresight branch: ordinary
     `engage <what> <where>` keeps its fuzzy verb."""
-    result = match_transcript("engage armor north")
+    result = match_transcript("engage armor north", rules=TARGETING)
     assert result.token == "engage"
     assert result.slots == {"descriptor": "armor", "sector": "north"}
 
@@ -964,7 +978,7 @@ def test_boresight_free_speech_never_resolves_to_a_command() -> None:
 
 def test_disengage_matches_its_phrasings() -> None:
     for phrase in ("disengage", "stop attack", "abort"):
-        result = match_transcript(phrase)
+        result = match_transcript(phrase, rules=TARGETING)
         assert result.token == "disengage", phrase
         assert result.slots is None
 
@@ -1318,10 +1332,12 @@ class TestSlottedReport:
         o'clock"`), and the shared `clock` slot means a reordering would
         send one verb's utterance to the other's handler."""
         assert (
-            match_transcript("follow two o'clock", rules=DIRECTIONS).token == "follow"
+            match_transcript("follow two o'clock", rules=DIRECTIONS + TARGETING).token
+            == "follow"
         )
         assert (
-            match_transcript("report two o'clock", rules=DIRECTIONS).token == "report"
+            match_transcript("report two o'clock", rules=DIRECTIONS + TARGETING).token
+            == "report"
         )
 
     def test_adversarial_sentences_do_not_falsely_fire_a_report(self) -> None:
@@ -1553,7 +1569,7 @@ class TestReferentSlots:
 
     def test_follow_it_and_follow_that_resolve_with_a_bare_referent(self) -> None:
         for word in ("it", "that"):
-            result = match_transcript(f"follow {word}")
+            result = match_transcript(f"follow {word}", rules=TARGETING)
             assert result.token == "follow", word
             assert result.verb_anchored is True, word
             assert result.ambiguous is False, word
@@ -1562,7 +1578,7 @@ class TestReferentSlots:
     def test_follow_that_group_carries_both_the_descriptor_and_the_referent(
         self,
     ) -> None:
-        result = match_transcript("follow that group")
+        result = match_transcript("follow that group", rules=TARGETING)
         assert result.token == "follow"
         assert result.slots == {"descriptor": "group", "referent": True}
 
@@ -1571,12 +1587,12 @@ class TestReferentSlots:
         legal first word of `select_target` (`_SELECT_TARGET_VERBS`), not
         only its noun."""
         for word in ("it", "that"):
-            result = match_transcript(f"target {word}")
+            result = match_transcript(f"target {word}", rules=TARGETING)
             assert result.token == "select_target", word
             assert result.slots == {"referent": True}, word
 
     def test_target_with_a_qualifier_and_a_referent(self) -> None:
-        result = match_transcript("target that 11 o'clock armor")
+        result = match_transcript("target that 11 o'clock armor", rules=TARGETING)
         assert result.token == "select_target"
         assert result.slots == {
             "descriptor": "armor",
@@ -1593,7 +1609,7 @@ class TestReferentSlots:
 
     def test_engage_it_and_engage_that_resolve_with_a_bare_referent(self) -> None:
         for word in ("it", "that"):
-            result = match_transcript(f"engage {word}")
+            result = match_transcript(f"engage {word}", rules=TARGETING)
             assert result.token == "engage", word
             assert result.slots == {"referent": True}, word
 
@@ -1601,7 +1617,7 @@ class TestReferentSlots:
         """A bare "engage"/"engage target" (resume the already-selected
         run) must still fall through to the phrase table with no slots
         at all -- the referent slot is additive, not a new requirement."""
-        result = match_transcript("engage")
+        result = match_transcript("engage", rules=TARGETING)
         assert result.token == "engage"
         assert result.slots is None
 
@@ -1663,7 +1679,7 @@ class TestReferentSlots:
         "watch" is deliberately not folded into `_FOLLOW_VERB`'s own
         branch (see that branch's module comment)."""
         for word in ("it", "that", "them"):
-            result = match_transcript(f"watch {word}")
+            result = match_transcript(f"watch {word}", rules=TARGETING)
             assert result.token == "follow", word
             assert result.slots == {"referent": True}, word
 
@@ -1672,7 +1688,7 @@ class TestReferentSlots:
             ("watch nearest", "watch_nearest"),
             ("watch nearest air defence", "watch_nearest_air_defence"),
         ):
-            result = match_transcript(phrase)
+            result = match_transcript(phrase, rules=TARGETING)
             assert result.token == expected_token, phrase
             assert result.slots is None, phrase
 
@@ -1696,7 +1712,6 @@ class TestReferentSlots:
         for marker in (
             "_parse_where_is_it_slots(text)",
             "_parse_mark_slots(text)",
-            "_parse_watch_slots(text)",
         ):
             assert source.index(marker) < phrase_table_index
 
@@ -1966,3 +1981,72 @@ def test_bearing_parser_keeps_digit_homophones_and_units() -> None:
         assert match_transcript(phrase, DIRECTIONS).slots == {
             "bearing_degrees": degrees
         }
+
+
+def test_migrated_targeting_commands_require_installed_rules() -> None:
+    for phrase, token, slots in (
+        ("watch nearest", "watch_nearest", None),
+        ("follow nearest air defense", "watch_nearest_air_defence", None),
+        ("watch them", "follow", {"referent": True}),
+        ("target boresight", "select_target", {"boresight": True}),
+        ("group two", "choose_group", {"option": 2}),
+        ("set identification", "set_identification", None),
+        ("drop target", "drop_target", None),
+        ("step right", "step", {"direction": "right"}),
+        (
+            "engage boresight with rockets",
+            "engage",
+            {"boresight": True, "weapon": "rockets"},
+        ),
+        ("abort", "disengage", None),
+    ):
+        result = match_transcript(phrase, rules=TARGETING)
+        assert (result.token, result.slots) == (token, slots), phrase
+        remaining = tuple(rule for rule in TARGETING if rule.id != token)
+        result = match_transcript(phrase, rules=DIRECTIONS + remaining)
+        assert (
+            result.token is None and not result.pick_candidates and not result.partial
+        ), phrase
+
+
+def test_targeting_fragments_do_not_invent_a_command() -> None:
+    from template_pick import build_candidates
+
+    for phrase in (
+        "step",
+        "group 10",
+        "engage target petrovich",
+        "engage armor north left",
+    ):
+        result = match_transcript(phrase, rules=TARGETING + DIRECTIONS)
+        assert (
+            result.token is None and not result.pick_candidates and not result.partial
+        ), phrase
+    assert not build_candidates("armor", TARGETING)
+    recovered = match_transcript("engaje armor north", rules=TARGETING)
+    assert recovered.token is None
+    assert recovered.pick_candidates[0]["slots"] == {
+        "descriptor": "armor",
+        "sector": "north",
+    }
+
+
+def test_targeting_rules_compile_with_similar_existing_commands() -> None:
+    from direction_rules import DIRECTION_PATTERNS
+    from targeting_rules import TARGETING_PATTERNS
+
+    from rule_patterns import compile_rules
+    from server import _legacy_probe
+    from vocabulary import FREE_SPEECH_GUARD
+
+    accepted, rejected = compile_rules(
+        [
+            *TARGETING_PATTERNS.items(),
+            *DIRECTION_PATTERNS.items(),
+            ("mark_target", ("mark target", "remember target")),
+        ],
+        _legacy_probe,
+        FREE_SPEECH_GUARD,
+    )
+    assert not rejected
+    assert "engage" in {rule.id for rule in accepted}

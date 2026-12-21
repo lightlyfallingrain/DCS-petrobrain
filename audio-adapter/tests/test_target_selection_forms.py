@@ -8,13 +8,14 @@ flight-simulation video game; targets are simulated mission units."""
 from __future__ import annotations
 
 import pytest
+from targeting_rules import TARGETING
 
 from command_matcher import match_transcript
 from vocabulary import parse_descriptor, parse_mark_origin, recognised_words
 
 
 def _select(text: str) -> dict[str, object]:
-    result = match_transcript(text)
+    result = match_transcript(text, rules=TARGETING)
     assert result.token == "select_target", text
     assert result.slots is not None
     return dict(result.slots)
@@ -86,7 +87,9 @@ class TestMisheardPart:
 
 
 def test_mark_with_another_where_is_a_detected_error() -> None:
-    result = match_transcript("set target armor 12 o'clock north east of mark 3")
+    result = match_transcript(
+        "set target armor 12 o'clock north east of mark 3", rules=TARGETING
+    )
     assert result.token is None
     assert result.verb_anchored
 
@@ -113,7 +116,7 @@ class TestChooseGroup:
         ("heard", "option"), [("group one", 1), ("group two", 2), ("group tree", 3)]
     )
     def test_option(self, heard: str, option: int) -> None:
-        result = match_transcript(heard)
+        result = match_transcript(heard, rules=TARGETING)
         assert result.token == "choose_group"
         assert result.slots == {"option": option}
 
@@ -121,7 +124,7 @@ class TestChooseGroup:
         "heard", ["group", "group banana", "group zero", "group twelve"]
     )
     def test_not_an_option(self, heard: str) -> None:
-        result = match_transcript(heard)
+        result = match_transcript(heard, rules=TARGETING)
         assert result.token != "choose_group" or result.slots is None
 
     def test_set_target_group_is_still_a_target_command(self) -> None:

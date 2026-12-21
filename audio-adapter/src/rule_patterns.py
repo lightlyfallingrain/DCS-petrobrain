@@ -87,6 +87,13 @@ from vocabulary import (
     _WORD_REPAIR_FLOOR,
     DIGIT_SOUND_ALIKES,
     SEPARATION_MIN,
+    _parse_choose_group,
+    _parse_engage_slots,
+    _parse_follow_slots,
+    _parse_identification_slots,
+    _parse_select_slots,
+    _parse_step_slots,
+    _parse_watch_slots,
     parse_bearing,
     parse_report_slots,
     resolve_digit_word,
@@ -709,7 +716,76 @@ def _consume_filters(
     return slots, len(words)
 
 
+def _consume_targeting_tail(
+    parser: Callable[[str], dict[str, int | str] | None],
+    *,
+    prefix: str = "",
+    exclusive_frames: bool = False,
+) -> Callable[[list[str], int, frozenset[str]], tuple[object, int] | None]:
+    def consume(
+        words: list[str], idx: int, stop: frozenset[str]
+    ) -> tuple[object, int] | None:
+        tail = words[idx:]
+        if not tail or "boresight" in tail:
+            return None
+        parsed = parser(prefix + " ".join(tail))
+        if parsed is None:
+            return None
+        if (
+            exclusive_frames
+            and len({"relative", "clock", "sector", "mark"}.intersection(parsed)) > 1
+        ):
+            return None
+        return parsed, len(words)
+
+    return consume
+
+
+def _consume_group_option(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
+    if idx != len(words) - 1:
+        return None
+    option = _parse_choose_group(["group", words[idx]])
+    return (option, idx + 1) if option is not None else None
+
+
+TARGETING_TAIL_SLOTS: dict[str, SlotType] = {
+    "follow_filters": SlotType(
+        "follow_filters",
+        _consume_targeting_tail(_parse_follow_slots),
+        lambda: "armor two o'clock",
+    ),
+    "watch_filters": SlotType(
+        "watch_filters", _consume_targeting_tail(_parse_watch_slots), lambda: "it"
+    ),
+    "target_filters": SlotType(
+        "target_filters",
+        _consume_targeting_tail(
+            _parse_select_slots, prefix="target ", exclusive_frames=True
+        ),
+        lambda: "armor north",
+    ),
+    "identification_filters": SlotType(
+        "identification_filters",
+        _consume_targeting_tail(_parse_identification_slots),
+        lambda: "identification armor is enemy",
+    ),
+    "step_filters": SlotType(
+        "step_filters", _consume_targeting_tail(_parse_step_slots), lambda: "two left"
+    ),
+    "engage_filters": SlotType(
+        "engage_filters",
+        _consume_targeting_tail(_parse_engage_slots, exclusive_frames=True),
+        lambda: "armor north rockets",
+    ),
+}
+FLAT_TAIL_SLOT_TYPES = frozenset({"report_filters", *TARGETING_TAIL_SLOTS})
+
+
 SLOT_TYPES: dict[str, SlotType] = {
+    **TARGETING_TAIL_SLOTS,
+    "group_option": SlotType("group_option", _consume_group_option, lambda: "two"),
     "bearing": SlotType("bearing", _consume_bearing, lambda: "two zero zero"),
     "report_filters": SlotType(
         "report_filters", _consume_filters, lambda: "armor north"
@@ -938,12 +1014,12 @@ def parse_pattern(pattern: str) -> tuple[Element, ...]:
     elements = tuple(_parse_element(t) for t in tokens)
     # This aggregate consumes the entire tail and expands into flat fields.
     # Do not let it overwrite a preceding slot or hide a later literal.
-    if ":report_filters>" in pattern and not (
+    if any(f":{name}>" in pattern for name in FLAT_TAIL_SLOT_TYPES) and not (
         isinstance(elements[-1], SlotElement)
-        and elements[-1].type_name == "report_filters"
+        and elements[-1].type_name in FLAT_TAIL_SLOT_TYPES
         and all(isinstance(e, LiteralElement) for e in elements[:-1])
     ):
-        raise PatternError("report_filters must follow literals and end the pattern")
+        raise PatternError("compound filters must follow literals and end the pattern")
     return elements
 
 
@@ -1112,7 +1188,7 @@ def _match_elements(
             if result is None:
                 return None
             value, i = result
-            if element.type_name == "report_filters" and isinstance(value, dict):
+            if element.type_name in FLAT_TAIL_SLOT_TYPES and isinstance(value, dict):
                 slots.update(value)
             else:
                 slots[element.name] = value
@@ -1240,6 +1316,24 @@ class CompiledRule:
         return frozenset(words)
 
 
+# Require the declared wording before dispatching migrated targeting
+# commands. Recovery can still suggest an explicitly confirmed candidate.
+TARGETING_RULE_IDS = frozenset(
+    {
+        "watch_nearest",
+        "watch_nearest_air_defence",
+        "follow",
+        "select_target",
+        "choose_group",
+        "set_identification",
+        "drop_target",
+        "step",
+        "engage",
+        "disengage",
+    }
+)
+
+
 def match_rule_with_ratio(
     rule: CompiledRule, words: list[str]
 ) -> tuple[dict[str, object], float, bool] | None:
@@ -1254,7 +1348,7 @@ def match_rule_with_ratio(
     best: tuple[dict[str, object], float, bool] | None = None
     for pattern in rule.patterns:
         result = match_pattern_with_ratio(pattern.elements, words)
-        if result is None:
+        if result is None or (rule.id in TARGETING_RULE_IDS and result[1] != 1.0):
             continue
         if best is None or result[1] > best[1]:
             best = result
@@ -1505,7 +1599,7 @@ def _align_flat(
                 if result is not None:
                     value, j = result
                     branch = path.fork()
-                    if element.type_name == "report_filters" and isinstance(
+                    if element.type_name in FLAT_TAIL_SLOT_TYPES and isinstance(
                         value, dict
                     ):
                         branch.slots.update(value)
@@ -1562,6 +1656,8 @@ def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
     heard; a short one needs one, and a ratio of at least
     `LIKELY_SHORT_FLOOR` (one miss in a two-word command is half of it,
     so the floor is what keeps noise out)."""
+    if rule.id in TARGETING_RULE_IDS:
+        return None
     holdable = is_holdable(rule)
     min_heard = LIKELY_MIN_LITERALS_HEARD if holdable else 1
     min_ratio = 0.0 if holdable else LIKELY_SHORT_FLOOR
@@ -1993,6 +2089,8 @@ def _samples_with_perturbation(rule: CompiledRule) -> list[str]:
     pattern that has a usable one -- see `_perturbed_sample`'s own
     docstring."""
     samples = set(generate_samples(rule))
+    if rule.id in TARGETING_RULE_IDS:
+        return sorted(samples)
     for pattern in rule.patterns:
         perturbed = _perturbed_sample(pattern.elements)
         if perturbed is not None:
@@ -2168,9 +2266,8 @@ def _collides_with_free_speech(
     not just the first."""
     for sentence in free_speech_guard:
         words = sentence.split()
-        for pattern in rule.patterns:
-            if match_pattern(pattern.elements, words) is not None:
-                return True
+        if match_rule_with_ratio(rule, words) is not None:
+            return True
     return False
 
 

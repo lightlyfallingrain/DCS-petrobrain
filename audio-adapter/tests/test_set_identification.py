@@ -5,6 +5,7 @@ friend and foe are simulated mission units)."""
 from __future__ import annotations
 
 import pytest
+from targeting_rules import TARGETING
 
 from command_matcher import match_transcript
 from vocabulary import PHRASES, TOKENS, parse_identification
@@ -34,7 +35,7 @@ from vocabulary import PHRASES, TOKENS, parse_identification
 def test_set_identification_resolves_with_its_slots(
     text: str, slots: dict[str, object]
 ) -> None:
-    result = match_transcript(text)
+    result = match_transcript(text, rules=TARGETING)
     assert result.token == "set_identification"
     assert result.verb_anchored is True and result.ambiguous is False
     assert result.slots == slots
@@ -46,20 +47,25 @@ def test_a_missing_or_doubled_verdict_still_reaches_the_command_without_it() -> 
         "set identification armor two o'clock",
         "set identification armor two o'clock friendly or enemy",
     ):
-        result = match_transcript(text)
+        result = match_transcript(text, rules=TARGETING)
         assert result.token == "set_identification"
         assert result.slots is not None and "identification" not in result.slots
 
 
 def test_set_target_and_set_speed_are_untouched() -> None:
-    assert match_transcript("set target armor two o'clock").token == "select_target"
-    assert match_transcript("set target north").token == "select_target"
+    assert (
+        match_transcript("set target armor two o'clock", rules=TARGETING).token
+        == "select_target"
+    )
+    assert (
+        match_transcript("set target north", rules=TARGETING).token == "select_target"
+    )
 
 
 def test_the_token_is_in_the_vocabulary_with_hints() -> None:
     assert "set_identification" in TOKENS
     for phrase in PHRASES["set_identification"]:
-        assert match_transcript(phrase).token == "set_identification"
+        assert match_transcript(phrase, rules=TARGETING).token == "set_identification"
 
 
 def test_parse_identification_is_whole_word() -> None:

@@ -18,6 +18,14 @@ Speech and trigger handlers can call `scan.relative("left")` with `"left"`, `"ri
 
 `crew.observ_on()` and `crew.observ_off()` require the copilot seat. Turning OBSERV on also requires guidance readiness. `crew.weapons_armed()` and `crew.weapons_safe()` request the safety switch transition. The equipment sequences speak on success, so omit a second readback.
 
+## Watch and targeting actions
+
+`target.*` wraps the existing watch, follow, target selection, identification,
+stepping and engagement handlers. Each action runs under its matching speech-command ID. Dispatch applies the
+crew and task guards before invoking Lua. Responses
+carry a count and numbered text keys so Lua can speak each line in order.
+Deferred positional replies still use the console scheduler.
+
 ## Reloading
 
 Rule files reload at every **mission (re)start** — restart the DCS mission to pick up an edit,
