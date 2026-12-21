@@ -1,4 +1,4 @@
-# WM-B15 — Multi-theatre support — Afghanistan, Caucasus, Kola
+# WM-B15 — Multi-theatre support — Afghanistan, Caucasus, Kola — CLOSED
 
 Promoted to an entry by the 2026-10-09 conversion of `world-model/ROADMAP.md`. In the source this
 was a prose bullet in the Backlog section with no checkbox and no ID — but it is real outstanding
@@ -9,7 +9,7 @@ text the conversion added to the source line, and they come from the entry's own
 2026-10-04 with Afghanistan, then Caucasus, Kola last (user direction)"* — the bold lead's *"not
 yet scoped"* predates that sentence rather than contradicting it. Nothing else was changed.
 
-- [~] **Multi-theatre support (Afghanistan, Caucasus, Kola, others) — needed soonish, not yet scoped.** #status/in-progress
+- [x] **Multi-theatre support (Afghanistan, Caucasus, Kola, others) — needed soonish, not yet scoped.** #status/done
   Raised 2026-09-13. Architecture already generalizes (`THEATRE_PROJECTIONS`/`REGIONS` are
   per-theatre registries, not per-theatre code forks) — this is "add entries + verify," not a
   rewrite. Per-theatre work identified: (1) Transverse Mercator projection params — `pydcs` has
@@ -41,30 +41,16 @@ yet scoped"* predates that sentence rather than contradicting it. Nothing else w
   unchanged, all parsers work on both theatres' files, staged OSM covers both envelopes. Regions
   `caucasus-full`/`kola-full`; run steps in `RUN.md` §8.
 
-  **Update 2026-10-16: all three builds are DONE — user direction.** His words: *"Caucasus, Kola and
-  Afghanistan world builds have been done, the files are on my windows box. No verification has
-  been done on those files, but the build has been done."* So the build half of this entry is
-  closed for every registered theatre, and **what remains is verification only** — the entry stays
-  `[~]` on that, not on anything unbuilt.
+  **Closed 2026-12-21 by user direction** (*"mark WM-B15 as DONE"*). All three theatres were built
+  by 2026-10-16 (user: *"Caucasus, Kola and Afghanistan world builds have been done, the files are
+  on my windows box"*). No separate verification pass was recorded:
 
-  **What verification means here, concretely**, so it is not re-derived:
+  - Store sanity per theatre (`RUN.md` §3.5, §4) was not recorded.
+  - Caucasus and Kola projections remain `provisional` in `THEATRE_PROJECTIONS` (beacon fit,
+    ~0.04 m RMS); a live `coord_probe.lua` run would confirm them. Afghanistan is live-confirmed
+    ([[WM-W5]], worst residual <1 mm).
+  - Known, expected gaps, not defects: Kola's unstaged DEM tile `N71E023` (Tufjord, extreme NE
+    corner) leaves a small elevation void; `airfield` counts are navaid-derived and undercount
+    real airfields until `world.getAirbases()` is read.
 
-  1. **Store sanity per theatre** (`RUN.md` §3.5, then §4): `road`, `junction`, `settlement`,
-     `named_place`, `water`, `landcover` and `coastline` all non-zero, `road` DCS-only, then a
-     spot-check query against a known place in each theatre. Nothing has read these three stores.
-  2. **Live `coord_probe.lua` on Caucasus and Kola** — both projections are still
-     `provisional` in `THEATRE_PROJECTIONS` (beacon fit, ~0.04 m RMS). Afghanistan's is already
-     **live-confirmed** ([[WM-W5]], 2026-10-05, worst residual <1 mm) and does not need re-running.
-  3. **Known, expected gaps — not defects if they appear**: Kola's unstaged DEM tile `N71E023`
-     (Tufjord, extreme NE corner) leaves a small elevation void there; and the `airfield` count is
-     navaid-derived, so it undercounts real airfields on every theatre the way Afghanistan's did
-     (7 of ~26) until `world.getAirbases()` is read.
-
-  **Reading the stores is the user's to run, like the builds were** — the files are on the Windows
-  box and a full-theatre store is not reachable from this machine.
-
-  *This paragraph was written on the branch against the pre-split `world-model/ROADMAP.md` and
-  re-landed here at merge time.* The branch's own edit conflicted with the four-line pointer that
-  file became on 2026-10-09; resolving that conflict by keeping the branch's side would have put
-  this text where nothing reads it, which is the exact failure the pointer's own gates were added
-  to catch. Any other branch predating the split needs the same treatment.
+  Theatre-specific data defects get their own entries (e.g. [[WM-B18]]).
