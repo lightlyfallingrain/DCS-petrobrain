@@ -54,7 +54,6 @@
 - [[BL-B125]] — Document/tighten the rule engine's real instruction-count budget
 - [[BL-B126]] — `PUT /rules`/`/transcribe` have no cap on body size or list length
 - [[BL-B128]] — `drain_pending_rule_dispatch`'s unconditional clear can drop a concurrent REPL hold
-- [[BL-B131]] — Recording/bench phrase list generated from the rule files
 - [[BL-B132]] — Readable cockpit args in the switch reference
 - [[BL-B134]] — One readback rule for every command: "stand by", then confirm on execution
 - [[BL-B135]] — Guard non-finite floats at aircraft-layer wire boundaries (telemetry `received_wall_clock_s` and siblings)
@@ -106,4 +105,4 @@
 [[BL-B97]], [[BL-B98]], [[BL-B99]], [[BL-B100]], [[BL-B101]], [[BL-B102]], [[BL-B104]], [[BL-B106]], [[BL-B108]], [[BL-B110]], [[BL-B111]], [[BL-B112]]
 [[BL-B117]], [[BL-B118]], [[BL-B119]], [[BL-B123]], [[BL-B124]], [[BL-B129]], [[BL-B130]], [[BL-B133]], [[BL-B137]], [[BL-B141]], [[BL-B142]], [[BL-B143]]
 [[BL-B145]], [[BL-B146]], [[BL-B147]], [[BL-B148]], [[BL-B153]], [[BL-B154]], [[BL-B166]], [[BL-B168]], [[BL-B171]], [[BL-B174]], [[BL-B156]], [[BL-B157]]
-[[BL-B161]], [[BL-B172]]
+[[BL-B161]], [[BL-B172]], [[BL-B131]]

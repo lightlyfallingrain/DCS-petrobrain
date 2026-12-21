@@ -6,7 +6,7 @@ Lua chooses **what** happens on speech and triggers, including action order and 
 2. Crew, dialogue and weapons commands.
 3. Bearing, clock and boresight scans and reports.
 4. Watch, follow, targeting, identification and engagement.
-5. Retire remaining legacy matching and verify recognition including BL-B174 before BR-2. Routing and cancellation review done 2026-12-21 (`BL-17.md`); findings left as they are.
+5. Retire remaining legacy matching and verify recognition including BL-B174 before BR-2. Done with BL-B131 (merged on self-review 2026-12-21); routing and cancellation review findings left as they are.
 
 - Goal: move remaining existing deterministic commands to Lua rules; code retains parsing, matching and exposed actions. Preserve existing behaviour and wording unless explicitly changed.
 - Existing rule interfaces and conventions: `body-layer/config/rules/README.md`, current code/tests. Check BL-B174 recovery per family.
@@ -48,15 +48,24 @@ transcript ─► wake word ──────────────► addres
 
 **5b: command-word bar** (done): a repaired command (likely or sound step) acts only if one of the first two heard words sounds like its command word (spelling or consonant skeleton >= 0.4, `LIKELY_COMMAND_WORD_FLOOR`); a tie still asks. Dead verb constants go.
 
-**BL-B131 (next, same package)**: every command phrase lives once, in the rule files.
+**BL-B131 (done)**: every command phrase lives once, in the rule files.
 
 - Runtime: the adapter builds sound templates, anchor and prompt words and pick candidates from the installed rules (`PUT /rules`). `PHRASES` becomes the routing words only (say again, never mind, wake word); the legacy pipeline becomes their matcher. The rule-vs-legacy tie-break and `legacy_probe` become a rule-vs-routing-word collision check.
 - Hand-kept phrase lists (`_retired_phrase`, `_direction_phrase`) become generic: trailing "petrovich" dropped before rule matching; an exact rule pattern that a gate rejects never falls through to sound or picks.
-- Offline: `check_rules.py --dump-rules FILE` writes the `PUT /rules` JSON. `record_corpus`, `stt_bench`, `phrase_bench` and `check_rule_patterns` read it: the recording list is `generate_samples` per rule, diffed against the corpus folders.
+- Offline: `check_rules.py --dump-rules FILE` writes the `PUT /rules` JSON (sorted by id; rule files carry no order). `record_corpus` and `phrase_bench` read it: the recording list is `generate_samples` per rule, diffed against the corpus folders. `stt_bench` retired (superseded by `phrase_bench`).
+- Sound recovery covers every all-literal rule wording; one-word patterns never take the fuzzy step ("be careful" no longer cancels).
+- Whisper prompt is built from the installed rules at each push: crew rule words, then routing/digit/slot words, then flight-mode rule words.
 - Tests: `audio-adapter/tests/fixtures/shipped_rules.json`, a dump of the shipped rules, replaces the hand mirrors (`direction_rules`, `targeting_rules`, `ported_rules`); body-layer checks fail when it is stale.
 - Behaviour: a command whose rule file failed to load is unknown words, no longer fenced by a hand list; the load failure is already loud (fail loud, not recover).
 
-**Verify (whole package, after BL-B131)**: every pre-port phrase routes as before; the near-miss list above as tests; whisper bench (`tools/phrase_bench.py`) on `data/corpus/raw` and `bl17-stage3c` before/after, gate zero new WRONG and no fewer ok; BL-B174 picks on the misses. Command map regenerated.
+**Verify (whole package)**: every pre-port phrase routes as before; near-miss list as tests; command map regenerated. Whisper bench (`tools/phrase_bench.py`, D_tiered, small.en), ok / WRONG:
+
+| Corpus | Before | New matcher, old prompt | Shipped |
+|---|---|---|---|
+| `bl17-stage3c` | 137 / 7 | 137 / 6 | 137 / 5 |
+| `raw` | 224 / 4 | 224 / 3 | 215 / 7 |
+
+The matcher passes the gate; the loss is whisper hearing differently under the rule-built prompt word order (the old order came from the deleted phrase table). User 2026-12-21: merge as it is; prompt order may not come from code lists or Lua file order. Rulings per clip and the follow-up (computed sound comparison, accent-tolerant): `[[AA-B11]]`, queued next. Flight checks agreed: "scan ahead", "scan full", "report three o'clock".
 
 ### Decisions Requiring User Input
 
