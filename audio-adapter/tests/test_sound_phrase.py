@@ -14,7 +14,7 @@ from __future__ import annotations
 import time
 
 import pytest
-from direction_rules import DIRECTIONS
+from shipped_rules import DIRECTIONS, SHIPPED
 
 import command_matcher
 from command_matcher import (
@@ -90,7 +90,7 @@ class TestNumbersComeFromDigitLogic:
     def test_unreadable_hour_is_say_again_clock(self) -> None:
         """A clear "scan ... o'clock" whose hour neither step 1 nor the
         skeleton guess can read."""
-        result = command_matcher._sound_phrase_match("and o clock")
+        result = command_matcher._sound_phrase_match("and o clock", SHIPPED)
         assert result is not None
         assert result.token is None
         assert result.partial is not None
@@ -133,13 +133,13 @@ class TestTies:
         shipped templates tie this way, so the table is made up."""
         monkeypatch.setattr(
             command_matcher,
-            "_sound_templates_cache",
-            {
+            "_sound_templates",
+            lambda rules: {
                 ("scan", "far", "left"): {None: "scan_far_left"},
                 ("report", "far", "left"): {None: "report_far_left"},
             },
         )
-        result = command_matcher._sound_phrase_match("uh far left")
+        result = command_matcher._sound_phrase_match("uh far left", ())
         assert result is not None
         assert result.ambiguous
         assert {(a["token"], a["word"]) for a in result.alternatives} == {
@@ -153,8 +153,8 @@ class TestTies:
         missing, which never acts, so the table is made up."""
         monkeypatch.setattr(
             command_matcher,
-            "_sound_templates_cache",
-            {
+            "_sound_templates",
+            lambda rules: {
                 ("watch", "nearest", "air", "defence"): {
                     None: "watch_nearest_air_defence"
                 },
@@ -163,7 +163,7 @@ class TestTies:
                 },
             },
         )
-        result = command_matcher._sound_phrase_match("wosh nearest air defence")
+        result = command_matcher._sound_phrase_match("wosh nearest air defence", ())
         assert result is not None
         assert result.token == "watch_nearest_air_defence"
         assert not result.ambiguous
@@ -171,8 +171,10 @@ class TestTies:
     def test_missing_command_word_never_acts(self) -> None:
         """User bar (2026-12-21): "trucks two o'clock" lacks the command
         word, so it is not a scan; "and develop a clock" still is."""
-        assert command_matcher._sound_phrase_match("trucks two o'clock") is None
-        heard = command_matcher._sound_phrase_match("and develop a clock")
+        assert (
+            command_matcher._sound_phrase_match("trucks two o'clock", SHIPPED) is None
+        )
+        heard = command_matcher._sound_phrase_match("and develop a clock", SHIPPED)
         assert heard is not None
         assert heard.token == "scan_clock_12"
 

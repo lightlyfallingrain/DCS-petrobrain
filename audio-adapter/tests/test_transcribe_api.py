@@ -17,7 +17,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from direction_rules import DIRECTIONS
+from shipped_rules import DIRECTIONS
 
 from clip_log import ClipLogWriter
 from latency_log import LatencyLogWriter

@@ -8,7 +8,7 @@ the widened verb-anchor set."""
 from __future__ import annotations
 
 import pytest
-from direction_rules import DIRECTIONS
+from shipped_rules import DIRECTIONS
 
 import command_matcher
 from command_matcher import match_transcript

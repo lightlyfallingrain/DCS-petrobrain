@@ -103,8 +103,8 @@ _RECOGNITION_TIMEOUT_S = 30.0
 #: absolute/relative path is supplied.
 DEFAULT_WHISPER_BINARY = "whisper-cli"
 
-#: Top-level GBNF rule name passed as whisper-cli's `--grammar-rule`.
-#: Must match the rule `vocabulary.to_gbnf()` emits. whisper-cli does not
+#: Top-level GBNF rule name passed as whisper-cli's `--grammar-rule`; a
+#: caller's grammar must name its root rule this. whisper-cli does not
 #: default this to "root" despite its `--help` implying an empty default
 #: is fine -- see `WhisperCliEngine.transcribe`.
 GRAMMAR_ROOT_RULE = "root"
@@ -281,8 +281,8 @@ def _parse_whisper_json(payload: object) -> Transcript:
     confidence of `1.0` if no per-token probabilities are present, rather
     than raising -- a missing confidence figure should degrade the bench's
     numbers, not crash it, but it is surfaced via
-    `Transcript.confidence_is_placeholder` so a caller (`tools/
-    stt_bench.py`'s `print_report`) can warn rather than silently trust it.
+    `Transcript.confidence_is_placeholder` so a caller can warn rather than
+    silently trust it.
 
     Every level of `payload` is `isinstance`-checked before use: a
     non-dict root, segment or token raises a clear `STTRecognitionError`,

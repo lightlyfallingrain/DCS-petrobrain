@@ -13,10 +13,10 @@ from rule_patterns import (
     CachedRulePromptProvider,
     CompiledPattern,
     CompiledRule,
-    LegacyProbeResult,
     LiteralElement,
     OptionalElement,
     PatternError,
+    RoutingProbeResult,
     RuleRegistry,
     SlotElement,
     WordSetElement,
@@ -498,8 +498,8 @@ class TestMatchRuleWithRatio:
 
 
 class TestCompileRules:
-    def _no_legacy_hit(self, text: str) -> LegacyProbeResult:
-        return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
+    def _no_legacy_hit(self, text: str) -> RoutingProbeResult:
+        return RoutingProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
 
     def test_a_rules_own_several_patterns_never_collide_with_each_other(
         self,
@@ -514,7 +514,7 @@ class TestCompileRules:
         here is a bug comparing the rule to itself."""
         accepted, rejected = compile_rules(
             [("mark_here", ("mark here", "mark here"))],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert [r.id for r in accepted] == ["mark_here"]
@@ -525,7 +525,7 @@ class TestCompileRules:
     ) -> None:
         accepted, rejected = compile_rules(
             [("mark_here", ("mark here", "scan <deg:unknown_deg>"))],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -545,7 +545,7 @@ class TestCompileRules:
                 ("mark_here", ("mark here", "scan left")),
                 ("scan_left_other", ("scan left",)),
             ],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -559,7 +559,7 @@ class TestCompileRules:
                     ("turn <direction:left|right> <degrees:angle>",),
                 )
             ],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert [r.id for r in accepted] == ["turn_heading_relative"]
@@ -568,7 +568,7 @@ class TestCompileRules:
     def test_bad_grammar_is_rejected_with_a_reason(self) -> None:
         accepted, rejected = compile_rules(
             [("bad", ("scan <deg:unknown_deg>",))],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -579,7 +579,7 @@ class TestCompileRules:
     def test_duplicate_id_rejects_both(self) -> None:
         accepted, rejected = compile_rules(
             [("dup", ("a",)), ("dup", ("b",))],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -589,7 +589,7 @@ class TestCompileRules:
     def test_two_rules_that_can_both_match_are_both_disabled(self) -> None:
         accepted, rejected = compile_rules(
             [("a", ("scan left",)), ("b", ("scan left",))],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -605,16 +605,16 @@ class TestCompileRules:
         safely absorb, since it recurs on *every* utterance of this
         wording, not just an occasional mis-hearing)."""
 
-        def legacy_hits_scan_left(text: str) -> LegacyProbeResult:
+        def legacy_hits_scan_left(text: str) -> RoutingProbeResult:
             if text == "scan left":
-                return LegacyProbeResult(
+                return RoutingProbeResult(
                     token="scan_left", verb_anchored=True, match_ratio=1.0
                 )
-            return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
+            return RoutingProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
 
         accepted, rejected = compile_rules(
             [("new_rule", ("scan left",))],
-            legacy_probe=legacy_hits_scan_left,
+            routing_probe=legacy_hits_scan_left,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -634,7 +634,7 @@ class TestCompileRules:
         disabled`, just above)."""
         accepted, rejected = compile_rules(
             [("hvrt_translate_left", ("left",))],
-            legacy_probe=lambda text: LegacyProbeResult(
+            routing_probe=lambda text: RoutingProbeResult(
                 token="hvrt_translate_left", verb_anchored=True, match_ratio=1.0
             ),
             free_speech_guard=(),
@@ -664,18 +664,18 @@ class TestCompileRules:
         # value rather than assumed.
         near_tie_ratio = measured_own_ratio + (rule_patterns.SEPARATION_MIN / 2)
 
-        def legacy_near_tie(text: str) -> LegacyProbeResult:
+        def legacy_near_tie(text: str) -> RoutingProbeResult:
             if text == "scam two zero":
-                return LegacyProbeResult(
+                return RoutingProbeResult(
                     token="some_other_command",
                     verb_anchored=True,
                     match_ratio=near_tie_ratio,
                 )
-            return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
+            return RoutingProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
 
         accepted, rejected = compile_rules(
             [("scan_rule", ("scan <degrees:angle>",))],
-            legacy_probe=legacy_near_tie,
+            routing_probe=legacy_near_tie,
             free_speech_guard=(),
         )
         assert [r.id for r in accepted] == ["scan_rule"]
@@ -693,16 +693,16 @@ class TestCompileRules:
         stricter check: `test_a_perturbed_sample_confidently_resolving_
         to_another_rule_is_rejected` below."""
 
-        def legacy_confidently_wrong(text: str) -> LegacyProbeResult:
+        def legacy_confidently_wrong(text: str) -> RoutingProbeResult:
             if text == "scam two zero":
-                return LegacyProbeResult(
+                return RoutingProbeResult(
                     token="some_other_command", verb_anchored=True, match_ratio=1.0
                 )
-            return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
+            return RoutingProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
 
         accepted, rejected = compile_rules(
             [("scan_rule", ("scan <degrees:angle>",))],
-            legacy_probe=legacy_confidently_wrong,
+            routing_probe=legacy_confidently_wrong,
             free_speech_guard=(),
         )
         assert [r.id for r in accepted] == ["scan_rule"]
@@ -714,16 +714,16 @@ class TestCompileRules:
         """The case U10 names, unchanged: the rule's own clean wording is
         claimed exactly by a legacy command too."""
 
-        def legacy_claims_clean_wording(text: str) -> LegacyProbeResult:
+        def legacy_claims_clean_wording(text: str) -> RoutingProbeResult:
             if text == "scan two zero":
-                return LegacyProbeResult(
+                return RoutingProbeResult(
                     token="some_other_command", verb_anchored=True, match_ratio=1.0
                 )
-            return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
+            return RoutingProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
 
         accepted, rejected = compile_rules(
             [("scan_rule", ("scan <degrees:angle>",))],
-            legacy_probe=legacy_claims_clean_wording,
+            routing_probe=legacy_claims_clean_wording,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -732,7 +732,7 @@ class TestCompileRules:
     def test_rule_matching_a_free_speech_guard_sentence_is_disabled(self) -> None:
         accepted, rejected = compile_rules(
             [("attack_rule", ("attack <target:tanks|trucks>",))],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=("attack tanks",),
         )
         assert accepted == []
@@ -750,7 +750,7 @@ class TestCompileRules:
                     ("turn <direction:left|right> <degrees:angle>",),
                 ),
             ],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert [r.id for r in accepted] == ["turn_heading_relative"]
@@ -773,7 +773,7 @@ class TestCompileRules:
                 ("scan_rule", ("scan <degrees:angle>",)),
                 ("team_rule", ("team <degrees:angle>",)),
             ],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -810,7 +810,7 @@ class TestCompileRules:
                 ("scan_rule", ("scan <degrees:angle>",)),
                 ("scam_rule", ("scam <degrees:angle>",)),
             ],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -823,7 +823,7 @@ class TestCompileRules:
         performance-stage3-4.md` Required Fix 1) -- `compile_rules`
         precomputes each accepted rule's `_samples_with_perturbation`
         once, before the O(n^2) rule x rule pass, rather than letting
-        `_rules_collide`/`_collides_with_legacy` recompute it on every
+        `_rules_collide`/`_collides_with_routing` recompute it on every
         pair/rule they are called with. Same call-count-spy style as
         `TestRuleAnchorWordsAndRegistrySwap.
         test_swap_computes_anchor_words_exactly_once` above. Four of the
@@ -855,7 +855,7 @@ class TestCompileRules:
             ("hold_altitude", ("hold altitude",)),
         ]
         accepted, rejected = compile_rules(
-            raw, legacy_probe=self._no_legacy_hit, free_speech_guard=()
+            raw, routing_probe=self._no_legacy_hit, free_speech_guard=()
         )
         assert {r.id for r in accepted} == {rid for rid, _ in raw}
         assert rejected == []

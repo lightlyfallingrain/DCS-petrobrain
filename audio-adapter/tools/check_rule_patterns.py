@@ -30,9 +30,9 @@ from rule_patterns import (
     SLOT_TYPES,
     CompiledRule,
     Element,
-    LegacyProbeResult,
     LiteralElement,
     OptionalElement,
+    RoutingProbeResult,
     SlotElement,
     WordSetElement,
     compile_rules,
@@ -53,10 +53,10 @@ _EXTRA_SLOT_SAMPLES: dict[str, tuple[str, ...]] = {
 _MAX_SAMPLES_PER_RULE = 32
 
 
-def _legacy_probe(text: str) -> LegacyProbeResult:
-    # Same as `server._legacy_probe`, without importing the server.
+def _routing_probe(text: str) -> RoutingProbeResult:
+    # Same as `server._routing_probe`, without importing the server.
     result = match_transcript(text)
-    return LegacyProbeResult(
+    return RoutingProbeResult(
         token=result.token,
         verb_anchored=result.verb_anchored,
         match_ratio=result.match_ratio,
@@ -114,7 +114,7 @@ def main() -> int:
     pairs = [(str(item["id"]), tuple(str(p) for p in item["patterns"])) for item in raw]
     accepted, rejected = compile_rules(
         pairs,
-        legacy_probe=_legacy_probe,
+        routing_probe=_routing_probe,
         free_speech_guard=vocabulary.FREE_SPEECH_GUARD,
     )
     result = {

@@ -8,7 +8,7 @@ flight-simulation video game; nothing here touches real hardware."""
 from __future__ import annotations
 
 import pytest
-from direction_rules import DIRECTIONS
+from shipped_rules import DIRECTIONS
 
 from command_matcher import match_transcript
 from rule_patterns import CompiledPattern, CompiledRule, parse_pattern

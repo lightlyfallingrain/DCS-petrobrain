@@ -114,11 +114,11 @@ __all__ = [
     "CompiledPattern",
     "CompiledRule",
     "Element",
-    "LegacyProbe",
-    "LegacyProbeResult",
     "LiteralElement",
     "OptionalElement",
     "PatternError",
+    "RoutingProbe",
+    "RoutingProbeResult",
     "RuleRegistry",
     "RuleRejection",
     "SlotElement",
@@ -2118,16 +2118,16 @@ def rule_anchor_words(rules: tuple[CompiledRule, ...]) -> frozenset[str]:
 
 
 @dataclass(frozen=True)
-class LegacyProbeResult:
-    """What the legacy matcher says about one collision-check probe
+class RoutingProbeResult:
+    """What the routing-word matcher says about one collision-check probe
     sentence -- `command_matcher`'s own `MatchResult` narrowed to the
     three fields D9 needs, so this module never imports `command_matcher`
     (which imports *this* module for its own D8 rule-matching branch --
     importing it back here would be a real import cycle, not a style
-    preference). `legacy_probe`, injected by the caller, is what actually
-    runs the real legacy pipeline. `match_ratio` (see
-    `_collides_with_legacy`'s own docstring) is the legacy
-    pipeline's own confidence in `token`, needed to compare against the
+    preference). `routing_probe`, injected by the caller, is what actually
+    runs the matcher without rules. `match_ratio` (see
+    `_collides_with_routing`'s own docstring) is that
+    matcher's own confidence in `token`, needed to compare against the
     probed rule's own ratio on the same sample."""
 
     token: str | None
@@ -2135,7 +2135,7 @@ class LegacyProbeResult:
     match_ratio: float
 
 
-LegacyProbe = Callable[[str], LegacyProbeResult]
+RoutingProbe = Callable[[str], RoutingProbeResult]
 
 
 def _samples_with_perturbation(rule: CompiledRule) -> list[str]:
@@ -2271,8 +2271,8 @@ def _rules_collide(
     return False
 
 
-def _collides_with_legacy(
-    rule: CompiledRule, samples: list[str], legacy_probe: LegacyProbe
+def _collides_with_routing(
+    rule: CompiledRule, samples: list[str], routing_probe: RoutingProbe
 ) -> bool:
     """A hit counts only when the legacy probe resolves to a **different**
     token than `rule`'s own id -- without this,
@@ -2280,7 +2280,7 @@ def _collides_with_legacy(
     always "collides" with itself: `command_matcher.match_transcript`'s
     own `_HVRT_BARE_WORD_TOKENS` shortcut resolves a bare "left"/"hold"/
     etc. to that exact same token id regardless of whether any rule is
-    pushed at all, so `legacy_probe` reports a non-`None` token for every
+    pushed at all, so `routing_probe` reports a non-`None` token for every
     one of these samples even when there is no genuine ambiguity -- the
     legacy pipeline and the rule agree on what the command *is*, which is
     the opposite of a collision.
@@ -2296,7 +2296,7 @@ def _collides_with_legacy(
     so the precomputation saves nothing here beyond letting `compile_
     rules` compute every rule's samples in one place)."""
     for sample in samples:
-        probe = legacy_probe(sample)
+        probe = routing_probe(sample)
         if probe.token is None or probe.token == rule.id:
             continue
         own_ratio = _own_ratio(rule, sample)
@@ -2424,19 +2424,19 @@ class RuleRegistry:
 
 def compile_rules(
     raw: list[tuple[str, tuple[str, ...]]],
-    legacy_probe: LegacyProbe,
+    routing_probe: RoutingProbe,
     free_speech_guard: tuple[str, ...],
 ) -> tuple[list[CompiledRule], list[RuleRejection]]:
     """Parses every `(id, patterns)` pair (`patterns` widened from a
     single string D21/D25), then runs the three collision checks in
-    order (D9): rule x rule, rule x legacy, the free-speech guard. A hit
+    order (D9): rule x rule, rule x routing word, the free-speech guard. A hit
     in any of the three disables every rule it names -- checked against
     the still-standing candidate set as each pass narrows it, so a rule
     already disabled by an earlier pass is not re-reported in a later
     one.
 
-    `legacy_probe`/`free_speech_guard` are injected (not imported) --
-    see `LegacyProbeResult`'s own docstring for why.
+    `routing_probe`/`free_speech_guard` are injected (not imported) --
+    see `RoutingProbeResult`'s own docstring for why.
 
     A duplicate id within `raw` is rejected defensively here too, even
     though body-layer's own loader should already have deduped it
@@ -2505,8 +2505,8 @@ def compile_rules(
     for rule_id in ids:
         if rule_id in disabled:
             continue
-        if _collides_with_legacy(
-            accepted[rule_id], samples_by_id[rule_id], legacy_probe
+        if _collides_with_routing(
+            accepted[rule_id], samples_by_id[rule_id], routing_probe
         ):
             disabled.add(rule_id)
 

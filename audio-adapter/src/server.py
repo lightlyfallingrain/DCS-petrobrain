@@ -71,7 +71,7 @@ from latency_log import LatencyLogWriter
 from rule_patterns import (
     KNOWN_MODES,
     CompiledRule,
-    LegacyProbeResult,
+    RoutingProbeResult,
     RuleRegistry,
     compile_rules,
     digit_hazards,
@@ -219,15 +219,15 @@ class AudioSink(Protocol):
         ...
 
 
-def _legacy_probe(text: str) -> LegacyProbeResult:
+def _routing_probe(text: str) -> RoutingProbeResult:
     """The collision check's own injected callable (D9) -- runs the
-    *real* legacy matcher (no `rules=` argument, so it is unaffected by
+    *real* matcher with no rules -- the routing words alone -- so it is unaffected by
     whatever candidate rule is being checked) over one probe sentence.
     Lives here, not in `rule_patterns.py`, specifically to avoid the
-    import cycle `rule_patterns`'s own `LegacyProbeResult` docstring
+    import cycle `rule_patterns`'s own `RoutingProbeResult` docstring
     explains."""
     result = match_transcript(text)
-    return LegacyProbeResult(
+    return RoutingProbeResult(
         token=result.token,
         verb_anchored=result.verb_anchored,
         match_ratio=result.match_ratio,
@@ -830,7 +830,7 @@ def _make_handler(
 
             accepted, rejected = compile_rules(
                 raw_pairs,
-                legacy_probe=_legacy_probe,
+                routing_probe=_routing_probe,
                 free_speech_guard=vocabulary.FREE_SPEECH_GUARD,
             )
             accepted = [

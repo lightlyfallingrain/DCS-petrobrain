@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Phrase-keyed recognition bench (testing aid, `[[BL-17]]` Stage 3c).
 
-`stt_bench.py` scores clips against `vocabulary.TOKENS` directories; the
-rule corpus is keyed by *phrase* (`<corpus-dir>/<phrase_slug>/*.wav`,
+The rule corpus is keyed by *phrase* (`<corpus-dir>/<phrase_slug>/*.wav`,
 `record_corpus.py --phrases-file`). This scores each clip end to end the way
 the adapter does -- whisper with a prompt, then `command_matcher.
 match_transcript` with the real pushed rules -- against what the phrase
-itself (slug, underscores to spaces) matches. Outcome per clip: `ok`,
+itself (the file name's slug, underscores to spaces) matches. Outcome per clip: `ok`,
 `miss` (no token -> "say again"), `WRONG` (a different token or slots).
 
 Prompts compared: `A_full` (`to_prompt` with every rule word),
@@ -18,22 +17,13 @@ alphabet); `--two-pass` adds `D_two_pass`, `D_tiered` followed by the
 targeted second pass exactly as `/transcribe` runs it (`second_pass.py`).
 Results: `research/2026-12-18-tiered-prompt-bench.md`.
 
-The rules JSON is `[[id, patterns, category], ...]` as body-layer pushes it
-(`RuleSet.ids_and_pattern_lists()`, `patterns` a list of strings per rule,
-D25); dump it from `body-layer/`:
-
-    PYTHONPATH=src:../world-model/src .venv/bin/python -c "import json; \
-    from pathlib import Path; from belief.contacts import ContactStore; \
-    from belief.crew_console import CrewConsole; \
-    from rules.actions import ACTION_NAMESPACES, ActionContext; \
-    from rules.engine import RuleSet; from rules.sandbox import RuleSandbox; \
-    rs = RuleSet.load(Path('config/rules'), RuleSandbox(), ACTION_NAMESPACES, \
-    ActionContext(console=CrewConsole(store=ContactStore()))); \
-    print(json.dumps([list(t) for t in rs.ids_and_pattern_lists()]))" > /tmp/rules.json
+The rules JSON is the `PUT /rules` list body-layer's
+`tools/check_rules.py --dump-rules FILE` writes; the default is the
+shipped-rules fixture (`tests/fixtures/shipped_rules.json`).
 
 Then, from `audio-adapter/`:
 
-    .venv/bin/python tools/phrase_bench.py --rules-json /tmp/rules.json \
+    .venv/bin/python tools/phrase_bench.py \
         --corpus-dir data/corpus/bl17-stage3c \
         --whisper-model ~/whisper-models/ggml-small.en.bin --out bench.json
 """
@@ -47,6 +37,7 @@ import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
@@ -54,16 +45,21 @@ import vocabulary
 from command_matcher import MatchResult, match_transcript
 from rule_patterns import compile_rules, rule_anchor_words, rule_words
 from second_pass import choose, plan_second_pass, targeted_prompt
-from server import _legacy_probe
+from server import _routing_probe
 from stt_engine import WhisperCliEngine
 from whisper_prompt import WhisperTokenCounter, fit_prompt
 
 HVRT_BARE = ["left", "right", "forward", "back", "hold", "up", "down", "move"]
 
 
+SHIPPED_RULES_FIXTURE = (
+    Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "shipped_rules.json"
+)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--rules-json", required=True)
+    parser.add_argument("--rules-json", default=str(SHIPPED_RULES_FIXTURE))
     parser.add_argument("--corpus-dir", required=True)
     parser.add_argument("--whisper-model", required=True)
     parser.add_argument("--whisper-binary", default="whisper-cli")
@@ -78,10 +74,10 @@ def main() -> None:
 
     with open(args.rules_json) as f:
         raw = json.load(f)
-    category = {r[0]: r[2] for r in raw}
+    category = {r["id"]: r["category"] for r in raw}
     compiled, rejected = compile_rules(
-        [(r[0], tuple(r[1])) for r in raw],
-        legacy_probe=_legacy_probe,
+        [(r["id"], tuple(r["patterns"])) for r in raw],
+        routing_probe=_routing_probe,
         free_speech_guard=vocabulary.FREE_SPEECH_GUARD,
     )
     if rejected:
@@ -125,8 +121,10 @@ def main() -> None:
         return (m.token, slots), m.match_ratio
 
     clips = sorted(glob.glob(os.path.join(args.corpus_dir, "*", "*.wav")))
+    # Files are `<phrase slug>_<take>.wav` in either corpus layout
+    # (phrase or token directories, `record_corpus.py`).
     expected = {
-        c: outcome(os.path.basename(os.path.dirname(c)).replace("_", " "))[0]
+        c: outcome(os.path.basename(c).rsplit("_", 1)[0].replace("_", " "))[0]
         for c in clips
     }
 

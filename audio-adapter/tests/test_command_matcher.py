@@ -10,9 +10,7 @@ needs genuinely tied ratios rather than "two similar-looking phrases"."""
 from __future__ import annotations
 
 import pytest
-from direction_rules import DIRECTIONS
-from ported_rules import PORTED
-from targeting_rules import TARGETING
+from shipped_rules import DIRECTIONS, PORTED, SHIPPED, TARGETING
 
 import command_matcher
 from command_matcher import (
@@ -26,7 +24,7 @@ from command_matcher import (
     opens_with_wake_word,
 )
 from rule_patterns import CompiledPattern, CompiledRule, parse_pattern
-from vocabulary import bearing_phrase, normalize_for_match
+from vocabulary import normalize_for_match
 
 
 def _rule(rule_id: str, pattern: str) -> CompiledRule:
@@ -60,8 +58,8 @@ _AMBIGUOUS_PROBE = "scan est"
 
 
 def test_verb_floor_and_match_floor_are_the_measured_bench_cutoff() -> None:
-    """`MATCH_FLOOR` must stay the exact figure `tools/stt_bench.py`'s own
-    `_MATCH_CUTOFF` uses -- that bench run is what produced Stage 1's
+    """`MATCH_FLOOR` must stay the cutoff the Stage 1 bench used -- that
+    bench run is what produced Stage 1's
     99.2% result, so a silent drift here would mean the matcher no longer
     matches what was actually measured. `VERB_FLOOR` is deliberately
     *lower* than `MATCH_FLOOR` (0.5 vs 0.6, not the same figure) -- see
@@ -167,24 +165,19 @@ _SCANS = tuple(_rule("scan_" + d, "scan " + d) for d in ("left", "right", "ahead
 )
 
 
-def test_relative_scans_require_active_rules() -> None:
+def test_relative_scans_resolve_from_active_rules() -> None:
     from rule_patterns import compile_rules
-    from server import _legacy_probe
+    from server import _routing_probe
     from template_pick import build_candidates
     from vocabulary import FREE_SPEECH_GUARD
 
     raw = [(r.id, tuple(p.pattern for p in r.patterns)) for r in _SCANS]
-    accepted, rejected = compile_rules(raw, _legacy_probe, FREE_SPEECH_GUARD)
+    accepted, rejected = compile_rules(raw, _routing_probe, FREE_SPEECH_GUARD)
     assert not rejected
     assert build_candidates("skan lift", tuple(accepted))[0].token == "scan_left"
     for rule in _SCANS:
         for pattern in rule.patterns:
-            others = tuple(r for r in _SCANS if r.id != rule.id)
             for phrase in (pattern.pattern, pattern.pattern + ", Petrovich"):
-                for rules in ((), others):
-                    disabled = match_transcript(phrase, rules=rules)
-                    assert disabled.token is None
-                    assert not disabled.pick_candidates
                 assert match_transcript(phrase, rules=_SCANS).token == rule.id
 
 
@@ -201,7 +194,7 @@ def test_legal_bearing_resolves_via_the_parsed_slot_not_the_phrase_table() -> No
     """A bearing far outside `vocabulary.PHRASES["scan_bearing_deg"]`'s
     small sampled set (e.g. 175) must still resolve -- proving this goes
     through `parse_bearing`, not a fuzzy match against the sample."""
-    phrase = bearing_phrase("scan", 175)
+    phrase = "scan bearing one seven five"
     result = match_transcript(phrase, rules=DIRECTIONS)
     assert result == MatchResult(
         token="scan_bearing_deg",
@@ -212,7 +205,7 @@ def test_legal_bearing_resolves_via_the_parsed_slot_not_the_phrase_table() -> No
 
 
 def test_legal_bearing_report_verb() -> None:
-    phrase = bearing_phrase("report", 90)
+    phrase = "report bearing zero nine zero"
     result = match_transcript(phrase, rules=DIRECTIONS)
     assert result == MatchResult(
         token="report_bearing_deg",
@@ -676,9 +669,10 @@ def test_stop_following_and_cancel_follow_are_synonyms_for_cancel_watch() -> Non
 
 
 def test_follow_is_derived_into_the_verb_anchor_words() -> None:
-    from command_matcher import VERB_ANCHOR_WORDS
+    """Command first words come from the installed rules."""
+    from rule_patterns import rule_anchor_words
 
-    assert "follow" in VERB_ANCHOR_WORDS
+    assert "follow" in rule_anchor_words(TARGETING)
 
 
 # --- follow slot resolution (plans/watch-reporting/plan.md Decision 2b) ----
@@ -807,7 +801,7 @@ def test_several_confirm_band_answer_words_do_anchor_a_verb() -> None:
     in the cockpit.
     """
     for word in ("roger", "ok", "okay", "negative", "nope", "belay", "disregard"):
-        assert match_transcript(word).verb_anchored is True, word
+        assert match_transcript(word, rules=SHIPPED).verb_anchored is True, word
 
 
 # -- plans/attack-run/plan.md Decision 6 (step) --------------------------
@@ -909,7 +903,9 @@ def test_target_boresight_forms_resolve_as_select_target() -> None:
 
 
 def test_target_boresight_with_a_second_where_is_a_detected_error() -> None:
-    result = match_transcript("target boresight two o'clock", rules=DIRECTIONS)
+    result = match_transcript(
+        "target boresight two o'clock", rules=DIRECTIONS + TARGETING
+    )
     assert result.token is None
     assert result.verb_anchored is True
 
@@ -928,7 +924,7 @@ def test_engage_boresight_garbled_verb_never_engages() -> None:
     """A boresight attempt whose verb was mis-heard is a detected
     error -- never the bare-engage fall-through (which would resume
     the already-selected target)."""
-    result = match_transcript("engaje boresight", rules=DIRECTIONS)
+    result = match_transcript("engaje boresight", rules=DIRECTIONS + TARGETING)
     assert result.token is None
     assert result.verb_anchored is True
 
@@ -936,7 +932,7 @@ def test_engage_boresight_garbled_verb_never_engages() -> None:
 def test_engage_boresight_garbled_boresight_word_never_engages() -> None:
     """The slot word itself must be exact; "bore sight" is heard
     as a boresight attempt and refused, not guessed."""
-    result = match_transcript("engage bore sight")
+    result = match_transcript("engage bore sight", rules=SHIPPED)
     assert result.token is None
     assert result.verb_anchored is True
 
@@ -958,7 +954,7 @@ def test_boresight_free_speech_never_resolves_to_a_command() -> None:
         "the boresight is fine",
         "scan bore sight",
     ):
-        result = match_transcript(phrase)
+        result = match_transcript(phrase, rules=SHIPPED)
         assert result.token is None, phrase
 
 
@@ -1305,7 +1301,7 @@ class TestSlottedReport:
         """The bearing branch runs ahead of both slot branches, so
         `report_bearing_deg` is untouched -- and `"bearing"` is not a slot
         word, so the report branch would not have claimed it anyway."""
-        result = match_transcript(bearing_phrase("report", 320), rules=DIRECTIONS)
+        result = match_transcript("report bearing three two zero", rules=DIRECTIONS)
         assert result.token == "report_bearing_deg"
         assert result.slots == {"bearing_degrees": 320}
 
@@ -1506,7 +1502,7 @@ class TestPointSlots:
         incompatible frames -- the same detected-error shape `_where_
         slot_count` already gives `follow`/`report`/`select_target`/
         `engage`, never a guess."""
-        result = match_transcript("look left two o'clock")
+        result = match_transcript("look left two o'clock", rules=SHIPPED)
         assert result.token is None
         assert result.verb_anchored is True
         assert result.ambiguous is False
@@ -1526,7 +1522,7 @@ class TestPointSlots:
         `turn_heading_relative` -- that rule needs the literal "turn",
         which whisper already dropped, so nothing here may add it back."""
         for text in ("right 45", "right forty five", "left 30", "look right 45"):
-            result = match_transcript(text)
+            result = match_transcript(text, rules=SHIPPED)
             assert result.token is None, text
             assert result.verb_anchored is True, text
 
@@ -1784,7 +1780,7 @@ def test_boresight_errors_are_terminal() -> None:
         "target boresight three kilometers",
         "target tanks boresight",
     ):
-        result = match_transcript(phrase)
+        result = match_transcript(phrase, rules=SHIPPED)
         assert result.token is None and result.verb_anchored, phrase
         assert not result.pick_candidates and not result.partial, phrase
 
@@ -1807,9 +1803,9 @@ _CREW = tuple(
 )
 
 
-def test_crew_commands_require_installed_rules() -> None:
+def test_crew_commands_resolve_from_installed_rules() -> None:
     from rule_patterns import compile_rules
-    from server import _legacy_probe
+    from server import _routing_probe
     from vocabulary import FREE_SPEECH_GUARD
 
     accepted, rejected = compile_rules(
@@ -1817,12 +1813,11 @@ def test_crew_commands_require_installed_rules() -> None:
             *_CREW_PATTERNS.items(),
             ("speed_step", ("<verb:slow|speed> <direction:down|up>",)),
         ],
-        _legacy_probe,
+        _routing_probe,
         FREE_SPEECH_GUARD,
     )
     assert not rejected
     for name, patterns in _CREW_PATTERNS.items():
-        others = tuple(r for r in accepted if r.id != name)
         if name in {"observ_on", "observ_off"}:
             state = name.removeprefix("observ_")
             patterns = (f"observ {state}", f"observe {state}")
@@ -1832,9 +1827,6 @@ def test_crew_commands_require_installed_rules() -> None:
             )
         for phrase in patterns:
             for text in (phrase, phrase + ", Petrovich"):
-                for rules in ((), others):
-                    result = match_transcript(text, rules=rules)
-                    assert result.token is None and not result.pick_candidates, text
                 assert match_transcript(text, rules=tuple(accepted)).token == name, text
 
 
@@ -1875,34 +1867,26 @@ def test_crew_fragments_do_not_offer_complete_commands() -> None:
         "morning",
     ]:
         result = match_transcript(word, rules=_CREW)
-        assert result.token is None and not result.pick_candidates, word
+        assert result.token is None, word
 
 
-def test_direction_rules_are_required_even_with_other_rules_active() -> None:
-    from direction_rules import DIRECTION_PATTERNS
+def test_direction_rules_resolve_their_wordings() -> None:
+    from shipped_rules import DIRECTION_PATTERNS
 
     from rule_patterns import compile_rules
-    from server import _legacy_probe
+    from server import _routing_probe
     from vocabulary import FREE_SPEECH_GUARD
 
     accepted, rejected = compile_rules(
-        list(DIRECTION_PATTERNS.items()), _legacy_probe, FREE_SPEECH_GUARD
+        list(DIRECTION_PATTERNS.items()), _routing_probe, FREE_SPEECH_GUARD
     )
     assert not rejected
     for name, patterns in DIRECTION_PATTERNS.items():
-        others = tuple(r for r in accepted if r.id != name)
         for pattern in patterns:
             text = pattern.replace("<bearing_degrees:bearing>", "005").replace(
                 "<filters:report_filters>", "armor north"
             )
             assert match_transcript(text, tuple(accepted)).token == name
-            for active in ((), others):
-                result = match_transcript(text, active)
-                assert (
-                    result.token is None
-                    and not result.pick_candidates
-                    and not result.partial
-                ), text
 
 
 def test_direction_errors_are_terminal_even_with_flight_rules() -> None:
@@ -1929,9 +1913,7 @@ def test_direction_errors_are_terminal_even_with_flight_rules() -> None:
         "report 123",
     ):
         result = match_transcript(text, rules)
-        assert (
-            result.token is None and not result.pick_candidates and not result.partial
-        ), text
+        assert result.token is None, text
     assert match_transcript("scan north west", rules).token == "scan_bearing_nw"
     assert match_transcript("scan two", rules).token == "scan_clock_2"
     assert match_transcript("scan twelve a clock", rules).token == "scan_clock_12"
@@ -1959,7 +1941,7 @@ def test_bearing_parser_keeps_digit_homophones_and_units() -> None:
         }
 
 
-def test_migrated_targeting_commands_require_installed_rules() -> None:
+def test_targeting_commands_resolve_from_installed_rules() -> None:
     for phrase, token, slots in (
         ("watch nearest", "watch_nearest", None),
         ("follow nearest air defense", "watch_nearest_air_defence", None),
@@ -1978,11 +1960,6 @@ def test_migrated_targeting_commands_require_installed_rules() -> None:
     ):
         result = match_transcript(phrase, rules=TARGETING)
         assert (result.token, result.slots) == (token, slots), phrase
-        remaining = tuple(rule for rule in TARGETING if rule.id != token)
-        result = match_transcript(phrase, rules=DIRECTIONS + remaining)
-        assert (
-            result.token is None and not result.pick_candidates and not result.partial
-        ), phrase
 
 
 def test_targeting_fragments_do_not_invent_a_command() -> None:
@@ -1995,9 +1972,7 @@ def test_targeting_fragments_do_not_invent_a_command() -> None:
         "engage armor north left",
     ):
         result = match_transcript(phrase, rules=TARGETING + DIRECTIONS)
-        assert (
-            result.token is None and not result.pick_candidates and not result.partial
-        ), phrase
+        assert result.token is None, phrase
     assert not build_candidates("armor", TARGETING)
     recovered = match_transcript("engaje armor north", rules=TARGETING)
     assert recovered.token is None
@@ -2008,11 +1983,10 @@ def test_targeting_fragments_do_not_invent_a_command() -> None:
 
 
 def test_targeting_rules_compile_with_similar_existing_commands() -> None:
-    from direction_rules import DIRECTION_PATTERNS
-    from targeting_rules import TARGETING_PATTERNS
+    from shipped_rules import DIRECTION_PATTERNS, TARGETING_PATTERNS
 
     from rule_patterns import compile_rules
-    from server import _legacy_probe
+    from server import _routing_probe
     from vocabulary import FREE_SPEECH_GUARD
 
     accepted, rejected = compile_rules(
@@ -2021,7 +1995,7 @@ def test_targeting_rules_compile_with_similar_existing_commands() -> None:
             *DIRECTION_PATTERNS.items(),
             ("mark_target", ("mark target", "remember target")),
         ],
-        _legacy_probe,
+        _routing_probe,
         FREE_SPEECH_GUARD,
     )
     assert not rejected

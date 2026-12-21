@@ -81,6 +81,8 @@ from rules.sandbox import RuleSandbox
 _ADAPTER_ROOT = _BODY_LAYER_ROOT.parent / "audio-adapter"
 _ADAPTER_PYTHON = _ADAPTER_ROOT / ".venv" / "bin" / "python"
 _ADAPTER_TOOL = _ADAPTER_ROOT / "tools" / "check_rule_patterns.py"
+#: The shipped rules as audio-adapter's tests see them (`--dump-rules`).
+SHIPPED_RULES_FIXTURE = _ADAPTER_ROOT / "tests" / "fixtures" / "shipped_rules.json"
 
 #: The flight states a handler is dry-run in. Held values are set so the
 #: real actions take their success path; the category gate itself is not
@@ -193,6 +195,23 @@ def _failing_namespaces() -> dict[str, tuple[Action, ...]]:
     }
 
 
+def rules_payload(rule_set: RuleSet) -> list[dict[str, Any]]:
+    """The `PUT /rules` rule list, sorted by id: the one form every
+    audio-adapter consumer (server, tools, test fixture) reads."""
+    return [
+        {"id": rule_id, "patterns": list(patterns), "category": category}
+        for rule_id, patterns, category in sorted(rule_set.ids_and_pattern_lists())
+    ]
+
+
+def dump_rules(rules_dir: Path) -> str:
+    """`rules_payload` of `rules_dir` as stable JSON text."""
+    sandbox = RuleSandbox()
+    ctx = ActionContext(console=CrewConsole(store=ContactStore()))
+    rule_set = RuleSet.load(rules_dir, sandbox, ACTION_NAMESPACES, ctx)
+    return json.dumps(rules_payload(rule_set), indent=1) + "\n"
+
+
 def _check_wording(
     rule_set: RuleSet, adapter_python: Path
 ) -> tuple[list[Finding], dict[str, list[dict[str, Any]]] | None, str | None]:
@@ -207,10 +226,7 @@ def _check_wording(
                 "(build audio-adapter's .venv to enable it)"
             ),
         )
-    payload = [
-        {"id": rule_id, "patterns": list(patterns), "category": category}
-        for rule_id, patterns, category in rule_set.ids_and_pattern_lists()
-    ]
+    payload = rules_payload(rule_set)
     proc = subprocess.run(
         [str(adapter_python), str(_ADAPTER_TOOL)],
         check=False,
@@ -454,6 +470,16 @@ def main(argv: list[str] | None = None) -> int:
         default=_ADAPTER_PYTHON,
         help="audio-adapter's Python, for the wording check",
     )
+    parser.add_argument(
+        "--dump-rules",
+        type=Path,
+        metavar="FILE",
+        help=(
+            "write the loaded rules as PUT /rules JSON to FILE, for "
+            "audio-adapter's tools and tests (its fixture: "
+            "audio-adapter/tests/fixtures/shipped_rules.json)"
+        ),
+    )
     args = parser.parse_args(argv)
     if not args.rules_dir.is_dir():
         print(f"{args.rules_dir}: not a directory", file=sys.stderr)
@@ -468,6 +494,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(findings)} problem(s) in {len(files)} rule file(s)")
         return 1
     print(f"ok: {len(files)} rule file(s) checked")
+    if args.dump_rules is not None:
+        args.dump_rules.write_text(dump_rules(args.rules_dir))
+        print(f"rules written to {args.dump_rules}")
     return 0
 
 
