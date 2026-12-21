@@ -1909,6 +1909,21 @@ def test_scan_command_on_ground_answers_unable() -> None:
     assert console.point_request_transition is None
 
 
+@pytest.mark.parametrize("ground", [False, True])
+def test_missing_scan_bearing_supersedes_before_asking_again(ground: bool) -> None:
+    from belief.boresight import PendingBoresightTarget
+
+    console = CrewConsole(store=ContactStore())
+    install_rules(console)
+    console.on_ground = ground
+    console._pending_boresight_target = PendingBoresightTarget(0.0, 3.0)
+    assert console.handle_command("scan_bearing_deg", now_sim=1.0) == [
+        "Unable, on the ground." if ground else "say again -- no bearing heard"
+    ]
+    assert console._pending_boresight_target is None
+    assert console.point_request_transition == (None if ground else "clear")
+
+
 def test_follow_on_ground_answers_unable() -> None:
     console = CrewConsole(store=ContactStore())
     console.on_ground = True
@@ -9552,6 +9567,7 @@ def test_direction_rules_are_required(monkeypatch: pytest.MonkeyPatch) -> None:
     console.on_ground = False
     for token in (
         "scan_bearing_e",
+        "scan_bearing_deg",
         "scan_clock_3",
         "scan_boresight",
         "report",

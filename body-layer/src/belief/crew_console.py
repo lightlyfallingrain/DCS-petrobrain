@@ -3849,7 +3849,14 @@ class CrewConsole:
         # select re-arms it in its own handler, after this. Ahead of
         # the on-ground gate below so even a refused look command
         # supersedes.
-        if token in {
+        # A typed scan without a bearing asks for clarification in Lua
+        # before invoking the scan action. Apply its look gates here.
+        incomplete_scan = (
+            token == "scan_bearing_deg"
+            and token in self.enabled_rule_ids
+            and not isinstance((slots or {}).get("bearing_degrees"), int)
+        )
+        if incomplete_scan or token in {
             "select_target",
             "engage",
             "cancel_scan",
@@ -3864,7 +3871,7 @@ class CrewConsole:
         # that can never be fulfilled. This is the "unable", not "say
         # again", half of that distinction: the command was heard fine, it
         # just cannot be done right now.
-        if self.on_ground and token in _LOOK_COMMAND_TOKENS:
+        if self.on_ground and (incomplete_scan or token in _LOOK_COMMAND_TOKENS):
             lines = [render_unable("ON_GROUND").text]
             self._print(lines, now_sim, correlation_id=correlation_id)
             return lines
@@ -3876,7 +3883,7 @@ class CrewConsole:
         # `body.py` only applies this if `point_request_transition` is not
         # `None`, and clearing an already-`None` `bounded_look` costs
         # nothing.
-        if token in _POINT_LOOK_SUPERSEDING_TOKENS:
+        if incomplete_scan or token in _POINT_LOOK_SUPERSEDING_TOKENS:
             self.point_request_transition = "clear"
             # A look still waiting for the sight is superseded too --
             # otherwise it would start after "cancel scan".
