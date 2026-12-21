@@ -1579,6 +1579,19 @@ def _direction_match(
     clean = words[:-1] if words[-1] == "petrovich" else words
     rejected = MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
     verb = words[0]
+    # The slot parsers keep only the first value per frame. Reject
+    # competing scan directions before repair can discard either one.
+    if verb == "scan":
+        heard = set(clean)
+        if (
+            len(heard.intersection(SECTOR_WORDS)) > 1
+            or len(heard.intersection(RELATIVE_WORDS)) > 1
+            or (
+                heard.intersection({"o'clock", "clock"})
+                and len(heard.intersection(_CLOCK_WORD_TO_HOUR)) > 1
+            )
+        ):
+            return rejected
     if (
         len(clean) > 1
         and clean[1] == "bearing"

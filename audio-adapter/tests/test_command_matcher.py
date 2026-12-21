@@ -1929,6 +1929,9 @@ def test_direction_errors_are_terminal_even_with_flight_rules() -> None:
         "scan clock",
         "scan o'clock",
         "scan six o'clock",
+        "scan west north",
+        "scan left right",
+        "scan one o’clock two o’clock",
         "report five o'clock",
         "scan five",
         "scan 123",
@@ -1938,6 +1941,7 @@ def test_direction_errors_are_terminal_even_with_flight_rules() -> None:
         assert (
             result.token is None and not result.pick_candidates and not result.partial
         ), text
+    assert match_transcript("scan north west", rules).token == "scan_bearing_nw"
     assert match_transcript("scan two", rules).token == "scan_clock_2"
     assert match_transcript("scan twelve a clock", rules).token == "scan_clock_12"
 
