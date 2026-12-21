@@ -76,12 +76,12 @@ def test_say_matches_and_queues_like_speech(
     on: tuple[TTSAdapterServer, TranscriptQueue],
 ) -> None:
     server, queue = on
-    status, body = _post(server, {"text": "  scan left "})
+    status, body = _post(server, {"text": "  watch nearest "})
     assert status == 200
-    assert body["queued"] == "scan left"
+    assert body["queued"] == "watch nearest"
     events = queue.drain_all()
     assert len(events) == 1
-    assert events[0].transcript == "scan left"
+    assert events[0].transcript == "watch nearest"
     assert events[0].confidence == 1.0
     assert events[0].token == body["token"]
     assert events[0].token is not None
@@ -98,7 +98,7 @@ def test_say_rejects_bad_text(on: tuple[TTSAdapterServer, TranscriptQueue]) -> N
 def test_say_absent_without_debug_api() -> None:
     server, queue, thread = _start(False)
     try:
-        assert _post(server, {"text": "scan left"})[0] == 404
+        assert _post(server, {"text": "watch nearest"})[0] == 404
         assert queue.drain_all() == []
     finally:
         server.close()

@@ -117,7 +117,7 @@ def test_bad_grammar_is_rejected_with_a_reason(
             "rules": [
                 {
                     "id": "bad",
-                    "patterns": ["scan <deg:bearing>"],
+                    "patterns": ["scan <deg:unknown_deg>"],
                     "category": "always",
                 }
             ],
@@ -137,7 +137,7 @@ def test_a_rule_colliding_with_an_existing_command_is_rejected(
         {
             "version": "v1",
             "rules": [
-                {"id": "new_rule", "patterns": ["scan left"], "category": "always"}
+                {"id": "new_rule", "patterns": ["watch nearest"], "category": "always"}
             ],
         },
     )

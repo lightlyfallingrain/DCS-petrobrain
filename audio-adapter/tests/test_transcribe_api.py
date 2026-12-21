@@ -17,9 +17,11 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from direction_rules import DIRECTIONS
 
 from clip_log import ClipLogWriter
 from latency_log import LatencyLogWriter
+from rule_patterns import RuleRegistry
 from server import TTSAdapterServer
 from stt_engine import STTRecognitionError, Transcript
 from transcript_queue import TranscriptQueue
@@ -45,7 +47,7 @@ class _FakeSTTEngine:
 
     def __init__(
         self,
-        text: str = "scan left",
+        text: str = "scan north",
         confidence: float = 0.9,
         should_fail: bool = False,
     ) -> None:
@@ -72,6 +74,7 @@ def _make_server(
         port=0,
         stt_engine=stt_engine,
         transcript_queue=queue,
+        rule_registry=RuleRegistry(rules=DIRECTIONS),
     )
     return server, queue
 
@@ -148,8 +151,8 @@ def test_transcribe_then_poll_round_trips_a_matched_command(
     assert isinstance(body, list)
     assert len(body) == 1
     event = body[0]
-    assert event["transcript"] == "scan left"
-    assert event["token"] == "scan_left"
+    assert event["transcript"] == "scan north"
+    assert event["token"] == "scan_bearing_n"
     assert event["verb_anchored"] is True
     assert event["ambiguous"] is False
     assert isinstance(event["match_ratio"], float)
@@ -555,6 +558,7 @@ def _post_with_clip_log(
         port=0,
         stt_engine=engine,
         clip_log=clip_log,
+        rule_registry=RuleRegistry(rules=DIRECTIONS),
         prompt_info=lambda: {"prompt": "scan left right", "prompt_removed": ["romeo"]},
     )
     server.open()
@@ -578,12 +582,12 @@ def test_transcribe_keeps_the_clip_with_transcript_match_and_prompt(
 ) -> None:
     """`[[BL-B175]]` D: the WAV is kept and its row says what was heard,
     what it matched, and which prompt it was decoded with."""
-    clip_log = _post_with_clip_log(tmp_path, _FakeSTTEngine(text="scan left"), 200)
+    clip_log = _post_with_clip_log(tmp_path, _FakeSTTEngine(text="scan north"), 200)
 
     (row,) = _read_jsonl(clip_log.directory / "clips.jsonl")
     assert row["outcome"] == "ok"
     assert row["correlation_id"] == "corr-clip"
-    assert row["transcript"] == "scan left"
+    assert row["transcript"] == "scan north"
     assert row["token"] is not None
     assert row["prompt"] == "scan left right"
     assert row["prompt_removed"] == ["romeo"]

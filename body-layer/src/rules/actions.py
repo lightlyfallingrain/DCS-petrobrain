@@ -957,6 +957,52 @@ def _point_args(args: dict[str, object]) -> tuple[GeoPosition, float]:
     return point, float(_int_arg(args, "radius_m"))
 
 
+def _stop_talking(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    ctx.console._handle_stop_talking()
+    return {"ok": True}
+
+
+def _silence(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    now = ctx.now_sim() if ctx.now_sim is not None else None
+    if now is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    ctx.console._handle_silence(now)
+    return {"ok": True}
+
+
+def _look_action(name: str, *params: ActionParam) -> Action:
+    def invoke(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+        console = ctx.console
+        speech = console.rule_speech_context
+        now = speech[0] if speech else ctx.now_sim() if ctx.now_sim else None
+        if now is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        if name == "relative":
+            return console.scan_relative(cast(str, args["direction"]), now)
+        if name == "sector":
+            return console.scan_sector(cast(str, args["direction"]), now)
+        if name == "clock":
+            return console._rule_scan(now, clock=_int_arg(args, "hour"))
+        if name == "boresight":
+            return console._rule_scan(now, clock=12, boresight=True)
+        if name == "bearing":
+            return console.scan_bearing(_int_arg(args, "bearing_degrees"), now)
+        raise ValueError(name)
+
+    return Action(name=name, params=params, invoke=invoke)
+
+
+def _report_contacts(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    speech = ctx.console.rule_speech_context
+    now = speech[0] if speech else ctx.now_sim() if ctx.now_sim else None
+    if now is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.console.report_contacts(
+        now,
+        {key: value for key, value in args.items() if isinstance(value, (int, str))},
+    )
+
+
 def _point_scan(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     """`point.scan(x, z, alt_m, radius_m)` -- naked eye and binoculars on
     a ground point (`CrewConsole.scan_point`): eyes stare at the point,
@@ -1207,5 +1253,54 @@ ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
     "effector": EFFECTOR_ACTIONS,
     "mark": MARK_ACTIONS,
     "waypoint": WAYPOINT_ACTIONS,
+    "crew": (
+        Action(name="stop_talking", params=(), invoke=_stop_talking),
+        Action(name="silence", params=(), invoke=_silence),
+        Action(
+            name="observ_on",
+            params=(),
+            invoke=lambda ctx, args: ctx.console._handle_observ_on(),
+        ),
+        Action(
+            name="observ_off",
+            params=(),
+            invoke=lambda ctx, args: ctx.console._handle_observ_off(),
+        ),
+        Action(
+            name="weapons_armed",
+            params=(),
+            invoke=lambda ctx, args: ctx.console._handle_weapons_armed(),
+        ),
+        Action(
+            name="weapons_safe",
+            params=(),
+            invoke=lambda ctx, args: ctx.console._handle_weapons_safe(),
+        ),
+    ),
+    "scan": (
+        _look_action("relative", ActionParam(name="direction", kind="str")),
+        _look_action("sector", ActionParam(name="direction", kind="str")),
+        _look_action("clock", ActionParam(name="hour", lo=1, hi=12)),
+        _look_action("bearing", ActionParam(name="bearing_degrees", lo=0, hi=359)),
+        _look_action("boresight"),
+    ),
+    "report": (
+        Action(
+            name="contacts",
+            params=(
+                ActionParam(name="descriptor", kind="str", optional=True),
+                ActionParam(name="clock", lo=1, hi=12, optional=True),
+                ActionParam(name="sector", kind="str", optional=True),
+                ActionParam(name="relative", kind="str", optional=True),
+                ActionParam(name="band", kind="str", optional=True),
+            ),
+            invoke=_report_contacts,
+        ),
+        Action(
+            name="bearing",
+            params=(ActionParam(name="bearing_degrees", lo=0, hi=359),),
+            invoke=_report_contacts,
+        ),
+    ),
     "point": POINT_ACTIONS,
 }

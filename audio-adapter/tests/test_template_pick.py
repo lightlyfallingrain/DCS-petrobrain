@@ -8,6 +8,7 @@ flight-simulation video game; nothing here touches real hardware."""
 from __future__ import annotations
 
 import pytest
+from direction_rules import DIRECTIONS
 
 from command_matcher import match_transcript
 from rule_patterns import CompiledPattern, CompiledRule, parse_pattern
@@ -41,7 +42,17 @@ SNAIL = _rule(
     "set_mark_snail",
     "set mark snail <letter1:IRSA> <letter2:IRSA> <digits:snail_digits>",
 )
-RULES = (TURN, ALTITUDE, SPEED, RELATIVE, YOU_HAVE, I_HAVE, FENCE_OUT, SNAIL)
+RULES = (
+    *DIRECTIONS,
+    TURN,
+    ALTITUDE,
+    SPEED,
+    RELATIVE,
+    YOU_HAVE,
+    I_HAVE,
+    FENCE_OUT,
+    SNAIL,
+)
 
 
 def _tokens(text: str) -> list[str]:
@@ -125,7 +136,7 @@ class TestNeverOffered:
 
 class TestPhraseTemplates:
     def test_clock_family_without_an_hour_asks_for_the_clock(self) -> None:
-        found = build_candidates("scam xx o'clock", ())
+        found = build_candidates("scam xx o'clock", DIRECTIONS)
         clock = [c for c in found if c.partial is not None]
         assert clock and clock[0].partial is not None
         assert clock[0].partial["missing"] == ["clock"]

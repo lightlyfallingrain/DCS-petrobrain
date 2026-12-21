@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from shipped_rules import install_rules
 
 import body as body_module
 from aircraft_client import AircraftLayerError
@@ -3600,6 +3601,7 @@ def test_observ_off_command_stops_the_sight_through_the_real_poll_loop() -> None
     # The real command surface: "Observ off" sets the transition
     # immediately -- the line itself is spoken by the engine when the
     # `observ-off` sequence row completes, not returned here.
+    install_rules(console)
     lines = console.handle_command("observ_off", now_sim=1.0)
     assert lines == []
     assert console.observ_transition == "off"
@@ -6561,6 +6563,7 @@ def test_observ_and_weapons_safety_write_through_the_real_poll_loop(
         assert crew_console.sight_ready is False
 
         # OBSERV on before ready: refused, no write.
+        install_rules(crew_console)
         lines = crew_console.handle_command("observ_on", now_sim=sim_t)
         assert lines == ["Unable, guidance unit not ready."]
         time.sleep(0.1)
@@ -6713,6 +6716,7 @@ def test_weapons_armed_sequence_row_speaks_through_the_real_poll_loop(
             time.sleep(0.01)
         assert runner.last_t_sim is not None
 
+        install_rules(crew_console)
         lines = crew_console.handle_command("weapons_armed", now_sim=sim_t)
         assert lines == []
         deadline = time.monotonic() + 5.0
@@ -8243,6 +8247,7 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
             time.sleep(0.01)
         assert slew_trace_path.exists(), "no row was ever written"
 
+        install_rules(crew_console)
         lines = crew_console.handle_command("observ_on", now_sim=sim_t)
         assert lines == []
         deadline = time.monotonic() + 5.0

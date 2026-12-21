@@ -29,6 +29,7 @@ from command_matcher import (
     _HOUR,
     SlotValue,
     _boresight_word_heard,
+    _sound_enabled,
     _sound_templates,
     _sound_words,
     rank_sound_candidates,
@@ -67,6 +68,21 @@ PHRASE_FLOOR: Final[float] = 0.34
 #: "uh" scored 0.5 against "launch" and "hit"/"save" 0.57 against "sight".
 #: First cut, same corpus.
 ONE_WORD_PHRASE_FLOOR: Final[float] = 0.6
+
+#: Preserve the legacy phrase floor for these migrated commands without
+#: changing one-word recovery for other rules (including flight commands).
+_MIGRATED_CREW_PHRASES: Final = frozenset(
+    {
+        "radio_check",
+        "greeting",
+        "stop_talking",
+        "silence",
+        "observ_on",
+        "observ_off",
+        "weapons_armed",
+        "weapons_safe",
+    }
+)
 
 #: Clips longer than this are not offered to the model: no command is this
 #: long, and alignment cost grows with every word.
@@ -165,7 +181,18 @@ def _render(found: Alignment) -> str:
         if isinstance(element, LiteralElement):
             parts.append(element.word)
         elif isinstance(element, (SlotElement, WordSetElement)):
-            if element.name in found.slots:
+            if (
+                isinstance(element, SlotElement)
+                and element.type_name == "report_filters"
+                and element.name not in found.missing
+            ):
+                for key in ("descriptor", "clock", "relative", "sector", "band"):
+                    if key in found.slots:
+                        value = found.slots[key]
+                        parts.append(
+                            f"{value} o'clock" if key == "clock" else str(value)
+                        )
+            elif element.name in found.slots:
                 parts.append(_render_value(element, found.slots[element.name]))
             else:
                 parts.append(f"<{element.name.replace('_', ' ')}>")
@@ -181,7 +208,7 @@ def _rule_score(found: Alignment) -> float:
     word_sets = [e for e in found.elements if isinstance(e, WordSetElement)]
     sets_heard = sum(1 for e in word_sets if e.name in found.slots)
     typed = [e for e in found.elements if isinstance(e, SlotElement)]
-    typed_heard = sum(1 for e in typed if e.name in found.slots)
+    typed_heard = sum(1 for e in typed if e.name not in found.missing)
     total = literals + len(word_sets) + len(typed)
     if total == 0:
         return 0.0
@@ -193,7 +220,12 @@ def _rule_candidates(
 ) -> list[PickCandidate]:
     out: list[PickCandidate] = []
     for rule in rules:
-        if rule.id in EXCLUDED_TOKENS:
+        # Clock hours must come from the sound family's hour resolver.
+        if (
+            rule.id in EXCLUDED_TOKENS
+            or rule.id.startswith("scan_clock_")
+            or rule.id == "scan_boresight"
+        ):
             continue
         best: tuple[float, Alignment] | None = None
         for pattern in rule.patterns:
@@ -209,6 +241,16 @@ def _rule_candidates(
             if not _in_window(_expected_words(found.elements), len(words)):
                 continue
             score = _rule_score(found)
+            # A complete literal or closed-word phrase needs the same
+            # one-word protection after migration. Keep slot questions
+            # available when the pilot has only supplied the command.
+            if (
+                len(words) == 1
+                and rule.id in _MIGRATED_CREW_PHRASES
+                and (not found.missing or _opening_missing(found))
+                and score < ONE_WORD_PHRASE_FLOOR
+            ):
+                continue
             if best is None or score > best[0]:
                 best = (score, found)
         if best is None or best[0] < RULE_FLOOR:
@@ -317,7 +359,7 @@ def build_candidates(
     if not words or len(words) > MAX_WORDS or _boresight_word_heard(words):
         return ()
     by_rule = sorted(_rule_candidates(rules, words), key=lambda c: -c.score)
-    by_phrase = _phrase_candidates(words)
+    by_phrase = [c for c in _phrase_candidates(words) if _sound_enabled(c.token, rules)]
     half = MAX_CANDIDATES // 2
     chosen = by_rule[:half] + by_phrase[:half]
     rest = sorted(by_rule[half:] + by_phrase[half:], key=lambda c: -c.score)

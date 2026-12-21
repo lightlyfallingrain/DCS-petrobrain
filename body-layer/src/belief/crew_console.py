@@ -179,7 +179,6 @@ from belief.speech import (
     render_contact_report,
     render_disambiguation,
     render_engage_readback,
-    render_greeting,
     render_group_full_disclosure,
     render_group_report,
     render_iff_readback,
@@ -192,7 +191,6 @@ from belief.speech import (
     render_observ_on_wait,
     render_our_position_answer,
     render_point_readback,
-    render_radio_check,
     render_readback,
     render_report,
     render_report_summary,
@@ -361,12 +359,6 @@ _UTTERANCE_ID_PREFIX = "UTTERANCE"
 _RADIO_CHECK_PATTERN = re.compile(r"^radio\s+check\.?$", re.IGNORECASE)
 _GREETING_PATTERN = re.compile(
     r"^good\s+(morning|day|evening|night)\s+petrovich\.?$", re.IGNORECASE
-)
-
-#: `greeting`'s closed slot vocabulary -- `_handle_greeting`'s valid-value
-#: check and `handle_line`'s own match both key off this one set.
-_GREETING_TIMES_OF_DAY: frozenset[str] = frozenset(
-    {"morning", "day", "evening", "night"}
 )
 
 
@@ -606,14 +598,7 @@ BORESIGHT_SCAN_REASON = "scan boresight command"
 #: new look, and already degrade sensibly ("no such contact") when belief
 #: is thin from not having scanned, so they need no special-casing here.
 _LOOK_COMMAND_TOKENS: frozenset[str] = frozenset(
-    set(_RELATIVE_SCAN_TOKENS)
-    | set(_BEARING_SCAN_TOKENS)
-    | set(_CLOCK_SCAN_TOKENS)
-    | {
-        "scan_bearing_deg",
-        # "scan boresight" directs a new visual search
-        # exactly like the scan families above.
-        "scan_boresight",
+    {
         "watch_nearest",
         "watch_nearest_air_defence",
         "follow",
@@ -652,12 +637,7 @@ _LOOK_COMMAND_TOKENS: frozenset[str] = frozenset(
 #: command token. A rule wanting both calls `point.scan` before
 #: `point.sight`, so the sight's own start lands after the clear.
 _POINT_LOOK_SUPERSEDING_TOKENS: frozenset[str] = frozenset(
-    set(_RELATIVE_SCAN_TOKENS)
-    | set(_BEARING_SCAN_TOKENS)
-    | set(_CLOCK_SCAN_TOKENS)
-    | {
-        "scan_bearing_deg",
-        "scan_boresight",
+    {
         "point",
         "cancel_task",
         "cancel_scan",
@@ -981,9 +961,7 @@ def _nearest_sector(degrees: int) -> Sector:
     for x degrees granularity now"), the numeric bearing tokens act on
     exactly the same eight buckets `scan_bearing_*`/`report_bearing_*` do
     -- no new geometry, no `AttentionArea.wedge_deg` use. `degrees` is
-    assumed already a legal, 5-degree-multiple bearing (`audio_adapter.
-    vocabulary.parse_bearing`'s own checksum already rejected anything
-    else upstream of this call)."""
+    in compass degrees. Only the speech parser applies a five-degree checksum."""
     return min(
         SECTORS,
         key=lambda sector: angular_delta_deg(
@@ -1172,48 +1150,25 @@ _LAUNCH_DEVICE: Final = 6
 _LAUNCH_CMD: Final = 3036
 _LAUNCH_PRESS_S: Final = 0.5
 
-#: The canonical "what has real dispatch behaviour in `handle_command`" set
-#: -- every token this method actually branches on, `stop_talking`/
-#: `silence` included (each a documented, deliberate
-#: no-readback-via-return-value no-op, not a gap -- both speak by calling
-#: `_print` themselves, inside their own handler, rather than through
-#: `handle_command`'s shared tail call; see `_handle_stop_talking`'s and
-#: `_handle_silence`'s own docstrings). Excludes
+#: Static commands only. Lua commands come from enabled_rule_ids. Excludes
 #: `wake_petrovich`/`cancel_nevermind` (handled above `handle_command`
 #: entirely, per the module docstring -- this method never even sees those
 #: two tokens). `say_again` **is** a member -- it has real dispatch
 #: behaviour here (an early branch, not the generic `elif` chain), via
-#: `_handle_say_again`. `scan_bearing_deg`/`report_bearing_deg` are
-#: included even though a missing `slots["bearing_degrees"]` degrades them
-#: to a "say again" line rather than raising, matching every other
-#: graceful-degradation branch in this class. `test_crew_console.py`
+#: `_handle_say_again`. Directional report IDs adapt typed and brain
+#: requests to the installed slotted report rule. `test_crew_console.py`
 #: asserts every member of this set either returns a non-empty result from
 #: `handle_command`, or is one of the documented no-return exceptions.
 DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
-    set(_RELATIVE_SCAN_TOKENS)
-    | set(_BEARING_SCAN_TOKENS)
-    | set(_CLOCK_REPORT_TOKENS)
-    | set(_CLOCK_SCAN_TOKENS)
+    set(_CLOCK_REPORT_TOKENS)
     | set(_BEARING_REPORT_TOKENS)
     | {
-        "scan_bearing_deg",
-        # always a scan readback (or the no-world-model
-        # line), so no no-return-value exemption is needed.
-        "scan_boresight",
-        "report_bearing_deg",
-        "report_all",
         # An early branch in `handle_command`, ahead of the generic `elif`
         # chain (`_handle_say_again` always returns a non-empty line: the
         # repeat, "Unable, silence.", or "Unable.").
         "say_again",
         # "group N", dispatched ahead of the generic chain.
         "choose_group",
-        # The slotted crew query. Like `scan_bearing_deg`/
-        # `report_bearing_deg` above it is included even though every slot
-        # is optional: a zero-slot `report` is a legal whole-scene query,
-        # and audio-adapter resolves a bare "report" to `report_all`
-        # anyway, so this token only ever arrives with slots.
-        "report",
         "watch_nearest",
         "watch_nearest_air_defence",
         "follow",
@@ -1242,29 +1197,9 @@ DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
         # (`AttackRunState`/`OwnshipState`/the resolving optic) this class
         # cannot reach synchronously.
         "where_is_it",
-        # "Observ on"/"Observ off" and "weapons armed"/"weapons safe". All
-        # four are dispatched (every token here is), but each one's own
-        # accepted-path line is spoken by the effector engine when its
-        # sequence row completes, not returned here -- all four are in
-        # `NO_RETURN_VALUE_COMMAND_TOKENS` below. `_handle_observ_on` is
-        # the one case with a second, non-`[]` path: "Unable, guidance unit
-        # not ready." on refusal.
-        "observ_on",
-        "observ_off",
-        "weapons_armed",
-        "weapons_safe",
         "cancel_task",
         "cancel_scan",
         "cancel_watch",
-        "stop_talking",
-        "silence",
-        # The radio check / greeting, an ordinary command like any other:
-        # `_handle_radio_check` always returns one fixed line,
-        # `_handle_greeting` a readback or a "say again" line for a
-        # missing/unrecognised `time_of_day` slot. Neither needs the
-        # no-return-value exemption.
-        "radio_check",
-        "greeting",
         # "launch" presses the operator's Fire Shturm button (WEAP_SYS 6 /
         # Operator_LAUNCH_URS 3036) for `_LAUNCH_PRESS_S`. Always returns a
         # line.
@@ -1289,21 +1224,7 @@ DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
 #: something`'s own exemption list, pulled out as a named constant so the
 #: test and `handle_command`'s early-return branches read the same
 #: definition rather than two independently-maintained lists.
-#: `observ_on`/`observ_off`/`weapons_armed`/`weapons_safe` are here on
-#: their accepted path only -- `_handle_observ_on`'s own readiness refusal
-#: still returns a real line, so the regression test this set feeds must
-#: call it with `sight_ready` already `True`.
-NO_RETURN_VALUE_COMMAND_TOKENS: frozenset[str] = frozenset(
-    {
-        "stop_talking",
-        "silence",
-        "where_is_it",
-        "observ_on",
-        "observ_off",
-        "weapons_armed",
-        "weapons_safe",
-    }
-)
+NO_RETURN_VALUE_COMMAND_TOKENS: frozenset[str] = frozenset({"where_is_it"})
 
 
 def _active_tasks_by_kind(tasks: list[PendingIntent]) -> list[PendingIntent]:
@@ -2331,6 +2252,11 @@ class CrewConsole:
     #: that trigger. Built in `body.py` beside `rule_runner`; `None` when
     #: no rule engine is wired.
     trigger_rule_runner: Callable[[str, str], tuple[list[str], bool]] | None = field(
+        default=None, repr=False
+    )
+    # Present only during synchronous speech dispatch. Trigger actions use
+    # their own simulation clock and have no speech correlation ID.
+    rule_speech_context: tuple[float, str | None] | None = field(
         default=None, repr=False
     )
     #: The rule ids currently dispatchable -- loaded cleanly from
@@ -3914,40 +3840,29 @@ class CrewConsole:
         # `mark.here()`'s closure is the one reader (`ptt_release_wall`'s
         # own field docstring).
         self.ptt_release_wall = ptt_release_wall
-        if token == "silence":
-            # Checked *before* the general `self.silenced = False` reset
-            # below, and dispatched before it -- `_handle_silence` is the
-            # one place that needs to see whether silence was already in
-            # effect (its own no-op-when-already-silent rule).
-            self._handle_silence(now_sim)
-            return []
-        # Any other recognised command ends silence -- including a token
-        # this method has no dispatch behaviour for (the `else` branch
-        # below): the player still issued *something* command-shaped,
-        # which is the distinction that matters here, not whether this
-        # class happens to act on it.
-        self.silenced = False
+        # A repeated silence command must see the previous silence state.
+        if token != "silence":
+            self.silenced = False
         # a newer scan/target/engage (or a
         # cancel) supersedes a scan-first "target boresight" still
         # waiting for something to appear in the box. A boresight
         # select re-arms it in its own handler, after this. Ahead of
         # the on-ground gate below so even a refused look command
         # supersedes.
-        if (
-            token in _RELATIVE_SCAN_TOKENS
-            or token in _BEARING_SCAN_TOKENS
-            or token in _CLOCK_SCAN_TOKENS
-            or token
-            in {
-                "scan_bearing_deg",
-                "scan_boresight",
-                "select_target",
-                "engage",
-                "cancel_scan",
-                "cancel_task",
-                "point",
-            }
-        ):
+        # A typed scan without a bearing asks for clarification in Lua
+        # before invoking the scan action. Apply its look gates here.
+        incomplete_scan = (
+            token == "scan_bearing_deg"
+            and token in self.enabled_rule_ids
+            and not isinstance((slots or {}).get("bearing_degrees"), int)
+        )
+        if incomplete_scan or token in {
+            "select_target",
+            "engage",
+            "cancel_scan",
+            "cancel_task",
+            "point",
+        }:
             self._pending_boresight_target = None
         # A look command on the ground is heard and understood -- it
         # already ended silence, above, like any other command -- but not
@@ -3956,7 +3871,7 @@ class CrewConsole:
         # that can never be fulfilled. This is the "unable", not "say
         # again", half of that distinction: the command was heard fine, it
         # just cannot be done right now.
-        if self.on_ground and token in _LOOK_COMMAND_TOKENS:
+        if self.on_ground and (incomplete_scan or token in _LOOK_COMMAND_TOKENS):
             lines = [render_unable("ON_GROUND").text]
             self._print(lines, now_sim, correlation_id=correlation_id)
             return lines
@@ -3968,14 +3883,31 @@ class CrewConsole:
         # `body.py` only applies this if `point_request_transition` is not
         # `None`, and clearing an already-`None` `bounded_look` costs
         # nothing.
-        if token in _POINT_LOOK_SUPERSEDING_TOKENS:
+        if incomplete_scan or token in _POINT_LOOK_SUPERSEDING_TOKENS:
             self.point_request_transition = "clear"
             # A look still waiting for the sight is superseded too --
             # otherwise it would start after "cancel scan".
             self.pending_point_request = None
-        bearing_degrees = slots.get("bearing_degrees") if slots is not None else None
-        if not isinstance(bearing_degrees, int):
-            bearing_degrees = None
+        # Typed commands and brain replies still carry the directional IDs.
+        if token in _CLOCK_REPORT_TOKENS:
+            slots = {"clock": _CLOCK_REPORT_TOKENS[token]}
+            token = "report"
+        elif token in _BEARING_REPORT_TOKENS:
+            slots = {"sector": _SECTOR_SCAN_LABELS[_BEARING_REPORT_TOKENS[token]]}
+            token = "report"
+        elif token == "report" and slots:
+            # Drop malformed JSON filters before crossing the strictly typed
+            # action boundary. The query widens just as for an unknown word.
+            slots = {
+                name: value
+                for name, value in slots.items()
+                if (
+                    name == "clock"
+                    and type(value) is int
+                    and value in _CLOCK_REPORT_LABELS
+                )
+                or (name != "clock" and isinstance(value, str))
+            }
         # Set `True` only for a flight-category rule's own readback while
         # flying (the `elif token in self.enabled_rule_ids` branch below);
         # every other dispatch keeps the default `bypass_gate=False`.
@@ -3985,36 +3917,7 @@ class CrewConsole:
         # `elif token in self.enabled_rule_ids` branch below) -- wait for
         # Lua.
         deferred_flight_readback = False
-        if token in _RELATIVE_SCAN_TOKENS:
-            relative_sector = _RELATIVE_SCAN_TOKENS[token]
-            lines = self._handle_scan(
-                now_sim,
-                relative_sector=relative_sector,
-                sector_label=_RELATIVE_SCAN_LABELS[relative_sector],
-            )
-        elif token in _BEARING_SCAN_TOKENS:
-            sector = _BEARING_SCAN_TOKENS[token]
-            lines = self._handle_scan(
-                now_sim, sector=sector, sector_label=_SECTOR_SCAN_LABELS[sector]
-            )
-        elif token == "scan_bearing_deg":
-            if bearing_degrees is None:
-                lines = ["say again -- no bearing heard"]
-            else:
-                sector = _nearest_sector(bearing_degrees)
-                lines = self._handle_scan(
-                    now_sim, sector=sector, sector_label=_SECTOR_SCAN_LABELS[sector]
-                )
-        elif token in _CLOCK_SCAN_TOKENS:
-            clock = _CLOCK_SCAN_TOKENS[token]
-            lines = self._handle_scan(
-                now_sim,
-                relative_clock_hour=clock,
-                sector_label=f"{_CLOCK_REPORT_LABELS[clock]} o'clock",
-            )
-        elif token == "scan_boresight":
-            lines = self._handle_scan_boresight(now_sim)
-        elif token == "watch_nearest":
+        if token == "watch_nearest":
             lines = self._handle_watch_nearest(now_sim, correlation_id=correlation_id)
         elif token == "watch_nearest_air_defence":
             lines = self._handle_watch_nearest(
@@ -4042,14 +3945,6 @@ class CrewConsole:
             lines = self._handle_point(now_sim, slots, correlation_id=correlation_id)
         elif token == "where_is_it":
             lines = self._handle_where_is_it(slots)
-        elif token == "observ_on":
-            lines = self._handle_observ_on()
-        elif token == "observ_off":
-            lines = self._handle_observ_off()
-        elif token == "weapons_armed":
-            lines = self._handle_weapons_armed()
-        elif token == "weapons_safe":
-            lines = self._handle_weapons_safe()
         elif token == "cancel_task":
             lines = self._handle_cancel_task()
         elif token == "cancel_scan":
@@ -4057,51 +3952,18 @@ class CrewConsole:
             lines = self._handle_cancel_task(kinds=("scan_area", "scan_point"))
         elif token == "cancel_watch":
             lines = self._handle_cancel_task(kinds=("watch_contact",))
-        elif token == "stop_talking":
-            # No readback, no `_print` call at all -- `stop_talking` is a
-            # stated exception to every other token's "dispatch, then
-            # readback" shape (see `_handle_stop_talking`'s own docstring).
-            self._handle_stop_talking()
-            return []
-        elif token == "report_all":
-            lines = self._handle_report(now_sim, correlation_id=correlation_id)
-        elif token in _CLOCK_REPORT_TOKENS:
-            lines = self._handle_report(
-                now_sim,
-                clock=_CLOCK_REPORT_TOKENS[token],
-                correlation_id=correlation_id,
-            )
-        elif token in _BEARING_REPORT_TOKENS:
-            lines = self._handle_report(
-                now_sim,
-                sector=_BEARING_REPORT_TOKENS[token],
-                correlation_id=correlation_id,
-            )
-        elif token == "report_bearing_deg":
-            if bearing_degrees is None:
-                lines = ["say again -- no bearing heard"]
-            else:
-                lines = self._handle_report(
-                    now_sim,
-                    sector=_nearest_sector(bearing_degrees),
-                    correlation_id=correlation_id,
-                )
-        elif token == "report":
-            lines = self._handle_slotted_report(
-                now_sim, slots, correlation_id=correlation_id
-            )
-        elif token == "radio_check":
-            lines = self._handle_radio_check()
         elif token == "launch":
             lines = self._handle_launch()
-        elif token == "greeting":
-            lines = self._handle_greeting(slots)
         elif token in self.enabled_rule_ids:
             # Checked last, after every static token, so a rule id can
             # never shadow one of this table's own branches (ported rules
             # keep the static token's exact name, so this never fires for
             # them; only a rule-only id ever reaches here).
-            lines = self._handle_rule(token, slots, now_sim)
+            self.rule_speech_context = (now_sim, correlation_id)
+            try:
+                lines = self._handle_rule(token, slots, now_sim)
+            finally:
+                self.rule_speech_context = None
             # A flight-category rule's own readback may cut off an
             # in-flight routine callout (`CalloutScheduler.note_urgent`,
             # `_print`'s `bypass_gate` path): steering by voice is the one
@@ -4148,7 +4010,9 @@ class CrewConsole:
         else:
             logger.warning("no dispatch behaviour for command token %r", token)
             return []
-        if not deferred_flight_readback:
+        if not deferred_flight_readback and (
+            lines or token not in {"silence", "stop_talking"}
+        ):
             # Scoped to this one call site: nothing else can run between a
             # handler creating a fresh `PendingConfirmation` (the OBSERV-off
             # confirm flow, via `_handle_point`) and this same tail call
@@ -5728,8 +5592,7 @@ class CrewConsole:
         loop) consumes, the same shape `_handle_engage`/`_handle_disengage`
         use for a runner-level effect, except here the signal gates the
         *entire* readback, not a side effect alongside an immediate one.
-        Always `[]` -- one of `NO_RETURN_VALUE_COMMAND_TOKENS`' two
-        documented exceptions.
+        Always returns `[]`, as documented by `NO_RETURN_VALUE_COMMAND_TOKENS`.
 
         `slots` is carried alongside the flag, not just the flag alone --
         `command_matcher._parse_where_is_it_slots`' explicit-"target"-anchor
@@ -5743,7 +5606,7 @@ class CrewConsole:
         self.where_is_it_slots = slots
         return []
 
-    def _handle_observ_on(self) -> list[str]:
+    def _handle_observ_on(self) -> dict[str, object]:
         """ "Observ on" -- OBSERV on only on pilot command (user's rule).
         Leaves `observ_transition` for the poll loop (`body.py`, which owns
         `OpticState.home_phase`) rather than mutating state this class
@@ -5759,7 +5622,7 @@ class CrewConsole:
         accepted and silently never engaging -- the command is the moment
         to gate it, not a new branch inside `decide()`.
 
-        **Returns `[]` on acceptance** -- "Observ on." is the `observ-on`
+        **Returns success on acceptance** -- "Observ on." is the `observ-on`
         sequence file's own `petrovich-says` cell, spoken by
         `belief.effector_engine.advance` when its row completes, drained by
         `body.py`'s `CrewConsole.drain_effector_speech` call, not this
@@ -5769,19 +5632,19 @@ class CrewConsole:
         checked before the readiness gate above, same bare "Unable." every
         other 9K113-family command answers from the pilot seat."""
         if self.current_crew_state().seat != "copilot":
-            return [render_unable("PILOT_SEAT").text]
+            return {"ok": False, "reason": "PILOT_SEAT"}
         if not self.sight_ready:
-            return [render_unable("GUIDANCE_NOT_READY").text]
+            return {"ok": False, "reason": "GUIDANCE_NOT_READY"}
         self.observ_transition = "on"
-        return []
+        return {"ok": True}
 
-    def _handle_observ_off(self) -> list[str]:
+    def _handle_observ_off(self) -> dict[str, object]:
         """ "Observ off" -- the pilot's own command to end OBSERV, and also
         what a violent manoeuvre does automatically
         (`belief.optic_policy._force_observ_off`) -- this handler is the
         pilot-commanded path only; the manoeuvre path never calls it. **No
         readiness gate** (OBSERV OFF needs no gating and no sequence).
-        **Returns `[]`**, same shape as `_handle_observ_on` -- "Observ
+        **Returns success**, same shape as `_handle_observ_on` -- "Observ
         off." is the `observ-off` sequence file's own `petrovich-says`
         cell.
 
@@ -5789,14 +5652,14 @@ class CrewConsole:
         copilot seat, so OBSERV is under the player's own hand -- no
         stuck-on carve-out is needed."""
         if self.current_crew_state().seat != "copilot":
-            return [render_unable("PILOT_SEAT").text]
+            return {"ok": False, "reason": "PILOT_SEAT"}
         self.observ_transition = "off"
         # The pilot's own "observ off" drops a look still waiting for the
         # sight, silently.
         self.pending_point_request = None
-        return []
+        return {"ok": True}
 
-    def _handle_weapons_armed(self) -> list[str]:
+    def _handle_weapons_armed(self) -> dict[str, object]:
         """ "weapons armed" -- leaves `weapon_safety_transition` for the
         poll loop (`body.py`, which owns the real cockpit write), the same
         one-shot-signal shape `observ_transition` has. Converges on the
@@ -5804,22 +5667,22 @@ class CrewConsole:
         already armed is a harmless re-write, never a conflicting state
         (and therefore "weapons armed" is spoken on that path too: the
         engine does not care which caller fired the trigger). **Returns
-        `[]`** -- "Weapons armed." is the `weapons-arm` sequence file's own
+        success** -- "Weapons armed." is the `weapons-arm` sequence file's own
         `petrovich-says` cell, not a fixed string returned here.
         **Deliberately "weapons armed", never "weapons on"** (user's rule:
         "weapons armed/safe")."""
         self.weapon_safety_transition = "armed"
-        return []
+        return {"ok": True}
 
-    def _handle_weapons_safe(self) -> list[str]:
+    def _handle_weapons_safe(self) -> dict[str, object]:
         """ "weapons safe" -- the pilot's own command to safe the weapons
         safety bar (user's rule: set SAFE on pilot command). Nothing arms or
         safes itself on a timer or on egress -- this handler is the only
         path that sets `weapon_safety_transition = "safe"`. **Returns
-        `[]`**, same shape as `_handle_weapons_armed` -- "Weapons safe." is
+        success**, same shape as `_handle_weapons_armed` -- "Weapons safe." is
         the `weapons-safe` sequence file's own `petrovich-says` cell."""
         self.weapon_safety_transition = "safe"
-        return []
+        return {"ok": True}
 
     @staticmethod
     def _digit_readback(value: int) -> str:
@@ -7076,6 +6939,70 @@ class CrewConsole:
         self._confirmation_expired_sim = None
         return [render_confirm_request("need observ").text]
 
+    def scan_relative(self, direction: str, now_sim: float) -> dict[str, object]:
+        """Start a sector scan from speech or a trigger, without speaking."""
+        if direction not in _RELATIVE_SCAN_LABELS:
+            raise ValueError("invalid scan direction")
+        return self._rule_scan(now_sim, relative=direction)
+
+    def scan_sector(self, word: str, now_sim: float) -> dict[str, object]:
+        if word not in _SECTOR_FOR_WORD:
+            raise ValueError("invalid compass direction")
+        return self._rule_scan(now_sim, sector=_SECTOR_FOR_WORD[word])
+
+    def scan_bearing(self, degrees: int, now_sim: float) -> dict[str, object]:
+        return self._rule_scan(now_sim, sector=_nearest_sector(degrees))
+
+    def _rule_scan(
+        self,
+        now_sim: float,
+        *,
+        relative: RelativeSector | None = None,
+        sector: Sector | None = None,
+        clock: int | None = None,
+        boresight: bool = False,
+    ) -> dict[str, object]:
+        if clock is not None and clock not in _CLOCK_REPORT_LABELS:
+            raise ValueError("invalid scan clock")
+        self._pending_boresight_target = None
+        if self.on_ground:
+            return {"ok": False, "reason": "ON_GROUND"}
+        self.point_request_transition = "clear"
+        self.pending_point_request = None
+        if self.enrichment is None:
+            return {"ok": False, "reason": "NO_WORLD_MODEL"}
+        if self.tasks is None:
+            return {"ok": False, "reason": "NO_TASK_STORE"}
+        label = _SECTOR_SCAN_LABELS[sector] if sector is not None else ""
+        self._handle_scan(
+            now_sim,
+            sector=sector,
+            relative_sector=relative,
+            relative_clock_hour=clock,
+            reason=BORESIGHT_SCAN_REASON if boresight else _SCAN_COMMAND_REASON,
+            sector_label=label,
+            readback_text="",
+        )
+        return {"ok": True, "direction": label}
+
+    def report_contacts(
+        self, now_sim: float, slots: dict[str, int | str]
+    ) -> dict[str, object]:
+        correlation_id = (
+            self.rule_speech_context[1] if self.rule_speech_context else None
+        )
+        degrees = slots.get("bearing_degrees")
+        if isinstance(degrees, int):
+            lines = self._handle_report(
+                now_sim, sector=_nearest_sector(degrees), correlation_id=correlation_id
+            )
+        else:
+            lines = self._handle_slotted_report(
+                now_sim, slots, correlation_id=correlation_id
+            )
+        # One summary utterance, or none when the scheduler deferred it.
+        return {"ok": True, "text": lines[0] if lines else None}
+
     def scan_point(
         self, point: GeoPosition, radius_m: float, now_sim: float
     ) -> dict[str, object]:
@@ -7461,33 +7388,6 @@ class CrewConsole:
         threading.Thread(target=press, name="launch-press", daemon=True).start()
         return ["Launching."]
 
-    def _handle_radio_check(self) -> list[str]:
-        """Answers "radio check" with "Loud and clear." Reads nothing, touches no
-        belief: this is a liveness check ("intercom is on, Petrobrain is
-        up"), not a query, so it has no on-the-ground or no-belief failure
-        mode -- it always answers the same fixed line (unless
-        `handle_command`'s own refusal/on-ground checks, which run before
-        any token-specific dispatch, already returned first)."""
-        return [render_radio_check().text]
-
-    def _handle_greeting(self, slots: dict[str, int | str] | None) -> list[str]:
-        """Answers "good morning/day/evening/night Petrovich" with "Good
-        morning/day/evening/night, commander.", echoing the pilot's own
-        word rather than reading the sim clock (user's rule). The word is
-        carried as `slots["time_of_day"]` by whichever surface recognised
-        the phrase (`handle_line`'s own literal match for typed crew-text;
-        audio-adapter's `command_matcher` for voice) -- this method only
-        renders it. A missing or unrecognised value is the harness/caller's
-        bug, not the pilot's mistake, but the graceful-degradation posture
-        every other slot-reading branch in this class takes
-        (`scan_bearing_deg`'s missing-bearing case, directly above) is to
-        degrade rather than raise, so this does too."""
-        time_of_day = slots.get("time_of_day") if slots is not None else None
-        if time_of_day not in _GREETING_TIMES_OF_DAY:
-            return ["say again -- no greeting heard"]
-        assert isinstance(time_of_day, str)
-        return [render_greeting(time_of_day).text]
-
     def _handle_report(
         self,
         now_sim: float,
@@ -7501,7 +7401,7 @@ class CrewConsole:
     ) -> list[str]:
         """`report_all`/`report_clock_<p>`/`report_bearing_<compass>`/
         `report_bearing_deg` (the last reduced to `sector` by
-        `handle_command` before this is ever called), and the slotted
+        `report_contacts` before this is ever called), and the slotted
         `report|describe [<what>] [<where>] [<how far>]` query via
         `_handle_slotted_report` -- **a read of current belief and nothing
         else.** No `AttentionArea`, no `PendingIntent`, no gaze change, no
@@ -8061,8 +7961,7 @@ class CrewConsole:
         `self._print(lines, now_sim)` tail call -- the acknowledgement
         has already gone out, from here, before `self.silenced` flips.
         `stop_talking` is this class's only other token with that
-        shape, for an unrelated reason (see its own docstring); the two
-        are tracked together as `NO_RETURN_VALUE_COMMAND_TOKENS`.
+        shape, for an unrelated reason (see its own docstring).
 
         **Does not touch `speech_client.stop()`.** `silence` and
         `stop_talking` answer different questions -- "stop talking right
@@ -8180,7 +8079,7 @@ class CrewConsole:
                     lines = self.handle_command(
                         "observ_on", now_sim, correlation_id=correlation_id
                     )
-                    if self.sight_ready:
+                    if self.observ_transition == "on":
                         # `_handle_observ_on` (via `handle_command` above)
                         # did not itself refuse (`GUIDANCE_NOT_READY`) --
                         # queue the deferred look to start once the phase

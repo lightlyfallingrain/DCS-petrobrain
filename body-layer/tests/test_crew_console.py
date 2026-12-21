@@ -16,9 +16,11 @@ import sqlite3
 import threading
 import time
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Self, cast
 
 import pytest
+from shipped_rules import install_rules
 
 from aircraft_client import AircraftLayerError
 from belief import enrichment as enrichment_module
@@ -30,7 +32,6 @@ from belief.brain_client import BrainLayerClient
 from belief.classification import AIR_DEFENSE_OP_CLASSES, PRESENCE_CLASS
 from belief.contacts import Contact, ContactStore
 from belief.crew_console import (
-    _GREETING_TIMES_OF_DAY,
     _MAX_PENDING_POSITIONAL_REPLIES,
     _NOTHING_TO_STOP,
     ALTIMETER_QNH_NO_RESPONSE_LINE,
@@ -634,6 +635,7 @@ def test_drain_brain_confirm_sets_pending_confirmation() -> None:
     store = ContactStore()
     brain_client = _CapturingBrainClient()
     console = CrewConsole(store=store, brain_client=brain_client)
+    install_rules(console)
 
     console.handle_line("Petrovich, scan somethinggarbled", now_sim=0.0)
     assert len(brain_client.payloads) == 1
@@ -1128,6 +1130,7 @@ def test_speech_push_failure_reports_through_the_shared_reporter_and_recovers(
     with caplog.at_level(logging.INFO, logger="body"):
         console.drain_events(now_sim=0.0)  # the failing push
         speech_client._fail_on = frozenset()  # adapter recovers
+        install_rules(console)
         console.handle_line("radio check", now_sim=0.0)  # any later push
 
     messages = [r.getMessage() for r in caplog.records if r.name == "body"]
@@ -1151,6 +1154,7 @@ def test_handle_command_unrecognized_token_returns_empty_list() -> None:
 
 def test_stop_talking_speaks_nothing() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     lines = console.handle_command("stop_talking", now_sim=0.0)
     assert lines == []
 
@@ -1162,6 +1166,7 @@ def test_stop_talking_calls_speech_client_stop_not_push_speech() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     lines = console.handle_command("stop_talking", now_sim=0.0)
 
     assert lines == []
@@ -1176,6 +1181,7 @@ def test_stop_talking_interrupt_failure_does_not_raise() -> None:
     speech_client = FakeSpeechClient(fail_on=frozenset({"Copy."}))
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     lines = console.handle_command("stop_talking", now_sim=0.0)
 
     assert lines == []
@@ -1193,6 +1199,7 @@ def test_stop_talking_routes_through_speech_worker_interrupt_when_configured() -
         speech_worker=speech_worker,  # type: ignore[arg-type]
     )
 
+    install_rules(console)
     lines = console.handle_command("stop_talking", now_sim=0.0)
 
     assert lines == []
@@ -1217,6 +1224,7 @@ def test_print_enqueues_to_speech_worker_instead_of_pushing_directly() -> None:
         speech_worker=speech_worker,  # type: ignore[arg-type]
     )
 
+    install_rules(console)
     console.handle_line("radio check", now_sim=0.0)
 
     assert speech_client.pushed == []
@@ -1238,6 +1246,7 @@ def test_print_with_worker_does_not_call_speech_log_sink_synchronously() -> None
         speech_log_sink=lambda *args: logged.append(args),
     )
 
+    install_rules(console)
     console.handle_line("radio check", now_sim=0.0)
 
     assert len(speech_worker.enqueued) == 1
@@ -1376,6 +1385,7 @@ def test_silence_speaks_one_word_acknowledgement_then_goes_quiet() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     lines = console.handle_command("silence", now_sim=0.0)
 
     # Nothing comes back through handle_command's own return value (same
@@ -1392,6 +1402,7 @@ def test_silence_does_not_call_speech_client_stop() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
 
     assert speech_client.stop_calls == 0
@@ -1404,6 +1415,7 @@ def test_silence_suppresses_a_drained_callout_that_would_otherwise_be_spoken() -
         store=store,
         speech_client=speech_client,  # type: ignore[arg-type]
     )
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     speech_client.pushed.clear()
 
@@ -1430,6 +1442,7 @@ def test_silence_suppresses_an_injected_urgent_call_too() -> None:
     a Shilka opens up and says nothing) and chose absolute anyway."""
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     speech_client.pushed.clear()
 
@@ -1451,6 +1464,7 @@ def test_silence_twice_is_a_no_op_not_a_toggle() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     first = console.handle_command("silence", now_sim=0.0)
     second = console.handle_command("silence", now_sim=1.0)
 
@@ -1464,6 +1478,7 @@ def test_silence_twice_is_a_no_op_not_a_toggle() -> None:
 def test_a_subsequent_command_ends_silence_and_is_itself_heard() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     speech_client.pushed.clear()
 
@@ -1478,6 +1493,7 @@ def test_silence_ends_and_the_next_drained_callout_is_heard() -> None:
     store = ContactStore()
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=store, speech_client=speech_client)  # type: ignore[arg-type]
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     console.handle_command("watch_nearest", now_sim=1.0)  # any command ends it
     speech_client.pushed.clear()
@@ -1499,6 +1515,7 @@ def test_unrecognised_free_text_does_not_end_silence() -> None:
     picked up while silenced) must not break silence -- only a real
     command does."""
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
 
     console.handle_line("should we go north of the ridge?", now_sim=1.0)
@@ -1518,6 +1535,7 @@ def test_recognised_free_text_command_ends_silence() -> None:
     store.tick(now_sim=0.0)
     contact_id = store.contacts[0].id
     console = CrewConsole(store=store)
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
 
     console.handle_line(f"watch {contact_id}", now_sim=1.0)
@@ -1533,6 +1551,7 @@ def test_recognised_free_text_command_ends_silence() -> None:
 def test_radio_check_token_answers_loud_and_clear() -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_command("radio_check", now_sim=0.0) == ["Loud and clear."]
 
 
@@ -1540,11 +1559,13 @@ def test_radio_check_works_on_the_ground() -> None:
     console = CrewConsole(store=ContactStore())
     console.on_ground = True
 
+    install_rules(console)
     assert console.handle_command("radio_check", now_sim=0.0) == ["Loud and clear."]
 
 
 def test_radio_check_ends_an_explicit_silence() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
 
     console.handle_command("radio_check", now_sim=1.0)
@@ -1558,6 +1579,7 @@ def test_radio_check_in_refusal_mode_gets_the_refusal_line() -> None:
     console = CrewConsole(store=ContactStore())
     console.refused = True
 
+    install_rules(console)
     assert console.handle_command("radio_check", now_sim=0.0) == [
         WORLD_MODEL_NOT_LOADED_REFUSAL
     ]
@@ -1577,24 +1599,16 @@ def test_greeting_token_echoes_the_pilots_own_word(
 ) -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_command(
         "greeting", now_sim=0.0, slots={"time_of_day": time_of_day}
     ) == [expected]
 
 
-def test_greeting_times_of_day_are_exactly_the_four_greetings() -> None:
-    """This side of the `_GREETING_TIMES_OF_DAY` <-> audio-adapter's own
-    `vocabulary.TIME_OF_DAY_WORDS` hand-synced mirror --
-    `test_time_of_day_words_are_exactly_the_four_greetings` in
-    `audio-adapter/tests/test_vocabulary.py` asserts the same membership
-    against its own set; a drift then fails a test on whichever side
-    changed, rather than during a sortie."""
-    assert _GREETING_TIMES_OF_DAY == frozenset({"morning", "day", "evening", "night"})
-
-
 def test_greeting_with_missing_slot_degrades_to_say_again() -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_command("greeting", now_sim=0.0) == [
         "say again -- no greeting heard"
     ]
@@ -1603,6 +1617,7 @@ def test_greeting_with_missing_slot_degrades_to_say_again() -> None:
 def test_typed_radio_check_dispatches_through_handle_line() -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_line("radio check", now_sim=0.0) == ["Loud and clear."]
 
 
@@ -1619,6 +1634,7 @@ def test_typed_greeting_dispatches_through_handle_line(
 ) -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_line(phrase, now_sim=0.0) == [expected]
 
 
@@ -1628,6 +1644,7 @@ def test_typed_radio_check_in_refusal_mode_gets_the_refusal_line() -> None:
     console = CrewConsole(store=ContactStore())
     console.refused = True
 
+    install_rules(console)
     assert console.handle_line("radio check", now_sim=0.0) == [
         WORLD_MODEL_NOT_LOADED_REFUSAL
     ]
@@ -1700,6 +1717,7 @@ def test_refused_does_not_end_silence_or_increment_commands_handled() -> None:
     and does set `silenced`; the refused call that follows must change
     neither."""
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     commands_handled_before_refusal = console.commands_handled
     console.refused = True
@@ -1847,13 +1865,63 @@ def test_look_command_airborne_dispatches_normally() -> None:
     ]
 
 
+def test_trigger_can_scan_without_speaking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rules.actions import ACTION_NAMESPACES, ActionContext
+    from rules.engine import RuleSet, run_trigger_handlers
+    from rules.sandbox import RuleSandbox
+
+    (tmp_path / "custom.lua").write_text(
+        'when.trigger("seat-pilot", "any", function() scan.relative("right") end)'
+    )
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(), tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+    sandbox = RuleSandbox()
+    ctx = ActionContext(console=console, now_sim=lambda: 4.0)
+    rules = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
+    outcome = run_trigger_handlers(rules, "seat-pilot", "copilot", sandbox)
+    assert not outcome.error and not outcome.lines
+    assert tasks.tasks[0].area.relative_sector == "right"
+
+
+def test_invalid_relative_direction_has_no_effect() -> None:
+    console = CrewConsole(store=ContactStore())
+    with pytest.raises(ValueError):
+        console.scan_relative("up", 0.0)
+    assert console.point_request_transition is None
+
+
 def test_scan_command_on_ground_answers_unable() -> None:
     console = CrewConsole(store=ContactStore())
-    console.on_ground = True
+    install_rules(console)
+    from belief.boresight import PendingBoresightTarget
 
+    console.on_ground = True
+    console._pending_boresight_target = PendingBoresightTarget(0.0, 3.0)
     assert console.handle_command("scan_ahead", now_sim=0.0) == [
         "Unable, on the ground."
     ]
+    assert console._pending_boresight_target is None
+    assert console.point_request_transition is None
+
+
+@pytest.mark.parametrize("ground", [False, True])
+def test_missing_scan_bearing_supersedes_before_asking_again(ground: bool) -> None:
+    from belief.boresight import PendingBoresightTarget
+
+    console = CrewConsole(store=ContactStore())
+    install_rules(console)
+    console.on_ground = ground
+    console._pending_boresight_target = PendingBoresightTarget(0.0, 3.0)
+    assert console.handle_command("scan_bearing_deg", now_sim=1.0) == [
+        "Unable, on the ground." if ground else "say again -- no bearing heard"
+    ]
+    assert console._pending_boresight_target is None
+    assert console.point_request_transition == (None if ground else "clear")
 
 
 def test_follow_on_ground_answers_unable() -> None:
@@ -1889,6 +1957,7 @@ def test_non_look_command_on_ground_dispatches_normally() -> None:
     console.on_ground = True
     console.sight_ready = True
 
+    install_rules(console)
     assert console.handle_command("observ_on", now_sim=0.0) == []
 
 
@@ -2172,6 +2241,7 @@ def test_a_unit_that_joins_the_group_later_is_not_retroactively_watched(
 
 def test_scan_ahead_without_enrichment_reports_not_configured() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.on_ground = False
     assert console.handle_command("scan_ahead", now_sim=0.0) == [
         "no world-model connection configured"
@@ -2184,6 +2254,7 @@ def test_scan_ahead_without_tasks_reports_not_configured(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     assert console.handle_command("scan_ahead", now_sim=0.0) == [
         "no task store configured"
@@ -2207,6 +2278,7 @@ def test_scan_ahead_registers_a_task_and_fires_no_dcs_effector(
         enrichment=_enrichment_context(monkeypatch),
         aircraft_client=client,  # type: ignore[arg-type]
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_ahead", now_sim=0.0)
@@ -2230,6 +2302,7 @@ def test_scan_bearing_n_registers_a_task_with_the_absolute_sector(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_bearing_n", now_sim=0.0)
@@ -2251,6 +2324,7 @@ def test_scan_clock_1_registers_a_task_with_the_relative_clock_hour(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_clock_1", now_sim=0.0)
@@ -2275,6 +2349,7 @@ def test_scan_boresight_registers_a_task_with_the_boresight_reason(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_boresight", now_sim=0.0)
@@ -2300,6 +2375,7 @@ def test_scan_boresight_on_the_ground_is_refused(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = True
 
     assert console.handle_command("scan_boresight", now_sim=0.0) == [
@@ -2635,6 +2711,7 @@ def test_scan_never_calls_the_aircraft_layer_even_if_it_would_fail() -> None:
         ),
         aircraft_client=client,  # type: ignore[arg-type]
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_full", now_sim=0.0)
@@ -2657,6 +2734,7 @@ def test_scan_then_cancel_task_actually_cancels_it() -> None:
             conn=_FAKE_CONN, theatre="Syria", ownship=_ownship(x=0.0, z=0.0)
         ),
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -2688,6 +2766,7 @@ def test_cancel_task_reaches_an_already_succeeded_scan() -> None:
             conn=_FAKE_CONN, theatre="Syria", ownship=_ownship(x=0.0, z=0.0)
         ),
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -2958,6 +3037,7 @@ def test_cancel_task_names_a_bearing_scan_by_its_compass_word() -> None:
             conn=_FAKE_CONN, theatre="Syria", ownship=_ownship(x=0.0, z=0.0)
         ),
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_bearing_se", now_sim=0.0)
@@ -2979,6 +3059,7 @@ def test_cancel_task_names_a_clock_hour_scan_by_its_number_word() -> None:
             conn=_FAKE_CONN, theatre="Syria", ownship=_ownship(x=0.0, z=0.0)
         ),
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_clock_1", now_sim=0.0)
@@ -3093,6 +3174,7 @@ def test_scan_and_watch_coexist_and_cancel_task_stops_both(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -3135,6 +3217,7 @@ def test_cancel_task_cancels_superseded_tasks_too_so_none_resurrect(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -3305,6 +3388,7 @@ def test_handle_transcript_acts_above_act_floor(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_transcript(
@@ -3330,6 +3414,7 @@ def test_handle_transcript_confirm_band_asks_and_holds_pending(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
 
     lines = console.handle_transcript(
@@ -3410,6 +3495,7 @@ def test_handle_transcript_confirm_then_affirm_commits(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -3447,6 +3533,7 @@ def test_handle_transcript_confirm_then_negative_discards_silently(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
         "scan ahead",
@@ -3484,6 +3571,7 @@ def test_handle_transcript_confirm_then_unrelated_answer_discards_and_processes_
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -3521,6 +3609,7 @@ def test_handle_transcript_confirm_expires_after_window(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
         "scan ahead",
@@ -3567,6 +3656,7 @@ def test_handle_transcript_late_answer_beyond_the_grace_falls_through(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
         "scan ahead",
@@ -3605,6 +3695,7 @@ def test_handle_transcript_grace_window_does_not_swallow_a_real_utterance(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -3646,6 +3737,7 @@ def test_handle_transcript_confirm_commits_on_the_questions_own_word(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     asked = console.handle_transcript(
@@ -3681,6 +3773,7 @@ def test_handle_transcript_cancel_task_needs_the_higher_floor(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     assert len(tasks.tasks) == 1
@@ -3712,6 +3805,7 @@ def test_voice_repl_harness_drives_the_same_pipeline(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_line("!voice scan_ahead 1.0 1.0 1 0 scan ahead", now_sim=0.0)
@@ -3750,6 +3844,7 @@ def test_cancel_scan_leaves_the_watch_running(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     console.handle_command("watch_nearest", now_sim=0.0)
@@ -3781,6 +3876,7 @@ def test_cancel_watch_leaves_the_scan_running(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     console.handle_command("watch_nearest", now_sim=0.0)
@@ -3825,6 +3921,7 @@ def test_every_transcript_is_logged_with_what_was_done_about_it() -> None:
     the most useful case for debugging recognition left no trace at all."""
     rows: list[dict[str, object]] = []
     console = CrewConsole(store=ContactStore(), transcript_log=rows.append)
+    install_rules(console)
 
     console.handle_transcript(
         transcript="scan left",
@@ -3871,6 +3968,7 @@ def test_a_failing_log_sink_never_costs_the_player_a_command() -> None:
         raise OSError("disk full")
 
     console = CrewConsole(store=ContactStore(), transcript_log=explode)
+    install_rules(console)
 
     lines = console.handle_transcript(
         transcript="scan left",
@@ -3917,6 +4015,7 @@ def test_dispatched_command_tokens_all_return_something(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.sight_ready = True
     for index, token in enumerate(sorted(DISPATCHED_COMMAND_TOKENS)):
         lines = console.handle_command(token, now_sim=index * 100.0)
@@ -4031,6 +4130,7 @@ def test_say_again_does_not_touch_task_or_flight_state(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     assert len(tasks.tasks) == 1
@@ -4089,6 +4189,7 @@ def test_say_again_reopens_pending_confirmation_from_band(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     lines = console.handle_transcript(
@@ -4134,6 +4235,7 @@ def test_say_again_reopens_observ_off_confirm() -> None:
     `last_message.confirm` through `handle_command`'s shared tail call,
     not `_act_on_voice_decision`'s confirm branch."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     console.on_ground = False
     console.sight_ready = True
 
@@ -4172,6 +4274,7 @@ def test_say_again_after_committed_confirm_has_no_confirm_to_reopen(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -4256,11 +4359,13 @@ def test_report_all_with_no_contacts_says_clear(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_all", now_sim=0.0) == ["Clear."]
 
 
 def test_report_all_without_enrichment_reports_not_configured() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     assert console.handle_command("report_all", now_sim=0.0) == [
         "no world-model connection configured"
     ]
@@ -4283,6 +4388,7 @@ def test_report_all_speaks_a_known_contact(monkeypatch: pytest.MonkeyPatch) -> N
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_all", now_sim=0.0)
 
@@ -4300,6 +4406,7 @@ def test_report_all_drops_a_lost_contact(monkeypatch: pytest.MonkeyPatch) -> Non
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_all", now_sim=LOST_THRESHOLD_S + 1.0)
 
@@ -4312,6 +4419,7 @@ def test_report_clock_3_with_no_contact_says_clock_position_clear(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_clock_3", now_sim=0.0) == [
         "Three o'clock, clear."
     ]
@@ -4345,6 +4453,7 @@ def test_report_clock_3_finds_the_matching_contact(
     # and `test_report_speaks_a_persisted_group_through_render_group_full_
     # disclosure`, below.
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     # OBS_E is east of ownship (3 o'clock); OBS_N is dead ahead (12 o'clock)
     # -- only the 3 o'clock contact must be named.
@@ -4364,6 +4473,7 @@ def test_report_bearing_n_with_no_contact_and_forward_heading_says_clear(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_n", now_sim=0.0) == ["North, clear."]
 
 
@@ -4377,6 +4487,7 @@ def test_report_bearing_s_with_forward_heading_cannot_see_it(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_s", now_sim=0.0) == [
         "Can't see south."
     ]
@@ -4395,6 +4506,7 @@ def test_report_bearing_s_still_reports_a_contact_believed_to_be_there(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_bearing_s", now_sim=0.0)
 
@@ -4451,6 +4563,7 @@ def test_report_bearing_s_just_inside_rear_cutoff_says_clear(
         store=ContactStore(),
         enrichment=_enrichment_context_with_heading(monkeypatch, 51.0),
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_s", now_sim=0.0) == ["South, clear."]
 
 
@@ -4465,6 +4578,7 @@ def test_report_bearing_s_just_past_rear_cutoff_cannot_see_it(
         store=ContactStore(),
         enrichment=_enrichment_context_with_heading(monkeypatch, 49.0),
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_s", now_sim=0.0) == [
         "Can't see south."
     ]
@@ -4491,6 +4605,7 @@ def test_report_bearing_s_rear_cutoff_uses_the_pilot_seats_own_mask(
         store=ContactStore(),
         enrichment=_enrichment_context_with_heading(monkeypatch, 49.0),
     )
+    install_rules(console)
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
     assert console.handle_command("report_bearing_s", now_sim=0.0) == ["South, clear."]
@@ -4507,6 +4622,7 @@ def test_report_bearing_deg_quantises_onto_the_nearest_sector(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     lines = console.handle_command(
         "report_bearing_deg", now_sim=0.0, slots={"bearing_degrees": 185}
     )
@@ -4519,6 +4635,7 @@ def test_report_bearing_deg_without_a_bearing_says_say_again(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_deg", now_sim=0.0) == [
         "say again -- no bearing heard"
     ]
@@ -4594,6 +4711,7 @@ def test_report_all_summarises_rather_than_truncating_multiple_contacts(
     # `REPORT_MAX_GROUPS` truncation alone" -- was true of the test this
     # replaced; the docstring above says what it is about now.)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_all", now_sim=0.0)
 
@@ -4647,6 +4765,7 @@ def test_report_speaks_a_persisted_group_as_one_counted_answer(
     store.tick(now_sim=0.0)
     assert len(store.groups) == 1
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_all", now_sim=0.0)
 
@@ -4729,6 +4848,7 @@ def test_report_speaks_an_already_spoken_group_in_full(
     )
 
     console = CrewConsole(store=store, enrichment=enrichment)
+    install_rules(console)
     lines = console.handle_command("report_all", now_sim=1.0)
 
     # All three contacts, after the push path has gone silent about them.
@@ -4775,6 +4895,7 @@ def test_slotted_report_with_no_slots_answers_the_whole_scene(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report", now_sim=0.0) == ["Clear."]
 
 
@@ -4800,6 +4921,7 @@ def test_slotted_report_clock_matches_the_legacy_clock_token(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     legacy = console.handle_command("report_clock_3", now_sim=0.0)
     console.scheduler.busy_until_sim = 0.0
@@ -4823,6 +4945,7 @@ def test_slotted_report_sector_matches_the_legacy_bearing_token(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
 
     assert console.handle_command("report", now_sim=0.0, slots={"sector": "north"}) == [
         "North, clear."
@@ -4848,6 +4971,7 @@ def test_slotted_report_drops_an_unrecognised_slot_value_rather_than_refusing(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     for slots in (
         {"sector": "nowhere"},
         {"clock": 6},
@@ -4862,11 +4986,13 @@ def test_slotted_report_drops_an_unrecognised_slot_value_rather_than_refusing(
 
 def test_slotted_report_is_dispatched_and_describable() -> None:
     """The two registrations a new token needs beyond its handler:
-    membership in `DISPATCHED_COMMAND_TOKENS` (which is what routes a
+    membership in `enabled_rule_ids` (which is what routes a
     confirm-band answer and a brain-layer reply to it at all), and a
     `_describe_token_for_confirm` readback that is not the raw token
     name."""
-    assert "report" in DISPATCHED_COMMAND_TOKENS
+    console = CrewConsole(store=ContactStore())
+    install_rules(console)
+    assert "report" in console.enabled_rule_ids
     assert "report" not in NO_RETURN_VALUE_COMMAND_TOKENS
     assert _describe_token_for_confirm("report") == "report"
     assert _describe_token_for_confirm("report", {"relative": "left"}) == "report left"
@@ -4902,6 +5028,7 @@ def test_scan_bearing_deg_quantises_and_registers_the_nearest_sector_task(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command(
@@ -4952,6 +5079,7 @@ def test_a_confirm_band_bearing_survives_the_affirm_round_trip(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     confirm_confidence = (ACT_FLOOR + CONFIRM_FLOOR) / 2
 
@@ -4991,6 +5119,7 @@ def test_a_reply_extends_the_callout_scheduler_occupancy(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.scheduler.busy_until_sim == 0.0
 
     console.handle_command("report_all", now_sim=10.0)
@@ -6762,6 +6891,7 @@ def test_observ_on_signals_the_poll_loop() -> None:
     completes, not by this handler."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.sight_ready = True
+    install_rules(console)
     lines = console.handle_command("observ_on", now_sim=0.0)
     assert lines == []
     assert console.observ_transition == "on"
@@ -6773,6 +6903,7 @@ def test_observ_on_refused_when_guidance_unit_not_ready() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     assert console.sight_ready is False  # the safe default
 
+    install_rules(console)
     lines = console.handle_command("observ_on", now_sim=0.0)
 
     assert lines == ["Unable, guidance unit not ready."]
@@ -6786,6 +6917,7 @@ def test_observ_off_needs_no_readiness() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     assert console.sight_ready is False
 
+    install_rules(console)
     lines = console.handle_command("observ_off", now_sim=0.0)
 
     assert lines == []
@@ -6800,6 +6932,7 @@ def test_observ_on_refused_from_the_pilot_seat() -> None:
     console.sight_ready = True
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
+    install_rules(console)
     lines = console.handle_command("observ_on", now_sim=0.0)
 
     assert lines == ["Unable."]
@@ -6812,6 +6945,7 @@ def test_observ_off_refused_from_the_pilot_seat() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
+    install_rules(console)
     lines = console.handle_command("observ_off", now_sim=0.0)
 
     assert lines == ["Unable."]
@@ -6820,6 +6954,7 @@ def test_observ_off_refused_from_the_pilot_seat() -> None:
 
 def test_observ_off_signals_the_poll_loop() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     lines = console.handle_command("observ_off", now_sim=0.0)
     assert lines == []
     assert console.observ_transition == "off"
@@ -6832,6 +6967,7 @@ def test_observ_transition_is_reset_at_the_top_of_every_dispatch() -> None:
     evaluation."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.sight_ready = True
+    install_rules(console)
     console.handle_command("observ_on", now_sim=0.0)
     assert console.observ_transition == "on"
 
@@ -6960,6 +7096,7 @@ def test_point_observ_off_asks_then_yes_queues_the_deferred_look() -> None:
     console.sight_ready = True
     assert console.sight_phase_is_sighting is False
 
+    install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     assert lines == ["Need observ, confirm?"]
     assert console._pending_confirmation is not None
@@ -6984,6 +7121,7 @@ def test_point_observ_off_asks_then_yes_queues_the_deferred_look() -> None:
 def test_point_observ_off_no_cancels_silently() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     assert console._pending_confirmation is not None
 
@@ -7010,6 +7148,7 @@ def test_point_observ_off_saying_observ_on_also_counts_as_yes() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_ready = True
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     assert console._pending_confirmation is not None
 
@@ -7033,6 +7172,7 @@ def test_point_observ_off_guidance_not_ready_drops_no_pending_request() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     assert console.sight_ready is False
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
 
     lines = console.handle_transcript(
@@ -7082,6 +7222,7 @@ def test_a_new_scan_command_supersedes_a_running_point_request() -> None:
     `point_request_transition`, applied by `body.py` to
     `OpticState.bounded_look`."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     console.on_ground = False
     console.sight_phase_is_sighting = True
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
@@ -7105,6 +7246,7 @@ def test_silence_does_not_cancel_a_running_point_request() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     started = console.point_request_transition
     assert isinstance(started, BoundedSightLook)
@@ -7710,6 +7852,7 @@ def test_slotted_report_band_boundary_is_lower_inclusive(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, band="near") == set()
@@ -7790,6 +7933,7 @@ def test_slotted_report_descriptor_can_empty_the_answer(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, descriptor="ship") == set()
@@ -7889,6 +8033,7 @@ def test_slotted_report_relative_uses_the_same_wedge_table_as_scan(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, relative="ahead") == {"OP_ARMORED"}
@@ -7927,6 +8072,7 @@ def test_every_relative_sector_is_inside_the_cockpit_mask(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     for relative in RELATIVE_SECTORS:
         # Reset between iterations: the previous relative's own readback
@@ -7973,6 +8119,7 @@ def test_slotted_report_clock_filter_spans_one_hour_either_side(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, clock=3) == {"OP_ARMORED"}
@@ -8079,6 +8226,7 @@ def test_slotted_report_does_not_filter_by_where_petrovich_is_looking(
     assert later < LOST_THRESHOLD_S, "fixture must land in 'estimated', not 'lost'"
     store.tick(now_sim=later)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, later, clock=2) == {"OP_ARMORED"}
@@ -8113,6 +8261,7 @@ def test_slotted_report_summary_does_not_leak_an_out_of_scope_group_member(
     assert len(store.groups) == 1, "fixture must reproduce the cohering group"
     assert len(store.groups[0].member_contact_ids) == 3
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command(
@@ -8149,6 +8298,7 @@ def test_slotted_report_band_label_follows_the_query_then_the_furthest(
     note."""
     store = _three_banded_contacts()
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert (
@@ -8217,6 +8367,7 @@ def test_slotted_report_freshness_window_is_growth_distance_based(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     growth_rate_mps = plausible_speed_mps("OP_ARMORED")
@@ -8801,6 +8952,7 @@ def test_report_records_every_in_scope_contact_as_one_mention_batch(
     armor_id = next(c.id for c in store.contacts if c.last_class_raw == "OP_ARMORED")
     aaa_id = next(c.id for c in store.contacts if c.last_class_raw == "OP_ZU23")
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     console.handle_command("report_all", now_sim=0.0)
 
@@ -9382,3 +9534,86 @@ def test_scan_point_stops_a_running_sight_look_and_sight_after_scan_wins() -> No
 
     console.look_at_point(point, 500.0)
     assert isinstance(console.point_request_transition, BoundedSightLook)
+
+
+def test_removed_crew_rules_have_no_static_fallback() -> None:
+    console = CrewConsole(store=ContactStore())
+    install_rules(console)
+    console.set_enabled_rule_ids(frozenset())
+    console.sight_ready = True
+    for token in (
+        "radio_check",
+        "greeting",
+        "stop_talking",
+        "silence",
+        "observ_on",
+        "observ_off",
+        "weapons_armed",
+        "weapons_safe",
+    ):
+        assert console.handle_command(token, now_sim=0.0) == [
+            "Unable, no such command."
+        ]
+        assert console.observ_transition is None
+        assert console.weapon_safety_transition is None
+        assert not console.silenced
+
+
+def test_direction_rules_are_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(), tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+    for token in (
+        "scan_bearing_e",
+        "scan_bearing_deg",
+        "scan_clock_3",
+        "scan_boresight",
+        "report",
+        "report_clock_1",
+        "report_bearing_n",
+        "report_all",
+    ):
+        assert console.handle_command(token, 2.0) == []
+    assert not tasks.tasks
+    assert console.point_request_transition is None
+
+
+def test_trigger_can_scan_and_report_a_bearing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rules.actions import ACTION_NAMESPACES, ActionContext
+    from rules.engine import RuleSet, run_trigger_handlers
+    from rules.sandbox import RuleSandbox
+
+    (tmp_path / "custom.lua").write_text(
+        'when.trigger("seat-pilot", "any", function() scan.bearing(315) say(report.bearing(0).text) end)'
+    )
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(), tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+    sandbox = RuleSandbox()
+    ctx = ActionContext(console=console, now_sim=lambda: 4.0)
+    rules = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
+    outcome = run_trigger_handlers(rules, "seat-pilot", "copilot", sandbox)
+    assert not outcome.error
+    assert outcome.lines == ["North, clear."]
+    assert tasks.tasks[0].area.sector == "NW"
+
+
+def test_rule_report_keeps_deferred_correlation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    console = CrewConsole(
+        store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
+    )
+    install_rules(console)
+    console.scheduler.busy_until_sim = 8.0
+    assert console.handle_command("report_clock_2", 7.0, correlation_id="query") == []
+    (pending,) = console._pending_positional_replies
+    assert pending.correlation_id == "query"
+    assert pending.queued_since_sim == 7.0
+    assert console.rule_speech_context is None

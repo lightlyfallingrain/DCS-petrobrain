@@ -14,6 +14,7 @@ from __future__ import annotations
 import time
 
 import pytest
+from direction_rules import DIRECTIONS
 
 import command_matcher
 from command_matcher import (
@@ -37,6 +38,7 @@ def _rule(rule_id: str, pattern: str) -> CompiledRule:
 
 
 RULES = (
+    *DIRECTIONS,
     _rule("turn_heading", "<verb:turn|fly> heading <heading_deg:heading>"),
     _rule("turn_heading_relative", "turn <direction:left|right> [<degrees:angle>]"),
     _rule("set_speed", "speed <speed_target:speed_target>"),

@@ -14,6 +14,7 @@ import sqlite3
 from dataclasses import dataclass, field
 
 import pytest
+from shipped_rules import install_rules
 
 from belief import enrichment as enrichment_module
 from belief.contacts import ContactStore
@@ -978,6 +979,7 @@ def test_r1_brain_command_signal_survives_an_unrelated_command_same_poll() -> No
     # An unrelated command dispatched later in the same poll (standing in
     # for a transcript's own `_poll_transcripts` dispatch) must not wipe
     # the signal before `body.py`'s `drain_where_is_it` ever sees it.
+    install_rules(console)
     console.handle_command("report_all", now_sim=1.0)
 
     assert console.where_is_it_requested is True
