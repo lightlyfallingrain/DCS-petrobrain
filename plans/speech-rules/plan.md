@@ -6,7 +6,7 @@ Lua chooses **what** happens on speech and triggers, including action order and 
 2. Crew, dialogue and weapons commands.
 3. Bearing, clock and boresight scans and reports.
 4. Watch, follow, targeting, identification and engagement.
-5. Audit routing and cancellation, retire remaining legacy matching and verify recognition including BL-B174 before BR-2.
+5. Retire remaining legacy matching and verify recognition including BL-B174 before BR-2. Routing and cancellation review done 2026-12-21 (`BL-17.md`); findings left as they are.
 
 - Goal: move remaining existing deterministic commands to Lua rules; code retains parsing, matching and exposed actions. Preserve existing behaviour and wording unless explicitly changed.
 - Existing rule interfaces and conventions: `body-layer/config/rules/README.md`, current code/tests. Check BL-B174 recovery per family.
