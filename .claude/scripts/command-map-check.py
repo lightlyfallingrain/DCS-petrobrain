@@ -53,7 +53,9 @@ REPO = Path(__file__).resolve().parents[2]
 VOCAB = REPO / "audio-adapter" / "src" / "vocabulary.py"
 PAGE = REPO / "docs" / "status" / "petrovich-commands.html"
 RULES_DIR = REPO / "body-layer" / "config" / "rules"
-RULE_ID_RE = re.compile(r'when\.speech\(\s*"([^"]+)"')
+# Literal ids only. An id built in Lua (`"scan_clock_" .. hour`) is not read
+# here; those commands must be covered by `TOKENS` or by a literal rule id.
+RULE_ID_RE = re.compile(r'when\.speech\(\s*"([^"]+)"\s*,')
 MANIFEST_RE = re.compile(
     r'(<script type="application/json" id="command-map-manifest">)(.*?)(</script>)',
     re.DOTALL,

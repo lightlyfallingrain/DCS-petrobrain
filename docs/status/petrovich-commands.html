@@ -39,8 +39,8 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>experiment/codex</code>, updated 2026-12-20. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
-  <p><b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”.</p>
+  <p>Every deterministic voice command on <code>experiment/codex</code>, updated 2026-12-21. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
+  <p><b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”. <span class="badge">new</span> Watch, follow, target, group, step and engage are no longer matched loosely: half-heard, the brain picks the command and his readback says which (up to 1.5 s; with the brain off, “Say again”).</p>
 </header>
 
 <div class="legend">
@@ -68,7 +68,7 @@ flowchart LR
 
 <section>
   <h2><span class="n">2</span> Shared slots</h2>
-  <p class="note">Report, select target, engage and follow reuse these lists. Where a card shows a slot, say any one word from it. <span class="badge">new</span> <b>It / that / them</b> means the contact or group Petrovich last talked about (within 60 s, even if he can no longer see it). Add a what/where to pick among what he mentioned recently — “that AAA”, “that 11 o'clock armor”; if your target matches, the target wins. Nothing to refer to: “Unable, no contact.”</p>
+  <p class="note">Report, select target, engage and follow reuse these lists. Where a card shows a slot, say any one word from it. <b>It / that / them</b> means the contact or group Petrovich last talked about (within 60 s, even if he can no longer see it). Add a what/where to pick among what he mentioned recently — “that AAA”, “that 11 o'clock armor”; if your target matches, the target wins. Nothing to refer to: “Unable, no contact.”</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   WHAT{{"what"}} --> W1["armor · truck · infantry · sam · aaa · ship · group"]
@@ -86,7 +86,7 @@ flowchart LR
   <p class="note">Points Petrovich's search; every optic works the commanded area — eyes, binoculars, and the 9K113 when OBSERV is on, its gyros have aligned and it can reach (otherwise it is not used). Clock and bearing are relative to the nose and to north respectively. “Look” is no longer a scan word — see card 7.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
-  SB(["scan boresight ⟵ new"]) --> HUD["Search the HUD field as the nose moves"]
+  SB(["scan boresight"]) --> HUD["Search the HUD field as the nose moves"]
   S(["scan"]) --> A["ahead · left · right"]
   S --> F["full · all around"]
   FS(["full scan"])
@@ -134,11 +134,11 @@ flowchart LR
 
 <section>
   <h2><span class="n">6</span> Attack run</h2>
-  <p class="note">Select a target, step the selection if he picked the wrong one, then engage. Guidance is o'clock and “come left/higher”; silence means lined up. “Where is target” repeats the guidance on demand. “Where is it” now means the last thing he talked about — usually the target during a run, since steering keeps mentioning it. “Target it” selects what he just called out. He picks the group first, then its most dangerous unit; a range (“2 km”) or a compass from a mark (“north east of mark 3”) narrows it. If the nearest group is not the most dangerous he asks “Which one? Group 1, …” — answer “group one/two/three”. A part he missed gets “Say again where / class.”</p>
+  <p class="note">Select a target, step the selection if he picked the wrong one, then engage. Guidance is o'clock and “come left/higher”; silence means lined up. “Where is target” repeats the guidance on demand. “Where is it” now means the last thing he talked about — usually the target during a run, since steering keeps mentioning it. “Target it” selects what he just called out. He picks the group first, then its most dangerous unit; a range (“2 km”) or a compass from a mark (“north east of mark 3”) narrows it. If the nearest group is not the most dangerous he asks “Which one? Group 1, …” — answer “group one/two/three”. A part he missed gets “Say again where / class.” “Step” needs a direction; on its own it is “Say again”.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
-  TB(["target boresight ⟵ new"]) --> FIND["Select in the HUD field or scan for up to 15 seconds by default"]
-  EB(["engage boresight ⟵ new"]) -.-> WP
+  TB(["target boresight"]) --> FIND["Select in the HUD field or scan for up to 15 seconds by default"]
+  EB(["engage boresight"]) -.-> WP
   EB --> NOW["Known contact in the field or immediate refusal"]
   ST(["select target / set target / target"]) --> WHAT{{"what"}}
   ST --> REF{{"it / that / them"}}
@@ -193,7 +193,7 @@ flowchart LR
   T3(["say again / repeat / repeat that"])
   T4(["cancel / cancel task"]) --> T4a["drop current task"]
   RC(["radio check"])
-  GM(["good"]) --> TOD["morning · day · evening · night"] --> PV(["petrovich"])
+  GM(["good"]) --> TOD["morning · day · evening · night"] -.-> PV(["petrovich ⟵ new: optional"])
   MK(["mark"]) --> MH["here / this position / current position"]
   MK --> MT["target"]
   MK --> MI["it / that / them"]
@@ -254,20 +254,16 @@ flowchart LR
 </section>
 </div>
 
-<footer>Source: <code>audio-adapter/src/vocabulary.py</code> (PHRASES and the slot word lists) and, for card 9, <code>body-layer/config/rules/flight.lua</code> (flying commands are Lua rules since BL-17) and, for “briefing” and “fence in / out” on card 8, <code>body-layer/config/rules/briefing.lua</code> and <code>fence.lua</code>, and for the marks, <code>marks.lua</code>. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
+<footer>Source: <code>audio-adapter/src/vocabulary.py</code> (PHRASES and the slot word lists) and, for card 9, <code>body-layer/config/rules/flight.lua</code> (flying commands are Lua rules since BL-17) and, for “briefing” and “fence in / out” on card 8, <code>body-layer/config/rules/briefing.lua</code> and <code>fence.lua</code>, and for the marks, <code>marks.lua</code>; crew talk, OBSERV and weapons in <code>crew.lua</code>, scans in <code>scans.lua</code>, reports in <code>reports.lua</code>, and watch, follow and the attack run in <code>targeting.lua</code>. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
 <script type="application/json" id="command-map-manifest">
 {
- "vocabulary_sha256": "697fec5c7495199e95d4177f2f24f402a02591cc88b44435b643946c365ec527",
+ "vocabulary_sha256": "30f7a689237932588c67a94470f9c0e401a2ca9bd2a6daaf74d6f2dc1867f2fa",
  "cards": {
   "set_identification": 5,
   "point": 7,
   "wake_petrovich": 1,
   "cancel_nevermind": 1,
   "scan_boresight": 3,
-  "scan_ahead": 3,
-  "scan_left": 3,
-  "scan_right": 3,
-  "scan_full": 3,
   "scan_bearing_n": 3,
   "scan_bearing_ne": 3,
   "scan_bearing_e": 3,
@@ -318,16 +314,8 @@ flowchart LR
   "engage": 6,
   "disengage": 6,
   "where_is_it": 6,
-  "observ_on": 7,
-  "observ_off": 7,
-  "weapons_armed": 7,
-  "weapons_safe": 7,
-  "stop_talking": 8,
   "say_again": 8,
-  "silence": 8,
   "cancel_task": 8,
-  "radio_check": 8,
-  "greeting": 8,
   "launch": 7,
   "rule:briefing": 8,
   "rule:fence_in": 8,
@@ -361,9 +349,36 @@ flowchart LR
   "rule:fly_to_mark": 9,
   "rule:fly_to_waypoint": 9,
   "rule:scan_mark": 3,
-  "rule:scan_waypoint": 3
+  "rule:scan_waypoint": 3,
+  "rule:greeting": 8,
+  "rule:observ_off": 7,
+  "rule:observ_on": 7,
+  "rule:radio_check": 8,
+  "rule:scan_ahead": 3,
+  "rule:scan_full": 3,
+  "rule:scan_left": 3,
+  "rule:scan_right": 3,
+  "rule:silence": 8,
+  "rule:stop_talking": 8,
+  "rule:weapons_armed": 7,
+  "rule:weapons_safe": 7,
+  "rule:report_all": 5,
+  "rule:report": 5,
+  "rule:report_bearing_deg": 5,
+  "rule:scan_boresight": 3,
+  "rule:scan_bearing_deg": 3,
+  "rule:watch_nearest": 4,
+  "rule:watch_nearest_air_defence": 4,
+  "rule:follow": 4,
+  "rule:select_target": 6,
+  "rule:choose_group": 6,
+  "rule:set_identification": 5,
+  "rule:drop_target": 6,
+  "rule:step": 6,
+  "rule:engage": 6,
+  "rule:disengage": 6
  },
- "rules_sha256": "ac6601724f05a84f5037eb2926f798986afb1b3483bc10e85d7bda40468e8404"
+ "rules_sha256": "4a60a12742c674becba8d7bb817205578794d7ddb981610c5f861db03fd6f566"
 }
 </script>
 </div>
