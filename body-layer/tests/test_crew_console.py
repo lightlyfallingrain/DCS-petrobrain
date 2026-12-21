@@ -1847,6 +1847,7 @@ def test_refused_drain_brain_consumes_rather_than_leaves_the_reply_queued() -> N
 
 def test_look_command_on_ground_answers_unable() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.on_ground = True
 
     assert console.handle_command("watch_nearest", now_sim=0.0) == [
@@ -1858,6 +1859,7 @@ def test_look_command_airborne_dispatches_normally() -> None:
     """The same token, the same store contents, airborne instead of on the
     ground -- the only thing that changed is `on_ground`."""
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.on_ground = False
 
     assert console.handle_command("watch_nearest", now_sim=0.0) == [
@@ -1926,6 +1928,7 @@ def test_missing_scan_bearing_supersedes_before_asking_again(ground: bool) -> No
 
 def test_follow_on_ground_answers_unable() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.on_ground = True
 
     assert console.handle_command(
@@ -1983,6 +1986,7 @@ def test_watch_nearest_without_enrichment_reports_no_contact_to_watch() -> None:
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store)
+    install_rules(console)
     console.on_ground = False
 
     assert console.handle_command("watch_nearest", now_sim=0.0) == [
@@ -1995,6 +1999,7 @@ def test_watch_nearest_reports_no_contact_to_watch_when_store_is_empty(
 ) -> None:
     store = ContactStore()
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert console.handle_command("watch_nearest", now_sim=0.0) == [
@@ -2024,6 +2029,7 @@ def test_watch_nearest_selects_the_nearest_contact_by_range(
     near_contact = next(c for c in store.contacts if c.classification.value == "T-72")
 
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("watch_nearest", now_sim=0.0)
 
@@ -2072,6 +2078,7 @@ def test_watch_nearest_tags_every_group_member_watched(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("watch_nearest", now_sim=0.0)
@@ -2116,6 +2123,7 @@ def test_follow_tags_every_group_member_watched(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("follow", now_sim=0.0, slots={"descriptor": "armor"})
@@ -2142,6 +2150,7 @@ def test_watch_nearest_a_single_ungrouped_contact_is_unaffected_by_group_tagging
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("watch_nearest", now_sim=0.0)
@@ -2180,6 +2189,7 @@ def test_watch_nearest_group_readback_counts_only_members_actually_marked(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("watch_nearest", now_sim=0.0)
@@ -2422,6 +2432,7 @@ def test_target_boresight_with_a_known_contact_in_the_box_selects_it(
     at once through the ordinary `_select_contact` path, no scan
     started, no pending intent left armed."""
     store, tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
 
     lines = console.handle_command(
@@ -2441,6 +2452,7 @@ def test_target_boresight_ignores_a_contact_outside_the_box(
     +/-4.3 deg box, so the command takes the scan-first path instead
     of selecting it."""
     store, _tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=1, range_m=2000.0)
 
     lines = console.handle_command(
@@ -2458,6 +2470,7 @@ def test_target_boresight_scans_first_then_targets_what_appears(
     """Blank box -> scan + pending intent; a contact appearing in
     the box on a later poll is targeted by the drain."""
     store, _tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
 
     lines = console.handle_command(
         "select_target", now_sim=0.0, slots={"boresight": True}
@@ -2486,6 +2499,7 @@ def test_target_boresight_scan_first_expiry_says_nothing_on_the_nose(
     """The scan-first window expiring with nothing found speaks
     the unable line once, then the intent is gone."""
     _store, _tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"boresight": True})
 
     lines = console.drain_boresight_target(now_sim=16.0)
@@ -2529,6 +2543,7 @@ def test_engage_boresight_with_a_known_contact_in_the_box_engages_it(
     """Known in the box: engage exactly as
     `engage <what> <where>` would (task, priority, transition)."""
     store, _tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
 
     lines = console.handle_command("engage", now_sim=0.0, slots={"boresight": True})
@@ -2546,6 +2561,7 @@ def test_engage_boresight_with_nothing_known_there_is_unable_and_never_scans(
     scan task, no pending intent. An out-of-box contact (1 o'clock)
     does not count."""
     store, tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=1, range_m=2000.0)
 
     lines = console.handle_command("engage", now_sim=0.0, slots={"boresight": True})
@@ -2588,6 +2604,7 @@ def test_engage_boresight_takes_the_bl168_top_unit_over_the_nearest(
     console = CrewConsole(
         store=store, tasks=TaskStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("engage", now_sim=0.0, slots={"boresight": True})
@@ -2602,6 +2619,7 @@ def test_engage_boresight_keeps_the_weapon_slot(
     """The existing weapon tail is shared: `engage boresight rockets`
     carries the weapon slot through exactly like ordinary engage."""
     store, _tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
 
     console.handle_command(
@@ -2622,6 +2640,7 @@ def test_target_boresight_blank_box_on_the_ground_is_refused(
     contact already known in the box still selects on the ground,
     matching every other select_target form."""
     store, tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     console.on_ground = True
 
     lines = console.handle_command(
@@ -2650,6 +2669,7 @@ def test_target_boresight_drain_asks_the_bl168_question_on_a_choice(
     from belief.target_choice import Choice
 
     store, _tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"boresight": True})
     assert console._pending_boresight_target is not None
 
@@ -2680,6 +2700,7 @@ def test_engage_boresight_missiles_keeps_the_seat_gate(
     in the pilot seat a ready guidance unit still refuses, and
     neither the transition nor the weapon slot is set."""
     store, tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
     console.sight_ready = True
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
@@ -2862,6 +2883,7 @@ def test_watch_nearest_air_defence_skips_a_closer_non_air_defence_contact(
     tank = next(c for c in store.contacts if c.classification.value == "T-72")
 
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("watch_nearest_air_defence", now_sim=0.0)
 
@@ -2904,6 +2926,7 @@ def test_watch_nearest_air_defence_selects_a_long_range_sam(
     tank = next(c for c in store.contacts if c.classification.value == "T-72")
 
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("watch_nearest_air_defence", now_sim=0.0)
 
@@ -2956,6 +2979,7 @@ def test_watch_nearest_air_defence_reports_none_when_no_contact_is_air_defence(
     store.tick(now_sim=0.0)
 
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     # Distinct from the plain "no contact to watch" -- there *is* a contact,
@@ -3015,6 +3039,7 @@ def test_watch_nearest_air_defence_ignores_a_presence_level_contact(
     assert blob.classification.level.name.lower() == "presence"
 
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert console.handle_command("watch_nearest_air_defence", now_sim=0.0) == [
@@ -3089,6 +3114,7 @@ def test_watch_nearest_registers_a_cancellable_task(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("watch_nearest", now_sim=0.0)
@@ -3118,6 +3144,7 @@ def test_watch_then_cancel_task_stops_the_watch(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     console.handle_command("watch_nearest", now_sim=0.0)
     assert contact.attention == "watch"
@@ -3146,6 +3173,7 @@ def test_watch_nearest_without_tasks_still_falls_back_to_a_bare_mark(
     store.tick(now_sim=0.0)
     contact = store.contacts[0]
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("watch_nearest", now_sim=0.0)
@@ -3906,6 +3934,7 @@ def test_cancel_scan_with_nothing_scanning_says_so(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     console.handle_command("watch_nearest", now_sim=0.0)
 
@@ -5202,6 +5231,7 @@ def test_follow_with_descriptor_only_picks_the_matching_class(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("follow", now_sim=0.0, slots={"descriptor": "armor"})
     armor_id = next(c.id for c in store.contacts if c.last_class_raw == "OP_ARMORED")
@@ -5247,6 +5277,7 @@ def test_follow_with_clock_only_picks_the_nearest_matching_clock(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("follow", now_sim=0.0, slots={"clock": 2})
     assert "armor" in lines[0].lower()
@@ -5254,6 +5285,7 @@ def test_follow_with_clock_only_picks_the_nearest_matching_clock(
 
 def test_follow_with_no_qualifiers_says_again() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("follow", now_sim=0.0)
     assert lines == ["say again -- follow needs at least one of what/where/how far"]
@@ -5329,6 +5361,7 @@ def test_follow_records_its_resolved_target(monkeypatch: pytest.MonkeyPatch) -> 
     store.tick(now_sim=0.0)
     contact_id = store.contacts[0].id
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     assert console.last_command_target_contact_id is None
 
@@ -5359,6 +5392,7 @@ def test_follow_target_resets_between_unrelated_commands(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     console.handle_command("follow", now_sim=0.0, slots={"descriptor": "armor"})
     assert console.last_command_target_contact_id is not None
@@ -5390,6 +5424,7 @@ def test_follow_beyond_the_match_floor_watches_nothing(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command(
         "follow", now_sim=0.0, slots={"descriptor": "armor", "clock": 2}
@@ -5417,6 +5452,7 @@ def test_follow_with_only_a_clock_names_the_clock_when_nothing_matches(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("follow", now_sim=0.0, slots={"clock": 2})
     assert lines == ["Nothing at two o'clock."]
@@ -5424,6 +5460,7 @@ def test_follow_with_only_a_clock_names_the_clock_when_nothing_matches(
 
 def test_follow_with_no_contacts_at_all() -> None:
     console = CrewConsole(store=ContactStore(), enrichment=None)
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("follow", now_sim=0.0, slots={"descriptor": "armor"})
     assert lines == ["no world-model connection configured"]
@@ -5451,6 +5488,7 @@ def test_follow_unclassified_contact_matches_a_descriptor_softly(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command(
         "follow", now_sim=0.0, slots={"descriptor": "armor", "clock": 2}
@@ -5486,6 +5524,7 @@ def test_follow_group_descriptor_matches_a_plural_cardinality(
         "OP_TO5UNITS", established_sim=0.0
     )
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("follow", now_sim=0.0, slots={"descriptor": "group"})
     assert store.contacts[0].attention == "watch"
@@ -5521,6 +5560,7 @@ def test_follow_readback_survives_the_confirm_round_trip(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     confirm_confidence = (ACT_FLOOR + CONFIRM_FLOOR) / 2
 
@@ -5573,6 +5613,7 @@ def test_select_target_resolves_and_sets_priority_attention(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
 
     lines = console.handle_command(
         "select_target", now_sim=0.0, slots={"descriptor": "armor"}
@@ -5589,6 +5630,7 @@ def test_select_target_resolves_and_sets_priority_attention(
 
 def test_select_target_with_no_qualifiers_says_again() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     lines = console.handle_command("select_target", now_sim=0.0)
     assert lines == ["say again -- select target needs what and/or where"]
 
@@ -5601,6 +5643,7 @@ def test_select_target_with_no_match_says_so(
         tasks=TaskStore(),
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     lines = console.handle_command(
         "select_target", now_sim=0.0, slots={"descriptor": "armor"}
     )
@@ -5640,6 +5683,7 @@ def test_select_target_tags_other_group_members_watch_not_priority(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
 
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
 
@@ -5725,6 +5769,7 @@ def test_reselecting_a_different_target_via_select_target_cancels_the_stale_task
     is reproducing (task-cancellation semantics), so it is held constant
     here rather than conflated."""
     _store, tasks, console, armor, truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
 
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
     assert armor.attention == "priority"
@@ -5762,6 +5807,7 @@ def test_select_target_readback_defers_while_the_channel_is_busy_then_drains(
     *speaking* waits for `drain_pending_positional_replies` to find the
     channel clear."""
     _store, _tasks, console, armor, _truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
     console.scheduler.busy_until_sim = 100.0
 
     lines = console.handle_command(
@@ -5796,6 +5842,7 @@ def test_select_target_readback_falls_back_to_lost_contact_if_it_vanishes_before
     is drained, it must say so rather than silently dropping it or raising
     ("lost track of that contact")."""
     store, _tasks, console, armor, _truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
     console.scheduler.busy_until_sim = 100.0
 
     lines = console.handle_command(
@@ -5828,6 +5875,7 @@ def test_pending_positional_replies_caps_and_drops_oldest_warning_logged_once(
     rate limiting is actually exercised, not just its first firing -- five
     separate drop events occur, and only the *first* may log."""
     _store, _tasks, console, _armor, _truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
     console.scheduler.busy_until_sim = 1e9  # always busy -- every call defers
 
     total_calls = _MAX_PENDING_POSITIONAL_REPLIES + 5
@@ -5859,6 +5907,7 @@ def test_reselecting_a_different_target_via_engage_descriptor_cancels_the_stale_
     names both call sites (`_handle_select_target` and `_handle_engage`),
     since both call `tools.attack_target_task` unconditionally."""
     _store, tasks, console, armor, truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
 
     console.handle_command("engage", now_sim=0.0, slots={"descriptor": "armor"})
     assert armor.attention == "priority"
@@ -5881,6 +5930,7 @@ def test_bare_engage_after_reselection_follows_the_newly_selected_target(
     resolves, so this is a direct check that the resolution the fix
     guarantees actually reaches that reader."""
     _store, _tasks, console, _armor, _truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
     console.handle_command("select_target", now_sim=1.0, slots={"descriptor": "truck"})
 
@@ -5903,6 +5953,7 @@ def test_step_after_a_reselect_operates_on_the_newly_selected_targets_group(
     call with no intervening cancel) and then stepping must move within
     `L`'s own left/right ordering."""
     store, tasks, console, t_id, l_id, _r_id = _target_left_right_fixture(monkeypatch)
+    install_rules(console)
     # Simulate a second `select target`/`engage` call re-pointing onto `L`
     # without cancelling the `T` selection first -- the exact shape the
     # fix guards against, reached here by calling the fixed primitive
@@ -5935,6 +5986,7 @@ def test_reselecting_the_same_target_does_not_demote_its_own_attention(
     actually the same contact -- `cancel_task`'s demote and `attack_target_
     task`'s own promote must run in that order, not the reverse."""
     _store, tasks, console, armor, _truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
 
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
     console.handle_command("select_target", now_sim=1.0, slots={"descriptor": "armor"})
@@ -5970,6 +6022,7 @@ def test_reselecting_mid_run_repoints_the_run_to_the_new_target(
     `engage` -- it re-points the standing task exactly as it would with no
     run active."""
     _store, tasks, console, armor, truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
     lines = console.handle_command("engage", now_sim=0.5, slots=None)
     assert console.attack_run_transition == "engage"
@@ -6006,6 +6059,7 @@ def test_drop_target_cancels_the_attack_target_task(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
     contact = store.contacts[0]
     assert contact.attention == "priority"
@@ -6020,6 +6074,7 @@ def test_drop_target_cancels_the_attack_target_task(
 
 def test_drop_target_with_nothing_selected_says_nothing_to_stop() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     lines = console.handle_command("drop_target", now_sim=0.0)
     assert lines == [_NOTHING_TO_STOP]
 
@@ -6230,6 +6285,7 @@ def test_step_right_and_left_pick_neighbours_by_current_bearing(
     readback to `[]` -- not what this test is checking (the re-ordering
     itself)."""
     store, tasks, console, t_id, _l_id, r_id = _target_left_right_fixture(monkeypatch)
+    install_rules(console)
     target_task = next(task for task in tasks.tasks if task.kind == "attack_target")
     assert target_task.contact_id == t_id
 
@@ -6263,6 +6319,7 @@ def test_step_recomputes_order_from_ownships_present_position(
     from ownship's current position, never a list fixed at selection
     time."""
     _store, tasks, console, t_id, l_id, r_id = _target_left_right_fixture(monkeypatch)
+    install_rules(console)
     target_task = next(task for task in tasks.tasks if task.kind == "attack_target")
 
     console.handle_command("step", now_sim=1.0, slots={"direction": "right"})
@@ -6289,6 +6346,7 @@ def test_step_stops_at_the_end_rather_than_wrapping(
     """Wrapping would silently re-target a unit the pilot has just stepped
     past, in the seconds before release -- stop, and say so."""
     _store, tasks, console, _t_id, _l_id, r_id = _target_left_right_fixture(monkeypatch)
+    install_rules(console)
     target_task = next(task for task in tasks.tasks if task.kind == "attack_target")
     console.handle_command("step", now_sim=1.0, slots={"direction": "right"})
     assert target_task.contact_id == r_id
@@ -6321,6 +6379,7 @@ def test_step_with_ungrouped_target_says_no_other_units(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
 
     lines = console.handle_command("step", now_sim=1.0, slots={"direction": "right"})
@@ -6330,6 +6389,7 @@ def test_step_with_ungrouped_target_says_no_other_units(
 
 def test_step_with_no_target_selected_says_so() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     lines = console.handle_command("step", now_sim=0.0, slots={"direction": "left"})
     assert lines == ["no target selected"]
 
@@ -6348,6 +6408,7 @@ def test_step_near_and_far_order_by_range(monkeypatch: pytest.MonkeyPatch) -> No
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     # `descriptor=None` -- this test is about the range-ordering
     # mechanism, not the descriptor filter (`_step_candidates`'s own
     # tests cover that); the three members are different classes
@@ -6393,6 +6454,7 @@ def test_engage_with_no_selection_starts_the_run_via_slots(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
 
     lines = console.handle_command("engage", now_sim=0.0, slots={"descriptor": "armor"})
 
@@ -6429,6 +6491,7 @@ def test_engage_bare_resumes_the_already_selected_target(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
 
     lines = console.handle_command("engage", now_sim=1.0, slots=None)
@@ -6463,6 +6526,7 @@ def test_engage_accepts_and_ignores_the_weapon_slot(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
 
     lines = console.handle_command(
         "engage", now_sim=0.0, slots={"descriptor": "armor", "weapon": "rockets"}
@@ -6476,6 +6540,7 @@ def test_engage_accepts_and_ignores_the_weapon_slot(
 
 def test_engage_with_no_target_selected_says_so() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     lines = console.handle_command("engage", now_sim=0.0, slots=None)
     assert lines == ["no target selected"]
     assert console.attack_run_transition is None
@@ -6511,6 +6576,7 @@ def test_engage_missiles_refused_when_guidance_unit_not_ready(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.sight_ready is False  # the safe default
 
     lines = console.handle_command(
@@ -6550,6 +6616,7 @@ def test_engage_missiles_refused_from_the_pilot_seat(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.sight_ready = True
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
@@ -6588,6 +6655,7 @@ def test_engage_missiles_dispatches_when_guidance_unit_ready(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.sight_ready = True
 
     lines = console.handle_command(
@@ -6622,6 +6690,7 @@ def test_engage_guns_never_gated_on_guidance_unit(
     console = CrewConsole(
         store=store, tasks=TaskStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.sight_ready is False
 
     lines = console.handle_command(
@@ -6690,6 +6759,7 @@ def test_drain_atgm_engage_speaks_observ_on_wait_when_observ_is_off(
         enrichment=_enrichment_context(monkeypatch),
         output=output,
     )
+    install_rules(console)
     console.sight_ready = True
     console.handle_command(
         "engage", now_sim=0.0, slots={"descriptor": "armor", "weapon": "missiles"}
@@ -6733,6 +6803,7 @@ def test_drain_atgm_engage_is_silent_when_observ_already_on(
         enrichment=_enrichment_context(monkeypatch),
         output=output,
     )
+    install_rules(console)
     console.sight_ready = True
     console.handle_command(
         "engage", now_sim=0.0, slots={"descriptor": "armor", "weapon": "missiles"}
@@ -6771,6 +6842,7 @@ def test_disengage_signals_transition_and_keeps_the_selection(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
     console.handle_command("engage", now_sim=1.0, slots=None)
 
@@ -6786,6 +6858,7 @@ def test_disengage_signals_transition_and_keeps_the_selection(
 
 def test_disengage_speaks_unconditionally_even_with_no_run_active() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     lines = console.handle_command("disengage", now_sim=0.0)
     assert lines == ["Attack run off."]
 
@@ -6832,6 +6905,7 @@ def test_where_is_it_with_target_selected_but_no_engaged_run_answers_the_guidanc
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
     # Deliberately never calls `engage` -- the no-run case.
 
@@ -7559,6 +7633,7 @@ def test_drain_attack_run_first_utterance_after_engage_survives_a_busy_channel(
         enrichment=_enrichment_context(monkeypatch),
         output=output,
     )
+    install_rules(console)
     console.on_ground = False
 
     engage_lines = console.handle_command("engage", now_sim=0.0, slots=None)
@@ -7619,6 +7694,7 @@ def test_drain_attack_run_ends_the_run_after_drop_target(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     console.handle_command("engage", now_sim=0.0, slots=None)
 
@@ -8725,6 +8801,7 @@ def test_follow_referent_resolves_the_last_mentioned_contact(
     store.tick(now_sim=0.0)
     contact_id = store.contacts[0].id
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     console._print(
         ["Armor, two o'clock, far."],
@@ -8772,6 +8849,7 @@ def test_target_it_resolves_the_last_mentioned_contact_via_select_target(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console._print(
         ["Unit in eleven o'clock group is armor."],
         now_sim=0.0,
@@ -8813,6 +8891,7 @@ def test_engage_it_selects_then_engages_the_mentioned_contact(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console._print(
         ["Armor, eleven o'clock."],
         now_sim=0.0,
@@ -8907,6 +8986,7 @@ def test_watch_that_dispatches_through_the_follow_handler(
     store.tick(now_sim=0.0)
     contact_id = store.contacts[0].id
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     console._print(
         ["Armor, two o'clock, far."],
@@ -8992,6 +9072,7 @@ def test_follow_that_group_resolves_to_a_member_of_the_mentioned_group(
     store.tick(now_sim=0.0)
     group = store.groups[0]
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     console._print(
         ["Group, two o'clock, far."],
@@ -9617,3 +9698,40 @@ def test_rule_report_keeps_deferred_correlation(
     assert pending.correlation_id == "query"
     assert pending.queued_since_sim == 7.0
     assert console.rule_speech_context is None
+
+
+def test_disabled_target_rules_do_not_change_targeting_state() -> None:
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    for token, slots in (
+        ("watch_nearest", None),
+        ("select_target", {"boresight": True}),
+        ("engage", None),
+        ("choose_group", {"option": 1}),
+    ):
+        assert console.handle_command(token, 2.0, slots=slots) == []
+    assert console.point_request_transition is None
+    assert console.attack_run_transition is None
+
+
+def test_targeting_action_cannot_bypass_the_command_gate(tmp_path: Path) -> None:
+    from rules.actions import ACTION_NAMESPACES, ActionContext
+    from rules.engine import RuleSet, run_rule
+    from rules.sandbox import RuleSandbox
+
+    (tmp_path / "custom.lua").write_text(
+        'when.speech("custom", "custom", "always", function() target.watch_nearest() end)'
+    )
+    console = CrewConsole(store=ContactStore())
+    console.on_ground = True
+    sandbox = RuleSandbox()
+    rules = RuleSet.load(
+        tmp_path, sandbox, ACTION_NAMESPACES, ActionContext(console=console)
+    )
+    console.set_enabled_rule_ids(frozenset(rules.rules))
+
+    def run(token: str, slots: dict[str, int | str] | None) -> tuple[list[str], bool]:
+        outcome = run_rule(rules, token, slots, sandbox)
+        return outcome.lines, outcome.error
+
+    console.rule_runner = run
+    assert console.handle_command("custom", 2.0) == ["Unable, not ready."]

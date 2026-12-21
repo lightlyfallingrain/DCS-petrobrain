@@ -4281,6 +4281,7 @@ def _f4_scenario(
     aim_sources: list[str] = []
     goals: list[tuple[float | None, float | None]] = []
     armour: dict[str, int | str] = {"descriptor": "armor"}
+    install_rules(crew_console)
     commands_after_poll: dict[int, list[tuple[str, dict[str, int | str] | None]]] = {
         1: [("select_target", armour)],
         # After the seen poll, so both read belief while the head is seen.

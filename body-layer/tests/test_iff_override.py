@@ -6,6 +6,7 @@ unchanged."""
 from __future__ import annotations
 
 import pytest
+from shipped_rules import install_rules
 from test_crew_console import _enrichment_context, _observation_for_follow
 from test_iff import _contact, _context, _group
 
@@ -188,6 +189,7 @@ def test_set_identification_sets_the_side_and_reads_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     console, store = _console(monkeypatch)
+    install_rules(console)
     lines = console.handle_command(
         "set_identification",
         now_sim=0.0,
@@ -202,6 +204,7 @@ def test_set_identification_without_a_side_or_a_target_says_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     console, store = _console(monkeypatch)
+    install_rules(console)
     missing_side = console.handle_command(
         "set_identification", now_sim=0.0, slots={"descriptor": "truck"}
     )
@@ -219,6 +222,7 @@ def test_set_identification_with_nothing_to_set_says_no_contact(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command(
         "set_identification",

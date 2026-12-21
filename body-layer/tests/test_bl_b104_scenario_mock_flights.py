@@ -42,6 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from shipped_rules import install_rules
 from support.mock_aircraft_layer import MockAircraftLayerServer
 from support.mock_flight_scenario import (
     Descend,
@@ -166,6 +167,7 @@ def _run_scenario(
             aircraft_client=aircraft_client,
             tasks=tasks,
         )
+        install_rules(crew_console)
         stop_event = threading.Event()
         poll_thread = threading.Thread(
             target=_run_crew_text_poll_loop,

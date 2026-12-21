@@ -1167,29 +1167,6 @@ DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
         # chain (`_handle_say_again` always returns a non-empty line: the
         # repeat, "Unable, silence.", or "Unable.").
         "say_again",
-        # "group N", dispatched ahead of the generic chain.
-        "choose_group",
-        "watch_nearest",
-        "watch_nearest_air_defence",
-        "follow",
-        # The standing attack-run target selection -- `select_target`
-        # always returns a readback or a "say again"/"no such contact"
-        # line; `drop_target` delegates to `_handle_cancel_task`, which
-        # always returns something (`_NOTHING_TO_STOP` at worst), so
-        # neither needs the no-return-value exemption.
-        "select_target",
-        "drop_target",
-        # `set_identification` -- always a readback or a "say again"/
-        # no-contact line.
-        "set_identification",
-        # `step` always returns a readback or an `"say again"`/
-        # `render_unable` line; `engage` always returns a readback or a "no
-        # target selected"/"no such contact" line; `disengage` always
-        # returns `render_attack_run_off`'s one line unconditionally. None
-        # needs the no-return-value exemption.
-        "step",
-        "engage",
-        "disengage",
         # "where is it?" -- one of the documented no-return exceptions
         # (`NO_RETURN_VALUE_COMMAND_TOKENS`): `_handle_where_is_it` always
         # returns `[]` by design, the real readback spoken later by
@@ -2256,7 +2233,7 @@ class CrewConsole:
     )
     # Present only during synchronous speech dispatch. Trigger actions use
     # their own simulation clock and have no speech correlation ID.
-    rule_speech_context: tuple[float, str | None] | None = field(
+    rule_speech_context: tuple[float, str | None, str] | None = field(
         default=None, repr=False
     )
     #: The rule ids currently dispatchable -- loaded cleanly from
@@ -3822,10 +3799,14 @@ class CrewConsole:
         # returns a non-empty list on every branch.
         if token == "say_again":
             return self._handle_say_again(now_sim, correlation_id=correlation_id)
+        command_available = (
+            token in DISPATCHED_COMMAND_TOKENS or token in self.enabled_rule_ids
+        )
         # An open target question is answered only by "group N"; any other
         # command drops it.
         if (
             token == "choose_group"
+            and command_available
             and self._target_choice_option(now_sim, slots) is None
         ):
             lines = [render_say_again().text]
@@ -3856,13 +3837,18 @@ class CrewConsole:
             and token in self.enabled_rule_ids
             and not isinstance((slots or {}).get("bearing_degrees"), int)
         )
-        if incomplete_scan or token in {
-            "select_target",
-            "engage",
-            "cancel_scan",
-            "cancel_task",
-            "point",
-        }:
+        if (
+            incomplete_scan
+            or command_available
+            and token
+            in {
+                "select_target",
+                "engage",
+                "cancel_scan",
+                "cancel_task",
+                "point",
+            }
+        ):
             self._pending_boresight_target = None
         # A look command on the ground is heard and understood -- it
         # already ended silence, above, like any other command -- but not
@@ -3871,7 +3857,9 @@ class CrewConsole:
         # that can never be fulfilled. This is the "unable", not "say
         # again", half of that distinction: the command was heard fine, it
         # just cannot be done right now.
-        if self.on_ground and (incomplete_scan or token in _LOOK_COMMAND_TOKENS):
+        if self.on_ground and (
+            incomplete_scan or command_available and token in _LOOK_COMMAND_TOKENS
+        ):
             lines = [render_unable("ON_GROUND").text]
             self._print(lines, now_sim, correlation_id=correlation_id)
             return lines
@@ -3883,7 +3871,11 @@ class CrewConsole:
         # `body.py` only applies this if `point_request_transition` is not
         # `None`, and clearing an already-`None` `bounded_look` costs
         # nothing.
-        if incomplete_scan or token in _POINT_LOOK_SUPERSEDING_TOKENS:
+        if (
+            incomplete_scan
+            or command_available
+            and token in _POINT_LOOK_SUPERSEDING_TOKENS
+        ):
             self.point_request_transition = "clear"
             # A look still waiting for the sight is superseded too --
             # otherwise it would start after "cancel scan".
@@ -3917,31 +3909,7 @@ class CrewConsole:
         # `elif token in self.enabled_rule_ids` branch below) -- wait for
         # Lua.
         deferred_flight_readback = False
-        if token == "watch_nearest":
-            lines = self._handle_watch_nearest(now_sim, correlation_id=correlation_id)
-        elif token == "watch_nearest_air_defence":
-            lines = self._handle_watch_nearest(
-                now_sim, air_defence_only=True, correlation_id=correlation_id
-            )
-        elif token == "follow":
-            lines = self._handle_follow(now_sim, slots, correlation_id=correlation_id)
-        elif token == "select_target":
-            lines = self._handle_select_target(
-                now_sim, slots, correlation_id=correlation_id
-            )
-        elif token == "choose_group":
-            lines = self._handle_choose_group(now_sim, slots, correlation_id)
-        elif token == "set_identification":
-            lines = self._handle_set_identification(now_sim, slots)
-        elif token == "drop_target":
-            lines = self._handle_drop_target()
-        elif token == "step":
-            lines = self._handle_step(now_sim, slots, correlation_id=correlation_id)
-        elif token == "engage":
-            lines = self._handle_engage(now_sim, slots)
-        elif token == "disengage":
-            lines = self._handle_disengage()
-        elif token == "point":
+        if token == "point":
             lines = self._handle_point(now_sim, slots, correlation_id=correlation_id)
         elif token == "where_is_it":
             lines = self._handle_where_is_it(slots)
@@ -3959,7 +3927,7 @@ class CrewConsole:
             # never shadow one of this table's own branches (ported rules
             # keep the static token's exact name, so this never fires for
             # them; only a rule-only id ever reaches here).
-            self.rule_speech_context = (now_sim, correlation_id)
+            self.rule_speech_context = (now_sim, correlation_id, token)
             try:
                 lines = self._handle_rule(token, slots, now_sim)
             finally:

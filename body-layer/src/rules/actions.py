@@ -1003,6 +1003,131 @@ def _report_contacts(ctx: ActionContext, args: dict[str, object]) -> dict[str, o
     )
 
 
+def _command_action(
+    name: str,
+    command: Callable[
+        [CrewConsole, float, dict[str, int | str], str | None], list[str]
+    ],
+    *params: ActionParam,
+) -> Action:
+    """Expose an existing command mechanism after its console dispatch gates."""
+
+    def invoke(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+        speech = ctx.console.rule_speech_context
+        if speech is None or speech[2] != name:
+            return {"ok": False, "reason": "NOT_READY"}
+        now, correlation_id, _ = speech
+        slots = {
+            key: value for key, value in args.items() if isinstance(value, (int, str))
+        }
+        lines = command(ctx.console, now, slots, correlation_id)
+        # Rule action results accept flat scalars only.
+        return {
+            "ok": True,
+            "count": len(lines),
+            **{str(i): line for i, line in enumerate(lines, start=1)},
+        }
+
+    return Action(name=name, params=params, invoke=invoke)
+
+
+def _optional_text(name: str) -> ActionParam:
+    return ActionParam(name=name, kind="str", optional=True)
+
+
+def _optional_integer(name: str) -> ActionParam:
+    # Preserve the input domain of the handlers. The individual handlers
+    # already decide whether a clock, mark, distance or count is usable.
+    return ActionParam(name=name, lo=-(2**63), hi=2**63 - 1, optional=True)
+
+
+_TARGET_FILTER_PARAMS = (
+    _optional_text("descriptor"),
+    _optional_integer("clock"),
+    _optional_text("sector"),
+    _optional_text("relative"),
+    _optional_text("band"),
+    ActionParam(name="referent", lo=0, hi=1, optional=True),
+    ActionParam(name="boresight", lo=0, hi=1, optional=True),
+)
+
+
+_TARGET_ACTIONS = (
+    _command_action(
+        "watch_nearest",
+        lambda console, now, slots, correlation: console._handle_watch_nearest(
+            now, correlation_id=correlation
+        ),
+    ),
+    _command_action(
+        "watch_nearest_air_defence",
+        lambda console, now, slots, correlation: console._handle_watch_nearest(
+            now, air_defence_only=True, correlation_id=correlation
+        ),
+    ),
+    _command_action(
+        "follow",
+        lambda console, now, slots, correlation: console._handle_follow(
+            now, slots, correlation
+        ),
+        _optional_text("descriptor"),
+        _optional_integer("clock"),
+        _optional_integer("range_km"),
+        ActionParam(name="referent", lo=0, hi=1, optional=True),
+    ),
+    _command_action(
+        "select_target",
+        lambda console, now, slots, correlation: console._handle_select_target(
+            now, slots, correlation
+        ),
+        *_TARGET_FILTER_PARAMS,
+        _optional_integer("range_km"),
+        _optional_integer("mark"),
+        _optional_text("mark_sector"),
+        _optional_text("unheard"),
+    ),
+    _command_action(
+        "choose_group",
+        lambda console, now, slots, correlation: console._handle_choose_group(
+            now, slots, correlation
+        ),
+        ActionParam(name="option", lo=1, hi=3),
+    ),
+    _command_action(
+        "set_identification",
+        lambda console, now, slots, correlation: console._handle_set_identification(
+            now, slots
+        ),
+        _optional_text("identification"),
+        _optional_text("descriptor"),
+        _optional_integer("clock"),
+        ActionParam(name="referent", lo=0, hi=1, optional=True),
+    ),
+    _command_action(
+        "drop_target",
+        lambda console, now, slots, correlation: console._handle_drop_target(),
+    ),
+    _command_action(
+        "step",
+        lambda console, now, slots, correlation: console._handle_step(
+            now, slots, correlation
+        ),
+        _optional_text("direction"),
+        _optional_integer("count"),
+    ),
+    _command_action(
+        "engage",
+        lambda console, now, slots, correlation: console._handle_engage(now, slots),
+        *_TARGET_FILTER_PARAMS,
+        _optional_text("weapon"),
+    ),
+    _command_action(
+        "disengage",
+        lambda console, now, slots, correlation: console._handle_disengage(),
+    ),
+)
+
+
 def _point_scan(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     """`point.scan(x, z, alt_m, radius_m)` -- naked eye and binoculars on
     a ground point (`CrewConsole.scan_point`): eyes stare at the point,
@@ -1303,4 +1428,5 @@ ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
         ),
     ),
     "point": POINT_ACTIONS,
+    "target": _TARGET_ACTIONS,
 }
