@@ -48,7 +48,13 @@ transcript ─► wake word ──────────────► addres
 
 **5b: command-word bar** (done): a repaired command (likely or sound step) acts only if one of the first two heard words sounds like its command word (spelling or consonant skeleton >= 0.4, `LIKELY_COMMAND_WORD_FLOOR`); a tie still asks. Dead verb constants go.
 
-**BL-B131 (next, same package)**: every command phrase lives once, in the rule files. `PHRASES` keeps routing words only; sound templates, anchor and prompt words, disabled-command guards, the recorder and the bench take phrases from the rules; the hand-kept phrase lists (`_retired_phrase`, `_direction_phrase`, test mirrors built from `PHRASES`), the rule-vs-legacy tie-break and `legacy_probe` go. Kept: trailing "petrovich", a disabled command stays silent, exact-only targeting, two-direction rejection.
+**BL-B131 (next, same package)**: every command phrase lives once, in the rule files.
+
+- Runtime: the adapter builds sound templates, anchor and prompt words and pick candidates from the installed rules (`PUT /rules`). `PHRASES` becomes the routing words only (say again, never mind, wake word); the legacy pipeline becomes their matcher. The rule-vs-legacy tie-break and `legacy_probe` become a rule-vs-routing-word collision check.
+- Hand-kept phrase lists (`_retired_phrase`, `_direction_phrase`) become generic: trailing "petrovich" dropped before rule matching; an exact rule pattern that a gate rejects never falls through to sound or picks.
+- Offline: `check_rules.py --dump-rules FILE` writes the `PUT /rules` JSON. `record_corpus`, `stt_bench`, `phrase_bench` and `check_rule_patterns` read it: the recording list is `generate_samples` per rule, diffed against the corpus folders.
+- Tests: `audio-adapter/tests/fixtures/shipped_rules.json`, a dump of the shipped rules, replaces the hand mirrors (`direction_rules`, `targeting_rules`, `ported_rules`); body-layer checks fail when it is stale.
+- Behaviour: a command whose rule file failed to load is unknown words, no longer fenced by a hand list; the load failure is already loud (fail loud, not recover).
 
 **Verify (whole package, after BL-B131)**: every pre-port phrase routes as before; the near-miss list above as tests; whisper bench (`tools/phrase_bench.py`) on `data/corpus/raw` and `bl17-stage3c` before/after, gate zero new WRONG and no fewer ok; BL-B174 picks on the misses. Command map regenerated.
 
