@@ -16,6 +16,7 @@ import pytest
 
 from body_events import BODY_EVENTS_PATH, BodyEventPusher, validate_playback_event
 from server import TTSAdapterServer
+from transcript_queue import TranscriptEvent, TranscriptQueue
 
 
 def _wait_until(predicate: Callable[[], bool], timeout: float = 2.0) -> bool:
@@ -213,3 +214,54 @@ def test_unreachable_body_layer_never_blocks() -> None:
         assert time.monotonic() - start < 0.5
     finally:
         pusher.close()
+
+
+# -- transcript push ([[AA-B10]]) --------------------------------------------
+
+
+def _transcript_event(text: str) -> TranscriptEvent:
+    return TranscriptEvent(
+        transcript=text,
+        confidence=0.9,
+        token="report",
+        match_ratio=1.0,
+        verb_anchored=True,
+        ambiguous=False,
+        t_wall=1.0,
+        correlation_id="c1",
+    )
+
+
+def test_transcript_is_pushed_not_queued(body: _BodyReceiver) -> None:
+    pusher = BodyEventPusher(body.base_url)
+    pusher.open()
+    queue = TranscriptQueue(pusher=pusher.push_transcript)
+    try:
+        queue.push(_transcript_event("report"))
+        assert _wait_until(lambda: len(body.received) == 1)
+    finally:
+        pusher.close()
+    _, row = body.received[0]
+    assert row["type"] == "transcript"
+    assert row["transcript"] == "report"
+    assert row["correlation_id"] == "c1"
+    assert queue.drain_all() == []
+
+
+def test_failed_transcript_push_falls_back_to_the_poll() -> None:
+    pusher = BodyEventPusher("http://127.0.0.1:9", timeout_s=0.2)
+    pusher.open()
+    queue = TranscriptQueue(pusher=pusher.push_transcript)
+    drained: list[TranscriptEvent] = []
+    try:
+        queue.push(_transcript_event("report"))
+        assert _wait_until(lambda: bool(drained.extend(queue.drain_all()) or drained))
+    finally:
+        pusher.close()
+    assert [e.transcript for e in drained] == ["report"]
+
+
+def test_without_a_pusher_transcripts_queue_for_the_poll() -> None:
+    queue = TranscriptQueue()
+    queue.push(_transcript_event("report"))
+    assert [e.transcript for e in queue.drain_all()] == ["report"]

@@ -1,7 +1,10 @@
 """Events audio-adapter pushes to body-layer's `POST /audio/events`.
 
-Today one type: `playback`, the end of one spoken line
-(`plans/ac-b6-playback-stopped/plan.md`). Under `--target aircraft-layer`
+Two types. `playback` is the end of one spoken line
+(`plans/ac-b6-playback-stopped/plan.md`). `transcript` is one recognised
+command (`[[AA-B10]]`), pushed so body-layer acts on it at once instead of
+at its next poll; a transcript whose push fails goes back to the poll queue
+(`TranscriptQueue`), so it is never lost. Under `--target aircraft-layer`
 the collector reports it to `POST /playback/events` and this module relays
 it; under `--target local` the local sink reports it itself. Body-layer sees
 one source either way.
@@ -21,7 +24,8 @@ import queue
 import threading
 import urllib.error
 import urllib.request
-from typing import Final
+from collections.abc import Callable
+from typing import Any, Final
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +79,9 @@ def validate_playback_event(data: object) -> tuple[dict[str, str] | None, str | 
     }, None
 
 
+_Item = tuple[dict[str, Any], Callable[[], None] | None]
+
+
 class BodyEventPusher:
     """Background POSTer to body-layer's `POST /audio/events`.
     `base_url` has no trailing slash, e.g. `http://127.0.0.1:7806`."""
@@ -82,9 +89,9 @@ class BodyEventPusher:
     def __init__(self, base_url: str, timeout_s: float = _POST_TIMEOUT_S) -> None:
         self._url = f"{base_url}{BODY_EVENTS_PATH}"
         self._timeout_s = timeout_s
-        self._queue: queue.Queue[dict[str, str] | None] = queue.Queue(
-            maxsize=_MAX_QUEUE_LEN
-        )
+        #: `(event, on_failure)`; `on_failure` runs when the event cannot
+        #: be delivered (POST failed, or dropped on overflow).
+        self._queue: queue.Queue[_Item | None] = queue.Queue(maxsize=_MAX_QUEUE_LEN)
         self._worker: threading.Thread | None = None
         self._failing = False
 
@@ -101,34 +108,48 @@ class BodyEventPusher:
     def push_playback(self, correlation_id: str, outcome: str, reason: str) -> None:
         """Queue one playback event. Never raises, never blocks."""
         self._put(
-            {
-                "type": "playback",
-                "correlation_id": correlation_id,
-                "outcome": outcome,
-                "reason": reason,
-            }
+            (
+                {
+                    "type": "playback",
+                    "correlation_id": correlation_id,
+                    "outcome": outcome,
+                    "reason": reason,
+                },
+                None,
+            )
         )
 
-    def _put(self, item: dict[str, str] | None) -> None:
+    def push_transcript(
+        self, row: dict[str, Any], on_failure: Callable[[], None]
+    ) -> None:
+        """Queue one recognised command (`TranscriptEvent.to_dict()`).
+        `on_failure` runs on this pusher's thread if it cannot be
+        delivered. Never raises, never blocks."""
+        self._put(({"type": "transcript", **row}, on_failure))
+
+    def _put(self, item: _Item | None) -> None:
         while True:
             try:
                 self._queue.put_nowait(item)
                 return
             except queue.Full:
                 try:
-                    self._queue.get_nowait()
+                    stale = self._queue.get_nowait()
                 except queue.Empty:
                     continue
                 logger.warning("body event queue full -- dropping oldest event")
+                if stale is not None:
+                    _fail(stale)
 
     def _run(self) -> None:
         while True:
             item = self._queue.get()
             if item is None:
                 return
-            self._post(item)
+            if not self._post(item[0]):
+                _fail(item)
 
-    def _post(self, event: dict[str, str]) -> None:
+    def _post(self, event: dict[str, Any]) -> bool:
         request = urllib.request.Request(
             self._url,
             data=json.dumps(event).encode("utf-8"),
@@ -142,7 +163,18 @@ class BodyEventPusher:
             if not self._failing:
                 self._failing = True
                 logger.warning("event push to %s failed: %s", self._url, exc)
-            return
+            return False
         if self._failing:
             self._failing = False
             logger.info("event push to %s recovered", self._url)
+        return True
+
+
+def _fail(item: _Item) -> None:
+    on_failure = item[1]
+    if on_failure is None:
+        return
+    try:
+        on_failure()
+    except Exception:
+        logger.warning("event failure fallback raised", exc_info=True)

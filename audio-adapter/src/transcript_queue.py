@@ -8,7 +8,10 @@ a real behavioral loss for discrete commands in the same way it would be
 for F10 selections.
 
 `POST /transcribe` (`server.py`) pushes one `TranscriptEvent` per
-recognised clip; `GET /transcripts/poll` drains all of them, oldest first,
+recognised clip. With a `pusher` (`[[AA-B10]]`, `BodyEventPusher.
+push_transcript`) it is first sent straight to body-layer, and reaches this
+queue only if that push fails; the poll stays the fallback.
+Otherwise it is queued here; `GET /transcripts/poll` drains all of them, oldest first,
 mutating this queue's state on every call (drain-on-GET, at-most-once
 delivery, same contract as `F10CommandQueue.drain_all`/`GET /f10_commands/
 poll`) -- body-layer is the only poller of this endpoint, so the
@@ -18,7 +21,7 @@ single-poller caveat holds here too.
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -124,19 +127,34 @@ class TranscriptEvent:
         }
 
 
+#: `BodyEventPusher.push_transcript`'s shape: the event's wire row, and what
+#: to do if it cannot be delivered.
+TranscriptPusher = Callable[[dict[str, Any], Callable[[], None]], None]
+
+
 class TranscriptQueue:
     """Holds pending recognised transcripts -- `push`/`drain_all`, the same
     two-method shape as `F10CommandQueue` (see this module's own docstring
     for why a FIFO rather than a latest-value cache)."""
 
-    def __init__(self, maxlen: int = _MAX_QUEUE_LEN) -> None:
+    def __init__(
+        self,
+        maxlen: int = _MAX_QUEUE_LEN,
+        pusher: TranscriptPusher | None = None,
+    ) -> None:
         self._queue: deque[TranscriptEvent] = deque(maxlen=maxlen)
+        self._pusher = pusher
 
     def push(self, event: TranscriptEvent) -> None:
-        """Enqueue one newly-recognised transcript. If the queue is
-        already at `maxlen`, the oldest pending event is silently dropped
-        (deque's own overflow behavior) -- an accepted, at-most-once-class
-        loss, only reachable at a pathological transcription rate."""
+        """Deliver one newly-recognised transcript: through `pusher` when
+        set, falling back to this queue if that fails; otherwise straight
+        into the queue. If the queue is already at `maxlen`, the oldest
+        pending event is silently dropped (deque's own overflow behavior)
+        -- an accepted, at-most-once-class loss, only reachable at a
+        pathological transcription rate."""
+        if self._pusher is not None:
+            self._pusher(event.to_dict(), lambda: self._queue.append(event))
+            return
         self._queue.append(event)
 
     def drain_all(self) -> list[TranscriptEvent]:
