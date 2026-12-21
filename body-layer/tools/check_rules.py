@@ -196,8 +196,9 @@ def _failing_namespaces() -> dict[str, tuple[Action, ...]]:
 
 
 def rules_payload(rule_set: RuleSet) -> list[dict[str, Any]]:
-    """The `PUT /rules` rule list, sorted by id: the one form every
-    audio-adapter consumer (server, tools, test fixture) reads."""
+    """The `PUT /rules` rule list, sorted by id (rule files carry no
+    meaningful order): the one form every audio-adapter consumer (server,
+    tools, test fixture) reads."""
     return [
         {"id": rule_id, "patterns": list(patterns), "category": category}
         for rule_id, patterns, category in sorted(rule_set.ids_and_pattern_lists())

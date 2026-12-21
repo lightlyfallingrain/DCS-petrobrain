@@ -150,6 +150,17 @@ def _lower_words(words: Iterable[str]) -> list[str]:
     return [found for word in words for found in re.findall(r"[a-z']+", word.lower())]
 
 
+def _lead_words(rules: Sequence[CompiledRule]) -> list[str]:
+    """The modeless (crew) rules' words, which lead the prompt; flight-mode
+    rule words follow the static vocabulary, as they always have."""
+    return [
+        w
+        for rule in rules
+        if rule.mode is None
+        for w in rule_words(rule, letters=False)
+    ]
+
+
 def fit_prompt(
     rules: Sequence[CompiledRule],
     modes: frozenset[str],
@@ -166,6 +177,7 @@ def fit_prompt(
     or modeless rule uses. Over budget with nothing left to cut, `truncated`
     names what whisper will drop."""
     extra = [w for rule in rules for w in rule_words(rule, letters=False)]
+    lead = _lead_words(rules)
     kept = set(_STATIC_WORDS)
     kept.update(
         _lower_words(
@@ -177,12 +189,12 @@ def fit_prompt(
     )
     cuttable = [w for w in dict.fromkeys(_lower_words(extra)) if w not in kept]
     removed: list[str] = []
-    prompt = to_prompt(extra)
+    prompt = to_prompt(extra, lead_words=lead)
     tokens = counter.count(prompt)
     if tokens > budget:
         for word in sorted(cuttable, key=lambda w: -counter.count(" " + w)):
             removed.append(word)
-            prompt = to_prompt(extra, omit=frozenset(removed))
+            prompt = to_prompt(extra, omit=frozenset(removed), lead_words=lead)
             tokens = counter.count(prompt)
             if tokens <= budget:
                 break
@@ -249,7 +261,10 @@ class RulePromptFitter:
 def first_pass_prompt(rules: Sequence[CompiledRule], modes: frozenset[str]) -> str:
     """The unfitted fallback when no whisper model is configured: today's
     prompt with the spelling alphabet left out."""
-    return to_prompt(w for rule in rules for w in rule_words(rule, letters=False))
+    return to_prompt(
+        (w for rule in rules for w in rule_words(rule, letters=False)),
+        lead_words=_lead_words(rules),
+    )
 
 
 def _front_words_over(

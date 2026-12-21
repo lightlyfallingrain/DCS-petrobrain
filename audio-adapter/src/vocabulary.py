@@ -1122,7 +1122,9 @@ def _static_recognised_words() -> tuple[str, ...]:
 _STATIC_RECOGNISED_WORDS: tuple[str, ...] = _static_recognised_words()
 
 
-def recognised_words(extra_words: Iterable[str] = ()) -> tuple[str, ...]:
+def recognised_words(
+    extra_words: Iterable[str] = (), lead_words: Iterable[str] = ()
+) -> tuple[str, ...]:
     """Every distinct word the recogniser is expected to hear: each word of
     every `PHRASES` phrasing, then every slot table's words, lowercase, in
     first-seen order.
@@ -1136,20 +1138,26 @@ def recognised_words(extra_words: Iterable[str] = ()) -> tuple[str, ...]:
 
     `extra_words` (D10) is the *current* set of active rule words --
     `server.py`'s own caller derives this from every active rule's own
-    literal/word-set words -- placed first, before this module's own
-    words, as the command words led the prompt when they lived here (word
-    order is measured, `whisper_prompt.fit_prompt`); a word is never
-    duplicated. `()` (the default) adds none."""
+    literal/word-set words -- appended after this module's own words.
+    `lead_words` go before them: the crew command words, which led the
+    prompt when they lived in this module (word order is measured,
+    `whisper_prompt.fit_prompt`). A word is never duplicated; `()` (the
+    default) adds none."""
     words: dict[str, None] = {}
-    for word in extra_words:
+    for word in lead_words:
         for found in re.findall(r"[a-z']+", word.lower()):
             words[found] = None
     words.update(dict.fromkeys(_STATIC_RECOGNISED_WORDS))
+    for word in extra_words:
+        for found in re.findall(r"[a-z']+", word.lower()):
+            words.setdefault(found, None)
     return tuple(words)
 
 
 def to_prompt(
-    extra_words: Iterable[str] = (), omit: frozenset[str] = frozenset()
+    extra_words: Iterable[str] = (),
+    omit: frozenset[str] = frozenset(),
+    lead_words: Iterable[str] = (),
 ) -> str:
     """An initial prompt biasing whisper toward this vocabulary.
 
@@ -1186,7 +1194,7 @@ def to_prompt(
     """
     words = [
         _PROMPT_DISPLAY_FORMS.get(w, w)
-        for w in recognised_words(extra_words)
+        for w in recognised_words(extra_words, lead_words)
         if w not in omit
     ]
     return f"{_PROMPT_FRAMING} {' '.join(words)}."
