@@ -1665,9 +1665,7 @@ class TestReferentSlots:
             assert result.slots is None, phrase
 
     def test_watch_it_and_watch_that_dispatch_the_follow_token(self) -> None:
-        """`_parse_watch_slots` reuses `follow`'s own token/handler --
-        "watch" is deliberately not folded into `_FOLLOW_VERB`'s own
-        branch (see that branch's module comment)."""
+        """`_parse_watch_slots` reuses `follow`'s own token/handler."""
         for word in ("it", "that", "them"):
             result = match_transcript(f"watch {word}", rules=TARGETING)
             assert result.token == "follow", word
@@ -2028,3 +2026,27 @@ def test_targeting_rules_compile_with_similar_existing_commands() -> None:
     )
     assert not rejected
     assert "engage" in {rule.id for rule in accepted}
+
+
+@pytest.mark.parametrize(
+    ("heard", "token"),
+    [
+        ("candle task", "cancel_task"),
+        ("council scan", "cancel_scan"),
+        ("stop what", "cancel_watch"),
+        ("lunch", "launch"),
+        ("tank left", "scan_left"),
+        ("a tank on the left", "scan_left"),
+        ("change left", "scan_left"),
+        ("range two o'clock", "scan_clock_2"),
+        ("trucks two o'clock", None),
+    ],
+)
+def test_near_miss_bar(heard: str, token: str | None) -> None:
+    """User bar (2026-12-21): a command word heard close enough acts
+    ("candle task" is "cancel task"; "tank", "range", "change" pass for
+    "scan"); one missing its command word does not ("trucks" is nowhere
+    near "scan")."""
+    result = match_transcript(heard, rules=_SCANS + DIRECTIONS + PORTED)
+    assert result.token == token
+    assert not result.ambiguous

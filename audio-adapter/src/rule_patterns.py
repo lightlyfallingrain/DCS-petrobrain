@@ -78,7 +78,7 @@ from __future__ import annotations
 
 import difflib
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -98,6 +98,7 @@ from vocabulary import (
     _parse_step_slots,
     _parse_watch_slots,
     _where_slot_count,
+    consonant_skeleton,
     parse_bearing,
     parse_report_slots,
     resolve_digit_word,
@@ -1405,6 +1406,15 @@ LIKELY_MIN_LITERALS_HEARD: Final[int] = 2
 #: 0.50) below. A matching constant: no tuning loader in this subproject.
 LIKELY_SHORT_FLOOR: Final[float] = 0.6
 
+#: A repaired command (likely or sound step) acts only if one of the first
+#: two heard words sounds at least this much like its command word -- the
+#: pattern's leading fixed word -- by spelling or consonant skeleton.
+#: Otherwise a command missing its command word would act on its other
+#: words alone. User bar (2026-12-21): "tank", "range", "change" pass for
+#: "scan" (0.50, 0.44, 0.60); "trucks" (0.29) does not; "said" passes for
+#: "set" (skeleton 1.0). A tie still asks. First cut.
+LIKELY_COMMAND_WORD_FLOOR: Final[float] = 0.4
+
 #: A rule is "holdable" -- long enough to repair rather than repeat -- when
 #: one of its patterns carries this many values (slots or word-sets).
 #: Derived from the pattern, never a per-rule flag (U3).
@@ -1696,6 +1706,28 @@ def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
         if best is None or found.ratio > best.ratio:
             best = found
     return best
+
+
+def command_word_heard(command_word: str, words: Sequence[str]) -> bool:
+    """`LIKELY_COMMAND_WORD_FLOOR`: `command_word` sounds like one of the
+    first two words heard (one may be an extra word in front)."""
+    skeleton = consonant_skeleton(command_word)
+    return any(
+        max(
+            _char_ratio(word, command_word),
+            _char_ratio(consonant_skeleton(word), skeleton),
+        )
+        >= LIKELY_COMMAND_WORD_FLOOR
+        for word in words[:2]
+    )
+
+
+def leading_word_heard(elements: tuple[Element, ...], words: Sequence[str]) -> bool:
+    """`command_word_heard` for a pattern; one opening with a value has no
+    command word to check."""
+    if not elements or not isinstance(elements[0], LiteralElement):
+        return True
+    return command_word_heard(elements[0].word, words)
 
 
 #: In a partial or a reply span, every fixed word and word-set value must

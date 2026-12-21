@@ -44,9 +44,13 @@ transcript ─► wake word ──────────────► addres
 | `where_is_it` | `targeting.lua` | `target.where_is_it()` | `referent_filters` (today's parser) |
 | `mark_target` "mark it/that" | `marks.lua` | existing | `referent_filters` |
 
-**5b: delete legacy matching** (audio-adapter): `_match_legacy`, the phrase table for commands, the rule-vs-legacy tie-break and collision pass (`legacy_probe`), `_retired_phrase`/`_MIGRATED_IDS`, phrase sound templates. `PHRASES` keeps routing words only; slot word tables stay. Anchor words, sound pass and picks come from rules. Bench tools read the rules JSON. Rule verb fuzz gets the sound bar above. Body-layer static branches go; `DISPATCHED_COMMAND_TOKENS` keeps `say_again` and the typed/brain report aliases.
+**Package with BL-B131** (user, 2026-12-21: *"Queue BL-B131 right after these changes. Consider both together as package. BL-17 stage 5 and BL-B131 together must bring the functionality."*). After 5a the old matcher resolves only the routing words; what remains is phrase data duplicating rules.
 
-**5c: verify**: every pre-port phrase routes as before; the near-miss list above as tests; whisper bench (`tools/phrase_bench.py`) on `data/corpus/raw` and `bl17-stage3c` before/after, gate zero new WRONG and no fewer ok; BL-B174 picks on the misses. Command map regenerated.
+**5b: command-word bar** (done): a repaired command (likely or sound step) acts only if one of the first two heard words sounds like its command word (spelling or consonant skeleton >= 0.4, `LIKELY_COMMAND_WORD_FLOOR`); a tie still asks. Dead verb constants go.
+
+**BL-B131 (next, same package)**: every command phrase lives once, in the rule files. `PHRASES` keeps routing words only; sound templates, anchor and prompt words, disabled-command guards, the recorder and the bench take phrases from the rules; the hand-kept phrase lists (`_retired_phrase`, `_direction_phrase`, test mirrors built from `PHRASES`), the rule-vs-legacy tie-break and `legacy_probe` go. Kept: trailing "petrovich", a disabled command stays silent, exact-only targeting, two-direction rejection.
+
+**Verify (whole package, after BL-B131)**: every pre-port phrase routes as before; the near-miss list above as tests; whisper bench (`tools/phrase_bench.py`) on `data/corpus/raw` and `bl17-stage3c` before/after, gate zero new WRONG and no fewer ok; BL-B174 picks on the misses. Command map regenerated.
 
 ### Decisions Requiring User Input
 

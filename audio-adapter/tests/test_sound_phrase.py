@@ -147,12 +147,34 @@ class TestTies:
             ("report_far_left", "report"),
         }
 
-    def test_synonyms_are_not_a_choice(self) -> None:
-        """ "follow" / "watch nearest air defence" are one command."""
-        result = command_matcher._sound_phrase_match("uh nearest air defence")
+    def test_synonyms_are_not_a_choice(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Two wordings of one command tying are not a choice. Shipped
+        synonyms ("follow" / "watch") only tie with the command word
+        missing, which never acts, so the table is made up."""
+        monkeypatch.setattr(
+            command_matcher,
+            "_sound_templates_cache",
+            {
+                ("watch", "nearest", "air", "defence"): {
+                    None: "watch_nearest_air_defence"
+                },
+                ("wash", "nearest", "air", "defence"): {
+                    None: "watch_nearest_air_defence"
+                },
+            },
+        )
+        result = command_matcher._sound_phrase_match("wosh nearest air defence")
         assert result is not None
         assert result.token == "watch_nearest_air_defence"
         assert not result.ambiguous
+
+    def test_missing_command_word_never_acts(self) -> None:
+        """User bar (2026-12-21): "trucks two o'clock" lacks the command
+        word, so it is not a scan; "and develop a clock" still is."""
+        assert command_matcher._sound_phrase_match("trucks two o'clock") is None
+        heard = command_matcher._sound_phrase_match("and develop a clock")
+        assert heard is not None
+        assert heard.token == "scan_clock_12"
 
     def test_have_controls_tie_names_i_and_you(self) -> None:
         """Body-layer turns an I/you tie into a plain "say again" (U2)."""

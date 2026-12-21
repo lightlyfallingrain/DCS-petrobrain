@@ -86,8 +86,11 @@ from rule_patterns import (
     _DIGIT_WORD_HOMOPHONES,
     TARGETING_RULE_IDS,
     CompiledRule,
+    Element,
     LiteralElement,
+    command_word_heard,
     continuation_matches,
+    leading_word_heard,
     likely_match,
     match_rule_with_ratio,
     partial_match,
@@ -296,21 +299,16 @@ _BEARING_TOKEN_VERBS: dict[str, str] = {
     "report_bearing_deg": "report",
 }
 
-#: `follow`'s own canonical verb, for the same fuzzy-match reasoning
-#: `_bearing_verb_token` uses -- `verb` is already a possibly-misheard
-#: first word, so an exact `"follow"` equality check would reject the
-#: mishearings the whole point of `VERB_FLOOR` is to admit.
-_FOLLOW_VERB = "follow"
 
 #: The slotted `report` token's two verbs (`vocabulary.report_verbs`),
-#: fuzzy-matched for the same reason `_FOLLOW_VERB` is: `verb` here is
+#: fuzzy-matched because `verb` here is
 #: already a possibly-misheard first word.
 _REPORT_VERBS: tuple[str, ...] = report_verbs()
 
 
 #: `select_target`'s legal verbs (`plans/attack-run/plan.md` Decision
 #: 14, "`set|select target <what> <where>`"), fuzzy-matched for the same
-#: reason `_FOLLOW_VERB`/`_REPORT_VERBS` are: `verb` here is already a
+#: reason `_REPORT_VERBS` are: `verb` here is already a
 #: possibly-misheard first word.
 #:
 #: **`"target"` itself** -- the user's own verb in his worked examples
@@ -328,14 +326,6 @@ _REPORT_VERBS: tuple[str, ...] = report_verbs()
 #: the thing just described, not yet attacked).
 _SELECT_TARGET_VERBS: tuple[str, ...] = ("select", "set", "target")
 
-#: `set identification`'s verb, fuzzy-matched like the
-#: others; the branch also needs an `IDENTIFICATION_NOUNS` word, which is
-#: what keeps "set target ..." and "set speed ..." out of it.
-_SET_IDENTIFICATION_VERB = "set"
-
-#: `step`'s own verb (`plans/attack-run/plan.md` Decision 6), fuzzy-
-#: matched for the same reason every other slotted token's verb is.
-_STEP_VERB = "step"
 
 #: `engage`'s own verb (Decision 15), fuzzy-matched for the same reason.
 #: **The spec's `attack`/`attack-run` synonym is deliberately not
@@ -385,22 +375,9 @@ def _boresight_word_heard(words: list[str]) -> bool:
 #: (`config/rules/flight.lua`), not a slotted branch here.
 
 #: HVRT's own bare single-word commands -> token, checked as an **exact,
-#: whole-transcript** match before any fuzzy verb-anchor branch runs --
-#: not folded into the ordinary phrase table/verb-anchor pipeline like
-#: every other token, because a real, measured collision exists there:
-#: `difflib.SequenceMatcher(None, "right", "sight").ratio() == 0.8`, well
-#: above `VERB_FLOOR`, so a bare "right" fuzzy-anchors onto `_POINT_
-#: VERBS` and `_parse_point_slots` then resolves it as `point`'s own
-#: `relative` slot (`RELATIVE_WORDS` already contains "left"/"right")
-#: before the generic phrase table -- where this module's own
-#: `hvrt_translate_right` entry lives -- is ever reached. Checking these
-#: seven words first, as an exact match, sidesteps that fuzzy collision
-#: entirely rather than attempting to narrow `_POINT_VERBS`' own
-#: tolerance (which risks regressing its calibrated "look"/"sight"
-#: matching for an unrelated reason). A transcript longer than one word
-#: (e.g. "the tanks are on the right") never reaches this check at all --
-#: `len(words) == 1` guards it -- so `point`'s own fuzzy behaviour for
-#: an actual sentence is unchanged.
+#: whole-transcript** match before any fuzzy step, so a bare direction word
+#: never fuzzes onto another command ("right" ~ "sight" is 0.8). Only a
+#: one-word transcript reaches it ("the tanks are on the right" does not).
 #: Alternate bare-word spellings of one of `_HVRT_BARE_WORD_TOKENS`'s own
 #: exact keys (user: *"'alright' is not a word we use -> map to
 #: 'right'"*). Keyed by the *whole* transcript's own word tuple, not a
@@ -581,6 +558,7 @@ def _match_rules(
             slots, ratio, word_set_ambiguous = result
             matches.append((rule, slots, ratio, word_set_ambiguous))
     step = "exact"
+    likely_elements: dict[str, tuple[Element, ...]] = {}
     if not matches:
         step = "likely"
         # No rule matched as heard, so try each rule as its *likely*
@@ -590,6 +568,7 @@ def _match_rules(
             likely = likely_match(rule, words)
             if likely is not None:
                 matches.append((rule, likely.slots, likely.ratio, likely.ambiguous))
+                likely_elements[rule.id] = likely.elements
     if not matches:
         return None
     matches.sort(key=lambda m: (-m[2], m[0].id))
@@ -603,6 +582,12 @@ def _match_rules(
                 alternatives = _rule_alternatives(
                     [(m[0], m[1]) for m in matches if ratio - m[2] < SEPARATION_MIN]
                 )
+    if (
+        step == "likely"
+        and not ambiguous
+        and not leading_word_heard(likely_elements[rule.id], words)
+    ):
+        return None
     # `isinstance(value, (int, str, dict))` -- a union slot's own tagged
     # table (`speed_target`'s `{"kind": ..., ...}`, `SlotValue`'s own
     # comment) must pass, not be silently dropped: every `SLOT_TYPES`
@@ -1015,6 +1000,8 @@ def _sound_phrase_match(text: str) -> MatchResult | None:
                 for c, w in zip((best, rival), words_each, strict=True)
             ),
         )
+    if not command_word_heard(best.template[0], words):
+        return None
     return MatchResult(
         token=best.token,
         match_ratio=best.score,
@@ -1323,9 +1310,8 @@ def _match_transcript_core(
         )
 
     # HVRT's own bare single-word commands -- checked before any fuzzy
-    # branch, including the verb-anchor early-out just below. See
-    # `_HVRT_BARE_WORD_TOKENS`'s own comment for the measured collision
-    # this sidesteps ("right" fuzzy-anchoring onto `_POINT_VERBS`).
+    # branch, including the verb-anchor early-out just below
+    # (`_HVRT_BARE_WORD_TOKENS`).
     # `_BARE_WORD_ALIASES` (D4) resolves an "alright"/"all right"
     # whole-transcript spelling onto its own canonical key first; a
     # plain `len(words) == 1` transcript falls back to its own one word.
