@@ -101,6 +101,7 @@ mission start.
 | `--port` | `7790` | Export.lua listener port |
 | `--api-host` | `0.0.0.0` | LAN-facing API host |
 | `--api-port` | `7791` | LAN-facing API port |
+| `--playback-events-url` | off | audio-adapter `POST /playback/events` URL; reports when each spoken line ends |
 | `--dump-interval` | `1.0` | seconds between latest-sample prints to stdout |
 | `--debug` | off | log every received line and parse result |
 

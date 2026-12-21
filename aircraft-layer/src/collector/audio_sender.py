@@ -55,6 +55,13 @@ caught and logged by the worker loop / `_interrupt_playback` like any other
 playback failure, never crashing the process. Automated tests exercise the
 queue/preempt logic against a fake `WavPlayer`, never the real `winsound`
 call -- the interrupt mechanism itself is only verifiable live on Windows.
+
+**Every line with a `correlation_id` ends exactly once, through `on_event`**
+(`playback_events.py`): `finished/played`, `interrupted/cut` (stopped while
+playing), or `dropped/<reason>` (never played). A line cleared by an urgent
+push is reported from `interrupt` before the urgent line is enqueued, and a
+cut line is reported by the worker before it dequeues the next line, so the
+events leave in playback order.
 """
 
 from __future__ import annotations
@@ -72,6 +79,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 from collector.cache import Spu8GateState
+from collector.playback_events import PlaybackOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +107,9 @@ _QueueItem = tuple[str, str | None]
 #: Sentinel put on the queue by `close()` to unblock the worker thread's
 #: blocking `queue.get()` call.
 _SENTINEL: _QueueItem | None = None
+
+#: `(correlation_id, outcome, reason)` -- see module docstring.
+PlaybackEventSink = Callable[[str, PlaybackOutcome, str], None]
 
 
 class WavPlayer(Protocol):
@@ -289,9 +300,17 @@ class AudioPlaybackSender:
         self,
         player: WavPlayer | None = None,
         gate_state: Callable[[], Spu8GateState] = _always_open,
+        on_event: PlaybackEventSink | None = None,
     ) -> None:
         self._player: WavPlayer = player if player is not None else _WinsoundPlayer()
         self._gate_state = gate_state
+        self._on_event = on_event
+        #: The line the worker has dequeued and not yet finished, and whether
+        #: `interrupt` has cut it. Both guarded by `_current_lock`: the
+        #: worker and the HTTP thread calling `interrupt` share them.
+        self._current_lock = threading.Lock()
+        self._current_active = False
+        self._current_cut_reason: str | None = None
         self._queue: queue.Queue[_QueueItem | None] = queue.Queue(
             maxsize=_MAX_QUEUE_LEN
         )
@@ -332,10 +351,11 @@ class AudioPlaybackSender:
         except OSError:
             logger.warning("failed to write temp audio file", exc_info=True)
             self._cleanup(path)
+            self._emit(correlation_id, "dropped", "write_failed")
             return
 
         if urgent:
-            self.interrupt()
+            self.interrupt("preempted")
 
         if correlation_id is not None:
             logger.info(
@@ -370,8 +390,9 @@ class AudioPlaybackSender:
                 )
                 if stale_item is not None:
                     self._cleanup(stale_item[0])
+                    self._emit(stale_item[1], "dropped", "queue_overflow")
 
-    def interrupt(self) -> None:
+    def interrupt(self, reason: str = "stopped") -> None:
         """Stop whatever is currently playing and drop everything queued,
         without enqueueing anything new -- the interrupt-only path
         `stop_talking` needs ("Stop" -- no readback or confirmation, just
@@ -381,11 +402,17 @@ class AudioPlaybackSender:
         this method is that same preemption with the enqueue dropped, so a
         caller that only wants silence never has to push audio to get it.
         Never raises -- `_clear_queue`/`_interrupt_playback` already don't,
-        same posture as `play_audio` itself."""
-        self._clear_queue()
+        same posture as `play_audio` itself.
+
+        `reason` is what cleared queued lines report: `"preempted"` for an
+        urgent push, `"stopped"` for `POST /audio/stop`."""
+        with self._current_lock:
+            if self._current_active:
+                self._current_cut_reason = reason
+        self._clear_queue(reason)
         self._interrupt_playback()
 
-    def _clear_queue(self) -> None:
+    def _clear_queue(self, reason: str) -> None:
         """Drops every currently-queued routine `.wav` path (an urgent push
         preempts them entirely -- not "queue-jump but let queued lines
         still eventually play")."""
@@ -396,6 +423,7 @@ class AudioPlaybackSender:
                 break
             if stale_item is not None:
                 self._cleanup(stale_item[0])
+                self._emit(stale_item[1], "dropped", reason)
 
     def _interrupt_playback(self) -> None:
         """Stops whatever is currently playing. Kept as this one small,
@@ -412,53 +440,93 @@ class AudioPlaybackSender:
             if item is None:
                 return
             path, correlation_id = item
-
-            # SPU-8 gate/volume, consulted once per item, right here --
-            # whatever is current when this item reaches the front of the
-            # queue, not re-checked mid-playback.
-            state = self._gate_state()
-            if not state.gate_open:
-                logger.debug(
-                    "SPU-8 gate closed -- dropping queued line %s without playing",
-                    path,
-                )
-                self._cleanup(path)
-                continue
-
+            with self._current_lock:
+                self._current_active = True
+                self._current_cut_reason = None
             try:
-                scale_wav_volume(path, state.volume)
-            except Exception:
-                # Defense in depth, independent of scale_wav_volume's own
-                # guard: a future unguarded parse path in there must not
-                # be able to kill this worker thread for the rest of the
-                # sortie. Play the file unscaled rather than skip it.
-                logger.warning(
-                    "SPU-8 volume scaling failed for %s (playing unscaled)",
-                    path,
-                    exc_info=True,
-                )
-            # The true playback-start instant -- dequeued, gate/volume
-            # already resolved, right before the blocking `play()` call.
+                self._play_item(path, correlation_id)
+            finally:
+                with self._current_lock:
+                    self._current_active = False
+                    self._current_cut_reason = None
+
+    def _play_item(self, path: str, correlation_id: str | None) -> None:
+        """One dequeued line, from gate check to its ended event."""
+        # SPU-8 gate/volume, consulted once per item, right here --
+        # whatever is current when this item reaches the front of the
+        # queue, not re-checked mid-playback.
+        state = self._gate_state()
+        if not state.gate_open:
+            logger.debug(
+                "SPU-8 gate closed -- dropping queued line %s without playing",
+                path,
+            )
+            self._cleanup(path)
+            self._emit(correlation_id, "dropped", "gate_closed")
+            return
+
+        try:
+            scale_wav_volume(path, state.volume)
+        except Exception:
+            # Defense in depth, independent of scale_wav_volume's own
+            # guard: a future unguarded parse path in there must not
+            # be able to kill this worker thread for the rest of the
+            # sortie. Play the file unscaled rather than skip it.
+            logger.warning(
+                "SPU-8 volume scaling failed for %s (playing unscaled)",
+                path,
+                exc_info=True,
+            )
+        # An interrupt that landed after dequeue but before playback: the
+        # player's own stop has already fired, so playing now would ignore it.
+        with self._current_lock:
+            cut_before_start = self._current_cut_reason
+        if cut_before_start is not None:
+            self._cleanup(path)
+            self._emit(correlation_id, "dropped", cut_before_start)
+            return
+        # The true playback-start instant -- dequeued, gate/volume
+        # already resolved, right before the blocking `play()` call.
+        if correlation_id is not None:
+            logger.info(
+                "audio playback-start correlation_id=%s t_wall=%f",
+                correlation_id,
+                time.time(),
+            )
+        failed = False
+        try:
+            self._player.play(path)
+        except Exception:
+            failed = True
+            logger.warning("playback failed for %s (continuing)", path, exc_info=True)
+        finally:
             if correlation_id is not None:
                 logger.info(
-                    "audio playback-start correlation_id=%s t_wall=%f",
+                    "audio playback-finish correlation_id=%s t_wall=%f",
                     correlation_id,
                     time.time(),
                 )
-            try:
-                self._player.play(path)
-            except Exception:
-                logger.warning(
-                    "playback failed for %s (continuing)", path, exc_info=True
-                )
-            finally:
-                if correlation_id is not None:
-                    logger.info(
-                        "audio playback-finish correlation_id=%s t_wall=%f",
-                        correlation_id,
-                        time.time(),
-                    )
-                self._cleanup(path)
+            self._cleanup(path)
+        with self._current_lock:
+            cut = self._current_cut_reason is not None
+        if cut:
+            self._emit(correlation_id, "interrupted", "cut")
+        elif failed:
+            self._emit(correlation_id, "dropped", "play_failed")
+        else:
+            self._emit(correlation_id, "finished", "played")
+
+    def _emit(
+        self, correlation_id: str | None, outcome: PlaybackOutcome, reason: str
+    ) -> None:
+        """Report one ended line. Lines without an id report nothing; a
+        failing sink is logged, never allowed to stop playback."""
+        if correlation_id is None or self._on_event is None:
+            return
+        try:
+            self._on_event(correlation_id, outcome, reason)
+        except Exception:
+            logger.warning("playback event sink failed", exc_info=True)
 
     def _cleanup(self, path: str) -> None:
         try:
