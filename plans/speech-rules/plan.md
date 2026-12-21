@@ -23,6 +23,31 @@ Lua chooses **what** happens on speech and triggers, including action order and 
 - A word that does not sound like the command word must not stand in for it. User: *""tank left" is similar to "scan left", where 'tank' is no command and 'scan' is so scanning left is appropriate. … "trucks two o'clock" -> this too is missing the command word and is not actionable. "scan" would be clear, but "trucks" is nowhere near "scan" phonetically."* Today the rule matcher acts on "trucks two o'clock" as `scan_clock_2` (verb ratio 0.20; "two o'clock" carries the score).
 - "range two o'clock" and "change left" keep acting as scans. User: *""range" and "change" are close enough to pass as "scan"."* Bar: `tank`/`range`/`change` pass for `scan` (ratio 0.44–0.60); `trucks` (0.20) does not.
 
+### Stage 5: design (baseline `288dd3e3`)
+
+End state: every command is a rule; code keeps only routing words.
+
+```
+transcript ─► wake word ──────────────► addressed → brain
+           ─► routing words (code) ────► say_again / cancel_nevermind
+           ─► rules: exact → fuzzy → sound ─► token
+           ─► nothing ─► BL-B174 pick over rule candidates
+```
+
+**5a: port** (batch 4 pattern: `_command_action` over the existing handler; dispatch gates stay keyed on the unchanged token; patterns = today's phrases; readbacks unchanged via `speak()`).
+
+| Rule id | File | Action | Slot |
+|---|---|---|---|
+| `cancel_task`, `cancel_scan`, `cancel_watch` | `tasks.lua` (new) | `task.<id>()` | — |
+| `launch` | `crew.lua` | `crew.launch()` | — |
+| `point` | `scans.lua` | `point.look()` | `point_filters` (today's `_parse_point_slots` and rejects) |
+| `where_is_it` | `targeting.lua` | `target.where_is_it()` | `referent_filters` (today's parser) |
+| `mark_target` "mark it/that" | `marks.lua` | existing | `referent_filters` |
+
+**5b: delete legacy matching** (audio-adapter): `_match_legacy`, the phrase table for commands, the rule-vs-legacy tie-break and collision pass (`legacy_probe`), `_retired_phrase`/`_MIGRATED_IDS`, phrase sound templates. `PHRASES` keeps routing words only; slot word tables stay. Anchor words, sound pass and picks come from rules. Bench tools read the rules JSON. Rule verb fuzz gets the sound bar above. Body-layer static branches go; `DISPATCHED_COMMAND_TOKENS` keeps `say_again` and the typed/brain report aliases.
+
+**5c: verify**: every pre-port phrase routes as before; the near-miss list above as tests; whisper bench (`tools/phrase_bench.py`) on `data/corpus/raw` and `bl17-stage3c` before/after, gate zero new WRONG and no fewer ok; BL-B174 picks on the misses. Command map regenerated.
+
 ### Decisions Requiring User Input
 
 All answered. Verbatim wording and full rationale: `git show 52d8007f:plans/speech-rules/plan.md`.
