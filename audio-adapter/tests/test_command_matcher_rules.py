@@ -127,33 +127,18 @@ def test_turn_left_three_fifteen_does_not_resolve() -> None:
 
 
 def test_legacy_wins_outright_over_a_weaker_rule_match() -> None:
-    """A real cross-pipeline case, found while writing the test above:
-    "tern" scores exactly `VERB_FLOOR` (0.5) against "step"'s own verb,
-    so "tern left two zero" verb-anchors onto *both* pipelines --
-    `turn_heading_relative` at ratio 0.875 ("tern"/"turn"'s own 0.75
-    averaged with "left"'s exact word-set hit, E12's revision -- it was
-    0.75 before that stage, the literal alone) and the legacy `step`
-    command at ratio 1.0 (`_parse_step_slots` reads "left" as a
-    direction). The gap (0.125) is still well past `SEPARATION_MIN`, so
-    `step` wins outright, not ambiguously -- D13's cross-pipeline check
-    is a genuine comparison, not merely a formality that always finds a
-    near-tie."""
-    result = match_transcript("tern left two zero", rules=(_TURN_RULE,))
-    assert result.token == "step"
+    result = match_transcript(
+        "cancel watch", rules=(_rule("new_rule", "cancel batch"),)
+    )
+    assert result.token == "cancel_watch"
     assert result.ambiguous is False
 
 
 def test_rule_and_legacy_near_tie_is_ambiguous() -> None:
-    """`[[BL-17]]` D13's own widened tie-break: a rule whose exact
-    wording duplicates an existing legacy phrase ("watch nearest") now ties
-    with it at `match_ratio=1.0` each, and the cross-pipeline check
-    applies `SEPARATION_MIN` exactly as it already does between two
-    legacy phrases (E3) -- not silently preferring one pipeline over the
-    other."""
-    colliding_rule = _rule("new_scan_rule", "watch nearest")
-    result = match_transcript("watch nearest", rules=(colliding_rule,))
+    colliding_rule = _rule("new_scan_rule", "cancel watch")
+    result = match_transcript("cancel watch", rules=(colliding_rule,))
     assert result.ambiguous is True
-    assert result.token in ("watch_nearest", "new_scan_rule")
+    assert result.token in ("cancel_watch", "new_scan_rule")
 
 
 def test_rule_wins_outright_when_no_legacy_phrase_resolves() -> None:

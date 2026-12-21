@@ -137,7 +137,7 @@ def test_a_rule_colliding_with_an_existing_command_is_rejected(
         {
             "version": "v1",
             "rules": [
-                {"id": "new_rule", "patterns": ["watch nearest"], "category": "always"}
+                {"id": "new_rule", "patterns": ["cancel watch"], "category": "always"}
             ],
         },
     )

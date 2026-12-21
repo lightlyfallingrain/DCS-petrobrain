@@ -35,6 +35,9 @@ from command_matcher import (
     rank_sound_candidates,
 )
 from rule_patterns import (
+    FLAT_TAIL_SLOT_TYPES,
+    REPAIR_WORD_FLOOR,
+    TARGETING_RULE_IDS,
     Alignment,
     CompiledRule,
     Element,
@@ -43,6 +46,7 @@ from rule_patterns import (
     SlotElement,
     WordSetElement,
     _is_irsa,
+    _literal_ratio,
     _opening_missing,
     _partial_payload,
     align_pattern,
@@ -183,14 +187,32 @@ def _render(found: Alignment) -> str:
         elif isinstance(element, (SlotElement, WordSetElement)):
             if (
                 isinstance(element, SlotElement)
-                and element.type_name == "report_filters"
+                and element.type_name in FLAT_TAIL_SLOT_TYPES
                 and element.name not in found.missing
             ):
-                for key in ("descriptor", "clock", "relative", "sector", "band"):
+                for key in (
+                    "identification",
+                    "descriptor",
+                    "clock",
+                    "relative",
+                    "sector",
+                    "band",
+                    "range_km",
+                    "mark_sector",
+                    "mark",
+                    "weapon",
+                    "count",
+                    "direction",
+                    "referent",
+                ):
                     if key in found.slots:
                         value = found.slots[key]
                         parts.append(
-                            f"{value} o'clock" if key == "clock" else str(value)
+                            f"{value} o'clock"
+                            if key == "clock"
+                            else "it"
+                            if key == "referent"
+                            else str(value)
                         )
             elif element.name in found.slots:
                 parts.append(_render_value(element, found.slots[element.name]))
@@ -229,6 +251,13 @@ def _rule_candidates(
             continue
         best: tuple[float, Alignment] | None = None
         for pattern in rule.patterns:
+            if rule.id in TARGETING_RULE_IDS:
+                opening = pattern.elements[0]
+                if (
+                    not isinstance(opening, LiteralElement)
+                    or (_literal_ratio(words[0], opening.word) or 0) < REPAIR_WORD_FLOOR
+                ):
+                    continue
             literals = sum(1 for e in pattern.elements if isinstance(e, LiteralElement))
             found = align_pattern(
                 pattern.elements,
@@ -236,7 +265,7 @@ def _rule_candidates(
                 max_misses=max(literals, 1),
                 allow_missing=True,
             )
-            if found is None:
+            if found is None or (rule.id in TARGETING_RULE_IDS and found.missing):
                 continue
             if not _in_window(_expected_words(found.elements), len(words)):
                 continue
@@ -359,7 +388,11 @@ def build_candidates(
     if not words or len(words) > MAX_WORDS or _boresight_word_heard(words):
         return ()
     by_rule = sorted(_rule_candidates(rules, words), key=lambda c: -c.score)
-    by_phrase = [c for c in _phrase_candidates(words) if _sound_enabled(c.token, rules)]
+    by_phrase = [
+        c
+        for c in _phrase_candidates(words)
+        if c.token not in TARGETING_RULE_IDS and _sound_enabled(c.token, rules)
+    ]
     half = MAX_CANDIDATES // 2
     chosen = by_rule[:half] + by_phrase[:half]
     rest = sorted(by_rule[half:] + by_phrase[half:], key=lambda c: -c.score)

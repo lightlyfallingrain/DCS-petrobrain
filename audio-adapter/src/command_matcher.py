@@ -84,6 +84,7 @@ from typing import Final
 
 from rule_patterns import (
     _DIGIT_WORD_HOMOPHONES,
+    TARGETING_RULE_IDS,
     CompiledRule,
     LiteralElement,
     continuation_matches,
@@ -98,32 +99,26 @@ from vocabulary import (
     _RANGE_NUMBER_WORDS,
     _RANGE_UNIT_WORDS,
     _WORD_REPAIR_FLOOR,
-    BAND_WORDS,
-    DESCRIPTOR_WORDS,
+    FILLER_WORDS,
     IDENTIFICATION_NOUNS,
     PHRASES,
-    REFERENT_WORDS,
     RELATIVE_WORDS,
     SECTOR_WORDS,
     SEPARATION_MIN,
     TOKENS,
+    _parse_engage_slots,
+    _parse_select_slots,
     consonant_skeleton,
-    descriptor_spoken_words,
     normalize_for_match,
     normalized_phrase_index,
-    parse_band,
     parse_bearing,
     parse_clock,
     parse_descriptor,
-    parse_identification,
-    parse_mark_origin,
     parse_range_km,
     parse_referent,
     parse_relative_word,
     parse_report_slots,
     parse_sector_word,
-    parse_step_count,
-    parse_step_direction,
     parse_weapon,
     report_verbs,
     resolve_digit_word,
@@ -220,45 +215,6 @@ _WAKE_GREETING = "hey"
 #: near-tie cases.
 
 
-#: Words dropped before matching: hesitation sounds, articles, and the two
-#: prepositions this vocabulary's phrasings never contain. **Deliberately
-#: short.** Measured against both real phrasings and the adversarial set
-#: that catches false executions, a wider list -- adding
-#: "of", "on", "in", "this", "that" -- produced *identical* gains on every
-#: phrasing worth matching while raising every adversarial score, because
-#: those words carry meaning here: "scan the ridge on the left" is
-#: description, and only the wider list pulled it up to a `scan_left`
-#: match. So the extra words bought nothing and spent margin.
-#:
-#: This is a matching decision, not a normalisation one, which is why it
-#: lives here rather than in `vocabulary.normalize_for_match` -- see that
-#: function's own docstring, which says so explicitly and stays
-#: conservative on purpose so the bench and the matcher can disagree.
-FILLER_WORDS: frozenset[str] = frozenset(
-    {
-        # hesitation
-        "um",
-        "uh",
-        "ah",
-        "er",
-        "erm",
-        "hmm",
-        # politeness and discourse padding
-        "okay",
-        "ok",
-        "well",
-        "please",
-        "just",
-        # articles -- no phrasing contains one
-        "the",
-        "a",
-        "an",
-        # the one preposition players insert freely ("scan to the right")
-        "to",
-    }
-)
-
-
 #: Every `rule_patterns._DIGIT_WORD_HOMOPHONES` entry that is also a
 #: `FILLER_WORDS` member (exactly `{"to"}`) -- passed as `strip_filler`'s
 #: own `preserve` for the rule-matching word list in `match_transcript`, so
@@ -335,6 +291,8 @@ _PHRASE_INDEX: dict[str, str] = normalized_phrase_index()
 _DIRECTION_IDS = frozenset(
     t for t in TOKENS if t.startswith(("scan_", "report_")) or t == "report"
 )
+
+_MIGRATED_IDS = _DIRECTION_IDS | TARGETING_RULE_IDS
 
 #: `_PHRASE_INDEX`'s keys, pre-split into word tuples once -- what
 #: `_phrase_match_ratio` actually compares against. Splitting is cheap,
@@ -805,268 +763,6 @@ def _phrase_match_ratio(
     return score / max(len(heard_words), len(phrase_words))
 
 
-def _parse_follow_slots(text: str) -> dict[str, int | str] | None:
-    """`follow`'s three optional slots, all parsed against the *raw*
-    `text` (each parser normalises its own copy) rather than the
-    filler-stripped `heard_words` `match_transcript` already computed --
-    `strip_filler` drops nothing any of the three parsers look for, so
-    this is just avoiding a second normalisation pass, not a behaviour
-    difference. Returns `None` when none of the three resolves -- Decision
-    2b-iii: "at least one must be present," never an empty slot dict.
-
-    **The `referent` slot** ("follow it"/"follow that [group]") is a
-    fourth, additive slot on this same dict -- a bare referent with no
-    other slot still makes this non-`None`, which is what lets "follow
-    it"/"follow that" reach body-layer at all: both anchor on `follow`
-    and fail the phrase table, which would resolve them to `"say_again"`
-    (`plans/that-it-referent/plan.md`'s "Facts")."""
-    slots: dict[str, int | str] = {}
-    descriptor = parse_descriptor(text)
-    if descriptor is not None:
-        slots["descriptor"] = descriptor
-    clock = parse_clock(text)
-    if clock is not None:
-        slots["clock"] = clock
-    range_km = parse_range_km(text)
-    if range_km is not None:
-        slots["range_km"] = range_km
-    if parse_referent(text):
-        slots["referent"] = True
-    return slots if slots else None
-
-
-def _parse_select_slots(text: str) -> dict[str, int | str] | None:
-    """`select|set target <what> <where>`'s five slots (`plans/attack-run/
-    plan.md` Decision 14) -- the identical five-slot schema `_parse_report_
-    slots` parses, reused verbatim rather than shared via a helper: the
-    two commands' slot shapes happen to coincide, but nothing ties them
-    together, and body-layer's own `_parse_
-    target_slots` makes the same independence call for the same reason.
-
-    **Requires the literal word `"target"` to appear at all.** `"select"`/
-    `"set"` are common English verbs on their own (`"set the throttle to
-    idle"` anchors against `"set"` at ratio 1.0, same as any other real
-    verb-anchor word) -- `"target"` is what the phrase actually commits to
-    saying, and its absence is the cheap, sufficient signal that this is
-    not this command at all, before any slot is even looked at.
-
-    **The `referent` slot** ("target it"/"target that") is a
-    sixth, additive slot -- the literal "target" check above already
-    requires the verb-anchored word, so "target it"/"target that" still
-    passes it and becomes a non-empty slot dict even with no descriptor/
-    clock/sector/relative/band at all."""
-    words = normalize_for_match(text).split()
-    if "target" not in words:
-        return None
-    slots: dict[str, int | str] = {}
-    descriptor = parse_descriptor(text)
-    if descriptor is not None:
-        slots["descriptor"] = descriptor
-    clock = parse_clock(text)
-    if clock is not None:
-        slots["clock"] = clock
-    sector = parse_sector_word(text)
-    if sector is not None:
-        slots["sector"] = sector
-    relative = parse_relative_word(text)
-    if relative is not None:
-        slots["relative"] = relative
-    band = parse_band(text)
-    if band is not None:
-        slots["band"] = band
-    if parse_referent(text):
-        slots["referent"] = True
-    # "<compass> of|from mark N" is the mark's frame, not
-    # ownship's -- the compass word is not also a plain `sector`.
-    mark_origin = parse_mark_origin(text)
-    if mark_origin is not None:
-        mark_sector, mark_index = mark_origin
-        slots["mark_sector"] = mark_sector
-        slots["mark"] = mark_index
-        slots.pop("sector", None)
-    range_km = parse_range_km(text)
-    if range_km is not None:
-        slots["range_km"] = range_km
-    unheard = _select_unheard(text, slots)
-    if unheard is not None:
-        slots["unheard"] = unheard
-    return slots if slots else None
-
-
-#: Words a target command may contain that are not themselves a slot
-#: value: the verbs, glue around a mark, filler.
-_SELECT_GLUE_WORDS: frozenset[str] = frozenset(
-    {
-        "select",
-        "set",
-        "target",
-        "of",
-        "from",
-        "mark",
-        "o'clock",
-        "at",
-        "on",
-        "in",
-    }
-)
-
-
-def _select_unheard(text: str, slots: Mapping[str, object]) -> str | None:
-    """Which part of a target command was mis-heard (so it can be asked
-    for), from the words no slot accounts for. `"where"` when no
-    where-part was parsed, else `"class"` when no class was (user: *"More
-    likely case is class, not type"*), else `None` -- the command is
-    complete and a stray word is ignored. The first word is the verb,
-    whatever whisper made of it."""
-    accounted = (
-        _SELECT_GLUE_WORDS
-        | FILLER_WORDS
-        | set(DESCRIPTOR_WORDS)
-        | set(descriptor_spoken_words())
-        | set(SECTOR_WORDS)
-        | set(RELATIVE_WORDS)
-        | set(BAND_WORDS)
-        | set(REFERENT_WORDS)
-        | set(_RANGE_UNIT_WORDS)
-        | set(_RANGE_NUMBER_WORDS)
-        | {"ten", "eleven", "twelve"}
-    )
-    words = normalize_for_match(text).split()[1:]
-    leftover = [
-        w for w in words if w not in accounted and resolve_digit_word(w) is None
-    ]
-    if not leftover or "referent" in slots:
-        # "target that" is complete on its own: the referent is the where.
-        return None
-    where = any(
-        name in slots
-        for name in (
-            "clock",
-            "sector",
-            "relative",
-            "band",
-            "mark",
-            "range_km",
-        )
-    )
-    if not where:
-        return "where"
-    if "descriptor" not in slots and "referent" not in slots:
-        return "class"
-    return None
-
-
-#: "group <N>", the answer to the target question.
-_CHOOSE_GROUP_VERB = "group"
-
-
-def _parse_choose_group(words: list[str]) -> int | None:
-    """`group <N>` -> N (1-9), read by sound, or `None`."""
-    if len(words) < 2 or words[0] != _CHOOSE_GROUP_VERB:
-        return None
-    digits = ""
-    for word in words[1:3]:
-        resolved = resolve_digit_word(word)
-        if resolved is None:
-            return None
-        digits += resolved
-    if len(digits) != 1 or digits == "0":
-        return None
-    return int(digits)
-
-
-def _parse_identification_slots(text: str) -> dict[str, int | str] | None:
-    """`set identification <what> <where> is friendly|enemy|neutral`.
-    `None` when no identification noun is heard (not
-    this command -- fall through); otherwise a dict that carries the
-    `identification` verdict only when exactly one was heard, so the
-    body-layer handler can answer "say again" for a missing verdict
-    rather than the phrase table guessing another token. What/where are
-    `follow`'s own slots (`descriptor`/`clock`/`referent`)."""
-    words = normalize_for_match(text).split()
-    if not any(noun in words for noun in IDENTIFICATION_NOUNS):
-        return None
-    slots: dict[str, int | str] = {}
-    identification = parse_identification(text)
-    if identification is not None:
-        slots["identification"] = identification
-    descriptor = parse_descriptor(text)
-    if descriptor is not None:
-        slots["descriptor"] = descriptor
-    clock = parse_clock(text)
-    if clock is not None:
-        slots["clock"] = clock
-    if parse_referent(text):
-        slots["referent"] = True
-    return slots
-
-
-def _parse_step_slots(text: str) -> dict[str, int | str] | None:
-    """`step [<count>] left/right/near/far`'s two slots (`plans/
-    attack-run/plan.md` Decision 6). `None` when no direction is heard --
-    unlike `_parse_select_slots`'s "requires a literal word" cheap check,
-    `step` has no such single committing word (its four direction words
-    already carry the whole command), so the direction slot's own
-    presence is the signal.
-
-    `count` defaults to nothing here, not `1` -- `_handle_step` on the
-    body-layer side is what applies the spec's own `"[count]"` optional-
-    bracket default, so a missing count slot and an explicit `"step 1
-    left"` are indistinguishable at this layer, which is the right
-    behaviour: there is nothing to disambiguate."""
-    direction = parse_step_direction(text)
-    if direction is None:
-        return None
-    slots: dict[str, int | str] = {"direction": direction}
-    count = parse_step_count(text)
-    if count is not None:
-        slots["count"] = count
-    return slots
-
-
-def _parse_engage_slots(text: str) -> dict[str, int | str] | None:
-    """`engage [<what> <where>] [weapon]`'s six slots (`plans/attack-run/
-    plan.md` Decision 15) -- the identical five what/where slots
-    `_parse_select_slots` parses, plus `weapon` (`vocabulary.
-    parse_weapon`). Unlike `_parse_select_slots`, there is no cheap
-    "requires a literal word" check: `engage`/`attack` are `engage`'s own
-    verbs (checked by the caller before this is reached), and a bare
-    `engage`/`engage target` with no slots at all is a legal, common
-    command (resume the already-selected run) -- so this returns `None`
-    only when **nothing** resolves, which `match_transcript`'s own
-    caller then reads as "fall through to the ordinary phrase table,"
-    where the bare forms are recorded phrasings.
-
-    **The `referent` slot** ("engage it"/"engage that") is a
-    seventh, additive slot -- a heard referent alone is enough to make
-    this non-`None`, intercepting the slotted branch instead of falling
-    through to "resume the run" (body-layer's own decision: a heard
-    referent is itself a positive signal the player means a specific
-    contact)."""
-    slots: dict[str, int | str] = {}
-    descriptor = parse_descriptor(text)
-    if descriptor is not None:
-        slots["descriptor"] = descriptor
-    clock = parse_clock(text)
-    if clock is not None:
-        slots["clock"] = clock
-    sector = parse_sector_word(text)
-    if sector is not None:
-        slots["sector"] = sector
-    relative = parse_relative_word(text)
-    if relative is not None:
-        slots["relative"] = relative
-    band = parse_band(text)
-    if band is not None:
-        slots["band"] = band
-    weapon = parse_weapon(text)
-    if weapon is not None:
-        slots["weapon"] = weapon
-    if parse_referent(text):
-        slots["referent"] = True
-    return slots if slots else None
-
-
 def _parse_point_slots(text: str) -> dict[str, int | str] | None:
     """`look|sight [<o'clock>|<compass>|<relative>] [<n> km]` / `what is
     [at] <where>`'s four slots (`plans/9k113-scan-procedure/plan-stage2.md`,
@@ -1156,20 +852,6 @@ def _parse_mark_slots(text: str) -> dict[str, int | str] | None:
     if clock is not None:
         slots["clock"] = clock
     return slots
-
-
-def _parse_watch_slots(text: str) -> dict[str, int | str] | None:
-    """The "watch it"/"watch that"'s referent form,
-    dispatching `follow`'s own token/handler (`match_transcript`'s own
-    branch below sets `token="follow"`) rather than a second resolution
-    path: `_handle_follow` already reduces "the player named no specific
-    id" to one resolved contact, and a referent is exactly that case.
-    `None` (falls through to the ordinary phrase table, where "watch
-    nearest"/"watch nearest air defence" are recorded) when no referent
-    word is heard."""
-    if not parse_referent(text):
-        return None
-    return {"referent": True}
 
 
 #: Tens words `_RANGE_NUMBER_WORDS` does not carry (that table tops out
@@ -1538,6 +1220,17 @@ def _match_boresight(words: list[str], rules: tuple[CompiledRule, ...]) -> Match
             and (verb not in _SELECT_TARGET_VERBS or verb in select_verbs)
         ):
             token = "select_target"
+    if token in {"select_target", "engage"}:
+        canonical = words
+        if token == "select_target" and verb not in _SELECT_TARGET_VERBS:
+            canonical = ["target" if len(tail) == 1 else "set", *tail]
+        if not any(
+            rule.id == token
+            and (result := match_rule_with_ratio(rule, canonical))
+            and result[1] == 1.0
+            for rule in rules
+        ):
+            token = None
     if token is None:
         return MatchResult(
             token=None,
@@ -1562,7 +1255,7 @@ def _installed(rules: tuple[CompiledRule, ...], token: str, phrase: str) -> bool
 def _sound_enabled(token: str | None, rules: Sequence[CompiledRule]) -> bool:
     return (
         token is None
-        or token not in _DIRECTION_IDS
+        or token not in _MIGRATED_IDS
         or any(
             r.id == token and any(p.pattern in PHRASES[token] for p in r.patterns)
             for r in rules
@@ -1631,6 +1324,54 @@ def _direction_match(
     return result if result and result.match_ratio == 1 else rejected
 
 
+def _targeting_match(
+    text: str, words: list[str], rules: tuple[CompiledRule, ...]
+) -> MatchResult | None:
+    """Resolve known targeting phrases only against installed patterns."""
+    if not words or opens_with_wake_word(words):
+        return None
+    clean = words[:-1] if words[-1] == "petrovich" else words
+    # The watch phrase historically treats a trailing "contact" as filler.
+    if clean in (["watch", "nearest", "contact"], ["follow", "nearest", "contact"]):
+        clean = clean[:-1]
+    phrase_token = _PHRASE_INDEX.get(" ".join(clean))
+    verb = clean[0]
+    token = phrase_token if phrase_token in TARGETING_RULE_IDS else None
+    if token is None:
+        if verb == "follow" or (verb == "watch" and parse_referent(text)):
+            token = "follow"
+        elif verb in _SELECT_TARGET_VERBS and "target" in clean:
+            token = "select_target"
+        elif verb == "set" and any(w in IDENTIFICATION_NOUNS for w in clean[1:]):
+            token = "set_identification"
+        elif verb in ("group", "step", "engage"):
+            token = {"group": "choose_group", "step": "step", "engage": "engage"}[verb]
+    if token is None:
+        return None
+    rejected = MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
+    if clean == ["engage", "target"] and words[-1] == "petrovich":
+        return rejected
+    parsed = (
+        _parse_select_slots(text)
+        if token == "select_target"
+        else _parse_engage_slots(text)
+        if token == "engage"
+        else None
+    )
+    if parsed and _where_slot_count(parsed) + ("mark" in parsed) > 1:
+        return rejected
+    candidates = tuple(rule for rule in rules if rule.id == token)
+    # Some qualifiers contain ordinary filler words, such as "triple A".
+    # Try the original tail before using the filler-stripped wording.
+    raw = normalize_for_match(text).split()
+    if raw[-1] == "petrovich":
+        raw = raw[:-1]
+    result = _match_rules(candidates, raw)
+    if result is None and raw != clean:
+        result = _match_rules(candidates, clean)
+    return result or rejected
+
+
 def match_transcript(
     text: str,
     rules: tuple[CompiledRule, ...] | None = None,
@@ -1644,6 +1385,8 @@ def match_transcript(
     if _boresight_word_heard(words) and not opens_with_wake_word(words):
         return _match_boresight(words, rules or ())
     direct = _direction_match(text, words, rules or ())
+    if direct is None:
+        direct = _targeting_match(text, words, rules or ())
     if direct is not None:
         return direct
     result = _with_repair_fields(text, rules, anchor_words)
@@ -1658,7 +1401,7 @@ def match_transcript(
         return result
     sound = _sound_phrase_match(text)
     if sound is not None and all(
-        _sound_enabled(token, rules or ())
+        token not in TARGETING_RULE_IDS and _sound_enabled(token, rules or ())
         for token in [
             sound.token,
             *[str(a["token"]) for a in sound.alternatives],
@@ -1890,109 +1633,6 @@ def _match_legacy(
     if "bearing" in words and parse_bearing(text).heard is not None:
         return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
 
-    # `follow`'s slot resolution (`plans/watch-reporting/plan.md` Decision
-    # 2b-i), tried **before** the generic phrase table below, not as a
-    # fallback after it -- a clock-only "follow two o'clock" otherwise
-    # collides with "report two o'clock"/"scan two o'clock" (the
-    # word-sequence score only differs on the verb, and "follow"/"report"
-    # both anchor, so it can clear `MATCH_FLOOR` against the wrong
-    # family). "follow nearest"/"follow nearest air defence" (Decision
-    # 2a's synonym phrasings) and the bare "follow" phrase parse to zero
-    # slots here (no descriptor/clock/range word present) and fall through
-    # to the ordinary phrase table unchanged.
-    if difflib.SequenceMatcher(None, verb, _FOLLOW_VERB).ratio() >= VERB_FLOOR:
-        follow_slots = _parse_follow_slots(text)
-        if follow_slots is not None:
-            return MatchResult(
-                token="follow", match_ratio=1.0, verb_anchored=True, slots=follow_slots
-            )
-
-    # `set identification ...`, ahead of `select
-    # target`: both take the verb "set", and the identification noun is
-    # what tells them apart (`_parse_identification_slots` returns `None`
-    # without it, so "set target ..." falls through unchanged).
-    if (
-        difflib.SequenceMatcher(None, verb, _SET_IDENTIFICATION_VERB).ratio()
-        >= VERB_FLOOR
-    ):
-        identification_slots = _parse_identification_slots(text)
-        if identification_slots is not None:
-            return MatchResult(
-                token="set_identification",
-                match_ratio=1.0,
-                verb_anchored=True,
-                slots=identification_slots,
-            )
-
-    # `select target`/`set target` (`plans/attack-run/plan.md` Decision
-    # 14), tried before the generic phrase table for the identical reason
-    # `follow`/`report` are -- a clock-only "select two o'clock" would
-    # otherwise collide with "report two o'clock"/"scan two o'clock" under
-    # the word-sequence score. Ordered after `follow`/`report`: neither
-    # verb set ("select"/"set") overlaps either of theirs, so there is no
-    # collision to order against, but the same defensive ordering is kept
-    # for consistency with the other two slot-resolution branches.
-    if any(
-        difflib.SequenceMatcher(None, verb, select_verb).ratio() >= VERB_FLOOR
-        for select_verb in _SELECT_TARGET_VERBS
-    ):
-        select_slots = _parse_select_slots(text)
-        if select_slots is not None:
-            if _where_slot_count(select_slots) + ("mark" in select_slots) > 1:
-                return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
-            return MatchResult(
-                token="select_target",
-                match_ratio=1.0,
-                verb_anchored=True,
-                slots=select_slots,
-            )
-
-    # "group <N>" -- an exact first word: "group" is also a
-    # descriptor, so this must not fuzz onto other verbs.
-    option = _parse_choose_group(words)
-    if option is not None:
-        return MatchResult(
-            token="choose_group",
-            match_ratio=1.0,
-            verb_anchored=True,
-            slots={"option": option},
-        )
-
-    # `step [<count>] left/right/near/far` (`plans/attack-run/plan.md`
-    # Decision 6), tried before the generic phrase table for the
-    # identical reason the three branches above are. `step`'s own verb
-    # does not overlap `follow`/`report`/`select`/`set`, so there is no
-    # collision to order against, but the ordering is kept consistent
-    # with the others (branch order is pinned by a test).
-    if difflib.SequenceMatcher(None, verb, _STEP_VERB).ratio() >= VERB_FLOOR:
-        step_slots = _parse_step_slots(text)
-        if step_slots is not None:
-            return MatchResult(
-                token="step", match_ratio=1.0, verb_anchored=True, slots=step_slots
-            )
-
-    # `engage` (Decision 15), tried before the generic phrase table for
-    # the identical reason. A bare `"engage"`/`"engage target"` parses to
-    # no slots here (`_parse_engage_slots` returns `None`) and falls
-    # through to the phrase table, landing on `engage` with `slots=None`
-    # -- this branch only intercepts the slotted form, "select target"/"report"'s own
-    # pattern. (`_ENGAGE_VERBS`' own comment explains why the spec's
-    # `attack`/`attack-run` synonym is not admitted.)
-    if any(
-        difflib.SequenceMatcher(None, verb, engage_verb).ratio() >= VERB_FLOOR
-        for engage_verb in _ENGAGE_VERBS
-    ):
-        engage_slots = _parse_engage_slots(text)
-        if engage_slots is not None:
-            if _where_slot_count(engage_slots) > 1:
-                return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
-            return MatchResult(
-                token="engage",
-                match_ratio=1.0,
-                verb_anchored=True,
-                slots=engage_slots,
-            )
-
     # `look`/`sight` (`plans/9k113-scan-procedure/plan-stage2.md`), tried
     # before the generic phrase table for the identical reason the
     # slotted branches above are -- a clock-only "look two o'clock" would
@@ -2067,26 +1707,13 @@ def _match_legacy(
                 slots=mark_slots,
             )
 
-    # "watch it"/"watch that", dispatching `follow`'s own
-    # token/handler (`_parse_watch_slots`' own docstring). "watch
-    # nearest"/"watch nearest air defence" parse to no slots here (no
-    # referent word heard) and fall through unchanged to the phrase
-    # table, where they already resolve to `watch_nearest`/`watch_
-    # nearest_air_defence`.
-    if difflib.SequenceMatcher(None, verb, _WATCH_VERB).ratio() >= VERB_FLOOR:
-        watch_slots = _parse_watch_slots(text)
-        if watch_slots is not None:
-            return MatchResult(
-                token="follow", match_ratio=1.0, verb_anchored=True, slots=watch_slots
-            )
-
     heard_words = tuple(words)
     best_phrase: str | None = None
     best_ratio = 0.0
     second_phrase: str | None = None
     second_ratio = 0.0
     for phrase, phrase_words in _PHRASE_WORDS.items():
-        if _PHRASE_INDEX[phrase] in _DIRECTION_IDS:
+        if _PHRASE_INDEX[phrase] in _MIGRATED_IDS:
             continue
         ratio = _phrase_match_ratio(heard_words, phrase_words)
         if ratio > best_ratio:
