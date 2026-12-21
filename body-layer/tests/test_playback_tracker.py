@@ -249,7 +249,7 @@ def test_listener_refuses_other_paths_and_oversized_bodies(
 ) -> None:
     server, inbox = listener
     assert _post(server.port, "/other", {}) == 404
-    big = {"type": "playback", "pad": "x" * 5000}
+    big = {"type": "playback", "pad": "x" * 70000}
     assert _post(server.port, "/audio/events", big) == 413
     assert inbox.drain() == []
 
@@ -404,3 +404,29 @@ def test_e6_without_a_listener_busy_is_the_estimate() -> None:
     assert console.scheduler.busy_until_sim == pytest.approx(
         10.0 + estimate_speech_duration_s("Three little words.") + GAP
     )
+
+
+# -- pushed transcripts ([[AA-B10]]) ------------------------------------------
+
+
+def test_listener_queues_a_transcript_and_wakes_the_loop(
+    listener: tuple[AudioEventsApiServer, AudioEventInbox],
+) -> None:
+    server, inbox = listener
+    body = {"type": "transcript", "transcript": "scan left", "token": "scan_left"}
+    assert _post(server.port, "/audio/events", body) == 200
+    assert inbox.wake.is_set()
+    assert inbox.drain_transcripts() == [
+        {"transcript": "scan left", "token": "scan_left"}
+    ]
+    assert not inbox.wake.is_set()
+    assert inbox.drain() == []  # not a playback event
+
+
+def test_listener_refuses_a_transcript_without_text(
+    listener: tuple[AudioEventsApiServer, AudioEventInbox],
+) -> None:
+    server, inbox = listener
+    assert _post(server.port, "/audio/events", {"type": "transcript"}) == 400
+    assert not inbox.wake.is_set()
+    assert inbox.drain_transcripts() == []

@@ -64,6 +64,7 @@ from local_playback import make_local_sink
 from rule_patterns import CachedRulePromptProvider, RuleRegistry
 from server import DEFAULT_HOST, DEFAULT_PORT, AudioSink, TTSAdapterServer
 from stt_engine import DEFAULT_WHISPER_BINARY, WhisperCliEngine
+from transcript_queue import TranscriptQueue
 from tts_engine import DEFAULT_PIPER_URL, DEFAULT_PIPER_VOICE, PiperEngine
 from whisper_prompt import RulePromptFitter, WhisperTokenCounter, first_pass_prompt
 
@@ -176,7 +177,8 @@ def main() -> None:
         default=None,
         help=(
             "body-layer's event listener, e.g. http://127.0.0.1:7806; push "
-            "each spoken line's end there (off when absent)"
+            "each spoken line's end and each recognised command there "
+            "(off when absent; commands then wait for the poll)"
         ),
     )
     parser.add_argument(
@@ -274,12 +276,19 @@ def main() -> None:
             info["prompt_truncated"] = list(fitter.last.truncated)
         return info
 
+    # Recognised commands go to body-layer at once when it listens
+    # (`[[AA-B10]]`); a failed push falls back to `GET /transcripts/poll`.
+    transcript_queue = TranscriptQueue(
+        pusher=body_events.push_transcript if body_events is not None else None
+    )
+
     server = TTSAdapterServer(
         engine,
         sink,
         host=args.host,
         port=args.port,
         stt_engine=stt_engine,
+        transcript_queue=transcript_queue,
         latency_log=latency_log,
         rule_registry=rule_registry,
         debug_api=args.debug_api,

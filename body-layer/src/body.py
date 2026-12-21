@@ -3698,7 +3698,10 @@ def ownship_at_or_before(
 
 
 def _wait_for_next_tick(
-    stop_event: threading.Event, deadline: float, poll_interval_s: float
+    stop_event: threading.Event,
+    deadline: float,
+    poll_interval_s: float,
+    wake: threading.Event | None = None,
 ) -> float:
     """Sleep until `deadline`, then return the next poll's deadline.
 
@@ -3732,11 +3735,24 @@ def _wait_for_next_tick(
     extend every realised period in the one regime where the loop is
     already behind -- a smaller version of the `work + interval` problem.
     If core pressure is ever observed in flight, the fix is a longer
-    `--poll-interval-s`, which is the knob that already means this."""
+    `--poll-interval-s`, which is the knob that already means this.
+
+    **`wake` ends the wait early** (`[[AA-B10]]`): a pushed voice command
+    sets it, the poll runs at once, and the next deadline is re-based on
+    now -- the same rule as an overrun. The pilot hears the readback up to
+    one interval sooner; polls are irregular only while commands arrive.
+    Whoever sets `stop_event` must also set `wake`, since this then waits on
+    `wake` alone."""
     remaining = deadline - time.monotonic()
     if remaining > 0.0:
-        stop_event.wait(remaining)
-        return deadline + poll_interval_s
+        if wake is None:
+            stop_event.wait(remaining)
+            return deadline + poll_interval_s
+        if not wake.wait(remaining):
+            return deadline + poll_interval_s
+        # Cleared here, not only by the drain: a poll that fails before
+        # draining must not leave the loop running back-to-back.
+        wake.clear()
     return time.monotonic() + poll_interval_s
 
 
@@ -6341,6 +6357,19 @@ def _poll_transcripts(
         return None
     if crew_console.audio_adapter_reporter is not None:
         crew_console.audio_adapter_reporter.report_success()
+    _dispatch_transcripts(transcripts, crew_console, now_sim)
+    return rules_version
+
+
+def _dispatch_transcripts(
+    transcripts: Sequence[dict[str, Any]],
+    crew_console: CrewConsole,
+    now_sim: float,
+) -> None:
+    """Validates and dispatches recognised transcripts, polled
+    (`_poll_transcripts`) or pushed (`[[AA-B10]]`, `AudioEventInbox.
+    drain_transcripts`) alike -- see `_poll_transcripts` for the field
+    rules."""
     for item in transcripts:
         transcript = item.get("transcript")
         confidence = item.get("confidence")
@@ -6432,7 +6461,6 @@ def _poll_transcripts(
             ptt_release_wall=ptt_release_wall,
             **_repair_kwargs(item),
         )
-    return rules_version
 
 
 #: How often an unconfirmed `watch_args` install is re-sent -- a transport
@@ -8322,6 +8350,14 @@ def _run_crew_text_poll_loop(
                     # `speech_worker` is unset.
                     crew_console.drain_speech_results(runner.last_t_sim)
                     commands_before = crew_console.commands_handled
+                    # Pushed commands first (`[[AA-B10]]`): their arrival
+                    # is what woke this poll early.
+                    if crew_console.audio_events is not None:
+                        pushed = crew_console.audio_events.drain_transcripts()
+                        if speech_input_enabled:
+                            _dispatch_transcripts(
+                                pushed, crew_console, runner.last_t_sim
+                            )
                     if speech_input_enabled and speech_client is not None:
                         rules_version = _poll_transcripts(
                             speech_client, crew_console, runner.last_t_sim
@@ -8393,7 +8429,16 @@ def _run_crew_text_poll_loop(
                     connection.report_failure(exc)
                 else:
                     logger.exception("crew-text poll cycle failed; continuing")
-            next_tick = _wait_for_next_tick(stop_event, next_tick, poll_interval_s)
+            next_tick = _wait_for_next_tick(
+                stop_event,
+                next_tick,
+                poll_interval_s,
+                wake=(
+                    crew_console.audio_events.wake
+                    if crew_console.audio_events is not None
+                    else None
+                ),
+            )
     finally:
         _log_live_los_coverage_summary(runner.sources)
         if trace_writer is not None:
@@ -9669,6 +9714,8 @@ def main() -> None:
         _run_crew_text_repl(crew_runner, crew_console)
     finally:
         stop_event.set()
+        if audio_events is not None:
+            audio_events.wake.set()  # `_wait_for_next_tick` waits on it
         poll_thread.join()
         speech_worker.close()
 

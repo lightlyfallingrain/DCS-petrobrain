@@ -27,13 +27,12 @@ processes' `t_wall` values to manufacture an end-to-end total (that would
 quietly reintroduce the false-precision problem this project already
 avoids elsewhere). What this tool prints instead, per timeline, is each
 stage's own measured duration(s) and nothing stitched between them. The
-dominant stretch this cannot measure at all is how long a recognised
-transcript sits in audio-adapter's queue before body-layer's poll drains
-it -- there is no field for it anywhere in these logs, only the poll
-interval (~1s default) as a known upper bound; if a timeline's
-`transcribe`-to-`transcript` stretch looks large, that queue dwell is the
-first thing to suspect, not a number this tool will ever show you
-directly.
+stretch this cannot measure at all is how long a recognised transcript
+waits before body-layer handles it -- there is no field for it anywhere in
+these logs. With the push (`[[AA-B10]]`) that wait is near zero. When the
+push fails and the transcript falls back to the poll, the poll interval (~1s
+default) is its upper bound. If a timeline's `transcribe`-to-`transcript`
+stretch looks large, suspect that fallback first.
 
 **A stage that never arrives is flagged, not silently absent** -- a
 `correlation_id` missing one of the five stages above prints a

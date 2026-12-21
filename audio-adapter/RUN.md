@@ -183,7 +183,7 @@ first.
 | `--port` | `7795` | listener port |
 | `--target` | `local` | `local` plays on this machine (`afplay` on macOS, `winsound` on Windows); `aircraft-layer` POSTs the WAV to the collector, which plays it on the DCS box |
 | `--aircraft-layer-url` | — | collector base URL; required with `--target aircraft-layer` |
-| `--body-layer-url` | — | body-layer event listener (`http://<body-IP>:7806`); each spoken line's end is pushed there (`POST /audio/events`). Absent: no push |
+| `--body-layer-url` | — | body-layer event listener (`http://<body-IP>:7806`); each spoken line's end and each recognised command are pushed there (`POST /audio/events`); a failed command push falls back to `GET /transcripts/poll`. Absent: no push |
 | `--piper-url` | `http://127.0.0.1:7800` | Piper's `piper.http_server` |
 | `--piper-voice` | `en_GB-northern_english_male-medium` | voice name sent with every request. Must be a model in Piper's `--data-dir` |
 | `--whisper-model` | none | model file path. Omitted: no recogniser — `/transcribe` answers `503` and `/transcripts/poll` is always empty |

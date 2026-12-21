@@ -2,16 +2,22 @@
 flight-simulation video game; nothing here touches real hardware.
 
 The audio-event listener -- audio-adapter POSTs events from the audio path
-here (`plans/ac-b6-playback-stopped/plan.md`). One route:
+here. One route:
 
-- `POST /audio/events` -- one JSON event. Today one `type`, `"playback"`:
-  `{"type", "correlation_id", "outcome", "reason"}`, the end of one spoken
-  line. Answered `{"ok": true}`; anything malformed is answered 400 and
-  never reaches the inbox.
+- `POST /audio/events` -- one JSON event, by `type`:
+  - `"playback"` `{"type", "correlation_id", "outcome", "reason"}`, the end
+    of one spoken line (`plans/ac-b6-playback-stopped/plan.md`);
+  - `"transcript"`, one recognised command, the same row
+    `GET /transcripts/poll` returns (`[[AA-B10]]`).
+  Answered `{"ok": true}`; anything malformed is answered 400 and never
+  reaches the inbox.
 
-Events land in an `AudioEventInbox` with their receipt `time.monotonic()`.
-The poll thread drains it each tick (`CrewConsole.drain_speech_results`) and
-maps each receipt onto sim time, so nothing here touches crew state. The
+Events land in an `AudioEventInbox`; nothing here touches crew state. The
+poll thread drains playback events each tick (`CrewConsole.
+drain_speech_results`), mapping each receipt onto sim time. A transcript
+also sets `AudioEventInbox.wake`, so the poll loop runs a poll at once
+instead of waiting out its interval (`body._wait_for_next_tick`); its fields
+are validated there, by the same code as polled transcripts. The
 caller chooses the bind address; nothing defaults to a LAN interface. Shape
 mirrors `waypoint_api.py`.
 """
@@ -25,7 +31,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Final
+from typing import Any, Final
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
@@ -35,8 +41,9 @@ DEFAULT_PORT: Final = 7806
 
 _PATH: Final = "/audio/events"
 
-#: One small JSON object; anything larger is refused unread.
-MAX_BODY_BYTES: Final = 4096
+#: One JSON event; a transcript with its match alternatives is a few KiB at
+#: most. Anything larger is refused unread.
+MAX_BODY_BYTES: Final = 65536
 
 #: Outcome -> reasons allowed with it; the collector's
 #: `collector.playback_events.OUTCOME_REASONS`, restated (module
@@ -95,22 +102,49 @@ def parse_audio_event(raw: object) -> tuple[PlaybackEvent | None, str | None]:
     return PlaybackEvent(correlation_id, outcome, reason, 0.0), None
 
 
+def parse_transcript_event(raw: object) -> tuple[dict[str, Any] | None, str | None]:
+    """`(row, error)`, exactly one `None`: the transcript row without its
+    `type`. Only the envelope is checked here; `body._dispatch_transcripts`
+    validates every field, as it does for polled transcripts."""
+    if not isinstance(raw, dict) or raw.get("type") != "transcript":
+        return None, "not a transcript event"
+    if not isinstance(raw.get("transcript"), str):
+        return None, "'transcript' must be a string"
+    return {k: v for k, v in raw.items() if k != "type"}, None
+
+
 class AudioEventInbox:
     """Thread-safe, bounded (drop-oldest) hand-off from the listener thread
-    to the poll thread."""
+    to the poll thread. `wake` is set when a transcript arrives."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._events: deque[PlaybackEvent] = deque(maxlen=_MAX_INBOX_LEN)
+        self._transcripts: deque[dict[str, Any]] = deque(maxlen=_MAX_INBOX_LEN)
+        self.wake = threading.Event()
 
     def put(self, event: PlaybackEvent) -> None:
         with self._lock:
             self._events.append(event)
 
+    def put_transcript(self, row: dict[str, Any]) -> None:
+        with self._lock:
+            self._transcripts.append(row)
+        self.wake.set()
+
     def drain(self) -> list[PlaybackEvent]:
         with self._lock:
             drained = list(self._events)
             self._events.clear()
+            return drained
+
+    def drain_transcripts(self) -> list[dict[str, Any]]:
+        """Clears `wake` first, so a transcript arriving after this drain
+        wakes the loop again, and one drained here does not."""
+        self.wake.clear()
+        with self._lock:
+            drained = list(self._transcripts)
+            self._transcripts.clear()
             return drained
 
 
@@ -156,6 +190,14 @@ class AudioEventsApiServer:
                     raw = json.loads(self.rfile.read(length).decode("utf-8"))
                 except (UnicodeDecodeError, ValueError) as exc:
                     self._respond(400, {"error": f"invalid JSON: {exc}"})
+                    return
+                if isinstance(raw, dict) and raw.get("type") == "transcript":
+                    row, error = parse_transcript_event(raw)
+                    if row is None:
+                        self._respond(400, {"error": error})
+                        return
+                    inbox.put_transcript(row)
+                    self._respond(200, {"ok": True})
                     return
                 event, error = parse_audio_event(raw)
                 if event is None:

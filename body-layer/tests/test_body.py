@@ -10275,3 +10275,53 @@ def test_scan_point_poll_loop_binoculars_search_the_box() -> None:
     for azimuth, elevation in searched_steps:
         assert -half - 1e-6 <= azimuth <= half + 1e-6
         assert near_el - 1e-6 <= elevation <= far_el + 1e-6
+
+
+# --- pushed commands wake the poll loop ([[AA-B10]]) ------------------------
+
+
+def test_wait_for_next_tick_ends_early_on_wake_and_rebases() -> None:
+    stop_event = threading.Event()
+    wake = threading.Event()
+    start = time.monotonic()
+    threading.Timer(0.05, wake.set).start()
+
+    next_tick = body_module._wait_for_next_tick(stop_event, start + 5.0, 1.0, wake=wake)
+
+    woke_after = time.monotonic() - start
+    assert woke_after < 1.0
+    assert not wake.is_set()  # cleared, so a failed poll cannot spin the loop
+    assert next_tick == pytest.approx(time.monotonic() + 1.0, abs=0.05)
+
+
+def test_wait_for_next_tick_with_an_idle_wake_keeps_the_deadline() -> None:
+    stop_event = threading.Event()
+    wake = threading.Event()
+    deadline = time.monotonic() + 0.05
+
+    next_tick = body_module._wait_for_next_tick(stop_event, deadline, 1.0, wake=wake)
+
+    assert next_tick == pytest.approx(deadline + 1.0)
+
+
+def test_dispatch_transcripts_handles_a_pushed_command() -> None:
+    console = CrewConsole(store=ContactStore())
+    before = console.commands_handled
+    body_module._dispatch_transcripts(
+        [
+            {
+                "transcript": "scan left",
+                "confidence": 0.9,
+                "token": "scan_left",
+                "match_ratio": 1.0,
+                "verb_anchored": True,
+                "ambiguous": False,
+                "t_wall": 100.0,
+                "correlation_id": "c1",
+            },
+            {"transcript": "malformed"},
+        ],
+        console,
+        now_sim=0.0,
+    )
+    assert console.commands_handled == before + 1
