@@ -47,6 +47,27 @@ from typing import Protocol
 
 from server import AudioDeliveryError
 
+#: `(correlation_id, outcome, reason)` -- `body_events.BodyEventPusher.
+#: push_playback`. Local sinks report each line's end themselves, the same
+#: event the collector reports under `--target aircraft-layer`
+#: (`plans/ac-b6-playback-stopped/plan.md`).
+PlaybackEventSink = Callable[[str, str, str], None]
+
+
+def _report(
+    on_event: PlaybackEventSink | None,
+    correlation_id: str | None,
+    outcome: str,
+    reason: str,
+) -> None:
+    if on_event is None or correlation_id is None:
+        return
+    try:
+        on_event(correlation_id, outcome, reason)
+    except Exception:
+        logger.warning("playback event sink failed", exc_info=True)
+
+
 logger = logging.getLogger(__name__)
 
 #: `afplay` should never hang the process indefinitely on a malformed file
@@ -183,19 +204,32 @@ class LocalPlaybackSink:
     this is the method load-bearing on that choice, in both directions."""
 
     def __init__(
-        self, spawn: Callable[[str], _PlaybackProcess] = _spawn_afplay
+        self,
+        spawn: Callable[[str], _PlaybackProcess] = _spawn_afplay,
+        on_event: PlaybackEventSink | None = None,
     ) -> None:
         self._spawn = spawn
+        self._on_event = on_event
         self._tracker = _InFlightTracker()
 
     def deliver(
         self, audio: bytes, urgent: bool, correlation_id: str | None = None
     ) -> None:
-        """`correlation_id` is accepted for `AudioSink` protocol parity
-        (`plans/voice-latency-instrumentation/plan.md`) and unused here --
-        this dev-only local target has no cross-process log for it to
-        anchor; `AircraftLayerAudioSink` is the implementation that
-        actually forwards it."""
+        """`correlation_id` names this line's playback-ended event
+        (`on_event`): finished, interrupted by `interrupt()`, or dropped
+        when `afplay` fails."""
+        try:
+            interrupted = self._play(audio)
+        except AudioDeliveryError:
+            _report(self._on_event, correlation_id, "dropped", "play_failed")
+            raise
+        if interrupted:
+            _report(self._on_event, correlation_id, "interrupted", "cut")
+        else:
+            _report(self._on_event, correlation_id, "finished", "played")
+
+    def _play(self, audio: bytes) -> bool:
+        """Play `audio` to its end; `True` when `interrupt()` killed it."""
         fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="audio-adapter-play-")
         os.close(fd)
         try:
@@ -234,11 +268,12 @@ class LocalPlaybackSink:
                     logger.info(
                         "afplay interrupted by POST /stop (expected, not a failure)"
                     )
-                    return
+                    return True
                 stderr_text = (stderr or b"").decode("utf-8", errors="replace")
                 raise AudioDeliveryError(
                     f"'afplay' exited {process.returncode}: {stderr_text.strip()}"
                 )
+            return False
         finally:
             try:
                 os.remove(tmp_path)
@@ -383,18 +418,23 @@ class _WinsoundLocalSink:
     `--target local` is the dev-only guaranteed-deliverable path, never the
     live-cockpit path (that is always `--target aircraft-layer`)."""
 
-    def __init__(self, winsound_api: _WinsoundLike | None = None) -> None:
+    def __init__(
+        self,
+        winsound_api: _WinsoundLike | None = None,
+        on_event: PlaybackEventSink | None = None,
+    ) -> None:
         self._winsound: _WinsoundLike = (
             winsound_api if winsound_api is not None else _RealWinsound()
         )
+        self._on_event = on_event
         self._lock = threading.Lock()
         self._events: set[threading.Event] = set()
 
     def deliver(
         self, audio: bytes, urgent: bool, correlation_id: str | None = None
     ) -> None:
-        """`correlation_id` is accepted for `AudioSink` protocol parity and
-        unused here -- see `LocalPlaybackSink.deliver`'s identical note."""
+        """`correlation_id` names this line's playback-ended event, as in
+        `LocalPlaybackSink.deliver`."""
         fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="audio-adapter-play-")
         os.close(fd)
         try:
@@ -408,6 +448,7 @@ class _WinsoundLocalSink:
                 try:
                     self._winsound.play_async(tmp_path)
                 except RuntimeError as exc:
+                    _report(self._on_event, correlation_id, "dropped", "play_failed")
                     raise AudioDeliveryError(str(exc)) from exc
                 duration = _wav_duration_s(tmp_path)
                 wait_s = (
@@ -415,7 +456,10 @@ class _WinsoundLocalSink:
                     if duration is not None
                     else _WIN_PLAYBACK_FALLBACK_S
                 )
-                done.wait(timeout=wait_s)
+                if done.wait(timeout=wait_s):
+                    _report(self._on_event, correlation_id, "interrupted", "cut")
+                else:
+                    _report(self._on_event, correlation_id, "finished", "played")
             finally:
                 with self._lock:
                     self._events.discard(done)
@@ -441,12 +485,14 @@ class _WinsoundLocalSink:
             event.set()
 
 
-def make_local_sink() -> LocalPlaybackSink | _WinsoundLocalSink:
+def make_local_sink(
+    on_event: PlaybackEventSink | None = None,
+) -> LocalPlaybackSink | _WinsoundLocalSink:
     """Platform-dispatching factory for the `--target local` `AudioSink`
     (plan Decision 2/6) -- `afplay` on macOS/Linux, `winsound` on Windows,
     exactly as `aircraft-layer/src/collector/audio_sender.py` already does
     for `WavPlayer`. `__main__.py` calls this instead of hardcoding either
     class so sink selection stays automatic, not a new `--target` value."""
     if sys.platform == "win32":
-        return _WinsoundLocalSink()
-    return LocalPlaybackSink()
+        return _WinsoundLocalSink(on_event=on_event)
+    return LocalPlaybackSink(on_event=on_event)

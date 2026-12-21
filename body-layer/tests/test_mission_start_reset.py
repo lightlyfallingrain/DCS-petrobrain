@@ -246,6 +246,11 @@ _CREW_CONSOLE_PRESERVE = {
     # preserve-set's identity check cannot see, not a reason to leave it
     # out of this set.
     "speech_worker",
+    # The audio-event listener's inbox and its log sink (`AC-B6`) are process
+    # wiring like `speech_worker`; the playback tracker itself is per-mission
+    # state inside the fresh `scheduler`.
+    "audio_events",
+    "playback_log_sink",
     "audio_adapter_reporter",
     "silenced",
     # Describes this *process's* startup state, not per-mission state, same

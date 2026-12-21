@@ -121,6 +121,8 @@ from typing import Any, Final, Literal, TextIO, cast
 
 import tuning
 from aircraft_client import AircraftLayerClient, AircraftLayerError
+from audio_events_api import DEFAULT_PORT as AUDIO_EVENTS_DEFAULT_PORT
+from audio_events_api import AudioEventInbox, AudioEventsApiServer
 from belief import template_pick, voice_clarify, voice_repair
 from belief.ai_pilot_wheel import (
     CBTM_BREAK_ACTIONS,
@@ -5572,6 +5574,7 @@ def _reroll_run_logs(
         belief_truth_writer = BeliefTruthLogWriter(new_belief_truth_log)
         if crew_console is not None:
             crew_console.speech_log_sink = _speech_log_sink(belief_truth_writer, runner)
+            crew_console.playback_log_sink = belief_truth_writer.write_playback
 
     new_speech_log = _reroll_one(speech_log_base, "speech-log")
     if new_speech_log is not None and crew_console is not None:
@@ -6864,6 +6867,7 @@ def _run_crew_text_poll_loop(
     )
     if belief_truth_writer is not None:
         crew_console.speech_log_sink = _speech_log_sink(belief_truth_writer, runner)
+        crew_console.playback_log_sink = belief_truth_writer.write_playback
     slew_trace_writer = (
         SightTraceWriter(slew_trace_path) if slew_trace_path is not None else None
     )
@@ -9158,6 +9162,22 @@ def main() -> None:
         default=WAYPOINT_API_DEFAULT_PORT,
         help=f"waypoint API port (default: {WAYPOINT_API_DEFAULT_PORT})",
     )
+    parser.add_argument(
+        "--audio-events-host",
+        default=None,
+        help=(
+            "serve the audio-event listener (POST /audio/events, "
+            "audio_events_api.py) on this address -- audio-adapter reports "
+            "there when each spoken line ends (plans/ac-b6-playback-stopped/"
+            "plan.md). Default: off; Petrovich paces speech on his estimate."
+        ),
+    )
+    parser.add_argument(
+        "--audio-events-port",
+        type=int,
+        default=AUDIO_EVENTS_DEFAULT_PORT,
+        help=f"audio-event listener port (default: {AUDIO_EVENTS_DEFAULT_PORT})",
+    )
     args = parser.parse_args()
 
     # Validate the override file against the full config/defaults.toml
@@ -9422,6 +9442,14 @@ def main() -> None:
         audio_adapter_client, reporter=audio_adapter_reporter, ptt_gate=ptt_gate
     )
     speech_worker.open()
+    # Each spoken line's end, from audio-adapter (`AC-B6`). Opened before
+    # the crew exists so a bind failure stops start-up with its own error.
+    audio_events: AudioEventInbox | None = None
+    if args.audio_events_host is not None:
+        audio_events = AudioEventInbox()
+        AudioEventsApiServer(
+            audio_events, host=args.audio_events_host, port=args.audio_events_port
+        ).open()
     # Loaded once here, before `CrewConsole` exists, so a bad
     # registry/sequence file can set `config_error_pending` at
     # construction time rather than needing a second mutation after the
@@ -9445,6 +9473,7 @@ def main() -> None:
         tasks=crew_runner.tasks,
         speech_client=audio_adapter_client,
         speech_worker=speech_worker,
+        audio_events=audio_events,
         audio_adapter_reporter=audio_adapter_reporter,
         transcript_log=(
             SpeechLogWriter(args.speech_log).write

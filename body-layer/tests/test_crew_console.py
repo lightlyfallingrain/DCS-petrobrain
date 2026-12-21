@@ -151,6 +151,9 @@ class FakeSpeechWorker:
         drained, self.results = self.results, []
         return drained
 
+    def drain_dropped(self) -> list[str]:
+        return []
+
 
 class _CapturingBrainClient:
     """`BrainReply` polling via `poll_replies()`; `replies_to_return` is a

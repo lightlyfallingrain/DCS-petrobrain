@@ -14,16 +14,16 @@ store itself is the backlog. `CalloutScheduler` holds only `busy_until_sim`
 (a sim-time float) and `_consumed` (a `set[str]` of event ids deliberately
 dropped as stale or vanished). No pre-rendered text is ever stored.
 
-**Occupancy is modelled in sim time, never wall clock.** A real
-playback-completion signal (`AC-B6`) would have to come back from the
-Windows box through `audio-adapter`, does not exist when no audio adapter
-is reachable, and is unreproducible under replay -- `body-layer` replays
-recorded streams and sim time is authoritative there, never wall clock.
-`estimate_speech_duration_s` is a pure function of the rendered string, so
-every piece of this module's state is a sim-time float or an id set derived
-from events -- no `time.time()`, no thread, no I/O. Replaying the same
-recorded stream therefore produces a byte-identical sequence of spoken
-lines (`tests/test_callouts.py`'s replay-determinism test).
+**Occupancy is modelled in sim time, never wall clock.** When the audio
+path reports each line's end (`AC-B6`, `belief.playback_tracker`), busy
+follows those reports; the caller maps their arrival onto sim time before
+they reach this module. Without them -- no audio adapter, an old collector,
+or replay, where sim time is authoritative and no event ever arrives --
+busy is `estimate_speech_duration_s`, a pure function of the rendered
+string. Every piece of this module's state is a sim-time float or an id set
+-- no `time.time()`, no thread, no I/O. Replaying the same recorded stream
+therefore produces a byte-identical sequence of spoken lines
+(`tests/test_callouts.py`'s replay-determinism test).
 
 **Every spontaneous candidate passes an observability gate, and this is
 the one place that is true.** `tick` asks `ContactStore.callout_observable`
@@ -195,6 +195,7 @@ from belief.events import (
     EventKind,
 )
 from belief.groups import Group
+from belief.playback_tracker import PlaybackTracker
 from belief.referent import Mention
 from belief.speech import (
     _format_range_km,
@@ -421,12 +422,11 @@ INTER_UTTERANCE_GAP_S: Final[float] = tuning.real(
 )
 
 #: **Uncalibrated -- needs a live sortie.** ~150 words per minute, the
-#: scheduler's one load-bearing guess (duration estimation drift). Isolated
-#: here, same "mechanism and calibration never share a commit" posture as
-#: `perception/optics.py`'s own provenance comments, so retuning it later
-#: never touches `estimate_speech_duration_s`'s mechanism. **Retires** once
-#: `AC-B6`'s real playback-stopped signal lands -- a declared end, not an
-#: indefinite placeholder.
+#: scheduler's fallback guess when no playback-ended events arrive
+#: (`belief.playback_tracker`), and the base of each line's event timeout.
+#: Isolated here, same "mechanism and calibration never share a commit"
+#: posture as `perception/optics.py`'s own provenance comments, so retuning
+#: it later never touches `estimate_speech_duration_s`'s mechanism.
 SPEECH_RATE_WPS: Final[float] = tuning.real(
     "belief.callouts.SPEECH_RATE_WPS", 2.5, lo=0.5, hi=8.0, status="uncalibrated"
 )
@@ -490,10 +490,10 @@ _ATTENTION_PRIORITY_RANK: Final[dict[str, int]] = {
 
 
 def estimate_speech_duration_s(text: str) -> float:
-    """A pure function of `text` alone -- see module docstring's "Occupancy
-    is modelled in sim time" note for why this must never consult a real
-    playback-completion signal. `SPEECH_RATE_WPS`/`MIN_UTTERANCE_S` are both
-    uncalibrated placeholders (their own docstrings say so)."""
+    """A pure function of `text` alone -- the fallback when no
+    playback-ended events arrive (module docstring). `SPEECH_RATE_WPS`/
+    `MIN_UTTERANCE_S` are both uncalibrated placeholders (their own
+    docstrings say so)."""
     word_count = len(text.split())
     return MIN_UTTERANCE_S + word_count / SPEECH_RATE_WPS
 
@@ -767,9 +767,19 @@ class CalloutScheduler:
     """Owns speech-time occupancy for one `CrewConsole` -- see module
     docstring. Held as one more `CrewConsole` field; `drain_events`
     delegates to `tick`, `_print` calls `note_urgent` on the
-    `bypass_gate=True` path."""
+    `bypass_gate=True` path.
 
-    busy_until_sim: float = 0.0
+    `busy_until_sim` reads `playback` while it is live, otherwise the
+    estimate every method below writes (module docstring). Writing it sets
+    the estimate."""
+
+    _estimate_busy_until_sim: float = field(default=0.0, repr=False)
+    #: Real playback-ended events -- `belief.playback_tracker`; `CrewConsole.
+    #: _print` registers lines and `drain_speech_results` feeds it.
+    playback: PlaybackTracker = field(
+        default_factory=lambda: PlaybackTracker(gap_s=INTER_UTTERANCE_GAP_S),
+        repr=False,
+    )
     _consumed: set[str] = field(default_factory=set, repr=False)
     #: Per-contact sim time a watched-only kind (`_WATCHED_
     #: ONLY_KINDS`) was last actually spoken, keyed by `contact_id`, read
@@ -810,6 +820,16 @@ class CalloutScheduler:
     #: nothing to get wrong by reading it after an empty one too.
     last_spoken_mention: Mention | None = field(default=None, repr=False)
 
+    @property
+    def busy_until_sim(self) -> float:
+        if self.playback.live:
+            return self.playback.busy_until_sim
+        return self._estimate_busy_until_sim
+
+    @busy_until_sim.setter
+    def busy_until_sim(self, value: float) -> None:
+        self._estimate_busy_until_sim = value
+
     def note_urgent(self, now_sim: float, text: str) -> None:
         """An urgent (`bypass_gate=True`) line just went out through a path
         this scheduler never chose -- `!inject-urgent`'s test harness, the
@@ -839,7 +859,7 @@ class CalloutScheduler:
         `AudioPlaybackSender.interrupt` has genuinely destroyed whatever was
         in flight, which a reply never does."""
         self.busy_until_sim = max(
-            self.busy_until_sim,
+            self._estimate_busy_until_sim,
             now_sim + estimate_speech_duration_s(text) + INTER_UTTERANCE_GAP_S,
         )
 

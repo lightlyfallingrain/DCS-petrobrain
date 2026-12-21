@@ -12,7 +12,8 @@ Write paths (collector -> DCS or this box), each handed to
   /command/*`, also the install side of watched args).
 - `AudioPlaybackSender` -- `POST /audio/play`; plays audio directly on this
   box via `winsound`, no loopback peer. Its gate/volume provider is
-  `Spu8Cache.gate_state`.
+  `Spu8Cache.gate_state`. With `--playback-events-url`, each line's end
+  goes to audio-adapter through `PlaybackEventSender`.
 - `LookDirectionSender` -- the LOS Hook script's own inbound listener
   (`land.*`/`world.*` are only reachable from the mission-scripting state,
   not Export's).
@@ -102,6 +103,7 @@ from collector.mission_start_receiver import (
     DEFAULT_PORT as MISSION_START_DEFAULT_PORT,
 )
 from collector.mission_start_receiver import MissionStartReceiver
+from collector.playback_events import PlaybackEventSender
 from collector.server import DEFAULT_HOST, DEFAULT_PORT, CollectorServer
 from collector.unit_velocity_receiver import DEFAULT_HOST as UNIT_VELOCITY_DEFAULT_HOST
 from collector.unit_velocity_receiver import DEFAULT_PORT as UNIT_VELOCITY_DEFAULT_PORT
@@ -195,6 +197,14 @@ def main() -> None:
         help="seconds between stdout dumps of the latest sample",
     )
     parser.add_argument(
+        "--playback-events-url",
+        default=None,
+        help=(
+            "audio-adapter's POST /playback/events URL; report when each "
+            "spoken line ends (off when absent)"
+        ),
+    )
+    parser.add_argument(
         "--debug-api",
         action="store_true",
         help=(
@@ -275,7 +285,14 @@ def main() -> None:
     # (fail-safe-closed when no SPU-8 sample has arrived yet), unlike
     # `AudioPlaybackSender`'s own constructor default (`_always_open`).
     spu8_cache = Spu8Cache()
-    audio_sender = AudioPlaybackSender(gate_state=spu8_cache.gate_state)
+    playback_events: PlaybackEventSender | None = None
+    if args.playback_events_url is not None:
+        playback_events = PlaybackEventSender(args.playback_events_url)
+        playback_events.open()
+    audio_sender = AudioPlaybackSender(
+        gate_state=spu8_cache.gate_state,
+        on_event=playback_events.emit if playback_events is not None else None,
+    )
     audio_sender.open()
 
     # Reuses command_sender (above) for the install side
@@ -367,6 +384,8 @@ def main() -> None:
         collector.close()
         command_sender.close()
         audio_sender.close()
+        if playback_events is not None:
+            playback_events.close()
         unit_velocity_receiver.close()
         line_of_sight_receiver.close()
         look_direction_sender.close()
