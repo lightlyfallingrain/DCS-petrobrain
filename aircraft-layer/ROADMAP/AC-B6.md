@@ -29,4 +29,5 @@
   distinguishably from clean completions.
 
   Related: `[[AA-B5]]` (the gap itself and the body/brain-facing channel), `[[AC-B3]]` (the export
-  throttle split — same "one rate for everything" shape, different feed).
+  throttle split — same "one rate for everything" shape, different feed), `[[AA-B10]]` (pushed
+  transcripts, which reuse this entry's push channel into body-layer).
