@@ -1695,6 +1695,13 @@ def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
     min_ratio = 0.0 if holdable else LIKELY_SHORT_FLOOR
     best: Alignment | None = None
     for pattern in rule.patterns:
+        # A one-word command is that word alone: with a miss allowed it
+        # would act on any sentence holding a sound-alike ("be careful"
+        # as "cancel", a `FREE_SPEECH_GUARD` sentence).
+        if len(pattern.elements) == 1 and isinstance(
+            pattern.elements[0], LiteralElement
+        ):
+            continue
         found = align_pattern(
             pattern.elements,
             words,

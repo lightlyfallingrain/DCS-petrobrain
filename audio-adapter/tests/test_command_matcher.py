@@ -2024,3 +2024,17 @@ def test_near_miss_bar(heard: str, token: str | None) -> None:
     result = match_transcript(heard, rules=_SCANS + DIRECTIONS + PORTED)
     assert result.token == token
     assert not result.ambiguous
+
+
+def test_free_speech_guard_sentences_never_act() -> None:
+    """`FREE_SPEECH_GUARD` holds real sentences that are not commands; with
+    every shipped rule installed none may act ("be careful" once became
+    "cancel" through a one-word rule's likely match)."""
+    from vocabulary import FREE_SPEECH_GUARD
+
+    acting = [
+        (text, result.token)
+        for text in FREE_SPEECH_GUARD
+        if (result := match_transcript(text, rules=SHIPPED)).token is not None
+    ]
+    assert acting == []

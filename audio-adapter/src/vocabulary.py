@@ -1108,6 +1108,8 @@ def _static_recognised_words() -> tuple[str, ...]:
         *STEP_DIRECTION_WORDS,
         *WEAPON_WORDS,
         *REFERENT_WORDS,
+        IDENTIFICATION_NOUNS[0],
+        *IDENTIFICATION_WORDS,
         *RADIO_DIGIT_WORDS,
     ]
     words: dict[str, None] = {}
@@ -1134,13 +1136,15 @@ def recognised_words(extra_words: Iterable[str] = ()) -> tuple[str, ...]:
 
     `extra_words` (D10) is the *current* set of active rule words --
     `server.py`'s own caller derives this from every active rule's own
-    literal/word-set words -- appended after this vocabulary's own words,
-    so a word already here is never duplicated. `()` (the default) adds
-    none."""
-    words: dict[str, None] = dict.fromkeys(_STATIC_RECOGNISED_WORDS)
+    literal/word-set words -- placed first, before this module's own
+    words, as the command words led the prompt when they lived here (word
+    order is measured, `whisper_prompt.fit_prompt`); a word is never
+    duplicated. `()` (the default) adds none."""
+    words: dict[str, None] = {}
     for word in extra_words:
         for found in re.findall(r"[a-z']+", word.lower()):
             words[found] = None
+    words.update(dict.fromkeys(_STATIC_RECOGNISED_WORDS))
     return tuple(words)
 
 
