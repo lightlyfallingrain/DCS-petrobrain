@@ -14,16 +14,13 @@ when.speech(
 
 when.speech(
   "mark_target",
-  { "mark target", "remember target" },
+  { "mark target", "remember target", "mark <filters:referent_filters>" },
   "always",
   function(s)
     local r
     if s.referent then
-      -- `[[BL-B102]]`'s "mark it"/"mark that" -- injected onto this same
-      -- token by `audio-adapter`'s `command_matcher._parse_mark_slots`
-      -- independently of whether these literal words matched at all
-      -- (U26: kept a distinct resolution from the plain attack-run-
-      -- target rule below, not collapsed into it).
+      -- `[[BL-B102]]`'s "mark it"/"mark that [<descriptor>] [<clock>]":
+      -- a distinct resolution from the attack-run target below (U26).
       r = mark.target_referent(s.descriptor, s.clock)
     else
       r = mark.target()

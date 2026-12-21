@@ -180,8 +180,8 @@ def active_modes(state: CrewState) -> frozenset[str]:
     """The modes Petrovich is in now, sent on every transcript poll.
     `flying` while he has the controls; `operator` while he sits in the
     front (copilot-operator) seat. No category maps to `operator` yet:
-    the 9K113 commands are legacy phrases with no category (`[[BL-B173]]`),
-    so the seat ranks nothing until they are ported."""
+    the 9K113 commands are `always` rules (`[[BL-B173]]`), so the seat
+    ranks nothing."""
     modes: set[str] = set()
     if state.has_controls:
         modes.add("flying")

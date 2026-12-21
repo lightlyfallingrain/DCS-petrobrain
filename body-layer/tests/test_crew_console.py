@@ -2806,6 +2806,7 @@ def test_cancel_task_reaches_an_already_succeeded_scan() -> None:
 
 def test_cancel_task_without_tasks_configured_reports_nothing_to_stop() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     assert console.handle_command("cancel_task", now_sim=0.0) == ["nothing to stop"]
 
 
@@ -2814,6 +2815,7 @@ def test_cancel_task_reports_nothing_to_stop_when_none_pending() -> None:
     tasks = TaskStore()
     console = CrewConsole(store=store, tasks=tasks)
 
+    install_rules(console)
     assert console.handle_command("cancel_task", now_sim=0.0) == ["nothing to stop"]
 
 
@@ -2845,6 +2847,7 @@ def test_cancel_task_cancels_the_most_recently_created_pending_task() -> None:
         reason="second",
     )
 
+    install_rules(console)
     lines = console.handle_command("cancel_task", now_sim=2.0)
 
     # This task was built directly with no sector on its area, so the
@@ -6875,6 +6878,7 @@ def test_where_is_it_with_no_target_selected_says_no_target() -> None:
     `runner.attack_run_state` (`None` here, since no run was ever
     engaged)."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     lines = console.handle_command("where_is_it", now_sim=0.0)
     assert lines == []
     assert console.where_is_it_requested is True
@@ -6947,6 +6951,7 @@ def test_where_is_it_with_an_engaged_run_reuses_the_live_state(
     task = attack_target_task(store, tasks, contact_id, now_sim=0.0)
     assert task is not None
 
+    install_rules(console)
     lines = console.handle_command("where_is_it", now_sim=1.0)
     assert lines == []
     assert console.where_is_it_requested is True
@@ -7064,6 +7069,7 @@ def test_point_clock_observ_already_on_starts_bounded_look() -> None:
     console.on_ground = False
     console.sight_phase_is_sighting = True
 
+    install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
 
     assert lines == ["Two o'clock."]
@@ -7087,6 +7093,7 @@ def test_point_relative_reuses_scan_dispatch_with_point_readback(
     console.on_ground = False
     console.sight_phase_is_sighting = True
 
+    install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"relative": "left"})
 
     assert lines == ["Left."]
@@ -7108,6 +7115,7 @@ def test_point_compass_sector_resolves_wedge_from_heading() -> None:
     console.on_ground = False
     console.sight_phase_is_sighting = True
 
+    install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"sector": "north"})
 
     assert lines == ["North."]
@@ -7121,6 +7129,7 @@ def test_point_with_distance_narrows_the_band() -> None:
     console.on_ground = False
     console.sight_phase_is_sighting = True
 
+    install_rules(console)
     lines = console.handle_command(
         "point", now_sim=0.0, slots={"clock": 2, "distance_km": 3}
     )
@@ -7139,6 +7148,7 @@ def test_point_during_attack_run_is_refused() -> None:
     console.attack_run_engaged = True
     console.sight_phase_is_sighting = True
 
+    install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
 
     assert lines == ["Unable, attack run."]
@@ -7157,6 +7167,7 @@ def test_point_refused_from_the_pilot_seat() -> None:
     console.sight_phase_is_sighting = True
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
+    install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
 
     assert lines == ["Unable."]
@@ -7313,6 +7324,7 @@ def test_cancel_scan_cancels_a_running_point_request() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
 
     console.handle_command("cancel_scan", now_sim=1.0)
@@ -7342,6 +7354,7 @@ def test_report_does_not_cancel_a_running_point_request(
     )
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     started = console.point_request_transition
     assert isinstance(started, BoundedSightLook)
@@ -7729,6 +7742,7 @@ def test_drain_attack_run_ends_the_run_after_the_generic_cancel_task(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
     console.on_ground = False
+    install_rules(console)
     console.handle_command("engage", now_sim=0.0, slots=None)
 
     console.handle_command("cancel_task", now_sim=1.0)
@@ -8607,6 +8621,7 @@ def test_where_is_it_with_a_referent_resolves_without_any_target_selected(
         mentions=[Mention(kind="contact", id=contact_id, t_sim=0.0)],
     )
 
+    install_rules(console)
     lines = console.handle_command("where_is_it", now_sim=1.0, slots={"referent": True})
     assert lines == []
     answer = console.drain_where_is_it(None, now_sim=1.0, ownship=_ownship())
@@ -8695,6 +8710,7 @@ def test_where_is_it_referent_picks_a_more_recently_mentioned_contact_over_the_t
         mentions=[Mention(kind="contact", id=aaa_id, t_sim=1.0)],
     )
 
+    install_rules(console)
     lines = console.handle_command("where_is_it", now_sim=2.0, slots={"referent": True})
     assert lines == []
     answer = console.drain_where_is_it(None, now_sim=2.0, ownship=_ownship())
@@ -8753,6 +8769,7 @@ def test_where_is_it_referent_resolves_an_unseen_lost_contact_from_belief(
     )
 
     now_sim = later + 1.0
+    install_rules(console)
     lines = console.handle_command(
         "where_is_it", now_sim=now_sim, slots={"referent": True, "descriptor": "aaa"}
     )
@@ -8774,6 +8791,7 @@ def test_where_is_it_referent_expired_is_unable(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
 
+    install_rules(console)
     lines = console.handle_command("where_is_it", now_sim=0.0, slots={"referent": True})
     assert lines == []
     answer = console.drain_where_is_it(None, now_sim=0.0, ownship=_ownship())
@@ -9585,6 +9603,7 @@ def test_cancel_scan_also_ends_a_point_scan() -> None:
     result = console.scan_point(GeoPosition(x=4000.0, z=0.0, alt_m=0.0), 500.0, 0.0)
     assert result["ok"] is True
 
+    install_rules(console)
     lines = console.handle_command("cancel_scan", now_sim=1.0)
 
     assert lines == ["Copy, stop scan."]

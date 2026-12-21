@@ -9,10 +9,9 @@ needs genuinely tied ratios rather than "two similar-looking phrases"."""
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 from direction_rules import DIRECTIONS
+from ported_rules import PORTED
 from targeting_rules import TARGETING
 
 import command_matcher
@@ -104,7 +103,7 @@ def test_exact_phrase_hits_every_token_family() -> None:
         "say again": "say_again",
     }
     for text, expected_token in cases.items():
-        result = match_transcript(text, rules=DIRECTIONS + TARGETING)
+        result = match_transcript(text, rules=PORTED + DIRECTIONS + TARGETING)
         assert result == MatchResult(
             token=expected_token, match_ratio=1.0, verb_anchored=True
         ), text
@@ -422,29 +421,13 @@ def test_skin_bearing_315_matches_end_to_end() -> None:
 
 
 def test_walk_ahead_matches_end_to_end() -> None:
-    """A mishearing of "look ahead" (`ratio("walk", "look")` = 0.5) --
-    the second case the lowered `VERB_FLOOR` was required to admit,
-    alongside `test_skin_bearing_315_matches_end_to_end`'s real corpus
-    case.
-
-    **Resolves to `point`'s `relative` slot, not `scan_ahead`, since
-    `plans/9k113-scan-procedure/plan-stage2.md`** -- `"look"` is no
-    longer an alias of `scan` (`vocabulary.PHRASES["scan_ahead"]` no
-    longer carries a `"look ahead"` phrasing at all), so a mishearing
-    that lands on `"look"` now anchors `point`'s own verb branch
-    (`VERB_FLOOR`, 0.5, admits `ratio("walk","look")`) before the generic
-    phrase table is ever reached -- `_parse_point_slots("walk ahead")`
-    resolves `relative="ahead"` the same way `"look ahead"` itself would.
-    This is the intended consequence of removing `"look ahead"` from
-    `scan_ahead`'s phrase list, not a regression: before Stage 2, `"walk
-    ahead"` had no `point` token to collide with and fell through to
-    `scan_ahead` via its removed `"look ahead"` phrasing; now that `look`
-    means the 9K113 specifically, the more faithful reading of this exact
-    mishearing is the sight command, not the naked-eye/binocular scan."""
-    result = match_transcript("walk ahead")
+    """A mishearing of "look ahead" (`ratio("walk", "look")` = 0.5), the
+    second case alongside `test_skin_bearing_315_matches_end_to_end`. The
+    `point` rule's fuzzy verb admits it; "look" is the 9K113, not a scan."""
+    result = match_transcript("walk ahead", rules=PORTED)
     assert result.token == "point"
     assert result.slots == {"relative": "ahead"}
-    assert result.match_ratio == 1.0
+    assert result.match_ratio == 0.5
 
 
 def test_lowering_verb_floor_does_not_reopen_the_false_positives() -> None:
@@ -499,16 +482,19 @@ def test_filler_words_do_not_cost_a_match() -> None:
     scored 0.500 -- rejections -- before filler was stripped.
     """
     assert (
-        match_transcript("um scan the left", rules=_SCANS + TARGETING).token
+        match_transcript("um scan the left", rules=PORTED + _SCANS + TARGETING).token
         == "scan_left"
     )
     assert (
-        match_transcript("scan to the right", rules=_SCANS + TARGETING).token
+        match_transcript("scan to the right", rules=PORTED + _SCANS + TARGETING).token
         == "scan_right"
     )
-    assert match_transcript("cancel the task", rules=TARGETING).token == "cancel_task"
     assert (
-        match_transcript("watch the nearest contact", rules=TARGETING).token
+        match_transcript("cancel the task", rules=PORTED + TARGETING).token
+        == "cancel_task"
+    )
+    assert (
+        match_transcript("watch the nearest contact", rules=PORTED + TARGETING).token
         == "watch_nearest"
     )
 
@@ -576,19 +562,19 @@ class TestNarrowCancels:
     """
 
     def test_cancel_scan_resolves(self) -> None:
-        assert match_transcript("cancel scan").token == "cancel_scan"
+        assert match_transcript("cancel scan", rules=PORTED).token == "cancel_scan"
 
     def test_cancel_watch_resolves(self) -> None:
-        assert match_transcript("cancel watch").token == "cancel_watch"
+        assert match_transcript("cancel watch", rules=PORTED).token == "cancel_watch"
 
     def test_stop_scan_is_a_cancel_not_a_silence_request(self) -> None:
         """`stop` alone silences Petrovich, so the two readings share a
         first word. The stop rule counts only when the whole transmission
         is that single word, which is what keeps these apart."""
-        assert match_transcript("stop scan").token == "cancel_scan"
-        assert match_transcript("stop scanning").token == "cancel_scan"
-        assert match_transcript("stop watch").token == "cancel_watch"
-        assert match_transcript("stop watching").token == "cancel_watch"
+        assert match_transcript("stop scan", rules=PORTED).token == "cancel_scan"
+        assert match_transcript("stop scanning", rules=PORTED).token == "cancel_scan"
+        assert match_transcript("stop watch", rules=PORTED).token == "cancel_watch"
+        assert match_transcript("stop watching", rules=PORTED).token == "cancel_watch"
 
     def test_a_bare_stop_still_silences(self) -> None:
         assert match_transcript("stop", rules=_CREW).token == "stop_talking"
@@ -598,8 +584,8 @@ class TestNarrowCancels:
         guessing is exactly what the narrow tokens were introduced to
         stop. The all-modes reading is the honest one, and its readback
         names everything it stopped."""
-        assert match_transcript("cancel").token == "cancel_task"
-        assert match_transcript("cancel task").token == "cancel_task"
+        assert match_transcript("cancel", rules=PORTED).token == "cancel_task"
+        assert match_transcript("cancel task", rules=PORTED).token == "cancel_task"
 
     def test_the_three_cancels_are_separable(self) -> None:
         """None of them is ambiguous against the others -- the property
@@ -685,8 +671,8 @@ def test_follow_nearest_air_defence_is_a_synonym() -> None:
 
 
 def test_stop_following_and_cancel_follow_are_synonyms_for_cancel_watch() -> None:
-    assert match_transcript("stop following").token == "cancel_watch"
-    assert match_transcript("cancel follow").token == "cancel_watch"
+    assert match_transcript("stop following", rules=PORTED).token == "cancel_watch"
+    assert match_transcript("cancel follow", rules=PORTED).token == "cancel_watch"
 
 
 def test_follow_is_derived_into_the_verb_anchor_words() -> None:
@@ -1471,19 +1457,19 @@ class TestPointSlots:
     and Tests section."""
 
     def test_look_clock_resolves_with_expected_slots(self) -> None:
-        result = match_transcript("look two o'clock")
+        result = match_transcript("look two o'clock", rules=PORTED)
         assert result.token == "point"
         assert result.slots == {"clock": 2}
         assert result.verb_anchored is True
         assert result.ambiguous is False
 
     def test_sight_clock_and_distance_resolves_with_expected_slots(self) -> None:
-        result = match_transcript("sight two o'clock three kilometres")
+        result = match_transcript("sight two o'clock three kilometres", rules=PORTED)
         assert result.token == "point"
         assert result.slots == {"clock": 2, "distance_km": 3}
 
     def test_what_is_at_clock_resolves_to_point(self) -> None:
-        result = match_transcript("what is at two o'clock")
+        result = match_transcript("what is at two o'clock", rules=PORTED)
         assert result.token == "point"
         assert result.slots == {"clock": 2}
 
@@ -1504,7 +1490,7 @@ class TestPointSlots:
             ("look right", "right"),
             ("look ahead", "ahead"),
         ):
-            result = match_transcript(text)
+            result = match_transcript(text, rules=PORTED)
             assert result.token == "point", text
             assert result.slots == {"relative": relative}, text
 
@@ -1526,7 +1512,7 @@ class TestPointSlots:
         assert result.ambiguous is False
 
     def test_sight_compass_resolves_with_sector_slot(self) -> None:
-        result = match_transcript("sight north")
+        result = match_transcript("sight north", rules=PORTED)
         assert result.token == "point"
         assert result.slots == {"sector": "north"}
 
@@ -1553,7 +1539,7 @@ class TestPointSlots:
         pins the bare `relative` + distance form specifically, which the
         D5 guard's own accounting (a number followed by a unit is
         "accounted for") must not catch."""
-        result = match_transcript("look right 5 kilometres")
+        result = match_transcript("look right 5 kilometres", rules=PORTED)
         assert result.token == "point"
         assert result.slots == {"relative": "right", "distance_km": 5}
 
@@ -1623,12 +1609,12 @@ class TestReferentSlots:
 
     def test_where_is_it_and_where_is_that_resolve_with_a_bare_referent(self) -> None:
         for phrase in ("where is it", "where is that", "where is it now"):
-            result = match_transcript(phrase)
+            result = match_transcript(phrase, rules=PORTED)
             assert result.token == "where_is_it", phrase
             assert result.slots == {"referent": True}, phrase
 
     def test_where_is_that_aaa_carries_the_descriptor_too(self) -> None:
-        result = match_transcript("where is that AAA")
+        result = match_transcript("where is that AAA", rules=PORTED)
         assert result.token == "where_is_it"
         assert result.slots == {"referent": True, "descriptor": "aaa"}
 
@@ -1636,7 +1622,7 @@ class TestReferentSlots:
         """Decision 1: "where is target" stays bound to the attack
         target -- the literal word "target" keeps it out of the referent
         branch entirely, falling through to the existing phrase."""
-        result = match_transcript("where is target")
+        result = match_transcript("where is target", rules=PORTED)
         assert result.token == "where_is_it"
         assert result.slots is None
 
@@ -1650,7 +1636,9 @@ class TestReferentSlots:
         independently of whether the rule's own literal pattern matches
         "it"/"that" (it does not)."""
         for word in ("it", "that", "them"):
-            result = match_transcript(f"mark {word}", rules=(_MARK_TARGET_RULE,))
+            result = match_transcript(
+                f"mark {word}", rules=PORTED + (_MARK_TARGET_RULE,)
+            )
             assert result.token == "mark_target", word
             assert result.slots == {"referent": True}, word
 
@@ -1661,7 +1649,9 @@ class TestReferentSlots:
             id="mark_here",
             patterns=(CompiledPattern("mark here", parse_pattern("mark here")),),
         )
-        result = match_transcript("mark them", rules=(_MARK_TARGET_RULE, mark_here))
+        result = match_transcript(
+            "mark them", rules=PORTED + (_MARK_TARGET_RULE, mark_here)
+        )
         assert result.token == "mark_target"
         assert result.slots == {"referent": True}
 
@@ -1702,18 +1692,6 @@ class TestReferentSlots:
         ):
             result = match_transcript(sentence)
             assert result.token is None, sentence
-
-    def test_referent_branches_are_tried_before_the_phrase_table(self) -> None:
-        """Branch order, pinned against the source rather than left to
-        the comment that explains it -- the same convention `test_
-        follow_branch_is_tried_before_the_report_branch` uses."""
-        source = (Path(command_matcher.__file__)).read_text(encoding="utf-8")
-        phrase_table_index = source.index("heard_words = tuple(words)")
-        for marker in (
-            "_parse_where_is_it_slots(text)",
-            "_parse_mark_slots(text)",
-        ):
-            assert source.index(marker) < phrase_table_index
 
 
 def test_free_speech_guard_sentences_never_resolve_to_a_command() -> None:

@@ -69,3 +69,11 @@ end)
 when.speech("disengage", {"disengage", "stop attack", "abort"}, "always", function()
   speak(target.disengage())
 end)
+
+-- "where is target", or "where is it/that [<descriptor>] [<clock>]".
+-- The answer is spoken later, once the poll loop has the run state.
+when.speech("where_is_it", {
+  "where is target", "where is <filters:referent_filters>"
+}, "always", function(s)
+  speak(target.where_is_it(text(s.descriptor), integer(s.clock), flag(s.referent)))
+end)

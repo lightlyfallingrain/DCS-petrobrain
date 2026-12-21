@@ -1171,29 +1171,7 @@ DISPATCHED_COMMAND_TOKENS: frozenset[str] = frozenset(
         # chain (`_handle_say_again` always returns a non-empty line: the
         # repeat, "Unable, silence.", or "Unable.").
         "say_again",
-        # "where is it?" -- one of the documented no-return exceptions
-        # (`NO_RETURN_VALUE_COMMAND_TOKENS`): `_handle_where_is_it` always
-        # returns `[]` by design, the real readback spoken later by
-        # `drain_where_is_it` once the poll loop supplies the inputs
-        # (`AttackRunState`/`OwnshipState`/the resolving optic) this class
-        # cannot reach synchronously.
-        "where_is_it",
-        "cancel_task",
-        "cancel_scan",
-        "cancel_watch",
-        # "launch" presses the operator's Fire Shturm button (WEAP_SYS 6 /
-        # Operator_LAUNCH_URS 3036) for `_LAUNCH_PRESS_S`. Always returns a
-        # line.
-        "launch",
-        # `look`/`sight`/`what is [at] <where>` -- `_handle_point` always
-        # returns a refusal/confirm-question/readback line unconditionally
-        # (`render_unable`/`render_confirm_request`/`render_point_
-        # readback`/`render_say_again`), never `[]`. No no-return-value
-        # exemption needed.
-        "point",
-        # The flight goal vocabulary (heading/speed/altitude/level-off and
-        # the HVRT tokens) is not in this static set: every one is a rule
-        # id (`config/rules/flight.lua`), dispatched through
+        # Every other command is a rule id, dispatched through
         # `enabled_rule_ids`/`_handle_rule`. No Python fallback: a ported
         # rule that fails to load answers "Action file error.", never a
         # silent revert.
@@ -3958,24 +3936,7 @@ class CrewConsole:
         # `elif token in self.enabled_rule_ids` branch below) -- wait for
         # Lua.
         deferred_flight_readback = False
-        if token == "point":
-            lines = self._handle_point(now_sim, slots, correlation_id=correlation_id)
-        elif token == "where_is_it":
-            lines = self._handle_where_is_it(slots)
-        elif token == "cancel_task":
-            lines = self._handle_cancel_task()
-        elif token == "cancel_scan":
-            # A point scan is a scan too -- "cancel scan" ends both kinds.
-            lines = self._handle_cancel_task(kinds=("scan_area", "scan_point"))
-        elif token == "cancel_watch":
-            lines = self._handle_cancel_task(kinds=("watch_contact",))
-        elif token == "launch":
-            lines = self._handle_launch()
-        elif token in self.enabled_rule_ids:
-            # Checked last, after every static token, so a rule id can
-            # never shadow one of this table's own branches (ported rules
-            # keep the static token's exact name, so this never fires for
-            # them; only a rule-only id ever reaches here).
+        if token in self.enabled_rule_ids:
             self.rule_speech_context = (now_sim, correlation_id, token)
             try:
                 lines = self._handle_rule(token, slots, now_sim)

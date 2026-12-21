@@ -76,12 +76,12 @@ def test_say_matches_and_queues_like_speech(
     on: tuple[TTSAdapterServer, TranscriptQueue],
 ) -> None:
     server, queue = on
-    status, body = _post(server, {"text": "  cancel watch "})
+    status, body = _post(server, {"text": "  say again "})
     assert status == 200
-    assert body["queued"] == "cancel watch"
+    assert body["queued"] == "say again"
     events = queue.drain_all()
     assert len(events) == 1
-    assert events[0].transcript == "cancel watch"
+    assert events[0].transcript == "say again"
     assert events[0].confidence == 1.0
     assert events[0].token == body["token"]
     assert events[0].token is not None

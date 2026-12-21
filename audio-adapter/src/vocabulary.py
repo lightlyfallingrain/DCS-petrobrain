@@ -1996,3 +1996,114 @@ def _parse_watch_slots(text: str) -> dict[str, int | str] | None:
     if not parse_referent(text):
         return None
     return {"referent": True}
+
+
+#: The three slots that all answer *where* (`plans/crew-query-path/plan.md`
+#: Decision A). A transcript carrying two of them is a recognition
+#: failure, not a conjunction -- see `_where_slot_count`.
+_WHERE_SLOT_NAMES: tuple[str, ...] = ("clock", "sector", "relative")
+
+
+def _parse_point_slots(text: str) -> dict[str, int | str] | None:
+    """`look|sight [<o'clock>|<compass>|<relative>] [<n> km]` / `what is
+    [at] <where>`'s four slots (`plans/9k113-scan-procedure/plan-stage2.md`,
+    "Vocabulary design") -- the same four `where`/`distance_km` slot
+    parsers `follow`/`report`/`select_target`/`engage` already use,
+    reused verbatim for the identical combinatorial reason. `None` when
+    none of the four resolves -- a bare `"look"`/`"sight"` with no slot at
+    all falls through to the ordinary phrase table, the same shape every
+    other slotted token's unresolved form takes."""
+    slots: dict[str, int | str] = {}
+    relative = parse_relative_word(text)
+    if relative is not None:
+        slots["relative"] = relative
+    clock = parse_clock(text)
+    if clock is not None:
+        slots["clock"] = clock
+    sector = parse_sector_word(text)
+    if sector is not None:
+        slots["sector"] = sector
+    distance_km = parse_range_km(text)
+    if distance_km is not None:
+        slots["distance_km"] = distance_km
+    return slots if slots else None
+
+
+def _parse_referent_slots(text: str) -> dict[str, int | str] | None:
+    """The "where is it"/"where is that [AAA]"'s referent
+    form. **Checks for the literal word `"target"` first**: "where is
+    target" stays hard-bound to the attack target (Design) and must keep
+    falling through unchanged to the ordinary phrase table, where that
+    exact phrasing (and "where is it now", which *does* carry the
+    pronoun "it" and so resolves here instead) is already recorded.
+    `None` (falls through) when no referent word is heard at all --
+    unreachable in practice, since every recorded `where_is_it`
+    phrasing besides "where is target" contains "it", but kept as the
+    same defensive shape every other slotted parser here has."""
+    words = normalize_for_match(text).split()
+    if "target" in words:
+        return None
+    if not parse_referent(text):
+        return None
+    slots: dict[str, int | str] = {"referent": True}
+    descriptor = parse_descriptor(text)
+    if descriptor is not None:
+        slots["descriptor"] = descriptor
+    clock = parse_clock(text)
+    if clock is not None:
+        slots["clock"] = clock
+    return slots
+
+
+#: Tens words `_RANGE_NUMBER_WORDS` does not carry (that table tops out
+#: at "twenty", the range slot's own 1-20 bound) -- widened here only
+#: for D5's own "is this word a number at all" check below, never for
+#: parsing a value out of it.
+_TENS_WORDS_FOR_NUMBER_DETECTION: frozenset[str] = frozenset(
+    {"thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"}
+)
+
+
+def _has_unaccounted_number(words: list[str]) -> bool:
+    """`True` if any word is a digit or a recognised
+    number word that is not immediately followed by a distance unit
+    (`_RANGE_UNIT_WORDS`) or by `"o'clock"`.
+
+    Every legitimate numeric word in a `point` phrase pairs with one of
+    those two markers (`"two o'clock"`, `"three kilometres"`) --
+    `_parse_point_slots`'s own four parsers each scan the whole
+    transcript independently rather than requiring full consumption
+    (unlike `rule_patterns`'s grammar), so a direction word plus a bare,
+    unmarked number ("right 45", "right forty five" -- whisper dropping
+    "turn" from "turn right forty five") would resolve to `point` on the
+    `relative` slot alone, silently ignoring the number as leftover
+    (`research/2026-11-18-whisper-model-sweep-flight-corpus.md`: base.en
+    and medium.en both produce this drop).
+
+    Deliberately checked only here, at the two `point`/`"what"` call
+    sites, not folded into `_parse_point_slots` itself -- that function
+    is a pure "did any of the four slots fire" parser reused nowhere
+    else that has this failure mode, and this is a matching decision
+    (what to do about an unaccounted number), not a parsing one."""
+    for index, word in enumerate(words):
+        is_number = (
+            word.isdigit()
+            or word in _RANGE_NUMBER_WORDS
+            or (word in _TENS_WORDS_FOR_NUMBER_DETECTION)
+        )
+        if not is_number:
+            continue
+        next_word = words[index + 1] if index + 1 < len(words) else None
+        if next_word in _RANGE_UNIT_WORDS or next_word == "o'clock":
+            continue
+        return True
+    return False
+
+
+def _where_slot_count(slots: dict[str, int | str]) -> int:
+    """How many of `_WHERE_SLOT_NAMES` are present. Two or more means the
+    transcript named the direction twice in incompatible frames
+    ("report left north"), which `match_transcript` turns into the
+    *detected* error shape (`token=None, verb_anchored=True`) rather than
+    guessing which one was meant."""
+    return sum(1 for name in _WHERE_SLOT_NAMES if name in slots)

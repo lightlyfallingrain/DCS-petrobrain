@@ -59,6 +59,7 @@ def test_lapses_with_unable_after_the_wait() -> None:
 
 def test_cancel_scan_drops_it_silently() -> None:
     console = _console_waiting()
+    install_rules(console)
     console.handle_command("cancel_scan", now_sim=1.0)
     assert console.pending_point_request is None
     console.sight_aligned = True

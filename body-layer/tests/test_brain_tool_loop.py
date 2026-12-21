@@ -911,6 +911,7 @@ def test_ambiguous_command_target_with_because_dispatches() -> None:
     )
     console = CrewConsole(store=store2, brain_client=brain_client)
     console.run_brain_tool = tool_runner
+    install_rules(console)
     console.handle_line("Petrovich, the one near the village", now_sim=0.0)
     utterance_id = brain_client.payloads[0].utterance_id
     brain_client.queue(
@@ -957,6 +958,7 @@ def test_r1_brain_command_signal_survives_an_unrelated_command_same_poll() -> No
     )
     console = CrewConsole(store=store, brain_client=brain_client)
     console.run_brain_tool = tool_runner
+    install_rules(console)
 
     utterance_id = _start_turn(console, brain_client)
     brain_client.queue(
@@ -979,7 +981,6 @@ def test_r1_brain_command_signal_survives_an_unrelated_command_same_poll() -> No
     # An unrelated command dispatched later in the same poll (standing in
     # for a transcript's own `_poll_transcripts` dispatch) must not wipe
     # the signal before `body.py`'s `drain_where_is_it` ever sees it.
-    install_rules(console)
     console.handle_command("report_all", now_sim=1.0)
 
     assert console.where_is_it_requested is True
@@ -1004,6 +1005,7 @@ def test_header_refs_offered_without_a_tool_call() -> None:
         [Mention(kind="contact", id=ids[0], t_sim=0.0)], 0.0
     )
 
+    install_rules(console)
     console.handle_line("Petrovich, where is it?", now_sim=0.5)
     assert len(brain_client.payloads) == 1
     payload = brain_client.payloads[0]

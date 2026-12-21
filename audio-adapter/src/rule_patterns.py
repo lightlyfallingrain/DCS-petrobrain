@@ -87,13 +87,17 @@ from vocabulary import (
     _WORD_REPAIR_FLOOR,
     DIGIT_SOUND_ALIKES,
     SEPARATION_MIN,
+    _has_unaccounted_number,
     _parse_choose_group,
     _parse_engage_slots,
     _parse_follow_slots,
     _parse_identification_slots,
+    _parse_point_slots,
+    _parse_referent_slots,
     _parse_select_slots,
     _parse_step_slots,
     _parse_watch_slots,
+    _where_slot_count,
     parse_bearing,
     parse_report_slots,
     resolve_digit_word,
@@ -750,6 +754,18 @@ def _consume_group_option(
     return (option, idx + 1) if option is not None else None
 
 
+def _parse_look_slots(text: str) -> dict[str, int | str] | None:
+    """`point`'s where/distance slots. Two directions, or a number with no
+    unit or "o'clock" ("right forty five" from a dropped "turn"), are a
+    detected error, not a look."""
+    slots = _parse_point_slots(text)
+    if slots is None:
+        return None
+    if _where_slot_count(slots) > 1 or _has_unaccounted_number(text.split()):
+        return None
+    return slots
+
+
 TARGETING_TAIL_SLOTS: dict[str, SlotType] = {
     "follow_filters": SlotType(
         "follow_filters",
@@ -778,6 +794,12 @@ TARGETING_TAIL_SLOTS: dict[str, SlotType] = {
         "engage_filters",
         _consume_targeting_tail(_parse_engage_slots, exclusive_frames=True),
         lambda: "armor north rockets",
+    ),
+    "point_filters": SlotType(
+        "point_filters", _consume_targeting_tail(_parse_look_slots), lambda: "left"
+    ),
+    "referent_filters": SlotType(
+        "referent_filters", _consume_targeting_tail(_parse_referent_slots), lambda: "it"
     ),
 }
 FLAT_TAIL_SLOT_TYPES = frozenset({"report_filters", *TARGETING_TAIL_SLOTS})

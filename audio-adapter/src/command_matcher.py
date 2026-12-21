@@ -96,8 +96,6 @@ from rule_patterns import (
 from vocabulary import (
     _CLOCK_WORD_TO_HOUR,
     _NUMBER_WORDS_NOT_DIGITS,
-    _RANGE_NUMBER_WORDS,
-    _RANGE_UNIT_WORDS,
     _WORD_REPAIR_FLOOR,
     FILLER_WORDS,
     IDENTIFICATION_NOUNS,
@@ -108,39 +106,19 @@ from vocabulary import (
     TOKENS,
     _parse_engage_slots,
     _parse_select_slots,
+    _where_slot_count,
     consonant_skeleton,
     normalize_for_match,
     normalized_phrase_index,
     parse_bearing,
     parse_clock,
-    parse_descriptor,
-    parse_range_km,
     parse_referent,
-    parse_relative_word,
     parse_report_slots,
-    parse_sector_word,
     parse_weapon,
     report_verbs,
     resolve_digit_word,
     sound_key,
 )
-
-#: `point`'s own verbs (`plans/9k113-scan-procedure/plan-stage2.md`,
-#: "Vocabulary design") -- `"look"`/`"sight"`, fuzzy-matched for the same
-#: reason every other slotted token's verb is: `verb` here is already a
-#: possibly-misheard first word. `"what"` is handled separately (`_WHAT_
-#: VERB` below) rather than added here, since it is not one of `look`/
-#: `sight`'s own synonyms -- it anchors `"what is at <where>"` and must
-#: fall through unchanged to `"what do you see"` (`report_all`) when no
-#: `where` slot fires, which a shared verb list would not distinguish.
-_POINT_VERBS: tuple[str, ...] = ("look", "sight")
-
-#: `"what [is at] <where>"`'s own anchor word -- deliberately not folded
-#: into `_POINT_VERBS` (that tuple's own comment). Ordered after every
-#: other slotted branch so `"what do you see"`'s own zero-slot fall-
-#: through to the phrase table (where it already resolves to `report_all`)
-#: is reached exactly as it was before this branch existed.
-_WHAT_VERB = "what"
 
 #: The floor `_phrase_match_ratio`'s word-sequence score must clear for a
 #: phrase to be a candidate at all. This is the figure `tools/stt_bench.py`'s
@@ -292,7 +270,11 @@ _DIRECTION_IDS = frozenset(
     t for t in TOKENS if t.startswith(("scan_", "report_")) or t == "report"
 )
 
-_MIGRATED_IDS = _DIRECTION_IDS | TARGETING_RULE_IDS
+_MIGRATED_IDS = (
+    _DIRECTION_IDS
+    | TARGETING_RULE_IDS
+    | {"cancel_task", "cancel_scan", "cancel_watch", "launch", "point", "where_is_it"}
+)
 
 #: `_PHRASE_INDEX`'s keys, pre-split into word tuples once -- what
 #: `_phrase_match_ratio` actually compares against. Splitting is cheap,
@@ -325,10 +307,6 @@ _FOLLOW_VERB = "follow"
 #: already a possibly-misheard first word.
 _REPORT_VERBS: tuple[str, ...] = report_verbs()
 
-#: The three slots that all answer *where* (`plans/crew-query-path/plan.md`
-#: Decision A). A transcript carrying two of them is a recognition
-#: failure, not a conjunction -- see `_where_slot_count`.
-_WHERE_SLOT_NAMES: tuple[str, ...] = ("clock", "sector", "relative")
 
 #: `select_target`'s legal verbs (`plans/attack-run/plan.md` Decision
 #: 14, "`set|select target <what> <where>`"), fuzzy-matched for the same
@@ -761,151 +739,6 @@ def _phrase_match_ratio(
                 if word_ratio >= _WORD_REPAIR_FLOOR:
                     score += word_ratio
     return score / max(len(heard_words), len(phrase_words))
-
-
-def _parse_point_slots(text: str) -> dict[str, int | str] | None:
-    """`look|sight [<o'clock>|<compass>|<relative>] [<n> km]` / `what is
-    [at] <where>`'s four slots (`plans/9k113-scan-procedure/plan-stage2.md`,
-    "Vocabulary design") -- the same four `where`/`distance_km` slot
-    parsers `follow`/`report`/`select_target`/`engage` already use,
-    reused verbatim for the identical combinatorial reason. `None` when
-    none of the four resolves -- a bare `"look"`/`"sight"` with no slot at
-    all falls through to the ordinary phrase table, the same shape every
-    other slotted token's unresolved form takes."""
-    slots: dict[str, int | str] = {}
-    relative = parse_relative_word(text)
-    if relative is not None:
-        slots["relative"] = relative
-    clock = parse_clock(text)
-    if clock is not None:
-        slots["clock"] = clock
-    sector = parse_sector_word(text)
-    if sector is not None:
-        slots["sector"] = sector
-    distance_km = parse_range_km(text)
-    if distance_km is not None:
-        slots["distance_km"] = distance_km
-    return slots if slots else None
-
-
-#: The referent verbs -- `where_is_it`'s "where" and `mark_target`'s
-#: "mark", fuzzy-matched for the same reason every other slotted token's
-#: verb is: `verb` here is already a possibly-misheard first word. Both
-#: are already anchorable (`VERB_ANCHOR_WORDS` is derived from `PHRASES`,
-#: and "where is it"/"mark target" are recorded phrasings starting with
-#: each).
-_WHERE_IS_IT_VERB = "where"
-_MARK_TARGET_VERB = "mark"
-
-#: The `watch` family's own verb ("watch nearest"/"watch nearest air
-#: defence") -- deliberately a *separate* branch from `follow`'s, not a
-#: widened `_FOLLOW_VERB` set, because `"watch"` is not `follow`'s own
-#: verb and conflating the two parsers would misstate which verb anchors
-#: which branch (Design, `plans/that-it-referent/plan.md`). Dispatches
-#: the same `"follow"` token/handler either way -- see `_parse_watch_
-#: slots`' own docstring.
-_WATCH_VERB = "watch"
-
-
-def _parse_where_is_it_slots(text: str) -> dict[str, int | str] | None:
-    """The "where is it"/"where is that [AAA]"'s referent
-    form. **Checks for the literal word `"target"` first**: "where is
-    target" stays hard-bound to the attack target (Design) and must keep
-    falling through unchanged to the ordinary phrase table, where that
-    exact phrasing (and "where is it now", which *does* carry the
-    pronoun "it" and so resolves here instead) is already recorded.
-    `None` (falls through) when no referent word is heard at all --
-    unreachable in practice, since every recorded `where_is_it`
-    phrasing besides "where is target" contains "it", but kept as the
-    same defensive shape every other slotted parser here has."""
-    words = normalize_for_match(text).split()
-    if "target" in words:
-        return None
-    if not parse_referent(text):
-        return None
-    slots: dict[str, int | str] = {"referent": True}
-    descriptor = parse_descriptor(text)
-    if descriptor is not None:
-        slots["descriptor"] = descriptor
-    clock = parse_clock(text)
-    if clock is not None:
-        slots["clock"] = clock
-    return slots
-
-
-def _parse_mark_slots(text: str) -> dict[str, int | str] | None:
-    """The "mark it"/"mark that"'s referent form, the same
-    explicit-"target"-anchor split `_parse_where_is_it_slots` uses: "mark
-    target"/"remember target" (both recorded phrasings carry the literal
-    word) keep falling through to the existing hard binding to the attack
-    target; only a bare/qualified pronoun reaches here."""
-    words = normalize_for_match(text).split()
-    if "target" in words:
-        return None
-    if not parse_referent(text):
-        return None
-    slots: dict[str, int | str] = {"referent": True}
-    descriptor = parse_descriptor(text)
-    if descriptor is not None:
-        slots["descriptor"] = descriptor
-    clock = parse_clock(text)
-    if clock is not None:
-        slots["clock"] = clock
-    return slots
-
-
-#: Tens words `_RANGE_NUMBER_WORDS` does not carry (that table tops out
-#: at "twenty", the range slot's own 1-20 bound) -- widened here only
-#: for D5's own "is this word a number at all" check below, never for
-#: parsing a value out of it.
-_TENS_WORDS_FOR_NUMBER_DETECTION: frozenset[str] = frozenset(
-    {"thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"}
-)
-
-
-def _has_unaccounted_number(words: list[str]) -> bool:
-    """`True` if any word is a digit or a recognised
-    number word that is not immediately followed by a distance unit
-    (`_RANGE_UNIT_WORDS`) or by `"o'clock"`.
-
-    Every legitimate numeric word in a `point` phrase pairs with one of
-    those two markers (`"two o'clock"`, `"three kilometres"`) --
-    `_parse_point_slots`'s own four parsers each scan the whole
-    transcript independently rather than requiring full consumption
-    (unlike `rule_patterns`'s grammar), so a direction word plus a bare,
-    unmarked number ("right 45", "right forty five" -- whisper dropping
-    "turn" from "turn right forty five") would resolve to `point` on the
-    `relative` slot alone, silently ignoring the number as leftover
-    (`research/2026-11-18-whisper-model-sweep-flight-corpus.md`: base.en
-    and medium.en both produce this drop).
-
-    Deliberately checked only here, at the two `point`/`"what"` call
-    sites, not folded into `_parse_point_slots` itself -- that function
-    is a pure "did any of the four slots fire" parser reused nowhere
-    else that has this failure mode, and this is a matching decision
-    (what to do about an unaccounted number), not a parsing one."""
-    for index, word in enumerate(words):
-        is_number = (
-            word.isdigit()
-            or word in _RANGE_NUMBER_WORDS
-            or (word in _TENS_WORDS_FOR_NUMBER_DETECTION)
-        )
-        if not is_number:
-            continue
-        next_word = words[index + 1] if index + 1 < len(words) else None
-        if next_word in _RANGE_UNIT_WORDS or next_word == "o'clock":
-            continue
-        return True
-    return False
-
-
-def _where_slot_count(slots: dict[str, int | str]) -> int:
-    """How many of `_WHERE_SLOT_NAMES` are present. Two or more means the
-    transcript named the direction twice in incompatible frames
-    ("report left north"), which `match_transcript` turns into the
-    *detected* error shape (`token=None, verb_anchored=True`) rather than
-    guessing which one was meant."""
-    return sum(1 for name in _WHERE_SLOT_NAMES if name in slots)
 
 
 # ---------------------------------------------------------------------------
@@ -1632,80 +1465,6 @@ def _match_legacy(
 
     if "bearing" in words and parse_bearing(text).heard is not None:
         return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
-
-    # `look`/`sight` (`plans/9k113-scan-procedure/plan-stage2.md`), tried
-    # before the generic phrase table for the identical reason the
-    # slotted branches above are -- a clock-only "look two o'clock" would
-    # otherwise collide with "report two o'clock"/"scan two o'clock"
-    # under the word-sequence score. No other verb here overlaps `look`/
-    # `sight`, so there is no collision to order against, but the
-    # ordering is kept consistent with the others. A bare `"look"`/
-    # `"sight"` with no recognised `where`/`distance_km` word parses to
-    # no slots here (`_parse_point_slots` returns `None`) and falls
-    # through to the phrase table, where it resolves to nothing (neither
-    # is a recorded bare phrasing of any other token) -- the "say again"
-    # shape every other slotted token's unresolved form takes.
-    if any(
-        difflib.SequenceMatcher(None, verb, point_verb).ratio() >= VERB_FLOOR
-        for point_verb in _POINT_VERBS
-    ):
-        point_slots = _parse_point_slots(text)
-        if point_slots is not None:
-            if _where_slot_count(point_slots) > 1 or _has_unaccounted_number(words):
-                return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
-            return MatchResult(
-                token="point", match_ratio=1.0, verb_anchored=True, slots=point_slots
-            )
-
-    # `"what [is at] <where>"` (`plans/9k113-scan-procedure/plan-stage2.md`)
-    # -- a second, `"what"`-anchored entry point into the same point-slot
-    # parser, deliberately not merged into `_POINT_VERBS` (that tuple's
-    # own comment). A `where` slot resolves to `point`; none resolves
-    # ("what do you see") falls through unchanged to the ordinary phrase
-    # table, where it lands on `report_all`.
-    if difflib.SequenceMatcher(None, verb, _WHAT_VERB).ratio() >= VERB_FLOOR:
-        what_slots = _parse_point_slots(text)
-        if what_slots is not None:
-            if _where_slot_count(what_slots) > 1 or _has_unaccounted_number(words):
-                return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
-            return MatchResult(
-                token="point", match_ratio=1.0, verb_anchored=True, slots=what_slots
-            )
-
-    # The flight-goal commands (`turn_heading`/`set_speed`/`speed_step`/
-    # `set_altitude`/`altitude_step`) are rules (`config/rules/
-    # flight.lua`), matched by `_match_rules` above.
-
-    # "where is it"/"where is that [AAA]", tried before
-    # the generic phrase table for the identical reason the slotted
-    # branches above are. "where is target" (no pronoun) parses to no
-    # slots here (`_parse_where_is_it_slots` returns `None`) and falls
-    # through to the phrase table, where it already resolves to
-    # `where_is_it` with `slots=None`.
-    if difflib.SequenceMatcher(None, verb, _WHERE_IS_IT_VERB).ratio() >= VERB_FLOOR:
-        where_is_it_slots = _parse_where_is_it_slots(text)
-        if where_is_it_slots is not None:
-            return MatchResult(
-                token="where_is_it",
-                match_ratio=1.0,
-                verb_anchored=True,
-                slots=where_is_it_slots,
-            )
-
-    # "mark it"/"mark that", tried before the generic
-    # phrase table for the identical reason. "mark target"/"remember
-    # target" parse to no slots here and fall through unchanged to the
-    # phrase table, where they already resolve to `mark_target` with
-    # `slots=None`.
-    if difflib.SequenceMatcher(None, verb, _MARK_TARGET_VERB).ratio() >= VERB_FLOOR:
-        mark_slots = _parse_mark_slots(text)
-        if mark_slots is not None:
-            return MatchResult(
-                token="mark_target",
-                match_ratio=1.0,
-                verb_anchored=True,
-                slots=mark_slots,
-            )
 
     heard_words = tuple(words)
     best_phrase: str | None = None
