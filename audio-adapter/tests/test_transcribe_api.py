@@ -17,9 +17,11 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from direction_rules import DIRECTIONS
 
 from clip_log import ClipLogWriter
 from latency_log import LatencyLogWriter
+from rule_patterns import RuleRegistry
 from server import TTSAdapterServer
 from stt_engine import STTRecognitionError, Transcript
 from transcript_queue import TranscriptQueue
@@ -72,6 +74,7 @@ def _make_server(
         port=0,
         stt_engine=stt_engine,
         transcript_queue=queue,
+        rule_registry=RuleRegistry(rules=DIRECTIONS),
     )
     return server, queue
 
@@ -555,6 +558,7 @@ def _post_with_clip_log(
         port=0,
         stt_engine=engine,
         clip_log=clip_log,
+        rule_registry=RuleRegistry(rules=DIRECTIONS),
         prompt_info=lambda: {"prompt": "scan left right", "prompt_removed": ["romeo"]},
     )
     server.open()

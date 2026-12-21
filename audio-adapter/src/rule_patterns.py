@@ -87,6 +87,8 @@ from vocabulary import (
     _WORD_REPAIR_FLOOR,
     DIGIT_SOUND_ALIKES,
     SEPARATION_MIN,
+    parse_bearing,
+    parse_report_slots,
     resolve_digit_word,
     sound_key,
 )
@@ -686,7 +688,32 @@ class SlotType:
     sample: Callable[[], str]
 
 
+def _consume_bearing(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
+    end = idx
+    while end < len(words) and resolve_digit_word(words[end]) is not None:
+        end += 1
+    value = parse_bearing("bearing " + " ".join(words[idx:end])).degrees
+    return (value, end) if value is not None else None
+
+
+def _consume_filters(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
+    if "bearing" in words[idx:]:
+        return None
+    slots = parse_report_slots(" ".join(words[idx:]))
+    if not slots or len({"relative", "clock", "sector"}.intersection(slots)) > 1:
+        return None
+    return slots, len(words)
+
+
 SLOT_TYPES: dict[str, SlotType] = {
+    "bearing": SlotType("bearing", _consume_bearing, lambda: "two zero zero"),
+    "report_filters": SlotType(
+        "report_filters", _consume_filters, lambda: "armor north"
+    ),
     "angle": SlotType("angle", _consume_angle, lambda: "two zero"),
     # This sample value, used only by the collision check's own probe
     # (never the accepted grammar, which takes any 0-359 value), must not
@@ -908,7 +935,16 @@ def parse_pattern(pattern: str) -> tuple[Element, ...]:
     tokens = _tokenize_pattern(pattern)
     if not tokens:
         raise PatternError("pattern has no elements")
-    return tuple(_parse_element(t) for t in tokens)
+    elements = tuple(_parse_element(t) for t in tokens)
+    # This aggregate consumes the entire tail and expands into flat fields.
+    # Do not let it overwrite a preceding slot or hide a later literal.
+    if ":report_filters>" in pattern and not (
+        isinstance(elements[-1], SlotElement)
+        and elements[-1].type_name == "report_filters"
+        and all(isinstance(e, LiteralElement) for e in elements[:-1])
+    ):
+        raise PatternError("report_filters must follow literals and end the pattern")
+    return elements
 
 
 # ---------------------------------------------------------------------------
@@ -1076,7 +1112,10 @@ def _match_elements(
             if result is None:
                 return None
             value, i = result
-            slots[element.name] = value
+            if element.type_name == "report_filters" and isinstance(value, dict):
+                slots.update(value)
+            else:
+                slots[element.name] = value
         elif isinstance(element, OptionalElement):
             # Greedy, no backtracking across the rest of the pattern: try
             # matching the optional's own content first, fall back to
@@ -1466,7 +1505,12 @@ def _align_flat(
                 if result is not None:
                     value, j = result
                     branch = path.fork()
-                    branch.slots[element.name] = value
+                    if element.type_name == "report_filters" and isinstance(
+                        value, dict
+                    ):
+                        branch.slots.update(value)
+                    else:
+                        branch.slots[element.name] = value
                     walk(e + 1, j, local, branch)
             if allow_missing:
                 mark_missing(e, i, ws, path)

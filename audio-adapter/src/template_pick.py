@@ -29,6 +29,7 @@ from command_matcher import (
     _HOUR,
     SlotValue,
     _boresight_word_heard,
+    _sound_enabled,
     _sound_templates,
     _sound_words,
     rank_sound_candidates,
@@ -180,7 +181,18 @@ def _render(found: Alignment) -> str:
         if isinstance(element, LiteralElement):
             parts.append(element.word)
         elif isinstance(element, (SlotElement, WordSetElement)):
-            if element.name in found.slots:
+            if (
+                isinstance(element, SlotElement)
+                and element.type_name == "report_filters"
+                and element.name not in found.missing
+            ):
+                for key in ("descriptor", "clock", "relative", "sector", "band"):
+                    if key in found.slots:
+                        value = found.slots[key]
+                        parts.append(
+                            f"{value} o'clock" if key == "clock" else str(value)
+                        )
+            elif element.name in found.slots:
                 parts.append(_render_value(element, found.slots[element.name]))
             else:
                 parts.append(f"<{element.name.replace('_', ' ')}>")
@@ -196,7 +208,7 @@ def _rule_score(found: Alignment) -> float:
     word_sets = [e for e in found.elements if isinstance(e, WordSetElement)]
     sets_heard = sum(1 for e in word_sets if e.name in found.slots)
     typed = [e for e in found.elements if isinstance(e, SlotElement)]
-    typed_heard = sum(1 for e in typed if e.name in found.slots)
+    typed_heard = sum(1 for e in typed if e.name not in found.missing)
     total = literals + len(word_sets) + len(typed)
     if total == 0:
         return 0.0
@@ -208,7 +220,12 @@ def _rule_candidates(
 ) -> list[PickCandidate]:
     out: list[PickCandidate] = []
     for rule in rules:
-        if rule.id in EXCLUDED_TOKENS:
+        # Clock hours must come from the sound family's hour resolver.
+        if (
+            rule.id in EXCLUDED_TOKENS
+            or rule.id.startswith("scan_clock_")
+            or rule.id == "scan_boresight"
+        ):
             continue
         best: tuple[float, Alignment] | None = None
         for pattern in rule.patterns:
@@ -342,7 +359,7 @@ def build_candidates(
     if not words or len(words) > MAX_WORDS or _boresight_word_heard(words):
         return ()
     by_rule = sorted(_rule_candidates(rules, words), key=lambda c: -c.score)
-    by_phrase = _phrase_candidates(words)
+    by_phrase = [c for c in _phrase_candidates(words) if _sound_enabled(c.token, rules)]
     half = MAX_CANDIDATES // 2
     chosen = by_rule[:half] + by_phrase[:half]
     rest = sorted(by_rule[half:] + by_phrase[half:], key=lambda c: -c.score)

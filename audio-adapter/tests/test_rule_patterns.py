@@ -69,7 +69,7 @@ class TestParsePattern:
 
     def test_unknown_slot_type_raises(self) -> None:
         with pytest.raises(PatternError):
-            parse_pattern("scan <deg:bearing>")
+            parse_pattern("scan <deg:unknown_deg>")
 
     def test_unmatched_bracket_raises(self) -> None:
         with pytest.raises(PatternError):
@@ -524,7 +524,7 @@ class TestCompileRules:
         self,
     ) -> None:
         accepted, rejected = compile_rules(
-            [("mark_here", ("mark here", "scan <deg:bearing>"))],
+            [("mark_here", ("mark here", "scan <deg:unknown_deg>"))],
             legacy_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
@@ -567,7 +567,7 @@ class TestCompileRules:
 
     def test_bad_grammar_is_rejected_with_a_reason(self) -> None:
         accepted, rejected = compile_rules(
-            [("bad", ("scan <deg:bearing>",))],
+            [("bad", ("scan <deg:unknown_deg>",))],
             legacy_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )

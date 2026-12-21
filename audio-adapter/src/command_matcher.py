@@ -120,6 +120,7 @@ from vocabulary import (
     parse_range_km,
     parse_referent,
     parse_relative_word,
+    parse_report_slots,
     parse_sector_word,
     parse_step_count,
     parse_step_direction,
@@ -329,6 +330,11 @@ VERB_ANCHOR_WORDS: frozenset[str] = _derive_verb_anchor_words()
 #: `match_transcript` call would repeat the same dict-build (and raise
 #: for the same collision check) every time for no benefit.
 _PHRASE_INDEX: dict[str, str] = normalized_phrase_index()
+
+# Corpus phrases remain available for recording and sound recovery only.
+_DIRECTION_IDS = frozenset(
+    t for t in TOKENS if t.startswith(("scan_", "report_")) or t == "report"
+)
 
 #: `_PHRASE_INDEX`'s keys, pre-split into word tuples once -- what
 #: `_phrase_match_ratio` actually compares against. Splitting is cheap,
@@ -829,43 +835,6 @@ def _parse_follow_slots(text: str) -> dict[str, int | str] | None:
     return slots if slots else None
 
 
-def _parse_report_slots(text: str) -> dict[str, int | str] | None:
-    """The slotted crew query's five optional slots (`plans/
-    crew-query-path/plan.md` Decision A), parsed against the *raw* `text`
-    exactly as `_parse_follow_slots` above does and for the same reason.
-
-    `descriptor` and `clock` reuse `vocabulary.parse_descriptor`/
-    `parse_clock` **verbatim** -- the same two parsers `follow` uses, which
-    is what makes `"report group near"` and `"report armor north"` work
-    without any new recognition surface. `sector`/`relative`/`band` have
-    their own three parsers.
-
-    Returns `None` when nothing resolves, so a zero-slot `"report"`/
-    `"describe"` falls through to the ordinary phrase table and lands on
-    `report_all`. Mutual exclusion between the three
-    *where* slots is the caller's (`match_transcript`'s) decision, not
-    this parser's: it is a policy about what to do with a detected
-    recognition error, and the same split `parse_bearing`'s three-way
-    outcome already follows."""
-    slots: dict[str, int | str] = {}
-    descriptor = parse_descriptor(text)
-    if descriptor is not None:
-        slots["descriptor"] = descriptor
-    clock = parse_clock(text)
-    if clock is not None:
-        slots["clock"] = clock
-    sector = parse_sector_word(text)
-    if sector is not None:
-        slots["sector"] = sector
-    relative = parse_relative_word(text)
-    if relative is not None:
-        slots["relative"] = relative
-    band = parse_band(text)
-    if band is not None:
-        slots["band"] = band
-    return slots if slots else None
-
-
 def _parse_select_slots(text: str) -> dict[str, int | str] | None:
     """`select|set target <what> <where>`'s five slots (`plans/attack-run/
     plan.md` Decision 14) -- the identical five-slot schema `_parse_report_
@@ -1324,7 +1293,11 @@ def _build_sound_templates() -> dict[tuple[str, ...], dict[int | None, str]]:
     templates: dict[tuple[str, ...], dict[int | None, str]] = {}
     for phrase, phrase_words in _PHRASE_WORDS.items():
         token = _PHRASE_INDEX[phrase]
-        if token in _SOUND_EXCLUDED_TOKENS:
+        if (
+            token in _SOUND_EXCLUDED_TOKENS
+            or token == "report"
+            or token.startswith(("report_clock_", "report_bearing_"))
+        ):
             continue
         if _match_transcript_core(phrase).slots:
             continue
@@ -1535,7 +1508,7 @@ def _sound_phrase_match(text: str) -> MatchResult | None:
     )
 
 
-def _match_boresight(words: list[str]) -> MatchResult:
+def _match_boresight(words: list[str], rules: tuple[CompiledRule, ...]) -> MatchResult:
     """Consume the entire command before repair, sound or template fallback."""
     verb, *tail = words
     slots: dict[str, int | str] = {"boresight": True}
@@ -1557,7 +1530,8 @@ def _match_boresight(words: list[str]) -> MatchResult:
         select = _verb_anchor_ratio(verb, frozenset(select_verbs))
         engage = difflib.SequenceMatcher(None, verb, "engage").ratio()
         if scan >= VERB_FLOOR and scan > max(select, engage) and len(tail) == 1:
-            token = "scan_boresight"
+            if _installed(rules, "scan_boresight", "scan boresight"):
+                token = "scan_boresight"
         elif (
             select >= VERB_FLOOR
             and select > max(scan, engage)
@@ -1579,6 +1553,71 @@ def _match_boresight(words: list[str]) -> MatchResult:
     )
 
 
+def _installed(rules: tuple[CompiledRule, ...], token: str, phrase: str) -> bool:
+    return any(
+        r.id == token and any(p.pattern == phrase for p in r.patterns) for r in rules
+    )
+
+
+def _sound_enabled(token: str | None, rules: Sequence[CompiledRule]) -> bool:
+    return (
+        token is None
+        or token not in _DIRECTION_IDS
+        or any(
+            r.id == token and any(p.pattern in PHRASES[token] for p in r.patterns)
+            for r in rules
+        )
+    )
+
+
+def _direction_match(
+    text: str, words: list[str], rules: tuple[CompiledRule, ...]
+) -> MatchResult | None:
+    """Keep disabled commands and detected errors out of all recovery paths."""
+    if not words or opens_with_wake_word(words):
+        return None
+    clean = words[:-1] if words[-1] == "petrovich" else words
+    rejected = MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
+    verb = words[0]
+    if (
+        len(clean) > 1
+        and clean[1] == "bearing"
+        and (token := _bearing_verb_token(verb))
+    ):
+        # Parse before filler stripping: "to" in a digit run can mean two.
+        degrees = parse_bearing(text).degrees
+        if degrees is None or parse_report_slots(text):
+            return rejected
+        tail = clean[2:]
+        if tail and tail[-1] in ("degree", "degrees"):
+            tail = tail[:-1]
+        if any(resolve_digit_word(word) is None for word in tail):
+            return rejected
+        clean = [_BEARING_TOKEN_VERBS[token], "bearing", str(degrees)]
+    elif (
+        verb == "scan"
+        and len(clean) >= 2
+        and clean[1] in _CLOCK_WORD_TO_HOUR
+        and clean[2:] in ([], ["clock"], ["a", "clock"])
+    ):
+        clean = [*clean[:2], "o'clock"]
+    elif (
+        verb in ("scan", *_REPORT_VERBS)
+        and (
+            ("bearing" in clean)
+            or ({"o'clock", "clock"}.intersection(clean) and parse_clock(text) is None)
+            or (len(clean) > 1 and _is_number(clean[1]) and parse_clock(text) is None)
+        )
+        or verb in ("scan", *_REPORT_VERBS)
+        and _where_slot_count(parse_report_slots(text) or {}) > 1
+    ):
+        return rejected
+    elif not _direction_phrase(clean):
+        return None
+    result = _match_rules(rules, clean) if rules else None
+    return result if result and result.match_ratio == 1 else rejected
+
+
 def match_transcript(
     text: str,
     rules: tuple[CompiledRule, ...] | None = None,
@@ -1590,7 +1629,10 @@ def match_transcript(
     template-pick candidates."""
     words = strip_filler(normalize_for_match(text)).split()
     if _boresight_word_heard(words) and not opens_with_wake_word(words):
-        return _match_boresight(words)
+        return _match_boresight(words, rules or ())
+    direct = _direction_match(text, words, rules or ())
+    if direct is not None:
+        return direct
     result = _with_repair_fields(text, rules, anchor_words)
     if (
         result.addressed
@@ -1599,10 +1641,17 @@ def match_transcript(
         or result.partial is not None
     ):
         return result
-    if _retired_phrase(words) is not None:
+    if _retired_phrase(words) is not None or _direction_phrase(words):
         return result
     sound = _sound_phrase_match(text)
-    if sound is not None:
+    if sound is not None and all(
+        _sound_enabled(token, rules or ())
+        for token in [
+            sound.token,
+            *[str(a["token"]) for a in sound.alternatives],
+            str(sound.partial["rule"]) if sound.partial else None,
+        ]
+    ):
         return replace(sound, continuations=result.continuations)
     # Imported here: `template_pick` builds on this module's sound ranking.
     from template_pick import build_candidates, to_wire
@@ -1764,6 +1813,21 @@ def _match_transcript_core(
     return best
 
 
+def _direction_phrase(words: list[str]) -> bool:
+    if not words:
+        return False
+    if words[-1] == "petrovich":
+        words = words[:-1]
+    if not words:
+        return False
+    text = " ".join(words)
+    return (
+        _PHRASE_INDEX.get(text) in _DIRECTION_IDS
+        or (words[0] in _REPORT_VERBS and parse_report_slots(text) is not None)
+        or (words[0] in {"scan", "report"} and "bearing" in words)
+    )
+
+
 def _retired_phrase(words: list[str]) -> list[str] | None:
     """Return the retired phrase without a trailing address, if present."""
     if words and words[-1] == "petrovich":
@@ -1810,23 +1874,8 @@ def _match_legacy(
         # scored at all.
         return MatchResult(token=None, match_ratio=0.0, verb_anchored=False)
 
-    if "bearing" in words:
-        bearing = parse_bearing(text)
-        if bearing.heard is not None:
-            if bearing.degrees is not None:
-                bearing_token = _bearing_verb_token(verb)
-                if bearing_token is not None:
-                    return MatchResult(
-                        token=bearing_token,
-                        match_ratio=1.0,
-                        verb_anchored=True,
-                        slots={"bearing_degrees": bearing.degrees},
-                    )
-            # Heard digits after "bearing" that either do not name a legal
-            # bearing, or a verb that fits no bearing-taking token -- a
-            # *detected* recognition error, not a silent one. See module
-            # docstring.
-            return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
+    if "bearing" in words and parse_bearing(text).heard is not None:
+        return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
 
     # `follow`'s slot resolution (`plans/watch-reporting/plan.md` Decision
     # 2b-i), tried **before** the generic phrase table below, not as a
@@ -1843,33 +1892,6 @@ def _match_legacy(
         if follow_slots is not None:
             return MatchResult(
                 token="follow", match_ratio=1.0, verb_anchored=True, slots=follow_slots
-            )
-
-    # The slotted crew query (`plans/crew-query-path/plan.md` Decision A),
-    # tried before the generic phrase table for the identical reason the
-    # `follow` branch above is -- and **after** `follow`, an order that is
-    # load-bearing and pinned by a test: `"follow"` and `"report"` are far
-    # apart under `SequenceMatcher` so the two branches do not contend,
-    # but the follow branch's own comment records this collision
-    # class and a reordering must fail a test rather than a sortie.
-    #
-    # A zero-slot `"report"`/`"describe"`/`"report contacts"`/`"what do
-    # you see"` parses to no slots here and falls through to the phrase
-    # table, landing on `report_all`.
-    if any(
-        difflib.SequenceMatcher(None, verb, report_verb).ratio() >= VERB_FLOOR
-        for report_verb in _REPORT_VERBS
-    ):
-        report_slots = _parse_report_slots(text)
-        if report_slots is not None:
-            if _where_slot_count(report_slots) > 1:
-                # Two *where* slots in incompatible frames -- a detected
-                # recognition error, deliberately the same shape an
-                # illegal bearing returns, so the caller asks rather than
-                # picking one (see `_where_slot_count`).
-                return MatchResult(token=None, match_ratio=0.0, verb_anchored=True)
-            return MatchResult(
-                token="report", match_ratio=1.0, verb_anchored=True, slots=report_slots
             )
 
     # `set identification ...`, ahead of `select
@@ -2051,6 +2073,8 @@ def _match_legacy(
     second_phrase: str | None = None
     second_ratio = 0.0
     for phrase, phrase_words in _PHRASE_WORDS.items():
+        if _PHRASE_INDEX[phrase] in _DIRECTION_IDS:
+            continue
         ratio = _phrase_match_ratio(heard_words, phrase_words)
         if ratio > best_ratio:
             second_phrase, second_ratio = best_phrase, best_ratio

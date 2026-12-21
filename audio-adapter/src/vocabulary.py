@@ -1644,3 +1644,40 @@ def to_prompt(
         if w not in omit
     ]
     return f"{_PROMPT_FRAMING} {' '.join(words)}."
+
+
+def parse_report_slots(text: str) -> dict[str, int | str] | None:
+    """The slotted crew query's five optional slots (`plans/
+    crew-query-path/plan.md` Decision A), parsed against the *raw* `text`
+    exactly as `_parse_follow_slots` above does and for the same reason.
+
+    `descriptor` and `clock` reuse `vocabulary.parse_descriptor`/
+    `parse_clock` **verbatim** -- the same two parsers `follow` uses, which
+    is what makes `"report group near"` and `"report armor north"` work
+    without any new recognition surface. `sector`/`relative`/`band` have
+    their own three parsers.
+
+    Returns `None` when nothing resolves, so a zero-slot `"report"`/
+    `"describe"` falls through to the ordinary phrase table and lands on
+    `report_all`. Mutual exclusion between the three
+    *where* slots is the caller's (`match_transcript`'s) decision, not
+    this parser's: it is a policy about what to do with a detected
+    recognition error, and the same split `parse_bearing`'s three-way
+    outcome already follows."""
+    slots: dict[str, int | str] = {}
+    descriptor = parse_descriptor(text)
+    if descriptor is not None:
+        slots["descriptor"] = descriptor
+    clock = parse_clock(text)
+    if clock is not None:
+        slots["clock"] = clock
+    sector = parse_sector_word(text)
+    if sector is not None:
+        slots["sector"] = sector
+    relative = parse_relative_word(text)
+    if relative is not None:
+        slots["relative"] = relative
+    band = parse_band(text)
+    if band is not None:
+        slots["band"] = band
+    return slots if slots else None

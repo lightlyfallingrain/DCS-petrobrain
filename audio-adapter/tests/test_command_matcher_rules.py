@@ -8,6 +8,7 @@ the widened verb-anchor set."""
 from __future__ import annotations
 
 import pytest
+from direction_rules import DIRECTIONS
 
 import command_matcher
 from command_matcher import match_transcript
@@ -71,7 +72,7 @@ def test_two_colliding_rules_are_ambiguous() -> None:
 
 
 def test_an_unrelated_rule_does_not_change_an_existing_legacy_match() -> None:
-    result = match_transcript("scan north", rules=(_TURN_RULE,))
+    result = match_transcript("scan north", rules=(_TURN_RULE, *DIRECTIONS))
     assert result.token == "scan_bearing_n"
     assert result.ambiguous is False
 
@@ -144,15 +145,15 @@ def test_legacy_wins_outright_over_a_weaker_rule_match() -> None:
 
 def test_rule_and_legacy_near_tie_is_ambiguous() -> None:
     """`[[BL-17]]` D13's own widened tie-break: a rule whose exact
-    wording duplicates an existing legacy phrase ("scan north") now ties
+    wording duplicates an existing legacy phrase ("watch nearest") now ties
     with it at `match_ratio=1.0` each, and the cross-pipeline check
     applies `SEPARATION_MIN` exactly as it already does between two
     legacy phrases (E3) -- not silently preferring one pipeline over the
     other."""
-    colliding_rule = _rule("new_scan_rule", "scan north")
-    result = match_transcript("scan north", rules=(colliding_rule,))
+    colliding_rule = _rule("new_scan_rule", "watch nearest")
+    result = match_transcript("watch nearest", rules=(colliding_rule,))
     assert result.ambiguous is True
-    assert result.token in ("scan_bearing_n", "new_scan_rule")
+    assert result.token in ("watch_nearest", "new_scan_rule")
 
 
 def test_rule_wins_outright_when_no_legacy_phrase_resolves() -> None:
@@ -261,7 +262,9 @@ class TestDigitHomophoneFillerConflict:
         assertion, repeated here with a rule active) -- the legacy
         pipeline keeps using the fully filler-stripped word list
         regardless of what rule-matching's own preserved list does."""
-        result = match_transcript("scan to the north", rules=(self._HEADING_RULE,))
+        result = match_transcript(
+            "scan to the north", rules=(self._HEADING_RULE, *DIRECTIONS)
+        )
         assert result.token == "scan_bearing_n"
 
 

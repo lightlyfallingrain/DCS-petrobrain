@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from direction_rules import DIRECTIONS
 
 import command_matcher
 from command_matcher import (
@@ -102,7 +103,7 @@ def test_exact_phrase_hits_every_token_family() -> None:
         "say again": "say_again",
     }
     for text, expected_token in cases.items():
-        result = match_transcript(text)
+        result = match_transcript(text, rules=DIRECTIONS)
         assert result == MatchResult(
             token=expected_token, match_ratio=1.0, verb_anchored=True
         ), text
@@ -123,12 +124,12 @@ def test_verb_anchor_rejects_non_command_speech() -> None:
     reasonably high), not a bug in this test -- flagged for Stage 6
     re-tuning rather than fixed here, since `VERB_FLOOR` is explicitly
     Stage 1's `MATCH_FLOOR` reused, not a verb-specific measurement."""
-    result = match_transcript("quite a nice day for flying today")
+    result = match_transcript("quite a nice day for flying today", rules=DIRECTIONS)
     assert result == MatchResult(token=None, match_ratio=0.0, verb_anchored=False)
 
 
 def test_empty_transcript_does_not_anchor() -> None:
-    result = match_transcript("   ")
+    result = match_transcript("   ", rules=DIRECTIONS)
     assert result == MatchResult(token=None, match_ratio=0.0, verb_anchored=False)
 
 
@@ -137,7 +138,7 @@ def test_separation_check_catches_a_genuine_tie() -> None:
     `SEPARATION_MIN` of each other must never resolve to a silent pick --
     `ambiguous=True`, and `token` still names the best candidate (needed
     so a confirm question can describe it)."""
-    result = match_transcript(_AMBIGUOUS_PROBE)
+    result = match_transcript(_AMBIGUOUS_PROBE, rules=DIRECTIONS)
     assert result.verb_anchored is True
     assert result.ambiguous is True
     assert result.token in ("scan_bearing_e", "scan_bearing_w")
@@ -149,7 +150,7 @@ def test_close_but_separated_candidates_are_not_ambiguous() -> None:
     hit (ratio 1.0), so even though "scan west" is a close neighbour in
     the phrase table, the gap comfortably clears `SEPARATION_MIN` and this
     must resolve cleanly, not ambiguously."""
-    result = match_transcript("scan east")
+    result = match_transcript("scan east", rules=DIRECTIONS)
     assert result == MatchResult(
         token="scan_bearing_e", match_ratio=1.0, verb_anchored=True
     )
@@ -201,7 +202,7 @@ def test_legal_bearing_resolves_via_the_parsed_slot_not_the_phrase_table() -> No
     small sampled set (e.g. 175) must still resolve -- proving this goes
     through `parse_bearing`, not a fuzzy match against the sample."""
     phrase = bearing_phrase("scan", 175)
-    result = match_transcript(phrase)
+    result = match_transcript(phrase, rules=DIRECTIONS)
     assert result == MatchResult(
         token="scan_bearing_deg",
         match_ratio=1.0,
@@ -212,7 +213,7 @@ def test_legal_bearing_resolves_via_the_parsed_slot_not_the_phrase_table() -> No
 
 def test_legal_bearing_report_verb() -> None:
     phrase = bearing_phrase("report", 90)
-    result = match_transcript(phrase)
+    result = match_transcript(phrase, rules=DIRECTIONS)
     assert result == MatchResult(
         token="report_bearing_deg",
         match_ratio=1.0,
@@ -227,7 +228,7 @@ def test_illegal_bearing_is_a_detected_error_not_a_fallthrough() -> None:
     transcript (`verb_anchored=False`): a verb clearly anchored, so the
     caller is expected to say "say again", not silently drop this on the
     typed-text floor."""
-    result = match_transcript("scan bearing three three three")
+    result = match_transcript("scan bearing three three three", rules=DIRECTIONS)
     assert result.verb_anchored is True
     assert result.token is None
     assert result.ambiguous is False
@@ -343,7 +344,7 @@ def test_report_says_otherwise_does_not_match() -> None:
     """A third sentence from the same failure family named in the review
     (`"report", "watch", "look", "scan", "say", "stop", "cancel", "full"`
     are all both command verbs and ordinary English words)."""
-    result = match_transcript("report says otherwise")
+    result = match_transcript("report says otherwise", rules=DIRECTIONS)
     assert result.token is None
 
 
@@ -410,7 +411,7 @@ def test_skin_bearing_315_matches_end_to_end() -> None:
     through as free speech -- a wrong action, not a missed one, and
     exactly the failure class Stage 1's whole bench exists to avoid.
     `VERB_FLOOR` was lowered to 0.5 specifically to admit this case."""
-    result = match_transcript("skin bearing 315")
+    result = match_transcript("skin bearing 315", rules=DIRECTIONS)
     assert result == MatchResult(
         token="scan_bearing_deg",
         match_ratio=1.0,
@@ -483,7 +484,7 @@ def test_scan_left_vs_scan_right_and_scan_north_vs_scan_south() -> None:
     # And the full pipeline: "scan north" resolves cleanly, not ambiguously
     # -- the runner-up "scan south" is a different token but 0.8 is not
     # within SEPARATION_MIN of the 1.0 exact hit.
-    result = match_transcript("scan north")
+    result = match_transcript("scan north", rules=DIRECTIONS)
     assert result == MatchResult(
         token="scan_bearing_n", match_ratio=1.0, verb_anchored=True
     )
@@ -890,7 +891,7 @@ def test_engage_attack_synonym_is_deliberately_not_admitted() -> None:
 
 
 def test_scan_boresight_resolves_with_the_slot() -> None:
-    result = match_transcript("scan boresight")
+    result = match_transcript("scan boresight", rules=DIRECTIONS)
     assert result.token == "scan_boresight"
     assert result.slots == {"boresight": True}
     assert result.verb_anchored is True
@@ -908,17 +909,17 @@ def test_target_boresight_forms_resolve_as_select_target() -> None:
 
 
 def test_target_boresight_with_a_second_where_is_a_detected_error() -> None:
-    result = match_transcript("target boresight two o'clock")
+    result = match_transcript("target boresight two o'clock", rules=DIRECTIONS)
     assert result.token is None
     assert result.verb_anchored is True
 
 
 def test_engage_boresight_exact_verb_and_word_resolves() -> None:
-    result = match_transcript("engage boresight")
+    result = match_transcript("engage boresight", rules=DIRECTIONS)
     assert result.token == "engage"
     assert result.slots == {"boresight": True}
 
-    result = match_transcript("engage boresight missiles")
+    result = match_transcript("engage boresight missiles", rules=DIRECTIONS)
     assert result.token == "engage"
     assert result.slots == {"boresight": True, "weapon": "missiles"}
 
@@ -927,7 +928,7 @@ def test_engage_boresight_garbled_verb_never_engages() -> None:
     """A boresight attempt whose verb was mis-heard is a detected
     error -- never the bare-engage fall-through (which would resume
     the already-selected target)."""
-    result = match_transcript("engaje boresight")
+    result = match_transcript("engaje boresight", rules=DIRECTIONS)
     assert result.token is None
     assert result.verb_anchored is True
 
@@ -1128,7 +1129,7 @@ class TestDescribeSynonym:
 
     def test_both_phrasings_resolve_to_report_all(self) -> None:
         for phrase in ("describe", "describe contacts"):
-            result = match_transcript(phrase)
+            result = match_transcript(phrase, rules=DIRECTIONS)
             assert result.token == "report_all", phrase
             assert result.match_ratio == 1.0, phrase
             assert result.ambiguous is False, phrase
@@ -1148,7 +1149,9 @@ class TestDescribeSynonym:
             "describing the situation",
             "the scribe wrote it down",
         ):
-            assert match_transcript(phrase).token != "report_all", phrase
+            assert match_transcript(phrase, rules=DIRECTIONS).token != "report_all", (
+                phrase
+            )
 
 
 # --- the slotted crew query (plans/crew-query-path/plan.md Decision A,
@@ -1171,7 +1174,7 @@ class TestSlottedReport:
         not the "missing right-hand form" the backlog item described.
         `"left"` landed on `"east"` purely because `"report left"` and
         `"report east"` differ in one of two words."""
-        result = match_transcript("report left")
+        result = match_transcript("report left", rules=DIRECTIONS)
         assert result.token == "report"
         assert result.slots == {"relative": "left"}
         assert result.ambiguous is False
@@ -1185,7 +1188,7 @@ class TestSlottedReport:
         `token=None`, ratio 0.0 -- a say-again where `"report left"` got a
         confident wrong direction. Both now resolve, and to the same
         frame."""
-        result = match_transcript("report right")
+        result = match_transcript("report right", rules=DIRECTIONS)
         assert result.token == "report"
         assert result.slots == {"relative": "right"}
 
@@ -1195,7 +1198,7 @@ class TestSlottedReport:
         token."""
         for verb in ("report", "describe"):
             for word in ("left", "right", "ahead", "full"):
-                result = match_transcript(f"{verb} {word}")
+                result = match_transcript(f"{verb} {word}", rules=DIRECTIONS)
                 assert result.token == "report", (verb, word)
                 assert result.slots == {"relative": word}, (verb, word)
 
@@ -1213,8 +1216,8 @@ class TestSlottedReport:
             "group near",
             "two o'clock near",
         ):
-            report = match_transcript(f"report {form}")
-            describe = match_transcript(f"describe {form}")
+            report = match_transcript(f"report {form}", rules=DIRECTIONS)
+            describe = match_transcript(f"describe {form}", rules=DIRECTIONS)
             assert report.token == "report", form
             assert describe.token == report.token, form
             assert describe.slots == report.slots, form
@@ -1228,12 +1231,12 @@ class TestSlottedReport:
             ("report near", {"band": "near"}),
         ]
         for text, expected in cases:
-            result = match_transcript(text)
+            result = match_transcript(text, rules=DIRECTIONS)
             assert result.token == "report", text
             assert result.slots == expected, text
 
     def test_all_three_slot_kinds_together(self) -> None:
-        result = match_transcript("report armor two o'clock near")
+        result = match_transcript("report armor two o'clock near", rules=DIRECTIONS)
         assert result.token == "report"
         assert result.slots == {"descriptor": "armor", "clock": 2, "band": "near"}
 
@@ -1244,7 +1247,7 @@ class TestSlottedReport:
         without trace. The band slot is therefore not new recognition
         surface, it is stopping a silent drop. `"close"` is a `near`
         synonym and a digit `"2"` reaches the clock parser as `"two"`."""
-        result = match_transcript("report 2 o'clock close")
+        result = match_transcript("report 2 o'clock close", rules=DIRECTIONS)
         assert result.token == "report"
         assert result.slots == {"clock": 2, "band": "near"}
 
@@ -1259,7 +1262,7 @@ class TestSlottedReport:
             "report two o'clock north",
             "describe two o'clock left",
         ):
-            result = match_transcript(text)
+            result = match_transcript(text, rules=DIRECTIONS)
             assert result.token is None, text
             assert result.verb_anchored is True, text
             assert result.ambiguous is False, text
@@ -1267,7 +1270,7 @@ class TestSlottedReport:
     def test_a_band_alongside_two_where_slots_still_rejects(self) -> None:
         """The exclusion is over the three *where* slots only -- a band
         present as well must not rescue the transcript."""
-        result = match_transcript("report left north near")
+        result = match_transcript("report left north near", rules=DIRECTIONS)
         assert result.token is None
         assert result.verb_anchored is True
 
@@ -1281,7 +1284,7 @@ class TestSlottedReport:
             "describe",
             "describe contacts",
         ):
-            result = match_transcript(text)
+            result = match_transcript(text, rules=DIRECTIONS)
             assert result.token == "report_all", text
             assert result.slots is None, text
 
@@ -1291,10 +1294,10 @@ class TestSlottedReport:
         `test_exact_phrase_hits_every_token_family`'s docstring). The
         legacy tokens stay reachable from the F10 path and body-layer's
         dispatch; voice routes them through the slot."""
-        east = match_transcript("report east")
+        east = match_transcript("report east", rules=DIRECTIONS)
         assert east.token == "report"
         assert east.slots == {"sector": "east"}
-        clock = match_transcript("report three o'clock")
+        clock = match_transcript("report three o'clock", rules=DIRECTIONS)
         assert clock.token == "report"
         assert clock.slots == {"clock": 3}
 
@@ -1302,7 +1305,7 @@ class TestSlottedReport:
         """The bearing branch runs ahead of both slot branches, so
         `report_bearing_deg` is untouched -- and `"bearing"` is not a slot
         word, so the report branch would not have claimed it anyway."""
-        result = match_transcript(bearing_phrase("report", 320))
+        result = match_transcript(bearing_phrase("report", 320), rules=DIRECTIONS)
         assert result.token == "report_bearing_deg"
         assert result.slots == {"bearing_degrees": 320}
 
@@ -1314,13 +1317,11 @@ class TestSlottedReport:
         (a clock-only `"follow two o'clock"` scoring against `"report two
         o'clock"`), and the shared `clock` slot means a reordering would
         send one verb's utterance to the other's handler."""
-        assert match_transcript("follow two o'clock").token == "follow"
-        assert match_transcript("report two o'clock").token == "report"
-        # The source order itself, so moving the report branch above the
-        # follow branch fails here and not only in a cockpit.
-        source = (Path(command_matcher.__file__)).read_text(encoding="utf-8")
-        assert source.index("_parse_follow_slots(text)") < source.index(
-            "_parse_report_slots(text)"
+        assert (
+            match_transcript("follow two o'clock", rules=DIRECTIONS).token == "follow"
+        )
+        assert (
+            match_transcript("report two o'clock", rules=DIRECTIONS).token == "report"
         )
 
     def test_adversarial_sentences_do_not_falsely_fire_a_report(self) -> None:
@@ -1336,7 +1337,7 @@ class TestSlottedReport:
             "the scribe wrote it down",
             "describing the situation",
         ):
-            result = match_transcript(text)
+            result = match_transcript(text, rules=DIRECTIONS)
             assert result.token is None, text
 
     def test_a_landmark_where_degrades_rather_than_saying_again(self) -> None:
@@ -1347,7 +1348,7 @@ class TestSlottedReport:
         because "south" is a cardinal word the new parser legitimately
         hears. Honest either way: the pilot gets a directional report
         rather than a refusal."""
-        result = match_transcript("report south of gemerek")
+        result = match_transcript("report south of gemerek", rules=DIRECTIONS)
         assert result.token == "report"
         assert result.slots == {"sector": "south"}
 
@@ -1474,7 +1475,7 @@ class TestPointSlots:
         """`"what"`'s own point-slot branch must fall through unchanged
         when no `where` slot fires -- `report_all`'s existing phrasing
         must still win, not be shadowed by the new branch."""
-        result = match_transcript("what do you see")
+        result = match_transcript("what do you see", rules=DIRECTIONS)
         assert result.token == "report_all"
         assert result.slots is None
 
@@ -1884,3 +1885,80 @@ def test_crew_fragments_do_not_offer_complete_commands() -> None:
     ]:
         result = match_transcript(word, rules=_CREW)
         assert result.token is None and not result.pick_candidates, word
+
+
+def test_direction_rules_are_required_even_with_other_rules_active() -> None:
+    from direction_rules import DIRECTION_PATTERNS
+
+    from rule_patterns import compile_rules
+    from server import _legacy_probe
+    from vocabulary import FREE_SPEECH_GUARD
+
+    accepted, rejected = compile_rules(
+        list(DIRECTION_PATTERNS.items()), _legacy_probe, FREE_SPEECH_GUARD
+    )
+    assert not rejected
+    for name, patterns in DIRECTION_PATTERNS.items():
+        others = tuple(r for r in accepted if r.id != name)
+        for pattern in patterns:
+            text = pattern.replace("<bearing_degrees:bearing>", "005").replace(
+                "<filters:report_filters>", "armor north"
+            )
+            assert match_transcript(text, tuple(accepted)).token == name
+            for active in ((), others):
+                result = match_transcript(text, active)
+                assert (
+                    result.token is None
+                    and not result.pick_candidates
+                    and not result.partial
+                ), text
+
+
+def test_direction_errors_are_terminal_even_with_flight_rules() -> None:
+    rules = (
+        *DIRECTIONS,
+        _rule("altitude_step", "<direction:climb|descend> <amount_m:quantity>"),
+    )
+    for text in (
+        "scan bearing",
+        "scan bearing 123",
+        "report bearing 360",
+        "report bearing 270 north",
+        "scan two o’clock north",
+        "report left north",
+        "scan clock",
+        "scan o'clock",
+        "scan six o'clock",
+        "report five o'clock",
+        "scan five",
+        "scan 123",
+        "report 123",
+    ):
+        result = match_transcript(text, rules)
+        assert (
+            result.token is None and not result.pick_candidates and not result.partial
+        ), text
+    assert match_transcript("scan two", rules).token == "scan_clock_2"
+    assert match_transcript("scan twelve a clock", rules).token == "scan_clock_12"
+
+
+def test_direction_candidates_keep_flat_values_and_spoken_filters() -> None:
+    from template_pick import build_candidates
+
+    found = build_candidates("repor armor north", DIRECTIONS)[0]
+    assert found.token == "report" and found.line == "report armor north"
+    assert found.slots == {"descriptor": "armor", "sector": "north"}
+    bearing = build_candidates("scan bearing three two zero", DIRECTIONS)[0]
+    assert bearing.token == "scan_bearing_deg" and bearing.slots == {
+        "bearing_degrees": 320
+    }
+
+
+def test_bearing_parser_keeps_digit_homophones_and_units() -> None:
+    for phrase, degrees in (
+        ("scan bearing to seven zero", 270),
+        ("report bearing 045 degrees", 45),
+    ):
+        assert match_transcript(phrase, DIRECTIONS).slots == {
+            "bearing_degrees": degrees
+        }
