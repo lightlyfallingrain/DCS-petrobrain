@@ -75,6 +75,8 @@
 - [[BL-B170]] — "look <where>" said while the gyros are still aligning sweeps blind
 - [[BL-B173]] — One ordered voice-command pipeline for every command, ending in a brain template pick
 - [[BL-B175]] — Whisper vocabulary that keeps fitting: channel profiles, tiers, a targeted second pass, measured from flights
+- [[BL-B177]] — Rules can wait without blocking, and a new command ends the old one
+- [[BL-B178]] — A rule can clear one desired value, and Petrovich flies by the ones still set
 - [[BL-B158]] — "Say again": know which message the pilot heard in full
 - [[BL-B159]] — Set Mark stores DCS terrain elevation at the mark (in progress)
 
