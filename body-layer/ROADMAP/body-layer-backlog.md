@@ -73,7 +73,6 @@
 - [[BL-B175]] — Whisper vocabulary that keeps fitting: channel profiles, tiers, a targeted second pass, measured from flights
 - [[BL-B177]] — Rules can wait without blocking, and a new command ends the old one
 - [[BL-B178]] — A rule can clear one desired value, and Petrovich flies by the ones still set
-- [[BL-B180]] — Mode 1 hover commands: gaps against the decisions of the user
 - [[BL-B158]] — "Say again": know which message the pilot heard in full
 - [[BL-B159]] — Set Mark stores DCS terrain elevation at the mark (in progress)
 
@@ -103,4 +102,4 @@
 [[BL-B97]], [[BL-B98]], [[BL-B99]], [[BL-B100]], [[BL-B101]], [[BL-B102]], [[BL-B104]], [[BL-B106]], [[BL-B108]], [[BL-B110]], [[BL-B111]], [[BL-B112]]
 [[BL-B117]], [[BL-B118]], [[BL-B119]], [[BL-B123]], [[BL-B124]], [[BL-B129]], [[BL-B130]], [[BL-B133]], [[BL-B137]], [[BL-B141]], [[BL-B142]], [[BL-B143]]
 [[BL-B145]], [[BL-B146]], [[BL-B147]], [[BL-B148]], [[BL-B153]], [[BL-B154]], [[BL-B166]], [[BL-B168]], [[BL-B171]], [[BL-B174]], [[BL-B156]], [[BL-B157]]
-[[BL-B161]], [[BL-B172]], [[BL-B131]], [[BL-B160]], [[BL-B144]], [[BL-B173]]
+[[BL-B161]], [[BL-B172]], [[BL-B131]], [[BL-B160]], [[BL-B144]], [[BL-B173]], [[BL-B180]]
