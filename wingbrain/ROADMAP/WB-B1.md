@@ -7,4 +7,5 @@
   > *"If using the dynamic waypoint solution, that may mess up with the flight plan route. In first
   > phase, ignore that, let it happen. We'll fix it at some point."*
 
-  Only applies if `[[WB-1]]` finds the dynamic waypoint is the mechanism.
+  `[[WB-1]]` found the dynamic waypoint is the mechanism. The user noticed no F10 route change in
+  the probe flights.

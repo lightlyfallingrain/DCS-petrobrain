@@ -1,9 +1,9 @@
 # WB-1 — Wingman control recon: what DCS lets a script command an AI wingman to do
 
-- [~] **WB-1 — Find out how a script can set an AI wingman's speed, heading and altitude while it
+- [x] **WB-1 — Find out how a script can set an AI wingman's speed, heading and altitude while it
   flies, and how it can make the wingman engage one given unit, with a given weapon if possible.
   Reconnaissance only: findings to `wingbrain/research/`, probes allowed, no pipeline code.**
-  #status/in-progress **2026-12-18 (`[[X-T33]]`): parallel track on Windows, when the user picks it.** Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Prerequisites". An
+  #status/done Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Prerequisites". An
   investigator task.
 
   **Both halves answered by four probe flights on 2026-12-22.** Flight findings:
