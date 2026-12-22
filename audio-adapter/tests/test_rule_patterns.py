@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 import rule_patterns
+import vocabulary
 from rule_patterns import (
     CachedRulePromptProvider,
     CompiledPattern,
@@ -30,6 +31,7 @@ from rule_patterns import (
     rule_anchor_words,
     rule_words,
 )
+from speech_lexicon import LEXICON
 from vocabulary import normalize_for_match
 
 
@@ -759,25 +761,23 @@ class TestCompileRules:
     def test_a_rule_pair_colliding_only_after_fuzzy_tolerance_is_caught(
         self,
     ) -> None:
-        """`[[BL-17]]` D13's own "widened D9" case: "scan <degrees:angle>"
-        and "team <degrees:angle>" do not collide on their own exact
-        samples ("scan two zero" vs "team two zero" -- neither's literal
-        is within `_WORD_REPAIR_FLOOR` of the other's), but the perturbed
-        probe word "scam" sits in the fuzzy band against *both* ("scam"
-        vs "scan" and "scam" vs "team"), so the perturbed sample ("scam
-        two zero") matches the other rule's pattern and the pair is
-        caught at load time -- a synthetic fixture pair, since the one
-        real shipped rule has no such partner yet (Stage 3a's own note)."""
+        """`[[BL-17]]` D13's own "widened D9" case: "say <degrees:angle>"
+        and "sat <degrees:angle>" do not collide on their own exact
+        samples (neither literal sounds within `_WORD_REPAIR_FLOOR` of the
+        other), but the perturbed probe word "sit" sounds near *both*, so
+        the perturbed sample ("sit two zero") matches the other rule's
+        pattern and the pair is caught at load time -- a synthetic pair."""
+        assert LEXICON.similarity("say", "sat") < vocabulary._WORD_REPAIR_FLOOR
         accepted, rejected = compile_rules(
             [
-                ("scan_rule", ("scan <degrees:angle>",)),
-                ("team_rule", ("team <degrees:angle>",)),
+                ("say_rule", ("say <degrees:angle>",)),
+                ("sat_rule", ("sat <degrees:angle>",)),
             ],
             routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
-        assert {r.id for r in rejected} == {"scan_rule", "team_rule"}
+        assert {r.id for r in rejected} == {"say_rule", "sat_rule"}
 
     def test_the_same_pair_does_not_collide_without_perturbation(self) -> None:
         """The counterfactual for the test above: the two rules' own
@@ -877,15 +877,14 @@ class TestLiteralFuzz:
     _PATTERN = "turn <direction:left|right> <degrees:angle>"
 
     def test_mis_transcribed_literal_still_matches(self) -> None:
-        """Ratio is 0.875, not "turn"/"tern"'s own 0.75: E12's revision
-        folds "left"'s exact word-set hit (`1.0`) into the same average,
-        the whole literal-plus-directive phrase scored together."""
+        """ "tern" sounds exactly like "turn" (`[[AA-B11]]`): the phrase
+        scores as heard right."""
         elements = parse_pattern(self._PATTERN)
         result = match_pattern_with_ratio(elements, _words("tern left two zero"))
         assert result is not None
         slots, ratio, ambiguous = result
         assert slots == {"direction": "left", "degrees": 20}
-        assert ratio == pytest.approx(0.875)
+        assert ratio == 1.0
         assert ambiguous is False
 
     def test_exact_literal_still_scores_1_0(self) -> None:
@@ -901,7 +900,7 @@ class TestLiteralFuzz:
         assert match_pattern(elements, _words("xyzzy left two zero")) is None
 
     def test_mis_transcribed_word_set_value_now_resolves_fuzzily(self) -> None:
-        """E12: "lift" scores 0.75 against "left" -- clears
+        """E12: "lift" sounds near "left" -- clears
         `_WORD_REPAIR_FLOOR` -- and `direction` is a closed-set directive,
         not an exact-only value, so it resolves to the canonical
         "left", not the mis-heard "lift" itself."""
@@ -910,7 +909,7 @@ class TestLiteralFuzz:
         assert result is not None
         slots, ratio, ambiguous = result
         assert slots == {"direction": "left", "degrees": 20}
-        assert ratio == pytest.approx((1.0 + 0.75) / 2)
+        assert ratio == pytest.approx((1.0 + LEXICON.similarity("lift", "left")) / 2)
         assert ambiguous is False
 
     def test_word_set_never_silently_flips_the_wrong_way(self) -> None:
@@ -933,29 +932,24 @@ class TestLiteralFuzz:
         caller has a best guess to describe in a confirm question) but
         is flagged `near_tie=True`, folding into the same `ambiguous`
         disposition two competing rules already get at a near-tie.
-        Constructed directly against `_resolve_word_set` with synthetic
-        options engineered to tie exactly (measured: "cab" scores
-        0.6667 against both "cap" and "cat") rather than hunting real
-        English words for a contrived near-rhyme, since the point is the
-        near-tie *mechanism*, not any specific word pair -- "left"/
-        "right" themselves are different enough in spelling that no
-        natural mishearing lands this close to both at once."""
+        Synthetic options that tie exactly by sound: "bat" is one
+        voicing flip from both "pat" and "bad"."""
         best_word, ratio, near_tie = rule_patterns._resolve_word_set(
-            "cab", ("cap", "cat")
+            "bat", ("pat", "bad")
         )
-        assert best_word == "cap"  # first-seen wins a genuine tie, deterministically
+        assert best_word == "pat"  # first-seen wins a genuine tie, deterministically
         assert near_tie is True
-        assert ratio == pytest.approx(2 / 3)
+        assert ratio == pytest.approx(LEXICON.similarity("bat", "bad"))
         assert ratio >= rule_patterns._WORD_REPAIR_FLOOR
 
     def test_word_set_match_folds_near_tie_into_match_ambiguous(self) -> None:
         """The same near-tie, now through the full grammar: a rule using
-        a synthetic `<choice:cap|cat>` word-set must come back
-        `ambiguous=True` on "cab" even though there is only one rule and
+        a synthetic `<choice:pat|bad>` word-set must come back
+        `ambiguous=True` on "bat" even though there is only one rule and
         one slot -- E12's whole point is that this can happen with no
         second rule competing at all."""
-        elements = parse_pattern("set <choice:cap|cat>")
-        result = match_pattern_with_ratio(elements, _words("set cab"))
+        elements = parse_pattern("set <choice:pat|bad>")
+        result = match_pattern_with_ratio(elements, _words("set bat"))
         assert result is not None
         _slots, _ratio, ambiguous = result
         assert ambiguous is True

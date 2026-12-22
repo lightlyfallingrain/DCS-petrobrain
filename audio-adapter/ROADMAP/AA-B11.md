@@ -40,9 +40,12 @@ learning from one speaker's list.
 `_OCLOCK_VARIANTS`, `_COMPASS_JOINS`, and the partial `sound_key` / `consonant_skeleton`.
 `DESCRIPTOR_SPOKEN_FORMS` (alternative names, not mishearings) stays.
 
-**Keep:** the user's near-miss bar. These act: candle task → cancel task, stop what → stop task,
-tank/range/change → scan. These do not: trucks two o'clock, be careful, silence is golden. Related:
+**Keep:** the user's near-miss bar. These act: candle task → cancel task, stop what → stop task.
+These do not: trucks two o'clock, be careful, silence is golden. tank/range/change ask: by sound they
+are nearer target/launch/cancel than scan (user, 2026-12-22). Related:
 [[AA-B9]].
+
+Plan, decisions and result: `plans/aa-b11-sound-comparison/plan.md`.
 
 **Verify:** `tools/phrase_bench.py` on `bl17-stage3c` and `raw`; the table above as tests; zero
 new WRONG.

@@ -17,18 +17,15 @@ import pytest
 from shipped_rules import DIRECTIONS, SHIPPED
 
 import command_matcher
-from command_matcher import (
-    SOUND_PHRASE_FLOOR,
-    match_transcript,
-)
+from command_matcher import match_transcript
 from rule_patterns import (
     LIKELY_SHORT_FLOOR,
     CompiledPattern,
     CompiledRule,
     parse_pattern,
 )
+from speech_lexicon import LEXICON
 from transcript_queue import TranscriptEvent
-from vocabulary import consonant_skeleton
 
 
 def _rule(rule_id: str, pattern: str) -> CompiledRule:
@@ -54,21 +51,22 @@ RULES = (
 
 
 class TestTheWorkedCase:
-    def test_and_develop_a_clock_scans_twelve(self) -> None:
-        """User: *"and develop a clock" -> "scan twelve o'clock"*, and on the
-        hour: *"much closer to twelve o'clock"* (Amendment 1)."""
+    def test_and_develop_a_clock_is_say_again_clock(self) -> None:
+        """AA-B11 U7: no word sounds like "scan" and no hour is read, so
+        Petrovich asks "say again clock" instead of guessing an hour."""
         result = match_transcript("and develop a clock", RULES)
-        assert result.token == "scan_clock_12"
-        assert result.match_step == "sound"
-        assert not result.ambiguous
-        assert result.match_ratio >= SOUND_PHRASE_FLOOR
+        assert result.token is None
+        assert result.verb_anchored
+        assert result.partial is not None
+        assert result.partial["label"] == "clock"
 
     def test_a_clock_is_o_clock(self) -> None:
         assert match_transcript("skin twelve a clock", RULES).token == "scan_clock_12"
 
-    def test_hour_skeleton_hears_twelve_not_eleven(self) -> None:
-        assert consonant_skeleton("develop") == "tflp"
-        assert consonant_skeleton("twelv") == "tlf"
+    def test_hour_by_sound_hears_twelve_not_eleven(self) -> None:
+        assert LEXICON.similarity("develop", "twelve") > LEXICON.similarity(
+            "develop", "eleven"
+        )
 
 
 class TestNumbersComeFromDigitLogic:
@@ -170,13 +168,13 @@ class TestTies:
 
     def test_missing_command_word_never_acts(self) -> None:
         """User bar (2026-12-21): "trucks two o'clock" lacks the command
-        word, so it is not a scan; "and develop a clock" still is."""
+        word, so it is not a scan; "and develop a clock" asks (AA-B11 U7)."""
         assert (
             command_matcher._sound_phrase_match("trucks two o'clock", SHIPPED) is None
         )
         heard = command_matcher._sound_phrase_match("and develop a clock", SHIPPED)
         assert heard is not None
-        assert heard.token == "scan_clock_12"
+        assert heard.token is None
 
     def test_have_controls_tie_names_i_and_you(self) -> None:
         """Body-layer turns an I/you tie into a plain "say again" (U2)."""

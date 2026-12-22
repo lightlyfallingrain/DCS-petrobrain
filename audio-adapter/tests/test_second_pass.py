@@ -59,10 +59,10 @@ class TestTriggers:
         )
 
     def test_t3_best_pick_candidate_is_a_letter_rule(self) -> None:
-        match = _match("set mock snail alfa brave oh one")
+        match = _match("mock snail alfa brave oh one")
         assert match.token is None and match.partial is None
         assert match.pick_candidates[0]["token"] == "set_mark_snail"
-        assert _plan("set mock snail alfa brave oh one") == (
+        assert _plan("mock snail alfa brave oh one") == (
             "pick",
             "set_mark_snail",
             "letter",

@@ -18,6 +18,7 @@ from rule_patterns import (
     parse_pattern,
     rule_anchor_words,
 )
+from speech_lexicon import LEXICON
 
 
 def _rule(rule_id: str, pattern: str) -> CompiledRule:
@@ -83,32 +84,30 @@ def test_free_speech_is_unaffected_by_an_active_rule() -> None:
 
 
 def test_mis_transcribed_literal_still_resolves_the_rule() -> None:
-    """`[[BL-17]]` D13 -- "turm" scores 0.75 against "turn" (well above
-    `_WORD_REPAIR_FLOOR`) and does not anchor onto any legacy verb,
-    closing the Reviewer-flagged gap from Stage 1b/2 for the rule's own
-    literal cleanly (contrast `tern`, which happens to anchor "step" at
-    exactly `VERB_FLOOR` -- see the cross-pipeline test below). The
-    overall ratio is 0.875, not 0.75 -- E12's revision (2026-11-17) means
-    "left"'s own exact word-set hit (`1.0`) is averaged in alongside
-    "turn"'s literal ratio, the whole phrase scored together, not the
-    literal alone."""
+    """`[[BL-17]]` D13 -- "turm" sounds near "turn" (above
+    `_WORD_REPAIR_FLOOR`). E12: "left"'s exact word-set hit (`1.0`) is
+    averaged in alongside "turn"'s literal ratio, the whole phrase scored
+    together, not the literal alone."""
     result = match_transcript("turm left two zero", rules=(_TURN_RULE,))
     assert result.token == "turn_heading_relative"
     assert result.slots == {"direction": "left", "degrees": 20}
-    assert result.match_ratio == 0.875
+    assert result.match_ratio == pytest.approx(
+        (1 + LEXICON.similarity("turm", "turn")) / 2
+    )
     assert result.ambiguous is False
 
 
 def test_mis_transcribed_word_set_value_now_resolves_the_rule() -> None:
-    """E12 (user direction): "lift" scores 0.75 against "left" and
-    `direction` is a closed-set directive, not an exact-only value, so it
-    resolves cleanly to "left" -- same 0.875 overall ratio as the
-    mis-transcribed-literal case above, by the same averaging, and
-    `ambiguous=False` since "lift" is not close to "right" at all."""
+    """E12 (user direction): "lift" sounds near "left" and `direction` is
+    a closed-set directive, not an exact-only value, so it resolves
+    cleanly to "left" by the same averaging, and `ambiguous=False` since
+    "lift" is not close to "right" at all."""
     result = match_transcript("turn lift two zero", rules=(_TURN_RULE,))
     assert result.token == "turn_heading_relative"
     assert result.slots == {"direction": "left", "degrees": 20}
-    assert result.match_ratio == 0.875
+    assert result.match_ratio == pytest.approx(
+        (1 + LEXICON.similarity("lift", "left")) / 2
+    )
     assert result.ambiguous is False
 
 
