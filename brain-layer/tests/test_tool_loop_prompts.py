@@ -111,13 +111,13 @@ def test_user_message_renders_recent_contacts_as_offered_refs() -> None:
         "estimated_units": 1,
         "recent_contacts": [{"id": "CONTACT_5", "summary": "BMP, observed."}],
     }
-    message = build_user_message("Petrovich, where is it?", header, ())
+    message = build_user_message("Petrovich, where is it?", header)
     assert "CONTACT_5: BMP, observed." in message
     assert "already offered" in message
 
 
 def test_user_message_without_recent_contacts_omits_the_section() -> None:
     header = {"contact_counts": 0, "estimated_units": 0}
-    message = build_user_message("Petrovich, where are we?", header, ())
+    message = build_user_message("Petrovich, where are we?", header)
     assert "Recently mentioned" not in message
     assert "CONTACT_" not in message

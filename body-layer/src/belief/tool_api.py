@@ -312,32 +312,38 @@ class ToolObservation:
     summary: str
     handles: tuple[str, ...] = ()
     candidate_texts: dict[str, str] = field(default_factory=dict)
+    #: Plan D9: a code-ordered list (threats, between) -- the handles it
+    #: showed, in order, and how many it left out. A `say` naming any of
+    #: them must name all, in this order; code speaks "and N more".
+    complete_list: tuple[str, ...] = ()
+    more: int = 0
 
 
 @dataclass
 class ToolContext:
     """Bound entirely by body, never accepted from the wire -- the
-    closure `body.py`'s `_run_brain_tool_fn` builds reads `store`/
+    closure `body.py`'s `_brain_tool_fns` builds reads `store`/
     `enrichment` *live* off the running `ConsolePerceptionRunner`, the same
     "never capture, always read live" rule `_mark_here_fn` already follows,
     and passes `now_sim` fresh per call.
 
-    `place_positions` is this turn's own place-handle -> resolved-position
-    cache, populated by `_find_place_adapter` and read by
+    `place_positions` is the place-handle -> resolved-position cache, populated by `_find_place_adapter` and read by
     `_recall_memory_adapter`'s `near` resolution -- it lets one tool call's
     result be used as another's input without ever putting a coordinate on
     the wire to the model (no exposed parameter is a coordinate):
     the model only ever says `near="PLACE_7"`, never a position. Mutable
-    (unlike most dataclasses in this codebase) because it accumulates
-    within one turn's own rounds; a fresh `ToolContext` is built by
-    `body.py` for each round, so nothing here is ever shared *across*
-    turns."""
+    (unlike most dataclasses in this codebase) because it accumulates:
+    `body.py` passes the same cache to every round and to the speech-time
+    `render_ref`. A handle is still usable only once offered in the turn
+    (`belief.brain_reply`)."""
 
     store: ContactStore
     enrichment: EnrichmentContext | None
     memory: MissionMemory
     now_sim: float
     place_positions: dict[str, GeoPosition] = field(default_factory=dict)
+    #: Place handle -> its name, for speaking a `[PLACE_n]` (plan D8).
+    place_names: dict[str, str] = field(default_factory=dict)
     #: The mission's waypoints and the task store, read live like `store`
     #: (plan D11). The brief page's areas come with `enrichment`.
     waypoints: tuple[Waypoint, ...] = ()
@@ -535,6 +541,7 @@ def _find_place_adapter(
                 ctx.place_positions[handle] = GeoPosition(
                     x=float(dcs["x"]), z=float(dcs["z"]), alt_m=0.0
                 )
+                ctx.place_names[handle] = name
         handles.append(handle)
         text_line = str(result["summary"])
         candidate_texts[handle] = text_line
@@ -632,14 +639,19 @@ def _list_observation(
     items: list[brain_queries.QueryItem],
     limit: int,
     empty: str,
+    *,
+    complete: bool = False,
 ) -> ToolObservation:
     if not items:
         return ToolObservation(summary=empty)
     shown, extra = _cap(items, limit)
     lines = [f"{item.handle}: {_words(ctx, item)}" for item in shown]
+    handles = tuple(item.handle for item in shown)
     return ToolObservation(
         summary=f"{heading}: " + "; ".join(lines) + _and_more(extra),
-        handles=tuple(item.handle for item in shown),
+        handles=handles,
+        complete_list=handles if complete else (),
+        more=extra if complete else 0,
     )
 
 
@@ -696,6 +708,7 @@ def _get_threats_adapter(
         items,
         BRAIN_SPOKEN_LIST_CAP,
         "no threats known",
+        complete=True,
     )
 
 
@@ -725,8 +738,8 @@ def _ref_position(
     if ref in ctx.place_positions:
         place = ctx.place_positions[ref]
         return place.x, place.z
-    if ref.startswith("AREA_") and ref[5:].isdigit():
-        index = int(ref[5:])
+    if ref.startswith("BRIEFED_") and ref[8:].isdigit():
+        index = int(ref[8:])
         if index >= len(enrichment.area_picture.areas):
             return None
         item = brain_queries.area_item(
@@ -782,10 +795,42 @@ def _get_between_adapter(
         items,
         BRAIN_SPOKEN_LIST_CAP,
         f"nothing known between us and {ref}",
+        complete=True,
     )
     return ToolObservation(
-        summary=observation.summary, handles=(*observation.handles, ref)
+        summary=observation.summary,
+        handles=(*observation.handles, ref),
+        complete_list=observation.complete_list,
+        more=observation.more,
     )
+
+
+def render_ref(ctx: ToolContext, ref: str) -> str | None:
+    """One `[REF]` of a `say`, in crew words as of now (plan D8) -- a
+    contact, waypoint, briefed area or place; `None` when it no longer
+    resolves. Marks and memory entries are body's (`body.py`)."""
+    enrichment = ctx.enrichment
+    if enrichment is None:
+        return None
+    ownship = enrichment.ownship
+    if ref.startswith("WP_") and ref[3:].isdigit():
+        index = int(ref[3:])
+        point = next((p for p in ctx.waypoints if p.index == index), None)
+        return brain_queries.waypoint_words(point, ownship) if point else None
+    if ref.startswith("BRIEFED_") and ref[8:].isdigit():
+        index = int(ref[8:])
+        areas = enrichment.area_picture.areas
+        if index >= len(areas):
+            return None
+        return brain_queries.area_item(index, areas[index], ownship).text
+    if ref.startswith("PLACE_"):
+        place = ctx.place_positions.get(ref)
+        name = ctx.place_names.get(ref)
+        if place is None or name is None:
+            return None
+        return brain_queries.place_words(name, place.x, place.z, ownship)
+    result = tools.describe_contact(ctx.store, ref, ctx.now_sim, enrichment)
+    return contact_line(result["facts"]) if result is not None else None
 
 
 _TASK_WORDS: dict[str, str] = {
@@ -816,7 +861,11 @@ def _get_tasks_adapter(ctx: ToolContext, args: Mapping[str, object]) -> ToolObse
                 ctx.store, task.contact_id, ctx.now_sim, ctx.enrichment
             )
             if result is not None:
-                words += f", {task.contact_id}: {contact_line(result['facts'])}"
+                # Type, no clock or range: a `say` speaks the ref's own.
+                facts = {
+                    k: v for k, v in result["facts"].items() if k != "relative_now"
+                }
+                words += f", {task.contact_id}: {contact_line(facts)}"
                 handles.append(task.contact_id)
         lines.append(words)
     return ToolObservation(

@@ -13,9 +13,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from test_ollama_client import _FakeOllamaServer, fake_ollama  # noqa: F401 -- fixture
 
 from decider import ToolLoopDecider
+from final_reply import final_to_dict, parse_final_text
 from ollama_client import SHARED_NUM_CTX, OllamaClient
 
 _TOOLS: tuple[dict[str, Any], ...] = (
@@ -114,6 +116,49 @@ def test_final_answer_line_becomes_answer_dict(
     }
 
 
+def test_final_say_line_becomes_say_dict(
+    fake_ollama: _FakeOllamaServer,  # noqa: F811
+) -> None:
+    """Plan D8: the words go to body as written; body validates them."""
+    fake_ollama.chat_message = {
+        "content": 'FINAL say "[CONTACT_1] first, then [AREA_0]"',
+        "tool_calls": [],
+    }
+    decider = ToolLoopDecider(
+        model="m", ollama_client=OllamaClient(base_url=fake_ollama.base_url)
+    )
+    assert decider.decide(_payload(round_=1)) == {
+        "kind": "say",
+        "text": "[CONTACT_1] first, then [AREA_0]",
+    }
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (
+            'FINAL answer contacts [CONTACT_2] [BRIEFED_0] BECAUSE "x"',
+            {"kind": "answer", "form": "contacts", "refs": ["CONTACT_2", "BRIEFED_0"]},
+        ),
+        (
+            "FINAL ask [CONTACT_1] [CONTACT_2]",
+            {"kind": "ask", "refs": ["CONTACT_1", "CONTACT_2"]},
+        ),
+        ("FINAL answer contacts [junk]", None),
+    ],
+)
+def test_bracketed_handles_stand_in_for_a_json_ref_list(
+    line: str, expected: dict[str, Any] | None
+) -> None:
+    """The model writes refs the way a `say` does; body validates them."""
+    result = final_to_dict(parse_final_text(line))
+    if expected is None:
+        assert result is None
+        return
+    assert result is not None
+    assert {key: result[key] for key in expected} == expected
+
+
 def test_final_unable_line_becomes_unable_dict(
     fake_ollama: _FakeOllamaServer,  # noqa: F811
 ) -> None:
@@ -154,15 +199,13 @@ def test_transport_failure_degrades_to_unable_no_brain() -> None:
     assert decider.decide(_payload()) == {"kind": "unable", "reason": "NO_BRAIN"}
 
 
-def test_continuation_round_sends_the_grown_steps_block(
+def test_continuation_round_replays_earlier_calls_natively(
     fake_ollama: _FakeOllamaServer,  # noqa: F811
 ) -> None:
-    """Round 2's own user message carries round 1's `(tool, args,
-    observation)` step -- the whole point of `tool_loop_prompts.
-    build_user_message`'s "So far this turn" block, and of D1's
-    "brain-layer is stateless across rounds, body resends the full
-    record every POST." Checked by reading the actual request body the
-    fake server received, not by trusting the decider's return value."""
+    """Round 2 carries round 1's `(tool, args, observation)` step as the
+    model's own native tool call and its `tool` result (D1: brain-layer is
+    stateless across rounds, body resends the full record every POST).
+    Checked by reading the actual request body the fake server received."""
     fake_ollama.chat_message = {
         "content": "FINAL unable CANNOT_ANSWER",
         "tool_calls": [],
@@ -182,10 +225,16 @@ def test_continuation_round_sends_the_grown_steps_block(
     assert len(fake_ollama.received) == 1
     messages = fake_ollama.received[0]["messages"]
     assert isinstance(messages, list)
-    user_message = messages[-1]["content"]
-    assert "So far this turn" in user_message
-    assert "find_contact" in user_message
-    assert "no matching contacts" in user_message
+    assert [m["role"] for m in messages] == ["system", "user", "assistant", "tool"]
+    assert messages[2]["tool_calls"] == [
+        {"function": {"name": "find_contact", "arguments": {"text": "shilka"}}}
+    ]
+    assert messages[3] == {
+        "role": "tool",
+        "tool_name": "find_contact",
+        "content": "no matching contacts",
+    }
+    assert "find_contact" not in messages[1]["content"]
 
 
 def test_system_prompt_is_identical_across_rounds(

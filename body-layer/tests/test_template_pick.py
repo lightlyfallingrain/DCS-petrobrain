@@ -384,6 +384,13 @@ class TestBrainClient:
             is None
         )
 
+    def test_say_reply_parses(self) -> None:
+        reply = _reply_from_dict({"utterance_id": "P1", "kind": "say", "text": "[A_1]"})
+        assert reply is not None and reply.kind == "say" and reply.text == "[A_1]"
+        assert (
+            _reply_from_dict({"utterance_id": "P1", "kind": "say", "text": 3}) is None
+        )
+
     def test_a_pick_does_not_replace_a_queued_turn(self) -> None:
         client = BrainLayerClient(base_url="http://127.0.0.1:9")
         posted: list[dict[str, Any]] = []

@@ -15,10 +15,11 @@ from belief.contacts import ContactStore
 from belief.enrichment import EnrichmentContext
 from belief.tasks import TaskStore
 from belief.threat import EngagementEnvelope
-from belief.tool_api import BRAIN_TOOLS_BY_NAME, ToolContext
+from belief.tool_api import BRAIN_TOOLS_BY_NAME, ToolContext, render_ref
 from belief.tools import attack_target_task
 from belief.waypoints import Waypoint
 from mission_memory.store import MissionMemory
+from perception.geometry import GeoPosition
 from perception.hybrid_source import SOURCE_PETROVICH_DETECTION_ASSOCIATED
 from perception.source import DerivedWorldPosition, Observation, OwnshipState
 
@@ -122,7 +123,7 @@ def test_briefed_areas_nearest_first_and_inside() -> None:
         )
     )
     items = brain_queries.briefed_area_items(picture, _OWNSHIP)
-    assert [item.handle for item in items] == ["AREA_1", "AREA_0"]
+    assert [item.handle for item in items] == ["BRIEFED_1", "BRIEFED_0"]
     assert items[0].text == "friendly area, we are inside, briefed"
     assert items[1].text == "enemy area, 12 o'clock, 8 km, briefed, not seen"
 
@@ -143,7 +144,7 @@ def test_threat_order_is_tier_then_range(
     order = [
         item.handle for item in brain_queries.threat_items(contacts, picture, _OWNSHIP)
     ]
-    assert order == [in_reach, out_of_reach, "AREA_0", armour]
+    assert order == [in_reach, out_of_reach, "BRIEFED_0", armour]
 
 
 def test_between_lists_only_the_corridor_in_along_track_order() -> None:
@@ -165,7 +166,7 @@ def test_between_lists_only_the_corridor_in_along_track_order() -> None:
     )
     contacts = brain_queries.contact_items(store, _OWNSHIP, {}, 0.0)
     items = brain_queries.between_items(contacts, picture, _OWNSHIP, 10000.0, 0.0)
-    assert [item.handle for item in items] == [ahead_near, "AREA_0", ahead_far]
+    assert [item.handle for item in items] == [ahead_near, "BRIEFED_0", ahead_far]
 
 
 # --- adapters --------------------------------------------------------------
@@ -196,10 +197,20 @@ def _ctx(
 
 @pytest.fixture
 def no_world_lookups(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Contact wording asks the world model for a landmark; none here."""
+    """Contact wording asks the world model for a landmark and terrain;
+    none here, so a contact is worded from its own position."""
     from belief import tools
+    from belief.enrichment import WorldEnrichmentCache
 
-    monkeypatch.setattr(tools, "_add_enrichment_facts", lambda *a, **k: None)
+    monkeypatch.setattr(
+        WorldEnrichmentCache,
+        "get_or_compute",
+        lambda self, conn, theatre, store, contact, now_sim: (
+            contact.last_position,
+            [],
+        ),
+    )
+    monkeypatch.setattr(tools, "terrain_divide_qualifier", lambda *a: None)
 
 
 def test_get_threats_shows_four_and_counts_the_rest(no_world_lookups: None) -> None:
@@ -219,6 +230,19 @@ def test_get_route_offers_waypoint_handles() -> None:
         observation.summary == "route: WP_0: waypoint 0, heading 000, 1 km, 12 o'clock"
     )
     assert observation.handles == ("WP_0",)
+
+
+def test_list_tools_mark_their_code_order_and_the_rest(no_world_lookups: None) -> None:
+    """Plan D9: threats and between are code-ordered lists; route is not."""
+    store = _store(*[(1000.0 * (i + 1), 0.0) for i in range(6)])
+    threats = BRAIN_TOOLS_BY_NAME["get_threats"].invoke(_ctx(store), {})
+    assert threats.complete_list == threats.handles
+    assert threats.more == 2
+    points = (Waypoint(index=0, x=1000.0, z=0.0, label=None),)
+    route = BRAIN_TOOLS_BY_NAME["get_route"].invoke(
+        _ctx(ContactStore(), waypoints=points), {}
+    )
+    assert route.complete_list == ()
 
 
 def test_get_between_without_target_or_selection_asks() -> None:
@@ -259,3 +283,28 @@ def test_get_tasks_names_the_attack_target(no_world_lookups: None) -> None:
         f"tasks: attack target, {store.contacts[0].id}: "
     )
     assert observation.handles == (store.contacts[0].id,)
+
+
+def test_render_ref_speaks_each_kind_as_of_now(no_world_lookups: None) -> None:
+    """Plan D8: waypoint heading + km, area and place clock + km, contact
+    clock + range band."""
+    store = _store((3000.0, 0.0))
+    picture = AreaPicture(areas=(Area("enemy", _square(0.0, 8000.0, 500.0)),))
+    ctx = _ctx(
+        store,
+        picture=picture,
+        waypoints=(Waypoint(index=2, x=-5000.0, z=0.0, label="bridge"),),
+    )
+    ctx.place_positions["PLACE_7"] = GeoPosition(x=0.0, z=-2500.0, alt_m=0.0)
+    ctx.place_names["PLACE_7"] = "Gemerek"
+    assert render_ref(ctx, "WP_2") == "waypoint 2, heading 180, 5 km"
+    assert (
+        render_ref(ctx, "BRIEFED_0") == "enemy area, 3 o'clock, 8 km, briefed, not seen"
+    )
+    assert render_ref(ctx, "PLACE_7") == "Gemerek, 9 o'clock, 2 and a half km"
+    contact = render_ref(ctx, store.contacts[0].id)
+    assert (
+        contact is not None and contact.startswith("T-72") and "12 o'clock" in contact
+    )
+    assert render_ref(ctx, "WP_9") is None
+    assert render_ref(ctx, "CONTACT_99") is None

@@ -191,6 +191,7 @@ def _reply_from_dict(data: dict[str, Any]) -> BrainReply | None:
         "answer",
         "command",
         "template",
+        "say",
     ):
         return None
     t_sim = data.get("t_sim")
@@ -223,6 +224,9 @@ def _reply_from_dict(data: dict[str, Any]) -> BrainReply | None:
     choice = data.get("choice")
     if choice is not None and not isinstance(choice, str):
         return None
+    text = data.get("text")
+    if text is not None and not isinstance(text, str):
+        return None
     return BrainReply(
         utterance_id=utterance_id,
         kind=kind,
@@ -238,6 +242,7 @@ def _reply_from_dict(data: dict[str, Any]) -> BrainReply | None:
         target=target,
         slots=slots,
         choice=choice,
+        text=text,
     )
 
 

@@ -29,12 +29,32 @@ _FINAL_COMMAND_RE = re.compile(
 #: `command` line already carries `target`/other slots in -- quoted the
 #: same way `brain-layer/src/decider.py`'s own `PICK ... BECAUSE` is, for
 #: one shared `_unquote`-style strip (`parse_final_text` below).
+#: The ref list is a JSON list, or the bracketed handles the model also
+#: writes in a `say` (`[CONTACT_2] [BRIEFED_0]`) -- `_refs`.
 _FINAL_ANSWER_RE = re.compile(
-    r'^\s*FINAL\s+answer\s+(\w+)\s+(\[.*?\])(?:\s+BECAUSE\s+"([^"]*)")?\s*$',
+    r'^\s*FINAL\s+answer\s+(\w+)\s+((?:\[[^\]]*\]\s*)+?)(?:\s*BECAUSE\s+"([^"]*)")?\s*$',
     re.IGNORECASE | re.DOTALL,
 )
-_FINAL_ASK_RE = re.compile(r"^\s*FINAL\s+ask\s+(\[.*\])\s*$", re.IGNORECASE | re.DOTALL)
+_FINAL_ASK_RE = re.compile(
+    r"^\s*FINAL\s+ask\s+((?:\[[^\]]*\]\s*)+)$", re.IGNORECASE | re.DOTALL
+)
+
+
+def _refs(text: str) -> list[str] | None:
+    """A JSON list of refs, else bare bracketed handles; `None` if neither."""
+    try:
+        refs = json.loads(text)
+    except json.JSONDecodeError:
+        handles = re.findall(r"\[([A-Za-z]+_[A-Za-z0-9_]+)\]", text)
+        return handles if handles and len(handles) == text.count("[") else None
+    if not isinstance(refs, list):
+        return None
+    return [str(ref) for ref in refs]
+
+
 _FINAL_UNABLE_RE = re.compile(r"^\s*FINAL\s+unable\s+(\w+)\s*$", re.IGNORECASE)
+#: Plan D8: free words with `[REF]` markers; body validates and renders.
+_FINAL_SAY_RE = re.compile(r'^\s*FINAL\s+say\s+"(.*)"\s*$', re.IGNORECASE | re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -64,6 +84,8 @@ class ParsedLine:
     #: trailing `BECAUSE "..."`, or `"final_command"`'s `slots["because"]`
     #: (popped out by `final_to_dict`, same as `slots["target"]`).
     because: str | None = None
+    #: `"final_say"`'s words, `[REF]` markers included.
+    text: str | None = None
 
 
 def parse_final_text(text: str) -> ParsedLine:
@@ -83,31 +105,23 @@ def parse_final_text(text: str) -> ParsedLine:
         return ParsedLine(kind="final_command", token=token, slots=slots)
     match = _FINAL_ANSWER_RE.match(stripped)
     if match:
-        form, refs_json, because = match.groups()
-        try:
-            refs_raw = json.loads(refs_json)
-        except json.JSONDecodeError:
+        form, refs_text, because = match.groups()
+        refs = _refs(refs_text.strip())
+        if refs is None:
             return ParsedLine(kind="malformed")
-        if not isinstance(refs_raw, list):
-            return ParsedLine(kind="malformed")
-        return ParsedLine(
-            kind="final_answer",
-            form=form,
-            refs=[str(r) for r in refs_raw],
-            because=because,
-        )
+        return ParsedLine(kind="final_answer", form=form, refs=refs, because=because)
     match = _FINAL_ASK_RE.match(stripped)
     if match:
-        try:
-            refs_raw = json.loads(match.group(1))
-        except json.JSONDecodeError:
+        refs = _refs(match.group(1).strip())
+        if refs is None:
             return ParsedLine(kind="malformed")
-        if not isinstance(refs_raw, list):
-            return ParsedLine(kind="malformed")
-        return ParsedLine(kind="final_ask", refs=[str(r) for r in refs_raw])
+        return ParsedLine(kind="final_ask", refs=refs)
     match = _FINAL_UNABLE_RE.match(stripped)
     if match:
         return ParsedLine(kind="final_unable", reason=match.group(1))
+    match = _FINAL_SAY_RE.match(stripped)
+    if match:
+        return ParsedLine(kind="final_say", text=match.group(1).strip())
     return ParsedLine(kind="malformed")
 
 
@@ -143,6 +157,8 @@ def final_to_dict(parsed: ParsedLine) -> dict[str, Any] | None:
         return {"kind": "ask", "refs": parsed.refs or []}
     if parsed.kind == "final_unable":
         return {"kind": "unable", "reason": parsed.reason}
+    if parsed.kind == "final_say":
+        return {"kind": "say", "text": parsed.text}
     return None
 
 

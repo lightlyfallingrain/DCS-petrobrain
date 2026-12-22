@@ -43,6 +43,7 @@ from tool_loop_prompts import (
     build_system_prompt,
     build_user_message,
     native_tools,
+    step_messages,
 )
 
 #: D11's closed set, minus `NO_LINE_OF_SIGHT` -- that reason needs a real
@@ -391,8 +392,9 @@ class ToolLoopDecider:
             {"role": "system", "content": build_system_prompt(commands)},
             {
                 "role": "user",
-                "content": build_user_message(transcript_text, header_dict, steps),
+                "content": build_user_message(transcript_text, header_dict),
             },
+            *step_messages(steps),
         ]
         schemas = native_tools(tools, commands)
         try:
@@ -430,7 +432,7 @@ class ToolLoopDecider:
                 {"role": "system", "content": build_system_prompt(commands)},
                 {
                     "role": "user",
-                    "content": build_user_message(WARM_UP_TRANSCRIPT, {}, ()),
+                    "content": build_user_message(WARM_UP_TRANSCRIPT, {}),
                 },
             ],
             native_tools(tools, commands),

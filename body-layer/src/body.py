@@ -274,7 +274,12 @@ from belief.terrain_ahead import (
     build_terrain_relay,
     compose_terrain_grid,
 )
-from belief.tool_api import BRAIN_TOOLS_BY_NAME, ToolContext, ToolObservation
+from belief.tool_api import (
+    BRAIN_TOOLS_BY_NAME,
+    ToolContext,
+    ToolObservation,
+    render_ref,
+)
 from belief.waypoints import WaypointList, waypoints_from_route
 from belief_truth_log import BeliefTruthLogWriter
 from connection_reporter import ConnectionReporter
@@ -5973,20 +5978,41 @@ def _waypoint_ops_fn(
     return WaypointActionOps(get=get, count=count, fly_to=fly_to)
 
 
-def _run_brain_tool_fn(
+#: Bounds the place-handle cache `_brain_tool_fns` keeps across turns:
+#: static world features, so clearing it only costs a re-lookup.
+_BRAIN_PLACE_CACHE_MAX: Final[int] = 256
+
+
+def _brain_tool_fns(
     memory: MissionMemory, runner: ConsolePerceptionRunner
-) -> Callable[[str, dict[str, object], float], ToolObservation]:
-    """Builds `CrewConsole.run_brain_tool` -- the one entry point
-    `_handle_brain_tool_call` calls to execute an already-validated tool
-    call. `belief.tool_api.ToolContext` is built fresh **every call**,
+) -> tuple[
+    Callable[[str, dict[str, object], float], ToolObservation],
+    Callable[[str, float], str | None],
+]:
+    """Builds `CrewConsole.run_brain_tool` (execute an already-validated
+    tool call) and `CrewConsole.render_brain_ref` (speak one `say` ref,
+    plan D8). `belief.tool_api.ToolContext` is built fresh **every call**,
     reading `runner.store`/`runner.enrichment` live (a captured reference
-    would go stale the first time `run_once` rebuilds `enrichment`) --
-    `place_positions` therefore also starts empty every call, which is
-    correct within one round but means a place handle a `find_place` call
-    minted in an *earlier* round of the same turn would not resolve in
-    `recall_memory`'s `near` argument should this function be called again
-    for a later round. Known gap: body.py has no other place to persist a
-    per-*turn* cache without `CrewConsole` itself owning one."""
+    would go stale the first time `run_once` rebuilds `enrichment`); only
+    the place-handle cache persists, so a place found in one round
+    resolves in a later round and when the answer is spoken."""
+    places: dict[str, GeoPosition] = {}
+    place_names: dict[str, str] = {}
+
+    def context(now_sim: float) -> ToolContext:
+        if len(places) > _BRAIN_PLACE_CACHE_MAX:
+            places.clear()
+            place_names.clear()
+        return ToolContext(
+            store=runner.store,
+            enrichment=runner.enrichment,
+            memory=memory,
+            now_sim=now_sim,
+            place_positions=places,
+            place_names=place_names,
+            waypoints=runner.waypoints.snapshot()[1],
+            tasks=runner.tasks,
+        )
 
     def run_brain_tool(
         tool_name: str, args: dict[str, object], now_sim: float
@@ -5994,17 +6020,12 @@ def _run_brain_tool_fn(
         tool = BRAIN_TOOLS_BY_NAME.get(tool_name)
         if tool is None:
             return ToolObservation(summary=f"no such tool {tool_name!r}")
-        ctx = ToolContext(
-            store=runner.store,
-            enrichment=runner.enrichment,
-            memory=memory,
-            now_sim=now_sim,
-            waypoints=runner.waypoints.snapshot()[1],
-            tasks=runner.tasks,
-        )
-        return tool.invoke(ctx, args)
+        return tool.invoke(context(now_sim), args)
 
-    return run_brain_tool
+    def render_brain_ref(ref: str, now_sim: float) -> str | None:
+        return render_ref(context(now_sim), ref)
+
+    return run_brain_tool, render_brain_ref
 
 
 def _lookup_memory_entry_fn(
@@ -6954,7 +6975,9 @@ def _run_crew_text_poll_loop(
     # on the REPL/brain thread, and `belief.tool_api.ToolContext` needs a
     # live `MissionMemory` for `recall_memory` without `crew_console.py`
     # importing `mission_memory` itself.
-    crew_console.run_brain_tool = _run_brain_tool_fn(mission_memory, runner)
+    crew_console.run_brain_tool, crew_console.render_brain_ref = _brain_tool_fns(
+        mission_memory, runner
+    )
     crew_console.lookup_memory_entry_fn = _lookup_memory_entry_fn(mission_memory)
     fired_on_tracker = FiredOnTracker()
     lost_contact_tracker = LostContactTracker()

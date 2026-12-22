@@ -124,6 +124,8 @@ from belief.brain_commands import (
     build_catalogue,
 )
 from belief.brain_reply import (
+    SAY_REF_RE,
+    say_more,
     validate_brain_reply,
     validate_tool_call,
     validate_turn_final,
@@ -889,6 +891,9 @@ class BrainTurn:
     #: the ambiguity-evidence rule -- each candidate's identifying text, not
     #: just its id, since the evidence test needs it.
     candidate_sets: list[tuple[tuple[str, str], ...]] = field(default_factory=list)
+    #: Each code-ordered list a tool showed this turn (plan D9): its
+    #: handles in order and how many it left out.
+    complete_lists: list[tuple[tuple[str, ...], int]] = field(default_factory=list)
     stand_by_spoken: bool = False
     correlation_id: str | None = None
     #: `(handle, text)` pairs for every contact `CrewConsole.
@@ -1528,6 +1533,11 @@ class CrewConsole:
     run_brain_tool: (
         Callable[[str, dict[str, object], float], ToolObservation] | None
     ) = None
+    #: One `say` ref (contact, waypoint, briefed area, place) in crew words
+    #: as of now, `None` once it no longer resolves (plan D8). Built by
+    #: `body.py`'s `_brain_tool_fns`; marks and memory entries are rendered
+    #: here, through `lookup_memory_entry_fn`.
+    render_brain_ref: Callable[[str, float], str | None] | None = None
     #: The `memory(refs)` answer final needs the entry's own raw position
     #: to re-render bearing/range against *current* ownship -- the turn's
     #: own cached observation text is not enough (it is a rendered string,
@@ -3225,11 +3235,11 @@ class CrewConsole:
             # silence posture `NullBrainClient` already documents.
             return []
 
-        if reply.kind in ("answer", "command", "ask", "unable"):
+        if reply.kind in ("answer", "command", "ask", "unable", "say"):
             # Every addressed turn is the tool-loop mode (`_start_brain_turn`
             # always sends `mode="addressed"`), so `ToolLoopDecider` is the
             # only thing that ever answers one, and it only ever emits these
-            # four kinds plus `tool_call` (handled above). `pick`/`confirm`
+            # kinds plus `tool_call` (handled above). `pick`/`confirm`
             # below are the older decider's own kinds, kept for that
             # decider's own (unaddressed-only, in practice unreachable)
             # callers -- not a shape a tool-loop turn can produce.
@@ -3323,6 +3333,10 @@ class CrewConsole:
                     self._print(lines, now_sim)
                     return lines
             turn.offered.update(observation.handles)
+            if observation.complete_list:
+                turn.complete_lists.append(
+                    (observation.complete_list, observation.more)
+                )
             if len(observation.candidate_texts) >= 2:
                 turn.candidate_sets.append(tuple(observation.candidate_texts.items()))
             turn.steps.append(
@@ -3434,10 +3448,57 @@ class CrewConsole:
             lines = [render_unable(reply.reason or "CANNOT_ANSWER").text]
         elif reply.kind == "ask":
             lines = self._render_turn_ask(reply.refs, turn, now_sim)
+        elif reply.kind == "say":
+            lines, mentions = self._render_turn_say(reply, turn, now_sim)
         else:  # "answer"
             lines, mentions = self._render_turn_answer(reply, now_sim)
         self._print(lines, now_sim, mentions=mentions)
         return lines
+
+    def _render_turn_say(
+        self, reply: BrainReply, turn: BrainTurn, now_sim: float
+    ) -> tuple[list[str], list[Mention] | None]:
+        """A validated `say` (plan D8): the model's words, each `[REF]`
+        replaced by its crew words as of now, then "and N more" for any
+        code-ordered list it names (D9)."""
+        text = reply.text or ""
+        mentions: list[Mention] = []
+
+        def words(match: re.Match[str]) -> str:
+            ref = match.group(1)
+            rendered = self._say_ref_words(ref, now_sim)
+            if rendered is None:
+                if ref.startswith("CONTACT_"):
+                    return "a contact now lost"
+                return "not known now"
+            if self.store.contact(ref) is not None:
+                mentions.append(Mention(kind="contact", id=ref, t_sim=now_sim))
+            return rendered
+
+        spoken = " ".join(SAY_REF_RE.sub(words, text).split())
+        if not spoken:
+            return [render_unable("CANNOT_ANSWER").text], None
+        spoken = spoken[0].upper() + spoken[1:]
+        if spoken[-1] not in ".?!":
+            spoken += "."
+        more = say_more(text, turn)
+        if more:
+            spoken += f" And {more} more."
+        return [spoken], (mentions or None)
+
+    def _say_ref_words(self, ref: str, now_sim: float) -> str | None:
+        if ref.startswith(("MARK_", "MEM_")):
+            if self.lookup_memory_entry_fn is None or self.enrichment is None:
+                return None
+            entry = self.lookup_memory_entry_fn(ref)
+            if entry is None:
+                return None
+            text = render_memory_entry(entry, self.enrichment.ownship).text
+            text = text.rstrip(".")
+            return "your" + text[4:] if text.startswith("Your") else text
+        if self.render_brain_ref is None:
+            return None
+        return self.render_brain_ref(ref, now_sim)
 
     def _handle_brain_command(self, reply: BrainReply, now_sim: float) -> list[str]:
         """A validated `command` final runs its Lua rule through the single

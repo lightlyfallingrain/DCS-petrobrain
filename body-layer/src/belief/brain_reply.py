@@ -54,6 +54,7 @@ does not discriminate) must be converted to `ASK`.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -252,6 +253,25 @@ ANSWER_FORMS: frozenset[str] = frozenset(
 #: `ToolObservation` already did, inside the turn, never spoken verbatim).
 ANSWER_CONTACTS_MAX_REFS = 3
 
+#: Plan D8, Q6: a `say` names at most four listed things, plus the one
+#: they are listed against ("between us and [WP_3]: ...").
+SAY_MAX_REFS = 5
+#: Bounds one `say` line from the wire; well above four rendered refs'
+#: worth of glue.
+SAY_MAX_CHARS = 300
+#: One `[REF]` marker in a `say`.
+SAY_REF_RE = re.compile(r"\[([A-Za-z]+_[A-Za-z0-9_]+)\]")
+#: Words only code may speak (plan D8): numbers, clock, range, bearing and
+#: side. A `[REF]` renders its own position. A digit inside a type name
+#: ("T-72", "ZSU-23-4") is not a number.
+_SAY_FORBIDDEN_RE = re.compile(
+    r"(?<![\w-])\d|\b(?:o'?clock|clock|kms?|kilomet(?:er|re)s?|met(?:er|re)s?|miles?"
+    r"|range|bearing|heading|degrees?|left|right|north\w*|south\w*|east\w*"
+    r"|west\w*|ahead|behind|close|closer|closest|near|nearer|nearest|far"
+    r"|farther|farthest|further|distance|medium)\b",
+    re.IGNORECASE,
+)
+
 
 def _canonical_args(args: Mapping[str, object]) -> tuple[tuple[str, object], ...]:
     return tuple(sorted(args.items(), key=lambda item: item[0]))
@@ -325,7 +345,7 @@ def _check_param(param: ParamSpec, value: object, turn: BrainTurn) -> str | None
         if value not in param.choices:
             return f"must be one of {', '.join(param.choices)}"
         return None
-    # contact_ref / place_ref / memory_ref
+    # contact_ref / place_ref / memory_ref / ref
     if not isinstance(value, str):
         return "must be a handle"
     if param.allow_ownship and value == "ownship":
@@ -389,6 +409,8 @@ def validate_turn_final(
         return _validate_turn_answer(reply, turn, transcript)
     if reply.kind == "command":
         return _validate_turn_command(reply, turn, transcript, commands)
+    if reply.kind == "say":
+        return _validate_turn_say(reply, turn)
     # Anything else reaching here (a stray `tool_call`/`pick`/`confirm`
     # the caller did not already special-case) is not a legal final.
     return _carry_ids(reply, _turn_degrade(turn))
@@ -401,7 +423,59 @@ def _carry_ids(reply: BrainReply, degraded: BrainReply) -> BrainReply:
         t_sim=reply.t_sim,
         refs=degraded.refs,
         reason=degraded.reason,
+        text=degraded.text,
     )
+
+
+def _list_say(shown: tuple[str, ...]) -> BrainReply:
+    """Plan D9's template rendering of a code-ordered list: every shown
+    item, in code order."""
+    return BrainReply(
+        utterance_id="", kind="say", text="; ".join(f"[{ref}]" for ref in shown)
+    )
+
+
+def _validate_turn_say(reply: BrainReply, turn: BrainTurn) -> BrainReply:
+    """Plan D8, D9. The model owns the glue and the order; code owns every
+    position (only `[REF]`s carry one) and every code-ordered list: a
+    `say` naming any item of one must name all it showed, in order, or
+    code speaks that list itself."""
+    text = reply.text
+    if not isinstance(text, str) or not text.strip() or len(text) > SAY_MAX_CHARS:
+        return _carry_ids(reply, _turn_degrade(turn))
+    refs = SAY_REF_RE.findall(text)
+    glue = SAY_REF_RE.sub(" ", text)
+    if "[" in glue or "]" in glue or _SAY_FORBIDDEN_RE.search(glue):
+        return _carry_ids(reply, _turn_degrade(turn))
+    if len(refs) > SAY_MAX_REFS or any(ref not in turn.offered for ref in refs):
+        return _carry_ids(reply, _turn_degrade(turn))
+    # D3: naming one of several candidates is a pick, and a `say` carries
+    # no evidence for one -- "which one?" instead.
+    for candidate_set in reversed(turn.candidate_sets):
+        ids = tuple(cid for cid, _ in candidate_set)
+        if len(ids) >= 2 and len([ref for ref in set(refs) if ref in ids]) == 1:
+            return BrainReply(
+                utterance_id=reply.utterance_id, kind="ask", t_sim=reply.t_sim, refs=ids
+            )
+    for shown, _ in reversed(turn.complete_lists):
+        named = [ref for ref in refs if ref in shown]
+        if named and named != list(shown):
+            return _carry_ids(reply, _list_say(shown))
+    return reply
+
+
+def say_more(text: str, turn: BrainTurn) -> int:
+    """How many items the code-ordered lists a validated `say` names left
+    out -- code speaks "and N more" (plan D9; the model writes no digit)."""
+    refs = set(SAY_REF_RE.findall(text))
+    return sum(more for shown, more in turn.complete_lists if refs & set(shown))
+
+
+#: The handles each ref-carrying answer form speaks.
+_FORM_PREFIXES: dict[str | None, tuple[str, ...]] = {
+    "contacts": ("CONTACT_",),
+    "memory": ("MARK_", "MEM_"),
+}
 
 
 def _validate_turn_answer(
@@ -415,6 +489,11 @@ def _validate_turn_answer(
         return reply
     if not refs or any(ref not in turn.offered for ref in refs):
         return _carry_ids(reply, _turn_degrade(turn))
+    if any(not ref.startswith(_FORM_PREFIXES[form]) for ref in refs):
+        # Something outside the form (an area in a contacts answer): spoken
+        # as a `say` of those refs, under the same checks.
+        text = "; ".join(f"[{ref}]" for ref in refs)
+        return _validate_turn_say(replace(reply, kind="say", text=text), turn)
     if form == "contacts":
         if len(refs) > ANSWER_CONTACTS_MAX_REFS:
             return _carry_ids(reply, _turn_degrade(turn))

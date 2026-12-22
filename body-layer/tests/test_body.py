@@ -4741,16 +4741,19 @@ def test_crew_text_poll_loop_survives_a_raising_poll_and_keeps_going(
     # asserting rather than on a deadline -- this runs a real thread, and a
     # poll-count spin loop is exactly the shape that goes flaky under load.
     recovered = threading.Event()
+    stop_event = threading.Event()
 
     def flaky_run_once(flying: bool = False, seat: str = "copilot") -> None:
         calls.append(len(calls))
         if len(calls) == 1:
             raise RuntimeError("simulated dispatch failure inside the poll body")
         real_run_once()
+        # Stop from inside the poll: under load a third poll could
+        # otherwise run before the test thread sets the event.
+        stop_event.set()
         recovered.set()
 
     runner.run_once = flaky_run_once  # type: ignore[method-assign]
-    stop_event = threading.Event()
 
     poll_thread = threading.Thread(
         target=_run_crew_text_poll_loop,

@@ -1484,3 +1484,165 @@ def test_bare_mark_target_keeps_the_attack_target_meaning() -> None:
     utterance_id = _start_turn(console, brain_client)
     _dispatch_command_final(console, brain_client, utterance_id, "mark_target", None)
     assert dispatched == [("mark_target", None)]  # as voice "mark target"
+
+
+# --- plan D8/D9: `say` finals ------------------------------------------------
+
+
+def _say_turn(
+    more: int = 0,
+) -> tuple[CrewConsole, _ScriptedBrainClient, str, list[str]]:
+    """A turn whose one `get_threats` call showed two contacts and a
+    briefed area, code-ordered, leaving `more` out."""
+    store = _store_with_two_far_apart_contacts()
+    ids = [contact.id for contact in store.contacts]
+    shown = (ids[1], "BRIEFED_0", ids[0])
+    brain_client = _ScriptedBrainClient()
+    console = CrewConsole(store=store, brain_client=brain_client)
+    console.run_brain_tool = _ScriptedToolRunner(
+        observations={
+            "get_threats": ToolObservation(
+                summary="threats, most dangerous first: ...",
+                handles=shown,
+                complete_list=shown,
+                more=more,
+            )
+        }
+    )
+    words = {
+        ids[0]: "T-72, 12 o'clock, close",
+        ids[1]: "T-72, 6 o'clock, far",
+        "BRIEFED_0": "enemy area, 3 o'clock, 8 km, briefed, not seen",
+    }
+    console.render_brain_ref = lambda ref, now_sim: words.get(ref)
+    utterance_id = _start_turn(console, brain_client)
+    brain_client.queue(
+        BrainReply(
+            utterance_id=utterance_id,
+            kind="tool_call",
+            t_sim=0.0,
+            tool="get_threats",
+            args={},
+        )
+    )
+    assert console.drain_brain(now_sim=1.0) == []
+    return console, brain_client, utterance_id, list(shown)
+
+
+def _say(
+    console: CrewConsole, client: _ScriptedBrainClient, uid: str, text: str
+) -> list[str]:
+    client.queue(BrainReply(utterance_id=uid, kind="say", t_sim=1.0, text=text))
+    return console.drain_brain(now_sim=2.0)
+
+
+def test_say_renders_each_ref_and_code_adds_the_rest_count() -> None:
+    console, client, uid, (a, area, b) = _say_turn(more=2)
+    lines = _say(console, client, uid, f"worst is [{a}], then [{area}] and [{b}]")
+    assert lines == [
+        (
+            "Worst is T-72, 6 o'clock, far, then enemy area, 3 o'clock, 8 km, briefed,"
+            " not seen and T-72, 12 o'clock, close. And 2 more."
+        )
+    ]
+    assert {m.id for m in console._referent_memory.recent(2.0)} == {a, b}
+
+
+@pytest.mark.parametrize("order", ["omit", "reorder"])
+def test_say_that_drops_or_reorders_a_list_speaks_the_list(order: str) -> None:
+    console, client, uid, (a, area, b) = _say_turn()
+    text = f"[{a}] and [{b}]" if order == "omit" else f"[{b}], [{a}], [{area}]"
+    lines = _say(console, client, uid, text)
+    assert lines == [
+        (
+            "T-72, 6 o'clock, far; enemy area, 3 o'clock, 8 km, briefed, not seen;"
+            " T-72, 12 o'clock, close."
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "glue",
+    [
+        "[{a}] at 2 o'clock",
+        "[{a}], three km",
+        "[{a}] on the left",
+        "[{a}] is closest",
+        "[{a}] heading north",
+        "[{a}] [UNCLOSED",
+    ],
+)
+def test_say_with_position_words_of_its_own_is_refused(glue: str) -> None:
+    console, client, uid, (a, _, _) = _say_turn()
+    lines = _say(console, client, uid, glue.format(a=a))
+    assert lines == ["Unable, don't know."]
+
+
+def test_say_may_name_a_type_with_digits() -> None:
+    console, client, uid, (a, area, b) = _say_turn()
+    lines = _say(console, client, uid, f"T-72s: [{a}], [{area}], [{b}]")
+    assert lines[0].startswith("T-72s: T-72, 6 o'clock, far, enemy area")
+
+
+def test_say_with_an_unoffered_ref_is_refused() -> None:
+    console, client, uid, _ = _say_turn()
+    assert _say(console, client, uid, "[CONTACT_99] is moving") == [
+        "Unable, don't know."
+    ]
+
+
+def test_say_names_a_lost_contact_honestly() -> None:
+    console, client, uid, (a, area, b) = _say_turn()
+    console.render_brain_ref = lambda ref, now_sim: None
+    lines = _say(console, client, uid, f"[{a}], [{area}], [{b}]")
+    assert lines == ["A contact now lost, not known now, a contact now lost."]
+
+
+def test_say_naming_one_of_several_candidates_asks_which() -> None:
+    """D3: a `say` has no evidence words, so picking one of several
+    `find_contact` candidates becomes "which one?"."""
+    store = _store_with_two_far_apart_contacts()
+    ids = [contact.id for contact in store.contacts]
+    client = _ScriptedBrainClient()
+    console = CrewConsole(store=store, brain_client=client)
+    console.run_brain_tool = _ScriptedToolRunner(
+        observations={
+            "find_contact": ToolObservation(
+                summary="two",
+                handles=tuple(ids),
+                candidate_texts={ids[0]: "T-72, north", ids[1]: "T-72, south"},
+            )
+        }
+    )
+    uid = _start_turn(console, client)
+    client.queue(
+        BrainReply(
+            utterance_id=uid,
+            kind="tool_call",
+            t_sim=0.0,
+            tool="find_contact",
+            args={"text": "t-72"},
+        )
+    )
+    console.drain_brain(now_sim=1.0)
+    lines = _say(console, client, uid, f"there, [{ids[0]}]")
+    assert len(lines) == 1 and "which" in lines[0].lower()
+
+
+def test_contacts_answer_naming_a_briefed_area_is_spoken_as_a_say() -> None:
+    console, client, uid, (a, area, b) = _say_turn()
+    client.queue(
+        BrainReply(
+            utterance_id=uid,
+            kind="answer",
+            t_sim=1.0,
+            form="contacts",
+            refs=(a, area, b),
+        )
+    )
+    assert console.drain_brain(now_sim=2.0) == [
+        (
+            "T-72, 6 o'clock, far; enemy area, 3 o'clock, 8 km, briefed, not seen;"
+            " T-72, 12 o'clock, close."
+        )
+    ]

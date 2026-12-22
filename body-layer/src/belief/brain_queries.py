@@ -99,15 +99,26 @@ def waypoint_handle(index: int) -> str:
     return f"WP_{index}"
 
 
-def waypoint_item(point: Waypoint, ownship: OwnshipState) -> QueryItem:
-    bearing, clock, range_m = _geometry(ownship, point.x, point.z)
-    text = (
-        f"waypoint {point.index}, heading {heading_words(bearing)}, "
-        f"{km_words(range_m)}, {clock} o'clock"
+def waypoint_words(point: Waypoint, ownship: OwnshipState) -> str:
+    """A spoken waypoint (plan D8): number, heading to fly, km."""
+    bearing, _, range_m = _geometry(ownship, point.x, point.z)
+    return (
+        f"waypoint {point.index}, heading {heading_words(bearing)}, {km_words(range_m)}"
     )
+
+
+def waypoint_item(point: Waypoint, ownship: OwnshipState) -> QueryItem:
+    _, clock, range_m = _geometry(ownship, point.x, point.z)
+    text = f"{waypoint_words(point, ownship)}, {clock} o'clock"
     if point.label:
         text += f", {point.label}"
     return QueryItem(waypoint_handle(point.index), text, range_m, point.x, point.z)
+
+
+def place_words(name: str, x: float, z: float, ownship: OwnshipState) -> str:
+    """A spoken place (plan D8): name, clock, km."""
+    _, clock, range_m = _geometry(ownship, x, z)
+    return f"{name}, {clock} o'clock, {km_words(range_m)}"
 
 
 def route_items(
@@ -118,7 +129,7 @@ def route_items(
 
 
 def area_handle(index: int) -> str:
-    return f"AREA_{index}"
+    return f"BRIEFED_{index}"
 
 
 def _centroid(area: Area) -> tuple[float, float]:
