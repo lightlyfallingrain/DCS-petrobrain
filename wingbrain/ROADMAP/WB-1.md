@@ -10,8 +10,9 @@
   `wingbrain/research/2026-12-18-wingman-flight-control.md`. On a wingman in the player's own
   group, a one-point `Mission` waypoint sets heading, speed and altitude, and it rejoins by itself
   after arrival. `Orbit` with `speed=0` holds it in a near hover until `resetTask` sends it back.
-  `setSpeed`, `setAltitude` and `popTask` did not do the job. Left for `[[WB-3]]`: steering by
-  repeatedly moving the waypoint, and the effect on the group's route.
+  `setSpeed`, `setAltitude` and `popTask` did not do the job. The user noticed no F10
+  route change. A third probe, waiting to be flown, tests steering by repeatedly moving the
+  waypoint, cancelling partway, and a waypoint straight from a hold.
 
   **Moved here from `[[X-B41]]` on 2026-11-19**, when wingbrain got its own roadmap. X-B41 asked
   the same question in general terms (*"investigation into how and what we can command DCS AI

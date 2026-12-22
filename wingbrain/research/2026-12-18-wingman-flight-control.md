@@ -30,9 +30,10 @@ results take precedence over the documentation findings below.
   `setCommand`, `setOption`, `setOnOff`, `setSpeed`, `setAltitude`, `knowTarget`,
   `isTargetDetected`, `getDetectedTargets`. There is no heading setter.
 
-**Not tested:** `resetTask` partway to a waypoint (the wingman had already arrived when the probe
-called it); moving the waypoint repeatedly to steer continuously; the effect on the player's F10
-route, which the log cannot show.
+- The user noticed no change to the route on the F10 map during the flights.
+
+**Open, for the third probe flight:** steering by repeatedly moving the waypoint; `resetTask`
+partway to a waypoint; a waypoint commanded straight from a hold.
 
 ### Question
 
@@ -188,13 +189,13 @@ how fast it reacts; what it does to the group's (and the player's own) route.
 
 ### Reproducible Test
 
-`wingbrain/research/probes/petrobrain-wingman-flight-control-probe-hook.lua` is the second-flight
-probe; its header lists the stages. Flown 2026-12-22; to repeat it:
+`wingbrain/research/probes/petrobrain-wingman-flight-control-probe-hook.lua` is the third-flight
+probe; its header lists the stages. Not yet flown.
 
 1. Copy it to `Saved Games\DCS\Scripts\Hooks\` and start DCS.
 2. Single-player Mi-24P, **air start**, at least 500 m above open terrain, exactly one AI wingman in
    the player's group, no enemies.
-3. Fly straight and level by hand at about 150 km/h for 5.5 minutes, so a released wingman can catch
+3. Fly straight and level by hand at about 150 km/h for 6 minutes, so a released wingman can catch
    up. No wingman radio commands.
 4. Keep `dcs.log` (prefix `WingbrainCtrlProbe`), then delete the probe from `Hooks`.
 

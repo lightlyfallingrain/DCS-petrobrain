@@ -1,6 +1,7 @@
 --[[
-WB-1 PROBE, second flight: how an AI wingman in the PLAYER's own group is
-released from a hold, and whether it flies a steering waypoint.
+WB-1 PROBE, third flight: steering an AI wingman in the PLAYER's own group
+with a moving waypoint, cancelling it partway, and leaving a hold for a
+waypoint.
 
 Video-game context: Petrobrain is a hobby add-on for the DCS World flight
 simulation game. This probe commands a simulated AI wingman in a single-
@@ -11,22 +12,23 @@ player DCS mission; nothing here touches real hardware.
 `WingbrainCtrlProbe`), then delete it: it commands the wingman in every
 mission it is loaded in.
 
-First-flight results and the open questions this one answers:
+Results so far and the open questions this one answers:
 `wingbrain/research/2026-12-18-wingman-flight-control.md`.
 
-STAGES, in seconds of model time since simulation start:
+STAGES, in seconds of model time since simulation start. Headings and
+altitudes are relative to the player's own at LEG_1.
    10  CENSUS       find player, group and first other unit ("the wingman")
-   30  HOLD         unit pushTask Orbit, speed=0
-   55  POP          popTask -- does ending the hold alone restore formation?
-  130  RESET_1      resetTask, skipped when the wingman is back or closing
-  200  WAYPOINT     setTask Mission, one point 1.5 km away, 45 deg right of
-                    the player's heading, 55 m/s, +50 m
-  260  RESET_2      resetTask -- does it restore formation after setTask?
-  330  END
+   30  LEG_1        steer 30 deg right, 55 m/s, +50 m
+   90  LEG_2        steer 30 deg left, 45 m/s, -50 m
+  150  LEG_3        steer straight, 55 m/s, +50 m
+  180  CANCEL       resetTask with the point still over 800 m away
+  250  HOLD         pushTask Orbit, speed=0
+  280  HOLD_TO_WP   setTask waypoint 1.5 km straight ahead, no resetTask first
+  350  CLEANUP      resetTask, so the wingman is left uncommanded
+  360  END
+During the legs the point is put 1.5 km ahead of the wingman again whenever
+it is closer than 800 m, checked every 1 s and logged as STEER.
 SAMPLE every 2 s from 15 s: position, velocity and Controller:hasTask().
-
-HOLD precedes WAYPOINT because setTask clears the task queue, which would
-leave popTask nothing to return to.
 
 An accepted call is not an obeyed one: judge by the SAMPLE trace.
 
@@ -40,7 +42,8 @@ local LOG_PREFIX = "WingbrainCtrlProbe"
 local TICK_INTERVAL_S = 0.5
 local SAMPLE_INTERVAL_S = 2.0
 local SAMPLE_START_S = 15
-local END_S = 330
+local STEER_INTERVAL_S = 1.0
+local END_S = 360
 
 local function logi(message)
     log.write(LOG_PREFIX, log.INFO, message)
@@ -119,71 +122,106 @@ local HOLD = action([[
     return string.format("pushed Orbit speed=0 x=%.1f z=%.1f alt=%.1f", p.x, p.z, p.y)
 ]])
 
-local POP = action([[
-    ctrl:popTask()
-    return "popTask"
-]])
-
-local RESET_IF_AWAY = action([[
-    local q, v, w = player:getPoint(), player:getVelocity(), wingman:getVelocity()
-    local dx, dz = p.x - q.x, p.z - q.z
-    local dist = math.sqrt(dx * dx + dz * dz)
-    local opening = (dx * (w.x - v.x) + dz * (w.z - v.z)) / math.max(dist, 1)
-    local state = string.format("dist=%.0f m opening=%.1f m/s", dist, opening)
-    if dist < 400 or opening < -3 then return "skipped, popTask worked: " .. state end
-    ctrl:resetTask()
-    return "resetTask: " .. state
-]])
-
-local WAYPOINT = action([[
-    local v = player:getVelocity()
-    local heading = math.atan2(v.z, v.x) + math.pi / 4
-    local x, z = p.x + 1500 * math.cos(heading), p.z + 1500 * math.sin(heading)
-    ctrl:setTask({
-        id = "Mission",
-        params = {
-            airborne = true,
-            route = {
-                points = {
-                    [1] = {
-                        x = x,
-                        y = z,
-                        alt = p.y + 50,
-                        alt_type = "BARO",
-                        type = "Turning Point",
-                        action = "Turning Point",
-                        speed = 55,
-                        speed_locked = true,
-                        task = { id = "ComboTask", params = { tasks = {} } },
+-- Shared by every waypoint stage. Defined inside the bridged code because
+-- the mission environment cannot see this file's locals.
+local FLY_TO = [[
+    local function flyAhead(heading, speed, alt)
+        local x, z = p.x + 1500 * math.cos(heading), p.z + 1500 * math.sin(heading)
+        ctrl:setTask({
+            id = "Mission",
+            params = {
+                airborne = true,
+                route = {
+                    points = {
+                        [1] = {
+                            x = x,
+                            y = z,
+                            alt = alt,
+                            alt_type = "BARO",
+                            type = "Turning Point",
+                            action = "Turning Point",
+                            speed = speed,
+                            speed_locked = true,
+                            task = { id = "ComboTask", params = { tasks = {} } },
+                        },
                     },
                 },
             },
-        },
-    })
-    return string.format("setTask Mission x=%.1f z=%.1f alt=%.1f speed=55", x, z, p.y + 50)
+        })
+        return x, z, string.format("point x=%.1f z=%.1f hdg=%.0f speed=%.0f alt=%.0f",
+            x, z, math.deg(heading) % 360, speed, alt)
+    end
+]]
+
+local function leg(headingOffsetDeg, speed, altOffset)
+    return action(FLY_TO .. string.format([[
+    if probe.base == nil then
+        local v = player:getVelocity()
+        probe.base = { heading = math.atan2(v.z, v.x), alt = player:getPoint().y }
+    end
+    local steer = {
+        heading = probe.base.heading + math.rad(%d),
+        speed = %d,
+        alt = probe.base.alt + %d,
+    }
+    local text
+    steer.x, steer.z, text = flyAhead(steer.heading, steer.speed, steer.alt)
+    probe.steer = steer
+    return text
+]], headingOffsetDeg, speed, altOffset))
+end
+
+local STEER = action(FLY_TO .. [[
+    local steer = probe.steer
+    if steer == nil then return "idle" end
+    local dx, dz = steer.x - p.x, steer.z - p.z
+    local dist = math.sqrt(dx * dx + dz * dz)
+    if dist >= 800 then return "idle" end
+    local text
+    steer.x, steer.z, text = flyAhead(steer.heading, steer.speed, steer.alt)
+    return string.format("moved at %.0f m: ", dist) .. text
 ]])
 
-local RESET = action([[
+local CANCEL = action([[
+    local steer = probe.steer
+    probe.steer = nil
+    local dist = -1
+    if steer ~= nil then
+        dist = math.sqrt((steer.x - p.x) ^ 2 + (steer.z - p.z) ^ 2)
+    end
+    ctrl:resetTask()
+    return string.format("resetTask, point still %.0f m away", dist)
+]])
+
+local HOLD_TO_WP = action(FLY_TO .. [[
+    local v = player:getVelocity()
+    local _, _, text = flyAhead(math.atan2(v.z, v.x), 55, p.y + 50)
+    return text
+]])
+
+local CLEANUP = action([[
     ctrl:resetTask()
     return "resetTask"
 ]])
 
 local STAGES = {
     { "CENSUS", 10, CENSUS },
-    { "HOLD", 30, HOLD },
-    { "POP", 55, POP },
-    { "RESET_1", 130, RESET_IF_AWAY },
-    { "WAYPOINT", 200, WAYPOINT },
-    { "RESET_2", 260, RESET },
+    { "LEG_1", 30, leg(30, 55, 50) },
+    { "LEG_2", 90, leg(-30, 45, -50) },
+    { "LEG_3", 150, leg(0, 55, 50) },
+    { "CANCEL", 180, CANCEL },
+    { "HOLD", 250, HOLD },
+    { "HOLD_TO_WP", 280, HOLD_TO_WP },
+    { "CLEANUP", 350, CLEANUP },
 }
 
 local probe = {}
 local running = false
-local startAt, nextTickAt, nextSampleAt, stageIndex
+local startAt, nextTickAt, nextSampleAt, nextSteerAt, stageIndex
 
 function probe.onSimulationStart()
     running = true
-    startAt, nextTickAt, nextSampleAt, stageIndex = nil, 0, 0, 0
+    startAt, nextTickAt, nextSampleAt, nextSteerAt, stageIndex = nil, 0, 0, 0, 0
 end
 
 function probe.onSimulationFrame()
@@ -194,7 +232,7 @@ function probe.onSimulationFrame()
     local now = DCS.getModelTime()
     if startAt == nil then
         startAt = now
-        logi("=== wingman control probe 2 start ===")
+        logi("=== wingman control probe 3 start ===")
     end
     if now < nextTickAt then
         return
@@ -204,7 +242,7 @@ function probe.onSimulationFrame()
 
     if elapsed > END_S then
         running = false
-        logi("=== wingman control probe 2 end ===")
+        logi("=== wingman control probe 3 end ===")
         return
     end
 
@@ -213,7 +251,16 @@ function probe.onSimulationFrame()
         stageIndex = stageIndex + 1
         local ok, result = dostring(stage[3])
         logi(string.format("t=%.1f %s: %s %s", elapsed, stage[1], tostring(ok), tostring(result)))
-    elseif elapsed >= SAMPLE_START_S and now >= nextSampleAt then
+        return
+    end
+    if now >= nextSteerAt then
+        nextSteerAt = now + STEER_INTERVAL_S
+        local ok, result = dostring(STEER)
+        if not ok or (result ~= "OK|idle" and result ~= "OK|no census") then
+            logi(string.format("t=%.1f STEER: %s %s", elapsed, tostring(ok), tostring(result)))
+        end
+    end
+    if elapsed >= SAMPLE_START_S and now >= nextSampleAt then
         nextSampleAt = now + SAMPLE_INTERVAL_S
         local ok, result = dostring(SAMPLE)
         logi(string.format("t=%.1f SAMPLE: %s %s", elapsed, tostring(ok), tostring(result)))
