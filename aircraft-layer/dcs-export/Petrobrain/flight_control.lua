@@ -590,6 +590,48 @@ local function law_apply_goal(state, goal, limits, profile)
     end
     if goal.ias_kmh ~= nil then
         next_state.speed_goal_mps = goal.ias_kmh / 3.6
+        -- A speed is the slide's own channel: it ends a slide or a spot.
+        next_state.hover_h = nil
+    end
+    if goal.alt_m ~= nil then
+        -- A height is the move up or down's own channel.
+        next_state.hover_v = nil
+    end
+    -- Hover commands (BL-B144). Directions are on the nose: forward and
+    -- right positive.
+    local HOVER_DIR = { forward = { 1, 0 }, back = { -1, 0 }, right = { 0, 1 }, left = { 0, -1 } }
+    if goal.hover_h == "hold" then
+        -- Come to rest and keep that spot; a continuous turn stops too.
+        next_state.hover_h = { kind = "spot" }
+        if next_state.turn_mode then
+            next_state.turn_goal_deg_s = 0.0
+        end
+    elseif HOVER_DIR[goal.hover_h] ~= nil and type(goal.hover_kmh) == "number" then
+        local dir, v = HOVER_DIR[goal.hover_h], goal.hover_kmh / 3.6
+        next_state.hover_h = { kind = "move", f = dir[1] * v, r = dir[2] * v }
+    end
+    if goal.hover_v_set then
+        if (goal.hover_v == "up" or goal.hover_v == "down") and type(goal.hover_mps) == "number" then
+            -- Flown on the height over the ground, from where the height
+            -- plan is.
+            next_state.alt_goal_m = h_ref_agl
+            next_state.alt_goal_ref = "agl"
+            next_state.terrain_return = false
+            next_state.climb_commanded = goal.hover_v == "up"
+            if state.tf_mode == "hold" then
+                next_state.h_ref = h_ref_agl
+            end
+            next_state.tf_mode = "follow"
+            next_state.ground_ref_asl = nil
+            next_state.tf_offset = 0.0
+            next_state.hover_v = {
+                rate = (goal.hover_v == "up" and 1.0 or -1.0) * goal.hover_mps,
+                stop_m = goal.hover_stop_m,
+            }
+        else
+            -- Ended ("hold"): the height goal stays where the plan is.
+            next_state.hover_v = nil
+        end
     end
     return next_state
 end
@@ -692,6 +734,9 @@ local fc_arm_last_t = nil
 local fc_applied_stamp_hdg = nil
 local fc_applied_stamp_alt = nil
 local fc_applied_stamp_spd = nil
+-- The hover part's two stamps (BL-B144): the slide or spot, and the move
+-- up or down. Cleared at the same sites as the three above.
+local fc_applied_stamp_hover = { h = nil, v = nil }
 -- The stamp of the height a break itself wrote (`law_break_goal`'s
 -- `alt_m`), so the roll-out re-aim (below) only replaces a height goal
 -- still the break's own -- a height spoken during the break (a newer
@@ -1994,6 +2039,26 @@ local function apply_desired_changes_to_law(measured_true_deg, ias_now_kmh, meas
             goal.ias_kmh = desired.ias_kmh
         end
     end
+    -- The hover part (BL-B144): a slide or "hold", and a move up or down
+    -- (or its end, `hover_v` nil with its stamp new).
+    if desired.stamp_hover_h ~= fc_applied_stamp_hover.h then
+        fc_applied_stamp_hover.h = desired.stamp_hover_h
+        if type(desired.hover_h) == "string" then
+            changed = true
+            goal.hover_h = desired.hover_h
+            goal.hover_kmh = desired.hover_kmh
+        end
+    end
+    if desired.stamp_hover_v ~= fc_applied_stamp_hover.v then
+        fc_applied_stamp_hover.v = desired.stamp_hover_v
+        if desired.stamp_hover_v ~= nil then
+            changed = true
+            goal.hover_v_set = true
+            goal.hover_v = desired.hover_v
+            goal.hover_mps = desired.hover_mps
+            goal.hover_stop_m = desired.hover_stop_m
+        end
+    end
     if not changed then
         return
     end
@@ -2226,6 +2291,7 @@ local function request_release(seq)
     fc_applied_stamp_hdg = nil
     fc_applied_stamp_alt = nil
     fc_applied_stamp_spd = nil
+    fc_applied_stamp_hover = { h = nil, v = nil }
     fc_break_stamp_alt = nil
     return "accepted"
 end
@@ -2592,6 +2658,8 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
             fc_applied_stamp_hdg = desired_at_take.stamp_hdg
             fc_applied_stamp_alt = desired_at_take.stamp_alt
             fc_applied_stamp_spd = desired_at_take.stamp_spd
+            -- A take never starts a hover goal (mode changes clear them).
+            fc_applied_stamp_hover = { h = desired_at_take.stamp_hover_h, v = desired_at_take.stamp_hover_v }
         end
         -- A fresh take never carries a break's own height stamp forward.
         fc_break_stamp_alt = nil
@@ -2668,6 +2736,29 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         if fc_law.handback_reason ~= nil then
             release_take(fc_law.handback_reason)
             return
+        end
+        -- A hover goal the law ended itself (the move down's stop, or the
+        -- speed-up for control): the desired state says so in the same
+        -- frame, with the height goal the law now holds, its stamp taken
+        -- as applied.
+        if fc_law.hover_end ~= nil and flight_desired ~= nil then
+            local cause = fc_law.hover_end
+            local next_law = {}
+            for k, v in pairs(fc_law) do next_law[k] = v end
+            next_law.hover_end = nil
+            fc_law = next_law
+            safe_call(function()
+                flight_desired.write_internal({
+                    hover_end = cause,
+                    alt_m = law_is_finite(fc_law.alt_goal_m) and fc_law.alt_goal_m or nil,
+                    alt_ref = fc_law.alt_goal_ref,
+                })
+            end)
+            local written = safe_call(flight_desired.get)
+            if type(written) == "table" then
+                fc_applied_stamp_alt = written.stamp_alt
+                fc_applied_stamp_hover = { h = written.stamp_hover_h, v = written.stamp_hover_v }
+            end
         end
         -- The one law's speed-up for control changed the stored speed
         -- goal this step. The same value goes to the desired state in the
@@ -3180,6 +3271,7 @@ local function on_stop()
     fc_applied_stamp_hdg = nil
     fc_applied_stamp_alt = nil
     fc_applied_stamp_spd = nil
+    fc_applied_stamp_hover = { h = nil, v = nil }
     fc_break_stamp_alt = nil
     -- The estimator lives outside `fc_law` and is never reset by an
     -- ordinary mode change (it runs in every mode), but a mission

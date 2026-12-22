@@ -72,6 +72,12 @@ class FlightDesiredState:
     epoch: int | None = None
     last_seq: int | None = None
     acks: str | None = None
+    #: The hover part (BL-B144): the slide or spot, the move up or down,
+    #: and the last end the law or a mode change made, with its count.
+    hover_h: str | None = None
+    hover_v: str | None = None
+    hover_end: str | None = None
+    hover_end_n: int | None = None
 
     @staticmethod
     def from_dict(
@@ -161,6 +167,10 @@ class FlightDesiredState:
             epoch=_optional_int("fd_epoch"),
             last_seq=_optional_int("fd_last_seq"),
             acks=_optional_str("fd_acks"),
+            hover_h=_optional_str("fd_hover_h"),
+            hover_v=_optional_str("fd_hover_v"),
+            hover_end=_optional_str("fd_hover_end"),
+            hover_end_n=_optional_int("fd_hover_end_n"),
         )
 
     @staticmethod
@@ -210,4 +220,8 @@ class FlightDesiredState:
             "fd_epoch": self.epoch,
             "fd_last_seq": self.last_seq,
             "fd_acks": self.acks,
+            "fd_hover_h": self.hover_h,
+            "fd_hover_v": self.hover_v,
+            "fd_hover_end": self.hover_end,
+            "fd_hover_end_n": self.hover_end_n,
         }

@@ -191,11 +191,37 @@ local desired = {
     ias_kmh = nil,
     manoeuvre = "none",
     manoeuvre_seq = 0,
+    -- Hover commands, mode 1 only (BL-B144): `hover_h` "left" | "right" |
+    -- "forward" | "back" (a slide at `hover_kmh`) or "hold" (the spot);
+    -- `hover_v` "up" | "down" at `hover_mps`, a move down ending by itself
+    -- at `hover_stop_m` AGL when one is given.
+    hover_h = nil,
+    hover_kmh = nil,
+    hover_v = nil,
+    hover_mps = nil,
+    hover_stop_m = nil,
 }
 
 local fd_stamp_hdg = nil
 local fd_stamp_alt = nil
 local fd_stamp_spd = nil
+-- The hover part's stamps (`h`, `v`) and its last end: why a hover goal
+-- ended without a command ("floor": the move down's stop; "pedal": the
+-- speed-up for control; "mode": a change of who or how he flies) and a
+-- count that moves with every end, for body-layer to see each one once.
+local fd_hover = { stamp_h = nil, stamp_v = nil, end_cause = nil, end_n = 0 }
+
+-- Clears the hover part; with `cause`, a goal that was standing ends with
+-- that cause.
+local function clear_hover(cause)
+    if cause ~= nil and (desired.hover_h ~= nil or desired.hover_v ~= nil) then
+        fd_hover.end_cause = cause
+        fd_hover.end_n = fd_hover.end_n + 1
+    end
+    desired.hover_h, desired.hover_kmh = nil, nil
+    desired.hover_v, desired.hover_mps, desired.hover_stop_m = nil, nil, nil
+    fd_hover.stamp_h, fd_hover.stamp_v = nil, nil
+end
 
 local function clear_desired()
     desired.hdg_mode = nil
@@ -212,6 +238,7 @@ local function clear_desired()
     fd_stamp_hdg = nil
     fd_stamp_alt = nil
     fd_stamp_spd = nil
+    clear_hover(nil)
 end
 
 -- Reseed from the currently-measured aircraft state (C1: a change of
@@ -448,6 +475,8 @@ local function tick(t)
         fd_mode_cause = derive_cause(prev_mode, new_mode)
         fd_mode = new_mode
         fd_mode_n = fd_mode_n + 1
+        -- A hover goal is mode 1's own and ends with any change of mode.
+        clear_hover("mode")
 
         if new_mode == "off" then
             clear_desired()
@@ -532,6 +561,16 @@ local function write_internal(parts)
         desired.ias_kmh = parts.ias_kmh
         fd_stamp_spd = fd_last_seq
     end
+    -- A hover goal the law ended itself: the move down's stop ends the
+    -- move; the speed-up for control ends the slide or spot too.
+    if parts.hover_end ~= nil then
+        fd_hover.end_cause = parts.hover_end
+        fd_hover.end_n = fd_hover.end_n + 1
+        desired.hover_v, desired.hover_mps, desired.hover_stop_m = nil, nil, nil
+        if parts.hover_end ~= "floor" then
+            desired.hover_h, desired.hover_kmh = nil, nil
+        end
+    end
 end
 
 -- The mode-2-only request kinds (section 4/5) -- refused `wrong_mode`
@@ -575,6 +614,22 @@ local function validate_flight_fields(data)
     local alt_ref = extract_json_string_field(data, "alt_ref")
     if alt_ref ~= nil and alt_ref ~= "agl" and alt_ref ~= "baro" then
         return false
+    end
+    local hover_h = extract_json_string_field(data, "hover_h")
+    if hover_h ~= nil and hover_h ~= "left" and hover_h ~= "right" and hover_h ~= "forward"
+        and hover_h ~= "back" and hover_h ~= "hold"
+    then
+        return false
+    end
+    local hover_v = extract_json_string_field(data, "hover_v")
+    if hover_v ~= nil and hover_v ~= "up" and hover_v ~= "down" then
+        return false
+    end
+    for field, hi in pairs({ hover_kmh = 100.0, hover_mps = 10.0, hover_stop_m = 1000.0 }) do
+        local v = extract_json_number_field(data, field)
+        if v ~= nil and (v < 0.0 or v > hi) then
+            return false
+        end
     end
     local ias_kmh = extract_json_number_field(data, "ias_kmh")
     if ias_kmh ~= nil and (ias_kmh < 0.0 or ias_kmh > 2000000.0) then
@@ -637,6 +692,30 @@ local function apply_set(data, seq)
     if ias_kmh ~= nil then
         desired.ias_kmh = ias_kmh
         fd_stamp_spd = seq
+        -- A speed ends a slide or a spot (the same channel).
+        desired.hover_h, desired.hover_kmh = nil, nil
+    end
+    if alt_m ~= nil then
+        -- A height ends a move up or down (the same channel).
+        desired.hover_v, desired.hover_mps, desired.hover_stop_m = nil, nil, nil
+    end
+    local hover_h = extract_json_string_field(data, "hover_h")
+    if hover_h ~= nil then
+        desired.hover_h = hover_h
+        desired.hover_kmh = extract_json_number_field(data, "hover_kmh")
+        fd_hover.stamp_h = seq
+        if hover_h == "hold" then
+            -- "Hold" stops everything: the move up or down ends too.
+            desired.hover_v, desired.hover_mps, desired.hover_stop_m = nil, nil, nil
+            fd_hover.stamp_v = seq
+        end
+    end
+    local hover_v = extract_json_string_field(data, "hover_v")
+    if hover_v ~= nil then
+        desired.hover_v = hover_v
+        desired.hover_mps = extract_json_number_field(data, "hover_mps")
+        desired.hover_stop_m = extract_json_number_field(data, "hover_stop_m")
+        fd_hover.stamp_v = seq
     end
 end
 
@@ -680,6 +759,12 @@ local function handle_flight_command(data, t)
     if kind == "set" then
         if fd_mode == "off" then
             push_ack(seq, "r", "not_flying")
+            return
+        end
+        if fd_mode ~= "m1" and (extract_json_string_field(data, "hover_h") ~= nil
+            or extract_json_string_field(data, "hover_v") ~= nil)
+        then
+            push_ack(seq, "r", "wrong_mode")
             return
         end
         apply_set(data, seq)
@@ -741,6 +826,10 @@ local function get()
     copy.stamp_hdg = fd_stamp_hdg
     copy.stamp_alt = fd_stamp_alt
     copy.stamp_spd = fd_stamp_spd
+    copy.stamp_hover_h = fd_hover.stamp_h
+    copy.stamp_hover_v = fd_hover.stamp_v
+    copy.hover_end = fd_hover.end_cause
+    copy.hover_end_n = fd_hover.end_n
     return copy
 end
 
@@ -800,6 +889,10 @@ local function push_flight_desired_state(t)
         .. ',"fd_stamp_hdg":' .. fmt_int_or_null(fd_stamp_hdg)
         .. ',"fd_stamp_alt":' .. fmt_int_or_null(fd_stamp_alt)
         .. ',"fd_stamp_spd":' .. fmt_int_or_null(fd_stamp_spd)
+        .. ',"fd_hover_h":' .. text_or_null(desired.hover_h)
+        .. ',"fd_hover_v":' .. text_or_null(desired.hover_v)
+        .. ',"fd_hover_end":' .. text_or_null(fd_hover.end_cause)
+        .. ',"fd_hover_end_n":' .. fmt_int_or_null(fd_hover.end_n)
         .. ',"fd_hdg_true_deg":' .. fmt_num_or_null(hdg_true_deg)
         .. ',"fd_hdg_mag_deg":' .. fmt_num_or_null(hdg_mag_deg)
         .. ',"fd_measured_agl":' .. fmt_num_or_null(measured_agl)
