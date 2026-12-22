@@ -6,8 +6,7 @@
   #status/in-progress **2026-12-18 (`[[X-T33]]`): parallel track on Windows, when the user picks it.** Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Prerequisites". An
   investigator task.
 
-  **Flight half answered by three probe flights on 2026-12-22; attack half
-  researched, probe waiting to be flown.** Flight findings:
+  **Both halves answered by four probe flights on 2026-12-22.** Flight findings:
   `wingbrain/research/2026-12-18-wingman-flight-control.md`. On a wingman in the player's own
   group, a one-point `Mission` waypoint sets heading, speed and altitude, and it rejoins by itself
   after arrival. `Orbit` with `speed=0` holds it in a near hover until `resetTask` sends it back.
@@ -15,11 +14,10 @@
   `resetTask` cancels that partway. `setSpeed`, `setAltitude` and `popTask` did not do the job.
   The user noticed no F10 route change.
 
-  Attack findings: `wingbrain/research/2026-12-19-wingman-attack-control.md`. `AttackUnit`, pushed
-  on the wingman's unit controller, is documented to target one unit by id and to take a weapon
-  type; forum reports say the weapon choice is honoured inconsistently. The probe
-  (`wingbrain/research/probes/petrobrain-wingman-attack-control-probe-hook.lua`) places its own
-  targets and tests ATGM, rockets, cannon, no weapon choice, a weapon it does not carry, and cancelling.
+  Attack findings: `wingbrain/research/2026-12-19-wingman-attack-control.md`. `AttackUnit` on the
+  wingman's unit controller attacks one unit chosen by id with the ordered weapon: ATGM and cannon
+  killed it, rockets were fired but missed. An order without a weapon type, or with a weapon it does
+  not carry, is dropped. It rejoins by itself once the target is dead, and `resetTask` cancels.
 
   **Moved here from `[[X-B41]]` on 2026-11-19**, when wingbrain got its own roadmap. X-B41 asked
   the same question in general terms (*"investigation into how and what we can command DCS AI
