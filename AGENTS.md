@@ -30,4 +30,6 @@ Skip irrelevant roles for non-behavioural or routine tasks; never skip necessary
 
 ## Handoffs
 
-Use the smallest sufficient output: verdict, findings, evidence, decisions and next action. Persist only what later stages need.
+Use the smallest sufficient output: verdict, findings, evidence, decisions and next action. Every agent must save each verdict, including approvals, failures and blocked outcomes, as soon as it is reached. Record the role, assessed revision, verdict and brief supporting evidence in the assigned role file under `plans/<task>/` (see `plans/README.md`). Immediately run `git add -- <file>` and verify the saved verdict with `git show :<file>` before reporting it or starting more work. Include the path in the handoff. If saving or staging fails, report the blocker and stop the handoff.
+
+The orchestrator assigns the path in each brief and verifies the staged or committed verdict before advancing. Commit each verdict before replacing it on a later pass so earlier decisions remain recoverable in Git. On resumption, check the assigned worktree’s index and committed files for verdicts.

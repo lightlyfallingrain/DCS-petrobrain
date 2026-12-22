@@ -6,6 +6,7 @@ A plan is a decision and execution aid, not a transcript. Read the relevant ROAD
 - `alignment.md`: verdict, expectations, unresolved concerns.
 - `implementation.md`: U-ID coverage, material deviations, tests and limits.
 - `review.md`, `risk-review.md`, `dod-check.md`: current verdict, outstanding findings and evidence; resolve in place.
+- Use the existing role file for each verdict, including `plan.md` for the architect. For roles without a listed file use `<role>.md`. Follow the staging and commit rules in AGENTS.md.
 - Replace stale content. No transcripts, duplicate summaries, file-by-file chronicles or repeated approval narratives. Put durable contracts in their owning code/docs.
 - After merge, close the roadmap entry. Remove finished plans when no active work depends on them; use Git for historical retrieval. Don't delete unmerged or shared plans.
 
