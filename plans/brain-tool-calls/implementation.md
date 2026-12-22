@@ -8,7 +8,7 @@
 | U5 | Built (self-review) | `decider.ToolLoopDecider`, `tool_loop_prompts.native_tools` |
 | U6 | Built (self-review) | `ollama_client.SHARED_*`, `--num-ctx` |
 | U7 | Built (self-review) | `body._warm_brain_when_due`, `ToolLoopDecider.warm_up` |
-| U8 | Open, awaiting user; air start keeps no warm-up until answered | `test_brain_pick_model_warms_on_takeoff_not_on_an_air_start` |
+| U8 | Built (self-review) | `body._warm_brain_now` at `MISSION_START_IN_AIR`; `test_brain_warms_at_once_on_an_air_start_and_again_on_takeoff` |
 
 ## Stages (this plan)
 
@@ -24,7 +24,7 @@
   - D6: `speech.contact_line` for brain tool results, header refs and the brain's "which one".
   - D7: one `num_ctx` (8,192) and keep-alive (60 min) for tool loop, picks and warm-up; no startup preload.
     Take-off sets `runner.brain_warm_pending`; the warm-up is asked once MI is out of `lookup`/`running`.
-    Air start: no warm-up (existing user rule, `test_brain_pick_model_warms_on_takeoff_not_on_an_air_start`).
+    Air start warms at once (U8).
   - `run-brain.sh` runs `--decider tool_loop`: body sends only addressed turns, and `ollama` answered them with
     BR-1's decider (2026-11-16 flight finding 1).
   - Tests: `test_brain_tool_loop.py`, `TestBrainCatalogueFromShippedRules`, `test_command_check.py`,

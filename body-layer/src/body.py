@@ -6234,15 +6234,19 @@ def _warm_brain_when_due(
     mission interpreter is done with its own model
     (`plans/brain-tool-calls/plan.md` D7, U7): whichever comes second
     triggers it. User: *"Load small model on take off. MI is not needed
-    after that. For air-start missions, no special rules."* -- an air start
-    never sets the pending flag (its take-off edge is suppressed). Only
-    the HTTP client has a model behind it; the stand-ins have nothing to
-    load."""
+    after that."* An air start warms at once instead (`_warm_brain_now`,
+    U8)."""
     if not runner.brain_warm_pending:
         return
     if runner.briefing_state.phase in MI_BUSY_PHASES:
         return
     runner.brain_warm_pending = False
+    _warm_brain_now(crew_console)
+
+
+def _warm_brain_now(crew_console: CrewConsole) -> None:
+    """Ask brain-layer for the representative warm-up. Only the HTTP client
+    has a model behind it; the stand-ins have nothing to load."""
     if isinstance(crew_console.brain_client, BrainLayerClient):
         crew_console.brain_client.warm_up(crew_console.brain_warm_up_payload())
 
@@ -7607,6 +7611,10 @@ def _run_crew_text_poll_loop(
                                             EffectorTrigger.MISSION_START_IN_AIR,
                                             runner.last_t_sim,
                                         )
+                                        # U8 (user, 2026-12-22): "air start -
+                                        # warm model right away". MI only
+                                        # reads the route on an air start.
+                                        _warm_brain_now(crew_console)
                                     # fallback_due-only case: no fresh
                                     # sample ever arrived, so
                                     # `crew_console.on_ground` here is still

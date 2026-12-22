@@ -68,8 +68,8 @@ flowchart LR
   each option by position and type (explore 2026-11-16, answer 2).
 - **D7 Shared Qwen residency (U6–U7).** One configurable context length (default 8,192 tokens) and
   keep-alive for native chat, speech picks and warm-up. Mission Interpreter (MI) needs Inkling at mission
-  start, so warm Qwen only after **both** take-off and MI briefing work, whichever comes second. No startup
-  preload. Warm once with a representative native-tool prompt; discard its reply, dispatch nothing.
+  start, so warm Qwen only after **both** take-off and MI briefing work, whichever comes second; an air
+  start warms at once (U8). No startup preload. Warm once with a representative native-tool prompt; discard its reply, dispatch nothing.
 
 ### Stage 2 — free-text answers
 
@@ -145,5 +145,4 @@ garbles by BL-B174.
 - **U5 Answered 2026-12-22.** Use native command tools with D5 validation.
 - **U6 Answered 2026-12-22.** Share Qwen context and residency across speech and brain (D7).
 - **U7 Answered 2026-12-22.** Gate representative warm-up on take-off and MI completion (D7).
-- **U8 Open.** Air start: no take-off edge, so no warm-up (*"For air-start missions, no special rules"*).
-  Probes fly air starts, so the first turn loads cold (~9 s, past timeouts). Recommended: warm once MI is done.
+- **U8 Answered 2026-12-22.** *"air start - warm model right away"* (MI only reads the route then).

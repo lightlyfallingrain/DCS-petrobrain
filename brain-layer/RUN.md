@@ -82,7 +82,8 @@ the same machine. If body-layer moves to another box, add `--host 0.0.0.0` —
 
 Nothing is loaded at startup: on the ground the mission interpreter's model may
 need the memory. Body-layer asks for the warm-up (`POST /warm_up`) once the
-aircraft has taken off and the mission interpreter is done; the server then runs
+aircraft has taken off and the mission interpreter is done (an air start: at once);
+the server then runs
 one representative brain turn and discards its reply. Brain turns and speech
 picks share one context length and keep-alive, so Ollama keeps a single runner.
 

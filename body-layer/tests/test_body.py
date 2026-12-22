@@ -7117,10 +7117,11 @@ def test_air_start_then_land_then_takeoff_fires_takeoff_once(tmp_path: Path) -> 
         )
 
 
-def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -> None:
-    """User's rule: *"Load small model on take off. ... For air-start
-    missions, no special rules."* An air start asks nothing; a real
-    ground->air transition afterwards asks the brain once."""
+def test_brain_warms_at_once_on_an_air_start_and_again_on_takeoff(
+    tmp_path: Path,
+) -> None:
+    """U8 (user, 2026-12-22): *"air start - warm model right away"*. A real
+    ground->air transition afterwards asks once more (D7)."""
     db_path = tmp_path / "region.sqlite"
     conn = open_for_build(db_path)
     conn.close()
@@ -7167,7 +7168,7 @@ def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -
             time.sleep(0.01)
         assert runner.last_t_sim is not None
 
-        # Air start: no warm-up.
+        # Air start: warm-up asked at once.
         sim_t = 0.5
         telemetry["dcs_model_time_s"] = sim_t
         telemetry["altitude_agl_m"] = 500.0
@@ -7181,7 +7182,10 @@ def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -
         assert _MISSION_START_IN_AIR_WRITE in aircraft_client.cockpit_switch_writes
         for _ in range(5):
             time.sleep(0.02)
-        assert warmed == [], "an air start must not ask for a warm-up"
+        deadline = time.monotonic() + 5.0
+        while not warmed and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(warmed) == 1, "an air start asks for the warm-up at once"
 
         # Land, then take off for real.
         telemetry["altitude_agl_m"] = 5.0
@@ -7191,13 +7195,13 @@ def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -
         while not crew_console.on_ground and time.monotonic() < deadline:
             time.sleep(0.01)
         assert crew_console.on_ground is True
-        assert warmed == []
+        assert len(warmed) == 1
 
         telemetry["altitude_agl_m"] = 500.0
         sim_t += 1.0
         telemetry["dcs_model_time_s"] = sim_t
         deadline = time.monotonic() + 5.0
-        while not warmed and time.monotonic() < deadline:
+        while len(warmed) < 2 and time.monotonic() < deadline:
             time.sleep(0.01)
         for _ in range(5):
             time.sleep(0.02)
@@ -7206,7 +7210,7 @@ def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -
         poll_thread.join(timeout=5.0)
 
     assert not poll_thread.is_alive()
-    assert len(warmed) == 1
+    assert len(warmed) == 2
 
 
 class TestBrainWarmUpGate:
