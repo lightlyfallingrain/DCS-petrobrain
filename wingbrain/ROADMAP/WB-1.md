@@ -6,13 +6,20 @@
   #status/in-progress **2026-12-18 (`[[X-T33]]`): parallel track on Windows, when the user picks it.** Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Prerequisites". An
   investigator task.
 
-  **Flight half answered by three probe flights on 2026-12-22; attack half not started.** Findings:
+  **Flight half answered by three probe flights on 2026-12-22; attack half
+  researched, probe waiting to be flown.** Flight findings:
   `wingbrain/research/2026-12-18-wingman-flight-control.md`. On a wingman in the player's own
   group, a one-point `Mission` waypoint sets heading, speed and altitude, and it rejoins by itself
   after arrival. `Orbit` with `speed=0` holds it in a near hover until `resetTask` sends it back.
   Moving the waypoint ahead of it steers it continuously, as the concept sketches, and
   `resetTask` cancels that partway. `setSpeed`, `setAltitude` and `popTask` did not do the job.
   The user noticed no F10 route change.
+
+  Attack findings: `wingbrain/research/2026-12-19-wingman-attack-control.md`. `AttackUnit`, pushed
+  on the wingman's unit controller, is documented to target one unit by id and to take a weapon
+  type; forum reports say the weapon choice is honoured inconsistently. The probe
+  (`wingbrain/research/probes/petrobrain-wingman-attack-control-probe-hook.lua`) places its own
+  targets and tests ATGM, rockets, cannon, no weapon choice, a weapon it does not carry, and cancelling.
 
   **Moved here from `[[X-B41]]` on 2026-11-19**, when wingbrain got its own roadmap. X-B41 asked
   the same question in general terms (*"investigation into how and what we can command DCS AI
