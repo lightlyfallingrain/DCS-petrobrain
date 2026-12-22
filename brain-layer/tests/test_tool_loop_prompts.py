@@ -7,7 +7,12 @@ below are hand-written to match that shape) and the header's
 
 from __future__ import annotations
 
-from tool_loop_prompts import build_system_prompt, build_user_message
+from tool_loop_prompts import (
+    build_system_prompt,
+    build_user_message,
+    command_to_json_schema,
+    native_tools,
+)
 
 _NO_TARGET_COMMAND = {
     "rule": "report_all",
@@ -55,68 +60,46 @@ def _family(hour: int) -> dict[str, object]:
     }
 
 
-def test_no_commands_yet_renders_the_stage2_sentence() -> None:
-    """The no-commands sentence renders when `commands` is empty -- `_command_block`'s per-roster text (`FIXED_COMMAND_ONLY`,
-    a token line) stays absent; the fixed `FINAL command <token> ...`
-    grammar line is unaffected either way (next test)."""
-    prompt = build_system_prompt((), ())
+def test_no_commands_renders_the_no_commands_sentence() -> None:
+    prompt = build_system_prompt(())
     assert "You have no commands yet" in prompt
-    assert "Commands you may issue" not in prompt
-    assert "report_all" not in prompt
+    assert "cmd_ tool directly" not in prompt
 
 
-def test_command_block_lists_rule_params_target_and_example() -> None:
-    prompt = build_system_prompt(
-        (), (_NO_TARGET_COMMAND, _TARGET_COMMAND, _RANGE_COMMAND)
+def test_commands_are_tools_not_a_text_grammar() -> None:
+    """D1: the prompt names the cmd_ tools; there is no `FINAL command`
+    line to write."""
+    prompt = build_system_prompt((_NO_TARGET_COMMAND,))
+    assert "call the matching cmd_ tool directly" in prompt
+    assert "FINAL unable FIXED_COMMAND_ONLY" in prompt
+    assert "FINAL command" not in prompt
+    assert "report_all" not in prompt  # the rule lives in its tool
+
+
+def test_command_schema_carries_choices_bounds_target_and_example() -> None:
+    follow = command_to_json_schema(_TARGET_COMMAND)["function"]
+    assert follow["name"] == "cmd_follow"
+    assert follow["description"] == "follow <filters>"
+    props = follow["parameters"]["properties"]
+    assert props["clock"]["enum"] == [1, 2, 12]
+    assert set(props) == {"clock", "target", "because"}
+    waypoint = command_to_json_schema(_RANGE_COMMAND)["function"]
+    assert waypoint["description"] == "scan waypoint <index> [radius <radius>]"
+    assert waypoint["parameters"]["properties"]["index"]["maximum"] == 9999
+    assert waypoint["parameters"]["required"] == ["index"]
+
+
+def test_parameterless_family_is_one_tool_per_rule() -> None:
+    names = [t["function"]["name"] for t in native_tools((), (_family(8), _family(9)))]
+    assert names == ["cmd_scan_clock_8", "cmd_scan_clock_9"]
+
+
+def test_system_prompt_and_tools_are_byte_stable_for_the_same_commands() -> None:
+    """R3: both depend only on `tools`/`commands`."""
+    assert build_system_prompt((_TARGET_COMMAND,)) == build_system_prompt(
+        (_TARGET_COMMAND,)
     )
-    assert '- report_all -- e.g. "report"' in prompt
-    assert (
-        '- follow {"clock": 1|2|12 (forward clock hour), "target": <contact ref>}'
-        ' -- e.g. "follow <filters>"'
-    ) in prompt
-    assert (
-        '- scan_waypoint {"index": 0-9999 required (a whole number)}'
-        ' -- e.g. "scan waypoint <index> [radius <radius>]"'
-    ) in prompt
-    # The roster replaces the "no commands yet" sentence, not both present.
-    assert "You have no commands yet" not in prompt
-
-
-def test_parameterless_id_family_renders_as_one_line() -> None:
-    prompt = build_system_prompt((), (_family(8), _family(9), _family(10)))
-    assert '- scan_clock_{8|9|10} -- e.g. "scan 8 o\'clock"' in prompt
-    assert "- scan_clock_9 " not in prompt
-
-
-def test_two_member_family_stays_separate() -> None:
-    prompt = build_system_prompt((), (_family(8), _family(9)))
-    assert "- scan_clock_8 -- " in prompt
-    assert "- scan_clock_9 -- " in prompt
-
-
-def test_command_block_names_fixed_command_only_for_anything_else() -> None:
-    """`_command_block`'s own roster sentence (not the fixed grammar
-    block's generic reason list, present either way) states the
-    FIXED_COMMAND_ONLY policy once a real roster exists."""
-    prompt = build_system_prompt((), (_NO_TARGET_COMMAND,))
-    assert "and no others -- a request for any other action is FINAL unable " in prompt
-
-
-def test_final_grammar_block_always_carries_the_command_form() -> None:
-    """The `FINAL command ...` grammar line itself is part of the closed
-    vocabulary regardless of whether any command happens to be offered
-    this process (contrast `_command_block`'s own per-roster text)."""
-    prompt = build_system_prompt((), ())
-    assert "FINAL command <token> <json object>" in prompt
-
-
-def test_system_prompt_is_byte_stable_for_the_same_commands() -> None:
-    """R3: the system prompt depends only on `tools`/`commands`, both
-    fixed for the whole process -- two calls with the same arguments
-    produce byte-identical text."""
-    first = build_system_prompt((), (_TARGET_COMMAND,))
-    second = build_system_prompt((), (_TARGET_COMMAND,))
-    assert first == second
+    assert native_tools((), (_TARGET_COMMAND,)) == native_tools((), (_TARGET_COMMAND,))
 
 
 def test_user_message_renders_recent_contacts_as_offered_refs() -> None:

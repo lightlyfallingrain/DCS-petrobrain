@@ -37,7 +37,7 @@ class Meter(OllamaClient):
     def _post_json(self, path, body):
         start = time.perf_counter()
         call = {}
-        self.calls.append(call)
+        self.__dict__.setdefault("calls", []).append(call)
         try:
             result = super()._post_json(path, body)
             call.update(
@@ -107,6 +107,13 @@ def run(description, cases, factory, score, ctx, budget, timeout):
                 )
                 meter = Meter(timeout_s=args.timeout)
                 decider = factory(name, meter, args.ctx)
+                object.__setattr__(meter, "calls", [])
+                if hasattr(decider, "warm_up") and cases:
+                    start = time.perf_counter()
+                    decider.warm_up(cases[0][0])
+                    print(
+                        f"Representative warm-up {time.perf_counter() - start:.2f}s (excluded)"
+                    )
                 times = []
                 hits = timely = errors = 0
                 for _ in range(args.runs):

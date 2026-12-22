@@ -66,12 +66,10 @@ flowchart LR
 - **D6 Crew words to the model and the pilot.** Tool summaries use callout words (classification label,
   integer clock, whole or half km, "seen earlier"), with no `OP_*` codes and no seconds. "Which one" names
   each option by position and type (explore 2026-11-16, answer 2).
-- **D7 Shared Qwen residency (U6–U7).** Use one configurable context length (default 8,192 tokens)
-  and consistent keep-alive for native chat, speech template picks and warm-up.
-  Mission Interpreter (MI) needs Inkling at mission start. Defer Qwen warm-up until **both** take-off
-  and completion of MI briefing work. If take-off comes first, wait for MI. If MI finishes first,
-  wait for take-off. No startup preload. Warm once with a representative native-tool prompt,
-  discard its reply and never dispatch actions.
+- **D7 Shared Qwen residency (U6–U7).** One configurable context length (default 8,192 tokens) and
+  keep-alive for native chat, speech picks and warm-up. Mission Interpreter (MI) needs Inkling at mission
+  start, so warm Qwen only after **both** take-off and MI briefing work, whichever comes second. No startup
+  preload. Warm once with a representative native-tool prompt; discard its reply, dispatch nothing.
 
 ### Stage 2 — free-text answers
 
@@ -125,11 +123,11 @@ flowchart LR
 - Each subproject's fast tests while working. Full suites in their venvs at each stage end.
 - Differential test: a brain-carried `{rule, params}` produces the same lines, tasks and markers as the
   voice slots for the same rule (E3).
-- Brain bench against local Ollama: the pilot's four examples plus the E18 basic set (`report left`,
-  `scan waypoint 3`, `follow it`, the refusals), measuring pass rate and latency per round.
-- Test both event orders and duplicate notifications. Measure first command and speech latency after
-  representative warm-up, then alternate both paths and check model residency, timeouts and correctness.
-- Flight card only if agreed. Flight feedback is triaged in batches.
+- Brain bench on local Ollama: the pilot's four examples plus E18 basics (`report left`, `scan waypoint 3`,
+  `follow it`, refusals); pass rate and latency.
+- Both event orders and duplicate notifications tested. After the warm-up, alternate commands and picks:
+  residency, latency, timeouts, correctness.
+- Flight card only if agreed; flight feedback in batches.
 
 ## Risks
 
@@ -147,3 +145,5 @@ garbles by BL-B174.
 - **U5 Answered 2026-12-22.** Use native command tools with D5 validation.
 - **U6 Answered 2026-12-22.** Share Qwen context and residency across speech and brain (D7).
 - **U7 Answered 2026-12-22.** Gate representative warm-up on take-off and MI completion (D7).
+- **U8 Open.** Air start: no take-off edge, so no warm-up (*"For air-start missions, no special rules"*).
+  Probes fly air starts, so the first turn loads cold (~9 s, past timeouts). Recommended: warm once MI is done.

@@ -54,7 +54,7 @@ def command_error(
     if has_target and not command.get("target"):
         return f"{command['rule']} takes no target"
     if has_target and ("descriptor" in slots or "clock" in slots):
-        return "give a target or descriptor/clock, not both"
+        return "the target already names the contact: call again with target only, no descriptor or clock"
     missing = [
         name for name, p in params.items() if p.get("required") and name not in slots
     ]

@@ -4,10 +4,11 @@ own measured prompt (its prompt text, command notes and three worked
 examples), adapted to the wire shapes body-layer actually sends
 (`belief.tool_api.BRAIN_TOOL_SPECS`'s `{name, params: [{name, kind,
 required, choices, lo, hi, max_len}]}`) rather than the probe's own local
-fixture dataclasses.
+fixture dataclasses. Commands are native `cmd_<rule>` tools (D1), each
+built from body's catalogue entry.
 
-**Byte-stable prefix (R3).** `build_system_prompt` depends only on
-`tools`/`commands`, both fixed for the whole process (`tools` is
+**Byte-stable prefix (R3).** `build_system_prompt` and `native_tools`
+depend only on `tools`/`commands`, both fixed for the whole process (`tools` is
 `belief.tool_api.BRAIN_TOOL_SPECS`, `commands` is the brain catalogue,
 `belief.brain_commands.BrainCatalogue.to_wire`, fixed until the rules are
 reloaded) -- so it is byte-stable across every round of every turn, as the
@@ -30,18 +31,13 @@ _KIND_TO_JSON_TYPE: dict[str, str] = {
     "memory_ref": "string",
 }
 
-#: Same closed grammar the probe measured (`tools/stage0_tool_call_probe.py`'s
-#: `_FINAL_GRAMMAR_BLOCK`), word for word except for the `command` line's
-#: slot-schema wording. The `FINAL command ...` form itself is listed here,
-#: since it is part of the closed grammar regardless of whether any
-#: command happens to be offered; `_command_block` below is only the
-#: per-command roster plus the one worked-example sentence that needs
-#: `commands` to be non-empty to make sense.
+#: The probe's closed grammar (`tools/stage0_tool_call_probe.py`'s
+#: `_FINAL_GRAMMAR_BLOCK`) without its `FINAL command` line: a command is
+#: a native `cmd_<rule>` tool call (plan D1), never a text line.
 _FINAL_GRAMMAR_BLOCK = """When you have what you need, finish with ONE line, exactly one of:
 FINAL answer <form> <json list of refs> [BECAUSE "<words>"]  -- form is one of: our_position (no refs), memory (mark refs), contacts (contact refs, at most 3), nothing_seen (no refs). Add BECAUSE "<words>" only when form is contacts with exactly one ref and more than one candidate fit -- quote the words the pilot said (or a tool told you) that pick this one over the others.
 FINAL ask <json list of refs>                -- two or more candidates fit and nothing the pilot said tells them apart
-FINAL command <token> <json object>          -- run one of the commands listed below, and no other action. The object holds that command's parameters by name, only the ones listed for it, with allowed values. For a command marked "target", the object may instead hold "target" (a contact ref you already resolved) and, only when that ref came from two or more candidates, "because": "<words>" the same way answer's BECAUSE works; a target replaces descriptor and clock.
-FINAL unable <reason>                        -- reason is one of: NO_PLACE (pilot named a place no tool knows), CANNOT_ANSWER (no tool covers the question), FIXED_COMMAND_ONLY (the pilot wants an action that is not one of the commands listed below)
+FINAL unable <reason>                        -- reason is one of: FIXED_COMMAND_ONLY (the pilot orders an action that has no cmd_ tool, e.g. fire, launch, arm, fly), NO_PLACE (pilot named a place no tool knows), CANNOT_ANSWER (a question no tool covers)
 
 Rules:
 - The header below lists only what has already been offered this turn. It is EMPTY at the start of most turns. An empty header never means "nothing out there": if the pilot asks about something the header does not contain, call a tool first. That is how you find out.
@@ -52,6 +48,22 @@ Rules:
 _SYSTEM_PROMPT_HEAD = """You are Petrovich, the weapons officer in a Mi-24P attack helicopter, replying to your pilot who just spoke to you directly. You know only what the tools tell you this turn -- never invent a contact, a place, a position, a bearing, a range or a quantity that no tool gave you. Tools are how you look things up; use them before answering.
 
 Reply with EXACTLY ONE line, nothing else, no explanation, no markdown, no thinking out loud. To look something up, call one of your tools -- do not write it out as text."""
+
+#: Measured with the native prototype (`plans/brain-tool-calls/
+#: implementation.md`); `tools/br2_bench.py` re-measures it.
+_COMMANDS_SENTENCE = """To carry out a pilot command, call the matching cmd_ tool directly using only the parameters requested. A command tool ends the turn. Other tools are lookups. For an action without a matching cmd_ tool reply FINAL unable FIXED_COMMAND_ONLY."""
+
+_NO_COMMANDS_SENTENCE = (
+    "You have no commands yet -- answer with FINAL answer/ask/unable only."
+)
+
+#: Native command tools are `cmd_<rule id>`, so a rule id never collides
+#: with a query tool's name.
+COMMAND_TOOL_PREFIX = "cmd_"
+
+#: Catalogue param `type` -> JSON schema type (`belief.brain_commands.
+#: BrainParam.to_wire`).
+_PARAM_TYPE_TO_JSON_TYPE: dict[str, str] = {"int": "integer", "word": "string"}
 
 
 def tool_to_json_schema(tool: dict[str, Any]) -> dict[str, Any]:
@@ -81,18 +93,6 @@ def tool_to_json_schema(tool: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _render_param(param: dict[str, Any]) -> str:
-    name = str(param.get("name"))
-    choices = param.get("choices")
-    if isinstance(choices, list) and choices:
-        values = "|".join(str(choice) for choice in choices)
-    else:
-        values = f"{param.get('min')}-{param.get('max')}"
-    meaning = param.get("meaning")
-    required = " required" if param.get("required") else ""
-    return f'"{name}": {values}{required}' + (f" ({meaning})" if meaning else "")
-
-
 def _example(command: dict[str, Any]) -> str:
     """The rule's first speech pattern with `<name:type>` shortened to
     `<name>` -- a hint at what the command does, never matched."""
@@ -100,63 +100,64 @@ def _example(command: dict[str, Any]) -> str:
     return re.sub(r"<(\w+):[^>]+>", r"<\1>", example)
 
 
-def _family_key(command: dict[str, Any]) -> str | None:
-    """Commands with no parameters and no target that share an id prefix
-    (`scan_clock_8`, `scan_clock_9`, ...) render as one line."""
-    if command.get("params") or command.get("target"):
-        return None
-    rule = str(command.get("rule"))
-    head, _, tail = rule.rpartition("_")
-    return head if head and tail else None
-
-
-def _command_block(commands: tuple[dict[str, Any], ...]) -> str:
-    """Command notes rendered from body's catalogue (`{"rule", "params",
-    "target", "example"}` per entry), so the two cannot drift."""
-    if not commands:
-        return (
-            "\n\nYou have no commands yet -- answer with FINAL answer/ask/unable only."
-        )
-    families: dict[str, list[dict[str, Any]]] = {}
-    for command in commands:
-        key = _family_key(command)
-        if key is not None:
-            families.setdefault(key, []).append(command)
-    grouped = {key for key, members in families.items() if len(members) >= 3}
-    lines: list[str] = []
-    done: set[str] = set()
-    for command in commands:
-        key = _family_key(command)
-        if key in grouped:
-            if key in done:
-                continue
-            done.add(key)
-            members = families[key]
-            suffixes = "|".join(str(m["rule"]).rpartition("_")[2] for m in members)
-            lines.append(f'- {key}_{{{suffixes}}} -- e.g. "{_example(members[0])}"')
+def command_to_json_schema(command: dict[str, Any]) -> dict[str, Any]:
+    """One catalogue entry (`{"rule", "params", "target", "example"}`,
+    `belief.brain_commands.BrainCatalogue.to_wire`) -> a native
+    `cmd_<rule>` tool. Values and bounds come from body's catalogue; body
+    re-validates every call (plan D5)."""
+    properties: dict[str, Any] = {}
+    required: list[str] = []
+    for param in command.get("params") or []:
+        if not isinstance(param, dict):
             continue
-        params = command.get("params") or []
-        parts = [_render_param(p) for p in params if isinstance(p, dict)]
-        if command.get("target"):
-            parts.append('"target": <contact ref>')
-        shape = (
-            f"{command['rule']} {{{', '.join(parts)}}}"
-            if parts
-            else str(command["rule"])
-        )
-        lines.append(f'- {shape} -- e.g. "{_example(command)}"')
-    return (
-        "\n\nCommands you may issue as a FINAL command, and no others -- a request for "
-        "any other action is FINAL unable FIXED_COMMAND_ONLY:\n" + "\n".join(lines)
-    )
+        prop: dict[str, Any] = {
+            "type": _PARAM_TYPE_TO_JSON_TYPE.get(str(param.get("type")), "string"),
+            "description": str(param.get("meaning") or param.get("name")),
+        }
+        for key, dest in (("min", "minimum"), ("max", "maximum"), ("choices", "enum")):
+            if key in param:
+                prop[dest] = param[key]
+        properties[str(param.get("name"))] = prop
+        if param.get("required"):
+            required.append(str(param.get("name")))
+    if command.get("target"):
+        properties["target"] = {
+            "type": "string",
+            "description": "Offered contact ref. With a target give no descriptor or clock",
+        }
+        properties["because"] = {
+            "type": "string",
+            "description": "Quoted evidence only when choosing among multiple contacts",
+        }
+    return {
+        "type": "function",
+        "function": {
+            "name": f"{COMMAND_TOOL_PREFIX}{command.get('rule')}",
+            "description": _example(command),
+            "parameters": {
+                "type": "object",
+                "properties": properties,
+                "required": required,
+            },
+        },
+    }
 
 
-def build_system_prompt(
+def native_tools(
     tools: tuple[dict[str, Any], ...], commands: tuple[dict[str, Any], ...]
-) -> str:
+) -> list[dict[str, Any]]:
+    """Query tools, then one `cmd_<rule>` tool per offered command. Stable
+    for the same inputs (R3)."""
+    return [tool_to_json_schema(tool) for tool in tools] + [
+        command_to_json_schema(command) for command in commands
+    ]
+
+
+def build_system_prompt(commands: tuple[dict[str, Any], ...]) -> str:
     """Byte-stable across every round of every turn (R3) -- nothing
     turn-specific belongs in here; see module docstring."""
-    return f"{_SYSTEM_PROMPT_HEAD}{_command_block(commands)}\n\n{_FINAL_GRAMMAR_BLOCK}"
+    sentence = _COMMANDS_SENTENCE if commands else _NO_COMMANDS_SENTENCE
+    return f"{_SYSTEM_PROMPT_HEAD}\n\n{sentence}\n\n{_FINAL_GRAMMAR_BLOCK}"
 
 
 def _render_header(header: dict[str, Any]) -> str:
@@ -203,7 +204,10 @@ def build_user_message(
 
 
 __all__ = [
+    "COMMAND_TOOL_PREFIX",
     "build_system_prompt",
     "build_user_message",
+    "command_to_json_schema",
+    "native_tools",
     "tool_to_json_schema",
 ]

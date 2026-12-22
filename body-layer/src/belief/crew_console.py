@@ -3641,6 +3641,15 @@ class CrewConsole:
             for rule_id, reason in self.brain_catalogue.skipped:
                 logger.warning("rule %s not offered to the brain: %s", rule_id, reason)
 
+    def brain_warm_up_payload(self) -> dict[str, object]:
+        """What a brain turn offers -- the query tools and the rule
+        catalogue in force -- for the shared model's representative
+        warm-up (`plans/brain-tool-calls/plan.md` D7)."""
+        return {
+            "tools": list(BRAIN_TOOL_SPECS),
+            "commands": list(self.brain_catalogue.to_wire()),
+        }
+
     def flight_mode(self) -> Literal["overlay", "axes"] | None:
         """The **one** place that decides which mode is live, read by
         `rules.actions._by_mode` for every flight action it wraps. Reads

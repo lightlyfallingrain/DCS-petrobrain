@@ -10,6 +10,7 @@ already pure/fixture-testable per `test_contacts.py`).
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import logging
@@ -82,6 +83,7 @@ from body import (
     _speech_log_sink,
     _split_sector_by_regard,
     _to_body_relative_steps,
+    _warm_brain_when_due,
     _warn_live_los_coverage_gap_once,
     main,
 )
@@ -7133,7 +7135,7 @@ def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -
     runner = _settled_mission_start_runner(aircraft_client)
     brain = BrainLayerClient(base_url="http://127.0.0.1:9")
     warmed: list[float] = []
-    brain.warm_up = lambda: warmed.append(time.monotonic())  # type: ignore[method-assign]
+    brain.warm_up = lambda payload: warmed.append(time.monotonic())  # type: ignore[method-assign]
     crew_console = CrewConsole(
         store=runner.store, tasks=runner.tasks, brain_client=brain
     )
@@ -7205,6 +7207,83 @@ def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -
 
     assert not poll_thread.is_alive()
     assert len(warmed) == 1
+
+
+class TestBrainWarmUpGate:
+    """Plan D7/U7: the warm-up waits for both a take-off and the mission
+    interpreter being done, whichever comes second, and is asked once."""
+
+    def _setup(
+        self,
+    ) -> tuple[ConsolePerceptionRunner, CrewConsole, list[dict[str, object]]]:
+        aircraft_client = FakeConsoleAircraftClient(
+            _console_telemetry_dict(), {"objects": []}
+        )
+        runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
+        brain = BrainLayerClient(base_url="http://127.0.0.1:9")
+        sent: list[dict[str, object]] = []
+        brain.warm_up = sent.append  # type: ignore[method-assign]
+        crew_console = CrewConsole(
+            store=runner.store, tasks=runner.tasks, brain_client=brain
+        )
+        return runner, crew_console, sent
+
+    def test_take_off_first_waits_for_the_mission_interpreter(self) -> None:
+        runner, crew_console, sent = self._setup()
+        runner.briefing_state = dataclasses.replace(
+            runner.briefing_state, phase="running"
+        )
+        runner.brain_warm_pending = True
+        _warm_brain_when_due(runner, crew_console)
+        assert sent == []
+        runner.briefing_state = dataclasses.replace(
+            runner.briefing_state, phase="ready"
+        )
+        _warm_brain_when_due(runner, crew_console)
+        _warm_brain_when_due(runner, crew_console)
+        assert len(sent) == 1
+
+    def test_mission_interpreter_first_warms_at_take_off(self) -> None:
+        runner, crew_console, sent = self._setup()
+        runner.briefing_state = dataclasses.replace(
+            runner.briefing_state, phase="ready"
+        )
+        _warm_brain_when_due(runner, crew_console)
+        assert sent == []
+        runner.brain_warm_pending = True
+        _warm_brain_when_due(runner, crew_console)
+        assert len(sent) == 1
+
+    def test_lookup_still_counts_as_busy(self) -> None:
+        runner, crew_console, sent = self._setup()
+        runner.briefing_state = dataclasses.replace(
+            runner.briefing_state, phase="lookup"
+        )
+        runner.brain_warm_pending = True
+        _warm_brain_when_due(runner, crew_console)
+        assert sent == []
+
+    def test_duplicate_take_offs_before_the_warm_up_ask_once(self) -> None:
+        runner, crew_console, sent = self._setup()
+        runner.briefing_state = dataclasses.replace(
+            runner.briefing_state, phase="running"
+        )
+        runner.brain_warm_pending = True
+        _warm_brain_when_due(runner, crew_console)
+        runner.brain_warm_pending = True
+        runner.briefing_state = dataclasses.replace(
+            runner.briefing_state, phase="failed"
+        )
+        _warm_brain_when_due(runner, crew_console)
+        _warm_brain_when_due(runner, crew_console)
+        assert len(sent) == 1
+
+    def test_payload_is_the_turns_tools_and_catalogue(self) -> None:
+        runner, crew_console, sent = self._setup()
+        runner.brain_warm_pending = True
+        _warm_brain_when_due(runner, crew_console)
+        assert sent == [crew_console.brain_warm_up_payload()]
+        assert set(sent[0]) == {"tools", "commands"}
 
 
 def test_body_layer_start_mid_mission_fires_neither_mission_start_trigger(

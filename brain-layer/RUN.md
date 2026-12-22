@@ -43,7 +43,7 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -e .
 ```
 
-For the real model (`--decider ollama`) you also need **Ollama** running, with
+For the real model (`--decider tool_loop` or `ollama`) you also need **Ollama** running, with
 the model pulled:
 
 ```zsh
@@ -64,7 +64,7 @@ which is:
 
 ```zsh
 cd brain-layer
-PYTHONPATH=src .venv/bin/python -m brain_layer --stub-delay-s 0 --decider ollama
+PYTHONPATH=src .venv/bin/python -m brain_layer --stub-delay-s 0 --decider tool_loop --host 0.0.0.0
 ```
 
 Extra arguments to the script are passed through, e.g.
@@ -73,15 +73,18 @@ Extra arguments to the script are passed through, e.g.
 `PYTHONPATH=src` is **required** — `src` is not an installed package.
 
 **The binary's own `--decider` default is `stub`; the run script passes
-`ollama`.** Running `python -m brain_layer` by hand without the flag gives you
+`tool_loop`**, the decider for body-layer's addressed ("Petrovich, ...") turns. Running `python -m brain_layer` by hand without the flag gives you
 the stub, which answers with no model at all.
 
 **It listens on loopback by default**, which is right while body-layer runs on
 the same machine. If body-layer moves to another box, add `--host 0.0.0.0` —
 `/escalate` has no authentication, so do not do it otherwise.
 
-At startup the server warms the model once, so the first in-flight question
-does not pay the load time.
+Nothing is loaded at startup: on the ground the mission interpreter's model may
+need the memory. Body-layer asks for the warm-up (`POST /warm_up`) once the
+aircraft has taken off and the mission interpreter is done; the server then runs
+one representative brain turn and discards its reply. Brain turns and speech
+picks share one context length and keep-alive, so Ollama keeps a single runner.
 
 ### Options
 
@@ -89,10 +92,11 @@ does not pay the load time.
 |---|---|---|
 | `--host` | `127.0.0.1` | listener host |
 | `--port` | `7796` | listener port |
-| `--decider` | `stub` | `stub` (no model, for testing the round trip) or `ollama` (the real model) |
+| `--decider` | `stub` | `stub` (no model, for testing the round trip), `tool_loop` (addressed turns) or `ollama` (old classify/discriminate) |
 | `--stub-delay-s` | `0` | how long the stub pretends to think; `stub` only |
 | `--brain-model` | `qwen3:4b-instruct-2507-q4_K_M` | Ollama model tag |
 | `--ollama-url` | `http://127.0.0.1:11434` | Ollama daemon |
+| `--num-ctx` | `8192` | context length for every request to the shared model |
 | `--decide-timeout-s` | `12.0` | upper bound on one decision |
 | `--debug` | off | log every request |
 
@@ -146,7 +150,7 @@ CWD-only. The suite needs no Ollama and no DCS.
 
 **Every reply is an instant `ASK` or `UNABLE`, and never a `PICK` or
 `CONFIRM`** — you are on the stub, which has no judgement. Pass
-`--decider ollama`.
+`--decider tool_loop`.
 
 **Replies arrive late or not at all** — Ollama is not running, the model is not
 pulled, or it is still loading. Ollama's own request timeout is 5 s and the

@@ -16,7 +16,7 @@ from typing import Any
 from test_ollama_client import _FakeOllamaServer, fake_ollama  # noqa: F401 -- fixture
 
 from decider import ToolLoopDecider
-from ollama_client import OllamaClient
+from ollama_client import SHARED_NUM_CTX, OllamaClient
 
 _TOOLS: tuple[dict[str, Any], ...] = (
     {
@@ -72,10 +72,9 @@ def test_native_tool_call_reply_becomes_tool_call_dict(
 def test_multiple_native_tool_calls_degrades_to_ask(
     fake_ollama: _FakeOllamaServer,  # noqa: F811
 ) -> None:
-    """D3's "one round, one tool" has no native-API equivalent -- more
-    than one `tool_calls` entry in a single reply is not well-formed and
-    degrades to a bare `ask`, never acted on as if the first one were
-    the only one."""
+    """D1: more than one call is rejected without executing any. The
+    model gets one correction round; still several -> a bare `ask`, never
+    acted on as if the first one were the only one."""
     fake_ollama.chat_message = {
         "content": "",
         "tool_calls": [
@@ -87,6 +86,11 @@ def test_multiple_native_tool_calls_degrades_to_ask(
         model="m", ollama_client=OllamaClient(base_url=fake_ollama.base_url)
     )
     assert decider.decide(_payload()) == {"kind": "ask"}
+    assert len(fake_ollama.received) == 2
+    messages = fake_ollama.received[1]["messages"]
+    assert isinstance(messages, list)
+    assert messages[-1]["role"] == "tool"
+    assert "exactly one tool" in messages[-1]["content"]
 
 
 def test_final_answer_line_becomes_answer_dict(
@@ -232,44 +236,168 @@ _SCAN_WAYPOINT = {
 
 def _command_payload() -> dict[str, Any]:
     payload = _payload(transcript="Petrovich, scan along the route to waypoint 3")
-    payload["commands"] = [_SCAN_WAYPOINT]
+    payload["commands"] = [_SCAN_WAYPOINT, _FOLLOW]
     return payload
 
 
-def test_valid_command_final_is_one_round(
+_FOLLOW = {
+    "rule": "follow",
+    "params": [],
+    "target": True,
+    "example": "follow <filters:follow_filters>",
+}
+
+
+def _call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "content": "",
+        "tool_calls": [{"function": {"name": name, "arguments": arguments}}],
+    }
+
+
+def test_command_tools_are_offered_natively(
     fake_ollama: _FakeOllamaServer,  # noqa: F811
 ) -> None:
-    fake_ollama.chat_message = {
-        "content": 'FINAL command scan_waypoint {"index": 3}',
-        "tool_calls": [],
-    }
+    """D1: one `cmd_<rule>` tool per offered rule, beside the query tools,
+    with body's bounds as JSON schema."""
+    fake_ollama.chat_message = _call("cmd_scan_waypoint", {"index": 3})
     decider = ToolLoopDecider(
-        model="qwen3:4b-instruct-2507-q4_K_M",
-        ollama_client=OllamaClient(base_url=fake_ollama.base_url),
+        model="m", ollama_client=OllamaClient(base_url=fake_ollama.base_url)
+    )
+    decider.decide(_command_payload())
+    tools = fake_ollama.received[0]["tools"]
+    assert isinstance(tools, list)
+    names = [t["function"]["name"] for t in tools]
+    assert names == ["find_contact", "cmd_scan_waypoint", "cmd_follow"]
+    index = tools[1]["function"]["parameters"]["properties"]["index"]
+    assert index == {
+        "type": "integer",
+        "description": "a whole number",
+        "minimum": 0,
+        "maximum": 9999,
+    }
+    assert tools[1]["function"]["parameters"]["required"] == ["index"]
+    assert "target" in tools[2]["function"]["parameters"]["properties"]
+
+
+def test_valid_command_call_is_one_round(
+    fake_ollama: _FakeOllamaServer,  # noqa: F811
+) -> None:
+    fake_ollama.chat_message = _call("cmd_scan_waypoint", {"index": 3})
+    decider = ToolLoopDecider(
+        model="m", ollama_client=OllamaClient(base_url=fake_ollama.base_url)
     )
     result = decider.decide(_command_payload())
-    assert result["kind"] == "command"
-    assert result["token"] == "scan_waypoint"
-    assert result["slots"] == {"index": 3}
+    assert result == {
+        "kind": "command",
+        "token": "scan_waypoint",
+        "slots": {"index": 3},
+        "target": None,
+        "because": None,
+    }
     assert len(fake_ollama.received) == 1
 
 
-def test_invalid_command_final_gets_one_correction_round(
+def test_command_target_and_because_are_their_own_fields(
     fake_ollama: _FakeOllamaServer,  # noqa: F811
 ) -> None:
-    """D5: the model hears why its command is not valid and replies once
-    more; what comes back goes to body (which re-validates) unchanged."""
-    fake_ollama.chat_message = {
-        "content": 'FINAL command scan_waypoint {"waypoint": 3}',
-        "tool_calls": [],
-    }
+    fake_ollama.chat_message = _call(
+        "cmd_follow", {"target": "CONTACT_2", "because": "the left one"}
+    )
     decider = ToolLoopDecider(
-        model="qwen3:4b-instruct-2507-q4_K_M",
-        ollama_client=OllamaClient(base_url=fake_ollama.base_url),
+        model="m", ollama_client=OllamaClient(base_url=fake_ollama.base_url)
+    )
+    result = decider.decide(_command_payload())
+    assert result["token"] == "follow"
+    assert result["slots"] == {}
+    assert result["target"] == "CONTACT_2"
+    assert result["because"] == "the left one"
+
+
+def test_invalid_command_call_gets_one_correction_round(
+    fake_ollama: _FakeOllamaServer,  # noqa: F811
+) -> None:
+    """D5: the model hears why its call is not valid, as the call's tool
+    result, and replies once more; nothing ran in between."""
+    fake_ollama.chat_queue = [
+        _call("cmd_scan_waypoint", {"waypoint": 3}),
+        _call("cmd_scan_waypoint", {"index": 3}),
+    ]
+    decider = ToolLoopDecider(
+        model="m", ollama_client=OllamaClient(base_url=fake_ollama.base_url)
     )
     result = decider.decide(_command_payload())
     assert len(fake_ollama.received) == 2
     messages = fake_ollama.received[1]["messages"]
     assert isinstance(messages, list)
+    assert messages[-2]["role"] == "assistant"
+    assert messages[-2]["tool_calls"][0]["function"]["name"] == "cmd_scan_waypoint"
+    assert messages[-1]["role"] == "tool"
     assert "no parameter 'waypoint'" in messages[-1]["content"]
+    assert result["slots"] == {"index": 3}
+
+
+def test_still_invalid_after_correction_goes_to_body(
+    fake_ollama: _FakeOllamaServer,  # noqa: F811
+) -> None:
+    """Body re-validates (D5); a second bad call is not retried again."""
+    fake_ollama.chat_message = _call("cmd_scan_waypoint", {"waypoint": 3})
+    decider = ToolLoopDecider(
+        model="m", ollama_client=OllamaClient(base_url=fake_ollama.base_url)
+    )
+    result = decider.decide(_command_payload())
+    assert len(fake_ollama.received) == 2
     assert result["kind"] == "command"
+    assert result["slots"] == {"waypoint": 3}
+
+
+def test_text_command_line_is_corrected_to_a_tool_call(
+    fake_ollama: _FakeOllamaServer,  # noqa: F811
+) -> None:
+    fake_ollama.chat_queue = [
+        {"content": 'FINAL command scan_waypoint {"index": 3}', "tool_calls": []},
+        _call("cmd_scan_waypoint", {"index": 3}),
+    ]
+    decider = ToolLoopDecider(
+        model="m", ollama_client=OllamaClient(base_url=fake_ollama.base_url)
+    )
+    result = decider.decide(_command_payload())
+    messages = fake_ollama.received[1]["messages"]
+    assert isinstance(messages, list)
+    assert messages[-1]["role"] == "user"
+    assert "cmd_ tool" in messages[-1]["content"]
+    assert result["token"] == "scan_waypoint"
+
+
+def test_unknown_command_tool_goes_to_body_unretried(
+    fake_ollama: _FakeOllamaServer,  # noqa: F811
+) -> None:
+    """A `cmd_` name body did not offer is body's to refuse ("Unable,
+    fixed command only")."""
+    fake_ollama.chat_message = _call("cmd_launch", {})
+    decider = ToolLoopDecider(
+        model="m", ollama_client=OllamaClient(base_url=fake_ollama.base_url)
+    )
+    result = decider.decide(_command_payload())
+    assert result["token"] == "launch"
+    assert len(fake_ollama.received) == 1
+
+
+def test_warm_up_runs_a_representative_turn_and_returns_nothing(
+    fake_ollama: _FakeOllamaServer,  # noqa: F811
+) -> None:
+    """D7: the warm-up sends the real system prompt and native tools with
+    the shared context length and keep-alive; the reply is discarded."""
+    fake_ollama.chat_message = _call("cmd_scan_waypoint", {"index": 3})
+    decider = ToolLoopDecider(
+        model="m",
+        ollama_client=OllamaClient(base_url=fake_ollama.base_url, keep_alive="60m"),
+    )
+    payload = _command_payload()
+    assert decider.warm_up(payload) is None
+    decider.decide(payload)
+    warm, real = fake_ollama.received
+    assert warm["tools"] == real["tools"]
+    assert warm["messages"][0] == real["messages"][0]  # type: ignore[index]
+    assert warm["options"]["num_ctx"] == SHARED_NUM_CTX  # type: ignore[index]
+    assert warm["keep_alive"] == "60m"

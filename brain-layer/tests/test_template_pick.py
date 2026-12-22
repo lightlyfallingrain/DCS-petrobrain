@@ -22,10 +22,6 @@ from ollama_client import OllamaRequestError
 from server import BrainLayerServer
 from template_pick import (
     MAX_OFFERED,
-    PICK_KEEP_ALIVE,
-    PICK_NUM_CTX,
-    PICK_TIMEOUT_S,
-    PICK_WARM_TIMEOUT_S,
     StubTemplatePicker,
     TemplatePicker,
     offered_lines,
@@ -261,40 +257,30 @@ class TestKeepAlive:
         assert "keep_alive" not in self._body(OllamaClient(), monkeypatch)
 
 
-class TestWarmUp:
-    """Take-off warm-up (*"Load small model on take off."*): `POST /warm_up`
-    loads the pick model in the background."""
+class TestSharedResidency:
+    """Plan D7: a pick uses the tool loop's context length and keep-alive,
+    so Ollama never reloads the model between the two."""
 
-    def test_picker_warm_up_loads_with_keep_alive_and_a_long_timeout(
+    def test_pick_sends_shared_num_ctx_and_keep_alive(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from ollama_client import OllamaClient
+        from ollama_client import SHARED_KEEP_ALIVE, SHARED_NUM_CTX, OllamaClient
 
-        seen: list[tuple[float, dict[str, Any]]] = []
+        seen: list[dict[str, Any]] = []
 
         def fake_post(self: Any, path: str, body: dict[str, Any]) -> dict[str, Any]:
-            seen.append((self.timeout_s, body))
-            return {"response": ""}
+            seen.append(body)
+            return {"response": "NONE"}
 
         monkeypatch.setattr(OllamaClient, "_post_json", fake_post)
-        client = OllamaClient(timeout_s=PICK_TIMEOUT_S, keep_alive=PICK_KEEP_ALIVE)
-        TemplatePicker(model="m", ollama_client=client).warm_up()
-        assert len(seen) == 1
-        timeout_s, body = seen[0]
-        assert timeout_s == PICK_WARM_TIMEOUT_S
-        assert body["keep_alive"] == PICK_KEEP_ALIVE
-        assert body["options"]["num_ctx"] == PICK_NUM_CTX
+        TemplatePicker(model="m").decide(_payload())
+        assert seen[0]["keep_alive"] == SHARED_KEEP_ALIVE
+        assert seen[0]["options"]["num_ctx"] == SHARED_NUM_CTX
 
-    def test_picker_warm_up_failure_does_not_raise(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from ollama_client import OllamaClient
 
-        def fail(self: Any, path: str, body: dict[str, Any]) -> dict[str, Any]:
-            raise OllamaRequestError("down")
-
-        monkeypatch.setattr(OllamaClient, "_post_json", fail)
-        TemplatePicker(model="m", ollama_client=OllamaClient()).warm_up()
+class TestWarmUpEndpoint:
+    """`POST /warm_up` runs the configured warm-up in the background with
+    the posted body (plan D7)."""
 
     def _serve(self, warm_up: Any) -> BrainLayerServer:
         server = BrainLayerServer(
@@ -304,9 +290,9 @@ class TestWarmUp:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         return server
 
-    def _post_warm(self, server: BrainLayerServer) -> int:
+    def _post_warm(self, server: BrainLayerServer, data: bytes = b"{}") -> int:
         request = urllib.request.Request(
-            f"http://127.0.0.1:{server.port}/warm_up", data=b"{}", method="POST"
+            f"http://127.0.0.1:{server.port}/warm_up", data=data, method="POST"
         )
         with urllib.request.urlopen(request) as resp:
             return int(resp.status)
@@ -315,7 +301,7 @@ class TestWarmUp:
         release = threading.Event()
         calls: list[int] = []
 
-        def slow_warm() -> None:
+        def slow_warm(payload: dict[str, Any]) -> None:
             calls.append(1)
             release.wait(5)
 
@@ -338,6 +324,31 @@ class TestWarmUp:
             assert calls == [1, 1]
         finally:
             release.set()
+            server.close()
+
+    def test_endpoint_passes_the_posted_payload(self) -> None:
+        seen: list[dict[str, Any]] = []
+        server = self._serve(seen.append)
+        try:
+            body = json.dumps({"tools": [], "commands": [{"rule": "report_all"}]})
+            assert self._post_warm(server, body.encode()) == 202
+            deadline = time.monotonic() + 3
+            while not seen and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert seen == [{"tools": [], "commands": [{"rule": "report_all"}]}]
+        finally:
+            server.close()
+
+    def test_endpoint_with_a_bad_body_warms_with_nothing(self) -> None:
+        seen: list[dict[str, Any]] = []
+        server = self._serve(seen.append)
+        try:
+            assert self._post_warm(server, b"not json") == 202
+            deadline = time.monotonic() + 3
+            while not seen and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert seen == [{}]
+        finally:
             server.close()
 
     def test_endpoint_without_a_warm_up_is_a_no_op(self) -> None:

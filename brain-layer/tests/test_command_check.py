@@ -72,7 +72,7 @@ def test_target_rules() -> None:
     assert "takes no target" in str(
         command_error(_final("step", {"direction": "left"}, target="C"), _COMMANDS)
     )
-    assert "not both" in str(
+    assert "target only" in str(
         command_error(_final("follow", {"clock": 1}, target="C"), _COMMANDS)
     )
 

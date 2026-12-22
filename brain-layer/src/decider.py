@@ -25,17 +25,24 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from command_check import command_error
 from final_reply import final_to_dict, parse_final_text
-from ollama_client import OllamaClient, OllamaRequestError
+from ollama_client import (
+    SHARED_NUM_CTX,
+    WARM_UP_TIMEOUT_S,
+    ChatResult,
+    OllamaClient,
+    OllamaRequestError,
+)
 from prompts import render_classify_prompt, render_discriminate_prompt
 from tool_loop_prompts import (
+    COMMAND_TOOL_PREFIX,
     build_system_prompt,
     build_user_message,
-    tool_to_json_schema,
+    native_tools,
 )
 
 #: D11's closed set, minus `NO_LINE_OF_SIGHT` -- that reason needs a real
@@ -282,14 +289,10 @@ class OllamaDecider:
         return _parse_discriminate_reply(raw)
 
 
-#: `brain-layer/research/2026-11-12-tool-call-form.md` conclusion 2/4 --
-#: the measured `num_ctx` (the largest prompt seen was 1801 tokens at this
-#: value, with headroom) and round cap. `TOOL_LOOP_NUM_CTX` deliberately
-#: does not reuse `DEFAULT_NUM_CTX` above (measured against a ~155-token
-#: prompt) even where the numbers coincide -- the two are independent
-#: measurements against very different prompt sizes, and a change to one
-#: must not silently move the other.
-TOOL_LOOP_NUM_CTX = 2048
+#: The tool loop's context length: the one shared Qwen value
+#: (`ollama_client.SHARED_NUM_CTX`, plan D7). Native command tools put the
+#: prompt at ~4,750 tokens; 4,096 failed every request.
+TOOL_LOOP_NUM_CTX = SHARED_NUM_CTX
 
 #: Conclusion 3 -- `BRAIN_MAX_TOOL_ROUNDS`' body-side default (plan D9).
 #: brain-layer has no tuning loader, so this stays a plain literal.
@@ -314,31 +317,61 @@ TOOL_LOOP_NUM_PREDICT = 120
 TOOL_LOOP_TIMEOUT_S = 5.0
 
 
+#: What the take-off warm-up asks (plan D7): a representative turn, so the
+#: model and the byte-stable prompt prefix are loaded. Its reply is discarded.
+WARM_UP_TRANSCRIPT = "Petrovich, report left"
+
+
+def _command_from_call(name: str, arguments: dict[str, object]) -> dict[str, Any]:
+    """A `cmd_<rule>` call -> the wire `command` reply body already
+    decodes (`belief.escalation.BrainReply`). `target`/`because` are
+    their own fields; every other argument is a slot."""
+    slots = dict(arguments)
+    target = slots.pop("target", None)
+    because = slots.pop("because", None)
+    return {
+        "kind": "command",
+        "token": name[len(COMMAND_TOOL_PREFIX) :],
+        "slots": slots,
+        "target": target,
+        "because": because,
+    }
+
+
+def _assistant_message(result: ChatResult) -> dict[str, Any]:
+    """The model's own reply, echoed back for the correction round."""
+    message: dict[str, Any] = {"role": "assistant", "content": result.content}
+    if result.tool_calls:
+        message["tool_calls"] = [
+            {"function": {"name": call.name, "arguments": dict(call.arguments)}}
+            for call in result.tool_calls
+        ]
+    return message
+
+
 @dataclass
 class ToolLoopDecider:
     """`plans/brain-tool-calls/plan.md` D1's `Decider` for `mode ==
-    "addressed"` -- one `decide()` call is one round (D1: brain-layer is
+    "addressed"` -- one `decide()` call is one round (brain-layer is
     stateless across rounds; body-layer's `steps`/`round` carry the
     turn's own history on the wire, re-sent every POST). Builds the
-    system prompt once per call from `payload["tools"]`/`["commands"]`
-    (byte-stable within a turn, R3) and the user message from
-    `payload["transcript"]`/`["situational_header"]`/`["steps"]`, then
-    calls Ollama's native `/api/chat` `tools` (the measured winner --
-    `brain-layer/research/2026-11-12-tool-call-form.md` conclusion 1).
+    system prompt and native tools once per call from `payload["tools"]`/
+    `["commands"]` (byte-stable within a turn, R3) and the user message
+    from `payload["transcript"]`/`["situational_header"]`/`["steps"]`,
+    then calls Ollama's native `/api/chat` `tools`.
 
     Returns one of the wire shapes `belief.escalation.BrainReply`
-    decodes: `{"kind": "tool_call", "tool": ..., "args": ...}` from a
-    native `tool_calls` entry, or `final_reply.final_to_dict`'s dict
-    from a `FINAL ...` line in `content`. **Never raises and never
-    invents** -- a transport failure (`OllamaRequestError`, Ollama
-    itself unreachable or wedged) degrades to `{"kind": "unable",
-    "reason": "NO_BRAIN"}`, D4's own wording for exactly this case ("If
-    brain-layer is up but Ollama is not, brain-layer replies `unable
-    NO_BRAIN`" -- body's *own* `available()` check guards the other
-    half, "brain-layer itself is down"), and a malformed/multi-tool-call
-    reply degrades to `{"kind": "ask"}` so body's own D3 validator (which
-    has the actual candidate set to render from) decides what "ask" ends
-    up meaning rather than this decider guessing at refs it cannot see."""
+    decodes: `{"kind": "tool_call", ...}` for a query tool, `{"kind":
+    "command", ...}` for one `cmd_<rule>` call (D1: it ends the turn), or
+    `final_reply.final_to_dict`'s dict from a `FINAL answer|ask|unable`
+    line. **Never raises and never invents** -- Ollama unreachable or
+    wedged degrades to `{"kind": "unable", "reason": "NO_BRAIN"}`;
+    anything else malformed degrades to `{"kind": "ask"}`, which body
+    answers from the candidates it actually holds.
+
+    D5: an invalid command, more than one call, or a text `FINAL command`
+    line gets one correction round; nothing is executed before it. What
+    comes back goes to body unchecked here -- body re-validates."""
 
     model: str
     ollama_client: OllamaClient = field(default_factory=OllamaClient)
@@ -346,10 +379,7 @@ class ToolLoopDecider:
     num_predict: int = TOOL_LOOP_NUM_PREDICT
 
     def decide(self, payload: dict[str, Any]) -> dict[str, Any]:
-        tools_raw = payload.get("tools") or []
-        commands_raw = payload.get("commands") or []
-        tools = tuple(t for t in tools_raw if isinstance(t, dict))
-        commands = tuple(c for c in commands_raw if isinstance(c, dict))
+        tools, commands = _offered(payload)
         transcript = payload.get("transcript")
         transcript_text = transcript if isinstance(transcript, str) else ""
         header = payload.get("situational_header")
@@ -357,72 +387,108 @@ class ToolLoopDecider:
         steps_raw = payload.get("steps") or []
         steps = tuple(s for s in steps_raw if isinstance(s, dict))
 
-        system_prompt = build_system_prompt(tools, commands)
-        user_message = build_user_message(transcript_text, header_dict, steps)
-        native_tool_schemas = [tool_to_json_schema(tool) for tool in tools]
-
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": build_system_prompt(commands)},
+            {
+                "role": "user",
+                "content": build_user_message(transcript_text, header_dict, steps),
+            },
+        ]
+        schemas = native_tools(tools, commands)
         try:
-            result = self.ollama_client.chat(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_message},
-                ],
-                tools=native_tool_schemas,
-                num_ctx=self.num_ctx,
-                num_predict=self.num_predict,
-            )
+            result = self._chat(messages, schemas)
         except OllamaRequestError:
             return {"kind": "unable", "reason": "NO_BRAIN"}
-
+        reply, error = _interpret(result, commands)
+        if error is None:
+            return reply
+        messages.append(_assistant_message(result))
         if result.tool_calls:
-            if len(result.tool_calls) != 1:
-                # D3's "one round, one tool" rule has no native-API
-                # equivalent to appeal to -- more than one call in a
-                # single reply is simply not well-formed. Degrading to
-                # `ask` (not `tool_call`) means body's own validator
-                # never sees an ambiguous multi-call reply at all.
-                return {"kind": "ask"}
-            call = result.tool_calls[0]
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_name": result.tool_calls[0].name,
+                    "content": f"Not done: {error}. Nothing was carried out.",
+                }
+            )
+        else:
+            messages.append({"role": "user", "content": f"Not valid: {error}."})
+        try:
+            retry = self._chat(messages, schemas)
+        except OllamaRequestError:
+            return {"kind": "unable", "reason": "NO_BRAIN"}
+        reply, _ = _interpret(retry, commands)
+        return {"kind": "ask"} if reply.get("kind") == "invalid" else reply
+
+    def warm_up(self, payload: dict[str, Any]) -> None:
+        """One representative native-tool turn (plan D7), reply discarded:
+        nothing reaches the reply queue, so no action can follow. Raises
+        `OllamaRequestError`; the server logs it."""
+        tools, commands = _offered(payload)
+        self._chat(
+            [
+                {"role": "system", "content": build_system_prompt(commands)},
+                {
+                    "role": "user",
+                    "content": build_user_message(WARM_UP_TRANSCRIPT, {}, ()),
+                },
+            ],
+            native_tools(tools, commands),
+            timeout_s=WARM_UP_TIMEOUT_S,
+        )
+
+    def _chat(
+        self,
+        messages: list[dict[str, Any]],
+        schemas: list[dict[str, Any]],
+        timeout_s: float | None = None,
+    ) -> ChatResult:
+        client = (
+            self.ollama_client
+            if timeout_s is None
+            else replace(self.ollama_client, timeout_s=timeout_s)
+        )
+        return client.chat(
+            model=self.model,
+            messages=messages,
+            tools=schemas,
+            num_ctx=self.num_ctx,
+            num_predict=self.num_predict,
+        )
+
+
+def _offered(
+    payload: dict[str, Any],
+) -> tuple[tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]:
+    tools_raw = payload.get("tools") or []
+    commands_raw = payload.get("commands") or []
+    return (
+        tuple(t for t in tools_raw if isinstance(t, dict)),
+        tuple(c for c in commands_raw if isinstance(c, dict)),
+    )
+
+
+def _interpret(
+    result: ChatResult, commands: tuple[dict[str, Any], ...]
+) -> tuple[dict[str, Any], str | None]:
+    """`(reply, error)`. `error` is set when the reply must not reach body
+    as it stands (D5); `reply` is then `{"kind": "invalid"}`, or the
+    checked command."""
+    if len(result.tool_calls) > 1:
+        return {"kind": "invalid"}, "call exactly one tool at a time"
+    if result.tool_calls:
+        call = result.tool_calls[0]
+        if not call.name.startswith(COMMAND_TOOL_PREFIX):
             return {
                 "kind": "tool_call",
                 "tool": call.name,
                 "args": dict(call.arguments),
-            }
-
-        parsed = parse_final_text(result.content)
-        final_dict = final_to_dict(parsed)
-        if final_dict is None:
-            return {"kind": "ask"}
-        error = (
-            command_error(final_dict, commands)
-            if final_dict.get("kind") == "command"
-            else None
-        )
-        if error is None:
-            return final_dict
-        # One correction round (plan D5): the model sees why, and replies
-        # again. Whatever comes back goes to body, which re-validates.
-        try:
-            retry = self.ollama_client.chat(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_message},
-                    {"role": "assistant", "content": result.content},
-                    {
-                        "role": "user",
-                        "content": f"That command is not valid: {error}. "
-                        "Reply again with exactly one line.",
-                    },
-                ],
-                tools=native_tool_schemas,
-                num_ctx=self.num_ctx,
-                num_predict=self.num_predict,
-            )
-        except OllamaRequestError:
-            return {"kind": "unable", "reason": "NO_BRAIN"}
-        if retry.tool_calls:
-            return {"kind": "ask"}
-        retried = final_to_dict(parse_final_text(retry.content))
-        return retried if retried is not None else {"kind": "ask"}
+            }, None
+        command = _command_from_call(call.name, call.arguments)
+        return command, command_error(command, commands)
+    final = final_to_dict(parse_final_text(result.content))
+    if final is None:
+        return {"kind": "ask"}, None
+    if final.get("kind") == "command":
+        return {"kind": "invalid"}, "call the cmd_ tool instead of writing the command"
+    return final, None

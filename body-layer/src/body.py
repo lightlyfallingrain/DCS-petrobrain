@@ -164,6 +164,7 @@ from belief.audio_client import AudioAdapterClient, AudioAdapterError
 from belief.boresight import BORESIGHT_AZ_HALF_DEG
 from belief.brain_client import BrainLayerClient
 from belief.briefing import (
+    MI_BUSY_PHASES,
     BriefingState,
     MissionReading,
     advance_briefing_state,
@@ -638,6 +639,9 @@ class ConsolePerceptionRunner:
     #: purpose: deciding whether an in-flight MI run under the old key
     #: needs cancelling.
     briefing_state: BriefingState = field(default_factory=BriefingState)
+    #: A take-off happened this mission and the brain's warm-up has not been
+    #: asked for yet (`_warm_brain_when_due`). Resets with the mission.
+    brain_warm_pending: bool = False
     #: The per-mission reading this briefing state has loaded so far --
     #: route-only once a cold/hot/air classification lands, replaced by
     #: the richer full reading once a cold start's MI run completes.
@@ -1088,8 +1092,8 @@ class ConsolePerceptionRunner:
         their own `reset_for_new_mission()` must already have run before
         this call, via `_reset_mission_state`'s explicit ordering).
         Everything else (`last_t_sim`, `last_ownship_state`, `enrichment`,
-        `mission_phase_tracker`, `briefing_state`, `mission_reading`,
-        `scan_plan`, `optic_state`, `attack_run_state`,
+        `mission_phase_tracker`, `briefing_state`, `brain_warm_pending`,
+        `mission_reading`, `scan_plan`, `optic_state`, `attack_run_state`,
         `atgm_run_state`,
         `guidance_unit_state`, `effector_state`, `watch_args_last_sent_sim`,
         `watched_args_unavailable_warned`, `watch_args_unconfirmed_warned`,
@@ -6223,15 +6227,24 @@ def _parse_alternatives(raw: object) -> tuple[voice_clarify.Alternative, ...]:
     return tuple(found)
 
 
-def _warm_brain_on_takeoff(crew_console: CrewConsole) -> None:
-    """Load the brain's pick model at take-off, not before -- on the ground
-    the larger mission-interpreter model may need the memory (user: *"Load
-    small model on take off. MI is not needed after that. For air-start
-    missions, no special rules."*). An air start never reaches here (the
-    take-off edge is suppressed for it). Only the HTTP client has a model
-    behind it; the stand-ins have nothing to load."""
+def _warm_brain_when_due(
+    runner: ConsolePerceptionRunner, crew_console: CrewConsole
+) -> None:
+    """Warm the brain's shared Qwen once a take-off has happened **and** the
+    mission interpreter is done with its own model
+    (`plans/brain-tool-calls/plan.md` D7, U7): whichever comes second
+    triggers it. User: *"Load small model on take off. MI is not needed
+    after that. For air-start missions, no special rules."* -- an air start
+    never sets the pending flag (its take-off edge is suppressed). Only
+    the HTTP client has a model behind it; the stand-ins have nothing to
+    load."""
+    if not runner.brain_warm_pending:
+        return
+    if runner.briefing_state.phase in MI_BUSY_PHASES:
+        return
+    runner.brain_warm_pending = False
     if isinstance(crew_console.brain_client, BrainLayerClient):
-        crew_console.brain_client.warm_up()
+        crew_console.brain_client.warm_up(crew_console.brain_warm_up_payload())
 
 
 def _parse_pick_candidates(raw: object) -> tuple[template_pick.PickCandidate, ...]:
@@ -7626,7 +7639,7 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.TAKEOFF,
                                 runner.last_t_sim,
                             )
-                            _warm_brain_on_takeoff(crew_console)
+                            runner.brain_warm_pending = True
                         # The per-poll briefing advance, run every poll
                         # regardless of whether this poll's own
                         # mission-start resolution/takeoff branches above
@@ -7650,6 +7663,7 @@ def _run_crew_text_poll_loop(
                                 and not crew_console.on_ground
                             ),
                         )
+                        _warm_brain_when_due(runner, crew_console)
                         # Seat-change triggers (user's rule). Same
                         # suppression as `TAKEOFF`: while a mission
                         # (re)start resolves, the AI-wheel feed may still

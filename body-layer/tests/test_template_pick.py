@@ -412,7 +412,8 @@ class TestBrainClient:
         client._post = lambda path, data: posted.append((path, data))  # type: ignore[method-assign]
         client._worker = threading.current_thread()
         client.handle(self._pick_payload())
-        client.warm_up()
+        client.warm_up({"tools": [], "commands": [{"rule": "report_all"}]})
         client._drain_pending_loop()
         assert [path for path, _ in posted] == ["/warm_up", "/escalate"]
+        assert posted[0][1] == {"tools": [], "commands": [{"rule": "report_all"}]}
         assert posted[1][1]["utterance_id"] == "P1"

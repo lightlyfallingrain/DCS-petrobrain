@@ -1,9 +1,9 @@
 # BR-2 — Native Lua command tools and crew answers
 
 - [ ] **BR-2 — Stage 1 open.** #status/open
-  The query loop is merged. Native command tools and shared Qwen residency are pending.
-  Warm Qwen at take-off once Mission Interpreter has finished its Inkling briefing work.
-  See [the active plan](../../plans/brain-tool-calls/plan.md) for U5–U7, ordering and verification.
+  Stage 1 built on `feature/br2-lua-free-text` (self-review): native `cmd_<rule>` tools, one shared Qwen
+  residency, warm-up after take-off once Mission Interpreter is done. Bench 60/60, median 0.48 s.
+  Stages 2–3 open. See [the active plan](../../plans/brain-tool-calls/plan.md).
 
   ## Original investigation
 

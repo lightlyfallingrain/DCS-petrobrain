@@ -72,7 +72,8 @@ DEFAULT_PORT = 7796
 _ESCALATE_PATH = "/escalate"
 _REPLIES_POLL_PATH = "/replies/poll"
 _HEALTH_PATH = "/health"
-#: Body-layer asks for the pick model to be loaded at take-off.
+#: Body-layer asks for the shared model to be warmed once airborne and the
+#: mission interpreter is done (`plans/brain-tool-calls/plan.md` D7).
 _WARM_UP_PATH = "/warm_up"
 
 #: Bounds one `Decider.decide()` call (module docstring's "`Decider.decide()`
@@ -145,14 +146,16 @@ def _make_handler(
     decide_timeout_s: float,
     picker: Decider,
     pick_slot: JobSlot,
-    warm_up: Callable[[], None] | None = None,
+    warm_up: Callable[[dict[str, Any]], None] | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     # At most one warm-up runs at a time; a request during one is a no-op.
     warming = threading.Lock()
 
-    def _run_warm_up(run: Callable[[], None]) -> None:
+    def _run_warm_up(
+        run: Callable[[dict[str, Any]], None], payload: dict[str, Any]
+    ) -> None:
         try:
-            run()
+            run(payload)
         except Exception:  # a warm-up must never end in a noisy thread death
             logger.warning("warm-up failed", exc_info=True)
         finally:
@@ -214,15 +217,22 @@ def _make_handler(
             return self.rfile.read(length) if length > 0 else b""
 
         def _handle_warm_up(self) -> None:
-            """Load the pick model in the background and answer 202 at
-            once. The body is ignored (but read, bounded, so the connection
-            stays clean). No warm-up configured (stub picker) or one
-            already running: still 202, nothing started."""
-            if self._read_body() is None:
+            """Warm the shared model in the background and answer 202 at
+            once. The body is the turn's `tools`/`commands` (anything
+            else, or none, warms with what is there); the warm-up's reply
+            never reaches the reply queue. No warm-up configured (stub) or
+            one already running: still 202, nothing started."""
+            raw_body = self._read_body()
+            if raw_body is None:
                 return
+            try:
+                data = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                data = {}
+            payload = data if isinstance(data, dict) else {}
             if warm_up is not None and warming.acquire(blocking=False):
                 threading.Thread(
-                    target=_run_warm_up, args=(warm_up,), daemon=True
+                    target=_run_warm_up, args=(warm_up, payload), daemon=True
                 ).start()
             self._respond_json(202, {"ok": True})
 
@@ -300,7 +310,7 @@ class BrainLayerServer:
         reply_queue: ReplyQueue | None = None,
         decide_timeout_s: float = DEFAULT_DECIDE_TIMEOUT_S,
         picker: Decider | None = None,
-        warm_up: Callable[[], None] | None = None,
+        warm_up: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self._decider = decider
         self._warm_up = warm_up

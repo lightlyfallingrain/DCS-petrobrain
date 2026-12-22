@@ -16,12 +16,13 @@ source ./petrobrain.env
 #
 # `__main__.py`'s own `--decider` default is still `stub` (Stage 2,
 # `plans/brain-layer/plan.md`) precisely so this script's meaning does not
-# change silently underneath it -- pass `--decider ollama` (via $@ below) to
-# run the real model instead, e.g.:
-#   ./run-brain.sh --decider ollama
+# change silently underneath it. This script runs `tool_loop`: body-layer
+# sends only addressed ("Petrovich, ...") turns, and only `tool_loop` answers
+# them (plans/brain-tool-calls/plan.md). Override via $@, e.g.:
+#   ./run-brain.sh --decider stub
 pushd ../brain-layer/ && PYTHONPATH=src .venv/bin/python -m brain_layer \
     --stub-delay-s 0 \
-    --decider ollama \
+    --decider tool_loop \
     --host 0.0.0.0 \
     $@
 popd

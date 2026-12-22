@@ -1,4 +1,5 @@
-"""Measure Stage 1 direct command selection with the shipped Lua catalogue and tools."""
+"""Measure Stage 1 native command tools (`ToolLoopDecider`, D1 incl. its D5
+correction round) with the shipped Lua catalogue and query tools."""
 
 import json
 import os
