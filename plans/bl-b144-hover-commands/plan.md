@@ -100,3 +100,18 @@ hold:         spot = position when ground speed first < rest band after "hold"; 
 - Spot hold vs drift hold fighting: spot hold feeds the drift goal, never a second sideways loop.
 - Look-ahead terrain grid points along the nose; a sideways or backward slide at 2.8 m/s relies on the
   height hold over the ground beneath (alignment, "Look-ahead direction").
+
+## Self-review (2026-12-22)
+
+Revision: `feature/bl-b144-hover-commands` after `fcae05b1`, plus the Stage 4 fixes.
+
+| Finding | Fix |
+|---|---|
+| A move up/down never updated `desired.alt_m`: after "hold" or a park, status, "climb …" and the park carry used the old height | the height plan is written back to `desired` every step while a move runs, and at the law's own end; stamps taken as applied (`test_a_move_up_or_down_carries_its_height_plan_into_the_desired_state`) |
+| A slide without `hover_kmh`, or up/down without `hover_mps`, was accepted and flew nothing | refused `bounds` in `validate_flight_fields` |
+
+Checked: no new Lua globals (bytecode diff, three law/channel files); closed vocabularies and bounds
+on the API, in Lua and on the rule actions; the per-step write-back is one table write.
+
+Checks: aircraft-layer `--verify` and full suite; body-layer `--verify` and full suite;
+`tools/check_rules.py`. Command map unchanged (no new words).

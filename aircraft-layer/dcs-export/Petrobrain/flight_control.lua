@@ -2737,16 +2737,20 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
             release_take(fc_law.handback_reason)
             return
         end
-        -- A hover goal the law ended itself (the move down's stop, or the
-        -- speed-up for control): the desired state says so in the same
-        -- frame, with the height goal the law now holds, its stamp taken
-        -- as applied.
-        if fc_law.hover_end ~= nil and flight_desired ~= nil then
+        -- A move up or down moves the height plan: the desired state
+        -- follows it every step (the status, a later "climb ..." step and a
+        -- park carry the height actually planned), and a hover goal the
+        -- law ended itself (the move down's stop, the speed-up for
+        -- control) ends there too. The stamps written are taken as
+        -- applied.
+        if (fc_law.hover_v ~= nil or fc_law.hover_end ~= nil) and flight_desired ~= nil then
             local cause = fc_law.hover_end
-            local next_law = {}
-            for k, v in pairs(fc_law) do next_law[k] = v end
-            next_law.hover_end = nil
-            fc_law = next_law
+            if cause ~= nil then
+                local next_law = {}
+                for k, v in pairs(fc_law) do next_law[k] = v end
+                next_law.hover_end = nil
+                fc_law = next_law
+            end
             safe_call(function()
                 flight_desired.write_internal({
                     hover_end = cause,

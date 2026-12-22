@@ -631,6 +631,12 @@ local function validate_flight_fields(data)
             return false
         end
     end
+    -- A slide carries its speed, a move up or down its rate.
+    if (hover_h ~= nil and hover_h ~= "hold" and extract_json_number_field(data, "hover_kmh") == nil)
+        or (hover_v ~= nil and extract_json_number_field(data, "hover_mps") == nil)
+    then
+        return false
+    end
     local ias_kmh = extract_json_number_field(data, "ias_kmh")
     if ias_kmh ~= nil and (ias_kmh < 0.0 or ias_kmh > 2000000.0) then
         return false

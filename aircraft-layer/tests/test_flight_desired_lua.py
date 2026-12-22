@@ -877,13 +877,17 @@ flight_desired.handle_flight_command(
     '{"epoch":5,"seq":2,"until":10.0,"kind":"set","hover_h":"sideways"}', 0.3)
 flight_desired.handle_flight_command(
     '{"epoch":5,"seq":3,"until":10.0,"kind":"set","hover_v":"up","hover_mps":50}', 0.3)
+flight_desired.handle_flight_command(
+    '{"epoch":5,"seq":4,"until":10.0,"kind":"set","hover_h":"left"}', 0.3)
 flight_desired.push_flight_desired_state(0.3)
 print(sent_lines[#sent_lines])
 """
         lines = _run(driver)
         acks = _field(lines[0], "fd_acks") or ""
         assert "1:r:wrong_mode" in acks, acks
-        assert "2:r:bounds" in acks and "3:r:bounds" in acks, acks
+        assert "2:r:bounds" in acks and "3:r:bounds" in acks and "4:r:bounds" in acks, (
+            acks
+        )
         assert _field(lines[0], "fd_hover_h") is None
 
     def test_a_mode_change_ends_a_move_and_the_law_s_own_end_is_counted(self) -> None:
