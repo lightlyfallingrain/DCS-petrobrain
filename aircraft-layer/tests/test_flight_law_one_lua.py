@@ -22,12 +22,12 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import pytest
+
 #: A test below extracts `step_hover_ped_limit` (a module-private local,
 #: no `M.*` entry) verbatim, the same technique as `test_flight_control_
 #: lua.py`'s own `_extract_lua_function` -- reused rather than duplicated.
 from test_flight_control_lua import _extract_lua_function
-
-import pytest
 
 _TESTS_DIR = Path(__file__).resolve().parent
 _PETROBRAIN_DIR = _TESTS_DIR.parent / "dcs-export" / "Petrobrain"
@@ -8760,7 +8760,7 @@ M = L
 local ms = 0.0
 local function call(dt, ped_left)
     local nx = {{ ped_left = ped_left, ped_margin_s = ms, alt_goal_m = 80.0 }}
-    step_hover_ped_limit(nx, {{}}, dt, LIMITS, P)
+    step_hover_ped_limit(nx, {{ w = 0.0 }}, dt, LIMITS, P)
     print(show(nx.ped_margin_s), tostring(nx.ped_margin_blocked))
     ms = nx.ped_margin_s
 end
@@ -8866,6 +8866,9 @@ hv("s48", hov({}, { stop = 0.48 }), vmove(2.0, nil), 15.0, 0.0)
     )
     for case in cases.values():
         assert case["v_on"] == "true" and case["end"] == "nil", case
+    # A slow climb holds the pedal at its margin too: a second "move up" is not refused then.
+    assert cases["s53"]["margin_blocked"] == cases["s51"]["margin_blocked"] == "false"
+    assert cases["s50"]["margin_blocked"] == cases["s48"]["margin_blocked"] == "true"
     assert _f(cases["s53"], "notice_n") == 0.0 and _f(cases["s53"], "w_end") > 0.8
     assert _f(cases["s51"], "notice_n") == 0.0 and _f(cases["s51"], "w_end") > 0.2
     assert _f(cases["s50"], "notice_n") == 1.0 and abs(_f(cases["s50"], "w_end")) < 0.3
@@ -8876,7 +8879,9 @@ def test_hv_a_blocked_move_up_climbs_again_by_itself_once_the_pedal_frees_up() -
     """The same "move up" at the 0.48 stop (genuinely blocked, told once), the pedal freeing
     up to the unlimited stop at 8 s: he climbs again by himself, with no second notice."""
     out = _run(
-        _S7 + _HV + """
+        _S7
+        + _HV
+        + """
 local freed = false
 local r = T.run_case(L, S, P, hov({}, { stop = 0.48 }), vmove(2.0, nil), 20.0,
     function(p, st, cmd)
@@ -8892,12 +8897,14 @@ print(show(r.state.ped_notice_n or 0), tostring(r.state.hover_v ~= nil), show(r.
 
 
 def test_hv_move_down_stops_within_half_a_metre_of_15_from_several_heights() -> None:
-    """"Move down" with the 15 m stop, from several start heights: the end always lands at the
+    """ "Move down" with the 15 m stop, from several start heights: the end always lands at the
     height actually reached, not only an exact or lesser read -- within `hover_down_arrival_
     tol_m` of 15 m (0.3 m) by design, checked here against a wider 0.5 m so the plant's own
     settling cannot be mistaken for a miss."""
     out = _run(
-        _S7 + _HV + """
+        _S7
+        + _HV
+        + """
 for _, h in ipairs({ 20.0, 40.0, 80.0, 150.0 }) do
     local end_agl = nil
     local r = T.run_case(L, S, P, hov({ h_m = h }), vmove(-2.0, 15.0), 100.0,
@@ -8921,7 +8928,9 @@ def test_hv_repeated_move_down_bypasses_the_stop_once_from_the_start_until_well_
     already committed to it or settled at or past it, it is bypassed outright every time --
     his own call to go on down, not a stop re-armed at every repeat."""
     out = _run(
-        _S7 + _HV + """
+        _S7
+        + _HV
+        + """
 local DOWN = { hover_v_set = true, hover_v = "down", hover_mps = 2.0, hover_stop_m = 15.0 }
 local repeat_times, idx = { 5.0, 25.0, 35.0 }, 1
 local r = T.run_case(L, S, P, hov({ h_m = 60.0 }), vmove(-2.0, 15.0), 45.0,
@@ -8945,11 +8954,13 @@ print("final", tostring(r.state.hover_v ~= nil))
 def test_speed_during_a_descent_below_15_m_ends_the_move_only_above_the_hover_boundary(
     kmh: float, stands: bool
 ) -> None:
-    """"Speed 20" and "speed 60" said mid-flight, below the 15 m stop, through the real
+    """ "Speed 20" and "speed 60" said mid-flight, below the 15 m stop, through the real
     `law_apply_goal`: at or below the hover boundary (25 km/h) the move stands; above it, the
     same "speed ends a move" rule as at any other height ends it."""
     out = _run(
-        _S7 + _HV + f"""
+        _S7
+        + _HV
+        + f"""
 local applied = false
 local r = T.run_case(L, S, P, hov({{ h_m = 30.0 }}), vmove(-2.0, nil), 20.0,
     function(p, st, cmd)
@@ -8975,7 +8986,9 @@ def test_baro_move_up_hold_speed_120_stays_barometric_at_the_height_reached() ->
     the later speed -- not itself above the hover boundary, the move already ended -- leaves
     that reference untouched."""
     out = _run(
-        _S7 + _HV + """
+        _S7
+        + _HV
+        + """
 local up_sent, held = false, false
 local r = T.run_case(L, S, P, hov({}), function(st, p)
     st.alt_goal_m, st.alt_goal_ref = 500.0, "baro"
@@ -9016,7 +9029,9 @@ def test_hv_a_descent_to_0_with_pedal_in_hand_eases_out_with_no_d14_8_and_a_prom
     (D14-8) fires, the sink under 1 m/s once near the ground, the height goal never reads
     under 0, and a "move up" said from there is accepted at once, at the full rate."""
     out = _run(
-        _S7 + _HV + """
+        _S7
+        + _HV
+        + """
 local pedal_fired, min_goal, max_sink = false, math.huge, 0.0
 local reached_ground, up_sent = false, false
 local up_rate_after
@@ -9048,7 +9063,9 @@ def test_hv_a_real_pedal_out_at_1_to_5_m_still_fires_d14_8() -> None:
     speed-up for control (D14-8, `hover_end` "pedal"), within that band -- unaffected by the
     "cannot climb" notice mechanism, which only ever touches a move up, never a hold."""
     out = _run(
-        _S7 + _HV + """
+        _S7
+        + _HV
+        + """
 for _, h in ipairs({ 3.0, 5.0 }) do
     local fired_agl = nil
     local r = T.run_case(L, S, P, hov({ h_m = h }, { stop = 0.40 }),

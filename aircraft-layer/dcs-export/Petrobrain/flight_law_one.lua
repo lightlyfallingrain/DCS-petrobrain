@@ -2809,11 +2809,11 @@ end
 --
 -- `ped_margin_blocked`: the pedal itself is already pinned at or under
 -- `pedal_ceiling_margin`, for a moment (`yaw_out_fast_s`, D14-8's own "not a
--- flicker" debounce) -- true whether or not a move is running, and whether
--- or not he is climbing, so it is honest evidence even from a level hover
--- (where `lim_reason`/`up_rate`/vertical speed say nothing at all about
--- what a climb would do). `param.pedal_margin_blocked()` reads this for the
--- rule's own synchronous refusal before a "move up" is even sent.
+-- flicker" debounce) while he is not climbing. A pedal-limited climb holds
+-- the pedal at that same margin while it still climbs, so a climb past
+-- `pedal_block_climb_mps`, or a move up not yet found stuck (its first
+-- seconds), never reads blocked. `param.pedal_margin_blocked()` reads this
+-- for the rule's own synchronous refusal before a "move up" is even sent.
 --
 -- `ped_notice_n`: a move up already running genuinely cannot climb --
 -- `lim_reason == "ped"` (the pedal line is binding the collective's own
@@ -2830,13 +2830,15 @@ end
 -- by itself if the pedal frees up.
 local function step_hover_ped_limit(nx, inp, dt, limits, profile)
     local cfg = profile.one_law
-    local margin = nx.ped_left ~= nil and nx.ped_left <= profile.pedal_ceiling_margin
+    local climbing_up = type(nx.hover_v) == "table" and finite(nx.hover_v.rate) and nx.hover_v.rate > 0.0
+    local no_climb = finite(inp.w) and inp.w <= cfg.pedal_block_climb_mps
+
+    local margin = no_climb and nx.ped_left ~= nil and nx.ped_left <= profile.pedal_ceiling_margin
+        and not (climbing_up and nx.hover_v.notified ~= true)
     nx.ped_margin_s = margin and ((nx.ped_margin_s or 0.0) + dt) or 0.0
     nx.ped_margin_blocked = nx.ped_margin_s >= cfg.yaw_out_fast_s
 
-    local climbing_up = type(nx.hover_v) == "table" and finite(nx.hover_v.rate) and nx.hover_v.rate > 0.0
-    local stuck = climbing_up and nx.lim_reason == "ped" and finite(inp.w)
-        and inp.w <= cfg.pedal_block_climb_mps
+    local stuck = climbing_up and no_climb and nx.lim_reason == "ped"
     nx.ped_block_s = stuck and ((nx.ped_block_s or 0.0) + dt) or 0.0
     if climbing_up and nx.ped_block_s >= cfg.pedal_block_s and nx.hover_v.notified ~= true then
         nx.hover_v = { rate = nx.hover_v.rate, stop_m = nx.hover_v.stop_m, notified = true }

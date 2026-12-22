@@ -43,7 +43,12 @@ the staleness floor for the `flight` channel.
 the trigger for body-layer's "Unable to maintain hover. Speed six zero."
 line (`belief/flight_authority.py`'s `decide_pedal_binding_speech`).
 `None` whenever there is no active law (`fc_law == nil`), same posture as
-`fc_in_band_altitude`."""
+`fc_in_band_altitude`.
+
+**`fc_ped_margin_blocked`** (the right pedal at its margin while he is not
+climbing) and **`fc_ped_notice_n`** (how many moves up were told they cannot
+climb on it) drive body-layer's "Unable, no right pedal."; `None` with no
+active law, the count 0 from the first frame of one."""
 
 from __future__ import annotations
 
@@ -94,6 +99,8 @@ class FlightControlState:
     est_lambda: float | None
     reset_epoch: int | None = None
     pedal_binding: bool | None = None
+    ped_margin_blocked: bool | None = None
+    ped_notice_n: int | None = None
 
     @staticmethod
     def from_dict(
@@ -210,6 +217,8 @@ class FlightControlState:
             est_lambda=_optional_number("fc_est_lambda"),
             reset_epoch=_optional_int("fc_reset_epoch"),
             pedal_binding=_optional_bool("fc_pedal_binding"),
+            ped_margin_blocked=_optional_bool("fc_ped_margin_blocked"),
+            ped_notice_n=_optional_int("fc_ped_notice_n"),
         )
 
     @staticmethod
@@ -263,4 +272,6 @@ class FlightControlState:
             "fc_est_ball": self.est_ball,
             "fc_est_lambda": self.est_lambda,
             "fc_pedal_binding": self.pedal_binding,
+            "fc_ped_margin_blocked": self.ped_margin_blocked,
+            "fc_ped_notice_n": self.ped_notice_n,
         }

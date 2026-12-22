@@ -352,8 +352,8 @@ class FlightControlState:
     #: rising edge for the "Unable to maintain hover." line.
     pedal_binding: bool | None = None
     #: Mirrors `Export.lua`'s `fc_ped_margin_blocked`: whether the right
-    #: pedal has been pinned at or under its margin for a moment,
-    #: climbing or not. `rules.actions._param_pedal_margin_blocked`
+    #: pedal has been pinned at or under its margin for a moment
+    #: while he is not climbing. `rules.actions._param_pedal_margin_blocked`
     #: reads this for the rule's own synchronous refusal of "move up".
     ped_margin_blocked: bool | None = None
     #: Mirrors `Export.lua`'s `fc_ped_notice_n`: how many times a move

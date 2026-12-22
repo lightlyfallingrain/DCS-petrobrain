@@ -3353,15 +3353,16 @@ local function push_flight_control_state(t)
         -- without re-reading the trace.
         .. ',"fc_pedal_binding":' .. bool_or_null(fc_law and fc_law.pedal_binding)
         -- Whether the right pedal has been pinned at or under its margin
-        -- for a moment, climbing or not -- the rule's own synchronous
-        -- refusal of "move up" reads this before sending the command at
-        -- all.
+        -- for a moment while he is not climbing -- the rule's own
+        -- synchronous refusal of "move up" reads this before sending the
+        -- command at all.
         .. ',"fc_ped_margin_blocked":' .. bool_or_null(fc_law and fc_law.ped_margin_blocked)
         -- How many times a move up already running has been told it
         -- cannot climb on the right pedal left -- one per accepted "move
         -- up", not one per frame it stays stuck; the trigger edge is the
-        -- count moving.
-        .. ',"fc_ped_notice_n":' .. fmt_int_or_null(fc_law and fc_law.ped_notice_n)
+        -- count moving, so a law that has told none yet reads 0, never
+        -- null: from null the first notice would be no edge.
+        .. ',"fc_ped_notice_n":' .. fmt_int_or_null(fc_law and (fc_law.ped_notice_n or 0))
         .. ',"fc_pedal_ceiling_positive":' .. fmt_num_or_null(fc_pedal_ceiling.positive)
         .. ',"fc_pedal_ceiling_negative":' .. fmt_num_or_null(fc_pedal_ceiling.negative)
         .. '}\n')

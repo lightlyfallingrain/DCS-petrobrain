@@ -1509,10 +1509,9 @@ def _param_hover_end(ctx: ActionContext) -> str | None:
 
 def _param_pedal_margin_blocked(ctx: ActionContext) -> bool:
     """`param.pedal_margin_blocked()`: whether the right pedal has been
-    pinned at or under its margin for a moment, climbing or not --
-    Lua's own `fc_ped_margin_blocked`. Read before sending "move up" at
-    all, so this says nothing about whether a climb already running
-    could succeed, only that the pedal has no room to spare right now.
+    pinned at or under its margin for a moment while he is not climbing
+    -- Lua's own `fc_ped_margin_blocked`. Read before sending "move up"
+    at all; a slow pedal-limited climb never reads blocked.
     `False` before the first reading: no refusal without evidence."""
     return ctx.console.flight_control_state.ped_margin_blocked is True
 

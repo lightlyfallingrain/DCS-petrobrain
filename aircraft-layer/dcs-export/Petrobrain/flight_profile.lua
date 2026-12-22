@@ -964,8 +964,8 @@ M.PROFILES["Mi-24P"] = {
         hover_vmove_max_mps = 3.0,
         -- A fresh "move down" said once the automatic stop has begun, or
         -- within this many metres of it, bypasses the stop outright (his
-        -- own call to go on past it) rather than re-arming it. First cut,
-        -- the user's own "about 2 m". Range 1 to 5.
+        -- own call to go on past it) rather than re-arming it. First cut.
+        -- Range 1 to 5.
         hover_down_bypass_margin_m = 2.0,
         -- The move-down stop ends once the height plan reads at or within
         -- this many metres of the commanded stop, not only at or under it

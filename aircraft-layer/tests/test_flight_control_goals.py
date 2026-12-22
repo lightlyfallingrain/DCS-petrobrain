@@ -397,7 +397,9 @@ print(down(new_state(0.0, 20.0)).hover_v.stop_m)
         assert lines[2] == "nil"
         assert lines[3] == "15"
 
-    def test_hold_and_a_resulting_speed_revert_to_the_prior_baro_reference(self) -> None:
+    def test_hold_and_a_resulting_speed_revert_to_the_prior_baro_reference(
+        self,
+    ) -> None:
         """A move up/down started under a barometric height goal comes back to it, at the
         height actually reached, once "hold" or a resulting speed above the hover boundary
         ends it -- above the 50 m floor; under it, AGL stands (no unwanted jump back up from

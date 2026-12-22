@@ -306,10 +306,9 @@ local function hover_vertical(direction, mode2, readback)
       return
     end
     -- Refused at once, no move started, when the right pedal has
-    -- already been at its limit for a moment -- honest only about the
-    -- pedal having no room to spare right now, not about whether a
-    -- climb already running could succeed (that is the "hover-ped-
-    -- notice" trigger below).
+    -- already been at its limit for a moment and he is not climbing. A
+    -- move up already running and stuck is the "hover-ped-notice"
+    -- trigger below.
     if direction == "up" and param.pedal_margin_blocked() then
       say("Unable, no right pedal.")
       return

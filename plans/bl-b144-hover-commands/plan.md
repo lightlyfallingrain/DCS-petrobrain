@@ -120,8 +120,8 @@ Checks: aircraft-layer `--verify` and full suite; body-layer `--verify` and full
 
 ## BL-B180 — Gaps closed
 
-`body-layer/ROADMAP/BL-B180.md` filed six gaps after this feature merged; not closing it (left to
-the owner), this records the resulting behaviour.
+`body-layer/ROADMAP/BL-B180.md` filed six gaps after this feature merged;
+the resulting behaviour:
 
 By gap: (1) stop ends only on arrival within `hover_down_arrival_tol_m` (0.3 m); a repeat "move
 down" bypasses it once committed or within `hover_down_bypass_margin_m` (2 m). (2) speed above
@@ -132,8 +132,7 @@ unstopped sink eases toward bare ground, `alt_goal_m` never under 0.
 
 **Gap 3 reworked.** The pedal binding a move's rate to 0 is not "cannot climb" — any sustained
 pedal-limited climb saturates `up_rate`, climbing or not. Two readings now, neither ending a
-move: `ped_margin_blocked` (pedal pinned at its margin for a moment, honest even from level
-hover) backs the synchronous refusal of "move up"; a running move genuinely not climbing
+move: `ped_margin_blocked` (pedal pinned at its margin for a moment while not climbing) backs the synchronous refusal of "move up"; a running move genuinely not climbing
 (`lim_reason == "ped"`, vertical speed at or under 0.1 m/s for 3 s) counts `ped_notice_n` up once
 per accepted move, through trigger `hover-ped-notice` — never ending it; climbs again by itself
 once pedal frees up.
@@ -147,9 +146,10 @@ pedal returning mid-move (climbs again, no second notice); repeated "move down" 
 descent to 0 with pedal in hand (no D14-8, sink under 1 m/s at ground, goal never under 0); a
 pedal-out at 1–5 m (D14-8 still fires).
 
-Checks: aircraft-layer full suite 2143 passed/6 skipped/16 xfailed/8 failed (the 7 known-stale
-digest tests plus `test_close_during_a_blocked_accept_ends_the_loop_cleanly`, as on baseline
-`e36692c2`; all 7 digests byte-for-byte identical against it). Body-layer 4732 passed/4 xfailed.
-`check_rules.py`, mypy clean both. Command-map stale, no word changed.
+Both readings pass through `schema/flight_control.py`; the count is 0,
+never null, from a take on (`test_the_no_right_pedal_readings_reach_the_api`).
 
-No deferred requirement; no open limitation beyond the restamp.
+Checks: body-layer 4732 passed/4 xfailed; aircraft-layer 2143 passed/6 skipped/16 xfailed/9 failed:
+the 7 digest tests (digests as before BL-B180), `test_close_during_a_blocked_accept_ends_the_loop_cleanly`
+(fails before it too), and one accept test failing only under parallel load. ruff, mypy,
+`check_rules.py` clean. Command map: restamp only.
