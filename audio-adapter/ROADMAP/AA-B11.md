@@ -22,8 +22,8 @@ learning from one speaker's list.
 | Said | Whisper heard | Verdict |
 |---|---|---|
 | scan west | "Scan vest" (now acts as scan east) | must match west |
-| speed two two zero | "speed two two show" | ~220: "show" is near "zero" in a number |
-| scan bearing two seven zero | "scan bearing through seven zero" | "through" ≈ "two" in a number |
+| speed two two zero | "speed two two show" | say again speed: "show" is as near "four" as "zero" (user 2026-12-22; first ruled ~220) |
+| scan bearing two seven zero | "scan bearing through seven zero" | say again: "through" sounds nearest "three", 370° is no bearing (user 2026-12-22; first ruled "two") |
 | disregard | "This record." | phonetically close, should match |
 | scan southeast | "scans out east" | leave |
 | speed max / repeat that / watch nearest | "speed" / "do you read that?" / "What is nearest?" | leave: rare, or "say again"/"follow" are the user's words |
@@ -36,9 +36,11 @@ learning from one speaker's list.
   command position); the best must clear a floor and beat the runner-up, and a tie asks.
 
 **Replaces (debt):** `DIGIT_SOUND_ALIKES` / `_DIGIT_WORD_HOMOPHONES`, `IRSA_SOUND_ALIKES`,
-`_HOUR_SPOKEN`, `_DIGIT_SPOKEN`, `_DIGIT_SPOKEN_KEYS`, `_SOUND_REWRITES`, `_BARE_WORD_ALIASES`,
-`_OCLOCK_VARIANTS`, `_COMPASS_JOINS`, and the partial `sound_key` / `consonant_skeleton`.
-`DESCRIPTOR_SPOKEN_FORMS` (alternative names, not mishearings) stays.
+`IRSA_TWO_WORD_FORMS`, `_HOUR_SPOKEN`, `_DIGIT_SPOKEN`, `_DIGIT_SPOKEN_KEYS`, `_SOUND_REWRITES`,
+and the partial `sound_key` / `consonant_skeleton`. Stay: `DESCRIPTOR_SPOKEN_FORMS` (alternative
+names, not mishearings); `_OCLOCK_VARIANTS` and `_COMPASS_JOINS` (text spellings, not hearing
+errors); `_BARE_WORD_ALIASES` ("alright" → "right": by sound "sight"/"light"/"night" are nearer
+"right" than "alright", so a sound rule would make them act).
 
 **Keep:** the user's near-miss bar. These act: candle task → cancel task, stop what → stop task.
 These do not: trucks two o'clock, be careful, silence is golden. tank/range/change ask: by sound they

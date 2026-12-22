@@ -77,7 +77,7 @@ position ─► candidates (digits in a number slot, letters in a letter slot,
   | `ONE_WORD_PHRASE_FLOOR` (template pick) | 0.7 | "save" 0.67 vs "say again" offered nothing |
   | `DIGIT_SOUND_FLOOR` / margin | 0.8 / 0.1 | digit tests |
   | `IRSA_SOUND_FLOOR` / margin | 0.75 / 0.1 | IRSA tests ("kebec" 0.80) |
-  | `HOUR_GUESS_MARGIN` | 0.1 | 0.02 guessed an hour from "and o clock" |
+  | `HOUR_GUESS_FLOOR` / margin | 0.8 / 0.1 | as a digit: "blorp" 0.61 four was guessed; margin 0.02 guessed from "and o clock" |
 
 - **Spelling folds stay:** `_OCLOCK_VARIANTS` (apostrophe forms) and `_COMPASS_JOINS` ("north
   west") are text spellings the exact steps need, not hearing errors. `_BARE_WORD_ALIASES`
@@ -98,7 +98,13 @@ position ─► candidates (digits in a number slot, letters in a letter slot,
 
 - Ruling table: "Scan vest" → scan west ✓; "This record." → disregard ✓; "speed two two show" →
   "say again speed" ("show" 0.58 zero vs 0.59 four); "scan bearing through seven zero" → say again
-  ("through" is three by sound, 0.83, 370 invalid; never a guessed bearing).
+  ("through" is three by sound, 0.83, 370 invalid; never a guessed bearing). Both kept (U8).
+- "ex ray" read as echo: CMU lacks "xray", and the letter rules said an opening x as z. Fixed by a
+  general rule (opening x before a consonant, or alone, is said "eks"); "ex" alone now asks.
+- The sound step's score passed 1 when stretches credited for every word they span ran both ways
+  (1.19, above the exact hearing); it now divides by the credited words too.
+- The clock-hour guess had no floor: any word became the nearest hour ("blorp" → four o'clock
+  offered to the brain). It now needs the digit floor.
 - "and develop a clock" (the BL-B171 worked case) → "say again clock": "develop" is 0.66 twelve vs
   0.63 seven, inside the hour margin (U7).
 - "mark snail bravo victor two nine" ("set" not heard) is offered, not acted: it acted only because
@@ -113,11 +119,11 @@ position ─► candidates (digits in a number slot, letters in a letter slot,
 137/5 and 215/7; ruling table as tests; full audio-adapter checks; command map unchanged.
 
 **Result (2026-12-22, self-review):** whisper bench, D_tiered, small.en, transcripts identical to
-baseline, re-matched after the final scoring: `bl17-stage3c` 138 ok / 22 miss / 4 WRONG (baseline
-137/22/5), `raw` 218/30/4 (215/30/7); no clip newly WRONG. Gains: "Scan vest" ×2 → scan west,
+baseline, re-matched after the self-review fixes: `bl17-stage3c` 142 ok / 18 miss / 4 WRONG
+(baseline 137/22/5), `raw` 218/30/4 (215/30/7); no clip newly WRONG. Gains: "Scan vest" ×2 → scan west,
 "scanner hit" → scan ahead, "speed" no longer acted as a wrong command; `alt_one_five_zero_3` and
 `hold_alt_*` are the retired "alt" wording. audio-adapter: ruff clean, mypy strict clean on
-`src`/`tools` (tests at baseline 23 pre-existing errors), pytest 1022 passed, 2 skipped.
+`src`/`tools` (tests at baseline 23 pre-existing errors), pytest 1029 passed, 2 skipped.
 
 ## Decisions Requiring User Input
 
@@ -130,3 +136,4 @@ baseline, re-matched after the final scoring: `bl17-stage3c` 138 ok / 22 miss / 
 | U5 | Build so it can become its own module later without much work (other projects). Answered 2026-12-22 |
 | U6 | Near-miss bar: accept the sound verdict. tank/range/change sound nearer target/launch/cancel than scan, so they ask ("say again") instead of scanning; no spelling ratio kept ("range two o'clock" still acts on its exact "two o'clock"). Answered 2026-12-22 |
 | U7 | "and develop a clock" → "say again clock" (sound verdict; earlier twelve o'clock ruling replaced). Answered 2026-12-22 |
+| U8 | "speed two two show" → "say again speed", "scan bearing through seven zero" → "say again" (sound verdict; earlier ~220 / "two" rulings replaced). Answered 2026-12-22 |

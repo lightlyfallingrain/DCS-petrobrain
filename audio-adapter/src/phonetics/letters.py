@@ -171,7 +171,9 @@ def spell(word: str) -> Phonemes:
         elif char == "g" and nxt in _SOFT_NEXT and i > 0:
             out.append("JH")
         elif char == "x" and i == 0:
-            out.append("Z")
+            # "xylophone"; before a consonant or alone it is the letter's
+            # name ("x-ray", "x").
+            out += ["Z"] if nxt in _VOWEL_LETTERS or nxt == "y" else ["EH", "K", "S"]
         elif char == "h" and (i > 0 and letters[i - 1] in _VOWEL_LETTERS):
             pass  # "ah", "oh"
         elif char == "w" and i > 0 and letters[i - 1] in _VOWEL_LETTERS:

@@ -98,6 +98,7 @@ from vocabulary import (
     _CLOCK_WORD_TO_HOUR,
     _NUMBER_WORDS_NOT_DIGITS,
     _WORD_REPAIR_FLOOR,
+    DIGIT_SOUND_FLOOR,
     FILLER_WORDS,
     IDENTIFICATION_NOUNS,
     PHRASES,
@@ -711,8 +712,11 @@ SOUND_PHRASE_FLOOR: Final[float] = 0.6
 #: "scan south" 0.96; "you can" for "full scan" 0.58 does not).
 SOUND_ANCHOR_FLOOR: Final[float] = 0.85
 
-#: A guessed clock hour must lead the next-closest hour's sound similarity
-#: by this much; otherwise "say again clock".
+#: A guessed clock hour must sound at least this much like its name, as a
+#: digit must (unrelated words reach 0.5-0.75 by sound: "blorp" 0.61
+#: four), and lead the next-closest hour by the margin; otherwise "say
+#: again clock".
+HOUR_GUESS_FLOOR: Final[float] = DIGIT_SOUND_FLOOR
 HOUR_GUESS_MARGIN: Final[float] = 0.1
 
 #: Families whose numbers are values read by step 1 (U3): never by sound.
@@ -814,15 +818,19 @@ def _sound_score(
     (`SOUND_ANCHOR_FLOOR`: "scans out" for "scan south") -- what keeps "fly
     heading seven zero" from scoring as a scan and "you can" from "full
     scan" (0.58). A stretch at the anchor floor counts for every word it
-    spans ("this record" is "disregard"). Step 4 (template pick) drops the anchor
+    spans ("this record" is "disregard"); the score divides by every word
+    so credited, so it never passes 1 and an exactly heard phrase ranks
+    first. Step 4 (template pick) drops the anchor
     (`require_anchor=False`): there the score only ranks what the model is
     offered, and the model decides."""
     matcher = difflib.SequenceMatcher(None, list(heard), list(template), autojunk=False)
     score = 0.0
+    credited = 0
     anchored = False
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             score += i2 - i1
+            credited += i2 - i1
             anchored = anchored or any(
                 w != _HOUR and not _is_number(w) for w in heard[i1:i2]
             )
@@ -830,15 +838,17 @@ def _sound_score(
             ratio = LEXICON.similarity(heard[i1:i2], template[j1:j2])
             if ratio >= SOUND_ANCHOR_FLOOR:
                 score += ratio * max(i2 - i1, j2 - j1)
+                credited += max(i2 - i1, j2 - j1)
             elif ratio >= SOUND_CREDIT_FLOOR:
                 score += ratio * (j2 - j1)
+                credited += j2 - j1
             anchored = anchored or (
                 ratio >= SOUND_ANCHOR_FLOOR
                 and any(w != _HOUR and not _is_number(w) for w in template[j1:j2])
             )
     if require_anchor and not anchored:
         return 0.0
-    return score / max(len(heard), len(template))
+    return score / max(len(heard), len(template), credited)
 
 
 def _resolve_hour(word: str | None, hours: Sequence[int]) -> int | None:
@@ -853,7 +863,7 @@ def _resolve_hour(word: str | None, hours: Sequence[int]) -> int | None:
     if digit is not None:
         return int(digit) if int(digit) in hours else None
     names = {_HOUR_NAMES[h]: h for h in hours}
-    picked = LEXICON.pick(word, names, 0.0, HOUR_GUESS_MARGIN)
+    picked = LEXICON.pick(word, names, HOUR_GUESS_FLOOR, HOUR_GUESS_MARGIN)
     return None if picked is None else names[picked[0]]
 
 

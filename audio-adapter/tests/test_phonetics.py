@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from shipped_rules import SHIPPED
 
-from command_matcher import match_transcript
+from command_matcher import _resolve_hour, _sound_score, match_transcript
 from phonetics import (
     CMUDICT_NOTICE,
     Lexicon,
@@ -26,6 +26,7 @@ from phonetics import (
     substitution_cost,
 )
 from pronunciation_vocabulary import expected_words
+from rule_patterns import resolve_irsa
 from speech_lexicon import LEXICON, PRONUNCIATIONS_PATH
 
 _SRC = Path(__file__).resolve().parent.parent / "src"
@@ -57,6 +58,8 @@ class TestLetterRules:
             ("fife", ("F", "AY", "F")),  # silent final e lengthens the vowel
             ("knight", ("N", "AY", "T")),  # silent opening, "igh"
             ("sero", ("S", "EH", "R", "OW")),  # r before a vowel opens a syllable
+            ("xray", ("EH", "K", "S", "R", "EY")),  # x before a consonant: its name
+            ("xenon", ("Z", "EH", "N", "AA", "N")),  # x before a vowel: z
         ],
     )
     def test_spell(self, word: str, phonemes: tuple[str, ...]) -> None:
@@ -100,6 +103,30 @@ class TestLexicon:
         text = PRONUNCIATIONS_PATH.read_text()
         assert CMUDICT_NOTICE in text
         assert "Redistribution and use in source and binary forms" in text
+
+
+@pytest.mark.parametrize("heard", [["x", "ray"], ["ex", "ray"], ["xray"]])
+def test_x_ray_is_the_letter_x(heard: list[str]) -> None:
+    """Whisper's spellings of "x-ray" read as x-ray, never as "echo"."""
+    resolved = resolve_irsa(heard, 0)
+    assert resolved is not None
+    assert resolved[0] == "xray"
+
+
+def test_an_unrelated_word_is_no_clock_hour() -> None:
+    """ "blorp" sounds 0.61 like "four", no nearer than unrelated words
+    sound: the hour is asked for, never guessed; a near miss still reads."""
+    hours = [8, 9, 10, 11, 12, 1, 2, 3, 4]
+    assert _resolve_hour("blorp", hours) is None
+    assert _resolve_hour("elevan", hours) == 11
+
+
+def test_a_garbled_phrase_never_outranks_the_same_phrase_heard_exactly() -> None:
+    """Stretches credited for every word they span (two heard words for
+    one, one for two) never lift the score past an exact hearing."""
+    template = ["disregard", "scan", "north", "west"]
+    garbled = _sound_score(["this", "record", "scan", "northwest"], template)
+    assert garbled < _sound_score(template, template) == 1.0
 
 
 def test_phonetics_imports_only_the_standard_library() -> None:
