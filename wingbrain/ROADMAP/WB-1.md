@@ -6,13 +6,12 @@
   #status/in-progress **2026-12-18 (`[[X-T33]]`): parallel track on Windows, when the user picks it.** Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Prerequisites". An
   investigator task.
 
-  **Flight half: first probe flown 2026-12-22, second probe waiting to be flown; attack half not
-  started.** Findings: `wingbrain/research/2026-12-18-wingman-flight-control.md`. A script can pull
-  a wingman out of the player's own group into a near hover (`Orbit`, `speed=0`). `setSpeed` had no
-  visible effect and `setAltitude` did not reach its target. **Unsettled:** how to return it to
-  formation, and whether it flies a steering waypoint. The second probe
-  (`wingbrain/research/probes/petrobrain-wingman-flight-control-probe-hook.lua`, 5.5 minutes) tests
-  both.
+  **Flight half answered by two probe flights on 2026-12-22; attack half not started.** Findings:
+  `wingbrain/research/2026-12-18-wingman-flight-control.md`. On a wingman in the player's own
+  group, a one-point `Mission` waypoint sets heading, speed and altitude, and it rejoins by itself
+  after arrival. `Orbit` with `speed=0` holds it in a near hover until `resetTask` sends it back.
+  `setSpeed`, `setAltitude` and `popTask` did not do the job. Left for `[[WB-3]]`: steering by
+  repeatedly moving the waypoint, and the effect on the group's route.
 
   **Moved here from `[[X-B41]]` on 2026-11-19**, when wingbrain got its own roadmap. X-B41 asked
   the same question in general terms (*"investigation into how and what we can command DCS AI

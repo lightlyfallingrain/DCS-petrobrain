@@ -4,10 +4,10 @@
 **DCS version:** 2.9.32.30490 (probe flight, 2026-12-22, `dcs.log` header)
 **Theatre:** Syria (probe flight)
 
-### Probe flight results (2026-12-22)
+### Probe flight results (two flights, 2026-12-22)
 
 Air start, Mi-24P with one AI wingman in the player's group. Evidence: `dcs.log` position and
-velocity samples every 3 s. These results take precedence over the documentation findings below.
+velocity samples every 2-3 s. These results take precedence over the documentation findings below.
 
 | Call, on the wingman's unit controller unless noted | Result |
 |---|---|
@@ -16,18 +16,22 @@ velocity samples every 3 s. These results take precedence over the documentation
 | Group controller `setSpeed` +14 m/s | **No visible effect** on the wingman; no sign of a leak into the hand-flown player aircraft |
 | `pushTask` `Orbit`, `speed=0` | **Works.** Left formation at once, under 15 km/h after about 15 s, then held altitude creeping at about 7 km/h: a near hover |
 | `pushTask` `Follow`, own group id, over the hold | **Did not rejoin** in 30 s |
-| `setTask` `Mission`, one point | **Inconclusive.** No response, but the probe commanded the hover's own 2.2 m/s |
-| `Follow` again | **No response** in the 20 s sampled |
+| `popTask` during the hold | **Did not release it.** `hasTask` stayed true and it hovered on for 75 s |
+| `resetTask` during the hold | **Works.** `hasTask` false within 2 s, moving off after about 10 s, up to 244 km/h; back within 230 m from 3 km in 70 s, with the player turning towards it |
+| `setTask` `Mission`, one point 1.5 km away, 55 m/s, +50 m | **Works, from formation.** Turned at once through about 100 deg, on course and at altitude after about 12 s, settled at about 195 km/h after overshooting to 220, passed within 30 m of the point |
+| Arrival at that point | **Rejoins by itself.** `hasTask` turned false on arrival, then it turned and climbed after the player without any further call |
 
+- A waypoint commanded during the first flight's hold drew no response, but at the hover's own
+  2.2 m/s, so changing from a hold straight to a waypoint is untested.
 - `Follow` is not ruled out in general: the target was the wingman's own group and the hold was
   never cancelled.
 - `Controller` methods in this build: `setTask`, `pushTask`, `popTask`, `resetTask`, `hasTask`,
   `setCommand`, `setOption`, `setOnOff`, `setSpeed`, `setAltitude`, `knowTarget`,
   `isTargetDetected`, `getDetectedTargets`. There is no heading setter.
 
-**Open, for the second probe flight:** does `popTask` or `resetTask` restore formation after a
-hold; does the wingman fly a steering waypoint at a normal speed, and what does it do on arrival;
-does `resetTask` restore formation after `setTask`.
+**Not tested:** `resetTask` partway to a waypoint (the wingman had already arrived when the probe
+called it); moving the waypoint repeatedly to steer continuously; the effect on the player's F10
+route, which the log cannot show.
 
 ### Question
 
@@ -157,7 +161,7 @@ how fast it reacts; what it does to the group's (and the player's own) route.
 - **No source anywhere documents what a wingman does by default once a single-point `Mission` task
   (the concept's "dynamic steering waypoint") is exhausted** — orbit in place, continue straight,
   or something else. This is the single biggest unknown for the concept's own sketched mechanism
-  and the second probe tests it.
+  but the probe flight shows it returning to formation.
 
 **Splitting a wingman out of the group (asked by WB-1 as one candidate to rule out)**
 
@@ -184,7 +188,7 @@ how fast it reacts; what it does to the group's (and the player's own) route.
 ### Reproducible Test
 
 `wingbrain/research/probes/petrobrain-wingman-flight-control-probe-hook.lua` is the second-flight
-probe; its header lists the stages. Not yet flown.
+probe; its header lists the stages. Flown 2026-12-22; to repeat it:
 
 1. Copy it to `Saved Games\DCS\Scripts\Hooks\` and start DCS.
 2. Single-player Mi-24P, **air start**, at least 500 m above open terrain, exactly one AI wingman in
@@ -196,11 +200,13 @@ probe; its header lists the stages. Not yet flown.
 ### Possible Approaches
 
 - **Hold:** `Orbit` with `speed=0` on the wingman's unit controller is confirmed for the Mi-24P.
-- **Speed and altitude:** do not build on `setSpeed`/`setAltitude` while the wingman is in
-  formation; carry both in the steering waypoint instead, if the second flight confirms it.
-- **Heading:** a single-point `Mission` waypoint is the only documented route found. `setTask`
-  is documented to clear the task queue, so always follow it with a next task.
-- **Rejoin:** `popTask`, then `resetTask`. WB-3 should not assume a rejoin always succeeds.
+- **Heading, speed and altitude:** a single-point `Mission` waypoint through `setTask` carries all
+  three. Do not build on `setSpeed`/`setAltitude` while the wingman is in formation.
+- **Continuous steering:** replace the point before the wingman reaches it, as the concept
+  sketches. On arrival the task ends and it heads back to formation. Repeated replacement is
+  untested.
+- **Rejoin:** `resetTask` to end a hold; nothing after a completed waypoint. Do not use `popTask`.
+  Each was seen once, so WB-3 should check that the wingman is closing and not assume it.
 
 ### Unresolved
 
