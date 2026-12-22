@@ -75,7 +75,10 @@ FILTER_SLOT_FIELDS: Final[dict[str, tuple[tuple[str, bool], ...]]] = {
         ("band", False),
         ("range_km", False),
     ),
-    "referent_filters": (("descriptor", False), ("clock", False)),
+    # Voice reads descriptor/clock here only to narrow a heard "it/that"
+    # (`s.referent`); without one the handler uses the attack target. The
+    # brain names the contact with `target`, so it gets no fields.
+    "referent_filters": (),
     "identification_filters": (
         ("identification", True),
         ("descriptor", False),

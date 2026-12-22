@@ -23,6 +23,14 @@ validators. Add regression tests with an unrelated active attack target.
 Verify that invalid calls neither mark nor report it, explicit references select
 the requested contact, and bare calls retain their existing behaviour.
 
+**Fixed (self-review).** `referent_filters` offers no fields
+(`brain_commands.FILTER_SLOT_FIELDS`), so both validators reject descriptor and
+clock as unknown parameters. Other filter types resolve them without a referent
+and are unchanged. Tests: `TestBrainCatalogueFromShippedRules.
+test_referent_rules_take_a_target_and_no_filters`; `test_brain_tool_loop.py`
+`test_referent_rule_*` and `test_bare_mark_target_keeps_the_attack_target_meaning`
+(real shipped rules, unrelated attack target). Full body-layer suite: 4,750 passed.
+
 ## Verification
 
 - Full brain-layer suite passed all 145 tests and exited successfully.

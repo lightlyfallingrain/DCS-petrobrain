@@ -9413,6 +9413,14 @@ class TestBrainCatalogueFromShippedRules:
         assert "fly_to_waypoint" not in console.brain_catalogue.commands
         assert "i_have_controls" not in console.brain_catalogue.commands
 
+    def test_referent_rules_take_a_target_and_no_filters(self) -> None:
+        """Their handlers read descriptor/clock only beside a referent, so a
+        bare filter would fall through to the attack target (review P1)."""
+        commands = self._console().brain_catalogue.commands
+        for rule_id in ("mark_target", "where_is_it"):
+            assert commands[rule_id].params == (), rule_id
+            assert commands[rule_id].takes_target, rule_id
+
     def test_parameters_follow_the_rule_patterns(self) -> None:
         commands = self._console().brain_catalogue.commands
         scan_waypoint = {p.name: p for p in commands["scan_waypoint"].params}

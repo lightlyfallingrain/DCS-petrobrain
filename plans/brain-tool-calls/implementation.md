@@ -8,6 +8,7 @@
 | U5 | Built (self-review) | `decider.ToolLoopDecider`, `tool_loop_prompts.native_tools` |
 | U6 | Built (self-review) | `ollama_client.SHARED_*`, `--num-ctx` |
 | U7 | Built (self-review) | `body._warm_brain_when_due`, `ToolLoopDecider.warm_up` |
+| U8 | Open, awaiting user; air start keeps no warm-up until answered | `test_brain_pick_model_warms_on_takeoff_not_on_an_air_start` |
 
 ## Stages (this plan)
 

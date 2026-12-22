@@ -29,7 +29,7 @@ from belief.tool_api import (
     ToolContext,
     ToolObservation,
 )
-from belief.tools import watch_contact_task
+from belief.tools import attack_target_task, watch_contact_task
 from mission_memory.store import MissionMemory
 from perception.hybrid_source import SOURCE_PETROVICH_DETECTION_ASSOCIATED
 from perception.source import DerivedWorldPosition, Observation, OwnshipState
@@ -1402,3 +1402,85 @@ def test_two_where_parameters_are_unable_no_answer() -> None:
         slots={"clock": 2, "relative": "left"},
     )
     assert lines == ["Unable, no answer."]
+
+
+# ---------------------------------------------------------------------------
+# Referent rules (review P1): `mark_target`/`where_is_it` read descriptor and
+# clock only beside a referent, else they act on the attack target. The brain
+# must name the contact by `target`; a bare filter is refused.
+# ---------------------------------------------------------------------------
+
+
+def _referent_rule_console() -> tuple[
+    CrewConsole,
+    _ScriptedBrainClient,
+    list[tuple[str, dict[str, int | str] | None]],
+    str,
+    str,
+]:
+    """Real shipped rules, an attack target on one contact and a second,
+    unrelated contact; rule dispatch recorded, then run for real."""
+    store = _store_with_two_far_apart_contacts()
+    attack_id, other_id = store.contacts[0].id, store.contacts[1].id
+    tasks = TaskStore()
+    assert attack_target_task(store, tasks, attack_id, 0.0) is not None
+    brain_client = _ScriptedBrainClient()
+    console = CrewConsole(store=store, brain_client=brain_client, tasks=tasks)
+    install_rules(console)
+    real_runner = console.rule_runner
+    dispatched: list[tuple[str, dict[str, int | str] | None]] = []
+
+    def recording_runner(
+        token: str, slots: dict[str, int | str] | None
+    ) -> tuple[list[str], bool]:
+        dispatched.append((token, None if slots is None else dict(slots)))
+        assert real_runner is not None
+        return real_runner(token, slots)
+
+    console.rule_runner = recording_runner  # type: ignore[assignment]
+    return console, brain_client, dispatched, attack_id, other_id
+
+
+@pytest.mark.parametrize("token", ["mark_target", "where_is_it"])
+@pytest.mark.parametrize("slots", [{"clock": 2}, {"descriptor": "tank"}])
+def test_referent_rule_with_a_bare_filter_is_refused(
+    token: str, slots: dict[str, object]
+) -> None:
+    console, brain_client, dispatched, _, _ = _referent_rule_console()
+    utterance_id = _start_turn(console, brain_client)
+    lines = _dispatch_command_final(
+        console, brain_client, utterance_id, token, None, slots=slots
+    )
+    assert lines == ["Unable, no answer."]
+    assert dispatched == []
+    assert console.where_is_it_requested is False
+
+
+@pytest.mark.parametrize("token", ["mark_target", "where_is_it"])
+def test_referent_rule_with_a_target_resolves_that_contact(token: str) -> None:
+    console, brain_client, dispatched, attack_id, other_id = _referent_rule_console()
+    console.run_brain_tool = _ScriptedToolRunner(
+        observations={"find_contact": ToolObservation(summary="x", handles=(other_id,))}
+    )
+    utterance_id = _start_turn(console, brain_client)
+    brain_client.queue(
+        BrainReply(
+            utterance_id=utterance_id,
+            kind="tool_call",
+            t_sim=0.0,
+            tool="find_contact",
+            args={"text": "t-72"},
+        )
+    )
+    console.drain_brain(now_sim=1.0)
+    _dispatch_command_final(console, brain_client, utterance_id, token, other_id)
+    assert dispatched == [(token, {"referent": True})]
+    resolved, _ = console._resolve_referent_target(1.0, descriptor=None, clock=None)
+    assert resolved == other_id != attack_id
+
+
+def test_bare_mark_target_keeps_the_attack_target_meaning() -> None:
+    console, brain_client, dispatched, _, _ = _referent_rule_console()
+    utterance_id = _start_turn(console, brain_client)
+    _dispatch_command_final(console, brain_client, utterance_id, "mark_target", None)
+    assert dispatched == [("mark_target", None)]  # as voice "mark target"
