@@ -305,10 +305,12 @@ local function hover_vertical(direction, mode2, readback)
     if not at_hover() then
       return
     end
-    -- BL-B180 gap 3: refused at once, no move started, when the right
-    -- pedal has already been at its limit for a moment -- the ongoing
-    -- case (it happens on the way up) is the "no_pedal" trigger below.
-    if direction == "up" and param.pedal_climb_blocked() then
+    -- Refused at once, no move started, when the right pedal has
+    -- already been at its limit for a moment -- honest only about the
+    -- pedal having no room to spare right now, not about whether a
+    -- climb already running could succeed (that is the "hover-ped-
+    -- notice" trigger below).
+    if direction == "up" and param.pedal_margin_blocked() then
       say("Unable, no right pedal.")
       return
     end
@@ -385,18 +387,22 @@ when.trigger("hover-stop", "any", function()
   local why = param.hover_end()
   if why == "floor" then
     if param.hover() == "moving" then
-      -- BL-B180 gap 5: a slide is still going -- the height, not a hold.
+      -- A slide is still going -- the height, not a hold.
       say(MOVE_DOWN_STOP_M .. " meters.")
     else
       say("Holding, " .. MOVE_DOWN_STOP_M .. " meters.")
     end
-  elseif why == "no_pedal" then
-    -- BL-B180 gap 3: cannot climb on the right pedal left, on the way up.
-    say("Unable, no right pedal.")
   elseif why == "mode" and param.flight_mode() == 2 then
     -- Parked during a move: ED's AI pilot holds the hover.
     say("Holding.")
   end
+end)
+
+-- A move up already running cannot climb on the right pedal left; the
+-- move itself keeps running (it climbs again by itself if the pedal
+-- frees up), said once per accepted "move up".
+when.trigger("hover-ped-notice", "any", function()
+  say("Unable, no right pedal.")
 end)
 
 -- "You have controls" / "I have controls" -- BL-16 mode 1 Decision 22.

@@ -188,11 +188,12 @@ class FlightAuthorityState:
     epoch: int | None = None
     last_seq: int | None = None
     acks: str | None = None
-    #: The hover part (BL-B144, gaps closed in BL-B180): `hover_h` a slide
-    #: direction or `"hold"`, `hover_v` `"up"`/`"down"`; `hover_end` why
-    #: the last move up/down ended (`"floor"`/`"hold"`/`"speed"`/
-    #: `"no_pedal"`/`"pedal"`/`"mode"` -- `rules.actions._param_hover_end`'s
-    #: own docstring), `hover_end_n` counting every such end.
+    #: The hover part (BL-B144): `hover_h` a slide direction or `"hold"`,
+    #: `hover_v` `"up"`/`"down"`; `hover_end` why the last move up/down
+    #: ended (`"floor"`/`"hold"`/`"speed"`/`"pedal"`/`"mode"` --
+    #: `rules.actions._param_hover_end`'s own docstring), `hover_end_n`
+    #: counting every such end. Cannot climb on the right pedal left is
+    #: not an end; see `FlightControlState.ped_notice_n`.
     hover_h: str | None = None
     hover_v: str | None = None
     hover_end: str | None = None
@@ -372,6 +373,20 @@ def hover_stop_edge(prev: FlightAuthorityState, new: FlightAuthorityState) -> bo
         and new.hover_end_n is not None
         and new.hover_end_n > 0
         and new.hover_end_n != prev.hover_end_n
+    )
+
+
+def ped_notice_edge(prev: FlightControlState, new: FlightControlState) -> bool:
+    """`True` on the poll a move up already running is told, once, that
+    it cannot climb on the right pedal left (`Export.lua`'s own
+    `fc_ped_notice_n` moved -- the move itself keeps running). Never on
+    the first reading (`prev` unknown), nor when the count drops to 0
+    at a mission (re)start."""
+    return (
+        prev.ped_notice_n is not None
+        and new.ped_notice_n is not None
+        and new.ped_notice_n > 0
+        and new.ped_notice_n != prev.ped_notice_n
     )
 
 

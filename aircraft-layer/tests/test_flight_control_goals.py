@@ -349,10 +349,10 @@ print(s.hover_h.kind, tostring(s.hover_h.x), tostring(s.hover_v), s.turn_goal_de
         assert lines[1].split() == ["spot", "nil", "nil", "0"]
 
     def test_a_speed_ends_the_slide_and_a_height_ends_the_move(self) -> None:
-        """A speed always ends the slide (the same channel); BL-B180 gap 2:
-        it only ends a move up/down when the result is above the hover
-        boundary (`PROFILE.lambda_hover_kmh`, 25 km/h here) -- at or below
-        it the move stands."""
+        """A speed always ends the slide (the same channel); it only ends
+        a move up/down when the result is above the hover boundary
+        (`PROFILE.lambda_hover_kmh`, 25 km/h here) -- at or below it the
+        move stands."""
         lines = _run("""
 local s = new_state(0.0, 50.0)
 s = flight_control.law_apply_goal(s, { hover_h = "left", hover_kmh = 10.0, hover_v_set = true,
@@ -371,11 +371,11 @@ print(b.hover_h.kind, tostring(b.hover_v))
     def test_a_repeated_move_down_bypasses_the_stop_once_committed_or_in_its_margin(
         self,
     ) -> None:
-        """BL-B180 gap 1, U1: a repeated "move down" is his own call to go on past the 15 m
-        stop, not a re-armed stop -- once the plant has already committed to it (the stop has
-        begun), or he is already within the bypass margin of it (2 m here,
-        `PROFILE.one_law.hover_down_bypass_margin_m`) even on a first command from there. Clear
-        of both, a fresh command still gets the stop."""
+        """A repeated "move down" is his own call to go on past the 15 m stop, not a
+        re-armed stop -- once the plant has already committed to it (the stop has begun), or
+        he is already within the bypass margin of it (2 m here, `PROFILE.one_law.hover_down_
+        bypass_margin_m`) even on a first command from there. Clear of both, a fresh command
+        still gets the stop."""
         lines = _run("""
 local function down(s)
     return flight_control.law_apply_goal(s, { hover_v_set = true, hover_v = "down",
@@ -398,10 +398,10 @@ print(down(new_state(0.0, 20.0)).hover_v.stop_m)
         assert lines[3] == "15"
 
     def test_hold_and_a_resulting_speed_revert_to_the_prior_baro_reference(self) -> None:
-        """BL-B180 gap 4: a move up/down started under a barometric height goal comes back to
-        it, at the height actually reached, once "hold" or a resulting speed above the hover
-        boundary ends it -- above the 50 m floor; under it, AGL stands (U1's own widening, no
-        unwanted jump back up from near the ground)."""
+        """A move up/down started under a barometric height goal comes back to it, at the
+        height actually reached, once "hold" or a resulting speed above the hover boundary
+        ends it -- above the 50 m floor; under it, AGL stands (no unwanted jump back up from
+        near the ground)."""
         lines = _run("""
 local function started_from_baro()
     local s = new_state(0.0, 20.0)

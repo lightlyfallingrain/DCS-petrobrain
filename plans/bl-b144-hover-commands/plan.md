@@ -17,12 +17,12 @@ Spec, expectations E1–E13 and answers: `body-layer/ROADMAP/BL-B144.md`,
 | Word (mode 1) | Accepted when | Does | Ends when |
 |---|---|---|---|
 | move left/right/forward/back | ground speed < 25 km/h | slides at 10 km/h over the ground, nose-relative; heading, height held | "hold", another direction, "speed …" (any value), park/unpark, "I have controls" |
-| move up | ground speed < 25 km/h | climbs 2 m/s, slower as right pedal runs out, never leaves the spot | "hold", "altitude …"/"climb …", "speed …" over 25 km/h, park/unpark, or "Unable, no right pedal." once genuinely blocked a moment (BL-B180 gap 3) |
-| move down | ground speed < 25 km/h | sinks 2 m/s; said above 15 m AGL it stops itself at 15 m, only on actual arrival there, not a few metres early (BL-B180 gap 1); eases toward bare ground if never stopped, never below 0 (gap 6). Said at or below 15 m, or once already committed to the stop, it goes on down (U1) | "hold", the 15 m stop (word depends on whether the slide is still going, gap 5), "altitude …", "speed …" over 25 km/h, park/unpark |
+| move up | ground speed < 25 km/h, pedal not pinned at its margin | climbs 2 m/s, slower as pedal runs out; genuinely unable for a moment says "Unable, no right pedal." once, keeps the move, climbs again once pedal frees | "hold", "altitude …"/"climb …", "speed …" over 25 km/h, park/unpark |
+| move down | ground speed < 25 km/h | sinks 2 m/s; above 15 m stops within half a metre of it, on arrival, not early; eases toward bare ground if never stopped, never below 0. At or below 15 m, or once committed, goes on down (U1) | "hold", the 15 m stop, "altitude …", "speed …" over 25 km/h, park/unpark |
 | hold | anything moving, or < 25 km/h | comes to rest gently, then keeps that spot (~8 m), heading and height; error worked back slowly | a new goal |
 | any of these above 25 km/h, nothing moving | — | "Unable, not in hover." | — |
 
-A move up/down that ends without a height goal of its own (any "Ends when" cell above bar "altitude …"/"climb …") comes back to the player's own barometric reference, at the height reached, if he had one and it clears the 50 m floor; AGL otherwise (BL-B180 gap 4, `flight_law_one.hover_v_end_ref`).
+A move up/down that ends without a height goal of its own (any "Ends when" cell above bar "altitude …"/"climb …") comes back to the player's own barometric reference, at the height reached, if he had one and it clears the 50 m floor; AGL otherwise (`flight_law_one.hover_v_end_ref`).
 
 - "heading …"/"turn …" and "altitude …" run alongside a slide (Q5). A heading change at hover is a pedal turn (exists).
 - Park or unpark during a move: the move ends, he holds the hover, "Holding." (Q6).
@@ -118,47 +118,38 @@ on the API, in Lua and on the rule actions; the per-step write-back is one table
 Checks: aircraft-layer `--verify` and full suite; body-layer `--verify` and full suite;
 `tools/check_rules.py`. Command map unchanged (no new words).
 
-## BL-B180 — Gaps closed (2026-12-22)
+## BL-B180 — Gaps closed
 
-`body-layer/ROADMAP/BL-B180.md` filed six gaps against this feature after it merged; not closing
-BL-B180 itself (left to the owner), this records what the fix did. Revision:
-`worktree-agent-a93a9184ad35d43bc` after `e36692c2`, committed for harvest to
-`feature/bl-b144-hover-gaps`.
+`body-layer/ROADMAP/BL-B180.md` filed six gaps after this feature merged; not closing it (left to
+the owner), this records the resulting behaviour.
 
-| Gap | Fix |
-|---|---|
-| 1 — the stop fired a few metres early, and swallowed a repeat command | `M.hover_vertical` now splits committing to the stop (braking only, the plan's own stopping distance) from arrival (only now does it end); a repeat "move down" bypasses the stop outright once already committed, or already within `hover_down_bypass_margin_m` (2 m, `flight_profile.lua`) of it — his own call to go on, not a re-armed stop |
-| 2 — a speed only cleared the slide, never the move up/down | `law_apply_goal`'s `ias_kmh` branch ends `hover_v` too when the result is above `PROFILE.lambda_hover_kmh` (the law's own 25 km/h, one source with the rule file's `HOVER_MAX_KMH`); at or below it the move stands |
-| 3 — no feedback when the right pedal blocks a climb | new `step_hover_ped_limit`, debounced on `yaw_out_fast_s` (reused, D14-8's own debounce) against a flicker; `param.pedal_climb_blocked()` refuses "move up" at once, a new `hover_end` cause `"no_pedal"` ends one already running, both "Unable, no right pedal." |
-| 4 — a move's end never gave back the player's own barometric reference | new `M.hover_v_end_ref(h_agl, prior_ref, floor_agl_m, offset)`, one function called from all five ends (the stop, "hold", the speed-above-hover-boundary case, "no_pedal", D14-8, and park/unpark/handover via a new cross-module getter, `flight_control.hover_v_end_ref`, for the one end with no law step of its own) |
-| 5 — "Holding, fifteen metres." said while a slide was still going | the `hover-stop` trigger's "floor" branch now checks `param.hover() == "moving"` first: "Fifteen metres." if so, "Holding, fifteen metres." otherwise |
-| 6 — an unbounded "move down" with no stop reached -16 m in the toy | `M.hover_vertical`'s ground-ease, past the committed-stop path: the rate eases toward 0 over the same stopping-distance window nearing bare ground, and `alt_goal_m` never reads under 0 — no stop, no ground detection |
+By gap: (1) stop ends only on arrival within `hover_down_arrival_tol_m` (0.3 m); a repeat "move
+down" bypasses it once committed or within `hover_down_bypass_margin_m` (2 m). (2) speed above
+`lambda_hover_kmh` (25 km/h) also ends a move up/down. (3) below. (4) `M.hover_v_end_ref` reverts
+every end without its own height goal to the player's own barometric reference, at the height
+reached. (5) `hover-stop` says "Fifteen metres." while a slide still goes, not "Holding". (6) an
+unstopped sink eases toward bare ground, `alt_goal_m` never under 0.
 
-No gap needed a player-visible choice BL-B180 left open; U1–U3 (unparking/pedal-out/stop-while-
-sliding) all map straight onto the design above.
+**Gap 3 reworked.** The pedal binding a move's rate to 0 is not "cannot climb" — any sustained
+pedal-limited climb saturates `up_rate`, climbing or not. Two readings now, neither ending a
+move: `ped_margin_blocked` (pedal pinned at its margin for a moment, honest even from level
+hover) backs the synchronous refusal of "move up"; a running move genuinely not climbing
+(`lim_reason == "ped"`, vertical speed at or under 0.1 m/s for 3 s) counts `ped_notice_n` up once
+per accepted move, through trigger `hover-ped-notice` — never ending it; climbs again by itself
+once pedal frees up.
 
-Touched: `aircraft-layer/dcs-export/Petrobrain/{flight_law_one,flight_control,flight_desired,
-flight_profile}.lua`; `body-layer/config/rules/flight.lua`; `body-layer/src/{rules/actions.py,
-belief/flight_control.py,belief/flight_authority.py,belief/effector_sequences.py}`.
+Evidence, the toy (hover 500 m, "move up" 2 m/s, right-pedal stop varied) against the ticket's
+own reproduction: 0.53 climbs ~1.05 m/s, 0.51 ~0.35 m/s, steady, never notice; 0.50 holds at
+0.00 m/s, 0.48 sinks ~0.7 m/s, both notice once ~3 s in — none end the move. Also on the toy:
+pedal returning mid-move (climbs again, no second notice); repeated "move down" through the real
+`law_apply_goal`; the stop from four start heights (15.2–15.3 m); "speed 20"/"60" below 15 m
+(stands / ends "speed"); baro, "move up", "hold", "speed 120" (baro at the height reached);
+descent to 0 with pedal in hand (no D14-8, sink under 1 m/s at ground, goal never under 0); a
+pedal-out at 1–5 m (D14-8 still fires).
 
-Tests added, each shown failing on the pre-fix revision (`e36692c2`, in a throwaway comparison
-worktree) before passing here: `test_flight_law_one_lua.py` (`M.hover_vertical`'s commit/arrival
-and ground-ease directly, `M.hover_v_end_ref`'s floor/no-offset/no-prior cases, and
-`step_hover_ped_limit`'s debounce against a slowly oscillating pedal margin, extracted the same
-way `test_flight_control_lua.py` extracts a module-private local); `test_flight_control_goals.py`
-(`law_apply_goal`'s repeat-"move down" bypass at several points — committed, within the margin,
-clear of it — and the baro reversion on "hold" and a resulting speed, above and under the floor);
-`test_flight_desired_lua.py` (the "mode" end's own reversion, the one path with a mocked
-`flight_control.hover_v_end_ref`).
+Checks: aircraft-layer full suite 2143 passed/6 skipped/16 xfailed/8 failed (the 7 known-stale
+digest tests plus `test_close_during_a_blocked_accept_ends_the_loop_cleanly`, as on baseline
+`e36692c2`; all 7 digests byte-for-byte identical against it). Body-layer 4732 passed/4 xfailed.
+`check_rules.py`, mypy clean both. Command-map stale, no word changed.
 
-Checks: aircraft-layer full suite (8-way split, 2075 passed, 16 xfailed, the 7 known-stale bit-
-for-bit digest tests and `test_close_during_a_blocked_accept_ends_the_loop_cleanly` failing
-exactly as on the untouched baseline — all 7 digests compared byte-for-byte against the baseline
-and identical, confirming no change to any path without a hover goal); body-layer full suite,
-`tools/check_rules.py`, mypy (`src`, both subprojects) all clean. Command-map check reports stale
-(the touched `flight.lua`'s hash moved) but no spoken word or pattern changed — the `⟵ new`
-redraw owes nothing here; per the skill, the map only ever shows `experiment/codex`, so the
-restamp itself waits for this to land there.
-
-No deferred requirement; no open limitation beyond the command-map restamp above, which is
-routine and not blocking.
+No deferred requirement; no open limitation beyond the restamp.

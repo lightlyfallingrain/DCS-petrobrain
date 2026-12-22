@@ -207,14 +207,15 @@ local fd_stamp_alt = nil
 local fd_stamp_spd = nil
 -- The hover part's stamps (`h`, `v`) and its last end: why a hover goal
 -- ended ("floor": the move down's stop; "hold": the stop word itself;
--- "speed": a resulting speed goal above the hover boundary; "no_pedal":
--- cannot climb on the right pedal left; "pedal": the speed-up for
--- control; "mode": a change of who or how he flies) and a count that
--- moves with every end, for body-layer to see each one once.
--- `prior_alt_ref` is BL-B180 gap 4's own memory: `desired.alt_ref` as it
--- stood before a move up/down forced "agl" (`apply_set`'s own `hover_v`
--- branch, below), read back here only for the "mode" end -- every other
--- end already carries its own reversion in from `Export.lua`'s law.
+-- "speed": a resulting speed goal above the hover boundary; "pedal": the
+-- speed-up for control; "mode": a change of who or how he flies) and a
+-- count that moves with every end, for body-layer to see each one once.
+-- Cannot climb on the right pedal left does not end the move; it is
+-- carried separately (`fc_ped_notice_n`, mirrored, not a `desired` field).
+-- `prior_alt_ref` is `desired.alt_ref` as it stood before a move up/down
+-- forced "agl" (`apply_set`'s own `hover_v` branch, below), read back
+-- here only for the "mode" end -- every other end already carries its
+-- own reversion in from `Export.lua`'s law.
 local fd_hover = { stamp_h = nil, stamp_v = nil, end_cause = nil, end_n = 0, prior_alt_ref = nil }
 
 -- Clears the hover part; with `cause`, a goal that was standing ends with
@@ -223,11 +224,11 @@ local function clear_hover(cause)
     if cause ~= nil and (desired.hover_h ~= nil or desired.hover_v ~= nil) then
         fd_hover.end_cause = cause
         fd_hover.end_n = fd_hover.end_n + 1
-        -- BL-B180 gap 4: a move up/down still active when the mode
-        -- itself changes (park/unpark/handover) comes back to the
-        -- player's own barometric reference the same way every other
-        -- end does -- `flight_control.lua`'s own getter, the only one of
-        -- these five ends with no law step of its own to carry it.
+        -- A move up/down still active when the mode itself changes
+        -- (park/unpark/handover) comes back to the player's own
+        -- barometric reference the same way every other end does --
+        -- `flight_control.lua`'s own getter, the only one of these ends
+        -- with no law step of its own to carry it.
         if desired.hover_v ~= nil and flight_control ~= nil
             and type(flight_control.hover_v_end_ref) == "function"
         then
@@ -585,11 +586,10 @@ local function write_internal(parts)
     end
     -- A move up or down ending: the 15 m stop ("floor"), the stop word
     -- itself ("hold"), a resulting speed goal above the hover boundary
-    -- ("speed"), cannot climb on the right pedal left ("no_pedal") --
-    -- none of these touch a slide that is still running (the lateral
-    -- channel's own command, synchronous in `apply_set` above, already
-    -- says what it says). Only the speed-up for control ("pedal",
-    -- D14-8) is straight-ahead, ending the slide too.
+    -- ("speed") -- none of these touch a slide that is still running
+    -- (the lateral channel's own command, synchronous in `apply_set`
+    -- above, already says what it says). Only the speed-up for control
+    -- ("pedal", D14-8) is straight-ahead, ending the slide too.
     if parts.hover_end ~= nil then
         fd_hover.end_cause = parts.hover_end
         fd_hover.end_n = fd_hover.end_n + 1
@@ -746,10 +746,10 @@ local function apply_set(data, seq)
     local hover_v = extract_json_string_field(data, "hover_v")
     if hover_v ~= nil then
         if desired.hover_v == nil then
-            -- BL-B180 gap 4: remembers the reference he had before this
-            -- move forces "agl" (`Export.lua`'s law, once it applies
-            -- this stamp), only on a fresh start -- never clobbered by a
-            -- repeat/replace mid-move.
+            -- Remembers the reference he had before this move forces
+            -- "agl" (`Export.lua`'s law, once it applies this stamp),
+            -- only on a fresh start -- never clobbered by a repeat/
+            -- replace mid-move.
             fd_hover.prior_alt_ref = desired.alt_ref
         end
         desired.hover_v = hover_v

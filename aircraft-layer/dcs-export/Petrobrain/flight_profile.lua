@@ -962,12 +962,18 @@ M.PROFILES["Mi-24P"] = {
         -- (the rule's 2). Ranges 10 to 20 and 2 to 4.
         hover_move_max_kmh = 15.0,
         hover_vmove_max_mps = 3.0,
-        -- BL-B180 gap 1, U1: a fresh "move down" said once the automatic
-        -- stop has begun, or within this many metres of it, bypasses the
-        -- stop outright (his own call to go on past it) rather than
-        -- re-arming it. First cut, the user's own "about 2 m". Range 1
-        -- to 5.
+        -- A fresh "move down" said once the automatic stop has begun, or
+        -- within this many metres of it, bypasses the stop outright (his
+        -- own call to go on past it) rather than re-arming it. First cut,
+        -- the user's own "about 2 m". Range 1 to 5.
         hover_down_bypass_margin_m = 2.0,
+        -- The move-down stop ends once the height plan reads at or within
+        -- this many metres of the commanded stop, not only at or under it
+        -- exactly -- a shaper that settles just short, or ground that
+        -- slopes under the track, must still raise the end. Small by
+        -- design: at this height a half-metre is not a readback the
+        -- player would notice. Range 0.1 to 0.5.
+        hover_down_arrival_tol_m = 0.3,
         -- "Hold": the spot is set where the ground speed first reads under
         -- `hover_rest_mps`; then he is worked back toward it at
         -- `hover_spot_k` m/s per metre past `hover_spot_deadband_m`, at most
@@ -1007,6 +1013,22 @@ M.PROFILES["Mi-24P"] = {
         -- 27 times a second, measured). Shorter may fire on a gust. First
         -- cut. Range 0 to 1.0 s.
         yaw_out_fast_s = 0.2,
+        -- A move up counts as genuinely unable to climb only once the
+        -- vertical speed itself is at or under this (m/s), not merely a
+        -- reduced climb: the pedal line binds the collective's own rate to
+        -- 0 the moment any pedal-limited climb reaches its own steady
+        -- rate, climbing or not, so the rate alone cannot tell a slow
+        -- climb from a stall against the stop. On the toy (hover, move up
+        -- 2 m/s, varied pedal stop) a stop only 0.02 short of level trim
+        -- still climbed 0.3 to 1 m/s inside the first several seconds;
+        -- at or under level trim it never climbed at all. First cut, well
+        -- under the smallest climb seen. Range 0 to 0.3 m/s.
+        pedal_block_climb_mps = 0.1,
+        -- `pedal_block_climb_mps` has to hold continuously this many
+        -- seconds before a move up counts as genuinely blocked -- clear of
+        -- the climb's own spool-up (on the toy, a second or so near 0
+        -- while it takes hold) and a flicker. First cut. Range 1 to 5 s.
+        pedal_block_s = 3.0,
         -- While the floor's or the ground's need binds, the pedal line closes
         -- at this much right pedal left instead of `pedal_ceiling_margin`
         -- 0.05, so the floor may spend the pedal's last 0.05 (about 0.13 of

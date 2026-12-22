@@ -101,10 +101,10 @@ local fc_takeover_threshold = nil
 local fc_lambda = nil
 local fc_take_speed_kmh = nil
 
--- BL-B180 gap 4 -- backs the `flight_control` mock's `hover_v_end_ref`
--- below, the floor it passes through to the same formula the real
--- `flight_law_one.hover_v_end_ref` uses (`agl_m`/`msl_m` above are its
--- `h_agl`/offset source, not re-mocked here).
+-- Backs the `flight_control` mock's `hover_v_end_ref` below, the floor
+-- it passes through to the same formula the real `flight_law_one.hover_
+-- v_end_ref` uses (`agl_m`/`msl_m` above are its `h_agl`/offset source,
+-- not re-mocked here).
 local fc_floor_agl_m = 50.0
 
 local ap_parked = false
@@ -153,8 +153,8 @@ flight_control = {
     -- permanently dead code as far as this test file could tell.
     get_lambda = function() return fc_lambda end,
     get_take_speed_kmh = function() return fc_take_speed_kmh end,
-    -- BL-B180 gap 4 -- a mock of the real `flight_control.hover_v_end_ref`'s
-    -- own contract (`flight_law_one.hover_v_end_ref`'s formula, read
+    -- A mock of the real `flight_control.hover_v_end_ref`'s own
+    -- contract (`flight_law_one.hover_v_end_ref`'s formula, read
     -- straight off `agl_m`/`msl_m`/`fc_floor_agl_m` above), for the one
     -- caller with no `measured` of its own: `clear_hover`'s "mode" end.
     hover_v_end_ref = function(h_agl, prior_ref)
@@ -933,12 +933,12 @@ show()
     def test_a_mode_change_during_a_move_up_down_reverts_to_the_prior_baro_reference(
         self,
     ) -> None:
-        """BL-B180 gap 4: a move up/down still running when the mode itself changes (park,
-        unpark, a handover) comes back to the player's own barometric reference, at the height
-        actually reached, through `flight_control.hover_v_end_ref` -- the one of the five ends
-        with no law step or `measured` reading of its own to carry it in. Above the 50 m floor
-        it reverts; under it (not exercised here, `flight_law_one.hover_v_end_ref`'s own test
-        covers it directly) it would stay AGL."""
+        """A move up/down still running when the mode itself changes (park, unpark, a
+        handover) comes back to the player's own barometric reference, at the height actually
+        reached, through `flight_control.hover_v_end_ref` -- the one of these ends with no law
+        step or `measured` reading of its own to carry it in. Above the 50 m floor it reverts;
+        under it (not exercised here, `flight_law_one.hover_v_end_ref`'s own test covers it
+        directly) it would stay AGL."""
         driver = (
             self._M1
             + """

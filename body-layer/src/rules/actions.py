@@ -1498,21 +1498,23 @@ def _param_hover_end(ctx: ActionContext) -> str | None:
     """`param.hover_end()`: why the last hover goal ended -- `"floor"`
     (a move down reached its stop), `"hold"` (the stop word itself),
     `"speed"` (a resulting speed goal above the hover boundary),
-    `"no_pedal"` (cannot climb on the right pedal left, BL-B180 gap 3),
     `"pedal"` (the speed-up for control), `"mode"` (park, unpark or a
     handover) -- or `nil` if none has. Read in the `hover-stop` trigger
     (`"hold"`/`"speed"` are commanded ends already said by their own
-    command; the trigger only speaks `"floor"`/`"no_pedal"`/`"mode"`)."""
+    command; the trigger only speaks `"floor"`/`"mode"`). Cannot climb
+    on the right pedal left does not end the move; see `hover-ped-
+    notice` and `pedal_margin_blocked()`."""
     return ctx.console.flight_authority_state.hover_end
 
 
-def _param_pedal_climb_blocked(ctx: ActionContext) -> bool:
-    """`param.pedal_climb_blocked()`: BL-B180 gap 3 -- whether a "move
-    up" cannot climb on the right pedal left right now (has been at the
-    limit for a moment, not a flicker, and not merely climbing slower)
-    -- Lua's own `fc_ped_climb_blocked`. `False` before the first
-    reading: no refusal without evidence."""
-    return ctx.console.flight_control_state.ped_climb_blocked is True
+def _param_pedal_margin_blocked(ctx: ActionContext) -> bool:
+    """`param.pedal_margin_blocked()`: whether the right pedal has been
+    pinned at or under its margin for a moment, climbing or not --
+    Lua's own `fc_ped_margin_blocked`. Read before sending "move up" at
+    all, so this says nothing about whether a climb already running
+    could succeed, only that the pedal has no room to spare right now.
+    `False` before the first reading: no refusal without evidence."""
+    return ctx.console.flight_control_state.ped_margin_blocked is True
 
 
 #: `param.<name>()` -- read-only state a rule branches on (the start of
@@ -1526,7 +1528,7 @@ PARAMS: dict[str, Callable[[ActionContext], str | int | bool | None]] = {
     "ground_speed_kmh": _param_ground_speed_kmh,
     "hover": _param_hover,
     "hover_end": _param_hover_end,
-    "pedal_climb_blocked": _param_pedal_climb_blocked,
+    "pedal_margin_blocked": _param_pedal_margin_blocked,
 }
 
 #: namespace name -> the actions it exposes. `engine.py` builds one Lua

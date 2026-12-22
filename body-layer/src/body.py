@@ -222,6 +222,7 @@ from belief.flight_authority import (
     decide_flight_speech,
     decide_pedal_binding_speech,
     hover_stop_edge,
+    ped_notice_edge,
 )
 from belief.flight_control import (
     advance_flight_control_state,
@@ -7424,6 +7425,19 @@ def _run_crew_text_poll_loop(
                             # would only ever re-press every channel again,
                             # the "repeat" the user's own direction rules
                             # out.
+                        # A move up already running cannot climb on the
+                        # right pedal left; the move itself keeps running,
+                        # so this is its own edge, never the ending one
+                        # above.
+                        if ped_notice_edge(
+                            previous_flight_control_state,
+                            crew_console.flight_control_state,
+                        ):
+                            runner.effector_state = fire_effector_trigger(
+                                runner.effector_state,
+                                EffectorTrigger.HOVER_PED_NOTICE,
+                                runner.last_t_sim,
+                            )
                         # Carried-value lines (speech order: mode-change
                         # lines first, then these) -- the m2->m1 unpark
                         # carry; speaks once, not urgent, per part mode 1
