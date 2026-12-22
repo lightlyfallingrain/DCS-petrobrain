@@ -15,7 +15,7 @@ carried out through the same rule his voice runs.
 - E2 Heard speech is never met with silence: do, ask "which one", or "Unable, <reason>".
 - E3 A brain command has the voice path's exact effect: same Lua rule, readback, task, marker, cancel.
 - E10 A cross-source question gets one direct answer, not a tool dump.
-- E11 Positions are clock + km as of speaking. A waypoint is heading + km. No `OP_*`, no seconds, no decimals.
+- E11 Positions as of speaking: a contact is clock + range band, an area or place clock + km, a waypoint heading + km. No `OP_*`, no seconds, no decimals.
 - E12 Each item says how he knows: seen, "seen earlier", or briefed, not seen.
 - E13 A side word only from IFF or the brief page; the model never infers a side.
 - E14 At most 4 items, most dangerous first by code, "and N more"; "nothing" when nothing.

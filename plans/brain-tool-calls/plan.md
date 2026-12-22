@@ -76,7 +76,7 @@ flowchart LR
 - **D8 `FINAL say "<words with [REF] markers>"`.** The model writes the order and the glue. Body rejects
   digits, clock, range, bearing and side words in the text, and any ref not offered this turn, and caps the
   length (Q6: at most 4 items). Each `[REF]` is rendered at speech time:
-  - contact: `<type>[, <IFF word>], <clock> o'clock, <km>[, seen earlier]`
+  - contact: `<type>[, <IFF word>], <clock> o'clock, <range band>[, seen earlier]` (user 2026-12-22: keep range band)
   - briefed area: `<kind> area, <clock> o'clock, <km>, briefed, not seen`
   - waypoint: `waypoint <n>, heading <deg>, <km>`
   - place: name + clock + km
