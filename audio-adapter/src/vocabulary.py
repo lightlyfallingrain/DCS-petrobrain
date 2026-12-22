@@ -10,10 +10,11 @@ word tables and parsers, and transcript normalisation.
 
 from __future__ import annotations
 
-import difflib
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping
+
+from speech_lexicon import LEXICON
 
 #: Clock positions worth recognising: 8 through 4 the short way round,
 #: i.e. the forward hemisphere. Deliberately not all twelve. The reason is
@@ -209,7 +210,7 @@ def normalize_for_match(text: str) -> str:
     (that alias lives in `command_matcher._BARE_WORD_ALIASES`, scoped to
     the bare-word case only): a global fold here would feed the HVRT
     bare-word shortcut's own measured collision
-    (`SequenceMatcher("right", "sight") == 0.8`) to every sentence
+    ("sight" sounds 0.82 like "right") to every sentence
     *starting* with "alright", not just the single bare word the bench
     measured ("alright then let's go" -> `point`, a false command).
 
@@ -311,81 +312,20 @@ def normalized_phrase_index() -> dict[str, str]:
 #: digits as words and others numerically in the same sentence.
 _WORD_DIGITS: dict[str, str] = {name: str(i) for i, name in enumerate(_DIGIT_NAMES)}
 
-#: Words whisper writes for a spoken digit, each mapped to the digit word
-#: it sounds like -- read **only where a number is expected** (a numeric
-#: rule slot, the legacy bearing/clock/range readers; never a command word
-#: or a word-set). Bench evidence for the homophone "to" for "two":
-#: "heading **to** seven zero" (x3) -> 270, "altitude 3 **to** 0 radar" ->
-#: 320; the rest are the same kind of substitution (user: *"it's about
-#: speech, not writing ... souns alike is the correct approach"*). Grows
-#: from the speech log's garbled words.
-DIGIT_SOUND_ALIKES: dict[str, str] = {
-    "to": "two",
-    "too": "two",
-    "tu": "two",
-    "for": "four",
-    "fore": "four",
-    "free": "three",
-    "tree": "three",
-    "won": "one",
-    "wan": "one",
-    "fife": "five",
-    "sex": "six",
-    "sven": "seven",
-    "ate": "eight",
-    "nein": "nine",
-    "niner": "nine",
-    "oh": "zero",
-}
+#: Other names of a digit (not mishearings): "oh" is a way to say zero.
+#: Read only where a number is expected.
+DIGIT_ALTERNATIVE_NAMES: dict[str, str] = {"oh": "zero", **RADIO_DIGIT_WORDS}
 
-#: How each digit word is *said*, respelled so `sound_key` compares
-#: sound rather than spelling ("one" is said "wan", "eight" "eit").
-_DIGIT_SPOKEN: dict[str, str] = {
-    "zero": "ziro",
-    "one": "wan",
-    "two": "tu",
-    "three": "tri",
-    "four": "for",
-    "five": "faiv",
-    "six": "siks",
-    "seven": "seven",
-    "eight": "eit",
-    "nine": "nain",
-}
-
-#: Ordered spelling-to-sound rewrites for `sound_key` -- crude on
-#: purpose: enough that "tree"/"three" and "nain"/"nine" meet while
-#: "right"/"eight", "the"/"three" and "fine"/"nine" stay apart (measured,
-#: `plans/bl-b166-command-repair/plan.md`).
-_SOUND_REWRITES: tuple[tuple[str, str], ...] = (
-    ("eigh", "ei"),
-    ("igh", "ai"),
-    ("ph", "f"),
-    ("th", "t"),
-    ("wh", "w"),
-    ("ck", "k"),
-    ("x", "ks"),
-    ("qu", "kw"),
-    ("ee", "i"),
-    ("ea", "i"),
-    ("oo", "u"),
-    ("ou", "u"),
-    ("y", "i"),
-)
-
-#: Sound-key ratio a non-table word must reach against one digit, and its
-#: lead over the next digit, to be read as that digit. First cuts from the
-#: plan's measurement: 0.8 admits "seben"/"zeero"/"sicks" and
-#: keeps "right" (0.57), "night" (0.75) and "the" (0.5) out; the 0.2 lead
-#: keeps a word sitting between two digits unread.
-DIGIT_SOUND_KEY_FLOOR: float = 0.8
+#: Sound similarity (`speech_lexicon.LEXICON`) a word needs against one
+#: digit name, and its lead over the next digit, to be read as that digit
+#: where a number is expected. Set against the AA-B11 rulings and the bench.
+DIGIT_SOUND_FLOOR: float = 0.8
+DIGIT_SOUND_MARGIN: float = 0.1
 
 #: Real number words that are not single digits -- "seventy" is seventy,
 #: never a mis-heard "seven" (user: *""seven" vs "seventy": we
 #: already use "7 0" for this reason"*), so the sound fallback never reads
-#: one as a digit. Words of one or two letters are excluded the same way
-#: ("it" keys close to "eight"); the short ones that matter ("to", "oh",
-#: "tu") are in the table.
+#: one as a digit.
 _NUMBER_WORDS_NOT_DIGITS: frozenset[str] = frozenset(
     {
         "ten",
@@ -410,99 +350,39 @@ _NUMBER_WORDS_NOT_DIGITS: frozenset[str] = frozenset(
         "thousand",
     }
 )
-DIGIT_SOUND_KEY_MARGIN: float = 0.2
-
-
-def sound_key(word: str) -> str:
-    """A crude phonetic key: the rewrites above, doubled letters
-    collapsed, a silent trailing "e" dropped."""
-    key = word.lower()
-    for spelled, sound in _SOUND_REWRITES:
-        key = key.replace(spelled, sound)
-    collapsed: list[str] = []
-    for char in key:
-        if not collapsed or collapsed[-1] != char:
-            collapsed.append(char)
-    key = "".join(collapsed)
-    if len(key) > 3 and key.endswith("e"):
-        key = key[:-1]
-    return key
-
-
-#: Voiced and unvoiced pairs a mis-hearing swaps freely, folded together
-#: by `consonant_skeleton`.
-_VOICING_PAIRS: tuple[tuple[str, str], ...] = (
-    ("d", "t"),
-    ("b", "p"),
-    ("v", "f"),
-    ("g", "k"),
-    ("z", "s"),
-    ("c", "k"),
-)
-
-
-def consonant_skeleton(word: str) -> str:
-    """`sound_key` with vowels, "h", "w" and "y" dropped and voicing
-    folded (d=t, v=f ...): the consonants in the order they are said.
-
-    `sound_key` compares respellings, vowels included, and hears
-    "develop" as seven/eleven on shared letters; the
-    user hears it as *twelve* (*"The way I've learned to pronounce it it's
-    much closer to twelve o'clock"*). As skeletons, "develop" `tflp`
-    against twelve `tlf` 0.57, two/eight 0.40 -- the ear's pick."""
-    key = sound_key(word)
-    for voiced, unvoiced in _VOICING_PAIRS:
-        key = key.replace(voiced, unvoiced)
-    return re.sub(r"[aeiouhwy']", "", key)
-
-
-_DIGIT_SPOKEN_KEYS: dict[str, str] = {
-    name: sound_key(spoken) for name, spoken in _DIGIT_SPOKEN.items()
-}
 
 
 def resolve_digit_word(
     word: str, stop_words: frozenset[str] = frozenset()
 ) -> str | None:
     """The digit character(s) `word` stands for **where a number is
-    expected**, or `None`: a numeral ("315" -> "315"), a digit word, a
-    `DIGIT_SOUND_ALIKES` entry, then the sound-key fallback.
+    expected**, or `None`: a numeral ("315" -> "315"), a digit word, an
+    alternative name, then the digit it sounds like (`[[AA-B11]]`).
 
     `stop_words` are words the command's next element could take ("radar"
-    after an altitude, "o'clock" after an hour). The fallback never reads
-    one as a digit, so a greedy digit run cannot swallow it; the table is
-    exempt, its entries being digits by sound whatever follows."""
+    after an altitude, "o'clock" after an hour). A near miss never reads
+    one as a digit, so a greedy digit run cannot swallow it; a word that
+    sounds exactly like a digit ("to") is that digit whatever follows, and
+    the hazard check flags a rule that puts one after a slot."""
     if word.isdigit():
         return word
     if word in _WORD_DIGITS:
         return _WORD_DIGITS[word]
-    if word in DIGIT_SOUND_ALIKES:
-        return _WORD_DIGITS[DIGIT_SOUND_ALIKES[word]]
-    if (
-        word in stop_words
-        or word in _NUMBER_WORDS_NOT_DIGITS
-        or len(word) < 3
-        or not word.isalpha()
-    ):
+    if word in DIGIT_ALTERNATIVE_NAMES:
+        return _WORD_DIGITS[DIGIT_ALTERNATIVE_NAMES[word]]
+    if word in _NUMBER_WORDS_NOT_DIGITS or not word.isalpha():
         return None
-    key = sound_key(word)
-    scored = sorted(
-        (
-            (difflib.SequenceMatcher(None, key, spoken).ratio(), name)
-            for name, spoken in _DIGIT_SPOKEN_KEYS.items()
-        ),
-        reverse=True,
-    )
-    (best_ratio, best_name), (second_ratio, _) = scored[0], scored[1]
-    if best_ratio < DIGIT_SOUND_KEY_FLOOR:
+    picked = LEXICON.pick(word, _DIGIT_NAMES, DIGIT_SOUND_FLOOR, DIGIT_SOUND_MARGIN)
+    if picked is None or (word in stop_words and picked[1] < 1.0):
         return None
-    if best_ratio - second_ratio < DIGIT_SOUND_KEY_MARGIN:
-        return None
-    return _WORD_DIGITS[best_name]
+    return _WORD_DIGITS[picked[0]]
 
 
-#: The per-word character-ratio floor a heard word not already an exact
-#: match must clear to be credited as a repair of some *other* word.
+#: The per-word sound similarity (`speech_lexicon.LEXICON`) a heard word
+#: not already an exact match must clear to be credited as a repair of
+#: some *other* word in a rule pattern; also the band the load-time
+#: collision probe tests (`rule_patterns._best_probe_word`). Below 0.7,
+#: shipped rules collide with each other by sound and are rejected at load.
 #: **Declared here, not in `command_matcher.py` or `rule_patterns.py`**,
 #: so both can import the one value without a circular import:
 #: `command_matcher.py` imports `rule_patterns` (for its own D8
@@ -512,11 +392,8 @@ def resolve_digit_word(
 #: injected `routing_probe` callable exists specifically to avoid that
 #: cycle). `vocabulary.py` is a dependency of both and of neither, so it
 #: is the one place this can live without either module reaching into the
-#: other. Measured against `command_matcher.py`'s own real
-#: false-positive/real-mishearing fixture set -- see that module's
-#: `_phrase_match_ratio` for the provenance ("skin bearing 315"/"walk
-#: ahead" admitted, the adversarial sentences still rejected).
-_WORD_REPAIR_FLOOR: float = 0.5
+#: other.
+_WORD_REPAIR_FLOOR: float = 0.75
 
 #: Minimum ratio gap between the best and second-best *distinct*
 #: candidates before they are treated as genuinely distinguishable rather

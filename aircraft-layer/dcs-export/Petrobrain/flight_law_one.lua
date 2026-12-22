@@ -1626,19 +1626,124 @@ end
 -- The drift hold (`k_drift_hold`): the sideways acceleration that takes the
 -- sideways ground speed to its goal, bounded to what `drift_bank_max_deg` of
 -- bank gives, so a bad ground speed cannot ask a large bank near the
--- ground. 0 with the sideways ground speed missing.
-function M.drift_hold(v_g_r, profile, v_g_f, beta_use)
+-- ground. 0 with the sideways ground speed missing. `hover_r` (m/s, +
+-- right), when given, is the goal: a hover slide or the spot hold.
+function M.drift_hold(v_g_r, profile, v_g_f, beta_use, hover_r)
     if not finite(v_g_r) then
         return 0.0
     end
     -- The drift goal is what the sideslip at rest in use gives at the
     -- forward ground speed; 0 with either missing.
     local goal = 0.0
-    if finite(v_g_f) and finite(beta_use) then
+    if finite(hover_r) then
+        goal = hover_r
+    elseif finite(v_g_f) and finite(beta_use) then
         goal = v_g_f * math.tan(beta_use * RAD)
     end
     local cap = GRAVITY * math.tan(clamp(profile.one_law.drift_bank_max_deg, 0.0, 30.0) * RAD)
     return clamp(-profile.k_drift_hold * (v_g_r - goal), -cap, cap)
+end
+
+-- Hover commands (BL-B144). `state.hover_h` is nil, a slide
+-- `{ kind = "move", f = m/s, r = m/s }` (along and across the nose, +
+-- forward and right) or the spot `{ kind = "spot", x = m, z = m }` (DCS x
+-- north, z east; x nil until he has come to rest after "hold").
+-- `state.hover_v` is nil or `{ rate = m/s, + up, stop_m = AGL m or nil }`.
+-- Both are goal inputs: the speed plan, the drift hold and the height plan
+-- fly them with every bound they already have.
+
+-- The spot hold's ground velocity along and across the nose, m/s: toward
+-- the spot at `hover_spot_k` per metre past `hover_spot_deadband_m`, at most
+-- `hover_spot_vmax_mps`. 0, 0 inside the dead band or with the spot, the
+-- position or the heading missing.
+function M.spot_velocity(spot, pos_x, pos_z, psi_deg, cfg)
+    if type(spot) ~= "table" or not (finite(spot.x) and finite(spot.z) and finite(pos_x)
+        and finite(pos_z) and finite(psi_deg))
+    then
+        return 0.0, 0.0
+    end
+    local e_n, e_e = pos_x - spot.x, pos_z - spot.z
+    local d = math.sqrt(e_n * e_n + e_e * e_e)
+    local past = d - cfg.hover_spot_deadband_m
+    if not (past > 0.0) then
+        return 0.0, 0.0
+    end
+    local speed = math.min(cfg.hover_spot_k * past, cfg.hover_spot_vmax_mps)
+    local v_n, v_e = -e_n / d * speed, -e_e / d * speed
+    local c, s = math.cos(psi_deg * RAD), math.sin(psi_deg * RAD)
+    return v_n * c + v_e * s, -v_n * s + v_e * c
+end
+
+-- The hover's ground-velocity goal for this step, along and across the
+-- nose (m/s), or nil, nil with no hover goal. A slide is bounded to
+-- `hover_move_max_kmh`. A spot not yet set is set where the ground speed
+-- first reads under `hover_rest_mps` ("hold": where he comes to rest, no
+-- braking to the word's point), asking 0, 0 until then.
+function M.hover_velocity(state, inp, measured, cfg)
+    local h = state.hover_h
+    if type(h) ~= "table" then
+        return nil, nil, h
+    end
+    if h.kind == "move" then
+        local cap = cfg.hover_move_max_kmh / 3.6
+        local f = finite(h.f) and clamp(h.f, -cap, cap) or 0.0
+        local r = finite(h.r) and clamp(h.r, -cap, cap) or 0.0
+        return f, r, h
+    end
+    local px = valid(measured, "pos_x", "pos_valid")
+    local pz = valid(measured, "pos_z", "pos_valid")
+    if not finite(h.x) then
+        local f, r = inp.v_g_f, inp.v_g_r
+        if finite(f) and finite(r) and math.sqrt(f * f + r * r) < cfg.hover_rest_mps
+            and px ~= nil and pz ~= nil
+        then
+            h = { kind = "spot", x = px, z = pz }
+        end
+        return 0.0, 0.0, h
+    end
+    local f, r = M.spot_velocity(h, px, pz, inp.psi, cfg)
+    return f, r, h
+end
+
+-- How far a reference moving at `v` needs to stop on `row`, the same
+-- reckoning `advance_reference` brakes by.
+function M.reference_stop_distance(v, row, end_share)
+    if not (finite(row.a_max) and row.a_max > 0.0 and finite(row.j_max) and row.j_max > 0.0) then
+        return 0.0
+    end
+    local v_max = math.max(row.v_hi, -row.v_lo, 0.0)
+    local t_g = math.min(row.a_max, math.sqrt(row.j_max * v_max)) / row.j_max
+    if not (t_g > 0.0) then
+        t_g = row.a_max / row.j_max
+    end
+    return stop_distance(math.abs(v), row, t_g, end_share)
+end
+
+-- A move up or down, one step: the height plan itself moves at the rate
+-- (bounded to `hover_vmove_max_mps`; its own bounds, clock and the pedal
+-- line still hold it back), and the height goal (AGL) is kept where the
+-- plan is, so nothing is left to catch up when the move ends. A move down
+-- with a stop ends once the plan needs what is left to it to stop: the
+-- goal goes to the stop, the move is cleared and `hover_end` reads
+-- "floor". `ref_agl` is the plan's height over the ground. Returns the rate
+-- the plan moves at this step (m/s), 0 with no move.
+function M.hover_vertical(nx, ref_agl, row, end_share, cfg)
+    local v = nx.hover_v
+    if type(v) ~= "table" or not finite(ref_agl) then
+        return 0.0
+    end
+    local cap = cfg.hover_vmove_max_mps
+    local rate = finite(v.rate) and clamp(v.rate, -cap, cap) or 0.0
+    if rate < 0.0 and finite(v.stop_m) and ref_agl >= v.stop_m
+        and ref_agl - v.stop_m <= M.reference_stop_distance(nx.ref_h.v, row, end_share)
+    then
+        nx.alt_goal_m = v.stop_m
+        nx.hover_v = nil
+        nx.hover_end = "floor"
+        return 0.0
+    end
+    nx.alt_goal_m = ref_agl
+    return rate
 end
 
 -- The sideslip at rest every reader holds, deg: λ x the sideslip at rest,
@@ -2073,6 +2178,11 @@ local function step_references(nx, inp, dt, limits, profile, g)
     -- With no goal (non-finite) the speed plan's present value is flown, so
     -- no change is asked.
     local speed_goal = M.speed_goal_bounded(nx.speed_goal_mps, cfg, limits) or nx.ref_spd.x
+    -- A hover goal is the speed along the nose, signed ("move back").
+    local hover = finite(nx.dbg_hover_f)
+    if hover then
+        speed_goal = nx.dbg_hover_f
+    end
     local commanded = speed_goal
     local perf = g.ok and M.ground_perf_on(cfg)
     nx.ground_slowing = false
@@ -2100,7 +2210,9 @@ local function step_references(nx, inp, dt, limits, profile, g)
             nx.dbg_v_allow = allowed
         end
         speed_goal = M.speed_for_ground(speed_goal, allowed, cfg.best_climb_kmh / 3.6)
-        if M.speed_lift_on(cfg) then
+        -- Never lifted out of a hover goal: he does not leave the spot to
+        -- climb (BL-B144, user 2026-11-29).
+        if M.speed_lift_on(cfg) and not hover then
             -- The climb the ground needs at the commanded speed (never the
             -- speed flown, so the lift cannot feed itself), over the track
             -- from the ground under him for an AGL goal and over every point
@@ -2179,11 +2291,17 @@ local function step_references(nx, inp, dt, limits, profile, g)
     if nx.ref_h_frame == "baro" then
         h_meas = inp.asl
     end
+    local row = height_row(inp, limits, profile, g_s)
+    -- A move up or down moves the height plan itself, at its own rate.
+    local ref_agl = nx.ref_h.x
+    if nx.ref_h_frame == "baro" then
+        ref_agl = offset ~= nil and nx.ref_h.x - offset or nil
+    end
+    local hover_rate = M.hover_vertical(nx, ref_agl, row, k_end, cfg)
     local goal_h = nx.alt_goal_m
     if nx.ref_h_frame ~= nx.alt_goal_ref then
         goal_h = nx.ref_h.x
     end
-    local row = height_row(inp, limits, profile, g_s)
     -- The plan's own goal and its rate, in the plan's frame; the commanded
     -- goal and height (`height_goal_frame`, `height_meas`) stay what the
     -- held-height slack and `in_band_altitude` read.
@@ -2244,6 +2362,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
     end
     nx.plan_goal_h, nx.plan_meas_h = plan_goal, h_meas
     nx.dbg_grate = ground_goal and goal_rate or nil
+    goal_rate = goal_rate + hover_rate
     if goal_rate ~= 0.0 then
         -- The plan's own rate plus the ground's stay inside the row both ways.
         row = copy(row)
@@ -2347,7 +2466,7 @@ local function step_wanted(nx, inp, dt, speed_goal, wait, limits, profile, g)
     if inp.lam < 1.0 then
         -- The turn's sideways acceleration blended by λ toward the drift
         -- hold.
-        nx.dbg_drift = M.drift_hold(inp.v_g_r, profile, inp.v_g_f, nx.dbg_beta_use)
+        nx.dbg_drift = M.drift_hold(inp.v_g_r, profile, inp.v_g_f, nx.dbg_beta_use, nx.dbg_hover_r)
         a_r = inp.lam * a_r + (1.0 - inp.lam) * nx.dbg_drift
     end
 
@@ -2605,6 +2724,10 @@ local function step_yaw_out(nx, inp, dt, limits, profile)
     end
     nx.yaw_out = (nx.yaw_out or 0.0) + dt
     if nx.yaw_out >= after - 1e-9 then
+        -- Straight ahead, out of any hover goal (D14-8).
+        if nx.hover_h ~= nil or nx.hover_v ~= nil then
+            nx.hover_h, nx.hover_v, nx.hover_end = nil, nil, "pedal"
+        end
         nx.speed_goal_mps = recover / 3.6
         nx.yaw_goal_seen = nx.speed_goal_mps
         nx.pedal_binding = true
@@ -2655,6 +2778,7 @@ function M.update(state, dt, measured, limits, profile)
 
     inp.psi_s = step_steered(nx, inp, dt_eff, limits, profile)
     nx.dbg_psi_s = inp.psi_s
+    nx.dbg_hover_f, nx.dbg_hover_r, nx.hover_h = M.hover_velocity(nx, inp, measured, cfg)
     local g = step_ground(nx, inp, measured, limits, profile)
     local speed_goal, wait = step_references(nx, inp, dt_eff, limits, profile, g)
     local a_f, a_r, a_u, psi_dot_star = step_wanted(nx, inp, dt_eff, speed_goal, wait, limits, profile, g)
@@ -2824,7 +2948,7 @@ function M.trace_fields(state)
         .. "ol_perf_h=%s ol_climb_top=%s ol_perf_v=%s ol_slow_pace=%s ol_slip_p=%s ol_ball_deg=%s "
         .. "ol_lift_w=%s ol_lift=%s ol_open=%s ol_goal_spd=%s "
         .. "ol_lam=%s ol_vm=%s ol_ped_left=%s ol_line_ped=%s ol_yaw_star=%s ol_yaw_out=%s ol_drift=%s "
-        .. "ol_beta_use=%s ol_spare=%s ol_floor_f=%s",
+        .. "ol_beta_use=%s ol_spare=%s ol_floor_f=%s ol_hover_f=%s ol_hover_r=%s ol_hover_v=%s",
         n(state.left), n(state.left_p), n(state.left_r), n(state.pace),
         tostring(state.lim_reason), n(state.up_rate),
         n(lines.left), n(lines.rpm), n(lines.stall),
@@ -2847,7 +2971,9 @@ function M.trace_fields(state)
         n(state.dbg_lift_w), n(state.dbg_lift), n(state.dbg_open), n(state.speed_goal_flown_mps),
         n(state.dbg_lam), n(state.dbg_vm), n(state.ped_left), n(state.dbg_line_ped),
         n(state.dbg_yaw_star), n(state.yaw_out), n(state.dbg_drift),
-        n(state.dbg_beta_use), n(state.dbg_spare), n(state.dbg_floor_f))
+        n(state.dbg_beta_use), n(state.dbg_spare), n(state.dbg_floor_f),
+        n(state.dbg_hover_f), n(state.dbg_hover_r),
+        n(type(state.hover_v) == "table" and state.hover_v.rate or nil))
 end
 
 return M

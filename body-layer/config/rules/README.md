@@ -205,8 +205,9 @@ the raw cyclic/collective/pedal axes (unparked, mode 1). The wording and readbac
 same in either mode; which underlying body actually runs is decided once, in code
 (`CrewConsole.flight_mode()`), never by the rule. `turn_continuous` has no mode-2 counterpart at
 all (there is no "continuous turn" concept on the AI-pilot wheel) and answers `unable("AI_
-OVERLAY")` there; the HVRT actions have no mode-1 counterpart (mode 1 is forward flight only)
-and answer `unable("NOT_READY")` there.
+OVERLAY")` there; the HVRT actions are ED's own and answer `unable("NOT_READY")` in mode 1. The
+`flight.hover_*` actions are their mode-1 counterparts; the rule chooses by `param.flight_mode()`
+and answers `unable("AI_OVERLAY")` in mode 2.
 
 **A rule never checks whether an action worked.** When one fails, the handler stops there and
 Petrovich says `unable(reason)`, e.g. "Unable, not flying." Anything the handler already said
@@ -228,6 +229,9 @@ Rules cannot catch the failure themselves.
 | `flight.hvrt_translate_left/right/forward/back()` | — | cycles the AI wheel into HVRT (from hover) and presses the named direction |
 | `flight.hvrt_hold()` | — | clears an outstanding HVRT translate press |
 | `flight.hvrt_step_up/down()` | — | the 2 m HVRT altitude tap |
+| `flight.hover_move(direction, kmh)` | `direction` `"left"`/`"right"`/`"forward"`/`"back"`; `kmh` int, 1..25 | mode 1 at hover: slides on the nose at `kmh` over the ground, heading and height held. Ends on "hold", another direction, a speed, park/unpark or a handover |
+| `flight.hover_vertical(direction, mps, stop_m)` | `direction` `"up"`/`"down"`; `mps` int, 1..5; `stop_m` int 0..1000, optional | mode 1 at hover: climbs or sinks at `mps` on the spot (a climb slows as right pedal runs out). A move down started above `stop_m` AGL stops itself there and fires `hover-stop` (`param.hover_end() == "floor"`). Ends on "hold", an altitude, park/unpark or a handover |
+| `flight.hover_hold()` | — | mode 1: comes to rest, then keeps that spot, heading and height; ends any slide or move up/down |
 | `flight.turn_continuous(sign)` | int, −1..1 | "turn left/right" with no degrees heard — mode 1: starts a continuous turn at the fixed bank angle, in the named direction; mode 2: `unable("AI_OVERLAY")` |
 | `flight.take_controls(says)` | string | "you have controls" — refuses `unable("ON_GROUND"\|"ATTACK_RUN_ENGAGED")`; while flying through the AI overlay, a silent no-op (`r.acted == false`); otherwise takes the raw axes at any airspeed (BL-16 lift-vector law, Stage LV-1: no `"TOO_SLOW"` any more), and `says` is spoken once the aircraft layer confirms the take, not when this call returns |
 | `flight.release_controls()` | — | "i have controls" — while flying through the AI overlay, `unable("AI_OVERLAY")` (U9: not remembered — the player gets the stick back by unparking, then saying it again); while flying on the axes, hands back at once (`r.acted == true`); otherwise a silent no-op (`r.acted == false`, the player already has the controls) |
@@ -328,6 +332,9 @@ end)
 | `param.flight_mode()` | `1`, `2`, or `nil` when Petrovich is not flying |
 | `param.player_seat()` | `"pilot"` or `"operator"`. Every mission starts with you in the pilot seat. |
 | `param.observ()` | `"off"`, `"aligning"` (OBSERV on or just commanded, gyros still aligning — about 10–13 s) or `"ready"` (the 9K113 can be used). |
+| `param.ground_speed_kmh()` | ground speed in whole km/h, or `nil` before the first reading |
+| `param.hover()` | `"moving"` while a mode-1 slide or move up/down runs, `"holding"` while he keeps a spot after "hold", else `nil` |
+| `param.hover_end()` | why the last mode-1 hover goal ended without a command: `"floor"` (a move down reached its stop), `"pedal"` (the speed-up for control), `"mode"` (park, unpark or a handover), or `nil` |
 
 `check_rules.py` dry-runs every trigger handler with you in each seat, for each of you flying,
 Petrovich in mode 1 and Petrovich in mode 2.

@@ -1,6 +1,6 @@
 """The real shipped `config/rules/switches.lua` -- content checks against
-the tables the Lua handlers build, plus `seat-pilot`'s Petrovich-flying
-branch."""
+the tables the Lua handlers build, plus `seat-pilot` switching nothing
+while Petrovich flies."""
 
 from __future__ import annotations
 
@@ -116,22 +116,17 @@ def test_controls_to_player_turns_hkt_and_the_stops_on(role: str) -> None:
 _DAMPER = [("p_pedal_damper", "on"), ("p_pedal_damper_cover", "closed")]
 
 
-@pytest.mark.parametrize(
-    ("fd_mode", "expected"),
-    [
-        ("off", [("p_spuu_power", "on"), *_DAMPER]),
-        ("taking", [("p_spuu_power", "on"), *_DAMPER]),
-        # Petrovich flying: the stops are left as they are.
-        ("m1", _DAMPER),
-        ("m2", _DAMPER),
-    ],
-)
-def test_seat_pilot_turns_the_stops_on_only_when_you_fly(
-    fd_mode: str, expected: list[tuple[str, str]]
-) -> None:
+@pytest.mark.parametrize("fd_mode", ["off", "taking"])
+def test_seat_pilot_sets_the_stops_and_damper_when_you_fly(fd_mode: str) -> None:
     (table,) = _run("seat-pilot", "copilot", fd_mode=fd_mode)
-    assert _switches(table) == expected
+    assert _switches(table) == [("p_spuu_power", "on"), *_DAMPER]
     assert table.step_delay_s is None
+
+
+@pytest.mark.parametrize("fd_mode", ["m1", "m2"])
+def test_seat_pilot_switches_nothing_while_petrovich_flies(fd_mode: str) -> None:
+    # Neither the stops (U13) nor the pedal damper (user, 2026-12-22).
+    assert _run("seat-pilot", "copilot", fd_mode=fd_mode) == []
 
 
 def test_the_three_tables_are_no_longer_md_files() -> None:

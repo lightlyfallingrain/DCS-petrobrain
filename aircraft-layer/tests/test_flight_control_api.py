@@ -794,6 +794,57 @@ class TestFlightCommandEndpoint:
         status, _body = _post(server, "/command/flight_control", body)
         assert status == 404
 
+    def test_the_hover_part_is_accepted(
+        self,
+        running_server_with_sender: tuple[TelemetryAPIServer, _RecordingCommandSender],
+    ) -> None:
+        """BL-B144: a slide and a move down with its stop pass through unchanged."""
+        server, sender = running_server_with_sender
+        body = {
+            "epoch": 7,
+            "seq": 6,
+            "until": 10.5,
+            "kind": "set",
+            "hover_h": "left",
+            "hover_kmh": 10,
+            "hover_v": "down",
+            "hover_mps": 2,
+            "hover_stop_m": 15,
+        }
+        status, _body = _post(server, "/command/flight", body)
+        assert status == 200
+        assert sender.sent[-1][4] == {
+            "hover_h": "left",
+            "hover_kmh": 10.0,
+            "hover_v": "down",
+            "hover_mps": 2.0,
+            "hover_stop_m": 15.0,
+        }
+
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("hover_h", "sideways"),
+            ("hover_v", "level"),
+            ("hover_kmh", 500),
+            ("hover_mps", -1),
+            ("hover_stop_m", float("inf")),
+        ],
+    )
+    def test_a_bad_hover_value_is_refused(
+        self,
+        running_server_with_sender: tuple[TelemetryAPIServer, _RecordingCommandSender],
+        field: str,
+        value: object,
+    ) -> None:
+        server, sender = running_server_with_sender
+        body = {"epoch": 7, "seq": 6, "until": 10.5, "kind": "set", field: value}
+        status, _body = _post(
+            server, "/command/flight", json.dumps(body, allow_nan=True).encode("utf-8")
+        )
+        assert status == 400
+        assert sender.sent == []
+
 
 class TestFlightLeaseCommandEndpoint:
     """BL-16 Stage 2 (`plans/flight-desired-state/plan.md`, refinement

@@ -4,10 +4,9 @@
 -- controls-to-player.md and seat-pilot.md (plans/lua-trigger-rules/plan.md
 -- Stage 4, 2026-12-15). Same rows, same order, same step delays. Two
 -- changes: the handlers run with Petrovich in either seat (role "any";
--- the tables ran only with you in the pilot seat), and seat-pilot turns
--- the adjustable stops on only when you fly -- with Petrovich flying,
--- mode 1 or mode 2, they are left as they are (U13: "stops: in mode 2,
--- do nothing. Let DCS handle it").
+-- the tables ran only with you in the pilot seat), and seat-pilot
+-- switches only when you fly -- with Petrovich flying, mode 1 or mode 2,
+-- the stops and the damper are left as they are.
 
 -- SAU channel buttons are momentary: press, hold 0.5 s, release
 -- (debug 2026-11-29, defect 4).
@@ -45,12 +44,16 @@ when.trigger("controls-to-player", "any", function()
 end)
 
 -- You return to the pilot seat. DCS turns these off while you are in the
--- operator seat.
+-- operator seat. With Petrovich flying, mode 1 or mode 2, nothing is
+-- switched: not the stops (U13) and not the pedal damper (user,
+-- 2026-12-22: "if Petrovich is flying when player switches seat, do not
+-- switch pedal damper").
 when.trigger("seat-pilot", "any", function()
-  local t = effector.sequence()
-  if param.flying() == "player" then
-    t.row("p_spuu_power", "on")
+  if param.flying() ~= "player" then
+    return
   end
+  local t = effector.sequence()
+  t.row("p_spuu_power", "on")
   t.row("p_pedal_damper", "on")
   t.row("p_pedal_damper_cover", "closed")
   effector.execute(t)

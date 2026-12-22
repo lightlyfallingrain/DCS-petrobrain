@@ -35,8 +35,9 @@ Exit 0 current, 1 stale (reasons printed), 2 the check itself could not run.
 so the stamp cannot paper over a token the redraw missed. Stamping is the
 regenerator saying "I looked"; the token lists are what keep that honest.
 
-vocabulary.py is stdlib-only, so it is loaded straight from its path and this
-runs without audio-adapter's venv. Rule ids are read with a regex, not Lua.
+vocabulary.py and what it imports (`speech_lexicon`, `phonetics`) are
+stdlib-only, so it is loaded straight from its path, its directory on the
+import path, and this runs without audio-adapter's venv. Rule ids are read with a regex, not Lua.
 """
 
 from __future__ import annotations
@@ -67,7 +68,11 @@ def load_tokens() -> tuple[str, ...]:
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {VOCAB}")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    sys.path.insert(0, str(VOCAB.parent))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(VOCAB.parent))
     return tuple(module.TOKENS)
 
 

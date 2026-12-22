@@ -34,13 +34,10 @@ costs one extra phrase-scoring pass that almost always rejects it anyway.
 A false *rejection* at the anchor is worse and irreversible: it discards
 the transcript before phrase scoring -- the actual defence -- ever runs,
 so a command the player really spoke silently falls through as free
-speech instead of executing. That asymmetry is why `VERB_FLOOR` (0.5) sits
-below `MATCH_FLOOR` (0.6) rather than reusing it: `"skin bearing 315"`, a
-real transcript from the user's own recorded corpus (a mishearing of
-"scan bearing three one five"), fails to anchor at all at 0.6
-(`ratio("skin", "scan")` = 0.5) -- a spoken command discarded, not merely
-a noisier "say again". See `VERB_FLOOR`'s own comment for the full
-reasoning and `test_command_matcher.py` for the regression tests pinning
+speech instead of executing. That asymmetry is why `VERB_FLOOR` admits
+near misses by sound ("skin bearing 315", a real transcript for "scan
+bearing three one five": "skin" sounds 0.90 like "scan"). See
+`VERB_FLOOR`'s own comment for the full reasoning and `test_command_matcher.py` for the regression tests pinning
 both directions (real mishearings admitted, the adversarial false
 positives still rejected end to end).
 
@@ -83,7 +80,6 @@ from itertools import pairwise
 from typing import Final
 
 from rule_patterns import (
-    _DIGIT_WORD_HOMOPHONES,
     TARGETING_RULE_IDS,
     CompiledRule,
     Element,
@@ -97,10 +93,12 @@ from rule_patterns import (
     partial_match,
     rule_anchor_words,
 )
+from speech_lexicon import LEXICON
 from vocabulary import (
     _CLOCK_WORD_TO_HOUR,
     _NUMBER_WORDS_NOT_DIGITS,
     _WORD_REPAIR_FLOOR,
+    DIGIT_SOUND_FLOOR,
     FILLER_WORDS,
     IDENTIFICATION_NOUNS,
     PHRASES,
@@ -111,7 +109,6 @@ from vocabulary import (
     _parse_engage_slots,
     _parse_select_slots,
     _where_slot_count,
-    consonant_skeleton,
     normalize_for_match,
     normalized_phrase_index,
     parse_bearing,
@@ -121,7 +118,6 @@ from vocabulary import (
     parse_weapon,
     report_verbs,
     resolve_digit_word,
-    sound_key,
 )
 
 #: The floor `_phrase_match_ratio`'s word-sequence score must clear for a
@@ -143,32 +139,26 @@ MATCH_FLOOR: float = 0.6
 #: floor, and `vocabulary.py` is the one place both modules can import it
 #: from without a circular import.
 
-#: The verb-anchor ratio floor (Decision 4 Layer 2 step 2). **Deliberately
-#: lower than `MATCH_FLOOR`, and that gap is the point, not an oversight.**
-#: The two floors guard different mistakes, and they are not the same size
-#: of mistake: a false anchor (a word that should not have passed) costs
-#: exactly one extra phrase-scoring pass that `_phrase_match_ratio` will
-#: almost certainly still reject -- `"the"` anchors against `"hey"` at
-#: 0.667 and gets scored anyway, but `"the tanks are on the ridge"` scores
-#: 0.083 against its best phrase-table candidate, nowhere near
-#: `MATCH_FLOOR`. A false *rejection* here is worse and irreversible: it
-#: silently discards a transcript before phrase scoring ever runs, so a
-#: command the player actually spoke falls through as free speech instead
-#: of executing, with no downstream stage able to recover it. Given that
-#: asymmetry, the anchor should err toward letting things through and let
-#: the phrase score -- the real defence, see module docstring -- do the
-#: rejecting.
-#:
-#: Set to 0.5 from real corpus evidence, not the bench cutoff:
-#: `"skin bearing 315"` is an actual whisper transcript from the user's
-#: own recorded corpus (a mishearing of "scan bearing three one five"),
-#: and at `MATCH_FLOOR` (0.6) `ratio("skin", "scan")` = 0.5 fails to
-#: anchor at all -- a real spoken command silently discarded to free
-#: speech. 0.5 admits it (and `"walk ahead"`, a mishearing of "look
-#: ahead"/"scan ahead", `ratio("walk","look")` = 0.5) while still
-#: rejecting the false-positive fixtures end to end -- see
-#: `test_command_matcher.py`'s regression tests for both directions.
-VERB_FLOOR: float = 0.5
+#: In the sound step a garbled stretch earns its sound similarity toward a
+#: template's score from here up ("stop what" for "stop watch" 0.67;
+#: "scan north" for "scan south" 0.55 earns nothing). Below
+#: `_WORD_REPAIR_FLOOR` because that step also needs an anchor
+#: (`SOUND_ANCHOR_FLOOR`): one word alone never gets there on credit
+#: ("lift" sounds 0.66 like "repeat"). A stretch at or above the anchor
+#: floor sounds as the template words do and counts for all the words it
+#: spans ("this record" for "disregard" 0.88). The phrase-table step has
+#: no anchor, so it keeps `_WORD_REPAIR_FLOOR`.
+SOUND_CREDIT_FLOOR: Final[float] = 0.65
+
+#: The verb-anchor floor (Decision 4 Layer 2 step 2): how close by sound a
+#: word must be to a command word to let the transcript on to phrase
+#: scoring. Lower than a match floor on purpose: a false anchor costs one
+#: phrase-scoring pass that still rejects it, a false rejection silently
+#: drops a spoken command to free speech. Near misses anchor and ask
+#: ("skin"/"scan" 0.90, "tank"/"target" 0.60, "change"/"cancel" 0.62);
+#: set on the bench: commands anchored 404/416, free-speech sentences
+#: 27/29 (they still reach phrase scoring, which rejects them).
+VERB_FLOOR: float = 0.6
 
 #: How close a transcript's opening word must be to `"petrovich"` to count
 #: as the wake word. Whisper's own spellings of the name in
@@ -197,15 +187,14 @@ _WAKE_GREETING = "hey"
 #: near-tie cases.
 
 
-#: Every `rule_patterns._DIGIT_WORD_HOMOPHONES` entry that is also a
-#: `FILLER_WORDS` member (exactly `{"to"}`) -- passed as `strip_filler`'s
-#: own `preserve` for the rule-matching word list in `match_transcript`, so
-#: a rule's numeric slot still sees "to" to fuzzy-resolve as "two" rather
-#: than losing it to filler-stripping before `_consume_digit_run` ever
-#: runs. Derived, not hand-copied, so a homophone addition that collides
-#: with a filler word is caught here automatically rather than silently
-#: going dead.
-_RULE_FILLER_PRESERVE: frozenset[str] = frozenset(_DIGIT_WORD_HOMOPHONES) & FILLER_WORDS
+#: Every `FILLER_WORDS` member that reads as a digit by sound ("to") --
+#: passed as `strip_filler`'s own `preserve` for the rule-matching word
+#: list in `match_transcript`, so a rule's numeric slot still sees "to" to
+#: read as "two" rather than losing it to filler-stripping before
+#: `_consume_digit_run` ever runs. Derived from the sound comparison.
+_RULE_FILLER_PRESERVE: frozenset[str] = frozenset(
+    w for w in FILLER_WORDS if resolve_digit_word(w) is not None
+)
 
 
 def strip_filler(normalized: str, preserve: frozenset[str] = frozenset()) -> str:
@@ -227,8 +216,7 @@ def strip_filler(normalized: str, preserve: frozenset[str] = frozenset()) -> str
     `preserve` keeps a named word that would otherwise
     be dropped -- the one real conflict is `"to"`: it is both this
     module's own filler word (the comment above, "scan to the right")
-    and `rule_patterns._DIGIT_WORD_HOMOPHONES`' only entry that overlaps
-    `FILLER_WORDS`. Stripping it before a rule's own digit-run parsing
+    and it sounds like the digit two. Stripping it before a rule's own digit-run parsing
     ever runs would silently defeat the bench-measured homophone ("heading
     **to** seven zero" -> 270) -- `match_transcript`'s own call for the
     rule-matching word list passes `preserve=_RULE_FILLER_PRESERVE`
@@ -303,15 +291,10 @@ _REPORT_VERBS: tuple[str, ...] = report_verbs()
 #:
 #: **`"target"` itself** -- the user's own verb in his worked examples
 #: ("target that/it"), not only this phrase's *noun*, as in "select
-#: target". It anchors on its own (`_verb_anchor_ratio("target")` ==
-#: `VERB_FLOOR` exactly, not below it) but does not fuzzy-match either
-#: other verb well enough to reach this branch -- `ratio("target", "set")`
-#: == 0.444, `ratio("target", "select")` == 0.167, both under
-#: `VERB_FLOOR`. Checked ahead of `_ENGAGE_VERBS` in `match_transcript`'s
-#: own branch order, which matters: `ratio("target", "engage")` ==
-#: `VERB_FLOOR` exactly too, so without that ordering "target it" would be
-#: genuinely ambiguous between selecting and engaging -- this command's
-#: position (before `engage`'s) is what makes "target" resolve to
+#: target". It does not sound like either other verb (0.44 "set", 0.62
+#: "select", 0.47 "engage"), so it is listed.
+#: Checked ahead of `_ENGAGE_VERBS` in `match_transcript`'s own branch
+#: order: this command's position is what makes "target" resolve to
 #: *selecting*, matching the user's own worked example ("target that" is
 #: the thing just described, not yet attacked).
 _SELECT_TARGET_VERBS: tuple[str, ...] = ("select", "set", "target")
@@ -349,13 +332,10 @@ def _boresight_word_heard(words: list[str]) -> bool:
     for first, second in pairwise(words):
         if first == "bore" and second in ("sight", "site"):
             return True
-    # Length-guarded: a word shorter
-    # than 6 or longer than 15 chars cannot reach 0.75 against the
-    # 9-char target, so skipping it is exact-preserving -- and it
-    # bounds difflib work on hostile/absurd transcript words.
+    # Length-guarded: bounds the comparison's work on hostile/absurd
+    # transcript words; a word this far from "boresight"'s length is not it.
     return any(
-        6 <= len(word) <= 15
-        and difflib.SequenceMatcher(None, word, _BORESIGHT_WORD).ratio() >= 0.75
+        6 <= len(word) <= 15 and LEXICON.similarity(word, _BORESIGHT_WORD) >= 0.75
         for word in words
     )
 
@@ -366,7 +346,7 @@ def _boresight_word_heard(words: list[str]) -> bool:
 
 #: HVRT's own bare single-word commands -> token, checked as an **exact,
 #: whole-transcript** match before any fuzzy step, so a bare direction word
-#: never fuzzes onto another command ("right" ~ "sight" is 0.8). Only a
+#: never fuzzes onto another command ("right" ~ "sight" is 0.82 by sound). Only a
 #: one-word transcript reaches it ("the tanks are on the right" does not).
 #: Alternate bare-word spellings of one of `_HVRT_BARE_WORD_TOKENS`'s own
 #: exact keys (user: *"'alright' is not a word we use -> map to
@@ -374,7 +354,7 @@ def _boresight_word_heard(words: list[str]) -> bool:
 #: per-word fold: a global normalisation fold (in
 #: `vocabulary.normalize_for_match`) would turn the whole transcript into
 #: one beginning with "right", exposing this shortcut's own documented
-#: "right"~"sight" 0.8 collision (comment above) to every sentence
+#: "right"~"sight" 0.82 collision (comment above) to every sentence
 #: *starting* with "alright"/"all right" ("alright then let's go" ->
 #: `point`, measured). Scoping the alias to the exact bare-word transcript
 #: keeps the fix to what the bench found, without widening the
@@ -493,10 +473,7 @@ def opens_with_wake_word(words: list[str]) -> bool:
     *"Petrovich later in the sentence does not trigger that."*)"""
     if words and words[0] == _WAKE_GREETING:
         words = words[1:]
-    return (
-        bool(words)
-        and difflib.SequenceMatcher(None, words[0], _WAKE_WORD).ratio() >= WAKE_FLOOR
-    )
+    return bool(words) and LEXICON.similarity(words[0], _WAKE_WORD) >= WAKE_FLOOR
 
 
 def _verb_anchor_ratio(
@@ -510,10 +487,7 @@ def _verb_anchor_ratio(
     transcript`'s own gate can widen it per call without mutating the
     module-level constant every other caller still reads unchanged."""
     return max(
-        (
-            difflib.SequenceMatcher(None, verb, candidate).ratio()
-            for candidate in anchor_words
-        ),
+        (LEXICON.similarity(verb, candidate) for candidate in anchor_words),
         default=0.0,
     )
 
@@ -649,7 +623,7 @@ def _bearing_verb_token(verb: str) -> str | None:
     best_token: str | None = None
     best_ratio = 0.0
     for token, canonical in _BEARING_TOKEN_VERBS.items():
-        ratio = difflib.SequenceMatcher(None, verb, canonical).ratio()
+        ratio = LEXICON.similarity(verb, canonical)
         if ratio > best_ratio:
             best_ratio = ratio
             best_token = token
@@ -683,9 +657,9 @@ def _phrase_match_ratio(
        word `heard_words`/`phrase_words` share in the same relative
        order (an "equal" opcode) scores `1.0`.
     2. Within each remaining `"replace"` opcode of *equal length* on both
-       sides, each heard word is credited by its own pairwise character
-       ratio against the phrase word at the same position, but only if
-       that ratio clears `_WORD_REPAIR_FLOOR` -- a positional repair
+       sides, each heard word is credited by its own sound similarity
+       to the phrase word at the same position, but only if it clears
+       `_WORD_REPAIR_FLOOR` -- a positional repair
        ("watch" heard as "wach"), not a search across every remaining
        phrase word for whichever one happens to look similar (that
        broader search lets long irrelevant sentences inflate their score
@@ -708,9 +682,9 @@ def _phrase_match_ratio(
             score += i2 - i1
         elif tag == "replace" and (i2 - i1) == (j2 - j1):
             for offset in range(i2 - i1):
-                word_ratio = difflib.SequenceMatcher(
-                    None, heard_words[i1 + offset], phrase_words[j1 + offset]
-                ).ratio()
+                word_ratio = LEXICON.similarity(
+                    heard_words[i1 + offset], phrase_words[j1 + offset]
+                )
                 if word_ratio >= _WORD_REPAIR_FLOOR:
                     score += word_ratio
     return score / max(len(heard_words), len(phrase_words))
@@ -723,42 +697,46 @@ def _phrase_match_ratio(
 # partial was found. Numbers are never read from the sound of the whole
 # phrase (user: *"all digits and digit matching from digit specific ...
 # logic"*): the scored words are the non-number ones, and the only value
-# it guesses is a clock hour, by consonant skeleton (U1).
+# it guesses is a clock hour, by sound (U1).
 # `plans/bl-b171-short-fuzzy/plan.md`.
 # ---------------------------------------------------------------------------
 
 #: A phrase must score at least this by sound to act. Set against every
-#: logged say-again (corpus test): admits "and develop a clock"
-#: (0.86 as scan), keeps "you can", "lock it", "kind of life" out. A
+#: logged say-again (corpus test): keeps "you can", "lock it", "kind of
+#: life" out. A
 #: matching constant: no tuning loader in this subproject.
 SOUND_PHRASE_FLOOR: Final[float] = 0.6
 
-#: A guessed clock hour must lead the next-closest hour's consonant-skeleton
-#: ratio by this much; otherwise "say again clock". First cut ("develop":
-#: twelve 0.57 vs two/eight 0.40).
+#: A garbled stretch sounding at least this much like the template's words
+#: anchors a sound match as an exactly heard word does ("scans out" for
+#: "scan south" 0.96; "you can" for "full scan" 0.58 does not).
+SOUND_ANCHOR_FLOOR: Final[float] = 0.85
+
+#: A guessed clock hour must sound at least this much like its name, as a
+#: digit must (unrelated words reach 0.5-0.75 by sound: "blorp" 0.61
+#: four), and lead the next-closest hour by the margin; otherwise "say
+#: again clock".
+HOUR_GUESS_FLOOR: Final[float] = DIGIT_SOUND_FLOOR
 HOUR_GUESS_MARGIN: Final[float] = 0.1
 
 #: Families whose numbers are values read by step 1 (U3): never by sound.
 _HOUR = "<hour>"
 _OCLOCK = "o'clock"
 
-#: How each hour is *said* (the digits' own respellings, plus 10-12).
-_HOUR_SPOKEN: dict[int, str] = {
-    1: "wan",
-    2: "tu",
-    3: "tri",
-    4: "for",
-    5: "faiv",
-    6: "siks",
+#: Every clock hour by name, for guessing a garbled hour by sound (U1).
+_HOUR_NAMES: dict[int, str] = {
+    1: "one",
+    2: "two",
+    3: "three",
+    4: "four",
+    5: "five",
+    6: "six",
     7: "seven",
-    8: "eit",
-    9: "nain",
+    8: "eight",
+    9: "nine",
     10: "ten",
-    11: "ileven",
-    12: "twelv",
-}
-_HOUR_SKELETONS: dict[int, str] = {
-    hour: consonant_skeleton(spoken) for hour, spoken in _HOUR_SPOKEN.items()
+    11: "eleven",
+    12: "twelve",
 }
 
 
@@ -831,44 +809,51 @@ def _sound_words(text: str) -> list[str]:
     return strip_filler(" ".join(folded)).split()
 
 
-def _keys(words: Sequence[str]) -> str:
-    return "".join(sound_key(w) for w in words)
-
-
 def _sound_score(
     heard: Sequence[str], template: Sequence[str], require_anchor: bool = True
 ) -> float:
     """Word-aligned: equal words count 1; any other aligned stretch counts its
-    sound-key ratio per template word when >= `_WORD_REPAIR_FLOOR`. Zero
-    unless a non-number word was heard exactly -- what keeps "fly heading
-    seven zero" from scoring as a scan (whole-phrase sound alone did, 0.65)
-    and "you can" from "full scan" (a sound-alike anchor "can"/"scan" let
-    it through at 0.67). Step 4 (template pick) drops the anchor
+    sound similarity per template word when >= `SOUND_CREDIT_FLOOR`. Zero
+    unless a non-number word was heard exactly or nearly so
+    (`SOUND_ANCHOR_FLOOR`: "scans out" for "scan south") -- what keeps "fly
+    heading seven zero" from scoring as a scan and "you can" from "full
+    scan" (0.58). A stretch at the anchor floor counts for every word it
+    spans ("this record" is "disregard"); the score divides by every word
+    so credited, so it never passes 1 and an exactly heard phrase ranks
+    first. Step 4 (template pick) drops the anchor
     (`require_anchor=False`): there the score only ranks what the model is
     offered, and the model decides."""
     matcher = difflib.SequenceMatcher(None, list(heard), list(template), autojunk=False)
     score = 0.0
+    credited = 0
     anchored = False
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             score += i2 - i1
+            credited += i2 - i1
             anchored = anchored or any(
                 w != _HOUR and not _is_number(w) for w in heard[i1:i2]
             )
         elif i2 > i1 and j2 > j1:
-            ratio = difflib.SequenceMatcher(
-                None, _keys(heard[i1:i2]), _keys(template[j1:j2])
-            ).ratio()
-            if ratio >= _WORD_REPAIR_FLOOR:
+            ratio = LEXICON.similarity(heard[i1:i2], template[j1:j2])
+            if ratio >= SOUND_ANCHOR_FLOOR:
+                score += ratio * max(i2 - i1, j2 - j1)
+                credited += max(i2 - i1, j2 - j1)
+            elif ratio >= SOUND_CREDIT_FLOOR:
                 score += ratio * (j2 - j1)
+                credited += j2 - j1
+            anchored = anchored or (
+                ratio >= SOUND_ANCHOR_FLOOR
+                and any(w != _HOUR and not _is_number(w) for w in template[j1:j2])
+            )
     if require_anchor and not anchored:
         return 0.0
-    return score / max(len(heard), len(template))
+    return score / max(len(heard), len(template), credited)
 
 
 def _resolve_hour(word: str | None, hours: Sequence[int]) -> int | None:
     """Step 1 first (a clock word, or a digit by sound), then U1's guess:
-    the hour whose consonant skeleton is closest, if it leads clearly."""
+    the hour whose name sounds closest, if it leads clearly."""
     if word is None:
         return None
     if word in _CLOCK_WORD_TO_HOUR:
@@ -877,21 +862,9 @@ def _resolve_hour(word: str | None, hours: Sequence[int]) -> int | None:
     digit = resolve_digit_word(word)
     if digit is not None:
         return int(digit) if int(digit) in hours else None
-    skeleton = consonant_skeleton(word)
-    if not skeleton:
-        return None
-    ranked = sorted(
-        (
-            (difflib.SequenceMatcher(None, skeleton, _HOUR_SKELETONS[h]).ratio(), h)
-            for h in hours
-        ),
-        reverse=True,
-    )
-    if not ranked or ranked[0][0] == 0.0:
-        return None
-    if len(ranked) > 1 and ranked[0][0] - ranked[1][0] < HOUR_GUESS_MARGIN:
-        return None
-    return ranked[0][1]
+    names = {_HOUR_NAMES[h]: h for h in hours}
+    picked = LEXICON.pick(word, names, HOUR_GUESS_FLOOR, HOUR_GUESS_MARGIN)
+    return None if picked is None else names[picked[0]]
 
 
 @dataclass(frozen=True)
@@ -1021,10 +994,10 @@ def _match_boresight(words: list[str], rules: tuple[CompiledRule, ...]) -> Match
             slots["weapon"] = weapon
     elif tail in ([_BORESIGHT_WORD], ["target", _BORESIGHT_WORD]):
         # A fuzzy engage must never become a selection or scan.
-        scan = difflib.SequenceMatcher(None, verb, _SCAN_VERB).ratio()
+        scan = LEXICON.similarity(verb, _SCAN_VERB)
         select_verbs = ("target",) if len(tail) == 1 else ("select", "set")
         select = _verb_anchor_ratio(verb, frozenset(select_verbs))
-        engage = difflib.SequenceMatcher(None, verb, "engage").ratio()
+        engage = LEXICON.similarity(verb, "engage")
         if scan >= VERB_FLOOR and scan > max(select, engage) and len(tail) == 1:
             if _exact_rule_id(rules, ["scan", "boresight"], "scan_boresight".__eq__):
                 token = "scan_boresight"

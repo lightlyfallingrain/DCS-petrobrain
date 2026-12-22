@@ -67,10 +67,11 @@ RULE_FLOOR: Final[float] = 0.34
 #: cut, same corpus.
 PHRASE_FLOOR: Final[float] = 0.34
 
-#: A one-word clip needs this sound score for a phrase: un-anchored, a lone
-#: "uh" scored 0.5 against "launch" and "hit"/"save" 0.57 against "sight".
-#: First cut, same corpus.
-ONE_WORD_PHRASE_FLOOR: Final[float] = 0.6
+#: A one-word clip needs this sound score for a phrase: un-anchored, a
+#: lone word sounds 0.6-0.7 like many two-word phrases ("save" 0.67 like
+#: "say again", "hit" 0.61). Set on the sound scale against the noise
+#: tests.
+ONE_WORD_PHRASE_FLOOR: Final[float] = 0.7
 
 #: Short crew commands a one-word clip offers only at the one-word phrase
 #: floor, without changing one-word recovery for other rules (including

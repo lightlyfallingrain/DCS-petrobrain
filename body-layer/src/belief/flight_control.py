@@ -42,6 +42,9 @@ import tuning
 from aircraft_client import AircraftLayerClient
 
 AltitudeRef = Literal["agl", "baro"]
+#: A hover slide's direction, on the nose (BL-B144).
+HoverDirection = Literal["left", "right", "forward", "back"]
+HOVER_DIRECTIONS: Final[tuple[str, ...]] = ("left", "right", "forward", "back")
 
 #: At takeover, |bank| under this holds heading; at or above it, the
 #: turn in progress continues (user's rule: "<5 deg bank gets level
@@ -280,6 +283,16 @@ class FlightControlGoalRequest:
     altitude_ref: AltitudeRef | None = None
     ias_kmh: float | None = None
     turn_rate_deg_s: float | None = None
+    #: The hover part (BL-B144, mode 1 at hover): `hover_h` a slide
+    #: direction on the nose (`left`/`right`/`forward`/`back`, at
+    #: `hover_kmh` over the ground) or `hold` (come to rest, keep the spot);
+    #: `hover_v` `up`/`down` at `hover_mps`, a move down ending by itself at
+    #: `hover_stop_m` AGL when given.
+    hover_h: HoverDirection | Literal["hold"] | None = None
+    hover_kmh: float | None = None
+    hover_v: Literal["up", "down"] | None = None
+    hover_mps: float | None = None
+    hover_stop_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -541,4 +554,8 @@ def goal_request_fields(request: FlightControlGoalRequest) -> dict[str, Any]:
         fields["ias_kmh"] = request.ias_kmh
     if request.turn_rate_deg_s is not None:
         fields["turn_rate_deg_s"] = request.turn_rate_deg_s
+    for name in ("hover_h", "hover_kmh", "hover_v", "hover_mps", "hover_stop_m"):
+        value = getattr(request, name)
+        if value is not None:
+            fields[name] = value
     return fields

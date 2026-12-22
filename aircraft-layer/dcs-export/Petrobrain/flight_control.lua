@@ -590,6 +590,48 @@ local function law_apply_goal(state, goal, limits, profile)
     end
     if goal.ias_kmh ~= nil then
         next_state.speed_goal_mps = goal.ias_kmh / 3.6
+        -- A speed is the slide's own channel: it ends a slide or a spot.
+        next_state.hover_h = nil
+    end
+    if goal.alt_m ~= nil then
+        -- A height is the move up or down's own channel.
+        next_state.hover_v = nil
+    end
+    -- Hover commands (BL-B144). Directions are on the nose: forward and
+    -- right positive.
+    local HOVER_DIR = { forward = { 1, 0 }, back = { -1, 0 }, right = { 0, 1 }, left = { 0, -1 } }
+    if goal.hover_h == "hold" then
+        -- Come to rest and keep that spot; a continuous turn stops too.
+        next_state.hover_h = { kind = "spot" }
+        if next_state.turn_mode then
+            next_state.turn_goal_deg_s = 0.0
+        end
+    elseif HOVER_DIR[goal.hover_h] ~= nil and type(goal.hover_kmh) == "number" then
+        local dir, v = HOVER_DIR[goal.hover_h], goal.hover_kmh / 3.6
+        next_state.hover_h = { kind = "move", f = dir[1] * v, r = dir[2] * v }
+    end
+    if goal.hover_v_set then
+        if (goal.hover_v == "up" or goal.hover_v == "down") and type(goal.hover_mps) == "number" then
+            -- Flown on the height over the ground, from where the height
+            -- plan is.
+            next_state.alt_goal_m = h_ref_agl
+            next_state.alt_goal_ref = "agl"
+            next_state.terrain_return = false
+            next_state.climb_commanded = goal.hover_v == "up"
+            if state.tf_mode == "hold" then
+                next_state.h_ref = h_ref_agl
+            end
+            next_state.tf_mode = "follow"
+            next_state.ground_ref_asl = nil
+            next_state.tf_offset = 0.0
+            next_state.hover_v = {
+                rate = (goal.hover_v == "up" and 1.0 or -1.0) * goal.hover_mps,
+                stop_m = goal.hover_stop_m,
+            }
+        else
+            -- Ended ("hold"): the height goal stays where the plan is.
+            next_state.hover_v = nil
+        end
     end
     return next_state
 end
@@ -692,6 +734,9 @@ local fc_arm_last_t = nil
 local fc_applied_stamp_hdg = nil
 local fc_applied_stamp_alt = nil
 local fc_applied_stamp_spd = nil
+-- The hover part's two stamps (BL-B144): the slide or spot, and the move
+-- up or down. Cleared at the same sites as the three above.
+local fc_applied_stamp_hover = { h = nil, v = nil }
 -- The stamp of the height a break itself wrote (`law_break_goal`'s
 -- `alt_m`), so the roll-out re-aim (below) only replaces a height goal
 -- still the break's own -- a height spoken during the break (a newer
@@ -731,8 +776,8 @@ local fc_captured = {}
 -- take's own trace-gated debug line.
 local fc_capture_source = nil
 -- The seat `fc_captured` was read from ("pilot"/"operator", nil when
--- unknown) -- the seat whose args the write-bias learner reads back
--- (`learn_write_bias`). Not the camera seat: the player can sit in the
+-- unknown) -- the measured-control fallback while neither set reads live
+-- (`active_read_seat`). Not the camera seat: the player can sit in the
 -- operator seat with the operator set reading 0 throughout while the
 -- pilot set carries both the capture and the write.
 local fc_capture_seat = nil
@@ -779,6 +824,14 @@ local fc_last_stowed_pilot_capture = nil
 local fc_last_steady_values = nil
 -- Which seat `fc_last_steady_values` came from.
 local fc_last_steady_seat = nil
+-- This frame's arg-set state, set by `update_live_seat_tracking`:
+-- "pilot"/"operator" (exactly that set reads live), "both" (a cross-fade:
+-- at a seat change or an unpark DCS moves the controls from one set to
+-- the other over ~1.5 s) or "none".
+local fc_live_state = "none"
+-- The measured-control source last named in the debug log while active
+-- (testing aid, `read_measured`).
+local fc_ctl_source_logged = nil
 
 local fc_wobble_parity = false
 local fc_last_frame_t = nil
@@ -865,10 +918,34 @@ local function update_live_seat_tracking()
     if pilot_live and not operator_live then
         fc_last_steady_values = capture_from_seat("pilot")
         fc_last_steady_seat = "pilot"
+        fc_live_state = "pilot"
     elseif operator_live and not pilot_live then
         fc_last_steady_values = capture_from_seat("operator")
         fc_last_steady_seat = "operator"
+        fc_live_state = "operator"
+    elseif pilot_live then
+        fc_live_state = "both"
+    else
+        fc_live_state = "none"
     end
+end
+
+-- The set the measured controls come from while active (BL-B160): the
+-- live set, so a seat change during a take is followed rather than the
+-- take's capture seat being read on after DCS has moved the controls to
+-- the other set; nil during a cross-fade, when neither set alone shows
+-- where the axis is (card 12, 2026-12-14: through two swaps the sum of
+-- both sets tracked the write within 0.015 on average while either set
+-- alone was off by up to 0.4, and the law, building on the faded set,
+-- drove the stick to it); the capture seat when neither reads live.
+local function active_read_seat()
+    if fc_live_state == "pilot" or fc_live_state == "operator" then
+        return fc_live_state
+    end
+    if fc_live_state == "both" then
+        return nil
+    end
+    return fc_capture_seat or "pilot"
 end
 
 -- The voice-take capture rule. **The player's own seat comes first**:
@@ -1580,8 +1657,8 @@ local function read_estimator_raw(t, velocity_source)
     -- args/results); read defensively, expecting an `{x,y,z}` table -- a
     -- wrong guess shows up as a missing signal, never a crash. The RPM
     -- reads carry their validity, so a stand-in value is never a sample.
-    -- The control positions are the seat being flown, in the command
-    -- domain (`SIGN * arg`), comparable with what is written.
+    -- The control positions are the live set (`active_read_seat`), in
+    -- the command domain (`SIGN * arg`), comparable with what is written.
     raw.ang_ok = type(ang) == "table"
     local accel_units = safe_call(LoGetAccelerationUnits)
     if type(accel_units) == "table" then
@@ -1592,13 +1669,41 @@ local function read_estimator_raw(t, velocity_source)
     raw.aoa = safe_call(LoGetAngleOfAttack)
     raw.rotor_rpm_pct, raw.rotor_rpm_valid = read_rotor_rpm_pct()
     raw.engine_rpm_pct, raw.engine_rpm_valid = read_engine_rpm_pct()
-    local ctl_seat = (fc_mode == "active" and fc_capture_seat) or fc_last_steady_seat or "pilot"
+    -- While active the seat follows the live set; during a cross-fade
+    -- the axis is where it was last written (pre-wobble, minus the write
+    -- bias: the same `SIGN * arg` domain), since neither set shows it.
+    local ctl_seat = fc_last_steady_seat or "pilot"
+    if fc_mode == "active" then
+        ctl_seat = active_read_seat()
+    end
     for _, axis in ipairs({ "pitch", "roll", "collective", "pedals" }) do
-        local arg = read_axis(ctl_seat, axis)
-        if law_is_finite(arg) then
-            raw["ctl_" .. axis] = SIGN[axis] * arg
+        if ctl_seat ~= nil then
+            local arg = read_axis(ctl_seat, axis)
+            if law_is_finite(arg) then
+                raw["ctl_" .. axis] = SIGN[axis] * arg
+            end
+        else
+            local written = fc_last_command and fc_last_command[axis]
+            if law_is_finite(written) then
+                raw["ctl_" .. axis] = written - (fc_write_bias[axis] or 0.0)
+            end
         end
     end
+    -- Testing aid: one line whenever the measured-control source changes
+    -- during a take (live set, or "fade"). Same flag as the flight trace.
+    local ctl_source = nil
+    if fc_mode == "active" then
+        ctl_source = ctl_seat or "fade"
+        if FLIGHT_TRACE_ENABLED and ctl_source ~= fc_ctl_source_logged then
+            debug_log(string.format(
+                "flight measured controls from %s capture_seat=%s ctl p=%s r=%s c=%s y=%s args %s",
+                ctl_source, tostring(fc_capture_seat),
+                tostring(raw.ctl_pitch), tostring(raw.ctl_roll),
+                tostring(raw.ctl_collective), tostring(raw.ctl_pedals),
+                trace_axis_args()))
+        end
+    end
+    fc_ctl_source_logged = ctl_source
 
     -- Logged only, trace-gated: nothing reads these but the trace.
     if FLIGHT_TRACE_ENABLED then
@@ -1994,6 +2099,26 @@ local function apply_desired_changes_to_law(measured_true_deg, ias_now_kmh, meas
             goal.ias_kmh = desired.ias_kmh
         end
     end
+    -- The hover part (BL-B144): a slide or "hold", and a move up or down
+    -- (or its end, `hover_v` nil with its stamp new).
+    if desired.stamp_hover_h ~= fc_applied_stamp_hover.h then
+        fc_applied_stamp_hover.h = desired.stamp_hover_h
+        if type(desired.hover_h) == "string" then
+            changed = true
+            goal.hover_h = desired.hover_h
+            goal.hover_kmh = desired.hover_kmh
+        end
+    end
+    if desired.stamp_hover_v ~= fc_applied_stamp_hover.v then
+        fc_applied_stamp_hover.v = desired.stamp_hover_v
+        if desired.stamp_hover_v ~= nil then
+            changed = true
+            goal.hover_v_set = true
+            goal.hover_v = desired.hover_v
+            goal.hover_mps = desired.hover_mps
+            goal.hover_stop_m = desired.hover_stop_m
+        end
+    end
     if not changed then
         return
     end
@@ -2226,6 +2351,7 @@ local function request_release(seq)
     fc_applied_stamp_hdg = nil
     fc_applied_stamp_alt = nil
     fc_applied_stamp_spd = nil
+    fc_applied_stamp_hover = { h = nil, v = nil }
     fc_break_stamp_alt = nil
     return "accepted"
 end
@@ -2233,11 +2359,11 @@ end
 -- One learning step of the write bias for `axis` (`fc_write_bias`'s own
 -- comment). Observes `written - p_meas`, where `written` is last frame's
 -- pre-wobble command (`fc_last_command`) and `p_meas = SIGN * arg` is
--- where the axis actually is, in the command domain, on the captured
--- seat. Learns only once the written value has stayed within
--- `write_bias_settle_band` for `write_bias_settle_s` (longer than the
--- pedal's own ~0.25 s lag), so a moving command's lag is never mistaken
--- for an offset; never at a saturated write or arg, where the offset
+-- where the axis actually is, in the command domain, on the live set
+-- (`active_read_seat`; never during a cross-fade). Learns only once the
+-- written value has stayed within `write_bias_settle_band` for
+-- `write_bias_settle_s` (longer than the pedal's own ~0.25 s lag), so a
+-- moving command's lag is never mistaken for an offset; never at a saturated write or arg, where the offset
 -- relation cannot show. Slow (`write_bias_tau_s`, seconds) and bounded
 -- (`write_bias_bound`).
 local function learn_write_bias(axis, b, t, dt, profile)
@@ -2253,7 +2379,11 @@ local function learn_write_bias(axis, b, t, dt, profile)
     if (t - anchor.t) < profile.write_bias_settle_s or math.abs(written) >= 0.999 then
         return b
     end
-    local arg = read_axis(fc_capture_seat or "pilot", axis)
+    local seat = active_read_seat()
+    if seat == nil then
+        return b
+    end
+    local arg = read_axis(seat, axis)
     if type(arg) ~= "number" or arg ~= arg or math.abs(arg) >= 0.999 then
         return b
     end
@@ -2358,7 +2488,8 @@ local function command_for(law_out, t, dt, learn)
             if learn and dt ~= nil and dt > 0.0 then
                 local claimed_by_ceiling = false
                 if axis == "pedals" then
-                    local arg = read_axis(fc_capture_seat or "pilot", "pedals")
+                    local seat = active_read_seat()
+                    local arg = seat and read_axis(seat, "pedals")
                     if type(arg) == "number" and arg == arg and math.abs(arg) < 0.999 then
                         local p_meas = SIGN.pedals * arg
                         if pedal_ceiling_gate(p_meas, command.pedals, t, profile) then
@@ -2592,6 +2723,8 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
             fc_applied_stamp_hdg = desired_at_take.stamp_hdg
             fc_applied_stamp_alt = desired_at_take.stamp_alt
             fc_applied_stamp_spd = desired_at_take.stamp_spd
+            -- A take never starts a hover goal (mode changes clear them).
+            fc_applied_stamp_hover = { h = desired_at_take.stamp_hover_h, v = desired_at_take.stamp_hover_v }
         end
         -- A fresh take never carries a break's own height stamp forward.
         fc_break_stamp_alt = nil
@@ -2668,6 +2801,33 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         if fc_law.handback_reason ~= nil then
             release_take(fc_law.handback_reason)
             return
+        end
+        -- A move up or down moves the height plan: the desired state
+        -- follows it every step (the status, a later "climb ..." step and a
+        -- park carry the height actually planned), and a hover goal the
+        -- law ended itself (the move down's stop, the speed-up for
+        -- control) ends there too. The stamps written are taken as
+        -- applied.
+        if (fc_law.hover_v ~= nil or fc_law.hover_end ~= nil) and flight_desired ~= nil then
+            local cause = fc_law.hover_end
+            if cause ~= nil then
+                local next_law = {}
+                for k, v in pairs(fc_law) do next_law[k] = v end
+                next_law.hover_end = nil
+                fc_law = next_law
+            end
+            safe_call(function()
+                flight_desired.write_internal({
+                    hover_end = cause,
+                    alt_m = law_is_finite(fc_law.alt_goal_m) and fc_law.alt_goal_m or nil,
+                    alt_ref = fc_law.alt_goal_ref,
+                })
+            end)
+            local written = safe_call(flight_desired.get)
+            if type(written) == "table" then
+                fc_applied_stamp_alt = written.stamp_alt
+                fc_applied_stamp_hover = { h = written.stamp_hover_h, v = written.stamp_hover_v }
+            end
         end
         -- The one law's speed-up for control changed the stored speed
         -- goal this step. The same value goes to the desired state in the
@@ -3164,6 +3324,8 @@ local function on_stop()
     fc_last_stowed_pilot_capture = nil
     fc_last_steady_values = nil
     fc_last_steady_seat = nil
+    fc_live_state = "none"
+    fc_ctl_source_logged = nil
     -- The learnt write bias lives for the mission (kept across takes);
     -- a stop/restart -- or a body-layer `reset(epoch)`, which reuses
     -- this -- starts again from `write_bias_seed`.
@@ -3180,6 +3342,7 @@ local function on_stop()
     fc_applied_stamp_hdg = nil
     fc_applied_stamp_alt = nil
     fc_applied_stamp_spd = nil
+    fc_applied_stamp_hover = { h = nil, v = nil }
     fc_break_stamp_alt = nil
     -- The estimator lives outside `fc_law` and is never reset by an
     -- ordinary mode change (it runs in every mode), but a mission

@@ -6,7 +6,7 @@ Believable crew interaction in the single-player DCS World flight simulator. Cod
 
 ## Priority order
 
-Read [X-T33](todo/todo/X-T33.md) first: X-T32 → BL-17 (including BL-B160) → AA-B11 (next) → BR-2 → X-T29. Parallel only by user choice: BL-B144.
+Read [X-T33](todo/todo/X-T33.md) first: X-T32 → BR-2 → X-T29.
 
 Merged, DoD-complete scope is closed. Routine flight/use feedback is collected in batches and triaged as new observations, not an individual test queue. Never claim an unperformed test passed.
 
@@ -16,9 +16,9 @@ Merged, DoD-complete scope is closed. Routine flight/use feedback is collected i
 |---|---|---|---|---|
 | World Model | Theatre query service | WM-M11 (2026-12-21) | Backlog | [`world-model/ROADMAP/`](world-model/ROADMAP/world-model-roadmap.md) |
 | Aircraft Layer | DCS I/O | AC-8 (2026-10-16) | Backlog | [`aircraft-layer/ROADMAP/`](aircraft-layer/ROADMAP/aircraft-layer-roadmap.md) |
-| Body Layer | Active crew runtime | BL-B172 (2026-12-20) | X-T32 → BL-17 → BR-2 → X-T29; BL-15 and BL-18 remain open, BL-8 deferred; BL-B162 queued | [`body-layer/ROADMAP/`](body-layer/ROADMAP/body-layer-roadmap.md) |
-| Brain Layer | Async model peer | BR-1.2 (2026-09-25) | BR-2 after BL-17 | [`brain-layer/ROADMAP/`](brain-layer/ROADMAP/brain-layer-roadmap.md) |
-| Audio Adapter | TTS and intercom | AA-6 (2026-10-20) | AA-B11 (queued next by user), AA-4.7 | [`audio-adapter/ROADMAP/`](audio-adapter/ROADMAP/audio-adapter-roadmap.md) |
+| Body Layer | Active crew runtime | BL-17 (2026-12-22) | X-T32 → BR-2 → X-T29; BL-15 and BL-18 remain open, BL-8 deferred; BL-B162 queued | [`body-layer/ROADMAP/`](body-layer/ROADMAP/body-layer-roadmap.md) |
+| Brain Layer | Async model peer | BR-1.2 (2026-09-25) | BR-2 after X-T32 | [`brain-layer/ROADMAP/`](brain-layer/ROADMAP/brain-layer-roadmap.md) |
+| Audio Adapter | TTS and intercom | AA-6 (2026-10-20) | AA-4.7 | [`audio-adapter/ROADMAP/`](audio-adapter/ROADMAP/audio-adapter-roadmap.md) |
 | Mission Interpreter | Shared LAN mission brief | MI-10 (2026-12-15) | MI-B8, MI-B11 | [`mission-interpreter/ROADMAP/`](mission-interpreter/ROADMAP/mission-interpreter-roadmap.md) |
 | Raster Chart Viewer | Standalone LAN chart | RC-5 (2026-12-15) | RC-B13; see backlog | [`raster-chart-viewer/ROADMAP/`](raster-chart-viewer/ROADMAP/raster-chart-viewer-roadmap.md) |
 | Wingbrain | Recon done (WB-1) | — | WB-2, WB-3 at user direction | [`wingbrain/ROADMAP/`](wingbrain/ROADMAP/wingbrain-roadmap.md) |

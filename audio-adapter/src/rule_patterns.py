@@ -76,16 +76,15 @@ slot that also consumed the word "heading" would make the rule need
 
 from __future__ import annotations
 
-import difflib
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from speech_lexicon import LEXICON
 from vocabulary import (
     _WORD_DIGITS,
     _WORD_REPAIR_FLOOR,
-    DIGIT_SOUND_ALIKES,
     SEPARATION_MIN,
     _has_unaccounted_number,
     _parse_choose_group,
@@ -98,11 +97,9 @@ from vocabulary import (
     _parse_step_slots,
     _parse_watch_slots,
     _where_slot_count,
-    consonant_skeleton,
     parse_bearing,
     parse_report_slots,
     resolve_digit_word,
-    sound_key,
 )
 
 __all__ = [
@@ -195,21 +192,6 @@ Element = LiteralElement | SlotElement | WordSetElement | OptionalElement
 # error. `sample` returns one concrete spoken form, for `generate_samples`
 # below.
 # ---------------------------------------------------------------------------
-
-#: Digit sound-alikes, read **only** inside an already-anchored numeric
-#: slot (user direction: *"when numeric input is expected (heading
-#: <number>, speed <number>, etc) fuzzy match the part after the verb to
-#: numbers since that is expected there."*). The table and its sound-key
-#: fallback live in `vocabulary.resolve_digit_word`, shared with the
-#: legacy readers; this name stays for `command_matcher`'s filler-preserve
-#: set.
-#:
-#: **Spelling-ratio digit fuzz stays rejected** (measured:
-#: `_char_ratio("right", "eight") == 0.8`, `("flight", "eight") == 0.727`,
-#: `("degrees", "three") == 0.5` -- "turn left two zero degrees" would
-#: become angle 203). The sound-key fallback compares *sound keys*, under
-#: which none of those reaches the floor.
-_DIGIT_WORD_HOMOPHONES: dict[str, str] = DIGIT_SOUND_ALIKES
 
 
 def _consume_digit_run(
@@ -541,7 +523,7 @@ def _consume_snail_digits(
     `"5-1-6"`. A recognizer writing the run back as one numeral word
     ("29", "516") is split into its digits the same way, since that is
     the same spoken form in a different representation. A digit
-    homophone (`_DIGIT_WORD_HOMOPHONES`, "to" -> 2) reads as its digit,
+    sound-alike ("to" -> 2) reads as its digit,
     as in every other numeric slot, and "desk"/"task" as "dash"
     (`_SNAIL_DASH_WORDS`) -- both heard in flight: *"six mark
     snail bravo victor to desk nine"*.
@@ -605,7 +587,7 @@ def _consume_heading(
     "heading 315" (no verb) wrongly resolve to `scan_bearing_deg` (see
     that function's own comment). This function instead gathers the whole
     contiguous digit run itself (mirroring `_consume_digit_run`'s own
-    walk, including the `_DIGIT_WORD_HOMOPHONES` fuzz), gives back only
+    walk, including digits read by sound), gives back only
     the words its first three *characters* fully cover, and -- if the
     third character falls inside a word with digits left over -- splices
     that word's remaining digit characters back into `words` as their own
@@ -878,36 +860,11 @@ NAMED_WORD_SETS: Final[dict[str, tuple[tuple[str, str], ...]]] = {
 }
 _IRSA_WORDS: Final[frozenset[str]] = frozenset(w for w, _ in NAMED_WORD_SETS["irsa"])
 
-#: Whisper's spellings of IRSA words the sound key cannot close (measured,
-#: `plans/bl-b166-command-repair/plan.md`) -- each maps to the
-#: IRSA word it sounds like. Read only where a letter is expected. Grows
-#: from the speech log's garbled words, as `DIGIT_SOUND_ALIKES` does.
-IRSA_SOUND_ALIKES: Final[dict[str, str]] = {
-    "alfa": "alpha",
-    "gulf": "golf",
-    "mic": "mike",
-    "juliet": "juliett",
-    "whisky": "whiskey",
-}
-
-#: IRSA words whisper writes as two words once `normalize_for_match` has
-#: split them ("x-ray" -> "x ray", "fox trot").
-IRSA_TWO_WORD_FORMS: Final[dict[tuple[str, str], str]] = {
-    ("x", "ray"): "xray",
-    ("ex", "ray"): "xray",
-    ("fox", "trot"): "foxtrot",
-    ("zoo", "loo"): "zulu",
-    ("zoo", "lu"): "zulu",
-}
-
-#: Sound-key ratio a non-table word needs against one IRSA word, and its
-#: lead over the next one. First cuts from the plan's measurement: keeps
-#: "bearing" (0.36), "mark" (0.57), "the" (0.57) out, admits "leema",
-#: "yanky", "keylo" (0.89-1.0).
-IRSA_SOUND_KEY_FLOOR: Final[float] = 0.8
-IRSA_SOUND_KEY_MARGIN: Final[float] = 0.2
-
-_IRSA_SOUND_KEYS: Final[dict[str, str]] = {w: sound_key(w) for w in _IRSA_WORDS}
+#: Sound similarity (`speech_lexicon.LEXICON`) a heard word -- or two
+#: heard words, whisper splitting one ("x ray", "fox trot") -- needs against
+#: one IRSA word, and its lead over the next one ("kebec" 0.80 quebec).
+IRSA_SOUND_FLOOR: Final[float] = 0.75
+IRSA_SOUND_MARGIN: Final[float] = 0.1
 
 
 def resolve_irsa(
@@ -916,37 +873,27 @@ def resolve_irsa(
     """The IRSA word at `words[idx]` **where a letter is expected**, as
     `(irsa_word, ratio, words_consumed)`, or `None`. User: *"the
     IRSA phonetic alphabet may need similar fuzzy mathcing where it is
-    expected, similar to numbers."* Exact (1.0) -> a two-word form ->
-    `IRSA_SOUND_ALIKES` -> the sound key. A digit is never a letter, and
-    the sound key never reads a `stop` word (the pattern's next word)."""
+    expected, similar to numbers."* Exact (1.0), else the letter word it
+    sounds like, from one heard word or two. A digit is never a letter, and
+    a `stop` word (the pattern's next word) is never read as one."""
     if idx >= len(words):
         return None
     word = words[idx]
     if word in _IRSA_WORDS:
         return word, 1.0, 1
-    if idx + 1 < len(words):
-        joined = IRSA_TWO_WORD_FORMS.get((word, words[idx + 1]))
-        if joined is not None:
-            return joined, 1.0, 2
-    if word in IRSA_SOUND_ALIKES:
-        return IRSA_SOUND_ALIKES[word], 1.0, 1
-    if word in stop or resolve_digit_word(word) is not None or len(word) < 3:
+    if word in stop or resolve_digit_word(word) is not None:
         return None
-    key = sound_key(word)
-    scored = sorted(
-        (
-            (difflib.SequenceMatcher(None, key, spoken).ratio(), name)
-            for name, spoken in _IRSA_SOUND_KEYS.items()
-        ),
-        reverse=True,
-    )
-    (best_ratio, best_word), (second_ratio, _) = scored[0], scored[1]
-    if (
-        best_ratio < IRSA_SOUND_KEY_FLOOR
-        or best_ratio - second_ratio < IRSA_SOUND_KEY_MARGIN
-    ):
-        return None
-    return best_word, best_ratio, 1
+    best: tuple[str, float, int] | None = None
+    one = LEXICON.pick(word, _IRSA_WORDS, IRSA_SOUND_FLOOR, IRSA_SOUND_MARGIN)
+    if one is not None:
+        best = (one[0], one[1], 1)
+    if idx + 1 < len(words) and words[idx + 1] not in stop:
+        two = LEXICON.pick(
+            words[idx : idx + 2], _IRSA_WORDS, IRSA_SOUND_FLOOR, IRSA_SOUND_MARGIN
+        )
+        if two is not None and (best is None or two[1] > best[1]):
+            best = (two[0], two[1], 2)
+    return best
 
 
 def _is_irsa(element: WordSetElement) -> bool:
@@ -1051,14 +998,22 @@ def parse_pattern(pattern: str) -> tuple[Element, ...]:
 # ---------------------------------------------------------------------------
 
 
-def _char_ratio(heard: str, candidate: str) -> float:
-    """`1.0` on an exact hit; otherwise the plain character ratio -- the
-    one comparison shared by `_literal_ratio` (a single candidate, with
-    its own `_WORD_REPAIR_FLOOR` gate) and `_resolve_word_set` (the best
-    of several candidates, gated once on the winner)."""
-    if heard == candidate:
-        return 1.0
-    return difflib.SequenceMatcher(None, heard, candidate).ratio()
+def _sound_ratio(heard: str, candidate: str) -> float:
+    """`1.0` on an exact hit; otherwise how alike the two sound
+    (`speech_lexicon.LEXICON`, `[[AA-B11]]`) -- the one comparison shared
+    by `_literal_ratio` (a single candidate, with its own
+    `_WORD_REPAIR_FLOOR` gate) and `_resolve_word_set` (the best of
+    several candidates, gated once on the winner).
+
+    A heard word that is itself an expected word ("stop") was said as
+    heard: it stands for another only on the same sound ("four" for
+    "for"), never on a near one ("step"), as in `Lexicon.pick`. Only a
+    word outside the expected vocabulary is a mishearing to repair
+    ("vest", "candle")."""
+    ratio = LEXICON.similarity(heard, candidate)
+    if ratio < 1.0 and LEXICON.covers(heard):
+        return 0.0
+    return ratio
 
 
 def _is_number_word(word: str) -> bool:
@@ -1067,10 +1022,10 @@ def _is_number_word(word: str) -> bool:
 
 
 def _literal_ratio(heard: str, literal: str) -> float | None:
-    """`_char_ratio`, or `None` if it fails to clear `_WORD_REPAIR_FLOOR`
+    """`_sound_ratio`, or `None` if it fails to clear `_WORD_REPAIR_FLOOR`
     (D13) -- the one place a `LiteralElement` tolerates a
     mis-transcribed word."""
-    ratio = _char_ratio(heard, literal)
+    ratio = _sound_ratio(heard, literal)
     if ratio < _WORD_REPAIR_FLOOR:
         return None
     return ratio
@@ -1081,7 +1036,7 @@ def _resolve_word_set(
 ) -> tuple[str, float, bool] | None:
     """Fuzzy-resolve a `WordSetElement`'s own heard word against its
     closed set of alternatives (E12's revision, module docstring): each
-    alternative's own `_char_ratio` is computed and the best one wins,
+    alternative's own `_sound_ratio` is computed and the best one wins,
     same floor (`_WORD_REPAIR_FLOOR`) a `LiteralElement` uses. Returns
     `None` if nothing clears the floor at all -- the rule does not match
     at this position, same as a `LiteralElement`'s own rejection.
@@ -1098,7 +1053,7 @@ def _resolve_word_set(
     if heard not in options and resolve_digit_word(heard) is not None:
         return None
     scored = sorted(
-        ((_char_ratio(heard, option), option) for option in options),
+        ((_sound_ratio(heard, option), option) for option in options),
         key=lambda pair: -pair[0],
     )
     best_ratio, best_word = scored[0]
@@ -1408,12 +1363,11 @@ LIKELY_SHORT_FLOOR: Final[float] = 0.6
 
 #: A repaired command (likely or sound step) acts only if one of the first
 #: two heard words sounds at least this much like its command word -- the
-#: pattern's leading fixed word -- by spelling or consonant skeleton.
+#: pattern's leading fixed word (`speech_lexicon.LEXICON`).
 #: Otherwise a command missing its command word would act on its other
 #: words alone. User bar (2026-12-21): "tank", "range", "change" pass for
-#: "scan" (0.50, 0.44, 0.60); "trucks" (0.29) does not; "said" passes for
-#: "set" (skeleton 1.0). A tie still asks. First cut.
-LIKELY_COMMAND_WORD_FLOOR: Final[float] = 0.4
+#: "scan" (0.53, 0.56, 0.56); "trucks" (0.44) does not. A tie still asks.
+LIKELY_COMMAND_WORD_FLOOR: Final[float] = 0.52
 
 #: A rule is "holdable" -- long enough to repair rather than repeat -- when
 #: one of its patterns carries this many values (slots or word-sets).
@@ -1471,9 +1425,18 @@ def _expansions(elements: tuple[Element, ...]) -> list[tuple[Element, ...]]:
 
 
 def _could_be_value(word: str, elements: tuple[Element, ...]) -> bool:
-    """A word the aligner must never discard: a digit by sound, an IRSA
-    letter, or an alternative of one of this pattern's own word-sets."""
-    if resolve_digit_word(word) is not None or resolve_irsa([word], 0) is not None:
+    """A word the aligner must never discard: a value one of this
+    pattern's own elements could take -- a digit by sound where it has a
+    slot, an IRSA letter where it has a letter set, or an alternative of
+    one of its word-sets. Where nothing takes a number, "line" is just an
+    extra word, though it sounds like "nine"."""
+    if any(isinstance(e, SlotElement) for e in elements) and (
+        resolve_digit_word(word) is not None
+    ):
+        return True
+    if any(isinstance(e, WordSetElement) and _is_irsa(e) for e in elements) and (
+        resolve_irsa([word], 0) is not None
+    ):
         return True
     return any(isinstance(e, WordSetElement) and word in e.words for e in elements)
 
@@ -1718,13 +1681,8 @@ def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
 def command_word_heard(command_word: str, words: Sequence[str]) -> bool:
     """`LIKELY_COMMAND_WORD_FLOOR`: `command_word` sounds like one of the
     first two words heard (one may be an extra word in front)."""
-    skeleton = consonant_skeleton(command_word)
     return any(
-        max(
-            _char_ratio(word, command_word),
-            _char_ratio(consonant_skeleton(word), skeleton),
-        )
-        >= LIKELY_COMMAND_WORD_FLOOR
+        LEXICON.similarity(word, command_word) >= LIKELY_COMMAND_WORD_FLOOR
         for word in words[:2]
     )
 
@@ -2053,7 +2011,7 @@ def _best_probe_word(literal: str) -> str | None:
     for candidate in _COLLISION_PROBE_WORDS:
         if candidate == literal:
             continue
-        ratio = difflib.SequenceMatcher(None, candidate, literal).ratio()
+        ratio = LEXICON.similarity(candidate, literal)
         if _WORD_REPAIR_FLOOR <= ratio < 1.0:
             return candidate
     return None
@@ -2558,9 +2516,7 @@ def digit_hazards(rules: tuple[CompiledRule, ...] | list[CompiledRule]) -> list[
     read as a digit -- the "warn me if we're about to create command
     structures that cause problems when fuzzy matching" check (user). At
     match time such a word is kept out of
-    the digit run when it is a sound-key match (`stop`), but a
-    `DIGIT_SOUND_ALIKES` word ("to", "for") is not, and either way the
-    pilot's own speech is ambiguous there. One line per hazard, for the
+    the digit run (`stop`), but the pilot's own speech is ambiguous there. One line per hazard, for the
     `PUT /rules` response."""
     hazards: list[str] = []
     for rule in rules:

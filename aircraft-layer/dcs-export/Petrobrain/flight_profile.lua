@@ -956,6 +956,22 @@ M.PROFILES["Mi-24P"] = {
         -- `k_drift_hold` 0.3, so a bad ground speed cannot ask a large bank
         -- near the ground. First cut. Range 3 to 10.
         drift_bank_max_deg = 5.0,
+        -- Hover commands (BL-B144). The rate each command flies is its rule's
+        -- own number (`config/rules/flight.lua`); these bound what any rule
+        -- may ask: a slide, km/h (the rule's 10), and a move up or down, m/s
+        -- (the rule's 2). Ranges 10 to 20 and 2 to 4.
+        hover_move_max_kmh = 15.0,
+        hover_vmove_max_mps = 3.0,
+        -- "Hold": the spot is set where the ground speed first reads under
+        -- `hover_rest_mps`; then he is worked back toward it at
+        -- `hover_spot_k` m/s per metre past `hover_spot_deadband_m`, at most
+        -- `hover_spot_vmax_mps` (8 m off asks 0.6 m/s: "worked back
+        -- slowly", user 2026-12-16). First cuts. Ranges 0.3 to 1, 1 to 4 m,
+        -- 0.05 to 0.2 /s, 0.5 to 1.5 m/s.
+        hover_rest_mps = 0.5,
+        hover_spot_deadband_m = 2.0,
+        hover_spot_k = 0.1,
+        hover_spot_vmax_mps = 1.0,
         -- The pedal line (slow flight only): the collective may rise at this
         -- many /s per 1.0 of right pedal left over `pedal_ceiling_margin`
         -- (0.27 /s in the measured hover, 0.118 left, stops off), not at all

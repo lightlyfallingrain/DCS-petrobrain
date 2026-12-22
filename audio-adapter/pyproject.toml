@@ -35,4 +35,7 @@ known-first-party = [
     "ptt_source",
     "transcribe_client",
     "rule_patterns",
+    "phonetics",
+    "speech_lexicon",
+    "pronunciation_vocabulary",
 ]

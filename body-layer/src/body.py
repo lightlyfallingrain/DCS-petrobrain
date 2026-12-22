@@ -221,6 +221,7 @@ from belief.flight_authority import (
     decide_carried_value_speech,
     decide_flight_speech,
     decide_pedal_binding_speech,
+    hover_stop_edge,
 )
 from belief.flight_control import (
     advance_flight_control_state,
@@ -7400,6 +7401,18 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.CONTROLS_TO_PETROVICH,
+                                runner.last_t_sim,
+                            )
+                        # BL-B144: a hover goal ended without a command
+                        # (the move down's stop, the speed-up for control,
+                        # a mode change); the rule says what it means.
+                        if hover_stop_edge(
+                            previous_flight_authority,
+                            crew_console.flight_authority_state,
+                        ):
+                            runner.effector_state = fire_effector_trigger(
+                                runner.effector_state,
+                                EffectorTrigger.HOVER_STOP,
                                 runner.last_t_sim,
                             )
                             # A single fire, no re-fire window: each

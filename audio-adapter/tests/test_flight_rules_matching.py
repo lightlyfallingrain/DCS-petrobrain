@@ -316,24 +316,17 @@ class TestSetAltitude:
             "reference": "barometric",
         }
 
-    def test_alt_still_fuzzy_repairs_onto_the_literal(self) -> None:
-        """The word "alt" is kept out of the *grammar* (not a `WordSetElement`
-        alternative) -- measured here: `_char_ratio("alt",
-        "altitude") == 0.5454...`, clear of `LiteralElement`'s own
-        `_WORD_REPAIR_FLOOR` (0.5), so a heard "alt" still repairs onto
-        the literal "altitude" and the rule still matches. D1's actual
-        mechanism is upstream of matching, not here: dropping "alt" from
-        `rule_words()` (`RuleRegistry.anchor_words`/the whisper prompt
-        bias, see `test_rule_words_omits_alt`) stops whisper from being
-        biased toward hearing "alt" at all -- the bench problem was "hold
-        alt" misheard as "hold out" wholesale, not this grammar accepting
-        "alt" when correctly heard. This test exists so a future change
-        to `_WORD_REPAIR_FLOOR` does not silently flip this without
-        anyone noticing the repair, now pinned to the real character
-        ratio rather than assumed."""
+    def test_alt_is_offered_not_acted(self) -> None:
+        """The word "alt" is kept out of the grammar and the whisper prompt
+        (`test_rule_words_omits_alt`). By sound "alt" is only the opening of
+        "altitude" (`[[AA-B11]]`), too little to repair onto the literal, so
+        a heard "alt" offers "altitude 300" to the pick step instead of
+        acting."""
         result = match_transcript("alt three zero zero", rules=_FLIGHT_RULES)
-        assert result.token == "set_altitude"
-        assert result.slots == {"altitude_m": 300}
+        assert result.token is None
+        assert {"token": "set_altitude", "slots": {"altitude_m": 300}}.items() <= next(
+            c for c in result.pick_candidates if c["token"] == "set_altitude"
+        ).items()
 
     def test_no_anchor_word_does_not_match(self) -> None:
         result = match_transcript("three zero zero", rules=_FLIGHT_RULES)

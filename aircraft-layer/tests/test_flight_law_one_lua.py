@@ -6145,9 +6145,8 @@ print(L.trace_fields(step(100, with_cfg({ ground_ahead = 0 }))))
     on, off, none = (
         dict(t.split("=", 1) for t in out[i * n : (i + 1) * n]) for i in range(3)
     )
-    # Amendment 16 appended two trailing fields (`ol_spare`, `ol_floor_f`), shifting every
-    # position-from-the-end offset in this file back by 2.
-    assert [t.split("=", 1)[0] for t in out[n - 14 : n - 11]] == [
+    # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields trail.
+    assert [t.split("=", 1)[0] for t in out[n - 17 : n - 14]] == [
         "ol_lift_w",
         "ol_lift",
         "ol_open",
@@ -6565,10 +6564,10 @@ print(L.trace_fields(L.update(st, 0.038, m, LIMITS, P)))
 """
     )
     n = len(out) // 2
-    # Amendment 16 appended two trailing fields, shifting this offset back by 2.
-    assert out[n - 11] == "ol_goal_spd=nil"
-    assert out[2 * n - 11].split("=", 1)[0] == "ol_goal_spd"
-    assert float(out[2 * n - 11].split("=", 1)[1]) == pytest.approx(
+    # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields trail.
+    assert out[n - 14] == "ol_goal_spd=nil"
+    assert out[2 * n - 14].split("=", 1)[0] == "ol_goal_spd"
+    assert float(out[2 * n - 14].split("=", 1)[1]) == pytest.approx(
         280.0 / 3.6, abs=1e-4
     )
 
@@ -7369,8 +7368,8 @@ print(L.trace_fields(L.update(st, 0.038, m, LIMITS, P)))
 """
     )
     n = len(out)
-    # Amendment 16 appended two trailing fields, shifting every offset here back by 2.
-    names = [t.split("=", 1)[0] for t in out[n - 10 : n - 3]]
+    # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields trail.
+    names = [t.split("=", 1)[0] for t in out[n - 13 : n - 6]]
     assert names == [
         "ol_lam",
         "ol_vm",
@@ -7380,7 +7379,7 @@ print(L.trace_fields(L.update(st, 0.038, m, LIMITS, P)))
         "ol_yaw_out",
         "ol_drift",
     ]
-    hover = dict(t.split("=", 1) for t in out[n - 10 : n - 3])
+    hover = dict(t.split("=", 1) for t in out[n - 13 : n - 6])
     assert float(hover["ol_lam"]) == 0.0
     assert float(hover["ol_vm"]) == pytest.approx(0.5)
     assert float(hover["ol_ped_left"]) == pytest.approx(0.228)
@@ -7889,11 +7888,11 @@ print(L.trace_fields(nx), show(nx.beta_rest))
 """
     )
     n = (len(out) - 1) // 2
-    # Amendment 16 appended two trailing fields (`ol_spare`, `ol_floor_f`) after `ol_beta_use`.
-    assert out[n - 3].split("=", 1)[0] == "ol_beta_use"
-    assert float(out[n - 3].split("=", 1)[1]) == 0.0
-    assert out[2 * n - 3].split("=", 1)[0] == "ol_beta_use"
-    assert float(out[2 * n - 3].split("=", 1)[1]) == pytest.approx(
+    # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields trail.
+    assert out[n - 6].split("=", 1)[0] == "ol_beta_use"
+    assert float(out[n - 6].split("=", 1)[1]) == 0.0
+    assert out[2 * n - 6].split("=", 1)[0] == "ol_beta_use"
+    assert float(out[2 * n - 6].split("=", 1)[1]) == pytest.approx(
         float(out[-1]), abs=1e-4
     )
 
@@ -8448,3 +8447,197 @@ class TestDo_FromSlow:
         assert c["finite"] == "true", c
         assert float(c["pmin"]) >= 0.0, c  # the pedal never past its stop
         assert float(c["ias_end"]) >= 195.0, c  # 200 km/h reached
+
+
+# BL-B144: the hover commands as goal inputs (`hover_h`, `hover_v`), on the slow toy.
+
+_HV = """
+-- One hover case: `goal(st)` sets the hover goal after the take. Prints, from `late` s on, the
+-- ground speed along and across the nose (mean and the largest distance from `f`/`r`, m/s), the
+-- largest distance from the spot once it is set (m), the bank's largest (deg) and the heading's
+-- largest distance from the start (deg); over the whole case the height's range (AGL, m), the
+-- largest sink and climb (m/s), the largest control step; at the end the hover goals, the end
+-- cause, the height goal and whether every command stayed finite.
+function hv(name, opts, goal, dur, late, f, r)
+    local R = { n = 0, fs = 0.0, rs = 0.0, fe = 0.0, re = 0.0, spot = 0.0, bmax = 0.0, herr = 0.0,
+        hmin = math.huge, hmax = -math.huge, sink = 0.0, climb = 0.0, step = 0.0, finite = true }
+    local psi0, prev
+    local r_ = T.run_case(L, S, P, opts, goal, dur, function(p, st, cmd)
+        local gf, gr = T.ground_speeds(p)
+        psi0 = psi0 or p.psi
+        local agl = T.agl(p)
+        R.hmin, R.hmax = math.min(R.hmin, agl), math.max(R.hmax, agl)
+        R.sink, R.climb = math.max(R.sink, -p.w), math.max(R.climb, p.w)
+        if prev ~= nil then
+            for _, ax in ipairs({ "s", "l", "c", "d" }) do
+                R.step = math.max(R.step, math.abs(cmd[ax] - prev[ax]))
+            end
+        end
+        prev = cmd
+        for _, ax in ipairs({ "s", "l", "c", "d" }) do
+            if not (cmd[ax] == cmd[ax]) then R.finite = false end
+        end
+        if p.t >= late then
+            R.n = R.n + 1
+            R.fs, R.rs = R.fs + gf, R.rs + gr
+            if f ~= nil then R.fe = math.max(R.fe, math.abs(gf - f)) end
+            if r ~= nil then R.re = math.max(R.re, math.abs(gr - r)) end
+            R.bmax = math.max(R.bmax, math.abs(p.phi))
+            R.herr = math.max(R.herr, math.abs((p.psi - psi0 + 180.0) % 360.0 - 180.0))
+            local h = st.hover_h
+            if type(h) == "table" and h.x ~= nil then
+                R.spot = math.max(R.spot, math.sqrt((p.x - h.x) ^ 2 + (p.z - h.z) ^ 2))
+            end
+        end
+    end)
+    local st = r_.state
+    local out = { "CASE", name }
+    local function kv(k, v) out[#out + 1] = k .. "=" .. show(v) end
+    kv("hb", r_.handback)
+    kv("f_mean", R.fs / math.max(R.n, 1)) kv("r_mean", R.rs / math.max(R.n, 1))
+    kv("fe", R.fe) kv("re", R.re) kv("spot", R.spot) kv("bmax", R.bmax) kv("herr", R.herr)
+    kv("hmin", R.hmin) kv("hmax", R.hmax) kv("sink", R.sink) kv("climb", R.climb)
+    kv("step", R.step) kv("finite", R.finite)
+    kv("h_kind", type(st.hover_h) == "table" and st.hover_h.kind or nil)
+    kv("spot_set", type(st.hover_h) == "table" and st.hover_h.x ~= nil)
+    kv("v_on", st.hover_v ~= nil) kv("end", st.hover_end) kv("alt_goal", st.alt_goal_m)
+    print(table.concat(out, " "))
+end
+function slide(f_kmh, r_kmh)
+    return function(st, p)
+        st.hover_h = { kind = "move", f = f_kmh / 3.6, r = r_kmh / 3.6 }
+        return st
+    end
+end
+function vmove(rate, stop_m)
+    return function(st, p)
+        st.alt_goal_ref = "agl"
+        st.alt_goal_m = T.agl(p)
+        st.hover_v = { rate = rate, stop_m = stop_m }
+        return st
+    end
+end
+"""
+
+
+def _hv(calls: str) -> dict[str, dict[str, str]]:
+    return _s6(calls, _S7 + _HV)
+
+
+def test_hv_a_slide_holds_10_kmh_over_the_ground_each_way_with_heading_and_height() -> (
+    None
+):
+    """BL-B144: "move left/right/forward/back" at 10 km/h from a hover at 500 m: from 25 s on the
+    ground speed within 0.5 m/s of the slide (2.78 m/s) along its own axis and of 0 across it, the
+    heading within 2 deg, the bank under 5 deg, the height within 10 %, no hand-back."""
+    v = 10.0 / 3.6
+    cases = _hv(
+        f"""
+hv("left", hov({{}}), slide(0, -10), 45.0, 25.0, 0.0, {-v})
+hv("right", hov({{}}), slide(0, 10), 45.0, 25.0, 0.0, {v})
+hv("forward", hov({{}}), slide(10, 0), 45.0, 25.0, {v}, 0.0)
+hv("back", hov({{}}), slide(-10, 0), 45.0, 25.0, {-v}, 0.0)
+"""
+    )
+    for name, case in cases.items():
+        assert case["hb"] == "nil" and case["finite"] == "true", (name, case)
+        assert _f(case, "fe") < 0.5 and _f(case, "re") < 0.5, (name, case)
+        assert _f(case, "herr") <= 2.0, (name, case)
+        assert _f(case, "bmax") < 5.0, (name, case)
+        assert 450.0 <= _f(case, "hmin") and _f(case, "hmax") <= 550.0, (name, case)
+
+
+def test_hv_a_slide_is_bounded_to_the_profile() -> None:
+    """A rule asking 40 km/h gets `hover_move_max_kmh` (15 km/h)."""
+    cases = _hv(
+        """
+hv("fast", hov({}), slide(0, 40), 50.0, 35.0)
+"""
+    )
+    assert _f(cases["fast"], "r_mean") == pytest.approx(15.0 / 3.6, abs=0.4), cases[
+        "fast"
+    ]
+
+
+def test_hv_move_down_stops_itself_at_its_stop_and_says_why() -> None:
+    """BL-B144 U1/Q2: "move down" from 60 m with the 15 m stop: the sink at most 2 m/s and a
+    little, the height never under 13.5 m (10 % of 15 m), and the move ends on the stop with the
+    height goal at 15 m and `hover_end` "floor"."""
+    cases = _hv(
+        """
+hv("down", hov({ h_m = 60 }), vmove(-2.0, 15.0), 60.0, 0.0)
+"""
+    )
+    case = cases["down"]
+    assert case["hb"] == "nil" and case["finite"] == "true", case
+    assert _f(case, "sink") <= 2.2, case
+    assert _f(case, "hmin") >= 13.5, case
+    assert case["v_on"] == "false" and case["end"] == "floor", case
+    assert _f(case, "alt_goal") == pytest.approx(15.0), case
+
+
+def test_hv_move_down_with_no_stop_goes_on_and_move_up_climbs_at_2_m_s_on_the_spot() -> (
+    None
+):
+    """U1: a "move down" said under the stop (no stop sent) goes on down past 15 m. "Move up"
+    from 500 m climbs at no more than about 2 m/s, at least 25 m in 30 s, and the ground speed
+    stays under 1 m/s (he does not leave the spot to climb)."""
+    cases = _hv(
+        """
+hv("down_low", hov({ h_m = 20 }), vmove(-2.0, nil), 10.0, 0.0)
+hv("up", hov({}), vmove(2.0, nil), 30.0, 0.0, 0.0, 0.0)
+"""
+    )
+    low = cases["down_low"]
+    assert low["v_on"] == "true" and _f(low, "hmin") < 15.0, low
+    up = cases["up"]
+    assert up["hb"] == "nil" and up["finite"] == "true", up
+    assert _f(up, "climb") <= 2.3, up
+    assert _f(up, "hmax") >= 525.0, up
+    assert _f(up, "fe") < 1.0 and _f(up, "re") < 1.0, up
+
+
+def test_hv_hold_sets_the_spot_where_he_comes_to_rest_and_keeps_it_in_a_side_wind() -> (
+    None
+):
+    """Q4: "hold" with a 3 m/s side wind: the spot is set once he is at rest, and from 40 s on he
+    stays within 8 m of it, the heading within 2 deg and the bank under 5 deg."""
+    cases = _hv(
+        """
+hv("spot", hov({}, { wind_e = 3.0 }), function(st) st.hover_h = { kind = "spot" }; return st end,
+    120.0, 40.0)
+"""
+    )
+    case = cases["spot"]
+    assert case["hb"] == "nil" and case["finite"] == "true", case
+    assert case["spot_set"] == "true", case
+    assert _f(case, "spot") <= 8.0, case
+    assert _f(case, "herr") <= 2.0 and _f(case, "bmax") < 5.0, case
+
+
+def test_spot_velocity_points_back_slowly_and_is_bounded() -> None:
+    """The spot hold's ask: 0 inside the 2 m dead band; 8 m north of the spot facing north asks
+    0.6 m/s back (along the nose, negative); 30 m off asks the 1 m/s bound; facing east, 8 m
+    north asks it to the right (south is right of an east nose)."""
+    out = _run(
+        """
+local spot = { x = 0.0, z = 0.0 }
+local function pr(f, r) io.write(show(f), " ", show(r), " ") end
+pr(L.spot_velocity(spot, 1.5, 0.0, 0.0, CFG))
+pr(L.spot_velocity(spot, 8.0, 0.0, 0.0, CFG))
+pr(L.spot_velocity(spot, 30.0, 0.0, 0.0, CFG))
+pr(L.spot_velocity(spot, 8.0, 0.0, 90.0, CFG))
+pr(L.spot_velocity(nil, 8.0, 0.0, 0.0, CFG))
+print()
+"""
+    )
+    vals = _nums(out)
+    assert vals[0:2] == [0.0, 0.0]
+    assert vals[2] == pytest.approx(-0.6, abs=1e-9) and vals[3] == pytest.approx(
+        0.0, abs=1e-9
+    )
+    assert vals[4] == pytest.approx(-1.0, abs=1e-9)
+    assert vals[6] == pytest.approx(0.0, abs=1e-9) and vals[7] == pytest.approx(
+        0.6, abs=1e-9
+    )
+    assert vals[8:10] == [0.0, 0.0]

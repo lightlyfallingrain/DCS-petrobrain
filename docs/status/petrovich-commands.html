@@ -40,9 +40,9 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>experiment/codex</code>, updated 2026-12-21. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
+  <p>Every deterministic voice command on <code>experiment/codex</code>, updated 2026-12-22. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
   <p><b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”. Watch, follow, target, group, step and engage are no longer matched loosely: half-heard, the brain picks the command and his readback says which (up to 1.5 s; with the brain off, “Say again”).</p>
-  <p><span class="badge">new</span> A half-heard command still needs its first word to sound right: “candle task” cancels the task, “be careful” does nothing. Every command's wording now comes from the rule files: reword a command in <code>body-layer/config/rules/</code>, restart, and he hears and matches the new wording; the old one stops working.</p>
+  <p>A half-heard command still needs its first word to sound right: “candle task” cancels the task, “be careful” does nothing. Every command's wording now comes from the rule files: reword a command in <code>body-layer/config/rules/</code>, restart, and he hears and matches the new wording; the old one stops working.</p>
 </header>
 
 <div class="legend">
@@ -55,7 +55,7 @@ footer{color:var(--muted);font-size:.8rem}
 
 <section>
   <h2><span class="n">1</span> Every transmission</h2>
-  <p class="note">Nothing happens until you release PTT. Starting with “Petrovich” makes it free speech for the brain instead of a command. Ending with “nevermind” throws the whole transmission away. <span class="badge">new</span> Ending any command with “Petrovich” is fine (“scan left, Petrovich”).</p>
+  <p class="note">Nothing happens until you release PTT. Starting with “Petrovich” makes it free speech for the brain instead of a command. Ending with “nevermind” throws the whole transmission away. Ending any command with “Petrovich” is fine (“scan left, Petrovich”).</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   PTT(["press PTT"]) --> Q{"first word<br/>Petrovich?"}
@@ -242,16 +242,16 @@ flowchart LR
 </section>
 
 <section>
-  <h2><span class="n">10</span> Hover translate</h2>
-  <p class="note">From a hover. One bare word; he switches the wheel into translate mode himself. A direction keeps sliding until “hold”, which always works. Sliding pauses heading/altitude/speed goals; “hold” resumes them, and a new goal ends the slide. Not in a hover: “Unable, not ready”.</p>
+  <h2><span class="n">10</span> Hover</h2>
+  <p class="note">From a hover, under 25 km/h ground speed. One bare word. “Hold” stops any move and keeps the spot. <span class="badge">new</span> <b>He flies</b> (“you have controls”): a direction slides at 10 km/h relative to the nose, keeping heading and height; up · down move at 2 m/s over the spot; each goes on until “hold”, except a move down said above 15 m, which stops itself there: “Holding, 15 meters.” A new speed or altitude goal ends the move. Not in a hover: “Unable, not in hover.” <b>ED's AI pilot</b> (Request Aircraft Control): he switches the wheel into translate mode himself; sliding pauses card 9 goals, “hold” resumes them, a new goal ends the slide. Not in a hover: “Unable, not ready”.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
-  HV["in a hover"] -.->|"needed first"| D
-  D(["left · right · forward · back"]) --> Da["slides until hold"]
-  H(["hold"]) --> Ha["stop sliding"]
-  UD(["up · down"]) --> UDa["one 2 m step"]
-  D ==> P["pauses card 9 goals"]
-  H ==> R["paused goals resume"]
+  HV["in a hover<br/>under 25 km/h"] -.->|"needed first"| D
+  D(["left · right · forward · back"]) --> Da["slides until hold<br/>he flies: 10 km/h, nose and height kept ⟵ new"]
+  UD(["up · down"]) --> UDa["AI pilot: one 2 m step<br/>he flies: 2 m/s until hold;<br/>down from above 15 m stops at 15 m ⟵ new"]
+  H(["hold"]) --> Ha["stops any move, keeps the spot"]
+  D ==> P["AI pilot: pauses card 9 goals"]
+  H ==> R["AI pilot: paused goals resume"]
   </pre></div>
 </section>
 </div>
@@ -259,7 +259,7 @@ flowchart LR
 <footer>Source: every command is a rule in <code>body-layer/config/rules/</code> — flying in <code>flight.lua</code>, briefing and fence calls in <code>briefing.lua</code> and <code>fence.lua</code>, marks in <code>marks.lua</code>, crew talk, OBSERV, weapons and launch in <code>crew.lua</code>, scans and look in <code>scans.lua</code>, reports in <code>reports.lua</code>, watch, follow and the attack run in <code>targeting.lua</code>, cancel in <code>tasks.lua</code>. <code>audio-adapter/src/vocabulary.py</code> keeps only the wake word, say again, never mind and the slot word lists. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
 <script type="application/json" id="command-map-manifest">
 {
- "vocabulary_sha256": "31614ed7c2ded5bfcf8a456c2c49fa9afdc3327cf70cc0c62d67c2d737f97638",
+ "vocabulary_sha256": "76826d67dfbfbf63b77fc080484d18865e9f5f253d260dba568aa683296fd59b",
  "cards": {
   "wake_petrovich": 1,
   "cancel_nevermind": 1,
@@ -331,7 +331,7 @@ flowchart LR
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "321a14ec2993ecf64f778b51cff6ed466d41dc2e44020ed838ca7bc4ec39480b"
+ "rules_sha256": "ce96f9873c1013a52ee7f2c1ddbfc78817d2e3abf36b502099e41bb8487ddeab"
 }
 </script>
 </div>
