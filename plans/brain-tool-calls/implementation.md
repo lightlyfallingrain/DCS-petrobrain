@@ -15,23 +15,23 @@
 - Stage 1 built (self-review); body-layer and brain-layer `subproject-checks.sh --verify` pass.
   - D1–D4: `belief/brain_commands.py` builds the catalogue from the loaded rules; `set_mark_snail` skipped (IRSA slot).
     One native `cmd_<rule>` tool per entry; no text `FINAL command` line.
-  - D3 adds `fence_in`/`fence_out` (user, 2026-12-22). Report and target filters take one where only (rules README).
+  - D3 adds `fence_in`/`fence_out` (user, 2026-12-22).
   - D5: `brain_reply._validate_turn_command` (body), `command_check.py` + one correction round (brain).
   - D6: `speech.contact_line` for brain tool results, header refs and "which one".
   - D7: one `num_ctx` (8,192) and keep-alive (60 min) for tool loop, picks and warm-up; no startup preload.
-    Take-off sets `runner.brain_warm_pending`; the warm-up is asked once MI is out of `lookup`/`running`.
-    Air start warms at once (U8).
+    Warm-up after take-off once MI is out of `lookup`/`running`; air start at once (U8).
   - `run-brain.sh` runs `--decider tool_loop` (`ollama` answered addressed turns with BR-1's decider).
 - Stage 2a (D10, D11) built (self-review): `belief/brain_queries.py` + tools `get_route`, `get_briefed_areas`,
   `get_threats`, `get_between(target)`, `get_tasks`. Contacts keep range bands; waypoints/areas whole or half km.
   Corridor half-width tunable (2 km, agreed guess). Briefed areas are `BRIEFED_n` (`AREA_n` is an attention area).
-- Stage 2b (D8, D9) built (self-review): `FINAL say` → `brain_reply._validate_turn_say`, `CrewConsole._render_turn_say`,
+- Stage 2b (D8, D9) built (self-review): `FINAL say` → `brain_reply._validate_turn_say`, `CrewConsole._say_lines`,
   `tool_api.render_ref`. Code appends "and N more" (the model writes no number); a type name's digits are allowed.
-  Up to 5 refs: 4 items + the point named. One of several candidates → "which one?" (D3).
-  A contacts answer naming an area is spoken as a `say`. Bracketed refs parse as a ref list.
-  - Finding: native tools broke every round after a lookup (model re-called the tool; no question was answered).
-    Earlier steps now replay as native tool calls and results (`tool_loop_prompts.step_messages`).
-- Stage 2c (D12): not started.
+  Up to 5 refs (4 items + the point). One of several candidates → "which one?".
+  Contacts answer naming an area → spoken as `say`; bracketed refs parse.
+  - Finding: native tools broke every round after a lookup (the model re-called it). Fix: earlier steps replay
+    as native tool calls and results (`tool_loop_prompts.step_messages`).
+- Stage 2c (D12) built (self-review): one line per ref, own playback id; a cut part re-queues the rest
+  (`_resume_say`), re-rendered when free; a new question drops it.
 - Stage 3 (D13): not started.
 
 ## Qwen3 4B measurements (2026-12-22)

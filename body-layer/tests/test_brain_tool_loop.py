@@ -11,12 +11,15 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import time
 from dataclasses import dataclass, field
 
 import pytest
 from shipped_rules import install_rules
 
+from audio_events_api import AudioEventInbox, PlaybackEvent
 from belief import enrichment as enrichment_module
+from belief.brain_reply import split_say
 from belief.contacts import ContactStore
 from belief.crew_console import BRAIN_MAX_TOOL_ROUNDS, CrewConsole
 from belief.enrichment import EnrichmentContext
@@ -1529,21 +1532,30 @@ def _say_turn(
     return console, brain_client, utterance_id, list(shown)
 
 
+#: The code's own rendering of `_say_turn`'s list (plan D9).
+_LIST_LINES = [
+    "T-72, 6 o'clock, far.",
+    "Enemy area, 3 o'clock, 8 km, briefed, not seen.",
+    "T-72, 12 o'clock, close.",
+]
+
+
 def _say(
     console: CrewConsole, client: _ScriptedBrainClient, uid: str, text: str
 ) -> list[str]:
     client.queue(BrainReply(utterance_id=uid, kind="say", t_sim=1.0, text=text))
-    return console.drain_brain(now_sim=2.0)
+    # "Stand by" (spoken at 2 s) holds the channel; the answer follows it.
+    lines = console.drain_brain(now_sim=2.0)
+    return lines + console.drain_pending_positional_replies(now_sim=30.0)
 
 
 def test_say_renders_each_ref_and_code_adds_the_rest_count() -> None:
     console, client, uid, (a, area, b) = _say_turn(more=2)
     lines = _say(console, client, uid, f"worst is [{a}], then [{area}] and [{b}]")
     assert lines == [
-        (
-            "Worst is T-72, 6 o'clock, far, then enemy area, 3 o'clock, 8 km, briefed,"
-            " not seen and T-72, 12 o'clock, close. And 2 more."
-        )
+        "Worst is T-72, 6 o'clock, far.",
+        "Then enemy area, 3 o'clock, 8 km, briefed, not seen.",
+        "And T-72, 12 o'clock, close. And 2 more.",
     ]
     assert {m.id for m in console._referent_memory.recent(2.0)} == {a, b}
 
@@ -1553,12 +1565,7 @@ def test_say_that_drops_or_reorders_a_list_speaks_the_list(order: str) -> None:
     console, client, uid, (a, area, b) = _say_turn()
     text = f"[{a}] and [{b}]" if order == "omit" else f"[{b}], [{a}], [{area}]"
     lines = _say(console, client, uid, text)
-    assert lines == [
-        (
-            "T-72, 6 o'clock, far; enemy area, 3 o'clock, 8 km, briefed, not seen;"
-            " T-72, 12 o'clock, close."
-        )
-    ]
+    assert lines == _LIST_LINES
 
 
 @pytest.mark.parametrize(
@@ -1581,7 +1588,7 @@ def test_say_with_position_words_of_its_own_is_refused(glue: str) -> None:
 def test_say_may_name_a_type_with_digits() -> None:
     console, client, uid, (a, area, b) = _say_turn()
     lines = _say(console, client, uid, f"T-72s: [{a}], [{area}], [{b}]")
-    assert lines[0].startswith("T-72s: T-72, 6 o'clock, far, enemy area")
+    assert lines[0] == "T-72s: T-72, 6 o'clock, far."
 
 
 def test_say_with_an_unoffered_ref_is_refused() -> None:
@@ -1595,7 +1602,7 @@ def test_say_names_a_lost_contact_honestly() -> None:
     console, client, uid, (a, area, b) = _say_turn()
     console.render_brain_ref = lambda ref, now_sim: None
     lines = _say(console, client, uid, f"[{a}], [{area}], [{b}]")
-    assert lines == ["A contact now lost, not known now, a contact now lost."]
+    assert lines == ["A contact now lost.", "Not known now.", "A contact now lost."]
 
 
 def test_say_naming_one_of_several_candidates_asks_which() -> None:
@@ -1640,9 +1647,98 @@ def test_contacts_answer_naming_a_briefed_area_is_spoken_as_a_say() -> None:
             refs=(a, area, b),
         )
     )
-    assert console.drain_brain(now_sim=2.0) == [
-        (
-            "T-72, 6 o'clock, far; enemy area, 3 o'clock, 8 km, briefed, not seen;"
-            " T-72, 12 o'clock, close."
-        )
+    console.drain_brain(now_sim=2.0)
+    assert console.drain_pending_positional_replies(now_sim=30.0) == _LIST_LINES
+
+
+# --- plan D12: an urgent callout cuts a `say` ---------------------------------
+
+
+class _PushedSpeech:
+    """Records each pushed line with its playback id."""
+
+    def __init__(self) -> None:
+        self.pushed: list[tuple[str, str | None]] = []
+
+    def push_speech(
+        self, text: str, urgent: bool, correlation_id: str | None = None
+    ) -> None:
+        self.pushed.append((text, correlation_id))
+
+    def stop(self) -> None:
+        pass
+
+
+def _voiced_say_turn() -> tuple[
+    CrewConsole,
+    _ScriptedBrainClient,
+    str,
+    _PushedSpeech,
+    AudioEventInbox,
+    dict[str, str],
+]:
+    console, client, uid, (a, area, b) = _say_turn()
+    speech = _PushedSpeech()
+    inbox = AudioEventInbox()
+    console.speech_client = speech  # type: ignore[assignment]
+    console.audio_events = inbox
+    words = {
+        a: "T-72, 6 o'clock, far",
+        area: "enemy area, 3 o'clock, 8 km, briefed, not seen",
+        b: "T-72, 12 o'clock, close",
+    }
+    console.render_brain_ref = lambda ref, now_sim: words.get(ref)
+    lines = _say(console, client, uid, f"[{a}], [{area}], [{b}]")
+    assert lines == _LIST_LINES
+    return console, client, uid, speech, inbox, words
+
+
+def _end(inbox: AudioEventInbox, correlation_id: str | None, outcome: str) -> None:
+    assert correlation_id is not None
+    reason = {"finished": "played", "interrupted": "cut", "dropped": "preempted"}
+    inbox.put(PlaybackEvent(correlation_id, outcome, reason[outcome], time.monotonic()))
+
+
+def test_say_cut_by_an_urgent_callout_resumes_from_the_unheard_part() -> None:
+    console, _, _, speech, inbox, words = _voiced_say_turn()
+    first, second, third = (cid for _, cid in speech.pushed[-3:])
+    _end(inbox, first, "finished")
+    _end(inbox, second, "interrupted")
+    _end(inbox, third, "dropped")
+    # The last contact moved while the urgent callout played: re-rendered.
+    words[list(words)[-1]] = "T-72, 1 o'clock, close"
+    console.drain_speech_results(now_sim=40.0)
+    resumed = [_LIST_LINES[1], "T-72, 1 o'clock, close."]
+    assert console.drain_pending_positional_replies(now_sim=60.0) == resumed
+    assert [text for text, _ in speech.pushed[-2:]] == resumed
+
+
+def test_say_heard_in_full_is_not_repeated() -> None:
+    console, _, _, speech, inbox, _ = _voiced_say_turn()
+    for _, cid in speech.pushed[-3:]:
+        _end(inbox, cid, "finished")
+    console.drain_speech_results(now_sim=40.0)
+    assert console.drain_pending_positional_replies(now_sim=60.0) == []
+
+
+def test_a_new_question_drops_the_cut_remainder() -> None:
+    console, _, _, speech, inbox, _ = _voiced_say_turn()
+    _end(inbox, speech.pushed[-1][1], "interrupted")
+    console.drain_speech_results(now_sim=40.0)
+    console.handle_line("Petrovich, where's the T-72?", now_sim=41.0)
+    assert console.drain_pending_positional_replies(now_sim=60.0) == []
+
+
+def test_say_again_repeats_every_part() -> None:
+    console, _, _, _, _, _ = _voiced_say_turn()
+    assert console.last_message is not None
+    assert console.last_message.lines == _LIST_LINES
+
+
+def test_split_say_keeps_words_with_their_ref() -> None:
+    assert split_say("worst is [A_1], then [B_2] and [C_3], hurry") == [
+        "worst is [A_1]",
+        ", then [B_2]",
+        " and [C_3], hurry",
     ]
+    assert split_say("negative") == ["negative"]

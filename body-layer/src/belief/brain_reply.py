@@ -55,7 +55,7 @@ does not discriminate) must be converted to `ASK`.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -464,11 +464,28 @@ def _validate_turn_say(reply: BrainReply, turn: BrainTurn) -> BrainReply:
     return reply
 
 
-def say_more(text: str, turn: BrainTurn) -> int:
+def say_more(text: str, complete_lists: Sequence[tuple[tuple[str, ...], int]]) -> int:
     """How many items the code-ordered lists a validated `say` names left
     out -- code speaks "and N more" (plan D9; the model writes no digit)."""
     refs = set(SAY_REF_RE.findall(text))
-    return sum(more for shown, more in turn.complete_lists if refs & set(shown))
+    return sum(more for shown, more in complete_lists if refs & set(shown))
+
+
+def split_say(text: str) -> list[str]:
+    """A `say` in speaking parts (plan D12): each `[REF]` with the words
+    before it; words after the last ref join the last part. A part is the
+    unit an interruption resumes from."""
+    parts: list[str] = []
+    start = 0
+    for match in SAY_REF_RE.finditer(text):
+        parts.append(text[start : match.end()])
+        start = match.end()
+    tail = text[start:]
+    if parts:
+        parts[-1] += tail
+    elif tail.strip():
+        parts.append(tail)
+    return parts
 
 
 #: The handles each ref-carrying answer form speaks.

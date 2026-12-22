@@ -81,6 +81,7 @@ heard and answered normally."""
 
 from __future__ import annotations
 
+import functools
 import logging
 import math
 import re
@@ -126,6 +127,7 @@ from belief.brain_commands import (
 from belief.brain_reply import (
     SAY_REF_RE,
     say_more,
+    split_say,
     validate_brain_reply,
     validate_tool_call,
     validate_turn_final,
@@ -842,6 +844,20 @@ class _PendingPositionalReply:
     #: position re-rendered for a question the pilot has already replaced
     #: must never be spoken.
     brain_turn_id: str | None = None
+    #: `render` speaks its own lines (a `say` answer, one playback id per
+    #: part, plan D12); the drain only collects what it returns.
+    self_spoken: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _SayAnswer:
+    """A validated `say` waiting to be spoken or part-way spoken (plan
+    D12): re-rendered from `text` whenever a part is spoken, so a part
+    resumed after an urgent callout states belief as of then."""
+
+    utterance_id: str
+    text: str
+    complete_lists: tuple[tuple[tuple[str, ...], int], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1490,6 +1506,10 @@ class PendingEffectorWrite:
 #: reached.
 _MAX_PENDING_POSITIONAL_REPLIES: Final[int] = 64
 
+#: Bounds `CrewConsole._say_parts_in_flight`: a part whose playback end is
+#: never reported (the audio path gone) must not hold memory forever.
+_MAX_SAY_PARTS_IN_FLIGHT: Final[int] = 32
+
 
 @dataclass
 class CrewConsole:
@@ -2020,6 +2040,12 @@ class CrewConsole:
     #: that just ended has nothing left to be current about.
     _pending_positional_replies: list[_PendingPositionalReply] = field(
         default_factory=list, repr=False
+    )
+    #: Playback id -> the `say` answer and part index that line spoke
+    #: (plan D12), until its playback ends. An interrupted or dropped part
+    #: resumes the answer from there (`_drain_playback`).
+    _say_parts_in_flight: dict[str, tuple[_SayAnswer, int]] = field(
+        default_factory=dict, repr=False
     )
     #: Whether the one-time overflow warning below has already fired.
     #: Logged once rather than once per drop (mirroring `body.py`'s
@@ -2819,17 +2845,7 @@ class CrewConsole:
             # docstring.
             self._pending_mentions = mentions
             return render(now_sim)
-        if len(self._pending_positional_replies) >= _MAX_PENDING_POSITIONAL_REPLIES:
-            self._pending_positional_replies.pop(0)
-            if not self._positional_reply_overflow_warned:
-                logger.warning(
-                    "_pending_positional_replies at cap (%d); dropping oldest "
-                    "deferred readback(s) -- the command itself already acted, "
-                    "only its spoken readback is lost (BL-B87)",
-                    _MAX_PENDING_POSITIONAL_REPLIES,
-                )
-                self._positional_reply_overflow_warned = True
-        self._pending_positional_replies.append(
+        self._queue_positional_reply(
             _PendingPositionalReply(
                 correlation_id=correlation_id,
                 queued_since_sim=now_sim,
@@ -2842,6 +2858,19 @@ class CrewConsole:
             )
         )
         return []
+
+    def _queue_positional_reply(self, entry: _PendingPositionalReply) -> None:
+        if len(self._pending_positional_replies) >= _MAX_PENDING_POSITIONAL_REPLIES:
+            self._pending_positional_replies.pop(0)
+            if not self._positional_reply_overflow_warned:
+                logger.warning(
+                    "_pending_positional_replies at cap (%d); dropping oldest "
+                    "deferred readback(s) -- the command itself already acted, "
+                    "only its spoken readback is lost (BL-B87)",
+                    _MAX_PENDING_POSITIONAL_REPLIES,
+                )
+                self._positional_reply_overflow_warned = True
+        self._pending_positional_replies.append(entry)
 
     def drain_pending_positional_replies(self, now_sim: float) -> list[str]:
         """Speaks every deferred positional readback whose queueing
@@ -2874,6 +2903,9 @@ class CrewConsole:
                 still_pending.append(entry)
                 continue
             lines = entry.render(now_sim)
+            if entry.self_spoken:
+                spoken.extend(lines)
+                continue
             self._print(
                 lines,
                 now_sim,
@@ -3110,6 +3142,11 @@ class CrewConsole:
             for entry in self._pending_positional_replies
             if entry.brain_turn_id not in turn_ids
         ]
+        self._say_parts_in_flight = {
+            cid: part
+            for cid, part in self._say_parts_in_flight.items()
+            if part[0].utterance_id not in turn_ids
+        }
 
     def drain_speech_results(self, now_sim: float) -> None:
         """Pops every result `self.speech_worker` has deposited since the
@@ -3166,9 +3203,12 @@ class CrewConsole:
 
     def _drain_playback(self, now_sim: float) -> None:
         tracker = self.scheduler.playback
+        #: `say` answers cut this drain -> the earliest part not heard.
+        cut: dict[_SayAnswer, int] = {}
         if self.speech_worker is not None:
             for correlation_id in self.speech_worker.drain_dropped():
                 tracker.ended(correlation_id, "dropped", now_sim, remote=False)
+                self._note_say_part_end(correlation_id, "dropped", cut)
         if self.audio_events is not None:
             now_mono = time.monotonic()
             for event in self.audio_events.drain():
@@ -3177,6 +3217,7 @@ class CrewConsole:
                     Literal["finished", "interrupted", "dropped"], event.outcome
                 )
                 tracker.ended(event.correlation_id, outcome, at_sim, remote=True)
+                self._note_say_part_end(event.correlation_id, outcome, cut)
                 if self.playback_log_sink is not None:
                     try:
                         self.playback_log_sink(
@@ -3187,10 +3228,45 @@ class CrewConsole:
                             "playback log sink failed (continuing)", exc_info=True
                         )
         for correlation_id in tracker.advance(now_sim):
+            self._say_parts_in_flight.pop(correlation_id, None)
             logger.info(
                 "no playback end reported for line %s; freed by timeout",
                 correlation_id,
             )
+        for answer, start in cut.items():
+            self._resume_say(answer, start, now_sim)
+
+    def _note_say_part_end(
+        self, correlation_id: str, outcome: str, cut: dict[_SayAnswer, int]
+    ) -> None:
+        part = self._say_parts_in_flight.pop(correlation_id, None)
+        if part is None or outcome == "finished":
+            return
+        answer, index = part
+        cut[answer] = min(index, cut.get(answer, index))
+
+    def _resume_say(self, answer: _SayAnswer, start: int, now_sim: float) -> None:
+        """Plan D12: an urgent callout cut `answer` at part `start`. The
+        rest waits for a free channel like any deferred positional reply,
+        re-rendered then; a newer addressed question drops it
+        (`_start_brain_turn`)."""
+        self._say_parts_in_flight = {
+            cid: part
+            for cid, part in self._say_parts_in_flight.items()
+            if part[0] is not answer
+        }
+        self._queue_say(answer, start, now_sim)
+
+    def _queue_say(self, answer: _SayAnswer, start: int, now_sim: float) -> None:
+        self._queue_positional_reply(
+            _PendingPositionalReply(
+                correlation_id=None,
+                queued_since_sim=now_sim,
+                render=functools.partial(self._speak_say, answer, start),
+                brain_turn_id=answer.utterance_id,
+                self_spoken=True,
+            )
+        )
 
     def _speak_stand_by_if_due(self, now_sim: float) -> None:
         """Speak "stand by" **once** for any brain turn that has been
@@ -3443,48 +3519,89 @@ class CrewConsole:
         )
         if reply.kind == "command":
             return self._handle_brain_command(reply, now_sim)
+        if reply.kind == "say":
+            answer = _SayAnswer(
+                reply.utterance_id, reply.text or "", tuple(turn.complete_lists)
+            )
+            if now_sim >= self.scheduler.busy_until_sim:
+                return self._speak_say(answer, 0, now_sim)
+            self._queue_say(answer, 0, now_sim)
+            return []
         mentions: list[Mention] | None = None
         if reply.kind == "unable":
             lines = [render_unable(reply.reason or "CANNOT_ANSWER").text]
         elif reply.kind == "ask":
             lines = self._render_turn_ask(reply.refs, turn, now_sim)
-        elif reply.kind == "say":
-            lines, mentions = self._render_turn_say(reply, turn, now_sim)
         else:  # "answer"
             lines, mentions = self._render_turn_answer(reply, now_sim)
         self._print(lines, now_sim, mentions=mentions)
         return lines
 
-    def _render_turn_say(
-        self, reply: BrainReply, turn: BrainTurn, now_sim: float
-    ) -> tuple[list[str], list[Mention] | None]:
-        """A validated `say` (plan D8): the model's words, each `[REF]`
-        replaced by its crew words as of now, then "and N more" for any
-        code-ordered list it names (D9)."""
-        text = reply.text or ""
-        mentions: list[Mention] = []
+    def _say_lines(
+        self, answer: _SayAnswer, now_sim: float
+    ) -> list[tuple[str, list[Mention] | None]]:
+        """A `say` as spoken lines, one per part (plan D8, D12): the model's
+        words, each `[REF]` replaced by its crew words as of `now_sim`;
+        "and N more" for a code-ordered list it names closes the last (D9)."""
+        lines: list[tuple[str, list[Mention] | None]] = []
+        for part in split_say(answer.text):
+            mentions: list[Mention] = []
 
-        def words(match: re.Match[str]) -> str:
-            ref = match.group(1)
-            rendered = self._say_ref_words(ref, now_sim)
-            if rendered is None:
-                if ref.startswith("CONTACT_"):
-                    return "a contact now lost"
-                return "not known now"
-            if self.store.contact(ref) is not None:
-                mentions.append(Mention(kind="contact", id=ref, t_sim=now_sim))
-            return rendered
+            def words(match: re.Match[str], mentions: list[Mention] = mentions) -> str:
+                ref = match.group(1)
+                rendered = self._say_ref_words(ref, now_sim)
+                if rendered is None:
+                    if ref.startswith("CONTACT_"):
+                        return "a contact now lost"
+                    return "not known now"
+                if self.store.contact(ref) is not None:
+                    mentions.append(Mention(kind="contact", id=ref, t_sim=now_sim))
+                return rendered
 
-        spoken = " ".join(SAY_REF_RE.sub(words, text).split())
-        if not spoken:
-            return [render_unable("CANNOT_ANSWER").text], None
-        spoken = spoken[0].upper() + spoken[1:]
-        if spoken[-1] not in ".?!":
-            spoken += "."
-        more = say_more(text, turn)
-        if more:
-            spoken += f" And {more} more."
-        return [spoken], (mentions or None)
+            spoken = " ".join(SAY_REF_RE.sub(words, part).split()).strip(" ,;:")
+            if not spoken:
+                continue
+            spoken = spoken[0].upper() + spoken[1:]
+            if spoken[-1] not in ".?!":
+                spoken += "."
+            lines.append((spoken, mentions or None))
+        more = say_more(answer.text, answer.complete_lists)
+        if more and lines:
+            last, mentions_last = lines[-1]
+            lines[-1] = (f"{last} And {more} more.", mentions_last)
+        return lines or [(render_unable("CANNOT_ANSWER").text, None)]
+
+    def _speak_say(self, answer: _SayAnswer, start: int, now_sim: float) -> list[str]:
+        """Speaks `answer` from part `start`, each part its own line with
+        its own playback id, so an urgent callout's cut shows which parts
+        went unheard (plan D12). "Say again" repeats every part spoken."""
+        lines = self._say_lines(answer, now_sim)[start:]
+        voiced = self._voiced()
+        all_mentions: list[Mention] = []
+        for text, mentions in lines:
+            correlation_id = uuid.uuid4().hex[:12] if voiced else None
+            self._print(
+                [text],
+                now_sim,
+                correlation_id=correlation_id,
+                mentions=mentions,
+                record_as_last_message=False,
+            )
+            all_mentions.extend(mentions or [])
+            if correlation_id is not None:
+                if len(self._say_parts_in_flight) >= _MAX_SAY_PARTS_IN_FLIGHT:
+                    self._say_parts_in_flight.pop(next(iter(self._say_parts_in_flight)))
+                self._say_parts_in_flight[correlation_id] = (answer, start)
+            start += 1
+        spoken = [text for text, _ in lines]
+        if spoken and not self.silenced:
+            self.last_message = LastSpokenMessage(
+                lines=spoken,
+                urgent=False,
+                confirm=None,
+                mentions=all_mentions or None,
+            )
+        return spoken
 
     def _say_ref_words(self, ref: str, now_sim: float) -> str | None:
         if ref.startswith(("MARK_", "MEM_")):
@@ -9140,6 +9257,12 @@ class CrewConsole:
         escalation at all."""
         popped = self._pop_all_brain_turns()
         self._drop_positional_replies_for_turns(popped)
+        # An answer still waiting or cut part-way answered the question this
+        # one replaces (plan D12).
+        self._pending_positional_replies = [
+            entry for entry in self._pending_positional_replies if not entry.self_spoken
+        ]
+        self._say_parts_in_flight = {}
         if not self.brain_client.available():
             return [render_unable("NO_BRAIN").text]
         utterance = PlayerUtterance(
@@ -9314,6 +9437,12 @@ class CrewConsole:
         # re-deriving it, so this stays the single source of truth.
         return [speech.text], speech.bypass_gate
 
+    def _voiced(self) -> bool:
+        """Whether a line printed now is also handed to speech."""
+        return (
+            self.speech_worker is not None or self.speech_client is not None
+        ) and not self.silenced
+
     def _print(
         self,
         lines: list[str],
@@ -9457,9 +9586,10 @@ class CrewConsole:
             push_acked_wall: float | None = None
             push_duration_s: float | None = None
             deferred_to_worker = False
-            voiced = (
-                self.speech_worker is not None or self.speech_client is not None
-            ) and (not self.silenced or override_silence)
+            voiced = self._voiced() or (
+                override_silence
+                and (self.speech_worker is not None or self.speech_client is not None)
+            )
             # Every voiced line carries an id, so its playback end can be
             # matched (`AC-B6`); minted in capture's own format.
             line_correlation_id = (
