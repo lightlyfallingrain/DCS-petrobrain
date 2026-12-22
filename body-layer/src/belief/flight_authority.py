@@ -188,10 +188,11 @@ class FlightAuthorityState:
     epoch: int | None = None
     last_seq: int | None = None
     acks: str | None = None
-    #: The hover part (BL-B144): `hover_h` a slide direction or `"hold"`,
-    #: `hover_v` `"up"`/`"down"`; `hover_end` why the last one ended without
-    #: a command (`"floor"`/`"pedal"`/`"mode"`), `hover_end_n` counting
-    #: every such end.
+    #: The hover part (BL-B144, gaps closed in BL-B180): `hover_h` a slide
+    #: direction or `"hold"`, `hover_v` `"up"`/`"down"`; `hover_end` why
+    #: the last move up/down ended (`"floor"`/`"hold"`/`"speed"`/
+    #: `"no_pedal"`/`"pedal"`/`"mode"` -- `rules.actions._param_hover_end`'s
+    #: own docstring), `hover_end_n` counting every such end.
     hover_h: str | None = None
     hover_v: str | None = None
     hover_end: str | None = None

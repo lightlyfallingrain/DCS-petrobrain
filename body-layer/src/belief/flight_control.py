@@ -351,6 +351,11 @@ class FlightControlState:
     #: authority.decide_pedal_binding_speech` watches this field's own
     #: rising edge for the "Unable to maintain hover." line.
     pedal_binding: bool | None = None
+    #: BL-B180 gap 3 -- mirrors `Export.lua`'s `fc_ped_climb_blocked`:
+    #: whether a "move up" cannot climb on the right pedal left right
+    #: now. `rules.actions._param_pedal_climb_blocked` reads this for
+    #: the rule's own synchronous refusal.
+    ped_climb_blocked: bool | None = None
 
 
 def _as_optional_float(value: object) -> float | None:
@@ -436,6 +441,7 @@ def advance_flight_control_state(
         slip_ball_lo_api=_as_optional_float(sample.get("fc_slip_ball_lo_api")),
         lua_reset_epoch=_as_optional_int(sample.get("fc_reset_epoch")),
         pedal_binding=_as_optional_bool(sample.get("fc_pedal_binding")),
+        ped_climb_blocked=_as_optional_bool(sample.get("fc_ped_climb_blocked")),
     )
 
 

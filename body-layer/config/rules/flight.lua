@@ -305,6 +305,13 @@ local function hover_vertical(direction, mode2, readback)
     if not at_hover() then
       return
     end
+    -- BL-B180 gap 3: refused at once, no move started, when the right
+    -- pedal has already been at its limit for a moment -- the ongoing
+    -- case (it happens on the way up) is the "no_pedal" trigger below.
+    if direction == "up" and param.pedal_climb_blocked() then
+      say("Unable, no right pedal.")
+      return
+    end
     flight.hover_vertical(direction, VMOVE_MPS, MOVE_DOWN_STOP_M)
   else
     mode2()
@@ -371,12 +378,21 @@ when.speech("hvrt_step_down",
     hover_vertical("down", flight.hvrt_step_down, "Down.")
   end)
 
--- A mode-1 hover goal ended without a command. The speed-up for control
--- has its own line.
+-- A mode-1 hover goal ended. The speed-up for control has its own line;
+-- "hold" and a resulting speed above hover speed already got their own
+-- readback from the command that caused them, so neither is named here.
 when.trigger("hover-stop", "any", function()
   local why = param.hover_end()
   if why == "floor" then
-    say("Holding, " .. MOVE_DOWN_STOP_M .. " meters.")
+    if param.hover() == "moving" then
+      -- BL-B180 gap 5: a slide is still going -- the height, not a hold.
+      say(MOVE_DOWN_STOP_M .. " meters.")
+    else
+      say("Holding, " .. MOVE_DOWN_STOP_M .. " meters.")
+    end
+  elseif why == "no_pedal" then
+    -- BL-B180 gap 3: cannot climb on the right pedal left, on the way up.
+    say("Unable, no right pedal.")
   elseif why == "mode" and param.flight_mode() == 2 then
     -- Parked during a move: ED's AI pilot holds the hover.
     say("Holding.")

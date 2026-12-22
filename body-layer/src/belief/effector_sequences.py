@@ -280,10 +280,12 @@ TRIGGER_INFO: Final[Mapping[EffectorTrigger, TriggerInfo]] = {
     ),
     EffectorTrigger.HOVER_STOP: TriggerInfo(
         description=(
-            "A mode-1 hover goal (a slide, a move up or down, or hold) ends "
-            "without a new command: a move down reaching its stop height, "
+            "A mode-1 move up or down ends: a move down reaching its stop "
+            "height, the stop word itself, a resulting speed goal above "
+            "the hover boundary, cannot climb on the right pedal left, "
             "the speed-up for control, or a park, unpark or handover. "
-            "param.hover_end() names which (floor, pedal or mode)."
+            "param.hover_end() names which (floor, hold, speed, no_pedal, "
+            "pedal or mode)."
         ),
         cardinality="every_time",
     ),
