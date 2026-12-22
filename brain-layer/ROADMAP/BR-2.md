@@ -1,10 +1,11 @@
-# BR-2 — The brain cannot call a single tool: `TOOL_SET` has no dispatcher
+# BR-2 — Native Lua command tools and crew answers
 
-- [ ] **BR-2 — Wire a real tool-call path from brain-layer to body-layer's `TOOL_SET`.** #status/open
-  Filed 2026-10-17 at user direction (*"Create own milestone item of the tool set for brain"*), from
-  the BL-8 batch's own findings. **This is a milestone in its own right, not a stage of anything** —
-  it is the single thing standing between a growing, documented, tested query surface and a brain
-  that can use any of it.
+- [ ] **BR-2 — Stage 1 open.** #status/open
+  The query loop is merged. Native command tools and shared Qwen residency are pending.
+  Warm Qwen at take-off once Mission Interpreter has finished its Inkling briefing work.
+  See [the active plan](../../plans/brain-tool-calls/plan.md) for U5–U7, ordering and verification.
+
+  ## Original investigation
 
   **The finding, established twice independently during BL-8.** `body-layer/src/belief/tool_api.py`'s
   `TOOL_SET` is a `name -> description -> callable` registry, frozen as a contract since BL-6 and now

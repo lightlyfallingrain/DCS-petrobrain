@@ -17,7 +17,7 @@ tool result, and every position is rendered by code at speech time.
 - Stage 3: complex commands built from Stage 1 + 2 (route-leg scan). No new action.
 
 **Not in scope:** weapons, sight, flight, handover through the brain (U2, A8). Brain initiative (A10).
-BL-B174 template pick (separate path, unchanged). Old Stage 4 (landmark on `report`) and Stage 6
+BL-B174 matching logic stays separate. Old Stage 4 (landmark on `report`) and Stage 6
 (`remember_location`): dropped. The mark rules cover remembering a place, and `[[BL-B79]]` stays
 closed by construction. Old Stage 7 tuning: flight feedback, in batches.
 
@@ -27,8 +27,8 @@ closed by construction. Old Stage 7 tuning: flight feedback, in batches.
 flowchart LR
   P["'Petrovich, …'"] --> AA[audio-adapter: addressed] --> B[body: escalate]
   B -- "question + header + tool specs + rule catalogue" --> L[brain-layer tool loop]
-  L -- "tool call" --> B
-  L -- "FINAL command {rule, params, target?}" --> V{body validates}
+  L -- "query tool" --> B
+  L -- "native command → validated rule + params" --> V{body validates}
   V -- ok --> HC["handle_command(rule, slots) = same Lua rule as voice"]
   V -- bad --> U["Unable, …"]
   L -- "FINAL say 'text with [refs]'" --> S{body validates}
@@ -38,11 +38,10 @@ flowchart LR
 
 ### Stage 1 — commands are Lua rules
 
-- **D1 Contract = rule id + parameters, never wording** (user, 2026-12-22: *"the speech template lines may
-  change. For brain actions a safer approach is the lua function key and parameters"*). The model returns
-  `FINAL command <rule_id> {"params": {...}, "target": <ref>?}`. Body runs `handle_command(rule_id, slots)`,
-  the single dispatcher voice already uses, so the readback, task, marker and cancel behaviour is the voice
-  path's own (E3).
+- **D1 Native Ollama commands (U5).** Offer one command tool per eligible Lua rule alongside query tools.
+  A single command call ends the turn. Map its name and typed arguments to the existing body command
+  reply. Reject multiple calls without executing any. Body dispatches through voice's
+  `handle_command(rule_id, slots)` (E3).
 - **D2 Catalogue derived from the loaded rule set**, sent in the escalation payload in place of the hand
   list `BRAIN_COMMANDS`/`BRAIN_COMMAND_SPECS` (removed). Per rule: id, params, and one example (its first
   pattern, as a hint only). A rule added or reworded in Lua reaches the brain without code changes.
@@ -67,8 +66,12 @@ flowchart LR
 - **D6 Crew words to the model and the pilot.** Tool summaries use callout words (classification label,
   integer clock, whole or half km, "seen earlier"), with no `OP_*` codes and no seconds. "Which one" names
   each option by position and type (explore 2026-11-16, answer 2).
-- **D7 Prompt size.** The catalogue is about 35 eligible ids. Id families (`scan_clock_*`,
-  `scan_bearing_*`) are rendered as one line. `num_ctx` is measured in the bench and raised only if needed.
+- **D7 Shared Qwen residency (U6–U7).** Use one configurable context length (default 8,192 tokens)
+  and consistent keep-alive for native chat, speech template picks and warm-up.
+  Mission Interpreter (MI) needs Inkling at mission start. Defer Qwen warm-up until **both** take-off
+  and completion of MI briefing work. If take-off comes first, wait for MI. If MI finishes first,
+  wait for take-off. No startup preload. Warm once with a representative native-tool prompt,
+  discard its reply and never dispatch actions.
 
 ### Stage 2 — free-text answers
 
@@ -113,7 +116,8 @@ flowchart LR
   - `belief/speech.py`, `belief/tools.py` (crew-word summaries, disambiguation)
   - `rules/loader.py` (expose rule slot types)
   - `tuning.py` and generated defaults (if a new tunable)
-- brain-layer: `tool_loop_prompts.py`, `final_reply.py`, `job.py` (catalogue block, command/say finals, pre-check).
+- brain-layer — native schemas, decider, reply parsing, Ollama client, template picker and startup.
+- body-layer — take-off and MI completion coordination.
 - world-model: corridor query only if no existing endpoint serves it (checked at Stage 2 start).
 
 ## Verification
@@ -123,6 +127,8 @@ flowchart LR
   voice slots for the same rule (E3).
 - Brain bench against local Ollama: the pilot's four examples plus the E18 basic set (`report left`,
   `scan waypoint 3`, `follow it`, the refusals), measuring pass rate and latency per round.
+- Test both event orders and duplicate notifications. Measure first command and speech latency after
+  representative warm-up, then alternate both paths and check model residency, timeouts and correctness.
 - Flight card only if agreed. Flight feedback is triaged in batches.
 
 ## Risks
@@ -137,3 +143,7 @@ flowchart LR
 **Answered 2026-12-22 (user):** *"5 - finish when speech is free / 8 - "seen earlier" / others as
 recommended"*; D1's id + params contract; design approved (*"yes"*, with D11's comprehensive query set). Earlier U1–U4 (2026-11-01) stand. U1 is revised for voice
 garbles by BL-B174.
+
+- **U5 Answered 2026-12-22.** Use native command tools with D5 validation.
+- **U6 Answered 2026-12-22.** Share Qwen context and residency across speech and brain (D7).
+- **U7 Answered 2026-12-22.** Gate representative warm-up on take-off and MI completion (D7).
