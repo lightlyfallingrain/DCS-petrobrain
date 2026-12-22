@@ -2,7 +2,7 @@
 
 - [ ] **WB-6 — A wingbrain can make its wingman engage one given unit, chosen by DCS id or
   similar, and choose the weapon if DCS allows it.** #status/open Filed 2026-11-19 from
-  `docs/concept/wingbrain.md`, "Attack control". Needs `[[WB-1]]`'s attack half.
+  `docs/concept/wingbrain.md`, "Attack control". Mechanism: `[[WB-1]]`.
 
   > *"We need to be able to specify which unit(s) AI wingman is to engage. Preferably by setting a
   > certain unit by DCS id or something like that. It is ok to break no-omniscience rule to
