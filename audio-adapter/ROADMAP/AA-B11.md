@@ -1,6 +1,8 @@
 # AA-B11 — Sound comparison replaces similar-word lists
 
-- [ ] **AA-B11 — Heard words meet expected words through one computed sound comparison, tolerant of a foreign accent.** #status/open
+- [x] **AA-B11 — Heard words meet expected words through one computed sound comparison, tolerant of a foreign accent.** #status/done
+  Closed 2026-12-22; the user approved merging on self-review only, without independent DoD (the
+  DoD agent run was stopped by API safeguards).
 
 Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation video
 game; Petrovich is a simulated crew member, nothing here touches real hardware.
