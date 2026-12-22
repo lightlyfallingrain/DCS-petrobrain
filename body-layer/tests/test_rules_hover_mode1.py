@@ -12,7 +12,11 @@ import pytest
 
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
-from belief.flight_authority import FlightAuthorityState, hover_stop_edge
+from belief.flight_authority import (
+    FlightAuthorityState,
+    hover_stop_edge,
+    ped_notice_edge,
+)
 from belief.flight_control import FlightControlGoalRequest, goal_request_fields
 from belief.speech import render_unable
 from rules.actions import ACTION_NAMESPACES, ActionContext
@@ -28,6 +32,7 @@ def _console(
     hover_h: str | None = None,
     hover_v: str | None = None,
     hover_end: str | None = None,
+    ped_margin_blocked: bool | None = None,
 ) -> tuple[CrewConsole, RuleSet, RuleSandbox]:
     console = CrewConsole(store=ContactStore())
     console.flight_authority_state = replace(
@@ -38,7 +43,9 @@ def _console(
         hover_end=hover_end,
     )
     console.flight_control_state = replace(
-        console.flight_control_state, measured_ground_speed=ground_speed_kmh
+        console.flight_control_state,
+        measured_ground_speed=ground_speed_kmh,
+        ped_margin_blocked=ped_margin_blocked,
     )
     sandbox = RuleSandbox()
     rule_set = RuleSet.load(
@@ -149,18 +156,24 @@ def test_mode_2_keeps_ed_s_hvrt() -> None:
 
 
 @pytest.mark.parametrize(
-    "hover_end,fd_mode,expected",
+    "hover_end,fd_mode,hover_h,expected",
     [
-        ("floor", "m1", ["Holding, 15 meters."]),
-        ("mode", "m2", ["Holding."]),
-        ("mode", "off", []),
-        ("pedal", "m1", []),
+        ("floor", "m1", None, ["Holding, 15 meters."]),
+        ("floor", "m1", "hold", ["Holding, 15 meters."]),
+        ("floor", "m1", "left", ["15 meters."]),
+        ("mode", "m2", None, ["Holding."]),
+        ("mode", "off", None, []),
+        ("pedal", "m1", None, []),
+        ("hold", "m1", "hold", []),
+        ("speed", "m1", None, []),
     ],
 )
 def test_the_hover_stop_trigger_says_what_the_end_means(
-    hover_end: str, fd_mode: str, expected: list[str]
+    hover_end: str, fd_mode: str, hover_h: str | None, expected: list[str]
 ) -> None:
-    _, rule_set, sandbox = _console(fd_mode=fd_mode, hover_end=hover_end)
+    _, rule_set, sandbox = _console(
+        fd_mode=fd_mode, hover_h=hover_h, hover_end=hover_end
+    )
     outcome = run_trigger_handlers(rule_set, "hover-stop", "copilot", sandbox)
     assert not outcome.error
     assert outcome.lines == expected
@@ -185,6 +198,40 @@ def test_hover_stop_edge_fires_once_per_end(
     prev = replace(FlightAuthorityState(), hover_end_n=prev_n)
     new = replace(FlightAuthorityState(), hover_end_n=new_n)
     assert hover_stop_edge(prev, new) is fires
+
+
+@pytest.mark.parametrize(
+    "prev_n,new_n,fires",
+    [(None, 1, False), (0, 1, True), (1, 1, False), (3, 0, False), (3, 1, True)],
+)
+def test_ped_notice_edge_fires_once_per_notice(
+    prev_n: int | None, new_n: int, fires: bool
+) -> None:
+    console, _rules, _sandbox = _console()
+    prev = replace(console.flight_control_state, ped_notice_n=prev_n)
+    new = replace(console.flight_control_state, ped_notice_n=new_n)
+    assert ped_notice_edge(prev, new) is fires
+
+
+def test_pedal_margin_blocked_refuses_a_move_up_at_once() -> None:
+    console, _rules, _sandbox = _console(ped_margin_blocked=True)
+    assert console.handle_command("hvrt_step_up", now_sim=0.0) == [
+        "Unable, no right pedal."
+    ]
+    assert console.flight_control_goal_transition is None
+
+
+def test_pedal_margin_blocked_does_not_refuse_a_move_down() -> None:
+    console, _rules, _sandbox = _console(ped_margin_blocked=True)
+    assert console.handle_command("hvrt_step_down", now_sim=0.0) == ["Down."]
+    assert console.flight_control_goal_transition is not None
+
+
+def test_the_hover_ped_notice_trigger_says_the_line() -> None:
+    _, rule_set, sandbox = _console()
+    outcome = run_trigger_handlers(rule_set, "hover-ped-notice", "copilot", sandbox)
+    assert not outcome.error
+    assert outcome.lines == ["Unable, no right pedal."]
 
 
 def test_a_bad_direction_from_a_rule_is_an_action_file_error() -> None:

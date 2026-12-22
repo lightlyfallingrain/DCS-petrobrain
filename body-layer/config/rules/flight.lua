@@ -305,6 +305,14 @@ local function hover_vertical(direction, mode2, readback)
     if not at_hover() then
       return
     end
+    -- Refused at once, no move started, when the right pedal has
+    -- already been at its limit for a moment and he is not climbing. A
+    -- move up already running and stuck is the "hover-ped-notice"
+    -- trigger below.
+    if direction == "up" and param.pedal_margin_blocked() then
+      say("Unable, no right pedal.")
+      return
+    end
     flight.hover_vertical(direction, VMOVE_MPS, MOVE_DOWN_STOP_M)
   else
     mode2()
@@ -371,16 +379,29 @@ when.speech("hvrt_step_down",
     hover_vertical("down", flight.hvrt_step_down, "Down.")
   end)
 
--- A mode-1 hover goal ended without a command. The speed-up for control
--- has its own line.
+-- A mode-1 hover goal ended. The speed-up for control has its own line;
+-- "hold" and a resulting speed above hover speed already got their own
+-- readback from the command that caused them, so neither is named here.
 when.trigger("hover-stop", "any", function()
   local why = param.hover_end()
   if why == "floor" then
-    say("Holding, " .. MOVE_DOWN_STOP_M .. " meters.")
+    if param.hover() == "moving" then
+      -- A slide is still going -- the height, not a hold.
+      say(MOVE_DOWN_STOP_M .. " meters.")
+    else
+      say("Holding, " .. MOVE_DOWN_STOP_M .. " meters.")
+    end
   elseif why == "mode" and param.flight_mode() == 2 then
     -- Parked during a move: ED's AI pilot holds the hover.
     say("Holding.")
   end
+end)
+
+-- A move up already running cannot climb on the right pedal left; the
+-- move itself keeps running (it climbs again by itself if the pedal
+-- frees up), said once per accepted "move up".
+when.trigger("hover-ped-notice", "any", function()
+  say("Unable, no right pedal.")
 end)
 
 -- "You have controls" / "I have controls" -- BL-16 mode 1 Decision 22.

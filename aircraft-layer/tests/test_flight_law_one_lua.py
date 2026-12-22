@@ -24,20 +24,40 @@ from pathlib import Path
 
 import pytest
 
+#: A test below extracts `step_hover_ped_limit` (a module-private local,
+#: no `M.*` entry) verbatim, the same technique as `test_flight_control_
+#: lua.py`'s own `_extract_lua_function` -- reused rather than duplicated.
+from test_flight_control_lua import _extract_lua_function
+
 _TESTS_DIR = Path(__file__).resolve().parent
 _PETROBRAIN_DIR = _TESTS_DIR.parent / "dcs-export" / "Petrobrain"
 _LAW_LUA = _PETROBRAIN_DIR / "flight_law_one.lua"
 _SIGNALS_LUA = _PETROBRAIN_DIR / "flight_signals.lua"
 _PROFILE_LUA = _PETROBRAIN_DIR / "flight_profile.lua"
+_FLIGHT_CONTROL_LUA = _PETROBRAIN_DIR / "flight_control.lua"
 _TOY_LUA = _TESTS_DIR / "one_law_toy.lua"
 
 _EXEC_TOOLS: tuple[str, ...] = ("luajit", "lua5.5", "lua5.1", "lua")
 
+#: `flight_control`'s goal functions touch no DCS global (`test_flight_control_goals.py`'s own
+#: technique, reused here), loaded alongside the toy so `on_step` callbacks below can apply a
+#: goal mid-flight through the real `law_apply_goal` -- `apply_goal_mid_flight` replaces a live
+#: toy state table's own contents in place (the same table `T.run_case`'s loop keeps stepping),
+#: since `law_apply_goal` itself only ever returns a new one.
 _PREAMBLE = f"""
 P = dofile("{_PROFILE_LUA.as_posix()}").PROFILES["Mi-24P"]
 CFG = P.one_law
 LAW_PATH = "{_LAW_LUA.as_posix()}"
 L = dofile(LAW_PATH)
+flight_law_one = L
+flight_control = (function()
+{_FLIGHT_CONTROL_LUA.read_text(encoding="utf-8")}
+end)()
+function apply_goal_mid_flight(st, goal)
+    local result = flight_control.law_apply_goal(st, goal, LIMITS, P)
+    for k in pairs(st) do st[k] = nil end
+    for k, v in pairs(result) do st[k] = v end
+end
 S = dofile("{_SIGNALS_LUA.as_posix()}")
 T = dofile("{_TOY_LUA.as_posix()}")
 LIMITS = T.LIMITS
@@ -8501,6 +8521,8 @@ function hv(name, opts, goal, dur, late, f, r)
     kv("h_kind", type(st.hover_h) == "table" and st.hover_h.kind or nil)
     kv("spot_set", type(st.hover_h) == "table" and st.hover_h.x ~= nil)
     kv("v_on", st.hover_v ~= nil) kv("end", st.hover_end) kv("alt_goal", st.alt_goal_m)
+    kv("notice_n", st.ped_notice_n or 0) kv("margin_blocked", st.ped_margin_blocked)
+    kv("w_end", r_.plant.w)
     print(table.concat(out, " "))
 end
 function slide(f_kmh, r_kmh)
@@ -8613,6 +8635,492 @@ hv("spot", hov({}, { wind_e = 3.0 }), function(st) st.hover_h = { kind = "spot" 
     assert case["spot_set"] == "true", case
     assert _f(case, "spot") <= 8.0, case
     assert _f(case, "herr") <= 2.0 and _f(case, "bmax") < 5.0, case
+
+
+#: A row giving a round `reference_stop_distance` of 5 m at 2 m/s
+#: (`a_max`=`j_max`=1, `v_hi`=`-v_lo`=2 -- worked by hand in the owning
+#: test's docstring), so the commit/arrival/ease windows below land on
+#: whole metres.
+_HOVER_ROW = "{ a_max = 1.0, j_max = 1.0, v_hi = 2.0, v_lo = -2.0 }"
+
+
+def test_hover_vertical_commits_then_only_arrival_ends_it_not_the_decision() -> None:
+    """`M.hover_vertical` commits to the stop once the plan needs its own stopping distance
+    (here 5 m, worked by hand: `row` above at a 2 m/s rate), but only actual arrival there
+    (within `hover_down_arrival_tol_m`, `CFG`'s 0.3 m here) -- not the commit -- clears the
+    move and sets `hover_end` "floor"; the commit itself only moves the goal to the stop and
+    marks `committed`, it does not end anything. Said from clear of that window (21 m, more
+    than 5 m above the 15 m stop) it is untouched."""
+    row = _HOVER_ROW
+    out = _run(
+        f"""
+local row = {row}
+local function call(ref_agl, hv)
+    local nx = {{ hover_v = hv, ref_h = {{ x = 0.0, v = -2.0, a = 0.0 }} }}
+    local rate = L.hover_vertical(nx, ref_agl, row, 1.0, CFG, LIMITS, nil)
+    print(show(rate), show(nx.alt_goal_m), tostring(nx.hover_end),
+        type(nx.hover_v) == "table" and tostring(nx.hover_v.committed) or "nil")
+end
+-- Exactly at the window's own edge (15 + 5): commits, does not end.
+call(20.0, {{ rate = -2.0, stop_m = 15.0 }})
+-- Still committed, not yet arrived: the goal holds at the stop, untouched.
+call(16.0, {{ rate = -2.0, stop_m = 15.0, committed = true }})
+-- Arrives: only now does it end, with "floor".
+call(15.0, {{ rate = -2.0, stop_m = 15.0, committed = true }})
+-- Clear of the window, from higher up: unaffected, still sinking at the full rate.
+call(21.0, {{ rate = -2.0, stop_m = 15.0 }})
+-- 0.2 m short of the stop, inside the 0.3 m tolerance: counts as arrived.
+call(15.2, {{ rate = -2.0, stop_m = 15.0, committed = true }})
+-- 0.4 m short, outside the tolerance: still committed, still not ended.
+call(15.4, {{ rate = -2.0, stop_m = 15.0, committed = true }})
+"""
+    )
+    lines = [" ".join(out[i : i + 4]) for i in range(0, len(out), 4)]
+    assert lines[0] == "0.000000000 15.000000000 nil true"
+    assert lines[1] == "0.000000000 15.000000000 nil true"
+    assert lines[2] == "0.000000000 15.000000000 floor nil"
+    assert lines[3] == "-2.000000000 21.000000000 nil nil"
+    assert lines[4] == "0.000000000 15.000000000 floor nil"
+    assert lines[5] == "0.000000000 15.000000000 nil true"
+
+
+def test_hover_vertical_eases_toward_bare_ground_with_no_stop_and_no_floor_crossing() -> (
+    None
+):
+    """With no stop (past it, or never commanded one) the sink still eases out over the same
+    stopping distance as it nears bare ground (here 5 m, the same row as above) -- no stop, no
+    ground detection, just a floor under the goal: at 10 m (clear of the window)
+    the full rate stands; at 2.5 m (half way through it) the rate is halved; at and under 0 m
+    the rate reads 0 and the goal itself never reads under 0."""
+    row = _HOVER_ROW
+    out = _run(
+        f"""
+local row = {row}
+local function call(ref_agl)
+    local nx = {{ hover_v = {{ rate = -2.0, stop_m = nil }}, ref_h = {{ x = 0.0, v = -2.0, a = 0.0 }} }}
+    local rate = L.hover_vertical(nx, ref_agl, row, 1.0, CFG, LIMITS, nil)
+    print(show(rate), show(nx.alt_goal_m))
+end
+call(10.0)
+call(2.5)
+call(0.0)
+call(-1.0)
+"""
+    )
+    lines = [" ".join(out[i : i + 2]) for i in range(0, len(out), 2)]
+    assert lines[0] == "-2.000000000 10.000000000"
+    assert lines[1] == "-1.000000000 2.500000000"
+    # `-2.0 * clamp(0.0, 0, 1)` is Lua's own signed zero, not a sign error.
+    assert lines[2] == "-0.000000000 0.000000000"
+    assert lines[3] == "-0.000000000 0.000000000"
+
+
+def test_hover_v_end_ref_reverts_to_baro_at_the_floor_and_stays_agl_under_it() -> None:
+    """The height reference/goal once a move up/down ends without a goal of its own -- the
+    player's own barometric reference at the height reached (ASL = AGL + the offset), where
+    the floor (50 m here) allows it; AGL otherwise -- the height reached under the floor, no
+    prior barometric reference, or no ASL-AGL offset known."""
+    out = _run(
+        """
+local function call(h_agl, prior_ref, floor_m, offset)
+    local ref, m = L.hover_v_end_ref(h_agl, prior_ref, floor_m, offset)
+    print(tostring(ref), show(m))
+end
+call(60.0, "baro", 50.0, 100.0)
+call(40.0, "baro", 50.0, 100.0)
+call(60.0, "agl", 50.0, 100.0)
+call(60.0, "baro", 50.0, nil)
+call(60.0, nil, 50.0, 100.0)
+"""
+    )
+    lines = [" ".join(out[i : i + 2]) for i in range(0, len(out), 2)]
+    assert lines[0] == "baro 160.000000000"
+    assert lines[1] == "agl 40.000000000"
+    assert lines[2] == "agl 60.000000000"
+    assert lines[3] == "agl 60.000000000"
+    assert lines[4] == "agl 60.000000000"
+
+
+def test_step_hover_ped_limit_margin_latch_debounces_and_unlatches_at_rest() -> None:
+    """`ped_margin_blocked` (the rule's own synchronous refusal of "move up") reads the pedal
+    itself -- at or under `pedal_ceiling_margin` (0.05) -- debounced over `yaw_out_fast_s`
+    (0.2 s, the D14-8 debounce, reused rather than a new tunable), with no climb running at
+    all: a margin oscillating in and out of the limit faster than that, each stretch under the
+    debounce, never latches; once it does latch, the pedal freeing back up un-latches it at
+    once -- never a one-way latch."""
+    finite_fn = _extract_lua_function(_LAW_LUA, "finite").replace(
+        "local function finite", "function finite", 1
+    )
+    body = _extract_lua_function(_LAW_LUA, "step_hover_ped_limit")
+    out = _run(
+        f"""
+M = L
+{finite_fn}
+{body}
+local ms = 0.0
+local function call(dt, ped_left)
+    local nx = {{ ped_left = ped_left, ped_margin_s = ms, alt_goal_m = 80.0 }}
+    step_hover_ped_limit(nx, {{ w = 0.0 }}, dt, LIMITS, P)
+    print(show(nx.ped_margin_s), tostring(nx.ped_margin_blocked))
+    ms = nx.ped_margin_s
+end
+-- 0.15 s at or under the margin (3 x 0.05 s), under the 0.2 s debounce: never latches.
+call(0.05, 0.03)
+call(0.05, 0.03)
+call(0.05, 0.03)
+-- The pedal frees up for one step: the count resets, not merely pauses.
+call(0.05, 0.5)
+-- At the margin again from 0: three more steps, still only 0.15 s, still clear.
+call(0.05, 0.05)
+call(0.05, 0.05)
+call(0.05, 0.05)
+-- A fourth step reaches 0.2 s continuously: only now does it latch.
+call(0.05, 0.05)
+-- The pedal frees back up: un-latches at once.
+call(0.05, 0.5)
+"""
+    )
+    lines = [" ".join(out[i : i + 2]) for i in range(0, len(out), 2)]
+    assert lines[0] == "0.050000000 false"
+    assert lines[1] == "0.100000000 false"
+    assert lines[2] == "0.150000000 false"
+    assert lines[3] == "0.000000000 false"
+    assert lines[4] == "0.050000000 false"
+    assert lines[5] == "0.100000000 false"
+    assert lines[6] == "0.150000000 false"
+    assert lines[7] == "0.200000000 true"
+    assert lines[8] == "0.000000000 false"
+
+
+def test_step_hover_ped_limit_notices_a_stuck_climb_once_per_move_without_ending_it() -> (
+    None
+):
+    """A move up already running that genuinely cannot climb (`lim_reason` "ped" and the
+    vertical speed itself at or under `pedal_block_climb_mps`, continuously for `pedal_block_s`)
+    counts `ped_notice_n` up once -- not again while the same move stays stuck, nor again once
+    it frees and sticks again -- and never clears `hover_v`: the move itself keeps running. A
+    fresh move (a new `hover_v` table, as a freshly accepted "move up" gets) can be notified
+    again."""
+    finite_fn = _extract_lua_function(_LAW_LUA, "finite").replace(
+        "local function finite", "function finite", 1
+    )
+    body = _extract_lua_function(_LAW_LUA, "step_hover_ped_limit")
+    out = _run(
+        f"""
+M = L
+{finite_fn}
+{body}
+local hv = {{ rate = 2.0, stop_m = nil }}
+local bs, notice_n = 0.0, 0
+local function call(dt, w, fresh_move)
+    if fresh_move then hv = {{ rate = 2.0, stop_m = nil }}; bs = 0.0 end
+    local nx = {{ lim_reason = "ped", hover_v = hv, ped_block_s = bs,
+        ped_notice_n = notice_n, alt_goal_m = 80.0 }}
+    step_hover_ped_limit(nx, {{ w = w }}, dt, LIMITS, P)
+    print(show(nx.ped_block_s), show(nx.ped_notice_n), tostring(nx.hover_v ~= nil),
+        tostring(nx.hover_v and nx.hover_v.notified))
+    bs, notice_n, hv = nx.ped_block_s, nx.ped_notice_n, nx.hover_v
+end
+-- Stuck (w at or under 0.1 m/s) for 1 s at a time: not yet 3 s, not yet noticed.
+call(1.0, 0.0)
+call(1.0, 0.0)
+-- The third second reaches 3 s continuously: notices now, hover_v survives, not ended.
+call(1.0, 0.0)
+-- Still stuck: never a second notice for the same move.
+call(1.0, 0.0)
+-- Frees up (climbing fine): the count resets, the notice already said stays said.
+call(1.0, 1.0)
+-- A freshly accepted "move up" (a new hover_v table): can be notified again, from 0.
+call(1.0, 0.0, true)
+call(1.0, 0.0)
+call(1.0, 0.0)
+"""
+    )
+    lines = [" ".join(out[i : i + 4]) for i in range(0, len(out), 4)]
+    assert lines[0] == "1.000000000 0.000000000 true nil"
+    assert lines[1] == "2.000000000 0.000000000 true nil"
+    assert lines[2] == "3.000000000 1.000000000 true true"
+    assert lines[3] == "4.000000000 1.000000000 true true"
+    assert lines[4] == "0.000000000 1.000000000 true true"
+    assert lines[5] == "1.000000000 1.000000000 true nil"
+    assert lines[6] == "2.000000000 1.000000000 true nil"
+    assert lines[7] == "3.000000000 2.000000000 true true"
+
+
+def test_hv_a_move_up_on_a_limiting_pedal_climbs_on_or_is_told_once_but_keeps_running() -> (
+    None
+):
+    """Toy, hover at 500 m, "move up" at 2 m/s with the real right-pedal stop varied, clear of
+    the margin at rest (0.53, 0.51) or at/past it (0.50, 0.48): he climbs on steady and is
+    never told he cannot at the two clear stops; at the two blocked stops he is told once he
+    cannot climb on the right pedal left, but the move itself keeps running (not ended) --
+    matching the ticket's own reproduction (steady ~1.05/~0.35 m/s climbing; ~0.00/-0.7 m/s
+    not)."""
+    cases = _hv(
+        """
+hv("s53", hov({}, { stop = 0.53 }), vmove(2.0, nil), 15.0, 0.0)
+hv("s51", hov({}, { stop = 0.51 }), vmove(2.0, nil), 15.0, 0.0)
+hv("s50", hov({}, { stop = 0.50 }), vmove(2.0, nil), 15.0, 0.0)
+hv("s48", hov({}, { stop = 0.48 }), vmove(2.0, nil), 15.0, 0.0)
+"""
+    )
+    for case in cases.values():
+        assert case["v_on"] == "true" and case["end"] == "nil", case
+    # A slow climb holds the pedal at its margin too: a second "move up" is not refused then.
+    assert cases["s53"]["margin_blocked"] == cases["s51"]["margin_blocked"] == "false"
+    assert cases["s50"]["margin_blocked"] == cases["s48"]["margin_blocked"] == "true"
+    assert _f(cases["s53"], "notice_n") == 0.0 and _f(cases["s53"], "w_end") > 0.8
+    assert _f(cases["s51"], "notice_n") == 0.0 and _f(cases["s51"], "w_end") > 0.2
+    assert _f(cases["s50"], "notice_n") == 1.0 and abs(_f(cases["s50"], "w_end")) < 0.3
+    assert _f(cases["s48"], "notice_n") == 1.0 and _f(cases["s48"], "w_end") < -0.3
+
+
+def test_hv_a_blocked_move_up_climbs_again_by_itself_once_the_pedal_frees_up() -> None:
+    """The same "move up" at the 0.48 stop (genuinely blocked, told once), the pedal freeing
+    up to the unlimited stop at 8 s: he climbs again by himself, with no second notice."""
+    out = _run(
+        _S7
+        + _HV
+        + """
+local freed = false
+local r = T.run_case(L, S, P, hov({}, { stop = 0.48 }), vmove(2.0, nil), 20.0,
+    function(p, st, cmd)
+        if not freed and p.t > 8.0 then p.slow.stop = 0.678; freed = true end
+    end)
+print(show(r.state.ped_notice_n or 0), tostring(r.state.hover_v ~= nil), show(r.plant.w))
+"""
+    )
+    notice_n, v_on, w_end = out
+    assert notice_n == "1.000000000"
+    assert v_on == "true"
+    assert float(w_end) > 1.0
+
+
+def test_hv_a_repeated_move_up_while_stuck_gets_its_own_full_time_before_the_line() -> (
+    None
+):
+    """Stuck at the 0.50 stop, "move up" again through the real `law_apply_goal` the moment the
+    first notice comes: the second notice is a full `pedal_block_s` later, never at once."""
+    out = _run(
+        _S7
+        + _HV
+        + """
+local seen, again = 0, false
+T.run_case(L, S, P, hov({}, { stop = 0.50 }), vmove(2.0, nil), 10.0, function(p, st, cmd)
+    if (st.ped_notice_n or 0) > seen then
+        seen = st.ped_notice_n
+        print(show(p.t))
+        if not again then
+            again = true
+            apply_goal_mid_flight(st, { hover_v_set = true, hover_v = "up", hover_mps = 2.0 })
+        end
+    end
+end)
+"""
+    )
+    first, second = (float(t) for t in out)
+    assert 2.9 < second - first < 3.3
+
+
+def test_hv_a_slide_goes_on_through_the_move_down_stop() -> None:
+    """ "Move down" during a slide: the 15 m stop ends only the descent."""
+    case = _hv(
+        """
+hv("both", hov({ h_m = 30.0 }), function(st, p)
+    return vmove(-2.0, 15.0)(slide(0.0, 10.0)(st, p), p)
+end, 25.0, 20.0)
+"""
+    )["both"]
+    assert case["end"] == "floor" and case["v_on"] == "false"
+    assert case["h_kind"] == "move" and _f(case, "r_mean") > 1.5
+
+
+def test_hv_move_down_stops_within_half_a_metre_of_15_from_several_heights() -> None:
+    """ "Move down" with the 15 m stop, from several start heights: the end always lands at the
+    height actually reached, not only an exact or lesser read -- within `hover_down_arrival_
+    tol_m` of 15 m (0.3 m) by design, checked here against a wider 0.5 m so the plant's own
+    settling cannot be mistaken for a miss."""
+    out = _run(
+        _S7
+        + _HV
+        + """
+for _, h in ipairs({ 20.0, 40.0, 80.0, 150.0 }) do
+    local end_agl = nil
+    local r = T.run_case(L, S, P, hov({ h_m = h }), vmove(-2.0, 15.0), 100.0,
+        function(p, st, cmd)
+            if end_agl == nil and st.hover_end == "floor" then end_agl = T.agl(p) end
+        end)
+    print(show(h), show(end_agl))
+end
+"""
+    )
+    for i in range(0, len(out), 2):
+        h_str, end_agl_str = out[i], out[i + 1]
+        assert abs(float(end_agl_str) - 15.0) <= 0.5, (h_str, end_agl_str)
+
+
+def test_hv_repeated_move_down_bypasses_the_stop_once_from_the_start_until_well_after() -> (
+    None
+):
+    """Repeating "move down" through the real `law_apply_goal`, mid-flight: said early (clear
+    of the stop's own 2 m bypass margin) it still gets the 15 m stop; said once the plan has
+    already committed to it or settled at or past it, it is bypassed outright every time --
+    his own call to go on down, not a stop re-armed at every repeat."""
+    out = _run(
+        _S7
+        + _HV
+        + """
+local DOWN = { hover_v_set = true, hover_v = "down", hover_mps = 2.0, hover_stop_m = 15.0 }
+local repeat_times, idx = { 5.0, 25.0, 35.0 }, 1
+local r = T.run_case(L, S, P, hov({ h_m = 60.0 }), vmove(-2.0, 15.0), 45.0,
+    function(p, st, cmd)
+        if idx <= #repeat_times and p.t >= repeat_times[idx] then
+            apply_goal_mid_flight(st, DOWN)
+            print(show(repeat_times[idx]), tostring(st.hover_v and st.hover_v.stop_m))
+            idx = idx + 1
+        end
+    end)
+print("final", tostring(r.state.hover_v ~= nil))
+"""
+    )
+    assert out[0:2] == ["5.000000000", "15"]
+    assert out[2:4] == ["25.000000000", "nil"]
+    assert out[4:6] == ["35.000000000", "nil"]
+    assert out[6:8] == ["final", "true"]
+
+
+@pytest.mark.parametrize("kmh,stands", [(20.0, True), (60.0, False)])
+def test_speed_during_a_descent_below_15_m_ends_the_move_only_above_the_hover_boundary(
+    kmh: float, stands: bool
+) -> None:
+    """ "Speed 20" and "speed 60" said mid-flight, below the 15 m stop, through the real
+    `law_apply_goal`: at or below the hover boundary (25 km/h) the move stands; above it, the
+    same "speed ends a move" rule as at any other height ends it."""
+    out = _run(
+        _S7
+        + _HV
+        + f"""
+local applied = false
+local r = T.run_case(L, S, P, hov({{ h_m = 30.0 }}), vmove(-2.0, nil), 20.0,
+    function(p, st, cmd)
+        if not applied and T.agl(p) < 15.0 then
+            apply_goal_mid_flight(st, {{ ias_kmh = {kmh} }})
+            print(tostring(st.hover_v ~= nil), tostring(st.hover_end))
+            applied = true
+        end
+    end)
+"""
+    )
+    v_on, end_cause = out
+    assert (v_on == "true") is stands
+    assert (end_cause == "nil") is stands
+    if not stands:
+        assert end_cause == "speed"
+
+
+def test_baro_move_up_hold_speed_120_stays_barometric_at_the_height_reached() -> None:
+    """A baro goal at 500 m, "move up", "hold", then a resulting "speed 120" through the real
+    `law_apply_goal`: the move itself forces AGL (gap 4 would otherwise lose the reference);
+    "hold" reverts to the player's own barometric reference at the height actually reached;
+    the later speed -- not itself above the hover boundary, the move already ended -- leaves
+    that reference untouched."""
+    out = _run(
+        _S7
+        + _HV
+        + """
+local up_sent, held = false, false
+local r = T.run_case(L, S, P, hov({}), function(st, p)
+    st.alt_goal_m, st.alt_goal_ref = 500.0, "baro"
+    return st
+end, 30.0, function(p, st, cmd)
+    if not up_sent and p.t > 2.0 then
+        apply_goal_mid_flight(st, { hover_v_set = true, hover_v = "up", hover_mps = 2.0,
+            asl_agl_offset = 100.0 })
+        print(tostring(st.alt_goal_ref))
+        up_sent = true
+    elseif up_sent and not held and p.t > 8.0 then
+        apply_goal_mid_flight(st, { hover_h = "hold", hover_v_set = true,
+            asl_agl_offset = 100.0 })
+        print(tostring(st.alt_goal_ref), show(st.alt_goal_m), show(T.agl(p)))
+        held = true
+    end
+end)
+apply_goal_mid_flight(r.state, { ias_kmh = 120.0, asl_agl_offset = 100.0 })
+print(tostring(r.state.alt_goal_ref), show(r.state.alt_goal_m))
+"""
+    )
+    assert out[0] == "agl"
+    ref, goal_m_str, agl_str = out[1], out[2], out[3]
+    assert ref == "baro"
+    goal_m, agl = float(goal_m_str), float(agl_str)
+    # ASL = AGL + 100 on this (ground-less) toy case -- the reverted baro goal is the height
+    # actually reached, not the original 500 m.
+    assert abs(goal_m - (agl + 100.0)) < 1.0
+    after_ref, after_goal_m_str = out[4], out[5]
+    assert after_ref == "baro"
+    assert float(after_goal_m_str) == pytest.approx(goal_m)
+
+
+def test_hv_a_descent_to_0_with_pedal_in_hand_eases_out_with_no_d14_8_and_a_prompt_move_up() -> (
+    None
+):
+    """A "move down" with no stop, pedal in hand (never at its limit): no speed-up for control
+    (D14-8) fires, the sink under 1 m/s once near the ground, the height goal never reads
+    under 0, and a "move up" said from there is accepted at once, at the full rate."""
+    out = _run(
+        _S7
+        + _HV
+        + """
+local pedal_fired, min_goal, max_sink = false, math.huge, 0.0
+local reached_ground, up_sent = false, false
+local up_rate_after
+local r = T.run_case(L, S, P, hov({ h_m = 20.0 }), vmove(-2.0, nil), 25.0,
+    function(p, st, cmd)
+        local agl = T.agl(p)
+        if st.hover_end == "pedal" then pedal_fired = true end
+        min_goal = math.min(min_goal, st.alt_goal_m or math.huge)
+        if agl < 1.0 then max_sink = math.max(max_sink, -p.w) end
+        if not reached_ground and agl < 0.5 then reached_ground = true end
+        if reached_ground and not up_sent then
+            apply_goal_mid_flight(st, { hover_v_set = true, hover_v = "up", hover_mps = 2.0 })
+            up_rate_after = st.hover_v and st.hover_v.rate
+            up_sent = true
+        end
+    end)
+print(tostring(pedal_fired), show(min_goal), show(max_sink), show(up_rate_after))
+"""
+    )
+    pedal_fired, min_goal, max_sink, up_rate_after = out
+    assert pedal_fired == "false"
+    assert float(min_goal) >= 0.0
+    assert float(max_sink) < 1.0
+    assert float(up_rate_after) == pytest.approx(2.0)
+
+
+def test_hv_a_real_pedal_out_at_1_to_5_m_still_fires_d14_8() -> None:
+    """A low hover (1-5 m AGL) with the right pedal genuinely at its stop still raises the
+    speed-up for control (D14-8, `hover_end` "pedal"), within that band -- unaffected by the
+    "cannot climb" notice mechanism, which only ever touches a move up, never a hold."""
+    out = _run(
+        _S7
+        + _HV
+        + """
+for _, h in ipairs({ 3.0, 5.0 }) do
+    local fired_agl = nil
+    local r = T.run_case(L, S, P, hov({ h_m = h }, { stop = 0.40 }),
+        function(st, p) st.hover_h = { kind = "spot" }; return st end, 20.0,
+        function(p, st, cmd)
+            if fired_agl == nil and st.hover_end == "pedal" then fired_agl = T.agl(p) end
+        end)
+    print(show(h), tostring(fired_agl))
+end
+"""
+    )
+    for i in range(0, len(out), 2):
+        h_str, fired_agl_str = out[i], out[i + 1]
+        assert fired_agl_str != "nil", (h_str, fired_agl_str)
+        fired_agl = float(fired_agl_str)
+        assert 1.0 <= fired_agl <= 5.0, (h_str, fired_agl_str)
 
 
 def test_spot_velocity_points_back_slowly_and_is_bounded() -> None:

@@ -243,12 +243,12 @@ flowchart LR
 
 <section>
   <h2><span class="n">10</span> Hover</h2>
-  <p class="note">From a hover, under 25 km/h ground speed. One bare word. “Hold” stops any move and keeps the spot. <span class="badge">new</span> <b>He flies</b> (“you have controls”): a direction slides at 10 km/h relative to the nose, keeping heading and height; up · down move at 2 m/s over the spot; each goes on until “hold”, except a move down said above 15 m, which stops itself there: “Holding, 15 meters.” A new speed or altitude goal ends the move. Not in a hover: “Unable, not in hover.” <b>ED's AI pilot</b> (Request Aircraft Control): he switches the wheel into translate mode himself; sliding pauses card 9 goals, “hold” resumes them, a new goal ends the slide. Not in a hover: “Unable, not ready”.</p>
+  <p class="note">From a hover, under 25 km/h ground speed. One bare word. “Hold” stops any move and keeps the spot. <span class="badge">new</span> <b>He flies</b> (“you have controls”): a direction slides at 10 km/h relative to the nose, keeping heading and height; up · down move at 2 m/s over the spot; each goes on until “hold”, except a move down said above 15 m, which stops itself there: “Holding, 15 meters.”, or just “15 meters.” while a slide goes on. Say “down” again near the stop to go on below it, to the ground if you wish. An altitude goal, or a speed above 25 km/h, ends up · down; any speed ends a slide. With no pedal left to climb: “Unable, no right pedal.” Not in a hover: “Unable, not in hover.” <b>ED's AI pilot</b> (Request Aircraft Control): he switches the wheel into translate mode himself; sliding pauses card 9 goals, “hold” resumes them, a new goal ends the slide. Not in a hover: “Unable, not ready”.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   HV["in a hover<br/>under 25 km/h"] -.->|"needed first"| D
-  D(["left · right · forward · back"]) --> Da["slides until hold<br/>he flies: 10 km/h, nose and height kept ⟵ new"]
-  UD(["up · down"]) --> UDa["AI pilot: one 2 m step<br/>he flies: 2 m/s until hold;<br/>down from above 15 m stops at 15 m ⟵ new"]
+  D(["left · right · forward · back"]) --> Da["slides until hold<br/>he flies: 10 km/h, nose and height kept"]
+  UD(["up · down"]) --> UDa["AI pilot: one 2 m step<br/>he flies: 2 m/s until hold;<br/>down from above 15 m stops at 15 m;<br/>“down” again goes below ⟵ new"]
   H(["hold"]) --> Ha["stops any move, keeps the spot"]
   D ==> P["AI pilot: pauses card 9 goals"]
   H ==> R["AI pilot: paused goals resume"]
@@ -331,7 +331,7 @@ flowchart LR
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "ce96f9873c1013a52ee7f2c1ddbfc78817d2e3abf36b502099e41bb8487ddeab"
+ "rules_sha256": "96639c30c93616b343a584d7982244e00da4081aa735bab38191c45785f35831"
 }
 </script>
 </div>

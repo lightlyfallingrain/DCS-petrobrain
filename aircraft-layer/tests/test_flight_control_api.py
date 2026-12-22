@@ -231,6 +231,8 @@ class TestFlightControlState:
             "fc_est_ball": None,
             "fc_est_lambda": None,
             "fc_pedal_binding": None,
+            "fc_ped_margin_blocked": None,
+            "fc_ped_notice_n": None,
         }
 
 
