@@ -29,6 +29,7 @@ _KIND_TO_JSON_TYPE: dict[str, str] = {
     "contact_ref": "string",
     "place_ref": "string",
     "memory_ref": "string",
+    "ref": "string",
 }
 
 #: The probe's closed grammar (`tools/stage0_tool_call_probe.py`'s
@@ -37,7 +38,7 @@ _KIND_TO_JSON_TYPE: dict[str, str] = {
 _FINAL_GRAMMAR_BLOCK = """When you have what you need, finish with ONE line, exactly one of:
 FINAL answer <form> <json list of refs> [BECAUSE "<words>"]  -- form is one of: our_position (no refs), memory (mark refs), contacts (contact refs, at most 3), nothing_seen (no refs). Add BECAUSE "<words>" only when form is contacts with exactly one ref and more than one candidate fit -- quote the words the pilot said (or a tool told you) that pick this one over the others.
 FINAL ask <json list of refs>                -- two or more candidates fit and nothing the pilot said tells them apart
-FINAL unable <reason>                        -- reason is one of: FIXED_COMMAND_ONLY (the pilot orders an action that has no cmd_ tool, e.g. fire, launch, arm, fly), NO_PLACE (pilot named a place no tool knows), CANNOT_ANSWER (a question no tool covers)
+FINAL unable <reason>                        -- reason is one of: FIXED_COMMAND_ONLY (the pilot orders an action that has no cmd_ tool, e.g. fire, launch, arm, fence in, fly), NO_PLACE (pilot named a place no tool knows), CANNOT_ANSWER (a question no tool covers)
 
 Rules:
 - The header below lists only what has already been offered this turn. It is EMPTY at the start of most turns. An empty header never means "nothing out there": if the pilot asks about something the header does not contain, call a tool first. That is how you find out.

@@ -5999,6 +5999,8 @@ def _run_brain_tool_fn(
             enrichment=runner.enrichment,
             memory=memory,
             now_sim=now_sim,
+            waypoints=runner.waypoints.snapshot()[1],
+            tasks=runner.tasks,
         )
         return tool.invoke(ctx, args)
 

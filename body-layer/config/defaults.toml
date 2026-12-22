@@ -176,6 +176,12 @@ BORESIGHT_EL_UP_DEG = 4.6
 # source: belief/boresight.py:BORESIGHT_TARGET_SCAN_TIMEOUT_S
 BORESIGHT_TARGET_SCAN_TIMEOUT_S = 15.0
 
+[belief.brain_queries]
+# How far either side of the straight line from ownship to the named point a contact or briefed area still counts as "between us and it".
+# status: agreed-guess | range: 250.0 .. 10000.0
+# source: belief/brain_queries.py:BRAIN_BETWEEN_CORRIDOR_HALF_WIDTH_M
+BRAIN_BETWEEN_CORRIDOR_HALF_WIDTH_M = 2000.0
+
 [belief.briefing]
 # How long body-layer waits, from the moment a mission key enters `"lookup"` or `"running"`, for the MI service to answer at all, before giving up and speaking "Unable briefing." (cold starts only).
 # status: judgement | range: 5.0 .. 300.0

@@ -29,7 +29,10 @@
     BR-1's decider (2026-11-16 flight finding 1).
   - Tests: `test_brain_tool_loop.py`, `TestBrainCatalogueFromShippedRules`, `test_command_check.py`,
     `test_tool_loop_decider.py`, `TestBrainWarmUpGate` (both orders, duplicates).
-- Stage 2 (D8–D12): not started.
+- Stage 2a (D10, D11) built (self-review): `belief/brain_queries.py` + tools `get_route`, `get_briefed_areas`,
+  `get_threats`, `get_between(target)`, `get_tasks`. Contacts keep range bands; waypoints/areas whole or half km.
+  Corridor half-width tunable (2 km, agreed guess). Tests `test_brain_queries.py`. Bench 58/60, prompt 4,818 tokens.
+- Stage 2b (D8, D9) and 2c (D12): not started.
 - Stage 3 (D13): not started.
 
 ## Qwen3 4B measurements (2026-12-22)
