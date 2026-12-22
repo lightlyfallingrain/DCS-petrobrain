@@ -667,6 +667,9 @@ local function law_apply_goal(state, goal, limits, profile)
                 rate = (goal.hover_v == "up" and 1.0 or -1.0) * goal.hover_mps,
                 stop_m = stop_m,
             }
+            -- Each accepted move gets its own full time to climb before he
+            -- says he cannot.
+            next_state.ped_block_s = 0.0
         else
             -- Ended ("hold"): the height goal stays where the plan is --
             -- the player's own barometric reference comes back there if

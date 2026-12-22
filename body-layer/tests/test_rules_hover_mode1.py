@@ -156,18 +156,24 @@ def test_mode_2_keeps_ed_s_hvrt() -> None:
 
 
 @pytest.mark.parametrize(
-    "hover_end,fd_mode,expected",
+    "hover_end,fd_mode,hover_h,expected",
     [
-        ("floor", "m1", ["Holding, 15 meters."]),
-        ("mode", "m2", ["Holding."]),
-        ("mode", "off", []),
-        ("pedal", "m1", []),
+        ("floor", "m1", None, ["Holding, 15 meters."]),
+        ("floor", "m1", "hold", ["Holding, 15 meters."]),
+        ("floor", "m1", "left", ["15 meters."]),
+        ("mode", "m2", None, ["Holding."]),
+        ("mode", "off", None, []),
+        ("pedal", "m1", None, []),
+        ("hold", "m1", "hold", []),
+        ("speed", "m1", None, []),
     ],
 )
 def test_the_hover_stop_trigger_says_what_the_end_means(
-    hover_end: str, fd_mode: str, expected: list[str]
+    hover_end: str, fd_mode: str, hover_h: str | None, expected: list[str]
 ) -> None:
-    _, rule_set, sandbox = _console(fd_mode=fd_mode, hover_end=hover_end)
+    _, rule_set, sandbox = _console(
+        fd_mode=fd_mode, hover_h=hover_h, hover_end=hover_end
+    )
     outcome = run_trigger_handlers(rule_set, "hover-stop", "copilot", sandbox)
     assert not outcome.error
     assert outcome.lines == expected

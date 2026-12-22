@@ -8896,6 +8896,45 @@ print(show(r.state.ped_notice_n or 0), tostring(r.state.hover_v ~= nil), show(r.
     assert float(w_end) > 1.0
 
 
+def test_hv_a_repeated_move_up_while_stuck_gets_its_own_full_time_before_the_line() -> (
+    None
+):
+    """Stuck at the 0.50 stop, "move up" again through the real `law_apply_goal` the moment the
+    first notice comes: the second notice is a full `pedal_block_s` later, never at once."""
+    out = _run(
+        _S7
+        + _HV
+        + """
+local seen, again = 0, false
+T.run_case(L, S, P, hov({}, { stop = 0.50 }), vmove(2.0, nil), 10.0, function(p, st, cmd)
+    if (st.ped_notice_n or 0) > seen then
+        seen = st.ped_notice_n
+        print(show(p.t))
+        if not again then
+            again = true
+            apply_goal_mid_flight(st, { hover_v_set = true, hover_v = "up", hover_mps = 2.0 })
+        end
+    end
+end)
+"""
+    )
+    first, second = (float(t) for t in out)
+    assert 2.9 < second - first < 3.3
+
+
+def test_hv_a_slide_goes_on_through_the_move_down_stop() -> None:
+    """ "Move down" during a slide: the 15 m stop ends only the descent."""
+    case = _hv(
+        """
+hv("both", hov({ h_m = 30.0 }), function(st, p)
+    return vmove(-2.0, 15.0)(slide(0.0, 10.0)(st, p), p)
+end, 25.0, 20.0)
+"""
+    )["both"]
+    assert case["end"] == "floor" and case["v_on"] == "false"
+    assert case["h_kind"] == "move" and _f(case, "r_mean") > 1.5
+
+
 def test_hv_move_down_stops_within_half_a_metre_of_15_from_several_heights() -> None:
     """ "Move down" with the 15 m stop, from several start heights: the end always lands at the
     height actually reached, not only an exact or lesser read -- within `hover_down_arrival_

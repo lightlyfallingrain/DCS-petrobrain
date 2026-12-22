@@ -149,7 +149,7 @@ pedal-out at 1–5 m (D14-8 still fires).
 Both readings pass through `schema/flight_control.py`; the count is 0,
 never null, from a take on (`test_the_no_right_pedal_readings_reach_the_api`).
 
-Checks: body-layer 4732 passed/4 xfailed; aircraft-layer 2143 passed/6 skipped/16 xfailed/9 failed:
-the 7 digest tests (digests as before BL-B180), `test_close_during_a_blocked_accept_ends_the_loop_cleanly`
-(fails before it too), and one accept test failing only under parallel load. ruff, mypy,
+Checks: body-layer 4736 passed/4 xfailed; aircraft-layer 2144 passed/6 skipped/16 xfailed/10
+failed, none new: 7 digest tests (digests unchanged), the blocked-accept test (fails before
+too), a port clash between parallel runs, a mission-start test flaky before too. ruff, mypy,
 `check_rules.py` clean. Command map: restamp only.
