@@ -22,6 +22,12 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+#: BL-B180 gap 3's own test, below, extracts `step_hover_ped_limit` (a
+#: module-private local, no `M.*` entry) verbatim, the same technique as
+#: `test_flight_control_lua.py`'s own `_extract_lua_function` -- reused
+#: rather than duplicated.
+from test_flight_control_lua import _extract_lua_function
+
 import pytest
 
 _TESTS_DIR = Path(__file__).resolve().parent
@@ -8613,6 +8619,152 @@ hv("spot", hov({}, { wind_e = 3.0 }), function(st) st.hover_h = { kind = "spot" 
     assert case["spot_set"] == "true", case
     assert _f(case, "spot") <= 8.0, case
     assert _f(case, "herr") <= 2.0 and _f(case, "bmax") < 5.0, case
+
+
+#: BL-B180 gaps 1/6: a row giving a round `reference_stop_distance` of
+#: 5 m at 2 m/s (`a_max`=`j_max`=1, `v_hi`=`-v_lo`=2 -- worked by hand in
+#: the owning test's docstring), so the commit/arrival/ease windows
+#: below land on whole metres.
+_HOVER_ROW = "{ a_max = 1.0, j_max = 1.0, v_hi = 2.0, v_lo = -2.0 }"
+
+
+def test_hover_vertical_commits_then_only_arrival_ends_it_not_the_decision() -> None:
+    """BL-B180 gap 1: `M.hover_vertical` commits to the stop once the plan needs its own
+    stopping distance (here 5 m, worked by hand: `row` above at a 2 m/s rate), but only actual
+    arrival there -- not the commit -- clears the move and sets `hover_end` "floor"; the
+    commit itself only moves the goal to the stop and marks `committed`, it does not end
+    anything. Said from clear of that window (21 m, more than 5 m above the 15 m stop) it is
+    untouched."""
+    row = _HOVER_ROW
+    out = _run(
+        f"""
+local row = {row}
+local function call(ref_agl, hv)
+    local nx = {{ hover_v = hv, ref_h = {{ x = 0.0, v = -2.0, a = 0.0 }} }}
+    local rate = L.hover_vertical(nx, ref_agl, row, 1.0, CFG, LIMITS, nil)
+    print(show(rate), show(nx.alt_goal_m), tostring(nx.hover_end),
+        type(nx.hover_v) == "table" and tostring(nx.hover_v.committed) or "nil")
+end
+-- Exactly at the window's own edge (15 + 5): commits, does not end.
+call(20.0, {{ rate = -2.0, stop_m = 15.0 }})
+-- Still committed, not yet arrived: the goal holds at the stop, untouched.
+call(16.0, {{ rate = -2.0, stop_m = 15.0, committed = true }})
+-- Arrives: only now does it end, with "floor".
+call(15.0, {{ rate = -2.0, stop_m = 15.0, committed = true }})
+-- Clear of the window, from higher up: unaffected, still sinking at the full rate.
+call(21.0, {{ rate = -2.0, stop_m = 15.0 }})
+"""
+    )
+    lines = [" ".join(out[i : i + 4]) for i in range(0, len(out), 4)]
+    assert lines[0] == "0.000000000 15.000000000 nil true"
+    assert lines[1] == "0.000000000 15.000000000 nil true"
+    assert lines[2] == "0.000000000 15.000000000 floor nil"
+    assert lines[3] == "-2.000000000 21.000000000 nil nil"
+
+
+def test_hover_vertical_eases_toward_bare_ground_with_no_stop_and_no_floor_crossing() -> (
+    None
+):
+    """BL-B180 gap 6: with no stop (past it, or never commanded one) the sink still eases out
+    over the same stopping distance as it nears bare ground (here 5 m, the same row as above) --
+    no stop, no ground detection, just a floor under the goal: at 10 m (clear of the window)
+    the full rate stands; at 2.5 m (half way through it) the rate is halved; at and under 0 m
+    the rate reads 0 and the goal itself never reads under 0."""
+    row = _HOVER_ROW
+    out = _run(
+        f"""
+local row = {row}
+local function call(ref_agl)
+    local nx = {{ hover_v = {{ rate = -2.0, stop_m = nil }}, ref_h = {{ x = 0.0, v = -2.0, a = 0.0 }} }}
+    local rate = L.hover_vertical(nx, ref_agl, row, 1.0, CFG, LIMITS, nil)
+    print(show(rate), show(nx.alt_goal_m))
+end
+call(10.0)
+call(2.5)
+call(0.0)
+call(-1.0)
+"""
+    )
+    lines = [" ".join(out[i : i + 2]) for i in range(0, len(out), 2)]
+    assert lines[0] == "-2.000000000 10.000000000"
+    assert lines[1] == "-1.000000000 2.500000000"
+    # `-2.0 * clamp(0.0, 0, 1)` is Lua's own signed zero, not a sign error.
+    assert lines[2] == "-0.000000000 0.000000000"
+    assert lines[3] == "-0.000000000 0.000000000"
+
+
+def test_hover_v_end_ref_reverts_to_baro_at_the_floor_and_stays_agl_under_it() -> None:
+    """BL-B180 gap 4: the height reference/goal once a move up/down ends without a goal of its
+    own -- the player's own barometric reference at the height reached (ASL = AGL + the
+    offset), where the floor (50 m here) allows it; AGL otherwise -- the height reached under
+    the floor, no prior barometric reference, or no ASL-AGL offset known."""
+    out = _run(
+        """
+local function call(h_agl, prior_ref, floor_m, offset)
+    local ref, m = L.hover_v_end_ref(h_agl, prior_ref, floor_m, offset)
+    print(tostring(ref), show(m))
+end
+call(60.0, "baro", 50.0, 100.0)
+call(40.0, "baro", 50.0, 100.0)
+call(60.0, "agl", 50.0, 100.0)
+call(60.0, "baro", 50.0, nil)
+call(60.0, nil, 50.0, 100.0)
+"""
+    )
+    lines = [" ".join(out[i : i + 2]) for i in range(0, len(out), 2)]
+    assert lines[0] == "baro 160.000000000"
+    assert lines[1] == "agl 40.000000000"
+    assert lines[2] == "agl 60.000000000"
+    assert lines[3] == "agl 60.000000000"
+    assert lines[4] == "agl 60.000000000"
+
+
+def test_step_hover_ped_limit_debounces_a_slowly_oscillating_pedal_margin() -> None:
+    """BL-B180 gap 3: a move up genuinely blocked (`lim_reason` "ped" and `up_rate` <= 0) only
+    ends the move ("no_pedal") once it has been blocked continuously for `yaw_out_fast_s` (0.2 s,
+    the D14-8 debounce, reused rather than a new tunable) -- a margin oscillating in and out of
+    the limit faster than that, each stretch under the debounce, never latches; each clear
+    stretch resets the count so near misses do not add up across the gaps."""
+    finite_fn = _extract_lua_function(_LAW_LUA, "finite").replace(
+        "local function finite", "function finite", 1
+    )
+    body = _extract_lua_function(_LAW_LUA, "step_hover_ped_limit")
+    out = _run(
+        f"""
+M = L
+{finite_fn}
+{body}
+local bs, blocked = 0.0, false
+local function call(dt, lim_reason, up_rate)
+    local nx = {{ lim_reason = lim_reason, up_rate = up_rate, hover_v = {{ rate = 2.0 }},
+        ped_climb_block_s = bs, ped_climb_blocked = blocked, alt_goal_m = 80.0 }}
+    step_hover_ped_limit(nx, {{}}, dt, LIMITS, P)
+    print(show(nx.ped_climb_block_s), tostring(nx.ped_climb_blocked), tostring(nx.hover_end))
+    bs, blocked = nx.ped_climb_block_s, nx.ped_climb_blocked
+end
+-- 0.15 s blocked (3 x 0.05 s), under the 0.2 s debounce: never latches.
+call(0.05, "ped", -0.1)
+call(0.05, "ped", -0.1)
+call(0.05, "ped", -0.1)
+-- The margin opens for one step: the count resets, not merely pauses.
+call(0.05, nil, 0.5)
+-- Blocked again from 0: three more steps, still only 0.15 s, still clear.
+call(0.05, "ped", -0.1)
+call(0.05, "ped", -0.1)
+call(0.05, "ped", -0.1)
+-- A fourth step reaches 0.2 s continuously: only now does it latch.
+call(0.05, "ped", -0.1)
+"""
+    )
+    lines = [" ".join(out[i : i + 3]) for i in range(0, len(out), 3)]
+    assert lines[0] == "0.050000000 false nil"
+    assert lines[1] == "0.100000000 false nil"
+    assert lines[2] == "0.150000000 false nil"
+    assert lines[3] == "0.000000000 false nil"
+    assert lines[4] == "0.050000000 false nil"
+    assert lines[5] == "0.100000000 false nil"
+    assert lines[6] == "0.150000000 false nil"
+    assert lines[7] == "0.200000000 true no_pedal"
 
 
 def test_spot_velocity_points_back_slowly_and_is_bounded() -> None:

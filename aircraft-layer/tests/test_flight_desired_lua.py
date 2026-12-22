@@ -101,6 +101,12 @@ local fc_takeover_threshold = nil
 local fc_lambda = nil
 local fc_take_speed_kmh = nil
 
+-- BL-B180 gap 4 -- backs the `flight_control` mock's `hover_v_end_ref`
+-- below, the floor it passes through to the same formula the real
+-- `flight_law_one.hover_v_end_ref` uses (`agl_m`/`msl_m` above are its
+-- `h_agl`/offset source, not re-mocked here).
+local fc_floor_agl_m = 50.0
+
 local ap_parked = false
 local ap_held = nil
 
@@ -147,6 +153,18 @@ flight_control = {
     -- permanently dead code as far as this test file could tell.
     get_lambda = function() return fc_lambda end,
     get_take_speed_kmh = function() return fc_take_speed_kmh end,
+    -- BL-B180 gap 4 -- a mock of the real `flight_control.hover_v_end_ref`'s
+    -- own contract (`flight_law_one.hover_v_end_ref`'s formula, read
+    -- straight off `agl_m`/`msl_m`/`fc_floor_agl_m` above), for the one
+    -- caller with no `measured` of its own: `clear_hover`'s "mode" end.
+    hover_v_end_ref = function(h_agl, prior_ref)
+        if prior_ref == "baro" and h_agl == h_agl and h_agl >= fc_floor_agl_m
+            and agl_m == agl_m and msl_m == msl_m
+        then
+            return "baro", h_agl + (msl_m - agl_m)
+        end
+        return "agl", h_agl
+    end,
 }
 
 ai_pilot_wheel = {
@@ -911,3 +929,31 @@ show()
         assert _field(lines[1], "fd_hover_h") is None
         assert _field(lines[1], "fd_hover_end") == "mode"
         assert _field(lines[1], "fd_hover_end_n") == "2"
+
+    def test_a_mode_change_during_a_move_up_down_reverts_to_the_prior_baro_reference(
+        self,
+    ) -> None:
+        """BL-B180 gap 4: a move up/down still running when the mode itself changes (park,
+        unpark, a handover) comes back to the player's own barometric reference, at the height
+        actually reached, through `flight_control.hover_v_end_ref` -- the one of the five ends
+        with no law step or `measured` reading of its own to carry it in. Above the 50 m floor
+        it reverts; under it (not exercised here, `flight_law_one.hover_v_end_ref`'s own test
+        covers it directly) it would stay AGL."""
+        driver = (
+            self._M1
+            + """
+send(1, '"alt_m":500,"alt_ref":"baro"')
+send(2, '"hover_v":"up","hover_mps":2')
+-- The climb reaching 80 m AGL, as `Export.lua`'s law would push it mid-move.
+flight_desired.write_internal({ alt_m = 80.0, alt_ref = "agl" })
+agl_m, msl_m = 80.0, 580.0
+ap_parked = true
+flight_desired.tick(0.5)
+show()
+"""
+        )
+        lines = _run(driver)
+        assert _field(lines[0], "fd_hover_v") is None
+        assert _field(lines[0], "fd_hover_end") == "mode"
+        assert _field(lines[0], "fd_alt_ref") == "baro"
+        assert _field(lines[0], "fd_alt") == "580.00000"
