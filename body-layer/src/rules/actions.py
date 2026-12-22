@@ -29,6 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, cast
 
+from belief.flight_control import HOVER_DIRECTIONS, HoverDirection
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
 from dcs_coords.mgrs import mgrs_to_wgs84, wgs84_to_mgrs
 from dcs_coords.snail import MAX_DEPTH as SNAIL_MAX_DEPTH
@@ -418,13 +419,54 @@ def _hvrt_step_down(ctx: ActionContext, args: dict[str, object]) -> dict[str, ob
 def _axes_hvrt_unready(
     ctx: ActionContext, args: dict[str, object]
 ) -> dict[str, object]:
-    """The shared axes body for every `hvrt_*` action -- mode 1 is
-    forward flight only, so the hover words have no meaning here, always
-    `NOT_READY`. Shared by all five
+    """The shared axes body for every `hvrt_*` action -- ED's HVRT is a
+    mode-2 mechanism, always `NOT_READY` here; the rule calls the
+    `hover_*` actions in mode 1 instead (BL-B144). Shared by all five
     (`hvrt_translate_*` x4, `hvrt_hold`, `hvrt_step_*` x2 -- the same
     "one zero-argument action per bare word, sharing one body" shape the
     overlay versions already use) since the response never varies."""
     return {"ok": False, "reason": "NOT_READY"}
+
+
+def _str_choice(args: dict[str, object], name: str, choices: tuple[str, ...]) -> str:
+    """A `kind="str"` parameter from a closed set. Any other value is a bug
+    in the rule, an error like a wrong argument type ("Action file
+    error."), never an `unable`."""
+    value = args[name]
+    if value not in choices:
+        raise ValueError(f"{name} must be one of {choices}, got {value!r}")
+    assert isinstance(value, str)
+    return value
+
+
+def _axes_hover_move(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    direction = _str_choice(args, "direction", HOVER_DIRECTIONS)
+    return ctx.console.axes_hover_move(
+        cast(HoverDirection, direction), _int_arg(args, "kmh")
+    )
+
+
+def _axes_hover_vertical(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    direction = _str_choice(args, "direction", ("up", "down"))
+    stop_m = args["stop_m"]
+    assert stop_m is None or isinstance(stop_m, int)
+    return ctx.console.axes_hover_vertical(
+        cast(Literal["up", "down"], direction), _int_arg(args, "mps"), stop_m
+    )
+
+
+def _axes_hover_hold(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    return ctx.console.axes_hover_hold()
+
+
+def _overlay_ai_overlay(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    """Mode 2 body of a mode-1-only action: ED's AI wheel has its own hover
+    words (`hvrt_*`), which the rule calls there instead."""
+    return {"ok": False, "reason": "AI_OVERLAY"}
 
 
 def _cbtm_align(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
@@ -653,6 +695,30 @@ FLIGHT_ACTIONS: tuple[Action, ...] = (
         name="hvrt_step_down",
         params=(),
         invoke=_by_mode(overlay=_hvrt_step_down, axes=_axes_hvrt_unready),
+    ),
+    # BL-B144: mode-1 hover commands. The rule branches on
+    # `param.flight_mode()` and calls the `hvrt_*` actions in mode 2.
+    Action(
+        name="hover_move",
+        params=(
+            ActionParam(name="direction", kind="str"),
+            ActionParam(name="kmh", lo=1, hi=25),
+        ),
+        invoke=_by_mode(overlay=_overlay_ai_overlay, axes=_axes_hover_move),
+    ),
+    Action(
+        name="hover_vertical",
+        params=(
+            ActionParam(name="direction", kind="str"),
+            ActionParam(name="mps", lo=1, hi=5),
+            ActionParam(name="stop_m", lo=0, hi=1000, optional=True),
+        ),
+        invoke=_by_mode(overlay=_overlay_ai_overlay, axes=_axes_hover_vertical),
+    ),
+    Action(
+        name="hover_hold",
+        params=(),
+        invoke=_by_mode(overlay=_overlay_ai_overlay, axes=_axes_hover_hold),
     ),
     Action(
         name="take_controls",
@@ -1409,6 +1475,33 @@ def _param_observ(ctx: ActionContext) -> str:
     return "off"
 
 
+def _param_ground_speed_kmh(ctx: ActionContext) -> int | None:
+    """`param.ground_speed_kmh()`: the horizontal ground speed in whole
+    km/h, or `nil` before the first reading -- what Petrovich feels and
+    sees over the ground (the estimator's own `fc_est_v_g`)."""
+    speed = ctx.console.flight_control_state.measured_ground_speed
+    return None if speed is None else round(speed)
+
+
+def _param_hover(ctx: ActionContext) -> str | None:
+    """`param.hover()`: `"moving"` while a mode-1 slide or move up/down
+    runs, `"holding"` while he keeps a spot after "hold", else `nil`."""
+    state = ctx.console.flight_authority_state
+    if state.hover_v is not None or state.hover_h in HOVER_DIRECTIONS:
+        return "moving"
+    if state.hover_h == "hold":
+        return "holding"
+    return None
+
+
+def _param_hover_end(ctx: ActionContext) -> str | None:
+    """`param.hover_end()`: why the last hover goal ended without a
+    command -- `"floor"` (a move down reached its stop), `"pedal"` (the
+    speed-up for control), `"mode"` (park, unpark or a handover) -- or
+    `nil` if none has. Read in the `hover-stop` trigger."""
+    return ctx.console.flight_authority_state.hover_end
+
+
 #: `param.<name>()` -- read-only state a rule branches on (the start of
 #: `[[BL-B94]]`'s catalogue). Petrovich's belief only, never DCS truth he could not
 #: have perceived.
@@ -1417,6 +1510,9 @@ PARAMS: dict[str, Callable[[ActionContext], str | int | None]] = {
     "flight_mode": _param_flight_mode,
     "player_seat": _param_player_seat,
     "observ": _param_observ,
+    "ground_speed_kmh": _param_ground_speed_kmh,
+    "hover": _param_hover,
+    "hover_end": _param_hover_end,
 }
 
 #: namespace name -> the actions it exposes. `engine.py` builds one Lua

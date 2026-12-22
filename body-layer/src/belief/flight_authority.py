@@ -188,6 +188,14 @@ class FlightAuthorityState:
     epoch: int | None = None
     last_seq: int | None = None
     acks: str | None = None
+    #: The hover part (BL-B144): `hover_h` a slide direction or `"hold"`,
+    #: `hover_v` `"up"`/`"down"`; `hover_end` why the last one ended without
+    #: a command (`"floor"`/`"pedal"`/`"mode"`), `hover_end_n` counting
+    #: every such end.
+    hover_h: str | None = None
+    hover_v: str | None = None
+    hover_end: str | None = None
+    hover_end_n: int | None = None
 
 
 def advance_flight_authority(
@@ -231,6 +239,10 @@ def advance_flight_authority(
         epoch=_as_optional_int(sample.get("fd_epoch")),
         last_seq=_as_optional_int(sample.get("fd_last_seq")),
         acks=_as_optional_str(sample.get("fd_acks")),
+        hover_h=_as_optional_str(sample.get("fd_hover_h")),
+        hover_v=_as_optional_str(sample.get("fd_hover_v")),
+        hover_end=_as_optional_str(sample.get("fd_hover_end")),
+        hover_end_n=_as_optional_int(sample.get("fd_hover_end_n")),
     )
 
 
@@ -348,6 +360,18 @@ def controls_to_player_edge(
     in `_HAS_CONTROLS_MODES`), so there is no "no edge to observe" case
     to guard against here."""
     return prev.fd_mode in _HAS_CONTROLS_MODES and new.fd_mode == "off"
+
+
+def hover_stop_edge(prev: FlightAuthorityState, new: FlightAuthorityState) -> bool:
+    """`True` on the poll a mode-1 hover goal ended without a command
+    (BL-B144: `hover_end_n` moved). Never on the first reading (`prev`
+    unknown), nor when the count drops to 0 at a mission (re)start."""
+    return (
+        prev.hover_end_n is not None
+        and new.hover_end_n is not None
+        and new.hover_end_n > 0
+        and new.hover_end_n != prev.hover_end_n
+    )
 
 
 def controls_to_petrovich_edge(

@@ -114,6 +114,10 @@ class EffectorTrigger(Enum):
     #: unpark mode 2 -> mode 1 path). The twin of `CONTROLS_TO_PLAYER`
     #: above, read the other direction; never fires on entering mode 2.
     CONTROLS_TO_PETROVICH = "controls-to-petrovich"
+    #: BL-B144. Fired from `body.py` on `hover_stop_edge`: a mode-1 hover
+    #: goal ended without a command; the rule reads why with
+    #: `param.hover_end()`.
+    HOVER_STOP = "hover-stop"
     #: `[[BL-B67]]`. Fired from `body.py` on the ATGM run's own
     #: InFlight -> Resetting transition (the tracked missile's own
     #: flight ending, confirmed or backstop) -- the code cannot tell hit
@@ -271,6 +275,15 @@ TRIGGER_INFO: Final[Mapping[EffectorTrigger, TriggerInfo]] = {
             "Petrovich takes the raw axes: fd_mode moves into m1 from "
             "anything else, for any cause -- a voice take, or the unpark "
             "mode 2 -> mode 1 path. Not fired on entering mode 2."
+        ),
+        cardinality="every_time",
+    ),
+    EffectorTrigger.HOVER_STOP: TriggerInfo(
+        description=(
+            "A mode-1 hover goal (a slide, a move up or down, or hold) ends "
+            "without a new command: a move down reaching its stop height, "
+            "the speed-up for control, or a park, unpark or handover. "
+            "param.hover_end() names which (floor, pedal or mode)."
         ),
         cardinality="every_time",
     ),
