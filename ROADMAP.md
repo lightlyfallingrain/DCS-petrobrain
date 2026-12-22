@@ -6,7 +6,7 @@ Believable crew interaction in the single-player DCS World flight simulator. Cod
 
 ## Priority order
 
-Read [X-T33](todo/todo/X-T33.md) first: X-T32 → BL-17 (including BL-B160) → BR-2 → X-T29. Parallel only by user choice: BL-B144, WB-1.
+Read [X-T33](todo/todo/X-T33.md) first: X-T32 → BL-17 → BR-2 → X-T29. Parallel only by user choice: WB-1.
 
 Merged, DoD-complete scope is closed. Routine flight/use feedback is collected in batches and triaged as new observations, not an individual test queue. Never claim an unperformed test passed.
 
