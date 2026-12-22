@@ -862,8 +862,8 @@ _IRSA_WORDS: Final[frozenset[str]] = frozenset(w for w, _ in NAMED_WORD_SETS["ir
 
 #: Sound similarity (`speech_lexicon.LEXICON`) a heard word -- or two
 #: heard words, whisper splitting one ("x ray", "fox trot") -- needs against
-#: one IRSA word, and its lead over the next one.
-IRSA_SOUND_FLOOR: Final[float] = 0.8
+#: one IRSA word, and its lead over the next one ("kebec" 0.80 quebec).
+IRSA_SOUND_FLOOR: Final[float] = 0.75
 IRSA_SOUND_MARGIN: Final[float] = 0.1
 
 
@@ -1003,8 +1003,17 @@ def _sound_ratio(heard: str, candidate: str) -> float:
     (`speech_lexicon.LEXICON`, `[[AA-B11]]`) -- the one comparison shared
     by `_literal_ratio` (a single candidate, with its own
     `_WORD_REPAIR_FLOOR` gate) and `_resolve_word_set` (the best of
-    several candidates, gated once on the winner)."""
-    return LEXICON.similarity(heard, candidate)
+    several candidates, gated once on the winner).
+
+    A heard word that is itself an expected word ("stop") was said as
+    heard: it stands for another only on the same sound ("four" for
+    "for"), never on a near one ("step"), as in `Lexicon.pick`. Only a
+    word outside the expected vocabulary is a mishearing to repair
+    ("vest", "candle")."""
+    ratio = LEXICON.similarity(heard, candidate)
+    if ratio < 1.0 and LEXICON.covers(heard):
+        return 0.0
+    return ratio
 
 
 def _is_number_word(word: str) -> bool:
@@ -1357,7 +1366,7 @@ LIKELY_SHORT_FLOOR: Final[float] = 0.6
 #: pattern's leading fixed word (`speech_lexicon.LEXICON`).
 #: Otherwise a command missing its command word would act on its other
 #: words alone. User bar (2026-12-21): "tank", "range", "change" pass for
-#: "scan" (0.53, 0.56, 0.56); "trucks" (0.50) does not. A tie still asks.
+#: "scan" (0.53, 0.56, 0.56); "trucks" (0.44) does not. A tie still asks.
 LIKELY_COMMAND_WORD_FLOOR: Final[float] = 0.52
 
 #: A rule is "holdable" -- long enough to repair rather than repeat -- when

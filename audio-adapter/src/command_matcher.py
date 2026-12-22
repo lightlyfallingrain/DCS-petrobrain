@@ -139,23 +139,25 @@ MATCH_FLOOR: float = 0.6
 #: from without a circular import.
 
 #: In the sound step a garbled stretch earns its sound similarity toward a
-#: template's score from here up ("stop what" for "stop watch" 0.67,
-#: "report so" for "report south" 0.70; "scan north" for "scan south" 0.61
-#: earns nothing). Below `_WORD_REPAIR_FLOOR` because that step also needs
-#: an anchor (`SOUND_ANCHOR_FLOOR`): one word alone never gets there on
-#: credit ("lift" sounds 0.70 like "repeat"). The phrase-table step has no
-#: anchor, so it keeps `_WORD_REPAIR_FLOOR`.
+#: template's score from here up ("stop what" for "stop watch" 0.67;
+#: "scan north" for "scan south" 0.55 earns nothing). Below
+#: `_WORD_REPAIR_FLOOR` because that step also needs an anchor
+#: (`SOUND_ANCHOR_FLOOR`): one word alone never gets there on credit
+#: ("lift" sounds 0.66 like "repeat"). A stretch at or above the anchor
+#: floor sounds as the template words do and counts for all the words it
+#: spans ("this record" for "disregard" 0.88). The phrase-table step has
+#: no anchor, so it keeps `_WORD_REPAIR_FLOOR`.
 SOUND_CREDIT_FLOOR: Final[float] = 0.65
 
 #: The verb-anchor floor (Decision 4 Layer 2 step 2): how close by sound a
 #: word must be to a command word to let the transcript on to phrase
 #: scoring. Lower than a match floor on purpose: a false anchor costs one
 #: phrase-scoring pass that still rejects it, a false rejection silently
-#: drops a spoken command to free speech. On the sound scale unrelated
-#: short words reach 0.5-0.6 against the legacy verbs ("mark" 0.53,
-#: "quite" 0.52); near misses sit higher ("skin"/"scan" 0.90, "tank"/
-#: "target" 0.67, "change"/"cancel" 0.68), so they anchor and ask.
-VERB_FLOOR: float = 0.65
+#: drops a spoken command to free speech. Near misses anchor and ask
+#: ("skin"/"scan" 0.90, "tank"/"target" 0.60, "change"/"cancel" 0.62);
+#: set on the bench: commands anchored 404/416, free-speech sentences
+#: 27/29 (they still reach phrase scoring, which rejects them).
+VERB_FLOOR: float = 0.6
 
 #: How close a transcript's opening word must be to `"petrovich"` to count
 #: as the wake word. Whisper's own spellings of the name in
@@ -288,8 +290,8 @@ _REPORT_VERBS: tuple[str, ...] = report_verbs()
 #:
 #: **`"target"` itself** -- the user's own verb in his worked examples
 #: ("target that/it"), not only this phrase's *noun*, as in "select
-#: target". It does not sound like either other verb (0.58 "set", 0.62
-#: "select", 0.51 "engage", all under `VERB_FLOOR`), so it is listed.
+#: target". It does not sound like either other verb (0.44 "set", 0.62
+#: "select", 0.47 "engage"), so it is listed.
 #: Checked ahead of `_ENGAGE_VERBS` in `match_transcript`'s own branch
 #: order: this command's position is what makes "target" resolve to
 #: *selecting*, matching the user's own worked example ("target that" is
@@ -699,14 +701,14 @@ def _phrase_match_ratio(
 # ---------------------------------------------------------------------------
 
 #: A phrase must score at least this by sound to act. Set against every
-#: logged say-again (corpus test): admits "and develop a clock"
-#: (0.86 as scan), keeps "you can", "lock it", "kind of life" out. A
+#: logged say-again (corpus test): keeps "you can", "lock it", "kind of
+#: life" out. A
 #: matching constant: no tuning loader in this subproject.
 SOUND_PHRASE_FLOOR: Final[float] = 0.6
 
 #: A garbled stretch sounding at least this much like the template's words
 #: anchors a sound match as an exactly heard word does ("scans out" for
-#: "scan south" 0.96; "you can" for "full scan" 0.64 does not).
+#: "scan south" 0.96; "you can" for "full scan" 0.58 does not).
 SOUND_ANCHOR_FLOOR: Final[float] = 0.85
 
 #: A guessed clock hour must lead the next-closest hour's sound similarity
@@ -811,7 +813,8 @@ def _sound_score(
     unless a non-number word was heard exactly or nearly so
     (`SOUND_ANCHOR_FLOOR`: "scans out" for "scan south") -- what keeps "fly
     heading seven zero" from scoring as a scan and "you can" from "full
-    scan" (0.64). Step 4 (template pick) drops the anchor
+    scan" (0.58). A stretch at the anchor floor counts for every word it
+    spans ("this record" is "disregard"). Step 4 (template pick) drops the anchor
     (`require_anchor=False`): there the score only ranks what the model is
     offered, and the model decides."""
     matcher = difflib.SequenceMatcher(None, list(heard), list(template), autojunk=False)
@@ -825,7 +828,9 @@ def _sound_score(
             )
         elif i2 > i1 and j2 > j1:
             ratio = LEXICON.similarity(heard[i1:i2], template[j1:j2])
-            if ratio >= SOUND_CREDIT_FLOOR:
+            if ratio >= SOUND_ANCHOR_FLOOR:
+                score += ratio * max(i2 - i1, j2 - j1)
+            elif ratio >= SOUND_CREDIT_FLOOR:
                 score += ratio * (j2 - j1)
             anchored = anchored or (
                 ratio >= SOUND_ANCHOR_FLOOR

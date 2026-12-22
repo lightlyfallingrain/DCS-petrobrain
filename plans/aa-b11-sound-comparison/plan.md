@@ -47,13 +47,16 @@ position ─► candidates (digits in a number slot, letters in a letter slot,
   (voicing, place, manner; vowel height/backness). Accent tolerance is feature classes, not word
   pairs: voicing flips, dental fricative ↔ alveolar stop/fricative (th/t/d/s/z), v ↔ w, vowel
   quality, a dropped or added final sound, and s ↔ sh (added in build; same class of swap) all cost
-  little.
+  little. Similarity = 1 − 2·cost/(len a + len b): missing sound counts ("don't know" 0.55, not
+  "have controls").
 - **Boundaries:** heard and expected spans are compared as phoneme strings ("this record" ~
-  "disregard" 0.88; "north west" ~ "northwest"). A phrase score still counts words, so one command
-  word heard as two is offered to the pick step, not acted (weighting stretches by their longer side
-  made free-speech sentences act; reverted).
+  "disregard" 0.88; "north west" ~ "northwest"). In the sound step a stretch at `SOUND_ANCHOR_FLOOR`
+  (0.85) or above counts for every word it spans, so "This record." acts as disregard (user
+  2026-12-22: "this record" is no Petrobrain phrase; matching is against the template words); a
+  merely near stretch counts per template word ("look at" 0.65 is not "repeat").
 - **Known words are themselves:** a heard word the lexicon knows (an expected word) is picked as
-  another candidate only on an exact sound ("for" is four; "near" is not zero, "night" not nine). A
+  or repaired into another only on an exact sound ("for" is four; "near" is not zero, "night" not
+  nine, "stop" not "step"). A
   heard word under 3 phonemes likewise needs an exact sound ("it" is not eight, "ate" is).
 - **Values only where taken:** the aligner protects a word as a possible digit or letter only when
   the pattern has a slot or letter set that takes one ("line level flight": "line" is an extra word,
@@ -69,11 +72,11 @@ position ─► candidates (digits in a number slot, letters in a letter slot,
   |---|---|---|
   | `_WORD_REPAIR_FLOOR` (rule literal/word-set repair, collision probe) | 0.75 | 0.6 rejected 10 shipped rules at load |
   | `SOUND_CREDIT_FLOOR` (sound step, per garbled stretch) | 0.65 | "stop what" acts; anchor still required, so "lift"/"repeat" 0.70 cannot act alone |
-  | `VERB_FLOOR` (anchor → "say again" vs brain) | 0.65 | bench commands anchored 405/416 (baseline 398); chatter 31/32 (baseline 28/32) |
+  | `VERB_FLOOR` (anchor → "say again" vs brain) | 0.6 | bench commands anchored 404/416 (baseline 398); chatter 27/29; tank/change/range ask (U6) |
   | `LIKELY_COMMAND_WORD_FLOOR` | 0.52 | trucks 0.50 out, range 0.56 in |
   | `ONE_WORD_PHRASE_FLOOR` (template pick) | 0.7 | "save" 0.67 vs "say again" offered nothing |
   | `DIGIT_SOUND_FLOOR` / margin | 0.8 / 0.1 | digit tests |
-  | `IRSA_SOUND_FLOOR` / margin | 0.8 / 0.1 | IRSA tests |
+  | `IRSA_SOUND_FLOOR` / margin | 0.75 / 0.1 | IRSA tests ("kebec" 0.80) |
   | `HOUR_GUESS_MARGIN` | 0.1 | 0.02 guessed an hour from "and o clock" |
 
 - **Spelling folds stay:** `_OCLOCK_VARIANTS` (apostrophe forms) and `_COMPASS_JOINS` ("north
@@ -93,11 +96,16 @@ position ─► candidates (digits in a number slot, letters in a letter slot,
 
 ## Findings (self-review)
 
-- Ruling table: "Scan vest" → scan west ✓; "This record" offered as disregard (not acted, see
-  Boundaries); "speed two two show" → "say again speed" ("show" 0.69 zero vs 0.66 four); "scan bearing
-  through seven zero" → say again ("through" is three by sound, 370 invalid; never a guessed bearing).
-- "and develop a clock" (the BL-B171 worked case) → "say again clock": "develop" is 0.705 twelve vs
-  0.681 seven, inside the hour margin (U7).
+- Ruling table: "Scan vest" → scan west ✓; "This record." → disregard ✓; "speed two two show" →
+  "say again speed" ("show" 0.58 zero vs 0.59 four); "scan bearing through seven zero" → say again
+  ("through" is three by sound, 0.83, 370 invalid; never a guessed bearing).
+- "and develop a clock" (the BL-B171 worked case) → "say again clock": "develop" is 0.66 twelve vs
+  0.63 seven, inside the hour margin (U7).
+- "mark snail bravo victor two nine" ("set" not heard) is offered, not acted: it acted only because
+  "snail" sounded 0.53 like "set" (user bar: no command word, no action).
+- Open, not changed: "I have to go" → `i_have_controls` (two of three words exact; already so
+  before this branch); "the regard" → `report_all` (filler "the" is stripped before the rule step,
+  and "regard" alone sounds 0.77 like "report"; "the regard" is 0.79 "disregard").
 
 ## Verify
 
@@ -105,10 +113,11 @@ position ─► candidates (digits in a number slot, letters in a letter slot,
 137/5 and 215/7; ruling table as tests; full audio-adapter checks; command map unchanged.
 
 **Result (2026-12-22, self-review):** whisper bench, D_tiered, small.en, transcripts identical to
-baseline: `bl17-stage3c` 138/21/5 (baseline 137/22/5), `raw` 218/30/4 (215/30/7); no clip newly
-WRONG. Gains: "Scan vest" ×2 → scan west, "scanner hit" → scan ahead; `alt_one_five_zero_3` is the
-retired "alt" wording. audio-adapter: ruff clean, mypy strict clean on `src`/`tools` (tests at
-baseline 23 pre-existing errors), pytest 1017 passed, 2 skipped.
+baseline, re-matched after the final scoring: `bl17-stage3c` 138 ok / 22 miss / 4 WRONG (baseline
+137/22/5), `raw` 218/30/4 (215/30/7); no clip newly WRONG. Gains: "Scan vest" ×2 → scan west,
+"scanner hit" → scan ahead, "speed" no longer acted as a wrong command; `alt_one_five_zero_3` and
+`hold_alt_*` are the retired "alt" wording. audio-adapter: ruff clean, mypy strict clean on
+`src`/`tools` (tests at baseline 23 pre-existing errors), pytest 1022 passed, 2 skipped.
 
 ## Decisions Requiring User Input
 

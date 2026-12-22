@@ -71,7 +71,6 @@ class TestMisheardFixedWords:
             "set mark snake bravo victor two nine",
             "set mark style bravo victor two nine",
             "said park snail bravo victor two nine",  # two near misses, both repaired
-            "mark snail bravo victor two nine",  # "set" dropped
             "so set mark snail bravo victor two nine",  # one extra word in front
         ],
     )
@@ -80,6 +79,13 @@ class TestMisheardFixedWords:
         assert result.token == "set_mark_snail"
         assert result.slots == {"letter1": "B", "letter2": "V", "digits": "2-9"}
         assert not result.ambiguous
+
+    def test_dropped_command_word_is_offered(self) -> None:
+        """ "set" not heard: without its command word the command is offered,
+        not acted (user bar, 2026-12-21: "trucks two o'clock")."""
+        result = match_transcript("mark snail bravo victor two nine", RULES)
+        assert result.token is None
+        assert "set_mark_snail" in {c["token"] for c in result.pick_candidates}
 
     def test_misheard_from_is_offered(self) -> None:
         """ "for" sounds exactly like the digit four and only 0.65 like

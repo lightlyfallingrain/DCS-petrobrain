@@ -149,9 +149,11 @@ def phoneme_distance(a: Sequence[str], b: Sequence[str]) -> float:
 
 
 def phoneme_similarity(a: Sequence[str], b: Sequence[str]) -> float:
-    """1 for the same sounds, 0 for nothing alike."""
+    """1 for the same sounds, 0 for nothing alike. The cost is set
+    against the mean length, so sound missing from one side counts: "don't
+    know" is not "have controls"."""
     if not a and not b:
         return 1.0
     if not a or not b:
         return 0.0
-    return max(0.0, 1.0 - phoneme_distance(a, b) / max(len(a), len(b)))
+    return max(0.0, 1.0 - 2 * phoneme_distance(a, b) / (len(a) + len(b)))

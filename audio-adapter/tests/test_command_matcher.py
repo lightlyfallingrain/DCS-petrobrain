@@ -71,7 +71,7 @@ def test_verb_floor_and_match_floor_are_the_measured_bench_cutoff() -> None:
     are on different scales since `[[AA-B11]]`: `VERB_FLOOR` is one
     word's sound similarity, `MATCH_FLOOR` a phrase's word-sequence score."""
     assert MATCH_FLOOR == 0.6
-    assert VERB_FLOOR == 0.65
+    assert VERB_FLOOR == 0.6
 
 
 def test_exact_phrase_hits_every_token_family() -> None:

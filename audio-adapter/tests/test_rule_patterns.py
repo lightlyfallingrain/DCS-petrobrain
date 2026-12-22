@@ -761,23 +761,23 @@ class TestCompileRules:
     def test_a_rule_pair_colliding_only_after_fuzzy_tolerance_is_caught(
         self,
     ) -> None:
-        """`[[BL-17]]` D13's own "widened D9" case: "say <degrees:angle>"
-        and "sat <degrees:angle>" do not collide on their own exact
+        """`[[BL-17]]` D13's own "widened D9" case: "set <degrees:angle>"
+        and "sin <degrees:angle>" do not collide on their own exact
         samples (neither literal sounds within `_WORD_REPAIR_FLOOR` of the
         other), but the perturbed probe word "sit" sounds near *both*, so
         the perturbed sample ("sit two zero") matches the other rule's
         pattern and the pair is caught at load time -- a synthetic pair."""
-        assert LEXICON.similarity("say", "sat") < vocabulary._WORD_REPAIR_FLOOR
+        assert LEXICON.similarity("set", "sin") < vocabulary._WORD_REPAIR_FLOOR
         accepted, rejected = compile_rules(
             [
-                ("say_rule", ("say <degrees:angle>",)),
-                ("sat_rule", ("sat <degrees:angle>",)),
+                ("set_rule", ("set <degrees:angle>",)),
+                ("sin_rule", ("sin <degrees:angle>",)),
             ],
             routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
-        assert {r.id for r in rejected} == {"say_rule", "sat_rule"}
+        assert {r.id for r in rejected} == {"set_rule", "sin_rule"}
 
     def test_the_same_pair_does_not_collide_without_perturbation(self) -> None:
         """The counterfactual for the test above: the two rules' own

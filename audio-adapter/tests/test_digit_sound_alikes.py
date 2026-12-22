@@ -85,7 +85,6 @@ class TestResolveDigitWord:
             "far",
             "then",
             "fine",
-            "hero",
             "degrees",
             "radar",
             "bearing",

@@ -128,12 +128,17 @@ class TestRulingTable:
     def test_scan_vest_is_scan_west(self) -> None:
         assert match_transcript("Scan vest", rules=SHIPPED).token == "scan_bearing_w"
 
-    def test_this_record_is_offered_as_disregard(self) -> None:
-        """Sounds 0.88 like "disregard"; one command word heard as two words
-        is offered, not acted."""
+    def test_this_record_is_disregard(self) -> None:
+        """Sounds 0.88 like "disregard": one command word heard as two words
+        acts, word boundaries ignored (user ruling)."""
         result = match_transcript("This record.", rules=SHIPPED)
-        assert result.token is None
-        assert "cancel_nevermind" in {c["token"] for c in result.pick_candidates}
+        assert result.token == "cancel_nevermind"
+        assert result.match_step == "sound"
+
+    def test_look_at_that_is_not_repeat_that(self) -> None:
+        """ "look at" sounds only 0.65 like "repeat": a near sound, not the
+        same sound, so it does not count as the two words it spans."""
+        assert match_transcript("look at that", rules=SHIPPED).token is None
 
     def test_speed_two_two_show_asks_for_the_speed(self) -> None:
         """ "show" is as near "zero" as "four": the speed is asked for."""
@@ -148,3 +153,20 @@ class TestRulingTable:
         result = match_transcript("scan bearing through seven zero", rules=SHIPPED)
         assert result.token is None
         assert result.verb_anchored is True
+
+
+@pytest.mark.parametrize(
+    ("heard", "token"),
+    [
+        ("candle task", "cancel_task"),
+        ("stop what", "cancel_watch"),
+        ("I don't know", None),
+        ("you don't know", None),
+        ("trucks two o'clock", None),
+    ],
+)
+def test_near_miss_bar_with_every_shipped_rule(heard: str, token: str | None) -> None:
+    """User bar with every shipped rule installed: "stop" is an expected
+    word, so it is never repaired into "step"; "don't know" has half the
+    sound of "have controls"."""
+    assert match_transcript(heard, rules=SHIPPED).token == token
