@@ -592,10 +592,29 @@ local function law_apply_goal(state, goal, limits, profile)
         next_state.speed_goal_mps = goal.ias_kmh / 3.6
         -- A speed is the slide's own channel: it ends a slide or a spot.
         next_state.hover_h = nil
+        -- BL-B180 gap 2: a resulting speed goal above the hover boundary
+        -- (`lambda_hover_kmh` -- the law's own version of the rule
+        -- file's `HOVER_MAX_KMH`, the same "hover" line) also ends a
+        -- move up/down, keeping about the height he has (gap 4's own
+        -- reference reversion); at or below it the move stands.
+        if type(state.hover_v) == "table" and goal.ias_kmh > profile.lambda_hover_kmh then
+            local ref, m = flight_law_one.hover_v_end_ref(state.alt_goal_m, state.hover_prior_alt_ref,
+                limits.floor_agl_m, goal.asl_agl_offset)
+            next_state.alt_goal_ref, next_state.alt_goal_m = ref, m
+            next_state.hover_prior_alt_ref = nil
+            next_state.hover_v = nil
+            -- Rides the same per-step writeback as every other end
+            -- (`hover_v ~= nil or hover_end ~= nil`), so the reverted
+            -- reference above actually reaches `flight_desired` -- a
+            -- command's own channel-clear, not an unprompted one, but
+            -- the mechanism carrying it to the wire is the same.
+            next_state.hover_end = "speed"
+        end
     end
     if goal.alt_m ~= nil then
         -- A height is the move up or down's own channel.
         next_state.hover_v = nil
+        next_state.hover_prior_alt_ref = nil
     end
     -- Hover commands (BL-B144). Directions are on the nose: forward and
     -- right positive.
@@ -612,6 +631,12 @@ local function law_apply_goal(state, goal, limits, profile)
     end
     if goal.hover_v_set then
         if (goal.hover_v == "up" or goal.hover_v == "down") and type(goal.hover_mps) == "number" then
+            if state.hover_v == nil then
+                -- BL-B180 gap 4: remembers the reference he had before
+                -- this move forces "agl" below, only on a fresh start --
+                -- never clobbered by a repeat/replace mid-move.
+                next_state.hover_prior_alt_ref = state.alt_goal_ref
+            end
             -- Flown on the height over the ground, from where the height
             -- plan is.
             next_state.alt_goal_m = h_ref_agl
@@ -624,12 +649,37 @@ local function law_apply_goal(state, goal, limits, profile)
             next_state.tf_mode = "follow"
             next_state.ground_ref_asl = nil
             next_state.tf_offset = 0.0
+            local stop_m = goal.hover_stop_m
+            if goal.hover_v == "down" and law_is_finite(stop_m) then
+                local committed = type(state.hover_v) == "table" and state.hover_v.committed == true
+                local margin = profile.one_law.hover_down_bypass_margin_m
+                if committed or (law_is_finite(h_ref_agl) and law_is_finite(margin)
+                    and h_ref_agl <= stop_m + margin)
+                then
+                    -- BL-B180 gap 1, U1: the stop has already begun, or he
+                    -- is already within the bypass margin of it -- a
+                    -- fresh "move down" from here is his own call to go
+                    -- on past it, not a re-armed stop.
+                    stop_m = nil
+                end
+            end
             next_state.hover_v = {
                 rate = (goal.hover_v == "up" and 1.0 or -1.0) * goal.hover_mps,
-                stop_m = goal.hover_stop_m,
+                stop_m = stop_m,
             }
         else
-            -- Ended ("hold"): the height goal stays where the plan is.
+            -- Ended ("hold"): the height goal stays where the plan is --
+            -- BL-B180 gap 4: the player's own barometric reference comes
+            -- back there if he had one and the floor allows it.
+            if type(state.hover_v) == "table" then
+                local ref, m = flight_law_one.hover_v_end_ref(h_ref_agl, state.hover_prior_alt_ref,
+                    limits.floor_agl_m, goal.asl_agl_offset)
+                next_state.alt_goal_ref, next_state.alt_goal_m = ref, m
+                -- Rides the per-step writeback, same reasoning as the
+                -- speed-goal branch above.
+                next_state.hover_end = "hold"
+            end
+            next_state.hover_prior_alt_ref = nil
             next_state.hover_v = nil
         end
     end
@@ -2122,6 +2172,16 @@ local function apply_desired_changes_to_law(measured_true_deg, ias_now_kmh, meas
     if not changed then
         return
     end
+    -- BL-B180 gaps 2/4: this frame's own ASL-AGL offset, read only by the
+    -- hover channel's own ending logic in `law_apply_goal` (a move's
+    -- barometric reference reversion, a resulting speed goal above the
+    -- hover boundary) -- harmless on every other goal, which never reads
+    -- it.
+    if law_is_finite(measured.h_m) and measured.h_valid ~= false
+        and law_is_finite(measured.asl_m) and measured.asl_valid ~= false
+    then
+        goal.asl_agl_offset = measured.asl_m - measured.h_m
+    end
     -- A break (the one goal with a turn rate) brings a height and a speed
     -- goal of its own (`law_break_goal`). They are written to the desired
     -- state on the same frame, so "speed up", "descend 30" and a park/unpark
@@ -3293,6 +3353,10 @@ local function push_flight_control_state(t)
         -- flight can be checked against the probe's own measured ceiling
         -- without re-reading the trace.
         .. ',"fc_pedal_binding":' .. bool_or_null(fc_law and fc_law.pedal_binding)
+        -- BL-B180 gap 3: whether a "move up" cannot climb on the right
+        -- pedal left right now -- the rule's own synchronous refusal
+        -- reads this before sending the command at all.
+        .. ',"fc_ped_climb_blocked":' .. bool_or_null(fc_law and fc_law.ped_climb_blocked)
         .. ',"fc_pedal_ceiling_positive":' .. fmt_num_or_null(fc_pedal_ceiling.positive)
         .. ',"fc_pedal_ceiling_negative":' .. fmt_num_or_null(fc_pedal_ceiling.negative)
         .. '}\n')
@@ -3408,6 +3472,24 @@ end
 -- as `get_phi_bar`.
 M.get_lambda = function()
     return fc_est.lambda
+end
+
+-- BL-B180 gap 4, the park/unpark/handover end of a move up or down:
+-- `flight_desired.lua`'s own `clear_hover("mode")` has no `measured`
+-- reading of its own, so it reads a fresh height here (the same DCS
+-- globals it already calls elsewhere) rather than carrying one across
+-- the module boundary. Same read-only-getter posture as `mode_info`
+-- above; the actual reference/goal math is `flight_law_one.hover_v_
+-- end_ref`, shared with every other end of a move.
+M.hover_v_end_ref = function(h_agl, prior_ref)
+    local agl = safe_call(LoGetAltitudeAboveGroundLevel)
+    local asl = safe_call(LoGetAltitudeAboveSeaLevel)
+    local offset = nil
+    if type(agl) == "number" and type(asl) == "number" then
+        offset = asl - agl
+    end
+    return flight_law_one.hover_v_end_ref(h_agl, prior_ref,
+        fc_limits and fc_limits.floor_agl_m or nil, offset)
 end
 
 -- The blended measured speed `V_m`, for `flight_desired.lua`'s own

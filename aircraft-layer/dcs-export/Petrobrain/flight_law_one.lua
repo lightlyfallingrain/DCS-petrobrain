@@ -1719,30 +1719,83 @@ function M.reference_stop_distance(v, row, end_share)
     return stop_distance(math.abs(v), row, t_g, end_share)
 end
 
+-- BL-B180 gap 4: the height reference/goal to use once a move up or down
+-- ends without a height goal of its own (hold, the 15 m stop, a speed
+-- over the hover boundary, D14-8, park/unpark). `h_agl` is the height
+-- actually reached (AGL); `prior_ref` is `alt_goal_ref` as it stood
+-- before the move forced "agl" (nil/"agl"/"baro"). Reverts to the
+-- player's own barometric reference, at that height, exactly where the
+-- 50 m floor on barometric goals (`floor_agl_m`) would not immediately
+-- raise it again; AGL otherwise (no prior barometric reference, no
+-- ASL-AGL offset, or the height reached under the floor -- an explicit
+-- AGL goal, unlike a barometric one, is allowed to stand under it).
+function M.hover_v_end_ref(h_agl, prior_ref, floor_agl_m, offset)
+    if prior_ref == "baro" and finite(h_agl) and finite(floor_agl_m) and finite(offset)
+        and h_agl >= floor_agl_m
+    then
+        return "baro", h_agl + offset
+    end
+    return "agl", h_agl
+end
+
 -- A move up or down, one step: the height plan itself moves at the rate
 -- (bounded to `hover_vmove_max_mps`; its own bounds, clock and the pedal
 -- line still hold it back), and the height goal (AGL) is kept where the
--- plan is, so nothing is left to catch up when the move ends. A move down
--- with a stop ends once the plan needs what is left to it to stop: the
--- goal goes to the stop, the move is cleared and `hover_end` reads
--- "floor". `ref_agl` is the plan's height over the ground. Returns the rate
--- the plan moves at this step (m/s), 0 with no move.
-function M.hover_vertical(nx, ref_agl, row, end_share, cfg)
+-- plan is, so nothing is left to catch up when the move ends.
+--
+-- A move down with a stop commits once the plan needs what is left to it
+-- to stop (`v.committed`): the goal goes to the stop and the ordinary
+-- height shaper (not this function any more, `return 0.0` from here on)
+-- brakes the rest of the way. Only actual arrival there ends the move
+-- and sets `hover_end` ("floor") -- BL-B180 gap 1: the decision to brake
+-- is not the end, so the readback lands at the height he reaches, not up
+-- to 5 m early, and a fresh "move down" in between (`law_apply_goal`,
+-- seeing `committed`, drops the stop outright, U1) is free to run
+-- through rather than being swallowed by a stop re-armed at the same
+-- height every step.
+--
+-- BL-B180 gap 6: with no stop (past it, or never had one) the sink still
+-- eases out over the same stopping distance as it nears bare ground (no
+-- stop, no ground detection -- just a floor under the goal), and the
+-- goal itself never reads under 0.
+--
+-- `ref_agl` is the plan's height over the ground; `limits`/`offset` feed
+-- gap 4's reference reversion at the stop. Returns the rate the plan
+-- moves at this step (m/s), 0 with no move.
+function M.hover_vertical(nx, ref_agl, row, end_share, cfg, limits, offset)
     local v = nx.hover_v
     if type(v) ~= "table" or not finite(ref_agl) then
         return 0.0
     end
     local cap = cfg.hover_vmove_max_mps
     local rate = finite(v.rate) and clamp(v.rate, -cap, cap) or 0.0
-    if rate < 0.0 and finite(v.stop_m) and ref_agl >= v.stop_m
-        and ref_agl - v.stop_m <= M.reference_stop_distance(nx.ref_h.v, row, end_share)
-    then
-        nx.alt_goal_m = v.stop_m
-        nx.hover_v = nil
-        nx.hover_end = "floor"
-        return 0.0
+    if rate < 0.0 and finite(v.stop_m) then
+        if v.committed then
+            if ref_agl <= v.stop_m then
+                local ref, m = M.hover_v_end_ref(v.stop_m, nx.hover_prior_alt_ref,
+                    limits.floor_agl_m, offset)
+                nx.alt_goal_ref, nx.alt_goal_m = ref, m
+                nx.hover_prior_alt_ref = nil
+                nx.hover_v = nil
+                nx.hover_end = "floor"
+                return 0.0
+            end
+            nx.alt_goal_m = v.stop_m
+            return 0.0
+        end
+        if ref_agl >= v.stop_m and ref_agl - v.stop_m <= M.reference_stop_distance(nx.ref_h.v, row, end_share) then
+            nx.hover_v = { rate = v.rate, stop_m = v.stop_m, committed = true }
+            nx.alt_goal_m = v.stop_m
+            return 0.0
+        end
     end
-    nx.alt_goal_m = ref_agl
+    if rate < 0.0 then
+        local ease = M.reference_stop_distance(nx.ref_h.v, row, end_share)
+        if ease > 0.0 and ref_agl < ease then
+            rate = rate * clamp(ref_agl / ease, 0.0, 1.0)
+        end
+    end
+    nx.alt_goal_m = math.max(ref_agl, 0.0)
     return rate
 end
 
@@ -2297,7 +2350,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
     if nx.ref_h_frame == "baro" then
         ref_agl = offset ~= nil and nx.ref_h.x - offset or nil
     end
-    local hover_rate = M.hover_vertical(nx, ref_agl, row, k_end, cfg)
+    local hover_rate = M.hover_vertical(nx, ref_agl, row, k_end, cfg, limits, offset)
     local goal_h = nx.alt_goal_m
     if nx.ref_h_frame ~= nx.alt_goal_ref then
         goal_h = nx.ref_h.x
@@ -2726,6 +2779,18 @@ local function step_yaw_out(nx, inp, dt, limits, profile)
     if nx.yaw_out >= after - 1e-9 then
         -- Straight ahead, out of any hover goal (D14-8).
         if nx.hover_h ~= nil or nx.hover_v ~= nil then
+            if nx.hover_v ~= nil then
+                -- BL-B180 gap 4: the same reference reversion every other
+                -- end of a move up/down gets.
+                local off = nil
+                if finite(inp.asl) and finite(inp.h) then
+                    off = inp.asl - inp.h
+                end
+                local ref, m = M.hover_v_end_ref(nx.alt_goal_m, nx.hover_prior_alt_ref,
+                    limits.floor_agl_m, off)
+                nx.alt_goal_ref, nx.alt_goal_m = ref, m
+                nx.hover_prior_alt_ref = nil
+            end
             nx.hover_h, nx.hover_v, nx.hover_end = nil, nil, "pedal"
         end
         nx.speed_goal_mps = recover / 3.6
@@ -2733,6 +2798,38 @@ local function step_yaw_out(nx, inp, dt, limits, profile)
         nx.pedal_binding = true
         nx.speed_up_now = true
         nx.yaw_out = 0.0
+    end
+end
+
+-- BL-B180 gap 3: "Unable, no right pedal." when a move up genuinely
+-- cannot climb on the right pedal left -- `lim_reason == "ped"` is the
+-- pedal line binding the collective's own rate, but it also binds while
+-- he merely climbs slower (`up_rate` still positive); this only counts
+-- it once the bound collective-up rate is at or under 0 (he cannot
+-- climb at all). `ped_climb_block_s` runs continuously, hover goal or
+-- not, so a "move up" said with the pedal already at its limit for a
+-- moment reads `nx.ped_climb_blocked` true at once (the rule's own
+-- synchronous refusal, `param.pedal_climb_blocked()`); reused here,
+-- past the same `yaw_out_fast_s` debounce D14-8's fast clauses use (not
+-- a flicker), to end an active "move up" the same way every other cause
+-- does -- once per move, never while he still climbs, just slower.
+local function step_hover_ped_limit(nx, inp, dt, limits, profile)
+    local cfg = profile.one_law
+    local blocked = nx.lim_reason == "ped" and finite(nx.up_rate) and nx.up_rate <= 0.0
+    nx.ped_climb_block_s = blocked and ((nx.ped_climb_block_s or 0.0) + dt) or 0.0
+    nx.ped_climb_blocked = nx.ped_climb_block_s >= cfg.yaw_out_fast_s
+    if nx.ped_climb_blocked and type(nx.hover_v) == "table" and finite(nx.hover_v.rate)
+        and nx.hover_v.rate > 0.0
+    then
+        local off = nil
+        if finite(inp.asl) and finite(inp.h) then
+            off = inp.asl - inp.h
+        end
+        local ref, m = M.hover_v_end_ref(nx.alt_goal_m, nx.hover_prior_alt_ref, limits.floor_agl_m, off)
+        nx.alt_goal_ref, nx.alt_goal_m = ref, m
+        nx.hover_prior_alt_ref = nil
+        nx.hover_v = nil
+        nx.hover_end = "no_pedal"
     end
 end
 
@@ -2782,6 +2879,7 @@ function M.update(state, dt, measured, limits, profile)
     local g = step_ground(nx, inp, measured, limits, profile)
     local speed_goal, wait = step_references(nx, inp, dt_eff, limits, profile, g)
     local a_f, a_r, a_u, psi_dot_star = step_wanted(nx, inp, dt_eff, speed_goal, wait, limits, profile, g)
+    step_hover_ped_limit(nx, inp, dt_eff, limits, profile)
     step_yaw_out(nx, inp, dt, limits, profile)
     local n_hat = M.load_for_cells(inp.load, cfg)
     local theta_star, phi_star = M.direction(a_f, a_r, inp, n_hat or 1.0, bank_limit_deg(nx, limits, profile), cfg)

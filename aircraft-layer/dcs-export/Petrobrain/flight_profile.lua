@@ -962,6 +962,12 @@ M.PROFILES["Mi-24P"] = {
         -- (the rule's 2). Ranges 10 to 20 and 2 to 4.
         hover_move_max_kmh = 15.0,
         hover_vmove_max_mps = 3.0,
+        -- BL-B180 gap 1, U1: a fresh "move down" said once the automatic
+        -- stop has begun, or within this many metres of it, bypasses the
+        -- stop outright (his own call to go on past it) rather than
+        -- re-arming it. First cut, the user's own "about 2 m". Range 1
+        -- to 5.
+        hover_down_bypass_margin_m = 2.0,
         -- "Hold": the spot is set where the ground speed first reads under
         -- `hover_rest_mps`; then he is worked back toward it at
         -- `hover_spot_k` m/s per metre past `hover_spot_deadband_m`, at most
