@@ -7,7 +7,8 @@
 ### Probe flight results (two flights, 2026-12-22)
 
 Air start, Mi-24P with one AI wingman in the player's group. Evidence: `dcs.log` position and
-velocity samples every 2-3 s. These results take precedence over the documentation findings below.
+velocity samples every 2-3 s; the user saw the same for `popTask`, `resetTask` and the waypoint. These
+results take precedence over the documentation findings below.
 
 | Call, on the wingman's unit controller unless noted | Result |
 |---|---|
