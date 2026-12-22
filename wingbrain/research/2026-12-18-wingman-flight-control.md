@@ -4,7 +4,7 @@
 **DCS version:** 2.9.32.30490 (probe flight, 2026-12-22, `dcs.log` header)
 **Theatre:** Syria (probe flight)
 
-### Probe flight results (two flights, 2026-12-22)
+### Probe flight results (three flights, 2026-12-22)
 
 Air start, Mi-24P with one AI wingman in the player's group. Evidence: `dcs.log` position and
 velocity samples every 2-3 s; the user saw the same for `popTask`, `resetTask` and the waypoint. These
@@ -21,19 +21,22 @@ results take precedence over the documentation findings below.
 | `resetTask` during the hold | **Works.** `hasTask` false within 2 s, moving off after about 10 s, up to 244 km/h; back within 230 m from 3 km in 70 s, with the player turning towards it |
 | `setTask` `Mission`, one point 1.5 km away, 55 m/s, +50 m | **Works, from formation.** Turned at once through about 100 deg, on course and at altitude after about 12 s, settled at about 195 km/h after overshooting to 220, passed within 30 m of the point |
 | Arrival at that point | **Rejoins by itself.** `hasTask` turned false on arrival, then it turned and climbed after the player without any further call |
+| Moving waypoint: `setTask` again, 1.5 km ahead, whenever the point is closer than 800 m | **Works as continuous steering.** Seven moves over three legs; no speed dip or height change at a move in the 2 s samples. Once settled, altitude held within 1 m and heading corrected at each move |
+| New heading, speed and altitude mid-steer | **Works.** 60 deg left with -100 m, and 30 deg right with +100 m, each took about 10-15 s; speed settled more slowly |
+| `resetTask` with the point still 1.4 km away | **Works.** Turned back at once; from 1.2 km ahead of the player it swung round behind and was still 720 m away, closing, after 70 s |
+| `setTask` waypoint straight from a hold | **Works without `resetTask` first.** Moving off after about 5 s, on course after about 20 s, at 200 km/h after 30 s; the task ended at the point and it rejoined |
 
-- A waypoint commanded during the first flight's hold drew no response, but at the hover's own
-  2.2 m/s, so changing from a hold straight to a waypoint is untested.
+- **The first steering turn went the long way round:** for a 30 deg right turn from close formation
+  at about 115 km/h the wingman turned left through about 330 deg, slowing to about 20 km/h, and
+  took about 20 s to come on heading. Avoiding the player, who was close on its right, is a
+  possible cause, not a proven one. The later turns, over 1 km from the player,
+  were direct.
 - `Follow` is not ruled out in general: the target was the wingman's own group and the hold was
   never cancelled.
 - `Controller` methods in this build: `setTask`, `pushTask`, `popTask`, `resetTask`, `hasTask`,
   `setCommand`, `setOption`, `setOnOff`, `setSpeed`, `setAltitude`, `knowTarget`,
   `isTargetDetected`, `getDetectedTargets`. There is no heading setter.
-
-- The user noticed no change to the route on the F10 map during the flights.
-
-**Open, for the third probe flight:** steering by repeatedly moving the waypoint; `resetTask`
-partway to a waypoint; a waypoint commanded straight from a hold.
+- The user noticed no change to the route on the F10 map during the first two flights.
 
 ### Question
 
@@ -190,7 +193,7 @@ how fast it reacts; what it does to the group's (and the player's own) route.
 ### Reproducible Test
 
 `wingbrain/research/probes/petrobrain-wingman-flight-control-probe-hook.lua` is the third-flight
-probe; its header lists the stages. Not yet flown.
+probe; its header lists the stages. Flown 2026-12-22; to repeat it:
 
 1. Copy it to `Saved Games\DCS\Scripts\Hooks\` and start DCS.
 2. Single-player Mi-24P, **air start**, at least 500 m above open terrain, exactly one AI wingman in
@@ -204,11 +207,12 @@ probe; its header lists the stages. Not yet flown.
 - **Hold:** `Orbit` with `speed=0` on the wingman's unit controller is confirmed for the Mi-24P.
 - **Heading, speed and altitude:** a single-point `Mission` waypoint through `setTask` carries all
   three. Do not build on `setSpeed`/`setAltitude` while the wingman is in formation.
-- **Continuous steering:** replace the point before the wingman reaches it, as the concept
-  sketches. On arrival the task ends and it heads back to formation. Repeated replacement is
-  untested.
-- **Rejoin:** `resetTask` to end a hold; nothing after a completed waypoint. Do not use `popTask`.
-  Each was seen once, so WB-3 should check that the wingman is closing and not assume it.
+- **Continuous steering:** the concept's scheme works as sketched: point 1.5 km ahead, moved when
+  closer than 800 m. On arrival the task ends and it heads back to formation. Allow for a slow,
+  wide first turn when it leaves close formation towards the player's side.
+- **Rejoin:** `resetTask` from a hold or partway to a waypoint; nothing after a completed waypoint.
+  Do not use `popTask`. From 1 km or more it takes over a minute, so WB-3 should check that the
+  wingman is closing and not assume it is back.
 
 ### Unresolved
 
