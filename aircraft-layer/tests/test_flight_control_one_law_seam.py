@@ -451,3 +451,63 @@ def test_cx_the_one_law_at_40_kmh_reads_pedal_left_from_the_seed() -> None:
             lams.append(float(values["ol_lam"]))
     # The slow-flight content is in play (λ under 1 at 40 km/h).
     assert lams and max(lams) < 1.0
+
+
+#: BL-B144: a stand-in one law flying a move up for four steps (the height plan rising 1 m a
+#: step), then ending it itself at the stop (`hover_end = "floor"`, the plan held at 15 m).
+_HOVER_MOVE_LAW = """
+ups = 0
+flight_law_one = {
+    init_at_take = function(measured, limits, command, seed, profile)
+        return { alt_goal_m = 10.0, alt_goal_ref = "agl" }
+    end,
+    update = function(state, dt, measured, limits, profile)
+        ups = ups + 1
+        print("SEEN_END " .. tostring(state.hover_end))
+        local nx = { alt_goal_m = state.alt_goal_m, alt_goal_ref = "agl" }
+        if ups <= 4 then
+            nx.hover_v = { rate = 2.0, stop_m = 15.0 }
+            nx.alt_goal_m = 10.0 + ups
+        elseif ups == 5 then
+            nx.alt_goal_m = 15.0
+            nx.hover_end = "floor"
+        end
+        return nx
+    end,
+    outputs = function(state, measured, profile)
+        return { pitch = 0.0, roll = 0.0, pedals = 0.0, collective = 0.0 }
+    end,
+}
+ap_seat = "pilot"
+ap_parked = false
+heading_rad = 0.0
+ias_mps = 120.0 / 3.6
+flight_control.run_flight_control(0.0)
+flight_control.request_take(1, 0.0)
+local last = nil
+for i = 1, 30 do
+    flight_control.run_flight_control(i * 0.05)
+    if ups ~= last then
+        last = ups
+        print("STEP " .. ups .. " " .. tostring(desired.alt_m) .. " " .. tostring(desired.hover_end))
+    end
+end
+print("ENDS " .. tostring(desired.hover_end_n))
+"""
+
+
+def test_a_move_up_or_down_carries_its_height_plan_into_the_desired_state() -> None:
+    """BL-B144: while a move up or down runs, the desired height follows the law's plan every
+    step (the status, a later "climb ..." and a park carry it); the law's own end (the stop)
+    reaches the desired state once, with the height it holds, and is not seen by the law again."""
+    lines = module._run(_HOVER_MOVE_LAW)
+    steps = {
+        int(parts[1]): (parts[2], parts[3])
+        for parts in (line.split() for line in lines if line.startswith("STEP "))
+    }
+    for n in range(1, 5):
+        assert float(steps[n][0]) == 10.0 + n
+    assert float(steps[5][0]) == 15.0
+    assert steps[5][1] == "floor"
+    assert next(line for line in lines if line.startswith("ENDS ")) == "ENDS 1"
+    assert all(line == "SEEN_END nil" for line in lines if line.startswith("SEEN_END"))

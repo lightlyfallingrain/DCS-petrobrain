@@ -800,3 +800,114 @@ print(sent_lines[#sent_lines])
         assert _field(line, "fd_mode") == "off"
         assert _field(line, "fd_mode_cause") == "reset"
         assert _field(line, "fd_reset_epoch") == "42"
+
+
+class TestHoverPart:
+    """BL-B144: the hover part of `kind == "set"` -- mode 1 only; a speed ends a slide or spot, a
+    height ends a move up or down, "hold" ends both; a change of mode ends any of them with cause
+    "mode"; an end the law makes itself (`write_internal`'s `hover_end`) is counted."""
+
+    _M1 = """
+flight_desired.reset(5)
+fc_mode_value = "active"
+flight_desired.tick(0.0)
+local function send(seq, body)
+    flight_desired.handle_flight_command(
+        '{"epoch":5,"seq":' .. seq .. ',"until":10.0,"kind":"set",' .. body .. '}', 0.1)
+end
+local function show()
+    flight_desired.push_flight_desired_state(0.1)
+    print(sent_lines[#sent_lines])
+end
+"""
+
+    def test_a_slide_and_a_move_stand_together_and_hold_ends_both(self) -> None:
+        driver = (
+            self._M1
+            + """
+send(1, '"hover_h":"left","hover_kmh":10')
+send(2, '"hover_v":"down","hover_mps":2,"hover_stop_m":15')
+show()
+local d = flight_desired.get()
+print(d.stamp_hover_h, d.stamp_hover_v, d.hover_kmh, d.hover_mps, d.hover_stop_m)
+send(3, '"hover_h":"hold"')
+show()
+d = flight_desired.get()
+print(d.stamp_hover_h, d.stamp_hover_v)
+"""
+        )
+        lines = _run(driver)
+        assert _field(lines[0], "fd_hover_h") == "left"
+        assert _field(lines[0], "fd_hover_v") == "down"
+        assert lines[1].split() == ["1", "2", "10", "2", "15"]
+        assert _field(lines[2], "fd_hover_h") == "hold"
+        assert _field(lines[2], "fd_hover_v") is None
+        assert lines[3].split() == ["3", "3"]
+
+    def test_a_speed_ends_the_slide_and_a_height_ends_the_move(self) -> None:
+        driver = (
+            self._M1
+            + """
+send(1, '"hover_h":"forward","hover_kmh":10')
+send(2, '"hover_v":"up","hover_mps":2')
+send(3, '"ias_kmh":60')
+show()
+send(4, '"alt_m":300,"alt_ref":"agl"')
+show()
+"""
+        )
+        lines = _run(driver)
+        assert _field(lines[0], "fd_hover_h") is None
+        assert _field(lines[0], "fd_hover_v") == "up"
+        assert _field(lines[1], "fd_hover_v") is None
+
+    def test_hover_words_are_refused_outside_mode_1_and_bad_values_are_refused(
+        self,
+    ) -> None:
+        driver = """
+flight_desired.reset(5)
+fc_mode_value = "active"
+ap_parked = true
+flight_desired.tick(0.0)
+flight_desired.handle_flight_command(
+    '{"epoch":5,"seq":1,"until":10.0,"kind":"set","hover_h":"left","hover_kmh":10}', 0.1)
+ap_parked = false
+flight_desired.tick(0.2)
+flight_desired.handle_flight_command(
+    '{"epoch":5,"seq":2,"until":10.0,"kind":"set","hover_h":"sideways"}', 0.3)
+flight_desired.handle_flight_command(
+    '{"epoch":5,"seq":3,"until":10.0,"kind":"set","hover_v":"up","hover_mps":50}', 0.3)
+flight_desired.handle_flight_command(
+    '{"epoch":5,"seq":4,"until":10.0,"kind":"set","hover_h":"left"}', 0.3)
+flight_desired.push_flight_desired_state(0.3)
+print(sent_lines[#sent_lines])
+"""
+        lines = _run(driver)
+        acks = _field(lines[0], "fd_acks") or ""
+        assert "1:r:wrong_mode" in acks, acks
+        assert "2:r:bounds" in acks and "3:r:bounds" in acks and "4:r:bounds" in acks, (
+            acks
+        )
+        assert _field(lines[0], "fd_hover_h") is None
+
+    def test_a_mode_change_ends_a_move_and_the_law_s_own_end_is_counted(self) -> None:
+        driver = (
+            self._M1
+            + """
+send(1, '"hover_v":"down","hover_mps":2,"hover_stop_m":15')
+flight_desired.write_internal({ hover_end = "floor", alt_m = 15.0, alt_ref = "agl" })
+show()
+send(2, '"hover_h":"right","hover_kmh":10')
+ap_parked = true
+flight_desired.tick(0.5)
+show()
+"""
+        )
+        lines = _run(driver)
+        assert _field(lines[0], "fd_hover_v") is None
+        assert _field(lines[0], "fd_hover_end") == "floor"
+        assert _field(lines[0], "fd_hover_end_n") == "1"
+        assert float(_field(lines[0], "fd_alt") or "nan") == 15.0
+        assert _field(lines[1], "fd_hover_h") is None
+        assert _field(lines[1], "fd_hover_end") == "mode"
+        assert _field(lines[1], "fd_hover_end_n") == "2"

@@ -409,6 +409,16 @@ _FLIGHT_FIELD_BOUNDS: dict[str, tuple[float, float]] = {
     # `ActionParam(lo=1, hi=90)` is the tight, domain-specific bound on the
     # magnitude the rule can ever send.
     "turn_rate_deg_s": (-90.0, 90.0),
+    # The hover part (BL-B144): a slide's speed, a move up or down's rate and
+    # its stop; the rule's own numbers are tighter (`config/rules/flight.lua`).
+    "hover_kmh": (0.0, 100.0),
+    "hover_mps": (0.0, 10.0),
+    "hover_stop_m": (0.0, 1_000.0),
+}
+#: The hover part's closed vocabularies (BL-B144).
+_FLIGHT_VALID_HOVER: dict[str, tuple[str, ...]] = {
+    "hover_h": ("left", "right", "forward", "back", "hold"),
+    "hover_v": ("up", "down"),
 }
 
 #: `/command/reset`'s own bound -- shape validation only, same posture as
@@ -1578,7 +1588,8 @@ def _make_handler(
             present field finite and in its own generous sanity bound; a
             field the message omits is `null` on the wire, "keep yours"
             to `Export.lua`, never rejected here). `turn` is a closed
-            three-way int, `turn_style`/`alt_ref` closed vocabularies.
+            three-way int, `turn_style`/`alt_ref`/`hover_h`/`hover_v`
+            closed vocabularies.
             Fields are flat on the body (never nested under a `"goal"`
             key) -- `Export.lua`'s own extraction helpers are nesting-
             blind, so there is no reason to nest them here either."""
@@ -1726,6 +1737,21 @@ def _make_handler(
                     )
                     return
                 fields["alt_ref"] = alt_ref_value
+            for field, allowed in _FLIGHT_VALID_HOVER.items():
+                if field not in data or data[field] is None:
+                    continue
+                if data[field] not in allowed:
+                    self._respond_json(
+                        400,
+                        {
+                            "error": (
+                                f"'{field}' must be one of {allowed} or null, "
+                                f"got {data[field]!r}"
+                            )
+                        },
+                    )
+                    return
+                fields[field] = data[field]
 
             try:
                 command_sender.send_flight(

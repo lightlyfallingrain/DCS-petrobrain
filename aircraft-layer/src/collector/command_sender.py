@@ -347,7 +347,8 @@ class CommandSender:
         this layer still accepts sending them, so the API layer's closed
         vocabulary is the whole set). `fields` carries whichever of `heading_
         deg`/`turn`/`turn_rate_deg_s`/`turn_style`/`alt_m`/`alt_ref`/
-        `ias_kmh` this request sets -- flattened straight onto the
+        `ias_kmh` and the hover part (`hover_h`/`hover_kmh`/`hover_v`/
+        `hover_mps`/`hover_stop_m`) this request sets -- flattened straight onto the
         outer JSON object, not nested, since `Export.lua`'s own
         extraction helpers are nesting-blind (every field name on this
         wire is unique).

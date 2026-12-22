@@ -362,6 +362,11 @@ flight_desired = {
             desired.ias_kmh = parts.ias_kmh
             desired.stamp_spd = fd_last_seq
         end
+        if parts.hover_end ~= nil then
+            desired.hover_end = parts.hover_end
+            desired.hover_end_n = (desired.hover_end_n or 0) + 1
+            desired.hover_v = nil
+        end
     end,
 }
 

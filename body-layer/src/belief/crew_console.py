@@ -156,6 +156,7 @@ from belief.flight_control import (
     AltitudeRef,
     FlightControlGoalRequest,
     FlightControlState,
+    HoverDirection,
     clamp_altitude,
     clamp_speed,
     release_controls,
@@ -6305,6 +6306,37 @@ class CrewConsole:
         self.flight_control_goal_transition = FlightControlGoalRequest(
             heading_deg=target, turn_rate_deg_s=-rate_deg_s
         )
+        return {"ok": True, "reason": None}
+
+    def axes_hover_move(
+        self, direction: HoverDirection, kmh: float
+    ) -> dict[str, object]:
+        """Mode-1 body for `flight.hover_move` (BL-B144) -- "move left/
+        right/forward/back": a slide on the nose at `kmh` over the ground.
+        The rule owns the speed and the hover test; Lua refuses it outside
+        mode 1 (`wrong_mode`)."""
+        self.flight_control_goal_transition = FlightControlGoalRequest(
+            hover_h=direction, hover_kmh=float(kmh)
+        )
+        return {"ok": True, "reason": None}
+
+    def axes_hover_vertical(
+        self, direction: Literal["up", "down"], mps: float, stop_m: float | None
+    ) -> dict[str, object]:
+        """Mode-1 body for `flight.hover_vertical` (BL-B144) -- "move
+        up/down" at `mps`; a move down ends by itself at `stop_m` AGL when
+        the rule gives one (the rule decides whether it applies)."""
+        self.flight_control_goal_transition = FlightControlGoalRequest(
+            hover_v=direction,
+            hover_mps=float(mps),
+            hover_stop_m=None if stop_m is None else float(stop_m),
+        )
+        return {"ok": True, "reason": None}
+
+    def axes_hover_hold(self) -> dict[str, object]:
+        """Mode-1 body for `flight.hover_hold` (BL-B144) -- "hold": come to
+        rest and keep that spot; any slide or move up/down ends."""
+        self.flight_control_goal_transition = FlightControlGoalRequest(hover_h="hold")
         return {"ok": True, "reason": None}
 
     def _flight_control_transition_queued(self) -> bool:

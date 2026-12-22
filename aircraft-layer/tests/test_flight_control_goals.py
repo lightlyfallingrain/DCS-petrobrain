@@ -313,3 +313,50 @@ class TestTheThreeGoals:
     def test_a_missing_or_zero_constant_leaves_the_speed_out(self, off: str) -> None:
         setup = f"state.speed_goal_mps = -5.0; PROFILE.break_speed_goal_kmh = {off}"
         assert _goal(setup).split()[2] == "nil"
+
+
+class TestHoverGoals:
+    """BL-B144: the hover part as law goals -- a slide on the nose, "hold" as a spot (stopping a
+    continuous turn), a move up or down on the height over the ground from where the plan is; a
+    speed ends a slide, a height ends a move, "hold" ends a move."""
+
+    def test_each_slide_is_on_the_nose(self) -> None:
+        lines = _run("""
+local base = new_state(0.0, 50.0)
+for _, dir in ipairs({ "left", "right", "forward", "back" }) do
+    local s = flight_control.law_apply_goal(base, { hover_h = dir, hover_kmh = 10.0 }, LIMITS, PROFILE)
+    print(dir, s.hover_h.kind, string.format("%.4f %.4f", s.hover_h.f * 3.6, s.hover_h.r * 3.6))
+end
+""")
+        assert [" ".join(line.split()) for line in lines] == [
+            "left move 0.0000 -10.0000",
+            "right move 0.0000 10.0000",
+            "forward move 10.0000 0.0000",
+            "back move -10.0000 0.0000",
+        ]
+
+    def test_hold_is_a_spot_and_stops_a_turn_and_a_move(self) -> None:
+        lines = _run("""
+local s = new_state(0.0, 50.0)
+s = flight_control.law_apply_goal(s, { turn = 1 }, LIMITS, PROFILE)
+s = flight_control.law_apply_goal(s, { hover_v_set = true, hover_v = "down", hover_mps = 2.0,
+    hover_stop_m = 15.0 }, LIMITS, PROFILE)
+print(s.hover_v.rate, s.hover_v.stop_m, s.alt_goal_ref, s.alt_goal_m)
+s = flight_control.law_apply_goal(s, { hover_h = "hold", hover_v_set = true }, LIMITS, PROFILE)
+print(s.hover_h.kind, tostring(s.hover_h.x), tostring(s.hover_v), s.turn_goal_deg_s)
+""")
+        assert lines[0].split() == ["-2", "15", "agl", "50"]
+        assert lines[1].split() == ["spot", "nil", "nil", "0"]
+
+    def test_a_speed_ends_the_slide_and_a_height_ends_the_move(self) -> None:
+        lines = _run("""
+local s = new_state(0.0, 50.0)
+s = flight_control.law_apply_goal(s, { hover_h = "left", hover_kmh = 10.0, hover_v_set = true,
+    hover_v = "up", hover_mps = 2.0 }, LIMITS, PROFILE)
+local a = flight_control.law_apply_goal(s, { ias_kmh = 60.0 }, LIMITS, PROFILE)
+print(tostring(a.hover_h), a.hover_v.rate)
+local b = flight_control.law_apply_goal(s, { alt_m = 100.0 }, LIMITS, PROFILE)
+print(b.hover_h.kind, tostring(b.hover_v))
+""")
+        assert lines[0].split() == ["nil", "2"]
+        assert lines[1].split() == ["move", "nil"]
