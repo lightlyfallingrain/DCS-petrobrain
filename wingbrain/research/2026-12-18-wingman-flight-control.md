@@ -1,14 +1,33 @@
 # WB-1 — Wingman flight-parameter control (attack half excluded)
 
 **Date:** 2026-12-18
-**DCS version:** not verified locally this session — no DCS install is reachable from this
-development environment (this role runs on the Mac/WSL side; DCS runs on the user's Windows
-machine, `aircraft-layer/WORKFLOW.md`). Other recent probes in this repo cite `2.9.29.27278`
-(`aircraft-layer/dcs-export/Export.probe-commands.lua` header) as the last version exercised; the
-`Controller:setSpeed`/`setAltitude` functions this note leans on were added in **2.7.11** per the
-Hoggit wiki, well before that, so version drift is not expected to remove them, but **this is
-inferred, not confirmed against the user's current install**.
-**Theatre:** not applicable — no live mission run this session.
+**DCS version:** 2.9.32.30490 (probe flight, 2026-12-22, `dcs.log` header)
+**Theatre:** Syria (probe flight)
+
+### Probe flight results (2026-12-22)
+
+Air start, Mi-24P with one AI wingman in the player's group. Evidence: `dcs.log` position and
+velocity samples every 3 s. These results take precedence over the documentation findings below.
+
+| Call, on the wingman's unit controller unless noted | Result |
+|---|---|
+| `setSpeed` +14 m/s, `keep=true` | **No visible effect** in 30 s; it kept formation at about 190 km/h |
+| `setAltitude` +100 m BARO, `keep=true` | **Target not reached.** Settled about 24 m above the player instead of 5 m; it had bobbed that high before the call, so cause unproven |
+| Group controller `setSpeed` +14 m/s | **No visible effect** on the wingman; no sign of a leak into the hand-flown player aircraft |
+| `pushTask` `Orbit`, `speed=0` | **Works.** Left formation at once, under 15 km/h after about 15 s, then held altitude creeping at about 7 km/h: a near hover |
+| `pushTask` `Follow`, own group id, over the hold | **Did not rejoin** in 30 s |
+| `setTask` `Mission`, one point | **Inconclusive.** No response, but the probe commanded the hover's own 2.2 m/s |
+| `Follow` again | **No response** in the 20 s sampled |
+
+- `Follow` is not ruled out in general: the target was the wingman's own group and the hold was
+  never cancelled.
+- `Controller` methods in this build: `setTask`, `pushTask`, `popTask`, `resetTask`, `hasTask`,
+  `setCommand`, `setOption`, `setOnOff`, `setSpeed`, `setAltitude`, `knowTarget`,
+  `isTargetDetected`, `getDetectedTargets`. There is no heading setter.
+
+**Open, for the second probe flight:** does `popTask` or `resetTask` restore formation after a
+hold; does the wingman fly a steering waypoint at a normal speed, and what does it do on arrival;
+does `resetTask` restore formation after `setTask`.
 
 ### Question
 
@@ -34,11 +53,6 @@ how fast it reacts; what it does to the group's (and the player's own) route.
   that DCS's native engine has group-level altitude/speed setters as a real, used mechanism**, not
   proof that the equivalent Lua scripting calls (`Controller:setSpeed`/`setAltitude`, below) share
   that native implementation — the names are suggestive, not confirmed identical.
-- `aircraft-layer/dcs-export/petrobrain-api-surface-probe-hook.lua` already dumps
-  `world.getPlayer():getGroup():getController()`'s method table, which would settle exactly which
-  `Controller` methods this build exposes. **It was never run — no output exists anywhere in
-  `aircraft-layer/research/` or `aircraft-layer/research/logs/`.** This is a gap this investigation
-  inherited rather than closed; see Unresolved.
 - `aircraft-layer/research/2026-11-29-player-route-waypoints.md` investigated the **player's own**
   route/waypoint readback (`Export.LoGetRoute`, `env.mission`), a different question (reading the
   player's plan, not commanding a wingman), decided out of scope for now by the user. Relevant here
@@ -69,12 +83,8 @@ how fast it reacts; what it does to the group's (and the player's own) route.
   anywhere is specific to a wingman inside a human player's own group** — every thread found
   describes AI-only flights or a scripted two-ship, which is a materially different case from "one
   slot is a human and does not take tasking." This project's own case is exactly the gap.
-- **No source found states or denies that a player-occupied Group's controller ignores tasking for
-  the human slot while still applying it to AI wingmen in the same group** — this is the single
-  largest unverified assumption underlying the whole investigation, and the probe below tests it
-  directly (`ACTION_GROUP_SETSPEED`). **Evidence: inferred** (the only sane reading of "a human
-  flies the stick, a script cannot drive their throttle", but never seen stated for DCS specifically
-  in any source this session read).
+- **No source found says whether a player-occupied group's controller applies tasking to its AI
+  wingmen only.** The probe flight's group `setSpeed` showed no visible effect on either aircraft.
 
 **Flight-parameter setters**
 
@@ -147,7 +157,7 @@ how fast it reacts; what it does to the group's (and the player's own) route.
 - **No source anywhere documents what a wingman does by default once a single-point `Mission` task
   (the concept's "dynamic steering waypoint") is exhausted** — orbit in place, continue straight,
   or something else. This is the single biggest unknown for the concept's own sketched mechanism
-  and the probe below is built specifically to surface it.
+  and the second probe tests it.
 
 **Splitting a wingman out of the group (asked by WB-1 as one candidate to rule out)**
 
@@ -171,117 +181,31 @@ how fast it reacts; what it does to the group's (and the player's own) route.
   unconfirmed). **Evidence: inferred** from the general shape of the documentation, not stated
   explicitly anywhere.
 
-### Mechanism comparison table
-
-| mechanism | accepted by player-group wingman? | leaves formation? | rejoin? | reacts how fast? | route damage? | helicopter-specific notes |
-|---|---|---|---|---|---|---|
-| `Unit:getController():setSpeed/setAltitude` | documented for aircraft generically; **unverified for a player-group wingman specifically** | no (keeps current task, only the number changes) | n/a — never left | unverified, no source gives a transition time | none claimed — persists only through waypoints per `keep` | not called out either way |
-| `Group:getController():setSpeed/setAltitude` on the **player's own group** | unverified whether it reaches wingmen without affecting the human slot — **this is the open question the probe targets directly** | no | n/a | unverified | none claimed | not called out |
-| `Orbit` task (`pushTask`, speed>0) | documented generic task; unverified for player-group wingman | yes — leaves the route | needs a separate task (Follow/Escort/resumed Mission) | unverified | likely — pushTask queues ahead of the resumed route/orbit may not simply end | hover approximated by `speed=0`, forum-only, unconfirmed for Mi-24P |
-| `Follow`/`Escort` task | documented generic task; unverified for player-group wingman, and ED has an acknowledged adjacent bug (post-engage rejoin failure) | n/a — is itself the "return" mechanism | is the rejoin mechanism | unverified | sets the group id to follow; does not itself touch the group's own `Mission` route | no helicopter-specific note found |
-| single-point `Mission` task via `setTask` (the concept's "dynamic steering waypoint") | documented generic task shape; unverified for player-group wingman | yes, and **wipes the existing route/task queue** (documented: `setTask` clears everything) | unknown what the AI does once the one point is reached — the open question this probe targets | unverified | **yes, by design** — matches `[[WB-B1]]`'s accepted-for-now route damage | not called out |
-| splitting the wingman into its own group | **not possible at runtime** without despawn/respawn and state loss | — | — | — | — | — |
-
 ### Reproducible Test
 
-No live DCS access this session. A self-contained probe Hook script, following this project's own
-`aircraft-layer/dcs-export/petrobrain-*-probe-hook.lua` conventions (polled `net.dostring_in`,
-`pcall`-wrapped, logs to `dcs.log` with a distinct prefix), is drafted and syntax-checked (both the
-outer file and every bridged Lua literal pass `luac5.1 -p`) at:
+`wingbrain/research/probes/petrobrain-wingman-flight-control-probe-hook.lua` is the second-flight
+probe; its header lists the stages. Not yet flown.
 
-`wingbrain/research/probes/petrobrain-wingman-flight-control-probe-hook.lua`
-
-It runs, starting 10 s after mission start, in this order (see the file's own header for full
-detail): a census of the player's group/wingman, then every ~30 s one action —
-`Unit:setSpeed`, `Unit:setAltitude`, `Group:setSpeed` (on the player's own group, the complication
-(a) test), `Unit` `Orbit`/hold, `Unit` `Follow` rejoin, single-point `Mission` waypoint ("the
-dynamic steering waypoint"), and a second `Follow` rejoin — while sampling both the wingman's and
-the player's raw position/velocity every 3 s throughout, to `dcs.log` (prefix
-`WingbrainCtrlProbe`).
-
-**Steps for the user to fly this (a test card can be made from this):**
-
-1. Back up any deployed Hook scripts under `Saved Games\DCS\Scripts\Hooks\` (this probe adds a new
-   file, it does not replace an existing one — `DCS.setUserCallbacks` only chains cleanly if no
-   other Hook script also calls it unconditionally; check for conflicts with existing Petrobrain
-   Hook scripts, e.g. `petrobrain-line-of-sight-hook.lua`, before flying both at once).
-2. Copy `petrobrain-wingman-flight-control-probe-hook.lua` to `Saved Games\DCS\Scripts\Hooks\`.
-3. Start a single-player Mi-24P mission with **at least one AI wingman in the player's own flight**,
-   in open airspace, at a safe altitude (≥ 500 m AGL, clear of terrain/other traffic) so the +100 m
-   altitude nudge and the orbit have margin. A short multi-waypoint route helps show whether
-   `setTask`'s route-wipe is visible on the F10 map.
-4. Take off, form up, and fly straight and level for the ~230 s the probe runs (~4 minutes). Do not
-   touch wingman-related radio commands yourself during the run, so the log reflects only the
-   probe's own actions.
-5. **While it runs, watch and note (for the human-observation half the probe cannot capture
-   itself):** does the wingman visibly speed up/climb around t=30s/60s; does it peel off into an
-   orbit around t=120s; does it return to formation around t=150s; does it turn onto a new heading
-   around t=180s and what it does once it gets there; does it return to formation again around
-   t=210s. Screenshot the F10 map route before the run and again after t=180s to see whether the
-   group's route visibly changed.
-6. After the run, read `Saved Games\DCS\Logs\dcs.log`, filter for `WingbrainCtrlProbe`, and bring
-   the full filtered log back along with the observation notes from step 5.
-7. Delete the probe Hook script afterward.
+1. Copy it to `Saved Games\DCS\Scripts\Hooks\` and start DCS.
+2. Single-player Mi-24P, **air start**, at least 500 m above open terrain, exactly one AI wingman in
+   the player's group, no enemies.
+3. Fly straight and level by hand at about 150 km/h for 5.5 minutes, so a released wingman can catch
+   up. No wingman radio commands.
+4. Keep `dcs.log` (prefix `WingbrainCtrlProbe`), then delete the probe from `Hooks`.
 
 ### Possible Approaches
 
-- **If `Unit`-level `setSpeed`/`setAltitude` works cleanly on a player-group wingman**: this is the
-  simplest possible mechanism for the speed/altitude half of WB-3 — two direct calls, no task
-  queue, no route disturbance, `keep=true` to persist. Recommended primary mechanism if confirmed.
-- **For heading, since no direct setter exists**: the concept's own sketched dynamic steering
-  waypoint (`setTask` with one `Mission` point ~1.5 km ahead, refreshed near it) is the only
-  documented route, and it is the one the project has already pre-accepted route damage for
-  (`[[WB-B1]]`). The probe's `ACTION_UNIT_WAYPOINT` stage is built to show exactly how that plays
-  out for a player-group wingman and what the AI does once it reaches the single point — that
-  observation is what should decide whether the refresh-at-800m scheme the concept sketches is
-  workable or needs the wingman re-told its route afterward.
-- **For hold-at-a-point / hover**: `Orbit` with `speed=0` is the only candidate found, is
-  forum-sourced only, and is worth confirming specifically for the Mi-24P (helicopters may have
-  genuine hover behavior under this task, or may fly a very tight slow circle that looks different
-  from a real hover — the probe's continuous position sampling at t=120–150s is built to show
-  which).
-- **For returning to formation, after either the orbit or the dynamic waypoint**: `Follow` (not
-  `Escort`, which adds engagement behavior WB-3 does not need) pushed on the wingman's own `Unit`
-  controller, `lastWptIndexFlag=false` so it does not self-abandon. Given the ED-acknowledged
-  rejoin-bug adjacent to this (post-"Engage With"), **WB-3's plan should not assume a rejoin command
-  always succeeds** — a fallback (re-issue, or escalate to the editor's own formation radio command
-  via `setCommand`, not probed here) is worth a line in the plan even before a probe confirms
-  whether this specific engine version has the bug for a plain `Follow` push too.
-- **If `Group`-level calls on the player's own group turn out to be the only thing that reliably
-  reaches the wingman** (i.e. if `Unit`-level control on a player-group wingman turns out to be the
-  flaky half, mirroring the `Follow`/refueling forum reports above): WB-3 would need to route every
-  command through the group controller instead, accepting that this is a less precise lever (it
-  nominally addresses the whole group, though the human slot should not respond to it) — this is
-  the branch `ACTION_GROUP_SETSPEED` is built to force a decision on.
-- **If `setTask` wiping the route turns out to be worse than the concept anticipated** (e.g. the
-  wingman does something undesirable once the one point is reached, rather than just stopping or
-  orbiting): the fallback is to always follow the single-point `Mission` task with an explicit next
-  task (another point, or a `Follow`/`Orbit`) rather than ever leaving the wingman with an empty
-  queue — cheap to add once the probe shows what "empty queue" actually looks like.
+- **Hold:** `Orbit` with `speed=0` on the wingman's unit controller is confirmed for the Mi-24P.
+- **Speed and altitude:** do not build on `setSpeed`/`setAltitude` while the wingman is in
+  formation; carry both in the steering waypoint instead, if the second flight confirms it.
+- **Heading:** a single-point `Mission` waypoint is the only documented route found. `setTask`
+  is documented to clear the task queue, so always follow it with a next task.
+- **Rejoin:** `popTask`, then `resetTask`. WB-3 should not assume a rejoin always succeeds.
 
 ### Unresolved
 
-- **The central question — does a player-group wingman actually obey any of these mechanisms, and
-  does a `Group`-level call on the player's own group leak into the human slot** — is not
-  resolvable without the live probe above. Nothing found in documentation, MOOSE source, or any
-  forum snippet addresses this configuration directly; every source either discusses AI-only
-  flights or is silent on whether the "one slot is a player" detail matters.
-- **`aircraft-layer/dcs-export/petrobrain-api-surface-probe-hook.lua` was never run.** Its
-  `Controller_methods` step would give the authoritative list of every method this build's
-  `Controller` metatable actually exposes (settling, among other things, whether `setSpeed`/
-  `setAltitude` are even present in the user's installed version) in about 10 seconds of flight time
-  — cheaper than any other single action available, and a natural thing to run in the same sortie as
-  the probe above rather than a separate flight.
-- **Whether `Orbit` with `speed=0` produces a true stationary hover for the Mi-24P specifically**,
-  versus a slow tight circle — forum-only evidence, not Mi-24P-specific, not reproduced locally.
-- **What a wingman does once a single-point `Mission` task's one point is reached** — no source
-  addresses this at all; it is the task the probe is built to answer and nothing short of flying it
-  will.
-- **Whether the ED-acknowledged "wingman won't rejoin after Engage With" bug also affects a plain
-  `Follow` task pushed with no preceding attack task** — the adjacent reports are specific to an
-  attack command, not to the orbit/waypoint sequence this probe exercises; the probe's two `Follow`
-  rejoin stages are the test, but a clean result here would not fully clear WB-6's attack-adjacent
-  case later.
+- **Whether the ED-acknowledged "wingman won't rejoin after Engage With" bug applies here** is a
+  question for `[[WB-6]]`; neither probe gives an attack command.
 - **Full text of the forum threads cited above was not read** — `forum.dcs.world` returns 403 to
   automated fetch (consistent with the standing agent-memory finding). Worth the user opening by
   hand if more than a search-snippet's worth of confidence is wanted before WB-3 is planned:
@@ -291,7 +215,3 @@ the player's raw position/velocity every 3 s throughout, to `dcs.log` (prefix
     — the acknowledged post-engage rejoin bug.
   - `forum.dcs.world/topic/301450-possible-bug-with-heli-and-orbit-triggered-task` — setTask vs.
     pushTask starting-position difference for a triggered Orbit.
-- **DCS version actually installed on the user's Windows machine** — not checked this session; the
-  2.7.11 floor for `setSpeed`/`setAltitude` should hold for any reasonably current install, but
-  this is an assumption, not a read value (`dcs.log`'s own header, or `autoupdate.cfg`, would
-  settle it in the same sortie as the probe above).

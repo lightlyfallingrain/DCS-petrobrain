@@ -6,16 +6,13 @@
   #status/in-progress **2026-12-18 (`[[X-T33]]`): parallel track on Windows, when the user picks it.** Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Prerequisites". An
   investigator task.
 
-  **2026-12-18: flight half researched, waiting on a probe flight; attack half not started.**
-  Findings: `wingbrain/research/2026-12-18-wingman-flight-control.md`. `Controller:setSpeed` and
-  `setAltitude` are documented (DCS 2.7.11+). No script call sets heading directly: heading needs a
-  task, either a `Mission` steering waypoint or an `Orbit`. `setTask` wipes the route and
-  `pushTask` does not. A wingman cannot be split out of the player's group at runtime. **Unsettled:**
-  whether any of this works on an AI wingman *inside the player's own group*, because every source
-  describes AI-only flights. The drafted probe
-  (`wingbrain/research/probes/petrobrain-wingman-flight-control-probe-hook.lua`, about 4 minutes
-  with one AI wingman) settles that; fly it together with the never-run
-  `aircraft-layer/dcs-export/petrobrain-api-surface-probe-hook.lua`.
+  **Flight half: first probe flown 2026-12-22, second probe waiting to be flown; attack half not
+  started.** Findings: `wingbrain/research/2026-12-18-wingman-flight-control.md`. A script can pull
+  a wingman out of the player's own group into a near hover (`Orbit`, `speed=0`). `setSpeed` had no
+  visible effect and `setAltitude` did not reach its target. **Unsettled:** how to return it to
+  formation, and whether it flies a steering waypoint. The second probe
+  (`wingbrain/research/probes/petrobrain-wingman-flight-control-probe-hook.lua`, 5.5 minutes) tests
+  both.
 
   **Moved here from `[[X-B41]]` on 2026-11-19**, when wingbrain got its own roadmap. X-B41 asked
   the same question in general terms (*"investigation into how and what we can command DCS AI
