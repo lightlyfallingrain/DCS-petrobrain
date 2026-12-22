@@ -60,19 +60,16 @@
 - [[BL-B138]] — Weather (fog, precipitation, cloud, visibility) changes what Petrovich can perceive
 - [[BL-B139]] — Mode 2 recovery must change the set altitude/speed so DCS AI reacts
 - [[BL-B140]] — Mode 2 "speed 250" resolves to MAX instead of the 250 step
-- [[BL-B144]] — Mode 1 hover commands
 - [[BL-B149]] — Terrain descent bound reacts to a small ground step far ahead (BL-16 sub-item)
 - [[BL-B151]] — Group mode 1's module-level `fc_*` state before the Lua 5.1 local limit
 - [[BL-B152]] — Mode 1: finite-but-implausible values that can still reach a stick
 - [[BL-B155]] — Say a location aloud as a snail reference, Petrovich and the player both
-- [[BL-B160]] — The seat-change sequences as a Lua rule that checks who has the controls
 - [[BL-B162]] — Remove the one law's stage on/off switches
 - [[BL-B163]] — "Hostile" for fighters: aircraft need an identification class first
 - [[BL-B164]] — Score IFF verdicts against DCS truth in the belief/truth log
 - [[BL-B165]] — "Hostile" spoken for a unit firing at friendlies; "tracking us"
 - [[BL-B167]] — "Set mark, bearing …, distance …" from own position
 - [[BL-B170]] — "look <where>" said while the gyros are still aligning sweeps blind
-- [[BL-B173]] — One ordered voice-command pipeline for every command, ending in a brain template pick
 - [[BL-B175]] — Whisper vocabulary that keeps fitting: channel profiles, tiers, a targeted second pass, measured from flights
 - [[BL-B177]] — Rules can wait without blocking, and a new command ends the old one
 - [[BL-B178]] — A rule can clear one desired value, and Petrovich flies by the ones still set
@@ -105,4 +102,4 @@
 [[BL-B97]], [[BL-B98]], [[BL-B99]], [[BL-B100]], [[BL-B101]], [[BL-B102]], [[BL-B104]], [[BL-B106]], [[BL-B108]], [[BL-B110]], [[BL-B111]], [[BL-B112]]
 [[BL-B117]], [[BL-B118]], [[BL-B119]], [[BL-B123]], [[BL-B124]], [[BL-B129]], [[BL-B130]], [[BL-B133]], [[BL-B137]], [[BL-B141]], [[BL-B142]], [[BL-B143]]
 [[BL-B145]], [[BL-B146]], [[BL-B147]], [[BL-B148]], [[BL-B153]], [[BL-B154]], [[BL-B166]], [[BL-B168]], [[BL-B171]], [[BL-B174]], [[BL-B156]], [[BL-B157]]
-[[BL-B161]], [[BL-B172]], [[BL-B131]]
+[[BL-B161]], [[BL-B172]], [[BL-B131]], [[BL-B160]], [[BL-B144]], [[BL-B173]]
