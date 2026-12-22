@@ -28,6 +28,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from command_check import command_error
 from final_reply import final_to_dict, parse_final_text
 from ollama_client import OllamaClient, OllamaRequestError
 from prompts import render_classify_prompt, render_discriminate_prompt
@@ -393,4 +394,35 @@ class ToolLoopDecider:
         final_dict = final_to_dict(parsed)
         if final_dict is None:
             return {"kind": "ask"}
-        return final_dict
+        error = (
+            command_error(final_dict, commands)
+            if final_dict.get("kind") == "command"
+            else None
+        )
+        if error is None:
+            return final_dict
+        # One correction round (plan D5): the model sees why, and replies
+        # again. Whatever comes back goes to body, which re-validates.
+        try:
+            retry = self.ollama_client.chat(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_message},
+                    {"role": "assistant", "content": result.content},
+                    {
+                        "role": "user",
+                        "content": f"That command is not valid: {error}. "
+                        "Reply again with exactly one line.",
+                    },
+                ],
+                tools=native_tool_schemas,
+                num_ctx=self.num_ctx,
+                num_predict=self.num_predict,
+            )
+        except OllamaRequestError:
+            return {"kind": "unable", "reason": "NO_BRAIN"}
+        if retry.tool_calls:
+            return {"kind": "ask"}
+        retried = final_to_dict(parse_final_text(retry.content))
+        return retried if retried is not None else {"kind": "ask"}

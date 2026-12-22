@@ -84,15 +84,16 @@ flowchart LR
   degrades to the template rendering of that list (Finding 6: omission).
 - **D10 Danger order by code** (Q7): the threat-levels table (`docs/concept/threat-levels.md`), by type and
   range. Seen-earlier contacts stay in the list (Finding 5).
-- **D11 New query tools** (read-only, through `BrainTool.invoke`):
-  - `get_route`: waypoints, which one is next
-  - `get_threats`: seen now, seen earlier, known enemy areas
-  - `get_briefed_areas`: friendly circles, known enemy areas, frontline side
-  - `get_between(target)`: corridor contacts, briefed areas, big terrain/villages/lakes from world-model.
-    Target is a named place, mark or waypoint, else the selected target, else ask (Q4).
-
-  The briefed source is the brief page area picture only (BL-B12). The threat line gives no position.
-  Contact summaries carry the IFF verdict when held.
+- **D11 Comprehensive read-only query set** (user, 2026-12-22: *"For stage 2 and 3 a comprehensive query tool
+  set from body/belief is important. Brain layer must independently query for information that it needs to
+  answer/action."*). Stage 2 opens with an inventory of what body knows: belief contacts, IFF, mission memory,
+  marks, route and waypoints, briefing and area picture, own state, tasks, and world places and terrain.
+  Every item the pilot could ask about gets a `BrainTool` (`BrainTool.invoke`, body-bound context), and the brain
+  chooses what to query. Minimum: `get_route`, `get_threats` (seen now, seen earlier, known enemy areas),
+  `get_briefed_areas`, `get_between(target)`; target is a named place, mark or waypoint, else the selected
+  target, else ask (Q4). Briefed = brief page area picture only (BL-B12); the threat line has no position.
+  Contact summaries carry the IFF verdict when held. Bounded perception holds: tools answer only from
+  Petrovich's knowledge.
 - **D12 Interruption** (Q5): the `say` answer is a deferred positional reply. If an urgent callout cuts in,
   the unspoken remainder is spoken when the channel is free, re-rendered then (E16).
 
@@ -134,5 +135,5 @@ flowchart LR
 ## Decisions Requiring User Input
 
 **Answered 2026-12-22 (user):** *"5 - finish when speech is free / 8 - "seen earlier" / others as
-recommended"*, and D1's id + params contract. Earlier U1–U4 (2026-11-01) stand. U1 is revised for voice
+recommended"*; D1's id + params contract; design approved (*"yes"*, with D11's comprehensive query set). Earlier U1–U4 (2026-11-01) stand. U1 is revised for voice
 garbles by BL-B174.

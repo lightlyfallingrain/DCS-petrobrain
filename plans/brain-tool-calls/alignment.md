@@ -1,6 +1,6 @@
 # BR-2 — alignment (self-review, 2026-12-22)
 
-**Verdict:** ALIGNED, pending the user's review of the plan's design diagram.
+**Verdict:** ALIGNED; design approved by the user 2026-12-22.
 The full 2026-10-31 and 2026-11-16 goal checks are in git (commit `3748fff2` on this branch).
 
 ## Why
@@ -37,4 +37,4 @@ carried out through the same rule his voice runs.
 
 ## Open
 
-None. The user's review of the design diagram is pending.
+None.

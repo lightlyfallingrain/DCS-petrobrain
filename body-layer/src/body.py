@@ -5456,6 +5456,7 @@ def _check_for_new_mission(
             crew_console.set_enabled_rule_ids(
                 frozenset(rule_runtime.rule_set.rules),
                 _rule_categories(rule_runtime.rule_set),
+                _rule_patterns(rule_runtime.rule_set),
             )
         if audio_client is not None and crew_console is not None:
             _push_rules(rule_runtime, audio_client, crew_console)
@@ -6683,6 +6684,13 @@ def _rule_categories(rule_set: RuleSet) -> dict[str, str]:
     return {rule.id: rule.category for rule in rule_set.rules.values()}
 
 
+def _rule_patterns(rule_set: RuleSet) -> dict[str, tuple[str, ...]]:
+    """`rule_id -> patterns`, for the brain catalogue
+    (`belief.brain_commands`), passed beside `_rule_categories` on every
+    `set_enabled_rule_ids` call."""
+    return {rule.id: rule.patterns for rule in rule_set.rules.values()}
+
+
 def _push_rules(
     rule_runtime: RuleRuntime,
     audio_client: AudioAdapterClient,
@@ -6715,6 +6723,7 @@ def _push_rules(
     crew_console.set_enabled_rule_ids(
         frozenset(rule_runtime.rule_set.rules) - rejected_ids,
         _rule_categories(rule_runtime.rule_set),
+        _rule_patterns(rule_runtime.rule_set),
     )
     if result.rejected:
         lines = [f"{rule_id}: {reason}" for rule_id, reason in result.rejected]
@@ -9639,7 +9648,9 @@ def main() -> None:
     )
     crew_console.action_file_error_pending = bool(rule_runtime.rule_set.failures)
     crew_console.set_enabled_rule_ids(
-        frozenset(rule_runtime.rule_set.rules), _rule_categories(rule_runtime.rule_set)
+        frozenset(rule_runtime.rule_set.rules),
+        _rule_categories(rule_runtime.rule_set),
+        _rule_patterns(rule_runtime.rule_set),
     )
 
     def _run_rule_token(

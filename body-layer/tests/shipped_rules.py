@@ -16,4 +16,8 @@ def install_rules(console: CrewConsole) -> None:
         return outcome.lines, outcome.error
 
     console.rule_runner = run
-    console.set_enabled_rule_ids(frozenset(rules.rules))
+    console.set_enabled_rule_ids(
+        frozenset(rules.rules),
+        {rule.id: rule.category for rule in rules.rules.values()},
+        {rule.id: rule.patterns for rule in rules.rules.values()},
+    )

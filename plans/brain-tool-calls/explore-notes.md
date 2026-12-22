@@ -31,3 +31,5 @@ and `docs/acceptance/2026-11-16-br2-brain-sortie-feedback.md`.
 - Facts that changed since 2026-11-16: IFF exists (BL-B12), so seen units carry inferred verdicts. "Briefed" =
   the brief page area picture (pilot-typed known enemy areas, friendly circles, frontline). The briefing threat
   line names weapon classes only, with no position. The hidden-unit threat source is gone.
+- Design approved (*"yes"*). *"For stage 2 and 3 a comprehensive query tool set from body/belief is important. Brain
+  layer must independently query for information that it needs to answer/action."*

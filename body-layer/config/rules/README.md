@@ -145,6 +145,16 @@ left out first. Words of modeless rules are never left out, so the handover comm
 primed. Today every word fits, so the mode changes nothing yet. A new category needs an entry in
 `CATEGORY_MODE` too; a test fails until it has one.
 
+## The brain runs rules too
+
+"Petrovich, …" goes to the brain, which may run a rule by its **id and parameters**
+(`belief/brain_commands.py`), never by its wording. A rule is offered to the brain when its
+category is `always` and its id is not fixed-phrase only (`BRAIN_FIXED_ONLY_RULE_IDS`: weapons,
+the sight, `launch`, the fence calls). Its parameters are the slot fields its handler reads,
+derived from the pattern's slot types. A new slot type must be added there too, or the rule is
+left out of the brain's list with a warning at load. The brain's command runs through the same
+handler as the spoken one, with the same gates and readback.
+
 ## Pattern grammar
 
 | element | meaning |

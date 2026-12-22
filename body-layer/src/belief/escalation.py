@@ -56,8 +56,8 @@ from belief.utterance import PartialParse, PlayerUtterance
 #: **Three more kinds serve the tool-loop (`mode="addressed"`) seam only**:
 #: `tool_call` (a round's call, `BrainReply.tool`/`.args`), `answer` (a
 #: template final, `.form`/`.refs`/`.because`), `command` (a hook final,
-#: `.token`/`.target`/`.slots`/`.because`, validated against
-#: `BRAIN_COMMANDS`). `pick`/`confirm` serve the unaddressed decider's
+#: `.token`/`.target`/`.slots`/`.because`, validated against the brain
+#: catalogue, `belief.brain_commands`). `pick`/`confirm` serve the unaddressed decider's
 #: replies.
 BrainReplyKind = Literal[
     "pick", "ask", "confirm", "unable", "tool_call", "answer", "command", "template"

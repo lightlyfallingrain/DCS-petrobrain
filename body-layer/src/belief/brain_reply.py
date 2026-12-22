@@ -55,11 +55,12 @@ does not discriminate) must be converted to `ASK`.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from belief.brain_commands import BrainRuleCommand, command_slots
 from belief.escalation import BrainReply
 from belief.tool_api import (
-    BRAIN_COMMANDS_BY_NAME,
     BRAIN_TOOLS_BY_NAME,
     BrainTool,
     ParamSpec,
@@ -368,7 +369,10 @@ def _turn_degrade(turn: BrainTurn) -> BrainReply:
 
 
 def validate_turn_final(
-    reply: BrainReply, turn: BrainTurn, transcript: str
+    reply: BrainReply,
+    turn: BrainTurn,
+    transcript: str,
+    commands: Mapping[str, BrainRuleCommand],
 ) -> BrainReply:
     """The validator for a tool-loop turn's *final* reply (`answer`/
     `command`/`ask`/`unable`) -- the counterpart to `validate_tool_call`
@@ -384,7 +388,7 @@ def validate_turn_final(
     if reply.kind == "answer":
         return _validate_turn_answer(reply, turn, transcript)
     if reply.kind == "command":
-        return _validate_turn_command(reply, turn, transcript)
+        return _validate_turn_command(reply, turn, transcript, commands)
     # Anything else reaching here (a stray `tool_call`/`pick`/`confirm`
     # the caller did not already special-case) is not a legal final.
     return _carry_ids(reply, _turn_degrade(turn))
@@ -439,43 +443,36 @@ def _reply_with_reason(reply: BrainReply, reason: str) -> BrainReply:
 
 
 def _validate_turn_command(
-    reply: BrainReply, turn: BrainTurn, transcript: str
+    reply: BrainReply,
+    turn: BrainTurn,
+    transcript: str,
+    commands: Mapping[str, BrainRuleCommand],
 ) -> BrainReply:
-    """The command dispatcher-facing validator. `belief.tool_api.
-    BRAIN_COMMANDS` is the explicit, opt-in allowlist -- a token not in
-    it (whether excluded by policy, a flight token, or simply not a real
-    command) is indistinguishable at this layer and gets
-    `unable FIXED_COMMAND_ONLY` either way -- there is no second reason to
-    invent for "not a command at all".
+    """The command validator. `commands` is the brain catalogue in force
+    (`belief.brain_commands`): a rule id not in it -- fixed-phrase only,
+    a flight rule, or no rule at all -- is `unable FIXED_COMMAND_ONLY`.
+    Parameters the rule does not take, values outside body's own
+    domains, or a missing required one are `unable NO_ANSWER`. On success
+    the returned reply's `slots` are exactly what `handle_command` gets.
 
-    A legal-shaped `target` is the same offered-ref rule every other
-    `*_ref` gets; a command that does not `takes_target` but was handed
-    one anyway is a malformed final (the model does not get to invent a
-    slot its own command schema never offered it), degraded the same
-    way the other shape checks degrade. Non-empty `slots`
-    (anything the model tried to fill beyond `target`/`because`, which
-    `brain-layer`'s own grammar parser already pulls out of the raw JSON
-    before this ever sees it) is the same kind of malformed shape -- no
-    command has an extra slot.
-
-    **The ambiguity-evidence rule, extended to a command's own
-    `target`** (a target drawn from a >=2-candidate set in this turn needs
-    because evidence, else degrade to "which one?"):
-    reuses `_evidence_passes` against whichever `turn.candidate_sets`
-    entry this `target` actually came from, the identical check
-    `_validate_turn_answer` already runs for an `answer(contacts, refs)`
-    final naming one ref out of a multi-candidate set."""
+    A `target` must be offered this turn, and the rule must take one.
+    **The ambiguity-evidence rule, extended to a command's own `target`**
+    (a target drawn from a >=2-candidate set in this turn needs because
+    evidence, else degrade to "which one?"): reuses `_evidence_passes`
+    against whichever `turn.candidate_sets` entry this `target` came
+    from, the identical check `_validate_turn_answer` runs for an
+    `answer(contacts, refs)` final naming one ref out of several."""
     token = reply.token
-    command = BRAIN_COMMANDS_BY_NAME.get(token) if isinstance(token, str) else None
+    command = commands.get(token) if isinstance(token, str) else None
     if command is None:
         return _reply_with_reason(reply, "FIXED_COMMAND_ONLY")
-    if reply.slots:
-        return _carry_ids(reply, _turn_degrade(turn))
     target = reply.target
+    slots = command_slots(command, reply.slots or {}, has_target=target is not None)
+    if isinstance(slots, str):
+        return _reply_with_reason(reply, "NO_ANSWER")
+    validated = replace(reply, slots=dict(slots))
     if target is None:
-        return reply
-    if not command.takes_target:
-        return _carry_ids(reply, _turn_degrade(turn))
+        return validated
     if target not in turn.offered:
         return _carry_ids(reply, _turn_degrade(turn))
     candidate_set = _candidate_set_for_ref(turn, target)
@@ -490,7 +487,7 @@ def _validate_turn_command(
                 t_sim=reply.t_sim,
                 refs=tuple(texts),
             )
-    return reply
+    return validated
 
 
 __all__ = [

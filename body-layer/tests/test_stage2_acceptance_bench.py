@@ -25,9 +25,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from shipped_rules import install_rules
 
+from belief.brain_commands import BrainCatalogue
 from belief.brain_reply import validate_turn_final
-from belief.crew_console import BrainTurn
+from belief.contacts import ContactStore
+from belief.crew_console import BrainTurn, CrewConsole
 from belief.escalation import BrainReply
 from belief.tool_api import BRAIN_TOOLS_BY_NAME
 from belief.utterance import PartialParse
@@ -50,7 +53,8 @@ def _real_tool_name(fixture_name: str) -> str:
     return _FIXTURE_TOOL_NAME_TO_REAL.get(fixture_name, fixture_name)
 
 
-#: `belief.tool_api.BRAIN_COMMANDS` exists, so a `command`-kind fixture
+#: The brain catalogue (`belief.brain_commands`, built from the shipped
+#: rules) exists, so a `command`-kind fixture
 #: final does not blanket-degrade to `unable CANNOT_ANSWER` -- this set is
 #: empty (kept as the place a future command-shaped gap would be recorded,
 #: the same role `_EXPECTED_NO_HEADER_REFS_GAP` below plays). See
@@ -193,6 +197,12 @@ def test_stage0_case_tool_names_are_real_brain_tools(case: dict[str, Any]) -> No
         )
 
 
+def _shipped_catalogue() -> BrainCatalogue:
+    console = CrewConsole(store=ContactStore())
+    install_rules(console)
+    return console.brain_catalogue
+
+
 @pytest.mark.parametrize("case", _load_cases(), ids=lambda case: case["id"])
 def test_stage0_expected_final_validates_or_degrades_as_documented(
     case: dict[str, Any],
@@ -205,7 +215,9 @@ def test_stage0_expected_final_validates_or_degrades_as_documented(
     final = case["expected"]["final"]
     reply = _reply_from_expected(case["id"], final)
     turn = _turn_from_case(case)
-    validated = validate_turn_final(reply, turn, case["utterance"])
+    validated = validate_turn_final(
+        reply, turn, case["utterance"], _shipped_catalogue().commands
+    )
 
     if case["id"] in _EXPECTED_COMMAND_DEGRADES:
         assert final["kind"] == "command"

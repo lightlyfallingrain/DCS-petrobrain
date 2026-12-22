@@ -1,24 +1,58 @@
-"""Tests for `tool_loop_prompts.py`'s command-notes block rendered from `belief.tool_api.BRAIN_COMMAND_SPECS`'s
-own wire shape (`{"token", "takes_target", "meaning"}`, module
-independence: this subproject never imports body-layer's `tool_api`, so
-the fixtures below are hand-written to match that shape, the same
-convention `test_ollama_client.py`'s fake server payloads already
-follow) and the header's `recent_contacts` rendering (D4)."""
+"""Tests for `tool_loop_prompts.py`'s command-notes block, rendered from
+body's brain catalogue wire shape (`{"rule", "params", "target",
+"example"}`, `belief.brain_commands.BrainCatalogue.to_wire`; module
+independence: this subproject never imports body-layer, so the fixtures
+below are hand-written to match that shape) and the header's
+`recent_contacts` rendering (D4). DCS World video game add-on."""
 
 from __future__ import annotations
 
 from tool_loop_prompts import build_system_prompt, build_user_message
 
 _NO_TARGET_COMMAND = {
-    "token": "report_all",
-    "takes_target": False,
-    "meaning": "report everything",
+    "rule": "report_all",
+    "params": [],
+    "target": False,
+    "example": "report",
 }
 _TARGET_COMMAND = {
-    "token": "follow",
-    "takes_target": True,
-    "meaning": "watch a resolved target (binoculars up)",
+    "rule": "follow",
+    "params": [
+        {
+            "name": "clock",
+            "type": "int",
+            "required": False,
+            "meaning": "forward clock hour",
+            "choices": [1, 2, 12],
+        }
+    ],
+    "target": True,
+    "example": "follow <filters:follow_filters>",
 }
+_RANGE_COMMAND = {
+    "rule": "scan_waypoint",
+    "params": [
+        {
+            "name": "index",
+            "type": "int",
+            "required": True,
+            "meaning": "a whole number",
+            "min": 0,
+            "max": 9999,
+        }
+    ],
+    "target": False,
+    "example": "scan waypoint <index:quantity> [radius <radius:distance>]",
+}
+
+
+def _family(hour: int) -> dict[str, object]:
+    return {
+        "rule": f"scan_clock_{hour}",
+        "params": [],
+        "target": False,
+        "example": f"scan {hour} o'clock",
+    }
 
 
 def test_no_commands_yet_renders_the_stage2_sentence() -> None:
@@ -31,12 +65,33 @@ def test_no_commands_yet_renders_the_stage2_sentence() -> None:
     assert "report_all" not in prompt
 
 
-def test_command_block_lists_token_target_shape_and_meaning() -> None:
-    prompt = build_system_prompt((), (_NO_TARGET_COMMAND, _TARGET_COMMAND))
-    assert "- report_all -- report everything" in prompt
-    assert '- follow {"target": <ref>} -- watch a resolved target' in prompt
+def test_command_block_lists_rule_params_target_and_example() -> None:
+    prompt = build_system_prompt(
+        (), (_NO_TARGET_COMMAND, _TARGET_COMMAND, _RANGE_COMMAND)
+    )
+    assert '- report_all -- e.g. "report"' in prompt
+    assert (
+        '- follow {"clock": 1|2|12 (forward clock hour), "target": <contact ref>}'
+        ' -- e.g. "follow <filters>"'
+    ) in prompt
+    assert (
+        '- scan_waypoint {"index": 0-9999 required (a whole number)}'
+        ' -- e.g. "scan waypoint <index> [radius <radius>]"'
+    ) in prompt
     # The roster replaces the "no commands yet" sentence, not both present.
     assert "You have no commands yet" not in prompt
+
+
+def test_parameterless_id_family_renders_as_one_line() -> None:
+    prompt = build_system_prompt((), (_family(8), _family(9), _family(10)))
+    assert '- scan_clock_{8|9|10} -- e.g. "scan 8 o\'clock"' in prompt
+    assert "- scan_clock_9 " not in prompt
+
+
+def test_two_member_family_stays_separate() -> None:
+    prompt = build_system_prompt((), (_family(8), _family(9)))
+    assert "- scan_clock_8 -- " in prompt
+    assert "- scan_clock_9 -- " in prompt
 
 
 def test_command_block_names_fixed_command_only_for_anything_else() -> None:

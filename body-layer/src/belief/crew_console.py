@@ -117,6 +117,12 @@ from belief.boresight import (
     PendingBoresightTarget,
     contact_in_boresight_box,
 )
+from belief.brain_commands import (
+    EMPTY_CATALOGUE,
+    BrainCatalogue,
+    BrainParam,
+    build_catalogue,
+)
 from belief.brain_reply import (
     validate_brain_reply,
     validate_tool_call,
@@ -176,6 +182,7 @@ from belief.speech import (
     OutgoingSpeech,
     UrgentCall,
     _contact_report_text,
+    contact_line,
     render_attack_run_off,
     render_cancel_readback,
     render_clear,
@@ -231,7 +238,6 @@ from belief.template_pick import (
 )
 from belief.threat import envelope_for as _envelope_for
 from belief.tool_api import (
-    BRAIN_COMMAND_SPECS,
     BRAIN_TOOL_LIST_CAP,
     BRAIN_TOOL_SPECS,
     ToolObservation,
@@ -716,6 +722,58 @@ _REPORT_BAND_LABELS: dict[str, str] = {
         else f"inside {int(hi_m / 1000)} kilometres"
     )
     for band, (lo_m, hi_m) in _REPORT_BAND_BOUNDS_M.items()
+}
+
+#: Value domains of the slot fields a brain command may fill
+#: (`belief.brain_commands`), taken from the tables that already validate
+#: the same fields on the voice path, so the two cannot disagree.
+_BRAIN_PARAM_FIELDS: dict[str, BrainParam] = {
+    "descriptor": BrainParam(
+        name="descriptor",
+        kind="word",
+        meaning="what kind of contact",
+        choices=(*_FOLLOW_DESCRIPTOR_OP_CLASSES, "group"),
+    ),
+    "clock": BrainParam(
+        name="clock",
+        kind="int",
+        meaning="forward clock hour",
+        choices=tuple(sorted(_CLOCK_REPORT_LABELS)),
+    ),
+    "sector": BrainParam(
+        name="sector",
+        kind="word",
+        meaning="compass direction",
+        choices=tuple(_SECTOR_SCAN_LABELS.values()),
+    ),
+    "relative": BrainParam(
+        name="relative",
+        kind="word",
+        meaning="side relative to the aircraft",
+        choices=RELATIVE_SECTORS,
+    ),
+    "band": BrainParam(
+        name="band",
+        kind="word",
+        meaning="how far",
+        choices=tuple(_REPORT_BAND_BOUNDS_M),
+    ),
+    "range_km": BrainParam(
+        name="range_km", kind="int", meaning="range in kilometres", lo=1, hi=20
+    ),
+    "identification": BrainParam(
+        name="identification",
+        kind="word",
+        meaning="which side the pilot says it is",
+        choices=("friendly", "enemy", "neutral"),
+    ),
+    "direction": BrainParam(
+        name="direction",
+        kind="word",
+        meaning="which neighbouring contact to step to",
+        choices=("left", "right", "near", "far"),
+    ),
+    "count": BrainParam(name="count", kind="int", meaning="how many steps", lo=1, hi=9),
 }
 
 #: At most this many groups are spoken in one report, joined into one
@@ -2259,6 +2317,9 @@ class CrewConsole:
     _ever_enabled_rule_ids: frozenset[str] = field(
         default_factory=frozenset, repr=False
     )
+    #: The rules the brain may run (`belief.brain_commands`), rebuilt by
+    #: `set_enabled_rule_ids` whenever it is given the rule patterns.
+    brain_catalogue: BrainCatalogue = field(default=EMPTY_CATALOGUE, repr=False)
     #: "Fly to mark N"'s own standing, mode-agnostic goal. Written by
     #: `fly_to_mark` (creation) and `body.py`'s per-poll driver
     #: (`drain_mark_flight`, which calls `belief.mark_flight.
@@ -3334,10 +3395,19 @@ class CrewConsole:
                 if speech is not None:
                     return [speech.text]
             return [f"{text}."]
+        # Each option by position and type, as of now (explore
+        # 2026-11-16 answer 2) -- not the text the model was shown.
         candidates = tuple(
-            ReferenceCandidate(id=cid, why=text) for cid, text in survivors
+            ReferenceCandidate(id=cid, why=self._option_words(cid, text, now_sim))
+            for cid, text in survivors
         )
         return [render_disambiguation(candidates).text]
+
+    def _option_words(self, cid: str, fallback: str, now_sim: float) -> str:
+        if not cid.startswith("CONTACT_"):
+            return fallback
+        result = describe_contact(self.store, cid, now_sim, self.enrichment)
+        return fallback if result is None else contact_line(result["facts"])
 
     def _handle_brain_turn_final(
         self, reply: BrainReply, turn: BrainTurn, now_sim: float
@@ -3354,7 +3424,9 @@ class CrewConsole:
         `self._print` itself (its own tail, exactly as any
         voice/confirm-band dispatch does) -- calling it a second time
         here would double-speak every brain command's readback."""
-        reply = validate_turn_final(reply, turn, turn.transcript)
+        reply = validate_turn_final(
+            reply, turn, turn.transcript, self.brain_catalogue.commands
+        )
         if reply.kind == "command":
             return self._handle_brain_command(reply, now_sim)
         mentions: list[Mention] | None = None
@@ -3368,17 +3440,14 @@ class CrewConsole:
         return lines
 
     def _handle_brain_command(self, reply: BrainReply, now_sim: float) -> list[str]:
-        """A validated `command` final dispatches through the single
-        `handle_command` dispatcher -- the exact phrasebook path, so
-        readback/task/marker/cancel semantics are the phrasebook's own, by
-        construction. A `target` is planted directly into
-        `_referent_memory`, not `_pending_mentions` -- `handle_command`
-        resets the latter on entry, and `_resolve_referent_target` (what
-        `slots={"referent": True}` actually triggers) reads the former. The
-        model never fills `descriptor`/`clock` itself: a resolved `target`
-        always arrives as a bare referent, letting whichever handler
-        `token` dispatches to resolve it exactly as "follow it"/"mark that"
-        do on the voice path.
+        """A validated `command` final runs its Lua rule through the single
+        `handle_command` dispatcher, with the slots `validate_turn_final`
+        built from the model's parameters -- the voice path's own
+        readback/task/marker/cancel semantics, by construction. A `target`
+        is planted into `_referent_memory` (`handle_command` resets
+        `_pending_mentions` on entry; the referent resolver reads the
+        former), and the validator has already set `referent`, so the
+        handler resolves it exactly as "follow it"/"mark that" do.
 
         `_pending_brain_turn_id` is set for the one `handle_command` call
         below so a positional readback it defers (`_speak_or_defer`) is
@@ -3386,12 +3455,15 @@ class CrewConsole:
         this turn then drops it (`_drop_positional_replies_for_turns`)."""
         token = reply.token
         assert token is not None  # guaranteed by `_validate_turn_command`
-        slots: dict[str, int | str] | None = None
+        slots: dict[str, int | str] | None = {
+            key: value
+            for key, value in (reply.slots or {}).items()
+            if isinstance(value, (int, str))
+        } or None
         if reply.target is not None:
             self._referent_memory.record(
                 [Mention(kind="contact", id=reply.target, t_sim=now_sim)], now_sim
             )
-            slots = {"referent": True}
         self._pending_brain_turn_id = reply.utterance_id
         try:
             return self.handle_command(token, now_sim, slots=slots)
@@ -3535,7 +3607,10 @@ class CrewConsole:
         self._pending_mentions = None
 
     def set_enabled_rule_ids(
-        self, ids: frozenset[str], categories: Mapping[str, str] | None = None
+        self,
+        ids: frozenset[str],
+        categories: Mapping[str, str] | None = None,
+        patterns: Mapping[str, tuple[str, ...]] | None = None,
     ) -> None:
         """The one writer of `enabled_rule_ids`/`rule_categories` --
         `body.py` calls this instead of assigning either field directly,
@@ -3550,6 +3625,21 @@ class CrewConsole:
         self._ever_enabled_rule_ids |= ids
         if categories is not None:
             self.rule_categories = dict(categories)
+        if patterns is not None:
+            self.brain_catalogue = build_catalogue(
+                (
+                    (
+                        rule_id,
+                        patterns[rule_id],
+                        self.rule_categories.get(rule_id, "always"),
+                    )
+                    for rule_id in sorted(ids)
+                    if rule_id in patterns
+                ),
+                _BRAIN_PARAM_FIELDS,
+            )
+            for rule_id, reason in self.brain_catalogue.skipped:
+                logger.warning("rule %s not offered to the brain: %s", rule_id, reason)
 
     def flight_mode(self) -> Literal["overlay", "axes"] | None:
         """The **one** place that decides which mode is live, read by
@@ -9029,7 +9119,7 @@ class CrewConsole:
             self.enrichment,
             mode="addressed",
             tools=BRAIN_TOOL_SPECS,
-            commands=BRAIN_COMMAND_SPECS,
+            commands=self.brain_catalogue.to_wire(),
             round=0,
             steps=(),
             recent_contacts=header_refs,
@@ -9063,7 +9153,7 @@ class CrewConsole:
             result = describe_contact(self.store, contact_id, now_sim, self.enrichment)
             if result is None:
                 continue
-            refs.append((contact_id, str(result["summary"])))
+            refs.append((contact_id, contact_line(result["facts"])))
         return tuple(refs)
 
     def _post_tool_continuation(self, utterance_id: str, turn: BrainTurn) -> None:
@@ -9096,7 +9186,7 @@ class CrewConsole:
             self.enrichment,
             mode="addressed",
             tools=BRAIN_TOOL_SPECS,
-            commands=BRAIN_COMMAND_SPECS,
+            commands=self.brain_catalogue.to_wire(),
             round=turn.round,
             steps=tuple(
                 {"tool": step.tool, "args": step.args, "observation": step.observation}

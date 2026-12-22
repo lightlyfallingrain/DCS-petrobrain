@@ -211,3 +211,65 @@ def test_system_prompt_is_identical_across_rounds(
         for req in fake_ollama.received
     ]
     assert system_prompts[0] == system_prompts[1]
+
+
+_SCAN_WAYPOINT = {
+    "rule": "scan_waypoint",
+    "params": [
+        {
+            "name": "index",
+            "type": "int",
+            "required": True,
+            "meaning": "a whole number",
+            "min": 0,
+            "max": 9999,
+        }
+    ],
+    "target": False,
+    "example": "scan waypoint <index:quantity>",
+}
+
+
+def _command_payload() -> dict[str, Any]:
+    payload = _payload(transcript="Petrovich, scan along the route to waypoint 3")
+    payload["commands"] = [_SCAN_WAYPOINT]
+    return payload
+
+
+def test_valid_command_final_is_one_round(
+    fake_ollama: _FakeOllamaServer,  # noqa: F811
+) -> None:
+    fake_ollama.chat_message = {
+        "content": 'FINAL command scan_waypoint {"index": 3}',
+        "tool_calls": [],
+    }
+    decider = ToolLoopDecider(
+        model="qwen3:4b-instruct-2507-q4_K_M",
+        ollama_client=OllamaClient(base_url=fake_ollama.base_url),
+    )
+    result = decider.decide(_command_payload())
+    assert result["kind"] == "command"
+    assert result["token"] == "scan_waypoint"
+    assert result["slots"] == {"index": 3}
+    assert len(fake_ollama.received) == 1
+
+
+def test_invalid_command_final_gets_one_correction_round(
+    fake_ollama: _FakeOllamaServer,  # noqa: F811
+) -> None:
+    """D5: the model hears why its command is not valid and replies once
+    more; what comes back goes to body (which re-validates) unchanged."""
+    fake_ollama.chat_message = {
+        "content": 'FINAL command scan_waypoint {"waypoint": 3}',
+        "tool_calls": [],
+    }
+    decider = ToolLoopDecider(
+        model="qwen3:4b-instruct-2507-q4_K_M",
+        ollama_client=OllamaClient(base_url=fake_ollama.base_url),
+    )
+    result = decider.decide(_command_payload())
+    assert len(fake_ollama.received) == 2
+    messages = fake_ollama.received[1]["messages"]
+    assert isinstance(messages, list)
+    assert "no parameter 'waypoint'" in messages[-1]["content"]
+    assert result["kind"] == "command"

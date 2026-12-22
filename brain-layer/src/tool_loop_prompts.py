@@ -8,15 +8,16 @@ fixture dataclasses.
 
 **Byte-stable prefix (R3).** `build_system_prompt` depends only on
 `tools`/`commands`, both fixed for the whole process (`tools` is
-`belief.tool_api.BRAIN_TOOL_SPECS`, `commands` is
-`belief.tool_api.BRAIN_COMMAND_SPECS`) -- so it is computed once by the
-caller and reused across every round of every turn, as the research note
-measured. Only `build_user_message`'s own steps block grows between
+`belief.tool_api.BRAIN_TOOL_SPECS`, `commands` is the brain catalogue,
+`belief.brain_commands.BrainCatalogue.to_wire`, fixed until the rules are
+reloaded) -- so it is byte-stable across every round of every turn, as the
+research note measured. Only `build_user_message`'s own steps block grows between
 rounds."""
 
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 _KIND_TO_JSON_TYPE: dict[str, str] = {
@@ -39,7 +40,7 @@ _KIND_TO_JSON_TYPE: dict[str, str] = {
 _FINAL_GRAMMAR_BLOCK = """When you have what you need, finish with ONE line, exactly one of:
 FINAL answer <form> <json list of refs> [BECAUSE "<words>"]  -- form is one of: our_position (no refs), memory (mark refs), contacts (contact refs, at most 3), nothing_seen (no refs). Add BECAUSE "<words>" only when form is contacts with exactly one ref and more than one candidate fit -- quote the words the pilot said (or a tool told you) that pick this one over the others.
 FINAL ask <json list of refs>                -- two or more candidates fit and nothing the pilot said tells them apart
-FINAL command <token> <json object>          -- dispatch one of the commands listed below, and no other action. The object may hold "target" (a contact ref you already resolved) and, only when that ref came from two or more candidates, "because": "<words>" the same way answer's BECAUSE works. Never put a descriptor, clock or bearing word in this object -- resolve to a ref with a tool first.
+FINAL command <token> <json object>          -- run one of the commands listed below, and no other action. The object holds that command's parameters by name, only the ones listed for it, with allowed values. For a command marked "target", the object may instead hold "target" (a contact ref you already resolved) and, only when that ref came from two or more candidates, "because": "<words>" the same way answer's BECAUSE works; a target replaces descriptor and clock.
 FINAL unable <reason>                        -- reason is one of: NO_PLACE (pilot named a place no tool knows), CANNOT_ANSWER (no tool covers the question), FIXED_COMMAND_ONLY (the pilot wants an action that is not one of the commands listed below)
 
 Rules:
@@ -80,21 +81,70 @@ def tool_to_json_schema(tool: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _render_param(param: dict[str, Any]) -> str:
+    name = str(param.get("name"))
+    choices = param.get("choices")
+    if isinstance(choices, list) and choices:
+        values = "|".join(str(choice) for choice in choices)
+    else:
+        values = f"{param.get('min')}-{param.get('max')}"
+    meaning = param.get("meaning")
+    required = " required" if param.get("required") else ""
+    return f'"{name}": {values}{required}' + (f" ({meaning})" if meaning else "")
+
+
+def _example(command: dict[str, Any]) -> str:
+    """The rule's first speech pattern with `<name:type>` shortened to
+    `<name>` -- a hint at what the command does, never matched."""
+    example = str(command.get("example") or "")
+    return re.sub(r"<(\w+):[^>]+>", r"<\1>", example)
+
+
+def _family_key(command: dict[str, Any]) -> str | None:
+    """Commands with no parameters and no target that share an id prefix
+    (`scan_clock_8`, `scan_clock_9`, ...) render as one line."""
+    if command.get("params") or command.get("target"):
+        return None
+    rule = str(command.get("rule"))
+    head, _, tail = rule.rpartition("_")
+    return head if head and tail else None
+
+
 def _command_block(commands: tuple[dict[str, Any], ...]) -> str:
-    """Command notes derived from the commands' own schemas, so the two
-    cannot drift: `commands` is `belief.tool_api.BRAIN_COMMAND_SPECS`,
-    `{"token", "takes_target", "meaning"}` per entry -- rendered here
-    rather than hand-written, since body is what owns the allowlist."""
+    """Command notes rendered from body's catalogue (`{"rule", "params",
+    "target", "example"}` per entry), so the two cannot drift."""
     if not commands:
         return (
             "\n\nYou have no commands yet -- answer with FINAL answer/ask/unable only."
         )
-    lines = []
+    families: dict[str, list[dict[str, Any]]] = {}
     for command in commands:
-        token = command["token"]
-        meaning = command.get("meaning") or ""
-        shape = f'{token} {{"target": <ref>}}' if command.get("takes_target") else token
-        lines.append(f"- {shape} -- {meaning}" if meaning else f"- {shape}")
+        key = _family_key(command)
+        if key is not None:
+            families.setdefault(key, []).append(command)
+    grouped = {key for key, members in families.items() if len(members) >= 3}
+    lines: list[str] = []
+    done: set[str] = set()
+    for command in commands:
+        key = _family_key(command)
+        if key in grouped:
+            if key in done:
+                continue
+            done.add(key)
+            members = families[key]
+            suffixes = "|".join(str(m["rule"]).rpartition("_")[2] for m in members)
+            lines.append(f'- {key}_{{{suffixes}}} -- e.g. "{_example(members[0])}"')
+            continue
+        params = command.get("params") or []
+        parts = [_render_param(p) for p in params if isinstance(p, dict)]
+        if command.get("target"):
+            parts.append('"target": <contact ref>')
+        shape = (
+            f"{command['rule']} {{{', '.join(parts)}}}"
+            if parts
+            else str(command["rule"])
+        )
+        lines.append(f'- {shape} -- e.g. "{_example(command)}"')
     return (
         "\n\nCommands you may issue as a FINAL command, and no others -- a request for "
         "any other action is FINAL unable FIXED_COMMAND_ONLY:\n" + "\n".join(lines)
