@@ -731,8 +731,8 @@ local fc_captured = {}
 -- take's own trace-gated debug line.
 local fc_capture_source = nil
 -- The seat `fc_captured` was read from ("pilot"/"operator", nil when
--- unknown) -- the seat whose args the write-bias learner reads back
--- (`learn_write_bias`). Not the camera seat: the player can sit in the
+-- unknown) -- the measured-control fallback while neither set reads live
+-- (`active_read_seat`). Not the camera seat: the player can sit in the
 -- operator seat with the operator set reading 0 throughout while the
 -- pilot set carries both the capture and the write.
 local fc_capture_seat = nil
@@ -779,6 +779,14 @@ local fc_last_stowed_pilot_capture = nil
 local fc_last_steady_values = nil
 -- Which seat `fc_last_steady_values` came from.
 local fc_last_steady_seat = nil
+-- This frame's arg-set state, set by `update_live_seat_tracking`:
+-- "pilot"/"operator" (exactly that set reads live), "both" (a cross-fade:
+-- at a seat change or an unpark DCS moves the controls from one set to
+-- the other over ~1.5 s) or "none".
+local fc_live_state = "none"
+-- The measured-control source last named in the debug log while active
+-- (testing aid, `read_measured`).
+local fc_ctl_source_logged = nil
 
 local fc_wobble_parity = false
 local fc_last_frame_t = nil
@@ -865,10 +873,34 @@ local function update_live_seat_tracking()
     if pilot_live and not operator_live then
         fc_last_steady_values = capture_from_seat("pilot")
         fc_last_steady_seat = "pilot"
+        fc_live_state = "pilot"
     elseif operator_live and not pilot_live then
         fc_last_steady_values = capture_from_seat("operator")
         fc_last_steady_seat = "operator"
+        fc_live_state = "operator"
+    elseif pilot_live then
+        fc_live_state = "both"
+    else
+        fc_live_state = "none"
     end
+end
+
+-- The set the measured controls come from while active (BL-B160): the
+-- live set, so a seat change during a take is followed rather than the
+-- take's capture seat being read on after DCS has moved the controls to
+-- the other set; nil during a cross-fade, when neither set alone shows
+-- where the axis is (card 12, 2026-12-14: through two swaps the sum of
+-- both sets tracked the write within 0.015 on average while either set
+-- alone was off by up to 0.4, and the law, building on the faded set,
+-- drove the stick to it); the capture seat when neither reads live.
+local function active_read_seat()
+    if fc_live_state == "pilot" or fc_live_state == "operator" then
+        return fc_live_state
+    end
+    if fc_live_state == "both" then
+        return nil
+    end
+    return fc_capture_seat or "pilot"
 end
 
 -- The voice-take capture rule. **The player's own seat comes first**:
@@ -1580,8 +1612,8 @@ local function read_estimator_raw(t, velocity_source)
     -- args/results); read defensively, expecting an `{x,y,z}` table -- a
     -- wrong guess shows up as a missing signal, never a crash. The RPM
     -- reads carry their validity, so a stand-in value is never a sample.
-    -- The control positions are the seat being flown, in the command
-    -- domain (`SIGN * arg`), comparable with what is written.
+    -- The control positions are the live set (`active_read_seat`), in
+    -- the command domain (`SIGN * arg`), comparable with what is written.
     raw.ang_ok = type(ang) == "table"
     local accel_units = safe_call(LoGetAccelerationUnits)
     if type(accel_units) == "table" then
@@ -1592,13 +1624,41 @@ local function read_estimator_raw(t, velocity_source)
     raw.aoa = safe_call(LoGetAngleOfAttack)
     raw.rotor_rpm_pct, raw.rotor_rpm_valid = read_rotor_rpm_pct()
     raw.engine_rpm_pct, raw.engine_rpm_valid = read_engine_rpm_pct()
-    local ctl_seat = (fc_mode == "active" and fc_capture_seat) or fc_last_steady_seat or "pilot"
+    -- While active the seat follows the live set; during a cross-fade
+    -- the axis is where it was last written (pre-wobble, minus the write
+    -- bias: the same `SIGN * arg` domain), since neither set shows it.
+    local ctl_seat = fc_last_steady_seat or "pilot"
+    if fc_mode == "active" then
+        ctl_seat = active_read_seat()
+    end
     for _, axis in ipairs({ "pitch", "roll", "collective", "pedals" }) do
-        local arg = read_axis(ctl_seat, axis)
-        if law_is_finite(arg) then
-            raw["ctl_" .. axis] = SIGN[axis] * arg
+        if ctl_seat ~= nil then
+            local arg = read_axis(ctl_seat, axis)
+            if law_is_finite(arg) then
+                raw["ctl_" .. axis] = SIGN[axis] * arg
+            end
+        else
+            local written = fc_last_command and fc_last_command[axis]
+            if law_is_finite(written) then
+                raw["ctl_" .. axis] = written - (fc_write_bias[axis] or 0.0)
+            end
         end
     end
+    -- Testing aid: one line whenever the measured-control source changes
+    -- during a take (live set, or "fade"). Same flag as the flight trace.
+    local ctl_source = nil
+    if fc_mode == "active" then
+        ctl_source = ctl_seat or "fade"
+        if FLIGHT_TRACE_ENABLED and ctl_source ~= fc_ctl_source_logged then
+            debug_log(string.format(
+                "flight measured controls from %s capture_seat=%s ctl p=%s r=%s c=%s y=%s args %s",
+                ctl_source, tostring(fc_capture_seat),
+                tostring(raw.ctl_pitch), tostring(raw.ctl_roll),
+                tostring(raw.ctl_collective), tostring(raw.ctl_pedals),
+                trace_axis_args()))
+        end
+    end
+    fc_ctl_source_logged = ctl_source
 
     -- Logged only, trace-gated: nothing reads these but the trace.
     if FLIGHT_TRACE_ENABLED then
@@ -2233,11 +2293,11 @@ end
 -- One learning step of the write bias for `axis` (`fc_write_bias`'s own
 -- comment). Observes `written - p_meas`, where `written` is last frame's
 -- pre-wobble command (`fc_last_command`) and `p_meas = SIGN * arg` is
--- where the axis actually is, in the command domain, on the captured
--- seat. Learns only once the written value has stayed within
--- `write_bias_settle_band` for `write_bias_settle_s` (longer than the
--- pedal's own ~0.25 s lag), so a moving command's lag is never mistaken
--- for an offset; never at a saturated write or arg, where the offset
+-- where the axis actually is, in the command domain, on the live set
+-- (`active_read_seat`; never during a cross-fade). Learns only once the
+-- written value has stayed within `write_bias_settle_band` for
+-- `write_bias_settle_s` (longer than the pedal's own ~0.25 s lag), so a
+-- moving command's lag is never mistaken for an offset; never at a saturated write or arg, where the offset
 -- relation cannot show. Slow (`write_bias_tau_s`, seconds) and bounded
 -- (`write_bias_bound`).
 local function learn_write_bias(axis, b, t, dt, profile)
@@ -2253,7 +2313,11 @@ local function learn_write_bias(axis, b, t, dt, profile)
     if (t - anchor.t) < profile.write_bias_settle_s or math.abs(written) >= 0.999 then
         return b
     end
-    local arg = read_axis(fc_capture_seat or "pilot", axis)
+    local seat = active_read_seat()
+    if seat == nil then
+        return b
+    end
+    local arg = read_axis(seat, axis)
     if type(arg) ~= "number" or arg ~= arg or math.abs(arg) >= 0.999 then
         return b
     end
@@ -2358,7 +2422,8 @@ local function command_for(law_out, t, dt, learn)
             if learn and dt ~= nil and dt > 0.0 then
                 local claimed_by_ceiling = false
                 if axis == "pedals" then
-                    local arg = read_axis(fc_capture_seat or "pilot", "pedals")
+                    local seat = active_read_seat()
+                    local arg = seat and read_axis(seat, "pedals")
                     if type(arg) == "number" and arg == arg and math.abs(arg) < 0.999 then
                         local p_meas = SIGN.pedals * arg
                         if pedal_ceiling_gate(p_meas, command.pedals, t, profile) then
@@ -3164,6 +3229,8 @@ local function on_stop()
     fc_last_stowed_pilot_capture = nil
     fc_last_steady_values = nil
     fc_last_steady_seat = nil
+    fc_live_state = "none"
+    fc_ctl_source_logged = nil
     -- The learnt write bias lives for the mission (kept across takes);
     -- a stop/restart -- or a body-layer `reset(epoch)`, which reuses
     -- this -- starts again from `write_bias_seed`.

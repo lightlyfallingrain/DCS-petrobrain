@@ -2963,3 +2963,84 @@ def test_file_parses_without_a_lua_interpreter_too() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+#: Turns the flight-trace flag on and prints the measured-control source
+#: line instead of logging it (BL-B160).
+_MEASURED_SOURCE_PATCHES = {
+    "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
+        "local FLIGHT_TRACE_ENABLED = true"
+    ),
+    '            debug_log(string.format(\n                "flight measured controls': (
+        '            print(string.format(\n                "flight measured controls'
+    ),
+}
+
+
+class TestSeatChangeDuringTake:
+    """BL-B160 (card 12, 2026-12-14): at a seat change DCS cross-fades the
+    controls from one arg set to the other over ~1.5 s. While active the
+    measured controls follow the live set; during the fade they are the
+    last written command (minus the write bias), and the bias learner
+    pauses."""
+
+    def test_measured_controls_follow_the_live_set_through_a_swap(self) -> None:
+        driver = """
+lfs = { writedir = function() return "/nonexistent-petrobrain-test/" end }
+pilot_args.pitch = 0.3
+pilot_args.collective = 0.3
+ap_seat = "operator"
+ap_parked = false
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.0)
+for i = 1, 30 do flight_control.run_flight_control(i / 60.0) end
+-- Fade: both sets live, the pilot set already near zero.
+pilot_args.pitch, pilot_args.collective = 0.02, 0.02
+operator_args.pitch, operator_args.collective = 0.28, 0.28
+print(string.format("written %.6f", written[2001]))
+for i = 31, 60 do flight_control.run_flight_control(i / 60.0) end
+-- Fade over: only the operator set reads live.
+pilot_args.pitch, pilot_args.collective = 0.0, 0.0
+operator_args.pitch, operator_args.collective = 0.3, 0.3
+for i = 61, 90 do flight_control.run_flight_control(i / 60.0) end
+"""
+        lines = _run(driver, patches=_MEASURED_SOURCE_PATCHES)
+        sources = [
+            line for line in lines if line.startswith("flight measured controls")
+        ]
+        assert [line.split()[4] for line in sources] == ["pilot", "fade", "operator"], (
+            sources
+        )
+        written_before_fade = float(
+            next(line for line in lines if line.startswith("written")).split()[1]
+        )
+        fade_pitch = float(re.search(r"ctl p=(\S+)", sources[1]).group(1))
+        # The last written pitch (pre-wobble, no bias on pitch), not either
+        # faded set (0.02 / 0.28). One frame of law movement and the
+        # +-0.001 wobble apart.
+        assert abs(fade_pitch - written_before_fade) < 0.01, (
+            fade_pitch,
+            written_before_fade,
+        )
+        operator_pitch = float(re.search(r"ctl p=(\S+)", sources[2]).group(1))
+        assert abs(operator_pitch - 0.3) < 1e-9, operator_pitch
+
+    def test_a_cross_fade_does_not_move_the_write_bias(self) -> None:
+        driver = (
+            _PEDAL_PLANT
+            + """
+pilot_args.pedals = 0.15
+flight_control.request_take(1, 0.0)
+local t = fly(0.0, 3.0, 60.0, 0.15, 3.0)
+local before = flight_control.debug_get_write_bias_pedals()
+-- A 5 s fade with the pilot set stuck near zero: read alone, it would
+-- look like a pedal far from the write.
+pilot_args.pedals = 0.02
+operator_args.pedals = -0.3
+for i = 1, 300 do flight_control.run_flight_control(t + i / 60.0) end
+print(string.format("%.9f", before))
+print(string.format("%.9f", flight_control.debug_get_write_bias_pedals()))
+"""
+        )
+        before, after = (float(x) for x in _run(driver))
+        assert abs(after - before) < 1e-9, (before, after)
