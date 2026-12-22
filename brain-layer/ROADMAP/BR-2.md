@@ -134,6 +134,11 @@
   it uses the lua rules"* — BR-2 resumes after `[[BL-17]]` (incl. `[[BL-B160]]`), and its command
   allowlist targets Lua rule ids.
 
+  **Re-planned 2026-12-22 (`feature/br2-lua-free-text`, `/non-agentic-workflow`):**
+  `plans/brain-tool-calls/plan.md`. Stage 1 brain commands = Lua rule id + typed params (user: not
+  template wording); Stage 2 free-text `say` with code-rendered refs; Stage 3 route-leg scan from
+  existing rules. Old Stages 4 and 6 dropped.
+
   **Inspect-and-adapt.** This batch does not change what the next milestone should be — Stage 4
   was always the next planned increment and is unaffected — but it does invalidate one downstream
   assumption: `plans/inbound-speech/plan.md`'s implicit "heard clearly, no match → brain" route is
