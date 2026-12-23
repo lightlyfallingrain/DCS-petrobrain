@@ -118,6 +118,10 @@ class EffectorTrigger(Enum):
     #: goal ended without a command; the rule reads why with
     #: `param.hover_end()`.
     HOVER_STOP = "hover-stop"
+    #: Fired from `body.py` on `ped_notice_edge`: a move up already
+    #: running cannot climb on the right pedal left -- once per
+    #: accepted "move up", the move itself keeps running.
+    HOVER_PED_NOTICE = "hover-ped-notice"
     #: `[[BL-B67]]`. Fired from `body.py` on the ATGM run's own
     #: InFlight -> Resetting transition (the tracked missile's own
     #: flight ending, confirmed or backstop) -- the code cannot tell hit
@@ -280,10 +284,19 @@ TRIGGER_INFO: Final[Mapping[EffectorTrigger, TriggerInfo]] = {
     ),
     EffectorTrigger.HOVER_STOP: TriggerInfo(
         description=(
-            "A mode-1 hover goal (a slide, a move up or down, or hold) ends "
-            "without a new command: a move down reaching its stop height, "
-            "the speed-up for control, or a park, unpark or handover. "
-            "param.hover_end() names which (floor, pedal or mode)."
+            "A mode-1 move up or down ends: a move down reaching its stop "
+            "height, the stop word itself, a resulting speed goal above "
+            "the hover boundary, the speed-up for control, or a park, "
+            "unpark or handover. param.hover_end() names which (floor, "
+            "hold, speed, pedal or mode)."
+        ),
+        cardinality="every_time",
+    ),
+    EffectorTrigger.HOVER_PED_NOTICE: TriggerInfo(
+        description=(
+            "A move up already running cannot climb on the right pedal "
+            "left -- once per accepted move up, the move itself keeps "
+            "running."
         ),
         cardinality="every_time",
     ),

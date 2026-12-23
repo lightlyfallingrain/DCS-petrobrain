@@ -14,6 +14,8 @@ from pathlib import Path
 
 import test_flight_control_lua as module
 
+from schema.flight_control import FlightControlState
+
 _PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petrobrain"
 _PROFILE_LUA = _PETROBRAIN_DIR / "flight_profile.lua"
 _LAW_LUA = _PETROBRAIN_DIR / "flight_law_one.lua"
@@ -511,3 +513,32 @@ def test_a_move_up_or_down_carries_its_height_plan_into_the_desired_state() -> N
     assert steps[5][1] == "floor"
     assert next(line for line in lines if line.startswith("ENDS ")) == "ENDS 1"
     assert all(line == "SEEN_END nil" for line in lines if line.startswith("SEEN_END"))
+
+
+_PEDAL_NOTICE = """
+report("R0", 0.0)
+ias_mps = 200.0 / 3.6
+flight_control.run_flight_control(0.0)
+flight_control.request_take(1, 0.0)
+for i = 1, 30 do flight_control.run_flight_control(i * 0.05) end
+report("R1", 1.5)
+flight_law_one.update = function(state, dt, measured, limits, profile)
+    return { fake = true, steps = state.steps + 1, ped_margin_blocked = true, ped_notice_n = 1 }
+end
+for i = 31, 32 do flight_control.run_flight_control(i * 0.05) end
+report("R2", 1.6)
+"""
+
+
+def test_the_no_right_pedal_readings_reach_the_api() -> None:
+    """From the law through the wire line to what `GET /flight_control/latest` answers. The count
+    is 0, not null, from a take on: body-layer takes a change from null as no edge, so the first
+    "Unable, no right pedal." of a take would be lost."""
+    reports = _reports(_PEDAL_NOTICE)
+    readings = []
+    for tag in ("R0", "R1", "R2"):
+        api = FlightControlState.from_json_line(
+            reports[tag][3], received_wall_clock_s=0.0
+        ).to_api_dict()
+        readings.append((api["fc_ped_margin_blocked"], api["fc_ped_notice_n"]))
+    assert readings == [(None, None), (None, 0), (True, 1)]

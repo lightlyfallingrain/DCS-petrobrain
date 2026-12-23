@@ -1,21 +1,23 @@
 # WB-1 — Wingman control recon: what DCS lets a script command an AI wingman to do
 
-- [~] **WB-1 — Find out how a script can set an AI wingman's speed, heading and altitude while it
+- [x] **WB-1 — Find out how a script can set an AI wingman's speed, heading and altitude while it
   flies, and how it can make the wingman engage one given unit, with a given weapon if possible.
   Reconnaissance only: findings to `wingbrain/research/`, probes allowed, no pipeline code.**
-  #status/in-progress **2026-12-18 (`[[X-T33]]`): parallel track on Windows, when the user picks it.** Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Prerequisites". An
+  #status/done Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Prerequisites". An
   investigator task.
 
-  **2026-12-18: flight half researched, waiting on a probe flight; attack half not started.**
-  Findings: `wingbrain/research/2026-12-18-wingman-flight-control.md`. `Controller:setSpeed` and
-  `setAltitude` are documented (DCS 2.7.11+). No script call sets heading directly: heading needs a
-  task, either a `Mission` steering waypoint or an `Orbit`. `setTask` wipes the route and
-  `pushTask` does not. A wingman cannot be split out of the player's group at runtime. **Unsettled:**
-  whether any of this works on an AI wingman *inside the player's own group*, because every source
-  describes AI-only flights. The drafted probe
-  (`wingbrain/research/probes/petrobrain-wingman-flight-control-probe-hook.lua`, about 4 minutes
-  with one AI wingman) settles that; fly it together with the never-run
-  `aircraft-layer/dcs-export/petrobrain-api-surface-probe-hook.lua`.
+  **Both halves answered by four probe flights on 2026-12-22.** Flight findings:
+  `wingbrain/research/2026-12-18-wingman-flight-control.md`. On a wingman in the player's own
+  group, a one-point `Mission` waypoint sets heading, speed and altitude, and it rejoins by itself
+  after arrival. `Orbit` with `speed=0` holds it in a near hover until `resetTask` sends it back.
+  Moving the waypoint ahead of it steers it continuously, as the concept sketches, and
+  `resetTask` cancels that partway. `setSpeed`, `setAltitude` and `popTask` did not do the job.
+  The user noticed no F10 route change.
+
+  Attack findings: `wingbrain/research/2026-12-19-wingman-attack-control.md`. `AttackUnit` on the
+  wingman's unit controller attacks one unit chosen by id with the ordered weapon: ATGM and cannon
+  killed it, rockets were fired but missed. An order without a weapon type, or with a weapon it does
+  not carry, is dropped. It rejoins by itself once the target is dead, and `resetTask` cancels.
 
   **Moved here from `[[X-B41]]` on 2026-11-19**, when wingbrain got its own roadmap. X-B41 asked
   the same question in general terms (*"investigation into how and what we can command DCS AI

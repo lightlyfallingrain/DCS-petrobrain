@@ -1561,17 +1561,31 @@ def _param_hover(ctx: ActionContext) -> str | None:
 
 
 def _param_hover_end(ctx: ActionContext) -> str | None:
-    """`param.hover_end()`: why the last hover goal ended without a
-    command -- `"floor"` (a move down reached its stop), `"pedal"` (the
-    speed-up for control), `"mode"` (park, unpark or a handover) -- or
-    `nil` if none has. Read in the `hover-stop` trigger."""
+    """`param.hover_end()`: why the last hover goal ended -- `"floor"`
+    (a move down reached its stop), `"hold"` (the stop word itself),
+    `"speed"` (a resulting speed goal above the hover boundary),
+    `"pedal"` (the speed-up for control), `"mode"` (park, unpark or a
+    handover) -- or `nil` if none has. Read in the `hover-stop` trigger
+    (`"hold"`/`"speed"` are commanded ends already said by their own
+    command; the trigger only speaks `"floor"`/`"mode"`). Cannot climb
+    on the right pedal left does not end the move; see `hover-ped-
+    notice` and `pedal_margin_blocked()`."""
     return ctx.console.flight_authority_state.hover_end
+
+
+def _param_pedal_margin_blocked(ctx: ActionContext) -> bool:
+    """`param.pedal_margin_blocked()`: whether the right pedal has been
+    pinned at or under its margin for a moment while he is not climbing
+    -- Lua's own `fc_ped_margin_blocked`. Read before sending "move up"
+    at all; a slow pedal-limited climb never reads blocked.
+    `False` before the first reading: no refusal without evidence."""
+    return ctx.console.flight_control_state.ped_margin_blocked is True
 
 
 #: `param.<name>()` -- read-only state a rule branches on (the start of
 #: `[[BL-B94]]`'s catalogue). Petrovich's belief only, never DCS truth he could not
 #: have perceived.
-PARAMS: dict[str, Callable[[ActionContext], str | int | None]] = {
+PARAMS: dict[str, Callable[[ActionContext], str | int | bool | None]] = {
     "flying": _param_flying,
     "flight_mode": _param_flight_mode,
     "player_seat": _param_player_seat,
@@ -1579,6 +1593,7 @@ PARAMS: dict[str, Callable[[ActionContext], str | int | None]] = {
     "ground_speed_kmh": _param_ground_speed_kmh,
     "hover": _param_hover,
     "hover_end": _param_hover_end,
+    "pedal_margin_blocked": _param_pedal_margin_blocked,
 }
 
 #: namespace name -> the actions it exposes. `engine.py` builds one Lua

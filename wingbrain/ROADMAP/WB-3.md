@@ -3,7 +3,7 @@
 - [ ] **WB-3 — A wingbrain can make its wingman fly a heading, altitude and speed, or fly to a
   point and then hold there or go on to the next waypoint. DCS AI keeps flying formation until
   told otherwise.** #status/open Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Flight
-  control". Needs `[[WB-1]]`'s flight half and `[[WB-2]]`.
+  control". Needs `[[WB-2]]`. Mechanism: `[[WB-1]]`.
 
   > *"Default behaviour for DCS AI wingmen is they fly formation with flight lead (player). Keep
   > that initially. Only control flight patameters when necessary. At some later stage, if ever, we

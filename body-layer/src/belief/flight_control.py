@@ -351,6 +351,17 @@ class FlightControlState:
     #: authority.decide_pedal_binding_speech` watches this field's own
     #: rising edge for the "Unable to maintain hover." line.
     pedal_binding: bool | None = None
+    #: Mirrors `Export.lua`'s `fc_ped_margin_blocked`: whether the right
+    #: pedal has been pinned at or under its margin for a moment
+    #: while he is not climbing. `rules.actions._param_pedal_margin_blocked`
+    #: reads this for the rule's own synchronous refusal of "move up".
+    ped_margin_blocked: bool | None = None
+    #: Mirrors `Export.lua`'s `fc_ped_notice_n`: how many times a move
+    #: up already running has been told it cannot climb on the right
+    #: pedal left -- once per accepted "move up", not once per frame it
+    #: stays stuck. `belief.flight_authority.ped_notice_edge` watches
+    #: this count move.
+    ped_notice_n: int | None = None
 
 
 def _as_optional_float(value: object) -> float | None:
@@ -436,6 +447,8 @@ def advance_flight_control_state(
         slip_ball_lo_api=_as_optional_float(sample.get("fc_slip_ball_lo_api")),
         lua_reset_epoch=_as_optional_int(sample.get("fc_reset_epoch")),
         pedal_binding=_as_optional_bool(sample.get("fc_pedal_binding")),
+        ped_margin_blocked=_as_optional_bool(sample.get("fc_ped_margin_blocked")),
+        ped_notice_n=_as_optional_int(sample.get("fc_ped_notice_n")),
     )
 
 

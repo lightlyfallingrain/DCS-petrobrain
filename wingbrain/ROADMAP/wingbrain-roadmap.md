@@ -2,7 +2,6 @@
 
 ## Open / in progress
 
-- [[WB-1]] — Wingman control recon: what DCS lets a script command an AI wingman to do (in progress)
 - [[WB-4]] — Player commands, stage 1: speed, heading, altitude over the radio PTT
 - [[WB-5]] — Shared belief: wingbrains use Petrovich's belief
 - [[WB-7]] — Player commands, stage 2: set target and engage
@@ -22,4 +21,4 @@
 
 ## Closed IDs
 
-None.
+- [[WB-1]] — Wingman control recon: what DCS lets a script command an AI wingman to do
