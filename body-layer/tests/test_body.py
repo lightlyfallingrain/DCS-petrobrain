@@ -3911,6 +3911,40 @@ def test_run_once_copilot_seat_default_sight_unaffected(
     assert runner.optic is SIGHT_WIDE_OPTIC
 
 
+def test_run_once_aircraft_without_9k113_caps_sight_to_binoculars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BL-18: an aircraft without the 9K113 gets no sight-tier optic in
+    detection, even in the copilot seat with a ready head -- binoculars
+    remain the cap, never naked eye alone. The type comes through the real
+    latch (`run_once` -> `latch_aircraft`); "UH-1H" has no config."""
+    import body as body_module
+    from belief.optic_policy import OpticDecision, OpticState
+    from perception.optics import BINOCULAR_OPTIC
+
+    telemetry = _console_telemetry_dict()
+    telemetry["altitude_agl_m"] = 500.0  # airborne
+    telemetry["aircraft_type"] = "UH-1H"
+    aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
+    runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
+    runner.guidance_unit_state = GuidanceUnitState(
+        observ_observed=True, align_observed=True
+    )
+
+    def fake_decide_optic(
+        state: OpticState, **_kwargs: object
+    ) -> tuple[OpticState, OpticDecision]:
+        return state, OpticDecision(optic=SIGHT_WIDE_OPTIC)
+
+    monkeypatch.setattr(body_module, "decide_optic", fake_decide_optic)
+
+    runner.run_once(flying=False, seat="copilot")
+
+    assert runner.aircraft_config is not None
+    assert runner.aircraft_config.type_name == "UH-1H"
+    assert runner.optic is BINOCULAR_OPTIC
+
+
 def test_run_once_resets_the_believed_sight_aim_to_boresight_on_observed_observ_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
