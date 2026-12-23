@@ -108,7 +108,13 @@ from perception.light_level import (
     sun_elevation_deg,
 )
 from perception.naked_eye_source import NakedEyePerceptionSource
-from perception.optics import SIGHT_NARROW_OPTIC, SIGHT_WIDE_OPTIC
+from perception.optics import (
+    BINOCULAR_OPTIC,
+    SIGHT_NARROW_OPTIC,
+    SIGHT_WIDE_OPTIC,
+    UNAIDED_OPTIC,
+    Optic,
+)
 from perception.source import (
     DerivedWorldPosition,
     Observation,
@@ -10506,3 +10512,54 @@ def test_dispatch_transcripts_handles_a_pushed_command() -> None:
         now_sim=0.0,
     )
     assert console.commands_handled == before + 1
+
+
+class TestSightLockEyeSeen:
+    """`body._sight_lock_eye_seen` (`[[BL-B181]]`): the locked contact was
+    admitted on the previous poll through the naked eye or binoculars --
+    the cue that hands the ATGM run's look back to the 9K113."""
+
+    def _store_with_one_contact(self) -> tuple[ContactStore, str, float]:
+        ownship = OwnshipState.from_telemetry_dict(_telemetry_dict())
+        store = ContactStore()
+        store.ingest([_make_observation(ownship)], now_sim=ownship.t_sim)
+        (contact,) = store.contacts
+        return store, contact.id, contact.last_seen_sim
+
+    @pytest.mark.parametrize("optic", [UNAIDED_OPTIC, BINOCULAR_OPTIC])
+    def test_true_when_the_eyes_saw_the_locked_contact_last_poll(
+        self, optic: Optic
+    ) -> None:
+        store, contact_id, seen_sim = self._store_with_one_contact()
+        state = AtgmRunState(contact_id=contact_id)
+        assert body_module._sight_lock_eye_seen(store, state, optic, seen_sim) is True
+
+    def test_false_when_the_sight_saw_it(self) -> None:
+        store, contact_id, seen_sim = self._store_with_one_contact()
+        state = AtgmRunState(contact_id=contact_id)
+        assert (
+            body_module._sight_lock_eye_seen(store, state, SIGHT_WIDE_OPTIC, seen_sim)
+            is False
+        )
+
+    def test_false_when_the_look_is_older_than_the_last_poll(self) -> None:
+        store, contact_id, seen_sim = self._store_with_one_contact()
+        state = AtgmRunState(contact_id=contact_id)
+        assert (
+            body_module._sight_lock_eye_seen(
+                store, state, BINOCULAR_OPTIC, seen_sim + 1.0
+            )
+            is False
+        )
+
+    def test_false_without_a_run_or_for_another_contact(self) -> None:
+        store, _contact_id, seen_sim = self._store_with_one_contact()
+        assert (
+            body_module._sight_lock_eye_seen(store, None, BINOCULAR_OPTIC, seen_sim)
+            is False
+        )
+        other = AtgmRunState(contact_id="CONTACT_OTHER")
+        assert (
+            body_module._sight_lock_eye_seen(store, other, BINOCULAR_OPTIC, seen_sim)
+            is False
+        )

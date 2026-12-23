@@ -464,6 +464,11 @@ SIGHT_LOCK_SEARCH_STEP_OVERLAP_FRACTION = 0.3
 # source: belief/optic_policy.py:SIGHT_LOCK_SEARCH_STEP_S
 SIGHT_LOCK_SEARCH_STEP_S = 1.5
 
+# How long the locked bearing-line search may run without the sight resolving the target before Petrovich goes back to his eyes or binoculars to find it again; keep it above one full narrow-sight sweep of the band (7 steps x `SIGHT_LOCK_SEARCH_STEP_S`) so a sweep is never abandoned before it has covered the band once.
+# status: judgement | range: 5.0 .. 60.0
+# source: belief/optic_policy.py:SIGHT_LOCK_SEARCH_TIMEOUT_S
+SIGHT_LOCK_SEARCH_TIMEOUT_S = 12.0
+
 # The sight's own dwell ceiling, mirroring `MAX_LOOK_S`'s role but much longer, and also the *scheduled* break trigger: dwelling at the sight this long, regardless of whether something is still worth looking at, forces a brief naked-eye glance away (`SIGHT_GLANCE_AWAY_S`) before resuming.
 # status: judgement | range: 5.0 .. 120.0
 # source: belief/optic_policy.py:SIGHT_MAX_DWELL_S

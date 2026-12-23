@@ -925,6 +925,15 @@ class OpticState:
     #: than wherever an uninterrupted cycle would have reached.
     sight_lock_search_since_sim: float | None = None
 
+    #: The optic the locked ATGM run hands the look to while the 9K113
+    #: cannot serve it (`[[BL-B181]]`): head not free, the believed target
+    #: outside the gimbal, or the bearing-line search timed out --
+    #: `UNAIDED_OPTIC` or `BINOCULAR_OPTIC`, whichever is the least capable
+    #: that resolves the target. `None` while the sight serves the lock.
+    #: `decide` applies it *after* `_apply_guidance`, whose standing sight
+    #: grant would otherwise put the sight straight back.
+    sight_lock_eyes_optic: Optic | None = None
+
     #: A `look <o'clock>`/`look <compass>` currently active, or `None`.
     #: Checked by `_decide_sighting`'s idle branch *before* the ordinary
     #: `sight_search_leg` cycle -- while set, the bounded wedge/band is
@@ -2590,6 +2599,22 @@ SIGHT_LOCK_SEARCH_STEP_S: Final[float] = tuning.real(
     status="judgement",
 )
 
+#: How long the locked bearing-line search may run without the sight
+#: resolving the target before Petrovich goes back to his eyes or
+#: binoculars to find it again; keep it above one full narrow-sight sweep
+#: of the band (7 steps x `SIGHT_LOCK_SEARCH_STEP_S`) so a sweep is never
+#: abandoned before it has covered the band once. `[[BL-B181]]`, user:
+#: *"keep using sight until a timeout, then back to eyes/bino"*. Longer
+#: leaves the sight searching blind while the eyes might already see the
+#: target.
+SIGHT_LOCK_SEARCH_TIMEOUT_S: Final[float] = tuning.real(
+    "belief.optic_policy.SIGHT_LOCK_SEARCH_TIMEOUT_S",
+    12.0,
+    lo=5.0,
+    hi=60.0,
+    status="judgement",
+)
+
 
 def _bearing_line_search_offsets(
     step_deg: float, band_half_width_deg: float
@@ -2630,6 +2655,8 @@ def _decide_sighting_locked(
     contact_id: str,
     *,
     sight_lock_seen: bool = False,
+    head_free: bool = True,
+    eye_seen: bool = False,
     sun_elevation_deg: float | None = None,
 ) -> tuple[OpticState, OpticDecision]:
     """`sight_lock_contact_id`'s own branch of `_decide_sighting`
@@ -2667,6 +2694,20 @@ def _decide_sighting_locked(
     on a violent manoeuvre -- the lock is a tracking preference, not a
     gyro-safety override.
 
+    **Eyes when the sight cannot serve the lock** (`[[BL-B181]]`): the
+    head is not free (`head_free` -- OBSERV off or gyros still aligning),
+    the believed direction lies outside the 9K113's field of regard, or
+    the search above has run `SIGHT_LOCK_SEARCH_TIMEOUT_S` without the
+    sight resolving the target. The look then goes to the least capable of
+    the naked eye and binoculars that resolves the target, aimed at the
+    believed target, and `sight_lock_eyes_optic` carries that optic past
+    `_apply_guidance`. One optic at a time: the sight is not in use
+    meanwhile. `eye_seen` (the eyes or binoculars admitted the contact on
+    the previous poll) restarts the search clock, so the sight comes back
+    at sweep step 0 -- pointed by `belief.sight_head`'s `"cue"` aim at the
+    angles the eyes just saw. The clock does not run while the head is not
+    free or the target is outside the gimbal.
+
     `sun_elevation_deg` (default `None`, a true no-op) is forwarded
     unresolved to the `sight_look_optic` call below, which resolves it
     itself."""
@@ -2680,13 +2721,52 @@ def _decide_sighting_locked(
             look_elevation_deg=state.look_elevation_deg,
         )
 
-    look_optic = sight_look_optic(found, sun_elevation_deg=sun_elevation_deg)
     look_started_sim = (
         state.look_started_sim
         if state.look_contact_id == contact_id and state.look_started_sim is not None
         else now_sim
     )
 
+    sight_can_reach = head_free and within_field_of_regard(
+        SIGHT_WIDE_OPTIC, found.azimuth_deg, found.elevation_deg
+    )
+    search_since_sim: float | None = None
+    if sight_can_reach and not sight_lock_seen:
+        search_since_sim = (
+            state.sight_lock_search_since_sim
+            if state.look_contact_id == contact_id
+            and state.sight_lock_search_since_sim is not None
+            and not eye_seen
+            else now_sim
+        )
+    if not sight_can_reach or (
+        search_since_sim is not None
+        and now_sim - search_since_sim >= SIGHT_LOCK_SEARCH_TIMEOUT_S
+    ):
+        eyes_optic = least_capable_sufficient_optic(
+            found.range_m,
+            found.object_type,
+            floor=UNAIDED_OPTIC,
+            ceiling=BINOCULAR_OPTIC,
+            sun_elevation_deg=sun_elevation_deg,
+        )
+        new_state = replace(
+            state,
+            look_azimuth_deg=found.azimuth_deg,
+            look_elevation_deg=found.elevation_deg,
+            look_contact_id=contact_id,
+            look_optic=eyes_optic,
+            look_started_sim=look_started_sim,
+            sight_lock_search_since_sim=search_since_sim,
+            sight_lock_eyes_optic=eyes_optic,
+        )
+        return new_state, OpticDecision(
+            optic=eyes_optic,
+            look_azimuth_deg=found.azimuth_deg,
+            look_elevation_deg=found.elevation_deg,
+        )
+
+    look_optic = sight_look_optic(found, sun_elevation_deg=sun_elevation_deg)
     if sight_lock_seen:
         new_state = replace(
             state,
@@ -2696,6 +2776,7 @@ def _decide_sighting_locked(
             look_optic=look_optic,
             look_started_sim=look_started_sim,
             sight_lock_search_since_sim=None,
+            sight_lock_eyes_optic=None,
         )
         return new_state, OpticDecision(
             optic=look_optic,
@@ -2706,12 +2787,7 @@ def _decide_sighting_locked(
     fov_full_width_deg = (look_optic.fov_half_angle_deg or 0.0) * 2.0
     step_deg = fov_full_width_deg * (1.0 - SIGHT_LOCK_SEARCH_STEP_OVERLAP_FRACTION)
     offsets = _bearing_line_search_offsets(step_deg, SIGHT_LOCK_SEARCH_BAND_HALF_DEG)
-    search_since_sim = (
-        state.sight_lock_search_since_sim
-        if state.look_contact_id == contact_id
-        and state.sight_lock_search_since_sim is not None
-        else now_sim
-    )
+    assert search_since_sim is not None  # set above: sight reaches, not seen
     index = int((now_sim - search_since_sim) // SIGHT_LOCK_SEARCH_STEP_S) % len(offsets)
     elevation = found.elevation_deg + offsets[index]
     new_state = replace(
@@ -2723,6 +2799,7 @@ def _decide_sighting_locked(
         look_started_sim=look_started_sim,
         sight_lock_search_since_sim=search_since_sim,
         search_step_index=index,
+        sight_lock_eyes_optic=None,
     )
     return new_state, OpticDecision(
         optic=look_optic,
@@ -2743,6 +2820,8 @@ def _decide_sighting(
     sight_point_search: Sequence[tuple[float, float]] = (),
     sight_lock_contact_id: str | None = None,
     sight_lock_seen: bool = False,
+    sight_lock_head_free: bool = True,
+    sight_lock_eye_seen: bool = False,
     sun_elevation_deg: float | None = None,
 ) -> tuple[OpticState, OpticDecision]:
     """`SIGHTING`'s own body. Only ever called from `decide` while
@@ -2808,6 +2887,8 @@ def _decide_sighting(
             targets,
             sight_lock_contact_id,
             sight_lock_seen=sight_lock_seen,
+            head_free=sight_lock_head_free,
+            eye_seen=sight_lock_eye_seen,
             sun_elevation_deg=sun_elevation_deg,
         )
 
@@ -3224,6 +3305,8 @@ def _decide_without_guidance(
     sight_point_search: Sequence[tuple[float, float]] = (),
     sight_lock_contact_id: str | None = None,
     sight_lock_seen: bool = False,
+    sight_lock_head_free: bool = True,
+    sight_lock_eye_seen: bool = False,
     sun_elevation_deg: float | None = None,
 ) -> tuple[OpticState, OpticDecision]:
     """The ordinary phase-cycle dispatch; the public `decide` below
@@ -3532,6 +3615,8 @@ def _decide_without_guidance(
             sight_point_search=sight_point_search,
             sight_lock_contact_id=sight_lock_contact_id,
             sight_lock_seen=sight_lock_seen,
+            sight_lock_head_free=sight_lock_head_free,
+            sight_lock_eye_seen=sight_lock_eye_seen,
             sun_elevation_deg=sun_elevation_deg,
         )
 
@@ -3791,6 +3876,8 @@ def decide(
     guidance_request: Optic | None = None,
     sight_lock_contact_id: str | None = None,
     sight_lock_seen: bool = False,
+    sight_lock_head_free: bool = True,
+    sight_lock_eye_seen: bool = False,
     sun_elevation_deg: float | None = None,
     sight_usable: bool = True,
 ) -> tuple[OpticState, OpticDecision]:
@@ -3820,6 +3907,13 @@ def decide(
     `sight_lock_contact_id` is not `None`. `body.py`'s poll loop sets it
     from `body._sight_lock_seen(self.sight_head, self.atgm_run_state)`.
     `False` by default.
+
+    `sight_lock_head_free`/`sight_lock_eye_seen` (`[[BL-B181]]`) are
+    `_decide_sighting_locked`'s `head_free`/`eye_seen`, passed straight
+    through and read only while `sight_lock_contact_id` is not `None`.
+    When that function hands the look to the eyes, the decision's sight
+    optic is replaced by `OpticState.sight_lock_eyes_optic` after
+    `_apply_guidance`.
 
     `guidance_request` defaults to `None`, no guidance override. `body.py`'s
     poll loop sets it from `AttackRunState.requested_optic` whenever an
@@ -3868,13 +3962,33 @@ def decide(
         sight_point_search=sight_point_search,
         sight_lock_contact_id=sight_lock_contact_id,
         sight_lock_seen=sight_lock_seen,
+        sight_lock_head_free=sight_lock_head_free,
+        sight_lock_eye_seen=sight_lock_eye_seen,
         sun_elevation_deg=sun_elevation_deg,
     )
     if mask_sight:
         new_state = replace(new_state, home_phase=OpticPhase.SIGHTING)
+    if sight_lock_contact_id is None and new_state.sight_lock_eyes_optic is not None:
+        new_state = replace(new_state, sight_lock_eyes_optic=None)
     if decision.suppressed:
         return new_state, decision
-    return _apply_guidance(new_state, decision, now_sim, guidance_request)
+    new_state, decision = _apply_guidance(
+        new_state, decision, now_sim, guidance_request
+    )
+    # `[[BL-B181]]`: the lock handed the look to the eyes this poll
+    # (`_decide_sighting_locked`); the guidance grant must not put the
+    # sight back. Applied after `_apply_guidance`, like `body.py`'s own
+    # head-not-free cap, so the grant's minimum interval does not delay
+    # the switch and no grant is charged.
+    if (
+        sight_lock_contact_id is not None
+        and new_state.sight_lock_eyes_optic is not None
+        and new_state.phase is OpticPhase.SIGHTING
+        and new_state.home_phase is OpticPhase.SIGHTING
+        and decision.optic in (SIGHT_WIDE_OPTIC, SIGHT_NARROW_OPTIC)
+    ):
+        decision = replace(decision, optic=new_state.sight_lock_eyes_optic)
+    return new_state, decision
 
 
 def look_target_for(

@@ -1582,6 +1582,14 @@ class ConsolePerceptionRunner:
             # one-poll lag `guidance_request`/`sight_lock_contact_id` above
             # accept.
             sight_lock_seen=_sight_lock_seen(self.sight_head, self.atgm_run_state),
+            # `[[BL-B181]]`: whether the 9K113 can serve the lock at all
+            # this poll (the head free, the copilot seat), and whether the
+            # eyes or binoculars saw the locked contact last poll -- the
+            # cue that brings the sight back after a hand-over to the eyes.
+            sight_lock_head_free=head_will_be_free and seat == "copilot",
+            sight_lock_eye_seen=_sight_lock_eye_seen(
+                self.store, self.atgm_run_state, self.optic, self.last_t_sim
+            ),
             # This poll's own ambient sun elevation (computed just above),
             # threaded through to every `tier_ranges()` call `decide_optic`'s
             # own call chain makes.
@@ -1656,6 +1664,9 @@ class ConsolePerceptionRunner:
             # one-member aim, not the cluster centroid, while an ATGM run is
             # engaged.
             single_unit=self.atgm_run_state is not None,
+            # `[[BL-B181]]`: the previous poll, whatever its optic -- the
+            # head's `cue` row points the sight at what the eyes saw then.
+            last_look_sim=self.last_t_sim,
         )
         sight_head_body_direction = head_body_direction(self.sight_head, ownship)
         updated_optic_state = _apply_active_gaze(
@@ -2493,6 +2504,26 @@ def _sight_lock_seen(
         and sight_head.aim_source == "seen"
         and sight_head.seen_contact_id == atgm_run_state.contact_id
     )
+
+
+def _sight_lock_eye_seen(
+    store: ContactStore,
+    atgm_run_state: AtgmRunState | None,
+    previous_optic: Optic,
+    previous_poll_sim: float | None,
+) -> bool:
+    """Whether the ATGM run's locked contact was admitted on the previous
+    poll through the naked eye or binoculars (`[[BL-B181]]`) -- the poll
+    the eyes found it, so the lock can hand the look back to the 9K113,
+    pointed at those angles. One optic per poll, so the previous poll's
+    optic is the one that saw it. `False` whenever no ATGM run is
+    engaged."""
+    if atgm_run_state is None or previous_poll_sim is None:
+        return False
+    if previous_optic not in (UNAIDED_OPTIC, BINOCULAR_OPTIC):
+        return False
+    contact = store.contact(atgm_run_state.contact_id)
+    return contact is not None and contact.last_seen_sim == previous_poll_sim
 
 
 #: The band a binocular search sweeps: from where the naked eye runs out
@@ -8429,7 +8460,8 @@ def _run_crew_text_poll_loop(
                             if goal_az is not None and goal_el is not None:
                                 goal_t_sim = (
                                     runner.sight_head.last_seen_t_look
-                                    if runner.sight_head.aim_source in ("seen", "held")
+                                    if runner.sight_head.aim_source
+                                    in ("seen", "cue", "held")
                                     and runner.sight_head.last_seen_t_look is not None
                                     else runner.last_t_sim
                                 )

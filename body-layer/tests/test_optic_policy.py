@@ -28,6 +28,7 @@ from belief.optic_policy import (
     SEARCH_STEP_S,
     SIGHT_GLANCE_AWAY_S,
     SIGHT_LOCK_SEARCH_STEP_S,
+    SIGHT_LOCK_SEARCH_TIMEOUT_S,
     SIGHT_MAX_DWELL_S,
     SIGHT_SEARCH_NEAR_M,
     SIGHT_SEARCH_WIDE_MID_M,
@@ -2201,7 +2202,7 @@ class TestSightLockBearingLineSearch:
         stale_target = _target(
             "CONTACT_1",
             azimuth_deg=10.0,
-            elevation_deg=-20.0,
+            elevation_deg=-12.0,
             range_m=2000.0,
             object_type="T-72",
             current_level="class",
@@ -2227,7 +2228,7 @@ class TestSightLockBearingLineSearch:
             sight_lock_seen=False,
         )
         # Genuinely swept away from the believed centre by this point.
-        assert decision.look_elevation_deg != pytest.approx(-20.0)
+        assert decision.look_elevation_deg != pytest.approx(-12.0)
 
         # Admitted: a fresh look lands and belief improves.
         improved_target = _target(
@@ -2285,6 +2286,195 @@ class TestSightLockBearingLineSearch:
         )
         assert with_flag_decision == baseline_decision
         assert with_flag_state == baseline_state
+
+
+class TestSightLockEyes:
+    """`[[BL-B181]]`: in the ATGM lock, the look goes to the eyes or
+    binoculars when the 9K113 cannot serve it -- head not free, believed
+    target outside the gimbal, or the search timed out -- and comes back
+    to the sight once the eyes see the target. One optic at a time."""
+
+    def _sighting_state(self, **overrides: object) -> OpticState:
+        base = OpticState(
+            phase=OpticPhase.SIGHTING,
+            phase_started_sim=0.0,
+            home_phase=OpticPhase.SIGHTING,
+        )
+        return replace(base, **overrides)  # type: ignore[arg-type]
+
+    def _decide(
+        self, state: OpticState, now_sim: float, target: LookTarget, **kwargs: object
+    ) -> tuple[OpticState, OpticDecision]:
+        return decide(
+            state,
+            now_sim=now_sim,
+            scan_cycle_period_s=_CYCLE_S,
+            targets=[target],
+            steady=True,
+            sight_lock_contact_id=target.contact_id,
+            **kwargs,  # type: ignore[arg-type]
+        )
+
+    @pytest.mark.parametrize("range_m", [300.0, 3_000.0])
+    def test_head_not_free_hands_the_look_to_the_least_capable_eyes(
+        self, range_m: float
+    ) -> None:
+        target = _target(azimuth_deg=5.0, elevation_deg=-4.0, range_m=range_m)
+        expected = least_capable_sufficient_optic(
+            range_m, "T-72", floor=UNAIDED_OPTIC, ceiling=BINOCULAR_OPTIC
+        )
+        state, decision = self._decide(
+            self._sighting_state(), 1.0, target, sight_lock_head_free=False
+        )
+        assert decision.optic is expected
+        assert decision.look_azimuth_deg == pytest.approx(5.0)
+        assert decision.look_elevation_deg == pytest.approx(-4.0)
+        assert state.sight_lock_eyes_optic is expected
+        assert state.sight_lock_search_since_sim is None
+
+    def test_the_two_eyes_optics_differ_by_range(self) -> None:
+        near = least_capable_sufficient_optic(
+            300.0, "T-72", floor=UNAIDED_OPTIC, ceiling=BINOCULAR_OPTIC
+        )
+        far = least_capable_sufficient_optic(
+            3_000.0, "T-72", floor=UNAIDED_OPTIC, ceiling=BINOCULAR_OPTIC
+        )
+        assert (near, far) == (UNAIDED_OPTIC, BINOCULAR_OPTIC)
+
+    @pytest.mark.parametrize(
+        ("azimuth_deg", "elevation_deg"), [(70.0, -4.0), (5.0, -20.0), (5.0, 25.0)]
+    )
+    def test_believed_target_outside_the_gimbal_goes_to_the_eyes(
+        self, azimuth_deg: float, elevation_deg: float
+    ) -> None:
+        assert not within_field_of_regard(SIGHT_WIDE_OPTIC, azimuth_deg, elevation_deg)
+        target = _target(
+            azimuth_deg=azimuth_deg, elevation_deg=elevation_deg, range_m=3_000.0
+        )
+        state, decision = self._decide(self._sighting_state(), 1.0, target)
+        assert decision.optic is BINOCULAR_OPTIC
+        assert state.sight_lock_search_since_sim is None
+
+    def test_a_tracked_target_leaving_the_gimbal_goes_to_the_eyes(self) -> None:
+        target = _target(azimuth_deg=70.0, elevation_deg=-4.0, range_m=3_000.0)
+        _state, decision = self._decide(
+            self._sighting_state(), 1.0, target, sight_lock_seen=True
+        )
+        assert decision.optic is BINOCULAR_OPTIC
+
+    def test_search_keeps_the_sight_until_the_timeout_then_eyes(self) -> None:
+        target = _target(azimuth_deg=5.0, elevation_deg=-4.0, range_m=3_000.0)
+        state, decision = self._decide(self._sighting_state(), 1.0, target)
+        assert decision.optic in (SIGHT_WIDE_OPTIC, SIGHT_NARROW_OPTIC)
+        state, decision = self._decide(
+            state, 1.0 + SIGHT_LOCK_SEARCH_TIMEOUT_S - 0.1, target
+        )
+        assert decision.optic in (SIGHT_WIDE_OPTIC, SIGHT_NARROW_OPTIC)
+        state, decision = self._decide(state, 1.0 + SIGHT_LOCK_SEARCH_TIMEOUT_S, target)
+        assert decision.optic is BINOCULAR_OPTIC
+        assert decision.look_elevation_deg == pytest.approx(-4.0)
+        # Stays on the eyes while they have not seen it.
+        _state, decision = self._decide(
+            state, 1.0 + SIGHT_LOCK_SEARCH_TIMEOUT_S + 5.0, target
+        )
+        assert decision.optic is BINOCULAR_OPTIC
+
+    def test_eyes_seeing_it_brings_the_sight_back_with_a_fresh_search(self) -> None:
+        target = _target(azimuth_deg=5.0, elevation_deg=-4.0, range_m=3_000.0)
+        state, _ = self._decide(self._sighting_state(), 1.0, target)
+        timed_out_sim = 1.0 + SIGHT_LOCK_SEARCH_TIMEOUT_S
+        state, decision = self._decide(state, timed_out_sim, target)
+        assert decision.optic is BINOCULAR_OPTIC
+
+        state, decision = self._decide(
+            state, timed_out_sim + 1.0, target, sight_lock_eye_seen=True
+        )
+        assert decision.optic in (SIGHT_WIDE_OPTIC, SIGHT_NARROW_OPTIC)
+        assert decision.look_elevation_deg == pytest.approx(-4.0)  # sweep step 0
+        assert state.sight_lock_search_since_sim == pytest.approx(timed_out_sim + 1.0)
+        assert state.sight_lock_eyes_optic is None
+
+        # The search runs again from there, a full timeout before eyes.
+        _state, decision = self._decide(state, timed_out_sim + 2.0, target)
+        assert decision.optic in (SIGHT_WIDE_OPTIC, SIGHT_NARROW_OPTIC)
+
+    def test_the_search_clock_does_not_run_while_the_head_is_not_free(self) -> None:
+        """Gyros aligning for longer than the timeout must not leave the
+        sight timed out the moment it becomes usable."""
+        target = _target(azimuth_deg=5.0, elevation_deg=-4.0, range_m=3_000.0)
+        state, _ = self._decide(
+            self._sighting_state(), 1.0, target, sight_lock_head_free=False
+        )
+        state, _ = self._decide(
+            state,
+            1.0 + 2 * SIGHT_LOCK_SEARCH_TIMEOUT_S,
+            target,
+            sight_lock_head_free=False,
+        )
+        _state, decision = self._decide(
+            state, 2.0 + 2 * SIGHT_LOCK_SEARCH_TIMEOUT_S, target
+        )
+        assert decision.optic in (SIGHT_WIDE_OPTIC, SIGHT_NARROW_OPTIC)
+
+    def test_a_standing_guidance_grant_does_not_put_the_sight_back(self) -> None:
+        """The guidance ladder asks for the sight all through an ATGM run;
+        the hand-over to the eyes must win at once, not after the grant's
+        minimum interval."""
+        target = _target(azimuth_deg=5.0, elevation_deg=-4.0, range_m=3_000.0)
+        state = self._sighting_state(
+            guidance_optic=SIGHT_WIDE_OPTIC, guidance_optic_since_sim=0.5
+        )
+        assert 1.0 - 0.5 < GUIDANCE_OPTIC_MIN_INTERVAL_S
+        state, decision = self._decide(
+            state,
+            1.0,
+            target,
+            sight_lock_head_free=False,
+            guidance_request=SIGHT_WIDE_OPTIC,
+        )
+        assert decision.optic is BINOCULAR_OPTIC
+        assert state.guidance_optic is SIGHT_WIDE_OPTIC  # grant untouched
+
+    def test_the_sight_is_granted_again_once_the_eyes_hand_back(self) -> None:
+        target = _target(azimuth_deg=5.0, elevation_deg=-4.0, range_m=3_000.0)
+        state = self._sighting_state(
+            guidance_optic=SIGHT_WIDE_OPTIC, guidance_optic_since_sim=0.5
+        )
+        state, _ = self._decide(
+            state,
+            1.0,
+            target,
+            sight_lock_head_free=False,
+            guidance_request=SIGHT_WIDE_OPTIC,
+        )
+        _state, decision = self._decide(
+            state, 2.0, target, guidance_request=SIGHT_WIDE_OPTIC
+        )
+        assert decision.optic is SIGHT_WIDE_OPTIC
+
+    def test_no_lock_ignores_the_new_inputs_and_clears_a_stale_eyes_optic(
+        self,
+    ) -> None:
+        target = _target(azimuth_deg=0.0, elevation_deg=-8.0)
+        state = self._sighting_state()
+        baseline_state, baseline_decision = decide(
+            state,
+            now_sim=1.0,
+            scan_cycle_period_s=_CYCLE_S,
+            targets=[target],
+            steady=True,
+        )
+        with_flags_state, with_flags_decision = decide(
+            replace(state, sight_lock_eyes_optic=BINOCULAR_OPTIC),
+            now_sim=1.0,
+            scan_cycle_period_s=_CYCLE_S,
+            targets=[target],
+            steady=True,
+            sight_lock_head_free=False,
+            sight_lock_eye_seen=True,
+        )
+        assert with_flags_decision == baseline_decision
+        assert with_flags_state == baseline_state
 
 
 class TestSightLookOptic:
