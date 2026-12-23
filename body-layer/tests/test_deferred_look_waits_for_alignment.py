@@ -91,3 +91,32 @@ def test_attack_run_drops_it_silently() -> None:
     console.attack_run_engaged = True
     assert console.drain_pending_point_request(now_sim=1.0) == []
     assert console.pending_point_request is None
+
+
+def _console_aligning() -> CrewConsole:
+    """OBSERV on, the gyros not yet aligned (`[[BL-B170]]`)."""
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    console.on_ground = False
+    console.sight_ready = True
+    console.sight_phase_is_sighting = True
+    install_rules(console)
+    return console
+
+
+def test_an_immediate_look_while_aligning_stands_by() -> None:
+    console = _console_aligning()
+    lines = console.handle_command("point", now_sim=3.0, slots={"clock": 2})
+    assert lines == ["Stand by."]
+    assert not isinstance(console.point_request_transition, BoundedSightLook)
+    assert console.pending_point_request == PendingPointRequest(
+        slots={"clock": 2}, requested_sim=3.0
+    )
+
+
+def test_an_immediate_look_starts_on_alignment() -> None:
+    console = _console_aligning()
+    console.handle_command("point", now_sim=3.0, slots={"clock": 2})
+    assert console.drain_pending_point_request(now_sim=8.0) == []
+    console.sight_aligned = True
+    assert console.drain_pending_point_request(now_sim=13.0) == ["Two o'clock."]
+    assert isinstance(console.point_request_transition, BoundedSightLook)
