@@ -15,6 +15,18 @@ use it as necessary."* Rules decide what to do with it; this work only exposes i
 - **U2 — phase + last waypoint.** `param.mission_phase()` returns `"departure"`, `"return"` or `nil`;
   `param.waypoint_reached()` returns the last route waypoint index reached, or `nil`.
 
+## Accepted after alignment (user, 2026-12-23; see `alignment.md` F1, F2, F5, F6)
+
+- **U3 — fix the same-base ramp reading in this work.** A mission that starts and ends at one base
+  must not read "return" on the ramp; "departure" must appear. Smallest sufficient tracker fix.
+- **U4 — the first phase fires the trigger.** `nil` → first phase fires once, like any change. A
+  mission restart resets to `nil` silently, then fires again when the new phase arrives.
+- **U5 — a waypoint trigger too.** A second trigger fires when the last-reached waypoint advances.
+- **U6 — `waypoint_reached()` counts Petrovich's held waypoint list** (the one `waypoint.get` /
+  `waypoint.fly_to` use, replaced by the pilot's Send). The phase itself stays from the mission
+  file's route.
+- Open, asked at close: whether BL-W19 closes on merge or stays open for the brain half (F8).
+
 ## Facts found
 
 - Phase vocabulary today is only `DEPARTURE` (takeoff waypoint) and `RETURN` (landing waypoint)
