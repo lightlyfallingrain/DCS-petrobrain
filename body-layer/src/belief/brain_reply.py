@@ -262,13 +262,16 @@ SAY_MAX_CHARS = 300
 #: One `[REF]` marker in a `say`.
 SAY_REF_RE = re.compile(r"\[([A-Za-z]+_[A-Za-z0-9_]+)\]")
 #: Words only code may speak (plan D8): numbers, clock, range, bearing and
-#: side. A `[REF]` renders its own position. A digit inside a type name
-#: ("T-72", "ZSU-23-4") is not a number.
+#: side -- left/right and friend/foe, which only IFF or the brief page may
+#: give (alignment E13). A `[REF]` renders its own position and side. A
+#: digit inside a type name ("T-72", "ZSU-23-4") is not a number.
 _SAY_FORBIDDEN_RE = re.compile(
     r"(?<![\w-])\d|\b(?:o'?clock|clock|kms?|kilomet(?:er|re)s?|met(?:er|re)s?|miles?"
     r"|range|bearing|heading|degrees?|left|right|north\w*|south\w*|east\w*"
     r"|west\w*|ahead|behind|close|closer|closest|near|nearer|nearest|far"
-    r"|farther|farthest|further|distance|medium)\b",
+    r"|farther|farthest|further|distance|medium"
+    r"|enem(?:y|ies)|hostiles?|friendl(?:y|ies)|friends?|foes?|bandits?"
+    r"|neutrals?|allie[sd]|ally|ours|blue|red)\b",
     re.IGNORECASE,
 )
 
@@ -457,18 +460,34 @@ def _validate_turn_say(reply: BrainReply, turn: BrainTurn) -> BrainReply:
             return BrainReply(
                 utterance_id=reply.utterance_id, kind="ask", t_sim=reply.t_sim, refs=ids
             )
+    # A ref may sit in several lists (a contact both a threat and between
+    # us and the target): a list the say names whole and in order answers
+    # for its items, so only a ref outside every such list forces a list.
+    whole = _wholly_named(refs, turn.complete_lists)
+    covered = {ref for shown in whole for ref in shown}
     for shown, _ in reversed(turn.complete_lists):
         named = [ref for ref in refs if ref in shown]
-        if named and named != list(shown):
+        if named and named != list(shown) and not set(named) <= covered:
             return _carry_ids(reply, _list_say(shown))
     return reply
+
+
+def _wholly_named(
+    refs: Sequence[str], complete_lists: Sequence[tuple[tuple[str, ...], int]]
+) -> list[tuple[str, ...]]:
+    """The code-ordered lists `refs` names whole and in order (plan D9)."""
+    return [
+        shown
+        for shown, _ in complete_lists
+        if [ref for ref in refs if ref in shown] == list(shown)
+    ]
 
 
 def say_more(text: str, complete_lists: Sequence[tuple[tuple[str, ...], int]]) -> int:
     """How many items the code-ordered lists a validated `say` names left
     out -- code speaks "and N more" (plan D9; the model writes no digit)."""
-    refs = set(SAY_REF_RE.findall(text))
-    return sum(more for shown, more in complete_lists if refs & set(shown))
+    whole = _wholly_named(SAY_REF_RE.findall(text), complete_lists)
+    return sum(more for shown, more in complete_lists if shown in whole)
 
 
 def split_say(text: str) -> list[str]:

@@ -1577,12 +1577,64 @@ def test_say_that_drops_or_reorders_a_list_speaks_the_list(order: str) -> None:
         "[{a}] is closest",
         "[{a}] heading north",
         "[{a}] [UNCLOSED",
+        "enemy [{a}]",
+        "[{a}] is hostile",
+        "friendly [{a}]",
+        "[{a}], one of ours",
     ],
 )
 def test_say_with_position_words_of_its_own_is_refused(glue: str) -> None:
     console, client, uid, (a, _, _) = _say_turn()
     lines = _say(console, client, uid, glue.format(a=a))
     assert lines == ["Unable, don't know."]
+
+
+def _add_between_list(
+    console: CrewConsole,
+    client: _ScriptedBrainClient,
+    uid: str,
+    shown: tuple[str, ...],
+) -> None:
+    """`_say_turn`'s turn also calls `get_between` (the selected target,
+    `WP_3`), which lists `shown`."""
+    runner = console.run_brain_tool
+    assert isinstance(runner, _ScriptedToolRunner)
+    runner.observations["get_between"] = ToolObservation(
+        summary="between us and WP_3, nearest first: ...",
+        handles=(*shown, "WP_3"),
+        complete_list=shown,
+    )
+    client.queue(
+        BrainReply(
+            utterance_id=uid, kind="tool_call", t_sim=0.0, tool="get_between", args={}
+        )
+    )
+    assert console.drain_brain(now_sim=1.0) == []
+    words = console.render_brain_ref
+    assert words is not None
+    console.render_brain_ref = lambda ref, now_sim: (
+        "waypoint 3, heading 090, 5 km" if ref == "WP_3" else words(ref, now_sim)
+    )
+
+
+def test_say_naming_a_whole_list_stands_when_another_list_shares_an_item() -> None:
+    """A contact both a threat and between us and the target: a `say`
+    naming the between list whole answers with it, not with the threats
+    list it only partly names, and without the threats list's count."""
+    console, client, uid, (_, _, b) = _say_turn(more=2)
+    _add_between_list(console, client, uid, (b,))
+    lines = _say(console, client, uid, f"between us and [WP_3]: [{b}]")
+    assert lines == [
+        "Between us and waypoint 3, heading 090, 5 km.",
+        "T-72, 12 o'clock, close.",
+    ]
+
+
+def test_say_naming_part_of_every_list_speaks_the_latest_list() -> None:
+    console, client, uid, (a, _, b) = _say_turn()
+    _add_between_list(console, client, uid, (b, a))
+    lines = _say(console, client, uid, f"[{a}]")
+    assert lines == ["T-72, 12 o'clock, close.", "T-72, 6 o'clock, far."]
 
 
 def test_say_may_name_a_type_with_digits() -> None:
