@@ -9190,7 +9190,21 @@ def _start_effector_poll_loop(
         },
     )
     poll_thread.start()
-    assert _wait_for(lambda: runner.parked_flight_state.player_seat == "pilot")
+    # The latch (and, with the AI-pilot wheel, the starting seat) settles
+    # before the caller acts; on failure the thread is stopped, not leaked.
+    settled = _wait_for(
+        lambda: (
+            runner.aircraft_config is not None
+            and (
+                runner.parked_flight_state.player_seat == "pilot"
+                or not runner.aircraft_config.has("ai_pilot_wheel")
+            )
+        )
+    )
+    if not settled:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert settled
     return aircraft_client, runner, crew_console, stop_event, poll_thread
 
 
@@ -9223,16 +9237,17 @@ def test_seat_changes_fire_seat_copilot_then_seat_pilot(tmp_path: Path) -> None:
 
 
 def test_another_aircraft_runs_none_of_the_mi_24p_sequences(tmp_path: Path) -> None:
-    """BL-18: the Mi-24P's sequences and registry are its own; on another
-    aircraft the same seat change writes nothing and installs no watch."""
+    """BL-18: the Mi-24P's sequences and registry are its own, and the seat
+    is read only through the AI-pilot wheel: on another aircraft the same
+    seat change is not read and writes nothing."""
     aircraft_client, runner, stop_event, poll_thread = _start_seat_poll_loop(
         tmp_path, aircraft_type="UH-1H"
     )
     try:
-        assert _wait_for(lambda: runner.aircraft_config is not None)
         aircraft_client.ai_pilot_wheel_state = _seat_sample("operator")
-        assert _wait_for(lambda: runner.parked_flight_state.player_seat == "operator")
-        time.sleep(0.1)
+        time.sleep(0.2)
+        # No AI-pilot wheel, so no seat reading either (Stage 3c).
+        assert runner.parked_flight_state.player_seat is None
     finally:
         stop_event.set()
         poll_thread.join(timeout=5.0)

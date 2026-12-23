@@ -145,6 +145,7 @@ from belief.ai_pilot_wheel import (
 )
 from belief.aircraft_config import (
     EQUIPMENT_9K113,
+    EQUIPMENT_AI_PILOT_WHEEL,
     AircraftConfig,
     equipment_in_dir,
     load_aircraft_config,
@@ -1258,6 +1259,11 @@ class ConsolePerceptionRunner:
             return None
         return aircraft_dir_name(self.aircraft_config.type_name)
 
+    def equipped(self, flag: str) -> bool:
+        """Whether this mission's latched aircraft has equipment `flag`
+        (BL-18); false until the aircraft is latched."""
+        return self.aircraft_config is not None and self.aircraft_config.has(flag)
+
     def latch_aircraft(self, ownship: OwnshipState) -> None:
         """Latch this mission's aircraft from `ownship` (BL-18). Skipped
         while `ownship` is still the previous mission's cached sample
@@ -1279,6 +1285,18 @@ class ConsolePerceptionRunner:
                 type_name,
                 ", ".join(sorted(self.aircraft_config.equipment)) or "none",
             )
+            # The mission-start QNH sync is armed before the aircraft is
+            # known and held until now: it belongs to the AI-pilot wheel's
+            # aircraft (Mode 2's altimeter), and its time limit counts from
+            # here, not from the hold.
+            sync = self.altimeter_qnh_sync
+            if sync is not None:
+                if not self.equipped(EQUIPMENT_AI_PILOT_WHEEL):
+                    self.altimeter_qnh_sync = None
+                elif sync.iterations == 0:
+                    self.altimeter_qnh_sync = replace(
+                        sync, started_wall=time.monotonic()
+                    )
             return
         if (
             type_name != self.aircraft_config.type_name
@@ -7301,8 +7319,13 @@ def _run_crew_text_poll_loop(
                 # contract). No ownship sample is needed, so this runs
                 # regardless of whether `runner.last_ownship_state` exists
                 # yet -- unlike `EffectorTrigger.MISSION_START`, there is no
-                # reason to wait for one.
-                if runner.altimeter_qnh_sync is not None:
+                # reason to wait for one. It does wait for the aircraft
+                # (`latch_aircraft` keeps it only with the AI-pilot wheel):
+                # the knob it turns is the Mi-24P's.
+                if (
+                    runner.altimeter_qnh_sync is not None
+                    and runner.aircraft_config is not None
+                ):
                     previous_qnh_sync_phase = runner.altimeter_qnh_sync.phase
                     runner.altimeter_qnh_sync = advance_altimeter_qnh_sync(
                         runner.altimeter_qnh_sync, aircraft_client, time.monotonic()
@@ -7539,10 +7562,17 @@ def _run_crew_text_poll_loop(
                         previous_payload_counts = (
                             runner.parked_flight_state.payload_station_counts_last_seen
                         )
+                        # Only on an aircraft with the AI-pilot wheel
+                        # (BL-18); elsewhere the per-mission default stays:
+                        # no seat reading, Petrovich in the copilot seat.
+                        wheel_equipped = runner.equipped(EQUIPMENT_AI_PILOT_WHEEL)
                         try:
-                            runner.parked_flight_state = advance_parked_flight_state(
-                                runner.parked_flight_state, aircraft_client
-                            )
+                            if wheel_equipped:
+                                runner.parked_flight_state = (
+                                    advance_parked_flight_state(
+                                        runner.parked_flight_state, aircraft_client
+                                    )
+                                )
                         except AircraftLayerError:
                             logger.debug(
                                 "ai-pilot-wheel readback failed", exc_info=True
@@ -7553,7 +7583,7 @@ def _run_crew_text_poll_loop(
                         # must never see a send from this process before
                         # Lua's own high-water marks have been cleared
                         # to match.
-                        if runner.command_reset_confirmed:
+                        if runner.command_reset_confirmed and wheel_equipped:
                             _apply_ai_pilot_wheel_goal(
                                 runner,
                                 crew_console,

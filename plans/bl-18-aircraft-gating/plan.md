@@ -151,7 +151,11 @@ mission is logged once and ignored (U1).
   weapons arm/safe and takes answer "Unable." (`NO_EQUIPMENT`) without their equipment; the flight
   gate refuses when neither Mode 1 nor the AI-pilot wheel exists; the sight cap also fires without
   the 9K113.
-- Next: Stage 3c (AI-pilot wheel, QNH), 3d (masks).
+- Stage 3c done (self-review): the AI-pilot wheel readback, goal and speech run only with
+  `ai_pilot_wheel` (no seat reading elsewhere: Petrovich copilot). The mission-start QNH sync is
+  held until the latch, then dropped without the wheel or kept with its time limit counted from
+  the latch.
+- Next: Stage 3d (masks).
 
 ## Verification
 

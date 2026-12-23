@@ -16,6 +16,7 @@ from belief.aircraft_config import (
     AircraftConfig,
     load_aircraft_config,
 )
+from belief.altimeter_qnh_sync import start_altimeter_qnh_sync
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 from belief.crew_state import CrewState
@@ -241,3 +242,24 @@ class TestEquipmentRefusals:
         )
         outcome = check_gate("flight_control", state)
         assert outcome == GateOutcome("unable", "NO_EQUIPMENT")
+
+
+# --- Stage 3c: AI-pilot wheel and QNH sync ---------------------------------
+
+
+class TestQnhSyncFollowsTheWheel:
+    def _armed(self) -> ConsolePerceptionRunner:
+        runner = _runner()
+        runner.altimeter_qnh_sync = start_altimeter_qnh_sync(760.0, now_wall=0.0)
+        return runner
+
+    def test_dropped_on_an_aircraft_without_the_wheel(self) -> None:
+        runner = self._armed()
+        runner.latch_aircraft(_ownship(10.0, "UH-1H"))
+        assert runner.altimeter_qnh_sync is None
+
+    def test_kept_with_its_time_limit_counted_from_the_latch(self) -> None:
+        runner = self._armed()
+        runner.latch_aircraft(_ownship(10.0, "Mi-24P"))
+        assert runner.altimeter_qnh_sync is not None
+        assert runner.altimeter_qnh_sync.started_wall > 0.0
