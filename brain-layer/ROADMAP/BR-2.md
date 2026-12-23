@@ -1,7 +1,8 @@
 # BR-2 — Native Lua command tools and crew answers
 
-- [ ] **BR-2 — Stages 1–3 built, awaiting integration.** #status/open
-  `feature/br2-lua-free-text` (`/non-agentic-workflow`, all verdicts self-review). Native `cmd_<rule>`
+- [x] **BR-2 — Closed 2026-12-23: merged into `experiment/codex` (`60717b91`), DoD PASSED (self-review).** #status/done
+  `feature/br2-lua-free-text` (`/non-agentic-workflow`, all verdicts self-review; user approved integration
+  without independent DoD). No live DCS/Ollama run in DoD; flight feedback in batches. Native `cmd_<rule>`
   tools over Lua rules, one shared Qwen residency, warm-up after take-off once Mission Interpreter is
   done (air start: at once). Free-text `say` answers with code-rendered refs. Query tools for route,
   threats, briefed areas, between and tasks. Line scans between waypoints, marks and ownship. Bench:
