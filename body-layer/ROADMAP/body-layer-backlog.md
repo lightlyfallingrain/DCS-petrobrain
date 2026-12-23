@@ -14,7 +14,6 @@
 - [[BL-B22]] — Pull-only briefing-derived belief
 - [[BL-B24]] — Ambiguous reacquisition candidates after a long gap
 - [[BL-B25]] — Merge-echo predicate evaluated at the wrong tick
-- [[BL-B29]] — `cancel all` is not in the vocabulary
 - [[BL-B33]] — Five sequential HTTP GETs with no connection reuse
 - [[BL-B35]] — Unbounded `response.read()` on peer HTTP calls
 - [[BL-B37]] — Four `assert`s doing real runtime work
@@ -64,12 +63,9 @@
 - [[BL-B151]] — Group mode 1's module-level `fc_*` state before the Lua 5.1 local limit
 - [[BL-B152]] — Mode 1: finite-but-implausible values that can still reach a stick
 - [[BL-B155]] — Say a location aloud as a snail reference, Petrovich and the player both
-- [[BL-B162]] — Remove the one law's stage on/off switches
 - [[BL-B163]] — "Hostile" for fighters: aircraft need an identification class first
 - [[BL-B164]] — Score IFF verdicts against DCS truth in the belief/truth log
 - [[BL-B165]] — "Hostile" spoken for a unit firing at friendlies; "tracking us"
-- [[BL-B167]] — "Set mark, bearing …, distance …" from own position
-- [[BL-B170]] — "look <where>" said while the gyros are still aligning sweeps blind
 - [[BL-B175]] — Whisper vocabulary that keeps fitting: channel profiles, tiers, a targeted second pass, measured from flights
 - [[BL-B177]] — Rules can wait without blocking, and a new command ends the old one
 - [[BL-B178]] — A rule can clear one desired value, and Petrovich flies by the ones still set
@@ -103,3 +99,4 @@
 [[BL-B117]], [[BL-B118]], [[BL-B119]], [[BL-B123]], [[BL-B124]], [[BL-B129]], [[BL-B130]], [[BL-B133]], [[BL-B137]], [[BL-B141]], [[BL-B142]], [[BL-B143]]
 [[BL-B145]], [[BL-B146]], [[BL-B147]], [[BL-B148]], [[BL-B153]], [[BL-B154]], [[BL-B166]], [[BL-B168]], [[BL-B171]], [[BL-B174]], [[BL-B156]], [[BL-B157]]
 [[BL-B161]], [[BL-B172]], [[BL-B131]], [[BL-B160]], [[BL-B144]], [[BL-B173]], [[BL-B180]]
+[[BL-B29]], [[BL-B162]], [[BL-B167]], [[BL-B170]]
