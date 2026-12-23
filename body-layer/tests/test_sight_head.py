@@ -478,3 +478,125 @@ def test_advance_sight_head_seen_goal_feeds_through_to_world_goal() -> None:
     assert seen is not None
     assert head.aim_source == "seen"
     assert head.goal_world_az_deg == pytest.approx(seen.az_true_deg)
+
+
+# -- `cue` row (`[[BL-B181]]`) -----------------------------------------------
+
+
+def _select(
+    contact: Contact,
+    *,
+    head: SightHead | None = None,
+    last_sight_look_sim: float | None,
+    last_look_sim: float | None,
+    now_sim: float,
+    single_unit: bool = True,
+) -> tuple[object, ...]:
+    return select_sight_goal(
+        head if head is not None else SightHead(),
+        look_contact=contact,
+        desired_world_az_deg=99.0,
+        desired_world_rate_az_deg_s=0.0,
+        desired_world_el_deg=3.0,
+        desired_world_rate_el_deg_s=0.0,
+        last_sight_look_sim=last_sight_look_sim,
+        now_sim=now_sim,
+        single_unit=single_unit,
+        last_look_sim=last_look_sim,
+    )
+
+
+def test_lock_eye_look_points_the_sight_at_the_seen_angles() -> None:
+    """The ATGM lock: the eyes or binoculars saw the locked contact on the
+    previous poll (not the sight) -- the sight is pointed at those exact
+    angles, not at belief's desired direction."""
+    contact = _contact_seen(t_sim=5.0, forward_m=1000.0, right_m=200.0, up_m=-100.0)
+    seen = seen_world_direction(contact, single_unit=True)
+    assert seen is not None
+    source, az, el, rate_az, rate_el, contact_id, t_look = _select(
+        contact, last_sight_look_sim=3.0, last_look_sim=5.0, now_sim=6.0
+    )
+    assert source == "cue"
+    assert az == pytest.approx(seen.az_true_deg)
+    assert el == pytest.approx(seen.el_deg)
+    assert (rate_az, rate_el) == (0.0, 0.0)
+    assert contact_id == "CONTACT_1"
+    assert t_look == pytest.approx(5.0)
+
+
+def test_no_cue_outside_the_lock() -> None:
+    """Outside the ATGM lock a binocular look still never steers the
+    sight (`[[BL-B80]]`)."""
+    contact = _contact_seen(t_sim=5.0)
+    source, *_ = _select(
+        contact,
+        last_sight_look_sim=3.0,
+        last_look_sim=5.0,
+        now_sim=6.0,
+        single_unit=False,
+    )
+    assert source == "belief"
+
+
+def test_no_cue_from_an_older_eye_look() -> None:
+    """Only the latest poll's look cues the sight -- an older one is not
+    the current angles."""
+    contact = _contact_seen(t_sim=4.0)
+    source, *_ = _select(
+        contact, last_sight_look_sim=3.0, last_look_sim=5.0, now_sim=6.0
+    )
+    assert source == "belief"
+
+
+def test_a_sight_look_is_seen_not_cue() -> None:
+    contact = _contact_seen(t_sim=5.0)
+    source, *_ = _select(
+        contact, last_sight_look_sim=5.0, last_look_sim=5.0, now_sim=6.0
+    )
+    assert source == "seen"
+
+
+def test_cue_is_held_while_the_sight_slews_onto_it() -> None:
+    """The poll after the cue the eyes are no longer in use (one optic at a
+    time) -- the sight keeps the cued angles for the hold window rather
+    than jumping back to belief."""
+    contact = _contact_seen(t_sim=5.0)
+    head = SightHead(
+        aim_source="cue",
+        seen_contact_id="CONTACT_1",
+        last_seen_goal_az_deg=12.0,
+        last_seen_goal_el_deg=-4.0,
+        last_seen_t_look=5.0,
+    )
+    source, az, el, *_ = _select(
+        contact,
+        head=head,
+        last_sight_look_sim=6.0,
+        last_look_sim=6.0,
+        now_sim=7.0,
+    )
+    assert source == "held"
+    assert (az, el) == (pytest.approx(12.0), pytest.approx(-4.0))
+
+
+def test_advance_sight_head_carries_the_cue_into_the_goal() -> None:
+    contact = _contact_seen(t_sim=5.0, forward_m=1000.0, right_m=300.0)
+    seen = seen_world_direction(contact, single_unit=True)
+    assert seen is not None
+    head = advance_sight_head(
+        SightHead(mode="free", world_az_true_deg=0.0, world_el_deg=0.0),
+        ownship=_ownship(t_sim=6.0),
+        dt_s=1.0,
+        align_observed=True,
+        observ_observed=True,
+        look_contact=contact,
+        desired_body_az_deg=0.0,
+        desired_body_el_deg=0.0,
+        last_sight_look_sim=3.0,
+        single_unit=True,
+        last_look_sim=5.0,
+    )
+    assert head.aim_source == "cue"
+    assert head.goal_world_az_deg == pytest.approx(seen.az_true_deg)
+    assert head.last_seen_goal_az_deg == pytest.approx(seen.az_true_deg)
+    assert head.last_seen_t_look == pytest.approx(5.0)

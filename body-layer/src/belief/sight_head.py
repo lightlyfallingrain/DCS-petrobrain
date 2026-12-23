@@ -85,7 +85,7 @@ assert _GIMBAL_EL_UP_DEG is not None
 assert _GIMBAL_EL_DOWN_DEG is not None
 
 SightHeadMode = Literal["off", "caged", "free"]
-AimSource = Literal["seen", "held", "belief"]
+AimSource = Literal["seen", "cue", "held", "belief"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +201,7 @@ def select_sight_goal(
     last_sight_look_sim: float | None,
     now_sim: float,
     single_unit: bool = False,
+    last_look_sim: float | None = None,
 ) -> tuple[AimSource, float, float, float, float, str | None, float | None]:
     """The aim-source selection rule, per poll. `look_contact` is
     the contact belief's `decide_optic` chose to look at this poll (`None`
@@ -213,7 +214,11 @@ def select_sight_goal(
     `seen_world_direction`'s own keyword of the same name -- an ATGM run
     needs the one member nearest the gaze centre, not the cluster
     centroid an ordinary sight look is content with. `False` (the
-    default) is the ordinary sight look.
+    default) is the ordinary sight look. It also enables the `cue` row.
+
+    `last_look_sim` is the latest poll whose percepts were ingested, any
+    optic (`None` until the first); the `cue` row compares a look's
+    `t_look` against it.
 
     Returns `(aim_source, goal_az_deg, goal_el_deg, rate_az_deg_s,
     rate_el_deg_s, seen_contact_id, last_seen_t_look)` -- the caller
@@ -262,12 +267,36 @@ def select_sight_goal(
             seen.t_look,
         )
 
-    # `held` row: was `seen`, now isn't, but the hold window has not
-    # expired -- keep tracking the last seen goal/rate unchanged. "Not
-    # refreshed from belief": `last_seen_*` fields pass through as
+    # `cue` row (`[[BL-B181]]`, the ATGM run's lock only -- `single_unit`):
+    # the eyes or binoculars admitted the locked contact on the latest poll
+    # (`last_look_sim`, any optic) and the sight did not, so the sight is
+    # pointed at the angles the eyes just saw rather than at belief's
+    # coarser position. Rate zero: one look gives no motion. Outside the
+    # lock a binocular look still never steers the sight (`[[BL-B80]]`).
+    if (
+        single_unit
+        and seen is not None
+        and last_look_sim is not None
+        and seen.t_look == last_look_sim
+        and seen.t_look != last_sight_look_sim
+    ):
+        assert look_contact is not None  # `seen` is only set when it is
+        return (
+            "cue",
+            seen.az_true_deg,
+            seen.el_deg,
+            0.0,
+            0.0,
+            look_contact.id,
+            seen.t_look,
+        )
+
+    # `held` row: was `seen` (or `cue`), now isn't, but the hold window
+    # has not expired -- keep tracking the last seen goal/rate unchanged.
+    # "Not refreshed from belief": `last_seen_*` fields pass through as
     # they were.
     if (
-        head.aim_source in ("seen", "held")
+        head.aim_source in ("seen", "cue", "held")
         and head.last_seen_t_look is not None
         and head.last_seen_goal_az_deg is not None
         and head.last_seen_goal_el_deg is not None
@@ -312,6 +341,7 @@ def advance_sight_head(
     desired_world_rate_el_deg_s: float = 0.0,
     last_sight_look_sim: float | None = None,
     single_unit: bool = False,
+    last_look_sim: float | None = None,
 ) -> SightHead:
     """Advances the simulated head one poll, mode-by-mode:
 
@@ -334,7 +364,8 @@ def advance_sight_head(
     `single_unit` (`[[BL-B67]]`) is `select_sight_goal`'s own
     keyword of the same name, passed straight through -- `body.py`'s
     poll loop sets it from `runner.atgm_run_state is not None`. `False`
-    (the default) is the ordinary sight look."""
+    (the default) is the ordinary sight look. `last_look_sim` is
+    `select_sight_goal`'s own keyword too."""
     if not observ_observed:
         return SightHead()
 
@@ -394,6 +425,7 @@ def advance_sight_head(
         last_sight_look_sim=last_sight_look_sim,
         now_sim=ownship.t_sim,
         single_unit=single_unit,
+        last_look_sim=last_look_sim,
     )
 
     if (
@@ -429,7 +461,7 @@ def advance_sight_head(
     # re-alignment never resumes an old seen track.
     last_seen_goal_az: float | None
     last_seen_goal_el: float | None
-    if aim_source == "seen":
+    if aim_source in ("seen", "cue"):
         last_seen_goal_az = goal_az_deg
         last_seen_goal_el = goal_el_deg
         last_seen_rate_az = rate_az_deg_s
