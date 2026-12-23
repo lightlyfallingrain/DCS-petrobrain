@@ -1,40 +1,43 @@
-# BR-2 Stage 1 review
+# BR-2 review — Stages 2a, 2b, 2c, 3 (self-review)
 
-**Changes requested** for `feature/br2-lua-free-text` at `4445e846` against
-`experiment/codex`. Stages 2 and 3 are outside this review.
+**Changes requested** for `feature/br2-lua-free-text` at `616f959a` against `experiment/codex`.
+Stage 1 review (P1 fixed, self-review) is in git at `d3c9ac47`.
 
-## P1 — Mark and location commands can silently use the wrong contact
+## F1 — A `say` can speak a side the model inferred (E13)
 
-The [catalogue](../../body-layer/src/belief/brain_commands.py#L78) offers
-`descriptor` and `clock` for `referent_filters`. Both validators accept these
-filters without a target. [Body validation](../../body-layer/src/belief/brain_commands.py#L311)
-sets `referent` only for an explicit target and rejects either filter alongside it.
-Consequently neither handler can use the advertised filters.
+`brain_reply._SAY_FORBIDDEN_RE` rejects numbers, clock, range, bearing and left/right, but no
+friend/foe word. Reproduced: `say "enemy [CONTACT_a], friendly [CONTACT_b]"` is spoken as
+"Enemy T-72, …" / "Friendly T-72, …". D8 says side words are rejected; E13 says a side comes only
+from IFF or the brief page.
 
-- `cmd_mark_target(clock=2)` can [mark the active attack target](../../body-layer/config/rules/marks.lua#L21)
-  even when it is elsewhere. Independent review reproduced acceptance of the
-  clock slot without a referent.
-- `cmd_where_is_it(descriptor="tank")` can [report the active attack target](../../body-layer/src/belief/crew_console.py#L6851)
-  even when it is a different type.
+**Fix:** reject side words (enemy, hostile, friendly, foe, bandit, neutral, allied …) in the glue.
+Test them in `test_say_with_position_words_of_its_own_is_refused`.
 
-**Recommended fix before integration.** Offer only an explicit contact reference
-or no arguments for these two commands. Reject unsupported filters in both
-validators. Add regression tests with an unrelated active attack target.
-Verify that invalid calls neither mark nor report it, explicit references select
-the requested contact, and bare calls retain their existing behaviour.
+## F2 — A second list sharing an item replaces a correct answer
 
-**Fixed (self-review).** `referent_filters` offers no fields
-(`brain_commands.FILTER_SLOT_FIELDS`), so both validators reject descriptor and
-clock as unknown parameters. Other filter types resolve them without a referent
-and are unchanged. Tests: `TestBrainCatalogueFromShippedRules.
-test_referent_rules_take_a_target_and_no_filters`; `test_brain_tool_loop.py`
-`test_referent_rule_*` and `test_bare_mark_target_keeps_the_attack_target_meaning`
-(real shipped rules, unrelated attack target). Full body-layer suite: 4,750 passed.
+`_validate_turn_say` checks every complete list the say touches. When a turn calls `get_threats`
+and then `get_between`, a contact may appear in both lists. If the say names the whole between list,
+it still names part of the threats list. The validator then speaks the threats list instead.
+Reproduced: the say "between us and [WP_3]: [b]" is spoken as the three-item threats list.
 
-## Verification
+**Fix:** accept a say that names every item of at least one complete list, in order. Only a list
+item outside every fully named list triggers D9's fallback. Add a test for overlapping lists.
 
-- Full brain-layer suite passed all 145 tests and exited successfully.
-- Focused body-layer tests passed all 729 cases across `test_brain_tool_loop`,
-  `test_crew_console`, `test_template_pick` and `test_body`.
-- Tests blocked by sandbox socket restrictions passed with loopback access.
-- No live DCS or Ollama checks performed.
+## Checked, no finding
+
+- D8 rendering: contact via `contact_line` (IFF word, range band, "seen earlier"), waypoint,
+  area, place; unresolved ref says "a contact now lost" / "not known now".
+- D9 omission/reorder, "and N more" by code; D10 tiers; D11 tools answer from belief only
+  (contacts, IFF, waypoints, brief page, tasks); `ref` params must be offered.
+- D12: per-part playback ids, cut → resume from earliest unheard part, re-rendered; new question
+  drops it; in-flight map bounded (32).
+- D13: Lua refusals (no point, unknown height, width 2 m–20 km), action bounds, `scan_line_task`
+  finite checks, ownship end re-read per poll, corridor tunable in `[belief.tools]` with defaults
+  regenerated.
+- U8 air-start warm-up wired at `MISSION_START_IN_AIR`.
+
+## Nits (no action)
+
+- Glue words "near/far/right" refuse harmless phrases ("all right", "so far"); errs safe.
+- Place cache clears past 256 entries; a place offered in the current turn may then render as
+  "not known now".
