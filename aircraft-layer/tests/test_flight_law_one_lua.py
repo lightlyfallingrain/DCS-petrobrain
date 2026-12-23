@@ -2030,16 +2030,15 @@ local function dd(cfg_over, top_over)
 end
 print(show(CFG.k_ball_pedal), show(CFG.rho_d_scale), show(dd({}, {})), show(dd({ k_ball_pedal = 0.6 }, {})),
     show(dd({}, { k_ball_pedal = 0.6 })))
-print(show(L.expected_pedal(0.01, nil, 150.0, with_cfg({ rho_d_scale = 1.5, slip_pedals = 0 }).one_law)))
+print(show(L.expected_pedal(0.01, nil, 150.0, with_cfg({ rho_d_scale = 0.5 }).one_law)))
 """
     )
     k, scale, base, own, today = _nums(out[:5])
     assert (k, scale) == (0.3, 1.0)
     assert own == pytest.approx(2.0 * base)
     assert today == base
-    # At 150 km/h (0.28, the ball table; since amendment 10 the sideslip table's 0.45 x 1.5
-    # passes `expect_share` there too): since amendment 5 (D5-4) 200 and 250 km/h x 1.5 do.
-    assert _nums(out[5:])[0] == pytest.approx(-0.28 * 1.5 * 0.01)
+    # At 150 km/h the sideslip table's 0.45, x 0.5 (x 1.0 or more passes `expect_share`).
+    assert _nums(out[5:])[0] == pytest.approx(-0.45 * 0.5 * 0.01)
 
 
 def test_the_trace_carries_the_references() -> None:
@@ -2278,27 +2277,6 @@ def test_ad_the_bank_passes_its_limit_by_at_most_1_deg(
     assert isinstance(bank, float) and bank <= limit + 1.0, res
 
 
-@pytest.mark.parametrize(
-    ("v_kmh", "turn"),
-    [(v, t) for v in (200, 250) for t in (20.0, -20.0, 30.0, -30.0, 90.0, -90.0)],
-)
-def test_ad_without_the_turns_pedal_and_the_banks_lead_it_flies_as_card_1(
-    v_kmh: int, turn: float
-) -> None:
-    """(ad)'s counterfactual: with `turn_ped_scale` 0 and `bank_lead_share` 0 the same turns at
-    the card's 30 deg limit go more than 4 deg past, as card 1 did (5.4 to 9.6 deg); on the
-    bench 4.2 to 7.5 deg at 200 and 250 km/h. 150 km/h was not flown (3.2 to 8.9 deg there).
-    Card 1 flew the pedals on the ball, so `slip_pedals` 0 (amendment 10)."""
-    res = _turn5(
-        v_kmh,
-        turn,
-        30.0,
-        profile="with_cfg({ turn_ped_scale = 0.0, bank_lead_share = 0.0, slip_pedals = 0 })",
-    )
-    nose = res["nose"]
-    assert isinstance(nose, float) and nose > 4.0, res
-
-
 # (ae) The turn's pedal by itself (D5-1).
 
 
@@ -2485,16 +2463,11 @@ print(show(diff), show(math.max(r1, r2)), show(math.max(a1, a2)))
 # (ah) The sideslip at rest (D5-3).
 
 
-_OFF10 = "with_cfg({ slip_pedals = 0 })"
-
-
 @pytest.mark.parametrize(
     ("over", "profile"),
     [
         ("{ psi_dot_deg_s = 0.5 }", "P"),
         ("{ psi_dot_deg_s = -0.5 }", "P"),
-        ("{ ball = P.ball_centre + 0.02 }", _OFF10),
-        ("{ ball = P.ball_centre - 0.02 }", _OFF10),
         ("{ ball = NAN }", "P"),
         ("{ psi_dot_deg_s = NAN, r_deg_s = NAN }", "P"),
     ],
@@ -2503,9 +2476,8 @@ def test_ah_the_sideslip_at_rest_holds_unless_the_nose_is_at_rest(
     over: str, profile: str
 ) -> None:
     """(ah): the sideslip at rest holds while the nose turns faster than 0.3 deg/s, and with the
-    ball or the turn rate missing (the ball live, 1.20 (8d)). The ball more than `beta_rest_ball`
-    off its centre shuts the gate of 1.19, so those two run with `slip_pedals` 0, where that gate
-    still is; with it on, D10-8 learns from that ball (bo)."""
+    ball or the turn rate missing (the ball live, 1.20 (8d)). D10-8 learns from a ball off its
+    centre (bo)."""
     out = _run(
         f"""
 local prof = {profile}
@@ -3409,20 +3381,16 @@ def test_aq_a_wrong_sideslip_at_rest_is_learnt_within_30_s(start: float) -> None
     [
         ("{ psi_dot_deg_s = 0.5 }", "P"),
         ("{ psi_dot_deg_s = -0.5 }", "P"),
-        ("{ ball = P.ball_centre + 0.02 }", _OFF10),
-        ("{ ball = P.ball_centre - 0.02 }", _OFF10),
     ],
 )
 def test_aq_the_sideslip_at_rest_never_moves_while_the_gate_is_shut(
     over: str, profile: str
 ) -> None:
-    """(aq): with the nose turning faster than 0.3 deg/s or the ball off its centre, a sideslip
-    at rest 7 deg away from the sideslip (2 against 9 deg, beyond the old 3 deg bound) does not
-    move in 20 s; with the gate open it does. Since amendment 8 the case sets the trim (the
-    sideslip at rest is the function plus the trim) and reads how far the sum moved. The ball is
-    live (1.20 (8d)); the ball off its centre shuts the gate of 1.19, so those two run with
-    `slip_pedals` 0. Open with it on: 9 s at the 0.5 deg/s bound, then 11 s of the 5 s filter,
-    8.7 deg."""
+    """(aq): with the nose turning faster than 0.3 deg/s, a sideslip at rest 7 deg away from
+    the sideslip (2 against 9 deg, beyond the old 3 deg bound) does not move in 20 s; with the
+    gate open it does. The case sets the trim (the sideslip at rest is the function plus the
+    trim) and reads how far the sum moved. The ball is live (1.20 (8d)). Open: 9 s at the 0.5
+    deg/s bound, then 11 s of the 5 s filter, 8.7 deg."""
     out = _run(
         f"""
 local prof = {profile}
@@ -3459,9 +3427,6 @@ function truth(scale, shift)
     end
 end
 OFF8 = with_cfg({ beta_rest_a = 0.0, beta_rest_b = 0.0 })
--- The law of 1.17 whole: no function and the pedals on the ball (amendment 10's `slip_pedals` 0),
--- for the counterfactuals that name it.
-LAW17 = with_cfg({ beta_rest_a = 0.0, beta_rest_b = 0.0, slip_pedals = 0 })
 -- One case on the pedal-moved nose (`T.YAW_FIT[v0]`) whose sideslip at rest follows its speed
 -- (`bench/rest_sideslip_speed.lua`). `o`: v0, v1 (km/h; nil holds the speed), turn (deg; nil
 -- holds the heading), scale, shift (the truth), beta0 (the sideslip at the take, deg), profile,
@@ -3562,40 +3527,25 @@ _AU_CHANGES = [(150, 250), (250, 150), (200, 250), (150, 200), (250, 200)]
 @pytest.mark.parametrize(("v0", "v1"), _AU_CHANGES)
 def test_au_a_speed_change_keeps_the_nose_on_the_heading(v0: int, v1: int) -> None:
     """(au): with the heading held, on the toy resting where the function says, the nose is never
-    more than 2 deg off the heading and is inside 1 deg from 10 s after the speed arrives. The
-    counterfactual, `beta_rest_a` and `beta_rest_b` at 0 (the law of 1.17, so with the pedals on
-    the ball, `slip_pedals` 0, since amendment 10): more than 3 deg off after 150 -> 250 km/h.
-    Bench: 0.51 to 1.13 deg; 3.62 deg without."""
-    on, off = _rest8(
-        f"rest8({{ v0 = {v0}, v1 = {v1}, dur = {_change_s(v0, v1)} }})\n"
-        f"rest8({{ v0 = {v0}, v1 = {v1}, dur = {_change_s(v0, v1)}, profile = LAW17 }})\n"
-    )
-    assert on["handback"] == off["handback"] == "nil"
+    more than 2 deg off the heading and is inside 1 deg from 10 s after the speed arrives. Bench:
+    0.51 to 1.13 deg."""
+    (on,) = _rest8(f"rest8({{ v0 = {v0}, v1 = {v1}, dur = {_change_s(v0, v1)} }})\n")
+    assert on["handback"] == "nil"
     assert _f(on, "worst") <= 2.0, on
     assert _f(on, "t_out") <= _f(on, "t_arr") + 10.0, on
-    if (v0, v1) == (150, 250):
-        assert _f(off, "worst") > 3.0, off
 
 
 @pytest.mark.parametrize("turn", [90.0, -90.0])
 def test_au_a_turn_ending_in_a_speed_up_ends_on_the_goal(turn: float) -> None:
     """(au), card 6 rows 1 and 4 in kind: a 90 deg turn each way together with 150 -> 250 km/h
     ends with the nose at most 2 deg past (and at most 2 deg off either side once the plan is at
-    rest and the wings level) and inside 1 deg from 10 s after the heading plan stops. The
-    counterfactual, `beta_rest_a` and `beta_rest_b` at 0 (and `slip_pedals` 0, the law of 1.17
-    whole, since amendment 10): more than 5 deg off. The old value
-    (about 7 deg, learnt at 150 km/h) puts the nose right of the goal whichever way the turn went,
-    so it is 6.51 deg past after the right turn and 7.09 deg short after the left. Bench: 0.78 and
-    1.64 deg."""
-    on, off = _rest8(
-        f"rest8({{ v0 = 150, v1 = 250, turn = {turn}, dur = 90.0 }})\n"
-        f"rest8({{ v0 = 150, v1 = 250, turn = {turn}, dur = 90.0, profile = LAW17 }})\n"
-    )
-    assert on["handback"] == off["handback"] == "nil"
+    rest and the wings level) and inside 1 deg from 10 s after the heading plan stops. Bench:
+    0.78 and 1.64 deg."""
+    (on,) = _rest8(f"rest8({{ v0 = 150, v1 = 250, turn = {turn}, dur = 90.0 }})\n")
+    assert on["handback"] == "nil"
     assert _f(on, "past") <= 2.0, on
     assert _f(on, "worst") <= 2.0, on
     assert _f(on, "t_out") <= _f(on, "t_plan") + 10.0, on
-    assert _f(off, "worst") > 5.0, off
 
 
 # (at) The function by itself.
@@ -3716,7 +3666,6 @@ def test_av_the_trim_takes_what_the_function_leaves(scale: float, shift: float) 
     ("over", "profile", "open_step"),
     [
         ("m.psi_dot_deg_s = 0.5", "P", 0.5 * 0.038),
-        ("m.ball = P.ball_centre + 0.02", _OFF10, 7.0 * 0.038 / 5.0),
         ("m.bank_deg = 6.0; m.phi_bar = 6.0", "P", 0.5 * 0.038),
         ("st.ref_hdg = { x = st.ref_hdg.x, v = 1.0, a = 0.0 }", "P", 0.5 * 0.038),
     ],
@@ -3724,11 +3673,10 @@ def test_av_the_trim_takes_what_the_function_leaves(scale: float, shift: float) 
 def test_av_the_trim_does_not_move_while_the_gate_is_shut(
     over: str, profile: str, open_step: float
 ) -> None:
-    """(av): one step with the nose turning faster than 0.3 deg/s, the ball off its centre, the
-    bank 5 deg or more, or the heading plan moving leaves the trim where it was (a sideslip 7 deg
-    from where the aircraft is taken to rest); the open gate moves it. The ball is live (1.20
-    (8d)), so the open step is held to 0.5 deg/s (7 x 0.038 / 5 deg is more); the ball off its
-    centre shuts the gate of 1.19, so that case runs with `slip_pedals` 0, unbounded."""
+    """(av): one step with the nose turning faster than 0.3 deg/s, the bank 5 deg or more, or
+    the heading plan moving leaves the trim where it was (a sideslip 7 deg from where the
+    aircraft is taken to rest); the open gate moves it. The ball is live (1.20 (8d)), so the open
+    step is held to 0.5 deg/s (7 x 0.038 / 5 deg is more)."""
     out = _run(
         f"""
 local prof = {profile}
@@ -3840,24 +3788,19 @@ def test_aw_a_take_with_the_ball_out_puts_the_nose_back(
     """(aw): with -5 deg of sideslip at 150 km/h and +5.4 deg at 200 km/h (the ball out) the trim
     starts at 0, the reference at the steered heading, the first step moves no control more than
     the first step of an ordinary 30 deg heading change, the nose is inside 1 deg of the take's
-    heading for good within 15 s, and the bank stays under 20 deg. The counterfactual, the take
-    measuring (1.17's take, the pedals on the ball: `slip_pedals` 0 since amendment 10): outside
-    1 deg past 40 s at 150 km/h. Bench: 11.8 s and 15.2 deg; 6.0 s and 5.9 deg; 44.2 s."""
-    on, measured, turn = _rest8(
+    heading for good within 15 s, and the bank stays under 20 deg. Bench: 11.8 s and 15.2 deg;
+    6.0 s and 5.9 deg."""
+    on, turn = _rest8(
         f"rest8({{ v0 = {v_kmh}, beta0 = {beta0}, dur = 70 }})\n"
-        f"rest8({{ v0 = {v_kmh}, beta0 = {beta0}, dur = 70, measure = true,"
-        " profile = with_cfg({ slip_pedals = 0 }) })\n"
         f"rest8({{ v0 = {v_kmh}, turn = 30.0, dur = 1 }})\n"
     )
-    assert on["handback"] == measured["handback"] == "nil"
+    assert on["handback"] == "nil"
     assert _f(on, "take_trim") == 0.0, on
     assert _f(on, "take_ref") == pytest.approx(_f(on, "take_off"), abs=1e-9), on
     assert abs(_f(on, "take_off")) > 1.0, on
     assert _f(on, "step1") <= _f(turn, "step1"), (on, turn)
     assert _f(on, "t_all") <= 15.0, on
     assert _f(on, "bank") < 20.0, on
-    if v_kmh == 150:
-        assert _f(measured, "t_all") > 40.0, measured
 
 
 @pytest.mark.xfail(
@@ -4276,18 +4219,13 @@ print(#t0, #a0, #t7, #a7, show(t7[1][1]), show(s))
 
 
 def test_ay_the_30_m_rise_is_met_before_the_ground_under_him_rises() -> None:
-    """(ay), D9-2 to D9-4: with `ground_ahead` 0 (the law as built) the lowest height above
-    ground is under 80 m (flown 72 m, bench 75 m; toy 74.4 m), or the toy does not show the fault.
-    On: at least 88 m, never over 111 m, the collective rising before the ground under him does
+    """(ay), D9-2 to D9-4: the lowest height above ground at least 88 m (flown without the
+    ground ahead: 72 m), never over 111 m, the collective rising before the ground under him does
     (toy 90.4 m, 100.8 m; the collective 1.0 s before the ground)."""
-    off, on = _ground9(
-        """
-g9({ ground = RISE30, v_kmh = 200, c = 0.0, h_m = 100 }, 100, 100, with_cfg({ ground_ahead = 0 }))
-g9({ ground = RISE30, v_kmh = 200, c = 0.0, h_m = 100 }, 100, 100)
-"""
+    (on,) = _ground9(
+        "g9({ ground = RISE30, v_kmh = 200, c = 0.0, h_m = 100 }, 100, 100)"
     )
-    assert off["handback"] == on["handback"] == "nil"
-    assert _f(off, "lo") < 80.0, off
+    assert on["handback"] == "nil"
     assert 88.0 <= _f(on, "lo") and _f(on, "hi") <= 111.0, on
     assert _f(on, "t_c_up") < _f(on, "t_g_up"), on
     assert _f(on, "au_jump") <= _A_U_STEP, on
@@ -4376,8 +4314,7 @@ def test_ba_the_rotor_rpm_never_under_88_percent(
     """(ba): the rotor RPM never under 88 % over the ridges at "altitude 50", engines up and held
     at 78.5 % (amendment 2a's raise at half pace). The 150 m ridge at 250 km/h was a strict xfail
     in amendment 9 (toy 87.94 % full pace, 87.97 % half pace: the collective at its stop, where
-    the toy's rotor settles at 87 %); with amendment 10's ground items on (`ground_perf`; the
-    same numbers with the pedals' items off) the speed comes down further (slowest 221.7 and 197.4 km/h, were 226.9 and 211.9) and the toy
+    the toy's rotor settles at 87 %); with amendment 10's ground items the speed comes down further (slowest 221.7 and 197.4 km/h, were 226.9 and 211.9) and the toy
     reads 88.003 % and 88.046 %: met, by a hair (implementation-stage1.md, amendment 10)."""
     (row,) = _ground9(
         f"g9({{ ground = RIDGE{ridge}, v_kmh = {v_kmh}, c = {_BA_START_C[v_kmh]}, h_m = 50,"
@@ -4406,8 +4343,8 @@ def test_ba_with_the_raise_at_half_pace_the_need_is_asked_earlier(ridge: int) ->
 
 def test_bb_a_15_percent_flank_is_climbed_by_slowing_no_further_than_135() -> None:
     """(bb), D9-6: a 15 % flank at 250 km/h, "altitude 50". Counterfactual: with the speed never
-    given (`best_climb_kmh` 280 with `speed_lift` 0; amendment 12a, 1.22 (11): was
-    `speed_give_floor_kmh` 280) it goes under 20 m (bench: into the ground; toy -127 m). On: never
+    given (`best_climb_kmh` 280; amendment 12a, 1.22 (11): was `speed_give_floor_kmh` 280) it
+    goes under 20 m (bench: into the ground; toy -127 m). On: never
     under 40 m (bench 46.6 m; toy 46.0 m), the speed goal flown never under 135 km/h
     (`best_climb_kmh`; was 100 km/h before amendment 12a; toy 183 km/h, the bound is not reached
     on this flank), and 250 km/h back within 60 s of the top (toy 21 s). The same with the toy
@@ -4415,7 +4352,7 @@ def test_bb_a_15_percent_flank_is_climbed_by_slowing_no_further_than_135() -> No
     off, on, lend = _ground9(
         """
 g9({ ground = FLANK15, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 170,
-    with_cfg({ best_climb_kmh = 280, speed_lift = 0 }))
+    with_cfg({ best_climb_kmh = 280 }))
 g9({ ground = FLANK15, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 200, P, 8000)
 g9({ ground = FLANK15, v_kmh = 250, c = 0.3, h_m = 50, lend = 1.0 }, 50, 200, P, 8000)
 """
@@ -4456,7 +4393,7 @@ def test_bb_ground_steeper_than_any_permitted_speed_climbs_takes_the_goal_to_135
     m over 6 km) at 250 km/h, "altitude 50", asks for less than the bound at every speed, so the
     speed goal flown reaches the bound and stops there: exactly 135 km/h (`best_climb_kmh`), never
     under the take speed (100, `min_take_ias_kmh`); with the bound at 140 it stops at 140 and with
-    the speed never given (280, `speed_lift` 0) it stays 250 (toy). Only the goal flown is
+    the speed never given (280) it stays 250 (toy). Only the goal flown is
     asserted: the toy cannot climb this ground at any speed."""
     low, mid, never = _ground9(
         """
@@ -4464,7 +4401,7 @@ local STEEP = pw({ { 0, 0 }, { 2000, 0 }, { 8000, 1200 }, { 11000, 1200 } })
 g9({ ground = STEEP, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 200, P, 8000)
 g9({ ground = STEEP, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 200, with_cfg({ best_climb_kmh = 140 }), 8000)
 g9({ ground = STEEP, v_kmh = 250, c = 0.3, h_m = 50 }, 50, 200,
-    with_cfg({ best_climb_kmh = 280, speed_lift = 0 }), 8000)
+    with_cfg({ best_climb_kmh = 280 }), 8000)
 """
     )
     assert _f(low, "flown_min") == pytest.approx(135.0, abs=1e-9), low
@@ -4477,8 +4414,7 @@ def test_the_trace_carries_the_ground() -> None:
     frozen ground height, the line's rate, the mode, both floor needs, the speed the ground allows
     and the number of points ahead. With a 30 m rise 400 m ahead (the line 30 - 4 x (400 / 55.6
     - 2) = 9.2 m over flat ground at 100 m) on a level step at 200 km/h: the ground 100 m, the line
-    109.2 m, follow, need from the sink 0, 3 points ahead. With `ground_ahead` 0 the ground fields
-    read nil and the mode is the take's follow."""
+    109.2 m, follow, need from the sink 0, 3 points ahead."""
     out = _run(
         """
 local function m()
@@ -4487,15 +4423,10 @@ local function m()
         { 400.0, 100.0, 200.0 } } })
 end
 local on = L.update(take(m()), 0.038, m(), LIMITS, P)
-local off_p = with_cfg({ ground_ahead = 0 })
-local off = L.update(take(m(), off_p), 0.038, m(), LIMITS, off_p)
 print(L.trace_fields(on))
-print(L.trace_fields(off))
 """
     )
-    half = len(out) // 2
-    on = dict(token.split("=", 1) for token in out[:half])
-    off = dict(token.split("=", 1) for token in out[half:])
+    on = dict(token.split("=", 1) for token in out)
     assert float(on["ol_ground"]) == pytest.approx(100.0)
     assert float(on["ol_gline"]) == pytest.approx(
         100.0 + 30.0 - 4.0 * (400.0 / (200.0 / 3.6) - 2.0)
@@ -4506,142 +4437,30 @@ print(L.trace_fields(off))
     assert float(on["ol_need_now"]) == 0.0
     assert math.isfinite(float(on["ol_need_ahead"]))
     assert on["ol_gpts"] == "3"
-    for name in (
-        "ol_ground",
-        "ol_gline",
-        "ol_grate",
-        "ol_need_now",
-        "ol_need_ahead",
-        "ol_gpts",
-    ):
-        assert off[name] == "nil", (name, off)
-    assert off["ol_tf"] == "follow"
 
 
 # (bc) D9-7: a plan whose own rate points away from its goal does not wait.
 
-_BC_CASES = (
-    "hchange(100, { lift_per_vs = 0.5 }, with_cfg({ lift_per_vs_scale = 0.0, ground_ahead = G }))",
-    *(
-        f"hchange({ch}, {{ v_kmh = {v}, c = {c} }}, with_cfg({{ ground_ahead = G }}))"
-        for v, c in ((150, 0.0), (200, 0.0), (250, 0.3))
-        for ch in (27, -27, 100, -100)
-    ),
-    "hchange(100, { c = 0.55, lift_per_vs = 0.7 }, with_cfg({ ground_ahead = G }), 90.0)",
-    "hchange(-100, {}, with_cfg({ ground_ahead = G }), 60.0)",
-    "hchange(-300, {}, with_cfg({ ground_ahead = G }), 70.0)",
-    "hchange(100, { c = 0.4 }, with_cfg({ ground_ahead = G }), 60.0)",
-    "hchange(-100, { c = 0.4 }, with_cfg({ ground_ahead = G }), 60.0)",
-)
 
-
-def test_bc_no_existing_height_case_moves_with_the_line_in() -> None:
-    """(bc), D9-7 with D9-1 to D9-6: every height case of (aj) to (am) and (y) on the toy over
-    the sea, with the ground line, the 10 % rule, the plan in sea-level height and D9-7 in, reads
-    what it reads with `ground_ahead` 0 (the law as built): the lift row's delivery and its lag,
-    how far past and back, inside for good, the clock, the collective's range and fastest movement,
-    the vertical speeds; to 1e-6 (the frame's re-expression rounds in the last digits). The one
-    reversed command is the next test."""
-    calls = "\n".join(_BC_CASES)
-    on = _height6("G = 1\n" + calls)
-    off = _height6("G = 0\n" + calls)
-    assert len(on) == len(off) == len(_BC_CASES)
-    for case, a, b in zip(_BC_CASES, on, off, strict=True):
-        assert a["handback"] == b["handback"] == "nil", case
-        for key, value in a.items():
-            if key == "handback":
-                continue
-            assert _f(a, key) == pytest.approx(_f(b, key), abs=1e-6), (
-                case,
-                key,
-                value,
-                b[key],
-            )
-
-
-_BC_MOVED = [
-    pytest.param(
-        "hchange(-100, { w_mps = 8.0 }, with_cfg({ ground_ahead = G }), 60.0)",
-        marks=pytest.mark.xfail(
-            strict=True,
-            reason=(
-                "(am)'s reversal, down 100 m in an 8 m/s climb: the clock of 1.16 dipped to 0.986"
-                " while the plan turned round, D9-7 keeps it 1; delivery 1.0048263 against"
-                " 1.0048227, past 0.0385715 m against 0.0385702 m, the lowest collective 1.3e-5"
-                " lower, the fastest sink 6.8e-5 m/s less"
-            ),
-        ),
-        id="down-from-a-climb",
-    ),
-    pytest.param(
-        "hchange(0.001, { w_mps = -12.0 }, with_cfg({ ground_ahead = G }), 40.0)",
-        marks=pytest.mark.xfail(
-            strict=True,
-            reason=(
-                "(am)'s take sinking 12 m/s: the plan starts at the sink with its goal above, so"
-                " D9-7 runs its clock (lowest 0.724 as built, 1.0 now); past the goal -0.04 m"
-                " against 0.23 m, back 0 against 0.33 m, inside 2 m at 18.9 s against 19.6 s, the"
-                " collective's top 0.517 against 0.560, the fastest climb 4.85 against 5.35 m/s"
-            ),
-        ),
-        id="take-sinking-12",
-    ),
-    pytest.param(
-        "hchange(0.001, { c = 0.4, h_m = 80, w_mps = -10 }, with_cfg({ ground_ahead = G }), 30.0)",
-        marks=pytest.mark.xfail(
-            strict=True,
-            reason=(
-                "(y)'s take at 80 m sinking 10 m/s: as above (clock 0.767 as built, 1.0 now);"
-                " past 0.26 m against 0.36 m, back 0.41 m against 0.33 m, inside 2 m at 15.6 s"
-                " against 16.6 s, the collective's top 0.823 against 0.848"
-            ),
-        ),
-        id="take-sinking-10-at-80-m",
-    ),
-]
-
-
-@pytest.mark.parametrize("call", _BC_MOVED)
-def test_bc_a_plan_turning_round_moves_nothing(call: str) -> None:
-    """(bc): "no existing height case moves" does not hold for the three cases whose plan starts
-    or turns with its rate away from its goal; each is recorded with its numbers, untuned. They
-    move toward less past the goal and sooner inside it, and still meet their own tests ((am),
-    (y)). Plan 1.19 (3) D9-7: "a plan moving toward its goal is untouched" is the half that holds."""
-    (on,) = _height6("G = 1\n" + call)
-    (off,) = _height6("G = 0\n" + call)
-    assert on["handback"] == off["handback"] == "nil"
-    for key in on:
-        if key != "handback":
-            assert _f(on, key) == pytest.approx(_f(off, key), abs=1e-6), (key, on, off)
-
-
-@pytest.mark.parametrize("ground_ahead", [1, 0])
-def test_bc_a_plan_stopped_while_sinking_runs_once_its_goal_is_above(
-    ground_ahead: int,
-) -> None:
+def test_bc_a_plan_stopped_while_sinking_runs_once_its_goal_is_above() -> None:
     """(bc), D9-7: a height plan stopped while sinking (10 m under the aircraft, -0.5 m/s), with the
-    goal then set 50 m above both: on, it runs within one step (its clock 1, its rate rising). With
-    `ground_ahead` 0, the clock of 1.16: it stays stopped (the deadlock of 1.19 (2))."""
+    goal then set 50 m above both, runs within one step (its clock 1, its rate rising), not
+    stopped for good (the deadlock of 1.19 (2))."""
     out = _run(
-        f"""
-local prof = with_cfg({{ ground_ahead = {ground_ahead} }})
-local st = take(nil, prof)
+        """
+local st = take(nil, P)
 st.alt_goal_m = 550.0
-st.ref_h = {{ x = 490.0, v = -0.5, a = 0.0 }}
-st = L.update(st, 0.038, measured_at(), LIMITS, prof)
+st.ref_h = { x = 490.0, v = -0.5, a = 0.0 }
+st = L.update(st, 0.038, measured_at(), LIMITS, P)
 print(show(st.dbg_wait_h), show(st.ref_h.v))
 """
     )
     wait, rate = _nums(out)
-    if ground_ahead:
-        assert wait == 1.0
-        assert rate > -0.5
-    else:
-        assert wait == 0.0
-        assert rate == -0.5
+    assert wait == 1.0
+    assert rate > -0.5
 
 
-# (bd) The whole one-law bench with the ground in, and the law as built with it out.
+# The whole one-law bench scenario with the ground in (digests below).
 
 _DIGEST9 = """
 local function scenario(profile, ground)
@@ -4665,28 +4484,10 @@ end
 local G = pw({ { 0, 0 }, { 3000, 0 }, { 3400, 60 }, { 3800, 0 }, { 6000, 20 }, { 9000, 0 } })
 """
 
-# The digest of `_DIGEST9`'s scenario (`G`, `P`) on the law as built before amendment 9: the law
-# and profile of 3e243591, written to scratch copies with `git show` and run through this file's
-# own `_PREAMBLE` with their two paths replaced (luajit, 2026-12-07).
-_DIGEST9_AS_BUILT = "d2a924f7b442f2046f29f6fcc5a8c793043953a040dd009a46c74a3440643c5a"
-
 
 def _digest9(profile: str) -> str:
     out = _run(_GROUND9 + _DIGEST9 + f"io.write(scenario({profile}, G))")
     return hashlib.sha256(" ".join(out).encode()).hexdigest()
-
-
-def test_bd_with_ground_ahead_0_the_law_as_built_bit_for_bit() -> None:
-    """(bd): with `ground_ahead` 0, over ground with a ridge, a speed change, a turn and a height
-    change reversed in the climb, the law writes what the law as built wrote, bit for bit (the
-    recorded digest). And the switch does something there: on, the digest differs. Amendment 10's
-    pedals (D10-4, D10-5, D10-7) are not ground and have their own switch, `slip_pedals`, so the
-    law as built before amendment 9 is both off (`ground_perf` needs a ground line, so
-    `ground_ahead` 0 turns it off too)."""
-    assert (
-        _digest9("with_cfg({ ground_ahead = 0, slip_pedals = 0 })") == _DIGEST9_AS_BUILT
-    )
-    assert _digest9("P") != _DIGEST9_AS_BUILT
 
 
 # ---------------------------------------------------------------------------------------------
@@ -4804,18 +4605,16 @@ def test_bf_the_pace_leaves_its_routine_end_only_while_ground_slows_the_goal_flo
     the climb bound the routine 8 m/s, nothing slowed; on ground climbing 700 m in 400 m the speed
     goal flown comes down to 135 km/h (`best_climb_kmh`; 100 km/h before amendment 12a), under the
     200 km/h flown, so the pace goes to its performance end (18.1 m/s over, 1.5) and the climb
-    bound to the ceiling. With `ground_perf` 0 neither is computed (the law of 1.19)."""
+    bound to the ceiling."""
     out = _run(
         _BF_STEP
         + """
 step(FLAT, P)
 step(STEEP, P)
-step(STEEP, with_cfg({ ground_perf = 0 }))
 """
     )
     assert out[0:4] == ["false", "0.800000000", "8.000000000", "200.000000000"]
     assert out[4:8] == ["true", "1.500000000", "25.000000000", "135.000000000"]
-    assert out[8:12] == ["false", "nil", "nil", "135.000000000"]
 
 
 def test_bf_a_hill_sweeping_in_moves_the_climb_and_the_pace_without_an_edge() -> None:
@@ -4855,33 +4654,29 @@ _C8B = "C8B = pw(T.CARD8B_ROW10)\n"
 _BG_PLANT = (
     "{ ground = C8B, v_kmh = 250, c = 0.3, h_m = 129.3, w_mps = -2.7, lend = 1.0 }"
 )
-_BG_CACHE: dict[str, list[dict[str, str]]] = {}
+_BG_CACHE: dict[str, dict[str, str]] = {}
 
 
-def _bg() -> list[dict[str, str]]:
-    """The two (bg) runs, `ground_perf` 0 then on, shared by (bg) and (bj)."""
-    if "rows" not in _BG_CACHE:
-        _BG_CACHE["rows"] = _ground9(
-            _C8B
-            + f"g9({_BG_PLANT}, 60, 90, with_cfg({{ ground_perf = 0 }}), 4502, 3600)\n"
-            + f"g9({_BG_PLANT}, 60, 90, P, 4502, 3600)\n"
+def _bg() -> dict[str, str]:
+    """The (bg) run, shared by (bg) and (bj)."""
+    if "row" not in _BG_CACHE:
+        (_BG_CACHE["row"],) = _ground9(
+            _C8B + f"g9({_BG_PLANT}, 60, 90, P, 4502, 3600)\n"
         )
-    return _BG_CACHE["rows"]
+    return _BG_CACHE["row"]
 
 
 def test_bg_card_8bs_ground_is_climbed_with_the_performance_end() -> None:
-    """(bg), D10-1 to D10-3 on the ground card 8b flew (toy, sanity only). Counterfactual first,
-    `ground_perf` 0: under 25 m (flown 13 m; toy 2.8 m), so the toy shows the fault. On: never
-    under 40 m (bench 48 m; toy 48.5 m), never slower than 135 km/h (amendment 12a, 1.22 (11):
+    """(bg), D10-1 to D10-3 on the ground card 8b flew (toy, sanity only; flown without the
+    performance end: 13 m). Never under 40 m (bench 48 m; toy 48.5 m), never slower than 135 km/h (amendment 12a, 1.22 (11):
     was 100 km/h; toy 188 km/h) nor a speed goal flown under 135 km/h, the
     collective never faster than 0.4 /s, control left never under 0.4 (toy 0.69), the nose inside
     +-20 deg (toy -13.1 to +4.6) and never asked faster than 6 deg/s (toy 3.5), the wanted upward
     acceleration never changing by more than 2.2 m/s^2 in 1 s with no need bound (toy 1.39: the
     plan and the floor no longer fight); and both values left their routine ends (climb bound
     above 8 m/s for 53 s, slowing pace above 0.8 m/s^2 for 12 s). The rotor RPM is the next test."""
-    off, on = _bg()
-    assert off["handback"] == on["handback"] == "nil"
-    assert _f(off, "lo") < 25.0, off
+    on = _bg()
+    assert on["handback"] == "nil"
     assert _f(on, "lo") >= 40.0, on
     assert _f(on, "vmin") >= 135.0, on
     assert _f(on, "flown_min") >= 135.0 - 1e-9, on
@@ -4898,15 +4693,14 @@ def test_bg_card_8bs_ground_is_climbed_with_the_performance_end() -> None:
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "toy 87.92 % on card 8b's ground with amendment 10 (88.0008 % with `ground_perf` 0, which"
-        " goes to 2.8 m): the collective reaches its stop, where the toy's rotor settles at 87 %,"
+        "toy 87.92 % on card 8b's ground with amendment 10: the collective reaches its stop, where the toy's rotor settles at 87 %,"
         " and the existing rotor RPM line (zero at 88 % 1 s ahead) stops it 0.08 % under, as on"
         " amendment 9's ridges. Untuned; implementation-stage1.md, amendment 10."
     ),
 )
 def test_bg_the_rotor_rpm_never_under_88_percent() -> None:
     """(bg): rotor RPM never under 88 % on card 8b's ground with amendment 10."""
-    _, on = _bg()
+    on = _bg()
     assert _f(on, "rpm_min") >= 88.0, on
 
 
@@ -4916,7 +4710,7 @@ def test_bj_after_the_crest_the_speed_returns_at_the_routine_pace() -> None:
     never speeds up faster than the routine 0.8 m/s^2, and the height plan does not start down on
     the final rise before the crest (its lowest rate there +0.74 m/s on the toy). The return is
     the falling need itself: nothing is stored."""
-    _, on = _bg()
+    on = _bg()
     assert on["t_top"] != "nil", on
     assert _f(on, "t_slow") - _f(on, "t_top") <= 60.0, on
     assert _f(on, "t_slow") < 89.0, on
@@ -4944,58 +4738,17 @@ local function cmds(profile)
     return table.concat(out, ";"), seen, top
 end
 local a, seen_a, top_a = cmds(P)
-local b, seen_b = cmds(with_cfg({ ground_perf = 0 }))
-print(tostring(a == b), tostring(seen_a), tostring(top_a), tostring(seen_b), #a)
+print(tostring(seen_a), tostring(top_a), #a)
 """
 
 
 def test_bh_a_commanded_climb_and_speed_change_over_flat_ground_move_nothing() -> None:
     """(bh): a commanded 300 m climb and 150 -> 250 -> 150 km/h over flat ground (the sea, where
-    the toy hands a ground line) write, step for step, with `ground_perf` on what they write with
-    it off; and on, the climb bound was computed every step and stood at the routine 8 m/s and
-    nothing was slowed for ground (so the identity is not the code not running)."""
+    the toy hands a ground line): the climb bound was computed every step and stood at the
+    routine 8 m/s and nothing was slowed for ground."""
     out = _run(_BH)
-    assert out[:4] == ["true", "true", "true", "false"]
-    assert int(out[4]) > 10000
-
-
-_BH_CASES = tuple(
-    case.replace("ground_ahead = G", "ground_perf = G") for case in _BC_CASES
-)
-
-
-def test_bh_no_existing_height_case_moves_with_the_performance_end_in() -> None:
-    """(bh): every height case of (aj) to (am) and (y) over the sea (`_BC_CASES`) reads exactly what
-    it reads with `ground_perf` 0. Of the amendment 9 tests, only those over hills and flanks
-    moved ((ba), (bb); recorded in implementation-stage1.md, amendment 10); the flat and rolling
-    ones read what they read."""
-    calls = "\n".join(_BH_CASES)
-    on = _height6("G = 1\n" + calls)
-    off = _height6("G = 0\n" + calls)
-    assert len(on) == len(off) == len(_BH_CASES)
-    assert on == off
-
-
-# The digest of `_DIGEST9`'s scenario (`G`, `P`) on the law of 1.19 (c013d6ff's law, profile and
-# toy, written to scratch copies and run through this file's own `_PREAMBLE` with their three
-# paths replaced; luajit, 2026-12-07).
-# Re-recorded 2026-12-07 with the card 9 fix (D9-6's set-height line no longer reads a goal above
-# him as ground; test (bp)): the scenario commands "altitude 150" from 100 m at step 1000, which
-# the law of 1.19 slowed for (was be4f588940ab10b8edd06edeb8e9d8fbb84938f72108d755b21cc0700bb1945d).
-# With that command and its reversal taken out of the scenario the law before and after the fix
-# write the same digest, so nothing else moved.
-_DIGEST9_LAW_119 = "64416d791bcbd41d79f44b50a734a986af8249e41af22e8f37f03a633c488094"
-
-
-def test_bh_with_both_switches_0_the_law_of_1_19_bit_for_bit() -> None:
-    """(bh): with `ground_perf` and `slip_pedals` 0, over ground with a ridge, a speed change, a
-    turn and a height change reversed in the climb, the law writes what the law of 1.19 wrote, bit
-    for bit; the pedals' switch alone, or both on, write something else."""
-    assert (
-        _digest9("with_cfg({ ground_perf = 0, slip_pedals = 0 })") == _DIGEST9_LAW_119
-    )
-    assert _digest9("with_cfg({ ground_perf = 0 })") != _DIGEST9_LAW_119
-    assert _digest9("P") != _DIGEST9_LAW_119
+    assert out[:2] == ["true", "true"]
+    assert int(out[2]) > 10000
 
 
 # (bi) A deceleration the ground asks for is not taken away when lift is short (D10-3).
@@ -5030,7 +4783,6 @@ local function turning(st)
     st.ref_hdg = { x = 20.0, v = 0.0, a = 0.0 }
 end
 one(P, slowing)
-one(with_cfg({ ground_perf = 0 }), slowing)
 one(P, speed_up)
 one(P, turning)
 """
@@ -5039,19 +4791,15 @@ one(P, turning)
 def test_bi_a_slowing_for_ground_is_kept_when_lift_is_short() -> None:
     """(bi), D10-3: on a flank with the floor's need bound and the collective's line asking it
     down, the sharing takes its full share (k 1), and the wanted deceleration after the sharing
-    equals the one before it; with `ground_perf` 0 (the counterfactual) part of it is taken (the
-    slack moving toward 1). A wanted speed-up in the same state still gives all of it, and a turn
+    equals the one before it. A wanted speed-up in the same state still gives all of it, and a turn
     still gives (the sharing leaves less of the turn)."""
     out = _run(_BI)
     rows = [out[i : i + 6] for i in range(0, len(out), 6)]
-    assert len(rows) == 4
-    on, off, up, turn = rows
+    assert len(rows) == 3
+    on, up, turn = rows
     assert on[:2] == ["true", "true"] and _num(on[2]) == 1.0
     want, after = _nums(on[3:5])
     assert want < 0.0 and after == want
-    assert off[:2] == ["false", "true"] and _num(off[2]) == 1.0
-    want_off, after_off = _nums(off[3:5])
-    assert want_off < 0.0 and after_off > want_off
     want_up, after_up = _nums(up[3:5])
     assert up[0] == "true" and want_up > 0.0 and after_up == 0.0
     want_t, after_t, share_t = _nums(turn[3:6])
@@ -5218,7 +4966,6 @@ function cyc(v_kmh, profile, kb, bc, kap)
         show(c_hi), " ball=", show(ball), " d_abs=", show(d_abs), " handback=",
         tostring(r.handback), " trim_range=", show(t_hi - t_lo), "\\n")
 end
-OFF10 = with_cfg({ slip_pedals = 0 })
 """
 
 
@@ -5235,55 +4982,32 @@ def _cyc10(calls: str) -> list[dict[str, str]]:
 
 def test_bl_at_150_the_nose_holds_through_the_collective() -> None:
     """(bl), D10-4, D10-5: at 150 km/h with the ball of card 8 (0.0082 per deg, centring 7.1 deg
-    further left per 1.0 of collective) the nose moves more than 4 deg inside 10 s as built
-    (`slip_pedals` 0; toy 4.25 deg), or the toy does not show the fault; with the amendment at
-    most 3 deg and never more than 3 deg off its heading (toy 0.54 and 0.27 deg). The pedals never
-    reach a stop."""
-    off, on = _cyc10("cyc(150, OFF10, 0.0082, 0.058)\ncyc(150, P, 0.0082, 0.058)\n")
-    assert off["handback"] == on["handback"] == "nil"
-    assert _f(off, "swing") > 4.0, off
+    further left per 1.0 of collective; the pedals on the ball moved the nose 4.25 deg on the toy)
+    the nose moves at most 3 deg inside 10 s and is never more than 3 deg off its heading (toy
+    0.54 and 0.27 deg). The pedals never reach a stop."""
+    (on,) = _cyc10("cyc(150, P, 0.0082, 0.058)\n")
+    assert on["handback"] == "nil"
     assert _f(on, "swing") <= 3.0 and _f(on, "worst") <= 3.0, on
     assert _f(on, "c_hi") - _f(on, "c_lo") >= 0.6, on
     assert _f(on, "d_abs") < 0.678, on
 
 
-def test_bl_at_200_at_most_3_deg_and_no_worse_than_as_built() -> None:
-    """(bl): at 200 km/h (the ball 2.2 deg per 1.0 of collective) at most 3 deg inside 10 s and no
-    worse than as built (toy 0.95 against 1.82 deg)."""
-    off, on = _cyc10("cyc(200, OFF10, nil, 0.048)\ncyc(200, P, nil, 0.048)\n")
-    assert off["handback"] == on["handback"] == "nil"
+def test_bl_at_200_at_most_3_deg() -> None:
+    """(bl): at 200 km/h (the ball 2.2 deg per 1.0 of collective) at most 3 deg inside 10 s (toy
+    0.95 deg)."""
+    (on,) = _cyc10("cyc(200, P, nil, 0.048)\n")
+    assert on["handback"] == "nil"
     assert _f(on, "swing") <= 3.0, on
-    assert _f(on, "swing") <= _f(off, "swing"), (on, off)
 
 
 def test_bl_at_250_at_most_3_deg() -> None:
     """(bl): at 250 km/h (no collective in the ball) at most 3 deg inside 10 s, on the toy as
-    fitted to card 1 and on the toy with card 8's pedal per collective; with card 8's ratio (0.43,
-    measured at rest), no worse than as built (toy 0.31 against 2.33 deg). The toy as fitted to
-    card 1 is the next test."""
-    off, on, off8, on8 = _cyc10(
-        "cyc(250, OFF10)\ncyc(250, P)\ncyc(250, OFF10, nil, nil, 0.43)\n"
-        "cyc(250, P, nil, nil, 0.43)\n"
-    )
-    for row in (off, on, off8, on8):
+    fitted to card 1 and on the toy with card 8's pedal per collective (0.43, measured at rest;
+    toy 0.31 deg)."""
+    on, on8 = _cyc10("cyc(250, P)\ncyc(250, P, nil, nil, 0.43)\n")
+    for row in (on, on8):
         assert row["handback"] == "nil", row
     assert _f(on, "swing") <= 3.0 and _f(on8, "swing") <= 3.0, (on, on8)
-    assert _f(on8, "swing") <= _f(off8, "swing"), (on8, off8)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "toy 1.47 deg with the amendment against 0.26 deg as built at 250 km/h: the toy's nose was"
-        " fitted to card 1 with 0.50 of pedal per 1.0 of collective (`T.YAW_FIT[250].kap`), which"
-        " the old table matched exactly, and D10-4 puts in card 8's 0.45 (measured at rest 0.43);"
-        " with the toy at 0.43 the amendment reads 0.31 against 2.33 deg. Untuned; for the card."
-    ),
-)
-def test_bl_at_250_no_worse_than_as_built_on_the_toy_fitted_to_card_1() -> None:
-    """(bl): at 250 km/h, no worse than as built, on the toy as fitted to card 1."""
-    off, on = _cyc10("cyc(250, OFF10)\ncyc(250, P)\n")
-    assert _f(on, "swing") <= _f(off, "swing"), (on, off)
 
 
 _SLIP = """
@@ -5311,9 +5035,6 @@ report(st, p1)
 local p2 = st.slip_p
 st = L.update(st, 0.038, m({ sideslip_valid = false }), LIMITS, fast)
 report(st, p2)
-local off = with_cfg({ slip_pedals = 0 })
-local so = L.update(take(m(), off), 0.038, m(), LIMITS, off)
-report(so, nil)
 -- The movement reaches the pedals: the same first step with `k_slip_pedal` doubled.
 local twice = with_cfg({ k_slip_pedal = 2.0 * CFG.k_slip_pedal })
 local a = L.update(take(m()), 0.038, m(), LIMITS, P)
@@ -5328,8 +5049,7 @@ def test_bl_the_pedals_close_on_the_sideslip_off_rest_in_degrees() -> None:
     first step adds only `k_slip_pedal` x the offset x dt (right pedal; plan domain, + left, so
     negative) and nothing from the ball, though it is 0.05 off; `k_slip_pedal_p` doubled in flight
     is taken off by movement at the pedals' 0.8 /s, never as a step; with the sideslip missing the
-    sideslip pedal holds and the ball's term acts. With `slip_pedals` 0 the pedals follow the ball
-    as built (0.3 /s per 1.0 of ball) and there is no sideslip pedal."""
+    sideslip pedal holds and the ball's term acts (0.3 /s per 1.0 of ball)."""
     out = _nums_or_nil(_run(_SLIP))
     rows = [out[i : i + 5] for i in range(0, len(out), 5)]
     dt = 0.038
@@ -5351,12 +5071,9 @@ def test_bl_the_pedals_close_on_the_sideslip_off_rest_in_degrees() -> None:
     slip3, ball3, p3, p2b, _ = rows[2]
     assert p3 == p2b and slip3 == 0.0
     assert ball3 == pytest.approx(-dt * 0.3 * 0.05, abs=1e-9)
-    slip_off, ball_off, p_off, _, _ = rows[3]
-    assert p_off is None and slip_off == 0.0
-    assert ball_off == pytest.approx(-dt * 0.3 * 0.05, abs=1e-9)
     # The movement reaches the pedals' command (the roll row sees the pedal, so the solve moves the
     # collective and with it the expected pedal: 4.7e-6 here).
-    d_dd, d_slip, d_cmd, _, _ = rows[4]
+    d_dd, d_slip, d_cmd, _, _ = rows[3]
     assert isinstance(d_slip, float) and d_slip == pytest.approx(-dt * 0.012 * offset)
     assert d_dd == pytest.approx(d_slip, abs=1e-5)
     assert d_cmd == pytest.approx(d_slip, abs=1e-5)
@@ -5372,15 +5089,11 @@ def test_bl_turns_with_the_pedals_on_the_sideslip(
 ) -> None:
     """(bl), Risks ("D10-5 changes the pedals in turns, and the bench has no turn"): amendment 5's
     turns at 150, 200 and 250 km/h, each way, limits 30 and 40 deg, on the pedal-moved nose: the
-    nose no more than 1 deg further past the goal than as built (`slip_pedals` 0; toy at most
-    +0.19 deg), and the pedals never on a stop (the learnt stop's seed, 0.678; toy at most
-    0.63)."""
+    pedals never on a stop (the learnt stop's seed, 0.678; toy at most 0.63). How far past the
+    goal is (ad)."""
     on = _turn5(v_kmh, turn, limit)
-    off = _turn5(v_kmh, turn, limit, profile="with_cfg({ slip_pedals = 0 })")
-    assert on["handback"] == off["handback"] == "nil"
-    nose_on, nose_off, d_abs = on["nose"], off["nose"], on["d_abs"]
-    assert isinstance(nose_on, float) and isinstance(nose_off, float)
-    assert nose_on <= nose_off + 1.0, (on, off)
+    assert on["handback"] == "nil"
+    d_abs = on["d_abs"]
     assert isinstance(d_abs, float) and d_abs < 0.678, on
 
 
@@ -5405,24 +5118,21 @@ local function run(profile, w, dc)
     end
     return show(st.beta_trim)
 end
-local OFF = with_cfg({ slip_pedals = 0 })
-print(run(P, 5.0, 0.0), run(OFF, 5.0, 0.0), run(P, 0.0, 0.002), run(OFF, 0.0, 0.002), run(P, 0.0, 0.0))
+print(run(P, 5.0, 0.0), run(P, 0.0, 0.002), run(P, 0.0, 0.0))
 """
 
 
 def test_bn_the_trim_learns_in_level_flight_only() -> None:
-    """(bn), D10-7, U96 (a): with the ball centred, in a steady 5 m/s climb the trim does not move
-    (as built it does), nor with the collective moving 0.05 /s (its lagged value 0.013 behind,
-    over `beta_rest_c_still` 0.01; as built it moves), and in level flight with the collective
+    """(bn), D10-7, U96 (a): with the ball centred, in a steady 5 m/s climb the trim does not move,
+    nor with the collective moving 0.05 /s (its lagged value 0.013 behind, over
+    `beta_rest_c_still` 0.01), and in level flight with the collective
     still it learns as before (the ball centred, so D10-8's target is the sideslip, and 0.9 deg
     off over 5 s asks 0.18 deg/s, under the 0.5 deg/s bound). That the trim learns in closed
     loop with the pedals on the sideslip is (ap) and (aq)."""
-    climb, climb_off, moving, moving_off, level = _nums(_run(_BN))
+    climb, moving, level = _nums(_run(_BN))
     assert climb == 1.0
     assert moving == 1.0
-    assert climb_off > 1.05 and moving_off > 1.05
     assert level > 1.05
-    assert level == pytest.approx(climb_off)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -5691,17 +5401,13 @@ end
 
 # The digests of `_DIGEST10A`'s scenario on the law as built before amendment 10a (2e7fcebc's law
 # and profile, written to scratch copies with `git show` and run through this file's own
-# `_PREAMBLE` with their two paths replaced; luajit, 2026-12-07): with the shipped profile, and
-# with `slip_pedals` 0.
+# `_PREAMBLE` with their two paths replaced; luajit, 2026-12-07), with the shipped profile.
 _DIGEST10A_AS_BUILT = "afc0af144b7d3ef69d42376d8c71812123eea99ffb03c9e987a477417c98363f"
-_DIGEST10A_AS_BUILT_SLIP0 = (
-    "f5a66140bfd5d47bf2da8821dde92362ad1f5a08fbaa8fa24e439d825feedbf8"
-)
 
 # The digest of `_DIGEST9`'s scenario (`G`, `P`) on the law of amendment 10 (2e7fcebc), recorded
 # with this file's own `_digest9("P")` before amendment 10a was built (luajit, 2026-12-07).
-# Re-recorded 2026-12-07 with the card 9 fix, for the reason given at `_DIGEST9_LAW_119` (was
-# 009ddbadd1e1b091e7a41aa3973588bde06704d0fc98899437e5fad40978d6a0).
+# Re-recorded 2026-12-07 with the card 9 fix (the scenario's "altitude 150" from 100 m, which the
+# law before it slowed for; was 009ddbadd1e1b091e7a41aa3973588bde06704d0fc98899437e5fad40978d6a0).
 _DIGEST9_AMENDMENT10 = (
     "40bad3d6518f20fe786a6bd41acd716b0e7956108da528409e5e5fe7c1f2b0bb"
 )
@@ -5714,12 +5420,10 @@ def _digest10a(profile: str) -> str:
 
 def test_bo_ball_per_deg_k_0_is_the_law_as_built_bit_for_bit() -> None:
     """(bo) (7): with `ball_per_deg_k` 0 the law writes what the law of amendment 10 wrote, bit for
-    bit, on a scenario where D10-8 has something to learn (the recorded digest), and with
-    `slip_pedals` 0 what that law wrote with it 0; the shipped value writes something else. On
-    (bd)'s scenario, which has no sideslip and so nothing to learn, 0 is amendment 10's digest
-    there too."""
+    bit, on a scenario where D10-8 has something to learn (the recorded digest); the shipped value
+    writes something else. On `_DIGEST9`'s scenario, which has no sideslip and so nothing to
+    learn, 0 is amendment 10's digest there too."""
     assert _digest10a("with_cfg({ ball_per_deg_k = 0 })") == _DIGEST10A_AS_BUILT
-    assert _digest10a("with_cfg({ slip_pedals = 0 })") == _DIGEST10A_AS_BUILT_SLIP0
     assert _digest10a("P") != _DIGEST10A_AS_BUILT
     assert _digest9("with_cfg({ ball_per_deg_k = 0 })") == _DIGEST9_AMENDMENT10
 
@@ -5754,7 +5458,7 @@ def test_bx_one_value_moves_d9_6_the_lift_and_the_open_end_together() -> None:
 local P140 = with_cfg({ best_climb_kmh = 140 })
 print(show(step(200, P).speed_goal_flown_mps * 3.6),
     show(step(200, P140).speed_goal_flown_mps * 3.6))
-local s100 = step(100, with_cfg({ best_climb_kmh = 140, climb_by_speed = 0 }))
+local s100 = step(100, with_cfg({ best_climb_kmh = 140 }))
 print(show(s100.speed_goal_flown_mps * 3.6), show(s100.dbg_lift))
 print(show(L.climb_open(135, CFG)), show(L.climb_open(135, P140.one_law)),
     show(L.climb_open(140, P140.one_law)))
@@ -5921,32 +5625,22 @@ print(show(w130), show(l130), show(f130), show(lifted * 3.6))
     assert l130 == 1.0 and f130 == pytest.approx(135.0), out
 
 
-# (bz) The corner on the toy. The plan's 33 % flank does not show it on the toy, whose climb does
-# not fall with speed: with both switches 0 the collective is within 0.05 of its top for 0.53 s
-# under 110 km/h (plan: 5 s or more, or the toy is not showing the corner). 38 % shows it (7.7 s);
-# implementation-stage1.md, amendment 12a.
+# (bz) The corner on the toy: a 38 % flank (the plan's 33 % does not show the corner on the toy,
+# whose climb does not fall with speed; implementation-stage1.md, amendment 12a).
 _F38 = "F38 = pw({ { 0, 0 }, { 3000, 0 }, { 4500, 570 }, { 9000, 570 } })\n"
-_BZ = (
-    _F38
-    + """
-g9({ ground = F38, v_kmh = 100, c = 0.0, h_m = 60 }, 60, 300,
-    with_cfg({ speed_lift = 0, climb_by_speed = 0 }), 4500)
-g9({ ground = F38, v_kmh = 100, c = 0.0, h_m = 60 }, 60, 300, P, 4500)
-"""
-)
+_BZ = _F38 + "g9({ ground = F38, v_kmh = 100, c = 0.0, h_m = 60 }, 60, 300, P, 4500)\n"
 
 
 def test_bz_the_corner_is_flown_at_the_best_climb_speed() -> None:
     """(bz), D12-10 and D12-11 on the toy: commanded 100 km/h, "altitude 60", a 38 % flank after
-    3 km of flat. Counterfactual first, both switches 0: the collective within 0.05 of its top for
-    5 s or more under 110 km/h (toy 7.7 s). On: the speed goal flown reaches 130 km/h or more
+    3 km of flat (without the lift and the opening end the collective sat within 0.05 of its top
+    for 7.7 s under 110 km/h on the toy). The speed goal flown reaches 130 km/h or more
     (toy 135), the collective within 0.05 of its top under 125 km/h for no more than 3 s in all
     (toy 1.1 s), the speed plan never speeds up faster than 0.8 m/s^2 (toy 0.71), the speed back
     at 100 km/h (+-3 km/h) within 40 s of the ground levelling (toy 12.3 s), never under 40 m (toy
     59.5 m), nothing handed back."""
-    off, on = _ground9(_BZ)
-    assert _f(off, "ctop110_s") >= 5.0, off
-    assert off["handback"] == on["handback"] == "nil"
+    (on,) = _ground9(_BZ)
+    assert on["handback"] == "nil"
     assert _f(on, "flown_max") >= 130.0, on
     assert _f(on, "lift_max") == 1.0, on
     assert _f(on, "ctop125_s") <= 3.0, on
@@ -5959,15 +5653,14 @@ def test_bz_the_corner_is_flown_at_the_best_climb_speed() -> None:
 
 
 def test_ca_the_climb_bound_opens_with_speed() -> None:
-    """(ca), D12-11 alone (`speed_lift` 0) on ground climbing 700 m in 400 m: the plan's climb bound
+    """(ca), D12-11 on ground climbing 700 m in 400 m: the plan's climb bound
     is 8.0 m/s at 100 km/h, what the ground needs (here the 25 m/s ceiling) at 135 km/h and above,
     and halfway between them at 117.5 km/h."""
     out = _run(
         _BX_STEP
         + """
-local p = with_cfg({ speed_lift = 0 })
 for _, kmh in ipairs({ 100, 117.5, 135, 200 }) do
-    local st = step(kmh, p)
+    local st = step(kmh, P)
     io.write(show(st.dbg_climb_top), " ", show(st.dbg_open), " ")
 end
 """
@@ -5976,54 +5669,6 @@ end
     assert vals[0:2] == [8.0, 0.0]
     assert vals[2:4] == [pytest.approx(8.0 + 17.0 * 0.5), pytest.approx(0.5)]
     assert vals[4:8] == [25.0, 1.0, 25.0, 1.0]
-
-
-_CA = """
-local function cmds(kmh, profile)
-    local out, opened = {}, 0
-    T.run_case(L, S, profile, { v_kmh = kmh, c = kmh >= 250 and 0.3 or 0.0, h_m = 60,
-        ground = FLANK15 }, function(st, p) st.alt_goal_m = 60.0; return st end, 200.0,
-        function(p, st, cmd)
-            out[#out + 1] = string.format("%.17g %.17g %.17g %.17g", cmd.s, cmd.l, cmd.c, cmd.d)
-            if st.dbg_open ~= nil then opened = opened + 1 end
-        end)
-    return table.concat(out, ";"), opened
-end
-for _, kmh in ipairs({ 150, 200, 250 }) do
-    local a, n = cmds(kmh, with_cfg({ speed_lift = 0 }))
-    local b = cmds(kmh, with_cfg({ speed_lift = 0, climb_by_speed = 0 }))
-    io.write(tostring(a == b), " ", n, " ")
-end
-"""
-
-
-def test_ca_at_150_200_and_250_the_switch_changes_nothing() -> None:
-    """(ca): on (bb)'s 15 % flank at "altitude 60" and a commanded 150, 200 and 250 km/h,
-    `climb_by_speed` on writes what it writes off, step for step (the speed flown never under 135
-    km/h there; toy slowest 194 km/h), and `open` was computed on most steps (so the identity is
-    not the code not running). Not on the (bz) ground, as the plan wrote it: there D9-6 brings 200
-    and 250 km/h to the 135 km/h bound, the speed flown dips 0.2 km/h under it (toy 134.8), `open`
-    is 0.995 and the bits differ (implementation-stage1.md, amendment 12a)."""
-    out = _run(_GROUND9 + _CA)
-    for i in range(3):
-        assert out[2 * i] == "true", out
-        assert int(out[2 * i + 1]) > 1000, out
-
-
-def test_ca_at_100_the_climb_bound_stays_near_the_routine() -> None:
-    """(ca) closed loop: `climb_by_speed` alone at a commanded 100 km/h on the (bz) ground holds the
-    plan's climb bound near the routine 8 m/s (toy: never above 9 m/s; with the switch off it
-    reaches the 25 m/s ceiling)."""
-    on, off = _ground9(
-        _F38
-        + """
-g9({ ground = F38, v_kmh = 100, c = 0.0, h_m = 60 }, 60, 300, with_cfg({ speed_lift = 0 }), 4500)
-g9({ ground = F38, v_kmh = 100, c = 0.0, h_m = 60 }, 60, 300,
-    with_cfg({ speed_lift = 0, climb_by_speed = 0 }), 4500)
-"""
-    )
-    assert _f(on, "top_max") <= 9.0, on
-    assert _f(off, "top_max") > 15.0, off
 
 
 _CB = """
@@ -6095,8 +5740,6 @@ print(n, outside, not_d96, d96_moved)
     assert out[1:] == ["0", "0", "0"]
 
 
-# (cd) The law of 1.21: both switches 0 and `best_climb_kmh` 100.
-
 _DIGEST12 = """
 -- A commanded 100 km/h at "altitude 60" into a 33 % flank, 250 km/h asked at step 2400; then
 -- 250 km/h at "altitude 50" into a 20 % flank, where D9-6 takes the goal to its bound.
@@ -6123,48 +5766,20 @@ local function scenario12(profile)
 end
 """
 
-# The digest of `_DIGEST12`'s scenario on the law of 1.21 (this branch at 60869744, before
-# amendment 12a was built), recorded through this file's own `_run` (luajit, 2026-12-08).
-_DIGEST12_LAW_121 = "0227282ecc14112d987ee4719dfa8eb7f1c2dde8ef8d0550f9590155c8054676"
-_OFF12 = "with_cfg({ best_climb_kmh = 100, speed_lift = 0, climb_by_speed = 0 })"
-
 
 def _digest12(profile: str) -> str:
     out = _run(_GROUND9 + _DIGEST12 + f"io.write(scenario12({profile}))")
     return hashlib.sha256(" ".join(out).encode()).hexdigest()
 
 
-def test_cd_both_switches_0_and_the_bound_at_100_is_the_law_of_1_21_bit_for_bit() -> (
-    None
-):
-    """(cd): with both switches 0 and `best_climb_kmh` 100 the law writes what the law of 1.21
-    wrote, bit for bit, on a scenario where amendment 12a moves things (the shipped profile writes
-    something else); and on (bd)'s scenario the off form is amendment 10's digest, which the
-    shipped profile also writes (its 200 and 250 km/h are never brought under 135 km/h there)."""
-    assert _digest12(_OFF12) == _DIGEST12_LAW_121
-    assert _digest12("P") != _DIGEST12_LAW_121
-    assert _digest9(_OFF12) == _DIGEST9_AMENDMENT10
-    assert _digest9("P") == _DIGEST9_AMENDMENT10
-
-
 def test_the_trace_carries_the_lift_and_the_open_end() -> None:
     """1.22 D12-12: the trace line carries, just before amendment 13's `ol_goal_spd` (and amendment
     14's seven fields after it), `ol_lift_w` (the climb the ground asks at the
     commanded speed, m/s), `ol_lift` and `ol_open`. On steep ground at 100 km/h: the ask over 10
-    m/s, the lift 1, the open end 0. With both switches 0 all three read nil, and with no ground
-    line (`ground_ahead` 0) too."""
-    out = _run(
-        _BX_STEP
-        + """
-print(L.trace_fields(step(100, P)))
-print(L.trace_fields(step(100, with_cfg({ speed_lift = 0, climb_by_speed = 0 }))))
-print(L.trace_fields(step(100, with_cfg({ ground_ahead = 0 }))))
-"""
-    )
-    n = len(out) // 3
-    on, off, none = (
-        dict(t.split("=", 1) for t in out[i * n : (i + 1) * n]) for i in range(3)
-    )
+    m/s, the lift 1, the open end 0."""
+    out = _run(_BX_STEP + "print(L.trace_fields(step(100, P)))\n")
+    n = len(out)
+    on = dict(t.split("=", 1) for t in out)
     # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields trail.
     assert [t.split("=", 1)[0] for t in out[n - 17 : n - 14]] == [
         "ol_lift_w",
@@ -6174,9 +5789,6 @@ print(L.trace_fields(step(100, with_cfg({ ground_ahead = 0 }))))
     assert float(on["ol_lift_w"]) > 10.0
     assert float(on["ol_lift"]) == 1.0
     assert float(on["ol_open"]) == 0.0
-    for row in (off, none):
-        for name in ("ol_lift_w", "ol_lift", "ol_open"):
-            assert row[name] == "nil", (name, row)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -7763,15 +7375,14 @@ run("noseed", "none", NOSEED, { wind_e = 5.0, learnt = false })
 
 def test_dd_the_sideslip_at_rest_is_lambda_times_the_learnt_one() -> None:
     """(dd), 1.26 D15-6: `beta_rest_used` is λ x the sideslip at rest, bounded to `beta_max_deg`
-    (20), 0 deg for a non-finite input; with `slip_rest_blend` 0 the sideslip at rest itself. The drift hold's goal is the forward ground speed x tan of it."""
+    (20), 0 deg for a non-finite input. The drift hold's goal is the forward ground speed x tan
+    of it."""
     out = _run(
         """
-local OFF = with_cfg({ slip_rest_blend = 0 }).one_law
 for _, x in ipairs({ { 18.8, 0.0 }, { 18.8, 0.283 }, { 18.8, 0.62 }, { 18.8, 1.0 }, { 25.0, 1.0 },
     { -30.0, 0.9 }, { NAN, 0.5 }, { 18.8, NAN }, { math.huge, 0.5 } }) do
     io.write(show(L.beta_rest_used(x[1], x[2], CFG)), " ")
 end
-io.write(show(L.beta_rest_used(18.8, 0.283, OFF)), " ")
 print(show(L.drift_hold(1.0, P, 10.0, 5.0)), show(L.drift_hold(1.0, P, NAN, 5.0)),
     show(L.drift_hold(1.0, P, 10.0, NAN)))
 """
@@ -7784,9 +7395,8 @@ print(show(L.drift_hold(1.0, P, 10.0, 5.0)), show(L.drift_hold(1.0, P, NAN, 5.0)
     assert got[4] == pytest.approx(20.0)
     assert got[5] == pytest.approx(-20.0)
     assert got[6:9] == [0.0, 0.0, 0.0]
-    assert _nums(out[9:10]) == [pytest.approx(18.8)]
     goal = 10.0 * math.tan(math.radians(5.0))
-    assert _nums(out[10:13]) == [
+    assert _nums(out[9:12]) == [
         pytest.approx(-0.3 * (1.0 - goal)),
         pytest.approx(-0.3),
         pytest.approx(-0.3),
@@ -7835,17 +7445,9 @@ def test_dd_the_rest_state_is_a_fixed_point_at_every_speed() -> None:
     """(dd), 1.26 D15-6: with the learnt sideslip at rest 18.8 deg (card 12's), the sideslip at
     `beta_use`, the sideways ground speed at its goal, the nose on the heading and no rates, at
     0, 25, 40, 60, 80 and 100 km/h: the wanted yaw rate 0 deg/s, the sideslip pedal's movement 0
-    and the sideways acceleration asked 0. Counterfactual, `slip_rest_blend` 0 in card 12's 40
-    km/h state (sideslip 2.4 deg, the nose 4 deg left of the heading): the wanted yaw rate is 2.6
-    deg/s (the flight's `ol_yaw_star`), and the rest state above is not a fixed point there."""
+    and the sideways acceleration asked 0 (card 12 flew the learnt rest unblended at 40 km/h: 2.6
+    deg/s of yaw asked, the nose 4 deg left)."""
     calls = [f'rest_case("k{k}", {k}, 18.8)' for k in (0, 25, 40, 60, 80, 100)]
-    calls.append(
-        'rest_case("cf", 40, 18.8, with_cfg({ slip_rest_blend = 0 }), 2.4, -4.0)'
-    )
-    calls.append(
-        'rest_case("cf_rest", 40, 18.8, with_cfg({ slip_rest_blend = 0 }), '
-        "L.beta_rest_used(18.8, T.lambda(40 / 3.6, P), CFG))"
-    )
     cases = _s7(_DD_UNIT + "\n".join(calls) + "\n")
     for k in (0, 25, 40, 60, 80, 100):
         case = cases[f"k{k}"]
@@ -7855,10 +7457,6 @@ def test_dd_the_rest_state_is_a_fixed_point_at_every_speed() -> None:
         assert _f(case, "a_r") == pytest.approx(0.0, abs=1e-9), (k, case)
     assert _f(cases["k0"], "use") == 0.0
     assert _f(cases["k100"], "use") == pytest.approx(18.8)
-    cf = cases["cf"]
-    print("counterfactual:", cf)
-    assert _f(cf, "yaw") == pytest.approx(2.6, abs=0.15), cf
-    assert abs(_f(cases["cf_rest"], "yaw")) > 0.5, cases["cf_rest"]
 
 
 def test_dd_a_take_under_80_kmh_starts_on_the_sideslip_at_rest_in_use() -> None:
@@ -8710,9 +8308,11 @@ call(-1.0)
     lines = [" ".join(out[i : i + 2]) for i in range(0, len(out), 2)]
     assert lines[0] == "-2.000000000 10.000000000"
     assert lines[1] == "-1.000000000 2.500000000"
-    # `-2.0 * clamp(0.0, 0, 1)` is Lua's own signed zero, not a sign error.
-    assert lines[2] == "-0.000000000 0.000000000"
-    assert lines[3] == "-0.000000000 0.000000000"
+    # The rate is a zero whose sign the interpreter decides, not a sign error: compared as a
+    # number.
+    for line in lines[2:4]:
+        rate, goal = (float(v) for v in line.split())
+        assert rate == 0.0 and goal == 0.0, line
 
 
 def test_hover_v_end_ref_reverts_to_baro_at_the_floor_and_stays_agl_under_it() -> None:
