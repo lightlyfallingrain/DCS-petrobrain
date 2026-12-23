@@ -1,7 +1,7 @@
 # BL-18 self-review
 
 - Role: self-review (non-agentic workflow; not an independent DoD).
-- Assessed: `feature/bl-18-aircraft-gating` from `eb52c67a` (experiment/codex) through the commit
+- Assessed: `feature/bl-18-aircraft-gating` on `experiment/codex` `e8bf2135`, through the commit
   that adds this file.
 - Verdict: **approved (self-review)**.
 
