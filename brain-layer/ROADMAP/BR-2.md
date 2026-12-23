@@ -1,9 +1,11 @@
 # BR-2 — Native Lua command tools and crew answers
 
-- [ ] **BR-2 — Stage 1 open.** #status/open
-  Stage 1 built on `feature/br2-lua-free-text` (self-review): native `cmd_<rule>` tools, one shared Qwen
-  residency, warm-up after take-off once Mission Interpreter is done. Bench 60/60, median 0.48 s.
-  Stages 2–3 open. See [the active plan](../../plans/brain-tool-calls/plan.md).
+- [ ] **BR-2 — Stages 1–3 built, awaiting integration.** #status/open
+  `feature/br2-lua-free-text` (`/non-agentic-workflow`, all verdicts self-review). Native `cmd_<rule>`
+  tools over Lua rules, one shared Qwen residency, warm-up after take-off once Mission Interpreter is
+  done (air start: at once). Free-text `say` answers with code-rendered refs. Query tools for route,
+  threats, briefed areas, between and tasks. Line scans between waypoints, marks and ownship. Bench:
+  commands 60/60, median 0.48 s; commands + say 79/80. See [the active plan](../../plans/brain-tool-calls/plan.md).
 
   ## Original investigation
 

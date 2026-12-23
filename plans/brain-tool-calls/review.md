@@ -1,43 +1,35 @@
 # BR-2 review — Stages 2a, 2b, 2c, 3 (self-review)
 
-**Changes requested** for `feature/br2-lua-free-text` at `616f959a` against `experiment/codex`.
-Stage 1 review (P1 fixed, self-review) is in git at `d3c9ac47`.
+**Approved** for `feature/br2-lua-free-text` at `494905ab` against `experiment/codex`.
+Changes-requested pass at `616f959a` is in git (`9e3add5c`). Stage 1 review (P1 fixed) is at `d3c9ac47`.
 
-## F1 — A `say` can speak a side the model inferred (E13)
+## Findings (resolved)
 
-`brain_reply._SAY_FORBIDDEN_RE` rejects numbers, clock, range, bearing and left/right, but no
-friend/foe word. Reproduced: `say "enemy [CONTACT_a], friendly [CONTACT_b]"` is spoken as
-"Enemy T-72, …" / "Friendly T-72, …". D8 says side words are rejected; E13 says a side comes only
-from IFF or the brief page.
-
-**Fix:** reject side words (enemy, hostile, friendly, foe, bandit, neutral, allied …) in the glue.
-Test them in `test_say_with_position_words_of_its_own_is_refused`.
-
-## F2 — A second list sharing an item replaces a correct answer
-
-`_validate_turn_say` checks every complete list the say touches. When a turn calls `get_threats`
-and then `get_between`, a contact may appear in both lists. If the say names the whole between list,
-it still names part of the threats list. The validator then speaks the threats list instead.
-Reproduced: the say "between us and [WP_3]: [b]" is spoken as the three-item threats list.
-
-**Fix:** accept a say that names every item of at least one complete list, in order. Only a list
-item outside every fully named list triggers D9's fallback. Add a test for overlapping lists.
+| ID | Finding | Fix (`494905ab`) | Evidence |
+|---|---|---|---|
+| F1 | `say` glue could speak a side the model inferred ("Friendly [CONTACT_a]"), against E13 and D8. | `_SAY_FORBIDDEN_RE` refuses friend/foe words (enemy, hostile, friendly, foe, bandit, neutral, allied, ours, blue, red). | Reproduced before fix; 4 new cases in `test_say_with_position_words_of_its_own_is_refused`. |
+| F2 | A turn with `get_threats` + `get_between` sharing a contact: a say naming the whole between list was replaced by the threats list. | A list named whole and in order stands. Only refs outside every whole list trigger D9. "And N more" only from whole lists. | Reproduced before fix; `test_say_naming_a_whole_list_stands_when_another_list_shares_an_item`, `test_say_naming_part_of_every_list_speaks_the_latest_list`. |
 
 ## Checked, no finding
 
-- D8 rendering: contact via `contact_line` (IFF word, range band, "seen earlier"), waypoint,
-  area, place; unresolved ref says "a contact now lost" / "not known now".
-- D9 omission/reorder, "and N more" by code; D10 tiers; D11 tools answer from belief only
-  (contacts, IFF, waypoints, brief page, tasks); `ref` params must be offered.
-- D12: per-part playback ids, cut → resume from earliest unheard part, re-rendered; new question
-  drops it; in-flight map bounded (32).
-- D13: Lua refusals (no point, unknown height, width 2 m–20 km), action bounds, `scan_line_task`
-  finite checks, ownship end re-read per poll, corridor tunable in `[belief.tools]` with defaults
-  regenerated.
-- U8 air-start warm-up wired at `MISSION_START_IN_AIR`.
+- D8 rendering covers contacts through `contact_line` with IFF, range band and "seen earlier". It
+  also covers waypoints, areas and places. An unresolved ref says "a contact now lost" or "not known now".
+- D9 handles omission and reordering; code adds "and N more". D10 orders threats by tier. D11 tools
+  answer only from belief: contacts, IFF, waypoints, brief page and tasks. `ref` params must be offered.
+- D12 gives each part its own playback id. A cut resumes from the earliest unheard part and
+  re-renders it. A new question drops the remainder. At most 32 parts stay in flight.
+- D13 Lua refuses an unknown point, an unknown height and widths outside 2 m–20 km. Action bounds,
+  finite checks and the per-poll ownship end hold. The corridor tunable is in `[belief.tools]`, and
+  the defaults were regenerated.
+- U8 starts the air-start warm-up at `MISSION_START_IN_AIR`.
 
 ## Nits (no action)
 
 - Glue words "near/far/right" refuse harmless phrases ("all right", "so far"); errs safe.
 - Place cache clears past 256 entries; a place offered in the current turn may then render as
   "not known now".
+
+## Verification
+
+body-layer `subproject-checks.sh --verify` passed format, lint, types and fast tests.
+The full body-layer suite passed 4,822 tests with 4 expected failures at `494905ab` (working tree).
