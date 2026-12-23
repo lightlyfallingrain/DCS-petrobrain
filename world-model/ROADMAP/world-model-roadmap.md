@@ -8,7 +8,6 @@
 - [[WM-B12]] — `?x=nan` / `?x=inf` kill the request
 - [[WM-B13]] — Two documented premises are stale by an order of magnitude
 - [[WM-B14]] — A region-row-less store slips past body-layer's startup guard
-- [[WM-B17]] — `describe_position`'s road lookup is ~80 % of its cost
 - [[WM-B18]] — a settlement polygon named "Ozurgeti" sits next to Kobuleti
 
 ## Deferred
@@ -21,4 +20,4 @@
 
 [[WM-W1]], [[WM-W2]], [[WM-W3]], [[WM-W4]], [[WM-W5]], [[WM-M0]], [[WM-M1]], [[WM-M2]], [[WM-M3]], [[WM-M4]], [[WM-M5]], [[WM-M6]]
 [[WM-M7]], [[WM-M8]], [[WM-W6]], [[WM-M10]], [[WM-W7]], [[WM-W8]], [[WM-W9]], [[WM-M9]], [[WM-W10]], [[WM-W11]], [[WM-W12]], [[WM-B1]]
-[[WM-B3]], [[WM-B4]], [[WM-B6]], [[WM-B7]], [[WM-B8]], [[WM-B9]], [[WM-B16]], [[WM-B15]], [[WM-M11]]
+[[WM-B3]], [[WM-B4]], [[WM-B6]], [[WM-B7]], [[WM-B8]], [[WM-B9]], [[WM-B16]], [[WM-B15]], [[WM-M11]], [[WM-B17]]
