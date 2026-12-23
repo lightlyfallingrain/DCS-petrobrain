@@ -70,7 +70,7 @@ from belief.speech import (
     render_attack_run_lost_sight,
     render_attack_run_regained_sight,
 )
-from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT, is_visible
+from perception.cockpit_mask import STATION_CO_PILOT, is_visible, mask_for
 from perception.geometry import (
     GeoPosition,
     alignment_direction,
@@ -646,7 +646,7 @@ def _no_look_cause(
     tier-1 look as `"too_far"` (see `decide`'s own docstring on why this
     combination is reachable, not inert, once the ladder is live).
 
-    `station` selects `COCKPIT_MASKS[station]` for the mask test above --
+    `station` selects `mask_for(station)` for the mask test above --
     defaults to `STATION_CO_PILOT`."""
     observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
     body_direction = body_relative_direction(
@@ -656,7 +656,7 @@ def _no_look_cause(
         pitch_deg=ownship.pitch_deg,
         bank_deg=ownship.bank_deg,
     )
-    station_mask = COCKPIT_MASKS[station]
+    station_mask = mask_for(station)
     if not is_visible(
         station_mask, body_direction.azimuth_deg, body_direction.elevation_deg
     ):
@@ -725,7 +725,7 @@ def _current_alignment(
     change to any of them cannot land in one caller and not the other.
 
     `station` is passed straight through to `_no_look_
-    cause`'s own `COCKPIT_MASKS[station]` lookup -- defaults to
+    cause`'s own `mask_for(station)` lookup -- defaults to
     `STATION_CO_PILOT`.
 
     **`terrain_blocked_held`'s update rule**: `cause ==
@@ -827,7 +827,7 @@ def decide(
     """One tick of attack-run guidance: `(new_state, speech)`.
 
     `station` is passed straight through to `_current_alignment`'s own
-    `COCKPIT_MASKS[station]` lookup -- defaults to `STATION_CO_PILOT`.
+    `mask_for(station)` lookup -- defaults to `STATION_CO_PILOT`.
 
     Tries tier 1 first (`_tier1_alignment`); falls through to tier 2
     (`_tier2_alignment`) whenever tier 1 has no fresh relative observation.

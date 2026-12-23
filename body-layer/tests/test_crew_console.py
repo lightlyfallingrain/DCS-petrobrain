@@ -75,6 +75,7 @@ from belief.voice_commands import (
     CONFIRM_WINDOW_S,
 )
 from connection_reporter import ConnectionReporter
+from perception import cockpit_mask
 from perception.geometry import GeoPosition
 from perception.hybrid_source import SOURCE_PETROVICH_DETECTION_ASSOCIATED
 from perception.source import (
@@ -4630,11 +4631,10 @@ def test_report_bearing_s_rear_cutoff_uses_the_pilot_seats_own_mask(
     permissive `STATION_PILOT` mask is swapped in and the player moves
     to the front seat -- the selection happens, not merely that some
     mask is consulted."""
-    import belief.crew_console as crew_console_module
     from perception.cockpit_mask import STATION_PILOT, OcclusionMask
 
     permissive = OcclusionMask(breakpoints=((0.0, 90.0),), rear_cutoff_deg=200.0)
-    monkeypatch.setitem(crew_console_module.COCKPIT_MASKS, STATION_PILOT, permissive)
+    monkeypatch.setitem(cockpit_mask.COCKPIT_MASKS, STATION_PILOT, permissive)
 
     console = CrewConsole(
         store=ContactStore(),

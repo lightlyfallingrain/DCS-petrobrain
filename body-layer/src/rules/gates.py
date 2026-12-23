@@ -78,7 +78,10 @@ def _require_controls(state: CrewState) -> GateOutcome | None:
     refused, not accepted and held forever with the player hearing it
     acknowledged and then nothing happening. `NOT_FLYING` wins when both are
     true, since "not flying at all" is the more fundamental reason
-    regardless of reset state."""
+    regardless of reset state. An aircraft that can fly by neither
+    mechanism (`flight_equipped`, BL-18) answers a bare "Unable." first."""
+    if not state.flight_equipped:
+        return GateOutcome("unable", "NO_EQUIPMENT")
     if not state.has_controls:
         return GateOutcome("unable", "NOT_FLYING")
     if not state.commands_ready:

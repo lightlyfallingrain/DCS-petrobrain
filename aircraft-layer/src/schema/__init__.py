@@ -131,6 +131,9 @@ _REQUIRED_NUMERIC_FIELDS: Final[tuple[str, ...]] = (
 # Present in every line but may be JSON `null` (radar altimeter is not always
 # valid, e.g. over water/out of range/on the ground depending on aircraft).
 _OPTIONAL_NUMERIC_FIELDS: Final[tuple[str, ...]] = ("alt_radar",)
+#: DCS's own aircraft type name (`LoGetSelfData().Name`, e.g. "Mi-24P").
+#: `null` or absent (an Export.lua older than 2026-12-23) parses as `None`.
+_TYPE_FIELD: Final[str] = "type"
 
 
 class TelemetryParseError(ValueError):
@@ -159,6 +162,10 @@ class TelemetrySample:
     altitude_msl_m: float
     altitude_agl_m: float
     altitude_radar_m: float | None
+
+    #: The player aircraft's DCS type name, raw from DCS on every line;
+    #: body-layer latches it per mission (BL-18). `None` when not sent.
+    aircraft_type: str | None = None
 
     @staticmethod
     def from_dict(
@@ -192,6 +199,13 @@ class TelemetrySample:
             else:
                 optional_values[field] = float(raw)
 
+        raw_type = data.get(_TYPE_FIELD)
+        if raw_type is not None and not isinstance(raw_type, str):
+            raise TelemetryParseError(
+                f"field {_TYPE_FIELD!r} must be a string or null, got {raw_type!r}"
+            )
+        aircraft_type = raw_type if raw_type else None
+
         return TelemetrySample(
             dcs_model_time_s=values["t"],
             received_wall_clock_s=received_wall_clock_s,
@@ -207,6 +221,7 @@ class TelemetrySample:
             altitude_msl_m=values["alt_msl"],
             altitude_agl_m=values["alt_agl"],
             altitude_radar_m=optional_values["alt_radar"],
+            aircraft_type=aircraft_type,
         )
 
     @staticmethod
@@ -227,7 +242,7 @@ class TelemetrySample:
             data, received_wall_clock_s=received_wall_clock_s
         )
 
-    def to_dict(self) -> dict[str, float | None]:
+    def to_dict(self) -> dict[str, float | str | None]:
         """Serialize for the LAN API — field names match the dataclass, not
         Export.lua's short wire names (this is the collector->Mac hop, not
         the loopback push hop, so verbose/self-describing names are fine)."""
@@ -246,6 +261,7 @@ class TelemetrySample:
             "altitude_msl_m": self.altitude_msl_m,
             "altitude_agl_m": self.altitude_agl_m,
             "altitude_radar_m": self.altitude_radar_m,
+            "aircraft_type": self.aircraft_type,
         }
 
 

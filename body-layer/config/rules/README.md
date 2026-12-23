@@ -106,6 +106,28 @@ when.speech("turn_heading_relative", "turn <direction:left|right> [<degrees:angl
   see "Failures" below.
 - `handler(s)` — called with one table `s`, keyed by each slot's own name. Calls `say`/`unable`
   to speak, and whatever actions it needs.
+- Optional last argument `{ aircraft = { "Mi-24P", ... } }` — the aircraft the rule serves (see
+  "Aircraft" below). Left out, the rule serves every aircraft.
+
+### Aircraft
+
+A rule serves every aircraft unless its last argument names some:
+
+```lua
+when.speech("sau_check", "check the SAU", "always", function() ... end,
+  { aircraft = { "Mi-24P" } })
+```
+
+- The names are aircraft types as DCS gives them (`Mi-24P`), each with a configuration in
+  `config/sequences/<type>/aircraft.toml`. Any other name is a load error for that rule.
+- On another aircraft a filtered speech rule answers "Unable." without running; a filtered
+  trigger rule does not run. Neither runs before the mission's aircraft is known.
+- A rule for every aircraft may still call an action whose equipment the aircraft lacks (the
+  9K113, Mode 1 flying, the AI-pilot wheel): that action answers "Unable.". Effector names are
+  per aircraft (`config/sequences/<type>/effectors.toml`): a rule writing switches belongs to the
+  aircraft that has them.
+- `tools/check_rules.py` dry-runs every rule on each configured aircraft and on one unconfigured
+  aircraft, so a rule for every aircraft that writes a switch only one aircraft has is reported.
 
 ## Categories
 
@@ -317,7 +339,8 @@ when.trigger("controls-to-player", "any", function()
 end)
 ```
 
-- `when.trigger(trigger, role, handler)` — `role` is the seat Petrovich is in when the trigger
+- `when.trigger(trigger, role, handler [, { aircraft = {...} }])` — `aircraft` as for
+  `when.speech` (see "Aircraft"). `role` is the seat Petrovich is in when the trigger
   fires, the same meaning as a sequence file's `petrovich-role`: `pilot`, `copilot` or `any`.
   For a `seat-*` trigger that is the seat **after** the change. Several handlers may bind one
   trigger; they run in file-name order, then the order the file declares them, once per firing.

@@ -41,6 +41,7 @@ from belief.expected_area import ExpectedAreaCheck
 from belief.percept import percept_of
 from belief.position_belief import fold_position
 from belief.tools import describe_contact, set_attention
+from perception import cockpit_mask
 from perception.geometry import GeoPosition, project_from_bearing_range
 from perception.geometry import bearing_deg as geometry_bearing_deg
 from perception.geometry import range_m as geometry_range_m
@@ -2055,7 +2056,7 @@ def test_range_crossing_station_selects_which_mask_the_callout_gate_applies(
     from perception.cockpit_mask import STATION_PILOT, OcclusionMask
 
     permissive = OcclusionMask(breakpoints=((0.0, 90.0),), rear_cutoff_deg=200.0)
-    monkeypatch.setitem(contacts_module.COCKPIT_MASKS, STATION_PILOT, permissive)
+    monkeypatch.setitem(cockpit_mask.COCKPIT_MASKS, STATION_PILOT, permissive)
 
     store = ContactStore()
     store.ingest(

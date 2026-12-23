@@ -170,8 +170,17 @@ local function try_connect()
     return nil
 end
 
+-- Escapes a Lua string for embedding in a JSON string literal. Minimal on
+-- purpose (backslash, double-quote, newline) -- object type/name strings
+-- from LoGetWorldObjects are DCS-controlled short identifiers, not
+-- arbitrary user text.
+local function json_escape_string(s)
+    local escaped = tostring(s):gsub("\\", "\\\\"):gsub("\"", "\\\""):gsub("\n", "\\n")
+    return "\"" .. escaped .. "\""
+end
+
 -- Minimal hand-rolled JSON-line encoder for a flat table of
--- number/boolean/nil values. Export.lua has no JSON library available by
+-- number/boolean/string/nil values. Export.lua has no JSON library available by
 -- default and the wire schema here is flat and small, so a general-purpose
 -- encoder isn't needed.
 local function encode_json_line(fields, order)
@@ -186,21 +195,14 @@ local function encode_json_line(fields, order)
             encoded = "true"
         elseif value == false then
             encoded = "false"
+        elseif type(value) == "string" then
+            encoded = json_escape_string(value)
         else
             encoded = tostring(value)
         end
         parts[i] = "\"" .. key .. "\":" .. encoded
     end
     return "{" .. table.concat(parts, ",") .. "}\n"
-end
-
--- Escapes a Lua string for embedding in a JSON string literal. Minimal on
--- purpose (backslash, double-quote, newline) -- object type/name strings
--- from LoGetWorldObjects are DCS-controlled short identifiers, not
--- arbitrary user text.
-local function json_escape_string(s)
-    local escaped = tostring(s):gsub("\\", "\\\\"):gsub("\"", "\\\""):gsub("\n", "\\n")
-    return "\"" .. escaped .. "\""
 end
 
 -- Encodes one scalar value (number/boolean/string/nil) as a JSON literal.

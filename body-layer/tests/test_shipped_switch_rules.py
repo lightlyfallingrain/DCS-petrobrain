@@ -10,6 +10,7 @@ import pytest
 
 import body as body_module
 from belief.ai_pilot_wheel import ParkedFlightState
+from belief.aircraft_config import known_aircraft_types
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 from belief.effector_sequences import (
@@ -27,13 +28,18 @@ from rules.sandbox import RuleSandbox
 
 
 def _run(
-    trigger: str, role: str, fd_mode: str = "off", seat: str = "pilot"
+    trigger: str,
+    role: str,
+    fd_mode: str = "off",
+    seat: str = "pilot",
+    aircraft_type: str | None = "Mi-24P",
 ) -> list[EffectorTable]:
-    _sequences, registry, had_errors, _polled = body_module._load_effector_config()
+    _sequences, registries, had_errors, _polled = body_module._load_effector_config()
     assert had_errors is False
+    registry = registries["mi-24p"]
     console = CrewConsole(store=ContactStore())
     console.flight_authority_state = replace(FlightAuthorityState(), fd_mode=fd_mode)
-    console.parked_flight_state = ParkedFlightState(player_seat=seat)  # type: ignore[arg-type]
+    console.parked_flight_state = ParkedFlightState(player_seat=seat)
     tables: list[EffectorTable] = []
 
     def validate(name: str, value: str) -> str | None:
@@ -58,9 +64,11 @@ def _run(
         console=console, validate_effector_row=validate, request_effector_table=request
     )
     sandbox = RuleSandbox()
-    rule_set = RuleSet.load(DEFAULT_RULES_DIR, sandbox, ACTION_NAMESPACES, ctx)
+    rule_set = RuleSet.load(
+        DEFAULT_RULES_DIR, sandbox, ACTION_NAMESPACES, ctx, known_aircraft_types()
+    )
     assert rule_set.failures == ()
-    outcome = run_trigger_handlers(rule_set, trigger, role, sandbox)
+    outcome = run_trigger_handlers(rule_set, trigger, role, sandbox, aircraft_type)
     assert not outcome.error
     return tables
 
@@ -133,3 +141,14 @@ def test_the_three_tables_are_no_longer_md_files() -> None:
     sequences, _registry, _errors, _polled = body_module._load_effector_config()
     for trigger in ("controls-to-petrovich", "controls-to-player", "seat-pilot"):
         assert not any(key[2] == trigger for key in sequences)
+
+
+@pytest.mark.parametrize("aircraft_type", ["UH-1H", None])
+@pytest.mark.parametrize(
+    "trigger", ["controls-to-petrovich", "controls-to-player", "seat-pilot"]
+)
+def test_the_switch_rules_are_the_mi_24ps_own(
+    trigger: str, aircraft_type: str | None
+) -> None:
+    """BL-18: another aircraft, or one not yet known, switches nothing."""
+    assert _run(trigger, "copilot", aircraft_type=aircraft_type) == []

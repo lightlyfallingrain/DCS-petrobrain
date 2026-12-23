@@ -66,6 +66,9 @@ class RawRegistration:
     handler: Any
     file: str
     category: str = "always"
+    #: The `{aircraft = {...}}` option (BL-18): the aircraft types the rule
+    #: serves; `None` (omitted) means every aircraft.
+    aircraft: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -81,6 +84,8 @@ class RawTriggerBinding:
     role: str
     handler: Any
     file: str
+    #: As `RawRegistration.aircraft`.
+    aircraft: frozenset[str] | None = None
 
 
 #: What `engine.py` passes in: given this file's own label plus the two

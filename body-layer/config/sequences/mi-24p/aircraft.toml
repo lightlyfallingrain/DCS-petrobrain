@@ -1,0 +1,14 @@
+# Mi-24P body-layer aircraft facts (BL-18, plans/bl-18-aircraft-gating/plan.md),
+# loaded by body-layer/src/belief/aircraft_config.py when the ownship line's
+# DCS type name is "Mi-24P".
+#
+# `equipment` must equal the Lua profile's list in
+# aircraft-layer/dcs-export/Petrobrain/profiles/mi-24p.lua (parity test:
+# body-layer/tests/test_aircraft_config.py).
+#   9k113          -- the 9K113 sight, guidance unit, missile and attack runs,
+#                     launch, weapons arm/safe
+#   ai_pilot_wheel -- ED's AI pilot (Mode 2), helper indicator, QNH sync
+#   flight_mode1   -- Petrovich may take the controls (Mode 1)
+
+type = "Mi-24P"
+equipment = ["9k113", "ai_pilot_wheel", "flight_mode1"]

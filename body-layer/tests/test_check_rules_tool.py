@@ -122,3 +122,29 @@ def test_trigger_rule_mistakes_are_reported(tmp_path: Path) -> None:
     assert "trigger 'seat-pilot'" in out and "no_such_switch" in out and ":4:" in out
     assert "trigger 'controls-to-player'" in out and "Petrovich mode 2" in out
     assert "trigger 'seat-copilot': effector.write('no_such_switch', 'on')" in out
+
+
+def test_rules_are_dry_run_per_aircraft(tmp_path: Path) -> None:
+    """BL-18: a rule for every aircraft that writes a Mi-24P switch is
+    reported for the unconfigured aircraft; the same rule filtered to the
+    Mi-24P is clean; a misspelt aircraft is a load error."""
+    (tmp_path / "triggers.lua").write_text(
+        'when.trigger("seat-pilot", "any", function()\n'
+        '  effector.write("p_spuu_power", "on")\n'
+        "end)\n"
+        'when.trigger("seat-copilot", "any", function()\n'
+        '  effector.write("p_spuu_power", "on")\n'
+        'end, { aircraft = { "Mi-24P" } })\n'
+        'when.trigger("controls-to-player", "any", function()\n'
+        'end, { aircraft = { "Mi24P" } })\n',
+        encoding="utf-8",
+    )
+    result = _check(tmp_path)
+    assert result.returncode == 1
+    out = result.stdout
+    assert (
+        "trigger 'seat-pilot': effector.write('p_spuu_power', 'on'): "
+        "unknown effector 'p_spuu_power' (an unconfigured aircraft)" in out
+    )
+    assert "seat-copilot" not in out
+    assert "unknown aircraft Mi24P" in out

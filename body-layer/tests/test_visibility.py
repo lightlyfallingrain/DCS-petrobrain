@@ -37,7 +37,7 @@ import sqlite3
 
 import pytest
 
-from perception import object_model, visibility
+from perception import cockpit_mask, object_model, visibility
 from perception.association import WorldObjectCandidate
 from perception.detection_trace import DetectionTraceCollector, GateOutcome
 from perception.emitters import Emitter, EmitterKind
@@ -1323,8 +1323,8 @@ def test_station_selects_which_cockpit_mask_applies(
 
     permissive = OcclusionMask(breakpoints=((0.0, 90.0),), rear_cutoff_deg=200.0)
     restrictive = OcclusionMask(breakpoints=((0.0, 0.0),), rear_cutoff_deg=10.0)
-    monkeypatch.setitem(visibility.COCKPIT_MASKS, STATION_CO_PILOT, permissive)
-    monkeypatch.setitem(visibility.COCKPIT_MASKS, STATION_PILOT, restrictive)
+    monkeypatch.setitem(cockpit_mask.COCKPIT_MASKS, STATION_CO_PILOT, permissive)
+    monkeypatch.setitem(cockpit_mask.COCKPIT_MASKS, STATION_PILOT, restrictive)
 
     ownship = _ownship()
     # Dead astern (azimuth 180) -- admitted under `permissive`'s 200 deg

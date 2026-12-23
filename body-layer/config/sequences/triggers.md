@@ -22,6 +22,11 @@ Rule files bind these same names with `when.trigger(<trigger>,
 <role>, handler)` -- every bound handler runs once per firing; see
 `config/rules/README.md`, "Trigger rules and effector tables".
 
+Sequence files are per aircraft (`config/sequences/<type>/`): a
+trigger runs only the flown aircraft's own files, and none before
+the mission's aircraft is known -- `mission-start` waits for it.
+A rule with the `aircraft` option runs only on its aircraft.
+
 | Trigger | Fires when | Cardinality |
 | --- | --- | --- |
 | `takeoff` | Every time the aircraft leaves the ground on a real observed ground -> air transition (on-ground true -> false). Never on an air start -- that fires MISSION_START/MISSION_START_IN_AIR instead. No per-mission latch: a repeat takeoff re-fires it, and the engine's own implicit self-check -- a row does not write if its switch is already observed at the target value -- makes an already-satisfied repeat a no-op, with no explicit condition needed in the sequence file itself. | every time |

@@ -23,7 +23,7 @@ from `body-layer/`):
 from __future__ import annotations
 
 from eyesight_view import BeliefMarker, GroundTruthMarker, render_frame
-from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT
+from perception.cockpit_mask import STATION_CO_PILOT, mask_for
 from perception.gaze import FOCUS_CONE_HALF_WIDTH_DEG, Gaze
 
 
@@ -55,7 +55,7 @@ def build_sample_frame(*, color: bool = True) -> str:
         BeliefMarker(label="AA", bearing_deg=20.0, range_m=8890.0),
     ]
 
-    rear_cutoff_deg = COCKPIT_MASKS[STATION_CO_PILOT].rear_cutoff_deg
+    rear_cutoff_deg = mask_for(STATION_CO_PILOT).rear_cutoff_deg
     return render_frame(
         gaze=gaze,
         optic_name="unaided",

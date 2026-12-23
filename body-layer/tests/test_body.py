@@ -41,7 +41,6 @@ from belief.contacts import ContactStore
 from belief.crew_console import CONFIG_ERROR_LINE, CrewConsole
 from belief.crew_state import CrewState
 from belief.effector_engine import (
-    AIRCRAFT,
     EFFECTOR_SEQUENCE_STEP_DELAY_S,
     PETROVICH_ROLE,
     EffectorTrigger,
@@ -127,6 +126,9 @@ from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
 from store.writer import open_for_build
 
+#: The aircraft the shipped sequences are written for (BL-18).
+AIRCRAFT = "Mi-24P"
+
 
 def _telemetry_dict() -> dict[str, Any]:
     return {
@@ -139,6 +141,7 @@ def _telemetry_dict() -> dict[str, Any]:
         "bank_rad": 0.0,
         "altitude_msl_m": 350.0,
         "altitude_agl_m": 350.0,
+        "aircraft_type": "Mi-24P",
     }
 
 
@@ -511,6 +514,7 @@ def _console_telemetry_dict() -> dict[str, Any]:
         "bank_rad": 0.0,
         "altitude_msl_m": 500.0,
         "altitude_agl_m": 500.0,
+        "aircraft_type": "Mi-24P",
     }
 
 
@@ -824,11 +828,11 @@ def _fixture_effector_config() -> tuple[
     asserting "zero writes" would pass for the wrong reason."""
     global _fixture_effector_config_cache
     if _fixture_effector_config_cache is None:
-        sequences, registry, had_errors, _polled = body_module._load_effector_config(
+        sequences, registries, had_errors, _polled = body_module._load_effector_config(
             _FIXTURE_SEQUENCES_DIR
         )
         assert not had_errors, "the fixture effector config has load errors"
-        _fixture_effector_config_cache = (sequences, registry)
+        _fixture_effector_config_cache = (sequences, registries["mi-24p"])
     return _fixture_effector_config_cache
 
 
@@ -3907,6 +3911,40 @@ def test_run_once_copilot_seat_default_sight_unaffected(
     assert runner.optic is SIGHT_WIDE_OPTIC
 
 
+def test_run_once_aircraft_without_9k113_caps_sight_to_binoculars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BL-18: an aircraft without the 9K113 gets no sight-tier optic in
+    detection, even in the copilot seat with a ready head -- binoculars
+    remain the cap, never naked eye alone. The type comes through the real
+    latch (`run_once` -> `latch_aircraft`); "UH-1H" has no config."""
+    import body as body_module
+    from belief.optic_policy import OpticDecision, OpticState
+    from perception.optics import BINOCULAR_OPTIC
+
+    telemetry = _console_telemetry_dict()
+    telemetry["altitude_agl_m"] = 500.0  # airborne
+    telemetry["aircraft_type"] = "UH-1H"
+    aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
+    runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
+    runner.guidance_unit_state = GuidanceUnitState(
+        observ_observed=True, align_observed=True
+    )
+
+    def fake_decide_optic(
+        state: OpticState, **_kwargs: object
+    ) -> tuple[OpticState, OpticDecision]:
+        return state, OpticDecision(optic=SIGHT_WIDE_OPTIC)
+
+    monkeypatch.setattr(body_module, "decide_optic", fake_decide_optic)
+
+    runner.run_once(flying=False, seat="copilot")
+
+    assert runner.aircraft_config is not None
+    assert runner.aircraft_config.type_name == "UH-1H"
+    assert runner.optic is BINOCULAR_OPTIC
+
+
 def test_run_once_resets_the_believed_sight_aim_to_boresight_on_observed_observ_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -6127,7 +6165,7 @@ def test_takeoff_runs_the_guidance_unit_power_up_sequence_through_the_real_poll_
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -6277,7 +6315,7 @@ def test_guidance_unit_ready_is_silent_on_a_warm_air_start_through_the_real_poll
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -6362,7 +6400,7 @@ def test_guidance_unit_ready_speaks_again_after_a_power_cycle_through_the_real_p
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -6466,7 +6504,7 @@ def test_second_takeoff_in_the_same_mission_does_not_rerun_the_power_up(
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -6563,7 +6601,7 @@ def test_observ_and_weapons_safety_write_through_the_real_poll_loop(
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -6718,7 +6756,7 @@ def test_weapons_armed_sequence_row_speaks_through_the_real_poll_loop(
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -6899,7 +6937,7 @@ def test_ground_mission_start_fires_mission_start_only(tmp_path: Path) -> None:
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -6985,7 +7023,7 @@ def test_air_mission_start_fires_both_mission_start_triggers_not_takeoff(
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -7059,7 +7097,7 @@ def test_air_start_then_land_then_takeoff_fires_takeoff_once(tmp_path: Path) -> 
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -7167,7 +7205,7 @@ def test_brain_warms_at_once_on_an_air_start_and_again_on_takeoff(
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -7347,7 +7385,7 @@ def test_body_layer_start_mid_mission_fires_neither_mission_start_trigger(
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -7405,7 +7443,7 @@ def test_second_mission_restart_fires_both_triggers_again(tmp_path: Path) -> Non
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -7496,7 +7534,7 @@ def test_stale_telemetry_at_mission_restart_does_not_decide_airborne(
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -7633,7 +7671,7 @@ def test_baseline_collision_resolves_via_bounded_fallback(tmp_path: Path) -> Non
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -7671,6 +7709,17 @@ def test_baseline_collision_resolves_via_bounded_fallback(tmp_path: Path) -> Non
         runner.mission_start_resolving_since_wall = time.monotonic() - (
             MISSION_START_RESOLVE_FALLBACK_S + 1.0
         )
+        # BL-18: the window resolves, but MISSION_START waits for this
+        # mission's aircraft, which only a fresh sample can latch (the stale
+        # one is the previous mission's) -- late, never on the wrong aircraft.
+        deadline = time.monotonic() + 5.0
+        while (
+            not runner.mission_start_awaiting_aircraft and time.monotonic() < deadline
+        ):
+            time.sleep(0.01)
+        assert runner.mission_start_awaiting_aircraft is True
+        assert _MISSION_START_WRITE not in aircraft_client.cockpit_switch_writes
+        telemetry["dcs_model_time_s"] = telemetry["dcs_model_time_s"] + 0.5
         deadline = time.monotonic() + 5.0
         while (
             _MISSION_START_WRITE not in aircraft_client.cockpit_switch_writes
@@ -7739,7 +7788,7 @@ def test_no_fresh_sample_fallback_fires_mission_start_only_then_real_takeoff(
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     with caplog.at_level(logging.WARNING, logger=body_module.__name__):
@@ -7802,6 +7851,18 @@ def test_no_fresh_sample_fallback_fires_mission_start_only_then_real_takeoff(
             runner.mission_start_resolving_since_wall = time.monotonic() - (
                 MISSION_START_RESOLVE_FALLBACK_S + 1.0
             )
+            # BL-18: the window resolves, but MISSION_START waits for this
+            # mission's aircraft, which only a fresh sample can latch (the stale
+            # one is the previous mission's) -- late, never on the wrong aircraft.
+            deadline = time.monotonic() + 5.0
+            while (
+                not runner.mission_start_awaiting_aircraft
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.01)
+            assert runner.mission_start_awaiting_aircraft is True
+            assert _MISSION_START_WRITE not in aircraft_client.cockpit_switch_writes
+            telemetry["dcs_model_time_s"] = telemetry["dcs_model_time_s"] + 0.5
             deadline = time.monotonic() + 5.0
             while (
                 _MISSION_START_WRITE not in aircraft_client.cockpit_switch_writes
@@ -7874,7 +7935,7 @@ def test_takeoff_suppression_ends_cleanly_after_no_fresh_sample_fallback(
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -7915,6 +7976,17 @@ def test_takeoff_suppression_ends_cleanly_after_no_fresh_sample_fallback(
         runner.mission_start_resolving_since_wall = time.monotonic() - (
             MISSION_START_RESOLVE_FALLBACK_S + 1.0
         )
+        # BL-18: the window resolves, but MISSION_START waits for this
+        # mission's aircraft, which only a fresh sample can latch (the stale
+        # one is the previous mission's) -- late, never on the wrong aircraft.
+        deadline = time.monotonic() + 5.0
+        while (
+            not runner.mission_start_awaiting_aircraft and time.monotonic() < deadline
+        ):
+            time.sleep(0.01)
+        assert runner.mission_start_awaiting_aircraft is True
+        assert _MISSION_START_WRITE not in aircraft_client.cockpit_switch_writes
+        telemetry["dcs_model_time_s"] = telemetry["dcs_model_time_s"] + 0.5
         deadline = time.monotonic() + 5.0
         while (
             _MISSION_START_WRITE not in aircraft_client.cockpit_switch_writes
@@ -7998,8 +8070,9 @@ def test_shipped_sau_channel_on_registry_entries_carry_blind_write() -> None:
     toggle, not `blind_write`, since blind-writing a 2-position switch
     could land it the wrong way, a risk a momentary press does not
     carry."""
-    _sequences, registry, had_errors, _polled = body_module._load_effector_config()
+    _sequences, registries, had_errors, _polled = body_module._load_effector_config()
     assert had_errors is False
+    registry = registries["mi-24p"]
 
     assert registry["p_sau_h_channel_on"].blind_write is True
     assert registry["p_sau_k_channel_on"].blind_write is True
@@ -8017,9 +8090,10 @@ def test_shipped_sau_channel_on_registry_entries_carry_blind_write() -> None:
 
 
 def test_load_effector_config_round_trips_the_fixture_files() -> None:
-    sequences, registry, had_errors, _polled = body_module._load_effector_config(
+    sequences, registries, had_errors, _polled = body_module._load_effector_config(
         _FIXTURE_SEQUENCES_DIR
     )
+    registry = registries["mi-24p"]
 
     assert had_errors is False
     assert set(registry) == {
@@ -8050,9 +8124,10 @@ def test_load_effector_config_logs_the_unverified_effector(
     """`EffectorDef.unverified` (`cplr_distr`) is surfaced as one startup
     `INFO` line."""
     with caplog.at_level(logging.INFO, logger="body"):
-        _sequences, registry, _had_errors, _polled = body_module._load_effector_config(
-            _FIXTURE_SEQUENCES_DIR
+        _sequences, registries, _had_errors, _polled = (
+            body_module._load_effector_config(_FIXTURE_SEQUENCES_DIR)
         )
+        registry = registries["mi-24p"]
 
     assert registry["cplr_distr"].unverified is True
     assert any(
@@ -8099,10 +8174,10 @@ def test_load_effector_config_aggregates_errors_from_both_loaders(
         ),
     )
 
-    sequences, registry, had_errors, _polled = body_module._load_effector_config()
+    sequences, registries, had_errors, _polled = body_module._load_effector_config()
 
     assert had_errors is True
-    assert registry == fake_registry
+    assert registries == {"mi-24p": fake_registry}
     assert sequences == {}
     captured = capsys.readouterr()
     assert "EFFECTOR CONFIG ERROR" in captured.err
@@ -8110,21 +8185,23 @@ def test_load_effector_config_aggregates_errors_from_both_loaders(
     assert "boom-sequence" in captured.err
 
 
-def test_load_effector_config_missing_own_aircraft_directory_is_an_error(
+def test_load_effector_config_with_no_aircraft_directory_is_not_an_error(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """BL-18: an aircraft without a config directory is a valid state (no
+    effectors), so an empty `config/sequences/` is not an error."""
     monkeypatch.setattr(body_module, "load_registries_by_aircraft", lambda *_args: {})
     monkeypatch.setattr(
         body_module, "load_sequences", lambda *_args, **_kwargs: ({}, [])
     )
 
-    sequences, registry, had_errors, _polled = body_module._load_effector_config()
+    sequences, registries, had_errors, polled = body_module._load_effector_config()
 
-    assert had_errors is True
-    assert registry == {}
+    assert had_errors is False
+    assert registries == {}
+    assert polled == {}
     assert sequences == {}
-    captured = capsys.readouterr()
-    assert "no config/sequences/mi-24p/ directory found" in captured.err
+    assert "EFFECTOR CONFIG ERROR" not in capsys.readouterr().err
 
 
 # --- config_error_pending / drain_config_error ------------------------------
@@ -8165,7 +8242,7 @@ def test_config_error_held_while_silenced_and_intercom_closed_then_speaks_once(
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -8245,7 +8322,7 @@ def test_no_spu8_poll_when_config_error_not_pending(tmp_path: Path) -> None:
         ),
         kwargs={
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -8323,7 +8400,7 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
         kwargs={
             "slew_trace_path": slew_trace_path,
             "effector_sequences": effector_sequences,
-            "effector_registry": effector_registry,
+            "effector_registry": {"mi-24p": effector_registry},
         },
     )
     poll_thread.start()
@@ -9090,6 +9167,7 @@ def _wait_for(predicate: Callable[[], bool], timeout_s: float = 5.0) -> bool:
 
 def _start_seat_poll_loop(
     tmp_path: Path,
+    aircraft_type: str = "Mi-24P",
 ) -> tuple[
     FakeConsoleAircraftClient,
     ConsolePerceptionRunner,
@@ -9097,7 +9175,9 @@ def _start_seat_poll_loop(
     threading.Thread,
 ]:
     aircraft_client, runner, _console, stop_event, poll_thread = (
-        _start_effector_poll_loop(tmp_path, _effector_config_with_seat_sequences())
+        _start_effector_poll_loop(
+            tmp_path, _effector_config_with_seat_sequences(), aircraft_type
+        )
     )
     return aircraft_client, runner, stop_event, poll_thread
 
@@ -9105,6 +9185,7 @@ def _start_seat_poll_loop(
 def _start_effector_poll_loop(
     tmp_path: Path,
     effector_config: tuple[dict[tuple[str, str, str], Any], dict[str, Any]],
+    aircraft_type: str = "Mi-24P",
 ) -> tuple[
     FakeConsoleAircraftClient,
     ConsolePerceptionRunner,
@@ -9118,6 +9199,7 @@ def _start_effector_poll_loop(
     telemetry = _console_telemetry_dict()
     telemetry["altitude_agl_m"] = 5.0  # grounded: no takeoff edge
     telemetry["dcs_model_time_s"] = 50.0
+    telemetry["aircraft_type"] = aircraft_type
     aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
     aircraft_client.raw_args = _MISSION_START_RAW_ARGS
     aircraft_client.ai_pilot_wheel_state = _seat_sample("pilot")
@@ -9136,10 +9218,27 @@ def _start_effector_poll_loop(
             0.01,
             stop_event,
         ),
-        kwargs={"effector_sequences": sequences, "effector_registry": registry},
+        kwargs={
+            "effector_sequences": sequences,
+            "effector_registry": {"mi-24p": registry},
+        },
     )
     poll_thread.start()
-    assert _wait_for(lambda: runner.parked_flight_state.player_seat == "pilot")
+    # The latch (and, with the AI-pilot wheel, the starting seat) settles
+    # before the caller acts; on failure the thread is stopped, not leaked.
+    settled = _wait_for(
+        lambda: (
+            runner.aircraft_config is not None
+            and (
+                runner.parked_flight_state.player_seat == "pilot"
+                or not runner.aircraft_config.has("ai_pilot_wheel")
+            )
+        )
+    )
+    if not settled:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert settled
     return aircraft_client, runner, crew_console, stop_event, poll_thread
 
 
@@ -9169,6 +9268,27 @@ def test_seat_changes_fire_seat_copilot_then_seat_pilot(tmp_path: Path) -> None:
         _SEAT_COPILOT_WRITE,
         _SEAT_PILOT_WRITE,
     ]
+
+
+def test_another_aircraft_runs_none_of_the_mi_24p_sequences(tmp_path: Path) -> None:
+    """BL-18: the Mi-24P's sequences and registry are its own, and the seat
+    is read only through the AI-pilot wheel: on another aircraft the same
+    seat change is not read and writes nothing."""
+    aircraft_client, runner, stop_event, poll_thread = _start_seat_poll_loop(
+        tmp_path, aircraft_type="UH-1H"
+    )
+    try:
+        aircraft_client.ai_pilot_wheel_state = _seat_sample("operator")
+        time.sleep(0.2)
+        # No AI-pilot wheel, so no seat reading either (Stage 3c).
+        assert runner.parked_flight_state.player_seat is None
+    finally:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert not poll_thread.is_alive()
+    assert runner.aircraft_config is not None
+    assert runner.aircraft_config.type_name == "UH-1H"
+    assert aircraft_client.cockpit_switch_writes == []
 
 
 def test_a_seat_read_across_a_mission_restart_fires_nothing(tmp_path: Path) -> None:

@@ -68,10 +68,12 @@ local AI_PILOT_PARK_THRESHOLD = 0.9
 -- 9K113 sight view) yields no reading and the last known seat holds.
 -- **Unverified live** (projection origin, sight-view camera):
 -- `apw_seat`/`apw_cam_fwd_m` on the status push exist to settle it.
-local SEAT_BOUNDARY_FWD_M = 4.1
-local SEAT_CAMERA_MIN_FWD_M = 2.0
-local SEAT_CAMERA_MAX_FWD_M = 7.0
-local SEAT_CAMERA_MAX_OFFAXIS_M = 1.5
+-- Values per aircraft in `profiles/<type>.lua` `seats` (BL-18), bound by
+-- `configure`; `nil` until then, and no seat is read.
+local SEAT_BOUNDARY_FWD_M = nil
+local SEAT_CAMERA_MIN_FWD_M = nil
+local SEAT_CAMERA_MAX_FWD_M = nil
+local SEAT_CAMERA_MAX_OFFAXIS_M = nil
 
 -- "Good enough" tolerance for the **takeover correction** loop only: how
 -- close the AI's held altitude (`alt_text`) must read to the *flown*
@@ -763,6 +765,9 @@ end
 -- not needed). Returns `(seat, fwd_m)` -- `seat` is `nil` when any input
 -- is missing or the camera is outside the cockpit envelope.
 local function ai_pilot_seat_from_camera(cam_p, own_p, heading_rad, pitch_rad)
+    if SEAT_BOUNDARY_FWD_M == nil then
+        return nil, nil
+    end
     if type(cam_p) ~= "table" or type(own_p) ~= "table" or type(heading_rad) ~= "number" then
         return nil, nil
     end
@@ -2137,6 +2142,21 @@ local function run_ai_pilot_wheel_with_align_read(t)
     return run_ai_pilot_wheel(t)
 end
 
+-- Binds this aircraft's seat geometry from its profile (`seats`), called
+-- by `aircraft.lua` on resolve and reset (BL-18).
+local function configure(profile)
+    local seats = profile ~= nil and profile.seats or nil
+    if type(seats) ~= "table" or seats.boundary_fwd_m == nil or seats.camera_min_fwd_m == nil
+        or seats.camera_max_fwd_m == nil or seats.camera_max_offaxis_m == nil then
+        seats = {}
+    end
+    SEAT_BOUNDARY_FWD_M = seats.boundary_fwd_m
+    SEAT_CAMERA_MIN_FWD_M = seats.camera_min_fwd_m
+    SEAT_CAMERA_MAX_FWD_M = seats.camera_max_fwd_m
+    SEAT_CAMERA_MAX_OFFAXIS_M = seats.camera_max_offaxis_m
+end
+
+M.configure = configure
 M.run_ai_pilot_wheel = run_ai_pilot_wheel_with_align_read
 M.update_ai_pilot_wheel_overlay = update_ai_pilot_wheel_overlay
 M.push_ai_pilot_wheel_state = push_ai_pilot_wheel_state

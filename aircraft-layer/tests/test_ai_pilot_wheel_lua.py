@@ -82,12 +82,29 @@ def _extract_lua_function(path: Path, name: str) -> str:
     raise AssertionError(f"unbalanced function body while extracting {name}")
 
 
+_MI24P_PROFILE_LUA = _PETROBRAIN_DIR / "profiles" / "mi-24p.lua"
+_PROFILE_SEAT_KEYS = {
+    "SEAT_BOUNDARY_FWD_M": "boundary_fwd_m",
+    "SEAT_CAMERA_MIN_FWD_M": "camera_min_fwd_m",
+    "SEAT_CAMERA_MAX_FWD_M": "camera_max_fwd_m",
+    "SEAT_CAMERA_MAX_OFFAXIS_M": "camera_max_offaxis_m",
+}
+
+
 def _extract_lua_constant(path: Path, name: str) -> str:
     """Slice one `local {name} = <value>` line out of `path` -- the
     correction functions close over several module-level constants
     declared outside their own bodies, so extracting the function alone
     is not enough; this pulls the real value rather than hand-copying it,
-    so the two cannot silently drift."""
+    so the two cannot silently drift.
+
+    The seat geometry is per aircraft (BL-18): bound by the module's own
+    `configure` from the shipped Mi-24P profile, so read from there."""
+    if name in _PROFILE_SEAT_KEYS:
+        return (
+            f'local {name} = dofile("{_MI24P_PROFILE_LUA.as_posix()}")'
+            f".seats.{_PROFILE_SEAT_KEYS[name]}"
+        )
     text = path.read_text(encoding="utf-8")
     match = re.search(rf"^local {name} = (.+)$", text, re.MULTILINE)
     assert match is not None, f"{name} not found in {path.name}"
