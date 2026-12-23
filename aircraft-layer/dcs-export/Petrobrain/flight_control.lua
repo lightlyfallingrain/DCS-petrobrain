@@ -70,10 +70,10 @@ local M = {}
 -- only -- these track the *physical* controls, they are never written).
 -- Copied verbatim from the scaffold probe's `SEAT_ARGS` rather than
 -- re-guessed.
-local SEAT_ARGS = {
-    pilot = { pitch = 1100, roll = 1101, collective = 1102, pedals = 1103 },
-    operator = { pitch = 1110, roll = 1111, collective = 1112, pedals = 1113 },
-}
+-- Values per aircraft in `profiles/<type>.lua` `mode1_axes` (BL-18), bound
+-- by `configure` below, like every axis-mapping local up to it; `nil`
+-- until then, so nothing is read or written on an unmapped aircraft.
+local SEAT_ARGS = nil
 
 -- Slip-ball ADI draw args per seat (read-only, same class as `SEAT_ARGS`
 -- above -- a gauge, never written). Sourced from `DCS-Skunkworks/dcs-bios`
@@ -81,7 +81,7 @@ local SEAT_ARGS = {
 -- not cross-checked against this project's own installed tree. A
 -- calibration readout: the values below feed only the status line, never
 -- `law_*`; sign/scale is unmeasured.
-local SLIP_BALL_ARGS = { pilot = 943, operator = 784 }
+local SLIP_BALL_ARGS = nil
 
 -- DCS control functions (`Scripts/Export.lua`, `iCommandPlane*`) -- the
 -- actual write channel, confirmed against the user's own DCS binding
@@ -89,12 +89,12 @@ local SLIP_BALL_ARGS = { pilot = 943, operator = 784 }
 -- the engine throttle) is deliberately not here -- it does nothing to the
 -- flight-control collective axis; 2087 (`iCommandPlaneCollective`) is the
 -- real one.
-local CMD = { pitch = 2001, roll = 2002, pedals = 2003, collective = 2087 }
+local CMD = nil
 
 -- command = SIGN * captured-arg. pedals and collective = -1.0 are measured
 -- (module header); pitch = 1.0 is stick aft/nose up (see `LAW_DIR`); roll
 -- is unmeasured.
-local SIGN = { pitch = 1.0, roll = 1.0, pedals = -1.0, collective = -1.0 }
+local SIGN = nil
 
 -- The law's own axis directions, against the command domain above:
 -- `law value = LAW_DIR[axis] * command`, and back again on output
@@ -109,13 +109,13 @@ local SIGN = { pitch = 1.0, roll = 1.0, pedals = -1.0, collective = -1.0 }
 -- flight; the opposite sign is positive feedback and pitches the nose
 -- straight down), so `LAW_DIR.pitch = 1.0`. Pedals agree (command positive
 -- = right); roll is +1.
-local LAW_DIR = { pitch = 1.0, roll = 1.0, pedals = 1.0, collective = -1.0 }
+local LAW_DIR = nil
 
 -- Per-axis enable flags, each axis gated on its own measurement (module
 -- header). Collective is enabled by user direction with its lag/VS response
 -- unmeasured. An unmapped/unmeasured axis is left entirely with the player
 -- (safe), never written with a guessed sign/scale.
-local FC_AXES_ENABLED = { pitch = true, roll = true, pedals = true, collective = true }
+local FC_AXES_ENABLED = nil
 
 -- `UNPARK_TAKE_ENABLED` -- while off, an unpark from `armed` always refuses
 -- (`fc_refuse_cause = "disabled"`) and the player keeps the stick. A flag
@@ -250,9 +250,9 @@ local GRAVITY_MPS2 = 9.81
 -- readings (engine and rotor) within 1.1% -- the dial's top mark is 110%,
 -- not 100%.
 local ROTOR_RPM_SOURCE = "arg_proxy" -- "dummy" | "arg_proxy"
-local ROTOR_RPM_ARG_PILOT = 42
+local ROTOR_RPM_ARG_PILOT = nil
 local ROTOR_RPM_DUMMY_PCT = 90.0
-local ROTOR_RPM_ARG_SCALE_MAX_PCT = 110.0
+local ROTOR_RPM_ARG_SCALE_MAX_PCT = nil
 
 local function read_rotor_rpm_pct()
     if ROTOR_RPM_SOURCE == "dummy" then
@@ -273,14 +273,50 @@ end
 -- cross-reference 838/839 is read only for the flight trace
 -- (format_trace_line below), not by this function.
 local ENGINE_RPM_SOURCE = "arg_proxy" -- "dummy" | "arg_proxy"
-local ENGINE_RPM_ARG_PILOT_L = 40
-local ENGINE_RPM_ARG_PILOT_R = 41
+local ENGINE_RPM_ARG_PILOT_L = nil
+local ENGINE_RPM_ARG_PILOT_R = nil
 -- The dummy value is chosen at/above `flight_profile.lua`'s own
 -- `spooled_rpm_pct` (97.0) so the schedule, even if accidentally read
 -- while on "dummy", always resolves to "engines already spooled up" --
 -- never narrower than today's behaviour.
 local ENGINE_RPM_DUMMY_PCT = 100.0
-local ENGINE_RPM_ARG_SCALE_MAX_PCT = 110.0 -- calibrated, same scale as rotor's
+local ENGINE_RPM_ARG_SCALE_MAX_PCT = nil -- calibrated, same scale as rotor's
+
+-- Binds this aircraft's Mode 1 axis mapping from its profile
+-- (`profiles/<type>.lua` `mode1_axes`), called by `aircraft.lua` on
+-- resolve and reset (BL-18). Without one every axis-mapping local is
+-- `nil`: a take is refused (`check_unpark_preconditions`, "no_aircraft")
+-- and `run_flight_control` does nothing.
+local function configure(profile)
+    local ax = profile ~= nil and profile.mode1_axes or nil
+    if type(ax) ~= "table" then
+        ax = {}
+    end
+    local engine = ax.engine_rpm_args or {}
+    SEAT_ARGS = ax.seat_args
+    SLIP_BALL_ARGS = ax.slip_ball_args
+    CMD = ax.cmd
+    SIGN = ax.sign
+    LAW_DIR = ax.law_dir
+    FC_AXES_ENABLED = ax.axes_enabled
+    ROTOR_RPM_ARG_PILOT = ax.rotor_rpm_arg
+    ROTOR_RPM_ARG_SCALE_MAX_PCT = ax.rpm_arg_scale_max_pct
+    ENGINE_RPM_ARG_PILOT_L = engine.left
+    ENGINE_RPM_ARG_PILOT_R = engine.right
+    ENGINE_RPM_ARG_SCALE_MAX_PCT = ax.rpm_arg_scale_max_pct
+    if SEAT_ARGS == nil or SLIP_BALL_ARGS == nil or CMD == nil or SIGN == nil
+        or LAW_DIR == nil or FC_AXES_ENABLED == nil or ROTOR_RPM_ARG_PILOT == nil
+        or ENGINE_RPM_ARG_PILOT_L == nil or ENGINE_RPM_ARG_PILOT_R == nil
+        or ROTOR_RPM_ARG_SCALE_MAX_PCT == nil then
+        if profile ~= nil and profile.mode1_axes ~= nil then
+            debug_log("flight_control: incomplete mode1_axes in the "
+                .. tostring(profile.type) .. " profile; Mode 1 off")
+        end
+        SEAT_ARGS, SLIP_BALL_ARGS, CMD, SIGN, LAW_DIR, FC_AXES_ENABLED = nil, nil, nil, nil, nil, nil
+        ROTOR_RPM_ARG_PILOT, ROTOR_RPM_ARG_SCALE_MAX_PCT = nil, nil
+        ENGINE_RPM_ARG_PILOT_L, ENGINE_RPM_ARG_PILOT_R, ENGINE_RPM_ARG_SCALE_MAX_PCT = nil, nil, nil
+    end
+end
 
 local function read_engine_rpm_pct()
     if ENGINE_RPM_SOURCE == "dummy" then
@@ -1062,6 +1098,11 @@ end
 -- (towards "refuse"): an unreadable AGL reads as "on ground" (cannot
 -- confirm altitude, so assume none).
 local function check_unpark_preconditions()
+    -- No Mode 1 on this aircraft (BL-18): no axis mapping, or no flight
+    -- profile for its type.
+    if CMD == nil or type(flight_profile) ~= "table" or type(flight_profile.ACTIVE) ~= "table" then
+        return false, "no_aircraft"
+    end
     local agl = safe_call(LoGetAltitudeAboveGroundLevel)
     if type(agl) ~= "number" or agl ~= agl then
         return false, "on_ground"
@@ -2981,6 +3022,9 @@ end
 
 -- Every frame, from `LuaExportBeforeNextFrame`.
 local function run_flight_control(t)
+    if CMD == nil then
+        return -- no Mode 1 axis mapping on this aircraft (`configure`)
+    end
     local dt = 0.0
     if fc_last_frame_t ~= nil then
         dt = t - fc_last_frame_t
@@ -3553,6 +3597,7 @@ M.read_engine_rpm_pct = read_engine_rpm_pct
 M.est_ring_new = est_ring_new
 M.est_ring_push = est_ring_push
 M.est_ring_slope = est_ring_slope
+M.configure = configure
 M.est_ring_mean = est_ring_mean
 M.est_euler_rates = est_euler_rates
 M.est_reset = est_reset

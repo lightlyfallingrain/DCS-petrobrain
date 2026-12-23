@@ -21,9 +21,10 @@ are not enforced on this table at all (unlike `flight_control.lua`'s own
 loop constant. "Range" in a comment is the sane span for that value, not
 an enforced bound.
 
-**Selection**: `M.ACTIVE = M.PROFILES["Mi-24P"]`. Selecting by
-`LoGetSelfData().Name` is a one-line change once a second profile
-exists.
+**Selection** (BL-18): `M.PROFILES` is keyed by DCS type name
+(`LoGetSelfData().Name`); `configure`, called by `aircraft.lua` on resolve
+and reset, sets `M.ACTIVE` to the flown aircraft's table, `nil` for a type
+without one (no Mode 1 take, `flight_control.lua`'s "no_aircraft").
 --]]
 
 local M = {}
@@ -1063,6 +1064,10 @@ M.PROFILES["Mi-24P"] = {
     },
 }
 
-M.ACTIVE = M.PROFILES["Mi-24P"]
+M.ACTIVE = nil
+
+function M.configure(profile)
+    M.ACTIVE = profile ~= nil and M.PROFILES[profile.type] or nil
+end
 
 return M

@@ -22,7 +22,8 @@ local M = {}
 --: value rather than a decided boolean: deciding "is the player talking to
 --: the crew" needs a debounce, and a debounce belongs where it can be
 --: tuned and tested without redeploying a file into Saved Games.
-local ARG_PILOT_PTT = 738
+-- Mi-24P value in `profiles/mi-24p.lua` (`ptt.pilot`); bound by `configure`.
+local ARG_PILOT_PTT = nil
 
 --: The operator seat's own trigger, `OP-STICK-PTT-PTR`, identical encoding
 --: to arg 738 above -- first-party, DCS-SRS's own `Mi24P.lua` reads it for
@@ -30,7 +31,8 @@ local ARG_PILOT_PTT = 738
 --: feed: "audio capture must listen to both pilot and copilot ICS (VOIP)
 --: triggers and treat them equally" -- the pilot speaks from the CPG seat
 --: while the parked mode runs.
-local ARG_OPERATOR_PTT = 856
+-- `ptt.operator` in the profile.
+local ARG_OPERATOR_PTT = nil
 
 --: Below this, two readings of either arg are the same reading. The arg is
 --: a graduated value, so an exact-equality check would send a line
@@ -48,6 +50,9 @@ local last_ptt_op_sent = nil
 local ptt_logged_first = false
 
 local function push_ptt_state(t)
+    if ARG_PILOT_PTT == nil then
+        return -- this aircraft has no mapped cockpit trigger (BL-18)
+    end
     if client == nil then
         return -- nothing to send to yet; the next change will be sent
     end
@@ -95,9 +100,10 @@ end
 --: intermediate values (observed 0.32, 0.64) for ~0.1s on a flip, same as
 --: arg 738 (PTT) above -- this project reports the raw values and decides
 --: nothing, per its "deliberately dumb" policy.
-local ARG_SPU8_NET1 = 377
-local ARG_SPU8_ICS_POWER = 664
-local ARG_SPU8_VOL = 457
+-- Values in the profile's `intercom`; bound by `configure`.
+local ARG_SPU8_NET1 = nil
+local ARG_SPU8_ICS_POWER = nil
+local ARG_SPU8_VOL = nil
 
 --: Below this, two readings of all three SPU-8 args are the same reading
 --: -- same reasoning as PTT_EPSILON above.
@@ -113,6 +119,9 @@ local last_spu8_vol_sent = nil
 --: 5 Hz telemetry line, and a panel nobody has touched has no business
 --: producing output.
 local function push_spu8_state(t)
+    if ARG_SPU8_NET1 == nil then
+        return -- this aircraft has no mapped intercom panel (BL-18)
+    end
     if client == nil then
         return -- nothing to send to yet; the next change will be sent
     end
@@ -155,8 +164,9 @@ end
 -- in the cockpit. CMD_SPU8_O_ICS gates mouse clickspots (crew_member_access
 -- = {1}, the operator's seat), not dispatched commands -- this call is not
 -- subject to that restriction.
-local SPU8_DEVICE_ID = 55
-local CMD_SPU8_O_ICS = 3015
+-- `intercom.device`/`intercom.copilot_ics_on_cmd` in the profile.
+local SPU8_DEVICE_ID = nil
+local CMD_SPU8_O_ICS = nil
 
 --: How long after the first frame in the cockpit to wait before setting
 --: the co-pilot ICS switch ON ("when mission starts, wait 5 s, then set
@@ -192,6 +202,9 @@ end
 -- rather than depending on telemetry's own field-completeness/send-
 -- success gate.
 local function on_mission_start_tick(t)
+    if SPU8_DEVICE_ID == nil then
+        return -- this aircraft has no mapped intercom panel (BL-18)
+    end
     local self_data = safe_call(LoGetSelfData)
     if self_data == nil then
         return -- no ownship yet (briefing/mission-editor screen)
@@ -212,9 +225,36 @@ local function on_stop()
     copilot_ics_set = false
 end
 
+-- Binds this aircraft's trigger and intercom args from its profile
+-- (`profiles/<type>.lua`, `ptt` and `intercom`), called by `aircraft.lua`
+-- on resolve and reset (BL-18). `nil` (no profile, or a profile without
+-- that part) leaves the matching push off.
+local function configure(profile)
+    local ptt = profile ~= nil and profile.ptt or nil
+    ARG_PILOT_PTT = ptt ~= nil and ptt.pilot or nil
+    ARG_OPERATOR_PTT = ptt ~= nil and ptt.operator or nil
+    if ARG_PILOT_PTT == nil or ARG_OPERATOR_PTT == nil then
+        ARG_PILOT_PTT, ARG_OPERATOR_PTT = nil, nil
+    end
+    local ics = profile ~= nil and profile.intercom or nil
+    ARG_SPU8_NET1 = ics ~= nil and ics.net1_arg or nil
+    ARG_SPU8_ICS_POWER = ics ~= nil and ics.ics_power_arg or nil
+    ARG_SPU8_VOL = ics ~= nil and ics.volume_arg or nil
+    SPU8_DEVICE_ID = ics ~= nil and ics.device or nil
+    CMD_SPU8_O_ICS = ics ~= nil and ics.copilot_ics_on_cmd or nil
+    if ARG_SPU8_NET1 == nil or ARG_SPU8_ICS_POWER == nil or ARG_SPU8_VOL == nil
+        or SPU8_DEVICE_ID == nil or CMD_SPU8_O_ICS == nil then
+        ARG_SPU8_NET1, ARG_SPU8_ICS_POWER, ARG_SPU8_VOL = nil, nil, nil
+        SPU8_DEVICE_ID, CMD_SPU8_O_ICS = nil, nil
+    end
+    last_ptt_sent, last_ptt_op_sent = nil, nil
+    last_spu8_net1_sent, last_spu8_ics_power_sent, last_spu8_vol_sent = nil, nil, nil
+end
+
 M.on_mission_start_tick = on_mission_start_tick
 M.push_ptt_state = push_ptt_state
 M.push_spu8_state = push_spu8_state
 M.on_stop = on_stop
+M.configure = configure
 
 return M

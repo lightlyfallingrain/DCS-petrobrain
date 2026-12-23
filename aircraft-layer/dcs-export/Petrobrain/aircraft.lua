@@ -15,7 +15,13 @@ off and the crew works with naked eye and binoculars.
 
 `M.has(name)` answers for one equipment flag of the profile
 (`9k113`, `ai_pilot_wheel`, `flight_mode1`); false before resolution and
-for an aircraft without a profile.
+for an aircraft without a profile. `Export.lua` and `commands.lua` gate
+the Mi-24P-only components on it.
+
+Shared modules hold their aircraft-bound values (arguments, commands,
+seat geometry) as locals bound by their own `configure(profile)`, which
+this module calls on resolve and with `nil` on reset: until then, and on
+an aircraft without that part of a profile, they read and write nothing.
 --]]
 
 local M = {}
@@ -25,10 +31,26 @@ local M = {}
 -- "AH-64D_BLK_II", "SA342M").
 local TYPE_NAME_PATTERN = "^[%w%-_]+$"
 
+-- Modules with a `configure(profile)`, read as bare globals at call time
+-- (all are loaded by then; one that failed to load is skipped).
+local CONFIGURED_MODULES = { "flight_profile", "flight_control", "ai_pilot_wheel", "ptt_ics" }
+
 local resolved = false
 local type_name = nil
 local profile = nil
 local equipment = {}
+
+local function configure_modules(p)
+    for _, name in ipairs(CONFIGURED_MODULES) do
+        local mod = rawget(_G, name)
+        if type(mod) == "table" and type(mod.configure) == "function" then
+            local ok, err = pcall(mod.configure, p)
+            if not ok then
+                debug_log("aircraft: " .. name .. ".configure failed: " .. tostring(err))
+            end
+        end
+    end
+end
 
 local function profile_path(dir)
     return lfs.writedir() .. "Scripts\\Petrobrain\\profiles\\" .. dir .. ".lua"
@@ -79,6 +101,7 @@ local function resolve()
         end
     end
     resolved = true
+    configure_modules(profile)
     debug_log("aircraft: " .. type_name .. (profile ~= nil and " (profile loaded)" or " (no profile)"))
 end
 
@@ -87,6 +110,7 @@ local function reset()
     type_name = nil
     profile = nil
     equipment = {}
+    configure_modules(nil)
 end
 
 M.resolve = resolve

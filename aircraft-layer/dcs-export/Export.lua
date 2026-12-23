@@ -200,6 +200,14 @@ local function call_if(mod, method, ...)
     return mod[method](...)
 end
 
+-- Whether this mission's aircraft carries `flag` (BL-18). Components only
+-- one aircraft has (the 9K113, ED's AI pilot wheel, Mode 1 flying) run only
+-- with their equipment; false until the aircraft is resolved, and when
+-- `aircraft` failed to load.
+local function equipped(flag)
+    return aircraft ~= nil and aircraft.has(flag)
+end
+
 function LuaExportStart()
     -- A new mission resolves its aircraft afresh (BL-18: selected at
     -- mission start, held for the mission).
@@ -246,11 +254,16 @@ function LuaExportBeforeNextFrame()
     end
     -- A no-op once this mission's aircraft is known.
     call_if(aircraft, "resolve")
-    call_if(flight_control, "run_flight_control", t)
+    local mode1 = equipped("flight_mode1")
+    if mode1 then
+        call_if(flight_control, "run_flight_control", t)
+    end
     -- `flight_desired.tick` runs right after `run_flight_control`, every
     -- frame, so the mode-authority derivation and the edge seed/clear/carry
     -- handler see this frame's `fc_mode` the same frame it changed.
-    call_if(flight_desired, "tick", t)
+    if mode1 or equipped("ai_pilot_wheel") then
+        call_if(flight_desired, "tick", t)
+    end
 end
 
 -- NOT actually a throttle on LuaExportAfterNextFrame -- the documentation
@@ -285,6 +298,9 @@ function LuaExportAfterNextFrame()
     end
     -- Same as in `LuaExportBeforeNextFrame`.
     call_if(aircraft, "resolve")
+    local has_9k113 = equipped("9k113")
+    local has_wheel = equipped("ai_pilot_wheel")
+    local has_mode1 = equipped("flight_mode1")
 
     -- Command handling runs every frame, ahead of the 5 Hz export throttle
     -- below -- a queued search command, or a long-press release deadline,
@@ -302,21 +318,27 @@ function LuaExportAfterNextFrame()
     call_if(ptt_ics, "push_spu8_state", t)
     -- A true no-op unless SLEW_DEBUG is on -- writes to a local file, not
     -- the collector socket, so it runs even before `client` is connected.
-    call_if(sight, "push_slew_trace", t)
+    if has_9k113 then
+        call_if(sight, "push_slew_trace", t)
+    end
     -- The per-frame DCS-slave servo -- must run every frame regardless of
     -- the 5 Hz export throttle below, same reasoning as every other
     -- per-frame call here. `sight_servo_tick` is the hands-off gate (its own
     -- comment in `sight.lua` says why it is a separate function rather
     -- than a check inside either of the two it wraps).
-    call_if(sight, "sight_servo_tick", t)
-    -- Petrovich's own per-frame release of a held search-wheel press.
-    call_if(petrovich, "release_pending_search", t)
+    if has_9k113 then
+        call_if(sight, "sight_servo_tick", t)
+        -- Petrovich's own per-frame release of a held search-wheel press.
+        call_if(petrovich, "release_pending_search", t)
+    end
     -- Must run every frame, same reasoning as `sight_servo_tick` above --
     -- the park-rising edge and any open long-hold press need per-frame
     -- timing, not the 5 Hz export cadence. The overlay parse itself does
     -- not live here -- see `update_ai_pilot_wheel_overlay` below, run from
     -- the 5 Hz tick.
-    call_if(ai_pilot_wheel, "run_ai_pilot_wheel", t)
+    if has_wheel then
+        call_if(ai_pilot_wheel, "run_ai_pilot_wheel", t)
+    end
 
     if not core.tick_due(t) then
         return -- called every frame; `core` enforces the 5 Hz export rate
@@ -328,23 +350,33 @@ function LuaExportAfterNextFrame()
     -- own consumer further down this function, which reuses this same
     -- local rather than calling `petrovich.get_helperai_indication` a
     -- second time.
+    -- The HelperAI device is ED's Petrovich's, present with either of his
+    -- Mi-24P systems.
     local helperai_raw = nil
-    if petrovich ~= nil then
+    if petrovich ~= nil and (has_9k113 or has_wheel) then
         helperai_raw = safe_call(petrovich.get_helperai_indication)
     end
 
     -- The sight-servo status line, same 5 Hz cadence as the telemetry line
     -- below.
-    call_if(sight, "push_sight_servo_state", t)
+    if has_9k113 then
+        call_if(sight, "push_sight_servo_state", t)
+    end
     -- The overlay parse and the deferred altitude nudge ride this 5 Hz
     -- gate rather than running every frame -- see `run_ai_pilot_wheel`'s
     -- own comment and `update_ai_pilot_wheel_overlay`'s docstring.
-    call_if(ai_pilot_wheel, "update_ai_pilot_wheel_overlay", helperai_raw, t)
-    call_if(ai_pilot_wheel, "push_ai_pilot_wheel_state", t)
+    if has_wheel then
+        call_if(ai_pilot_wheel, "update_ai_pilot_wheel_overlay", helperai_raw, t)
+        call_if(ai_pilot_wheel, "push_ai_pilot_wheel_state", t)
+    end
     -- Same 5 Hz cadence as every other per-frame status line above.
-    call_if(flight_control, "push_flight_control_state", t)
+    if has_mode1 then
+        call_if(flight_control, "push_flight_control_state", t)
+    end
     -- Same 5 Hz cadence as every other per-frame status line above.
-    call_if(flight_desired, "push_flight_desired_state", t)
+    if has_mode1 or has_wheel then
+        call_if(flight_desired, "push_flight_desired_state", t)
+    end
 
     local connected, fresh = core.ensure_connected(t)
     if not connected then
@@ -389,8 +421,12 @@ function LuaExportAfterNextFrame()
     -- mechanism as the LoGetWorldObjects poll above -- only reached if
     -- the connection is still alive after that send. Reuses `helperai_raw`
     -- (read once, above, this tick) rather than a second device read.
-    call_if(petrovich, "push_indication", t, helperai_raw)
+    if has_9k113 or has_wheel then
+        call_if(petrovich, "push_indication", t, helperai_raw)
+    end
     -- Petrovich AI-Wheel state poll, same throttle/socket/pcall-guard/
     -- one-shot-dump mechanism as the HelperAI poll above.
-    call_if(petrovich, "push_wheel_state", t)
+    if has_9k113 then
+        call_if(petrovich, "push_wheel_state", t)
+    end
 end

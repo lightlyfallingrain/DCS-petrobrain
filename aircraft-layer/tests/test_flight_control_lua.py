@@ -44,6 +44,7 @@ from schema.flight_control import FlightControlState
 _PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petrobrain"
 _CORE_LUA = _PETROBRAIN_DIR / "core.lua"
 _FLIGHT_CONTROL_LUA = _PETROBRAIN_DIR / "flight_control.lua"
+_MI24P_PROFILE_LUA = _PETROBRAIN_DIR / "profiles" / "mi-24p.lua"
 
 _EXEC_TOOLS: tuple[str, ...] = ("luajit", "lua5.5", "lua5.1", "lua")
 
@@ -472,6 +473,9 @@ def _run(
         + "\nlocal flight_control = (function()\n"
         + module_source
         + "\nend)()\n"
+        # BL-18: the module's axis mapping comes from the shipped Mi-24P
+        # profile, bound the way `aircraft.lua` binds it on resolve.
+        + f'flight_control.configure(dofile("{_MI24P_PROFILE_LUA.as_posix()}"))\n'
         # LV-3 -- every driver calls `flight_control.run_flight_control(t)`
         # directly with its own `t`; this one-time wrap (rather than
         # threading `_mock_t` through every call site in this file) is

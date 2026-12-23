@@ -132,7 +132,16 @@ mission is logged once and ignored (U1).
 - Stage 1 done (self-review): Lua `aircraft.lua` + `profiles/mi-24p.lua`, ownship `type`
   (export version 2026-12-23), body `belief/aircraft_config.py` + `aircraft.toml`, runner
   `latch_aircraft`; parity test in `body-layer/tests/test_aircraft_config.py`. Behaviour unchanged.
-- Next: Stage 2.
+- Stage 2 done (self-review). User 2026-12-23: move the axis table and seat eye points into the
+  profile now ("Now, as planned"). As built: `profiles/mi-24p.lua` holds equipment, `ptt`,
+  `intercom` (SPU-8 args, device 55/cmd 3015), `seats`, `mode1_axes`; `flight_control`,
+  `ai_pilot_wheel`, `ptt_ics` and `flight_profile` bind them in `configure(profile)`, called by
+  `aircraft.lua` (nil until resolved). Mode 1 gains stay in `flight_profile.lua`'s
+  `PROFILES[<type>]`, already one table per type; `ACTIVE` is selected by type. `Export.lua` and
+  `commands.lua` gate the Mi-24P-only components and ops; a take without a mapping is refused
+  ("no_aircraft"). Seat detection stays inside `ai_pilot_wheel` (gated with it); an aircraft
+  without the AI-pilot wheel has no seat reading, i.e. Petrovich is copilot.
+- Next: Stage 3.
 
 ## Verification
 

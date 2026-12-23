@@ -202,3 +202,194 @@ class TestOwnshipLineType:
 
     def test_missing_name_is_null(self) -> None:
         assert self._send("nil")["type"] is None
+
+
+class TestConfigureFanOut:
+    """`aircraft.lua` binds every shared module's aircraft values on resolve,
+    and unbinds them on reset."""
+
+    _MODULES = (
+        "CALLS = {}\n"
+        "for _, name in ipairs({'flight_profile', 'flight_control',"
+        " 'ai_pilot_wheel', 'ptt_ics'}) do\n"
+        "    _G[name] = { configure = function(p)\n"
+        "        CALLS[#CALLS + 1] = name .. '=' .. (p and p.type or 'nil')\n"
+        "    end }\n"
+        "end\n"
+    )
+
+    def test_resolve_and_reset_configure_every_module(self) -> None:
+        out = _run(
+            self._MODULES
+            + _LOAD_AIRCRAFT
+            + 'SELF = { Name = "Mi-24P" }\naircraft.resolve()\n'
+            + "aircraft.on_stop()\n"
+            + 'aircraft.on_start()\nSELF = { Name = "UH-1H" }\naircraft.resolve()\n'
+            + "print(table.concat(CALLS, ' '))\n"
+        )
+        mi24 = "flight_profile=Mi-24P flight_control=Mi-24P ai_pilot_wheel=Mi-24P ptt_ics=Mi-24P"
+        none = "flight_profile=nil flight_control=nil ai_pilot_wheel=nil ptt_ics=nil"
+        assert out == [f"{mi24} {none} {none} {none}"]
+
+
+class TestUnmappedAircraft:
+    def test_take_is_refused_without_a_mode1_mapping(self) -> None:
+        import test_flight_control_lua as fc
+
+        out = fc._run(
+            "flight_control.configure(nil)\n"
+            "local r = flight_control.request_take(1, 0.0)\n"
+            "flight_control.run_flight_control(0.04)\n"
+            "local info = flight_control.mode_info()\n"
+            "print(r.refused, info.mode, info.refuse_cause)\n"
+        )
+        assert out[-1] == "precondition\toff\tno_aircraft"
+
+    def test_take_is_refused_without_a_flight_profile_for_the_type(self) -> None:
+        import test_flight_control_lua as fc
+
+        out = fc._run(
+            "flight_profile.ACTIVE = nil\n"
+            "local r = flight_control.request_take(1, 0.0)\n"
+            "print(r.refused, flight_control.mode_info().refuse_cause)\n"
+        )
+        assert out[-1] == "precondition\tno_aircraft"
+
+    def test_ptt_and_intercom_send_nothing_without_a_mapping(self) -> None:
+        out = _run(
+            "SENT = {}\nSELF = { Name = 'Mi-24P' }\n"
+            "client = { send = function(self, l) SENT[#SENT + 1] = l; return true end }\n"
+            "WRITES = 0\n"
+            "function GetDevice(id) return {\n"
+            "    get_argument_value = function() return 1.0 end,\n"
+            "    performClickableAction = function() WRITES = WRITES + 1 end,\n"
+            "} end\n"
+            'local ptt = dofile("C:\\\\x\\\\Scripts\\\\Petrobrain\\\\ptt_ics.lua")\n'
+            "ptt.configure(nil)\n"
+            "ptt.push_ptt_state(1.0)\nptt.push_spu8_state(1.0)\n"
+            "ptt.on_mission_start_tick(0.0)\nptt.on_mission_start_tick(10.0)\n"
+            "print(#SENT, WRITES)\n"
+            'ptt.configure(dofile("C:\\\\x\\\\Scripts\\\\Petrobrain\\\\profiles\\\\mi-24p.lua"))\n'
+            "ptt.push_ptt_state(1.0)\nptt.push_spu8_state(1.0)\n"
+            "ptt.on_mission_start_tick(20.0)\nptt.on_mission_start_tick(30.0)\n"
+            "print(#SENT, WRITES)\n"
+        )
+        assert out == ["0\t0", "2\t1"]
+
+
+def test_every_profile_maps_what_its_equipment_needs() -> None:
+    """A profile declaring `flight_mode1` has a flight profile and a full
+    axis mapping; `ai_pilot_wheel` has seat geometry. Otherwise the gate
+    would switch on a component that then refuses or reads nothing."""
+    checks = []
+    for profile in sorted((_PETROBRAIN_DIR / "profiles").glob("*.lua")):
+        checks.append(
+            f'local p = dofile("C:\\\\x\\\\Scripts\\\\Petrobrain\\\\profiles\\\\{profile.name}")\n'
+            "local has = {}\nfor _, f in ipairs(p.equipment) do has[f] = true end\n"
+            "local ok = true\n"
+            "if has.flight_mode1 then\n"
+            "    local fp = dofile('C:\\\\x\\\\Scripts\\\\Petrobrain\\\\flight_profile.lua')\n"
+            "    local ax = p.mode1_axes or {}\n"
+            "    ok = ok and fp.PROFILES[p.type] ~= nil and ax.seat_args ~= nil\n"
+            "        and ax.slip_ball_args ~= nil and ax.cmd ~= nil and ax.sign ~= nil\n"
+            "        and ax.law_dir ~= nil and ax.axes_enabled ~= nil\n"
+            "        and ax.rotor_rpm_arg ~= nil and ax.engine_rpm_args ~= nil\n"
+            "        and ax.rpm_arg_scale_max_pct ~= nil\n"
+            "end\n"
+            "if has.ai_pilot_wheel then ok = ok and p.seats ~= nil end\n"
+            f"print('{profile.name}', tostring(ok))\n"
+        )
+    out = _run("".join(checks))
+    assert out and all(line.endswith("\ttrue") for line in out), out
+
+
+_EXPORT_LUA = _PETROBRAIN_DIR.parent / "Export.lua"
+
+
+def _export_calls(equipment: tuple[str, ...]) -> set[str]:
+    """Runs the real `Export.lua` loader with every module faked (each call
+    recorded as `module.method`) and returns what one frame calls."""
+    flags = ", ".join(f'["{flag}"] = true' for flag in equipment)
+    driver = (
+        "CALLS = {}\n"
+        "local function fake(name)\n"
+        "    return setmetatable({}, { __index = function(t, k)\n"
+        "        local f = function(...)\n"
+        "            CALLS[name .. '.' .. k] = true\n"
+        "            if k == 'send_ownship' then return true end\n"
+        "            if k == 'on_start' or k == 'tick_due' then return true end\n"
+        "            if k == 'ensure_connected' then return true, false end\n"
+        "        end\n"
+        "        rawset(t, k, f)\n"
+        "        return f\n"
+        "    end })\n"
+        "end\n"
+        f"local EQUIP = {{ {flags} }}\n"
+        "dofile = function(p)\n"
+        "    local name = string.match(p, '([%w_]+)%.lua$')\n"
+        "    local m = fake(name)\n"
+        "    if name == 'core' then m.EXPORT_INTERVAL_S = 0.2 end\n"
+        "    if name == 'aircraft' then m.has = function(f) return EQUIP[f] == true end end\n"
+        "    return m\n"
+        "end\n"
+        "function LoGetModelTime() return 1.0 end\n"
+        f"real_dofile({json.dumps(str(_EXPORT_LUA))})\n"
+        "LuaExportStart()\nLuaExportBeforeNextFrame()\nLuaExportAfterNextFrame()\n"
+        "for k in pairs(CALLS) do print(k) end\n"
+    )
+    return set(_run("local real_dofile = dofile\n" + driver))
+
+
+_GATED = {
+    "9k113": {
+        "sight.push_slew_trace",
+        "sight.sight_servo_tick",
+        "sight.push_sight_servo_state",
+        "petrovich.release_pending_search",
+        "petrovich.push_wheel_state",
+    },
+    "ai_pilot_wheel": {
+        "ai_pilot_wheel.run_ai_pilot_wheel",
+        "ai_pilot_wheel.update_ai_pilot_wheel_overlay",
+        "ai_pilot_wheel.push_ai_pilot_wheel_state",
+    },
+    "flight_mode1": {
+        "flight_control.run_flight_control",
+        "flight_control.push_flight_control_state",
+    },
+}
+_SHARED = {
+    "aircraft.resolve",
+    "telemetry.send_ownship",
+    "ptt_ics.push_ptt_state",
+    "ptt_ics.push_spu8_state",
+    "ptt_ics.on_mission_start_tick",
+    "effectors.push_watched_args_state",
+    "commands.poll_command_socket",
+}
+
+
+class TestExportGating:
+    def test_mi_24p_runs_everything(self) -> None:
+        calls = _export_calls(("9k113", "ai_pilot_wheel", "flight_mode1"))
+        for members in _GATED.values():
+            assert members <= calls
+        assert _SHARED <= calls
+        assert {"flight_desired.tick", "petrovich.push_indication"} <= calls
+
+    def test_unknown_aircraft_runs_only_shared_components(self) -> None:
+        calls = _export_calls(())
+        assert _SHARED <= calls
+        for members in _GATED.values():
+            assert not (members & calls)
+        assert "flight_desired.tick" not in calls
+        assert "petrovich.push_indication" not in calls
+        assert "petrovich.get_helperai_indication" not in calls
+
+    @pytest.mark.parametrize("flag", sorted(_GATED))
+    def test_each_flag_gates_its_own_components(self, flag: str) -> None:
+        calls = _export_calls((flag,))
+        assert _GATED[flag] <= calls
+        for other, members in _GATED.items():
+            if other != flag:
+                assert not (members & calls)

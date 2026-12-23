@@ -103,6 +103,34 @@ if flight_desired ~= nil then
     handlers.flight = flight_desired.handle_flight_command
 end
 
+-- Ops that drive equipment only some aircraft carry (BL-18): dropped
+-- unless `aircraft.has` one of the listed flags. Body-layer refuses these
+-- first ("Unable."); this is the Lua-side floor, so a stray command can
+-- never press a Mi-24P control on another aircraft.
+local OP_EQUIPMENT = {
+    petrovich_search = { "9k113" },
+    sight_target = { "9k113" },
+    ai_pilot_goal = { "ai_pilot_wheel" },
+    flight_lease = { "flight_mode1" },
+    flight = { "flight_mode1", "ai_pilot_wheel" },
+}
+
+local function op_equipped(op)
+    local flags = OP_EQUIPMENT[op]
+    if flags == nil then
+        return true
+    end
+    if aircraft == nil then
+        return false
+    end
+    for _, flag in ipairs(flags) do
+        if aircraft.has(flag) then
+            return true
+        end
+    end
+    return false
+end
+
 -- Body-layer's own process-start reset, `{"op":"reset","epoch":N}`. The
 -- one op this file dispatches to more than one owning module directly
 -- (every other op above belongs to exactly one): a fresh body-layer
@@ -161,6 +189,8 @@ local function poll_command_socket(t)
         local handler = handlers[op]
         if handler == nil then
             debug_log("ignoring command with unknown op: " .. tostring(op))
+        elseif not op_equipped(op) then
+            debug_log("ignoring " .. tostring(op) .. ": this aircraft lacks its equipment")
         elseif op == "read_args" then
             -- `handler` above is already `nil` whenever `effectors`
             -- failed to load (its entries never entered `handlers`), so
