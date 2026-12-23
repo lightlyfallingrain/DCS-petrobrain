@@ -8,7 +8,6 @@
 - [[X-B6]] — An outpost fragments into 18 contacts at range
 - [[X-B10]] — End-to-end latency measurement
 - [[X-B16]] — Road junctions: pathological single-chunk stalls
-- [[X-B17]] — `syria-full` pipeline logs only 6 of 8 stages
 - [[X-B19]] — Pin `CLASSIFIER_VERSION` bump discipline with a test
 - [[X-B20]] — Landmark references must be LOS- and knowledge-gated
 - [[X-B33]] — `/invariant-check` cannot see `contextlib.suppress(...)`
@@ -32,4 +31,4 @@
 ## Closed IDs
 
 [[X-B4]], [[X-B31]], [[X-B5]], [[X-B7]], [[X-B8]], [[X-B9]], [[X-B11]], [[X-B12]], [[X-B13]], [[X-B14]], [[X-B15]], [[X-B18]]
-[[X-B21]], [[X-B22]], [[X-B23]], [[X-B24]], [[X-B26]], [[X-B28]], [[X-B29]], [[X-B30]], [[X-B34]], [[X-B40]], [[X-B41]], [[X-B45]]
+[[X-B21]], [[X-B22]], [[X-B23]], [[X-B24]], [[X-B26]], [[X-B28]], [[X-B29]], [[X-B30]], [[X-B34]], [[X-B40]], [[X-B41]], [[X-B45]], [[X-B17]]

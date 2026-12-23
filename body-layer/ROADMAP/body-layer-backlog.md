@@ -37,7 +37,6 @@
 - [[BL-B67]] — The 9K113 sight, entry 3 of 3: the ATGM attack run (in progress)
 - [[BL-B69]] — The object-permanence shortcut skips the spatial gate with no distance check of its own
 - [[BL-B74]] — A SAM launch's smoke trail shows where the launcher was
-- [[BL-B78]] — `speech.py`'s module docstring still documents the pre-brevity hedge register
 - [[BL-B79]] — `remember_location`'s `label` needs a bound before any dispatcher calls it
 - [[BL-B91]] — effector-registry TOML renderer does not escape control characters in free-text fields
 - [[BL-B93]] — `test_tuning.py` leaves the tuning registry empty for later tests
@@ -99,4 +98,4 @@
 [[BL-B117]], [[BL-B118]], [[BL-B119]], [[BL-B123]], [[BL-B124]], [[BL-B129]], [[BL-B130]], [[BL-B133]], [[BL-B137]], [[BL-B141]], [[BL-B142]], [[BL-B143]]
 [[BL-B145]], [[BL-B146]], [[BL-B147]], [[BL-B148]], [[BL-B153]], [[BL-B154]], [[BL-B166]], [[BL-B168]], [[BL-B171]], [[BL-B174]], [[BL-B156]], [[BL-B157]]
 [[BL-B161]], [[BL-B172]], [[BL-B131]], [[BL-B160]], [[BL-B144]], [[BL-B173]], [[BL-B180]]
-[[BL-B29]], [[BL-B162]], [[BL-B167]], [[BL-B170]]
+[[BL-B29]], [[BL-B162]], [[BL-B167]], [[BL-B170]], [[BL-B78]]
