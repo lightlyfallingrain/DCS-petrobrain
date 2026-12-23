@@ -12,7 +12,6 @@ import pytest
 
 from aircraft_client import AircraftLayerClient
 from belief.effector_engine import (
-    AIRCRAFT,
     EFFECTOR_SEQUENCE_STEP_DELAY_S,
     PETROVICH_ROLE,
     EffectorRunState,
@@ -22,6 +21,9 @@ from belief.effector_engine import (
     enqueue_table,
     fire_trigger,
 )
+
+#: The aircraft the shipped sequences are written for (BL-18).
+AIRCRAFT = "Mi-24P"
 from belief.effector_registry import EffectorDef
 from belief.effector_sequences import (
     Condition,

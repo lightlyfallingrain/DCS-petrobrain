@@ -143,7 +143,12 @@ from belief.ai_pilot_wheel import (
     set_parked_heading,
     set_parked_speed,
 )
-from belief.aircraft_config import AircraftConfig, load_aircraft_config
+from belief.aircraft_config import (
+    EQUIPMENT_9K113,
+    AircraftConfig,
+    equipment_in_dir,
+    load_aircraft_config,
+)
 from belief.altimeter_qnh_sync import (
     AltimeterQnhSyncState,
     advance_altimeter_qnh_sync,
@@ -177,7 +182,6 @@ from belief.crew_console import (
     CrewConsole,
 )
 from belief.crew_console import HELP_TEXT as CREW_TEXT_HELP_TEXT
-from belief.effector_engine import AIRCRAFT as EFFECTOR_AIRCRAFT
 from belief.effector_engine import EffectorRunState, EffectorTrigger
 from belief.effector_engine import advance as advance_effectors
 from belief.effector_engine import drain_fired as drain_fired_effector_triggers
@@ -1030,6 +1034,12 @@ class ConsolePerceptionRunner:
     #: own telemetry).
     pending_mission_start_in_air_check: bool = False
 
+    #: `True` once the mission start resolved (fresh sample or fallback)
+    #: before this mission's aircraft was latched: `EffectorTrigger.
+    #: MISSION_START` then waits for the latch (BL-18: late, never on the
+    #: wrong aircraft). Per-mission, reset with every other such field.
+    mission_start_awaiting_aircraft: bool = False
+
     #: The `last_t_sim` this runner held *immediately before* the reset
     #: that just set the two flags above -- `None` if no ownship sample
     #: had ever been read this process. `_run_crew_text_poll_loop` treats
@@ -1240,6 +1250,13 @@ class ConsolePerceptionRunner:
             for contact_id, belief in beliefs.items()
         }
         self.enrichment.area_picture = picture
+
+    def flown_aircraft_dir(self) -> str | None:
+        """The latched aircraft's config directory name, `None` before the
+        latch -- the key its effector registry and polled set are held by."""
+        if self.aircraft_config is None:
+            return None
+        return aircraft_dir_name(self.aircraft_config.type_name)
 
     def latch_aircraft(self, ownship: OwnshipState) -> None:
         """Latch this mission's aircraft from `ownship` (BL-18). Skipped
@@ -6719,13 +6736,18 @@ def _load_effector_config(
     sequences_dir: Path = DEFAULT_SEQUENCES_DIR,
 ) -> tuple[
     dict[tuple[str, str, str], SequenceFile],
-    dict[str, EffectorDef],
+    dict[str, dict[str, EffectorDef]],
     bool,
-    PolledSet,
+    dict[str, PolledSet],
 ]:
-    """Loads the effector registry/sequence files for this runtime's own
-    aircraft (`belief.effector_engine.AIRCRAFT`). Called once at `main()`
-    startup, before `_run_crew_text_poll_loop` ever runs.
+    """Loads the effector registry/sequence/polled files of every aircraft
+    directory under `config/sequences/` (BL-18): registries and polled sets
+    are returned keyed by aircraft directory (`aircraft_dir_name`); the
+    poll loop uses the latched aircraft's (`ConsolePerceptionRunner.
+    aircraft_config`), and an aircraft without a directory has none. The
+    9K113's required polled args (`REQUIRED_POLLED_ARGS`) join only the
+    polled set of an aircraft whose `aircraft.toml` lists the 9K113. Called
+    once at `main()` startup, before `_run_crew_text_poll_loop` ever runs.
 
     Every loader underneath is itself non-fatal on bad content (`belief.
     effector_registry.load_registry`/`belief.effector_sequences.
@@ -6747,7 +6769,6 @@ def _load_effector_config(
     `sequences_dir` is only ever overridden by tests, which load a frozen
     copy so that editing the shipped sequences cannot break them."""
     registries_by_aircraft = load_registries_by_aircraft(sequences_dir)
-    own_dir = aircraft_dir_name(EFFECTOR_AIRCRAFT)
 
     banner_lines: list[str] = []
     for aircraft_dir_name_, (_, reg_errors) in sorted(registries_by_aircraft.items()):
@@ -6756,10 +6777,6 @@ def _load_effector_config(
             banner_lines.append(
                 f"registry[{aircraft_dir_name_}] ({err.scope}{where}): {err.reason}"
             )
-    if own_dir not in registries_by_aircraft:
-        banner_lines.append(
-            f"registry[{own_dir}]: no config/sequences/{own_dir}/ directory found"
-        )
 
     registries_only = {
         name: registry for name, (registry, _) in registries_by_aircraft.items()
@@ -6769,21 +6786,30 @@ def _load_effector_config(
         where = f":{seq_err.line}" if seq_err.line is not None else ""
         banner_lines.append(f"sequence[{seq_err.file}{where}]: {seq_err.reason}")
 
-    own_registry, _ = registries_by_aircraft.get(own_dir, ({}, []))
     # The continuous feed's own arg set, required-args-union-`polled.toml`.
     # A bad `polled.toml` entry joins the same banner/`config_error_pending`
     # posture as a bad registry/sequence file, so it is folded into
     # `banner_lines` before the one banner below is built. `polled_warnings`
     # (an omitted-required-arg) do **not** join the banner -- the behaviour
     # is already correct, so that one is logged separately, below.
-    polled, polled_errors, polled_warnings = load_polled_config(
-        sequences_dir / own_dir / "polled.toml",
-        own_registry,
-        REQUIRED_POLLED_ARGS,
-    )
-    for perr in polled_errors:
-        where = f" {perr.name!r}" if perr.name is not None else ""
-        banner_lines.append(f"polled[{own_dir}] ({perr.scope}{where}): {perr.reason}")
+    polled_by_aircraft: dict[str, PolledSet] = {}
+    polled_warnings: list[str] = []
+    for dir_name, registry in sorted(registries_only.items()):
+        required = (
+            REQUIRED_POLLED_ARGS
+            if EQUIPMENT_9K113 in equipment_in_dir(sequences_dir / dir_name)
+            else {}
+        )
+        polled, polled_errors, dir_warnings = load_polled_config(
+            sequences_dir / dir_name / "polled.toml", registry, required
+        )
+        polled_by_aircraft[dir_name] = polled
+        polled_warnings.extend(f"[{dir_name}] {w}" for w in dir_warnings)
+        for perr in polled_errors:
+            where = f" {perr.name!r}" if perr.name is not None else ""
+            banner_lines.append(
+                f"polled[{dir_name}] ({perr.scope}{where}): {perr.reason}"
+            )
 
     if banner_lines:
         banner = "\n".join(
@@ -6806,7 +6832,10 @@ def _load_effector_config(
     # write is not confirmed against a live sortie" (e.g. `cplr_distr`) is
     # visible without reading the curated TOML.
     unverified_names = sorted(
-        name for name, entry in own_registry.items() if entry.unverified
+        f"{dir_name}:{name}"
+        for dir_name, registry in registries_only.items()
+        for name, entry in registry.items()
+        if entry.unverified
     )
     if unverified_names:
         logger.info(
@@ -6817,12 +6846,14 @@ def _load_effector_config(
         )
     for warning_text in polled_warnings:
         logger.warning("effector config: %s", warning_text)
-    logger.info(
-        "polling %d args: %s",
-        len(polled.args),
-        ", ".join(f"{polled.names[a]}({a})" for a in polled.args),
-    )
-    return sequences_by_key, own_registry, bool(banner_lines), polled
+    for dir_name, polled in polled_by_aircraft.items():
+        logger.info(
+            "%s: polling %d args: %s",
+            dir_name,
+            len(polled.args),
+            ", ".join(f"{polled.names[a]}({a})" for a in polled.args),
+        )
+    return sequences_by_key, registries_only, bool(banner_lines), polled_by_aircraft
 
 
 @dataclass
@@ -7007,8 +7038,8 @@ def _run_crew_text_poll_loop(
     slew_trace_path: Path | None = None,
     slew_trace_base: Path | None = None,
     effector_sequences: Mapping[tuple[str, str, str], SequenceFile] | None = None,
-    effector_registry: Mapping[str, EffectorDef] | None = None,
-    polled_args: Sequence[int] | None = None,
+    effector_registry: Mapping[str, Mapping[str, EffectorDef]] | None = None,
+    polled_args: Mapping[str, Sequence[int]] | None = None,
     expected_area_log_base: Path | None = None,
     rule_runtime: RuleRuntime | None = None,
     mission_reading_client: MissionInterpreterClient | None = None,
@@ -7081,13 +7112,14 @@ def _run_crew_text_poll_loop(
     effector_sequences_by_key: Mapping[tuple[str, str, str], SequenceFile] = (
         effector_sequences if effector_sequences is not None else {}
     )
-    effector_registry_entries: Mapping[str, EffectorDef] = (
+    # Per aircraft directory (BL-18); the poll uses the latched aircraft's,
+    # and nothing before the latch or for an aircraft without one.
+    effector_registries: Mapping[str, Mapping[str, EffectorDef]] = (
         effector_registry if effector_registry is not None else {}
     )
-    desired_watch_args: tuple[int, ...] = (
-        tuple(polled_args) if polled_args is not None else ()
+    polled_by_aircraft: Mapping[str, Sequence[int]] = (
+        polled_args if polled_args is not None else {}
     )
-    desired_watch_id = watch_id_for(desired_watch_args)
     trace_collector = (
         DetectionTraceCollector()
         if (
@@ -7154,8 +7186,10 @@ def _run_crew_text_poll_loop(
     # `main()`'s own doing). A bad/missing `atgm.toml` is never fatal
     # (`load_atgm_config`'s own docstring) -- `atgm_config` is always a
     # usable `AtgmConfig`, falling back to its own code defaults.
+    # The 9K113 is the Mi-24P's alone (BL-18, U3): a component only one
+    # aircraft has keeps its own data and is switched on or off whole.
     atgm_config, atgm_config_errors = load_atgm_config(
-        default_atgm_config_path(aircraft_dir_name(EFFECTOR_AIRCRAFT))
+        default_atgm_config_path(aircraft_dir_name("Mi-24P"))
     )
     for atgm_config_error in atgm_config_errors:
         logger.warning("atgm.toml: %s", atgm_config_error)
@@ -7428,6 +7462,12 @@ def _run_crew_text_poll_loop(
                         # may lack args this set needs, which would read
                         # as "unknown" piecemeal rather than the honest
                         # "unconfirmed" state.
+                        desired_watch_args = tuple(
+                            polled_by_aircraft.get(
+                                runner.flown_aircraft_dir() or "", ()
+                            )
+                        )
+                        desired_watch_id = watch_id_for(desired_watch_args)
                         watched_args_confirmed = (
                             watched_args_latest is not None
                             and watched_args_latest.get("watch_id") == desired_watch_id
@@ -7742,6 +7782,16 @@ def _run_crew_text_poll_loop(
                         # to match the baseline exactly) is covered by the
                         # bounded fallback below
                         # (`MISSION_START_RESOLVE_FALLBACK_S`).
+                        if (
+                            runner.mission_start_awaiting_aircraft
+                            and runner.aircraft_config is not None
+                        ):
+                            runner.effector_state = fire_effector_trigger(
+                                runner.effector_state,
+                                EffectorTrigger.MISSION_START,
+                                runner.last_t_sim,
+                            )
+                            runner.mission_start_awaiting_aircraft = False
                         mission_start_resolving = (
                             runner.pending_mission_start_fire
                             or runner.pending_mission_start_in_air_check
@@ -7785,16 +7835,20 @@ def _run_crew_text_poll_loop(
                                 )
                             if fresh_sample_confirmed or fallback_due:
                                 if runner.pending_mission_start_fire:
-                                    # Fires unconditionally, on either path
-                                    # -- `MISSION_START` is a one-shot setup
-                                    # hook that does not depend on air
-                                    # state, so it need not wait for a
-                                    # fresh sample at all.
-                                    runner.effector_state = fire_effector_trigger(
-                                        runner.effector_state,
-                                        EffectorTrigger.MISSION_START,
-                                        runner.last_t_sim,
-                                    )
+                                    # Fires on either path -- `MISSION_
+                                    # START` is a one-shot setup hook that
+                                    # does not depend on air state -- once
+                                    # this mission's aircraft is latched;
+                                    # until then it waits
+                                    # (`mission_start_awaiting_aircraft`).
+                                    if runner.aircraft_config is not None:
+                                        runner.effector_state = fire_effector_trigger(
+                                            runner.effector_state,
+                                            EffectorTrigger.MISSION_START,
+                                            runner.last_t_sim,
+                                        )
+                                    else:
+                                        runner.mission_start_awaiting_aircraft = True
                                     runner.pending_mission_start_fire = False
                                 if runner.pending_mission_start_in_air_check:
                                     # `crew_console.on_ground` was just
@@ -8110,12 +8164,19 @@ def _run_crew_text_poll_loop(
                         # one call. No `readback` argument -- each running
                         # trigger makes its own one-shot `client.read_
                         # args(...)` call internally.
+                        flown = runner.aircraft_config
                         runner.effector_state = advance_effectors(
                             runner.effector_state,
                             runner.last_t_sim,
                             aircraft_client,
-                            effector_sequences_by_key,
-                            effector_registry_entries,
+                            {
+                                key: sequence
+                                for key, sequence in effector_sequences_by_key.items()
+                                if flown is not None and key[0] == flown.type_name
+                            },
+                            effector_registries.get(
+                                runner.flown_aircraft_dir() or "", {}
+                            ),
                             # A *fresh* read, not `_crew_state_before_poll`
                             # above: that one is deliberately the previous
                             # poll's seat (the `flying` clamp's own lag),
@@ -9756,10 +9817,17 @@ def main() -> None:
     # fact.
     (
         effector_sequences_by_key,
-        effector_registry_entries,
+        effector_registries,
         had_config_errors,
-        polled_args_set,
+        polled_by_aircraft,
     ) = _load_effector_config()
+
+    def flown_registry() -> Mapping[str, EffectorDef]:
+        """The latched aircraft's effector registry (BL-18); empty before
+        the latch and for an aircraft without one, so a rule's write to a
+        name this aircraft does not map is refused like any unknown name."""
+        return effector_registries.get(crew_runner.flown_aircraft_dir() or "", {})
+
     # Testing aid (`debug_api.py`): with `--debug-api`, the crew session's
     # printed lines also go to a ring the debug server reads.
     said_log = (
@@ -9811,7 +9879,7 @@ def main() -> None:
     def _request_effector_write(
         name: str, value_name: str, says: str | None
     ) -> dict[str, object]:
-        effector_def = effector_registry_entries.get(name)
+        effector_def = flown_registry().get(name)
         if effector_def is None or value_name not in effector_def.values:
             return {"ok": False, "reason": "UNKNOWN_EFFECTOR"}
         if crew_runner.last_t_sim is None:
@@ -9833,7 +9901,7 @@ def main() -> None:
     # queued through `crew_console` (buffer-then-commit), not enqueued here,
     # so only the poll thread touches `effector_state`.
     def _validate_effector_row(name: str, value_name: str) -> str | None:
-        effector_def = effector_registry_entries.get(name)
+        effector_def = flown_registry().get(name)
         if effector_def is None:
             return f"unknown effector {name!r}"
         if value_name not in effector_def.values:
@@ -9856,9 +9924,7 @@ def main() -> None:
             for spec in specs
         ]
         try:
-            table = make_effector_table(
-                rows, step_delay_s, label, effector_registry_entries
-            )
+            table = make_effector_table(rows, step_delay_s, label, flown_registry())
         except ValueError as exc:
             return f"effector.execute: {exc}"
         crew_console.queue_effector_table(table)
@@ -9933,8 +9999,8 @@ def main() -> None:
             args.slew_trace,
             slew_trace_base,
             effector_sequences_by_key,
-            effector_registry_entries,
-            polled_args_set.args,
+            effector_registries,
+            {name: polled.args for name, polled in polled_by_aircraft.items()},
             expected_area_log_base,
             rule_runtime,
             mission_reading_client,

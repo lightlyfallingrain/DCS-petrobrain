@@ -16,7 +16,6 @@ from typing import cast
 
 from aircraft_client import AircraftLayerClient, AircraftLayerError
 from belief.effector_engine import (
-    AIRCRAFT,
     EFFECTOR_CONDITION_READBACK_WAIT_S,
     EFFECTOR_SEQUENCE_STEP_DELAY_S,
     PETROVICH_ROLE,
@@ -26,6 +25,9 @@ from belief.effector_engine import (
     fire_trigger,
     request_write,
 )
+
+#: The aircraft the shipped sequences are written for (BL-18).
+AIRCRAFT = "Mi-24P"
 from belief.effector_registry import EffectorDef
 from belief.effector_sequences import Condition, SequenceFile, SwitchRow, WaitRow
 

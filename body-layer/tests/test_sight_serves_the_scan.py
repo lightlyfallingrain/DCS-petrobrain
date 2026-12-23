@@ -228,6 +228,7 @@ class _Client:
             "bank_rad": 0.0,
             "altitude_msl_m": 350.0,
             "altitude_agl_m": 350.0,
+            "aircraft_type": "Mi-24P",
         }
 
     def get_line_of_sight_latest(self) -> None:

@@ -29,8 +29,9 @@ from rules.sandbox import RuleSandbox
 def _run(
     trigger: str, role: str, fd_mode: str = "off", seat: str = "pilot"
 ) -> list[EffectorTable]:
-    _sequences, registry, had_errors, _polled = body_module._load_effector_config()
+    _sequences, registries, had_errors, _polled = body_module._load_effector_config()
     assert had_errors is False
+    registry = registries["mi-24p"]
     console = CrewConsole(store=ContactStore())
     console.flight_authority_state = replace(FlightAuthorityState(), fd_mode=fd_mode)
     console.parked_flight_state = ParkedFlightState(player_seat=seat)  # type: ignore[arg-type]

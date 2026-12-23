@@ -141,7 +141,13 @@ mission is logged once and ignored (U1).
   `commands.lua` gate the Mi-24P-only components and ops; a take without a mapping is refused
   ("no_aircraft"). Seat detection stays inside `ai_pilot_wheel` (gated with it); an aircraft
   without the AI-pilot wheel has no seat reading, i.e. Petrovich is copilot.
-- Next: Stage 3.
+- Stage 3a done (self-review): effector registries and polled sets load per aircraft directory;
+  the poll loop and rule writes use the latched aircraft's (none before the latch or for an
+  aircraft without a directory). `effector_engine.AIRCRAFT` removed. A mission start that
+  resolves before the aircraft is latched holds `MISSION_START` until the latch
+  (`mission_start_awaiting_aircraft`): late, never on the wrong aircraft. The 9K113's ATGM data
+  stays the Mi-24P's own (U3).
+- Next: Stage 3b (equipment refusals, sight cap), 3c (AI-pilot wheel, QNH), 3d (masks).
 
 ## Verification
 

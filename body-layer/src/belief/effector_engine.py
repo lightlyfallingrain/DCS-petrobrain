@@ -137,9 +137,6 @@ logger = logging.getLogger(__name__)
 #: (`body.py`, tests) keeps working unchanged.
 __all__ = ["EffectorTrigger"]
 
-#: Only Mi-24P exists -- not derived from anywhere else; a second
-#: aircraft is a later milestone's problem.
-AIRCRAFT: Final[str] = "Mi-24P"
 #: `advance`/`_sequence_for`'s own default `role` ("Role mismatch ->
 #: sequence does not run": a `role` with no matching sequence file is a
 #: true no-op, not an error).
@@ -453,8 +450,15 @@ def _sequence_for(
     defaults to `PETROVICH_ROLE` ("copilot"). Every currently-shipped sequence
     file carries `petrovich-role: copilot`, so passing `role="pilot"`
     correctly finds nothing -- a true no-op, not a wrong-role write,
-    until the user writes a pilot-role sequence file of their own."""
-    return sequences.get((AIRCRAFT, role, trigger.value))
+    until the user writes a pilot-role sequence file of their own.
+
+    `sequences` holds the flown aircraft's files only (BL-18: `body.py`
+    passes the latched aircraft's, none before the latch), so the key's
+    aircraft part is not matched here."""
+    for (_aircraft, seq_role, seq_trigger), sequence in sequences.items():
+        if seq_role == role and seq_trigger == trigger.value:
+            return sequence
+    return None
 
 
 def _effective_value(

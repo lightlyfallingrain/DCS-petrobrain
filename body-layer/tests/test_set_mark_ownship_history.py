@@ -32,6 +32,7 @@ def _telemetry(x: float, z: float) -> dict[str, Any]:
         "bank_rad": 0.0,
         "altitude_msl_m": 350.0,
         "altitude_agl_m": 350.0,
+        "aircraft_type": "Mi-24P",
     }
 
 

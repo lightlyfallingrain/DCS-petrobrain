@@ -60,7 +60,6 @@ for _path in (_SRC_DIR, _WORLD_MODEL_SRC_DIR, _DCS_COORDS_SRC_DIR):
 from belief.ai_pilot_wheel import ParkedFlightState
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
-from belief.effector_engine import AIRCRAFT
 from belief.effector_registry import (
     aircraft_dir_name,
     load_registries_by_aircraft,
@@ -77,6 +76,10 @@ from rules.engine import (
 )
 from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
+
+#: The aircraft whose registry the effector checks read (BL-18 Stage 4
+#: checks each configured aircraft).
+AIRCRAFT = "Mi-24P"
 
 _ADAPTER_ROOT = _BODY_LAYER_ROOT.parent / "audio-adapter"
 _ADAPTER_PYTHON = _ADAPTER_ROOT / ".venv" / "bin" / "python"
