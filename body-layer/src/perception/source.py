@@ -113,6 +113,11 @@ class OwnshipState:
     #: `from_telemetry_dict` supplies a real value.
     alt_agl_m: float = 0.0
 
+    #: DCS's own type name of the player aircraft, as the ownship line
+    #: carries it (`TelemetrySample.aircraft_type`); `None` when not sent.
+    #: Raw, per sample: the runner latches it once per mission (BL-18).
+    aircraft_type: str | None = None
+
     @staticmethod
     def from_telemetry_dict(data: dict[str, Any]) -> OwnshipState:
         """Convert one aircraft-layer `GET /telemetry/latest` JSON object
@@ -135,7 +140,12 @@ class OwnshipState:
             pitch_deg=math.degrees(float(data["pitch_rad"])),
             bank_deg=math.degrees(float(data["bank_rad"])),
             alt_agl_m=float(data["altitude_agl_m"]),
+            aircraft_type=_aircraft_type(data.get("aircraft_type")),
         )
+
+
+def _aircraft_type(raw: Any) -> str | None:
+    return raw if isinstance(raw, str) and raw else None
 
 
 @dataclass(frozen=True, slots=True)

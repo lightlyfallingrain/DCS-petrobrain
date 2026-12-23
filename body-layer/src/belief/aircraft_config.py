@@ -1,0 +1,108 @@
+"""The player aircraft's body-layer configuration (BL-18,
+`plans/bl-18-aircraft-gating/plan.md`): which crew equipment the aircraft
+carries, loaded from `config/sequences/<aircraft-dir>/aircraft.toml` and
+latched once per mission from the ownship line's DCS type name.
+
+An aircraft without an `aircraft.toml` is a valid, known state, not an
+error: no equipment (naked eye and binoculars only). A file that exists
+but is malformed is a config error: logged loud, and the aircraft is then
+treated as having no equipment rather than guessed at.
+
+The `equipment` list must equal the Lua profile's
+(`aircraft-layer/dcs-export/Petrobrain/profiles/<dir>.lua`); a parity test
+holds the two equal."""
+
+from __future__ import annotations
+
+import logging
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from belief.effector_registry import DEFAULT_SEQUENCES_DIR, aircraft_dir_name
+
+logger = logging.getLogger(__name__)
+
+#: Equipment flags an aircraft may declare. Everything aircraft-bound
+#: that is not one of these is present exactly when its mapping is.
+EQUIPMENT_9K113: Final[str] = "9k113"
+EQUIPMENT_AI_PILOT_WHEEL: Final[str] = "ai_pilot_wheel"
+EQUIPMENT_FLIGHT_MODE1: Final[str] = "flight_mode1"
+EQUIPMENT_FLAGS: Final[frozenset[str]] = frozenset(
+    {EQUIPMENT_9K113, EQUIPMENT_AI_PILOT_WHEEL, EQUIPMENT_FLIGHT_MODE1}
+)
+
+#: DCS type names reach a file path; only plain identifier characters pass
+#: (same rule as the Lua side's `aircraft.lua`).
+_TYPE_NAME_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_-]+")
+
+AIRCRAFT_FILE_NAME: Final[str] = "aircraft.toml"
+
+
+@dataclass(frozen=True, slots=True)
+class AircraftConfig:
+    """One aircraft type's body-layer facts. `type_name` is DCS's own
+    (`LoGetSelfData().Name`)."""
+
+    type_name: str
+    equipment: frozenset[str] = frozenset()
+
+    def has(self, flag: str) -> bool:
+        return flag in self.equipment
+
+
+def load_aircraft_config(
+    type_name: str, sequences_dir: Path = DEFAULT_SEQUENCES_DIR
+) -> AircraftConfig:
+    """The configuration for `type_name`; never raises. No file: no
+    equipment. A malformed file: logged as an error, no equipment."""
+    bare = AircraftConfig(type_name=type_name)
+    if not _TYPE_NAME_RE.fullmatch(type_name):
+        logger.error(
+            "aircraft config: type name %r is not a plain identifier; no equipment",
+            type_name,
+        )
+        return bare
+    path = sequences_dir / aircraft_dir_name(type_name) / AIRCRAFT_FILE_NAME
+    if not path.is_file():
+        logger.info(
+            "aircraft config: no %s for %s -- naked eye and binoculars only",
+            AIRCRAFT_FILE_NAME,
+            type_name,
+        )
+        return bare
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        logger.error("aircraft config: %s unreadable (%s); no equipment", path, exc)
+        return bare
+    declared = data.get("type")
+    if declared != type_name:
+        logger.error(
+            "aircraft config: %s declares type %r, expected %r; no equipment",
+            path,
+            declared,
+            type_name,
+        )
+        return bare
+    raw_equipment = data.get("equipment", [])
+    if not isinstance(raw_equipment, list) or not all(
+        isinstance(flag, str) for flag in raw_equipment
+    ):
+        logger.error(
+            "aircraft config: %s 'equipment' must be a list of strings; no equipment",
+            path,
+        )
+        return bare
+    unknown = sorted(set(raw_equipment) - EQUIPMENT_FLAGS)
+    if unknown:
+        logger.error(
+            "aircraft config: %s names unknown equipment %s (known: %s); no equipment",
+            path,
+            unknown,
+            sorted(EQUIPMENT_FLAGS),
+        )
+        return bare
+    return AircraftConfig(type_name=type_name, equipment=frozenset(raw_equipment))

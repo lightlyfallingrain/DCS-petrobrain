@@ -104,7 +104,7 @@ creating/deleting the flag file.
 -- indefinitely (once, a sortie's data was traced for an hour to a bug
 -- already fixed in the repository, because nothing recorded which version
 -- of this file had produced it).
-local EXPORT_SCRIPT_VERSION = "2026-12-15"
+local EXPORT_SCRIPT_VERSION = "2026-12-23"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 
@@ -169,7 +169,9 @@ core.init(EXPORT_SCRIPT_VERSION)
 -- as it loads. Neither needs a local here: nothing in this file calls
 -- them. `flight_law_one` is the same: reached only through
 -- `flight_control`'s seam, which checks it has all three functions; a
--- failed load refuses every take.
+-- failed load refuses every take. `aircraft` loads first after `core`:
+-- the type it resolves decides which aircraft-bound components run.
+local aircraft = load_module("aircraft")
 local telemetry = load_module("telemetry")
 local petrovich = load_module("petrovich")
 local sight = load_module("sight")
@@ -199,6 +201,9 @@ local function call_if(mod, method, ...)
 end
 
 function LuaExportStart()
+    -- A new mission resolves its aircraft afresh (BL-18: selected at
+    -- mission start, held for the mission).
+    call_if(aircraft, "on_start")
     local fresh = core.on_start()
     -- A (re)connect means the export script just lost whatever it last
     -- sent -- force a full watched-args snapshot on the next tick rather
@@ -224,6 +229,7 @@ function LuaExportStop()
     call_if(effectors, "on_stop")
     call_if(telemetry, "on_stop")
     call_if(commands, "on_stop")
+    call_if(aircraft, "on_stop")
     core.on_stop()
 end
 
@@ -238,6 +244,8 @@ function LuaExportBeforeNextFrame()
     if t == nil then
         return
     end
+    -- A no-op once this mission's aircraft is known.
+    call_if(aircraft, "resolve")
     call_if(flight_control, "run_flight_control", t)
     -- `flight_desired.tick` runs right after `run_flight_control`, every
     -- frame, so the mode-authority derivation and the edge seed/clear/carry
@@ -275,6 +283,8 @@ function LuaExportAfterNextFrame()
     if t == nil then
         return
     end
+    -- Same as in `LuaExportBeforeNextFrame`.
+    call_if(aircraft, "resolve")
 
     -- Command handling runs every frame, ahead of the 5 Hz export throttle
     -- below -- a queued search command, or a long-press release deadline,

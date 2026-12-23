@@ -127,6 +127,13 @@ mission is logged once and ignored (U1).
 5. **Parity and docs.** Equipment parity test; rules README and `config/sequences/triggers.md`
    describe the aircraft scope; `BL-18` entry updated.
 
+## State
+
+- Stage 1 done (self-review): Lua `aircraft.lua` + `profiles/mi-24p.lua`, ownship `type`
+  (export version 2026-12-23), body `belief/aircraft_config.py` + `aircraft.toml`, runner
+  `latch_aircraft`; parity test in `body-layer/tests/test_aircraft_config.py`. Behaviour unchanged.
+- Next: Stage 2.
+
 ## Verification
 
 - Mi-24P unchanged: full body-layer and aircraft-layer suites pass with no expectation edits

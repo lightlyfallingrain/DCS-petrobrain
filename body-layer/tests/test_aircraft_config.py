@@ -1,0 +1,169 @@
+"""BL-18: the player aircraft's body-layer configuration, loaded per DCS
+type name and latched once per mission. DCS World video game add-on."""
+
+from __future__ import annotations
+
+import logging
+import re
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+from aircraft_client import AircraftLayerClient
+from belief.aircraft_config import (
+    EQUIPMENT_FLAGS,
+    AircraftConfig,
+    load_aircraft_config,
+)
+from body import ConsolePerceptionRunner
+from perception.source import OwnshipState
+
+_REPO = Path(__file__).resolve().parents[2]
+_LUA_PROFILES = _REPO / "aircraft-layer" / "dcs-export" / "Petrobrain" / "profiles"
+
+
+def _write(tmp_path: Path, dir_name: str, text: str) -> Path:
+    (tmp_path / dir_name).mkdir()
+    (tmp_path / dir_name / "aircraft.toml").write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+class TestLoad:
+    def test_shipped_mi_24p_has_all_equipment(self) -> None:
+        config = load_aircraft_config("Mi-24P")
+        assert config == AircraftConfig("Mi-24P", EQUIPMENT_FLAGS)
+        assert config.has("9k113")
+
+    def test_unknown_type_has_no_equipment(self, tmp_path: Path) -> None:
+        config = load_aircraft_config("UH-1H", tmp_path)
+        assert config == AircraftConfig("UH-1H", frozenset())
+        assert not config.has("9k113")
+
+    def test_path_characters_in_type_name_never_reach_the_disk(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.ERROR):
+            config = load_aircraft_config("../mi-24p")
+        assert config.equipment == frozenset()
+        assert "not a plain identifier" in caplog.text
+
+    @pytest.mark.parametrize(
+        ("text", "message"),
+        [
+            ('type = "Mi-24P"\nequipment = [', "unreadable"),
+            ('type = "Mi-8MT"\nequipment = ["9k113"]', "declares type"),
+            ('type = "Mi-24P"\nequipment = "9k113"', "list of strings"),
+            ('type = "Mi-24P"\nequipment = ["laser"]', "unknown equipment"),
+        ],
+    )
+    def test_malformed_file_fails_loud_with_no_equipment(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        text: str,
+        message: str,
+    ) -> None:
+        sequences = _write(tmp_path, "mi-24p", text)
+        with caplog.at_level(logging.ERROR):
+            config = load_aircraft_config("Mi-24P", sequences)
+        assert config.equipment == frozenset()
+        assert message in caplog.text
+
+
+def _lua_equipment(path: Path) -> list[str]:
+    match = re.search(r"equipment\s*=\s*\{([^}]*)\}", path.read_text(encoding="utf-8"))
+    assert match is not None, f"no equipment list in {path.name}"
+    return re.findall(r'"([^"]+)"', match.group(1))
+
+
+def test_lua_profiles_and_body_configs_declare_the_same_equipment() -> None:
+    """The one fact both layers state (plan, Design: "One selection, two
+    layers, same key"). Skips in a checkout without aircraft-layer."""
+    if not _LUA_PROFILES.is_dir():
+        pytest.skip("aircraft-layer not in this checkout")
+    profiles = sorted(_LUA_PROFILES.glob("*.lua"))
+    assert profiles, "no Lua aircraft profiles"
+    for profile in profiles:
+        type_match = re.search(
+            r'type\s*=\s*"([^"]+)"', profile.read_text(encoding="utf-8")
+        )
+        assert type_match is not None, f"no type in {profile.name}"
+        body = load_aircraft_config(type_match.group(1))
+        assert profile.stem == type_match.group(1).lower()
+        assert sorted(_lua_equipment(profile)) == sorted(body.equipment), profile.name
+
+
+def _runner() -> ConsolePerceptionRunner:
+    return ConsolePerceptionRunner(aircraft_client=cast(AircraftLayerClient, object()))
+
+
+def _ownship(t_sim: float, aircraft_type: str | None) -> OwnshipState:
+    return OwnshipState(
+        t_sim=t_sim,
+        x=0.0,
+        z=0.0,
+        alt_m=100.0,
+        heading_true_deg=0.0,
+        aircraft_type=aircraft_type,
+    )
+
+
+class TestLatch:
+    def test_first_sample_with_a_type_latches(self) -> None:
+        runner = _runner()
+        runner.latch_aircraft(_ownship(1.0, None))
+        assert runner.aircraft_config is None
+        runner.latch_aircraft(_ownship(2.0, "Mi-24P"))
+        assert runner.aircraft_config is not None
+        assert runner.aircraft_config.has("9k113")
+
+    def test_type_change_mid_mission_is_logged_once_and_ignored(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        runner = _runner()
+        runner.latch_aircraft(_ownship(1.0, "Mi-24P"))
+        with caplog.at_level(logging.WARNING):
+            runner.latch_aircraft(_ownship(2.0, "UH-1H"))
+            runner.latch_aircraft(_ownship(3.0, "UH-1H"))
+        assert runner.aircraft_config is not None
+        assert runner.aircraft_config.type_name == "Mi-24P"
+        assert caplog.text.count("mid-mission") == 1
+
+    def test_previous_missions_cached_sample_never_latches(self) -> None:
+        """After a mission reset the collector still serves the old
+        mission's last sample (same `t_sim` as the baseline); only a fresh
+        one may latch, even once the trigger fallback has stopped waiting."""
+        runner = _runner()
+        runner.latch_aircraft(_ownship(50.0, "Mi-24P"))
+        runner.reset_for_new_mission()
+        assert runner.aircraft_config is None
+        runner.mission_start_fresh_sample_baseline_t_sim = 50.0
+        runner.latch_aircraft(_ownship(50.0, "Mi-24P"))
+        assert runner.aircraft_config is None
+        runner.latch_aircraft(_ownship(0.2, "UH-1H"))
+        assert runner.aircraft_config == AircraftConfig("UH-1H", frozenset())
+
+
+def test_ownship_reads_the_type_from_telemetry() -> None:
+    base = {
+        "dcs_model_time_s": 1.0,
+        "position_x_m": 0.0,
+        "position_z_m": 0.0,
+        "altitude_msl_m": 100.0,
+        "heading_true_rad": 0.0,
+        "pitch_rad": 0.0,
+        "bank_rad": 0.0,
+        "altitude_agl_m": 90.0,
+    }
+    assert OwnshipState.from_telemetry_dict(base).aircraft_type is None
+    assert (
+        OwnshipState.from_telemetry_dict(
+            {**base, "aircraft_type": "Mi-24P"}
+        ).aircraft_type
+        == "Mi-24P"
+    )
+    assert (
+        OwnshipState.from_telemetry_dict({**base, "aircraft_type": 3}).aircraft_type
+        is None
+    )

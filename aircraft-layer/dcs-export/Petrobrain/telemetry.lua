@@ -23,6 +23,7 @@ local FIELD_ORDER = {
     "pitch", "bank", "yaw", "hdg",
     "ias", "tas",
     "alt_msl", "alt_agl", "alt_radar",
+    "type",
 }
 
 -- Encodes one LuaExportAfterNextFrame world-objects poll as a single JSON
@@ -231,6 +232,9 @@ local function send_ownship(t)
         pitch = pitch, bank = bank, yaw = yaw, hdg = hdg,
         ias = ias, tas = tas,
         alt_msl = alt_msl, alt_agl = alt_agl, alt_radar = alt_radar,
+        -- DCS's own type name, sent raw on every line; body-layer latches
+        -- it per mission (BL-18). `null` when DCS gives none.
+        type = type(self_data.Name) == "string" and self_data.Name or nil,
     }, FIELD_ORDER)
 
     local ok, err = client:send(line)

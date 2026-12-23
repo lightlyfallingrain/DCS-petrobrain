@@ -143,6 +143,7 @@ from belief.ai_pilot_wheel import (
     set_parked_heading,
     set_parked_speed,
 )
+from belief.aircraft_config import AircraftConfig, load_aircraft_config
 from belief.altimeter_qnh_sync import (
     AltimeterQnhSyncState,
     advance_altimeter_qnh_sync,
@@ -586,6 +587,14 @@ class ConsolePerceptionRunner:
     #: parity with `last_t_sim`'s "latest telemetry snapshot" role and any
     #: future non-enrichment consumer.
     last_ownship_state: OwnshipState | None = None
+    #: The player aircraft's configuration, latched by `latch_aircraft`
+    #: from the first trustworthy ownship sample of the mission (BL-18:
+    #: selected at mission start, held for the mission). `None` until
+    #: then. Per-mission: a mission reset clears it.
+    aircraft_config: AircraftConfig | None = None
+    #: Set once a different type was seen after the latch, so the change
+    #: is logged once per mission, not every poll.
+    aircraft_change_logged: bool = False
     #: Live IAS, which `OwnshipState` does not carry. Set in `run_once`
     #: from the raw telemetry dict's own `"ias_mps"` field, alongside
     #: `last_ownship_state` above, since no other call site reads the raw
@@ -1232,6 +1241,40 @@ class ConsolePerceptionRunner:
         }
         self.enrichment.area_picture = picture
 
+    def latch_aircraft(self, ownship: OwnshipState) -> None:
+        """Latch this mission's aircraft from `ownship` (BL-18). Skipped
+        while `ownship` is still the previous mission's cached sample
+        (`t_sim` equal to the pre-reset baseline) -- the same freshness
+        test the mission-start triggers use, applied even after their
+        fallback has given up waiting, so a restart into another aircraft
+        never latches the old one. A different type later in the mission
+        is logged once and ignored."""
+        type_name = ownship.aircraft_type
+        if type_name is None:
+            return
+        if self.aircraft_config is None:
+            baseline = self.mission_start_fresh_sample_baseline_t_sim
+            if baseline is not None and ownship.t_sim == baseline:
+                return
+            self.aircraft_config = load_aircraft_config(type_name)
+            logger.info(
+                "aircraft: %s, equipment: %s",
+                type_name,
+                ", ".join(sorted(self.aircraft_config.equipment)) or "none",
+            )
+            return
+        if (
+            type_name != self.aircraft_config.type_name
+            and not self.aircraft_change_logged
+        ):
+            self.aircraft_change_logged = True
+            logger.warning(
+                "aircraft: type changed to %s mid-mission; keeping %s until "
+                "the next mission start",
+                type_name,
+                self.aircraft_config.type_name,
+            )
+
     def run_once(
         self, *, flying: bool = False, seat: Literal["pilot", "copilot"] = "copilot"
     ) -> list[Observation]:
@@ -1275,6 +1318,7 @@ class ConsolePerceptionRunner:
             return []
         ownship = OwnshipState.from_telemetry_dict(telemetry)
         self.last_ownship_state = ownship
+        self.latch_aircraft(ownship)
         ias_mps = telemetry.get("ias_mps")
         self.last_ias_kmh = (
             ias_mps * 3.6

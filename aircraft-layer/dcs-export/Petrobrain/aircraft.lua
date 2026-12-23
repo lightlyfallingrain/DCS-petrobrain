@@ -1,0 +1,100 @@
+--[[
+Petrobrain / aircraft -- which aircraft the player flies, and that
+aircraft's profile (BL-18, plans/bl-18-aircraft-gating/plan.md). One of the
+`dofile`-loaded module chunks `Export.lua` composes; depends only on
+`core`'s bare globals (`safe_call`, `debug_log`).
+
+The type is DCS's own `LoGetSelfData().Name` (e.g. "Mi-24P"), resolved
+once per mission: at the first sample that carries it after
+`LuaExportStart`, then held until `LuaExportStop` (a type change inside
+one mission is not followed). The profile is
+`Petrobrain/profiles/<lower-cased type>.lua`, the same key body-layer uses
+for `config/sequences/<dir>/`. A type without a profile file is a known,
+valid state: no profile, no equipment -- the components that need one stay
+off and the crew works with naked eye and binoculars.
+
+`M.has(name)` answers for one equipment flag of the profile
+(`9k113`, `ai_pilot_wheel`, `flight_mode1`); false before resolution and
+for an aircraft without a profile.
+--]]
+
+local M = {}
+
+-- Type names reach a file path, so only plain identifier characters pass
+-- (every DCS type name seen so far: "Mi-24P", "Mi-8MT", "UH-1H",
+-- "AH-64D_BLK_II", "SA342M").
+local TYPE_NAME_PATTERN = "^[%w%-_]+$"
+
+local resolved = false
+local type_name = nil
+local profile = nil
+local equipment = {}
+
+local function profile_path(dir)
+    return lfs.writedir() .. "Scripts\\Petrobrain\\profiles\\" .. dir .. ".lua"
+end
+
+local function load_profile(name)
+    if not string.find(name, TYPE_NAME_PATTERN) then
+        debug_log("aircraft: type name " .. string.format("%q", name)
+            .. " is not a plain identifier; no profile")
+        return nil
+    end
+    local path = profile_path(string.lower(name))
+    local f = io.open(path, "r")
+    if f == nil then
+        debug_log("aircraft: no profile for " .. name .. "; naked eye and binoculars only")
+        return nil
+    end
+    f:close()
+    local ok, result = pcall(dofile, path)
+    if not ok or type(result) ~= "table" then
+        debug_log("aircraft: profile for " .. name .. " failed to load: " .. tostring(result))
+        return nil
+    end
+    if result.type ~= name then
+        debug_log("aircraft: profile file for " .. name .. " names type "
+            .. tostring(result.type) .. "; ignored")
+        return nil
+    end
+    return result
+end
+
+-- Resolves the type from the first `LoGetSelfData` that carries one. A
+-- no-op once resolved; cheap enough to call every frame until then.
+local function resolve()
+    if resolved then
+        return
+    end
+    local self_data = safe_call(LoGetSelfData)
+    if self_data == nil or type(self_data.Name) ~= "string" or self_data.Name == "" then
+        return
+    end
+    type_name = self_data.Name
+    profile = load_profile(type_name)
+    equipment = {}
+    if profile ~= nil and type(profile.equipment) == "table" then
+        for _, flag in ipairs(profile.equipment) do
+            equipment[flag] = true
+        end
+    end
+    resolved = true
+    debug_log("aircraft: " .. type_name .. (profile ~= nil and " (profile loaded)" or " (no profile)"))
+end
+
+local function reset()
+    resolved = false
+    type_name = nil
+    profile = nil
+    equipment = {}
+end
+
+M.resolve = resolve
+M.on_start = reset
+M.on_stop = reset
+M.is_resolved = function() return resolved end
+M.type_name = function() return type_name end
+M.profile = function() return profile end
+M.has = function(flag) return equipment[flag] == true end
+
+return M
