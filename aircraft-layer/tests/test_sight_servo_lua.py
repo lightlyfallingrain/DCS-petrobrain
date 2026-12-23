@@ -30,6 +30,7 @@ reproduced inline rather than imported."""
 from __future__ import annotations
 
 import itertools
+import json
 import math
 import re
 import shutil
@@ -903,6 +904,7 @@ end
             (_SIGHT_LUA, "sight_clip_to_field_body_deg"),
             (_SIGHT_LUA, "sight_mark_is_clipped"),
             (_SIGHT_LUA, "run_sight_servo"),
+            (_SIGHT_LUA, "sample_launch_permission"),
             (_SIGHT_LUA, "sight_servo_tick"),
         )
     )
@@ -1397,3 +1399,106 @@ class TestRunSightServoHandsOff:
         assert frames[0].mode == "closed"
         assert frames[0].az_write is not None
         assert frames[0].el_write is not None
+
+
+def _launch_permission_samples(
+    frames: str, *, hands_off: bool = False
+) -> list[float | None]:
+    """Runs the real `sight.lua` against a fake cockpit whose arg 962 is
+    the Lua global `lamp`; returns each pushed line's
+    `launch_permission_lit_s`."""
+    exe = _lua_executable()
+    if exe is None:
+        pytest.skip("Lua interpreter unavailable")
+    harness = """
+lfs = {writedir = function() return "" end}
+debug_log = function() end
+client = {send = function(self, line) io.write(line); return true end}
+lamp = 1
+function GetDevice()
+    return {get_argument_value = function(self, arg)
+        if arg == 962 then return lamp end
+        return nil
+    end}
+end
+"""
+    core_functions = "\n".join(
+        _extract_lua_function(_CORE_LUA, name)
+        for name in ("safe_call", "is_finite_number", "fmt_num_or_null")
+    )
+    expose = "\n_G.safe_call = safe_call\n_G.fmt_num_or_null = fmt_num_or_null\n"
+    load = f"local sight = dofile({json.dumps(str(_SIGHT_LUA))})\n"
+    if hands_off:
+        # The flag file `sight.lua` checks at load time.
+        load = (
+            "local real_open = io.open\n"
+            "io.open = function(path, mode)\n"
+            "    if path:find('hands_off', 1, true) then\n"
+            "        return {close = function() end}\n"
+            "    end\n"
+            "    return real_open(path, mode)\n"
+            "end\n" + load
+        )
+    helper = """
+local function frame(t, value)
+    lamp = value
+    sight.sight_servo_tick(t)
+    sight.push_sight_servo_state(t)
+end
+"""
+    result = subprocess.run(
+        [exe, "-"],
+        input=harness + core_functions + expose + load + helper + frames,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return [
+        json.loads(line)["launch_permission_lit_s"]
+        for line in result.stdout.splitlines()
+    ]
+
+
+def test_launch_permission_times_the_contiguous_lit_interval() -> None:
+    frames = """
+frame(1, 1)
+frame(2, 1)
+frame(2, 1)
+lamp = 0
+sight.sight_servo_tick(2.01)
+frame(2.02, 1)
+frame(2.9, nil)
+frame(3, 1)
+frame(4, 1)
+frame(0.5, 1)
+sight.on_stop()
+frame(2, 1)
+"""
+    # A single dark frame between two pushes (2.01) restarts the interval;
+    # an unreadable lamp (2.9) is dark; model time running backwards (0.5)
+    # and a mission stop each start a new interval.
+    assert _launch_permission_samples(frames) == [
+        0.0,
+        1.0,
+        1.0,
+        0.0,
+        None,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+    ]
+
+
+def test_launch_permission_is_null_when_not_sampled_this_frame() -> None:
+    frames = """
+frame(1, 1)
+sight.push_sight_servo_state(2)
+"""
+    assert _launch_permission_samples(frames) == [0.0, None]
+
+
+def test_launch_permission_is_timed_in_hands_off_mode() -> None:
+    assert _launch_permission_samples(
+        "frame(1, 1)\nframe(2.5, 1)\n", hands_off=True
+    ) == [0.0, 1.5]

@@ -527,6 +527,12 @@ PTT_RELEASE_DEBOUNCE_S = 0.1
 # source: belief/referent.py:REFERENT_WINDOW_S
 REFERENT_WINDOW_S = 60.0
 
+[belief.sight_effector]
+# How long the 9K113 LAUNCH PERMITTED lamp (arg 962) must stay lit before `launch_authorized_edge` fires `launch-authorized`.
+# status: agreed-guess | range: 0.0 .. 10.0
+# source: belief/sight_effector.py:LAUNCH_AUTHORIZED_HOLD_S
+LAUNCH_AUTHORIZED_HOLD_S = 1.0
+
 [belief.sight_head]
 # How long the sight keeps tracking the last *seen* direction after the target drops out of the glass (left the FOV, LOS blocked, a binocular/ unaided poll, hands busy) before falling back to belief's own desired direction -- the aim-source rule's `held` row.
 # status: agreed-guess | range: 0.0 .. 10.0

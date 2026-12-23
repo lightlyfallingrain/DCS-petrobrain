@@ -99,7 +99,7 @@ logger = logging.getLogger(__name__)
 #: `Scripts\Petrobrain\` deploy, so it must change whenever the deployed
 #: file set does; a mismatch warning costs one log line and makes that
 #: failure loud instead of invisible.
-EXPECTED_EXPORT_VERSION = "2026-12-23"
+EXPECTED_EXPORT_VERSION = "2026-12-24"
 #: Loopback-only by design -- Export.lua and the collector run on the same
 #: Windows box; nothing outside this machine should be able to push
 #: telemetry samples.

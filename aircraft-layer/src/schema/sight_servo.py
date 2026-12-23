@@ -20,7 +20,9 @@ frame (homing/hold/caged/off). `field_target_azimuth_deg`/
 the inset ASP-17 field -- what the closed loop actually tracks, `None`
 whenever no setpoint is being tracked that frame (hold/caged/off);
 `mark_clipped` is whether the mark's own raw reading is at or beyond its
-clip edge that frame."""
+clip edge that frame. `launch_permission_lit_s` is how long the 9K113
+LAUNCH PERMITTED lamp (arg 962) has been continuously lit, in model
+seconds, timed per frame; `None` when dark, or from an older exporter."""
 
 from __future__ import annotations
 
@@ -53,6 +55,7 @@ class SightServoState:
     field_target_azimuth_deg: float | None
     field_target_elevation_deg: float | None
     mark_clipped: bool
+    launch_permission_lit_s: float | None = None
 
     @staticmethod
     def from_dict(
@@ -82,6 +85,7 @@ class SightServoState:
             "error_elevation_deg",
             "field_target_azimuth_deg",
             "field_target_elevation_deg",
+            "launch_permission_lit_s",
         ):
             raw = data.get(field)
             if raw is None:
@@ -126,6 +130,7 @@ class SightServoState:
             field_target_azimuth_deg=optional_numbers["field_target_azimuth_deg"],
             field_target_elevation_deg=optional_numbers["field_target_elevation_deg"],
             mark_clipped=mark_clipped,
+            launch_permission_lit_s=optional_numbers["launch_permission_lit_s"],
         )
 
     @staticmethod
@@ -157,4 +162,5 @@ class SightServoState:
             "field_target_azimuth_deg": self.field_target_azimuth_deg,
             "field_target_elevation_deg": self.field_target_elevation_deg,
             "mark_clipped": self.mark_clipped,
+            "launch_permission_lit_s": self.launch_permission_lit_s,
         }

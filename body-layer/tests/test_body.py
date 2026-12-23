@@ -9714,6 +9714,69 @@ def test_a_voice_take_into_m1_fires_controls_to_petrovich(tmp_path: Path) -> Non
     assert aircraft_client.cockpit_switch_writes == [_CONTROLS_TO_PETROVICH_WRITE]
 
 
+# -- Launch-authorized trigger: Export.lua's per-frame lamp interval on the
+# sight-servo line, through the real poll loop. `launch_authorized_edge`
+# itself is tested in `test_sight_effector.py`; this confirms `body.py`
+# reads it and fires `EffectorTrigger.LAUNCH_AUTHORIZED`. ---------------------
+
+
+def _effector_config_with_launch_authorized_sequence() -> tuple[
+    dict[tuple[str, str, str], Any], dict[str, Any]
+]:
+    sequences, registry = _fixture_effector_config()
+    merged = dict(sequences)
+    merged[(AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.LAUNCH_AUTHORIZED.value)] = (
+        SequenceFile(
+            aircraft=AIRCRAFT,
+            petrovich_role=PETROVICH_ROLE,
+            trigger=EffectorTrigger.LAUNCH_AUTHORIZED.value,
+            rows=(
+                SwitchRow(
+                    condition=None,
+                    effector="observ",
+                    value="on",
+                    petrovich_says="",
+                    comment="",
+                ),
+            ),
+            source_path=Path("fake-launch-authorized.md"),
+            read_args=frozenset({886}),
+        )
+    )
+    return merged, registry
+
+
+_LAUNCH_AUTHORIZED_WRITE = (7, 3002, 1.0)  # observ on
+
+
+def test_launch_permitted_lamp_lit_one_second_fires_launch_authorized(
+    tmp_path: Path,
+) -> None:
+    aircraft_client, runner, _console, stop_event, poll_thread = (
+        _start_effector_poll_loop(
+            tmp_path, _effector_config_with_launch_authorized_sequence()
+        )
+    )
+    try:
+        assert runner.last_t_sim is not None
+        t = runner.last_t_sim
+        # Lit, but short of the hold: nothing fires.
+        aircraft_client.sight_servo_state = {"t": t, "launch_permission_lit_s": 0.8}
+        time.sleep(0.1)
+        assert aircraft_client.cockpit_switch_writes == []
+        # Held for the full second: fires once, however many polls see it.
+        aircraft_client.sight_servo_state = {"t": t, "launch_permission_lit_s": 1.0}
+        assert _wait_for(
+            lambda: _LAUNCH_AUTHORIZED_WRITE in aircraft_client.cockpit_switch_writes
+        )
+        time.sleep(0.1)
+    finally:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert not poll_thread.is_alive()
+    assert aircraft_client.cockpit_switch_writes == [_LAUNCH_AUTHORIZED_WRITE]
+
+
 def test_an_unpark_into_m1_fires_controls_to_petrovich(tmp_path: Path) -> None:
     """The unpark mode 2 -> mode 1 take fires the same trigger as a
     voice take -- "whichever path got him there"."""

@@ -104,7 +104,7 @@ creating/deleting the flag file.
 -- indefinitely (once, a sortie's data was traced for an hour to a bug
 -- already fixed in the repository, because nothing recorded which version
 -- of this file had produced it).
-local EXPORT_SCRIPT_VERSION = "2026-12-23"
+local EXPORT_SCRIPT_VERSION = "2026-12-24"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 
