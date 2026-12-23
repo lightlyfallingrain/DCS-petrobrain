@@ -37,6 +37,7 @@ import json
 import logging
 import socket
 import time
+from collections.abc import Callable
 from types import TracebackType
 from typing import Self
 
@@ -55,6 +56,7 @@ from collector.cache import (
     WatchedArgsCache,
     WorldObjectsCache,
 )
+from collector.cockpit_events import launch_authorized_event
 from collector.debug_buffer import DebugBuffer
 from schema import (
     AiPilotWheelParseError,
@@ -162,6 +164,9 @@ class CollectorServer:
         # collector runs with `--debug-api`; "ft"/"dbg_ack" lines are then
         # dropped quietly.
         debug_buffer: DebugBuffer | None = None,
+        # `None` unless `--body-events-url` is given; "launch_authorized"
+        # lines are then dropped quietly.
+        on_cockpit_event: Callable[[dict[str, object]], None] | None = None,
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
     ) -> None:
@@ -179,6 +184,7 @@ class CollectorServer:
         self._flight_control_cache = flight_control_cache
         self._flight_desired_cache = flight_desired_cache
         self._debug_buffer = debug_buffer
+        self._on_cockpit_event = on_cockpit_event
         self._host = host
         self._port = port
         self._socket: socket.socket | None = None
@@ -395,6 +401,16 @@ class CollectorServer:
                 return
             logger.debug("parsed petrovich-indication sample: %r", indication_sample)
             self._petrovich_indication_cache.push(indication_sample)
+            return
+
+        if "launch_authorized" in data:
+            event = launch_authorized_event(data)
+            if event is None:
+                logger.warning("dropping malformed launch_authorized line: %r", line)
+                return
+            logger.info("launch_authorized: lamp lit since t=%.3f", event["lit_since"])
+            if self._on_cockpit_event is not None:
+                self._on_cockpit_event(event)
             return
 
         if "ptt" in data:

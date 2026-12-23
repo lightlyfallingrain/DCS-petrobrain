@@ -5,7 +5,8 @@ source ./petrobrain.env
 # makes: nothing ties the two services to one machine.
 # --audio-events-host 0.0.0.0: audio-adapter reports when each spoken line
 # ends (port 7806) from $AUDIO_ADAPTER_IP, the same LAN choice
-# (plans/ac-b6-playback-stopped/plan.md).
+# (plans/ac-b6-playback-stopped/plan.md). The collector pushes cockpit
+# events (launch_authorized) to the same listener.
 pushd ../body-layer/
 PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python -m body \
     --aircraft-layer-url http://$DCS_COLLECTOR_IP:7791 \

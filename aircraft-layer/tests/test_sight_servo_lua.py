@@ -1401,19 +1401,21 @@ class TestRunSightServoHandsOff:
         assert frames[0].el_write is not None
 
 
-def _launch_permission_samples(
+def _launch_authorized_lines(
     frames: str, *, hands_off: bool = False
-) -> list[float | None]:
+) -> list[tuple[float, float]]:
     """Runs the real `sight.lua` against a fake cockpit whose arg 962 is
-    the Lua global `lamp`; returns each pushed line's
-    `launch_permission_lit_s`."""
+    the Lua global `lamp`; returns each `launch_authorized` line's
+    `(t, lit_since)`."""
     exe = _lua_executable()
     if exe is None:
         pytest.skip("Lua interpreter unavailable")
     harness = """
 lfs = {writedir = function() return "" end}
 debug_log = function() end
-client = {send = function(self, line) io.write(line); return true end}
+connected = {send = function(self, line) io.write(line); return true end,
+             close = function(self) end}
+client = connected
 lamp = 1
 function GetDevice()
     return {get_argument_value = function(self, arg)
@@ -1443,7 +1445,6 @@ end
 local function frame(t, value)
     lamp = value
     sight.sight_servo_tick(t)
-    sight.push_sight_servo_state(t)
 end
 """
     result = subprocess.run(
@@ -1453,52 +1454,73 @@ end
         text=True,
         check=True,
     )
-    return [
-        json.loads(line)["launch_permission_lit_s"]
-        for line in result.stdout.splitlines()
-    ]
+    lines = [json.loads(line) for line in result.stdout.splitlines()]
+    assert all(line["launch_authorized"] is True for line in lines)
+    return [(line["t"], line["lit_since"]) for line in lines]
 
 
-def test_launch_permission_times_the_contiguous_lit_interval() -> None:
+def test_launch_authorized_is_sent_once_when_the_lamp_has_been_lit_1_s() -> None:
     frames = """
 frame(1, 1)
+frame(1.5, 1)
+frame(1.999, 1)
 frame(2, 1)
-frame(2, 1)
-lamp = 0
-sight.sight_servo_tick(2.01)
-frame(2.02, 1)
-frame(2.9, nil)
+frame(2.5, 1)
 frame(3, 1)
+"""
+    assert _launch_authorized_lines(frames) == [(2.0, 1.0)]
+
+
+def test_launch_authorized_a_single_dark_frame_restarts_the_interval() -> None:
+    # A dark frame (1.95), an unreadable lamp (3.5) and an out-of-range
+    # value (5.2) each end the interval; a new one must last 1 s again.
+    frames = """
+frame(1, 1)
+frame(1.9, 1)
+frame(1.95, 0)
+frame(2, 1)
+frame(2.99, 1)
+frame(3, 1)
+frame(3.5, nil)
 frame(4, 1)
+frame(4.9, 1)
+frame(5.2, 1.5)
+frame(5.3, 1)
+frame(6.3, 1)
+"""
+    assert _launch_authorized_lines(frames) == [(3.0, 2.0), (6.3, 5.3)]
+
+
+def test_launch_authorized_rewind_and_stop_start_a_new_interval() -> None:
+    frames = """
+frame(10, 1)
+frame(11, 1)
 frame(0.5, 1)
+frame(1.5, 1)
 sight.on_stop()
 frame(2, 1)
+frame(3, 1)
 """
-    # A single dark frame between two pushes (2.01) restarts the interval;
-    # an unreadable lamp (2.9) is dark; model time running backwards (0.5)
-    # and a mission stop each start a new interval.
-    assert _launch_permission_samples(frames) == [
-        0.0,
-        1.0,
-        1.0,
-        0.0,
-        None,
-        0.0,
-        1.0,
-        0.0,
-        0.0,
+    assert _launch_authorized_lines(frames) == [
+        (11.0, 10.0),
+        (1.5, 0.5),
+        (3.0, 2.0),
     ]
 
 
-def test_launch_permission_is_null_when_not_sampled_this_frame() -> None:
+def test_launch_authorized_waits_for_a_connection_while_the_lamp_stays_lit() -> None:
     frames = """
+client = nil
 frame(1, 1)
-sight.push_sight_servo_state(2)
+frame(2, 1)
+client = connected
+frame(2.2, 1)
+frame(3, 1)
 """
-    assert _launch_permission_samples(frames) == [0.0, None]
+    assert _launch_authorized_lines(frames) == [(2.2, 1.0)]
 
 
-def test_launch_permission_is_timed_in_hands_off_mode() -> None:
-    assert _launch_permission_samples(
-        "frame(1, 1)\nframe(2.5, 1)\n", hands_off=True
-    ) == [0.0, 1.5]
+def test_launch_authorized_is_sent_in_hands_off_mode() -> None:
+    assert _launch_authorized_lines("frame(1, 1)\nframe(2.5, 1)\n", hands_off=True) == [
+        (2.5, 1.0)
+    ]

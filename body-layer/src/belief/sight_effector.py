@@ -26,12 +26,12 @@ lives in `Export.lua`, not here."""
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final
 
-import tuning
 from aircraft_client import AircraftLayerClient
+from audio_events_api import LaunchAuthorizedEvent
 
 #: The continuous (polled) set's own code-required args -- always unioned
 #: into `effector_registry.load_polled_config`'s result, with a warning
@@ -45,28 +45,6 @@ REQUIRED_POLLED_ARGS: Final[dict[int, str]] = {
     898: "SightHead.mode",
     960: "sight_ready",
 }
-
-#: How long the 9K113 LAUNCH PERMITTED lamp (arg 962) must stay lit before
-#: `launch_authorized_edge` fires `launch-authorized`. `Export.lua` times
-#: the lit interval every frame (`sight.lua`'s `sample_launch_permission`)
-#: and reports it on the sight-servo line. The user's 1 s figure.
-LAUNCH_AUTHORIZED_HOLD_S: Final[float] = tuning.real(
-    "belief.sight_effector.LAUNCH_AUTHORIZED_HOLD_S",
-    1.0,
-    lo=0.0,
-    hi=10.0,
-    status="agreed-guess",
-)
-
-#: A sight-servo sample further than this from the poll's own model time
-#: belongs to another export tick or another mission (the collector keeps
-#: its last sample across a restart). One 0.2 s export tick either way,
-#: with margin.
-_LAUNCH_SAMPLE_MAX_SKEW_S: Final = 0.5
-
-#: Two interval starts this close are one interval: the wire rounds `t` to
-#: 1 ms and the elapsed time to 10 us.
-_LAUNCH_INTERVAL_MATCH_S: Final = 0.01
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,9 +84,9 @@ class GuidanceUnitState:
     `False`, same posture every other `*_observed` field in this class
     already takes. **`launch_perm_observed` (962) has no reader**, same
     posture as `weapon_safety_observed` above; the lamp's timed interval
-    arrives on the sight-servo line instead (`launch_authorized_edge`).
-    `launch_authorized_start_t` is the model time the lamp interval that
-    last fired `launch-authorized` began."""
+    arrives as a pushed event instead (`launch_authorized_fires`).
+    `launch_authorized_lit_since` names the lit interval that last fired
+    `launch-authorized`."""
 
     guidance_unit_ready_prev_observed: bool | None = None
     observ_observed: bool | None = None
@@ -116,7 +94,7 @@ class GuidanceUnitState:
     align_observed: bool | None = None
     ready_observed: bool | None = None
     launch_perm_observed: bool | None = None
-    launch_authorized_start_t: float | None = None
+    launch_authorized_lit_since: float | None = None
 
 
 def sight_ready(state: GuidanceUnitState) -> bool:
@@ -153,37 +131,30 @@ def write_sight_target(
     )
 
 
-def launch_authorized_edge(
+#: A pushed lamp event further than this from the poll's model time belongs
+#: to another mission. The push arrives within a poll, so this is margin.
+_LAUNCH_EVENT_MAX_SKEW_S: Final = 5.0
+
+
+def launch_authorized_fires(
     state: GuidanceUnitState,
-    servo_sample: Mapping[str, object] | None,
+    events: Sequence[LaunchAuthorizedEvent],
     t_sim: float,
 ) -> tuple[GuidanceUnitState, bool]:
-    """`True` on the first poll whose sight-servo sample shows the LAUNCH
-    PERMITTED lamp lit for `LAUNCH_AUTHORIZED_HOLD_S` -- once per lit
-    interval. An interval is identified by its start (sample `t` minus
-    `launch_permission_lit_s`), so a dark frame between two polls still
-    makes the next one a new interval. A missing, malformed or stale
-    sample changes nothing."""
-    if servo_sample is None:
-        return state, False
-    sample_t = servo_sample.get("t")
-    lit_s = servo_sample.get("launch_permission_lit_s")
-    if not (
-        isinstance(sample_t, (int, float))
-        and isinstance(lit_s, (int, float))
-        and not isinstance(sample_t, bool)
-        and not isinstance(lit_s, bool)
-        and math.isfinite(sample_t)
-        and math.isfinite(lit_s)
-        and abs(sample_t - t_sim) <= _LAUNCH_SAMPLE_MAX_SKEW_S
-        and lit_s >= LAUNCH_AUTHORIZED_HOLD_S
-    ):
-        return state, False
-    start_t = float(sample_t) - float(lit_s)
-    fired = state.launch_authorized_start_t
-    if fired is not None and abs(start_t - fired) <= _LAUNCH_INTERVAL_MATCH_S:
-        return state, False
-    return replace(state, launch_authorized_start_t=start_t), True
+    """`True` when one of `events` (the collector's pushed "LAUNCH
+    PERMITTED lit for its hold", timed per frame by `Export.lua`) names a
+    lit interval that has not fired yet. The interval is named by its
+    `lit_since`, so a duplicated event never fires twice; an event far from
+    `t_sim` is another mission's and changes nothing."""
+    fired = False
+    for event in events:
+        if abs(event.t - t_sim) > _LAUNCH_EVENT_MAX_SKEW_S:
+            continue
+        if state.launch_authorized_lit_since == event.lit_since:
+            continue
+        state = replace(state, launch_authorized_lit_since=event.lit_since)
+        fired = True
+    return state, fired
 
 
 def _threshold_or_none(raw: float | None) -> bool | None:

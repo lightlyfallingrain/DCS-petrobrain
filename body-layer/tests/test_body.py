@@ -31,6 +31,7 @@ from shipped_rules import install_rules
 
 import body as body_module
 from aircraft_client import AircraftLayerError
+from audio_events_api import AudioEventInbox, LaunchAuthorizedEvent
 from belief.ai_pilot_wheel import AiPilotGoalRequest, ParkedFlightState
 from belief.atgm_run import AtgmRunState
 from belief.attack_run import AttackRunState
@@ -9714,10 +9715,10 @@ def test_a_voice_take_into_m1_fires_controls_to_petrovich(tmp_path: Path) -> Non
     assert aircraft_client.cockpit_switch_writes == [_CONTROLS_TO_PETROVICH_WRITE]
 
 
-# -- Launch-authorized trigger: Export.lua's per-frame lamp interval on the
-# sight-servo line, through the real poll loop. `launch_authorized_edge`
-# itself is tested in `test_sight_effector.py`; this confirms `body.py`
-# reads it and fires `EffectorTrigger.LAUNCH_AUTHORIZED`. ---------------------
+# -- Launch-authorized trigger: the collector's pushed lamp event, through
+# the real poll loop. `launch_authorized_fires` itself is tested in
+# `test_sight_effector.py`; this confirms `body.py` drains the inbox and
+# fires `EffectorTrigger.LAUNCH_AUTHORIZED`. ------------------------------------
 
 
 def _effector_config_with_launch_authorized_sequence() -> tuple[
@@ -9749,32 +9750,33 @@ def _effector_config_with_launch_authorized_sequence() -> tuple[
 _LAUNCH_AUTHORIZED_WRITE = (7, 3002, 1.0)  # observ on
 
 
-def test_launch_permitted_lamp_lit_one_second_fires_launch_authorized(
+def test_a_pushed_launch_authorized_event_fires_the_trigger_once(
     tmp_path: Path,
 ) -> None:
-    aircraft_client, runner, _console, stop_event, poll_thread = (
+    aircraft_client, runner, console, stop_event, poll_thread = (
         _start_effector_poll_loop(
             tmp_path, _effector_config_with_launch_authorized_sequence()
         )
     )
+    inbox = AudioEventInbox()
+    console.audio_events = inbox
     try:
         assert runner.last_t_sim is not None
         t = runner.last_t_sim
-        # Lit, but short of the hold: nothing fires.
-        aircraft_client.sight_servo_state = {"t": t, "launch_permission_lit_s": 0.8}
-        time.sleep(0.1)
-        assert aircraft_client.cockpit_switch_writes == []
-        # Held for the full second: fires once, however many polls see it.
-        aircraft_client.sight_servo_state = {"t": t, "launch_permission_lit_s": 1.0}
+        inbox.put_launch_authorized(LaunchAuthorizedEvent(t=t, lit_since=t - 1.0))
         assert _wait_for(
             lambda: _LAUNCH_AUTHORIZED_WRITE in aircraft_client.cockpit_switch_writes
         )
+        # The same interval pushed again (a duplicate) fires nothing more.
+        inbox.put_launch_authorized(LaunchAuthorizedEvent(t=t, lit_since=t - 1.0))
+        assert _wait_for(lambda: not inbox.wake.is_set())
         time.sleep(0.1)
     finally:
         stop_event.set()
         poll_thread.join(timeout=5.0)
     assert not poll_thread.is_alive()
     assert aircraft_client.cockpit_switch_writes == [_LAUNCH_AUTHORIZED_WRITE]
+    assert inbox.drain_launch_authorized() == []
 
 
 def test_an_unpark_into_m1_fires_controls_to_petrovich(tmp_path: Path) -> None:

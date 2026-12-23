@@ -1,27 +1,28 @@
 # Review (self-review)
 
 - Role: Reviewer, self-review (non-agentic workflow; not an independent review)
-- Assessed revision: `d61d8e46` on `experiment/codex` `6c705d0d`
-- Verdict: **FAIL**: fix F1 and F3/F4; F2 needs a user decision
+- Assessed revision: U2 rework (aircraft layer detects and pushes) on `6e65f409`, committed together with this file
+- Verdict: **PASS (self-review)**. Independent review/DoD not done.
 
-## Findings
+## Pass 1 findings
 
-| ID | Severity | Finding | Fix |
-|---|---|---|---|
-| F1 | plausible correctness | `launch_authorized_edge` rejects samples more than 0.5 s from `runner.last_t_sim` in either direction. `last_t_sim` is the telemetry time `run_once()` read at the start of the poll. The servo sample is fetched after `run_once()` and the readback block. If that work takes over ~0.3 s, a fresh sample looks "future", so the trigger silently misses that poll, and every poll while work stays slow. | Allow newer samples up to one poll interval plus margin (about 2 s forward). Keep the 0.5 s limit backward. Mission restart still rejected (old cache t ≫ new t_sim). Add a test. |
-| F2 | behavioural (user) | The body polls at 1 s. A lit interval lasting 1–2 s fires only if a poll lands inside it after the hold: a 1.2 s interval is missed about 80 % of the time. Lag from 1 s lit to the trigger is 0–1.2 s. | Accept it, or have the Lua side also report the last finished interval (start and length) so a hold reached between polls still fires. |
-| F3 | nit | `sight.lua`: the new lamp block sits between `sight_servo_tick`'s doc comment and the function. That comment now reads as if it described `ARG_LAUNCH_PERMISSION`. | Move the block above that comment. |
-| F4 | nit | mypy: `tests/test_sight_effector.py:164,179` add new `arg-type` errors (list invariance). | `_fires` takes `Sequence[...]`. |
+| ID | Outcome |
+|---|---|
+| F1 skew window on the servo sample | Obsolete: body no longer reads the servo line. |
+| F2 1–2 s lit intervals missed at 1 Hz | Resolved by U2: Lua checks every frame, so every interval ≥ 1 s sends one event. |
+| F3 comment placement in `sight.lua` | Fixed: the lamp block now sits above `sight_servo_tick`'s comment. |
+| F4 mypy errors in the new tests | Obsolete: the tests were rewritten; mypy reports no errors in touched files. |
 
-## Checked, no finding
+## Pass 2 notes (no blocking finding)
 
-- Lua tick and push use the same `t` in `LuaExportAfterNextFrame`; both are gated on `has_9k113`. The lamp is timed in hands-off mode. `on_stop` resets the timer.
-- Wire compatibility: an older Export.lua sends no field, so the value is `None` and nothing fires. Export version bumped in both places.
-- Body side: gated on `EQUIPMENT_9K113`. `AircraftLayerError` is caught. `guidance_unit_state` resets on mission restart. The tuning constant is in generated `defaults.toml`. `triggers.md` matches `TRIGGER_INFO`.
-- Scope matches the plan (trigger only). No roadmap entry exists for this work (small, plan-only).
+- A lost POST loses that interval's trigger (plan: no fallback). Collector logs once per outage.
+- `_LAUNCH_EVENT_MAX_SKEW_S` (5 s) is a validity guard, not tuning, so it is a plain `Final`.
+- `AudioEventInbox`/`audio_events_api.py` now also carry cockpit events; names kept, docstrings updated.
+- Security: one new LAN route on the existing listener, the same body-size cap, strict validation (exact keys, finite numbers, `lit_since <= t`). LAN peers are out of the threat model.
+- Deploy needs the new Export.lua, a collector restart with `BODY_LAYER_IP` in the Windows `petrobrain.env`, and a body-layer restart.
 
-## Checks run on `d61d8e46`
+## Checks run on the committed revision's tree
 
 - `luac5.1 -p` Export.lua + Petrobrain/*.lua: OK
-- aircraft-layer pytest: 2191 passed, 12 xfailed. ruff clean. mypy: no errors in touched files.
-- body-layer pytest: 4925 passed, 4 xfailed. ruff check and format clean. mypy: only F4 is new in touched files (441 errors baseline-wide).
+- aircraft-layer pytest: 2201 passed, 12 xfailed. ruff check/format clean. mypy: no errors in touched files.
+- body-layer pytest: 4927 passed, 4 xfailed. ruff check/format clean (after an import-order fix in a test). mypy: no errors in touched files.

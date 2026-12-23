@@ -50,18 +50,6 @@ class TestSightServoState:
         assert sample.stalled is False
         assert sample.stall_count == 0
 
-    def test_parses_the_launch_permission_lamp_interval(self) -> None:
-        line = _LINE[:-1] + ',"launch_permission_lit_s":1.00000}'
-        sample = SightServoState.from_json_line(line, received_wall_clock_s=99.0)
-        assert sample.launch_permission_lit_s == pytest.approx(1.0)
-        # An older exporter omits it; a dark lamp sends null.
-        assert (
-            SightServoState.from_json_line(
-                _LINE, received_wall_clock_s=99.0
-            ).launch_permission_lit_s
-            is None
-        )
-
     def test_null_mark_and_error_fields_parse_as_none(self) -> None:
         # "homing" (v3 rename of "open"): the schema does not validate
         # the string, so this is a label change only, not a behavioural
@@ -121,7 +109,6 @@ class TestSightServoState:
             field_target_azimuth_deg=12.0,
             field_target_elevation_deg=-3.0,
             mark_clipped=False,
-            launch_permission_lit_s=1.25,
         )
         assert sample.to_api_dict() == {
             "t": pytest.approx(1.5),
@@ -138,7 +125,6 @@ class TestSightServoState:
             "field_target_azimuth_deg": pytest.approx(12.0),
             "field_target_elevation_deg": pytest.approx(-3.0),
             "mark_clipped": False,
-            "launch_permission_lit_s": pytest.approx(1.25),
         }
 
 
@@ -257,5 +243,4 @@ class TestSightServoLatestEndpoint:
             "field_target_azimuth_deg": pytest.approx(12.0),
             "field_target_elevation_deg": pytest.approx(-3.0),
             "mark_clipped": False,
-            "launch_permission_lit_s": None,
         }

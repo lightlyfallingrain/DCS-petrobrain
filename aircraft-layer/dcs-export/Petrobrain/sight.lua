@@ -32,8 +32,9 @@ local ARG_SIGHT_ELEV = 876
 -- watch_args) because `run_sight_servo` needs it every frame for
 -- `sight_mode`'s `caged` -> `free` transition, the same per-frame-reader
 -- reasoning as `ARG_OBSERVE` above. Body-layer reads 960 (guidance-unit
--- READY) through `polled.toml`/`watch_args`; 962 (launch permission) is
--- timed here per frame, see `sample_launch_permission`.
+-- READY) generically, by number, through `polled.toml`/`watch_args`; 962
+-- (launch permission) is timed here every frame, see
+-- `sample_launch_permission`.
 local ARG_ALIGN_LAMP = 898
 
 -- The 9K113's AI-axis pointing channel -- device 7 (I9K113),
@@ -817,6 +818,53 @@ local function run_sight_servo(t)
     sight_last_write_el_cmd = write_el_cmd
 end
 
+-- The 9K113 LAUNCH PERMITTED lamp, timed every frame so a dark frame
+-- anywhere ends the lit interval -- the 5 Hz change-gated watched-args
+-- feed cannot certify an uninterrupted interval. An unreadable or
+-- out-of-range value counts as dark; model time running backwards starts
+-- a new interval. Once an interval has lasted `LAUNCH_AUTHORIZED_HOLD_S`,
+-- one `launch_authorized` line goes out that same frame (the collector
+-- pushes it on to body-layer, which fires its `launch-authorized`
+-- trigger); `lit_since` names the interval. With no connection the line is
+-- retried next frame while the lamp stays lit.
+local ARG_LAUNCH_PERMISSION = 962
+local LAUNCH_AUTHORIZED_HOLD_S = 1.0
+local launch_permission_since = nil
+local launch_permission_sample_t = nil
+local launch_authorized_sent = false
+
+local function sample_launch_permission(t)
+    local lamp = safe_call(function()
+        return GetDevice(0):get_argument_value(ARG_LAUNCH_PERMISSION)
+    end)
+    if type(lamp) ~= "number" or not (lamp >= 0.5 and lamp <= 1.0) then
+        launch_permission_since = nil
+    elseif launch_permission_since == nil or t < launch_permission_sample_t then
+        launch_permission_since = t
+        launch_authorized_sent = false
+    end
+    launch_permission_sample_t = t
+    if launch_permission_since == nil or launch_authorized_sent
+        or t - launch_permission_since < LAUNCH_AUTHORIZED_HOLD_S
+        or client == nil then
+        return
+    end
+    local ok, err = client:send('{"t":' .. string.format("%.3f", t)
+        .. ',"launch_authorized":true'
+        .. ',"lit_since":' .. string.format("%.3f", launch_permission_since)
+        .. '}\n')
+    if not ok then
+        debug_log("launch_authorized send failed: " .. tostring(err))
+        client:close()
+        client = nil
+        return
+    end
+    launch_authorized_sent = true
+    debug_log("launch_authorized sent: lit since "
+        .. string.format("%.3f", launch_permission_since) .. ", t "
+        .. string.format("%.3f", t))
+end
+
 -- `LuaExportAfterNextFrame`'s single per-frame entry point for the sight
 -- servo -- kept as its own small function, separate from
 -- `run_sight_servo`, purely to stay off that function's own 60-upvalue
@@ -827,27 +875,6 @@ end
 -- pointing the sight by hand -- and `sight_mode` is set to `"hands_off"`
 -- every frame instead, so body-layer's slew trace does not read as normal
 -- tracking.
--- The 9K113 LAUNCH PERMITTED lamp, timed every frame so a dark frame
--- anywhere ends the lit interval -- the 5 Hz change-gated watched-args
--- feed cannot certify an uninterrupted interval. An unreadable or
--- out-of-range value counts as dark; model time running backwards starts
--- a new interval.
-local ARG_LAUNCH_PERMISSION = 962
-local launch_permission_since = nil
-local launch_permission_sample_t = nil
-
-local function sample_launch_permission(t)
-    local lamp = safe_call(function()
-        return GetDevice(0):get_argument_value(ARG_LAUNCH_PERMISSION)
-    end)
-    if type(lamp) ~= "number" or not (lamp >= 0.5 and lamp <= 1.0) then
-        launch_permission_since = nil
-    elseif launch_permission_since == nil or t < launch_permission_sample_t then
-        launch_permission_since = t
-    end
-    launch_permission_sample_t = t
-end
-
 local function sight_servo_tick(t)
     -- The lamp is the cockpit's own, so it is timed in hands-off mode too.
     sample_launch_permission(t)
@@ -865,17 +892,10 @@ end
 -- different rate class from the change-gated `watch_args`/`read_args`
 -- lines: this one changes every frame under the per-frame wobble). Called
 -- once per `LuaExportAfterNextFrame`'s own 5 Hz export throttle, same
--- cadence as the telemetry line. `launch_permission_lit_s` is the current
--- lit interval's elapsed model seconds, `null` when dark or not sampled
--- this frame.
+-- cadence as the telemetry line.
 local function push_sight_servo_state(t)
     if client == nil then
         return
-    end
-    local lamp_lit_s = nil
-    if launch_permission_sample_t == t and launch_permission_since ~= nil then
-        -- Floored, so %.3f-style rounding never lifts 0.99999 s to 1 s.
-        lamp_lit_s = math.floor((t - launch_permission_since) * 100000) / 100000
     end
     local ok, err = client:send('{"t":' .. string.format("%.3f", t)
         .. ',"servo_mode":"' .. tostring(sight_mode) .. '"'
@@ -889,8 +909,7 @@ local function push_sight_servo_state(t)
         .. ',"stall_count":' .. tostring(sight_stall_count)
         .. ',"field_target_azimuth_deg":' .. fmt_num_or_null(sight_field_target_body_az_deg)
         .. ',"field_target_elevation_deg":' .. fmt_num_or_null(sight_field_target_body_el_deg)
-        .. ',"mark_clipped":' .. tostring(sight_mark_clipped)
-        .. ',"launch_permission_lit_s":' .. fmt_num_or_null(lamp_lit_s) .. '}\n')
+        .. ',"mark_clipped":' .. tostring(sight_mark_clipped) .. '}\n')
     if not ok then
         debug_log("sight-servo send failed: " .. tostring(err))
         client:close()
@@ -943,6 +962,7 @@ local function on_stop()
     sight_was_observ_on = false
     launch_permission_since = nil
     launch_permission_sample_t = nil
+    launch_authorized_sent = false
 end
 
 M.handle_sight_target_command = handle_sight_target_command

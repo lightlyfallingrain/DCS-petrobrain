@@ -271,7 +271,7 @@ from belief.ptt_hold import PttHoldGate
 from belief.sight_effector import (
     REQUIRED_POLLED_ARGS,
     GuidanceUnitState,
-    launch_authorized_edge,
+    launch_authorized_fires,
     write_sight_target,
 )
 from belief.sight_effector import refresh_readback as refresh_cockpit_switch_readback
@@ -7547,17 +7547,19 @@ def _run_crew_text_poll_loop(
                             runner.guidance_unit_state,
                             readback_args,
                         )
-                        if runner.equipped(EQUIPMENT_9K113):
-                            try:
-                                launch_servo_sample = (
-                                    aircraft_client.get_sight_servo_latest()
-                                )
-                            except AircraftLayerError:
-                                launch_servo_sample = None
+                        # The collector's pushed "LAUNCH PERMITTED lit for
+                        # its hold" (its arrival woke this poll). Drained on
+                        # every aircraft so none is left over for another.
+                        launch_events = (
+                            crew_console.audio_events.drain_launch_authorized()
+                            if crew_console.audio_events is not None
+                            else []
+                        )
+                        if launch_events and runner.equipped(EQUIPMENT_9K113):
                             runner.guidance_unit_state, launch_authorized = (
-                                launch_authorized_edge(
+                                launch_authorized_fires(
                                     runner.guidance_unit_state,
-                                    launch_servo_sample,
+                                    launch_events,
                                     runner.last_t_sim,
                                 )
                             )
