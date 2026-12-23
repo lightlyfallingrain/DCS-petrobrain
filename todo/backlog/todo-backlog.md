@@ -17,7 +17,6 @@
 - [[X-B39]] — A mechanical check for the leaf-tested / wiring-untested defect
 - [[X-B43]] — One shared non-finite guard at every number parsed from JSON or Lua
 - [[X-B44]] — Test fakes must keep up with the real client's methods
-- [[X-B46]] — Anthropic's safety filter stops ordinary work on this project
 - [[X-B47]] — Remove historical prose from source comments
 
 ## Deferred
@@ -31,4 +30,4 @@
 ## Closed IDs
 
 [[X-B4]], [[X-B31]], [[X-B5]], [[X-B7]], [[X-B8]], [[X-B9]], [[X-B11]], [[X-B12]], [[X-B13]], [[X-B14]], [[X-B15]], [[X-B18]]
-[[X-B21]], [[X-B22]], [[X-B23]], [[X-B24]], [[X-B26]], [[X-B28]], [[X-B29]], [[X-B30]], [[X-B34]], [[X-B40]], [[X-B41]], [[X-B45]], [[X-B17]]
+[[X-B21]], [[X-B22]], [[X-B23]], [[X-B24]], [[X-B26]], [[X-B28]], [[X-B29]], [[X-B30]], [[X-B34]], [[X-B40]], [[X-B41]], [[X-B45]], [[X-B17]], [[X-B46]]

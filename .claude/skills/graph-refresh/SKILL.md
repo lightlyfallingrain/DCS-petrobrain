@@ -158,7 +158,7 @@ Every step runs from the repo root with `PY=$(cat graphify-out/.graphify_python)
    partial read — leave its files uncached so the next run retries them. **A chunk the model's
    safety filter stops is not retried and not narrowed by re-sending** (user, X-B45: *"let's not
    provoke the flags"*): append all its files to `.claude/scripts/graph-local-extract.txt` under a
-   dated comment with the request id, add the request id to `todo/backlog/X-B46.md`'s table, and
+   dated comment with the request id, and
    the night job extracts them locally. Then merge the chunks with the cached entries exactly as `/graphify` Step B3
    does (`check_semantic_cache(..., root='.', prompt_file=SPEC)` for the cached half, and save the
    new chunks to the cache with the same `prompt_file`).
