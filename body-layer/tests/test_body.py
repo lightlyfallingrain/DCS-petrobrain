@@ -9779,6 +9779,35 @@ def test_a_pushed_launch_authorized_event_fires_the_trigger_once(
     assert inbox.drain_launch_authorized() == []
 
 
+def test_a_pushed_launch_authorized_event_without_the_9k113_is_drained_unfired(
+    tmp_path: Path,
+) -> None:
+    aircraft_client, runner, console, stop_event, poll_thread = (
+        _start_effector_poll_loop(
+            tmp_path,
+            _effector_config_with_launch_authorized_sequence(),
+            aircraft_type="UH-1H",
+        )
+    )
+    inbox = AudioEventInbox()
+    console.audio_events = inbox
+    try:
+        assert runner.last_t_sim is not None
+        t = runner.last_t_sim
+        inbox.put_launch_authorized(LaunchAuthorizedEvent(t=t, lit_since=t - 1.0))
+        assert _wait_for(lambda: not inbox.wake.is_set())
+        time.sleep(0.1)
+    finally:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert not poll_thread.is_alive()
+    assert runner.aircraft_config is not None
+    assert runner.aircraft_config.type_name == "UH-1H"
+    assert runner.guidance_unit_state.launch_authorized_lit_since is None
+    assert inbox.drain_launch_authorized() == []
+    assert aircraft_client.cockpit_switch_writes == []
+
+
 def test_an_unpark_into_m1_fires_controls_to_petrovich(tmp_path: Path) -> None:
     """The unpark mode 2 -> mode 1 take fires the same trigger as a
     voice take -- "whichever path got him there"."""

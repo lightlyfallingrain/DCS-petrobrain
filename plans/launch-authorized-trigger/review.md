@@ -1,28 +1,23 @@
 # Review (self-review)
 
 - Role: Reviewer, self-review (non-agentic workflow; not an independent review)
-- Assessed revision: U2 rework (aircraft layer detects and pushes) on `6e65f409`, committed together with this file
-- Verdict: **PASS (self-review)**. Independent review/DoD not done.
+- Assessed revision: `1ec839f6` plus the pass-3 test fix, committed together with this file
+- Verdict: **PASS (self-review)**. Independent review not done.
 
-## Pass 1 findings
+## Pass 1–2
 
-| ID | Outcome |
-|---|---|
-| F1 skew window on the servo sample | Obsolete: body no longer reads the servo line. |
-| F2 1–2 s lit intervals missed at 1 Hz | Resolved by U2: Lua checks every frame, so every interval ≥ 1 s sends one event. |
-| F3 comment placement in `sight.lua` | Fixed: the lamp block now sits above `sight_servo_tick`'s comment. |
-| F4 mypy errors in the new tests | Obsolete: the tests were rewritten; mypy reports no errors in touched files. |
+Pass 1 findings F1–F4 resolved or made obsolete by the U2 rework (git history, `6e65f409`, `1ec839f6`).
 
-## Pass 2 notes (no blocking finding)
+## Pass 3 findings
 
-- A lost POST loses that interval's trigger (plan: no fallback). Collector logs once per outage.
-- `_LAUNCH_EVENT_MAX_SKEW_S` (5 s) is a validity guard, not tuning, so it is a plain `Final`.
-- `AudioEventInbox`/`audio_events_api.py` now also carry cockpit events; names kept, docstrings updated.
-- Security: one new LAN route on the existing listener, the same body-size cap, strict validation (exact keys, finite numbers, `lit_since <= t`). LAN peers are out of the threat model.
-- Deploy needs the new Export.lua, a collector restart with `BODY_LAYER_IP` in the Windows `petrobrain.env`, and a body-layer restart.
+| ID | Finding | Outcome |
+|---|---|---|
+| F5 | Plan's verification lists a body non-9K113 case; no test covered the `runner.equipped(EQUIPMENT_9K113)` gate. | Fixed: `test_a_pushed_launch_authorized_event_without_the_9k113_is_drained_unfired` (UH-1H: event drained, no state change, no write). Fails with the gate removed. |
+| N1 | `PlaybackEventSender.__init__` default `timeout_s=1.0` repeats `json_event_sender._POST_TIMEOUT_S`. | Nit, not changed. |
 
-## Checks run on the committed revision's tree
+## Checked, no finding
 
-- `luac5.1 -p` Export.lua + Petrobrain/*.lua: OK
-- aircraft-layer pytest: 2201 passed, 12 xfailed. ruff check/format clean. mypy: no errors in touched files.
-- body-layer pytest: 4927 passed, 4 xfailed. ruff check/format clean (after an import-order fix in a test). mypy: no errors in touched files.
+- Lua port matches `feature/codex-auto-launch` `sample_launch_permission`; send flag reset only on a new interval; failed send retried next frame; called only when `has_9k113`; `client` is the shared global, same send/close pattern as `push_sight_servo_state`.
+- Collector: strict line validation, dropped quietly without `--body-events-url`; `JsonEventSender` is the former `PlaybackEventSender` body unchanged.
+- Body: route-separated strict parsing, wake, drain on every aircraft, 9K113 gate, `lit_since` dedup, 5 s skew guard; `guidance_unit_state` resets per mission. `triggers.md` matches its generator.
+- Security: one LAN route on the existing listener, same body cap, exact-key finite validation.
