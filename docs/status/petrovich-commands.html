@@ -40,7 +40,7 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>experiment/codex</code>, updated 2026-12-22. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
+  <p>Every deterministic voice command on <code>experiment/codex</code>, updated 2026-12-23. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
   <p><b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”. Watch, follow, target, group, step and engage are no longer matched loosely: half-heard, the brain picks the command and his readback says which (up to 1.5 s; with the brain off, “Say again”).</p>
   <p>A half-heard command still needs its first word to sound right: “candle task” cancels the task, “be careful” does nothing. Every command's wording now comes from the rule files: reword a command in <code>body-layer/config/rules/</code>, restart, and he hears and matches the new wording; the old one stops working.</p>
 </header>
@@ -85,7 +85,7 @@ flowchart LR
 <div class="grid2">
 <section>
   <h2><span class="n">3</span> Search</h2>
-  <p class="note">Points Petrovich's search; every optic works the commanded area — eyes, binoculars, and the 9K113 when OBSERV is on, its gyros have aligned and it can reach (otherwise it is not used). Clock and bearing are relative to the nose and to north respectively. “Look” is no longer a scan word — see card 7.</p>
+  <p class="note">Points Petrovich's search; every optic works the commanded area — eyes, binoculars, and the 9K113 when OBSERV is on, its gyros have aligned and it can reach (otherwise it is not used). Clock and bearing are relative to the nose and to north respectively. “Look” is no longer a scan word — see card 7. <span class="badge">new</span> <b>Line scans</b>: between two waypoints or marks, from here to one, or along the route leg into a waypoint; contacts in the corridor are reported as found.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   SB(["scan boresight"]) --> HUD["Search the HUD field as the nose moves"]
@@ -100,6 +100,16 @@ flowchart LR
   PSn --> PSa["“Scanning waypoint 2.”<br/>eyes on the ground there, binoculars sweep around it<br/>“Unable, waypoint 2 height not known yet.”"]
   PSn --> PSm["OBSERV off: “Scanning mark 3. Recommend observ on.”<br/>OBSERV on: the 9K113 sweeps it too, once the gyros align, where it can reach"]
   PSd --> PSa
+  LB(["scan between"]) --> LBa["waypoint · mark  N"] --> LBand(["and"]) --> LBb["waypoint · mark  M ⟵ new"]
+  LH(["scan from here to"]) --> LHb["waypoint · mark  N<br/>our end moves with us ⟵ new"]
+  LR(["scan along the route to · scan route to"]) --> LRn["waypoint N<br/>the leg from waypoint N−1 ⟵ new"]
+  LBb -.-> LW(["width"]) --> LWd["distance, full width<br/>default 4 km"]
+  LHb -.-> LW
+  LRn -.-> LW
+  LBb --> LA["“Scanning between waypoint 2 and mark 3.”<br/>eyes on the middle, binoculars and 9K113 sweep the corridor<br/>“Unable, no mark 3.” · “Unable, width out of range.”"]
+  LHb --> LA
+  LRn --> LA
+  LWd --> LA
   </pre></div>
 </section>
 
@@ -243,12 +253,12 @@ flowchart LR
 
 <section>
   <h2><span class="n">10</span> Hover</h2>
-  <p class="note">From a hover, under 25 km/h ground speed. One bare word. “Hold” stops any move and keeps the spot. <span class="badge">new</span> <b>He flies</b> (“you have controls”): a direction slides at 10 km/h relative to the nose, keeping heading and height; up · down move at 2 m/s over the spot; each goes on until “hold”, except a move down said above 15 m, which stops itself there: “Holding, 15 meters.”, or just “15 meters.” while a slide goes on. Say “down” again near the stop to go on below it, to the ground if you wish. An altitude goal, or a speed above 25 km/h, ends up · down; any speed ends a slide. With no pedal left to climb: “Unable, no right pedal.” Not in a hover: “Unable, not in hover.” <b>ED's AI pilot</b> (Request Aircraft Control): he switches the wheel into translate mode himself; sliding pauses card 9 goals, “hold” resumes them, a new goal ends the slide. Not in a hover: “Unable, not ready”.</p>
+  <p class="note">From a hover, under 25 km/h ground speed. One bare word. “Hold” stops any move and keeps the spot. <b>He flies</b> (“you have controls”): a direction slides at 10 km/h relative to the nose, keeping heading and height; up · down move at 2 m/s over the spot; each goes on until “hold”, except a move down said above 15 m, which stops itself there: “Holding, 15 meters.”, or just “15 meters.” while a slide goes on. Say “down” again near the stop to go on below it, to the ground if you wish. An altitude goal, or a speed above 25 km/h, ends up · down; any speed ends a slide. With no pedal left to climb: “Unable, no right pedal.” Not in a hover: “Unable, not in hover.” <b>ED's AI pilot</b> (Request Aircraft Control): he switches the wheel into translate mode himself; sliding pauses card 9 goals, “hold” resumes them, a new goal ends the slide. Not in a hover: “Unable, not ready”.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   HV["in a hover<br/>under 25 km/h"] -.->|"needed first"| D
   D(["left · right · forward · back"]) --> Da["slides until hold<br/>he flies: 10 km/h, nose and height kept"]
-  UD(["up · down"]) --> UDa["AI pilot: one 2 m step<br/>he flies: 2 m/s until hold;<br/>down from above 15 m stops at 15 m;<br/>“down” again goes below ⟵ new"]
+  UD(["up · down"]) --> UDa["AI pilot: one 2 m step<br/>he flies: 2 m/s until hold;<br/>down from above 15 m stops at 15 m;<br/>“down” again goes below"]
   H(["hold"]) --> Ha["stops any move, keeps the spot"]
   D ==> P["AI pilot: pauses card 9 goals"]
   H ==> R["AI pilot: paused goals resume"]
@@ -256,7 +266,7 @@ flowchart LR
 </section>
 </div>
 
-<footer>Source: every command is a rule in <code>body-layer/config/rules/</code> — flying in <code>flight.lua</code>, briefing and fence calls in <code>briefing.lua</code> and <code>fence.lua</code>, marks in <code>marks.lua</code>, crew talk, OBSERV, weapons and launch in <code>crew.lua</code>, scans and look in <code>scans.lua</code>, reports in <code>reports.lua</code>, watch, follow and the attack run in <code>targeting.lua</code>, cancel in <code>tasks.lua</code>. <code>audio-adapter/src/vocabulary.py</code> keeps only the wake word, say again, never mind and the slot word lists. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
+<footer>Source: every command is a rule in <code>body-layer/config/rules/</code> — flying in <code>flight.lua</code>, briefing and fence calls in <code>briefing.lua</code> and <code>fence.lua</code>, marks in <code>marks.lua</code>, crew talk, OBSERV, weapons and launch in <code>crew.lua</code>, scans and look in <code>scans.lua</code>, waypoint and line scans in <code>waypoints.lua</code>, reports in <code>reports.lua</code>, watch, follow and the attack run in <code>targeting.lua</code>, cancel in <code>tasks.lua</code>. <code>audio-adapter/src/vocabulary.py</code> keeps only the wake word, say again, never mind and the slot word lists. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
 <script type="application/json" id="command-map-manifest">
 {
  "vocabulary_sha256": "76826d67dfbfbf63b77fc080484d18865e9f5f253d260dba568aa683296fd59b",
@@ -297,6 +307,9 @@ flowchart LR
   "rule:fly_to_waypoint": 9,
   "rule:scan_mark": 3,
   "rule:scan_waypoint": 3,
+  "rule:scan_between": 3,
+  "rule:scan_from_here": 3,
+  "rule:scan_route_waypoint": 3,
   "rule:greeting": 8,
   "rule:observ_off": 7,
   "rule:observ_on": 7,
@@ -331,7 +344,7 @@ flowchart LR
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "96639c30c93616b343a584d7982244e00da4081aa735bab38191c45785f35831"
+ "rules_sha256": "1a868256b8f809284e8f07caa9b56fcff686ba4baa40ba9b8114d1a51855817c"
 }
 </script>
 </div>
