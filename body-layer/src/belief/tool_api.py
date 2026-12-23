@@ -856,6 +856,8 @@ def _get_tasks_adapter(ctx: ToolContext, args: Mapping[str, object]) -> ToolObse
     handles: list[str] = []
     for task in shown:
         words = _TASK_WORDS.get(task.kind, task.kind)
+        if task.line_start is not None or task.line_from_ownship:
+            words = "scanning a line"
         if task.contact_id is not None:
             result = tools.describe_contact(
                 ctx.store, task.contact_id, ctx.now_sim, ctx.enrichment

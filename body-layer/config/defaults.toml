@@ -176,12 +176,6 @@ BORESIGHT_EL_UP_DEG = 4.6
 # source: belief/boresight.py:BORESIGHT_TARGET_SCAN_TIMEOUT_S
 BORESIGHT_TARGET_SCAN_TIMEOUT_S = 15.0
 
-[belief.brain_queries]
-# How far either side of the straight line from ownship to the named point a contact or briefed area still counts as "between us and it".
-# status: agreed-guess | range: 250.0 .. 10000.0
-# source: belief/brain_queries.py:BRAIN_BETWEEN_CORRIDOR_HALF_WIDTH_M
-BRAIN_BETWEEN_CORRIDOR_HALF_WIDTH_M = 2000.0
-
 [belief.briefing]
 # How long body-layer waits, from the moment a mission key enters `"lookup"` or `"running"`, for the MI service to answer at all, before giving up and speaking "Unable briefing." (cold starts only).
 # status: judgement | range: 5.0 .. 300.0
@@ -581,6 +575,12 @@ TERRAIN_STEP_M = 200.0
 # status: agreed-guess | range: 500.0 .. 50000.0
 # source: belief/tool_api.py:RECALL_MEMORY_NEAR_RADIUS_M
 RECALL_MEMORY_NEAR_RADIUS_M = 5000.0
+
+[belief.tools]
+# How far either side of a line still counts as on it: the corridor a line scan sweeps and a brain "between" answer lists (plan `brain-tool-calls` D13, D11).
+# status: agreed-guess | range: 250.0 .. 10000.0
+# source: belief/tools.py:BETWEEN_CORRIDOR_HALF_WIDTH_M
+BETWEEN_CORRIDOR_HALF_WIDTH_M = 2000.0
 
 [belief.voice_clarify]
 # How closely a word in the pilot's reply must match one of the offered words ("scan" / "report") to pick it -- lower accepts a mis-heard reply more readily, but risks picking from an unrelated word.

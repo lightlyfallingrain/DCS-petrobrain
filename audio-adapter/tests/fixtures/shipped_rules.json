@@ -377,6 +377,13 @@
   "category": "always"
  },
  {
+  "id": "scan_between",
+  "patterns": [
+   "scan between <from_kind:waypoint|mark> <from_index:quantity> and <to_kind:waypoint|mark> <to_index:quantity> [width <width:distance>]"
+  ],
+  "category": "always"
+ },
+ {
   "id": "scan_boresight",
   "patterns": [
    "scan boresight"
@@ -447,6 +454,13 @@
   "category": "always"
  },
  {
+  "id": "scan_from_here",
+  "patterns": [
+   "scan from here to <to_kind:waypoint|mark> <to_index:quantity> [width <width:distance>]"
+  ],
+  "category": "always"
+ },
+ {
   "id": "scan_full",
   "patterns": [
    "scan full",
@@ -473,6 +487,14 @@
   "id": "scan_right",
   "patterns": [
    "scan right"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "scan_route_waypoint",
+  "patterns": [
+   "scan along the route to waypoint <index:quantity> [width <width:distance>]",
+   "scan route to waypoint <index:quantity> [width <width:distance>]"
   ],
   "category": "always"
  },

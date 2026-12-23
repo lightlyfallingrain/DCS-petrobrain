@@ -14,7 +14,7 @@ tool result, and every position is rendered by code at speech time.
 
 - Stage 1: brain commands are Lua rules (rule id + typed parameters). Basic-function fixes (E18).
 - Stage 2: free-text answers (`say`) with code-rendered refs; new query tools (route, threats, briefed areas, between).
-- Stage 3: complex commands built from Stage 1 + 2 (route-leg scan). No new action.
+- Stage 3: line scans between waypoints, marks and ownship (D13, U9).
 
 **Not in scope:** weapons, sight, flight, handover through the brain (U2, A8). Brain initiative (A10).
 BL-B174 matching logic stays separate. Old Stage 4 (landmark on `report`) and Stage 6
@@ -47,29 +47,26 @@ flowchart LR
   pattern, as a hint only). A rule added or reworded in Lua reaches the brain without code changes.
 - **D3 Eligibility.** A rule is offered only if it is category `always` and not in
   `BRAIN_FIXED_ONLY_RULE_IDS`: `engage`, `disengage`, `weapons_armed`, `weapons_safe`, `observ_on`,
-  `observ_off`, `point`, `launch`, `fence_in`, `fence_out` (U2 + `launch`; fence calls are the pilot's own
-  and will carry weapons readiness). Flight and handover categories are excluded by category. A test fails
+  `observ_off`, `point`, `launch`, `fence_in`, `fence_out` (U2; fence calls are the pilot's own). Flight and handover categories are excluded by category. A test fails
   when an id in the list is missing from the shipped rules. Asking for an excluded action gives
   "Unable, fixed command only."
 - **D4 Parameter schema is body-owned and keyed by slot field.** The fields are the ones the Lua handlers
-  read (`s.clock`, `s.relative`, `s.index`, …). Each field has a value type taken from body's own action
-  enums and bounds: forward clock hour, compass word, `left|right|ahead`, band word, integer index, metres,
-  degrees 0–359, short descriptor text. A rule's params come from its patterns' declared slot types, with
+  read (`s.clock`, `s.relative`, `s.index`, …). Each field's type comes from body's own action
+  enums and bounds. A rule's params come from its patterns' declared slot types, with
   filter types expanded to their fields. `referent` is never a model param: a `target` ref plants a
   `[[BL-B102]]` mention and sets it. A slot type without a schema means the rule is not offered, and the
   load is logged loudly. A test covers every slot type in the shipped rules.
 - **D5 Validation on both sides.** brain-layer checks a command final against the catalogue it was sent.
   An error goes back to the model as an observation (one retry, inside `BRAIN_MAX_TOOL_ROUNDS`). Body
   re-validates against the rule set in force: id eligible, params known and in range, target offered.
-  Anything else degrades to "Unable, no answer." The Lua handler's own checks (for example the waypoint
-  range) still apply.
+  Anything else degrades to "Unable, no answer." Lua handler checks still apply.
 - **D6 Crew words to the model and the pilot.** Tool summaries use callout words (classification label,
   integer clock, whole or half km, "seen earlier"), with no `OP_*` codes and no seconds. "Which one" names
   each option by position and type (explore 2026-11-16, answer 2).
 - **D7 Shared Qwen residency (U6–U7).** One configurable context length (default 8,192 tokens) and
   keep-alive for native chat, speech picks and warm-up. Mission Interpreter (MI) needs Inkling at mission
   start, so warm Qwen only after **both** take-off and MI briefing work, whichever comes second; an air
-  start warms at once (U8). No startup preload. Warm once with a representative native-tool prompt; discard its reply, dispatch nothing.
+  start warms at once (U8). No startup preload; one representative warm-up prompt, reply discarded.
 
 ### Stage 2 — free-text answers
 
@@ -85,11 +82,8 @@ flowchart LR
   degrades to the template rendering of that list (Finding 6: omission).
 - **D10 Danger order by code** (Q7): the threat-levels table (`docs/concept/threat-levels.md`), by type and
   range. Seen-earlier contacts stay in the list (Finding 5).
-- **D11 Comprehensive read-only query set** (user, 2026-12-22: *"For stage 2 and 3 a comprehensive query tool
-  set from body/belief is important. Brain layer must independently query for information that it needs to
-  answer/action."*). Stage 2 opens with an inventory of what body knows: belief contacts, IFF, mission memory,
-  marks, route and waypoints, briefing and area picture, own state, tasks, and world places and terrain.
-  Every item the pilot could ask about gets a `BrainTool` (`BrainTool.invoke`, body-bound context), and the brain
+- **D11 Comprehensive read-only query set** (user, 2026-12-22: the brain must independently query what it
+  needs to answer or act). Every item the pilot could ask about gets a `BrainTool` (`BrainTool.invoke`, body-bound context), and the brain
   chooses what to query. Minimum: `get_route`, `get_threats` (seen now, seen earlier, known enemy areas),
   `get_briefed_areas`, `get_between(target)`; target is a named place, mark or waypoint, else the selected
   target, else ask (Q4). Briefed = brief page area picture only (BL-B12); the threat line has no position.
@@ -98,11 +92,15 @@ flowchart LR
 - **D12 Interruption** (Q5): the `say` answer is a deferred positional reply. If an urgent callout cuts in,
   the unspoken remainder is spoken when the channel is free, re-rendered then (E16).
 
-### Stage 3 — complex commands
+### Stage 3 — line scans
 
-- **D13 Route-leg scan** ("scan along the route to waypoint 3"): the model reads the waypoint's clock or
-  bearing from `get_route` and fires `scan_clock_*` or `scan_bearing_deg`. Contacts are reported as found,
-  the same as a phrasebook scan (Q9). No new action.
+- **D13 Line scan** (U9). Phrasebook rules, offered to the brain as one `cmd_` each: the model does not
+  chain a lookup into a command (bench: 0 of 6).
+  - "scan between waypoint|mark N and waypoint|mark M"; "scan from here to waypoint|mark N" (ownship end
+    moves); "scan [along the] route to waypoint N" (leg N−1 → N). Optional "width <distance>".
+  - Corridor ±`BETWEEN_CORRIDOR_HALF_WIDTH_M` (2 km), shared with `get_between`.
+  - A `scan_point` task holding a line: eye on its midpoint; binoculars and 9K113 sweep the
+    ownship-relative box around the corridor, rebuilt each poll. Contacts reported as found (Q9).
 
 ## Affected modules
 
@@ -146,3 +144,5 @@ garbles by BL-B174.
 - **U6 Answered 2026-12-22.** Share Qwen context and residency across speech and brain (D7).
 - **U7 Answered 2026-12-22.** Gate representative warm-up on take-off and MI completion (D7).
 - **U8 Answered 2026-12-22.** *"air start - warm model right away"* (MI only reads the route then).
+- **U9 Answered 2026-12-23.** Scan between any two points; route leg N−1 → N; moving ownship end;
+  2 km default, spoken width optional.

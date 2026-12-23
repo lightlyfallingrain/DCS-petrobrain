@@ -10295,6 +10295,100 @@ def test_scan_point_task_rejects_a_non_positive_radius() -> None:
             )
 
 
+# -- line scan (plan brain-tool-calls D13): a scan_point task holding a line.
+
+
+def _line_ownship(x: float = 0.0) -> OwnshipState:
+    return OwnshipState(
+        t_sim=1.0, x=x, z=0.0, alt_m=500.0, heading_true_deg=0.0, alt_agl_m=500.0
+    )
+
+
+def test_active_gaze_line_scan_eyes_on_midpoint_box_spans_both_ends() -> None:
+    from belief.tools import scan_line_task
+
+    tasks = TaskStore()
+    scan_line_task(
+        tasks,
+        GeoPosition(x=4000.0, z=-2000.0, alt_m=0.0),
+        GeoPosition(x=4000.0, z=2000.0, alt_m=0.0),
+        half_width_m=500.0,
+        now_sim=0.0,
+    )
+
+    plan = _active_gaze(tasks, 0.0, ownship=_line_ownship())
+
+    assert plan.fixed_look is not None
+    assert plan.fixed_look.center_azimuth_deg == pytest.approx(0.0, abs=1e-9)
+    assert plan.fixed_look.center_elevation_deg == pytest.approx(
+        -math.degrees(math.atan2(500.0, 4000.0))
+    )
+    box = plan.search_box
+    assert box is not None
+    end_range = math.hypot(4000.0, 2000.0)
+    assert box.center_azimuth_deg == pytest.approx(0.0, abs=1e-9)
+    assert box.half_width_deg == pytest.approx(
+        math.degrees(math.atan2(2000.0, 4000.0))
+        + math.degrees(math.atan2(500.0, end_range))
+    )
+    assert (box.near_m, box.far_m) == pytest.approx((3500.0, end_range + 500.0))
+    assert box.height_m == pytest.approx(500.0)
+
+
+def test_active_gaze_line_scan_from_here_moves_with_ownship() -> None:
+    from belief.tools import scan_line_task
+
+    tasks = TaskStore()
+    task = scan_line_task(
+        tasks, None, GeoPosition(x=4000.0, z=0.0, alt_m=0.0), 1000.0, now_sim=0.0
+    )
+    assert task.line_from_ownship and task.line_start is None
+
+    for x in (0.0, 2000.0):
+        plan = _active_gaze(tasks, 0.0, ownship=_line_ownship(x))
+        remaining = 4000.0 - x
+        assert plan.fixed_look is not None
+        # Eyes on the midpoint of what is left, at ground level.
+        assert plan.fixed_look.center_elevation_deg == pytest.approx(
+            -math.degrees(math.atan2(500.0, remaining / 2.0))
+        )
+        box = plan.search_box
+        assert box is not None
+        # The ownship end adds no azimuth: the wedge toward the point.
+        assert box.half_width_deg == pytest.approx(
+            math.degrees(math.atan2(1000.0, remaining))
+        )
+        assert (box.near_m, box.far_m) == pytest.approx((0.0, remaining + 1000.0))
+
+
+def test_scan_line_box_around_ownship_is_the_whole_circle() -> None:
+    from perception.gaze import scan_line_box
+
+    box = scan_line_box(
+        GeoPosition(x=0.0, z=0.0, alt_m=500.0),
+        GeoPosition(x=-100.0, z=0.0, alt_m=0.0),
+        GeoPosition(x=100.0, z=0.0, alt_m=0.0),
+        half_width_m=500.0,
+        heading_true_deg=0.0,
+    )
+
+    assert box.half_width_deg == 180.0
+    assert box.near_m == 0.0
+
+
+def test_scan_line_task_rejects_a_bad_width_or_point() -> None:
+    from belief.tools import scan_line_task
+
+    good = GeoPosition(x=0.0, z=0.0, alt_m=0.0)
+    for bad in (0.0, -1.0, math.nan, math.inf):
+        with pytest.raises(ValueError):
+            scan_line_task(TaskStore(), None, good, bad, now_sim=0.0)
+    with pytest.raises(ValueError):
+        scan_line_task(
+            TaskStore(), GeoPosition(x=math.nan, z=0.0, alt_m=0.0), good, 500.0, 0.0
+        )
+
+
 def test_sight_point_sweep_ground_point_box_tracks_the_live_pose() -> None:
     """A `BoundedSightLook` with the ground-point option sweeps the box
     rebuilt from this poll's pose, not its request-time fixed fields

@@ -1,6 +1,6 @@
 """Measure native command tools (`ToolLoopDecider`, D1 incl. its D5
-correction round) and `FINAL say` answers after a lookup (D8, D9) with the
-shipped Lua catalogue and query tools."""
+correction round), `FINAL say` answers after a lookup (D8, D9) and line
+scans (D13) with the shipped Lua catalogue and query tools."""
 
 import json
 import os
@@ -67,6 +67,8 @@ def cases():
             else {}
         )
         yield dict(base, transcript=text, situational_header=header), [expected]
+    for text, expected in LINE_SCAN_CASES:
+        yield dict(base, transcript=text, situational_header={}), expected
     for text, tool, args, observation, expected in SAY_CASES:
         step = {"tool": tool, "args": args, "observation": observation}
         yield (
@@ -74,6 +76,43 @@ def cases():
             [expected],
         )
 
+
+#: D13: a line scan is one command, phrased the pilot's way.
+LINE_SCAN_CASES = [
+    (
+        "scan along the route to waypoint 3",
+        [command("scan_route_waypoint", index=3)],
+    ),
+    ("watch the leg to waypoint 2", [command("scan_route_waypoint", index=2)]),
+    (
+        "scan between waypoint 2 and mark 1",
+        [
+            command(
+                "scan_between",
+                from_kind="waypoint",
+                from_index=2,
+                to_kind="mark",
+                to_index=1,
+            )
+        ],
+    ),
+    (
+        "look along the line from mark 1 to waypoint 4",
+        [
+            command(
+                "scan_between",
+                from_kind="mark",
+                from_index=1,
+                to_kind="waypoint",
+                to_index=4,
+            )
+        ],
+    ),
+    (
+        "check the ground from here to mark 2",
+        [command("scan_from_here", to_kind="mark", to_index=2)],
+    ),
+]
 
 #: Round-1 answers: the lookup is done, its observation is in `steps`.
 SAY_CASES = [
@@ -166,4 +205,5 @@ if __name__ == "__main__":
         TOOL_LOOP_NUM_CTX,
         TOOL_LOOP_TIMEOUT_S,
         TOOL_LOOP_TIMEOUT_S,
+        models=("qwen3:4b-instruct-2507-q4_K_M",),
     )

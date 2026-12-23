@@ -10,11 +10,11 @@ the spelling alphabet, clock words. Words the dictionary lacks are listed on
 the `# absent:` line and are said by `phonetics`' letter rules. A test fails
 when an expected word is in neither, so a new rule word means a re-cut.
 
-Get the dictionary (BSD licence) once, outside the repo:
-https://github.com/cmusphinx/cmudict (`cmudict.dict`). Then, from
+Get the dictionary (BSD licence) once into `audio-adapter/data/cmudict.dict`
+(gitignored): https://github.com/cmusphinx/cmudict. Then, from
 `audio-adapter/`:
 
-    .venv/bin/python tools/cut_pronunciations.py --dict /path/to/cmudict.dict
+    .venv/bin/python tools/cut_pronunciations.py [--dict /path/to/cmudict.dict]
 """
 
 from __future__ import annotations
@@ -44,7 +44,11 @@ HEADER = (
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--dict", required=True, help="cmudict.dict")
+    parser.add_argument(
+        "--dict",
+        default=str(Path(__file__).resolve().parent.parent / "data" / "cmudict.dict"),
+        help="cmudict.dict",
+    )
     parser.add_argument("--rules-json", default=str(SHIPPED_RULES_FIXTURE))
     parser.add_argument("--out", default=str(PRONUNCIATIONS_PATH))
     args = parser.parse_args()

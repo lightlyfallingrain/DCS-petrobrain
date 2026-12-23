@@ -101,3 +101,55 @@ def test_point_sight_refuses_while_observ_is_off(tmp_path: Path) -> None:
     assert error is False
     assert lines == ["Unable, guidance unit not ready."]
     assert console.point_request_transition is None
+
+
+def test_point_scan_line_registers_a_line_task(tmp_path: Path) -> None:
+    console = _console()
+    ctx = ActionContext(console=console, now_sim=lambda: 3.0)
+
+    lines, error = _run(
+        tmp_path,
+        'point.scan_line(0, 0, 10, 4000, 2000, 20, 750)\nsay("scanning.")',
+        ctx,
+    )
+
+    assert error is False
+    assert lines == ["scanning."]
+    assert console.tasks is not None
+    (task,) = console.tasks.tasks
+    assert task.kind == "scan_point"
+    assert task.line_start == GeoPosition(x=0.0, z=0.0, alt_m=10.0)
+    assert task.point == GeoPosition(x=4000.0, z=2000.0, alt_m=20.0)
+    assert task.radius_m == 750.0
+    assert task.line_from_ownship is False
+
+
+def test_point_scan_from_here_defaults_the_corridor(tmp_path: Path) -> None:
+    from belief.tools import BETWEEN_CORRIDOR_HALF_WIDTH_M
+
+    console = _console()
+    ctx = ActionContext(console=console, now_sim=lambda: 3.0)
+
+    _, error = _run(tmp_path, "point.scan_from_here(4000, 0, 0)", ctx)
+
+    assert error is False
+    assert console.tasks is not None
+    (task,) = console.tasks.tasks
+    assert task.line_from_ownship is True
+    assert task.line_start is None
+    assert task.radius_m == BETWEEN_CORRIDOR_HALF_WIDTH_M
+
+
+def test_point_scan_line_on_the_ground_is_unable(tmp_path: Path) -> None:
+    console = _console()
+    console.on_ground = True
+    ctx = ActionContext(console=console, now_sim=lambda: 3.0)
+
+    lines, error = _run(
+        tmp_path, 'point.scan_line(0, 0, 0, 10, 10, 0)\nsay("no.")', ctx
+    )
+
+    assert error is False
+    assert lines == ["Unable, on the ground."]
+    assert console.tasks is not None
+    assert console.tasks.tasks == []

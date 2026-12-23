@@ -331,9 +331,11 @@ from perception.gaze import (
     SIGHT_SECTOR_WEDGE_DEG,
     Gaze,
     ScanPlan,
+    SearchBox,
     _gaze_for_clock_hour,
     gaze_at,
     legs_within_wedge,
+    scan_line_box,
     scan_point_box,
     sector_azimuth_span_deg,
     sector_legs_for,
@@ -1850,9 +1852,23 @@ def _active_gaze(
             if task.point is None or ownship is None:
                 continue
             observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
+            # A line scan: eyes on the line's midpoint, optics sweep the
+            # corridor box. The ownship end is re-read every poll.
+            line_start = task.line_start
+            if task.line_from_ownship:
+                line_start = GeoPosition(
+                    x=ownship.x, z=ownship.z, alt_m=ownship.alt_m - ownship.alt_agl_m
+                )
+            look_point = task.point
+            if line_start is not None:
+                look_point = GeoPosition(
+                    x=(line_start.x + task.point.x) / 2.0,
+                    z=(line_start.z + task.point.z) / 2.0,
+                    alt_m=(line_start.alt_m + task.point.alt_m) / 2.0,
+                )
             direction = alignment_direction(
                 observer,
-                task.point,
+                look_point,
                 heading_true_deg=heading_true_deg,
                 pitch_deg=ownship.pitch_deg,
             )
@@ -1860,11 +1876,15 @@ def _active_gaze(
                 azimuth_deg=direction.azimuth_deg,
                 elevation_deg=direction.elevation_deg,
             )
-            box = (
-                scan_point_box(observer, task.point, task.radius_m, heading_true_deg)
-                if task.radius_m is not None
-                else None
-            )
+            box: SearchBox | None = None
+            if task.radius_m is not None and line_start is not None:
+                box = scan_line_box(
+                    observer, line_start, task.point, task.radius_m, heading_true_deg
+                )
+            elif task.radius_m is not None:
+                box = scan_point_box(
+                    observer, task.point, task.radius_m, heading_true_deg
+                )
             return replace(look, search_box=box)
         if task.kind != "scan_area" or task.area is None:
             continue

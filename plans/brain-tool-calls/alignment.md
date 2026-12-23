@@ -19,7 +19,7 @@ carried out through the same rule his voice runs.
 - E12 Each item says how he knows: seen, "seen earlier", or briefed, not seen.
 - E13 A side word only from IFF or the brief page; the model never infers a side.
 - E14 At most 4 items, most dangerous first by code, "and N more"; "nothing" when nothing.
-- E15 The route-leg scan uses the phrasebook scan, then reports as found.
+- E15 A line scan (two points, or a route leg) is a phrasebook scan, then reports as found.
 - E16 "Stand by", then the answer. Danger cuts in; the remainder is finished when free, re-rendered.
 - E17 Unknown → says so. Never invents a unit, place or number.
 - E18 Phrasebook questions asked through the brain give the phrasebook's content.

@@ -56,7 +56,16 @@ class Meter(OllamaClient):
             call["seconds"] = round(time.perf_counter() - start, 4)
 
 
-def run(description, cases, factory, score, ctx, budget, timeout):
+def run(
+    description,
+    cases,
+    factory,
+    score,
+    ctx,
+    budget,
+    timeout,
+    models=("qwen3:4b-instruct-2507-q4_K_M", "inkling-2-mini:latest"),
+):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument(
         "models", nargs="*", help="Installed Ollama names including tags, in run order"
@@ -84,7 +93,7 @@ def run(description, cases, factory, score, ctx, budget, timeout):
         or (not ctx and args.ctx)
     ):
         parser.error("Invalid runs, timeout or context")
-    names = args.models or ["qwen3:4b-instruct-2507-q4_K_M", "inkling-2-mini:latest"]
+    names = args.models or list(models)
     installed = {m["name"]: m["digest"] for m in api("tags")["models"]}
     if missing := set(names) - installed.keys():
         parser.error(

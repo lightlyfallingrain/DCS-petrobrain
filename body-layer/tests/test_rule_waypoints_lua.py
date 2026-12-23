@@ -35,6 +35,7 @@ class _Console(CrewConsole):
         super().__init__(store=ContactStore())
         self.output = io.StringIO()
         self.scans: list[tuple[GeoPosition, float]] = []
+        self.lines: list[tuple[GeoPosition | None, GeoPosition, float]] = []
         self.parked_flight_state = replace(ParkedFlightState(), parked_active=True)
         self.flight_authority_state = replace(self.flight_authority_state, fd_mode="m2")
 
@@ -44,14 +45,26 @@ class _Console(CrewConsole):
         self.scans.append((point, radius_m))
         return {"ok": True, "task_id": "T1"}
 
+    def scan_line(  # type: ignore[override]
+        self,
+        start: GeoPosition | None,
+        end: GeoPosition,
+        half_width_m: float,
+        now_sim: float,
+    ) -> dict[str, object]:
+        self.lines.append((start, end, half_width_m))
+        return {"ok": True, "task_id": "T2"}
 
-def _waypoint(altitude: float | None, *, index: int = 0) -> dict[str, object]:
+
+def _waypoint(
+    altitude: float | None, *, index: int = 0, x: float = 1000.4, z: float = -2000.6
+) -> dict[str, object]:
     return {
         "ok": True,
         "found": True,
         "index": index,
-        "x": 1000.4,
-        "z": -2000.6,
+        "x": x,
+        "z": z,
         "altitude": altitude,
         "label": None,
         "planned_altitude_m": 500,
@@ -79,6 +92,7 @@ def _waypoint_ops(
 
 def _mark_ops(
     from_waypoint_calls: list[tuple[int, int, int]],
+    marks: dict[int, dict[str, object]] | None = None,
 ) -> MarkActionOps:
     def unused(*_args: object) -> dict[str, object]:
         return {"ok": False, "reason": "NOT_READY"}
@@ -98,6 +112,7 @@ def _mark_ops(
         from_waypoint=from_waypoint,
         snail=unused,
         fly_to=unused,
+        get=lambda index: (marks or {}).get(index, {"ok": True, "found": False}),
     )
 
 
@@ -108,12 +123,13 @@ def _run(
     waypoints: dict[int, dict[str, object]] | None = None,
     fly_to_result: dict[str, object] | None = None,
     from_waypoint_calls: list[tuple[int, int, int]] | None = None,
+    marks: dict[int, dict[str, object]] | None = None,
 ) -> tuple[list[str], _Console]:
     console = _Console()
     ctx = ActionContext(
         console=console,
         mark_ops=_mark_ops(
-            from_waypoint_calls if from_waypoint_calls is not None else []
+            from_waypoint_calls if from_waypoint_calls is not None else [], marks
         ),
         waypoint_ops=_waypoint_ops(waypoints or {}, fly_to_result=fly_to_result),
         now_sim=lambda: 10.0,
@@ -220,3 +236,113 @@ def test_set_mark_from_missing_waypoint() -> None:
     )
     assert lines == ["unable, no waypoint 9."]
     assert calls == []
+
+
+def _mark(altitude: float | None, *, index: int) -> dict[str, object]:
+    return {
+        "ok": True,
+        "found": True,
+        "index": index,
+        "x": 5000.0,
+        "z": 6000.0,
+        "altitude": altitude,
+        "label": None,
+        "anchor": "ownship",
+    }
+
+
+def test_scan_between_waypoint_and_mark() -> None:
+    lines, console = _run(
+        "scan_between",
+        {"from_kind": "waypoint", "from_index": 2, "to_kind": "mark", "to_index": 3},
+        waypoints={2: _waypoint(100.4, index=2)},
+        marks={3: _mark(50.0, index=3)},
+    )
+    assert lines == ["scanning between waypoint 2 and mark 3."]
+    assert len(console.lines) == 1
+    start, end, half_width = console.lines[0]
+    assert start is not None
+    assert (start.x, start.z, start.alt_m) == (1000.0, -2001.0, 100.0)
+    assert (end.x, end.z, end.alt_m) == (5000.0, 6000.0, 50.0)
+    # No spoken width: the action's default corridor.
+    assert half_width == 2000.0
+
+
+def test_scan_between_spoken_width_is_full_width() -> None:
+    _, console = _run(
+        "scan_between",
+        {
+            "from_kind": "mark",
+            "from_index": 3,
+            "to_kind": "mark",
+            "to_index": 3,
+            "width": 1000,
+        },
+        marks={3: _mark(50.0, index=3)},
+    )
+    assert console.lines[0][2] == 500.0
+
+
+def test_scan_between_missing_end() -> None:
+    lines, console = _run(
+        "scan_between",
+        {"from_kind": "waypoint", "from_index": 2, "to_kind": "mark", "to_index": 4},
+        waypoints={2: _waypoint(100.0, index=2)},
+    )
+    assert lines == ["unable, no mark 4."]
+    assert console.lines == []
+
+
+def test_scan_between_end_height_unknown() -> None:
+    lines, console = _run(
+        "scan_between",
+        {"from_kind": "mark", "from_index": 3, "to_kind": "waypoint", "to_index": 2},
+        waypoints={2: _waypoint(100.0, index=2)},
+        marks={3: _mark(None, index=3)},
+    )
+    assert lines == ["unable, mark 3 height not known yet."]
+    assert console.lines == []
+
+
+@pytest.mark.parametrize("width", [1, 30000])
+def test_scan_line_width_out_of_range(width: int) -> None:
+    lines, console = _run(
+        "scan_from_here",
+        {"to_kind": "waypoint", "to_index": 2, "width": width},
+        waypoints={2: _waypoint(100.0, index=2)},
+    )
+    assert lines == ["unable, width out of range."]
+    assert console.lines == []
+
+
+def test_scan_from_here_starts_at_ownship() -> None:
+    lines, console = _run(
+        "scan_from_here",
+        {"to_kind": "waypoint", "to_index": 2},
+        waypoints={2: _waypoint(100.0, index=2)},
+    )
+    assert lines == ["scanning to waypoint 2."]
+    start, end, _ = console.lines[0]
+    assert start is None
+    assert (end.x, end.z) == (1000.0, -2001.0)
+
+
+def test_scan_route_waypoint_is_the_leg_into_it() -> None:
+    lines, console = _run(
+        "scan_route_waypoint",
+        {"index": 3},
+        waypoints={
+            2: _waypoint(100.0, index=2, x=0.0, z=0.0),
+            3: _waypoint(200.0, index=3, x=8000.0, z=0.0),
+        },
+    )
+    assert lines == ["scanning route to waypoint 3."]
+    start, end, _ = console.lines[0]
+    assert start is not None
+    assert (start.x, start.z, end.x, end.z) == (0.0, 0.0, 8000.0, 0.0)
+
+
+def test_scan_route_waypoint_zero_has_no_leg() -> None:
+    lines, console = _run("scan_route_waypoint", {"index": 0})
+    assert lines == ["unable, no leg to waypoint 0."]
+    assert console.lines == []

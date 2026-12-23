@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, cast
 
 from belief.flight_control import HOVER_DIRECTIONS, HoverDirection
+from belief.tools import BETWEEN_CORRIDOR_HALF_WIDTH_M
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
 from dcs_coords.mgrs import mgrs_to_wgs84, wgs84_to_mgrs
 from dcs_coords.snail import MAX_DEPTH as SNAIL_MAX_DEPTH
@@ -1266,6 +1267,61 @@ def _point_sight(ctx: ActionContext, args: dict[str, object]) -> dict[str, objec
     return ctx.console.look_at_point(point, radius_m, label=label or "point")
 
 
+def _point_scan_line(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`point.scan_line(x1, z1, alt1_m, x2, z2, alt2_m, half_width_m)` -- a
+    standing line scan between two ground points (`CrewConsole.scan_line`).
+    `half_width_m` omitted: `BETWEEN_CORRIDOR_HALF_WIDTH_M`."""
+    now = ctx.now_sim() if ctx.now_sim is not None else None
+    if now is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    start = GeoPosition(
+        x=float(_int_arg(args, "x1")),
+        z=float(_int_arg(args, "z1")),
+        alt_m=float(_int_arg(args, "alt1_m")),
+    )
+    end = GeoPosition(
+        x=float(_int_arg(args, "x2")),
+        z=float(_int_arg(args, "z2")),
+        alt_m=float(_int_arg(args, "alt2_m")),
+    )
+    return ctx.console.scan_line(start, end, _half_width_arg(args), now)
+
+
+def _point_scan_from_here(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    """`point.scan_from_here(x, z, alt_m, half_width_m)` -- a standing line
+    scan from ownship (re-read every poll) to a ground point."""
+    now = ctx.now_sim() if ctx.now_sim is not None else None
+    if now is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    end = GeoPosition(
+        x=float(_int_arg(args, "x")),
+        z=float(_int_arg(args, "z")),
+        alt_m=float(_int_arg(args, "alt_m")),
+    )
+    return ctx.console.scan_line(None, end, _half_width_arg(args), now)
+
+
+def _half_width_arg(args: dict[str, object]) -> float:
+    value = args["half_width_m"]
+    if value is None:
+        return BETWEEN_CORRIDOR_HALF_WIDTH_M
+    assert isinstance(value, int)
+    return float(value)
+
+
+def _line_end_params(suffix: str) -> tuple[ActionParam, ...]:
+    return (
+        ActionParam(name=f"x{suffix}", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+        ActionParam(name=f"z{suffix}", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+        ActionParam(name=f"alt{suffix}_m", lo=-500, hi=9_000),
+    )
+
+
+_HALF_WIDTH_PARAM = ActionParam(name="half_width_m", lo=1, hi=50_000, optional=True)
+
+
 _POINT_PARAMS: tuple[ActionParam, ...] = (
     # DCS x/z in metres -- generous for every theatre map (the "never
     # domain-tight" posture); alt_m is the point's altitude above sea
@@ -1287,6 +1343,16 @@ POINT_ACTIONS: tuple[Action, ...] = (
         name="sight",
         params=(*_POINT_PARAMS, ActionParam(name="label", kind="str", optional=True)),
         invoke=_point_sight,
+    ),
+    Action(
+        name="scan_line",
+        params=(*_line_end_params("1"), *_line_end_params("2"), _HALF_WIDTH_PARAM),
+        invoke=_point_scan_line,
+    ),
+    Action(
+        name="scan_from_here",
+        params=(*_POINT_PARAMS[:3], _HALF_WIDTH_PARAM),
+        invoke=_point_scan_from_here,
     ),
 )
 

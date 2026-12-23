@@ -253,6 +253,7 @@ from belief.tools import (
     describe_contact,
     get_contacts,
     scan_area,
+    scan_line_task,
     scan_point_task,
     set_attention,
     watch_contact_task,
@@ -7320,6 +7321,28 @@ class CrewConsole:
             return {"ok": False, "reason": "NOT_READY"}
         try:
             task = scan_point_task(self.tasks, point, radius_m, now_sim)
+        except ValueError:
+            return {"ok": False, "reason": None}
+        self.point_request_transition = "clear"
+        self.pending_point_request = None
+        return {"ok": True, "reason": None, "task_id": task.id}
+
+    def scan_line(
+        self,
+        start: GeoPosition | None,
+        end: GeoPosition,
+        half_width_m: float,
+        now_sim: float,
+    ) -> dict[str, object]:
+        """`point.scan_line`/`point.scan_from_here` rule actions -- a line
+        scan (`belief.tools.scan_line_task`; `start=None` starts at
+        ownship). Same gates and 9K113-look clearing as `scan_point`."""
+        if self.on_ground:
+            return {"ok": False, "reason": "ON_GROUND"}
+        if self.tasks is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        try:
+            task = scan_line_task(self.tasks, start, end, half_width_m, now_sim)
         except ValueError:
             return {"ok": False, "reason": None}
         self.point_request_transition = "clear"

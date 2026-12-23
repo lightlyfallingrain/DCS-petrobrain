@@ -19,26 +19,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
-import tuning
 from belief.area_picture import Area, AreaPicture, _inside, _segment_distance
 from belief.contacts import ContactStore
 from belief.decay import certainty_of
 from belief.enrichment import relative_geometry
 from belief.threat import envelope_for
+from belief.tools import BETWEEN_CORRIDOR_HALF_WIDTH_M
 from belief.waypoints import Waypoint
 from perception.geometry import GeoPosition
 from perception.source import OwnshipState
-
-#: How far either side of the straight line from ownship to the named point
-#: a contact or briefed area still counts as "between us and it". Decides
-#: what a between answer lists; unmeasured.
-BRAIN_BETWEEN_CORRIDOR_HALF_WIDTH_M: float = tuning.real(
-    "belief.brain_queries.BRAIN_BETWEEN_CORRIDOR_HALF_WIDTH_M",
-    2000.0,
-    lo=250.0,
-    hi=10000.0,
-    status="agreed-guess",
-)
 
 #: Step along the ownship-to-point line when testing whether it crosses a
 #: briefed area -- geometry resolution, not behaviour.
@@ -254,7 +243,7 @@ def between_items(
     ownship: OwnshipState,
     end_x: float,
     end_z: float,
-    half_width_m: float = BRAIN_BETWEEN_CORRIDOR_HALF_WIDTH_M,
+    half_width_m: float = BETWEEN_CORRIDOR_HALF_WIDTH_M,
 ) -> list[QueryItem]:
     """What lies in the corridor from ownship to `(end_x, end_z)`: the
     `contact_items` inside it (ahead of ownship, short of the point) and
