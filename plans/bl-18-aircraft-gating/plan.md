@@ -29,6 +29,8 @@ the 9K113's internal constants.
   constants and is switched on or off whole. User addition: *"some functionality may be shared
   between helicopters while the arg values change. Eg Mi-8 and Mi-24 share many components."* So
   a cockpit system is shared by default, its arguments mapped per aircraft (see Design).
+  Further (user 2026-12-23): QNH sync exists only for Mode 2 on the Mi-24P, so it belongs to
+  `ai_pilot_wheel`; Lua rules take an optional aircraft filter, omitted meaning every aircraft.
 - **U4 Answered** (user 2026-12-23): an aircraft without a measured mask has **no mask**.
 - **U5 Answered** (user 2026-12-23): missing equipment answers bare "Unable.".
 
@@ -73,18 +75,23 @@ equal by a parity test, the `test_export_lua_constants_parity.py` precedent.
 
 **Shared function, per-aircraft mapping** (U3). A switch procedure names effectors by their
 friendly names (`p_sau_h_channel_off`, `p_spuu_power` …); each aircraft's `effectors.toml` maps a
-name to that aircraft's device/cmd/arg. A rule handler or sequence runs on an aircraft only when
-every effector it names is mapped there; otherwise it is skipped, logged once per mission. A name
-mapped on no aircraft stays a load-time error, so typos still fail loud. The operator-altimeter
-knob (device 42, arg 834, hard-coded in `altimeter_qnh_sync.py`) becomes a mapped effector, so QNH
-sync is shared. Seat detection (camera position against eye points) is shared; the eye points are
-profile data.
+name to that aircraft's device/cmd/arg, so one procedure serves every aircraft that maps its
+names. Seat detection (camera position against eye points) is shared; the eye points are profile
+data.
+
+**Rule aircraft filter.** `when.speech(…, handler, { aircraft = { "Mi-24P", "Mi-8MT" } })`, same
+for `when.trigger`; omitted = every aircraft. Names are DCS type names, checked at load against the
+configured aircraft (an unknown name fails the file loud). On an aircraft outside the filter a
+trigger handler does not run; a speech rule still matches and answers "Unable." (U5: understood,
+not available). An unfiltered rule naming an effector the current aircraft does not map is a
+config error: logged loud, nothing written, and `check_rules.py` reports it per aircraft before
+flight. `switches.lua` gets `aircraft = { "Mi-24P" }`.
 
 | Kind | Members |
 |---|---|
 | Common, no aircraft data | perception (naked eye, binoculars, scan, LOS, light), contacts, groups, callouts, speech, memory, marks, waypoints, briefing, brain; telemetry, world objects, payload; arg read/write and command channels; rules and effector engines; audio and joystick/key PTT |
-| Shared, mapped per aircraft | Mode 1 flight (law common; parameters and axis arg/cmd/sign table); cockpit PTT trigger; seat eye points; cockpit masks; switch effectors and their procedures (SAU, SPUU-52, intercom, altimeter QNH) |
-| Mi-24P only, gated whole | `9k113`: sight servo, sight head, boresight, OBSERV/guidance unit, missile run, attack run, launch, weapons arm/safe. `ai_pilot_wheel`: ED's AI pilot (mode 2), helper indicator |
+| Shared, mapped per aircraft | Mode 1 flight (law common; parameters and axis arg/cmd/sign table); cockpit PTT trigger; seat eye points; cockpit masks; switch effectors and their procedures (SAU, SPUU-52, intercom) |
+| Mi-24P only, gated whole | `9k113`: sight servo, sight head, boresight, OBSERV/guidance unit, missile run, attack run, launch, weapons arm/safe. `ai_pilot_wheel`: ED's AI pilot (mode 2), helper indicator, operator-altimeter QNH sync |
 
 Equipment flags: `9k113`, `ai_pilot_wheel`, `flight_mode1`. Everything else is present exactly
 when its mapping is.
@@ -112,11 +119,11 @@ mission is logged once and ignored (U1).
 3. **Body gates.** `effector_engine` uses the latched aircraft. The `run_once` sight cap also fires
    without `9k113`. The actions that refuse on the wrong seat also refuse without their equipment
    (U5), and flight takes without `flight_mode1`. AI-pilot-wheel state runs only with its
-   equipment. QNH sync writes through a mapped altimeter effector. Masks keyed by aircraft and
+   equipment, QNH sync included. Masks keyed by aircraft and
    station, data in `aircraft.toml`; no mask without one (U4).
-4. **Procedures by mapping.** Rule handlers and sequences run only where every effector they
-   name is mapped; load-time check against the union of mappings. `check_rules.py` dry-runs each
-   aircraft and the unknown one.
+4. **Rule aircraft filter.** Optional `aircraft` option on `when.speech`/`when.trigger`, load-time
+   name check, dispatch filter, "Unable." for filtered speech; `switches.lua` filtered to the
+   Mi-24P. `check_rules.py` dry-runs each aircraft and the unknown one, flagging unmapped effectors.
 5. **Parity and docs.** Equipment parity test; rules README and `config/sequences/triggers.md`
    describe the aircraft scope; `BL-18` entry updated.
 
