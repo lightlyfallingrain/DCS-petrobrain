@@ -88,6 +88,11 @@ MI_UNREACHABLE_GIVE_UP_S: float = tuning.real(
 
 BriefingPhase = Literal["idle", "lookup", "route_only", "running", "ready", "failed"]
 
+#: Phases in which the mission interpreter may still need its own model
+#: (`lookup` can still become a full `running` run). The brain's Qwen
+#: warm-up waits for any other phase (`plans/brain-tool-calls/plan.md` D7).
+MI_BUSY_PHASES: frozenset[BriefingPhase] = frozenset({"lookup", "running"})
+
 #: `GET /readings/{key}`'s own closed `state` vocabulary (mission-
 #: interpreter's `service/runs.py`) that this module treats as "the run
 #: has reached a terminal (non-"done") outcome" -- `"failed"` and

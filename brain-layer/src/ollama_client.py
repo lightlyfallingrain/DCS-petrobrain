@@ -49,6 +49,22 @@ DEFAULT_TIMEOUT_S = 5.0
 #: has no loader, so it stays a plain module constant.
 MAX_OLLAMA_RESPONSE_BYTES = 1_048_576
 
+#: One Qwen residency for the tool loop, template picks and warm-up
+#: (`plans/brain-tool-calls/plan.md` D7). Ollama reloads a model whose
+#: `num_ctx` changes, so every caller of the shared model passes this one
+#: value (`--num-ctx` overrides it). The native tool prompt measured
+#: ~4,750 tokens; 4,096 failed every request.
+SHARED_NUM_CTX = 8192
+
+#: `keep_alive` for every request to the shared model: a cold load measured
+#: 9.7 s, and picks and turns come minutes apart, past Ollama's 5 min
+#: default.
+SHARED_KEEP_ALIVE = "60m"
+
+#: Bound on the take-off warm-up request: it may include the cold load, and
+#: a client that gives up mid-load may cancel it.
+WARM_UP_TIMEOUT_S = 60.0
+
 
 class OllamaRequestError(RuntimeError):
     """Raised on any transport failure, non-2xx response, or malformed
@@ -98,10 +114,9 @@ class OllamaClient:
 
     base_url: str = "http://127.0.0.1:11434"
     timeout_s: float = DEFAULT_TIMEOUT_S
-    #: Ollama's own `keep_alive` on `generate` requests (`"60m"`): how long
+    #: Ollama's own `keep_alive` on `generate` and `chat` requests: how long
     #: the model stays loaded after the call. `None` sends nothing (Ollama's
-    #: default, 5 min). For the template picker: a cold load measured 9.7 s
-    #: against a 1.5 s pick budget, and picks come minutes apart.
+    #: default, 5 min). The shared model uses `SHARED_KEEP_ALIVE`.
     keep_alive: str | None = None
 
     def _post_json(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -210,6 +225,7 @@ class OllamaClient:
                 "tools": tools,
                 "stream": False,
                 "options": {"num_ctx": num_ctx, "num_predict": num_predict},
+                **({"keep_alive": self.keep_alive} if self.keep_alive else {}),
             },
         )
         message = result.get("message")
@@ -229,14 +245,10 @@ class OllamaClient:
         )
 
     def warm_up(self, model: str, num_ctx: int) -> None:
-        """One throwaway generation, called once at startup
-        (`plans/brain-layer/plan.md` D8's mitigation: "issuing one
-        throwaway warm-up generation when brain-layer starts" -- so the
-        first real escalation never pays the 1.4-1.8s cold-load latency
-        D8 measured). `num_predict=1` -- the point is loading the model
-        into memory, not the answer. Raises `OllamaRequestError` on
-        failure; `__main__.py` is where that is caught and logged rather
-        than treated as fatal (Ollama may simply not be up yet)."""
+        """One throwaway generation that only loads the model
+        (`num_predict=1`); the benchmark tools use it. The service's own
+        warm-up is a representative tool turn
+        (`decider.ToolLoopDecider.warm_up`). Raises `OllamaRequestError`."""
         self.generate(model=model, prompt="ready?", num_ctx=num_ctx, num_predict=1)
 
 
@@ -272,6 +284,9 @@ def _parse_tool_call(entry: Any) -> ToolCall:
 __all__ = [
     "DEFAULT_TIMEOUT_S",
     "MAX_OLLAMA_RESPONSE_BYTES",
+    "SHARED_KEEP_ALIVE",
+    "SHARED_NUM_CTX",
+    "WARM_UP_TIMEOUT_S",
     "ChatResult",
     "OllamaClient",
     "OllamaRequestError",

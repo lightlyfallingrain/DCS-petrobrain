@@ -81,6 +81,7 @@ heard and answered normally."""
 
 from __future__ import annotations
 
+import functools
 import logging
 import math
 import re
@@ -117,7 +118,16 @@ from belief.boresight import (
     PendingBoresightTarget,
     contact_in_boresight_box,
 )
+from belief.brain_commands import (
+    EMPTY_CATALOGUE,
+    BrainCatalogue,
+    BrainParam,
+    build_catalogue,
+)
 from belief.brain_reply import (
+    SAY_REF_RE,
+    say_more,
+    split_say,
     validate_brain_reply,
     validate_tool_call,
     validate_turn_final,
@@ -176,6 +186,7 @@ from belief.speech import (
     OutgoingSpeech,
     UrgentCall,
     _contact_report_text,
+    contact_line,
     render_attack_run_off,
     render_cancel_readback,
     render_clear,
@@ -231,7 +242,6 @@ from belief.template_pick import (
 )
 from belief.threat import envelope_for as _envelope_for
 from belief.tool_api import (
-    BRAIN_COMMAND_SPECS,
     BRAIN_TOOL_LIST_CAP,
     BRAIN_TOOL_SPECS,
     ToolObservation,
@@ -243,6 +253,7 @@ from belief.tools import (
     describe_contact,
     get_contacts,
     scan_area,
+    scan_line_task,
     scan_point_task,
     set_attention,
     watch_contact_task,
@@ -718,6 +729,58 @@ _REPORT_BAND_LABELS: dict[str, str] = {
     for band, (lo_m, hi_m) in _REPORT_BAND_BOUNDS_M.items()
 }
 
+#: Value domains of the slot fields a brain command may fill
+#: (`belief.brain_commands`), taken from the tables that already validate
+#: the same fields on the voice path, so the two cannot disagree.
+_BRAIN_PARAM_FIELDS: dict[str, BrainParam] = {
+    "descriptor": BrainParam(
+        name="descriptor",
+        kind="word",
+        meaning="what kind of contact",
+        choices=(*_FOLLOW_DESCRIPTOR_OP_CLASSES, "group"),
+    ),
+    "clock": BrainParam(
+        name="clock",
+        kind="int",
+        meaning="forward clock hour",
+        choices=tuple(sorted(_CLOCK_REPORT_LABELS)),
+    ),
+    "sector": BrainParam(
+        name="sector",
+        kind="word",
+        meaning="compass direction",
+        choices=tuple(_SECTOR_SCAN_LABELS.values()),
+    ),
+    "relative": BrainParam(
+        name="relative",
+        kind="word",
+        meaning="side relative to the aircraft",
+        choices=RELATIVE_SECTORS,
+    ),
+    "band": BrainParam(
+        name="band",
+        kind="word",
+        meaning="how far",
+        choices=tuple(_REPORT_BAND_BOUNDS_M),
+    ),
+    "range_km": BrainParam(
+        name="range_km", kind="int", meaning="range in kilometres", lo=1, hi=20
+    ),
+    "identification": BrainParam(
+        name="identification",
+        kind="word",
+        meaning="which side the pilot says it is",
+        choices=("friendly", "enemy", "neutral"),
+    ),
+    "direction": BrainParam(
+        name="direction",
+        kind="word",
+        meaning="which neighbouring contact to step to",
+        choices=("left", "right", "near", "far"),
+    ),
+    "count": BrainParam(name="count", kind="int", meaning="how many steps", lo=1, hi=9),
+}
+
 #: At most this many groups are spoken in one report, joined into one
 #: utterance -- an uncalibrated placeholder pending a live sortie's
 #: judgment on whether three groups is useful or too long to sit through,
@@ -782,6 +845,20 @@ class _PendingPositionalReply:
     #: position re-rendered for a question the pilot has already replaced
     #: must never be spoken.
     brain_turn_id: str | None = None
+    #: `render` speaks its own lines (a `say` answer, one playback id per
+    #: part, plan D12); the drain only collects what it returns.
+    self_spoken: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _SayAnswer:
+    """A validated `say` waiting to be spoken or part-way spoken (plan
+    D12): re-rendered from `text` whenever a part is spoken, so a part
+    resumed after an urgent callout states belief as of then."""
+
+    utterance_id: str
+    text: str
+    complete_lists: tuple[tuple[tuple[str, ...], int], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -831,6 +908,9 @@ class BrainTurn:
     #: the ambiguity-evidence rule -- each candidate's identifying text, not
     #: just its id, since the evidence test needs it.
     candidate_sets: list[tuple[tuple[str, str], ...]] = field(default_factory=list)
+    #: Each code-ordered list a tool showed this turn (plan D9): its
+    #: handles in order and how many it left out.
+    complete_lists: list[tuple[tuple[str, ...], int]] = field(default_factory=list)
     stand_by_spoken: bool = False
     correlation_id: str | None = None
     #: `(handle, text)` pairs for every contact `CrewConsole.
@@ -1427,6 +1507,10 @@ class PendingEffectorWrite:
 #: reached.
 _MAX_PENDING_POSITIONAL_REPLIES: Final[int] = 64
 
+#: Bounds `CrewConsole._say_parts_in_flight`: a part whose playback end is
+#: never reported (the audio path gone) must not hold memory forever.
+_MAX_SAY_PARTS_IN_FLIGHT: Final[int] = 32
+
 
 @dataclass
 class CrewConsole:
@@ -1470,6 +1554,11 @@ class CrewConsole:
     run_brain_tool: (
         Callable[[str, dict[str, object], float], ToolObservation] | None
     ) = None
+    #: One `say` ref (contact, waypoint, briefed area, place) in crew words
+    #: as of now, `None` once it no longer resolves (plan D8). Built by
+    #: `body.py`'s `_brain_tool_fns`; marks and memory entries are rendered
+    #: here, through `lookup_memory_entry_fn`.
+    render_brain_ref: Callable[[str, float], str | None] | None = None
     #: The `memory(refs)` answer final needs the entry's own raw position
     #: to re-render bearing/range against *current* ownship -- the turn's
     #: own cached observation text is not enough (it is a rendered string,
@@ -1953,6 +2042,12 @@ class CrewConsole:
     _pending_positional_replies: list[_PendingPositionalReply] = field(
         default_factory=list, repr=False
     )
+    #: Playback id -> the `say` answer and part index that line spoke
+    #: (plan D12), until its playback ends. An interrupted or dropped part
+    #: resumes the answer from there (`_drain_playback`).
+    _say_parts_in_flight: dict[str, tuple[_SayAnswer, int]] = field(
+        default_factory=dict, repr=False
+    )
     #: Whether the one-time overflow warning below has already fired.
     #: Logged once rather than once per drop (mirroring `body.py`'s
     #: `_warn_live_los_coverage_gap_once` edge-trigger shape): under a
@@ -2259,6 +2354,9 @@ class CrewConsole:
     _ever_enabled_rule_ids: frozenset[str] = field(
         default_factory=frozenset, repr=False
     )
+    #: The rules the brain may run (`belief.brain_commands`), rebuilt by
+    #: `set_enabled_rule_ids` whenever it is given the rule patterns.
+    brain_catalogue: BrainCatalogue = field(default=EMPTY_CATALOGUE, repr=False)
     #: "Fly to mark N"'s own standing, mode-agnostic goal. Written by
     #: `fly_to_mark` (creation) and `body.py`'s per-poll driver
     #: (`drain_mark_flight`, which calls `belief.mark_flight.
@@ -2748,17 +2846,7 @@ class CrewConsole:
             # docstring.
             self._pending_mentions = mentions
             return render(now_sim)
-        if len(self._pending_positional_replies) >= _MAX_PENDING_POSITIONAL_REPLIES:
-            self._pending_positional_replies.pop(0)
-            if not self._positional_reply_overflow_warned:
-                logger.warning(
-                    "_pending_positional_replies at cap (%d); dropping oldest "
-                    "deferred readback(s) -- the command itself already acted, "
-                    "only its spoken readback is lost (BL-B87)",
-                    _MAX_PENDING_POSITIONAL_REPLIES,
-                )
-                self._positional_reply_overflow_warned = True
-        self._pending_positional_replies.append(
+        self._queue_positional_reply(
             _PendingPositionalReply(
                 correlation_id=correlation_id,
                 queued_since_sim=now_sim,
@@ -2771,6 +2859,19 @@ class CrewConsole:
             )
         )
         return []
+
+    def _queue_positional_reply(self, entry: _PendingPositionalReply) -> None:
+        if len(self._pending_positional_replies) >= _MAX_PENDING_POSITIONAL_REPLIES:
+            self._pending_positional_replies.pop(0)
+            if not self._positional_reply_overflow_warned:
+                logger.warning(
+                    "_pending_positional_replies at cap (%d); dropping oldest "
+                    "deferred readback(s) -- the command itself already acted, "
+                    "only its spoken readback is lost (BL-B87)",
+                    _MAX_PENDING_POSITIONAL_REPLIES,
+                )
+                self._positional_reply_overflow_warned = True
+        self._pending_positional_replies.append(entry)
 
     def drain_pending_positional_replies(self, now_sim: float) -> list[str]:
         """Speaks every deferred positional readback whose queueing
@@ -2803,6 +2904,9 @@ class CrewConsole:
                 still_pending.append(entry)
                 continue
             lines = entry.render(now_sim)
+            if entry.self_spoken:
+                spoken.extend(lines)
+                continue
             self._print(
                 lines,
                 now_sim,
@@ -3039,6 +3143,11 @@ class CrewConsole:
             for entry in self._pending_positional_replies
             if entry.brain_turn_id not in turn_ids
         ]
+        self._say_parts_in_flight = {
+            cid: part
+            for cid, part in self._say_parts_in_flight.items()
+            if part[0].utterance_id not in turn_ids
+        }
 
     def drain_speech_results(self, now_sim: float) -> None:
         """Pops every result `self.speech_worker` has deposited since the
@@ -3095,9 +3204,12 @@ class CrewConsole:
 
     def _drain_playback(self, now_sim: float) -> None:
         tracker = self.scheduler.playback
+        #: `say` answers cut this drain -> the earliest part not heard.
+        cut: dict[_SayAnswer, int] = {}
         if self.speech_worker is not None:
             for correlation_id in self.speech_worker.drain_dropped():
                 tracker.ended(correlation_id, "dropped", now_sim, remote=False)
+                self._note_say_part_end(correlation_id, "dropped", cut)
         if self.audio_events is not None:
             now_mono = time.monotonic()
             for event in self.audio_events.drain():
@@ -3106,6 +3218,7 @@ class CrewConsole:
                     Literal["finished", "interrupted", "dropped"], event.outcome
                 )
                 tracker.ended(event.correlation_id, outcome, at_sim, remote=True)
+                self._note_say_part_end(event.correlation_id, outcome, cut)
                 if self.playback_log_sink is not None:
                     try:
                         self.playback_log_sink(
@@ -3116,10 +3229,45 @@ class CrewConsole:
                             "playback log sink failed (continuing)", exc_info=True
                         )
         for correlation_id in tracker.advance(now_sim):
+            self._say_parts_in_flight.pop(correlation_id, None)
             logger.info(
                 "no playback end reported for line %s; freed by timeout",
                 correlation_id,
             )
+        for answer, start in cut.items():
+            self._resume_say(answer, start, now_sim)
+
+    def _note_say_part_end(
+        self, correlation_id: str, outcome: str, cut: dict[_SayAnswer, int]
+    ) -> None:
+        part = self._say_parts_in_flight.pop(correlation_id, None)
+        if part is None or outcome == "finished":
+            return
+        answer, index = part
+        cut[answer] = min(index, cut.get(answer, index))
+
+    def _resume_say(self, answer: _SayAnswer, start: int, now_sim: float) -> None:
+        """Plan D12: an urgent callout cut `answer` at part `start`. The
+        rest waits for a free channel like any deferred positional reply,
+        re-rendered then; a newer addressed question drops it
+        (`_start_brain_turn`)."""
+        self._say_parts_in_flight = {
+            cid: part
+            for cid, part in self._say_parts_in_flight.items()
+            if part[0] is not answer
+        }
+        self._queue_say(answer, start, now_sim)
+
+    def _queue_say(self, answer: _SayAnswer, start: int, now_sim: float) -> None:
+        self._queue_positional_reply(
+            _PendingPositionalReply(
+                correlation_id=None,
+                queued_since_sim=now_sim,
+                render=functools.partial(self._speak_say, answer, start),
+                brain_turn_id=answer.utterance_id,
+                self_spoken=True,
+            )
+        )
 
     def _speak_stand_by_if_due(self, now_sim: float) -> None:
         """Speak "stand by" **once** for any brain turn that has been
@@ -3164,11 +3312,11 @@ class CrewConsole:
             # silence posture `NullBrainClient` already documents.
             return []
 
-        if reply.kind in ("answer", "command", "ask", "unable"):
+        if reply.kind in ("answer", "command", "ask", "unable", "say"):
             # Every addressed turn is the tool-loop mode (`_start_brain_turn`
             # always sends `mode="addressed"`), so `ToolLoopDecider` is the
             # only thing that ever answers one, and it only ever emits these
-            # four kinds plus `tool_call` (handled above). `pick`/`confirm`
+            # kinds plus `tool_call` (handled above). `pick`/`confirm`
             # below are the older decider's own kinds, kept for that
             # decider's own (unaddressed-only, in practice unreachable)
             # callers -- not a shape a tool-loop turn can produce.
@@ -3262,6 +3410,10 @@ class CrewConsole:
                     self._print(lines, now_sim)
                     return lines
             turn.offered.update(observation.handles)
+            if observation.complete_list:
+                turn.complete_lists.append(
+                    (observation.complete_list, observation.more)
+                )
             if len(observation.candidate_texts) >= 2:
                 turn.candidate_sets.append(tuple(observation.candidate_texts.items()))
             turn.steps.append(
@@ -3334,10 +3486,19 @@ class CrewConsole:
                 if speech is not None:
                     return [speech.text]
             return [f"{text}."]
+        # Each option by position and type, as of now (explore
+        # 2026-11-16 answer 2) -- not the text the model was shown.
         candidates = tuple(
-            ReferenceCandidate(id=cid, why=text) for cid, text in survivors
+            ReferenceCandidate(id=cid, why=self._option_words(cid, text, now_sim))
+            for cid, text in survivors
         )
         return [render_disambiguation(candidates).text]
+
+    def _option_words(self, cid: str, fallback: str, now_sim: float) -> str:
+        if not cid.startswith("CONTACT_"):
+            return fallback
+        result = describe_contact(self.store, cid, now_sim, self.enrichment)
+        return fallback if result is None else contact_line(result["facts"])
 
     def _handle_brain_turn_final(
         self, reply: BrainReply, turn: BrainTurn, now_sim: float
@@ -3354,9 +3515,19 @@ class CrewConsole:
         `self._print` itself (its own tail, exactly as any
         voice/confirm-band dispatch does) -- calling it a second time
         here would double-speak every brain command's readback."""
-        reply = validate_turn_final(reply, turn, turn.transcript)
+        reply = validate_turn_final(
+            reply, turn, turn.transcript, self.brain_catalogue.commands
+        )
         if reply.kind == "command":
             return self._handle_brain_command(reply, now_sim)
+        if reply.kind == "say":
+            answer = _SayAnswer(
+                reply.utterance_id, reply.text or "", tuple(turn.complete_lists)
+            )
+            if now_sim >= self.scheduler.busy_until_sim:
+                return self._speak_say(answer, 0, now_sim)
+            self._queue_say(answer, 0, now_sim)
+            return []
         mentions: list[Mention] | None = None
         if reply.kind == "unable":
             lines = [render_unable(reply.reason or "CANNOT_ANSWER").text]
@@ -3367,18 +3538,95 @@ class CrewConsole:
         self._print(lines, now_sim, mentions=mentions)
         return lines
 
+    def _say_lines(
+        self, answer: _SayAnswer, now_sim: float
+    ) -> list[tuple[str, list[Mention] | None]]:
+        """A `say` as spoken lines, one per part (plan D8, D12): the model's
+        words, each `[REF]` replaced by its crew words as of `now_sim`;
+        "and N more" for a code-ordered list it names closes the last (D9)."""
+        lines: list[tuple[str, list[Mention] | None]] = []
+        for part in split_say(answer.text):
+            mentions: list[Mention] = []
+
+            def words(match: re.Match[str], mentions: list[Mention] = mentions) -> str:
+                ref = match.group(1)
+                rendered = self._say_ref_words(ref, now_sim)
+                if rendered is None:
+                    if ref.startswith("CONTACT_"):
+                        return "a contact now lost"
+                    return "not known now"
+                if self.store.contact(ref) is not None:
+                    mentions.append(Mention(kind="contact", id=ref, t_sim=now_sim))
+                return rendered
+
+            spoken = " ".join(SAY_REF_RE.sub(words, part).split()).strip(" ,;:")
+            if not spoken:
+                continue
+            spoken = spoken[0].upper() + spoken[1:]
+            if spoken[-1] not in ".?!":
+                spoken += "."
+            lines.append((spoken, mentions or None))
+        more = say_more(answer.text, answer.complete_lists)
+        if more and lines:
+            last, mentions_last = lines[-1]
+            lines[-1] = (f"{last} And {more} more.", mentions_last)
+        return lines or [(render_unable("CANNOT_ANSWER").text, None)]
+
+    def _speak_say(self, answer: _SayAnswer, start: int, now_sim: float) -> list[str]:
+        """Speaks `answer` from part `start`, each part its own line with
+        its own playback id, so an urgent callout's cut shows which parts
+        went unheard (plan D12). "Say again" repeats every part spoken."""
+        lines = self._say_lines(answer, now_sim)[start:]
+        voiced = self._voiced()
+        all_mentions: list[Mention] = []
+        for text, mentions in lines:
+            correlation_id = uuid.uuid4().hex[:12] if voiced else None
+            self._print(
+                [text],
+                now_sim,
+                correlation_id=correlation_id,
+                mentions=mentions,
+                record_as_last_message=False,
+            )
+            all_mentions.extend(mentions or [])
+            if correlation_id is not None:
+                if len(self._say_parts_in_flight) >= _MAX_SAY_PARTS_IN_FLIGHT:
+                    self._say_parts_in_flight.pop(next(iter(self._say_parts_in_flight)))
+                self._say_parts_in_flight[correlation_id] = (answer, start)
+            start += 1
+        spoken = [text for text, _ in lines]
+        if spoken and not self.silenced:
+            self.last_message = LastSpokenMessage(
+                lines=spoken,
+                urgent=False,
+                confirm=None,
+                mentions=all_mentions or None,
+            )
+        return spoken
+
+    def _say_ref_words(self, ref: str, now_sim: float) -> str | None:
+        if ref.startswith(("MARK_", "MEM_")):
+            if self.lookup_memory_entry_fn is None or self.enrichment is None:
+                return None
+            entry = self.lookup_memory_entry_fn(ref)
+            if entry is None:
+                return None
+            text = render_memory_entry(entry, self.enrichment.ownship).text
+            text = text.rstrip(".")
+            return "your" + text[4:] if text.startswith("Your") else text
+        if self.render_brain_ref is None:
+            return None
+        return self.render_brain_ref(ref, now_sim)
+
     def _handle_brain_command(self, reply: BrainReply, now_sim: float) -> list[str]:
-        """A validated `command` final dispatches through the single
-        `handle_command` dispatcher -- the exact phrasebook path, so
-        readback/task/marker/cancel semantics are the phrasebook's own, by
-        construction. A `target` is planted directly into
-        `_referent_memory`, not `_pending_mentions` -- `handle_command`
-        resets the latter on entry, and `_resolve_referent_target` (what
-        `slots={"referent": True}` actually triggers) reads the former. The
-        model never fills `descriptor`/`clock` itself: a resolved `target`
-        always arrives as a bare referent, letting whichever handler
-        `token` dispatches to resolve it exactly as "follow it"/"mark that"
-        do on the voice path.
+        """A validated `command` final runs its Lua rule through the single
+        `handle_command` dispatcher, with the slots `validate_turn_final`
+        built from the model's parameters -- the voice path's own
+        readback/task/marker/cancel semantics, by construction. A `target`
+        is planted into `_referent_memory` (`handle_command` resets
+        `_pending_mentions` on entry; the referent resolver reads the
+        former), and the validator has already set `referent`, so the
+        handler resolves it exactly as "follow it"/"mark that" do.
 
         `_pending_brain_turn_id` is set for the one `handle_command` call
         below so a positional readback it defers (`_speak_or_defer`) is
@@ -3386,12 +3634,15 @@ class CrewConsole:
         this turn then drops it (`_drop_positional_replies_for_turns`)."""
         token = reply.token
         assert token is not None  # guaranteed by `_validate_turn_command`
-        slots: dict[str, int | str] | None = None
+        slots: dict[str, int | str] | None = {
+            key: value
+            for key, value in (reply.slots or {}).items()
+            if isinstance(value, (int, str))
+        } or None
         if reply.target is not None:
             self._referent_memory.record(
                 [Mention(kind="contact", id=reply.target, t_sim=now_sim)], now_sim
             )
-            slots = {"referent": True}
         self._pending_brain_turn_id = reply.utterance_id
         try:
             return self.handle_command(token, now_sim, slots=slots)
@@ -3535,7 +3786,10 @@ class CrewConsole:
         self._pending_mentions = None
 
     def set_enabled_rule_ids(
-        self, ids: frozenset[str], categories: Mapping[str, str] | None = None
+        self,
+        ids: frozenset[str],
+        categories: Mapping[str, str] | None = None,
+        patterns: Mapping[str, tuple[str, ...]] | None = None,
     ) -> None:
         """The one writer of `enabled_rule_ids`/`rule_categories` --
         `body.py` calls this instead of assigning either field directly,
@@ -3550,6 +3804,30 @@ class CrewConsole:
         self._ever_enabled_rule_ids |= ids
         if categories is not None:
             self.rule_categories = dict(categories)
+        if patterns is not None:
+            self.brain_catalogue = build_catalogue(
+                (
+                    (
+                        rule_id,
+                        patterns[rule_id],
+                        self.rule_categories.get(rule_id, "always"),
+                    )
+                    for rule_id in sorted(ids)
+                    if rule_id in patterns
+                ),
+                _BRAIN_PARAM_FIELDS,
+            )
+            for rule_id, reason in self.brain_catalogue.skipped:
+                logger.warning("rule %s not offered to the brain: %s", rule_id, reason)
+
+    def brain_warm_up_payload(self) -> dict[str, object]:
+        """What a brain turn offers -- the query tools and the rule
+        catalogue in force -- for the shared model's representative
+        warm-up (`plans/brain-tool-calls/plan.md` D7)."""
+        return {
+            "tools": list(BRAIN_TOOL_SPECS),
+            "commands": list(self.brain_catalogue.to_wire()),
+        }
 
     def flight_mode(self) -> Literal["overlay", "axes"] | None:
         """The **one** place that decides which mode is live, read by
@@ -7049,6 +7327,28 @@ class CrewConsole:
         self.pending_point_request = None
         return {"ok": True, "reason": None, "task_id": task.id}
 
+    def scan_line(
+        self,
+        start: GeoPosition | None,
+        end: GeoPosition,
+        half_width_m: float,
+        now_sim: float,
+    ) -> dict[str, object]:
+        """`point.scan_line`/`point.scan_from_here` rule actions -- a line
+        scan (`belief.tools.scan_line_task`; `start=None` starts at
+        ownship). Same gates and 9K113-look clearing as `scan_point`."""
+        if self.on_ground:
+            return {"ok": False, "reason": "ON_GROUND"}
+        if self.tasks is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        try:
+            task = scan_line_task(self.tasks, start, end, half_width_m, now_sim)
+        except ValueError:
+            return {"ok": False, "reason": None}
+        self.point_request_transition = "clear"
+        self.pending_point_request = None
+        return {"ok": True, "reason": None, "task_id": task.id}
+
     def look_at_point(
         self,
         point: GeoPosition,
@@ -8980,6 +9280,12 @@ class CrewConsole:
         escalation at all."""
         popped = self._pop_all_brain_turns()
         self._drop_positional_replies_for_turns(popped)
+        # An answer still waiting or cut part-way answered the question this
+        # one replaces (plan D12).
+        self._pending_positional_replies = [
+            entry for entry in self._pending_positional_replies if not entry.self_spoken
+        ]
+        self._say_parts_in_flight = {}
         if not self.brain_client.available():
             return [render_unable("NO_BRAIN").text]
         utterance = PlayerUtterance(
@@ -9029,7 +9335,7 @@ class CrewConsole:
             self.enrichment,
             mode="addressed",
             tools=BRAIN_TOOL_SPECS,
-            commands=BRAIN_COMMAND_SPECS,
+            commands=self.brain_catalogue.to_wire(),
             round=0,
             steps=(),
             recent_contacts=header_refs,
@@ -9063,7 +9369,7 @@ class CrewConsole:
             result = describe_contact(self.store, contact_id, now_sim, self.enrichment)
             if result is None:
                 continue
-            refs.append((contact_id, str(result["summary"])))
+            refs.append((contact_id, contact_line(result["facts"])))
         return tuple(refs)
 
     def _post_tool_continuation(self, utterance_id: str, turn: BrainTurn) -> None:
@@ -9096,7 +9402,7 @@ class CrewConsole:
             self.enrichment,
             mode="addressed",
             tools=BRAIN_TOOL_SPECS,
-            commands=BRAIN_COMMAND_SPECS,
+            commands=self.brain_catalogue.to_wire(),
             round=turn.round,
             steps=tuple(
                 {"tool": step.tool, "args": step.args, "observation": step.observation}
@@ -9153,6 +9459,12 @@ class CrewConsole:
         # `bypass_gate=True` -- read straight off the result rather than
         # re-deriving it, so this stays the single source of truth.
         return [speech.text], speech.bypass_gate
+
+    def _voiced(self) -> bool:
+        """Whether a line printed now is also handed to speech."""
+        return (
+            self.speech_worker is not None or self.speech_client is not None
+        ) and not self.silenced
 
     def _print(
         self,
@@ -9297,9 +9609,10 @@ class CrewConsole:
             push_acked_wall: float | None = None
             push_duration_s: float | None = None
             deferred_to_worker = False
-            voiced = (
-                self.speech_worker is not None or self.speech_client is not None
-            ) and (not self.silenced or override_silence)
+            voiced = self._voiced() or (
+                override_silence
+                and (self.speech_worker is not None or self.speech_client is not None)
+            )
             # Every voiced line carries an id, so its playback end can be
             # matched (`AC-B6`); minted in capture's own format.
             line_correlation_id = (

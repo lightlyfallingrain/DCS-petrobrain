@@ -46,9 +46,11 @@ air EH R
 aircraft EH R K R AE F T
 align AX L AY N
 all AO L
+along AX L AO NG
 alpha AE L F AX
 altitude AE L T AX T UW D
 an AE N
+and AX N D
 anti AE N T IY
 armed AA R M D
 armor AA R M ER
@@ -59,6 +61,7 @@ back B AE K
 barometric B AE R AX M EH T R IH K
 be B IY
 bearing B EH R IH NG
+between B IH T W IY N
 bravo B R AA V OW
 break B R EY K
 briefing B R IY F IH NG
@@ -190,6 +193,7 @@ report R IY P AO R T
 right R AY T
 rockets R AA K AX T S
 romeo R OW M IY OW
+route R UW T
 safe S EY F
 sam S AE M
 say S EY
@@ -249,6 +253,7 @@ west W EH S T
 what W AH T
 where W EH R
 whiskey W IH S K IY
+width W IH D TH
 with W IH DH
 yankee Y AE NG K IY
 you Y UW

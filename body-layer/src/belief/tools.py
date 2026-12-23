@@ -84,6 +84,7 @@ import math
 from dataclasses import asdict
 from typing import Literal, TypedDict
 
+import tuning
 from belief.area_picture import area_to_speak
 from belief.attention import (
     Attention,
@@ -1108,6 +1109,54 @@ def scan_point_task(
         reason=reason,
         point=point,
         radius_m=radius_m,
+    )
+
+
+#: How far either side of a line still counts as on it: the corridor a
+#: line scan sweeps and a brain "between" answer lists (plan
+#: `brain-tool-calls` D13, D11). Unmeasured.
+BETWEEN_CORRIDOR_HALF_WIDTH_M: float = tuning.real(
+    "belief.tools.BETWEEN_CORRIDOR_HALF_WIDTH_M",
+    2000.0,
+    lo=250.0,
+    hi=10000.0,
+    status="agreed-guess",
+)
+
+
+def scan_line_task(
+    tasks: TaskStore,
+    start: GeoPosition | None,
+    end: GeoPosition,
+    half_width_m: float,
+    now_sim: float,
+) -> PendingIntent:
+    """Register a standing line scan: the corridor +- `half_width_m` either
+    side of `start` -> `end` (ground points, DCS x/z plus altitude above
+    sea level). `start=None` starts the line at ownship, re-read every
+    poll. A `scan_point` task (same lifecycle, supersede and cancel) with
+    `point=end` and `radius_m=half_width_m`; `body._active_gaze` resolves
+    it each poll. Raises `ValueError` for a non-finite or non-positive
+    width or a non-finite point. Ends must come from the pilot or
+    Petrovich's belief (a waypoint, a mark), never DCS truth."""
+    if not (math.isfinite(half_width_m) and half_width_m > 0.0):
+        raise ValueError(
+            f"scan_line half_width_m must be finite and > 0, got {half_width_m}"
+        )
+    for point in (end,) if start is None else (start, end):
+        if not all(math.isfinite(v) for v in (point.x, point.z, point.alt_m)):
+            raise ValueError(f"scan_line point must be finite, got {point}")
+    kind: TaskKind = "scan_point"
+    return tasks.create(
+        kind=kind,
+        area=None,
+        created_sim=now_sim,
+        deadline_sim=math.inf,
+        reason="scan_line",
+        point=end,
+        radius_m=half_width_m,
+        line_start=start,
+        line_from_ownship=start is None,
     )
 
 

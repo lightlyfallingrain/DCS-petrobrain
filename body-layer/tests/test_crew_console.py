@@ -9380,81 +9380,61 @@ class TestCurrentCrewStateSeat:
         assert console.current_crew_state().seat == "pilot"
 
 
-class TestBrainCommandsAreRealDispatchTokens:
-    """`belief.tool_api.BRAIN_COMMANDS`' own docstring claims every
-    member's `name` resolves to a real dispatch in `handle_command` --
-    `tool_api.py` cannot import `crew_console` to check that itself (the
-    import runs the other way), so this is the one place it actually is
-    checked, per that module's own comment. A member's `name` is either a
-    static `DISPATCHED_COMMAND_TOKENS` entry or a real shipped Lua rule id
-    (`mark_here`/`mark_target` live in `config/rules/marks.lua`, like
-    `turn_heading_relative` -- a rule id is dispatched through
-    `enabled_rule_ids`, never a member of the static set)."""
+class TestBrainCatalogueFromShippedRules:
+    """The brain's commands are the shipped Lua rules (`belief.
+    brain_commands`, plan D2-D4): every `always` rule but the fixed-only
+    ones, with parameters whose values come from body's own tables."""
 
-    def test_every_brain_command_name_is_a_real_dispatched_token(self) -> None:
-        from belief.tool_api import BRAIN_COMMANDS
-        from rules.actions import ACTION_NAMESPACES, ActionContext
-        from rules.engine import RuleSet
-        from rules.loader import DEFAULT_RULES_DIR
-        from rules.sandbox import RuleSandbox
+    def _console(self) -> CrewConsole:
+        from shipped_rules import install_rules
 
-        sandbox = RuleSandbox()
-        ctx = ActionContext(console=CrewConsole(store=ContactStore()))
-        rule_set = RuleSet.load(DEFAULT_RULES_DIR, sandbox, ACTION_NAMESPACES, ctx)
-        assert rule_set.failures == ()
+        console = CrewConsole(store=ContactStore())
+        install_rules(console)
+        return console
 
-        for command in BRAIN_COMMANDS:
-            assert (
-                command.name in DISPATCHED_COMMAND_TOKENS
-                or command.name in rule_set.rules
-            ), (
-                f"BRAIN_COMMANDS names {command.name!r}, which handle_command "
-                "does not dispatch at all"
-            )
+    def test_every_eligible_rule_is_offered_or_knowingly_skipped(self) -> None:
+        """A new slot type in a rule file is noticed here, not guessed at."""
+        catalogue = self._console().brain_catalogue
+        assert catalogue.skipped == (
+            ("set_mark_snail", "slot type 'IRSA' is not for the brain"),
+        )
 
-    def test_the_clock_report_family_is_the_real_nine_forward_hours(self) -> None:
-        """The real token set (`_CLOCK_REPORT_TOKENS`) is the nine forward
-        hours only, not "report_clock_1..12" -- no 5/6/7, the same
-        no-omniscience reason `_CLOCK_SCAN_TOKENS` excludes them.
-        `BRAIN_COMMANDS` must match the real set, not a shorthand."""
-        from belief.crew_console import _CLOCK_REPORT_TOKENS
-        from belief.tool_api import BRAIN_COMMANDS
+    def test_fixed_only_ids_are_shipped_rules_and_never_offered(self) -> None:
+        from belief.brain_commands import BRAIN_FIXED_ONLY_RULE_IDS
 
-        brain_clock_tokens = {c.name for c in BRAIN_COMMANDS if "clock" in c.name}
-        assert brain_clock_tokens == set(_CLOCK_REPORT_TOKENS)
+        console = self._console()
+        assert BRAIN_FIXED_ONLY_RULE_IDS <= console.enabled_rule_ids
+        assert not BRAIN_FIXED_ONLY_RULE_IDS & set(console.brain_catalogue.commands)
 
-    def test_the_bearing_report_family_is_the_real_eight_point_compass(self) -> None:
-        """Likewise not a "north/south/east/west" shorthand of four words;
-        the real token set (`_BEARING_REPORT_TOKENS`) is the full
-        eight-point compass."""
-        from belief.crew_console import _BEARING_REPORT_TOKENS
-        from belief.tool_api import BRAIN_COMMANDS
+    def test_only_always_category_rules_are_offered(self) -> None:
+        console = self._console()
+        for rule_id in console.brain_catalogue.commands:
+            assert console.rule_categories[rule_id] == "always", rule_id
+        assert "fly_to_waypoint" not in console.brain_catalogue.commands
+        assert "i_have_controls" not in console.brain_catalogue.commands
 
-        brain_bearing_tokens = {c.name for c in BRAIN_COMMANDS if "bearing" in c.name}
-        assert brain_bearing_tokens == set(_BEARING_REPORT_TOKENS)
+    def test_referent_rules_take_a_target_and_no_filters(self) -> None:
+        """Their handlers read descriptor/clock only beside a referent, so a
+        bare filter would fall through to the attack target (review P1)."""
+        commands = self._console().brain_catalogue.commands
+        for rule_id in ("mark_target", "where_is_it"):
+            assert commands[rule_id].params == (), rule_id
+            assert commands[rule_id].takes_target, rule_id
 
-    def test_u2_excluded_tokens_are_not_in_brain_commands(self) -> None:
-        """User's choice: weapons/sight tokens, flight tokens and the
-        never-a-free-speech-job tokens are excluded by construction -- not
-        by a denylist, by simply never appearing here."""
-        from belief.tool_api import BRAIN_COMMANDS
-
-        excluded = {
-            "engage",
-            "disengage",
-            "weapons_armed",
-            "weapons_safe",
-            "observ_on",
-            "observ_off",
-            "point",
-            "silence",
-            "stop_talking",
-            "radio_check",
-            "greeting",
-            "step",
-        }
-        brain_names = {c.name for c in BRAIN_COMMANDS}
-        assert brain_names & excluded == set()
+    def test_parameters_follow_the_rule_patterns(self) -> None:
+        commands = self._console().brain_catalogue.commands
+        scan_waypoint = {p.name: p for p in commands["scan_waypoint"].params}
+        assert scan_waypoint["index"].required
+        assert not scan_waypoint["radius"].required
+        report = {p.name: p for p in commands["report"].params}
+        assert set(report) == {"descriptor", "clock", "sector", "relative", "band"}
+        assert report["relative"].choices == ("ahead", "left", "right", "full")
+        assert report["clock"].accepts(2) and not report["clock"].accepts(6)
+        assert commands["follow"].takes_target
+        assert not commands["scan_waypoint"].takes_target
+        identification = {p.name: p for p in commands["set_identification"].params}
+        assert identification["identification"].required
+        assert commands["scan_clock_2"].params == ()
 
 
 class TestDrainBriefingLines:

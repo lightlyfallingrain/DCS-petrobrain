@@ -10,6 +10,7 @@ already pure/fixture-testable per `test_contacts.py`).
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import logging
@@ -82,6 +83,7 @@ from body import (
     _speech_log_sink,
     _split_sector_by_regard,
     _to_body_relative_steps,
+    _warm_brain_when_due,
     _warn_live_los_coverage_gap_once,
     main,
 )
@@ -4739,16 +4741,19 @@ def test_crew_text_poll_loop_survives_a_raising_poll_and_keeps_going(
     # asserting rather than on a deadline -- this runs a real thread, and a
     # poll-count spin loop is exactly the shape that goes flaky under load.
     recovered = threading.Event()
+    stop_event = threading.Event()
 
     def flaky_run_once(flying: bool = False, seat: str = "copilot") -> None:
         calls.append(len(calls))
         if len(calls) == 1:
             raise RuntimeError("simulated dispatch failure inside the poll body")
         real_run_once()
+        # Stop from inside the poll: under load a third poll could
+        # otherwise run before the test thread sets the event.
+        stop_event.set()
         recovered.set()
 
     runner.run_once = flaky_run_once  # type: ignore[method-assign]
-    stop_event = threading.Event()
 
     poll_thread = threading.Thread(
         target=_run_crew_text_poll_loop,
@@ -7115,10 +7120,11 @@ def test_air_start_then_land_then_takeoff_fires_takeoff_once(tmp_path: Path) -> 
         )
 
 
-def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -> None:
-    """User's rule: *"Load small model on take off. ... For air-start
-    missions, no special rules."* An air start asks nothing; a real
-    ground->air transition afterwards asks the brain once."""
+def test_brain_warms_at_once_on_an_air_start_and_again_on_takeoff(
+    tmp_path: Path,
+) -> None:
+    """U8 (user, 2026-12-22): *"air start - warm model right away"*. A real
+    ground->air transition afterwards asks once more (D7)."""
     db_path = tmp_path / "region.sqlite"
     conn = open_for_build(db_path)
     conn.close()
@@ -7133,7 +7139,7 @@ def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -
     runner = _settled_mission_start_runner(aircraft_client)
     brain = BrainLayerClient(base_url="http://127.0.0.1:9")
     warmed: list[float] = []
-    brain.warm_up = lambda: warmed.append(time.monotonic())  # type: ignore[method-assign]
+    brain.warm_up = lambda payload: warmed.append(time.monotonic())  # type: ignore[method-assign]
     crew_console = CrewConsole(
         store=runner.store, tasks=runner.tasks, brain_client=brain
     )
@@ -7165,7 +7171,7 @@ def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -
             time.sleep(0.01)
         assert runner.last_t_sim is not None
 
-        # Air start: no warm-up.
+        # Air start: warm-up asked at once.
         sim_t = 0.5
         telemetry["dcs_model_time_s"] = sim_t
         telemetry["altitude_agl_m"] = 500.0
@@ -7179,7 +7185,10 @@ def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -
         assert _MISSION_START_IN_AIR_WRITE in aircraft_client.cockpit_switch_writes
         for _ in range(5):
             time.sleep(0.02)
-        assert warmed == [], "an air start must not ask for a warm-up"
+        deadline = time.monotonic() + 5.0
+        while not warmed and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(warmed) == 1, "an air start asks for the warm-up at once"
 
         # Land, then take off for real.
         telemetry["altitude_agl_m"] = 5.0
@@ -7189,13 +7198,13 @@ def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -
         while not crew_console.on_ground and time.monotonic() < deadline:
             time.sleep(0.01)
         assert crew_console.on_ground is True
-        assert warmed == []
+        assert len(warmed) == 1
 
         telemetry["altitude_agl_m"] = 500.0
         sim_t += 1.0
         telemetry["dcs_model_time_s"] = sim_t
         deadline = time.monotonic() + 5.0
-        while not warmed and time.monotonic() < deadline:
+        while len(warmed) < 2 and time.monotonic() < deadline:
             time.sleep(0.01)
         for _ in range(5):
             time.sleep(0.02)
@@ -7204,7 +7213,84 @@ def test_brain_pick_model_warms_on_takeoff_not_on_an_air_start(tmp_path: Path) -
         poll_thread.join(timeout=5.0)
 
     assert not poll_thread.is_alive()
-    assert len(warmed) == 1
+    assert len(warmed) == 2
+
+
+class TestBrainWarmUpGate:
+    """Plan D7/U7: the warm-up waits for both a take-off and the mission
+    interpreter being done, whichever comes second, and is asked once."""
+
+    def _setup(
+        self,
+    ) -> tuple[ConsolePerceptionRunner, CrewConsole, list[dict[str, object]]]:
+        aircraft_client = FakeConsoleAircraftClient(
+            _console_telemetry_dict(), {"objects": []}
+        )
+        runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
+        brain = BrainLayerClient(base_url="http://127.0.0.1:9")
+        sent: list[dict[str, object]] = []
+        brain.warm_up = sent.append  # type: ignore[method-assign]
+        crew_console = CrewConsole(
+            store=runner.store, tasks=runner.tasks, brain_client=brain
+        )
+        return runner, crew_console, sent
+
+    def test_take_off_first_waits_for_the_mission_interpreter(self) -> None:
+        runner, crew_console, sent = self._setup()
+        runner.briefing_state = dataclasses.replace(
+            runner.briefing_state, phase="running"
+        )
+        runner.brain_warm_pending = True
+        _warm_brain_when_due(runner, crew_console)
+        assert sent == []
+        runner.briefing_state = dataclasses.replace(
+            runner.briefing_state, phase="ready"
+        )
+        _warm_brain_when_due(runner, crew_console)
+        _warm_brain_when_due(runner, crew_console)
+        assert len(sent) == 1
+
+    def test_mission_interpreter_first_warms_at_take_off(self) -> None:
+        runner, crew_console, sent = self._setup()
+        runner.briefing_state = dataclasses.replace(
+            runner.briefing_state, phase="ready"
+        )
+        _warm_brain_when_due(runner, crew_console)
+        assert sent == []
+        runner.brain_warm_pending = True
+        _warm_brain_when_due(runner, crew_console)
+        assert len(sent) == 1
+
+    def test_lookup_still_counts_as_busy(self) -> None:
+        runner, crew_console, sent = self._setup()
+        runner.briefing_state = dataclasses.replace(
+            runner.briefing_state, phase="lookup"
+        )
+        runner.brain_warm_pending = True
+        _warm_brain_when_due(runner, crew_console)
+        assert sent == []
+
+    def test_duplicate_take_offs_before_the_warm_up_ask_once(self) -> None:
+        runner, crew_console, sent = self._setup()
+        runner.briefing_state = dataclasses.replace(
+            runner.briefing_state, phase="running"
+        )
+        runner.brain_warm_pending = True
+        _warm_brain_when_due(runner, crew_console)
+        runner.brain_warm_pending = True
+        runner.briefing_state = dataclasses.replace(
+            runner.briefing_state, phase="failed"
+        )
+        _warm_brain_when_due(runner, crew_console)
+        _warm_brain_when_due(runner, crew_console)
+        assert len(sent) == 1
+
+    def test_payload_is_the_turns_tools_and_catalogue(self) -> None:
+        runner, crew_console, sent = self._setup()
+        runner.brain_warm_pending = True
+        _warm_brain_when_due(runner, crew_console)
+        assert sent == [crew_console.brain_warm_up_payload()]
+        assert set(sent[0]) == {"tools", "commands"}
 
 
 def test_body_layer_start_mid_mission_fires_neither_mission_start_trigger(
@@ -10207,6 +10293,100 @@ def test_scan_point_task_rejects_a_non_positive_radius() -> None:
             scan_point_task(
                 TaskStore(), GeoPosition(x=0.0, z=0.0, alt_m=0.0), bad, now_sim=0.0
             )
+
+
+# -- line scan (plan brain-tool-calls D13): a scan_point task holding a line.
+
+
+def _line_ownship(x: float = 0.0) -> OwnshipState:
+    return OwnshipState(
+        t_sim=1.0, x=x, z=0.0, alt_m=500.0, heading_true_deg=0.0, alt_agl_m=500.0
+    )
+
+
+def test_active_gaze_line_scan_eyes_on_midpoint_box_spans_both_ends() -> None:
+    from belief.tools import scan_line_task
+
+    tasks = TaskStore()
+    scan_line_task(
+        tasks,
+        GeoPosition(x=4000.0, z=-2000.0, alt_m=0.0),
+        GeoPosition(x=4000.0, z=2000.0, alt_m=0.0),
+        half_width_m=500.0,
+        now_sim=0.0,
+    )
+
+    plan = _active_gaze(tasks, 0.0, ownship=_line_ownship())
+
+    assert plan.fixed_look is not None
+    assert plan.fixed_look.center_azimuth_deg == pytest.approx(0.0, abs=1e-9)
+    assert plan.fixed_look.center_elevation_deg == pytest.approx(
+        -math.degrees(math.atan2(500.0, 4000.0))
+    )
+    box = plan.search_box
+    assert box is not None
+    end_range = math.hypot(4000.0, 2000.0)
+    assert box.center_azimuth_deg == pytest.approx(0.0, abs=1e-9)
+    assert box.half_width_deg == pytest.approx(
+        math.degrees(math.atan2(2000.0, 4000.0))
+        + math.degrees(math.atan2(500.0, end_range))
+    )
+    assert (box.near_m, box.far_m) == pytest.approx((3500.0, end_range + 500.0))
+    assert box.height_m == pytest.approx(500.0)
+
+
+def test_active_gaze_line_scan_from_here_moves_with_ownship() -> None:
+    from belief.tools import scan_line_task
+
+    tasks = TaskStore()
+    task = scan_line_task(
+        tasks, None, GeoPosition(x=4000.0, z=0.0, alt_m=0.0), 1000.0, now_sim=0.0
+    )
+    assert task.line_from_ownship and task.line_start is None
+
+    for x in (0.0, 2000.0):
+        plan = _active_gaze(tasks, 0.0, ownship=_line_ownship(x))
+        remaining = 4000.0 - x
+        assert plan.fixed_look is not None
+        # Eyes on the midpoint of what is left, at ground level.
+        assert plan.fixed_look.center_elevation_deg == pytest.approx(
+            -math.degrees(math.atan2(500.0, remaining / 2.0))
+        )
+        box = plan.search_box
+        assert box is not None
+        # The ownship end adds no azimuth: the wedge toward the point.
+        assert box.half_width_deg == pytest.approx(
+            math.degrees(math.atan2(1000.0, remaining))
+        )
+        assert (box.near_m, box.far_m) == pytest.approx((0.0, remaining + 1000.0))
+
+
+def test_scan_line_box_around_ownship_is_the_whole_circle() -> None:
+    from perception.gaze import scan_line_box
+
+    box = scan_line_box(
+        GeoPosition(x=0.0, z=0.0, alt_m=500.0),
+        GeoPosition(x=-100.0, z=0.0, alt_m=0.0),
+        GeoPosition(x=100.0, z=0.0, alt_m=0.0),
+        half_width_m=500.0,
+        heading_true_deg=0.0,
+    )
+
+    assert box.half_width_deg == 180.0
+    assert box.near_m == 0.0
+
+
+def test_scan_line_task_rejects_a_bad_width_or_point() -> None:
+    from belief.tools import scan_line_task
+
+    good = GeoPosition(x=0.0, z=0.0, alt_m=0.0)
+    for bad in (0.0, -1.0, math.nan, math.inf):
+        with pytest.raises(ValueError):
+            scan_line_task(TaskStore(), None, good, bad, now_sim=0.0)
+    with pytest.raises(ValueError):
+        scan_line_task(
+            TaskStore(), GeoPosition(x=math.nan, z=0.0, alt_m=0.0), good, 500.0, 0.0
+        )
 
 
 def test_sight_point_sweep_ground_point_box_tracks_the_live_pose() -> None:

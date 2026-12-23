@@ -7,6 +7,9 @@ with no success/timeout lifecycle, ending only on an explicit cancel.
 same shape again
 (`area=None`, no lifecycle) plus a ground `point` and `radius_m` --
 `tools.scan_point_task` creates it, `body._active_gaze` steers by it.
+A line scan (`tools.scan_line_task`) is a `scan_point` task with a
+`line_start` (or `line_from_ownship`): `point` is the far end and
+`radius_m` the corridor half-width.
 
 For a `scan_area` task, a `PendingIntent` is created when a scan is
 requested, and `tick` decides whether it has `succeeded` (a `belief.
@@ -175,6 +178,12 @@ class PendingIntent:
     #: applied both across (azimuth) and along (distance) the line of
     #: sight. `None` for every other kind.
     radius_m: float | None = None
+    #: `scan_point` line scan only -- the line's near end (ground point);
+    #: `point` is its far end and `radius_m` the corridor half-width.
+    line_start: GeoPosition | None = None
+    #: `scan_point` line scan from ownship: the near end is ownship's ground
+    #: point, re-read every poll (`line_start` stays `None`).
+    line_from_ownship: bool = False
 
 
 class TaskStore:
@@ -211,6 +220,8 @@ class TaskStore:
         descriptor: str | None = None,
         point: GeoPosition | None = None,
         radius_m: float | None = None,
+        line_start: GeoPosition | None = None,
+        line_from_ownship: bool = False,
     ) -> PendingIntent:
         """Mint a new `PendingIntent`, minting its `id` the same way
         `ContactStore._new_contact_id`/`_new_event_id`/`_new_area_id` mint
@@ -249,6 +260,8 @@ class TaskStore:
             descriptor=descriptor,
             point=point,
             radius_m=radius_m,
+            line_start=line_start,
+            line_from_ownship=line_from_ownship,
         )
         self._tasks[task.id] = task
         return task

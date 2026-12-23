@@ -2,7 +2,7 @@
 
 ## Open / in progress
 
-- [[BR-2]] — The brain cannot call a single tool: `TOOL_SET` has no dispatcher
+- [[BR-2]] — Native Lua command tools and crew answers
 
 ## Deferred
 

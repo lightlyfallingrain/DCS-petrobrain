@@ -386,6 +386,65 @@ def scan_point_box(
     )
 
 
+def scan_line_box(
+    observer: GeoPosition,
+    start: GeoPosition,
+    end: GeoPosition,
+    half_width_m: float,
+    heading_true_deg: float,
+) -> SearchBox:
+    """The binocular search box for a line scan this poll: the corridor
+    +- `half_width_m` either side of `start` -> `end`, as an azimuth x
+    range box from `observer`. Azimuth spans both ends, each widened by
+    `atan2(half_width, range)` as `scan_point_box` widens its point; the
+    range band runs from the corridor's nearest edge to its farthest end.
+    An end within `half_width_m` of the observer (ownship at the start of
+    "scan from here to ...") adds no azimuth: from there the corridor is
+    the wedge toward the other end. Observer and both ends within the
+    width: the whole circle, capped by `search_pattern`."""
+    spans: list[tuple[float, float]] = []
+    ranges: list[float] = []
+    for point in (start, end):
+        horizontal_m = math.hypot(point.x - observer.x, point.z - observer.z)
+        ranges.append(horizontal_m)
+        if horizontal_m > half_width_m:
+            relative_deg = (
+                bearing_deg(observer, point) - heading_true_deg + 180.0
+            ) % 360.0 - 180.0
+            spans.append(
+                (relative_deg, math.degrees(math.atan2(half_width_m, horizontal_m)))
+            )
+    if not spans:
+        center_deg, half_deg = 0.0, 180.0
+    elif len(spans) == 1:
+        center_deg, half_deg = spans[0]
+    else:
+        (first_deg, first_half), (second_deg, second_half) = spans
+        delta = (second_deg - first_deg + 180.0) % 360.0 - 180.0
+        center_deg = (first_deg + delta / 2.0 + 180.0) % 360.0 - 180.0
+        half_deg = abs(delta) / 2.0 + max(first_half, second_half)
+    return SearchBox(
+        center_azimuth_deg=center_deg,
+        half_width_deg=half_deg,
+        near_m=max(_segment_distance_m(observer, start, end) - half_width_m, 0.0),
+        far_m=max(ranges) + half_width_m,
+        height_m=observer.alt_m - (start.alt_m + end.alt_m) / 2.0,
+    )
+
+
+def _segment_distance_m(
+    observer: GeoPosition, start: GeoPosition, end: GeoPosition
+) -> float:
+    """Horizontal distance from `observer` to the segment `start` -> `end`."""
+    dx, dz = end.x - start.x, end.z - start.z
+    length_sq = dx * dx + dz * dz
+    t = 0.0
+    if length_sq > 0.0:
+        t = ((observer.x - start.x) * dx + (observer.z - start.z) * dz) / length_sq
+        t = min(max(t, 0.0), 1.0)
+    return math.hypot(observer.x - (start.x + t * dx), observer.z - (start.z + t * dz))
+
+
 @dataclass(frozen=True, slots=True)
 class ScanPlan:
     """What the naked-eye focus channel is currently doing -- a frozen

@@ -1,67 +1,105 @@
-"""Tests for `tool_loop_prompts.py`'s command-notes block rendered from `belief.tool_api.BRAIN_COMMAND_SPECS`'s
-own wire shape (`{"token", "takes_target", "meaning"}`, module
-independence: this subproject never imports body-layer's `tool_api`, so
-the fixtures below are hand-written to match that shape, the same
-convention `test_ollama_client.py`'s fake server payloads already
-follow) and the header's `recent_contacts` rendering (D4)."""
+"""Tests for `tool_loop_prompts.py`'s command-notes block, rendered from
+body's brain catalogue wire shape (`{"rule", "params", "target",
+"example"}`, `belief.brain_commands.BrainCatalogue.to_wire`; module
+independence: this subproject never imports body-layer, so the fixtures
+below are hand-written to match that shape) and the header's
+`recent_contacts` rendering (D4). DCS World video game add-on."""
 
 from __future__ import annotations
 
-from tool_loop_prompts import build_system_prompt, build_user_message
+from tool_loop_prompts import (
+    build_system_prompt,
+    build_user_message,
+    command_to_json_schema,
+    native_tools,
+)
 
 _NO_TARGET_COMMAND = {
-    "token": "report_all",
-    "takes_target": False,
-    "meaning": "report everything",
+    "rule": "report_all",
+    "params": [],
+    "target": False,
+    "example": "report",
 }
 _TARGET_COMMAND = {
-    "token": "follow",
-    "takes_target": True,
-    "meaning": "watch a resolved target (binoculars up)",
+    "rule": "follow",
+    "params": [
+        {
+            "name": "clock",
+            "type": "int",
+            "required": False,
+            "meaning": "forward clock hour",
+            "choices": [1, 2, 12],
+        }
+    ],
+    "target": True,
+    "example": "follow <filters:follow_filters>",
+}
+_RANGE_COMMAND = {
+    "rule": "scan_waypoint",
+    "params": [
+        {
+            "name": "index",
+            "type": "int",
+            "required": True,
+            "meaning": "a whole number",
+            "min": 0,
+            "max": 9999,
+        }
+    ],
+    "target": False,
+    "example": "scan waypoint <index:quantity> [radius <radius:distance>]",
 }
 
 
-def test_no_commands_yet_renders_the_stage2_sentence() -> None:
-    """The no-commands sentence renders when `commands` is empty -- `_command_block`'s per-roster text (`FIXED_COMMAND_ONLY`,
-    a token line) stays absent; the fixed `FINAL command <token> ...`
-    grammar line is unaffected either way (next test)."""
-    prompt = build_system_prompt((), ())
+def _family(hour: int) -> dict[str, object]:
+    return {
+        "rule": f"scan_clock_{hour}",
+        "params": [],
+        "target": False,
+        "example": f"scan {hour} o'clock",
+    }
+
+
+def test_no_commands_renders_the_no_commands_sentence() -> None:
+    prompt = build_system_prompt(())
     assert "You have no commands yet" in prompt
-    assert "Commands you may issue" not in prompt
-    assert "report_all" not in prompt
+    assert "cmd_ tool directly" not in prompt
 
 
-def test_command_block_lists_token_target_shape_and_meaning() -> None:
-    prompt = build_system_prompt((), (_NO_TARGET_COMMAND, _TARGET_COMMAND))
-    assert "- report_all -- report everything" in prompt
-    assert '- follow {"target": <ref>} -- watch a resolved target' in prompt
-    # The roster replaces the "no commands yet" sentence, not both present.
-    assert "You have no commands yet" not in prompt
+def test_commands_are_tools_not_a_text_grammar() -> None:
+    """D1: the prompt names the cmd_ tools; there is no `FINAL command`
+    line to write."""
+    prompt = build_system_prompt((_NO_TARGET_COMMAND,))
+    assert "call the matching cmd_ tool directly" in prompt
+    assert "FINAL unable FIXED_COMMAND_ONLY" in prompt
+    assert "FINAL command" not in prompt
+    assert "report_all" not in prompt  # the rule lives in its tool
 
 
-def test_command_block_names_fixed_command_only_for_anything_else() -> None:
-    """`_command_block`'s own roster sentence (not the fixed grammar
-    block's generic reason list, present either way) states the
-    FIXED_COMMAND_ONLY policy once a real roster exists."""
-    prompt = build_system_prompt((), (_NO_TARGET_COMMAND,))
-    assert "and no others -- a request for any other action is FINAL unable " in prompt
+def test_command_schema_carries_choices_bounds_target_and_example() -> None:
+    follow = command_to_json_schema(_TARGET_COMMAND)["function"]
+    assert follow["name"] == "cmd_follow"
+    assert follow["description"] == "follow <filters>"
+    props = follow["parameters"]["properties"]
+    assert props["clock"]["enum"] == [1, 2, 12]
+    assert set(props) == {"clock", "target", "because"}
+    waypoint = command_to_json_schema(_RANGE_COMMAND)["function"]
+    assert waypoint["description"] == "scan waypoint <index> [radius <radius>]"
+    assert waypoint["parameters"]["properties"]["index"]["maximum"] == 9999
+    assert waypoint["parameters"]["required"] == ["index"]
 
 
-def test_final_grammar_block_always_carries_the_command_form() -> None:
-    """The `FINAL command ...` grammar line itself is part of the closed
-    vocabulary regardless of whether any command happens to be offered
-    this process (contrast `_command_block`'s own per-roster text)."""
-    prompt = build_system_prompt((), ())
-    assert "FINAL command <token> <json object>" in prompt
+def test_parameterless_family_is_one_tool_per_rule() -> None:
+    names = [t["function"]["name"] for t in native_tools((), (_family(8), _family(9)))]
+    assert names == ["cmd_scan_clock_8", "cmd_scan_clock_9"]
 
 
-def test_system_prompt_is_byte_stable_for_the_same_commands() -> None:
-    """R3: the system prompt depends only on `tools`/`commands`, both
-    fixed for the whole process -- two calls with the same arguments
-    produce byte-identical text."""
-    first = build_system_prompt((), (_TARGET_COMMAND,))
-    second = build_system_prompt((), (_TARGET_COMMAND,))
-    assert first == second
+def test_system_prompt_and_tools_are_byte_stable_for_the_same_commands() -> None:
+    """R3: both depend only on `tools`/`commands`."""
+    assert build_system_prompt((_TARGET_COMMAND,)) == build_system_prompt(
+        (_TARGET_COMMAND,)
+    )
+    assert native_tools((), (_TARGET_COMMAND,)) == native_tools((), (_TARGET_COMMAND,))
 
 
 def test_user_message_renders_recent_contacts_as_offered_refs() -> None:
@@ -73,13 +111,13 @@ def test_user_message_renders_recent_contacts_as_offered_refs() -> None:
         "estimated_units": 1,
         "recent_contacts": [{"id": "CONTACT_5", "summary": "BMP, observed."}],
     }
-    message = build_user_message("Petrovich, where is it?", header, ())
+    message = build_user_message("Petrovich, where is it?", header)
     assert "CONTACT_5: BMP, observed." in message
     assert "already offered" in message
 
 
 def test_user_message_without_recent_contacts_omits_the_section() -> None:
     header = {"contact_counts": 0, "estimated_units": 0}
-    message = build_user_message("Petrovich, where are we?", header, ())
+    message = build_user_message("Petrovich, where are we?", header)
     assert "Recently mentioned" not in message
     assert "CONTACT_" not in message

@@ -937,6 +937,18 @@ def _freshness_phrase(facts: dict[str, object], now_sim: float) -> str | None:
     return f"not seen for {minutes} {unit}"
 
 
+def contact_line(facts: dict[str, object]) -> str:
+    """One contact in callout words, for the brain's tool results and its
+    "which one" options: the contact report line (type with any IFF word,
+    clock, range band, landmark), plus "seen earlier" when the contact is
+    not currently observed (user 2026-12-22). Never a classification
+    code, certainty word or seconds-since-seen."""
+    text = _contact_report_text(facts).rstrip(".")
+    if facts.get("certainty") != "observed":
+        text += ", seen earlier"
+    return text
+
+
 def render_contact_answer(
     store: ContactStore,
     contact_id: str,

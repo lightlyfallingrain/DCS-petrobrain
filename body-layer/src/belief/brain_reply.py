@@ -54,12 +54,14 @@ does not discriminate) must be converted to `ASK`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from belief.brain_commands import BrainRuleCommand, command_slots
 from belief.escalation import BrainReply
 from belief.tool_api import (
-    BRAIN_COMMANDS_BY_NAME,
     BRAIN_TOOLS_BY_NAME,
     BrainTool,
     ParamSpec,
@@ -251,6 +253,28 @@ ANSWER_FORMS: frozenset[str] = frozenset(
 #: `ToolObservation` already did, inside the turn, never spoken verbatim).
 ANSWER_CONTACTS_MAX_REFS = 3
 
+#: Plan D8, Q6: a `say` names at most four listed things, plus the one
+#: they are listed against ("between us and [WP_3]: ...").
+SAY_MAX_REFS = 5
+#: Bounds one `say` line from the wire; well above four rendered refs'
+#: worth of glue.
+SAY_MAX_CHARS = 300
+#: One `[REF]` marker in a `say`.
+SAY_REF_RE = re.compile(r"\[([A-Za-z]+_[A-Za-z0-9_]+)\]")
+#: Words only code may speak (plan D8): numbers, clock, range, bearing and
+#: side -- left/right and friend/foe, which only IFF or the brief page may
+#: give (alignment E13). A `[REF]` renders its own position and side. A
+#: digit inside a type name ("T-72", "ZSU-23-4") is not a number.
+_SAY_FORBIDDEN_RE = re.compile(
+    r"(?<![\w-])\d|\b(?:o'?clock|clock|kms?|kilomet(?:er|re)s?|met(?:er|re)s?|miles?"
+    r"|range|bearing|heading|degrees?|left|right|north\w*|south\w*|east\w*"
+    r"|west\w*|ahead|behind|close|closer|closest|near|nearer|nearest|far"
+    r"|farther|farthest|further|distance|medium"
+    r"|enem(?:y|ies)|hostiles?|friendl(?:y|ies)|friends?|foes?|bandits?"
+    r"|neutrals?|allie[sd]|ally|ours|blue|red)\b",
+    re.IGNORECASE,
+)
+
 
 def _canonical_args(args: Mapping[str, object]) -> tuple[tuple[str, object], ...]:
     return tuple(sorted(args.items(), key=lambda item: item[0]))
@@ -324,7 +348,7 @@ def _check_param(param: ParamSpec, value: object, turn: BrainTurn) -> str | None
         if value not in param.choices:
             return f"must be one of {', '.join(param.choices)}"
         return None
-    # contact_ref / place_ref / memory_ref
+    # contact_ref / place_ref / memory_ref / ref
     if not isinstance(value, str):
         return "must be a handle"
     if param.allow_ownship and value == "ownship":
@@ -368,7 +392,10 @@ def _turn_degrade(turn: BrainTurn) -> BrainReply:
 
 
 def validate_turn_final(
-    reply: BrainReply, turn: BrainTurn, transcript: str
+    reply: BrainReply,
+    turn: BrainTurn,
+    transcript: str,
+    commands: Mapping[str, BrainRuleCommand],
 ) -> BrainReply:
     """The validator for a tool-loop turn's *final* reply (`answer`/
     `command`/`ask`/`unable`) -- the counterpart to `validate_tool_call`
@@ -384,7 +411,9 @@ def validate_turn_final(
     if reply.kind == "answer":
         return _validate_turn_answer(reply, turn, transcript)
     if reply.kind == "command":
-        return _validate_turn_command(reply, turn, transcript)
+        return _validate_turn_command(reply, turn, transcript, commands)
+    if reply.kind == "say":
+        return _validate_turn_say(reply, turn)
     # Anything else reaching here (a stray `tool_call`/`pick`/`confirm`
     # the caller did not already special-case) is not a legal final.
     return _carry_ids(reply, _turn_degrade(turn))
@@ -397,7 +426,92 @@ def _carry_ids(reply: BrainReply, degraded: BrainReply) -> BrainReply:
         t_sim=reply.t_sim,
         refs=degraded.refs,
         reason=degraded.reason,
+        text=degraded.text,
     )
+
+
+def _list_say(shown: tuple[str, ...]) -> BrainReply:
+    """Plan D9's template rendering of a code-ordered list: every shown
+    item, in code order."""
+    return BrainReply(
+        utterance_id="", kind="say", text="; ".join(f"[{ref}]" for ref in shown)
+    )
+
+
+def _validate_turn_say(reply: BrainReply, turn: BrainTurn) -> BrainReply:
+    """Plan D8, D9. The model owns the glue and the order; code owns every
+    position (only `[REF]`s carry one) and every code-ordered list: a
+    `say` naming any item of one must name all it showed, in order, or
+    code speaks that list itself."""
+    text = reply.text
+    if not isinstance(text, str) or not text.strip() or len(text) > SAY_MAX_CHARS:
+        return _carry_ids(reply, _turn_degrade(turn))
+    refs = SAY_REF_RE.findall(text)
+    glue = SAY_REF_RE.sub(" ", text)
+    if "[" in glue or "]" in glue or _SAY_FORBIDDEN_RE.search(glue):
+        return _carry_ids(reply, _turn_degrade(turn))
+    if len(refs) > SAY_MAX_REFS or any(ref not in turn.offered for ref in refs):
+        return _carry_ids(reply, _turn_degrade(turn))
+    # D3: naming one of several candidates is a pick, and a `say` carries
+    # no evidence for one -- "which one?" instead.
+    for candidate_set in reversed(turn.candidate_sets):
+        ids = tuple(cid for cid, _ in candidate_set)
+        if len(ids) >= 2 and len([ref for ref in set(refs) if ref in ids]) == 1:
+            return BrainReply(
+                utterance_id=reply.utterance_id, kind="ask", t_sim=reply.t_sim, refs=ids
+            )
+    # A ref may sit in several lists (a contact both a threat and between
+    # us and the target): a list the say names whole and in order answers
+    # for its items, so only a ref outside every such list forces a list.
+    whole = _wholly_named(refs, turn.complete_lists)
+    covered = {ref for shown in whole for ref in shown}
+    for shown, _ in reversed(turn.complete_lists):
+        named = [ref for ref in refs if ref in shown]
+        if named and named != list(shown) and not set(named) <= covered:
+            return _carry_ids(reply, _list_say(shown))
+    return reply
+
+
+def _wholly_named(
+    refs: Sequence[str], complete_lists: Sequence[tuple[tuple[str, ...], int]]
+) -> list[tuple[str, ...]]:
+    """The code-ordered lists `refs` names whole and in order (plan D9)."""
+    return [
+        shown
+        for shown, _ in complete_lists
+        if [ref for ref in refs if ref in shown] == list(shown)
+    ]
+
+
+def say_more(text: str, complete_lists: Sequence[tuple[tuple[str, ...], int]]) -> int:
+    """How many items the code-ordered lists a validated `say` names left
+    out -- code speaks "and N more" (plan D9; the model writes no digit)."""
+    whole = _wholly_named(SAY_REF_RE.findall(text), complete_lists)
+    return sum(more for shown, more in complete_lists if shown in whole)
+
+
+def split_say(text: str) -> list[str]:
+    """A `say` in speaking parts (plan D12): each `[REF]` with the words
+    before it; words after the last ref join the last part. A part is the
+    unit an interruption resumes from."""
+    parts: list[str] = []
+    start = 0
+    for match in SAY_REF_RE.finditer(text):
+        parts.append(text[start : match.end()])
+        start = match.end()
+    tail = text[start:]
+    if parts:
+        parts[-1] += tail
+    elif tail.strip():
+        parts.append(tail)
+    return parts
+
+
+#: The handles each ref-carrying answer form speaks.
+_FORM_PREFIXES: dict[str | None, tuple[str, ...]] = {
+    "contacts": ("CONTACT_",),
+    "memory": ("MARK_", "MEM_"),
+}
 
 
 def _validate_turn_answer(
@@ -411,6 +525,11 @@ def _validate_turn_answer(
         return reply
     if not refs or any(ref not in turn.offered for ref in refs):
         return _carry_ids(reply, _turn_degrade(turn))
+    if any(not ref.startswith(_FORM_PREFIXES[form]) for ref in refs):
+        # Something outside the form (an area in a contacts answer): spoken
+        # as a `say` of those refs, under the same checks.
+        text = "; ".join(f"[{ref}]" for ref in refs)
+        return _validate_turn_say(replace(reply, kind="say", text=text), turn)
     if form == "contacts":
         if len(refs) > ANSWER_CONTACTS_MAX_REFS:
             return _carry_ids(reply, _turn_degrade(turn))
@@ -439,43 +558,36 @@ def _reply_with_reason(reply: BrainReply, reason: str) -> BrainReply:
 
 
 def _validate_turn_command(
-    reply: BrainReply, turn: BrainTurn, transcript: str
+    reply: BrainReply,
+    turn: BrainTurn,
+    transcript: str,
+    commands: Mapping[str, BrainRuleCommand],
 ) -> BrainReply:
-    """The command dispatcher-facing validator. `belief.tool_api.
-    BRAIN_COMMANDS` is the explicit, opt-in allowlist -- a token not in
-    it (whether excluded by policy, a flight token, or simply not a real
-    command) is indistinguishable at this layer and gets
-    `unable FIXED_COMMAND_ONLY` either way -- there is no second reason to
-    invent for "not a command at all".
+    """The command validator. `commands` is the brain catalogue in force
+    (`belief.brain_commands`): a rule id not in it -- fixed-phrase only,
+    a flight rule, or no rule at all -- is `unable FIXED_COMMAND_ONLY`.
+    Parameters the rule does not take, values outside body's own
+    domains, or a missing required one are `unable NO_ANSWER`. On success
+    the returned reply's `slots` are exactly what `handle_command` gets.
 
-    A legal-shaped `target` is the same offered-ref rule every other
-    `*_ref` gets; a command that does not `takes_target` but was handed
-    one anyway is a malformed final (the model does not get to invent a
-    slot its own command schema never offered it), degraded the same
-    way the other shape checks degrade. Non-empty `slots`
-    (anything the model tried to fill beyond `target`/`because`, which
-    `brain-layer`'s own grammar parser already pulls out of the raw JSON
-    before this ever sees it) is the same kind of malformed shape -- no
-    command has an extra slot.
-
-    **The ambiguity-evidence rule, extended to a command's own
-    `target`** (a target drawn from a >=2-candidate set in this turn needs
-    because evidence, else degrade to "which one?"):
-    reuses `_evidence_passes` against whichever `turn.candidate_sets`
-    entry this `target` actually came from, the identical check
-    `_validate_turn_answer` already runs for an `answer(contacts, refs)`
-    final naming one ref out of a multi-candidate set."""
+    A `target` must be offered this turn, and the rule must take one.
+    **The ambiguity-evidence rule, extended to a command's own `target`**
+    (a target drawn from a >=2-candidate set in this turn needs because
+    evidence, else degrade to "which one?"): reuses `_evidence_passes`
+    against whichever `turn.candidate_sets` entry this `target` came
+    from, the identical check `_validate_turn_answer` runs for an
+    `answer(contacts, refs)` final naming one ref out of several."""
     token = reply.token
-    command = BRAIN_COMMANDS_BY_NAME.get(token) if isinstance(token, str) else None
+    command = commands.get(token) if isinstance(token, str) else None
     if command is None:
         return _reply_with_reason(reply, "FIXED_COMMAND_ONLY")
-    if reply.slots:
-        return _carry_ids(reply, _turn_degrade(turn))
     target = reply.target
+    slots = command_slots(command, reply.slots or {}, has_target=target is not None)
+    if isinstance(slots, str):
+        return _reply_with_reason(reply, "NO_ANSWER")
+    validated = replace(reply, slots=dict(slots))
     if target is None:
-        return reply
-    if not command.takes_target:
-        return _carry_ids(reply, _turn_degrade(turn))
+        return validated
     if target not in turn.offered:
         return _carry_ids(reply, _turn_degrade(turn))
     candidate_set = _candidate_set_for_ref(turn, target)
@@ -490,7 +602,7 @@ def _validate_turn_command(
                 t_sim=reply.t_sim,
                 refs=tuple(texts),
             )
-    return reply
+    return validated
 
 
 __all__ = [

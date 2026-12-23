@@ -1,10 +1,13 @@
-# BR-2 — The brain cannot call a single tool: `TOOL_SET` has no dispatcher
+# BR-2 — Native Lua command tools and crew answers
 
-- [ ] **BR-2 — Wire a real tool-call path from brain-layer to body-layer's `TOOL_SET`.** #status/open
-  Filed 2026-10-17 at user direction (*"Create own milestone item of the tool set for brain"*), from
-  the BL-8 batch's own findings. **This is a milestone in its own right, not a stage of anything** —
-  it is the single thing standing between a growing, documented, tested query surface and a brain
-  that can use any of it.
+- [ ] **BR-2 — Stages 1–3 built, awaiting integration.** #status/open
+  `feature/br2-lua-free-text` (`/non-agentic-workflow`, all verdicts self-review). Native `cmd_<rule>`
+  tools over Lua rules, one shared Qwen residency, warm-up after take-off once Mission Interpreter is
+  done (air start: at once). Free-text `say` answers with code-rendered refs. Query tools for route,
+  threats, briefed areas, between and tasks. Line scans between waypoints, marks and ownship. Bench:
+  commands 60/60, median 0.48 s; commands + say 79/80. See [the active plan](../../plans/brain-tool-calls/plan.md).
+
+  ## Original investigation
 
   **The finding, established twice independently during BL-8.** `body-layer/src/belief/tool_api.py`'s
   `TOOL_SET` is a `name -> description -> callable` registry, frozen as a contract since BL-6 and now
@@ -133,6 +136,11 @@
   **Re-sequenced 2026-12-18 by the user (`[[X-T33]]` step 3):** *"when that is done, BR-2 so that
   it uses the lua rules"* — BR-2 resumes after `[[BL-17]]` (incl. `[[BL-B160]]`), and its command
   allowlist targets Lua rule ids.
+
+  **Re-planned 2026-12-22 (`feature/br2-lua-free-text`, `/non-agentic-workflow`):**
+  `plans/brain-tool-calls/plan.md`. Stage 1 brain commands = Lua rule id + typed params (user: not
+  template wording); Stage 2 free-text `say` with code-rendered refs; Stage 3 route-leg scan from
+  existing rules. Old Stages 4 and 6 dropped.
 
   **Inspect-and-adapt.** This batch does not change what the next milestone should be — Stage 4
   was always the next planned increment and is unaffected — but it does invalidate one downstream

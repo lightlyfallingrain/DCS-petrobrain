@@ -56,11 +56,20 @@ from belief.utterance import PartialParse, PlayerUtterance
 #: **Three more kinds serve the tool-loop (`mode="addressed"`) seam only**:
 #: `tool_call` (a round's call, `BrainReply.tool`/`.args`), `answer` (a
 #: template final, `.form`/`.refs`/`.because`), `command` (a hook final,
-#: `.token`/`.target`/`.slots`/`.because`, validated against
-#: `BRAIN_COMMANDS`). `pick`/`confirm` serve the unaddressed decider's
+#: `.token`/`.target`/`.slots`/`.because`, validated against the brain
+#: catalogue, `belief.brain_commands`), `say` (free words with `[REF]`
+#: markers, `.text`, plan D8). `pick`/`confirm` serve the unaddressed decider's
 #: replies.
 BrainReplyKind = Literal[
-    "pick", "ask", "confirm", "unable", "tool_call", "answer", "command", "template"
+    "pick",
+    "ask",
+    "confirm",
+    "unable",
+    "tool_call",
+    "answer",
+    "command",
+    "template",
+    "say",
 ]
 
 
@@ -109,6 +118,8 @@ class BrainReply:
     #: A `template` reply's chosen candidate id, `None`
     #: when the model chose none.
     choice: str | None = None
+    #: A `say` final's words with `[REF]` markers (plan D8).
+    text: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

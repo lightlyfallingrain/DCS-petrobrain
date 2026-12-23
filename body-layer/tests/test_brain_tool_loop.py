@@ -11,12 +11,15 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import time
 from dataclasses import dataclass, field
 
 import pytest
 from shipped_rules import install_rules
 
+from audio_events_api import AudioEventInbox, PlaybackEvent
 from belief import enrichment as enrichment_module
+from belief.brain_reply import split_say
 from belief.contacts import ContactStore
 from belief.crew_console import BRAIN_MAX_TOOL_ROUNDS, CrewConsole
 from belief.enrichment import EnrichmentContext
@@ -29,7 +32,7 @@ from belief.tool_api import (
     ToolContext,
     ToolObservation,
 )
-from belief.tools import watch_contact_task
+from belief.tools import attack_target_task, watch_contact_task
 from mission_memory.store import MissionMemory
 from perception.hybrid_source import SOURCE_PETROVICH_DETECTION_ASSOCIATED
 from perception.source import DerivedWorldPosition, Observation, OwnshipState
@@ -282,6 +285,7 @@ def test_ambiguous_answer_without_evidence_becomes_which_one() -> None:
         }
     )
     console = CrewConsole(store=store2, brain_client=brain_client)
+    install_rules(console)
     console.run_brain_tool = tool_runner
 
     utterance_id = _start_turn(console, brain_client)
@@ -333,6 +337,7 @@ def test_evidence_grounded_in_transcript_and_candidate_passes() -> None:
         }
     )
     console = CrewConsole(store=store2, brain_client=brain_client)
+    install_rules(console)
     console.run_brain_tool = tool_runner
 
     console.handle_line("Petrovich, the one near the village", now_sim=0.0)
@@ -670,6 +675,7 @@ def _dispatch_command_final(
     # defer instead of speaking immediately -- a test-timing artefact,
     # not something this stage's dispatch logic should be judged by.
     now_sim: float = 1.0,
+    slots: dict[str, object] | None = None,
 ) -> list[str]:
     brain_client.queue(
         BrainReply(
@@ -679,7 +685,7 @@ def _dispatch_command_final(
             token=token,
             target=target,
             because=because,
-            slots={},
+            slots=dict(slots or {}),
         )
     )
     return console.drain_brain(now_sim=now_sim)
@@ -692,12 +698,10 @@ def test_brain_command_mark_target_matches_phrasebook_dispatch() -> None:
     identical belief state -- `_handle_brain_command`'s own docstring:
     both ultimately call the same `handle_command`.
 
-    This and `test_brain_command_cancel_task_matches_phrasebook_dispatch`
-    below deliberately cover only 2 of `BRAIN_COMMANDS`' 30 tokens --
-    every allowlisted token dispatches through the identical
-    `_handle_brain_command` -> `handle_command` call with only two
-    possible slot shapes (`takes_target` or none), and this pair covers
-    both shapes, not 2 of 30 by accident."""
+    This test covers the `target` shape; the parameter shape and the
+    no-slot shape are covered by the tests after it -- every offered rule
+    dispatches through the identical `_handle_brain_command` ->
+    `handle_command` call."""
     marks: list[tuple[str, float]] = []
 
     def _rule_runner(
@@ -731,7 +735,11 @@ def test_brain_command_mark_target_matches_phrasebook_dispatch() -> None:
         brain_client=_ScriptedBrainClient(),
     )
     phrasebook_console.rule_runner = _rule_runner(phrasebook_console)  # type: ignore[assignment]
-    phrasebook_console.set_enabled_rule_ids(frozenset({"mark_target"}))
+    phrasebook_console.set_enabled_rule_ids(
+        frozenset({"mark_target"}),
+        {"mark_target": "always"},
+        {"mark_target": ("mark target", "mark <filters:referent_filters>")},
+    )
     phrasebook_console._referent_memory.record(
         [Mention(kind="contact", id=contact_id, t_sim=0.0)], 0.0
     )
@@ -751,7 +759,11 @@ def test_brain_command_mark_target_matches_phrasebook_dispatch() -> None:
     )
     brain_console = CrewConsole(store=brain_store, brain_client=brain_client)
     brain_console.rule_runner = _rule_runner(brain_console)  # type: ignore[assignment]
-    brain_console.set_enabled_rule_ids(frozenset({"mark_target"}))
+    brain_console.set_enabled_rule_ids(
+        frozenset({"mark_target"}),
+        {"mark_target": "always"},
+        {"mark_target": ("mark target", "mark <filters:referent_filters>")},
+    )
     brain_console.run_brain_tool = tool_runner
     utterance_id = _start_turn(brain_console, brain_client)
     brain_client.queue(
@@ -786,6 +798,7 @@ def test_brain_command_cancel_task_matches_phrasebook_dispatch() -> None:
         console = CrewConsole(
             store=store, brain_client=_ScriptedBrainClient(), tasks=tasks
         )
+        install_rules(console)
         return console, tasks
 
     phrasebook_console, phrasebook_tasks = _build()
@@ -803,6 +816,88 @@ def test_brain_command_cancel_task_matches_phrasebook_dispatch() -> None:
     assert [t.status for t in brain_tasks.tasks] == [
         t.status for t in phrasebook_tasks.tasks
     ]
+
+
+def test_brain_command_with_parameters_matches_voice_dispatch() -> None:
+    """E3/E18: "Petrovich, what do you see on the left" carried as the
+    `report` rule with `{"relative": "left"}` speaks what the voice
+    "report left" speaks, from identical belief state."""
+
+    def _console() -> CrewConsole:
+        console = CrewConsole(
+            store=_store_with_one_contact(), brain_client=_ScriptedBrainClient()
+        )
+        install_rules(console)
+        return console
+
+    voice = _console()
+    voice_lines = voice.handle_command(
+        "report", now_sim=1.0, slots={"relative": "left"}
+    )
+
+    brain = _console()
+    brain_client = brain.brain_client
+    assert isinstance(brain_client, _ScriptedBrainClient)
+    utterance_id = _start_turn(brain, brain_client)
+    brain_lines = _dispatch_command_final(
+        brain, brain_client, utterance_id, "report", None, slots={"relative": "left"}
+    )
+    assert brain_lines == voice_lines
+    assert brain_lines
+
+
+def test_turn_payload_offers_the_rule_catalogue() -> None:
+    """D2: the escalation carries body's catalogue, not a hand list."""
+    brain_client = _ScriptedBrainClient()
+    console = CrewConsole(store=_store_with_one_contact(), brain_client=brain_client)
+    install_rules(console)
+    _start_turn(console, brain_client)
+    rules = {command["rule"] for command in brain_client.payloads[0].commands}
+    assert {"report", "scan_waypoint", "follow", "mark_here"} <= rules
+    assert not rules & {"launch", "engage", "fly_to_waypoint"}
+
+
+@pytest.mark.parametrize(
+    "slots",
+    [
+        {"relative": "behind"},
+        {"clock": 6},
+        {"heading": 90},
+        {"descriptor": "a" * 64},
+    ],
+)
+def test_bad_parameters_are_unable_no_answer(slots: dict[str, object]) -> None:
+    brain_client = _ScriptedBrainClient()
+    console = CrewConsole(store=_store_with_one_contact(), brain_client=brain_client)
+    install_rules(console)
+    utterance_id = _start_turn(console, brain_client)
+    lines = _dispatch_command_final(
+        console, brain_client, utterance_id, "report", None, slots=slots
+    )
+    assert lines == ["Unable, no answer."]
+
+
+def test_missing_required_parameter_is_unable_no_answer() -> None:
+    brain_client = _ScriptedBrainClient()
+    console = CrewConsole(store=_store_with_one_contact(), brain_client=brain_client)
+    install_rules(console)
+    utterance_id = _start_turn(console, brain_client)
+    lines = _dispatch_command_final(
+        console, brain_client, utterance_id, "scan_waypoint", None, slots={}
+    )
+    assert lines == ["Unable, no answer."]
+
+
+@pytest.mark.parametrize(
+    "token", ["launch", "fence_in", "fly_to_waypoint", "i_have_controls"]
+)
+def test_fixed_only_and_flight_rules_get_fixed_command_only(token: str) -> None:
+    brain_client = _ScriptedBrainClient()
+    console = CrewConsole(store=_store_with_one_contact(), brain_client=brain_client)
+    install_rules(console)
+    utterance_id = _start_turn(console, brain_client)
+    lines = _dispatch_command_final(console, brain_client, utterance_id, token, None)
+    assert lines == ["Unable, fixed command only."]
 
 
 def test_excluded_token_gets_fixed_command_only() -> None:
@@ -838,6 +933,7 @@ def test_command_target_not_offered_is_rejected() -> None:
     store = _store_with_one_contact()
     brain_client = _ScriptedBrainClient()
     console = CrewConsole(store=store, brain_client=brain_client)
+    install_rules(console)
     utterance_id = _start_turn(console, brain_client)
     lines = _dispatch_command_final(
         console, brain_client, utterance_id, "follow", "CONTACT_NEVER_OFFERED"
@@ -867,6 +963,7 @@ def test_ambiguous_command_target_without_because_becomes_which_one() -> None:
         }
     )
     console = CrewConsole(store=store2, brain_client=brain_client)
+    install_rules(console)
     console.run_brain_tool = tool_runner
     utterance_id = _start_turn(console, brain_client)
     brain_client.queue(
@@ -910,6 +1007,7 @@ def test_ambiguous_command_target_with_because_dispatches() -> None:
         }
     )
     console = CrewConsole(store=store2, brain_client=brain_client)
+    install_rules(console)
     console.run_brain_tool = tool_runner
     install_rules(console)
     console.handle_line("Petrovich, the one near the village", now_sim=0.0)
@@ -1243,3 +1341,456 @@ def test_list_contacts_adapter_caps_enrichment_before_display(
     assert calls["n"] == BRAIN_TOOL_LIST_CAP
     assert len(observation.handles) == BRAIN_TOOL_LIST_CAP
     assert observation.summary.endswith(f"and {50 - BRAIN_TOOL_LIST_CAP} more")
+
+
+def test_brain_tool_results_and_which_one_use_callout_words() -> None:
+    """D6 (sortie 2026-11-16): the brain is shown, and the pilot hears,
+    callout words -- never `OP_*` codes, certainty words or seconds --
+    and a contact not seen now is "seen earlier" (user 2026-12-22)."""
+    store = ContactStore()
+    store.ingest([_observation("OBS_1", "OP_LRSAM")], now_sim=0.0)
+    ctx = ToolContext(
+        store=store, enrichment=None, memory=MissionMemory(), now_sim=120.0
+    )
+    observation = BRAIN_TOOLS_BY_NAME["get_contacts"].invoke(ctx, {})
+    assert "OP_" not in observation.summary
+    assert "ago" not in observation.summary
+    assert "SAM" in observation.summary
+    assert "seen earlier" in observation.summary
+
+    store2 = _store_with_two_far_apart_contacts()
+    ids = [contact.id for contact in store2.contacts]
+    brain_client = _ScriptedBrainClient()
+    console = CrewConsole(store=store2, brain_client=brain_client)
+    console.run_brain_tool = _ScriptedToolRunner(
+        observations={
+            "find_contact": ToolObservation(
+                summary="two",
+                handles=tuple(ids),
+                candidate_texts={ids[0]: "OP_X one", ids[1]: "OP_X two"},
+            )
+        }
+    )
+    utterance_id = _start_turn(console, brain_client)
+    brain_client.queue(
+        BrainReply(
+            utterance_id=utterance_id,
+            kind="tool_call",
+            t_sim=0.0,
+            tool="find_contact",
+            args={"text": "t-72"},
+        )
+    )
+    console.drain_brain(now_sim=1.0)
+    brain_client.queue(
+        BrainReply(utterance_id=utterance_id, kind="ask", t_sim=1.0, refs=tuple(ids))
+    )
+    lines = console.drain_brain(now_sim=1.0)
+    assert len(lines) == 1
+    assert lines[0].startswith("Which one -- ")
+    assert "OP_" not in lines[0]
+
+
+def test_two_where_parameters_are_unable_no_answer() -> None:
+    brain_client = _ScriptedBrainClient()
+    console = CrewConsole(store=_store_with_one_contact(), brain_client=brain_client)
+    install_rules(console)
+    utterance_id = _start_turn(console, brain_client)
+    lines = _dispatch_command_final(
+        console,
+        brain_client,
+        utterance_id,
+        "report",
+        None,
+        slots={"clock": 2, "relative": "left"},
+    )
+    assert lines == ["Unable, no answer."]
+
+
+# ---------------------------------------------------------------------------
+# Referent rules (review P1): `mark_target`/`where_is_it` read descriptor and
+# clock only beside a referent, else they act on the attack target. The brain
+# must name the contact by `target`; a bare filter is refused.
+# ---------------------------------------------------------------------------
+
+
+def _referent_rule_console() -> tuple[
+    CrewConsole,
+    _ScriptedBrainClient,
+    list[tuple[str, dict[str, int | str] | None]],
+    str,
+    str,
+]:
+    """Real shipped rules, an attack target on one contact and a second,
+    unrelated contact; rule dispatch recorded, then run for real."""
+    store = _store_with_two_far_apart_contacts()
+    attack_id, other_id = store.contacts[0].id, store.contacts[1].id
+    tasks = TaskStore()
+    assert attack_target_task(store, tasks, attack_id, 0.0) is not None
+    brain_client = _ScriptedBrainClient()
+    console = CrewConsole(store=store, brain_client=brain_client, tasks=tasks)
+    install_rules(console)
+    real_runner = console.rule_runner
+    dispatched: list[tuple[str, dict[str, int | str] | None]] = []
+
+    def recording_runner(
+        token: str, slots: dict[str, int | str] | None
+    ) -> tuple[list[str], bool]:
+        dispatched.append((token, None if slots is None else dict(slots)))
+        assert real_runner is not None
+        return real_runner(token, slots)
+
+    console.rule_runner = recording_runner  # type: ignore[assignment]
+    return console, brain_client, dispatched, attack_id, other_id
+
+
+@pytest.mark.parametrize("token", ["mark_target", "where_is_it"])
+@pytest.mark.parametrize("slots", [{"clock": 2}, {"descriptor": "tank"}])
+def test_referent_rule_with_a_bare_filter_is_refused(
+    token: str, slots: dict[str, object]
+) -> None:
+    console, brain_client, dispatched, _, _ = _referent_rule_console()
+    utterance_id = _start_turn(console, brain_client)
+    lines = _dispatch_command_final(
+        console, brain_client, utterance_id, token, None, slots=slots
+    )
+    assert lines == ["Unable, no answer."]
+    assert dispatched == []
+    assert console.where_is_it_requested is False
+
+
+@pytest.mark.parametrize("token", ["mark_target", "where_is_it"])
+def test_referent_rule_with_a_target_resolves_that_contact(token: str) -> None:
+    console, brain_client, dispatched, attack_id, other_id = _referent_rule_console()
+    console.run_brain_tool = _ScriptedToolRunner(
+        observations={"find_contact": ToolObservation(summary="x", handles=(other_id,))}
+    )
+    utterance_id = _start_turn(console, brain_client)
+    brain_client.queue(
+        BrainReply(
+            utterance_id=utterance_id,
+            kind="tool_call",
+            t_sim=0.0,
+            tool="find_contact",
+            args={"text": "t-72"},
+        )
+    )
+    console.drain_brain(now_sim=1.0)
+    _dispatch_command_final(console, brain_client, utterance_id, token, other_id)
+    assert dispatched == [(token, {"referent": True})]
+    resolved, _ = console._resolve_referent_target(1.0, descriptor=None, clock=None)
+    assert resolved == other_id != attack_id
+
+
+def test_bare_mark_target_keeps_the_attack_target_meaning() -> None:
+    console, brain_client, dispatched, _, _ = _referent_rule_console()
+    utterance_id = _start_turn(console, brain_client)
+    _dispatch_command_final(console, brain_client, utterance_id, "mark_target", None)
+    assert dispatched == [("mark_target", None)]  # as voice "mark target"
+
+
+# --- plan D8/D9: `say` finals ------------------------------------------------
+
+
+def _say_turn(
+    more: int = 0,
+) -> tuple[CrewConsole, _ScriptedBrainClient, str, list[str]]:
+    """A turn whose one `get_threats` call showed two contacts and a
+    briefed area, code-ordered, leaving `more` out."""
+    store = _store_with_two_far_apart_contacts()
+    ids = [contact.id for contact in store.contacts]
+    shown = (ids[1], "BRIEFED_0", ids[0])
+    brain_client = _ScriptedBrainClient()
+    console = CrewConsole(store=store, brain_client=brain_client)
+    console.run_brain_tool = _ScriptedToolRunner(
+        observations={
+            "get_threats": ToolObservation(
+                summary="threats, most dangerous first: ...",
+                handles=shown,
+                complete_list=shown,
+                more=more,
+            )
+        }
+    )
+    words = {
+        ids[0]: "T-72, 12 o'clock, close",
+        ids[1]: "T-72, 6 o'clock, far",
+        "BRIEFED_0": "enemy area, 3 o'clock, 8 km, briefed, not seen",
+    }
+    console.render_brain_ref = lambda ref, now_sim: words.get(ref)
+    utterance_id = _start_turn(console, brain_client)
+    brain_client.queue(
+        BrainReply(
+            utterance_id=utterance_id,
+            kind="tool_call",
+            t_sim=0.0,
+            tool="get_threats",
+            args={},
+        )
+    )
+    assert console.drain_brain(now_sim=1.0) == []
+    return console, brain_client, utterance_id, list(shown)
+
+
+#: The code's own rendering of `_say_turn`'s list (plan D9).
+_LIST_LINES = [
+    "T-72, 6 o'clock, far.",
+    "Enemy area, 3 o'clock, 8 km, briefed, not seen.",
+    "T-72, 12 o'clock, close.",
+]
+
+
+def _say(
+    console: CrewConsole, client: _ScriptedBrainClient, uid: str, text: str
+) -> list[str]:
+    client.queue(BrainReply(utterance_id=uid, kind="say", t_sim=1.0, text=text))
+    # "Stand by" (spoken at 2 s) holds the channel; the answer follows it.
+    lines = console.drain_brain(now_sim=2.0)
+    return lines + console.drain_pending_positional_replies(now_sim=30.0)
+
+
+def test_say_renders_each_ref_and_code_adds_the_rest_count() -> None:
+    console, client, uid, (a, area, b) = _say_turn(more=2)
+    lines = _say(console, client, uid, f"worst is [{a}], then [{area}] and [{b}]")
+    assert lines == [
+        "Worst is T-72, 6 o'clock, far.",
+        "Then enemy area, 3 o'clock, 8 km, briefed, not seen.",
+        "And T-72, 12 o'clock, close. And 2 more.",
+    ]
+    assert {m.id for m in console._referent_memory.recent(2.0)} == {a, b}
+
+
+@pytest.mark.parametrize("order", ["omit", "reorder"])
+def test_say_that_drops_or_reorders_a_list_speaks_the_list(order: str) -> None:
+    console, client, uid, (a, area, b) = _say_turn()
+    text = f"[{a}] and [{b}]" if order == "omit" else f"[{b}], [{a}], [{area}]"
+    lines = _say(console, client, uid, text)
+    assert lines == _LIST_LINES
+
+
+@pytest.mark.parametrize(
+    "glue",
+    [
+        "[{a}] at 2 o'clock",
+        "[{a}], three km",
+        "[{a}] on the left",
+        "[{a}] is closest",
+        "[{a}] heading north",
+        "[{a}] [UNCLOSED",
+        "enemy [{a}]",
+        "[{a}] is hostile",
+        "friendly [{a}]",
+        "[{a}], one of ours",
+    ],
+)
+def test_say_with_position_words_of_its_own_is_refused(glue: str) -> None:
+    console, client, uid, (a, _, _) = _say_turn()
+    lines = _say(console, client, uid, glue.format(a=a))
+    assert lines == ["Unable, don't know."]
+
+
+def _add_between_list(
+    console: CrewConsole,
+    client: _ScriptedBrainClient,
+    uid: str,
+    shown: tuple[str, ...],
+) -> None:
+    """`_say_turn`'s turn also calls `get_between` (the selected target,
+    `WP_3`), which lists `shown`."""
+    runner = console.run_brain_tool
+    assert isinstance(runner, _ScriptedToolRunner)
+    runner.observations["get_between"] = ToolObservation(
+        summary="between us and WP_3, nearest first: ...",
+        handles=(*shown, "WP_3"),
+        complete_list=shown,
+    )
+    client.queue(
+        BrainReply(
+            utterance_id=uid, kind="tool_call", t_sim=0.0, tool="get_between", args={}
+        )
+    )
+    assert console.drain_brain(now_sim=1.0) == []
+    words = console.render_brain_ref
+    assert words is not None
+    console.render_brain_ref = lambda ref, now_sim: (
+        "waypoint 3, heading 090, 5 km" if ref == "WP_3" else words(ref, now_sim)
+    )
+
+
+def test_say_naming_a_whole_list_stands_when_another_list_shares_an_item() -> None:
+    """A contact both a threat and between us and the target: a `say`
+    naming the between list whole answers with it, not with the threats
+    list it only partly names, and without the threats list's count."""
+    console, client, uid, (_, _, b) = _say_turn(more=2)
+    _add_between_list(console, client, uid, (b,))
+    lines = _say(console, client, uid, f"between us and [WP_3]: [{b}]")
+    assert lines == [
+        "Between us and waypoint 3, heading 090, 5 km.",
+        "T-72, 12 o'clock, close.",
+    ]
+
+
+def test_say_naming_part_of_every_list_speaks_the_latest_list() -> None:
+    console, client, uid, (a, _, b) = _say_turn()
+    _add_between_list(console, client, uid, (b, a))
+    lines = _say(console, client, uid, f"[{a}]")
+    assert lines == ["T-72, 12 o'clock, close.", "T-72, 6 o'clock, far."]
+
+
+def test_say_may_name_a_type_with_digits() -> None:
+    console, client, uid, (a, area, b) = _say_turn()
+    lines = _say(console, client, uid, f"T-72s: [{a}], [{area}], [{b}]")
+    assert lines[0] == "T-72s: T-72, 6 o'clock, far."
+
+
+def test_say_with_an_unoffered_ref_is_refused() -> None:
+    console, client, uid, _ = _say_turn()
+    assert _say(console, client, uid, "[CONTACT_99] is moving") == [
+        "Unable, don't know."
+    ]
+
+
+def test_say_names_a_lost_contact_honestly() -> None:
+    console, client, uid, (a, area, b) = _say_turn()
+    console.render_brain_ref = lambda ref, now_sim: None
+    lines = _say(console, client, uid, f"[{a}], [{area}], [{b}]")
+    assert lines == ["A contact now lost.", "Not known now.", "A contact now lost."]
+
+
+def test_say_naming_one_of_several_candidates_asks_which() -> None:
+    """D3: a `say` has no evidence words, so picking one of several
+    `find_contact` candidates becomes "which one?"."""
+    store = _store_with_two_far_apart_contacts()
+    ids = [contact.id for contact in store.contacts]
+    client = _ScriptedBrainClient()
+    console = CrewConsole(store=store, brain_client=client)
+    console.run_brain_tool = _ScriptedToolRunner(
+        observations={
+            "find_contact": ToolObservation(
+                summary="two",
+                handles=tuple(ids),
+                candidate_texts={ids[0]: "T-72, north", ids[1]: "T-72, south"},
+            )
+        }
+    )
+    uid = _start_turn(console, client)
+    client.queue(
+        BrainReply(
+            utterance_id=uid,
+            kind="tool_call",
+            t_sim=0.0,
+            tool="find_contact",
+            args={"text": "t-72"},
+        )
+    )
+    console.drain_brain(now_sim=1.0)
+    lines = _say(console, client, uid, f"there, [{ids[0]}]")
+    assert len(lines) == 1 and "which" in lines[0].lower()
+
+
+def test_contacts_answer_naming_a_briefed_area_is_spoken_as_a_say() -> None:
+    console, client, uid, (a, area, b) = _say_turn()
+    client.queue(
+        BrainReply(
+            utterance_id=uid,
+            kind="answer",
+            t_sim=1.0,
+            form="contacts",
+            refs=(a, area, b),
+        )
+    )
+    console.drain_brain(now_sim=2.0)
+    assert console.drain_pending_positional_replies(now_sim=30.0) == _LIST_LINES
+
+
+# --- plan D12: an urgent callout cuts a `say` ---------------------------------
+
+
+class _PushedSpeech:
+    """Records each pushed line with its playback id."""
+
+    def __init__(self) -> None:
+        self.pushed: list[tuple[str, str | None]] = []
+
+    def push_speech(
+        self, text: str, urgent: bool, correlation_id: str | None = None
+    ) -> None:
+        self.pushed.append((text, correlation_id))
+
+    def stop(self) -> None:
+        pass
+
+
+def _voiced_say_turn() -> tuple[
+    CrewConsole,
+    _ScriptedBrainClient,
+    str,
+    _PushedSpeech,
+    AudioEventInbox,
+    dict[str, str],
+]:
+    console, client, uid, (a, area, b) = _say_turn()
+    speech = _PushedSpeech()
+    inbox = AudioEventInbox()
+    console.speech_client = speech  # type: ignore[assignment]
+    console.audio_events = inbox
+    words = {
+        a: "T-72, 6 o'clock, far",
+        area: "enemy area, 3 o'clock, 8 km, briefed, not seen",
+        b: "T-72, 12 o'clock, close",
+    }
+    console.render_brain_ref = lambda ref, now_sim: words.get(ref)
+    lines = _say(console, client, uid, f"[{a}], [{area}], [{b}]")
+    assert lines == _LIST_LINES
+    return console, client, uid, speech, inbox, words
+
+
+def _end(inbox: AudioEventInbox, correlation_id: str | None, outcome: str) -> None:
+    assert correlation_id is not None
+    reason = {"finished": "played", "interrupted": "cut", "dropped": "preempted"}
+    inbox.put(PlaybackEvent(correlation_id, outcome, reason[outcome], time.monotonic()))
+
+
+def test_say_cut_by_an_urgent_callout_resumes_from_the_unheard_part() -> None:
+    console, _, _, speech, inbox, words = _voiced_say_turn()
+    first, second, third = (cid for _, cid in speech.pushed[-3:])
+    _end(inbox, first, "finished")
+    _end(inbox, second, "interrupted")
+    _end(inbox, third, "dropped")
+    # The last contact moved while the urgent callout played: re-rendered.
+    words[list(words)[-1]] = "T-72, 1 o'clock, close"
+    console.drain_speech_results(now_sim=40.0)
+    resumed = [_LIST_LINES[1], "T-72, 1 o'clock, close."]
+    assert console.drain_pending_positional_replies(now_sim=60.0) == resumed
+    assert [text for text, _ in speech.pushed[-2:]] == resumed
+
+
+def test_say_heard_in_full_is_not_repeated() -> None:
+    console, _, _, speech, inbox, _ = _voiced_say_turn()
+    for _, cid in speech.pushed[-3:]:
+        _end(inbox, cid, "finished")
+    console.drain_speech_results(now_sim=40.0)
+    assert console.drain_pending_positional_replies(now_sim=60.0) == []
+
+
+def test_a_new_question_drops_the_cut_remainder() -> None:
+    console, _, _, speech, inbox, _ = _voiced_say_turn()
+    _end(inbox, speech.pushed[-1][1], "interrupted")
+    console.drain_speech_results(now_sim=40.0)
+    console.handle_line("Petrovich, where's the T-72?", now_sim=41.0)
+    assert console.drain_pending_positional_replies(now_sim=60.0) == []
+
+
+def test_say_again_repeats_every_part() -> None:
+    console, _, _, _, _, _ = _voiced_say_turn()
+    assert console.last_message is not None
+    assert console.last_message.lines == _LIST_LINES
+
+
+def test_split_say_keeps_words_with_their_ref() -> None:
+    assert split_say("worst is [A_1], then [B_2] and [C_3], hurry") == [
+        "worst is [A_1]",
+        ", then [B_2]",
+        " and [C_3], hurry",
+    ]
+    assert split_say("negative") == ["negative"]

@@ -164,6 +164,7 @@ from belief.audio_client import AudioAdapterClient, AudioAdapterError
 from belief.boresight import BORESIGHT_AZ_HALF_DEG
 from belief.brain_client import BrainLayerClient
 from belief.briefing import (
+    MI_BUSY_PHASES,
     BriefingState,
     MissionReading,
     advance_briefing_state,
@@ -274,7 +275,12 @@ from belief.terrain_ahead import (
     build_terrain_relay,
     compose_terrain_grid,
 )
-from belief.tool_api import BRAIN_TOOLS_BY_NAME, ToolContext, ToolObservation
+from belief.tool_api import (
+    BRAIN_TOOLS_BY_NAME,
+    ToolContext,
+    ToolObservation,
+    render_ref,
+)
 from belief.waypoints import WaypointList, waypoints_from_route
 from belief_truth_log import BeliefTruthLogWriter
 from connection_reporter import ConnectionReporter
@@ -326,9 +332,11 @@ from perception.gaze import (
     SIGHT_SECTOR_WEDGE_DEG,
     Gaze,
     ScanPlan,
+    SearchBox,
     _gaze_for_clock_hour,
     gaze_at,
     legs_within_wedge,
+    scan_line_box,
     scan_point_box,
     sector_azimuth_span_deg,
     sector_legs_for,
@@ -639,6 +647,9 @@ class ConsolePerceptionRunner:
     #: purpose: deciding whether an in-flight MI run under the old key
     #: needs cancelling.
     briefing_state: BriefingState = field(default_factory=BriefingState)
+    #: A take-off happened this mission and the brain's warm-up has not been
+    #: asked for yet (`_warm_brain_when_due`). Resets with the mission.
+    brain_warm_pending: bool = False
     #: The per-mission reading this briefing state has loaded so far --
     #: route-only once a cold/hot/air classification lands, replaced by
     #: the richer full reading once a cold start's MI run completes.
@@ -1089,8 +1100,8 @@ class ConsolePerceptionRunner:
         their own `reset_for_new_mission()` must already have run before
         this call, via `_reset_mission_state`'s explicit ordering).
         Everything else (`last_t_sim`, `last_ownship_state`, `enrichment`,
-        `mission_phase_tracker`, `briefing_state`, `mission_reading`,
-        `scan_plan`, `optic_state`, `attack_run_state`,
+        `mission_phase_tracker`, `briefing_state`, `brain_warm_pending`,
+        `mission_reading`, `scan_plan`, `optic_state`, `attack_run_state`,
         `atgm_run_state`,
         `guidance_unit_state`, `effector_state`, `watch_args_last_sent_sim`,
         `watched_args_unavailable_warned`, `watch_args_unconfirmed_warned`,
@@ -1842,9 +1853,23 @@ def _active_gaze(
             if task.point is None or ownship is None:
                 continue
             observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
+            # A line scan: eyes on the line's midpoint, optics sweep the
+            # corridor box. The ownship end is re-read every poll.
+            line_start = task.line_start
+            if task.line_from_ownship:
+                line_start = GeoPosition(
+                    x=ownship.x, z=ownship.z, alt_m=ownship.alt_m - ownship.alt_agl_m
+                )
+            look_point = task.point
+            if line_start is not None:
+                look_point = GeoPosition(
+                    x=(line_start.x + task.point.x) / 2.0,
+                    z=(line_start.z + task.point.z) / 2.0,
+                    alt_m=(line_start.alt_m + task.point.alt_m) / 2.0,
+                )
             direction = alignment_direction(
                 observer,
-                task.point,
+                look_point,
                 heading_true_deg=heading_true_deg,
                 pitch_deg=ownship.pitch_deg,
             )
@@ -1852,11 +1877,15 @@ def _active_gaze(
                 azimuth_deg=direction.azimuth_deg,
                 elevation_deg=direction.elevation_deg,
             )
-            box = (
-                scan_point_box(observer, task.point, task.radius_m, heading_true_deg)
-                if task.radius_m is not None
-                else None
-            )
+            box: SearchBox | None = None
+            if task.radius_m is not None and line_start is not None:
+                box = scan_line_box(
+                    observer, line_start, task.point, task.radius_m, heading_true_deg
+                )
+            elif task.radius_m is not None:
+                box = scan_point_box(
+                    observer, task.point, task.radius_m, heading_true_deg
+                )
             return replace(look, search_box=box)
         if task.kind != "scan_area" or task.area is None:
             continue
@@ -5457,6 +5486,7 @@ def _check_for_new_mission(
             crew_console.set_enabled_rule_ids(
                 frozenset(rule_runtime.rule_set.rules),
                 _rule_categories(rule_runtime.rule_set),
+                _rule_patterns(rule_runtime.rule_set),
             )
         if audio_client is not None and crew_console is not None:
             _push_rules(rule_runtime, audio_client, crew_console)
@@ -5969,20 +5999,41 @@ def _waypoint_ops_fn(
     return WaypointActionOps(get=get, count=count, fly_to=fly_to)
 
 
-def _run_brain_tool_fn(
+#: Bounds the place-handle cache `_brain_tool_fns` keeps across turns:
+#: static world features, so clearing it only costs a re-lookup.
+_BRAIN_PLACE_CACHE_MAX: Final[int] = 256
+
+
+def _brain_tool_fns(
     memory: MissionMemory, runner: ConsolePerceptionRunner
-) -> Callable[[str, dict[str, object], float], ToolObservation]:
-    """Builds `CrewConsole.run_brain_tool` -- the one entry point
-    `_handle_brain_tool_call` calls to execute an already-validated tool
-    call. `belief.tool_api.ToolContext` is built fresh **every call**,
+) -> tuple[
+    Callable[[str, dict[str, object], float], ToolObservation],
+    Callable[[str, float], str | None],
+]:
+    """Builds `CrewConsole.run_brain_tool` (execute an already-validated
+    tool call) and `CrewConsole.render_brain_ref` (speak one `say` ref,
+    plan D8). `belief.tool_api.ToolContext` is built fresh **every call**,
     reading `runner.store`/`runner.enrichment` live (a captured reference
-    would go stale the first time `run_once` rebuilds `enrichment`) --
-    `place_positions` therefore also starts empty every call, which is
-    correct within one round but means a place handle a `find_place` call
-    minted in an *earlier* round of the same turn would not resolve in
-    `recall_memory`'s `near` argument should this function be called again
-    for a later round. Known gap: body.py has no other place to persist a
-    per-*turn* cache without `CrewConsole` itself owning one."""
+    would go stale the first time `run_once` rebuilds `enrichment`); only
+    the place-handle cache persists, so a place found in one round
+    resolves in a later round and when the answer is spoken."""
+    places: dict[str, GeoPosition] = {}
+    place_names: dict[str, str] = {}
+
+    def context(now_sim: float) -> ToolContext:
+        if len(places) > _BRAIN_PLACE_CACHE_MAX:
+            places.clear()
+            place_names.clear()
+        return ToolContext(
+            store=runner.store,
+            enrichment=runner.enrichment,
+            memory=memory,
+            now_sim=now_sim,
+            place_positions=places,
+            place_names=place_names,
+            waypoints=runner.waypoints.snapshot()[1],
+            tasks=runner.tasks,
+        )
 
     def run_brain_tool(
         tool_name: str, args: dict[str, object], now_sim: float
@@ -5990,15 +6041,12 @@ def _run_brain_tool_fn(
         tool = BRAIN_TOOLS_BY_NAME.get(tool_name)
         if tool is None:
             return ToolObservation(summary=f"no such tool {tool_name!r}")
-        ctx = ToolContext(
-            store=runner.store,
-            enrichment=runner.enrichment,
-            memory=memory,
-            now_sim=now_sim,
-        )
-        return tool.invoke(ctx, args)
+        return tool.invoke(context(now_sim), args)
 
-    return run_brain_tool
+    def render_brain_ref(ref: str, now_sim: float) -> str | None:
+        return render_ref(context(now_sim), ref)
+
+    return run_brain_tool, render_brain_ref
 
 
 def _lookup_memory_entry_fn(
@@ -6223,15 +6271,28 @@ def _parse_alternatives(raw: object) -> tuple[voice_clarify.Alternative, ...]:
     return tuple(found)
 
 
-def _warm_brain_on_takeoff(crew_console: CrewConsole) -> None:
-    """Load the brain's pick model at take-off, not before -- on the ground
-    the larger mission-interpreter model may need the memory (user: *"Load
-    small model on take off. MI is not needed after that. For air-start
-    missions, no special rules."*). An air start never reaches here (the
-    take-off edge is suppressed for it). Only the HTTP client has a model
-    behind it; the stand-ins have nothing to load."""
+def _warm_brain_when_due(
+    runner: ConsolePerceptionRunner, crew_console: CrewConsole
+) -> None:
+    """Warm the brain's shared Qwen once a take-off has happened **and** the
+    mission interpreter is done with its own model
+    (`plans/brain-tool-calls/plan.md` D7, U7): whichever comes second
+    triggers it. User: *"Load small model on take off. MI is not needed
+    after that."* An air start warms at once instead (`_warm_brain_now`,
+    U8)."""
+    if not runner.brain_warm_pending:
+        return
+    if runner.briefing_state.phase in MI_BUSY_PHASES:
+        return
+    runner.brain_warm_pending = False
+    _warm_brain_now(crew_console)
+
+
+def _warm_brain_now(crew_console: CrewConsole) -> None:
+    """Ask brain-layer for the representative warm-up. Only the HTTP client
+    has a model behind it; the stand-ins have nothing to load."""
     if isinstance(crew_console.brain_client, BrainLayerClient):
-        crew_console.brain_client.warm_up()
+        crew_console.brain_client.warm_up(crew_console.brain_warm_up_payload())
 
 
 def _parse_pick_candidates(raw: object) -> tuple[template_pick.PickCandidate, ...]:
@@ -6684,6 +6745,13 @@ def _rule_categories(rule_set: RuleSet) -> dict[str, str]:
     return {rule.id: rule.category for rule in rule_set.rules.values()}
 
 
+def _rule_patterns(rule_set: RuleSet) -> dict[str, tuple[str, ...]]:
+    """`rule_id -> patterns`, for the brain catalogue
+    (`belief.brain_commands`), passed beside `_rule_categories` on every
+    `set_enabled_rule_ids` call."""
+    return {rule.id: rule.patterns for rule in rule_set.rules.values()}
+
+
 def _push_rules(
     rule_runtime: RuleRuntime,
     audio_client: AudioAdapterClient,
@@ -6716,6 +6784,7 @@ def _push_rules(
     crew_console.set_enabled_rule_ids(
         frozenset(rule_runtime.rule_set.rules) - rejected_ids,
         _rule_categories(rule_runtime.rule_set),
+        _rule_patterns(rule_runtime.rule_set),
     )
     if result.rejected:
         lines = [f"{rule_id}: {reason}" for rule_id, reason in result.rejected]
@@ -6927,7 +6996,9 @@ def _run_crew_text_poll_loop(
     # on the REPL/brain thread, and `belief.tool_api.ToolContext` needs a
     # live `MissionMemory` for `recall_memory` without `crew_console.py`
     # importing `mission_memory` itself.
-    crew_console.run_brain_tool = _run_brain_tool_fn(mission_memory, runner)
+    crew_console.run_brain_tool, crew_console.render_brain_ref = _brain_tool_fns(
+        mission_memory, runner
+    )
     crew_console.lookup_memory_entry_fn = _lookup_memory_entry_fn(mission_memory)
     fired_on_tracker = FiredOnTracker()
     lost_contact_tracker = LostContactTracker()
@@ -7599,6 +7670,10 @@ def _run_crew_text_poll_loop(
                                             EffectorTrigger.MISSION_START_IN_AIR,
                                             runner.last_t_sim,
                                         )
+                                        # U8 (user, 2026-12-22): "air start -
+                                        # warm model right away". MI only
+                                        # reads the route on an air start.
+                                        _warm_brain_now(crew_console)
                                     # fallback_due-only case: no fresh
                                     # sample ever arrived, so
                                     # `crew_console.on_ground` here is still
@@ -7631,7 +7706,7 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.TAKEOFF,
                                 runner.last_t_sim,
                             )
-                            _warm_brain_on_takeoff(crew_console)
+                            runner.brain_warm_pending = True
                         # The per-poll briefing advance, run every poll
                         # regardless of whether this poll's own
                         # mission-start resolution/takeoff branches above
@@ -7655,6 +7730,7 @@ def _run_crew_text_poll_loop(
                                 and not crew_console.on_ground
                             ),
                         )
+                        _warm_brain_when_due(runner, crew_console)
                         # Seat-change triggers (user's rule). Same
                         # suppression as `TAKEOFF`: while a mission
                         # (re)start resolves, the AI-wheel feed may still
@@ -9653,7 +9729,9 @@ def main() -> None:
     )
     crew_console.action_file_error_pending = bool(rule_runtime.rule_set.failures)
     crew_console.set_enabled_rule_ids(
-        frozenset(rule_runtime.rule_set.rules), _rule_categories(rule_runtime.rule_set)
+        frozenset(rule_runtime.rule_set.rules),
+        _rule_categories(rule_runtime.rule_set),
+        _rule_patterns(rule_runtime.rule_set),
     )
 
     def _run_rule_token(

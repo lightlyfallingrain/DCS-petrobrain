@@ -21,10 +21,15 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, Final
 
-from ollama_client import OllamaClient, OllamaRequestError
+from ollama_client import (
+    SHARED_KEEP_ALIVE,
+    SHARED_NUM_CTX,
+    OllamaClient,
+    OllamaRequestError,
+)
 from prompts import render_template_pick_prompt
 
 logger = logging.getLogger(__name__)
@@ -34,27 +39,13 @@ TEMPLATE_PICK_MODE: Final[str] = "template_pick"
 #: A command line is under 15 tokens; room for the NONE answer and a stray
 #: quote, small enough that a runaway answer is cut off.
 PICK_NUM_PREDICT: Final[int] = 30
-#: Measured classify/discriminate prompts were ~155-210 tokens at 2048; this
-#: prompt with eight lines is of the same order.
-PICK_NUM_CTX: Final[int] = 2048
 #: Network bound for one pick. Body-layer gives up at 1.5 s
 #: (`TEMPLATE_PICK_TIMEOUT_S`); this only keeps a hung Ollama from holding
 #: a worker. Plain literal: no tuning loader here.
 PICK_TIMEOUT_S: Final[float] = 2.0
-#: The picker's client keeps the model loaded this long after each call
-#: (`OllamaClient.keep_alive`). A cold load measured 9.7 s
-#: (`tools/template_pick_bench.py`) against the 1.5 s pick budget; picks come
-#: minutes apart in flight, past Ollama's 5 min default. Plain literal: no
-#: tuning loader here.
-PICK_KEEP_ALIVE: Final[str] = "60m"
 #: Server-side bound on one pick's `decide()`, the same backstop role as
 #: `server.DEFAULT_DECIDE_TIMEOUT_S` for the other modes.
 PICK_DECIDE_TIMEOUT_S: Final[float] = 3.0
-#: Bound on the take-off warm-up's load (`POST /warm_up`): a cold load
-#: measured 9.7 s, and a client that gives up mid-load may cancel it.
-#: Plain literal: no tuning loader here.
-PICK_WARM_TIMEOUT_S: Final[float] = 60.0
-
 #: Wire limits: audio-adapter offers at most 8 lines; anything outside
 #: these is not a pick request this process will put in front of a model.
 MAX_OFFERED: Final[int] = 16
@@ -108,12 +99,16 @@ def parse_pick_reply(raw: str, offered: list[tuple[str, str]]) -> str | None:
 
 @dataclass
 class TemplatePicker:
-    """The real picker: one Ollama `generate` call per pick."""
+    """The real picker: one Ollama `generate` call per pick, on the shared
+    Qwen residency (`num_ctx` and keep-alive as the tool loop, plan D7)."""
 
     model: str
     ollama_client: OllamaClient = field(
-        default_factory=lambda: OllamaClient(timeout_s=PICK_TIMEOUT_S)
+        default_factory=lambda: OllamaClient(
+            timeout_s=PICK_TIMEOUT_S, keep_alive=SHARED_KEEP_ALIVE
+        )
     )
+    num_ctx: int = SHARED_NUM_CTX
 
     def decide(self, payload: dict[str, Any]) -> dict[str, Any]:
         offered = offered_lines(payload)
@@ -126,7 +121,7 @@ class TemplatePicker:
                 prompt=render_template_pick_prompt(
                     transcript, [line for _, line in offered]
                 ),
-                num_ctx=PICK_NUM_CTX,
+                num_ctx=self.num_ctx,
                 num_predict=PICK_NUM_PREDICT,
             )
         except OllamaRequestError:
@@ -136,19 +131,6 @@ class TemplatePicker:
         if choice is None:
             logger.info("template pick: no offered line in reply %r", raw[:200])
         return {"kind": "template", "choice": choice}
-
-    def warm_up(self) -> None:
-        """Load the model and start its keep-alive. Called on take-off
-        (`POST /warm_up`), not at startup: on the ground the larger
-        mission-interpreter model may need the memory. Never raises -- a
-        failed warm-up only means the first pick is cold."""
-        try:
-            replace(self.ollama_client, timeout_s=PICK_WARM_TIMEOUT_S).warm_up(
-                model=self.model, num_ctx=PICK_NUM_CTX
-            )
-            logger.info("template pick: model warmed (%s)", self.model)
-        except OllamaRequestError:
-            logger.warning("template pick: warm-up failed", exc_info=True)
 
 
 @dataclass

@@ -31,9 +31,12 @@ from dataclasses import dataclass, field
 from typing import Literal, TypeVar
 
 import tuning
-from belief import tools
+from belief import brain_queries, tools
 from belief.contacts import ContactStore
 from belief.enrichment import EnrichmentContext
+from belief.speech import contact_line
+from belief.tasks import TaskStore
+from belief.waypoints import Waypoint
 from mission_memory import query as mission_memory_query
 from mission_memory import tools as mission_memory_tools
 from mission_memory.store import MissionMemory
@@ -240,9 +243,10 @@ TOOL_SET: list[ToolSpec] = [
 # `invoke(ctx, args)` where `ctx` is bound entirely by body
 # (`run_brain_tool`'s closure in `body.py`) and `args` are the model's own
 # (already-`belief.brain_reply`-validated) keyword values -- never a raw
-# `ToolSpec.fn` call with model arguments. Seven query tools, one
-# hand-written adapter each -- names are test-enforced to equal a
-# `TOOL_SET` name (`test_tool_api.py`). `remember_location` is
+# `ToolSpec.fn` call with model arguments. One hand-written adapter per
+# query tool: the first seven wrap the `TOOL_SET` function of the same
+# name; the Stage 2 tools (route, briefed areas, threats, between, tasks)
+# read `belief.brain_queries` (plan D11). `remember_location` is
 # deliberately not exposed to the brain.
 # ---------------------------------------------------------------------------
 
@@ -264,7 +268,7 @@ RECALL_MEMORY_NEAR_RADIUS_M: float = tuning.real(
 BRAIN_TOOL_LIST_CAP: int = 5
 
 ParamKind = Literal[
-    "str", "int", "bool", "enum", "contact_ref", "place_ref", "memory_ref"
+    "str", "int", "bool", "enum", "contact_ref", "place_ref", "memory_ref", "ref"
 ]
 
 
@@ -308,40 +312,50 @@ class ToolObservation:
     summary: str
     handles: tuple[str, ...] = ()
     candidate_texts: dict[str, str] = field(default_factory=dict)
+    #: Plan D9: a code-ordered list (threats, between) -- the handles it
+    #: showed, in order, and how many it left out. A `say` naming any of
+    #: them must name all, in this order; code speaks "and N more".
+    complete_list: tuple[str, ...] = ()
+    more: int = 0
 
 
 @dataclass
 class ToolContext:
     """Bound entirely by body, never accepted from the wire -- the
-    closure `body.py`'s `_run_brain_tool_fn` builds reads `store`/
+    closure `body.py`'s `_brain_tool_fns` builds reads `store`/
     `enrichment` *live* off the running `ConsolePerceptionRunner`, the same
     "never capture, always read live" rule `_mark_here_fn` already follows,
     and passes `now_sim` fresh per call.
 
-    `place_positions` is this turn's own place-handle -> resolved-position
-    cache, populated by `_find_place_adapter` and read by
+    `place_positions` is the place-handle -> resolved-position cache, populated by `_find_place_adapter` and read by
     `_recall_memory_adapter`'s `near` resolution -- it lets one tool call's
     result be used as another's input without ever putting a coordinate on
     the wire to the model (no exposed parameter is a coordinate):
     the model only ever says `near="PLACE_7"`, never a position. Mutable
-    (unlike most dataclasses in this codebase) because it accumulates
-    within one turn's own rounds; a fresh `ToolContext` is built by
-    `body.py` for each round, so nothing here is ever shared *across*
-    turns."""
+    (unlike most dataclasses in this codebase) because it accumulates:
+    `body.py` passes the same cache to every round and to the speech-time
+    `render_ref`. A handle is still usable only once offered in the turn
+    (`belief.brain_reply`)."""
 
     store: ContactStore
     enrichment: EnrichmentContext | None
     memory: MissionMemory
     now_sim: float
     place_positions: dict[str, GeoPosition] = field(default_factory=dict)
+    #: Place handle -> its name, for speaking a `[PLACE_n]` (plan D8).
+    place_names: dict[str, str] = field(default_factory=dict)
+    #: The mission's waypoints and the task store, read live like `store`
+    #: (plan D11). The brief page's areas come with `enrichment`.
+    waypoints: tuple[Waypoint, ...] = ()
+    tasks: TaskStore | None = None
 
 
 @dataclass(frozen=True)
 class BrainTool:
     """One tool the brain may call -- the calling convention. `name` must
-    equal a `TOOL_SET` entry's `name` (test-enforced, `test_tool_api.py`):
-    this is a second, narrower surface over the same underlying functions,
-    not a parallel naming scheme."""
+    equal the `TOOL_SET` entry it wraps, where it wraps one: a second,
+    narrower surface over the same underlying functions, not a parallel
+    naming scheme."""
 
     name: str
     params: tuple[ParamSpec, ...]
@@ -383,7 +397,7 @@ def _find_contact_adapter(
     lines: list[str] = []
     for result in shown:
         cid = str(result["facts"]["id"])
-        text_line = str(result["summary"])
+        text_line = contact_line(result["facts"])
         handles.append(cid)
         candidate_texts[cid] = text_line
         lines.append(f"{cid}: {text_line}")
@@ -417,7 +431,7 @@ def _list_contacts_adapter(
     for result in shown:
         cid = str(result["facts"]["id"])
         handles.append(cid)
-        lines.append(f"{cid}: {result['summary']}")
+        lines.append(f"{cid}: {contact_line(result['facts'])}")
     return ToolObservation(
         summary="; ".join(lines) + _and_more(extra), handles=tuple(handles)
     )
@@ -431,7 +445,7 @@ def _describe_contact_adapter(
     if result is None:
         return ToolObservation(summary=f"{contact_id}: no such contact")
     return ToolObservation(
-        summary=f"{contact_id}: {result['summary']}", handles=(contact_id,)
+        summary=f"{contact_id}: {contact_line(result['facts'])}", handles=(contact_id,)
     )
 
 
@@ -527,6 +541,7 @@ def _find_place_adapter(
                 ctx.place_positions[handle] = GeoPosition(
                     x=float(dcs["x"]), z=float(dcs["z"]), alt_m=0.0
                 )
+                ctx.place_names[handle] = name
         handles.append(handle)
         text_line = str(result["summary"])
         candidate_texts[handle] = text_line
@@ -596,6 +611,271 @@ def _recall_memory_adapter(
     )
 
 
+#: A route is listed whole up to this many waypoints -- the pilot may ask
+#: about any of them.
+BRAIN_ROUTE_LIST_CAP: int = 12
+
+#: Threat and between lists show this many items, the most a spoken answer
+#: carries (plan D8, Q6).
+BRAIN_SPOKEN_LIST_CAP: int = 4
+
+_NO_WORLD = ToolObservation(summary="world model not available")
+
+
+def _words(ctx: ToolContext, item: brain_queries.QueryItem) -> str:
+    """An item's crew words; a contact is worded the way every brain tool
+    words one (`contact_line`), only when shown."""
+    if item.contact_id is None:
+        return item.text
+    result = tools.describe_contact(
+        ctx.store, item.contact_id, ctx.now_sim, ctx.enrichment
+    )
+    return contact_line(result["facts"]) if result is not None else "contact lost"
+
+
+def _list_observation(
+    ctx: ToolContext,
+    heading: str,
+    items: list[brain_queries.QueryItem],
+    limit: int,
+    empty: str,
+    *,
+    complete: bool = False,
+) -> ToolObservation:
+    if not items:
+        return ToolObservation(summary=empty)
+    shown, extra = _cap(items, limit)
+    lines = [f"{item.handle}: {_words(ctx, item)}" for item in shown]
+    handles = tuple(item.handle for item in shown)
+    return ToolObservation(
+        summary=f"{heading}: " + "; ".join(lines) + _and_more(extra),
+        handles=handles,
+        complete_list=handles if complete else (),
+        more=extra if complete else 0,
+    )
+
+
+def _contact_items(
+    ctx: ToolContext, enrichment: EnrichmentContext
+) -> list[brain_queries.QueryItem]:
+    return brain_queries.contact_items(
+        ctx.store, enrichment.ownship, enrichment.iff_facts, ctx.now_sim
+    )
+
+
+def _get_route_adapter(ctx: ToolContext, args: Mapping[str, object]) -> ToolObservation:
+    del args  # no parameters
+    if ctx.enrichment is None:
+        return _NO_WORLD
+    items = brain_queries.route_items(ctx.waypoints, ctx.enrichment.ownship)
+    return _list_observation(
+        ctx, "route", items, BRAIN_ROUTE_LIST_CAP, "no route loaded"
+    )
+
+
+def _get_briefed_areas_adapter(
+    ctx: ToolContext, args: Mapping[str, object]
+) -> ToolObservation:
+    del args  # no parameters
+    if ctx.enrichment is None:
+        return _NO_WORLD
+    items = brain_queries.briefed_area_items(
+        ctx.enrichment.area_picture, ctx.enrichment.ownship
+    )
+    return _list_observation(
+        ctx,
+        "briefed areas, nearest first",
+        items,
+        BRAIN_TOOL_LIST_CAP,
+        "nothing briefed",
+    )
+
+
+def _get_threats_adapter(
+    ctx: ToolContext, args: Mapping[str, object]
+) -> ToolObservation:
+    del args  # no parameters
+    if ctx.enrichment is None:
+        return _NO_WORLD
+    items = brain_queries.threat_items(
+        _contact_items(ctx, ctx.enrichment),
+        ctx.enrichment.area_picture,
+        ctx.enrichment.ownship,
+    )
+    return _list_observation(
+        ctx,
+        "threats, most dangerous first",
+        items,
+        BRAIN_SPOKEN_LIST_CAP,
+        "no threats known",
+        complete=True,
+    )
+
+
+def _memory_position(ctx: ToolContext, handle: str) -> tuple[float, float] | None:
+    for entry in mission_memory_tools.recall_memory(ctx.memory, include_struck=True):
+        if _memory_entry_handle(entry) != handle:
+            continue
+        pos = entry.get("pos")
+        if isinstance(pos, dict):
+            x, z = pos.get("x"), pos.get("z")
+            if isinstance(x, (int, float)) and isinstance(z, (int, float)):
+                return float(x), float(z)
+    return None
+
+
+def _ref_position(
+    ctx: ToolContext, enrichment: EnrichmentContext, ref: str
+) -> tuple[float, float] | None:
+    """Where an offered handle is: waypoint, mark or memory entry, place
+    found this round, briefed area or contact."""
+    if ref.startswith("WP_") and ref[3:].isdigit():
+        index = int(ref[3:])
+        point = next((p for p in ctx.waypoints if p.index == index), None)
+        return (point.x, point.z) if point is not None else None
+    if ref.startswith(("MARK_", "MEM_")):
+        return _memory_position(ctx, ref)
+    if ref in ctx.place_positions:
+        place = ctx.place_positions[ref]
+        return place.x, place.z
+    if ref.startswith("BRIEFED_") and ref[8:].isdigit():
+        index = int(ref[8:])
+        if index >= len(enrichment.area_picture.areas):
+            return None
+        item = brain_queries.area_item(
+            index, enrichment.area_picture.areas[index], enrichment.ownship
+        )
+        return item.x, item.z
+    contact = ctx.store.contact(ref)
+    if contact is not None:
+        return contact.last_position.x, contact.last_position.z
+    return None
+
+
+def _selected_target(ctx: ToolContext) -> str | None:
+    if ctx.tasks is None:
+        return None
+    task = next(
+        (
+            t
+            for t in ctx.tasks.tasks
+            if t.kind == "attack_target" and t.status != "cancelled"
+        ),
+        None,
+    )
+    return task.contact_id if task is not None else None
+
+
+def _get_between_adapter(
+    ctx: ToolContext, args: Mapping[str, object]
+) -> ToolObservation:
+    """Plan D11, Q4: the target is the named ref, else the selected attack
+    target, else the brain must ask the pilot which."""
+    if ctx.enrichment is None:
+        return _NO_WORLD
+    target = args.get("target")
+    ref = str(target) if target is not None else _selected_target(ctx)
+    if ref is None:
+        return ToolObservation(
+            summary="no target named and none selected -- ask the pilot which"
+        )
+    end = _ref_position(ctx, ctx.enrichment, ref)
+    if end is None:
+        return ToolObservation(summary=f"{ref}: position not known")
+    items = brain_queries.between_items(
+        _contact_items(ctx, ctx.enrichment),
+        ctx.enrichment.area_picture,
+        ctx.enrichment.ownship,
+        end[0],
+        end[1],
+    )
+    observation = _list_observation(
+        ctx,
+        f"between us and {ref}, nearest first",
+        items,
+        BRAIN_SPOKEN_LIST_CAP,
+        f"nothing known between us and {ref}",
+        complete=True,
+    )
+    return ToolObservation(
+        summary=observation.summary,
+        handles=(*observation.handles, ref),
+        complete_list=observation.complete_list,
+        more=observation.more,
+    )
+
+
+def render_ref(ctx: ToolContext, ref: str) -> str | None:
+    """One `[REF]` of a `say`, in crew words as of now (plan D8) -- a
+    contact, waypoint, briefed area or place; `None` when it no longer
+    resolves. Marks and memory entries are body's (`body.py`)."""
+    enrichment = ctx.enrichment
+    if enrichment is None:
+        return None
+    ownship = enrichment.ownship
+    if ref.startswith("WP_") and ref[3:].isdigit():
+        index = int(ref[3:])
+        point = next((p for p in ctx.waypoints if p.index == index), None)
+        return brain_queries.waypoint_words(point, ownship) if point else None
+    if ref.startswith("BRIEFED_") and ref[8:].isdigit():
+        index = int(ref[8:])
+        areas = enrichment.area_picture.areas
+        if index >= len(areas):
+            return None
+        return brain_queries.area_item(index, areas[index], ownship).text
+    if ref.startswith("PLACE_"):
+        place = ctx.place_positions.get(ref)
+        name = ctx.place_names.get(ref)
+        if place is None or name is None:
+            return None
+        return brain_queries.place_words(name, place.x, place.z, ownship)
+    result = tools.describe_contact(ctx.store, ref, ctx.now_sim, enrichment)
+    return contact_line(result["facts"]) if result is not None else None
+
+
+_TASK_WORDS: dict[str, str] = {
+    "attack_target": "attack target",
+    "watch_contact": "watching",
+    "scan_area": "scanning an area",
+    "scan_point": "scanning a point",
+}
+
+
+def _get_tasks_adapter(ctx: ToolContext, args: Mapping[str, object]) -> ToolObservation:
+    """What Petrovich is doing now: his open tasks, in crew words."""
+    del args  # no parameters
+    open_tasks = (
+        [t for t in ctx.tasks.tasks if t.status == "pending"]
+        if ctx.tasks is not None
+        else []
+    )
+    if not open_tasks:
+        return ToolObservation(summary="no tasks")
+    shown, extra = _cap(open_tasks)
+    lines: list[str] = []
+    handles: list[str] = []
+    for task in shown:
+        words = _TASK_WORDS.get(task.kind, task.kind)
+        if task.line_start is not None or task.line_from_ownship:
+            words = "scanning a line"
+        if task.contact_id is not None:
+            result = tools.describe_contact(
+                ctx.store, task.contact_id, ctx.now_sim, ctx.enrichment
+            )
+            if result is not None:
+                # Type, no clock or range: a `say` speaks the ref's own.
+                facts = {
+                    k: v for k, v in result["facts"].items() if k != "relative_now"
+                }
+                words += f", {task.contact_id}: {contact_line(facts)}"
+                handles.append(task.contact_id)
+        lines.append(words)
+    return ToolObservation(
+        summary="tasks: " + "; ".join(lines) + _and_more(extra),
+        handles=tuple(handles),
+    )
+
+
 BRAIN_TOOLS: tuple[BrainTool, ...] = (
     BrainTool(
         name="find_contact",
@@ -644,6 +924,15 @@ BRAIN_TOOLS: tuple[BrainTool, ...] = (
         ),
         invoke=_recall_memory_adapter,
     ),
+    BrainTool(name="get_route", params=(), invoke=_get_route_adapter),
+    BrainTool(name="get_briefed_areas", params=(), invoke=_get_briefed_areas_adapter),
+    BrainTool(name="get_threats", params=(), invoke=_get_threats_adapter),
+    BrainTool(
+        name="get_between",
+        params=(ParamSpec(name="target", kind="ref"),),
+        invoke=_get_between_adapter,
+    ),
+    BrainTool(name="get_tasks", params=(), invoke=_get_tasks_adapter),
 )
 
 #: Name -> `BrainTool`, for `belief.brain_reply`'s validator and
@@ -678,187 +967,4 @@ def serialize_tool(tool: BrainTool) -> dict[str, object]:
 #: tool block byte-stable across rounds, R3's KV-cache-reuse point).
 BRAIN_TOOL_SPECS: tuple[dict[str, object], ...] = tuple(
     serialize_tool(tool) for tool in BRAIN_TOOLS
-)
-
-
-# ---------------------------------------------------------------------------
-# The explicit, opt-in `handle_command` allowlist. A token not listed here
-# is excluded by construction (weapons/sight tokens, every flight token,
-# and anything added later, all without a denylist anyone has to
-# remember) and gets `unable FIXED_COMMAND_ONLY` (`belief.brain_reply.
-# _validate_turn_command`). `name` is test-enforced to equal a
-# `belief.crew_console.DISPATCHED_COMMAND_TOKENS` member -- this module
-# cannot import `crew_console` to check that itself (the import runs the
-# other way), so `test_crew_console.py` carries the check.
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class BrainCommand:
-    """One `handle_command` token the brain may dispatch directly, once
-    `belief.brain_reply._validate_turn_command` has validated the final
-    that names it. `takes_target` is the whole slot schema: every
-    allowlisted command takes at most one optional `target` (a
-    `contact_ref` handle, resolved by the model through a tool call first
-    -- the model never fills descriptor/clock slots when it has a resolved
-    id) or no slot at all. `report`'s own richer phrasebook slots
-    (`descriptor`/`clock`/`sector`/`relative`/`band`) are deliberately
-    **not** exposed -- a place slot would map onto the existing
-    sector/radius filter shapes, and the other four are free-text/enum
-    slots a resolved target already makes redundant. A brain-dispatched
-    `report` is a plain whole-scene report, the same answer `report_all`
-    gives -- kept as its own token (not folded into `report_all`) so
-    *this* command's schema can widen without re-adding it to the
-    allowlist."""
-
-    name: str
-    takes_target: bool
-    #: One-line meaning for the brain-facing command-notes block
-    #: (`brain-layer/src/tool_loop_prompts.py`'s `_command_block`,
-    #: rendered from this field rather than hand-written prose the two
-    #: sides could drift from -- the research note's own open follow-up).
-    meaning: str
-
-
-#: The allowlist. **Every `report_clock_*`/`report_bearing_*` member is
-#: the *real* token set this project's `handle_command` actually
-#: dispatches, not a "1..12"/"north/south/east/west" shorthand**: `belief.crew_console.
-#: _CLOCK_REPORT_TOKENS` only ever covers the nine forward hours (no
-#: 5/6/7 -- Petrovich cannot see behind the aircraft, the same
-#: no-omniscience reason `_CLOCK_SCAN_TOKENS` excludes them), and `_
-#: BEARING_REPORT_TOKENS` is the full eight-point compass, not four. Both
-#: verified against `crew_console.py` directly (`test_crew_console.py`
-#: asserts the match).
-BRAIN_COMMANDS: tuple[BrainCommand, ...] = (
-    BrainCommand(
-        name="report",
-        takes_target=False,
-        meaning="a whole-scene report (no place slot yet, Stage 4)",
-    ),
-    BrainCommand(name="report_all", takes_target=False, meaning="report everything"),
-    BrainCommand(
-        name="report_clock_8",
-        takes_target=False,
-        meaning="report at the 8 o'clock",
-    ),
-    BrainCommand(
-        name="report_clock_9", takes_target=False, meaning="report at the 9 o'clock"
-    ),
-    BrainCommand(
-        name="report_clock_10", takes_target=False, meaning="report at the 10 o'clock"
-    ),
-    BrainCommand(
-        name="report_clock_11", takes_target=False, meaning="report at the 11 o'clock"
-    ),
-    BrainCommand(
-        name="report_clock_12", takes_target=False, meaning="report at the 12 o'clock"
-    ),
-    BrainCommand(
-        name="report_clock_1", takes_target=False, meaning="report at the 1 o'clock"
-    ),
-    BrainCommand(
-        name="report_clock_2", takes_target=False, meaning="report at the 2 o'clock"
-    ),
-    BrainCommand(
-        name="report_clock_3", takes_target=False, meaning="report at the 3 o'clock"
-    ),
-    BrainCommand(
-        name="report_clock_4", takes_target=False, meaning="report at the 4 o'clock"
-    ),
-    BrainCommand(
-        name="report_bearing_n", takes_target=False, meaning="report to the north"
-    ),
-    BrainCommand(
-        name="report_bearing_ne",
-        takes_target=False,
-        meaning="report to the north-east",
-    ),
-    BrainCommand(
-        name="report_bearing_e", takes_target=False, meaning="report to the east"
-    ),
-    BrainCommand(
-        name="report_bearing_se",
-        takes_target=False,
-        meaning="report to the south-east",
-    ),
-    BrainCommand(
-        name="report_bearing_s", takes_target=False, meaning="report to the south"
-    ),
-    BrainCommand(
-        name="report_bearing_sw",
-        takes_target=False,
-        meaning="report to the south-west",
-    ),
-    BrainCommand(
-        name="report_bearing_w", takes_target=False, meaning="report to the west"
-    ),
-    BrainCommand(
-        name="report_bearing_nw",
-        takes_target=False,
-        meaning="report to the north-west",
-    ),
-    BrainCommand(
-        name="where_is_it",
-        takes_target=True,
-        meaning="give a positional update on a target, resolved via a tool first",
-    ),
-    BrainCommand(
-        name="follow",
-        takes_target=True,
-        meaning="watch a resolved target (binoculars up)",
-    ),
-    BrainCommand(
-        name="select_target",
-        takes_target=True,
-        meaning="select a resolved target for an attack run",
-    ),
-    BrainCommand(
-        name="drop_target", takes_target=False, meaning="drop the current target"
-    ),
-    BrainCommand(
-        name="mark_here", takes_target=False, meaning="mark our own current position"
-    ),
-    BrainCommand(
-        name="mark_target",
-        takes_target=True,
-        meaning="mark a resolved target's position (or the current target if none given)",
-    ),
-    BrainCommand(
-        name="watch_nearest", takes_target=False, meaning="watch the nearest contact"
-    ),
-    BrainCommand(
-        name="watch_nearest_air_defence",
-        takes_target=False,
-        meaning="watch the nearest air-defence contact",
-    ),
-    BrainCommand(name="cancel_task", takes_target=False, meaning="cancel every task"),
-    BrainCommand(
-        name="cancel_scan", takes_target=False, meaning="cancel the pending scan task"
-    ),
-    BrainCommand(
-        name="cancel_watch", takes_target=False, meaning="cancel the watch task"
-    ),
-)
-
-#: Name -> `BrainCommand`, for `belief.brain_reply`'s validator.
-BRAIN_COMMANDS_BY_NAME: dict[str, BrainCommand] = {
-    command.name: command for command in BRAIN_COMMANDS
-}
-
-
-def serialize_command(command: BrainCommand) -> dict[str, object]:
-    """One `BrainCommand` -> the wire shape `brain-layer`'s command-notes
-    block reads (`tool_loop_prompts._command_block`) -- `token` rather
-    than `name`, matching `BrainReply.token`'s own wire field name."""
-    return {
-        "token": command.name,
-        "takes_target": command.takes_target,
-        "meaning": command.meaning,
-    }
-
-
-#: Serialised once at import time, same reasoning as `BRAIN_TOOL_SPECS`
-#: above -- a process-lifetime-fixed tuple, not re-serialised per round.
-BRAIN_COMMAND_SPECS: tuple[dict[str, object], ...] = tuple(
-    serialize_command(command) for command in BRAIN_COMMANDS
 )

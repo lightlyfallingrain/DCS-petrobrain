@@ -13,3 +13,6 @@ data/corpus/
 # Kept flight clips and their index (`--clip-log`, BL-B175) -- voice
 # recordings, never committed.
 logs/
+# The CMU Pronouncing Dictionary, source of `src/pronunciations.txt`
+# (`tools/cut_pronunciations.py`): fetched, never committed.
+data/cmudict.dict

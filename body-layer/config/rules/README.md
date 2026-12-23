@@ -145,6 +145,16 @@ left out first. Words of modeless rules are never left out, so the handover comm
 primed. Today every word fits, so the mode changes nothing yet. A new category needs an entry in
 `CATEGORY_MODE` too; a test fails until it has one.
 
+## The brain runs rules too
+
+"Petrovich, …" goes to the brain, which may run a rule by its **id and parameters**
+(`belief/brain_commands.py`), never by its wording. A rule is offered to the brain when its
+category is `always` and its id is not fixed-phrase only (`BRAIN_FIXED_ONLY_RULE_IDS`: weapons,
+the sight, `launch`, the fence calls). Its parameters are the slot fields its handler reads,
+derived from the pattern's slot types. A new slot type must be added there too, or the rule is
+left out of the brain's list with a warning at load. The brain's command runs through the same
+handler as the spoken one, with the same gates and readback.
+
 ## Pattern grammar
 
 | element | meaning |
@@ -250,6 +260,8 @@ Rules cannot catch the failure themselves.
 | `waypoint.count()` | — | how many waypoints Petrovich holds (a number) |
 | `waypoint.fly_to(index)` | int, 0..9999 | turns toward the waypoint (heading only, any flight mode) and keeps steering until it is overflown, then says "Over waypoint N." and holds that heading — never goes on to the next waypoint. `r.heading_deg` is the first heading, `r.already_there` true if it is already within the overflight radius. Same steering as "fly to mark N"; keeps the point it started with if the list changes. `unable("NO_SUCH_WAYPOINT")` if there is no such waypoint |
 | `point.scan(x, z, alt_m, radius_m)` | ints, metres — `x`/`z` DCS coordinates ±2,000,000, `alt_m` the point's altitude above sea level −500..9000, `radius_m` 1..50000 | naked eye + binoculars on a ground point: the eye stares at it, and with nothing worth a closer look the binoculars sweep the box point ±`radius_m` across and ±`radius_m` along the line of sight, rebuilt every poll as the aircraft moves; with OBSERV on and the gyros aligned the 9K113 sweeps the same box too, where its gimbal reaches (like every scan command, it is not used for a box it cannot reach). A **standing** scan — ends on "cancel scan"/"cancel task" or a newer scan command; an engaged attack run still takes the gaze first. `unable("ON_GROUND")` on the ground, like every scan command. Like every scan command it also **stops a running 9K113 look** — so a rule that wants both calls `point.scan` *before* `point.sight`. `r.task_id` is the task. Coordinates must come from the pilot or his own belief (a mark, a slot), never DCS truth |
+| `point.scan_line(x1, z1, alt1_m, x2, z2, alt2_m, half_width_m)` | two ground points as `point.scan`'s `x`/`z`/`alt_m`; `half_width_m` 1..50000, optional (default: the body's corridor tunable) | a line scan: the eye stares at the line's midpoint, binoculars and the 9K113 sweep the corridor ±`half_width_m` either side of it, rebuilt every poll. Otherwise exactly `point.scan`: standing, `unable("ON_GROUND")`, stops a 9K113 look |
+| `point.scan_from_here(x, z, alt_m, half_width_m)` | one ground point; `half_width_m` as above | `point.scan_line` from ownship's own ground point, re-read every poll: the corridor still ahead to the point |
 | `point.sight(x, z, alt_m, radius_m, label)` | the same four ints; `label` optional string (default `"point"`) | the 9K113 on the same box: a bounded sight look, two sweeps then "<label>, clear." — the same mechanism as "look two o'clock". `unable("PILOT_SEAT")` from the pilot seat, `unable("ATTACK_RUN_ENGAGED")` during an attack run, `unable("GUIDANCE_NOT_READY")` unless OBSERV is already on (no "need observ, confirm?" here). Only the part of the box inside the sight's ±60° field of regard is swept. Call it *after* `point.scan` when using both (see above) |
 
 ### Coordinates

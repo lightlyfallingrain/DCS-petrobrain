@@ -191,6 +191,7 @@ def _reply_from_dict(data: dict[str, Any]) -> BrainReply | None:
         "answer",
         "command",
         "template",
+        "say",
     ):
         return None
     t_sim = data.get("t_sim")
@@ -223,6 +224,9 @@ def _reply_from_dict(data: dict[str, Any]) -> BrainReply | None:
     choice = data.get("choice")
     if choice is not None and not isinstance(choice, str):
         return None
+    text = data.get("text")
+    if text is not None and not isinstance(text, str):
+        return None
     return BrainReply(
         utterance_id=utterance_id,
         kind=kind,
@@ -238,6 +242,7 @@ def _reply_from_dict(data: dict[str, Any]) -> BrainReply | None:
         target=target,
         slots=slots,
         choice=choice,
+        text=text,
     )
 
 
@@ -257,7 +262,7 @@ class BrainLayerClient:
     #: replaces a not-yet-posted brain turn (or the reverse).
     _pending_pick: dict[str, Any] | None = field(default=None, repr=False)
     #: A take-off warm-up request not yet posted.
-    _pending_warm: bool = field(default=False, repr=False)
+    _pending_warm: dict[str, Any] | None = field(default=None, repr=False)
     _worker: threading.Thread | None = field(default=None, repr=False)
     #: `awaiting_reply_id()` is never non-`None` from this client -- the
     #: A/B answer round trip that would set it is not built. Kept as a
@@ -308,11 +313,13 @@ class BrainLayerClient:
                 self._pending = _payload_to_dict(payload)
             self._ensure_worker()
 
-    def warm_up(self) -> None:
-        """Ask brain-layer to load the pick model now (called
-        at take-off). Same background worker as `handle()`; never blocks."""
+    def warm_up(self, payload: dict[str, Any]) -> None:
+        """Ask brain-layer to warm the shared model with a representative
+        turn (`payload`: this turn's `tools`/`commands`; plan D7). Same
+        background worker as `handle()`; never blocks. A newer request
+        replaces one not yet sent."""
         with self._lock:
-            self._pending_warm = True
+            self._pending_warm = dict(payload)
             self._ensure_worker()
 
     def _ensure_worker(self) -> None:
@@ -333,9 +340,9 @@ class BrainLayerClient:
         mirror)."""
         while True:
             with self._lock:
-                warm, self._pending_warm = self._pending_warm, False
-            if warm:
-                self._post("/warm_up", {})
+                warm, self._pending_warm = self._pending_warm, None
+            if warm is not None:
+                self._post("/warm_up", warm)
                 continue
             with self._lock:
                 data = self._pending_pick or self._pending

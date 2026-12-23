@@ -26,12 +26,15 @@ from ollama_client import (
 class _FakeOllamaServer:
     """Records every `/api/generate` and `/api/chat` request body it
     receives and answers with a configurable, mutable `response`
-    string (`/api/generate`) or `chat_message` dict (`/api/chat`)."""
+    string (`/api/generate`) or `chat_message` dict (`/api/chat`).
+    `chat_queue`, when non-empty, answers `/api/chat` first, one entry per
+    request."""
 
     def __init__(self) -> None:
         self.received: list[dict[str, object]] = []
         self.response_text = "ASK"
         self.chat_message: dict[str, object] = {"content": "ASK", "tool_calls": []}
+        self.chat_queue: list[dict[str, object]] = []
         self.usage: dict[str, object] = {"prompt_eval_count": 10, "eval_count": 2}
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -51,7 +54,11 @@ class _FakeOllamaServer:
                 if self.path == "/api/generate":
                     reply: dict[str, object] = {"response": server_self.response_text}
                 else:
-                    reply = {"message": server_self.chat_message}
+                    reply = {
+                        "message": server_self.chat_queue.pop(0)
+                        if server_self.chat_queue
+                        else server_self.chat_message
+                    }
                 reply.update(server_self.usage)
                 payload = json.dumps(reply).encode("utf-8")
                 self.send_response(200)
@@ -206,6 +213,13 @@ def test_chat_posts_messages_and_tools_and_parses_tool_calls(
     assert request["messages"] == messages
     assert request["tools"] == tools
     assert request["options"] == {"num_ctx": 4096, "num_predict": 200}
+
+
+def test_chat_sends_keep_alive_when_set(fake_ollama: _FakeOllamaServer) -> None:
+    """Plan D7: the tool loop keeps the shared model loaded like picks do."""
+    client = OllamaClient(base_url=fake_ollama.base_url, keep_alive="60m")
+    client.chat(model="m", messages=[], tools=[], num_ctx=8192, num_predict=1)
+    assert fake_ollama.received[0]["keep_alive"] == "60m"
 
 
 def test_chat_with_no_tool_call_returns_final_content(
