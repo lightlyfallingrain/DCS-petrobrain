@@ -107,6 +107,11 @@ from belief.ai_pilot_wheel import (
     resolve_altitude_reference,
     step_speed,
 )
+from belief.aircraft_config import (
+    EQUIPMENT_9K113,
+    EQUIPMENT_AI_PILOT_WHEEL,
+    EQUIPMENT_FLIGHT_MODE1,
+)
 from belief.altimeter_qnh_sync import AltimeterQnhSyncPhase
 from belief.attack_run import AttackRunState
 from belief.attack_run import decide as decide_attack_run
@@ -2122,6 +2127,11 @@ class CrewConsole:
     #: OBSERV-on under.
     sight_ready: bool = field(default=False, repr=False)
 
+    #: The latched aircraft's equipment (BL-18, `belief.aircraft_config`),
+    #: refreshed every poll by `body.py`; `None` until the aircraft is
+    #: latched. Read through `lacks`.
+    aircraft_equipment: frozenset[str] | None = field(default=None, repr=False)
+
     #: Refreshed every poll (`body.py`, the same place
     #: `on_ground`/`sight_ready` are), from `runner.attack_run_state is not
     #: None` (the same test `_active_gaze`'s own `attack_run_engaged`
@@ -3850,6 +3860,14 @@ class CrewConsole:
             return "axes"
         return None
 
+    def lacks(self, flag: str) -> bool:
+        """Whether the latched aircraft lacks equipment `flag` (BL-18). False
+        until the aircraft is latched: before then the Lua side refuses
+        what the aircraft cannot do."""
+        return (
+            self.aircraft_equipment is not None and flag not in self.aircraft_equipment
+        )
+
     def current_crew_state(self) -> CrewState:
         """Built fresh from `self.flight_authority_state` on every call,
         never cached: the category gate
@@ -3894,6 +3912,10 @@ class CrewConsole:
             hands_free=not has_controls,
             eyes_free=True,
             commands_ready=self.commands_ready,
+            flight_equipped=not (
+                self.lacks(EQUIPMENT_FLIGHT_MODE1)
+                and self.lacks(EQUIPMENT_AI_PILOT_WHEEL)
+            ),
         )
 
     def queue_effector_write(
@@ -5694,6 +5716,8 @@ class CrewConsole:
         # silently never engaging. Only `"missiles"` is gated:
         # guns/rockets need no guidance unit at all -- the ASP-17V is the
         # pilot's own sight, ungated here.
+        if weapon == "missiles" and self.lacks(EQUIPMENT_9K113):
+            return [render_unable("NO_EQUIPMENT").text]
         if weapon == "missiles" and self.current_crew_state().seat != "copilot":
             # The 9K113 is unreachable outside the copilot seat, checked
             # ahead of the readiness gate below for the same reason
@@ -5888,6 +5912,8 @@ class CrewConsole:
         **Seat-gated** (OBSERV is a copilot-seat switch -- copilot only):
         checked before the readiness gate above, same bare "Unable." every
         other 9K113-family command answers from the pilot seat."""
+        if self.lacks(EQUIPMENT_9K113):
+            return {"ok": False, "reason": "NO_EQUIPMENT"}
         if self.current_crew_state().seat != "copilot":
             return {"ok": False, "reason": "PILOT_SEAT"}
         if not self.sight_ready:
@@ -5908,6 +5934,8 @@ class CrewConsole:
         **Seat-gated too**: when Petrovich is pilot the player sits in the
         copilot seat, so OBSERV is under the player's own hand -- no
         stuck-on carve-out is needed."""
+        if self.lacks(EQUIPMENT_9K113):
+            return {"ok": False, "reason": "NO_EQUIPMENT"}
         if self.current_crew_state().seat != "copilot":
             return {"ok": False, "reason": "PILOT_SEAT"}
         self.observ_transition = "off"
@@ -5928,6 +5956,8 @@ class CrewConsole:
         `petrovich-says` cell, not a fixed string returned here.
         **Deliberately "weapons armed", never "weapons on"** (user's rule:
         "weapons armed/safe")."""
+        if self.lacks(EQUIPMENT_9K113):
+            return {"ok": False, "reason": "NO_EQUIPMENT"}
         self.weapon_safety_transition = "armed"
         return {"ok": True}
 
@@ -5938,6 +5968,8 @@ class CrewConsole:
         path that sets `weapon_safety_transition = "safe"`. **Returns
         success**, same shape as `_handle_weapons_armed` -- "Weapons safe." is
         the `weapons-safe` sequence file's own `petrovich-says` cell."""
+        if self.lacks(EQUIPMENT_9K113):
+            return {"ok": False, "reason": "NO_EQUIPMENT"}
         self.weapon_safety_transition = "safe"
         return {"ok": True}
 
@@ -6363,6 +6395,8 @@ class CrewConsole:
         flight_control` speak it only once `fd_acks` accepts that seq (the
         same "spoken when it actually lands" contract as `effector.write`'s
         `says`)."""
+        if self.lacks(EQUIPMENT_FLIGHT_MODE1):
+            return {"ok": False, "reason": "NO_EQUIPMENT"}
         result = take_controls(
             overlay_flying=self.flight_mode() == "overlay",
             on_ground=self.on_ground,
@@ -7211,6 +7245,8 @@ class CrewConsole:
         the wrong seat answers "unable") -- the 9K113 is unreachable
         outside the copilot seat, checked ahead of every other refusal here
         since none of them would even be the real reason."""
+        if self.lacks(EQUIPMENT_9K113):
+            return [render_unable("NO_EQUIPMENT").text]
         if self.current_crew_state().seat != "copilot":
             return [render_unable("PILOT_SEAT").text]
         if self.attack_run_engaged:
@@ -7384,6 +7420,8 @@ class CrewConsole:
             math.isfinite(v) for v in (point.x, point.z, point.alt_m)
         ):
             return {"ok": False, "reason": None}
+        if self.lacks(EQUIPMENT_9K113):
+            return {"ok": False, "reason": "NO_EQUIPMENT"}
         if self.current_crew_state().seat != "copilot":
             return {"ok": False, "reason": "PILOT_SEAT"}
         if self.attack_run_engaged:
@@ -7686,6 +7724,8 @@ class CrewConsole:
         **Seat-gated** -- the pilot seat cannot press Fire Shturm either,
         same bare "Unable." every other 9K113-family command answers from
         there."""
+        if self.lacks(EQUIPMENT_9K113):
+            return [render_unable("NO_EQUIPMENT").text]
         if self.current_crew_state().seat != "copilot":
             return [render_unable("PILOT_SEAT").text]
         client = self.aircraft_client

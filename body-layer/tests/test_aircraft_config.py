@@ -16,8 +16,13 @@ from belief.aircraft_config import (
     AircraftConfig,
     load_aircraft_config,
 )
+from belief.contacts import ContactStore
+from belief.crew_console import CrewConsole
+from belief.crew_state import CrewState
+from belief.speech import render_unable
 from body import ConsolePerceptionRunner
 from perception.source import OwnshipState
+from rules.gates import GateOutcome, check_gate
 
 _REPO = Path(__file__).resolve().parents[2]
 _LUA_PROFILES = _REPO / "aircraft-layer" / "dcs-export" / "Petrobrain" / "profiles"
@@ -167,3 +172,72 @@ def test_ownship_reads_the_type_from_telemetry() -> None:
         OwnshipState.from_telemetry_dict({**base, "aircraft_type": 3}).aircraft_type
         is None
     )
+
+
+# --- Stage 3b: equipment refusals ------------------------------------------
+
+
+_BARE_UNABLE = render_unable("NO_EQUIPMENT").text
+
+
+def _console(equipment: frozenset[str] | None) -> CrewConsole:
+    console = CrewConsole(store=ContactStore())
+    console.aircraft_equipment = equipment
+    return console
+
+
+class TestEquipmentRefusals:
+    def test_bare_unable(self) -> None:
+        assert _BARE_UNABLE == "Unable."
+
+    def test_9k113_commands_refused_without_the_9k113(self) -> None:
+        console = _console(frozenset())
+        refused = {"ok": False, "reason": "NO_EQUIPMENT"}
+        assert console._handle_observ_on() == refused
+        assert console._handle_observ_off() == refused
+        assert console._handle_weapons_armed() == refused
+        assert console._handle_weapons_safe() == refused
+        assert console._handle_launch() == [_BARE_UNABLE]
+        assert console.weapon_safety_transition is None
+        assert console.observ_transition is None
+
+    def test_mi_24p_reaches_the_seat_check_as_before(self) -> None:
+        console = _console(EQUIPMENT_FLAGS)
+        assert console._handle_observ_on()["reason"] in {
+            "PILOT_SEAT",
+            "GUIDANCE_NOT_READY",
+        }
+
+    def test_not_latched_is_not_refused_for_equipment(self) -> None:
+        console = _console(None)
+        assert console._handle_weapons_armed() == {"ok": True}
+
+    def test_take_refused_without_mode1(self) -> None:
+        console = _console(frozenset({"ai_pilot_wheel"}))
+        assert console.take_controls("I have controls.") == {
+            "ok": False,
+            "reason": "NO_EQUIPMENT",
+        }
+        assert console.flight_control_transition is None
+
+    def test_flight_commands_refused_when_neither_flight_mechanism_exists(self) -> None:
+        assert _console(frozenset()).current_crew_state().flight_equipped is False
+        assert (
+            _console(frozenset({"flight_mode1"})).current_crew_state().flight_equipped
+        )
+        assert (
+            _console(frozenset({"ai_pilot_wheel"})).current_crew_state().flight_equipped
+        )
+        assert _console(None).current_crew_state().flight_equipped
+        state = CrewState(
+            has_controls=False,
+            held_heading=None,
+            held_altitude=None,
+            held_speed=None,
+            seat="copilot",
+            hands_free=True,
+            eyes_free=True,
+            flight_equipped=False,
+        )
+        outcome = check_gate("flight_control", state)
+        assert outcome == GateOutcome("unable", "NO_EQUIPMENT")

@@ -407,6 +407,10 @@ _UNABLE_TEMPLATES: dict[str, str] = {
     # bare reply when `seat != "copilot"` (user's rule: just "unable") -- a
     # reason-less entry, same shape as `NOTHING_TO_REPEAT` above.
     "PILOT_SEAT": "Unable.",
+    # A command whose equipment the flown aircraft lacks (BL-18: the
+    # 9K113, Mode 1 flying, the AI-pilot wheel) -- understood, not
+    # available, so a bare "Unable." like the wrong seat.
+    "NO_EQUIPMENT": "Unable.",
     # The one closed reason reached from two places: `turn_continuous` with
     # no degrees heard while Petrovich flies through the AI overlay (no
     # "continuous turn" concept there), and `release_controls` ("I have

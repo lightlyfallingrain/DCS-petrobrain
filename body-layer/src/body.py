@@ -1670,10 +1670,17 @@ class ConsolePerceptionRunner:
                 SIGHT_WIDE_OPTIC,
                 SIGHT_NARROW_OPTIC,
             )
-            # The sight is also unreachable outside the copilot seat --
-            # widened here, not a second clamp, so binoculars (not
-            # naked-eye) remain the cap.
-            and (not head_will_be_free or seat != "copilot")
+            # The sight is also unreachable outside the copilot seat, and
+            # on an aircraft without one (BL-18) -- widened here, not a
+            # second clamp, so binoculars (not naked-eye) remain the cap.
+            and (
+                not head_will_be_free
+                or seat != "copilot"
+                or (
+                    self.aircraft_config is not None
+                    and not self.aircraft_config.has(EQUIPMENT_9K113)
+                )
+            )
         ):
             optic_decision = replace(optic_decision, optic=BINOCULAR_OPTIC)
         # User's rule: "no optics while Petrovich flies", both modes -- the
@@ -7745,6 +7752,11 @@ def _run_crew_text_poll_loop(
                         # `_handle_observ_on` reads this to gate the
                         # command.
                         crew_console.sight_ready = is_sight_ready
+                        crew_console.aircraft_equipment = (
+                            runner.aircraft_config.equipment
+                            if runner.aircraft_config is not None
+                            else None
+                        )
                         # Mission-start triggers, and the one reason
                         # `TAKEOFF`'s own edge check below is skipped
                         # entirely while either flag is still pending.

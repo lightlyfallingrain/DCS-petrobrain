@@ -53,3 +53,8 @@ class CrewState:
     hands_free: bool
     eyes_free: bool
     commands_ready: bool = True
+    #: `False` when the latched aircraft can fly by neither mechanism (no
+    #: Mode 1, no AI-pilot wheel, BL-18): every flight command is then
+    #: refused with a bare "Unable.". `True` by default and before the
+    #: aircraft is latched.
+    flight_equipped: bool = True

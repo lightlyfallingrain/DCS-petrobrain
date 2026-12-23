@@ -147,7 +147,11 @@ mission is logged once and ignored (U1).
   resolves before the aircraft is latched holds `MISSION_START` until the latch
   (`mission_start_awaiting_aircraft`): late, never on the wrong aircraft. The 9K113's ATGM data
   stays the Mi-24P's own (U3).
-- Next: Stage 3b (equipment refusals, sight cap), 3c (AI-pilot wheel, QNH), 3d (masks).
+- Stage 3b done (self-review): `CrewConsole.lacks(flag)` (false until latched); the 9K113 actions,
+  weapons arm/safe and takes answer "Unable." (`NO_EQUIPMENT`) without their equipment; the flight
+  gate refuses when neither Mode 1 nor the AI-pilot wheel exists; the sight cap also fires without
+  the 9K113.
+- Next: Stage 3c (AI-pilot wheel, QNH), 3d (masks).
 
 ## Verification
 
