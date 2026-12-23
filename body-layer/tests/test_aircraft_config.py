@@ -22,6 +22,15 @@ from belief.crew_console import CrewConsole
 from belief.crew_state import CrewState
 from belief.speech import render_unable
 from body import ConsolePerceptionRunner
+from perception.cockpit_mask import (
+    COCKPIT_MASKS,
+    STATION_CO_PILOT,
+    STATION_PILOT,
+    UNMASKED,
+    cockpit_station,
+    is_visible,
+    mask_for,
+)
 from perception.source import OwnshipState
 from rules.gates import GateOutcome, check_gate
 
@@ -183,7 +192,9 @@ _BARE_UNABLE = render_unable("NO_EQUIPMENT").text
 
 def _console(equipment: frozenset[str] | None) -> CrewConsole:
     console = CrewConsole(store=ContactStore())
-    console.aircraft_equipment = equipment
+    console.aircraft_config = (
+        None if equipment is None else AircraftConfig("Test", equipment)
+    )
     return console
 
 
@@ -263,3 +274,32 @@ class TestQnhSyncFollowsTheWheel:
         runner.latch_aircraft(_ownship(10.0, "Mi-24P"))
         assert runner.altimeter_qnh_sync is not None
         assert runner.altimeter_qnh_sync.started_wall > 0.0
+
+
+# --- Stage 3d: cockpit masks by aircraft and station -----------------------
+
+
+class TestCockpitMasksByAircraft:
+    def test_mi_24p_stations_keep_their_measured_masks(self) -> None:
+        assert cockpit_station("Mi-24P", "copilot") == STATION_CO_PILOT
+        assert cockpit_station("Mi-24P", "pilot") == STATION_PILOT
+        assert mask_for(STATION_CO_PILOT) is COCKPIT_MASKS[STATION_CO_PILOT]
+        assert mask_for(STATION_PILOT) is COCKPIT_MASKS[STATION_PILOT]
+
+    def test_before_the_latch_the_existing_masks_apply(self) -> None:
+        assert cockpit_station(None, "copilot") == STATION_CO_PILOT
+
+    def test_an_aircraft_without_a_measured_mask_is_unmasked(self) -> None:
+        station = cockpit_station("UH-1H", "copilot")
+        assert mask_for(station) is UNMASKED
+        # Through the floor and behind: hidden in the Mi-24P, seen unmasked.
+        assert not is_visible(mask_for(STATION_CO_PILOT), 150.0, -60.0)
+        assert is_visible(UNMASKED, 150.0, -60.0)
+        assert is_visible(UNMASKED, 0.0, -90.0)
+        assert is_visible(UNMASKED, 179.0, 80.0)
+
+    def test_console_station_follows_the_latched_aircraft(self) -> None:
+        console = _console(None)
+        assert console.petrovich_station() == STATION_CO_PILOT
+        console.aircraft_config = AircraftConfig("UH-1H", frozenset())
+        assert mask_for(console.petrovich_station()) is UNMASKED

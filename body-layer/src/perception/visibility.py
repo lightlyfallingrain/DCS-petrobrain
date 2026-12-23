@@ -178,7 +178,7 @@ from typing import Final
 import tuning
 from perception import object_model
 from perception.association import WorldObjectCandidate
-from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT, is_visible
+from perception.cockpit_mask import STATION_CO_PILOT, is_visible, mask_for
 from perception.detection_trace import (
     DetectionTrace,
     DetectionTraceCollector,
@@ -697,7 +697,7 @@ def check_visibility(
     goes first among the cheap ones (module docstring, gate 0).
 
     `station` selects which crew station's occlusion mask the cockpit-mask
-    gate applies -- `COCKPIT_MASKS[station]`. Defaults to
+    gate applies -- `mask_for(station)`. Defaults to
     `STATION_CO_PILOT`.
 
     `forest` (`perception.forest.ForestOcclusion`) defaults to `None` -- a
@@ -877,7 +877,7 @@ def check_visibility(
         _record(GateOutcome.GAZE)
         return None
 
-    station_mask = COCKPIT_MASKS[station]
+    station_mask = mask_for(station)
     if not is_visible(
         station_mask, body_direction.azimuth_deg, body_direction.elevation_deg
     ):

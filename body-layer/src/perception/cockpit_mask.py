@@ -22,10 +22,12 @@ would make `scan_left`/`scan_right` differ in detection performance for a
 questionable amount of realism at this coarseness. The mechanism itself does not assume symmetry (nothing
 below stops a future per-side table); only the populated values do.
 
-**Per-station, not global:** `COCKPIT_MASKS` is keyed by crew station --
-retrofitting a station dimension later, through a gate that assumed one
-global mask, would cost far more than keying it now. `STATION_PILOT`'s own
-entry is measured (2026-12-12) -- see `_PILOT_MASK`'s own comment.
+**Per aircraft and station, not global:** `COCKPIT_MASKS` is keyed by
+`cockpit_station(aircraft_type, seat)` ("Mi-24P/co_pilot"). Masks are
+measured per aircraft; an aircraft without one has none (BL-18 U4):
+`mask_for` gives it `UNMASKED`. Adding an aircraft's measured mask is one
+table entry here. `STATION_PILOT`'s own entry is measured (2026-12-12) --
+see `_PILOT_MASK`'s own comment.
 
 **Upward visibility is optional per station.** A mask may carry a
 `top_breakpoints` table: a maximum elevation above boresight per absolute
@@ -42,16 +44,30 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import pairwise
-from typing import Final
+from typing import Final, Literal
 
-#: Petrovich's own seat when he is copilot. A future wingman perspective
-#: would add a further key here, not restructure this type.
-STATION_CO_PILOT: Final[str] = "co_pilot"
+#: The aircraft whose masks apply before this mission's aircraft is latched
+#: -- the masks the crew has always used, kept for that short window.
+_PRE_LATCH_AIRCRAFT: Final[str] = "Mi-24P"
+
+
+def cockpit_station(
+    aircraft_type: str | None, petrovich_seat: Literal["pilot", "copilot"]
+) -> str:
+    """Petrovich's crew station: the aircraft (`None` before the latch) and
+    his seat. The key `COCKPIT_MASKS`/`mask_for` read."""
+    seat = "pilot" if petrovich_seat == "pilot" else "co_pilot"
+    return f"{aircraft_type or _PRE_LATCH_AIRCRAFT}/{seat}"
+
+
+#: Petrovich's own seat when he is copilot, in the Mi-24P (also the
+#: default before the aircraft is latched).
+STATION_CO_PILOT: Final[str] = cockpit_station(None, "copilot")
 
 #: Petrovich's seat when the player occupies the front (operator) seat
-#: and he is pilot. See `_PILOT_MASK`'s own comment --
+#: and he is pilot, in the Mi-24P. See `_PILOT_MASK`'s own comment --
 #: measured (2026-12-12).
-STATION_PILOT: Final[str] = "pilot"
+STATION_PILOT: Final[str] = cockpit_station(None, "pilot")
 
 
 def _interpolate(
@@ -179,12 +195,25 @@ _PILOT_MASK: Final[OcclusionMask] = OcclusionMask(
     ),
 )
 
-#: Per-station occlusion masks. `STATION_PILOT`'s entry is measured
-#: (2026-12-12) -- see `_PILOT_MASK`'s own comment.
+#: Measured occlusion masks by `cockpit_station`. `STATION_PILOT`'s entry
+#: is measured (2026-12-12) -- see `_PILOT_MASK`'s own comment.
 COCKPIT_MASKS: Final[dict[str, OcclusionMask]] = {
     STATION_CO_PILOT: _CO_PILOT_MASK,
     STATION_PILOT: _PILOT_MASK,
 }
+
+#: No mask (BL-18 U4): every direction down to straight below, no top
+#: limit; the rear cutoff at 180 deg blocks only dead astern, a single
+#: direction, and keeps every consumer's cutoff arithmetic finite.
+UNMASKED: Final[OcclusionMask] = OcclusionMask(
+    breakpoints=((0.0, 90.0),),
+    rear_cutoff_deg=180.0,
+)
+
+
+def mask_for(station: str) -> OcclusionMask:
+    """The station's measured mask; `UNMASKED` for a station without one."""
+    return COCKPIT_MASKS.get(station, UNMASKED)
 
 
 def is_visible(mask: OcclusionMask, azimuth_deg: float, elevation_deg: float) -> bool:

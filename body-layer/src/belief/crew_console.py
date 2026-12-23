@@ -111,6 +111,7 @@ from belief.aircraft_config import (
     EQUIPMENT_9K113,
     EQUIPMENT_AI_PILOT_WHEEL,
     EQUIPMENT_FLIGHT_MODE1,
+    AircraftConfig,
 )
 from belief.altimeter_qnh_sync import AltimeterQnhSyncPhase
 from belief.attack_run import AttackRunState
@@ -302,7 +303,7 @@ from belief.voice_repair import (
     spoken_name,
 )
 from connection_reporter import ConnectionReporter
-from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT, STATION_PILOT
+from perception.cockpit_mask import cockpit_station, mask_for
 from perception.gaze import (
     RELATIVE_SECTORS,
     SECTOR_WEDGE_DEG,
@@ -2127,10 +2128,10 @@ class CrewConsole:
     #: OBSERV-on under.
     sight_ready: bool = field(default=False, repr=False)
 
-    #: The latched aircraft's equipment (BL-18, `belief.aircraft_config`),
-    #: refreshed every poll by `body.py`; `None` until the aircraft is
-    #: latched. Read through `lacks`.
-    aircraft_equipment: frozenset[str] | None = field(default=None, repr=False)
+    #: The latched aircraft (BL-18, `belief.aircraft_config`), refreshed
+    #: every poll by `body.py`; `None` until the aircraft is latched. Read
+    #: through `lacks` and `petrovich_station`.
+    aircraft_config: AircraftConfig | None = field(default=None, repr=False)
 
     #: Refreshed every poll (`body.py`, the same place
     #: `on_ground`/`sight_ready` are), from `runner.attack_run_state is not
@@ -3864,8 +3865,14 @@ class CrewConsole:
         """Whether the latched aircraft lacks equipment `flag` (BL-18). False
         until the aircraft is latched: before then the Lua side refuses
         what the aircraft cannot do."""
-        return (
-            self.aircraft_equipment is not None and flag not in self.aircraft_equipment
+        return self.aircraft_config is not None and not self.aircraft_config.has(flag)
+
+    def petrovich_station(self) -> str:
+        """Petrovich's cockpit station (`perception.cockpit_mask.
+        cockpit_station`): the latched aircraft and his current seat."""
+        return cockpit_station(
+            self.aircraft_config.type_name if self.aircraft_config else None,
+            self.current_crew_state().seat,
         )
 
     def current_crew_state(self) -> CrewState:
@@ -6939,7 +6946,7 @@ class CrewConsole:
         # gate (inside `decide`) applies and to decide whether to pause
         # emission entirely.
         crew_state = self.current_crew_state()
-        station = STATION_PILOT if crew_state.seat == "pilot" else STATION_CO_PILOT
+        station = self.petrovich_station()
         new_state, speech = decide_attack_run(
             state,
             now_sim=now_sim,
@@ -7101,7 +7108,6 @@ class CrewConsole:
                 if attack_run_state is not None
                 else AttackRunState(last_contact_id=contact.id)
             )
-            query_seat = self.current_crew_state().seat
             speech = query_attack_run(
                 state,
                 now_sim=now_sim,
@@ -7112,7 +7118,7 @@ class CrewConsole:
                 # Same station derivation `drain_attack_run` uses, so
                 # "where is it?" answers the mask test consistently with the
                 # standing run's own guidance.
-                station=STATION_PILOT if query_seat == "pilot" else STATION_CO_PILOT,
+                station=self.petrovich_station(),
             )
             lines = [speech.text]
         else:
@@ -7982,12 +7988,7 @@ class CrewConsole:
         heading = self.enrichment.ownship.heading_true_deg
         # The rear-hemisphere label reads the mask for whichever station
         # Petrovich currently occupies, not always the co-pilot's.
-        report_station = (
-            STATION_PILOT
-            if self.current_crew_state().seat == "pilot"
-            else STATION_CO_PILOT
-        )
-        rear_cutoff_deg = COCKPIT_MASKS[report_station].rear_cutoff_deg
+        rear_cutoff_deg = mask_for(self.petrovich_station()).rear_cutoff_deg
         direction_label: str | None = None
         rear_hemisphere = False
         # The *where* wedge, as `(absolute center, half-width)` in true

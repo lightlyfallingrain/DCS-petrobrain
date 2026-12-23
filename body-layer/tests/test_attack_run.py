@@ -38,6 +38,7 @@ from belief.motion import MotionBelief, MotionState
 from belief.percept import Percept
 from belief.position_belief import Covariance2D, PositionEstimate
 from belief.speech import render_alignment
+from perception import cockpit_mask
 from perception.naked_eye_source import ATTACK_TARGET_LOS_MAX_AGE_S
 from perception.optics import BINOCULAR_OPTIC, SIGHT_WIDE_OPTIC, UNAIDED_OPTIC
 from perception.source import OwnshipState, RelativeDirection
@@ -964,11 +965,10 @@ def test_no_look_cause_station_selects_which_mask_applies(
     `STATION_PILOT` turns the same dead-astern geometry the test above
     pins as `"masked"` under the default into a live look -- the selection
     happens, not merely that some mask is consulted."""
-    import belief.attack_run as attack_run_module
     from perception.cockpit_mask import STATION_PILOT, OcclusionMask
 
     permissive = OcclusionMask(breakpoints=((0.0, 90.0),), rear_cutoff_deg=200.0)
-    monkeypatch.setitem(attack_run_module.COCKPIT_MASKS, STATION_PILOT, permissive)
+    monkeypatch.setitem(cockpit_mask.COCKPIT_MASKS, STATION_PILOT, permissive)
 
     contact = _contact_at(bearing_deg=180.0, range_m=1000.0)
 

@@ -321,10 +321,10 @@ from mission_memory.store import MissionMemory
 from mission_reading_client import MissionInterpreterClient
 from perception.association import PLAYER_BUBBLE_RADIUS_M, SightCone
 from perception.cockpit_mask import (
-    COCKPIT_MASKS,
     STATION_CO_PILOT,
-    STATION_PILOT,
+    cockpit_station,
     is_visible,
+    mask_for,
 )
 from perception.detection_trace import DetectionTrace, DetectionTraceCollector
 from perception.forest import ForestOcclusion
@@ -1710,7 +1710,9 @@ class ConsolePerceptionRunner:
         if flying and optic_decision.optic is not UNAIDED_OPTIC:
             optic_decision = replace(optic_decision, optic=UNAIDED_OPTIC)
         self.optic = optic_decision.optic
-        self.station = STATION_PILOT if seat == "pilot" else STATION_CO_PILOT
+        self.station = cockpit_station(
+            self.aircraft_config.type_name if self.aircraft_config else None, seat
+        )
         is_sight_tier = optic_decision.optic in (SIGHT_WIDE_OPTIC, SIGHT_NARROW_OPTIC)
         # `last_t_sim` still holds the *previous* poll's own `t_sim` here
         # (it is updated later in this method), so this is an ordinary
@@ -2411,7 +2413,7 @@ def _resolve_expected_area_checks(
         )
 
         inside_mask = is_visible(
-            COCKPIT_MASKS[runner.station], a_look.azimuth_deg, a_look.elevation_deg
+            mask_for(runner.station), a_look.azimuth_deg, a_look.elevation_deg
         )
 
         profile = profile_for(a.last_class_raw)
@@ -3574,7 +3576,7 @@ def _render_eyesight_frame(
     ownship = runner.last_ownship_state
     observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
     gaze = _resolve_active_gaze(runner)
-    rear_cutoff_deg = COCKPIT_MASKS[runner.station].rear_cutoff_deg
+    rear_cutoff_deg = mask_for(runner.station).rear_cutoff_deg
     return render_eyesight_frame(
         gaze=gaze,
         optic_name=runner.optic.name,
@@ -7782,11 +7784,7 @@ def _run_crew_text_poll_loop(
                         # `_handle_observ_on` reads this to gate the
                         # command.
                         crew_console.sight_ready = is_sight_ready
-                        crew_console.aircraft_equipment = (
-                            runner.aircraft_config.equipment
-                            if runner.aircraft_config is not None
-                            else None
-                        )
+                        crew_console.aircraft_config = runner.aircraft_config
                         # Mission-start triggers, and the one reason
                         # `TAKEOFF`'s own edge check below is skipped
                         # entirely while either flag is still pending.

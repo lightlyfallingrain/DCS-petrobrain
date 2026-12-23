@@ -119,8 +119,9 @@ mission is logged once and ignored (U1).
 3. **Body gates.** `effector_engine` uses the latched aircraft. The `run_once` sight cap also fires
    without `9k113`. The actions that refuse on the wrong seat also refuse without their equipment
    (U5), and flight takes without `flight_mode1`. AI-pilot-wheel state runs only with its
-   equipment, QNH sync included. Masks keyed by aircraft and
-   station, data in `aircraft.toml`; no mask without one (U4).
+   equipment, QNH sync included. Masks keyed by aircraft and station (`cockpit_station`), the
+   measured tables staying in `perception/cockpit_mask.py` beside their measurement notes (pure
+   perception, no config I/O); no mask without one (U4).
 4. **Rule aircraft filter.** Optional `aircraft` option on `when.speech`/`when.trigger`, load-time
    name check, dispatch filter, "Unable." for filtered speech; `switches.lua` filtered to the
    Mi-24P. `check_rules.py` dry-runs each aircraft and the unknown one, flagging unmapped effectors.
@@ -155,7 +156,11 @@ mission is logged once and ignored (U1).
   `ai_pilot_wheel` (no seat reading elsewhere: Petrovich copilot). The mission-start QNH sync is
   held until the latch, then dropped without the wheel or kept with its time limit counted from
   the latch.
-- Next: Stage 3d (masks).
+- Stage 3d done (self-review): stations are "<type>/<seat>"; `mask_for` returns the measured mask
+  or `UNMASKED`; the Mi-24P masks apply before the latch (behaviour unchanged). Departure from the
+  plan's "data in `aircraft.toml`": the tables stay in Python, so a new aircraft's mask is one
+  table entry, not component logic.
+- Next: Stage 4 (rule aircraft filter).
 
 ## Verification
 

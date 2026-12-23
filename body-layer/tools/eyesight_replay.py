@@ -53,7 +53,7 @@ from eyesight_view import (
     ground_truth_markers_from_trace,
     render_frame,
 )
-from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT
+from perception.cockpit_mask import STATION_CO_PILOT, mask_for
 from perception.detection_trace import DetectionTrace, GateOutcome
 from perception.gaze import Gaze
 
@@ -116,7 +116,7 @@ def render_poll(rows: list[dict[str, Any]], radius_m: float) -> str:
         (_row_to_trace(row) for row in rows), heading_true_deg=0.0
     )
     believed = believed_markers_from_trace_rows(rows, heading_true_deg=0.0)
-    rear_cutoff_deg = COCKPIT_MASKS[STATION_CO_PILOT].rear_cutoff_deg
+    rear_cutoff_deg = mask_for(STATION_CO_PILOT).rear_cutoff_deg
     return render_frame(
         gaze=_RECORDED_GAZE,
         optic_name=optic_name,

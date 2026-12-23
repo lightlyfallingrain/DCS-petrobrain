@@ -120,7 +120,7 @@ from belief.position_belief import (
 from belief.range_bands import band_index, edge_between
 from belief.threat import envelope_for
 from perception.association import RANGE_CAP_M as _HYBRID_RANGE_CAP_M
-from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT, is_visible
+from perception.cockpit_mask import STATION_CO_PILOT, is_visible, mask_for
 from perception.emitters import EmitterKind
 
 if TYPE_CHECKING:
@@ -235,7 +235,7 @@ def _callout_may_speak(
     Only ever called with `ownship` non-`None` -- `tick`'s two calling
     blocks are both already gated on that.
 
-    `station` selects `COCKPIT_MASKS[station]` -- defaults to
+    `station` selects `mask_for(station)` -- defaults to
     `STATION_CO_PILOT`."""
     observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
     body_direction = body_relative_direction(
@@ -245,7 +245,7 @@ def _callout_may_speak(
         pitch_deg=ownship.pitch_deg,
         bank_deg=ownship.bank_deg,
     )
-    station_mask = COCKPIT_MASKS[station]
+    station_mask = mask_for(station)
     observable = is_visible(
         station_mask, body_direction.azimuth_deg, body_direction.elevation_deg
     )
@@ -1731,7 +1731,7 @@ class ContactStore:
         cardinality and attention blocks have no use for ownship position.
 
         `station` is passed straight through to `_callout_may_speak`'s own
-        `COCKPIT_MASKS[station]` lookup -- defaults to `STATION_CO_PILOT`.
+        `mask_for(station)` lookup -- defaults to `STATION_CO_PILOT`.
 
         **`group_trace_sink` drives the eighth block alone** -- passed straight to `belief.groups.
         GroupStore.reconcile`'s own `trace_sink` parameter, keyword-only
