@@ -24,18 +24,13 @@ the 9K113's internal constants.
 - **U2 Answered** (`BL-18` entry): one source of truth per aircraft type for Mode 1 parameters,
   cockpit argument and effector mappings, cockpit masks, pilot and copilot positions and available
   equipment; the Mode 1 control law stays common (`[[BL-16]]`).
-- **U3 Open — reading of U2.** Proposed: a *shared* component (Mode 1 flight, PTT, seat detection,
-  cockpit mask, effector sequences) reads every aircraft-bound fact from the aircraft's config. A
-  component that exists on one aircraft only (9K113 servo, ED's AI-pilot wheel and helper
-  indicator, operator-altimeter QNH sync) keeps its own constants and is switched on or off whole.
-  Alternative: move every Mi-24P argument, those components' too, into the config now.
-- **U4 Open — eyes on an unknown aircraft.** Naked-eye visibility needs a cockpit mask, which is
-  measured per aircraft. Options: (a) use the Mi-24P front-seat mask as a stand-in until that type
-  is measured (proposed); (b) no mask, all-round view (hawk-eyed); (c) a generic forward-hemisphere
-  mask.
-- **U5 Open — refusal wording.** A command whose equipment the aircraft lacks ("observ on",
-  "launch", "you have controls" …). Proposed: bare "Unable.", as `[[BL-B123]]` U2 chose for the
-  wrong seat. Alternative: "Unable, no 9K113." style.
+- **U3 Answered** (user 2026-12-23, "as proposed"): a *shared* function reads every
+  aircraft-bound fact from the aircraft's config; a component only one aircraft has keeps its own
+  constants and is switched on or off whole. User addition: *"some functionality may be shared
+  between helicopters while the arg values change. Eg Mi-8 and Mi-24 share many components."* So
+  a cockpit system is shared by default, its arguments mapped per aircraft (see Design).
+- **U4 Answered** (user 2026-12-23): an aircraft without a measured mask has **no mask**.
+- **U5 Answered** (user 2026-12-23): missing equipment answers bare "Unable.".
 
 ## Facts (read 2026-12-23)
 
@@ -65,7 +60,7 @@ flowchart LR
   COL --> BA["body AircraftConfig<br/>latched at mission start"]
   BA --> OPT["optic clamp<br/>no 9k113 → binoculars"]
   BA --> ACT["actions<br/>missing equipment → Unable."]
-  BA --> SEQ["effector engine + aircraft rule files"]
+  BA --> SEQ["procedures run where<br/>their effectors are mapped"]
   BA --> MSK["cockpit mask by aircraft + station"]
   LP["Lua profiles/mi-24p.lua"] -. parity test .- BP["body config/sequences/mi-24p/aircraft.toml"]
 ```
@@ -76,12 +71,26 @@ which Lua components run); body-layer owns what it touches (equipment for the cr
 effectors, sequences, aircraft rule files). The one fact both state, the equipment list, is held
 equal by a parity test, the `test_export_lua_constants_parity.py` precedent.
 
-**Equipment, coarse:** `9k113` (sight servo, OBSERV/guidance unit, missile run, attack run, launch,
-weapons arm/safe), `ai_pilot_wheel` (ED's AI pilot, mode 2, helper indicator, seat detection),
-`flight_mode1`, `operator_altimeter`, `cockpit_ptt`. No equipment means the component is off.
+**Shared function, per-aircraft mapping** (U3). A switch procedure names effectors by their
+friendly names (`p_sau_h_channel_off`, `p_spuu_power` …); each aircraft's `effectors.toml` maps a
+name to that aircraft's device/cmd/arg. A rule handler or sequence runs on an aircraft only when
+every effector it names is mapped there; otherwise it is skipped, logged once per mission. A name
+mapped on no aircraft stays a load-time error, so typos still fail loud. The operator-altimeter
+knob (device 42, arg 834, hard-coded in `altimeter_qnh_sync.py`) becomes a mapped effector, so QNH
+sync is shared. Seat detection (camera position against eye points) is shared; the eye points are
+profile data.
+
+| Kind | Members |
+|---|---|
+| Common, no aircraft data | perception (naked eye, binoculars, scan, LOS, light), contacts, groups, callouts, speech, memory, marks, waypoints, briefing, brain; telemetry, world objects, payload; arg read/write and command channels; rules and effector engines; audio and joystick/key PTT |
+| Shared, mapped per aircraft | Mode 1 flight (law common; parameters and axis arg/cmd/sign table); cockpit PTT trigger; seat eye points; cockpit masks; switch effectors and their procedures (SAU, SPUU-52, intercom, altimeter QNH) |
+| Mi-24P only, gated whole | `9k113`: sight servo, sight head, boresight, OBSERV/guidance unit, missile run, attack run, launch, weapons arm/safe. `ai_pilot_wheel`: ED's AI pilot (mode 2), helper indicator |
+
+Equipment flags: `9k113`, `ai_pilot_wheel`, `flight_mode1`. Everything else is present exactly
+when its mapping is.
 
 **Unknown type** (any `Name` without a config): Lua runs telemetry, the arg channel and commands
-only; body-layer gets an empty equipment set and no effector registry, and Petrovich scans,
+only; body-layer gets no equipment, no effector mapping and no mask (U4), and Petrovich scans,
 detects, reports, marks and answers questions with naked eye and binoculars.
 
 **Latching.** Lua resolves at the first valid `LoGetSelfData` after `LuaExportStart`; components
@@ -97,16 +106,16 @@ mission is logged once and ignored (U1).
    and latched per mission. Behaviour unchanged.
 2. **Lua profile.** `Petrobrain/profiles/mi-24p.lua` holds the Mode 1 parameters (moved from
    `flight_profile.lua`), the axis arg/cmd/sign table, PTT arguments, seat eye points and the
-   equipment list. Shared code reads them from the active profile; `Export.lua` skips components
+   equipment flags. Shared code reads them from the active profile; `Export.lua` skips components
    whose equipment the profile lacks; a take of the controls without `flight_mode1` is refused and
    reported, never flown.
 3. **Body gates.** `effector_engine` uses the latched aircraft. The `run_once` sight cap also fires
    without `9k113`. The actions that refuse on the wrong seat also refuse without their equipment
-   (U5), and flight takes without `flight_mode1`. QNH sync and the AI-pilot-wheel state run only
-   with their equipment. Masks keyed by aircraft and station, data in `aircraft.toml`; unknown
-   aircraft per U4.
-4. **Aircraft rule files.** `config/rules/mi-24p/*.lua` load for every aircraft but their trigger
-   handlers fire only for that type; `switches.lua` moves there. `check_rules.py` dry-runs each
+   (U5), and flight takes without `flight_mode1`. AI-pilot-wheel state runs only with its
+   equipment. QNH sync writes through a mapped altimeter effector. Masks keyed by aircraft and
+   station, data in `aircraft.toml`; no mask without one (U4).
+4. **Procedures by mapping.** Rule handlers and sequences run only where every effector they
+   name is mapped; load-time check against the union of mappings. `check_rules.py` dry-runs each
    aircraft and the unknown one.
 5. **Parity and docs.** Equipment parity test; rules README and `config/sequences/triggers.md`
    describe the aircraft scope; `BL-18` entry updated.
@@ -116,8 +125,8 @@ mission is logged once and ignored (U1).
 - Mi-24P unchanged: full body-layer and aircraft-layer suites pass with no expectation edits
   beyond the moved constants.
 - Unknown type, new tests: Lua components skipped and take refused; body equipment empty; sight
-  capped to binoculars; equipment commands refuse per U5; no trigger handler writes a switch;
-  detection still runs with the U4 mask.
+  capped to binoculars; equipment commands answer "Unable."; no procedure writes a switch;
+  detection still runs, unmasked (U4).
 - Latching: type before and after mission start, type change mid-mission ignored and logged.
 - Parity test; `check_rules.py` per aircraft; Lua syntax and local-order tests.
 - No live check agreed. A Mi-8 or UH-1H mission start would show the gate; offered, not required.
