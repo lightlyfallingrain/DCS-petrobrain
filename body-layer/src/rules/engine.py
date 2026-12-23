@@ -101,6 +101,8 @@ class CompiledLuaRule:
     handler: Any
     file: str
     category: str
+    #: The aircraft types this rule serves (BL-18); `None` = every aircraft.
+    aircraft: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,16 @@ class CompiledTriggerHandler:
     role: str
     handler: Any
     file: str
+    #: As `CompiledLuaRule.aircraft`.
+    aircraft: frozenset[str] | None = None
+
+
+def serves(aircraft: frozenset[str] | None, aircraft_type: str | None) -> bool:
+    """Whether a rule with the `aircraft` option serves `aircraft_type`.
+    An unfiltered rule serves every aircraft; a filtered one serves only
+    its own, and none before the aircraft is known (`None`): never the
+    wrong aircraft."""
+    return aircraft is None or aircraft_type in aircraft
 
 
 @dataclass(frozen=True)
@@ -192,9 +204,17 @@ class RuleSet:
         sandbox: RuleSandbox,
         action_namespaces: dict[str, tuple[Action, ...]],
         ctx: ActionContext,
+        known_aircraft: frozenset[str] | None = None,
     ) -> RuleSet:
+        """`known_aircraft` is every aircraft type with a configuration
+        (`belief.aircraft_config.known_aircraft_types`): an `aircraft`
+        option naming another is a load error for that rule (a misspelt
+        type would otherwise disable it silently). `None` skips that
+        check."""
         sink_holder = _SinkHolder()
-        env_builder = _make_env_builder(sandbox, action_namespaces, ctx, sink_holder)
+        env_builder = _make_env_builder(
+            sandbox, action_namespaces, ctx, sink_holder, known_aircraft
+        )
         registrations, load_failures = load_rules(
             rules_dir, sandbox, env_builder, RULE_LOAD_INSTRUCTION_BUDGET
         )
@@ -204,7 +224,11 @@ class RuleSet:
         failures = tuple(load_failures) + tuple(dup_failures)
         trigger_handlers = tuple(
             CompiledTriggerHandler(
-                trigger=reg.trigger, role=reg.role, handler=reg.handler, file=reg.file
+                trigger=reg.trigger,
+                role=reg.role,
+                handler=reg.handler,
+                file=reg.file,
+                aircraft=reg.aircraft,
             )
             for reg in registrations
             if isinstance(reg, RawTriggerBinding)
@@ -242,6 +266,7 @@ def _dedupe(
             handler=reg.handler,
             file=reg.file,
             category=reg.category,
+            aircraft=reg.aircraft,
         )
     return rules, failures
 
@@ -381,11 +406,40 @@ def _coerce_patterns(value: object) -> tuple[str, ...] | None:
     return tuple(patterns)
 
 
+def _coerce_options(
+    value: object, known_aircraft: frozenset[str] | None
+) -> frozenset[str] | None | str:
+    """A rule's optional last argument, `{aircraft = {"Mi-24P", ...}}`
+    (BL-18): the aircraft set, or an error message (a `str`) the caller
+    turns into a `RuleLoadError`. The table takes only `aircraft`, a
+    non-empty list of type names, each in `known_aircraft` when that is
+    given."""
+    try:
+        items = list(value.items())  # type: ignore[attr-defined]
+    except (AttributeError, TypeError):
+        return 'options must be a table, e.g. {aircraft = {"Mi-24P"}}'
+    unknown = sorted(str(key) for key, _ in items if key != "aircraft")
+    if unknown:
+        return f"unknown option(s) {', '.join(unknown)}; only aircraft"
+    names = _coerce_patterns(dict(items).get("aircraft"))
+    if names is None:
+        return "aircraft must be a non-empty list of aircraft types"
+    if known_aircraft is not None:
+        missing = sorted(set(names) - known_aircraft)
+        if missing:
+            return (
+                f"unknown aircraft {', '.join(missing)}; known: "
+                f"{', '.join(sorted(known_aircraft)) or 'none'}"
+            )
+    return frozenset(names)
+
+
 def _build_when_table(
     sandbox: RuleSandbox,
     file_label: str,
     registrations: list[RawRegistration | RawTriggerBinding],
     failures: list[RuleLoadError],
+    known_aircraft: frozenset[str] | None = None,
 ) -> Any:
     def speech(*args: object) -> None:
         """`when.speech(id, pattern | patterns, category, handler)`
@@ -401,18 +455,18 @@ def _build_when_table(
         rules`'s `except (RuleCompileError, RuleRuntimeError,
         RuleBudgetExceeded)` entirely, discarding the whole file instead
         of just the one bad call."""
-        if len(args) != 4:
+        if len(args) not in (4, 5):
             bad_id = args[0] if args and isinstance(args[0], str) else None
             failures.append(
                 RuleLoadError(
                     file_label,
                     bad_id,
                     "when.speech: expected 4 arguments (id, pattern, "
-                    f"category, handler), got {len(args)}",
+                    f"category, handler) and optional options, got {len(args)}",
                 )
             )
             return
-        rule_id, pattern_arg, category, handler = args
+        rule_id, pattern_arg, category, handler = args[:4]
         if not isinstance(rule_id, str) or not rule_id:
             failures.append(
                 RuleLoadError(file_label, None, "when.speech: id must be a string")
@@ -445,6 +499,15 @@ def _build_when_table(
                 )
             )
             return
+        aircraft: frozenset[str] | None = None
+        if len(args) == 5:
+            options = _coerce_options(args[4], known_aircraft)
+            if isinstance(options, str):
+                failures.append(
+                    RuleLoadError(file_label, rule_id, f"when.speech: {options}")
+                )
+                return
+            aircraft = options
         registrations.append(
             RawRegistration(
                 id=rule_id,
@@ -452,6 +515,7 @@ def _build_when_table(
                 handler=handler,
                 file=file_label,
                 category=category,
+                aircraft=aircraft,
             )
         )
 
@@ -459,17 +523,17 @@ def _build_when_table(
         """`when.trigger(trigger, role, handler)`. A bad call is a load error for this one binding
         only, never the whole file -- `*args` for the same reason as
         `speech` above."""
-        if len(args) != 3:
+        if len(args) not in (3, 4):
             failures.append(
                 RuleLoadError(
                     file_label,
                     None,
                     "when.trigger: expected 3 arguments (trigger, role, "
-                    f"handler), got {len(args)}",
+                    f"handler) and optional options, got {len(args)}",
                 )
             )
             return
-        trigger_name, role, handler = args
+        trigger_name, role, handler = args[:3]
         if not isinstance(trigger_name, str) or trigger_name not in TRIGGER_NAMES:
             failures.append(
                 RuleLoadError(
@@ -498,9 +562,24 @@ def _build_when_table(
                 )
             )
             return
+        aircraft: frozenset[str] | None = None
+        if len(args) == 4:
+            options = _coerce_options(args[3], known_aircraft)
+            if isinstance(options, str):
+                failures.append(
+                    RuleLoadError(
+                        file_label, None, f"when.trigger({trigger_name!r}): {options}"
+                    )
+                )
+                return
+            aircraft = options
         registrations.append(
             RawTriggerBinding(
-                trigger=trigger_name, role=role, handler=handler, file=file_label
+                trigger=trigger_name,
+                role=role,
+                handler=handler,
+                file=file_label,
+                aircraft=aircraft,
             )
         )
 
@@ -740,6 +819,7 @@ def _make_env_builder(
     action_namespaces: dict[str, tuple[Action, ...]],
     ctx: ActionContext,
     sink_holder: _SinkHolder,
+    known_aircraft: frozenset[str] | None = None,
 ) -> Any:
     shared: dict[str, object] = {
         "say": sink_holder.say,
@@ -771,7 +851,9 @@ def _make_env_builder(
             sandbox, ctx, file_label
         )
         env["effector"] = effector
-        env["when"] = _build_when_table(sandbox, file_label, registrations, failures)
+        env["when"] = _build_when_table(
+            sandbox, file_label, registrations, failures, known_aircraft
+        )
         return env
 
     return env_builder
@@ -782,9 +864,12 @@ def run_rule(
     rule_id: str,
     slots: dict[str, int | str] | None,
     sandbox: RuleSandbox,
+    aircraft_type: str | None = None,
 ) -> RuleOutcome:
     """Calls `rule_id`'s handler with `slots` as a Lua table (empty table
-    if `None`), inside the dispatch instruction budget. `rule_id` not in
+    if `None`), inside the dispatch instruction budget. A rule that does
+    not serve `aircraft_type` (`serves`) answers a bare "Unable." without
+    running (BL-18: understood, not available on this aircraft). `rule_id` not in
     `rule_set.rules` returns an empty, non-error outcome -- callers are
     expected to check `rule_id in rule_set.rules`/`enabled_rule_ids`
     before calling this at all; this is a defensive fallback, not the
@@ -808,6 +893,9 @@ def run_rule(
     rule = rule_set.rules.get(rule_id)
     if rule is None:
         return RuleOutcome(lines=[], error=False)
+    if not serves(rule.aircraft, aircraft_type):
+        logger.info("rule %r: not for aircraft %s", rule_id, aircraft_type)
+        return RuleOutcome(lines=[render_unable("NO_EQUIPMENT").text], error=False)
     sink = rule_set._sink_holder
     sink.lines = []
     error = False
@@ -840,10 +928,15 @@ def run_rule(
 
 
 def run_trigger_handlers(
-    rule_set: RuleSet, trigger: str, role: str, sandbox: RuleSandbox
+    rule_set: RuleSet,
+    trigger: str,
+    role: str,
+    sandbox: RuleSandbox,
+    aircraft_type: str | None = None,
 ) -> TriggerOutcome:
     """Runs every handler bound to `trigger` whose role is `role`
-    (Petrovich's seat now, `pilot`/`copilot`) or `any`, in load order.
+    (Petrovich's seat now, `pilot`/`copilot`) or `any`, and that serves
+    `aircraft_type` (`serves`), in load order.
     Each handler gets its own instruction budget. One handler failing does
     not stop the next (the `[[BL-17]]` failure model); an action answering
     `unable` ends that handler and speaks `unable(reason)`, as in
@@ -853,6 +946,8 @@ def run_trigger_handlers(
     error = False
     for binding in rule_set.trigger_handlers:
         if binding.trigger != trigger or binding.role not in ("any", role):
+            continue
+        if not serves(binding.aircraft, aircraft_type):
             continue
         sink.lines = []
         failed = False

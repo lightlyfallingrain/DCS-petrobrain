@@ -108,18 +108,39 @@ def load_aircraft_config(
     return AircraftConfig(type_name=type_name, equipment=frozenset(raw_equipment))
 
 
-def equipment_in_dir(aircraft_dir: Path) -> frozenset[str]:
-    """The equipment of the aircraft whose config directory is
-    `aircraft_dir` (`config/sequences/<dir>/`), read from its
-    `aircraft.toml`'s own `type`; empty without one."""
+def _declared_type(aircraft_dir: Path) -> str | None:
+    """The type `aircraft_dir`'s `aircraft.toml` declares, if it is the one
+    that directory is named for; `None` otherwise or without one."""
     path = aircraft_dir / AIRCRAFT_FILE_NAME
     try:
         declared = tomllib.loads(path.read_text(encoding="utf-8")).get("type")
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return frozenset()
+        return None
     if (
         not isinstance(declared, str)
         or aircraft_dir_name(declared) != aircraft_dir.name
     ):
+        return None
+    return declared
+
+
+def equipment_in_dir(aircraft_dir: Path) -> frozenset[str]:
+    """The equipment of the aircraft whose config directory is
+    `aircraft_dir` (`config/sequences/<dir>/`), read from its
+    `aircraft.toml`'s own `type`; empty without one."""
+    declared = _declared_type(aircraft_dir)
+    if declared is None:
         return frozenset()
     return load_aircraft_config(declared, aircraft_dir.parent).equipment
+
+
+def known_aircraft_types(sequences_dir: Path = DEFAULT_SEQUENCES_DIR) -> frozenset[str]:
+    """Every aircraft type with a configuration directory: the names a
+    rule's `aircraft` option may use."""
+    if not sequences_dir.is_dir():
+        return frozenset()
+    return frozenset(
+        declared
+        for child in sequences_dir.iterdir()
+        if child.is_dir() and (declared := _declared_type(child)) is not None
+    )

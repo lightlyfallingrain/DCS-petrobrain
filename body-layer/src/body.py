@@ -148,6 +148,7 @@ from belief.aircraft_config import (
     EQUIPMENT_AI_PILOT_WHEEL,
     AircraftConfig,
     equipment_in_dir,
+    known_aircraft_types,
     load_aircraft_config,
 )
 from belief.altimeter_qnh_sync import (
@@ -6930,7 +6931,9 @@ def _load_rules(rules_dir: Path, sandbox: RuleSandbox, ctx: ActionContext) -> Ru
     banner shape as every other config loader in this file for each
     `RuleLoadError` found -- a file-level failure (`rule_id is None`) or a
     duplicate-id failure alike."""
-    rule_set = RuleSet.load(rules_dir, sandbox, ACTION_NAMESPACES, ctx)
+    rule_set = RuleSet.load(
+        rules_dir, sandbox, ACTION_NAMESPACES, ctx, known_aircraft_types()
+    )
     lines = [
         f"{failure.file}"
         + (f" (rule {failure.rule_id!r})" if failure.rule_id is not None else "")
@@ -9994,17 +9997,28 @@ def main() -> None:
         _rule_patterns(rule_runtime.rule_set),
     )
 
+    def flown_type() -> str | None:
+        """The latched aircraft's type, for the rules' `aircraft` option."""
+        config = crew_runner.aircraft_config
+        return config.type_name if config is not None else None
+
     def _run_rule_token(
         token: str, slots: dict[str, int | str] | None
     ) -> tuple[list[str], bool]:
-        outcome = run_rule(rule_runtime.rule_set, token, slots, rule_runtime.sandbox)
+        outcome = run_rule(
+            rule_runtime.rule_set,
+            token,
+            slots,
+            rule_runtime.sandbox,
+            flown_type(),
+        )
         return outcome.lines, outcome.error
 
     crew_console.rule_runner = _run_rule_token
 
     def _run_trigger_rules(trigger: str, role: str) -> tuple[list[str], bool]:
         outcome = run_trigger_handlers(
-            rule_runtime.rule_set, trigger, role, rule_runtime.sandbox
+            rule_runtime.rule_set, trigger, role, rule_runtime.sandbox, flown_type()
         )
         return outcome.lines, outcome.error
 

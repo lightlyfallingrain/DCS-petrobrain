@@ -46,7 +46,10 @@ def _validate(name: str, value: str) -> str | None:
 
 
 def _load(
-    tmp_path: Path, files: dict[str, str], console: CrewConsole | None = None
+    tmp_path: Path,
+    files: dict[str, str],
+    console: CrewConsole | None = None,
+    known_aircraft: frozenset[str] | None = None,
 ) -> tuple[RuleSet, RuleSandbox, _Tables, CrewConsole]:
     for name, text in files.items():
         (tmp_path / name).write_text(text, encoding="utf-8")
@@ -59,7 +62,7 @@ def _load(
     )
     sandbox = RuleSandbox()
     return (
-        RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx),
+        RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx, known_aircraft),
         sandbox,
         tables,
         console,
@@ -431,3 +434,71 @@ def test_speech_rule_table_commits_only_when_the_rule_succeeds(tmp_path: Path) -
     console._dispatch_rule("good", None)
     assert len(console.pending_effector_writes) == 1
     assert isinstance(console.pending_effector_writes[0], EffectorTable)
+
+
+# --- aircraft option (BL-18) -------------------------------------------------
+
+_KNOWN = frozenset({"Mi-24P", "Mi-8MT"})
+_FILTERED = """
+when.trigger("seat-pilot", "any", function() say("mi") end,
+  { aircraft = { "Mi-24P", "Mi-8MT" } })
+when.trigger("seat-pilot", "any", function() say("all") end)
+when.speech("only_mi", "only mi", "always", function() say("done") end,
+  { aircraft = { "Mi-24P" } })
+"""
+
+
+@pytest.mark.parametrize(
+    ("aircraft_type", "expected"),
+    [
+        ("Mi-24P", ["mi", "all"]),
+        ("Mi-8MT", ["mi", "all"]),
+        ("UH-1H", ["all"]),
+        (None, ["all"]),
+    ],
+)
+def test_a_filtered_trigger_runs_only_on_its_aircraft(
+    tmp_path: Path, aircraft_type: str | None, expected: list[str]
+) -> None:
+    rule_set, sandbox, _t, _c = _load(tmp_path, {"a.lua": _FILTERED}, None, _KNOWN)
+    assert rule_set.failures == ()
+    outcome = run_trigger_handlers(
+        rule_set, "seat-pilot", "copilot", sandbox, aircraft_type
+    )
+    assert outcome.lines == expected
+
+
+def test_a_filtered_speech_rule_answers_unable_elsewhere(tmp_path: Path) -> None:
+    rule_set, sandbox, _t, _c = _load(tmp_path, {"a.lua": _FILTERED}, None, _KNOWN)
+    assert run_rule(rule_set, "only_mi", None, sandbox, "Mi-24P").lines == ["done"]
+    other = run_rule(rule_set, "only_mi", None, sandbox, "UH-1H")
+    assert other.lines == ["Unable."]
+    assert not other.error
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ('{ aircraft = { "Mi24P" } }', "unknown aircraft Mi24P"),
+        ("{ aircraft = 5 }", "non-empty list"),
+        ("{ aircraft = {} }", "non-empty list"),
+        ('{ "Mi-24P" }', "unknown option(s) 1"),
+        ('{ aircraft = { "Mi-24P" }, seat = "pilot" }', "unknown option(s) seat"),
+        ('"Mi-24P"', "options must be a table"),
+    ],
+)
+def test_a_bad_aircraft_option_is_a_load_error_for_that_rule(
+    tmp_path: Path, options: str, message: str
+) -> None:
+    files = {
+        "a.lua": (
+            f'when.trigger("seat-pilot", "any", function() end, {options})\n'
+            f'when.speech("r", "r", "always", function() end, {options})\n'
+            'when.speech("ok", "ok", "always", function() end)\n'
+        )
+    }
+    rule_set, _s, _t, _c = _load(tmp_path, files, None, _KNOWN)
+    assert len(rule_set.failures) == 2
+    assert all(message in f.reason for f in rule_set.failures)
+    assert set(rule_set.rules) == {"ok"}
+    assert rule_set.trigger_handlers == ()

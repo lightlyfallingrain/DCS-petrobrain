@@ -33,6 +33,13 @@ message carries the line number):
    matches), with `t.row` and `effector.execute` checked against the real
    registry.
 
+Both dry runs play every configured aircraft (`config/sequences/*/
+aircraft.toml`) and one unconfigured aircraft (no equipment, no effectors),
+each with only the rules that serve it (the `aircraft` option, BL-18): a
+rule for every aircraft that writes an effector one of them does not map is
+reported. An `aircraft` option naming an unconfigured type is a load error
+(check 2).
+
 Exit status: 0 clean, 1 errors found.
 
     cd body-layer && .venv/bin/python tools/check_rules.py [RULES_DIR]
@@ -58,6 +65,11 @@ for _path in (_SRC_DIR, _WORLD_MODEL_SRC_DIR, _DCS_COORDS_SRC_DIR):
         sys.path.insert(0, str(_path))
 
 from belief.ai_pilot_wheel import ParkedFlightState
+from belief.aircraft_config import (
+    AircraftConfig,
+    known_aircraft_types,
+    load_aircraft_config,
+)
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 from belief.effector_registry import (
@@ -73,13 +85,37 @@ from rules.engine import (
     CompiledLuaRule,
     RuleSet,
     RuleUnable,
+    serves,
 )
 from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
 
-#: The aircraft whose registry the effector checks read (BL-18 Stage 4
-#: checks each configured aircraft).
-AIRCRAFT = "Mi-24P"
+#: The aircraft no configuration names, which every dry run also plays.
+UNCONFIGURED_AIRCRAFT = "an unconfigured aircraft"
+
+
+def _aircraft_cases() -> list[AircraftConfig]:
+    """Every configured aircraft, then one unconfigured one."""
+    return [
+        *(load_aircraft_config(name) for name in sorted(known_aircraft_types())),
+        AircraftConfig(type_name=UNCONFIGURED_AIRCRAFT),
+    ]
+
+
+def _registry_for(
+    registries: dict[str, tuple[dict[str, Any], list[Any]]], aircraft: AircraftConfig
+) -> dict[str, Any]:
+    if aircraft.type_name == UNCONFIGURED_AIRCRAFT:
+        return {}
+    registry, _errors = registries.get(aircraft_dir_name(aircraft.type_name), ({}, []))
+    return registry
+
+
+def _effector_source(aircraft: AircraftConfig) -> str:
+    if aircraft.type_name == UNCONFIGURED_AIRCRAFT:
+        return "not mapped on an unconfigured aircraft"
+    return f"no such effector/value in {aircraft_dir_name(aircraft.type_name)}/effectors.toml"
+
 
 _ADAPTER_ROOT = _BODY_LAYER_ROOT.parent / "audio-adapter"
 _ADAPTER_PYTHON = _ADAPTER_ROOT / ".venv" / "bin" / "python"
@@ -212,7 +248,9 @@ def dump_rules(rules_dir: Path) -> str:
     """`rules_payload` of `rules_dir` as stable JSON text."""
     sandbox = RuleSandbox()
     ctx = ActionContext(console=CrewConsole(store=ContactStore()))
-    rule_set = RuleSet.load(rules_dir, sandbox, ACTION_NAMESPACES, ctx)
+    rule_set = RuleSet.load(
+        rules_dir, sandbox, ACTION_NAMESPACES, ctx, known_aircraft_types()
+    )
     return json.dumps(rules_payload(rule_set), indent=1) + "\n"
 
 
@@ -272,10 +310,10 @@ def _dry_run(
     rules_dir: Path, samples: dict[str, list[dict[str, Any]]] | None
 ) -> list[Finding]:
     registries = load_registries_by_aircraft()
-    registry, _errors = registries.get(aircraft_dir_name(AIRCRAFT), ({}, []))
     findings: list[Finding] = []
     reported: set[tuple[str, str]] = set()
     current: dict[str, str] = {}
+    flown: dict[str, AircraftConfig] = {}
 
     def report(message: str) -> None:
         key = (current["rule"], message)
@@ -286,26 +324,48 @@ def _dry_run(
     def request_effector_write(
         name: str, value: str, _says: str | None
     ) -> dict[str, object]:
-        effector = registry.get(name)
+        aircraft = flown["aircraft"]
+        effector = _registry_for(registries, aircraft).get(name)
         if effector is None or value not in effector.values:
-            report(
-                f"effector.write({name!r}, {value!r}): no such effector/value "
-                f"in {aircraft_dir_name(AIRCRAFT)}/effectors.toml"
-            )
+            report(f"effector.write({name!r}, {value!r}): {_effector_source(aircraft)}")
             return {"ok": False, "reason": "UNKNOWN_EFFECTOR"}
         return {"ok": True, "reason": None}
 
+    for aircraft in _aircraft_cases():
+        flown["aircraft"] = aircraft
+        findings.extend(
+            _dry_run_aircraft(
+                rules_dir, samples, aircraft, request_effector_write, current, reported
+            )
+        )
+    return findings
+
+
+def _dry_run_aircraft(
+    rules_dir: Path,
+    samples: dict[str, list[dict[str, Any]]] | None,
+    aircraft: AircraftConfig,
+    request_effector_write: Any,
+    current: dict[str, str],
+    reported: set[tuple[str, str]],
+) -> list[Finding]:
+    findings: list[Finding] = []
     for label, state, axes_state, axes_authority, all_fail in _SCENARIOS:
         console = CrewConsole(store=ContactStore())
+        console.aircraft_config = aircraft
         sandbox = RuleSandbox()
         ctx = ActionContext(
             console=console,
             request_effector_write=request_effector_write,
         )
         namespaces = _failing_namespaces() if all_fail else ACTION_NAMESPACES
-        rule_set = RuleSet.load(rules_dir, sandbox, namespaces, ctx)
+        rule_set = RuleSet.load(
+            rules_dir, sandbox, namespaces, ctx, known_aircraft_types()
+        )
         sink = rule_set._sink_holder
         for rule in rule_set.rules.values():
+            if not serves(rule.aircraft, aircraft.type_name):
+                continue
             current["file"], current["rule"] = rule.file, rule.id
             for utterance, slots in _slot_sets(rule, samples):
                 console.parked_flight_state = state
@@ -326,7 +386,8 @@ def _dry_run(
                             Finding(
                                 rule.file,
                                 rule.id,
-                                f'{message} (dry run: "{utterance}", {label})',
+                                f'{message} (dry run: "{utterance}", {label}, '
+                                f"{aircraft.type_name})",
                             )
                         )
                 finally:
@@ -347,14 +408,15 @@ _PLAYER_SEATS: tuple[str, ...] = ("pilot", "operator")
 
 def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
     registries = load_registries_by_aircraft()
-    registry, _errors = registries.get(aircraft_dir_name(AIRCRAFT), ({}, []))
     findings: list[Finding] = []
     reported: set[tuple[str, str]] = set()
+    flown: dict[str, AircraftConfig] = {}
 
     def validate_row(name: str, value: str) -> str | None:
-        effector = registry.get(name)
+        aircraft = flown["aircraft"]
+        effector = _registry_for(registries, aircraft).get(name)
         if effector is None:
-            return f"unknown effector {name!r}"
+            return f"unknown effector {name!r} ({aircraft.type_name})"
         if value not in effector.values:
             return f"effector {name!r} has no value {value!r}"
         return None
@@ -369,7 +431,9 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
             for spec in specs
         ]
         try:
-            make_effector_table(rows, step, label, registry)
+            make_effector_table(
+                rows, step, label, _registry_for(registries, flown["aircraft"])
+            )
         except ValueError as exc:
             return f"effector.execute: {exc}"
         return None
@@ -399,9 +463,19 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
         validate_effector_row=validate_row,
         request_effector_table=request_table,
     )
-    rule_set = RuleSet.load(rules_dir, sandbox, ACTION_NAMESPACES, ctx)
+    rule_set = RuleSet.load(
+        rules_dir, sandbox, ACTION_NAMESPACES, ctx, known_aircraft_types()
+    )
     sink = rule_set._sink_holder
-    for binding in rule_set.trigger_handlers:
+    cases = [
+        (aircraft, binding)
+        for aircraft in _aircraft_cases()
+        for binding in rule_set.trigger_handlers
+        if serves(binding.aircraft, aircraft.type_name)
+    ]
+    for aircraft, binding in cases:
+        flown["aircraft"] = aircraft
+        console.aircraft_config = aircraft
         current["file"] = binding.file
         current["where"] = f"trigger {binding.trigger!r}"
         for seat in _PLAYER_SEATS:
@@ -432,7 +506,8 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
                                     None,
                                     f"trigger {binding.trigger!r}: {message} "
                                     f"(dry run: player in the {seat} seat, "
-                                    f"{flies_label}, Petrovich {role})",
+                                    f"{flies_label}, Petrovich {role}, "
+                                    f"{aircraft.type_name})",
                                 )
                             )
                     finally:
@@ -443,7 +518,9 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
 def check(rules_dir: Path, adapter_python: Path) -> tuple[list[Finding], list[str]]:
     sandbox = RuleSandbox()
     ctx = ActionContext(console=CrewConsole(store=ContactStore()))
-    rule_set = RuleSet.load(rules_dir, sandbox, ACTION_NAMESPACES, ctx)
+    rule_set = RuleSet.load(
+        rules_dir, sandbox, ACTION_NAMESPACES, ctx, known_aircraft_types()
+    )
     findings = [
         Finding(failure.file, failure.rule_id, failure.reason)
         for failure in rule_set.failures

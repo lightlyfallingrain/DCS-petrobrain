@@ -160,7 +160,12 @@ mission is logged once and ignored (U1).
   or `UNMASKED`; the Mi-24P masks apply before the latch (behaviour unchanged). Departure from the
   plan's "data in `aircraft.toml`": the tables stay in Python, so a new aircraft's mask is one
   table entry, not component logic.
-- Next: Stage 4 (rule aircraft filter).
+- Stage 4 done (self-review): optional last argument `{aircraft = {...}}` on `when.speech`/
+  `when.trigger`; names checked at load against `known_aircraft_types()` (a misspelt type is a
+  load error for that rule). A filtered speech rule answers "Unable." elsewhere; a filtered trigger
+  rule does not run; before the latch neither runs (never the wrong aircraft). `switches.lua` is
+  the Mi-24P's. `check_rules.py` dry-runs each configured aircraft and an unconfigured one.
+- Next: Stage 5 (docs, `BL-18` entry), then full self-review and both suites.
 
 ## Verification
 

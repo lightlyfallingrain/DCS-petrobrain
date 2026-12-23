@@ -8,6 +8,10 @@
 -- switches only when you fly -- with Petrovich flying, mode 1 or mode 2,
 -- the stops and the damper are left as they are.
 
+-- These are the Mi-24P's own switches (SAU, SPUU-52, pedal damper): the
+-- rules run only when you fly the Mi-24P.
+local MI_24P = { aircraft = { "Mi-24P" } }
+
 -- SAU channel buttons are momentary: press, hold 0.5 s, release
 -- (debug 2026-11-29, defect 4).
 local function press(t, button)
@@ -29,7 +33,7 @@ when.trigger("controls-to-petrovich", "any", function()
   -- -0.566 -> -0.678 (probe 2026-11-28; user chose option 2).
   t.row("p_spuu_power", "off")
   effector.execute(t)
-end)
+end, MI_24P)
 
 -- The controls come back to you, any cause.
 when.trigger("controls-to-player", "any", function()
@@ -41,7 +45,7 @@ when.trigger("controls-to-player", "any", function()
   -- Adjustable stops back on for you (user, 2026-11-28, option 2).
   t.row("p_spuu_power", "on")
   effector.execute(t)
-end)
+end, MI_24P)
 
 -- You return to the pilot seat. DCS turns these off while you are in the
 -- operator seat. With Petrovich flying, mode 1 or mode 2, nothing is
@@ -57,4 +61,4 @@ when.trigger("seat-pilot", "any", function()
   t.row("p_pedal_damper", "on")
   t.row("p_pedal_damper_cover", "closed")
   effector.execute(t)
-end)
+end, MI_24P)
