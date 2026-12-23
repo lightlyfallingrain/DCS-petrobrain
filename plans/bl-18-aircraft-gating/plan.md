@@ -91,7 +91,7 @@ flight. `switches.lua` gets `aircraft = { "Mi-24P" }`.
 |---|---|
 | Common, no aircraft data | perception (naked eye, binoculars, scan, LOS, light), contacts, groups, callouts, speech, memory, marks, waypoints, briefing, brain; telemetry, world objects, payload; arg read/write and command channels; rules and effector engines; audio and joystick/key PTT |
 | Shared, mapped per aircraft | Mode 1 flight (law common; parameters and axis arg/cmd/sign table); cockpit PTT trigger; seat eye points; cockpit masks; switch effectors and their procedures (SAU, SPUU-52, intercom) |
-| Mi-24P only, gated whole | `9k113`: sight servo, sight head, boresight, OBSERV/guidance unit, missile run, attack run, launch, weapons arm/safe. `ai_pilot_wheel`: ED's AI pilot (mode 2), helper indicator, operator-altimeter QNH sync |
+| Mi-24P only, gated whole | `9k113`: sight servo, sight head, boresight, OBSERV/guidance unit, missile run (attack run with missiles), launch, weapons arm/safe; the attack run with guns or rockets is for every aircraft (user 2026-12-23). `ai_pilot_wheel`: ED's AI pilot (mode 2), helper indicator, operator-altimeter QNH sync |
 
 Equipment flags: `9k113`, `ai_pilot_wheel`, `flight_mode1`. Everything else is present exactly
 when its mapping is.
@@ -166,7 +166,7 @@ mission is logged once and ignored (U1).
   rule does not run; before the latch neither runs (never the wrong aircraft). `switches.lua` is
   the Mi-24P's. `check_rules.py` dry-runs each configured aircraft and an unconfigured one.
 - Stage 5 done: rules README, `triggers.md` (generated), `BL-18` entry.
-- Self-review approved (`self-review.md`); `engage` with any weapon refused without the 9K113.
+- Self-review approved (`self-review.md`). User correction 2026-12-23: only `engage` with missiles is refused without the 9K113; guns and rockets keep the attack run on any aircraft (missiles elsewhere need that aircraft's own guidance code).
 - Next: user decision on integration into `experiment/codex` without independent review.
 
 ## Verification

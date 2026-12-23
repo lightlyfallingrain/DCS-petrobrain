@@ -3,11 +3,12 @@
 - Role: self-review (non-agentic workflow; not an independent DoD).
 - Assessed: `feature/bl-18-aircraft-gating` on `experiment/codex` `e8bf2135`, through the commit
   that adds this file.
-- Verdict: **approved (self-review)**.
+- Verdict: **approved (self-review, pass 2 after the user's engage correction)**.
 
 ## Evidence
 
-- Full suites: body-layer 4909 passed, 4 xfailed; aircraft-layer 2187 passed, 12 xfailed.
+- Full suites: body-layer 4910 passed, 4 xfailed (pass 2); aircraft-layer 2187 passed, 12 xfailed
+  (unchanged since pass 1).
 - `subproject-checks.sh --verify` passed for both (format, lint, types, fast tests).
 - `tools/check_rules.py` on the shipped rules (with audio-adapter's venv): clean, dry-run on the
   Mi-24P and an unconfigured aircraft.
@@ -15,12 +16,14 @@
   shipped switch rules write the same tables; masks, effectors and equipment for the Mi-24P are
   the previous constants.
 - Other aircraft: no Mi-24P sequences, writes, watch args, seat reading, QNH sync or mask;
-  9K113, attack run, weapons, takes and flight commands answer "Unable.".
+  9K113, the attack run with missiles, weapons arm/safe, takes and flight commands answer
+  "Unable."; the attack run with guns or rockets runs.
 
 ## Findings fixed during review
 
-- `engage` without missiles still started an attack run on another aircraft; the plan gates the
-  attack run with the 9K113. Fixed: any `engage` answers "Unable." without the 9K113.
+- Pass 1 refused every `engage` without the 9K113. User correction (2026-12-23): only missiles
+  need the 9K113; guns and rockets keep the attack run on any helicopter. Pass 2: only
+  `engage` with missiles is refused; tested both ways (`test_aircraft_config.py`).
 
 ## Risk surfaces
 

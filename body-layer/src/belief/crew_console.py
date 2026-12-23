@@ -5723,8 +5723,9 @@ class CrewConsole:
         # silently never engaging. Only `"missiles"` is gated:
         # guns/rockets need no guidance unit at all -- the ASP-17V is the
         # pilot's own sight, ungated here.
-        # The attack run, with any weapon, is the 9K113 aircraft's (BL-18).
-        if self.lacks(EQUIPMENT_9K113):
+        # Missiles need the 9K113's guidance (BL-18); guns and rockets run
+        # on any aircraft.
+        if weapon == "missiles" and self.lacks(EQUIPMENT_9K113):
             return [render_unable("NO_EQUIPMENT").text]
         if weapon == "missiles" and self.current_crew_state().seat != "copilot":
             # The 9K113 is unreachable outside the copilot seat, checked
