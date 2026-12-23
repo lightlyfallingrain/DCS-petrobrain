@@ -210,6 +210,10 @@ class TestEquipmentRefusals:
         assert console._handle_weapons_armed() == refused
         assert console._handle_weapons_safe() == refused
         assert console._handle_launch() == [_BARE_UNABLE]
+        for weapon in ("missiles", "rockets", None):
+            slots = {"weapon": weapon} if weapon else None
+            assert console._handle_engage(0.0, slots) == [_BARE_UNABLE]
+        assert console.attack_run_weapon is None
         assert console.weapon_safety_transition is None
         assert console.observ_transition is None
 

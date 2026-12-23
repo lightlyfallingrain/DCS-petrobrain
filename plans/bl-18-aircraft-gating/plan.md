@@ -165,7 +165,9 @@ mission is logged once and ignored (U1).
   load error for that rule). A filtered speech rule answers "Unable." elsewhere; a filtered trigger
   rule does not run; before the latch neither runs (never the wrong aircraft). `switches.lua` is
   the Mi-24P's. `check_rules.py` dry-runs each configured aircraft and an unconfigured one.
-- Next: Stage 5 (docs, `BL-18` entry), then full self-review and both suites.
+- Stage 5 done: rules README, `triggers.md` (generated), `BL-18` entry.
+- Self-review approved (`self-review.md`); `engage` with any weapon refused without the 9K113.
+- Next: user decision on integration into `experiment/codex` without independent review.
 
 ## Verification
 
