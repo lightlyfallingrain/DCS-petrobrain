@@ -650,12 +650,6 @@ end
 -- flight, the ground's sea-level height there.
 -- ---------------------------------------------------------------------
 
--- The stage's switch (`one_law.ground_ahead`): 1 (or true) on; anything
--- else is the law as built, the floor under him only.
-function M.ground_on(cfg)
-    return cfg.ground_ahead == 1 or cfg.ground_ahead == true
-end
-
 -- `measured.terrain` (`{along the nose, ground height, right of the nose}`
 -- per point) turned onto the direction of flight, `alpha_deg` right of the
 -- nose. Returns the track's points (within `half_width` of the track,
@@ -845,16 +839,6 @@ function M.speed_goal_bounded(stored_mps, cfg, limits)
     return clamp(stored_mps * 3.6, math.min(lo, hi), hi) / 3.6
 end
 
--- The two switches `one_law.speed_lift` and `one_law.climb_by_speed`, 1 (or
--- true) on.
-function M.speed_lift_on(cfg)
-    return cfg.speed_lift == 1 or cfg.speed_lift == true
-end
-
-function M.climb_by_speed_on(cfg)
-    return cfg.climb_by_speed == 1 or cfg.climb_by_speed == true
-end
-
 -- The mirror of the speed the ground allows: the speed the ground lifts a
 -- slow goal to, m/s, and the lift (0 to 1). `ask` is the climb the ground
 -- needs at the commanded speed (m/s); the lift is its excess over `routine`
@@ -899,18 +883,6 @@ end
 -- own driver; no state, no mode. They return to the routine end as the
 -- driver falls.
 -- ---------------------------------------------------------------------
-
--- The switch (`one_law.ground_perf`): 1 (or true) on; anything else is the
--- law of 1.19.
-function M.ground_perf_on(cfg)
-    return cfg.ground_perf == 1 or cfg.ground_perf == true
-end
-
--- The pedals' switch (`one_law.slip_pedals`): 1 (or true) on; anything else
--- flies the pedals toward a centred ball.
-function M.slip_on(cfg)
-    return cfg.slip_pedals == 1 or cfg.slip_pedals == true
-end
 
 -- The climb the height plan may ask for ground, m/s, and the climb the
 -- ground needs (`w_g`): the steepest rise from the ground under him (`g0`)
@@ -1328,8 +1300,7 @@ end
 
 -- The pedal a collective movement and a speed reference change are expected
 -- to need (1.7a): right with a raise by `rho_d` x `rho_d_scale`, left for
--- speeding up by `k_dV`; plan domain (+ left). `rho_d` is `rho_d_table`
--- with the pedals on the sideslip, `rho_d_table_ball` without.
+-- speeding up by `k_dV`; plan domain (+ left). `rho_d` is `rho_d_table`.
 function M.expected_pedal(d_c, d_v_ref_kmh, v_kmh, cfg)
     if not finite(v_kmh) then
         return 0.0
@@ -1337,11 +1308,7 @@ function M.expected_pedal(d_c, d_v_ref_kmh, v_kmh, cfg)
     local amount = 0.0
     local bound = 0.0
     if finite(d_c) then
-        local rho = cfg.rho_d_table
-        if not M.slip_on(cfg) and cfg.rho_d_table_ball ~= nil then
-            rho = cfg.rho_d_table_ball
-        end
-        amount = amount - interp(rho, v_kmh) * cfg.rho_d_scale * d_c
+        amount = amount - interp(cfg.rho_d_table, v_kmh) * cfg.rho_d_scale * d_c
         bound = bound + cfg.expect_share * math.abs(d_c)
     end
     if finite(d_v_ref_kmh) then
@@ -1442,7 +1409,7 @@ function M.beta_at_rest(inp, profile, limits, plan_v, x_c, any_ball)
         and inp.ball ~= nil
         and (any_ball or math.abs(inp.ball - profile.ball_centre) < cfg.beta_rest_ball)
         and inp.phi ~= nil and math.abs(inp.phi) < limits.takeover_level_bank_deg
-    if rest and M.slip_on(cfg) then
+    if rest then
         local vs = cfg.beta_rest_vs_mps
         rest = inp.w ~= nil and math.abs(inp.w) < vs and finite(plan_v) and math.abs(plan_v) < vs
             and inp.c ~= nil and finite(x_c) and math.abs(inp.c - x_c) <= cfg.beta_rest_c_still
@@ -1807,13 +1774,9 @@ end
 -- the nose (0 deg). Without the blend the learnt rest stands at its 80 km/h
 -- value below 80 km/h while the drift hold takes the real sideslip toward
 -- zero, and two pedal integrators then balanced with the nose 4 deg to 4.5
--- deg off its goal (card 12, 60 and 40 km/h, measured). With
--- `slip_rest_blend` not 1 it is the sideslip at rest unblended; non-finite
--- input gives 0 deg.
+-- deg off its goal (card 12, 60 and 40 km/h, measured). Non-finite input
+-- gives 0 deg.
 function M.beta_rest_used(beta_rest, lam, cfg)
-    if cfg.slip_rest_blend ~= 1 then
-        return beta_rest
-    end
     if not (finite(beta_rest) and finite(lam)) then
         return 0.0
     end
@@ -2013,8 +1976,7 @@ end
 -- The sideslip pedal as a position, law domain (+ right): `k_slip_pedal_p` x
 -- the sideslip off rest, the sideslip bounded to `beta_max_deg` and the
 -- offset again to `beta_max_deg`, so it is at most 0.30 of pedal at the
--- shipped 0.015. nil with the pedals on the ball (`slip_pedals` off) or the
--- sideslip or the sideslip at rest missing.
+-- shipped 0.015. nil with the sideslip or the sideslip at rest missing.
 function M.slip_pedal(beta, beta_rest, cfg)
     local off = M.slip_off(beta, beta_rest, cfg)
     if off == nil then
@@ -2026,7 +1988,7 @@ end
 -- The sideslip off rest the pedals close on, deg: the bounded sideslip less
 -- the sideslip at rest, bounded to `beta_max_deg`; nil as for `slip_pedal`.
 function M.slip_off(beta, beta_rest, cfg)
-    if not M.slip_on(cfg) or not finite(beta) or not finite(beta_rest) then
+    if not finite(beta) or not finite(beta_rest) then
         return nil
     end
     local b = clamp(beta, -cfg.beta_max_deg, cfg.beta_max_deg)
@@ -2112,7 +2074,7 @@ local function step_steered(nx, inp, dt, limits, profile)
     end
     nx.dbg_ball_deg = nil
     local settled = math.abs(nx.ref_hdg.v) < profile.turn_settle_deg_s
-    if M.slip_on(cfg) and finite(cfg.ball_per_deg_k) and cfg.ball_per_deg_k > 0.0 then
+    if finite(cfg.ball_per_deg_k) and cfg.ball_per_deg_k > 0.0 then
         local g_ball = M.ball_per_deg(inp.ias_kmh, cfg)
         local live = cfg.beta_rest_ball_live_s <= 0.0 or nx.ball_age < cfg.beta_rest_ball_live_s
         if g_ball ~= nil and beta ~= nil and fn ~= nil and live and settled and inp.lam >= 1.0
@@ -2160,7 +2122,7 @@ local function step_steered(nx, inp, dt, limits, profile)
 end
 
 -- The ground ahead for the step: what the references and the floor's need
--- read. `g.on` is the switch; `g.ok` that there is a ground line: the
+-- read. `g.ok` that there is a ground line: the
 -- sea-level height, the radar height and the ground speed all finite and
 -- the speed at or over `terrain_min_speed_mps` (otherwise the plan flies the
 -- AGL frame against the radar height). A grid that is absent, stale or has
@@ -2171,12 +2133,9 @@ end
 -- nothing the next step reads.
 local function step_ground(nx, inp, measured, limits, profile)
     local cfg = profile.one_law
-    local g = { on = M.ground_on(cfg), ok = false }
+    local g = { ok = false }
     nx.dbg_ground, nx.dbg_gline, nx.dbg_grate, nx.dbg_v_allow = nil, nil, nil, nil
     nx.dbg_need_now, nx.dbg_need_ahead, nx.dbg_gpts = nil, nil, nil
-    if not g.on then
-        return g
-    end
     local v = valid(measured, "v_g")
     if inp.asl == nil or inp.h == nil or v == nil or v < profile.terrain_min_speed_mps then
         return g
@@ -2215,12 +2174,11 @@ end
 -- the speed the ground allows, never under `best_climb_kmh`; an AGL goal is
 -- flown in sea-level height toward the ground line plus the set height, and
 -- the height plan does not wait while its own rate points away from its
--- goal. With `ground_perf`: the plan's climb bound is the climb the ground
--- needs and slowing for ground has its own pace (`nx.ground_slowing`, which
--- the slack table reads in the same step). A goal under `best_climb_kmh` is
--- lifted toward it while the ground asks more than the routine climb at the
--- commanded speed (`speed_lift`), and the climb bound opens with speed
--- (`climb_by_speed`). Writes `nx`; returns the speed goal flown and the
+-- goal. The plan's climb bound is the climb the ground needs and slowing for
+-- ground has its own pace (`nx.ground_slowing`, which the slack table reads
+-- in the same step). A goal under `best_climb_kmh` is lifted toward it while
+-- the ground asks more than the routine climb at the commanded speed, and
+-- the climb bound opens with speed. Writes `nx`; returns the speed goal flown and the
 -- three `wait` factors.
 local function step_references(nx, inp, dt, limits, profile, g)
     local cfg = profile.one_law
@@ -2240,7 +2198,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
         speed_goal = nx.dbg_hover_f
     end
     local commanded = speed_goal
-    local perf = g.ok and M.ground_perf_on(cfg)
+    local perf = g.ok
     nx.ground_slowing = false
     nx.dbg_slow_pace, nx.dbg_perf_v, nx.dbg_climb_top, nx.dbg_perf_h = nil, nil, nil, nil
     nx.dbg_lift_w, nx.dbg_lift, nx.dbg_open = nil, nil, nil
@@ -2268,7 +2226,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
         speed_goal = M.speed_for_ground(speed_goal, allowed, cfg.best_climb_kmh / 3.6)
         -- Never lifted out of a hover goal: he does not leave the spot to
         -- climb (BL-B144, user 2026-11-29).
-        if M.speed_lift_on(cfg) and not hover then
+        if not hover then
             -- The climb the ground needs at the commanded speed (never the
             -- speed flown, so the lift cannot feed itself), over the track
             -- from the ground under him for an AGL goal and over every point
@@ -2370,13 +2328,11 @@ local function step_references(nx, inp, dt, limits, profile, g)
             -- and in the bound on the line's rate; the sink side keeps its
             -- own.
             local climb, w_g = M.ground_climb(g.track, g.g0, g.v, profile)
-            if M.climb_by_speed_on(cfg) then
-                -- The performance end opens with speed.
-                local open = M.climb_open(inp.ias_kmh, cfg)
-                local routine = profile.routine_climb_rate_mps
-                climb = routine + (climb - routine) * open
-                nx.dbg_open = open
-            end
+            -- The performance end opens with speed.
+            local open = M.climb_open(inp.ias_kmh, cfg)
+            local routine = profile.routine_climb_rate_mps
+            climb = routine + (climb - routine) * open
+            nx.dbg_open = open
             row = copy(row)
             row.v_hi = climb
             nx.dbg_climb_top, nx.dbg_perf_h = climb, w_g
@@ -2408,7 +2364,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
         nx.tf_mode, nx.ground_ref_asl = mode, mode == "hold" and datum or nil
         nx.height_goal_frame = nx.alt_goal_m
         nx.height_meas = inp.h
-    elseif g.on then
+    else
         nx.tf_mode, nx.ground_ref_asl = "follow", nil
         if g.ok and nx.alt_goal_ref == "baro" and nx.ref_h_frame == "baro" and finite(goal_h) then
             -- V2: a barometric goal is bounded below by the line over the
@@ -2434,7 +2390,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
     -- Nor may it wait while its own rate points away from its goal: a plan
     -- stopped while sinking, under an aircraft the floor's need holds up,
     -- would keep that sign and never run again.
-    if g.on and nx.ref_h.v * e_h < 0.0 then
+    if nx.ref_h.v * e_h < 0.0 then
         wait.h = 1.0
     end
     nx.ref_h = M.advance_reference(nx.ref_h, e_h, goal_rate, row, dt, pace * wait.h, k_end)
@@ -2604,8 +2560,8 @@ end
 
 -- The pedals' movement for the step before the collective's share is known
 -- (plan domain, + left): the expected pedal with the speed reference, the
--- turn's pedal, toward zero sideslip off rest or, with the sideslip missing,
--- its gains both 0 or `slip_pedals` off, toward a centred ball; against yaw
+-- turn's pedal, toward zero sideslip off rest or, with the sideslip missing
+-- or its gains both 0, toward a centred ball; against yaw
 -- the bank does not explain. The turn's pedal and the sideslip pedal's
 -- position are stored and move toward their values at no more than the
 -- pedals' own pace, so a value changed in flight is taken off by movement,
@@ -2628,19 +2584,15 @@ local function step_pedal_pre(nx, inp, dt, profile, phi_dot_star)
     end
     local use_ball = true
     nx.dbg_slip_dd, nx.dbg_ball_dd = 0.0, 0.0
-    if M.slip_on(cfg) then
-        local off = M.slip_off(inp.beta, nx.dbg_beta_use, cfg)
-        if off ~= nil then
-            local slip_p = cfg.k_slip_pedal_p * off
-            local held = nx.slip_p or slip_p
-            local moved = approach(held, slip_p, cfg.pedal_rate_max * dt)
-            nx.dbg_slip_dd = -dt * cfg.k_slip_pedal * off - (moved - held)
-            dd = dd + nx.dbg_slip_dd
-            nx.slip_p = moved
-            use_ball = cfg.k_slip_pedal == 0.0 and cfg.k_slip_pedal_p == 0.0
-        end
-    else
-        nx.slip_p = nil
+    local off = M.slip_off(inp.beta, nx.dbg_beta_use, cfg)
+    if off ~= nil then
+        local slip_p = cfg.k_slip_pedal_p * off
+        local held = nx.slip_p or slip_p
+        local moved = approach(held, slip_p, cfg.pedal_rate_max * dt)
+        nx.dbg_slip_dd = -dt * cfg.k_slip_pedal * off - (moved - held)
+        dd = dd + nx.dbg_slip_dd
+        nx.slip_p = moved
+        use_ball = cfg.k_slip_pedal == 0.0 and cfg.k_slip_pedal_p == 0.0
     end
     if use_ball and inp.ball ~= nil then
         local weight = 1.0
@@ -3022,13 +2974,12 @@ end
 -- performance end: the climb the ground needs and the plan's climb bound
 -- (m/s), how far the speed flown is above the speed goal flown while
 -- slowing for ground and the speed plan's slowing bound (m/s, m/s^2), each
--- nil with `ground_perf` off or no ground line, and the sideslip pedal's
+-- nil with no ground line, and the sideslip pedal's
 -- position (law domain, + right; nil on the ball); the ball's offset in
 -- degrees while the ball-per-degree learner reads it (nil otherwise); the
 -- climb the ground asks at the commanded speed (m/s) and the lift (0 to 1),
--- nil with `speed_lift` off or no ground line, and how far the climb's
--- performance end is open (0 to 1), nil with `climb_by_speed` off or no
--- ground climb; the speed goal flown (m/s), nil before the first step; λ,
+-- nil with no ground line, and how far the climb's performance end is
+-- open (0 to 1), nil with no ground climb; the speed goal flown (m/s), nil before the first step; λ,
 -- `v_m` (m/s), right pedal left, the pedal line (/s; nil when there is
 -- none), the wanted yaw rate (deg/s), the speed-up's clock (s) and the
 -- drift hold's ask (m/s^2; nil at λ 1); the sideslip at rest every reader

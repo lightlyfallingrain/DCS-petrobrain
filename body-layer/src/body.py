@@ -5699,9 +5699,11 @@ def _mark_ops_fn(
     under a mission restart/theatre switch; this console's own
     `ptt_release_wall` changes every dispatch)."""
 
-    def here() -> dict[str, object]:
-        if runner.enrichment is None or runner.theatre is None:
-            return {"ok": False, "reason": "NOT_READY"}
+    def _ptt_ownship_xz() -> tuple[float, float] | None:
+        """Ownship where he was at PTT release, else live; `None` before
+        the first poll."""
+        if runner.enrichment is None:
+            return None
         release_wall = console.ptt_release_wall
         sample = (
             ownship_at_or_before(runner.ownship_history, release_wall)
@@ -5709,9 +5711,14 @@ def _mark_ops_fn(
             else None
         )
         if sample is not None:
-            x, z = sample
-        else:
-            x, z = runner.enrichment.ownship.x, runner.enrichment.ownship.z
+            return sample
+        return runner.enrichment.ownship.x, runner.enrichment.ownship.z
+
+    def here() -> dict[str, object]:
+        position = _ptt_ownship_xz()
+        if position is None or runner.theatre is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        x, z = position
         entry = marks.mark_here(
             memory,
             x,
@@ -5821,6 +5828,12 @@ def _mark_ops_fn(
         if waypoint is None:
             return {"ok": False, "reason": "NO_SUCH_WAYPOINT"}
         return _mark_offset_from((waypoint.x, waypoint.z), bearing_deg, distance_m)
+
+    def from_here(bearing_deg: int, distance_m: int) -> dict[str, object]:
+        position = _ptt_ownship_xz()
+        if position is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        return _mark_offset_from(position, bearing_deg, distance_m)
 
     def snail(letter1_in: str, letter2_in: str, digits: str) -> dict[str, object]:
         letter1 = _snail_letter(letter1_in)
@@ -5937,6 +5950,7 @@ def _mark_ops_fn(
         exists=exists,
         from_mark=from_mark,
         from_waypoint=from_waypoint,
+        from_here=from_here,
         snail=snail,
         fly_to=fly_to,
         add=add,

@@ -77,6 +77,7 @@ def test_point_scan_rejects_an_out_of_bounds_radius(tmp_path: Path) -> None:
 def test_point_sight_starts_a_ground_point_bounded_look(tmp_path: Path) -> None:
     console = _console()
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
     ctx = ActionContext(console=console, now_sim=lambda: 0.0)
 
     lines, error = _run(

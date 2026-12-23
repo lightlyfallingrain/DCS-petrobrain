@@ -733,17 +733,12 @@ M.PROFILES["Mi-24P"] = {
         rho_s_table = { { 50.0, 0.09 }, { 100.0, 0.10 }, { 150.0, 0.16 },
             { 200.0, 0.22 }, { 250.0, 0.29 }, { 275.0, 0.37 } },
         -- Right pedal per 1.0 of raise, by km/h, with the pedals on the
-        -- sideslip (`slip_pedals` 1). 50 and 100 km/h the pilot's own
+        -- sideslip. 50 and 100 km/h the pilot's own
         -- ratios; 150 to 250 km/h 0.45: measured at rest on card 8, 0.46,
         -- 0.47 and 0.43, one value within their scatter. Inside
         -- `expect_share` 0.5. Range 0.25 to 0.5.
         rho_d_table = { { 50.0, 0.37 }, { 100.0, 0.21 }, { 150.0, 0.45 },
             { 200.0, 0.45 }, { 250.0, 0.45 } },
-        -- The same with `slip_pedals` 0: 200 and 250 km/h fitted on card 1
-        -- (0.40 and 0.50; the steady turns gave 0.36 and 0.59); 150 km/h
-        -- the pilot's 0.28. At 250 it equals `expect_share`.
-        rho_d_table_ball = { { 50.0, 0.37 }, { 100.0, 0.21 }, { 150.0, 0.28 },
-            { 200.0, 0.40 }, { 250.0, 0.50 } },
         -- Scale on that expected pedal (found in flight: the torque over the
         -- pedal's effect measured 0.29 to 0.39 against the table's 0.23 to
         -- 0.28). Range 0.5 to 2.0; the pedal is still at most `expect_share`
@@ -754,10 +749,7 @@ M.PROFILES["Mi-24P"] = {
         -- flight.
         k_ball_pedal = 0.3,
         -- The pedals close on the sideslip off rest, in degrees (the nose
-        -- holds its heading). The switch: 1 on; 0 the pedals toward a
-        -- centred ball (`rho_d_table_ball`), so the two yaw laws can be
-        -- compared in flight with one key.
-        slip_pedals = 1,
+        -- holds its heading).
         -- Right pedal /s per deg of sideslip off rest: what `k_ball_pedal`
         -- is at 250 km/h (0.3 x 0.039 of ball per deg, measured), the same
         -- at every speed. And right pedal per deg as a position, its change
@@ -773,11 +765,11 @@ M.PROFILES["Mi-24P"] = {
         -- height plan's rate and the vertical speed both under this, m/s
         -- (first cut, range 0.5 to 3), and the collective within
         -- `beta_rest_c_still` of its lagged value (0.01; first cut, range
-        -- 0.005 to 0.05). With `slip_pedals` 0 neither is read.
+        -- 0.005 to 0.05).
         beta_rest_vs_mps = 1.0,
         beta_rest_c_still = 0.01,
         -- In that level flight the ball teaches the trim from its offset in
-        -- degrees (read only with `slip_pedals` 1): ball per degree of
+        -- degrees: ball per degree of
         -- sideslip = `ball_per_deg_k` x V^2, V the IAS in km/h inside
         -- `beta_rest_v_lo_kmh`..`beta_rest_v_hi_kmh`. Measured 0.0082, 0.022
         -- and 0.039 at 150, 200 and 250 km/h, least squares through the
@@ -867,9 +859,7 @@ M.PROFILES["Mi-24P"] = {
         handback_yaw_rate_deg_s = 40.0,
         handback_yaw_rate_s = 2.0,
 
-        -- Ground ahead and radar-altitude following as inputs. The switch:
-        -- 1 on, 0 the floor under him only.
-        ground_ahead = 1,
+        -- Ground ahead and radar-altitude following as inputs.
         -- The ground line's climb, as a share of `routine_climb_rate_mps`: a
         -- hill enters the line its height / (this x 8 m/s) seconds away.
         -- First cut 0.5 (4 m/s, unhurried); 1.0 is the latest climb the plan
@@ -902,18 +892,14 @@ M.PROFILES["Mi-24P"] = {
         -- `routine_climb_rate_mps` at the commanded speed, m/s (10 m/s at
         -- 8). First cut; a smaller span lifts sooner. Range 0.5 to 4.
         lift_span_mps = 2.0,
-        -- The switches `speed_lift` (a goal under `best_climb_kmh` lifted
-        -- toward it while the ground asks) and `climb_by_speed` (the climb's
-        -- performance end opening from 0 at `climb_open_lo_kmh` to 1 at
-        -- `best_climb_kmh`). 1 on, 0 off; each alone is flyable.
-        speed_lift = 1,
-        climb_by_speed = 1,
+        -- A goal under `best_climb_kmh` is lifted toward it while the ground
+        -- asks, and the climb's performance end opens from 0 at
+        -- `climb_open_lo_kmh` to 1 at `best_climb_kmh`.
 
         -- Ground that needs it is flown toward the performance end, a blend
         -- by its own driver, not a mode ("Terrain avoidance is allowed to
         -- use full performance when needed. When safe, come back the the
-        -- earlier style."). The switch: 1 on; 0 off.
-        ground_perf = 1,
+        -- earlier style.").
         -- The height plan's climb bound for ground is the climb the ground
         -- ahead needs, at least `routine_climb_rate_mps`, bounded by the
         -- collective's own lines and the height clock; this is NOT a
@@ -1035,12 +1021,11 @@ M.PROFILES["Mi-24P"] = {
         -- collective, 0.7 m/s^2 of lift, reckoned) and never more: 0 is the
         -- stop itself. 0.05 is "no release". Range 0 to 0.05.
         ped_margin_floor = 0.0,
-        -- 1 holds one sideslip at rest, lambda x the learnt one, for the
+        -- One sideslip at rest, lambda x the learnt one, is held for the
         -- steered heading, the pedals and the drift hold, so the nose rests
-        -- on the heading at every speed under 80 km/h; 0 uses the learnt
-        -- rest everywhere (4 deg to 4.5 deg off at 60 and 40 km/h on card
-        -- 12).
-        slip_rest_blend = 1,
+        -- on the heading at every speed under 80 km/h (the learnt rest
+        -- everywhere was 4 deg to 4.5 deg off at 60 and 40 km/h on card 12;
+        -- `flight_law_one.beta_rest_used`).
         -- Testing aid only, never set here (card 12): the law reads the
         -- right pedal's stop this much nearer than learnt, 0 to 0.15, so the
         -- pedal line and the speed-up can be provoked with real pedal still

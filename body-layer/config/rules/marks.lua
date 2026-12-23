@@ -87,6 +87,21 @@ when.speech(
   end
 )
 
+-- `[[BL-B167]]` -- the same offset from ownship (where he was when the
+-- pilot released PTT, as `mark here`). Same two patterns as `set_mark_from`.
+when.speech(
+  "set_mark_bearing",
+  {
+    "set mark <anchor:heading|bearing> <bearing_deg:heading> distance <distance:distance>",
+    "set mark <anchor:heading|bearing> <bearing_deg:heading> <distance:distance>",
+  },
+  "always",
+  function(s)
+    local r = mark.from_here(s.bearing_deg, s.distance)
+    say("mark " .. digits(r.index) .. ".")
+  end
+)
+
 when.speech(
   "set_mark_snail",
   "set mark snail <letter1:IRSA> <letter2:IRSA> <digits:snail_digits>",

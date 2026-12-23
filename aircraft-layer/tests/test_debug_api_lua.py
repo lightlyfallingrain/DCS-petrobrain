@@ -427,77 +427,69 @@ out(flight_profile.ACTIVE.one_law.speed_trail_s)
     assert lines[11] in ("1", "1.0")
 
 
-def test_the_ground_switch_and_values_go_off_and_back_and_nothing_past_their_range(
+def test_the_ground_values_go_off_and_back_and_nothing_past_their_range(
     tmp_path: Path,
 ) -> None:
-    """BL-B154 amendment 9 (plan 1.19 (3)): `one_law__ground_ahead` 0 (the law as built) and 1
-    are accepted, and `ground_need_lag_s` 0 (each point at its own time); each is refused
-    outside its range (switch 0 to 1, share 0.25 to 1, rate ahead 0.5 to 4 s, lag 0 to 2 s) and
-    when not finite."""
+    """BL-B154 amendment 9 (plan 1.19 (3)): `ground_need_lag_s` 0 (each point at its own time) is
+    accepted; each value is refused outside its range (share 0.25 to 1, rate ahead 0.5 to 4 s,
+    lag 0 to 2 s) and when not finite. The stage's switch `ground_ahead` is gone (BL-B162):
+    refused as an unknown key."""
     lines = _run(
         tmp_path,
         """
-flight_profile.ACTIVE.one_law = { ground_ahead = 1, ground_rise_share = 0.5,
-    ground_rate_ahead_s = 1.0, ground_need_lag_s = 0.6 }
+flight_profile.ACTIVE.one_law = { ground_rise_share = 0.5, ground_rate_ahead_s = 1.0,
+    ground_need_lag_s = 0.6 }
 local function set(key, value)
     M.handle_profile_command('{"op":"debug_profile","key":"one_law__' .. key .. '","value":'
         .. value .. '}', 3.0)
     acks()
 end
-set("ground_ahead", "0")
 set("ground_need_lag_s", "0")
-out(flight_profile.ACTIVE.one_law.ground_ahead)
 out(flight_profile.ACTIVE.one_law.ground_need_lag_s)
-set("ground_ahead", "1")
-set("ground_ahead", "2")
+set("ground_ahead", "0")
 set("ground_rise_share", "0.2")
 set("ground_rate_ahead_s", "4.5")
 set("ground_need_lag_s", "1e999")
-out(flight_profile.ACTIVE.one_law.ground_ahead)
 out(flight_profile.ACTIVE.one_law.ground_rise_share)
 out(flight_profile.ACTIVE.one_law.ground_rate_ahead_s)
+out(tostring(flight_profile.ACTIVE.one_law.ground_ahead))
 """,
         flag=True,
     )
-    assert "profile set: one_law__ground_ahead" in lines[0]
-    assert "profile set: one_law__ground_need_lag_s" in lines[1]
-    assert lines[2] in ("0", "0.0") and lines[3] in ("0", "0.0")
-    assert "profile set: one_law__ground_ahead" in lines[4]
-    assert "one_law__ground_ahead must be from 0 to 1" in lines[5]
-    assert "one_law__ground_rise_share must be from 0.25 to 1" in lines[6]
-    assert "one_law__ground_rate_ahead_s must be from 0.5 to 4" in lines[7]
-    assert "one_law__ground_need_lag_s must be from 0 to 2" in lines[8]
-    assert lines[9] in ("1", "1.0")
-    assert lines[10] == "0.5"
-    assert lines[11] in ("1", "1.0")
+    assert "profile set: one_law__ground_need_lag_s" in lines[0]
+    assert lines[1] in ("0", "0.0")
+    assert "one_law__ground_ahead is not a settable one-law setting" in lines[2]
+    assert "one_law__ground_rise_share must be from 0.25 to 1" in lines[3]
+    assert "one_law__ground_rate_ahead_s must be from 0.5 to 4" in lines[4]
+    assert "one_law__ground_need_lag_s must be from 0 to 2" in lines[5]
+    assert lines[6] == "0.5"
+    assert lines[7] in ("1", "1.0")
+    assert lines[8] == "nil"
 
 
-def test_amendment_10s_switches_and_values_go_off_and_back_and_nothing_past_their_range(
+def test_amendment_10s_values_go_off_and_back_and_nothing_past_their_range(
     tmp_path: Path,
 ) -> None:
-    """BL-B154 amendment 10 (plan 1.20 (3), card 9 rows 1 and 2): `one_law__ground_perf` and
-    `one_law__slip_pedals` 0 (the laws before amendment 10) are accepted, and the two sideslip
-    gains 0 (the ball loop); each value is refused outside its range (switches 0 to 1, pace 0.8
-    to 2.5 m/s^2, time 5 to 20 s, gains 0 to 0.03) and when not finite; the sane-values ceiling
-    `climb_sane_max_mps` is not settable (U95)."""
+    """BL-B154 amendment 10 (plan 1.20 (3), card 9 rows 1 and 2): the two sideslip gains 0 (the
+    ball loop) are accepted; each value is refused outside its range (pace 0.8 to 2.5 m/s^2,
+    time 5 to 20 s, gains 0 to 0.03) and when not finite; the sane-values ceiling
+    `climb_sane_max_mps` is not settable (U95), nor the removed switches `ground_perf` and
+    `slip_pedals` (BL-B162)."""
     lines = _run(
         tmp_path,
         """
-flight_profile.ACTIVE.one_law = { ground_perf = 1, perf_slow_accel_mps2 = 1.5,
-    ground_slow_time_s = 10.0, slip_pedals = 1, k_slip_pedal = 0.012, k_slip_pedal_p = 0.015,
-    climb_sane_max_mps = 25.0 }
+flight_profile.ACTIVE.one_law = { perf_slow_accel_mps2 = 1.5, ground_slow_time_s = 10.0,
+    k_slip_pedal = 0.012, k_slip_pedal_p = 0.015, climb_sane_max_mps = 25.0 }
 local function set(key, value)
     M.handle_profile_command('{"op":"debug_profile","key":"one_law__' .. key .. '","value":'
         .. value .. '}', 3.0)
     acks()
 end
-set("slip_pedals", "0")
-set("ground_perf", "0")
 set("k_slip_pedal", "0")
 set("k_slip_pedal_p", "0")
-out(flight_profile.ACTIVE.one_law.slip_pedals)
 out(flight_profile.ACTIVE.one_law.k_slip_pedal_p)
-set("slip_pedals", "1.5")
+set("slip_pedals", "0")
+set("ground_perf", "0")
 set("perf_slow_accel_mps2", "0.7")
 set("ground_slow_time_s", "21")
 set("k_slip_pedal", "0.031")
@@ -508,45 +500,42 @@ out(flight_profile.ACTIVE.one_law.climb_sane_max_mps)
 """,
         flag=True,
     )
-    for i, key in enumerate(
-        ("slip_pedals", "ground_perf", "k_slip_pedal", "k_slip_pedal_p")
-    ):
-        assert f"profile set: one_law__{key}" in lines[i]
-    assert lines[4] in ("0", "0.0") and lines[5] in ("0", "0.0")
-    assert "one_law__slip_pedals must be from 0 to 1" in lines[6]
-    assert "one_law__perf_slow_accel_mps2 must be from 0.8 to 2.5" in lines[7]
-    assert "one_law__ground_slow_time_s must be from 5 to 20" in lines[8]
-    assert "one_law__k_slip_pedal must be from 0 to 0.03" in lines[9]
-    assert "one_law__k_slip_pedal_p must be from 0 to 0.03" in lines[10]
-    assert "one_law__climb_sane_max_mps is not a settable one-law setting" in lines[11]
-    assert lines[12] == "1.5"
-    assert lines[13] in ("25", "25.0")
+    assert "profile set: one_law__k_slip_pedal" in lines[0]
+    assert "profile set: one_law__k_slip_pedal_p" in lines[1]
+    assert lines[2] in ("0", "0.0")
+    assert "one_law__slip_pedals is not a settable one-law setting" in lines[3]
+    assert "one_law__ground_perf is not a settable one-law setting" in lines[4]
+    assert "one_law__perf_slow_accel_mps2 must be from 0.8 to 2.5" in lines[5]
+    assert "one_law__ground_slow_time_s must be from 5 to 20" in lines[6]
+    assert "one_law__k_slip_pedal must be from 0 to 0.03" in lines[7]
+    assert "one_law__k_slip_pedal_p must be from 0 to 0.03" in lines[8]
+    assert "one_law__climb_sane_max_mps is not a settable one-law setting" in lines[9]
+    assert lines[10] == "1.5"
+    assert lines[11] in ("25", "25.0")
 
 
-def test_amendment_12as_switches_and_values_go_off_and_back_and_nothing_past_their_range(
+def test_amendment_12as_values_go_off_and_back_and_nothing_past_their_range(
     tmp_path: Path,
 ) -> None:
-    """BL-B154 amendment 12a (plan 1.22 D12-12, card 10): `one_law__speed_lift` and
-    `one_law__climb_by_speed` 0 are accepted, `best_climb_kmh` and `lift_span_mps` inside their
-    in-flight ranges (120 to 150 km/h, 0.5 to 4 m/s); each is refused outside its range and when
-    not finite; `speed_give_floor_kmh`, which left the one law's block, is not settable there."""
+    """BL-B154 amendment 12a (plan 1.22 D12-12, card 10): `best_climb_kmh` and `lift_span_mps`
+    inside their in-flight ranges (120 to 150 km/h, 0.5 to 4 m/s) are accepted; each is refused
+    outside its range and when not finite; `speed_give_floor_kmh`, which left the one law's block,
+    is not settable there, nor the removed switches `speed_lift` and `climb_by_speed`
+    (BL-B162)."""
     lines = _run(
         tmp_path,
         """
-flight_profile.ACTIVE.one_law = { speed_lift = 1, climb_by_speed = 1, best_climb_kmh = 135.0,
-    lift_span_mps = 2.0 }
+flight_profile.ACTIVE.one_law = { best_climb_kmh = 135.0, lift_span_mps = 2.0 }
 local function set(key, value)
     M.handle_profile_command('{"op":"debug_profile","key":"one_law__' .. key .. '","value":'
         .. value .. '}', 3.0)
     acks()
 end
-set("speed_lift", "0")
-set("climb_by_speed", "0")
 set("best_climb_kmh", "140")
 set("lift_span_mps", "1")
-out(flight_profile.ACTIVE.one_law.speed_lift)
 out(flight_profile.ACTIVE.one_law.best_climb_kmh)
-set("speed_lift", "2")
+set("speed_lift", "0")
+set("climb_by_speed", "0")
 set("best_climb_kmh", "100")
 set("best_climb_kmh", "1e999")
 set("lift_span_mps", "4.5")
@@ -556,20 +545,17 @@ out(flight_profile.ACTIVE.one_law.lift_span_mps)
 """,
         flag=True,
     )
-    for i, key in enumerate(
-        ("speed_lift", "climb_by_speed", "best_climb_kmh", "lift_span_mps")
-    ):
-        assert f"profile set: one_law__{key}" in lines[i]
-    assert lines[4] in ("0", "0.0") and lines[5] in ("140", "140.0")
-    assert "one_law__speed_lift must be from 0 to 1" in lines[6]
-    assert "one_law__best_climb_kmh must be from 120 to 150" in lines[7]
-    assert "one_law__best_climb_kmh must be from 120 to 150" in lines[8]
-    assert "one_law__lift_span_mps must be from 0.5 to 4" in lines[9]
-    assert (
-        "one_law__speed_give_floor_kmh is not a settable one-law setting" in lines[10]
-    )
-    assert lines[11] in ("140", "140.0")
-    assert lines[12] in ("1", "1.0")
+    assert "profile set: one_law__best_climb_kmh" in lines[0]
+    assert "profile set: one_law__lift_span_mps" in lines[1]
+    assert lines[2] in ("140", "140.0")
+    assert "one_law__speed_lift is not a settable one-law setting" in lines[3]
+    assert "one_law__climb_by_speed is not a settable one-law setting" in lines[4]
+    assert "one_law__best_climb_kmh must be from 120 to 150" in lines[5]
+    assert "one_law__best_climb_kmh must be from 120 to 150" in lines[6]
+    assert "one_law__lift_span_mps must be from 0.5 to 4" in lines[7]
+    assert "one_law__speed_give_floor_kmh is not a settable one-law setting" in lines[8]
+    assert lines[9] in ("140", "140.0")
+    assert lines[10] in ("1", "1.0")
 
 
 def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
@@ -585,20 +571,19 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     # 10 of amendment 4, 5 of amendment 5 (plan 1.15 (4) D5-7 less `lift_wait_span_g`,
     # D5-6 not built; and 1.15 (7)'s `speed_accel_cap_mps2`), and 3 of amendment 6 (1.16 (4),
     # D6-5: `lead_height_m`, `lift_per_vs_scale`, `lift_ahead_s`), and 2 of amendment 7 (1.17
-    # (3), D7-4: `accel_age_s`, `speed_trail_s`), and 4 of amendment 9 (1.19 (3): `ground_ahead`,
-    # `ground_rise_share`, `ground_rate_ahead_s`, `ground_need_lag_s`), and 6 of amendment 10 (1.20
-    # (3): `ground_perf`, `perf_slow_accel_mps2`, `ground_slow_time_s`, `slip_pedals`,
-    # `k_slip_pedal`, `k_slip_pedal_p`; the plan's `perf_climb_rate_mps` became the sane-values
-    # ceiling `climb_sane_max_mps` by U95 and is not settable, D10-6's two are parked by U94),
-    # and 4 of amendment 12a (1.22 D12-12: `speed_lift`, `climb_by_speed`, `best_climb_kmh`,
-    # `lift_span_mps`), and 7 of amendment 14 (1.25 D14-11: `k_ped`,
+    # (3), D7-4: `accel_age_s`, `speed_trail_s`), and 3 of amendment 9 (1.19 (3):
+    # `ground_rise_share`, `ground_rate_ahead_s`, `ground_need_lag_s`), and 4 of amendment 10 (1.20
+    # (3): `perf_slow_accel_mps2`, `ground_slow_time_s`, `k_slip_pedal`, `k_slip_pedal_p`; the
+    # plan's `perf_climb_rate_mps` became the sane-values ceiling `climb_sane_max_mps` by U95 and
+    # is not settable, D10-6's two are parked by U94), and 2 of amendment 12a (1.22 D12-12:
+    # `best_climb_kmh`, `lift_span_mps`), and 7 of amendment 14 (1.25 D14-11: `k_ped`,
     # `ped_fade_to_kmh`, `yaw_out_s`, `yaw_out_heading_deg`, `yaw_up_accel_mps2`,
     # `hover_yaw_accel_deg_s2`, `ped_stop_test`; its `k_yaw_rate_i` and `k_drift_hold` are
-    # top-level values, `ONE_LAW_SHARED_KEYS`), and 3 of amendment 15 (1.26 D15-7:
-    # `yaw_out_fast_s`, `ped_margin_floor`, `slip_rest_blend`), and 5 of amendment 16 (1.27
-    # D16-6/D16-7: `break_clear_agl_m`, `break_loss_max_m`, `break_arrest_mps2`, `break_spare`,
-    # `lift_short_test`).
-    assert len(keys) == 49
+    # top-level values, `ONE_LAW_SHARED_KEYS`), and 2 of amendment 15 (1.26 D15-7:
+    # `yaw_out_fast_s`, `ped_margin_floor`), and 5 of amendment 16 (1.27 D16-6/D16-7:
+    # `break_clear_agl_m`, `break_loss_max_m`, `break_arrest_mps2`, `break_spare`,
+    # `lift_short_test`). BL-B162 took out the six stage switches.
+    assert len(keys) == 43
     script = f"""
 local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-24P"].one_law
 for _, name in ipairs({{ {", ".join(repr(k[0]) for k in keys)} }}) do
@@ -659,12 +644,12 @@ out(tostring(flight_profile.ACTIVE.one_law.k_yaw_rate_i))
 
 def test_amendment_15s_keys_are_settable_inside_their_bounds(tmp_path: Path) -> None:
     """BL-B154 amendment 15 (plan 1.26 D15-7, card 12, testing aid): `ped_margin_floor` (U107)
-    to 0.05 and not past it, `slip_rest_blend` (U108) to 0, `yaw_out_fast_s` to 0.5 and not past
-    1.0."""
+    to 0.05 and not past it, `yaw_out_fast_s` to 0.5 and not past 1.0; the removed switch
+    `slip_rest_blend` (U108, BL-B162) is not settable."""
     lines = _run(
         tmp_path,
         """
-flight_profile.ACTIVE.one_law = { ped_margin_floor = 0.0, slip_rest_blend = 1, yaw_out_fast_s = 0.2 }
+flight_profile.ACTIVE.one_law = { ped_margin_floor = 0.0, yaw_out_fast_s = 0.2 }
 local function set(key, value)
     M.handle_profile_command('{"op":"debug_profile","key":"one_law__' .. key .. '","value":'
         .. value .. '}', 3.0)
@@ -676,7 +661,6 @@ set("slip_rest_blend", "0")
 set("yaw_out_fast_s", "0.5")
 set("yaw_out_fast_s", "1.5")
 out(flight_profile.ACTIVE.one_law.ped_margin_floor)
-out(flight_profile.ACTIVE.one_law.slip_rest_blend)
 out(flight_profile.ACTIVE.one_law.yaw_out_fast_s)
 """,
         flag=True,
@@ -685,7 +669,7 @@ out(flight_profile.ACTIVE.one_law.yaw_out_fast_s)
     assert "one_law__ped_margin_floor must be from 0 to 0.05" in lines[1].replace(
         ".0 ", " "
     )
-    assert "profile set: one_law__slip_rest_blend" in lines[2]
+    assert "one_law__slip_rest_blend is not a settable one-law setting" in lines[2]
     assert "profile set: one_law__yaw_out_fast_s" in lines[3]
     assert "one_law__yaw_out_fast_s must be from 0 to 1" in lines[4].replace(".0 ", " ")
-    assert lines[5] == "0.05" and lines[6] in ("0", "0.0") and lines[7] == "0.5"
+    assert lines[5] == "0.05" and lines[6] == "0.5"

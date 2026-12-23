@@ -7068,6 +7068,7 @@ def test_point_clock_observ_already_on_starts_bounded_look() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
 
     install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
@@ -7092,6 +7093,7 @@ def test_point_relative_reuses_scan_dispatch_with_point_readback(
     )
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
 
     install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"relative": "left"})
@@ -7114,6 +7116,7 @@ def test_point_compass_sector_resolves_wedge_from_heading() -> None:
     )
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
 
     install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"sector": "north"})
@@ -7128,6 +7131,7 @@ def test_point_with_distance_narrows_the_band() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
 
     install_rules(console)
     lines = console.handle_command(
@@ -7147,6 +7151,7 @@ def test_point_during_attack_run_is_refused() -> None:
     console.on_ground = False
     console.attack_run_engaged = True
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
 
     install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
@@ -7165,6 +7170,7 @@ def test_point_refused_from_the_pilot_seat() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
     install_rules(console)
@@ -7313,6 +7319,7 @@ def test_a_new_scan_command_supersedes_a_running_point_request() -> None:
     install_rules(console)
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     assert isinstance(console.point_request_transition, BoundedSightLook)
 
@@ -7324,6 +7331,7 @@ def test_cancel_scan_cancels_a_running_point_request() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
     install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
 
@@ -7335,6 +7343,7 @@ def test_silence_does_not_cancel_a_running_point_request() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
     install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     started = console.point_request_transition
@@ -7354,6 +7363,7 @@ def test_report_does_not_cancel_a_running_point_request(
     )
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
     install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     started = console.point_request_transition
@@ -9545,6 +9555,7 @@ def test_look_at_point_starts_a_ground_point_bounded_look() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
     point = GeoPosition(x=4000.0, z=0.0, alt_m=0.0)
 
     result = console.look_at_point(point, 1000.0)
@@ -9570,6 +9581,7 @@ def test_look_at_point_refuses_while_observ_is_off() -> None:
 def test_look_at_point_rejects_a_bad_radius() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
     for bad in (0.0, -5.0, math.nan, math.inf):
         result = console.look_at_point(GeoPosition(x=0.0, z=0.0, alt_m=0.0), bad)
         assert result["ok"] is False
@@ -9610,6 +9622,7 @@ def test_scan_point_stops_a_running_sight_look_and_sight_after_scan_wins() -> No
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
     point = GeoPosition(x=4000.0, z=0.0, alt_m=0.0)
 
     console.scan_point(point, 500.0, 0.0)

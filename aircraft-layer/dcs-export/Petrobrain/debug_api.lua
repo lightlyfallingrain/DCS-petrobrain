@@ -351,27 +351,19 @@ local ONE_LAW_KEYS = {
     lift_ahead_s = { 0.0, 0.8 },
     accel_age_s = { 0.0, 0.4 },
     speed_trail_s = { 0.0, 2.0 },
-    -- Ground ahead: the switch (1 on, 0 the floor under him only) and its
-    -- three values.
-    ground_ahead = { 0, 1 },
+    -- Ground ahead: its three values.
     ground_rise_share = { 0.25, 1.0 },
     ground_rate_ahead_s = { 0.5, 4.0 },
     ground_need_lag_s = { 0.0, 2.0 },
-    -- Ground toward the performance end: its switch (1 on, 0 off) and its
-    -- slowing pace and time; the pedals' switch (1 on, 0 toward a centred
-    -- ball) and its two gains (both 0 is the ball loop).
+    -- Ground toward the performance end: its slowing pace and time; the
+    -- pedals' two gains (both 0 is the ball loop).
     -- `climb_sane_max_mps` is a sane-values ceiling, not a value to fly
     -- with, so it is not here.
-    ground_perf = { 0, 1 },
     perf_slow_accel_mps2 = { 0.8, 2.5 },
     ground_slow_time_s = { 5.0, 20.0 },
-    slip_pedals = { 0, 1 },
     k_slip_pedal = { 0.0, 0.03 },
     k_slip_pedal_p = { 0.0, 0.03 },
-    -- The two climb switches (0 off) and the best-climb speed and the
-    -- lift's span, each in its in-flight range.
-    speed_lift = { 0, 1 },
-    climb_by_speed = { 0, 1 },
+    -- The best-climb speed and the lift's span, each in its in-flight range.
     best_climb_kmh = { 120.0, 150.0 },
     lift_span_mps = { 0.5, 4.0 },
     -- Slow flight: the pedal line, the speed-up for control, the hover
@@ -384,11 +376,9 @@ local ONE_LAW_KEYS = {
     yaw_up_accel_mps2 = { 1.0, 2.5 },
     hover_yaw_accel_deg_s2 = { 2.0, 8.0 },
     ped_stop_test = { 0.0, 0.15 },
-    -- The fast clauses' time, the pedal margin the floor may spend and the
-    -- sideslip-at-rest blend (0 uses the learnt rest everywhere).
+    -- The fast clauses' time and the pedal margin the floor may spend.
     yaw_out_fast_s = { 0.0, 1.0 },
     ped_margin_floor = { 0.0, 0.05 },
-    slip_rest_blend = { 0, 1 },
     -- Breaks: the break's own clearance, loss, arrest and spare switch,
     -- and the testing aid `lift_short_test` (the collective's top read
     -- lower, provoking a power shortage; a take sets it back to 0).

@@ -5,7 +5,7 @@ local function speak(result)
   for i = 1, result.count do say(result[tostring(i)]) end
 end
 
-when.speech("cancel_task", {"cancel task", "cancel"}, "always", function()
+when.speech("cancel_task", {"cancel task", "cancel all", "cancel everything", "cancel"}, "always", function()
   speak(task.cancel_task())
 end)
 

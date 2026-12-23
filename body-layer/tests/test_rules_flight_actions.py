@@ -142,7 +142,7 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
     show up here: `flight.lua`'s own (including the four `cbtm_*` rules),
     `briefing.lua`'s single `briefing` rule, `fence.lua`'s
     `fence_in`/`fence_out` stubs, `marks.lua`'s `mark_here`/`mark_target`/
-    `set_mark_from`/`set_mark_snail`/`fly_to_mark`/`scan_mark` ("scan mark
+    `set_mark_from`/`set_mark_bearing`/`set_mark_snail`/`fly_to_mark`/`scan_mark` ("scan mark
     N [radius <distance>]"), and `waypoints.lua`'s `scan_waypoint`/
     `fly_to_waypoint`."""
     sandbox = RuleSandbox()
@@ -178,6 +178,7 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
         "mark_here",
         "mark_target",
         "set_mark_from",
+        "set_mark_bearing",
         "set_mark_snail",
         "fly_to_mark",
         "scan_mark",

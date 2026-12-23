@@ -95,6 +95,9 @@ class MarkActionOps:
     snail: Callable[[str, str, str], dict[str, object]]
     #: "Fly to mark N".
     fly_to: Callable[[int], dict[str, object]]
+    #: "Set mark bearing B, D" from ownship (`[[BL-B167]]`). Optional like
+    #: `add`/`get`/`count`; a missing closure answers `"NOT_READY"`.
+    from_here: Callable[[int, int], dict[str, object]] | None = None
     #: Lua mark access: `mark.add(coord, label)` / `mark.get(index)` /
     #: `mark.count()`. Optional so a bare construction site works; a
     #: missing closure answers
@@ -844,6 +847,15 @@ def _mark_from_waypoint(
     )
 
 
+def _mark_from_here(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    """`mark.from_here(bearing_deg, distance_m)` -- an offset from ownship."""
+    if ctx.mark_ops is None or ctx.mark_ops.from_here is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return ctx.mark_ops.from_here(
+        _int_arg(args, "bearing_deg"), _int_arg(args, "distance_m")
+    )
+
+
 def _mark_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     letter1 = args["letter1"]
     letter2 = args["letter2"]
@@ -956,6 +968,14 @@ MARK_ACTIONS: tuple[Action, ...] = (
             ActionParam(name="distance_m", lo=0, hi=1_000_000),
         ),
         invoke=_mark_from_waypoint,
+    ),
+    Action(
+        name="from_here",
+        params=(
+            ActionParam(name="bearing_deg", lo=0, hi=359),
+            ActionParam(name="distance_m", lo=0, hi=1_000_000),
+        ),
+        invoke=_mark_from_here,
     ),
     Action(
         name="snail",

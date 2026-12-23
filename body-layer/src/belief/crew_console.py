@@ -2151,7 +2151,7 @@ class CrewConsole:
     #: from `runner.sight_head.mode == "free"`: the gyros have aligned
     #: (lamp 898), 10-13 s after "observ on" in DCS
     #: (`aircraft-layer/research/2026-10-22-9k113-ai-axis-obedience-prior-
-    #: art.md`). A deferred look waits for it, so its sweeps never run
+    #: art.md`). Every `look` waits for it, so its sweeps never run
     #: while the sight cannot point. `False` until the first poll.
     sight_aligned: bool = field(default=False, repr=False)
 
@@ -7202,7 +7202,8 @@ class CrewConsole:
 
         **OBSERV gating** (OBSERV on only on pilot command): an explicit
         `look` is itself the pilot's own OBSERV-on decision, so OBSERV
-        already on dispatches immediately; OBSERV off asks via the confirm
+        on and aligned dispatches immediately, OBSERV on and still aligning
+        queues the look behind "stand by"; OBSERV off asks via the confirm
         band (`PendingConfirmation.observ_request`, see `handle_transcript`'s
         own affirm branch) rather than refusing.
 
@@ -7216,8 +7217,16 @@ class CrewConsole:
             return [render_unable("ATTACK_RUN_ENGAGED").text]
         if slots is None:
             return [render_say_again().text]
-        if self.sight_phase_is_sighting:
+        if self.sight_phase_is_sighting and self.sight_aligned:
             return self._start_point(slots, now_sim, correlation_id=correlation_id)
+        if self.sight_phase_is_sighting:
+            # OBSERV on, gyros still aligning: sweeping now would look blind.
+            # Accepted, not yet acting -- "stand by" (`[[BL-B134]]`);
+            # `drain_pending_point_request` starts it on alignment.
+            self.pending_point_request = PendingPointRequest(
+                slots=slots, requested_sim=now_sim
+            )
+            return [render_stand_by().text]
         self._pending_confirmation = PendingConfirmation(
             token=None,
             description="need observ",
