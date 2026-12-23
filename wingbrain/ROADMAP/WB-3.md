@@ -23,5 +23,11 @@
   **Open for the plan:** how a wingman goes back to flying formation once a command is done. The
   concept keeps formation as the default but does not say what ends a commanded mode.
 
+  **Open for the plan:** a `wingman` role for rules. `[[BL-17]]` trigger rules already filter by
+  Petrovich's seat (`when.trigger(name, role)`, role `pilot`/`copilot`/`any`); a `wingman` role
+  would let the same rule files and engine drive wingbrains instead of a second rule system.
+  Speech rules have no seat filter, only category gates; wingbrain commands arrive by radio
+  (`[[WB-4]]`), so how those are gated is that plan's question. Raised 2026-12-24.
+
   Route damage is accepted for now: `[[WB-B1]]`. Taking control right after takeoff:
   `[[WB-B2]]`.
