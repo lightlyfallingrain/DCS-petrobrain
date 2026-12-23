@@ -12,9 +12,8 @@
 ## Deferred
 
 - [[RC-B2]] — Drawing and measuring tools on the 64m tier
-- [[RC-B3]] — Hand-held instrument feel for the chart tools
 - [[RC-B12]] — The paper's roads do not sit on the paper's own grid: slide each sheet to DCS's roads
 
 ## Closed IDs
 
-[[RC-1]], [[RC-2]], [[RC-3]], [[RC-4]], [[RC-5]], [[RC-B5]], [[RC-B6]], [[RC-B7]], [[RC-B11]], [[RC-B14]], [[RC-B15]]
+[[RC-1]], [[RC-2]], [[RC-3]], [[RC-4]], [[RC-5]], [[RC-B5]], [[RC-B6]], [[RC-B7]], [[RC-B11]], [[RC-B14]], [[RC-B15]], [[RC-B3]]
