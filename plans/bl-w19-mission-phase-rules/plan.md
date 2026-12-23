@@ -5,9 +5,8 @@ Role: Architect. Baseline `370cd827`.
 ## Goal
 
 Expose live mission phase and last-reached waypoint to Lua rules (`param.*` + two
-`when.trigger` triggers), per `explore-notes.md` U1–U6. Fix the two correctness bugs
-(`alignment.md` F1/U3, F4) that would otherwise ship with it, and settle F3/F7 which were
-left to this stage.
+`when.trigger` triggers), per `explore-notes.md` U1–U6, fixing the correctness bugs
+(`alignment.md` F1/U3, F4) that would otherwise ship with it, and settling F3/F7.
 
 ## Scope
 
@@ -15,29 +14,26 @@ left to this stage.
 - `param.waypoint_reached()` → last index reached on Petrovich's **held** waypoint list
   (`runner.waypoints`), or `nil`.
 - Two new `EffectorTrigger` members: `mission-phase-change`, `waypoint-reached`.
-- Same-base ramp fix (U3), tracker-rebuild regression fix (F4), `WAYPOINT_CAPTURE_RADIUS_M`
-  moved to the bounded tuning mechanism (F7).
+- Same-base ramp fix (U3, both trackers), tracker-rebuild regression fix (F4),
+  `WAYPOINT_CAPTURE_RADIUS_M` moved to the bounded tuning mechanism (F7).
 - Docs: `config/rules/README.md` param table + trigger rules section,
   `config/sequences/triggers.md` (regenerated, not hand-edited).
 
 ## Non-scope
 
-New phase names, brain's `get_situation` (F8 — stays open, separate ticket), changing the
-capture radius's value, fixing air-start/adopted-mission phase availability (F3, resolved
-below as a documented `nil`, not a fix — it needs mission-interpreter to produce phases
-without a full ground briefing, a mission-interpreter change, not this work).
+New phase names, brain's `get_situation` (F8 — stays open), changing the capture radius's
+value, fixing air-start/adopted-mission phase availability (F3 — resolved below as a
+documented `nil`, needing a mission-interpreter change, not this work).
 
 ## Design
 
 ### F3 — air start / adopted mission
 
-`mission_phase_tracker` is only ever built from a *full* MI reading (`body.py` ~4167), which
-only arrives from a ground-start briefing (`briefing.py` `run_full`). Air starts and adopted
-missions load the route only, so the tracker is never built and `current_phase()` is
-unreachable. Resolution: `param.mission_phase()` returns `nil` in this case — same posture as
-every other `param.*` that degrades to `nil` before its data exists (`ground_speed_kmh`,
-`hover`). Document it in the README as a known limit, not a bug: mission-interpreter has no
-phases to offer without the full reading.
+`mission_phase_tracker` is only built from a *full* MI reading (`body.py` ~4167), from a
+ground-start briefing. Air starts and adopted missions load the route only, so the tracker is
+never built. Resolution: `param.mission_phase()` returns `nil` — same posture as every
+`param.*` that degrades to `nil` before its data exists. Document in the README as a known
+limit: mission-interpreter has no phases without the full reading.
 
 ### `param.mission_phase()`
 
@@ -46,140 +42,142 @@ Reads `runner.mission_phase_tracker.current_phase()` (via a new `ActionContext` 
 `None` tracker or `None` phase → `nil`; else the phase's `name.lower()` (`"DEPARTURE"` →
 `"departure"`). No new phase names (non-scope).
 
-### `param.waypoint_reached()` — held-list tracking (U6)
+### U3 — same-base ramp fix, and the shared scan (covers both trackers)
+
+Bug: the "jump to the *highest* in-range point" scan registers a coincident start/end point at
+spawn before any real departure. Fixing only `MissionPhaseTracker` is not sufficient: the
+held-list tracker below (U6) runs the identical scan over the held list, which usually
+*starts out* as the same `.miz` route (`_load_route_waypoints` loads it onto
+`runner.waypoints` too), so it has the same coincidence — `waypoint_reached()` would jump to
+the last index on the ramp and `waypoint-reached` would fire there, never advancing
+meaningfully afterwards. U3's fix covers both, as one shared gated scan, never two copies:
+`scan_reached(points, position, last_reached_index, departed, gate_index, radius_m) ->
+(new_last_reached_index, new_departed)`, `points` being `(index, x, y)` tuples,
+`last_reached_index` starting at `-1`, `gate_index` naming the "start" point.
+
+- Not yet `departed`: once `position` is **outside** `radius_m` of the point at `gate_index`
+  (if present), flip `departed = True`. No such point found → treat `departed` as already
+  `True` (nothing to gate against — defensive, not expected).
+- A point with `index > gate_index` is only a scan candidate once `departed` is `True`; points
+  with `index <= gate_index` are unaffected (reachable from spawn — this is what lets the
+  *first* real phase/waypoint still fire there, see below).
+- Otherwise: unchanged "highest not-yet-reached point within `radius_m`" scan, monotonic.
+
+**`MissionPhaseTracker`** (`.miz` route): adds `has_departed: bool = False`; `gate_index` is
+the lowest `waypoint_index` among `data.phases` named `"DEPARTURE"` (or the lowest phase
+overall if absent — defensive). `update()` becomes a thin call to `scan_reached` over
+`data.route`. No `data.phases` → unaffected (`current_phase()` already degrades to `None`).
+This leaves the existing poll-gap-skip behaviour intact once airborne-and-away; it only
+blocks the one case that was wrong — a same-base landing point reachable before departure.
+
+### `param.waypoint_reached()` — held-list tracking (U6), same gating
 
 The mission-file tracker indexes the `.miz` route; `waypoint.get`/`fly_to` index
 `runner.waypoints` (the held list, replaced wholesale by MI's Send, each replacement bumping
 `runner.waypoints.snapshot()`'s generation — confirmed in `_on_waypoints_changed`). A second,
 independent tracker is needed: a small `HeldWaypointReachedTracker` (new, in `body.py` or a
-new `belief/waypoint_reached.py`) holding `last_reached_index: int = -1` and
-`last_generation: int | None`. Each poll (same call site as `mission_phase_tracker.update`):
+new `belief/waypoint_reached.py`) holding `last_reached_index: int = -1`,
+`departed: bool = False` and `last_generation: int | None`. Each poll (same call site as
+`mission_phase_tracker.update`):
 
-1. If `runner.waypoints.snapshot()`'s generation differs from `last_generation`, reset
-   `last_reached_index = -1` and store the new generation (U6: a Send renumbers, so the old
-   index means nothing against the new list — never carried forward).
-2. Otherwise run the same "highest not-yet-reached point within
-   `WAYPOINT_CAPTURE_RADIUS_M`" scan as `MissionPhaseTracker.update`, over
-   `runner.waypoints`' current entries (`x`, `z`), monotonic within one generation.
+1. If `runner.waypoints.snapshot()`'s generation differs from `last_generation`: reset both
+   `last_reached_index = -1` and `departed = False`, then store the new generation (U6: a Send
+   renumbers, so the old index — and the old gate, anchored on the *old* list's index 0 — mean
+   nothing against the new list). The held list's **gate point is its own index 0**, read
+   fresh from whichever list is current — the held-list analogue of the mission file's
+   `DEPARTURE`-phase anchor. A Send while airborne, away from the new WP0 (the normal case),
+   clears the gate on the very next poll — `position` is already outside its radius, no
+   visible delay. The gate only holds back anything if the new WP0 is in range at Send time,
+   the same coincidence U3 guards against, now on this list too.
+2. Otherwise call the same shared `scan_reached` (not a second copy) over
+   `runner.waypoints`' current entries (`x`, `z`), with `gate_index=0`.
 
-`param.waypoint_reached()` reads it: `-1` → `nil`, else the index. This is a distinct notion
-of "reached" (held list) from `mission_phase`'s (`.miz` route) — kept separate rather than
-unified, per U6's explicit split; same capture radius constant, reused, not duplicated.
+`param.waypoint_reached()` reads it: `-1` → `nil`, else the index. Reaching WP0 itself at
+spawn **does** register (index `0 <= gate_index`, unblocked, same as the mission-file side),
+so `nil → 0` **does** fire `waypoint-reached` — consistent with U4's "first phase fires
+once" rule applied to the waypoint trigger.
 
-### U3 — same-base ramp fix
-
-Bug: `MissionPhaseTracker.update()` jumps to the *highest* in-range waypoint every poll. On a
-mission that starts and ends at the same base, the landing waypoint is within
-`WAYPOINT_CAPTURE_RADIUS_M` at spawn, so `last_reached_waypoint_index` jumps straight to it
-and `"departure"` never appears.
-
-Fix (smallest sufficient, keeps the existing poll-gap skip for everything else): add
-`has_departed: bool = False` to `MissionPhaseTracker`. Let `departure_index` be the lowest
-`waypoint_index` among `data.phases` named `"DEPARTURE"` (or the lowest phase overall if that
-name is absent — defensive, not expected). Each `update()`:
-
-- If not yet `has_departed`, check whether `position` is now **outside**
-  `WAYPOINT_CAPTURE_RADIUS_M` of the route point at `departure_index`; if so, set
-  `has_departed = True`.
-- A route point with `index > departure_index` is only a candidate for
-  `last_reached_waypoint_index` once `has_departed` is true. Points with `index <=
-  departure_index` are unaffected (unblocked from spawn, as today).
-
-This leaves the existing "jump past a skipped intermediate waypoint" behaviour intact once
-airborne-and-away; it only blocks the one case that was wrong — a same-base landing point
-being reachable before departure. No `data.phases` → unaffected (tracker already degrades to
-`current_phase() is None` regardless).
+Kept as a distinct notion of "reached" (per U6's split) — same radius and scan, never a
+second copy.
 
 ### F4 — tracker-rebuild regression
 
 Bug: `body.py`'s rebuild (~4167) replaces `runner.mission_phase_tracker` wholesale, resetting
-`last_reached_waypoint_index` to `-1`, whenever **either** `route` or `phases` changes versus
-the previous reading. In practice `phases` typically arrives later than `route` (full reading
-vs. route-only), so the rebuild on "phases newly populated, route unchanged" throws away
-progress already made against the unchanged route — `waypoint_reached()` can visibly step
-back.
+`last_reached_waypoint_index`/`has_departed` to zero, whenever **either** `route` or `phases`
+changes. `phases` typically arrives later than `route`, so "phases newly populated, route
+unchanged" throws away progress already made — `waypoint_reached()` can visibly step back.
 
-Fix: split the one rebuild condition into two. If `route` is unchanged but only `phases`
-changed, build the new tracker with `last_reached_waypoint_index` carried forward from the
-old tracker (same route, same index space — safe to carry). Reset to `-1` only when `route`
-itself changed (a genuinely new index space, nothing to carry).
+Fix: split the rebuild condition in two. If `route` is unchanged but only `phases` changed,
+carry both fields forward from the old tracker (same index space — safe). Reset only when
+`route` itself changed (a genuinely new index space, nothing to carry).
 
 ### Triggers (U1, U4, U5)
 
 Add `EffectorTrigger.MISSION_PHASE_CHANGE = "mission-phase-change"` and
 `EffectorTrigger.WAYPOINT_REACHED = "waypoint-reached"`, each with a `TRIGGER_INFO` entry
 ("every time" cardinality, like `seat-pilot`). Fired from the same per-poll block in
-`body.py` that fires `CONTROLS_TO_PLAYER`/`HOVER_STOP` etc., via two new edge functions
-(alongside `controls_to_player_edge` et al., same file convention):
-
-- `mission_phase_change_edge(prev: str | None, new: str | None) -> bool`: `True` iff `new is
-  not None and new != prev`. A `None` result (including the silent reset on mission restart,
-  U4) never fires — only an arriving or differing phase does, which covers `nil → "departure"`
-  (first fire, U4) and `"departure" → "return"` uniformly.
-- `waypoint_reached_change_edge(prev: int | None, new: int | None) -> bool`: same shape,
-  over the held-list tracker's `-1`-as-`None` value, firing once per real advance **and**
-  once again after a Send resets and a new index is first reached (U6 — a fresh generation is
-  a fresh "no waypoint reached yet" starting point).
-
-Both read `param.mission_phase()` / `param.waypoint_reached()` inside the handler, same as
-every other trigger (`hover-stop` → `param.hover_end()`). Role semantics: `any` is valid for
-both (phase/waypoint are not seat-dependent); rule files choose `pilot`/`copilot`/`any` as
-usual.
+`body.py` that fires `CONTROLS_TO_PLAYER`/`HOVER_STOP`, via two new edge functions (alongside
+`controls_to_player_edge` et al., same convention): `edge(prev, new) -> bool` is `True` iff
+`new is not None and new != prev`, for both the phase name and the (held-list) index. A
+`None` result — including the silent reset on mission restart (U4) or a Send (U6) — never
+fires; only an arriving or differing value does, covering `nil → "departure"`/`nil → 0`
+(first fire) and later changes uniformly, and re-firing cleanly after a Send resets the
+held-list tracker. Handlers read `param.mission_phase()`/`param.waypoint_reached()` inside the
+handler, same as `hover-stop` reads `param.hover_end()`. Role `any` is valid for both
+(neither is seat-dependent); rule files still choose `pilot`/`copilot`/`any` as usual.
 
 ### F7 — tuning
 
-Move `WAYPOINT_CAPTURE_RADIUS_M` in `belief/mission_phase.py` from a plain `Final[float]` to
-`tuning.real("belief.mission_phase.WAYPOINT_CAPTURE_RADIUS_M", 3000.0, lo=500.0, hi=10000.0,
-status="uncalibrated")` — same value, same "placeholder, not validated" posture the docstring
-already states, now the bounded mechanism's job to say so. The held-list tracker (new code)
-imports and reuses this same constant — never a second copy.
+Move `WAYPOINT_CAPTURE_RADIUS_M` from a plain `Final[float]` to `tuning.real(
+"belief.mission_phase.WAYPOINT_CAPTURE_RADIUS_M", 3000.0, lo=500.0, hi=10000.0,
+status="uncalibrated")` — same value, same placeholder posture the docstring already states,
+now the tuning mechanism's job. The held-list tracker reuses this constant, never a copy.
 
 ## Stages
 
-1. `tuning.py`: add the key (or confirm `real()` covers it with no change needed) — check
-   `config/defaults.toml` generation step.
-2. `belief/mission_phase.py`: `WAYPOINT_CAPTURE_RADIUS_M` → `tuning.real`; add `has_departed`
-   U3 fix to `MissionPhaseTracker`.
-3. `body.py`: split the rebuild condition (F4); add `HeldWaypointReachedTracker` (or inline
-   equivalent) and wire it into the same poll path as `mission_phase_tracker.update`; add
-   `ActionContext.mission_phase`/`waypoint_reached` closures; wire the two new trigger fires
-   with their edge functions next to the existing ones (~7470–7530 block).
-4. `belief/effector_sequences.py`: two new `EffectorTrigger` members + `TRIGGER_INFO` entries.
-5. `rules/actions.py`: `PARAMS["mission_phase"]`, `PARAMS["waypoint_reached"]`.
-6. Regenerate `config/sequences/triggers.md` (`tools/render_triggers.py --write`); update
-   `config/rules/README.md`'s param table and trigger-rules section by hand.
-7. `tools/check_rules.py`: confirm its generic dry-run (Stage 4/5 docstring) already exercises
-   the two new triggers/params with no special-casing; add one if the throwaway `CrewConsole`
-   needs a non-`None` tracker to avoid a trivially-skipped branch.
+1. `belief/mission_phase.py`: radius → `tuning.real` (F7); add shared `scan_reached` (U3) and
+   switch `MissionPhaseTracker.update()` to it.
+2. `body.py`: split the rebuild condition (F4); add `HeldWaypointReachedTracker` on the same
+   `scan_reached` import, wired into the same poll path, with its generation-triggered
+   `departed` reset; add `ActionContext.mission_phase`/`waypoint_reached` closures; wire the
+   two trigger fires with edge functions next to the existing ones (~7470–7530).
+3. `belief/effector_sequences.py`: two `EffectorTrigger` members + `TRIGGER_INFO` entries.
+4. `rules/actions.py`: `PARAMS["mission_phase"]`, `PARAMS["waypoint_reached"]`.
+5. Regenerate `config/sequences/triggers.md`; update `config/rules/README.md`'s param table
+   and trigger section by hand.
+6. `tools/check_rules.py`: confirm its generic dry-run covers the new triggers/params; add
+   coverage if the throwaway `CrewConsole` needs a non-`None` tracker to reach the branch.
 
 ## Tests / verification
 
-- Unit: `MissionPhaseTracker` — same-base fixture (route where wp0 and wpN coincide within
-  radius) now reads `None`→`DEPARTURE` before `RETURN`; existing poll-gap-skip test still
-  passes unchanged.
-- Unit: rebuild-preserves-index fixture — phases arrive after route with ownship already past
-  waypoint 0; `last_reached_waypoint_index` does not drop to `-1`.
-- Unit: held-list tracker — advance, a Send (generation bump) resets to `nil`, then a fresh
-  advance on the new list.
-- Unit: edge functions — `nil→"departure"` fires once; same-value poll does not re-fire;
-  restart (`new=None`) does not fire.
-- `tools/check_rules.py` clean run over `config/rules/`.
-- `pytest` body-layer fast suite for touched modules; full suite at DoD.
+- `scan_reached`: a coincident gate/later point stays blocked until `departed` flips; once
+  departed, poll-gap-skip still works.
+- `MissionPhaseTracker`: same-base route (wp0/wpN coincide) reads `None`→`DEPARTURE` before
+  `RETURN`; existing poll-gap-skip test passes unchanged.
+- Rebuild-preserves-index: phases arrive after route with ownship already past waypoint 0;
+  `last_reached_waypoint_index` does not drop to `-1`.
+- Held-list tracker: same-base held list does not jump to the last index at spawn; WP0
+  registers (fires `waypoint-reached(0)`); a Send resets both `last_reached_index` and
+  `departed`, and the new list's WP0 gates the same way.
+- Edge functions: `nil→"departure"` fires once; same-value poll does not re-fire; restart
+  (`new=None`) does not fire.
+- `tools/check_rules.py` clean; `pytest` fast suite for touched modules, full suite at DoD.
 
 ## Risks
 
-- Picking `departure_index` from phase data assumes `"DEPARTURE"` is always present when any
-  phase is — true today (mission-interpreter's only two names); if that stops holding, the
-  fallback (lowest phase) degrades gracefully, not silently wrong.
-- Two independently-radiused "reached" notions (route vs. held list) read the same constant
-  but walk different lists — kept deliberately separate per U6, documented at both trackers so
-  a future reader doesn't try to unify them.
+- `gate_index` assumes `"DEPARTURE"` is always present when any phase is — true today
+  (mission-interpreter's only two names); the fallback (lowest phase) degrades gracefully if
+  not.
+- Route and held-list "reached" share `scan_reached` and the radius but walk different lists
+  with different gate points (`DEPARTURE`'s index vs. held-list index 0) — kept deliberately
+  separate per U6; documented so a future reader unifies only the scan logic, not the lists.
 
 ## U-ID coverage
 
-U1 read+trigger — both params + both triggers. U2 phase+waypoint shape — as specified. U3
-same-base fix — `has_departed` gating. U4 first-fire/restart-silent — edge function shape. U5
-waypoint trigger — `waypoint-reached`. U6 held-list + generation reset — `HeldWaypointReachedTracker`.
+U1 — both params + both triggers. U2 — phase+waypoint shape as specified. U3 — shared
+`scan_reached` gate, applied to both trackers. U4 — edge function shape; WP0/first-phase both
+allowed to fire at spawn. U5 — `waypoint-reached`. U6 — `HeldWaypointReachedTracker`, gated on
+its own WP0, `departed` reset alongside the index on every Send.
 
 ## Decisions Requiring User Input
 
