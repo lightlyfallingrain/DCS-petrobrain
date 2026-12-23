@@ -188,6 +188,10 @@ class ActionContext:
     request_effector_table: (
         Callable[[list[TableRowSpec], float | None, str], str | None] | None
     ) = None
+    #: `param.mission_phase()` / `param.waypoint_reached()`, read live from
+    #: `body.py`'s runner. `None` (a bare context) reads `nil`.
+    mission_phase: Callable[[], str | None] | None = None
+    waypoint_reached: Callable[[], int | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -1602,6 +1606,19 @@ def _param_pedal_margin_blocked(ctx: ActionContext) -> bool:
     return ctx.console.flight_control_state.ped_margin_blocked is True
 
 
+def _param_mission_phase(ctx: ActionContext) -> str | None:
+    """`param.mission_phase()`: `"departure"` or `"return"`, from his own
+    position against the mission file's route -- `nil` before the first
+    phase, or with no phases (air start, adopted mission)."""
+    return None if ctx.mission_phase is None else ctx.mission_phase()
+
+
+def _param_waypoint_reached(ctx: ActionContext) -> int | None:
+    """`param.waypoint_reached()`: the last index reached on the waypoint
+    list he holds (`waypoint.get`'s numbering), or `nil`."""
+    return None if ctx.waypoint_reached is None else ctx.waypoint_reached()
+
+
 #: `param.<name>()` -- read-only state a rule branches on (the start of
 #: `[[BL-B94]]`'s catalogue). Petrovich's belief only, never DCS truth he could not
 #: have perceived.
@@ -1614,6 +1631,8 @@ PARAMS: dict[str, Callable[[ActionContext], str | int | bool | None]] = {
     "hover": _param_hover,
     "hover_end": _param_hover_end,
     "pedal_margin_blocked": _param_pedal_margin_blocked,
+    "mission_phase": _param_mission_phase,
+    "waypoint_reached": _param_waypoint_reached,
 }
 
 #: namespace name -> the actions it exposes. `engine.py` builds one Lua

@@ -30,6 +30,13 @@ waypoint (a coarse poll interval, or DCS itself skipping the aircraft ahead
 in a replay) still advances the tracker past it rather than stalling on a
 waypoint ownship never gets within radius of again.
 
+Gated (`scan_reached`): a point past the route's start is only a candidate
+once ownship has left the start point's radius, so a same-base route's
+landing point -- coincident with the start -- is not "reached" on the ramp.
+`HeldWaypointReachedTracker` runs the same scan over Petrovich's held
+waypoint list (`belief.waypoints.WaypointList`), gated on that list's own
+first point and reset whenever the list is replaced.
+
 `WAYPOINT_CAPTURE_RADIUS_M` is a guessed placeholder pending live-flight
 calibration -- same debt class as `perception.visibility`'s already-flagged,
 still-uncalibrated tier constants (see that module's own docstring). Do not
@@ -40,16 +47,27 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
+import tuning
 from perception.geometry import GeoPosition, range_m
+
+if TYPE_CHECKING:
+    from belief.waypoints import Waypoint
 
 #: Capture radius (metres) within which ownship is considered to have
 #: reached a route waypoint. Placeholder pending live-flight calibration --
 #: do not treat as validated (see module docstring).
-WAYPOINT_CAPTURE_RADIUS_M: Final[float] = 3000.0
+WAYPOINT_CAPTURE_RADIUS_M: Final[float] = tuning.real(
+    "belief.mission_phase.WAYPOINT_CAPTURE_RADIUS_M",
+    3000.0,
+    lo=500.0,
+    hi=10000.0,
+    status="uncalibrated",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,29 +287,100 @@ def _route_point_distance_m(position: GeoPosition, point: CompactRoutePoint) -> 
     return range_m(position, target)
 
 
+def _planar_distance_m(position: GeoPosition, x: float, z: float) -> float:
+    return range_m(position, GeoPosition(x=x, z=z, alt_m=position.alt_m))
+
+
+def scan_reached(
+    points: Iterable[tuple[int, float, float]],
+    position: GeoPosition,
+    last_reached_index: int,
+    departed: bool,
+    gate_index: int | None,
+    radius_m: float,
+) -> tuple[int, bool]:
+    """One poll of "which waypoint has ownship reached", over `(index, x, z)`
+    points; returns `(last_reached_index, departed)`.
+
+    Advances to the highest not-yet-reached index within `radius_m` -- every
+    candidate, not just the next one, so a poll gap that jumps past a point
+    still advances. **Never decrements.** Points with `index > gate_index`
+    are candidates only once `departed`, which flips the first poll ownship
+    is outside `radius_m` of the gate point; points up to the gate stay
+    reachable from the start. No gate point (`gate_index` `None` or absent
+    from `points`) -> nothing to gate against, already departed."""
+    pts = tuple(points)
+    if not departed:
+        gate = next((p for p in pts if p[0] == gate_index), None)
+        if gate is None or _planar_distance_m(position, gate[1], gate[2]) > radius_m:
+            departed = True
+    candidate = last_reached_index
+    for index, x, z in pts:
+        if index <= last_reached_index:
+            continue
+        if gate_index is not None and index > gate_index and not departed:
+            continue
+        if _planar_distance_m(position, x, z) <= radius_m:
+            candidate = max(candidate, index)
+    return candidate, departed
+
+
+def _route_gate_index(data: MissionUnderstandingData) -> int | None:
+    """The route's start point: the `DEPARTURE` phase's waypoint, else the
+    lowest route index (a route-only reading has no phases yet)."""
+    departures = [p.waypoint_index for p in data.phases if p.name == "DEPARTURE"]
+    if departures:
+        return min(departures)
+    return min((p.index for p in data.route), default=None)
+
+
+def route_geometry(
+    route: Sequence[CompactRoutePoint],
+) -> tuple[tuple[int, float, float], ...]:
+    """`(index, x, y)` per point -- what makes two readings' routes the same
+    index space. The route-only and full readings carry different
+    provenance on the same points, so whole-point equality never matches."""
+    return tuple((p.index, p.x, p.y) for p in route)
+
+
 @dataclass
 class MissionPhaseTracker:
     """The live state engine, one instance per session. `data` is the
     immutable loaded artifact; `last_reached_waypoint_index` starts at -1
-    ("before" the route) and only ever advances (see `update`'s docstring)."""
+    ("before" the route) and only ever advances (see `update`'s docstring).
+    `has_departed`: ownship has left the start point (`scan_reached`)."""
 
     data: MissionUnderstandingData
     last_reached_waypoint_index: int = -1
+    has_departed: bool = False
+
+    @property
+    def gate_index(self) -> int | None:
+        return _route_gate_index(self.data)
 
     def update(self, position: GeoPosition) -> None:
-        """Advance `last_reached_waypoint_index` to the highest route-point
-        index within `WAYPOINT_CAPTURE_RADIUS_M` of `position`, among every
-        not-yet-reached point (not just the immediate next one) -- so a poll
-        gap that jumps past an intermediate waypoint still advances past it.
-        **Never decrements**: the result is always `>=` the current value,
-        even if no not-yet-reached point is currently in range."""
-        candidate = self.last_reached_waypoint_index
-        for point in self.data.route:
-            if point.index <= self.last_reached_waypoint_index:
-                continue
-            if _route_point_distance_m(position, point) <= WAYPOINT_CAPTURE_RADIUS_M:
-                candidate = max(candidate, point.index)
-        self.last_reached_waypoint_index = candidate
+        """One gated `scan_reached` poll over the route."""
+        self.last_reached_waypoint_index, self.has_departed = scan_reached(
+            route_geometry(self.data.route),
+            position,
+            self.last_reached_waypoint_index,
+            self.has_departed,
+            self.gate_index,
+            WAYPOINT_CAPTURE_RADIUS_M,
+        )
+
+    def rebuilt(self, data: MissionUnderstandingData) -> MissionPhaseTracker:
+        """The tracker for a newly loaded reading. Progress carries over
+        only when the route is the same index space under the same gate
+        (phases arriving after a route-only reading); otherwise fresh."""
+        tracker = MissionPhaseTracker(data=data)
+        if (
+            route_geometry(data.route) == route_geometry(self.data.route)
+            and tracker.gate_index == self.gate_index
+        ):
+            tracker.last_reached_waypoint_index = self.last_reached_waypoint_index
+            tracker.has_departed = self.has_departed
+        return tracker
 
     def current_phase(self) -> MissionPhaseInfo | None:
         """The last phase (by `waypoint_index`) whose `waypoint_index <=
@@ -305,6 +394,42 @@ class MissionPhaseTracker:
         if not eligible:
             return None
         return max(eligible, key=lambda phase: phase.waypoint_index)
+
+
+@dataclass
+class HeldWaypointReachedTracker:
+    """The last-reached index on Petrovich's held waypoint list -- the list
+    `waypoint.get`/`fly_to` index, which the pilot's Send replaces. A new
+    list generation renumbers it, so index and gate reset with it; the
+    gate is the current list's own first point."""
+
+    last_reached_index: int = -1
+    departed: bool = False
+    last_generation: int | None = None
+
+    def update(
+        self, generation: int, points: Sequence[Waypoint], position: GeoPosition
+    ) -> None:
+        if generation != self.last_generation:
+            self.last_reached_index = -1
+            self.departed = False
+            self.last_generation = generation
+        self.last_reached_index, self.departed = scan_reached(
+            ((p.index, p.x, p.z) for p in points),
+            position,
+            self.last_reached_index,
+            self.departed,
+            min((p.index for p in points), default=None),
+            WAYPOINT_CAPTURE_RADIUS_M,
+        )
+
+    def reached(self) -> int | None:
+        return None if self.last_reached_index < 0 else self.last_reached_index
+
+
+def value_arrived_edge(prev: object, new: object) -> bool:
+    """`True` when a value arrives or changes; never on a reset to `None`."""
+    return new is not None and new != prev
 
 
 def mission_phase_relevance(
