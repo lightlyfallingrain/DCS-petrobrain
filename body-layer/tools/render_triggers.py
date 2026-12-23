@@ -79,6 +79,11 @@ def render_markdown() -> str:
         "<role>, handler)` -- every bound handler runs once per firing; see",
         '`config/rules/README.md`, "Trigger rules and effector tables".',
         "",
+        "Sequence files are per aircraft (`config/sequences/<type>/`): a",
+        "trigger runs only the flown aircraft's own files, and none before",
+        "the mission's aircraft is known -- `mission-start` waits for it.",
+        "A rule with the `aircraft` option runs only on its aircraft.",
+        "",
         "| Trigger | Fires when | Cardinality |",
         "| --- | --- | --- |",
     ]
