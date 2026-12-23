@@ -136,6 +136,13 @@ class EffectorTrigger(Enum):
     #: catch (the overall attack run never stops in that case, only the
     #: ATGM half of it does).
     ATGM_RUN_END = "atgm-run-end"
+    #: BL-W19. Fired from `body.py` (`_fire_route_progress_triggers`) when
+    #: `param.mission_phase()` takes a new non-`nil` value; the rule reads
+    #: it inside the handler.
+    MISSION_PHASE_CHANGE = "mission-phase-change"
+    #: BL-W19. Same site: `param.waypoint_reached()` takes a new non-`nil`
+    #: index on Petrovich's held waypoint list.
+    WAYPOINT_REACHED = "waypoint-reached"
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,6 +321,25 @@ TRIGGER_INFO: Final[Mapping[EffectorTrigger, TriggerInfo]] = {
             "cancel, lost contact, or an engage that switches weapon away "
             "from missiles mid-run. Not on a mission (re)start, which drops "
             "every running sequence anyway."
+        ),
+        cardinality="every_time",
+    ),
+    EffectorTrigger.MISSION_PHASE_CHANGE: TriggerInfo(
+        description=(
+            "The mission phase changes (read it with param.mission_phase()): "
+            '"departure" on reaching the takeoff waypoint, "return" on '
+            "reaching the landing waypoint after leaving the start. The "
+            "first phase of a mission fires it too. Never on an air start "
+            "or adopted mission, which have no phases."
+        ),
+        cardinality="every_time",
+    ),
+    EffectorTrigger.WAYPOINT_REACHED: TriggerInfo(
+        description=(
+            "Ownship comes within the capture radius of a later waypoint "
+            "on the list Petrovich holds (read it with "
+            "param.waypoint_reached()). WP0 at the start fires it too; a "
+            "new list from the pilot's Send starts counting again."
         ),
         cardinality="every_time",
     ),

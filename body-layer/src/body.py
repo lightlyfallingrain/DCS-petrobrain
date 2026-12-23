@@ -232,10 +232,12 @@ from belief.flight_control import (
 )
 from belief.iff import Strength, evaluate_iff, iff_context, judge_seen
 from belief.mission_phase import (
+    HeldWaypointReachedTracker,
     MissionPhaseInfo,
     MissionPhaseTracker,
     MissionUnderstandingData,
     TaggedTheatre,
+    value_arrived_edge,
 )
 from belief.optic_policy import (
     HANDS_BUSY_DURATION_S,
@@ -673,6 +675,17 @@ class ConsolePerceptionRunner:
     #: overwrites what the pilot sent. Not preserved: a reset makes it
     #: `False` again.
     waypoints_set_this_mission: bool = False
+    #: Last waypoint reached on `waypoints` above (`param.waypoint_reached()`),
+    #: updated beside `mission_phase_tracker`; resets with the mission and
+    #: on every list replacement.
+    held_waypoint_tracker: HeldWaypointReachedTracker = field(
+        default_factory=HeldWaypointReachedTracker
+    )
+    #: The phase / held-list index the `mission-phase-change` /
+    #: `waypoint-reached` triggers last saw (`value_arrived_edge`). Reset
+    #: with the mission, so a new mission's first value fires again.
+    trigger_seen_mission_phase: str | None = None
+    trigger_seen_waypoint_reached: int | None = None
     #: The `perception.gaze.ScanPlan` this poll resolved (`_active_gaze`) --
     #: `FREE_SCAN_PLAN` until the first poll runs. A read, not new state:
     #: `run_once` already computes this every poll to hand it to
@@ -1282,10 +1295,13 @@ class ConsolePerceptionRunner:
             GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m),
             ownship.heading_true_deg,
         )
+        ownship_position = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
         if self.mission_phase_tracker is not None:
-            self.mission_phase_tracker.update(
-                GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
-            )
+            self.mission_phase_tracker.update(ownship_position)
+        waypoint_generation, held_waypoints = self.waypoints.snapshot()
+        self.held_waypoint_tracker.update(
+            waypoint_generation, held_waypoints, ownship_position
+        )
         if self.world_model_conn is not None and self.theatre is not None:
             if self.enrichment is None:
                 self.enrichment = EnrichmentContext(
@@ -4141,8 +4157,9 @@ def _advance_mission_briefing(
     Also rebuilds `runner.mission_phase_tracker` whenever the loaded
     reading's route/phases actually changed -- the sole source of a
     `belief.mission_phase.MissionPhaseTracker`. Rebuilt wholesale (cheap:
-    at most a few dozen points/phases) rather than diffed, and only on a
-    genuine change, not every poll."""
+    at most a few dozen points/phases), only on a genuine change;
+    `MissionPhaseTracker.rebuilt` keeps progress when the route is the same
+    (phases arriving after the route-only reading)."""
     if mission_reading_client is None:
         return
     results = mission_reading_client.drain_results()
@@ -4164,20 +4181,60 @@ def _advance_mission_briefing(
     runner.mission_reading = new_reading
     _dispatch_briefing_events(mission_reading_client, crew_console, events)
     _load_route_waypoints(runner, new_reading)
+    _rebuild_mission_phase_tracker(runner, new_reading)
+
+
+def _rebuild_mission_phase_tracker(
+    runner: ConsolePerceptionRunner, new_reading: MissionReading | None
+) -> None:
     if new_reading is not None and (
         runner.mission_phase_tracker is None
         or runner.mission_phase_tracker.data.route != new_reading.route
         or runner.mission_phase_tracker.data.phases != new_reading.phases
     ):
-        runner.mission_phase_tracker = MissionPhaseTracker(
-            data=MissionUnderstandingData(
-                phases=new_reading.phases,
-                route=new_reading.route,
-                theatre=TaggedTheatre(
-                    value=new_reading.theatre, epistemic_status="FACT", basis=()
-                ),
-            )
+        data = MissionUnderstandingData(
+            phases=new_reading.phases,
+            route=new_reading.route,
+            theatre=TaggedTheatre(
+                value=new_reading.theatre, epistemic_status="FACT", basis=()
+            ),
         )
+        runner.mission_phase_tracker = (
+            MissionPhaseTracker(data=data)
+            if runner.mission_phase_tracker is None
+            else runner.mission_phase_tracker.rebuilt(data)
+        )
+
+
+def _mission_phase_name(runner: ConsolePerceptionRunner) -> str | None:
+    """`param.mission_phase()`'s value: the tracker's phase, lower-case
+    (`"departure"`/`"return"`), or `None` before one is reached or without
+    a full reading (an air start or adopted mission has no phases)."""
+    tracker = runner.mission_phase_tracker
+    phase = tracker.current_phase() if tracker is not None else None
+    return None if phase is None else phase.name.lower()
+
+
+def _fire_route_progress_triggers(runner: ConsolePerceptionRunner) -> None:
+    """`mission-phase-change` / `waypoint-reached`: once per arriving or
+    changed value, never on a reset to `None`."""
+    assert runner.last_t_sim is not None
+    phase = _mission_phase_name(runner)
+    if value_arrived_edge(runner.trigger_seen_mission_phase, phase):
+        runner.effector_state = fire_effector_trigger(
+            runner.effector_state,
+            EffectorTrigger.MISSION_PHASE_CHANGE,
+            runner.last_t_sim,
+        )
+    runner.trigger_seen_mission_phase = phase
+    reached = runner.held_waypoint_tracker.reached()
+    if value_arrived_edge(runner.trigger_seen_waypoint_reached, reached):
+        runner.effector_state = fire_effector_trigger(
+            runner.effector_state,
+            EffectorTrigger.WAYPOINT_REACHED,
+            runner.last_t_sim,
+        )
+    runner.trigger_seen_waypoint_reached = reached
 
 
 def _maybe_switch_theatre(
@@ -7763,6 +7820,11 @@ def _run_crew_text_poll_loop(
                                 else EffectorTrigger.SEAT_COPILOT,
                                 runner.last_t_sim,
                             )
+                        # Held back, not dropped, while a mission (re)start
+                        # resolves: the first phase / WP0 then fires after
+                        # `mission-start`.
+                        if not mission_start_resolving:
+                            _fire_route_progress_triggers(runner)
                         # Apply whatever `engage`/`disengage` the previous
                         # poll's command dispatch left as a one-shot
                         # signal (`CrewConsole.attack_run_transition`'s
@@ -9734,6 +9796,8 @@ def main() -> None:
         request_effector_table=_request_effector_table,
         now_sim=lambda: crew_runner.last_t_sim,
         theatre=lambda: crew_runner.theatre,
+        mission_phase=lambda: _mission_phase_name(crew_runner),
+        waypoint_reached=lambda: crew_runner.held_waypoint_tracker.reached(),
     )
     rule_runtime = RuleRuntime(
         sandbox=rules_sandbox,

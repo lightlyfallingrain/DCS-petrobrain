@@ -348,6 +348,8 @@ end)
 | `param.ground_speed_kmh()` | ground speed in whole km/h, or `nil` before the first reading |
 | `param.hover()` | `"moving"` while a mode-1 slide or move up/down runs, `"holding"` while he keeps a spot after "hold", else `nil` |
 | `param.hover_end()` | why the last mode-1 hover goal ended without a command: `"floor"` (a move down reached its stop), `"pedal"` (the speed-up for control), `"mode"` (park, unpark or a handover), or `nil` |
+| `param.mission_phase()` | `"departure"` (reached the takeoff waypoint) or `"return"` (reached the landing waypoint after leaving the start), from the mission file's route. `nil` before the first phase, and always on an air start or adopted mission: those load the route only, without phases. Fires `mission-phase-change` on each new value. |
+| `param.waypoint_reached()` | last index reached on the waypoint list he holds (`waypoint.get`'s numbering), or `nil`. Reached = within `WAYPOINT_CAPTURE_RADIUS_M` (tuning); later points count only after leaving WP0's radius. Resets to `nil` when a Send replaces the list. Fires `waypoint-reached` on each new value. |
 
 `check_rules.py` dry-runs every trigger handler with you in each seat, for each of you flying,
 Petrovich in mode 1 and Petrovich in mode 2.
