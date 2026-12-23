@@ -14,6 +14,8 @@ Write paths (collector -> DCS or this box), each handed to
   box via `winsound`, no loopback peer. Its gate/volume provider is
   `Spu8Cache.gate_state`. With `--playback-events-url`, each line's end
   goes to audio-adapter through `PlaybackEventSender`.
+- With `--body-events-url`, cockpit events (`collector.cockpit_events`)
+  go to body-layer through a `JsonEventSender`.
 - `LookDirectionSender` -- the LOS Hook script's own inbound listener
   (`land.*`/`world.*` are only reachable from the mission-scripting state,
   not Export's).
@@ -93,6 +95,7 @@ from collector.debug_buffer import DebugBuffer
 from collector.firing_receiver import DEFAULT_HOST as FIRING_DEFAULT_HOST
 from collector.firing_receiver import DEFAULT_PORT as FIRING_DEFAULT_PORT
 from collector.firing_receiver import EmitterTracker, FiringEventsReceiver
+from collector.json_event_sender import JsonEventSender
 from collector.line_of_sight_receiver import DEFAULT_HOST as LOS_DEFAULT_HOST
 from collector.line_of_sight_receiver import DEFAULT_PORT as LOS_DEFAULT_PORT
 from collector.line_of_sight_receiver import LineOfSightReceiver
@@ -202,6 +205,14 @@ def main() -> None:
         help=(
             "audio-adapter's POST /playback/events URL; report when each "
             "spoken line ends (off when absent)"
+        ),
+    )
+    parser.add_argument(
+        "--body-events-url",
+        default=None,
+        help=(
+            "body-layer's POST /aircraft/events URL; push cockpit events such "
+            "as launch_authorized (off when absent)"
         ),
     )
     parser.add_argument(
@@ -320,6 +331,10 @@ def main() -> None:
         logger.info(
             "debug API on: /debug/trace, /debug/acks, /debug/pulse, /debug/profile"
         )
+    body_events: JsonEventSender | None = None
+    if args.body_events_url is not None:
+        body_events = JsonEventSender(args.body_events_url, "body event")
+        body_events.open()
     collector = CollectorServer(
         cache,
         world_objects_cache,
@@ -335,6 +350,7 @@ def main() -> None:
         flight_control_cache=flight_control_cache,
         flight_desired_cache=flight_desired_cache,
         debug_buffer=debug_buffer,
+        on_cockpit_event=body_events.send if body_events is not None else None,
         host=args.host,
         port=args.port,
     )
@@ -386,6 +402,8 @@ def main() -> None:
         audio_sender.close()
         if playback_events is not None:
             playback_events.close()
+        if body_events is not None:
+            body_events.close()
         unit_velocity_receiver.close()
         line_of_sight_receiver.close()
         look_direction_sender.close()

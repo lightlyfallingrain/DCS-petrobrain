@@ -271,6 +271,7 @@ from belief.ptt_hold import PttHoldGate
 from belief.sight_effector import (
     REQUIRED_POLLED_ARGS,
     GuidanceUnitState,
+    launch_authorized_fires,
     write_sight_target,
 )
 from belief.sight_effector import refresh_readback as refresh_cockpit_switch_readback
@@ -7546,6 +7547,28 @@ def _run_crew_text_poll_loop(
                             runner.guidance_unit_state,
                             readback_args,
                         )
+                        # The collector's pushed "LAUNCH PERMITTED lit for
+                        # its hold" (its arrival woke this poll). Drained on
+                        # every aircraft so none is left over for another.
+                        launch_events = (
+                            crew_console.audio_events.drain_launch_authorized()
+                            if crew_console.audio_events is not None
+                            else []
+                        )
+                        if launch_events and runner.equipped(EQUIPMENT_9K113):
+                            runner.guidance_unit_state, launch_authorized = (
+                                launch_authorized_fires(
+                                    runner.guidance_unit_state,
+                                    launch_events,
+                                    runner.last_t_sim,
+                                )
+                            )
+                            if launch_authorized:
+                                runner.effector_state = fire_effector_trigger(
+                                    runner.effector_state,
+                                    EffectorTrigger.LAUNCH_AUTHORIZED,
+                                    runner.last_t_sim,
+                                )
                         _resolve_command_reset(runner, crew_console, aircraft_client)
                         # `rules.gates`' own flight-category check reads
                         # this fresh every poll (`CrewConsole.

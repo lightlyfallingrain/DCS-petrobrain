@@ -26,11 +26,12 @@ lives in `Export.lua`, not here."""
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final
 
 from aircraft_client import AircraftLayerClient
+from audio_events_api import LaunchAuthorizedEvent
 
 #: The continuous (polled) set's own code-required args -- always unioned
 #: into `effector_registry.load_polled_config`'s result, with a warning
@@ -82,8 +83,10 @@ class GuidanceUnitState:
     whenever no lamp sample has arrived yet -- absence is never read as
     `False`, same posture every other `*_observed` field in this class
     already takes. **`launch_perm_observed` (962) has no reader**, same
-    posture as `weapon_safety_observed` above -- carried
-    for `BL-B67`, which decides whether it joins `polled.toml`."""
+    posture as `weapon_safety_observed` above; the lamp's timed interval
+    arrives as a pushed event instead (`launch_authorized_fires`).
+    `launch_authorized_lit_since` names the lit interval that last fired
+    `launch-authorized`."""
 
     guidance_unit_ready_prev_observed: bool | None = None
     observ_observed: bool | None = None
@@ -91,6 +94,7 @@ class GuidanceUnitState:
     align_observed: bool | None = None
     ready_observed: bool | None = None
     launch_perm_observed: bool | None = None
+    launch_authorized_lit_since: float | None = None
 
 
 def sight_ready(state: GuidanceUnitState) -> bool:
@@ -125,6 +129,32 @@ def write_sight_target(
         rate_elevation_deg_s,
         t_sim,
     )
+
+
+#: A pushed lamp event further than this from the poll's model time belongs
+#: to another mission. The push arrives within a poll, so this is margin.
+_LAUNCH_EVENT_MAX_SKEW_S: Final = 5.0
+
+
+def launch_authorized_fires(
+    state: GuidanceUnitState,
+    events: Sequence[LaunchAuthorizedEvent],
+    t_sim: float,
+) -> tuple[GuidanceUnitState, bool]:
+    """`True` when one of `events` (the collector's pushed "LAUNCH
+    PERMITTED lit for its hold", timed per frame by `Export.lua`) names a
+    lit interval that has not fired yet. The interval is named by its
+    `lit_since`, so a duplicated event never fires twice; an event far from
+    `t_sim` is another mission's and changes nothing."""
+    fired = False
+    for event in events:
+        if abs(event.t - t_sim) > _LAUNCH_EVENT_MAX_SKEW_S:
+            continue
+        if state.launch_authorized_lit_since == event.lit_since:
+            continue
+        state = replace(state, launch_authorized_lit_since=event.lit_since)
+        fired = True
+    return state, fired
 
 
 def _threshold_or_none(raw: float | None) -> bool | None:

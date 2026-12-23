@@ -17,6 +17,7 @@ import pytest
 from audio_events_api import (
     AudioEventInbox,
     AudioEventsApiServer,
+    LaunchAuthorizedEvent,
     PlaybackEvent,
 )
 from belief.audio_client import AudioAdapterError
@@ -430,3 +431,58 @@ def test_listener_refuses_a_transcript_without_text(
     assert _post(server.port, "/audio/events", {"type": "transcript"}) == 400
     assert not inbox.wake.is_set()
     assert inbox.drain_transcripts() == []
+
+
+# -- pushed cockpit events (plans/launch-authorized-trigger/plan.md) ----------
+
+
+def test_listener_queues_a_launch_authorized_event_and_wakes_the_loop(
+    listener: tuple[AudioEventsApiServer, AudioEventInbox],
+) -> None:
+    server, inbox = listener
+    body = {"type": "launch_authorized", "t": 51.25, "lit_since": 50.25}
+    assert _post(server.port, "/aircraft/events", body) == 200
+    assert inbox.wake.is_set()
+    assert inbox.drain_launch_authorized() == [LaunchAuthorizedEvent(51.25, 50.25)]
+    assert inbox.drain_launch_authorized() == []
+    assert inbox.drain() == []
+    assert inbox.drain_transcripts() == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        [],
+        {"type": "launch_authorized", "t": 51.0},
+        {"type": "launch_authorized", "t": 51.0, "lit_since": 50.0, "x": 1},
+        {"type": "launch_authorized", "t": "51", "lit_since": 50.0},
+        {"type": "launch_authorized", "t": True, "lit_since": 50.0},
+        {"type": "launch_authorized", "t": 51.0, "lit_since": float("nan")},
+        {"type": "launch_authorized", "t": 50.0, "lit_since": 51.0},
+        {
+            "type": "playback",
+            "correlation_id": "a",
+            "outcome": "finished",
+            "reason": "played",
+        },
+        {"type": "transcript", "transcript": "scan left"},
+    ],
+)
+def test_listener_refuses_malformed_aircraft_events(
+    listener: tuple[AudioEventsApiServer, AudioEventInbox], body: object
+) -> None:
+    server, inbox = listener
+    assert _post(server.port, "/aircraft/events", body) == 400
+    assert not inbox.wake.is_set()
+    assert inbox.drain_launch_authorized() == []
+    assert inbox.drain() == []
+    assert inbox.drain_transcripts() == []
+
+
+def test_listener_refuses_a_launch_authorized_event_on_the_audio_path(
+    listener: tuple[AudioEventsApiServer, AudioEventInbox],
+) -> None:
+    server, inbox = listener
+    body = {"type": "launch_authorized", "t": 51.0, "lit_since": 50.0}
+    assert _post(server.port, "/audio/events", body) == 400
+    assert inbox.drain_launch_authorized() == []

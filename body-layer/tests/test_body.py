@@ -31,6 +31,7 @@ from shipped_rules import install_rules
 
 import body as body_module
 from aircraft_client import AircraftLayerError
+from audio_events_api import AudioEventInbox, LaunchAuthorizedEvent
 from belief.ai_pilot_wheel import AiPilotGoalRequest, ParkedFlightState
 from belief.atgm_run import AtgmRunState
 from belief.attack_run import AttackRunState
@@ -9712,6 +9713,99 @@ def test_a_voice_take_into_m1_fires_controls_to_petrovich(tmp_path: Path) -> Non
         poll_thread.join(timeout=5.0)
     assert not poll_thread.is_alive()
     assert aircraft_client.cockpit_switch_writes == [_CONTROLS_TO_PETROVICH_WRITE]
+
+
+# -- Launch-authorized trigger: the collector's pushed lamp event, through
+# the real poll loop. `launch_authorized_fires` itself is tested in
+# `test_sight_effector.py`; this confirms `body.py` drains the inbox and
+# fires `EffectorTrigger.LAUNCH_AUTHORIZED`. ------------------------------------
+
+
+def _effector_config_with_launch_authorized_sequence() -> tuple[
+    dict[tuple[str, str, str], Any], dict[str, Any]
+]:
+    sequences, registry = _fixture_effector_config()
+    merged = dict(sequences)
+    merged[(AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.LAUNCH_AUTHORIZED.value)] = (
+        SequenceFile(
+            aircraft=AIRCRAFT,
+            petrovich_role=PETROVICH_ROLE,
+            trigger=EffectorTrigger.LAUNCH_AUTHORIZED.value,
+            rows=(
+                SwitchRow(
+                    condition=None,
+                    effector="observ",
+                    value="on",
+                    petrovich_says="",
+                    comment="",
+                ),
+            ),
+            source_path=Path("fake-launch-authorized.md"),
+            read_args=frozenset({886}),
+        )
+    )
+    return merged, registry
+
+
+_LAUNCH_AUTHORIZED_WRITE = (7, 3002, 1.0)  # observ on
+
+
+def test_a_pushed_launch_authorized_event_fires_the_trigger_once(
+    tmp_path: Path,
+) -> None:
+    aircraft_client, runner, console, stop_event, poll_thread = (
+        _start_effector_poll_loop(
+            tmp_path, _effector_config_with_launch_authorized_sequence()
+        )
+    )
+    inbox = AudioEventInbox()
+    console.audio_events = inbox
+    try:
+        assert runner.last_t_sim is not None
+        t = runner.last_t_sim
+        inbox.put_launch_authorized(LaunchAuthorizedEvent(t=t, lit_since=t - 1.0))
+        assert _wait_for(
+            lambda: _LAUNCH_AUTHORIZED_WRITE in aircraft_client.cockpit_switch_writes
+        )
+        # The same interval pushed again (a duplicate) fires nothing more.
+        inbox.put_launch_authorized(LaunchAuthorizedEvent(t=t, lit_since=t - 1.0))
+        assert _wait_for(lambda: not inbox.wake.is_set())
+        time.sleep(0.1)
+    finally:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert not poll_thread.is_alive()
+    assert aircraft_client.cockpit_switch_writes == [_LAUNCH_AUTHORIZED_WRITE]
+    assert inbox.drain_launch_authorized() == []
+
+
+def test_a_pushed_launch_authorized_event_without_the_9k113_is_drained_unfired(
+    tmp_path: Path,
+) -> None:
+    aircraft_client, runner, console, stop_event, poll_thread = (
+        _start_effector_poll_loop(
+            tmp_path,
+            _effector_config_with_launch_authorized_sequence(),
+            aircraft_type="UH-1H",
+        )
+    )
+    inbox = AudioEventInbox()
+    console.audio_events = inbox
+    try:
+        assert runner.last_t_sim is not None
+        t = runner.last_t_sim
+        inbox.put_launch_authorized(LaunchAuthorizedEvent(t=t, lit_since=t - 1.0))
+        assert _wait_for(lambda: not inbox.wake.is_set())
+        time.sleep(0.1)
+    finally:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert not poll_thread.is_alive()
+    assert runner.aircraft_config is not None
+    assert runner.aircraft_config.type_name == "UH-1H"
+    assert runner.guidance_unit_state.launch_authorized_lit_since is None
+    assert inbox.drain_launch_authorized() == []
+    assert aircraft_client.cockpit_switch_writes == []
 
 
 def test_an_unpark_into_m1_fires_controls_to_petrovich(tmp_path: Path) -> None:

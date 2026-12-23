@@ -18,8 +18,10 @@ from typing import cast
 import pytest
 
 from aircraft_client import AircraftLayerClient, AircraftLayerError
+from audio_events_api import LaunchAuthorizedEvent
 from belief.sight_effector import (
     GuidanceUnitState,
+    launch_authorized_fires,
     refresh_readback,
     sight_ready,
     write_sight_target,
@@ -132,6 +134,49 @@ def test_refresh_readback_does_not_touch_weapon_safety_or_launch_perm() -> None:
     result = refresh_readback(state, {"673": 0.0, "962": 1.0})
     assert result.weapon_safety_observed is True
     assert result.launch_perm_observed is False
+
+
+# --- launch_authorized_fires (the collector's pushed lamp event) -------------
+
+
+def _launch(t: float, lit_since: float) -> LaunchAuthorizedEvent:
+    return LaunchAuthorizedEvent(t=t, lit_since=lit_since)
+
+
+def test_launch_authorized_fires_once_per_lit_interval() -> None:
+    state, fired = launch_authorized_fires(
+        GuidanceUnitState(), [_launch(51.0, 50.0)], 51.2
+    )
+    assert fired
+    assert state.launch_authorized_lit_since == 50.0
+    # The same interval again (a duplicated push) never fires twice.
+    state, fired = launch_authorized_fires(state, [_launch(51.0, 50.0)], 52.0)
+    assert not fired
+    # A new interval fires again.
+    state, fired = launch_authorized_fires(state, [_launch(61.0, 60.0)], 61.1)
+    assert fired
+    assert state.launch_authorized_lit_since == 60.0
+
+
+def test_launch_authorized_fires_once_for_two_intervals_in_one_poll() -> None:
+    state, fired = launch_authorized_fires(
+        GuidanceUnitState(), [_launch(51.0, 50.0), _launch(53.0, 52.0)], 53.1
+    )
+    assert fired
+    assert state.launch_authorized_lit_since == 52.0
+
+
+def test_launch_authorized_ignores_another_missions_event() -> None:
+    state = GuidanceUnitState()
+    for event, t_sim in ((_launch(900.0, 899.0), 2.0), (_launch(2.0, 1.0), 900.0)):
+        new_state, fired = launch_authorized_fires(state, [event], t_sim)
+        assert not fired
+        assert new_state == state
+
+
+def test_launch_authorized_no_events_changes_nothing() -> None:
+    state = GuidanceUnitState()
+    assert launch_authorized_fires(state, [], 10.0) == (state, False)
 
 
 # --- write_sight_target (degrees on the wire, no raw) --------------------------

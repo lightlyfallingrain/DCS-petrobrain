@@ -143,6 +143,11 @@ class EffectorTrigger(Enum):
     #: BL-W19. Same site: `param.waypoint_reached()` takes a new non-`nil`
     #: index on Petrovich's held waypoint list.
     WAYPOINT_REACHED = "waypoint-reached"
+    #: Fired from `body.py` when the collector pushes that the 9K113 LAUNCH
+    #: PERMITTED lamp (arg 962) has been lit for `Export.lua`'s
+    #: `LAUNCH_AUTHORIZED_HOLD_S`, timed per frame
+    #: (`sight_effector.launch_authorized_fires`) -- once per lit interval.
+    LAUNCH_AUTHORIZED = "launch-authorized"
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,6 +345,17 @@ TRIGGER_INFO: Final[Mapping[EffectorTrigger, TriggerInfo]] = {
             "on the list Petrovich holds (read it with "
             "param.waypoint_reached()). WP0 at the start fires it too; a "
             "new list from the pilot's Send starts counting again."
+        ),
+        cardinality="every_time",
+    ),
+    EffectorTrigger.LAUNCH_AUTHORIZED: TriggerInfo(
+        description=(
+            "The 9K113 LAUNCH PERMITTED lamp has been lit for 1 s without a "
+            "single dark frame -- once per lit interval; it fires again only "
+            "after the lamp goes dark and then stays lit for 1 s again. Timed "
+            "every frame by Export.lua and pushed by the collector, so it "
+            "needs the current Export.lua and the collector's "
+            "--body-events-url. Only on an aircraft with the 9K113."
         ),
         cardinality="every_time",
     ),
