@@ -26,6 +26,8 @@
   "id": "cancel_task",
   "patterns": [
    "cancel task",
+   "cancel all",
+   "cancel everything",
    "cancel"
   ],
   "category": "always"
@@ -528,6 +530,14 @@
   "id": "set_identification",
   "patterns": [
    "set <filters:identification_filters>"
+  ],
+  "category": "always"
+ },
+ {
+  "id": "set_mark_bearing",
+  "patterns": [
+   "set mark <anchor:heading|bearing> <bearing_deg:heading> distance <distance:distance>",
+   "set mark <anchor:heading|bearing> <bearing_deg:heading> <distance:distance>"
   ],
   "category": "always"
  },

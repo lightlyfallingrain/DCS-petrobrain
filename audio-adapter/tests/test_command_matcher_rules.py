@@ -8,7 +8,7 @@ the widened verb-anchor set."""
 from __future__ import annotations
 
 import pytest
-from shipped_rules import DIRECTIONS
+from shipped_rules import DIRECTIONS, SHIPPED
 
 import command_matcher
 from command_matcher import match_transcript
@@ -456,3 +456,31 @@ def test_niner_fills_a_snail_digit() -> None:
     result = match_transcript("set mark snail bravo victor two niner", rules=(rule,))
     assert result.token == "set_mark_snail"
     assert result.slots == {"letter1": "B", "letter2": "V", "digits": "2-9"}
+
+
+@pytest.mark.parametrize(
+    ("transcript", "slots"),
+    [
+        # `[[BL-B167]]`'s sortie transcript, verbatim.
+        (
+            "set mark bearing zero zero zero two kilometers.",
+            {"anchor": "bearing", "bearing_deg": 0, "distance": 2000},
+        ),
+        (
+            "Set mark, bearing 045, distance 1 5 km.",
+            {"anchor": "bearing", "bearing_deg": 45, "distance": 15000},
+        ),
+    ],
+)
+def test_set_mark_bearing_from_ownship(
+    transcript: str, slots: dict[str, object]
+) -> None:
+    result = match_transcript(transcript, rules=SHIPPED)
+    assert result.token == "set_mark_bearing"
+    assert result.slots == slots
+
+
+@pytest.mark.parametrize("transcript", ["cancel all.", "Cancel everything."])
+def test_cancel_all_is_cancel_task(transcript: str) -> None:
+    """`[[BL-B29]]`: "cancel all." answered "say again"."""
+    assert match_transcript(transcript, rules=SHIPPED).token == "cancel_task"
