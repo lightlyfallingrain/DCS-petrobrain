@@ -278,7 +278,8 @@ class CommandSender:
         `send_cockpit_switch`'s own docstring: `api.server`'s `POST
         /command/ai_pilot_goal` handler validates shape before this
         method is ever called, and `Export.lua`'s own dispatch
-        (`handle_ai_pilot_goal_command`) validates a third time.
+        (`handle_ai_pilot_goal_command`) checks the same vocabularies and
+        bounds again (`AC-B14`).
 
         `cbtm_action`/`cbtm_seq` are sibling one-shot fields on this same
         message, the same "a pending one-shot trigger travels with the

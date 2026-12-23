@@ -636,6 +636,48 @@ local function ai_pilot_goal_heading_direction(held_deg, target_deg)
     return AI_WHEEL_LEFT
 end
 
+-- The goal message's wire bounds and closed vocabularies, equal to
+-- `api/server.py`'s `_AI_PILOT_GOAL_*` (`tests/test_export_lua_constants_parity.py`).
+-- A message failing any is dropped whole, as `handle_sight_target_command` does.
+local AI_PILOT_GOAL_HEADING_MIN_DEG = 0.0
+local AI_PILOT_GOAL_HEADING_MAX_DEG = 360.0
+local AI_PILOT_GOAL_ALTITUDE_MIN_M = -500.0
+local AI_PILOT_GOAL_ALTITUDE_MAX_M = 20000.0
+local AI_PILOT_GOAL_SPEED_MIN_KMH = 0.0
+local AI_PILOT_GOAL_SPEED_MAX_KMH = 2000000.0
+local AI_PILOT_GOAL_VALID_PARAMS = { heading = true, altitude = true, speed = true }
+local AI_PILOT_GOAL_VALID_ALTITUDE_REFS = { radar = true, barometric = true }
+local AI_PILOT_GOAL_VALID_HVRT_DIRECTIONS = { left = true, right = true, forward = true, back = true }
+local AI_PILOT_GOAL_VALID_HVRT_STEPS = { up = true, down = true }
+local AI_PILOT_GOAL_VALID_CBTM_ACTIONS = { align = true, align_for_launch = true, break_left = true, break_right = true, break_away = true }
+
+-- nil (absent) passes; a present value must be in `set`.
+local function ai_pilot_goal_in_set(value, set)
+    return value == nil or set[value] == true
+end
+
+-- nil (absent) passes; a present value must lie in [lo, hi].
+local function ai_pilot_goal_in_range(value, lo, hi)
+    return value == nil or (value >= lo and value <= hi)
+end
+
+-- Every field of one goal message inside its vocabulary/bound. Numbers
+-- arrive already finite (`extract_json_number_field` turns non-finite
+-- into nil).
+local function ai_pilot_goal_fields_valid(f)
+    return ai_pilot_goal_in_set(f.param, AI_PILOT_GOAL_VALID_PARAMS)
+        and ai_pilot_goal_in_set(f.altitude_target_ref, AI_PILOT_GOAL_VALID_ALTITUDE_REFS)
+        and ai_pilot_goal_in_set(f.hvrt_direction, AI_PILOT_GOAL_VALID_HVRT_DIRECTIONS)
+        and ai_pilot_goal_in_set(f.hvrt_step, AI_PILOT_GOAL_VALID_HVRT_STEPS)
+        and ai_pilot_goal_in_set(f.cbtm_action, AI_PILOT_GOAL_VALID_CBTM_ACTIONS)
+        and ai_pilot_goal_in_range(f.heading_target_deg,
+            AI_PILOT_GOAL_HEADING_MIN_DEG, AI_PILOT_GOAL_HEADING_MAX_DEG)
+        and ai_pilot_goal_in_range(f.altitude_target_m,
+            AI_PILOT_GOAL_ALTITUDE_MIN_M, AI_PILOT_GOAL_ALTITUDE_MAX_M)
+        and ai_pilot_goal_in_range(f.speed_target_kmh,
+            AI_PILOT_GOAL_SPEED_MIN_KMH, AI_PILOT_GOAL_SPEED_MAX_KMH)
+end
+
 -- `"radar"`/`"barometric"` -> the overlay's own single-letter reference
 -- code, or `nil` for an unrecognised/absent value.
 local function ai_pilot_goal_ref_letter(ref)
@@ -1754,6 +1796,27 @@ local function handle_ai_pilot_goal_command(data, t)
     -- `ai_pilot_goal.goal_seq` below, before it is overwritten, so a
     -- re-delivered or otherwise-unchanged message never taps twice.
     local hvrt_step = extract_json_string_field(data, "hvrt_step")
+    local cbtm_action = extract_json_string_field(data, "cbtm_action")
+    if not ai_pilot_goal_fields_valid({
+        param = param,
+        altitude_target_ref = altitude_target_ref,
+        hvrt_direction = hvrt_direction,
+        hvrt_step = hvrt_step,
+        cbtm_action = cbtm_action,
+        heading_target_deg = heading_target_deg,
+        altitude_target_m = altitude_target_m,
+        speed_target_kmh = speed_target_kmh,
+    }) then
+        debug_log("ignoring out-of-range ai_pilot_goal command: param=" .. tostring(param)
+            .. " altitude_target_ref=" .. tostring(altitude_target_ref)
+            .. " hvrt_direction=" .. tostring(hvrt_direction)
+            .. " hvrt_step=" .. tostring(hvrt_step)
+            .. " cbtm_action=" .. tostring(cbtm_action)
+            .. " heading_target_deg=" .. tostring(heading_target_deg)
+            .. " altitude_target_m=" .. tostring(altitude_target_m)
+            .. " speed_target_kmh=" .. tostring(speed_target_kmh))
+        return
+    end
     if hvrt_step ~= nil and goal_seq ~= ai_pilot_goal.goal_seq then
         local step_cmd = nil
         if hvrt_step == "up" then
@@ -1806,7 +1869,6 @@ local function handle_ai_pilot_goal_command(data, t)
     -- previous one left open (a break always wins, and there is no other
     -- caller that could leave a stale press open across two distinct
     -- `cbtm_seq` values in correct operation).
-    local cbtm_action = extract_json_string_field(data, "cbtm_action")
     local cbtm_seq = extract_json_number_field(data, "cbtm_seq")
     if cbtm_action ~= nil and cbtm_seq ~= nil and cbtm_seq ~= ai_pilot_cbtm.seq then
         if ai_wheel_cbtm_pending_release_t ~= nil then
