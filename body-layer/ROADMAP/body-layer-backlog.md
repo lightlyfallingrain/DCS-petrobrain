@@ -69,6 +69,7 @@
 - [[BL-B177]] — Rules can wait without blocking, and a new command ends the old one
 - [[BL-B178]] — A rule can clear one desired value, and Petrovich flies by the ones still set
 - [[BL-B158]] — "Say again": know which message the pilot heard in full
+- [[BL-B181]] — Eyes cue the 9K113: re-find the target by eye, point the sight at the current angles
 
 ## Deferred
 
