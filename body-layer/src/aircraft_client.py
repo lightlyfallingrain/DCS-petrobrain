@@ -656,6 +656,13 @@ class AircraftLayerClient:
             {"seq": seq, "points": [list(point) for point in points]},
         )
 
+    def post_wingman_goal(self, message: dict[str, object]) -> None:
+        """`POST /command/wingman` -> one WB-3 wingbrain goal
+        (`aircraft-layer/src/schema/wingman_command.py`) to the mission-start
+        Hook. Raises `AircraftLayerError` on any failure; the wingbrain
+        resends next tick."""
+        self._post_json("/command/wingman", message)
+
     def get_petrovich_wheel_latest(self) -> dict[str, Any] | None:
         """`GET /petrovich_wheel/latest` -> the most recent
         `list_indication(10)` (Petrovich's AI-Wheel state) sample as a dict

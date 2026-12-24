@@ -287,6 +287,24 @@ Rules cannot catch the failure themselves.
 | `point.scan_from_here(x, z, alt_m, half_width_m)` | one ground point; `half_width_m` as above | `point.scan_line` from ownship's own ground point, re-read every poll: the corridor still ahead to the point |
 | `point.sight(x, z, alt_m, radius_m, label)` | the same four ints; `label` optional string (default `"point"`) | the 9K113 on the same box: a bounded sight look, two sweeps then "<label>, clear." — the same mechanism as "look two o'clock". `unable("PILOT_SEAT")` from the pilot seat, `unable("ATTACK_RUN_ENGAGED")` during an attack run, `unable("GUIDANCE_NOT_READY")` unless OBSERV is already on (no "need observ, confirm?" here). Only the part of the box inside the sight's ±60° field of regard is swept. Call it *after* `point.scan` when using both (see above) |
 
+### Wingman actions
+
+`wingman.*` flies the AI wingmen of the player's flight (WB-3, `plans/wb-3-flight-control/plan.md`).
+Each call is queued and returns at once; the wingman acts within about a second. `wingman` is the
+flight number (2 for "two"); left out (`nil`), every AI wingman. Every other parameter may be `nil`
+too: a left-out value keeps the wingman's current fly goal, else its present heading, speed or
+altitude. `altitude_m` and `ref` (`"agl"` or `"msl"`) come together or not at all — one without the
+other is a rule error. A command lasts until the next one or `wingman.rejoin`. Values outside what
+the wingman's aircraft can fly are clamped by the aircraft layer. `unable("NO_WINGMAN")` with no AI
+wingman flying, `unable("NO_SUCH_WINGMAN")` for a number that is not one.
+
+| call | params | effect |
+|---|---|---|
+| `wingman.fly(heading_deg, speed_kmh, altitude_m, ref, wingman)` | ints: `heading_deg` 0..359 (true), `speed_kmh` 0..2000, `altitude_m` 0..20000; `ref` string; `wingman` 1..16 | leaves formation and flies that heading, speed and altitude |
+| `wingman.fly_to(x, z, then, speed_kmh, altitude_m, ref, wingman)` | `x`/`z` DCS metres ±2,000,000; `then` `"hold"` or `"rejoin"` (default); the rest as `fly` | flies to the point, then holds there or rejoins the formation |
+| `wingman.hold(x, z, wingman)` | `x`/`z` as `fly_to`, both or neither | holds at the point, or where it is: a helicopter hovers, an aircraft circles |
+| `wingman.rejoin(wingman)` | `wingman` 1..16 | back to formation |
+
 ### Coordinates
 
 A coordinate is built from any of four systems, and always held as DCS `x`/`z` (converted once,

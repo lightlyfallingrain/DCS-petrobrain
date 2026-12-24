@@ -7075,6 +7075,7 @@ def _run_crew_text_poll_loop(
     expected_area_log_base: Path | None = None,
     rule_runtime: RuleRuntime | None = None,
     mission_reading_client: MissionInterpreterClient | None = None,
+    wingbrain_manager: WingbrainManager | None = None,
 ) -> None:
     """The crew session's background poll thread: opens `world_model_conn`
     and builds `runner.sources` here, on this thread (`sqlite3.Connection`s
@@ -7234,7 +7235,8 @@ def _run_crew_text_poll_loop(
     #: random id, since nothing here needs unguessability, only
     #: uniqueness within this process's lifetime.
     _next_atgm_request_id = itertools.count()
-    wingbrain_manager = WingbrainManager(aircraft_client)
+    if wingbrain_manager is None:
+        wingbrain_manager = WingbrainManager(aircraft_client)
     try:
         if theatre is not None and world_model_db is not None:
             world_model_conn = open_world_model(world_model_db)
@@ -8832,7 +8834,7 @@ def _run_crew_text_poll_loop(
                 ),
             )
     finally:
-        wingbrain_manager.stop_all("body-layer stopping")
+        wingbrain_manager.shutdown()
         _log_live_los_coverage_summary(runner.sources)
         if trace_writer is not None:
             trace_writer.close()
@@ -9578,9 +9580,10 @@ def main() -> None:
         "--debug-api",
         action="store_true",
         help=(
-            "testing aid: serve GET /debug/state and GET /debug/said on "
-            f"127.0.0.1:{DEBUG_API_DEFAULT_PORT} -- debug_api.py. Commands go "
-            "in through audio-adapter's --debug-api (POST /debug/say). "
+            "testing aid: serve GET /debug/state, GET /debug/said and POST "
+            f"/debug/wingman on 127.0.0.1:{DEBUG_API_DEFAULT_PORT} -- "
+            "debug_api.py. Petrovich's commands go in through "
+            "audio-adapter's --debug-api (POST /debug/say). "
             "Defaults off, a true no-op when absent."
         ),
     )
@@ -10007,6 +10010,11 @@ def main() -> None:
         crew_console.queue_effector_table(table)
         return None
 
+    # WB-2/WB-3: polled on the poll thread; rule actions and the debug API
+    # only queue commands into it.
+    wingbrain_manager = WingbrainManager(
+        aircraft_client, theatre=lambda: crew_runner.theatre
+    )
     rules_sandbox = RuleSandbox()
     rules_ctx = ActionContext(
         console=crew_console,
@@ -10017,6 +10025,7 @@ def main() -> None:
         theatre=lambda: crew_runner.theatre,
         mission_phase=lambda: _mission_phase_name(crew_runner),
         waypoint_reached=lambda: crew_runner.held_waypoint_tracker.reached(),
+        wingman_command=wingbrain_manager.submit,
     )
     rule_runtime = RuleRuntime(
         sandbox=rules_sandbox,
@@ -10092,6 +10101,7 @@ def main() -> None:
             expected_area_log_base,
             rule_runtime,
             mission_reading_client,
+            wingbrain_manager,
         ),
         daemon=True,
     )
@@ -10119,9 +10129,12 @@ def main() -> None:
                 "refused": crew_console.refused,
                 "commands_ready": crew.commands_ready,
                 "flight_authority": crew_console.flight_authority_state,
+                "wingmen": list(wingbrain_manager.view),
             }
 
-        DebugStateServer(_debug_state, said_log).open()
+        DebugStateServer(
+            _debug_state, said_log, wingman=wingbrain_manager.submit
+        ).open()
     print(CREW_TEXT_HELP_TEXT, file=sys.stdout)
     try:
         _run_crew_text_repl(crew_runner, crew_console)

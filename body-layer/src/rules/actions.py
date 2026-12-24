@@ -192,6 +192,10 @@ class ActionContext:
     #: `body.py`'s runner. `None` (a bare context) reads `nil`.
     mission_phase: Callable[[], str | None] | None = None
     waypoint_reached: Callable[[], int | None] | None = None
+    #: `wingman.*`'s hand-off (WB-3): `WingbrainManager.submit`, which
+    #: checks the command and queues it for the poll thread. `None` (a bare
+    #: context) answers `"NOT_READY"`.
+    wingman_command: Callable[[dict[str, object]], dict[str, object]] | None = None
 
 
 @dataclass(frozen=True)
@@ -1635,8 +1639,64 @@ PARAMS: dict[str, Callable[[ActionContext], str | int | bool | None]] = {
     "waypoint_reached": _param_waypoint_reached,
 }
 
+
 #: namespace name -> the actions it exposes. `engine.py` builds one Lua
 #: table per entry and makes it a global visible to every rule file.
+def _wingman_action(kind: str, *params: ActionParam) -> Action:
+    """One `wingman.*` action (WB-3, `plans/wb-3-flight-control/plan.md`):
+    the named arguments Lua gave (left-out ones dropped) become one
+    command, checked and queued by `WingbrainManager.submit`. A field
+    combination that does not fit (an altitude without its reference) is
+    a bug in the rule ("Action file error."), like a wrong type."""
+
+    def invoke(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+        if ctx.wingman_command is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        data: dict[str, object] = {"kind": kind}
+        for name, value in args.items():
+            if value is not None:
+                data["number" if name == "wingman" else name] = value
+        return ctx.wingman_command(data)
+
+    return Action(name=kind, params=params, invoke=invoke)
+
+
+def _optional_int(name: str, lo: int, hi: int) -> ActionParam:
+    return ActionParam(name=name, lo=lo, hi=hi, optional=True)
+
+
+_WINGMAN = _optional_int("wingman", 1, 16)
+_SPEED = _optional_int("speed_kmh", 0, 2000)
+_ALTITUDE = _optional_int("altitude_m", 0, 20_000)
+_REF = ActionParam(name="ref", kind="str", optional=True)
+
+#: WB-3 wingman flight control. Every parameter is optional so a rule
+#: passes only what it wants changed (`nil` for a gap); `wingman` is the
+#: flight number, left out for every wingman.
+WINGMAN_ACTIONS: tuple[Action, ...] = (
+    _wingman_action(
+        "fly", _optional_int("heading_deg", 0, 359), _SPEED, _ALTITUDE, _REF, _WINGMAN
+    ),
+    _wingman_action(
+        "fly_to",
+        ActionParam(name="x", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+        ActionParam(name="z", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+        ActionParam(name="then", kind="str", optional=True),
+        _SPEED,
+        _ALTITUDE,
+        _REF,
+        _WINGMAN,
+    ),
+    _wingman_action(
+        "hold",
+        _optional_int("x", -_COORD_LIMIT_M, _COORD_LIMIT_M),
+        _optional_int("z", -_COORD_LIMIT_M, _COORD_LIMIT_M),
+        _WINGMAN,
+    ),
+    _wingman_action("rejoin", _WINGMAN),
+)
+
+
 ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
     "flight": FLIGHT_ACTIONS,
     "effector": EFFECTOR_ACTIONS,
@@ -1697,4 +1757,5 @@ ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
     "point": (*POINT_ACTIONS, _POINT_LOOK),
     "target": _TARGET_ACTIONS,
     "task": _TASK_ACTIONS,
+    "wingman": WINGMAN_ACTIONS,
 }

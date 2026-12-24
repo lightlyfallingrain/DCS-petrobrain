@@ -7,17 +7,31 @@ and holds no reference to Petrovich's state or another wingbrain's.
 The wingman's state is DCS ground truth about the unit this wingbrain flies,
 not anything Petrovich perceives: it comes from the world-objects feed
 (position, altitude, heading) joined by `unit_name` with the unit-velocity
-feed (velocity, life), the join `perception.naked_eye_source` already uses."""
+feed (velocity, life), the join `perception.naked_eye_source` already uses.
+
+WB-3 (`plans/wb-3-flight-control/plan.md`): a wingbrain holds one `Goal`
+(`wingbrain.commands`) and resends it every tick with its `goal_id`, so a
+lost message costs a tick; the aircraft layer applies each `goal_id` once.
+`rejoin` is sent `REJOIN_SENDS` times, then the wingbrain goes quiet. A
+fly-to switches to hold-at-point or rejoin once the wingman is within
+`ARRIVAL_RADIUS_M` of the point."""
 
 from __future__ import annotations
 
+import itertools
+import logging
 import math
+import time
 from dataclasses import dataclass
 from typing import Any, Final
 
 import tuning
+from dcs_coords import wgs84_to_dcs
 from perception.motion import Vec3
 from perception.naked_eye_source import _resolve_velocity_by_object_id
+from wingbrain.commands import CannotFill, Goal, WingmanCommand, resolve
+
+logger = logging.getLogger(__name__)
 
 #: How long a wingman may be missing from a fresh unit-velocity feed (the
 #: feed lists only units that exist), or report no life, before its
@@ -30,6 +44,25 @@ WINGMAN_GONE_AFTER_S: Final[float] = tuning.real(
     hi=60.0,
     status="judgement",
 )
+
+#: How close a fly-to wingman must come to its point to count as there.
+#: The wingbrain checks once a tick: a helicopter covers under 100 m a tick,
+#: well inside it.
+ARRIVAL_RADIUS_M: Final[float] = tuning.real(
+    "wingbrain.wingbrain.ARRIVAL_RADIUS_M",
+    300.0,
+    lo=50.0,
+    hi=2000.0,
+    status="judgement",
+)
+
+#: How many ticks `rejoin` is sent: enough to survive a lost message. Other
+#: goals are sent every tick while held.
+REJOIN_SENDS: Final = 3
+
+#: Goal ids are unique across body-layer restarts within one mission: the
+#: aircraft layer drops a repeat of the id it last applied.
+_GOAL_IDS = itertools.count(int(time.time()) % 1_000_000 * 1000)
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,30 +79,89 @@ class WingmanState:
     velocity: Vec3 | None
     speed_mps: float | None
     life: float | None
+    #: DCS `x`/`z` and the direction of true north in that grid, from the
+    #: loaded theatre; `None` without one.
+    x_m: float | None = None
+    z_m: float | None = None
+    grid_north_rad: float | None = None
 
 
 class Wingbrain:
-    """One AI wingman's brain. WB-2 gives it identity, state and a tick
-    clock; later stages add flying (`WB-3`) and belief (`WB-5`)."""
+    """One AI wingman's brain: identity, state, tick clock (WB-2) and the
+    goal it flies (WB-3). Belief comes with WB-5."""
 
-    def __init__(self, unit_name: str, unit_type: str, *, next_tick_at: float) -> None:
+    def __init__(
+        self, unit_name: str, unit_type: str, *, number: int, next_tick_at: float
+    ) -> None:
         self.unit_name = unit_name
         self.unit_type = unit_type
+        self.number = number
         self.next_tick_at = next_tick_at
         self.state: WingmanState | None = None
         self.gone = False
+        self.goal: Goal | None = None
+        self.goal_id: int | None = None
+        self._sends_left: int | None = None
         self._seen = False
         self._missing_since: float | None = None
+
+    def command(self, command: WingmanCommand) -> bool:
+        """Adopt the goal `command` asks for. False (and the current goal
+        kept) when a left-out value has nothing to fill it from."""
+        try:
+            goal = resolve(command, self.goal, self.state)
+        except CannotFill as exc:
+            logger.warning(
+                "wingman %d (%s): %s dropped: %s",
+                self.number,
+                self.unit_name,
+                command.kind,
+                exc,
+            )
+            return False
+        self._adopt(goal)
+        return True
+
+    def outgoing(self, sequence: int) -> dict[str, object] | None:
+        """The goal message to send now (`POST /command/wingman`), or
+        `None` when there is nothing to send."""
+        goal = self.goal
+        if goal is None or self.goal_id is None or self._sends_left == 0:
+            return None
+        if self._sends_left is not None:
+            self._sends_left -= 1
+        message: dict[str, object] = {
+            "sequence": sequence,
+            "number": self.number,
+            "goal_id": self.goal_id,
+            "kind": goal.kind,
+        }
+        if goal.kind == "fly":
+            assert goal.heading_deg is not None
+            grid_north = self.state.grid_north_rad if self.state is not None else None
+            message["heading_deg"] = (
+                round(goal.heading_deg + math.degrees(grid_north or 0.0)) % 360
+            )
+        if goal.kind in ("fly", "fly_to"):
+            message.update(
+                speed_kmh=goal.speed_kmh, altitude_m=goal.altitude_m, ref=goal.ref
+            )
+        if goal.x is not None and goal.z is not None:
+            message.update(x=goal.x, z=goal.z)
+        return message
 
     def tick(
         self,
         world_objects: dict[str, Any] | None,
         unit_velocity: dict[str, Any] | None,
         now: float,
+        theatre: str | None = None,
     ) -> None:
-        """Update the wingman's state from this poll's snapshots and decide
-        whether it is gone. `now` is `time.monotonic()`."""
-        self._update_state(world_objects, unit_velocity)
+        """Update the wingman's state from this poll's snapshots, decide
+        whether it is gone, and switch a fly-to at its point. `now` is
+        `time.monotonic()`."""
+        self._update_state(world_objects, unit_velocity, theatre)
+        self._check_arrival()
         if self._absent(unit_velocity):
             if self._missing_since is None:
                 self._missing_since = now
@@ -78,8 +170,37 @@ class Wingbrain:
         else:
             self._missing_since = None
 
+    def _adopt(self, goal: Goal) -> None:
+        self.goal = goal
+        self.goal_id = next(_GOAL_IDS)
+        self._sends_left = REJOIN_SENDS if goal.kind == "rejoin" else None
+        logger.info(
+            "wingman %d (%s) goal %d: %s",
+            self.number,
+            self.unit_name,
+            self.goal_id,
+            goal.describe(),
+        )
+
+    def _check_arrival(self) -> None:
+        goal, state = self.goal, self.state
+        if goal is None or goal.kind != "fly_to" or state is None:
+            return
+        if state.x_m is None or state.z_m is None:
+            return
+        assert goal.x is not None and goal.z is not None
+        if math.hypot(goal.x - state.x_m, goal.z - state.z_m) > ARRIVAL_RADIUS_M:
+            return
+        if goal.then == "hold":
+            self._adopt(Goal(kind="hold", x=goal.x, z=goal.z))
+        else:
+            self._adopt(Goal(kind="rejoin"))
+
     def _update_state(
-        self, world_objects: dict[str, Any] | None, unit_velocity: dict[str, Any] | None
+        self,
+        world_objects: dict[str, Any] | None,
+        unit_velocity: dict[str, Any] | None,
+        theatre: str | None = None,
     ) -> None:
         if world_objects is None:
             return
@@ -101,6 +222,7 @@ class Wingbrain:
         )
         sample = velocity_by_id.get(obj.get("object_id"))
         velocity = _vec3(sample)
+        x_m, z_m, grid_north = _grid_frame(theatre, lat, lon)
         self.state = WingmanState(
             dcs_model_time_s=t_sim,
             lat_deg=lat,
@@ -114,6 +236,9 @@ class Wingbrain:
                 else None
             ),
             life=_number(sample.get("life")) if sample is not None else None,
+            x_m=x_m,
+            z_m=z_m,
+            grid_north_rad=grid_north,
         )
 
     def _absent(self, unit_velocity: dict[str, Any] | None) -> bool:
@@ -132,6 +257,22 @@ class Wingbrain:
         self._seen = True
         life = _number(sample.get("life"))
         return life is not None and life <= 0.0
+
+
+def _grid_frame(
+    theatre: str | None, lat: float, lon: float
+) -> tuple[float | None, float | None, float | None]:
+    """DCS `x`/`z` at `lat`/`lon` and the angle of true north from grid
+    north (clockwise, radians), on `theatre`'s projection. The hook steers
+    in the grid, commands give true headings."""
+    if theatre is None:
+        return None, None, None
+    try:
+        x, z = wgs84_to_dcs(theatre, lat, lon)
+        xn, zn = wgs84_to_dcs(theatre, lat + 0.01, lon)
+    except ValueError:
+        return None, None, None
+    return x, z, math.atan2(zn - z, xn - x)
 
 
 def _number(value: Any) -> float | None:

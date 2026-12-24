@@ -13,16 +13,26 @@ A wingman found gone is not restarted within the same mission.
 
 The manager fetches the world-objects and unit-velocity feeds only while a
 wingbrain exists, once per poll, and hands every wingbrain the same
-read-only snapshots."""
+read-only snapshots.
+
+WB-3 (`plans/wb-3-flight-control/plan.md`): rule actions and the debug API
+call `submit` from their own threads; it checks the command and only
+enqueues it. `poll` drains the queue on the poll thread, hands each command
+to its wingbrain (by flight number, or every one), and posts each
+wingbrain's goal to the aircraft layer. Other threads read `view`, a tuple
+the poll replaces whole. `shutdown` sends every commanded wingman back to
+formation before body-layer stops."""
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+import queue
+from collections.abc import Callable, Mapping
 from typing import Any, Final, Protocol
 
 import tuning
 from aircraft_client import AircraftLayerError
+from wingbrain.commands import WingmanCommand, parse_command
 from wingbrain.wingbrain import Wingbrain
 
 logger = logging.getLogger(__name__)
@@ -59,20 +69,51 @@ class FlightFeeds(Protocol):
 
     def get_unit_velocity_latest(self) -> dict[str, Any] | None: ...
 
+    def post_wingman_goal(self, message: dict[str, object]) -> None: ...
+
 
 class WingbrainManager:
-    """Owns the running wingbrains. Polled from one thread only."""
+    """Owns the running wingbrains. `poll`, `stop_all` and `shutdown` run on
+    one thread; `submit` and `view` are safe from any."""
 
-    def __init__(self, feeds: FlightFeeds) -> None:
+    def __init__(
+        self,
+        feeds: FlightFeeds,
+        theatre: Callable[[], str | None] = lambda: None,
+    ) -> None:
         self._feeds = feeds
+        self._theatre = theatre
         self._wingbrains: dict[str, Wingbrain] = {}
         self._finished: set[str] = set()
         self._finished_sequence: int | None = None
         self._link_down_since: float | None = None
+        self._sequence: int | None = None
+        self._commands: queue.SimpleQueue[WingmanCommand] = queue.SimpleQueue()
+        self._view: tuple[dict[str, object], ...] = ()
+        self._warned_goal: dict[str, int] = {}
 
     @property
     def wingbrains(self) -> tuple[Wingbrain, ...]:
         return tuple(self._wingbrains.values())
+
+    @property
+    def view(self) -> tuple[dict[str, object], ...]:
+        """The running wingbrains as of the last poll: flight number, unit,
+        type and goal."""
+        return self._view
+
+    def submit(self, data: Mapping[str, object]) -> dict[str, object]:
+        """Queue one command. `{"ok": True}`, or `{"ok": False, "reason":
+        "NO_WINGMAN" | "NO_SUCH_WINGMAN"}`; raises `WingmanCommandError` for
+        a malformed one."""
+        command = parse_command(data)
+        numbers = {entry["number"] for entry in self._view}
+        if not numbers:
+            return {"ok": False, "reason": "NO_WINGMAN"}
+        if command.number is not None and command.number not in numbers:
+            return {"ok": False, "reason": "NO_SUCH_WINGMAN"}
+        self._commands.put(command)
+        return {"ok": True}
 
     def poll(self, mission_sequence: int | None, now: float) -> None:
         """One crew poll. `mission_sequence` is body-layer's current
@@ -91,51 +132,107 @@ class WingbrainManager:
         if mission_sequence != self._finished_sequence:
             self._finished.clear()
             self._finished_sequence = mission_sequence
+        self._sequence = mission_sequence
         wanted, reason = _wanted_members(roster, mission_sequence)
         wanted = {
-            name: unit_type
-            for name, unit_type in wanted.items()
+            name: member
+            for name, member in wanted.items()
             if name not in self._finished
         }
         for name in [n for n in self._wingbrains if n not in wanted]:
             self._stop(name, reason)
-        for index, (name, unit_type) in enumerate(wanted.items()):
+        for index, (name, (unit_type, number)) in enumerate(wanted.items()):
             if name not in self._wingbrains:
                 offset = WINGBRAIN_TICK_S * index / max(len(wanted), 1)
                 self._wingbrains[name] = Wingbrain(
-                    name, unit_type, next_tick_at=now + offset
+                    name, unit_type, number=number, next_tick_at=now + offset
                 )
-                logger.info("wingbrain started: %s (%s)", name, unit_type)
+                logger.info("wingbrain started: %s (%s, #%d)", name, unit_type, number)
 
-        if not self._wingbrains:
-            return
+        self._drain_commands()
+        if self._wingbrains:
+            self._tick(now)
+        self._publish()
+
+    def stop_all(self, reason: str) -> None:
+        for name in list(self._wingbrains):
+            self._stop(name, reason)
+        self._publish()
+
+    def shutdown(self) -> None:
+        """Send every wingman flying a goal back to formation, once, then
+        stop all wingbrains."""
+        for brain in self._wingbrains.values():
+            if brain.goal is not None and brain.goal.kind != "rejoin":
+                brain.command(WingmanCommand(kind="rejoin"))
+                self._send(brain)
+        self.stop_all("body-layer stopping")
+
+    def _drain_commands(self) -> None:
+        while True:
+            try:
+                command = self._commands.get_nowait()
+            except queue.Empty:
+                return
+            for brain in self._wingbrains.values():
+                if command.number in (None, brain.number) and brain.command(command):
+                    self._send(brain)
+
+    def _tick(self, now: float) -> None:
         world_objects = _degradable(self._feeds.get_world_objects_latest)
         unit_velocity = _degradable(self._feeds.get_unit_velocity_latest)
+        theatre = self._theatre()
         for name, brain in list(self._wingbrains.items()):
             if now < brain.next_tick_at:
                 continue
             brain.next_tick_at += WINGBRAIN_TICK_S
             if brain.next_tick_at <= now:
                 brain.next_tick_at = now + WINGBRAIN_TICK_S
-            brain.tick(world_objects, unit_velocity, now)
+            brain.tick(world_objects, unit_velocity, now, theatre)
             if brain.gone:
                 self._finished.add(name)
                 self._stop(name, "wingman gone")
+                continue
+            self._send(brain)
 
-    def stop_all(self, reason: str) -> None:
-        for name in list(self._wingbrains):
-            self._stop(name, reason)
+    def _send(self, brain: Wingbrain) -> None:
+        if self._sequence is None:
+            return
+        message = brain.outgoing(self._sequence)
+        if message is None:
+            return
+        try:
+            self._feeds.post_wingman_goal(message)
+        except AircraftLayerError as exc:
+            # One warning per goal; the next tick resends anyway.
+            if self._warned_goal.get(brain.unit_name) != brain.goal_id:
+                self._warned_goal[brain.unit_name] = brain.goal_id or 0
+                logger.warning(
+                    "wingman %d goal %s not sent: %s", brain.number, brain.goal_id, exc
+                )
+
+    def _publish(self) -> None:
+        self._view = tuple(
+            {
+                "number": brain.number,
+                "unit_name": brain.unit_name,
+                "unit_type": brain.unit_type,
+                "goal": brain.goal.describe() if brain.goal is not None else None,
+            }
+            for brain in self._wingbrains.values()
+        )
 
     def _stop(self, name: str, reason: str) -> None:
         brain = self._wingbrains.pop(name)
+        self._warned_goal.pop(name, None)
         logger.info("wingbrain stopped: %s (%s)", brain.unit_name, reason)
 
 
 def _wanted_members(
     roster: dict[str, Any] | None, mission_sequence: int | None
-) -> tuple[dict[str, str], str]:
-    """AI members (unit name -> type) the current mission wants, and the
-    reason any other running wingbrain stops."""
+) -> tuple[dict[str, tuple[str, int]], str]:
+    """AI members (unit name -> type and flight number) the current mission
+    wants, and the reason any other running wingbrain stops."""
     if roster is None or mission_sequence is None:
         return {}, "no flight roster"
     if roster.get("sequence") != mission_sequence:
@@ -145,13 +242,20 @@ def _wanted_members(
     members = roster.get("members")
     if roster.get("phase") != "roster" or not isinstance(members, list):
         return {}, "no flight roster"
-    wanted: dict[str, str] = {}
+    wanted: dict[str, tuple[str, int]] = {}
     for member in members:
         if not isinstance(member, dict) or member.get("human") is not False:
             continue
         name, unit_type = member.get("unit_name"), member.get("unit_type")
-        if isinstance(name, str) and name and isinstance(unit_type, str):
-            wanted[name] = unit_type
+        number = member.get("number")
+        if (
+            isinstance(name, str)
+            and name
+            and isinstance(unit_type, str)
+            and isinstance(number, int)
+            and not isinstance(number, bool)
+        ):
+            wanted[name] = (unit_type, number)
     return wanted, "left the flight roster"
 
 

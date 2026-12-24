@@ -25,8 +25,8 @@ def _roster(sequence: int, *members: tuple[str, str, bool]) -> dict[str, Any]:
         "received_wall_clock_s": 0.0,
         "player_unit": "Lead",
         "members": [
-            {"unit_name": name, "unit_type": unit_type, "human": human}
-            for name, unit_type, human in members
+            {"unit_name": name, "unit_type": unit_type, "human": human, "number": n}
+            for n, (name, unit_type, human) in enumerate(members, start=2)
         ],
     }
 
@@ -50,6 +50,7 @@ class FakeFeeds:
         self.units: dict[str, tuple[int, float]] = {}
         self.t_sim = 100.0
         self.down = False
+        self.sent: list[dict[str, object]] = []
 
     def _check(self) -> None:
         if self.down:
@@ -81,6 +82,10 @@ class FakeFeeds:
                 for name, (object_id, _life) in self.units.items()
             ],
         }
+
+    def post_wingman_goal(self, message: dict[str, object]) -> None:
+        self._check()
+        self.sent.append(message)
 
     def get_unit_velocity_latest(self) -> dict[str, Any] | None:
         self._check()

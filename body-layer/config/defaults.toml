@@ -812,6 +812,11 @@ LINK_LOSS_STOP_S = 5.0
 WINGBRAIN_TICK_S = 1.0
 
 [wingbrain.wingbrain]
+# How close a fly-to wingman must come to its point to count as there.
+# status: judgement | range: 50.0 .. 2000.0
+# source: wingbrain/wingbrain.py:ARRIVAL_RADIUS_M
+ARRIVAL_RADIUS_M = 300.0
+
 # How long a wingman may be missing from a fresh unit-velocity feed (the feed lists only units that exist), or report no life, before its wingbrain counts it gone and stops.
 # status: judgement | range: 2.0 .. 60.0
 # source: wingbrain/wingbrain.py:WINGMAN_GONE_AFTER_S
